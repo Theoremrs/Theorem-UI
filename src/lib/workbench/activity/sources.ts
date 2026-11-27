@@ -6,6 +6,9 @@ export interface ActivitySource {
   /** The host's terminal listing, or undefined when this host lists none. */
   terminals?: () => Promise<TerminalRow[] | undefined>
   sideChats?: () => SideChatRow[]
+  /** Reveal an exact listed session in the workbench, if the host still serves it. */
+  revealTerminal?: (resource: string, signal: AbortSignal) => Promise<boolean>
+  revealSideChat?: (resource: string, signal: AbortSignal) => Promise<boolean>
 }
 
 const sources = new Map<string, ActivitySource>()

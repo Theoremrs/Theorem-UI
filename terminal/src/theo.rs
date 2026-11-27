@@ -694,7 +694,7 @@ impl Directory {
         &self.1
     }
 
-    fn project(&self) -> Option<String> {
+    pub(crate) fn project(&self) -> Option<String> {
         self.0.borrow().as_ref().map(|l| l.project.clone())
     }
 }
@@ -967,6 +967,9 @@ pub(crate) struct TheoPanel {
     /// the agent run that asked: sent as the first message once the owner
     /// names the conversation.
     first_task: Option<(String, Actor)>,
+    /// An existing thread to reattach on the first tick; pending while awaiting the owner.
+    reopen_on_tick: Option<String>,
+    opening_existing: bool,
     /// Words for a working run the owner has not yet named, with the client
     /// id they are shown under and who sent them: they go once it is named.
     awaiting_run: Vec<(String, String, Actor)>,
@@ -1073,6 +1076,8 @@ impl TheoPanel {
             existing: Vec::new(),
             listed: false,
             first_task: None,
+            reopen_on_tick: state["reopen"].as_str().map(str::to_owned),
+            opening_existing: state["reopen"].is_string(),
             awaiting_run: Vec::new(),
             kind,
             directory,
@@ -1117,7 +1122,7 @@ impl TheoPanel {
     }
 
     fn bound(&self) -> bool {
-        !self.project.is_empty() && !self.thread.is_empty()
+        !self.opening_existing && !self.project.is_empty() && !self.thread.is_empty()
     }
 
     /// The conversation the panel is bound to. A side chat that has asked the
@@ -1895,7 +1900,11 @@ impl TheoPanel {
             cx.refuse("code.start needs the task as input.");
             return;
         };
-        if self.kind != Kind::Side || self.bound() || self.first_task.is_some() {
+        if self.kind != Kind::Side
+            || self.bound()
+            || self.opening_existing
+            || self.first_task.is_some()
+        {
             cx.refuse("code.start makes a new side chat; this one already has a conversation.");
             return;
         }
@@ -2705,6 +2714,9 @@ impl TheoPanel {
     /// What the chooser offers: a new side chat of each scope, then the ones
     /// that exist.
     fn rows(&self) -> Vec<ChooserRow> {
+        if self.opening_existing {
+            return Vec::new();
+        }
         let mut rows: Vec<ChooserRow> = SCOPES.iter().map(|s| ChooserRow::New(*s)).collect();
         rows.extend((0..self.existing.len()).map(ChooserRow::Existing));
         rows
@@ -2935,6 +2947,10 @@ impl TheoPanel {
                             self.project = project;
                         }
                         self.thread = opened.conversation_id;
+                        if self.opening_existing {
+                            self.session.borrow_mut().notice = None;
+                            self.opening_existing = false;
+                        }
                         self.revision = None;
                         self.owner = Owner::default();
                     }
@@ -3431,6 +3447,10 @@ impl Panel for TheoPanel {
             PanelMsg::Pointer(p) => self.on_pointer(p, cx),
             PanelMsg::Completion(c) => {
                 let opening = matches!(self.tracked.get(&c.effect), Some(Tracked::NewSideChat));
+                if opening && self.opening_existing && !matches!(c.outcome, Outcome::Accepted) {
+                    self.opening_existing = false;
+                    self.thread.clear();
+                }
                 self.completed(c);
                 if opening {
                     self.send_first_task(cx);
@@ -3546,7 +3566,19 @@ impl Panel for TheoPanel {
                 _ => {}
             },
             PanelMsg::Tick => {
+                if let Some(thread) = self.reopen_on_tick.take() {
+                    self.session.borrow_mut().notify("Reopening the side chat");
+                    let target = SideChatOpen {
+                        scope: None,
+                        reopen: Some(thread),
+                    };
+                    if self.open_side_chat(target, cx).is_err() {
+                        self.opening_existing = false;
+                        self.thread.clear();
+                    }
+                }
                 if self.kind == Kind::Side
+                    && !self.opening_existing
                     && !self.bound()
                     && !self.listed
                     && self.directory.project().is_some()
@@ -3615,6 +3647,7 @@ impl Panel for TheoPanel {
             .style(Style::new().bg(p.canvas()).fg(p.ink))
             .render(area, buf);
         if self.kind == Kind::Side && !self.bound() {
+            let session = self.session.borrow();
             draw_chooser(
                 area,
                 buf,
@@ -3622,6 +3655,7 @@ impl Panel for TheoPanel {
                 &self.rows(),
                 &self.existing,
                 self.choice,
+                session.notice.as_ref().map(|(text, _)| text.as_str()),
             );
             return;
         }
@@ -3826,6 +3860,8 @@ impl Panel for TheoPanel {
                     area.height.min(CHOOSER_TOP as u16 + rows.len() as u16),
                 ),
             );
+            chooser.state.busy = self.opening_existing;
+            chooser.state.description = self.session.borrow().notice.as_ref().map(|(text, _)| text.clone());
             for (at, row) in rows.iter().enumerate() {
                 let (title, detail) = row.words(&self.existing);
                 let mut item = Node::new(
@@ -4516,7 +4552,7 @@ impl Panel for TheoPanel {
             .flatten()
             .or_else(|| self.anchor.clone());
         json!({
-            "conversation": self.thread,
+            "conversation": if self.opening_existing { "" } else { &self.thread },
             "project": self.project,
             "anchor": anchor,
             "expanded": session.disclosed.iter().collect::<Vec<_>>(),
@@ -4552,6 +4588,7 @@ fn draw_chooser(
     rows: &[ChooserRow],
     existing: &[SideChatInfo],
     choice: usize,
+    notice: Option<&str>,
 ) {
     let p = palette();
     let mut lines = vec![
@@ -4560,7 +4597,9 @@ fn draw_chooser(
             Style::new().fg(p.bright).add_modifier(Modifier::BOLD),
         )),
         Line::from(Span::styled(
-            " up and down choose, enter starts or joins; nothing typed here reaches the main conversation",
+            notice.unwrap_or(
+                " up and down choose, enter starts or joins; nothing typed here reaches the main conversation",
+            ),
             Style::new().fg(p.muted),
         )),
     ];
@@ -4657,6 +4696,7 @@ pub(crate) fn register(
         Box::new(TheoPanel::new(Kind::Main, main.clone(), state))
     });
     let side = directory.clone();
+    factories.register_opener("side-chat", |target| matches!(target, OpenTarget::SideChat { .. }));
     factories.register("side-chat", move |state, _| {
         Box::new(TheoPanel::new(Kind::Side, side.clone(), state))
     });

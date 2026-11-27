@@ -15,6 +15,7 @@ import { useShell } from '@/components/shell/shell-state'
 import { organizationKey } from '@/lib/theorem/organization'
 import type { OrganizationRead, ThreadEntry } from '@/lib/theorem/organization'
 import { useActivityView } from '@/lib/workbench/activity/arrangement'
+import { registerActivitySource } from '@/lib/workbench/activity/sources'
 import { ActivityView } from './activity-view'
 
 const thread = (id: string, running = true): ThreadEntry => ({
@@ -150,6 +151,108 @@ test('a thread filed in the project shown now opens there, even when pinned else
     threadId: 'm',
     projectId: 'p',
   })
+})
+
+test('Open work asks the owner to reveal the exact terminal, even with duplicate labels', async () => {
+  const selected: string[] = []
+  const unregister = registerActivitySource('p', {
+    terminals: async () =>
+      ['first', 'second'].map((session) => ({
+        workspace: 'workspace',
+        session,
+        label: 'Shell',
+        state: 'running',
+      })),
+    revealTerminal: async (resource: string) => {
+      selected.push(resource)
+      return true
+    },
+  })
+  try {
+    const { container, router } = await mount([])
+    act(() => useActivityView.getState().openView({ origin: null }))
+    const second = await waitFor(() => row(container, 'terminal:workspace/second'))
+    const open = second.parentElement!.querySelector<HTMLButtonElement>(
+      '[aria-label="Open work: Shell"]',
+    )!
+    await act(async () => open.click())
+    expect(selected).toEqual(['workspace/second'])
+    expect(router.state.location.pathname).toBe('/')
+    expect(calls.filter((c) => c.method !== 'GET')).toEqual([])
+  } finally {
+    act(unregister)
+  }
+})
+
+test('a new Open work request cancels the earlier reveal', async () => {
+  const signals: AbortSignal[] = []
+  const unregister = registerActivitySource('p', {
+    terminals: async () =>
+      ['first', 'second'].map((session) => ({
+        workspace: 'workspace',
+        session,
+        label: session,
+        state: 'running',
+      })),
+    revealTerminal: async (_, signal) => {
+      signals.push(signal)
+      return false
+    },
+  })
+  try {
+    const { container } = await mount([])
+    act(() => useActivityView.getState().openView({ origin: null }))
+    for (const session of ['first', 'second']) {
+      const button = await waitFor(() =>
+        container.querySelector<HTMLButtonElement>(`[aria-label="Open work: ${session}"]`),
+      )
+      await act(async () => button.click())
+    }
+    expect(signals.map((signal) => signal.aborted)).toEqual([true, false])
+  } finally {
+    act(unregister)
+  }
+})
+
+test('Open work restores a detached side chat by its stored thread', async () => {
+  const revealed: string[] = []
+  const unregister = registerActivitySource('p', {
+    sideChats: () => [{
+      conversationId: 'side-view-id',
+      threadId: 'stored-side-thread',
+      detached: true,
+    }],
+    revealSideChat: async (resource: string) => {
+      revealed.push(resource)
+      return true
+    },
+  })
+  try {
+    const { container, router } = await mount([])
+    act(() => useActivityView.getState().openView({ origin: null }))
+    const side = await waitFor(() => row(container, 'sideChat:stored-side-thread'))
+    const open = side.parentElement!.querySelector<HTMLButtonElement>(
+      '[aria-label="Open work: Side chat"]',
+    )!
+    await act(async () => open.click())
+    expect(revealed).toEqual(['stored-side-thread'])
+    expect(router.state.location.pathname).toBe('/')
+  } finally {
+    act(unregister)
+  }
+})
+
+test('compact status reports waiting without adding an approval counter', async () => {
+  const waiting = thread('waiting')
+  waiting.attention.reasons = [
+    { kind: 'approval', runId: 'run-waiting', approvalId: 'approval', toolName: 'tool', atMs: 1 },
+  ]
+  const { container } = await mount([thread('working'), waiting])
+  const preview = await waitFor(() =>
+    container.querySelector('[aria-label="Agent activity preview"]'),
+  )
+  expect(preview.textContent).toContain('1 working, 1 waiting')
+  expect(preview.textContent).not.toContain('waiting for you')
 })
 
 test('closing after Show all returns focus to the preview’s Show all', async () => {

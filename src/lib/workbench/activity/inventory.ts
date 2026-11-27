@@ -24,7 +24,7 @@ export interface SideChatRow {
 }
 
 /** What a side chat closed here, with its thread kept, says about itself. */
-export const DETACHED_SIDE_CHAT = 'Closed here; reopen it from the workspace'
+const DETACHED_SIDE_CHAT = 'Closed view. The stored thread can reopen.'
 
 /** A delegated specialist run the page follows. */
 export interface DelegationRow {

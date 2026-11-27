@@ -20,7 +20,6 @@ import type {
   ArrangedItem,
   DrawerPlacement,
 } from '@/lib/workbench/activity/arrangement'
-import { DETACHED_SIDE_CHAT } from '@/lib/workbench/activity/inventory'
 import type {
   ActivityEntry,
   WaitingFor,
@@ -205,13 +204,17 @@ function revealWorkspace() {
 
 /**
  * Opening work: the existing resource is revealed, never a new execution (CP-03). A thread opens
- * its conversation; a terminal or side chat shows the workspace, whose own side-chat list reopens
- * a closed side chat.
+ * its conversation. The workbench reveals an exact terminal or side chat.
  */
 function useOpenWork(projectId: string, source: ActivitySource | undefined) {
   const navigate = useNavigate()
   const [notice, setNotice] = useState<string>()
-  const open = async (entry: ActivityEntry, listed: boolean) => {
+  const pending = useRef<AbortController>(undefined)
+  useEffect(() => () => pending.current?.abort(), [projectId, source])
+  const open = async (entry: ActivityEntry) => {
+    pending.current?.abort()
+    const request = new AbortController()
+    pending.current = request
     setNotice(undefined)
     if (entry.source === 'thread') {
       // A thread filed in the project shown now opens there; only one from elsewhere moves the
@@ -229,21 +232,20 @@ function useOpenWork(projectId: string, source: ActivitySource | undefined) {
       })
       return
     }
-    if (!source) {
-      setNotice(
-        'The workspace is not open here, so this work cannot be shown yet.',
-      )
-      return
+    const reveal =
+      entry.source === 'terminal'
+        ? source?.revealTerminal
+        : entry.source === 'sideChat'
+          ? source?.revealSideChat
+          : undefined
+    try {
+      const shown = await reveal?.(entry.resource, request.signal)
+      if (request.signal.aborted) return
+      if (shown) revealWorkspace()
+      else setNotice('This work is unavailable to open in this workspace.')
+    } catch {
+      if (!request.signal.aborted) setNotice('Could not reach the owner of this work.')
     }
-    revealWorkspace()
-    // A closed side chat reopens from the workspace's own side-chat list, where the workspace's
-    // conversation owner keeps it, so the drawer never opens a second copy of it.
-    if (
-      entry.source === 'sideChat' &&
-      listed &&
-      entry.detail === DETACHED_SIDE_CHAT
-    )
-      setNotice('Reopen it from the side chat list in the workspace.')
   }
   return { open, notice }
 }
@@ -545,7 +547,7 @@ function ActivityCompact({
   const summary =
     [
       working ? `${working} working` : '',
-      waiting ? `${waiting} waiting for you` : '',
+      waiting ? `${waiting} waiting` : '',
     ]
       .filter(Boolean)
       .join(', ') || 'Nothing working now'
@@ -682,7 +684,7 @@ export function ActivityView({
         clearance={clearance}
         labelFor={labelFor}
         notice={notice}
-        onOpenWork={(item) => void openWork(item.entry, item.listed)}
+        onOpenWork={(item) => void openWork(item.entry)}
       />
     )
 
@@ -825,7 +827,7 @@ export function ActivityView({
                   onSelect={() => view.select(item.entry.key)}
                   onOpen={() => {
                     view.select(item.entry.key)
-                    void openWork(item.entry, item.listed)
+                    void openWork(item.entry)
                   }}
                 />
               ))}
@@ -840,7 +842,7 @@ export function ActivityView({
           item={selected}
           projectLabel={selected ? labelFor(selected.entry) : undefined}
           onOpen={() =>
-            selected && void openWork(selected.entry, selected.listed)
+            selected && void openWork(selected.entry)
           }
           onRemove={() => selected && view.remove(selected.entry.key)}
           onMove={(by) => selected && view.move(selected.entry.key, by)}

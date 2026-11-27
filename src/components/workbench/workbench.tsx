@@ -58,7 +58,7 @@ import {
 import { createScm } from '@/lib/workbench/scm/scm'
 import { createScmPort } from '@/lib/workbench/scm/port'
 import { TerminalSession } from '@/lib/workbench/terminal'
-import type { ArrangementMsg, Effect, Inbound } from '@/lib/workbench/wire'
+import type { ArrangementMsg, Effect, Inbound, TerminalBackend } from '@/lib/workbench/wire'
 import type { WorkbenchHandle } from '@/terminal-wasm/theorem_terminal'
 import { createArtifactsPort, createClipboardPort } from './ports'
 import { pointerJson } from './pointer-json'
@@ -82,6 +82,16 @@ export interface SurfaceHost {
   arrangements: () => { name: string; builtin: boolean }[]
   terminalViews: () => string
   restoreTerminalViews: (json: string) => void
+  revealTerminal: (
+    workspace: string,
+    session: string,
+    backend: TerminalBackend,
+  ) => boolean
+  revealSideChat: (
+    project: string,
+    conversation: string,
+    reopen?: string,
+  ) => boolean
   /** The person's key overrides (the core's `Overrides`, JSON): what the key table is rebuilt from. */
   setKeys: (overridesJson: string) => void
 }
@@ -259,6 +269,10 @@ export function WorkbenchSurface({
           restoreTerminalViews: (json) => {
             if (!disposed) mounted.restore_terminal_views(json)
           },
+          revealTerminal: (workspace, session, backend) =>
+            !disposed && mounted.reveal_terminal(workspace, session, backend),
+          revealSideChat: (project, conversation, reopen) =>
+            !disposed && mounted.reveal_side_chat(project, conversation, reopen),
           setKeys: (json) => {
             if (!disposed) mounted.set_keys(json)
           },
@@ -631,6 +645,32 @@ export function Workbench({
               state: row.state,
               exitCode: row.exit_code ?? null,
             }))
+          },
+          revealTerminal: async (resource, signal) => {
+            if (!(await host.canList())) return false
+            const { sessions } = await host.list()
+            if (signal.aborted || stopped || watch.current !== account)
+              return false
+            const row = sessions.find(
+              ({ session }) => `${workspaceId}/${session}` === resource,
+            )
+            return row
+              ? surface.revealTerminal(workspaceId, row.session, row.backend)
+              : false
+          },
+          revealSideChat: async (resource) => {
+            const chat = conversation.sideChats().find(
+              (row) => (row.threadId ?? row.conversationId) === resource,
+            )
+            return Boolean(
+              chat &&
+                (!chat.detached || chat.threadId) &&
+                surface.revealSideChat(
+                  projectId,
+                  chat.conversationId,
+                  chat.detached ? chat.threadId : undefined,
+                ),
+            )
           },
           sideChats: () =>
             conversation.sideChats().map((chat) => ({

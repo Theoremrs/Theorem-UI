@@ -1124,6 +1124,44 @@ impl Model {
         self.open_panel_with(kind, &Value::Null, None)
     }
 
+    /// Reveal an existing terminal in this workspace from a host listing.
+    pub fn reveal_terminal(
+        &mut self,
+        workspace: String,
+        session: String,
+        backend: crate::effect::TerminalBackend,
+    ) -> bool {
+        if workspace != self.workspace.workspace || session.is_empty() {
+            return false;
+        }
+        let opened = self.open_target(OpenTarget::Terminal {
+            workspace,
+            session,
+            backend,
+        });
+        self.settle();
+        opened
+    }
+
+    /// Reveal a side chat already known by the project's conversation owner.
+    pub fn reveal_side_chat(
+        &mut self,
+        project: String,
+        conversation: String,
+        reopen: Option<String>,
+    ) -> bool {
+        if project.is_empty() || conversation.is_empty() || reopen.as_deref() == Some("") {
+            return false;
+        }
+        let opened = self.open_target(OpenTarget::SideChat {
+            project,
+            conversation,
+            reopen,
+        });
+        self.settle();
+        opened
+    }
+
     pub fn terminal_views(&self) -> Vec<TerminalView> {
         let focused = self.focus_owner();
         self.dock
@@ -1272,7 +1310,7 @@ impl Model {
     /// else open the kind a registered opener names, where its descriptor places it; else
     /// the placeholder, with the reason. Never an effect: the new panel loads
     /// on its own first tick (R06).
-    fn open_target(&mut self, target: OpenTarget) {
+    fn open_target(&mut self, target: OpenTarget) -> bool {
         let resource = target.resource();
         let bound = self
             .panels
@@ -1308,7 +1346,9 @@ impl Model {
                     p.update(PanelMsg::Reveal { line, column }, cx)
                 });
             }
+            return true;
         }
+        false
     }
 
     /// The placeholder for a target nothing in this build opens. It keeps the

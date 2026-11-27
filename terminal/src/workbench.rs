@@ -1249,6 +1249,33 @@ impl WorkbenchHandle {
         Ok(())
     }
 
+    /// Bring a host-listed terminal into view, reusing its existing panel.
+    pub fn reveal_terminal(
+        &self,
+        workspace: String,
+        session: String,
+        backend: String,
+    ) -> Result<bool, JsValue> {
+        let backend = serde_json::from_value(Value::String(backend)).map_err(js_error)?;
+        Ok(self
+            .core
+            .borrow_mut()
+            .model
+            .reveal_terminal(workspace, session, backend))
+    }
+
+    /// Reveal the activity entry through the existing side-chat panel and owner.
+    pub fn reveal_side_chat(
+        &self,
+        project: String,
+        conversation: String,
+        reopen: Option<String>,
+    ) -> bool {
+        let mut core = self.core.borrow_mut();
+        core.conversations.project().as_deref() == Some(project.as_str())
+            && core.model.reveal_side_chat(project, conversation, reopen)
+    }
+
     /// The measured cell in CSS pixels as JSON `{width, height}`, once a frame has measured it.
     pub fn cell_size(&self) -> Option<String> {
         let core = self.core.borrow();
@@ -2458,6 +2485,79 @@ mod tests {
         }));
         core.step(AREA, CELL, Theme::plain());
         core
+    }
+
+    #[test]
+    fn reveal_terminal_attaches_once_and_reuses_the_panel() {
+        use theorem_workbench_core::{EffectBody, ResourceRef, effect::TerminalBackend};
+        let mut core = ide_core();
+        assert!(
+            !core
+                .model
+                .reveal_terminal("other".into(), "two".into(), TerminalBackend::Native)
+        );
+        let reveal = |core: &mut Core, session: &str| {
+            assert!(core.model.reveal_terminal(
+                "w".into(),
+                session.into(),
+                TerminalBackend::Native
+            ));
+            core.model.focus().panel
+        };
+        let one = reveal(&mut core, "one");
+        let two = reveal(&mut core, "two");
+        assert!(one.is_some() && two.is_some());
+        assert_ne!(one, two);
+        assert_eq!(reveal(&mut core, "two"), two);
+        assert_eq!(count(&core, "shell"), 2);
+        let effects = core.update(Msg::Tick);
+        let attached: Vec<_> = effects
+            .iter()
+            .filter_map(|effect| match &effect.body {
+                EffectBody::TerminalAttach(_) => match &effect.resource {
+                    ResourceRef::Terminal { session, .. } => Some(session.as_str()),
+                    _ => None,
+                },
+                EffectBody::TerminalOpen(_) => panic!("reveal started a shell"),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(attached.len(), 2);
+        assert!(attached.contains(&"one"));
+        assert!(attached.contains(&"two"));
+    }
+
+    #[test]
+    fn reveal_side_chat_requests_only_one_reopen_for_the_stored_thread() {
+        use theorem_workbench_core::EffectBody;
+        let mut core = ide_core();
+        granted(
+            &mut core,
+            &["environment", "conversation", "conversation.side"],
+        );
+        for _ in 0..2 {
+            assert!(core.model.reveal_side_chat(
+                "p".into(),
+                "old-view".into(),
+                Some("stored-thread".into()),
+            ));
+        }
+        assert_eq!(count(&core, "side-chat"), 1);
+        let effects = core.update(Msg::Tick);
+        let opened: Vec<_> = effects
+            .iter()
+            .filter_map(|effect| match &effect.body {
+                EffectBody::ConversationSideChat(request) => Some(request.reopen.as_deref()),
+                EffectBody::ConversationSend(_) => panic!("revealing a side chat sent a message"),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(opened, [Some("stored-thread")]);
+        assert!(
+            core.update(Msg::Tick)
+                .iter()
+                .all(|effect| !matches!(&effect.body, EffectBody::ConversationSideChat(_)))
+        );
     }
 
     /// Gives focus back to the open panel of `kind`, as a click on it would.
