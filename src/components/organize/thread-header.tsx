@@ -24,7 +24,7 @@ import { ProjectGlyph } from './glyphs'
 import { ThreadMenuItems } from './thread-menu'
 
 const headerButton =
-  'flex size-7 shrink-0 items-center justify-center rounded-md text-ink-muted outline-none hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus data-popup-open:bg-hover'
+  'flex size-(--appearance-control-min) shrink-0 items-center justify-center rounded-md text-ink-muted outline-none hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus data-popup-open:bg-hover'
 
 /** Where the thread sits and what can be done to it; the dock's one layout menu sits at its end. */
 export function ThreadHeader({ actions }: { actions?: ReactNode }) {

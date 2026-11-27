@@ -625,9 +625,9 @@ test('saving sends the revision the person was looking at as If-Match, and a sta
   )
   expect(isResponseStyleConflict(error)).toBe(true)
   expect(error).toBeInstanceOf(TheoremError)
-  // The words, not the status.
-  expect(describeError(error)).not.toMatch(/412|answered/)
-  expect(describeError(error).length).toBeGreaterThan(0)
+  expect(describeError(error)).toStartWith(
+    'It was saved again as revision 1. Read it again and merge your change.',
+  )
 })
 
 test('create, restore, reset and remove go to their routes and carry the revision', async () => {
