@@ -13,6 +13,65 @@ export function scenarios(h) {
     return false
   }
   return {
+    'agent-artifact-runtime': [
+      async (page) => {
+        const host = page.locator('[data-slot="artifact-runtime"]')
+        const iframe = host.locator('iframe')
+        const frame = iframe.contentFrame()
+        const counter = frame.getByRole('button', { name: /^Count / })
+        const startup = () => frame.locator('html').getAttribute('data-startup')
+        const id = await host.getAttribute('data-runtime-id')
+        await frame.getByRole('button', { name: 'Count 0', exact: true }).waitFor()
+        const boot = await startup()
+        // Firefox BiDi cannot report the element's outer bounding box inside
+        // an opaque sandbox. Use both documents' geometry for a real click.
+        const origin = await iframe.evaluate((element) => {
+          const { x, y } = element.getBoundingClientRect()
+          return { x, y }
+        })
+        const target = await counter.evaluate((element) => {
+          const { x, y, width, height } = element.getBoundingClientRect()
+          return { x: x + width / 2, y: y + height / 2 }
+        })
+        await page.mouse.click(origin.x + target.x, origin.y + target.y)
+        await frame.getByRole('button', { name: 'Count 1', exact: true }).waitFor()
+        const stillRunning = async () =>
+          Boolean(boot) &&
+          (await startup()) === boot &&
+          (await counter.textContent()) === 'Count 1' &&
+          (await host.getAttribute('data-runtime-id')) === id &&
+          (await page.locator('[data-slot="artifact-runtime"] iframe').count()) === 1
+
+        const answer = page.getByRole('region', { name: 'Answer', exact: true })
+        const panel = page.getByRole('region', { name: 'App panel', exact: true })
+        const open = () => answer.getByRole('button', { name: 'Open panel' }).click()
+        const move = () => panel.getByRole('button', { name: 'Move here' }).click()
+        await open()
+        await move()
+        const docked = await stillRunning()
+
+        await answer.getByRole('button', { name: 'Expand', exact: true }).click()
+        const stage = page.locator('dialog[data-runtime-stage]')
+        const restore = stage.getByRole('button', { name: 'Restore', exact: true })
+        await restore.waitFor()
+        const expanded = await stillRunning()
+        await host.getByRole('button', { name: 'Edit source', exact: true }).click()
+        await host.getByRole('button', { name: 'Save source', exact: true }).waitFor()
+        await host.getByRole('button', { name: 'Cancel edit', exact: true }).click()
+        await restore.click()
+        const restored = await stillRunning()
+
+        await panel.getByRole('button', { name: 'Close', exact: true }).click()
+        await answer.getByRole('button', { name: 'Close answer' }).click()
+        await page.locator('[data-slot="artifact-runtime"][data-visible="false"]').waitFor({
+          state: 'attached',
+        })
+        await answer.getByRole('button', { name: 'Reopen answer' }).click()
+        await open()
+        await move()
+        return { docked, expanded, restored, reopened: await stillRunning() }
+      },
+    ],
     'settings-appearance': [
       // The per-role editors seed from the active palette, refuse a failing
       // contrast pair, and apply a valid edit as the custom palette.

@@ -22,6 +22,7 @@ import { organizationFixture } from './fixtures/organization'
 import { projectContextRoutes, uploadedItem } from './fixtures/project-context'
 import { responseStylesRoutes } from './fixtures/response-styles'
 import { reviewFixture, reviewShots } from './fixtures/review'
+import { RUNTIME_APP_DOCUMENT, runtimeAppDocument } from './fixtures/runtime-app'
 import { sessionGraphRoutes } from './fixtures/session-graph'
 import { threadMessages } from './fixtures/thread'
 import { POPULATED_ROSTER, POPULATED_SKILLS, populatedMessages } from './fixtures/populated'
@@ -40,6 +41,7 @@ const writtenMarkdown = async (request: Request) =>
 
 export type StoryRouteOptions = {
   reviewless?: boolean
+  runtimeApp?: boolean
   /** The open thread carries a long reply, and the composer's Connectors section has connections to list. */
   populated?: boolean
 }
@@ -218,7 +220,9 @@ export function storyRoutes(now: number, options: StoryRouteOptions = {}): FakeR
       return { document: snapshot(documentId)?.summary }
     },
     [`GET /api/documents/v2/documents/:documentId`]: ({ documentId = '' }) =>
-      snapshot(decodeURIComponent(documentId)) ?? missing(),
+      options.runtimeApp && documentId === RUNTIME_APP_DOCUMENT
+        ? runtimeAppDocument()
+        : snapshot(decodeURIComponent(documentId)) ?? missing(),
     [`PUT /api/documents/v2/documents/:documentId`]: async ({ documentId = '' }, request) => {
       const id = decodeURIComponent(documentId)
       notes.set(id, await writtenMarkdown(request))

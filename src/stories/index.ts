@@ -528,6 +528,13 @@ export const STORIES: readonly StoryMeta[] = [
     viewport: { width: 1280, height: 720 },
   },
   {
+    id: 'agent-artifact-runtime',
+    title: 'Live App runtime continuity',
+    lane: 'original',
+    viewport: { width: 1280, height: 800 },
+    routes: { runtimeApp: true },
+  },
+  {
     id: 'agent-activity-compact',
     title: 'Agent activity: the compact preview above the composer',
     lane: 'original',

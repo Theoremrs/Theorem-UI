@@ -1,4 +1,5 @@
 // SOURCING: the real components, wrapped only in the providers the app itself gives them. Loaded lazily by the story route so none of this reaches production. Artifact stories hand a committed OpenUI program to the thread's own part renderers inside an assistant-ui external-store message; the activity and composer stories hand committed messages to the thread itself the same way, converted by the SDK's toAssistantMessages.
+import { RuntimeAppStory } from './fixtures/runtime-app'
 import { AppearanceControls } from './appearance-controls'
 import { ReactFlow, ReactFlowProvider, applyNodeChanges } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
@@ -1642,6 +1643,7 @@ export const REGISTRY: Readonly<Record<string, ComponentType>> = {
   'tool-calls-check': threadStory('finished', appCheckMessages()),
   'plan-card': PlanCardStory,
   'plan-card-under-way': PlanCardUnderWayStory,
+  'agent-artifact-runtime': RuntimeAppStory,
   'agent-activity-compact': activityStory({}),
   'agent-activity-drawer': activityStory({
     open: true,
