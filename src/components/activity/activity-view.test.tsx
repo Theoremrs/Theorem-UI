@@ -184,7 +184,11 @@ test('Open work asks the owner to reveal the exact terminal, even with duplicate
   }
 })
 
-test('a new Open work request cancels the earlier reveal', async () => {
+test('a late response from the previous Open work request cannot reveal the workbench', async () => {
+  let resolveFirst: (opened: boolean) => void = () => {}
+  const first = new Promise<boolean>((resolve) => {
+    resolveFirst = resolve
+  })
   const signals: AbortSignal[] = []
   const unregister = registerActivitySource('p', {
     terminals: async () =>
@@ -194,9 +198,9 @@ test('a new Open work request cancels the earlier reveal', async () => {
         label: session,
         state: 'running',
       })),
-    revealTerminal: async (_, signal) => {
+    revealTerminal: async (resource, signal) => {
       signals.push(signal)
-      return false
+      return resource === 'workspace/first' ? first : false
     },
   })
   try {
@@ -209,6 +213,8 @@ test('a new Open work request cancels the earlier reveal', async () => {
       await act(async () => button.click())
     }
     expect(signals.map((signal) => signal.aborted)).toEqual([true, false])
+    await act(async () => resolveFirst(true))
+    expect(useShell.getState().workbench).toBeUndefined()
   } finally {
     act(unregister)
   }
