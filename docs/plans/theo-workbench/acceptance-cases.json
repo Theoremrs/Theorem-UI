@@ -2236,9 +2236,9 @@
       "procedure": "Repeatedly open a compact entry using double-click, keyboard, and touch-equivalent controls; expand and restore.",
       "required_observations": "Assert unchanged run/resource IDs and no extra launch request.",
       "status": "not_run",
-      "blocker": "Needs a browser pass on a deployed stack: double-click, keyboard and touch on the compact entry, and the reveal of a terminal or side chat inside the workspace. The compact entry is TSX, not the spec's Ratatui component.",
+      "blocker": "The compact Ratatui component, selected work in the drawer, and the mounted live-owner keyboard and touch journey are outstanding.",
       "evidence": [],
-      "progress": "Gate 2 (branch claude/unified-agent-gate-2): src/components/activity/activity-view.tsx gives a compact preview above the composer, a bottom or right drawer and an expanded full view over one arrangement keyed by owner resource. Open work reveals the existing thread (navigation only) or the workspace, and starts nothing; activity-view.test.tsx asserts no write request on repeated opening and that expand and restore keep the selected key."
+      "progress": "The existing activity arrangement keeps the selection. At 6f0a6594, Open work resolves the exact host terminal or side chat and opens or focuses its workbench pane. Tests verify one attach or reopen, selection by ID with duplicate terminal labels, refusal of a foreign workspace, and no start or send."
     },
     {
       "id": "UAE-AC-04",
@@ -2258,7 +2258,7 @@
       "status": "not_run",
       "blocker": "Needs a live Theorem run: closing must be shown not to cancel the server run, and reopen must be shown to resume it.",
       "evidence": [],
-      "progress": "Gate 1: closing, a project switch or a host unmount now detaches a side chat instead of cancelling it (side-chats.tsx layout cleanup, side-chat-model.ts detaching); a closed side chat is kept and reopens on its own thread. Unit tests cover close, stop and reopen with a fake turn."
+      "progress": "Gate 1 detached a side chat from its view. At 6f0a6594, Open work asks the same owner to reattach its stored thread. The native terminal host two-client HTTP test passed on backend ab95d95b48. The running side-chat and Stop acknowledgment journey still needs a live harness."
     },
     {
       "id": "UAE-AC-05",
@@ -2445,9 +2445,28 @@
       "procedure": "Change a live App parameter; move inline → docked → expanded → restored; inspect source; close/reopen.",
       "required_observations": "Count startup executions and verify retained state and runtime identity.",
       "status": "not_run",
-      "blocker": "Needs a real browser: the happy-dom run cannot load the App's frame, so in-frame state and frame continuity across the non-modal to modal stage switch, Dockview hidden panels and scrolling clip are not yet observed. Ownership map 2.7.",
-      "evidence": [],
-      "progress": "Runtime host built (branch claude/unified-agent-runtime-host): src/components/artifacts/artifact-runtime.ts owns each live runtime, artifact-runtime-host.tsx renders it once into an element it never moves and lays that element over the slot of the view that holds it. artifact-runtime-ac14.test.tsx runs a real App (esbuild build, fixture document) inline, docked (Move here), expanded from the answer, restored with Escape, the panel closed and reopened: one iframe created, startups 1, the same runtime id, element and parent, and the open source editor kept. Not run in a browser."
+      "blocker": "The live iframe transfer is verified in a browser fixture. The production Dockview arrangement, scrolling and occlusion behavior, and sustained runtime retention still need integrated evidence.",
+      "evidence": [
+        {
+          "build": "207ef615",
+          "platform": "macOS arm64",
+          "environment": "Vite dev server, fixture App document via the story transport, production App renderer and runtime host",
+          "browser": "Chromium 156.0.8078.4 and Firefox 157.0 via playwright-core 1.64.1",
+          "steps": [
+            "Run scripts/story-oracle.mjs interact agent-artifact-runtime with each browser.",
+            "Click the in-frame counter, move the runtime to the panel, expand from the answer and inspect source.",
+            "Restore, close the panel and answer, then reopen and move the runtime to the panel again."
+          ],
+          "observed": [
+            "The same runtime id and in-frame startup token persisted through all four checks in each browser.",
+            "The counter stayed at 1 and the host held one iframe after each move."
+          ],
+          "limitations": [
+            "The story mounts the real ArtifactPanel with fixture placement and document responses. The signed-in Dockview shell and durable owner were outside this check."
+          ]
+        }
+      ],
+      "progress": "The authored App iframe executes in both browsers with the product runtime host. The handoff’s happy-dom test remains the component-level regression for the same runtime."
     },
     {
       "id": "UAE-AC-15",

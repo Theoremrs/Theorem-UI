@@ -223,3 +223,19 @@ Backend: Theoremrs/Theorem, branch `claude/unified-agent-portability`, stacked o
 ## 8. Overlap note
 
 A separate local working session titled "Extensible connected workspace spec" may cover some of the same ground. It was not readable from here; compare before Gate 1 starts.
+
+## 9. Continuation record, 2026-11-27
+
+The inspected UI heads were #178, #179, #182 and #183. #176 is in main and #180 was integrated into #179's branch. The UI continuation starts from #183 at `096cf8da`. The backend continuation starts from #1178 at `6e794f929` and incorporates main through `62e887c265`.
+
+| Work | Evidence |
+| --- | --- |
+| Open work targets the registered terminal or side chat | The terminal is resolved in the current host list and attaches by session ID. Side chats use the conversation owner's ID and ask that owner to reattach the stored thread when detached. Both open or focus the existing Rust workbench presentation. The Rust suite passed 277 tests, including one attach per terminal, one reopen per stored side chat, and no new launch or send. React tests exercise duplicate labels and a delayed reveal losing to a newer request. |
+| Terminal host build and behavior | The locked host build required regenerating one missing dependency edge. On `ab95d95b48`, `two_views_of_one_terminal_both_type_and_resize_with_no_refusal` passed against the HTTP host with a real native PTY. This establishes the multiple-human-view behavior the agent-claim implementation must preserve. |
+| Composer and visual evidence | The RTL/CJK reading and editor tracks align while retaining the wider composer shell. Chromium reflow and touch/rhythm checks passed. The response-style conflict assertion now checks the explanation independently of the random request UUID. Composer CI captures the four existing activity stories and runs the App continuity story in Chromium and Firefox. |
+| App runtime transfer | The `agent-artifact-runtime` fixture executes one real sandboxed iframe. The startup token, runtime ID and incremented counter persisted through attach, expansion, source inspection, restore and closing/reopening every view in Chromium 156 and Firefox 157. [UAE-AC-14](../acceptance-cases.json) records the fixture evidence and the remaining Dockview integration check. |
+| External checks | Backend `c36bbb02b1` provisions the exact PDFium binary the locked reader expects and verifies the archive digest. Workflow lint and archive extraction passed. The Cloudflare log for `137fe225-e06f-457c-8723-17a3ad552be6` shows the preview trigger ran `npx wrangler preview` without a build-generated configuration. The source already emits a `previews` block when the Cloudflare build runs. The Workers Builds trigger still needs to run that build and pass its generated config to the preview command. |
+
+The full local Composer unit run reported 1,277 passing tests and two citation-test failures. Hosted checks have not run on these local continuation branches. The acceptance ledger still records all 24 cases as `not_run` for their full required scenarios.
+
+The remaining release work starts at the owners. Move the page-local agent claim into the terminal registry's serialized input path and fence agent writes there by the binding epoch and acknowledged grant. The run owner must release that grant on terminal outcome, including when nobody is watching. Feed the mounted activity projection from authoritative project runs, delegation and terminal events before promoting the drawer's selected pane to an operational surface. The compact Ratatui component, conversation-bound recipients and drafts, memory admission before ranking and traversal, and durable artifact view identity remain open. The App retention policy and concurrent copy persistence also need their own acceptance evidence.
