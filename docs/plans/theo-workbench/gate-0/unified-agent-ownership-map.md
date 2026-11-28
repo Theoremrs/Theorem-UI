@@ -391,9 +391,10 @@ workbench-port test refused a stale recipient. The focused Bun suites passed
 259 tests, all 278 Ratatui tests passed, TypeScript passed, and wire types
 regenerated successfully. The 22 native memory pipeline tests passed,
 including addressed writes, exact opens, and a cross-agent write refusal.
-The focused Rust owner suite also verified cross-agent edges, write
-collisions and scoped document projections. The rebuilt WebAssembly rendered
-the recipient in the Ratatui composer browser fixture.
+The 16 focused Rust owner tests passed, covering cross-agent edges, write
+collisions, scoped document projections, and archive and generated ID
+isolation. The rebuilt WebAssembly rendered the recipient in the Ratatui
+composer browser fixture.
 
 The recorded browser and provider scenarios for UAE-AC-05 and UAE-AC-22
 remain open. They require a signed-in stack with concurrent runs, recipient
