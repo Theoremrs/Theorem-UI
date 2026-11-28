@@ -1,6 +1,6 @@
 // SOURCING: bun:test over the composer's registry-driven mentions (./composer-mentions resourceMention, mentionReference, MENTION_FORMATTER) and the mention encoding (lib/resources/mention): a pick keeps its identity through the directive, a kind with no context wire form adds no reference, and an unknown kind is never dropped from the text.
 import { describe, expect, test } from 'bun:test'
-import { decodeIdentity } from '@/lib/resources/mention'
+import { decodeIdentity, resourceFromDirective } from '@/lib/resources/mention'
 import type { SearchHit } from '@/lib/resources/provider'
 import {
   MENTION_FORMATTER,
@@ -27,10 +27,22 @@ describe('composer mentions from the registry', () => {
     const mention = segments.find((s) => s.kind === 'mention')
     expect(mention).toBeDefined()
     if (mention?.kind !== 'mention') return
-    const decoded = decodeIdentity(mention.id)
-    expect(decoded).toEqual({
+    // Theorem's directive for the kind, so the owner reads what the message names.
+    expect(text).toBe(':work-item{label="Fix [the] kiln" name="work-item:w 1"}')
+    expect(resourceFromDirective(mention.type, mention.id)).toEqual({
+      kind: 'work-item',
+      itemId: 'w 1',
+    })
+  })
+
+  test('a kind with no directive keeps its identity token', () => {
+    const item = resourceMention(
+      hit({ kind: 'extension', extensionKind: 'acme.ticket', id: '1' }, 'T'),
+    )
+    expect(item.type).toBe('resource')
+    expect(decodeIdentity(item.id)).toEqual({
       known: true,
-      resource: { kind: 'work-item', itemId: 'w 1' },
+      resource: { kind: 'extension', extensionKind: 'acme.ticket', id: '1' },
     })
   })
 

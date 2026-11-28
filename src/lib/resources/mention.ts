@@ -111,11 +111,142 @@ export function decodeIdentity(token: string): DecodedMention {
 const escapeLabel = (label: string) => label.replace(/[\\[\]]/g, '\\$&')
 
 /**
- * A mention as Markdown: `[Label](theorem-resource:TOKEN)`. The label is a
- * display hint; the token is the identity. An editor that has no mention node
- * keeps it as an ordinary link.
+ * The directive kinds Theorem reads in authored text, and the name each
+ * writes (`theorem-surface-contracts::resource_api::mention_directive`, the
+ * contract every frontend shares). A file or an extension kind has none.
+ */
+type DirectiveKind =
+  | 'record'
+  | 'document'
+  | 'work-item'
+  | 'work-project'
+  | 'artifact'
+  | 'run'
+  | 'conversation'
+  | 'message'
+
+const DIRECTIVE_KINDS: ReadonlySet<string> = new Set<DirectiveKind>([
+  'record',
+  'document',
+  'work-item',
+  'work-project',
+  'artifact',
+  'run',
+  'conversation',
+  'message',
+])
+
+/** The directive kind and name Theorem reads for `resource`, or none for a file or an extension kind. */
+export function directiveName(
+  resource: ResourceIdentity,
+): { kind: DirectiveKind; name: string } | undefined {
+  const named = (kind: DirectiveKind, id: string) => ({
+    kind,
+    name: `${kind}:${id}`,
+  })
+  switch (resource.kind) {
+    case 'record':
+      return named('record', `${resource.objectType}/${resource.objectId}`)
+    case 'document':
+      return named('document', resource.documentId)
+    case 'graph-object':
+      return named('document', resource.objectId)
+    case 'work-item':
+      return named('work-item', resource.itemId)
+    case 'work-project':
+      return named('work-project', resource.projectId)
+    case 'artifact':
+      return named('artifact', resource.artifactId)
+    case 'run':
+      return named('run', resource.runId)
+    case 'thread':
+      return named('conversation', resource.threadId)
+    case 'message':
+      return named('message', `${resource.threadId}/${resource.messageId}`)
+    case 'file':
+    case 'extension':
+      return undefined
+  }
+}
+
+/**
+ * What a directive names, in this client's vocabulary; the inverse of
+ * `directiveName`, with Theorem's rules: the name's prefix is the directive
+ * kind, and a record or message id is `a/b`. Anything else names nothing.
+ */
+export function resourceFromDirective(
+  kind: string,
+  name: string,
+): ResourceIdentity | undefined {
+  const colon = name.indexOf(':')
+  if (colon < 0 || name.slice(0, colon) !== kind) return undefined
+  const id = name.slice(colon + 1)
+  if (!id.trim()) return undefined
+  const pair = () => {
+    const slash = id.indexOf('/')
+    const a = id.slice(0, slash)
+    const b = id.slice(slash + 1)
+    return slash > 0 && b ? ([a, b] as const) : undefined
+  }
+  let candidate: unknown
+  switch (kind) {
+    case 'record': {
+      const ids = pair()
+      candidate = ids && { kind, objectType: ids[0], objectId: ids[1] }
+      break
+    }
+    case 'document':
+      candidate = { kind, documentId: id }
+      break
+    case 'work-item':
+      candidate = { kind, itemId: id }
+      break
+    case 'work-project':
+      candidate = { kind, projectId: id }
+      break
+    case 'artifact':
+      candidate = { kind, artifactId: id }
+      break
+    case 'run':
+      candidate = { kind, runId: id }
+      break
+    case 'conversation':
+      candidate = { kind: 'thread', threadId: id }
+      break
+    case 'message': {
+      const ids = pair()
+      candidate = ids && { kind, threadId: ids[0], messageId: ids[1] }
+      break
+    }
+  }
+  return isResourceIdentity(candidate) ? candidate : undefined
+}
+
+/**
+ * The directive Theorem reads for a mention, as assistant-ui's composer
+ * writes it: `:work-item[Label]{name=work-item:wi_1}`, or the quoted form
+ * `:work-item{label="A]B" name="work-item:wi_1"}` when the label cannot sit
+ * in brackets. None for a file or an extension kind.
+ */
+export function mentionDirective(
+  resource: ResourceIdentity,
+  label: string,
+): string | undefined {
+  const named = directiveName(resource)
+  if (!named) return undefined
+  const text = label || 'Untitled'
+  return text.includes(']') || text.includes('\n') || named.name.includes('}')
+    ? `:${named.kind}{label=${JSON.stringify(text)} name=${JSON.stringify(named.name)}}`
+    : `:${named.kind}[${text}]{name=${named.name}}`
+}
+
+/**
+ * A mention as authored text: Theorem's directive where the kind has one,
+ * otherwise the Markdown link `[Label](theorem-resource:TOKEN)`, which any
+ * editor keeps as a link. The label is a display hint; the identity is the name.
  */
 export const mentionMarkdown = (resource: ResourceIdentity, label: string) =>
+  mentionDirective(resource, label) ??
   `[${escapeLabel(label || 'Untitled')}](${MENTION_SCHEME}${encodeIdentity(resource)})`
 
 export interface ParsedMention {
@@ -130,8 +261,121 @@ export interface ParsedMention {
 
 const LINK = /\[((?:\\.|[^\\\]])*)\]\(theorem-resource:([^)\s]+)\)/g
 
-/** Every mention in Markdown, with where it sits. Unknown kinds are returned, never skipped. */
-export function parseMentions(markdown: string): ParsedMention[] {
+/** A JSON string literal at the start of `text`, with its length; mirrors Theorem's parser. */
+function quoted(text: string): [string, number] | undefined {
+  if (!text.startsWith('"')) return undefined
+  for (let index = 1; index < text.length; index++) {
+    const char = text[index]
+    if (char === '\\') index++
+    else if (char === '\n') return undefined
+    else if (char === '"') {
+      try {
+        const value: unknown = JSON.parse(text.slice(0, index + 1))
+        if (typeof value !== 'string' || !value || [...value].length > 1024)
+          return undefined
+        return [value, index + 1]
+      } catch {
+        return undefined
+      }
+    }
+  }
+  return undefined
+}
+
+const KIND_CHAR = /[A-Za-z0-9_-]/
+
+/** The directive starting at the `:` at `start`, as Theorem reads it (`resource_api::directive_at`). */
+function directiveAt(text: string, start: number) {
+  let cursor = start + 1
+  while (
+    cursor < text.length &&
+    cursor - start - 1 < 64 &&
+    KIND_CHAR.test(text[cursor]!)
+  )
+    cursor++
+  if (cursor === start + 1 || cursor >= text.length) return undefined
+  const kind = text.slice(start + 1, cursor)
+  let label: string
+  let name: string
+  let end: number
+  if (text[cursor] === '[') {
+    const labelStart = cursor + 1
+    const close = text.slice(labelStart).search(/[\]\n]/)
+    if (close <= 0 || close > 1024 || text[labelStart + close] !== ']')
+      return undefined
+    label = text.slice(labelStart, labelStart + close)
+    const after = labelStart + close + 1
+    if (!text.startsWith('{name=', after))
+      return { kind, label, name: label, end: after, named: false }
+    const nameStart = after + '{name='.length
+    const nameEnd = text.slice(nameStart).search(/[}\n]/)
+    if (nameEnd <= 0 || nameEnd > 1024 || text[nameStart + nameEnd] !== '}')
+      return undefined
+    name = text.slice(nameStart, nameStart + nameEnd)
+    end = nameStart + nameEnd + 1
+  } else if (text.startsWith('{label=', cursor)) {
+    let at = cursor + '{label='.length
+    const labelPart = quoted(text.slice(at))
+    if (!labelPart) return undefined
+    label = labelPart[0]
+    at += labelPart[1]
+    let named = false
+    if (text.startsWith(' name=', at)) {
+      at += ' name='.length
+      const namePart = quoted(text.slice(at))
+      if (!namePart) return undefined
+      name = namePart[0]
+      at += namePart[1]
+      named = true
+    } else name = label
+    if (text[at] !== '}') return undefined
+    return { kind, label, name, end: at + 1, named }
+  } else return undefined
+  return { kind, label, name, end, named: true }
+}
+
+/**
+ * Every mention directive in `text`, with where it sits. Only Theorem's
+ * mention kinds count: another directive (`:tool[...]`) or text that only
+ * looks like one is left alone. A mention kind whose name does not decode is
+ * returned as unknown, never skipped; one with no name counts only when its
+ * label is itself a name that decodes, as Theorem reads it.
+ */
+export function parseDirectiveMentions(text: string): ParsedMention[] {
+  const found: ParsedMention[] = []
+  let at = 0
+  for (;;) {
+    const start = text.indexOf(':', at)
+    if (start < 0) break
+    const directive = directiveAt(text, start)
+    if (!directive || !DIRECTIVE_KINDS.has(directive.kind)) {
+      at = start + 1
+      continue
+    }
+    const resource = resourceFromDirective(directive.kind, directive.name)
+    // Without a name, the label is the name: it counts only when it names something.
+    if (!resource && !directive.named) {
+      at = start + 1
+      continue
+    }
+    const raw = text.slice(start, directive.end)
+    found.push({
+      token: resource ? encodeIdentity(resource) : raw,
+      label: directive.label,
+      decoded: resource
+        ? { known: true, resource }
+        : { known: false, kind: directive.kind, token: raw },
+      raw,
+      start,
+      end: directive.end,
+    })
+    at = directive.end
+  }
+  return found
+}
+
+/** Every `theorem-resource:` link in Markdown, the form mentions were written in before directives. */
+function parseLinkMentions(markdown: string): ParsedMention[] {
   const found: ParsedMention[] = []
   for (const match of markdown.matchAll(LINK)) {
     const [raw, label = '', token = ''] = match
@@ -147,10 +391,22 @@ export function parseMentions(markdown: string): ParsedMention[] {
   return found
 }
 
+/** Every mention in Markdown, directive or link, in order. Unknown kinds are returned, never skipped. */
+export function parseMentions(markdown: string): ParsedMention[] {
+  const links = parseLinkMentions(markdown)
+  const inLink = (at: number) =>
+    links.some((link) => at >= link.start && at < link.end)
+  const directives = parseDirectiveMentions(markdown).filter(
+    (one) => !inLink(one.start),
+  )
+  return [...links, ...directives].sort((a, b) => a.start - b.start)
+}
+
 /**
  * Writes mentions back for a save. A known mention is re-serialized from its
- * identity; an unknown or unavailable one keeps its raw text, so save never
- * drops a reference it could not render.
+ * identity, as the directive Theorem reads where its kind has one, so an
+ * older link becomes a directive; an unknown or unavailable one keeps its raw
+ * text, so save never drops a reference it could not render.
  */
 export function serializeMentions(markdown: string): string {
   let out = ''
@@ -193,13 +449,22 @@ export const MENTION_NODE_SPEC = {
     ] as const,
 }
 
-/** The Markdown text for the node's attrs, so a node of any kind serializes to a link that keeps its token. */
+/**
+ * The text for the node's attrs: the directive Theorem reads for a known
+ * kind that has one, otherwise a link that keeps the token verbatim.
+ */
 export const mentionNodeMarkdown = (attrs: {
   token: string
   label: string
 }) => {
-  const label = escapeLabel(attrs.label || 'Untitled')
-  return `[${label}](${MENTION_SCHEME}${attrs.token})`
+  const decoded = decodeIdentity(attrs.token)
+  const directive = decoded.known
+    ? mentionDirective(decoded.resource, attrs.label)
+    : undefined
+  return (
+    directive ??
+    `[${escapeLabel(attrs.label || 'Untitled')}](${MENTION_SCHEME}${attrs.token})`
+  )
 }
 
 /**

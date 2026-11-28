@@ -29,6 +29,7 @@ import { useDataModel } from '@/components/records/queries'
 import { create } from 'zustand'
 import {
   decodeIdentity,
+  directiveName,
   encodeIdentity,
   toContextReference,
 } from '@/lib/resources/mention'
@@ -173,23 +174,31 @@ export function matchRecords(
 }
 
 /**
- * A pick from a provider the registry holds. The directive's name is the
- * identity token, so the mention keeps exactly what it names whatever its
- * label says or whether the resource is still available.
+ * A pick from a provider the registry holds, written as the directive
+ * Theorem reads for its kind (`:work-item[Title]{name=work-item:wi_1}`,
+ * resource_api::mention_directive), so the mention keeps exactly what it
+ * names whatever its label says or whether the resource is still available.
+ * A kind with no directive (a file, an extension kind) carries the identity
+ * token under `resource`.
  */
-export const resourceMention = (hit: SearchHit): Mention => ({
-  id: encodeIdentity(hit.ref.resource),
-  type: 'resource',
-  label: hit.title,
-  metadata: {
-    icon: 'record',
-    kind: hit.typeLabel,
-    cite: 'resource',
-    token: encodeIdentity(hit.ref.resource),
-    objectType: hit.ref.resource.kind,
-    objectId: encodeIdentity(hit.ref.resource),
-  },
-})
+export const resourceMention = (hit: SearchHit): Mention => {
+  const token = encodeIdentity(hit.ref.resource)
+  const named = directiveName(hit.ref.resource)
+  return {
+    ...(named
+      ? { id: named.name, type: named.kind }
+      : { id: token, type: 'resource' }),
+    label: hit.title,
+    metadata: {
+      icon: 'record',
+      kind: hit.typeLabel,
+      cite: 'resource',
+      token,
+      objectType: hit.ref.resource.kind,
+      objectId: token,
+    },
+  }
+}
 
 /** These two have their own sources above; every other searchable provider is asked through the registry. */
 const OWN_SOURCES = new Set(['theorem.records', 'theorem.documents'])
