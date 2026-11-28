@@ -1,4 +1,3 @@
-// SOURCING: lib/theorem/organization (OrganizationRead: every thread's running state, and whether the read was complete) for threads; the terminal host's session listing and the conversation's side-chat list for the rest. Theorem serves no project-wide run list yet, so the inventory states what it covers instead of claiming all work (OW-02).
 import type { OrganizationRead } from '@/lib/theorem/organization'
 import type { ActivityEntry, Execution } from './projection'
 import { keyOf } from './projection'
@@ -10,6 +9,7 @@ export interface TerminalRow {
   label: string
   /** The host's own word: running, exited, and so on. */
   state?: string
+  agentInput?: string
   exitCode?: number | null
   /** The run that acted here last, where the page recorded one. */
   runId?: string
@@ -47,6 +47,55 @@ export interface Inventory {
   completeness: Completeness
 }
 
+export interface ProjectRunRow {
+  runId: string
+  projectId: string
+  threadId: string | null
+  parentRunId: string | null
+  label: string
+  status: string
+}
+
+function runExecution(status: string): Execution {
+  switch (status) {
+    case 'created':
+      return 'queued'
+    case 'closed':
+      return 'succeeded'
+    case 'failed':
+      return 'failed'
+    case 'cancelled':
+      return 'cancelled'
+    case 'running':
+    case 'agent_acting':
+    case 'validating':
+      return 'running'
+    case 'observed':
+    case 'resolved':
+    case 'profile_selected':
+    case 'domain_resolved':
+    case 'toolkit_compiled':
+    case 'toolpack_compiled':
+    case 'maps_loaded':
+    case 'context_planned':
+    case 'context_packed':
+    case 'context_compiled':
+    case 'context_injected':
+      return 'starting'
+    case 'needs_review':
+    case 'review_queued':
+      return 'waiting'
+    case 'outcome_recorded':
+    case 'learning_proposed':
+    case 'memory_patched':
+    case 'maps_updated':
+    case 'federation_signal_prepared':
+      return 'running'
+    default:
+      return 'unknown'
+  }
+}
+
 export interface InventoryInputs {
   /** The organization read, when it has loaded. */
   organization?: OrganizationRead
@@ -54,22 +103,19 @@ export interface InventoryInputs {
   terminals?: TerminalRow[]
   sideChats?: SideChatRow[]
   delegations?: DelegationRow[]
+  projectRuns?: { rows: ProjectRunRow[]; complete: boolean; stale: boolean }
   /** When these were read, in ms. */
   at: number
 }
 
-/**
- * The work a person can see now, from each owner's own listing. Threads come first in the
- * organization's order, then terminals, side chats and delegations in their owners' order;
- * nothing is ranked by time across sources (EV-01). The run list Theorem would serve
- * (OW-02) does not exist yet, so runs outside a thread's current run, such as earlier
- * attempts or other users' runs in a shared project, are named as a gap rather than
- * left out silently.
- */
+/** Each row uses the identity and observation from the owner that listed it. */
 export function buildInventory(inputs: InventoryInputs): Inventory {
-  const gaps: string[] = [
-    'Theorem serves no project-wide run list yet: only each thread’s current run is shown.',
-  ]
+  const gaps: string[] = []
+  if (!inputs.projectRuns) gaps.push('Project runs have not been listed.')
+  else if (inputs.projectRuns.stale)
+    gaps.push('Project run inventory could not refresh.')
+  else if (!inputs.projectRuns.complete)
+    gaps.push('Earlier pages of project runs are still loading.')
   const entries: ActivityEntry[] = []
   const entry = (
     e: Omit<
@@ -156,7 +202,11 @@ export function buildInventory(inputs: InventoryInputs): Inventory {
             ? 'The host lost this terminal'
             : !live && row.state
               ? `The host reports it ${row.state}`
-              : undefined
+              : row.agentInput === 'human'
+                ? 'Agent input stopped until hand-back'
+                : row.agentInput === 'agent'
+                  ? 'Agent input claimed'
+                  : undefined
     entries.push({
       ...entry({
         source: 'terminal',
@@ -200,6 +250,26 @@ export function buildInventory(inputs: InventoryInputs): Inventory {
     )
   }
 
+  const activeRuns = new Set(
+    entries.filter((e) => e.source === 'thread').map((e) => e.runId),
+  )
+  for (const run of inputs.projectRuns?.rows ?? []) {
+    if (!run.parentRunId && activeRuns.has(run.runId)) continue
+    entries.push({
+      ...entry({
+        source: run.parentRunId ? 'delegation' : 'run',
+        resource: run.runId,
+        ...(run.threadId ? { threadId: run.threadId } : {}),
+        label: shownText(run.label) || 'Theorem run',
+        execution: runExecution(run.status),
+        projectId: run.projectId,
+        projects: [run.projectId],
+        runId: run.runId,
+        ...(run.parentRunId ? { parentRunId: run.parentRunId } : {}),
+      }),
+      ...(inputs.projectRuns?.stale ? { observation: 'stale' as const } : {}),
+    })
+  }
   for (const run of inputs.delegations ?? [])
     entries.push(
       entry({
@@ -246,7 +316,10 @@ export function buildInventory(inputs: InventoryInputs): Inventory {
         ]
       : [e]
   })
-  return { entries: unique, completeness: { complete: false, gaps } }
+  return {
+    entries: unique,
+    completeness: { complete: gaps.length === 0, gaps },
+  }
 }
 
 /**

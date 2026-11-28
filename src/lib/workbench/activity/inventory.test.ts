@@ -98,6 +98,48 @@ describe('inventory', () => {
     expect(inv.entries[0]?.waiting).toEqual({ for: 'approval', ref: 'ap' })
   })
 
+  test('lists durable project runs and specialists without a workspace source', () => {
+    const inv = buildInventory({
+      at: 10,
+      projectRuns: {
+        complete: true,
+        stale: false,
+        rows: [
+          {
+            runId: 'lead',
+            projectId: 'p',
+            threadId: 't',
+            parentRunId: null,
+            label: 'Lead',
+            status: 'agent_acting',
+          },
+          {
+            runId: 'child',
+            projectId: 'p',
+            threadId: 't',
+            parentRunId: 'lead',
+            label: 'Specialist',
+            status: 'closed',
+          },
+        ],
+      },
+    })
+    expect(
+      inv.entries.map((entry) => [
+        entry.source,
+        entry.resource,
+        entry.execution,
+      ]),
+    ).toEqual([
+      ['run', 'lead', 'running'],
+      ['delegation', 'child', 'succeeded'],
+    ])
+    expect(inv.entries[1]?.parentRunId).toBe('lead')
+    expect(inv.completeness.gaps).not.toContain(
+      'Project runs have not been listed.',
+    )
+  })
+
   test('a lost terminal session is not shown as running or current', () => {
     const inv = buildInventory({
       at: 0,
@@ -114,7 +156,9 @@ describe('inventory', () => {
   test('it never claims to be complete, and names what it could not read', () => {
     const inv = buildInventory({ at: 0, organization: org([], false) })
     expect(inv.completeness.complete).toBe(false)
-    expect(inv.completeness.gaps.join(' ')).toContain('project-wide run list')
+    expect(inv.completeness.gaps.join(' ')).toContain(
+      'Project runs have not been listed',
+    )
     expect(inv.completeness.gaps.join(' ')).toContain('first page of threads')
     expect(inv.completeness.gaps.join(' ')).toContain('Terminal sessions')
   })

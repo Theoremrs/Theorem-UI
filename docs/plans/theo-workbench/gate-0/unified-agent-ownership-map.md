@@ -239,3 +239,34 @@ The inspected UI heads were #178, #179, #182 and #183. #176 is in main and #180 
 The first full Composer unit run exposed two citation tests that matched links outside their source entry. Both now scope the check to the rendered entry, and the full suite passed all 1,279 tests. Chromium interaction, continuity, runtime, composition, reflow and touch/rhythm checks passed. Hosted checks have not run on these local continuation branches. The acceptance ledger still records all 24 cases as `not_run` for their full required scenarios.
 
 The remaining release work starts at the owners. Move the page-local agent claim into the terminal registry's serialized input path and fence agent writes there by the binding epoch and acknowledged grant. The run owner must release that grant on terminal outcome, including when nobody is watching. Feed the mounted activity projection from authoritative project runs, delegation and terminal events before promoting the drawer's selected pane to an operational surface. The compact Ratatui component, conversation-bound recipients and drafts, memory admission before ranking and traversal, and durable artifact view identity remain open. The App retention policy and concurrent copy persistence also need their own acceptance evidence.
+
+
+## 10. Host terminal claims and project run inventory, 2026-11-27
+
+The PTY registry issues the agent grant for the exact terminal and binding
+epoch. The workbench keeps the acknowledged grant as a receipt. Agent writes
+carry that receipt and the original input ID to the host. The human views
+retain independent input and resize. A human key or paste revokes the agent
+grant until hand-back. The product relay ties requests to a durable run and
+the authenticated conversation project. The run owner sends settlement without
+a mounted browser, and a competing claim checks durable status if settlement
+delivery was missed.
+
+Activity reads the project run inventory independently of the active thread
+and the mounted workbench. A specialist inherits its parent conversation's
+access and project. The signed-in owner can also see their headless runs
+recorded against a product project. The cursor names an authorized row and
+the response declares scope and completeness. The current workspace's terminal
+owner is queried observationally, including when only a tab elsewhere has it
+open. Side-chat view state comes from the mounted conversation port.
+
+The host HTTP suite passed all four tests on the host claim change, including
+a real PTY, two human views, explicit release, stale-claim refusals and
+settlement without killing the shell. The workbench process suite passed 136
+tests and the focused frontend suite passed 302 tests. The WebAssembly build
+and generated wire test passed. Chromium showed a project lead, its specialist
+and an external terminal from fixture owner responses. Selection showed the
+human takeover state. These tests exercised the boundaries individually.
+The checked-in ledger retains the full-case live criteria for UAE-AC-02,
+UAE-AC-06 and UAE-AC-07. The frontend still labels the scope of terminal and
+side-chat observations in All work.

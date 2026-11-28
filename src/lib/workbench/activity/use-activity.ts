@@ -1,9 +1,17 @@
 // SOURCING: @tanstack/react-query through lib/theorem/organization (useOrganization: every thread's running state) and React's useSyncExternalStore over the workspace's lent owners (./sources). The inventory and arrangement rules are ./inventory and ./arrangement.
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { workspaceIdOf } from '@/components/ide/follow'
+import { theoremJson } from '@/lib/theorem/passthrough'
 import { useOrganization } from '@/lib/theorem/organization'
 import { useActivityView } from './arrangement'
 import { buildInventory } from './inventory'
-import type { Completeness, SideChatRow, TerminalRow } from './inventory'
+import type {
+  Completeness,
+  ProjectRunRow,
+  SideChatRow,
+  TerminalRow,
+} from './inventory'
 import { activitySource, activitySources } from './sources'
 import type { ActivitySource } from './sources'
 import type { ActivitySource as EntrySource } from './projection'
@@ -11,10 +19,32 @@ import type { ActivitySource as EntrySource } from './projection'
 /** How often an open view asks the workspace's owners again. Observational: nothing is attached or resized. */
 export const LIST_INTERVAL_MS = 4_000
 
+export async function readProjectRuns(projectId?: string) {
+  const rows = new Map<string, ProjectRunRow>()
+  const params = new URLSearchParams()
+  if (projectId) params.set('projectId', projectId)
+  let after: string | null = null
+  do {
+    if (after) params.set('after', after)
+    const page = await theoremJson<{
+      runs: ProjectRunRow[]
+      nextCursor: string | null
+      complete: boolean
+    }>(`/api/chat/v1/project-runs?${params}`)
+    for (const run of page.runs) rows.set(run.runId, run)
+    if (!page.nextCursor)
+      return { rows: [...rows.values()], complete: page.complete }
+    if (after === page.nextCursor)
+      throw new Error('Project run cursor did not advance.')
+    after = page.nextCursor
+  } while (after)
+  return { rows: [...rows.values()], complete: false }
+}
+
 /**
  * The work the activity view shows for a project: the owners' listings, arranged in their stable
- * order. Terminals and side chats are listed only while the view is open, and only from a workspace
- * that is mounted for this project.
+ * order. Project runs and registered terminals are readable with no workbench
+ * mounted. Side-chat view state comes from the mounted workspace.
  */
 export function useActivity(projectId: string) {
   const open = useActivityView((s) => s.open)
@@ -22,12 +52,50 @@ export function useActivity(projectId: string) {
   const arranged = useActivityView((s) => s.arranged)
   const sync = useActivityView((s) => s.sync)
   const { data: organization, dataUpdatedAt } = useOrganization()
+  const inventoryProject = scope === 'all' ? undefined : projectId
+  const projectRuns = useQuery({
+    queryKey: ['workbench', 'project-runs', inventoryProject ?? null],
+    queryFn: () => readProjectRuns(inventoryProject),
+    enabled: open,
+    refetchInterval: open ? LIST_INTERVAL_MS : false,
+  })
   useSyncExternalStore(
     activitySources.subscribe,
     activitySources.version,
     activitySources.version,
   )
   const source = activitySource(projectId)
+  const ownerTerminals = useQuery({
+    queryKey: ['workbench', 'terminal-inventory', projectId],
+    queryFn: async () => {
+      const workspace = workspaceIdOf(projectId)
+      const listed = await theoremJson<{
+        sessions: {
+          session: string
+          name?: string
+          backend: string
+          state: string
+          agent_input?: string
+        }[]
+        adoption: { state: string }
+      }>(
+        `/api/environment/v1/workspaces/${encodeURIComponent(workspace)}/terminals`,
+      )
+      return {
+        rows: listed.sessions.map((row) => ({
+          workspace,
+          session: row.session,
+          label:
+            row.name ?? (row.backend === 'herdr' ? 'Herdr terminal' : 'Shell'),
+          state: row.state,
+          agentInput: row.agent_input,
+        })),
+        complete: listed.adoption.state === 'settled',
+      }
+    },
+    enabled: open && !source && Boolean(projectId),
+    refetchInterval: open && !source ? LIST_INTERVAL_MS : false,
+  })
   // What the lent owners last listed, kept with the source it came from: a closed view, or another
   // project's source, reads as unlisted without resetting state in the effect.
   const [listing, setListing] = useState<{
@@ -67,9 +135,18 @@ export function useActivity(projectId: string) {
   }, [open, source])
 
   const current = open && listing?.source === source ? listing : undefined
-  const terminals = current?.terminals
+  const terminals =
+    current?.terminals ??
+    (open && !source ? ownerTerminals.data?.rows : undefined)
+  const terminalReadComplete = source
+    ? Boolean(current?.terminals)
+    : ownerTerminals.data?.complete === true && !ownerTerminals.isError
   const sideChats = current?.sideChats
-  const at = current?.at ?? dataUpdatedAt
+  const at = Math.max(
+    current?.at ?? dataUpdatedAt,
+    projectRuns.dataUpdatedAt,
+    ownerTerminals.dataUpdatedAt,
+  )
 
   const inventory = useMemo(
     () =>
@@ -77,19 +154,39 @@ export function useActivity(projectId: string) {
         ...(organization ? { organization } : {}),
         ...(terminals ? { terminals } : {}),
         ...(sideChats ? { sideChats } : {}),
+        ...(projectRuns.data
+          ? { projectRuns: { ...projectRuns.data, stale: projectRuns.isError } }
+          : {}),
         at,
       }),
-    [organization, terminals, sideChats, at],
+    [
+      organization,
+      terminals,
+      sideChats,
+      at,
+      projectRuns.data,
+      projectRuns.isError,
+    ],
   )
 
   // The owners this read heard from: only they can say their work left.
   const read = useMemo(() => {
     const sources = new Set<EntrySource>()
     if (organization) sources.add('thread')
-    if (terminals) sources.add('terminal')
+    if (terminalReadComplete) sources.add('terminal')
     if (sideChats) sources.add('sideChat')
+    if (projectRuns.data?.complete && !projectRuns.isError) {
+      sources.add('run')
+      sources.add('delegation')
+    }
     return sources
-  }, [organization, terminals, sideChats])
+  }, [
+    organization,
+    terminalReadComplete,
+    sideChats,
+    projectRuns.data,
+    projectRuns.isError,
+  ])
 
   useEffect(() => {
     sync(inventory.entries, projectId, read)
@@ -98,12 +195,13 @@ export function useActivity(projectId: string) {
   const completeness: Completeness = useMemo(() => {
     const gaps = [...inventory.completeness.gaps]
     if (!source)
-      gaps.push(
-        'The workspace is not open here, so its terminals and side chats are not listed.',
-      )
-    gaps.push('Delegated specialist runs are not listed in this view yet.')
-    return { complete: false, gaps }
-  }, [inventory, source])
+      gaps.push('Side-chat views are listed when the workspace is open here.')
+    if (terminals && !terminalReadComplete)
+      gaps.push('The terminal host has not confirmed a complete listing.')
+    if (scope === 'all')
+      gaps.push('Terminal and side-chat listings cover the selected project.')
+    return { complete: gaps.length === 0, gaps }
+  }, [inventory, source, terminals, terminalReadComplete, scope])
 
   return {
     arranged:

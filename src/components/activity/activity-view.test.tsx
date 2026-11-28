@@ -52,6 +52,7 @@ function Harness() {
 
 let calls: Array<{ url: string; method: string }> = []
 let restoreFetch: (() => void) | undefined
+let originalUrl: string
 let client: QueryClient
 
 async function mount(threads: ThreadEntry[]) {
@@ -80,6 +81,8 @@ const row = (container: HTMLElement, key: string) =>
   container.querySelector<HTMLButtonElement>(`[data-activity-row="${key}"]`)
 
 beforeEach(() => {
+  originalUrl = window.location.href
+  window.location.href = 'https://theorem.test/'
   calls = []
   useActivityView.setState({
     open: false,
@@ -104,6 +107,7 @@ beforeEach(() => {
 afterEach(() => {
   restoreFetch?.()
   cleanup()
+  window.location.href = originalUrl
 })
 
 test('a click selects without navigating; Open work reveals the thread and starts nothing', async () => {
@@ -171,7 +175,9 @@ test('Open work asks the owner to reveal the exact terminal, even with duplicate
   try {
     const { container, router } = await mount([])
     act(() => useActivityView.getState().openView({ origin: null }))
-    const second = await waitFor(() => row(container, 'terminal:workspace/second'))
+    const second = await waitFor(() =>
+      row(container, 'terminal:workspace/second'),
+    )
     const open = second.parentElement!.querySelector<HTMLButtonElement>(
       '[aria-label="Open work: Shell"]',
     )!
@@ -208,7 +214,9 @@ test('a late response from the previous Open work request cannot reveal the work
     act(() => useActivityView.getState().openView({ origin: null }))
     for (const session of ['first', 'second']) {
       const button = await waitFor(() =>
-        container.querySelector<HTMLButtonElement>(`[aria-label="Open work: ${session}"]`),
+        container.querySelector<HTMLButtonElement>(
+          `[aria-label="Open work: ${session}"]`,
+        ),
       )
       await act(async () => button.click())
     }
@@ -223,11 +231,13 @@ test('a late response from the previous Open work request cannot reveal the work
 test('Open work restores a detached side chat by its stored thread', async () => {
   const revealed: string[] = []
   const unregister = registerActivitySource('p', {
-    sideChats: () => [{
-      conversationId: 'side-view-id',
-      threadId: 'stored-side-thread',
-      detached: true,
-    }],
+    sideChats: () => [
+      {
+        conversationId: 'side-view-id',
+        threadId: 'stored-side-thread',
+        detached: true,
+      },
+    ],
     revealSideChat: async (resource: string) => {
       revealed.push(resource)
       return true
@@ -236,7 +246,9 @@ test('Open work restores a detached side chat by its stored thread', async () =>
   try {
     const { container, router } = await mount([])
     act(() => useActivityView.getState().openView({ origin: null }))
-    const side = await waitFor(() => row(container, 'sideChat:stored-side-thread'))
+    const side = await waitFor(() =>
+      row(container, 'sideChat:stored-side-thread'),
+    )
     const open = side.parentElement!.querySelector<HTMLButtonElement>(
       '[aria-label="Open work: Side chat"]',
     )!
@@ -251,7 +263,13 @@ test('Open work restores a detached side chat by its stored thread', async () =>
 test('compact status reports waiting without adding an approval counter', async () => {
   const waiting = thread('waiting')
   waiting.attention.reasons = [
-    { kind: 'approval', runId: 'run-waiting', approvalId: 'approval', toolName: 'tool', atMs: 1 },
+    {
+      kind: 'approval',
+      runId: 'run-waiting',
+      approvalId: 'approval',
+      toolName: 'tool',
+      atMs: 1,
+    },
   ]
   const { container } = await mount([thread('working'), waiting])
   const preview = await waitFor(() =>
@@ -399,13 +417,74 @@ test('the compact preview counts work; its header opens the drawer on that run',
   expect(router.state.location.pathname).toBe('/')
 })
 
+test('an unmounted workspace lists a project run, its specialist and a host terminal', async () => {
+  const fetch = spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    const url = input instanceof Request ? input.url : String(input)
+    if (url.includes('/project-runs?'))
+      return Response.json({
+        complete: true,
+        nextCursor: null,
+        runs: [
+          {
+            runId: 'lead',
+            projectId: 'p',
+            threadId: 't',
+            label: 'Lead run',
+            status: 'agent_acting',
+          },
+          {
+            runId: 'child',
+            projectId: 'p',
+            threadId: 't',
+            parentRunId: 'lead',
+            label: 'Specialist',
+            status: 'closed',
+          },
+        ],
+      })
+    if (url.endsWith('/terminals'))
+      return Response.json({
+        adoption: { state: 'settled' },
+        sessions: [
+          {
+            session: 'exact',
+            backend: 'herdr',
+            name: 'External terminal',
+            state: 'running',
+          },
+        ],
+      })
+    return new Response(null, { status: 404 })
+  })
+  const { container } = await mount([])
+  act(() => useActivityView.getState().openView({ origin: null }))
+  await waitFor(
+    () =>
+      client.getQueryState(['workbench', 'project-runs', 'p'])?.status !==
+      'pending',
+  )
+  expect(
+    client.getQueryState(['workbench', 'project-runs', 'p'])?.error,
+  ).toBeNull()
+  await waitFor(() => row(container, 'run:lead'))
+  await waitFor(() => row(container, 'delegation:child'))
+  await waitFor(() => row(container, 'terminal:p/exact'))
+  expect(
+    fetch.mock.calls.every(
+      ([, init]) => !init?.method || init.method === 'GET',
+    ),
+  ).toBe(true)
+})
+
 test('the view says what it cannot see', async () => {
   const { container } = await mount([thread('a')])
   act(() => useActivityView.getState().openView({ origin: null }))
   await waitFor(() => region(container))
   const text = region(container)!.textContent
-  expect(text).toContain('Theorem serves no project-wide run list yet')
-  expect(text).toContain('The workspace is not open here')
+  expect(text).toContain('Project runs have not been listed')
+  expect(text).toContain(
+    'Side-chat views are listed when the workspace is open here',
+  )
 })
 
 test('work that finishes under focus keeps its row and the preview until focus leaves', async () => {

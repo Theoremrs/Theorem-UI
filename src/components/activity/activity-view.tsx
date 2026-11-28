@@ -122,6 +122,7 @@ function ToneMark({
 
 const sourceWord: Record<ActivityEntry['source'], string> = {
   thread: 'Thread',
+  run: 'Theorem run',
   terminal: 'Terminal',
   sideChat: 'Side chat',
   delegation: 'Delegated run',
@@ -216,7 +217,8 @@ function useOpenWork(projectId: string, source: ActivitySource | undefined) {
     const request = new AbortController()
     pending.current = request
     setNotice(undefined)
-    if (entry.source === 'thread') {
+    const thread = entry.source === 'thread' ? entry.resource : entry.threadId
+    if (thread) {
       // A thread filed in the project shown now opens there; only one from elsewhere moves the
       // shell. The chat route opens a thread in the project asked for, so say which.
       const shell = useShell.getState()
@@ -224,11 +226,11 @@ function useOpenWork(projectId: string, source: ActivitySource | undefined) {
         entry.projectId && !entry.projects?.includes(projectId)
           ? entry.projectId
           : projectId
-      shell.askProject({ threadId: entry.resource, projectId: target })
+      shell.askProject({ threadId: thread, projectId: target })
       if (target !== projectId) shell.setProjectId(target)
       await navigate({
         to: '/c/$threadId',
-        params: { threadId: entry.resource },
+        params: { threadId: thread },
       })
       return
     }

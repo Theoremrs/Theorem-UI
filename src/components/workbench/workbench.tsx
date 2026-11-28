@@ -643,6 +643,7 @@ export function Workbench({
               session: row.session,
               label: row.name || row.command || `Terminal ${row.session}`,
               state: row.state,
+              agentInput: row.agent_input,
               exitCode: row.exit_code ?? null,
             }))
           },

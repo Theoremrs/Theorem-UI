@@ -1,7 +1,7 @@
 // SOURCING: none upstream models a project activity read model; the rules are the unified agent spec's EV-01..04 and ST-01..03 (docs/plans/theo-workbench/SPEC-UNIFIED-AGENT-EXPERIENCE-1.0.md §7). Pure logic: each owner (harness runs, terminal host, conversation port) keeps its authority and feeds events here.
 
 /** Where a piece of work lives, by its owner. A raw terminal is not an agent (ID-01). */
-export type ActivitySource = 'thread' | 'delegation' | 'terminal' | 'sideChat'
+export type ActivitySource = 'thread' | 'run' | 'delegation' | 'terminal' | 'sideChat'
 
 /** What the owner says the work is doing; `unknown` when it has not said. */
 export type Execution =
@@ -46,6 +46,8 @@ export interface ActivityEntry {
   projectId?: string
   /** Every project a thread is filed in, so a project's scope can include it. */
   projects?: string[]
+  /** The conversation that owns this run, if it has one. */
+  threadId?: string
   /** The run that acted here last, as the owner recorded it. */
   runId?: string
   parentRunId?: string
