@@ -195,15 +195,16 @@ function describedBy(html: string): string | undefined {
 }
 
 /**
- * The inline preview: the pinned revision drawn live while it is on screen,
- * its last poster when it is not. It cannot be operated here; Interact or
- * Open hand it a live session.
+ * The current App may draw an inline preview while it is on screen. A saved
+ * revision uses its existing poster or description without starting a frame.
  */
 export function AppPreview({
   artifact,
+  latest,
   children,
 }: {
   artifact: TheoremArtifact
+  latest: boolean
   children?: ReactNode
 }) {
   const [ref, onScreen] = useOnScreen<HTMLDivElement>()
@@ -215,6 +216,12 @@ export function AppPreview({
       </p>
     )
   const description = describedBy(artifact.content) ?? artifact.fallbackText
+  if (!latest && !poster)
+    return (
+      <p className="p-4 text-sm text-ink-muted">
+        {description || artifact.title}
+      </p>
+    )
   return (
     <div
       ref={ref}
@@ -226,7 +233,7 @@ export function AppPreview({
         '[mask-image:linear-gradient(to_bottom,black_85%,transparent)]',
       )}
     >
-      {onScreen ? (
+      {latest && onScreen ? (
         <PinnedAppFrame artifact={artifact} interactive={false} />
       ) : poster ? (
         <div className="h-112">

@@ -256,7 +256,7 @@ test('a published revision refreshes the App in its answer, a stale editor save 
   }
 }, 30_000)
 
-test('an older revision opens its pinned source, labeled, while the answer keeps the one live runtime', async () => {
+test('an older revision opens as source and runs only on request while the answer keeps its runtime', async () => {
   const originalUrl = window.location.href
   window.location.href = 'https://theorem.test/'
   const store = await appDocumentFixture()
@@ -283,6 +283,14 @@ test('an older revision opens its pinned source, labeled, while the answer keeps
       dock.querySelector<HTMLElement>('[data-slot="app-revision"]'),
     )
     expect(revision.textContent).toContain('Saved revision 1')
+    expect(revision.querySelector('pre')?.textContent).toBe(
+      '<p>Original revision</p>',
+    )
+    expect(revision.querySelector('iframe')).toBeNull()
+    expect(compile?.mock.calls.map((call) => call[0])).not.toContain(
+      '<p>Original revision</p>',
+    )
+    await click(buttonNamed(revision, 'Run this revision')!)
     expect(revision.textContent).toContain('not saved')
     const frame = await waitFor(() => revision.querySelector('iframe'), 10_000)
     expect(frame.getAttribute('sandbox')).toBe(BLOCK_SANDBOX)
@@ -338,6 +346,7 @@ test("an older revision's frame keeps the page's look as it changes", async () =
     const revision = await waitFor(() =>
       dock.querySelector('[data-slot="app-revision"]'),
     )
+    await click(buttonNamed(revision, 'Run this revision')!)
     const frame = await waitFor(() => revision.querySelector('iframe'), 10_000)
     expect(followed).toContain(frame)
   } finally {

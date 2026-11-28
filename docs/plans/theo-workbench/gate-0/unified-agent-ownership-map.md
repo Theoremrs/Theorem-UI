@@ -410,3 +410,10 @@ the person chooses **Show current revision**. The regression reproduced the
 wrong rendered artifact, then passed alongside the focused view and runtime
 checks. This addresses the missing-revision behavior for UAE-AC-15. Its full
 browser scenario remains open.
+
+Saved HTML App revisions now show source before an explicit **Run this
+revision** action. The action starts an isolated, read-only preview of the
+pinned source. Existing posters remain available to historical previews
+without running their source. Tests verify that opening history leaves the
+current App's one live runtime intact and starts the saved App only when
+asked. This covers the HTML App viewer behavior in AR-06.

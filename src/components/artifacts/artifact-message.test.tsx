@@ -139,6 +139,10 @@ test('an older answer opens the existing latest App without creating another mut
       '[data-slot="inline-artifact"][data-part-id="app-part-1"]',
     )!
     const liveFrame = await waitFor(() => current.querySelector('iframe'), 10_000)
+    expect(previous.querySelector('pre')?.textContent).toBe(ORIGINAL)
+    expect(previous.querySelector('iframe')).toBeNull()
+    expect(container.querySelectorAll('iframe')).toHaveLength(1)
+    await click(buttonNamed(previous, 'Run this revision')!)
     const pinnedFrame = await waitFor(() => previous.querySelector('iframe'), 10_000)
     const liveControls = () =>
       [...container.querySelectorAll('button')].filter(

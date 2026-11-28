@@ -242,8 +242,8 @@ const AppRuntime: FC<{ runtime: RuntimeRecord }> = ({ runtime }) => {
 
 mountRuntimes({ 'theorem-app': { Runtime: AppRuntime } })
 
-const AppPreviewArtifact: FC<RendererProps> = ({ artifact }) => (
-  <AppPreview artifact={artifact} />
+const AppPreviewArtifact: FC<RendererProps> = ({ artifact, latest }) => (
+  <AppPreview artifact={artifact} latest={latest} />
 )
 
 const ObservableArtifact: FC<RendererProps> = ({ artifact }) =>
