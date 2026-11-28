@@ -214,7 +214,7 @@ Backend: Theoremrs/Theorem, branch `claude/unified-agent-portability`, stacked o
 | --- | --- | --- |
 | Several agents | `OrganizationSettings.multiple_agents` (off by default). With it on, `OrganizationDefinition.agents` holds further agents, each with its own profile, knowledge binding and lineage; the existing fields stay the primary agent. Roles, tools, models and policy stay the organization's. Turning the setting off with further agents present is refused. A send may name `agent`; the turn is seated on that agent's profile and memory, and an unknown agent is refused. Here: the Agents dialog (command palette) lists, adds, edits and removes agents, and "Talk to" makes the composer send as one; the identity chip then names it. | Agents share the organization's roles; per-agent roles are not modelled. |
 | Working preferences | A seated turn's front role context carries the agent's profile layer: name, description, characteristics and working preferences, marked as manner only, never authority. | Instruction references are saved but not resolved into the prompt. |
-| Memory scope (DB-04) | The `agent_scope` metadata key carries a memory's agent; unscoped memories belong to the primary. Writes, lists, recall in the personal context and the context bridge, and export filter by scope. | Code mode recall and memory writes from MCP tools are not agent-seated yet. |
+| Memory scope (DB-04) | The `agent_scope` metadata key carries a memory's agent; unscoped memories belong to the primary. Writes, lists, recall in the personal context and the context bridge, and export filter by scope. | Section 14 records the later native tool and code-mode scope wiring. |
 | Knowledge binding (DB-03) | Each agent binds a provider: explicit, else the host-supplied one (`THEOREM_HOST_KNOWLEDGE_PROVIDER`), else `rustyred.embedded`. A failed explicit binding is kept, shown in the dialog, and refuses that agent's turns (`chat_agent_knowledge_unavailable`) rather than falling back. | Only shipped providers resolve; a host provider is named by configuration, not registered at run time. |
 | Template and selected memory (PT-01 to PT-04) | `theorem.agent-package`: a content hash, the mode, the agent's identity, profile and lineage, role and model requirements, knowledge binding, and dependencies. Selected memories carry their links as optional dependencies. An import check reports what the host is missing; an import is always a copy with a new id and the source in its lineage, and is rolled back if its memories cannot be written. A tampered or foreign package is refused. Here: export downloads a template or ticked memories; import reads a file, shows the check, then imports. | Checkpoint packages are refused. A model the host cannot route is reported and does not block. |
 | Second provider and evaluation (DB-05, 11.3) | `theorem.lexical` beside `rustyred.embedded`, each declaring its retrieval features. An evaluation copies the agent's memories into one fixed snapshot, runs each candidate in its own store, and reports recall, time, the snapshot hash and differences, with the source memory and organization revision checked unchanged. Here: "Try another knowledge provider" compares and shows the result. | An evaluation is storage only; it does not adopt the winner. |
@@ -399,3 +399,14 @@ The recorded browser and provider scenarios for UAE-AC-05 and UAE-AC-22
 remain open. They require a signed-in stack with concurrent runs, recipient
 and focus observation during background output, and an injected provider
 failure. The Sprite link stall described above still blocks that stack run.
+
+
+## 15. Fixed artifact revisions, 2026-11-28
+
+The artifact panel previously clamped a missing revision index to the first
+available entry, so a fixed view opened the wrong revision. It now shows an
+unavailable state, retains the pin, and switches to the current revision when
+the person chooses **Show current revision**. The regression reproduced the
+wrong rendered artifact, then passed alongside the focused view and runtime
+checks. This addresses the missing-revision behavior for UAE-AC-15. Its full
+browser scenario remains open.

@@ -87,11 +87,42 @@ export function ArtifactPanel({
     return () => cancelAnimationFrame(frame)
   }, [artifactId])
 
-  const versions = given ?? artifacts.get(artifactId)
-  if (!versions?.length) return null
-  const index = selectedArtifactIndex(versions, revision)
-  const newest = versions[versions.length - 1]
-  const artifact = versions[index] ?? newest
+  const versions = given ?? artifacts.get(artifactId) ?? []
+  const index =
+    revision === undefined
+      ? versions.length - 1
+      : versions.findIndex((entry) => entry.revision === revision)
+
+  if (revision !== undefined && index < 0) {
+    return (
+      <section
+        aria-label="Artifact revision"
+        className={cn(
+          'flex h-full flex-col items-center justify-center gap-3 bg-artifact px-6 text-center text-sm text-ink-muted',
+          className,
+        )}
+      >
+        <p role="status">This revision is unavailable.</p>
+        <div className="flex flex-wrap justify-center gap-2">
+          {versions.length > 0 && (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => select(artifactId, undefined)}
+            >
+              Show current revision
+            </Button>
+          )}
+          <Button variant="ghost" size="sm" onClick={onClose}>
+            Close
+          </Button>
+        </div>
+      </section>
+    )
+  }
+
+  const newest = versions.at(-1)
+  const artifact = versions[index]
   if (!artifact || !newest) return null
   const latest = artifact === newest
   // A live interactive artifact has one runtime. With the runtime host
@@ -315,17 +346,5 @@ function ArtifactPanelHeader({
         <Icon.X className="size-4" />
       </Button>
     </header>
-  )
-}
-
-function selectedArtifactIndex(
-  versions: readonly TheoremArtifact[],
-  revision?: string,
-) {
-  return Math.max(
-    0,
-    revision === undefined
-      ? versions.length - 1
-      : versions.findIndex((v) => v.revision === revision),
   )
 }

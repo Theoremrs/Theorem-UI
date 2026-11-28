@@ -13,6 +13,7 @@ import { cleanup, render } from '../../../test/workspace'
 import { SCENE_CONTRACT, SCENE_PART } from '@/components/chat/scene-model'
 import { useComposerReferences } from '@/components/chat/composer-references'
 import { messageIdOf, readSceneArtifact } from './artifact-model'
+import { useArtifactView } from './artifact-view'
 import type { TheoremArtifact } from './artifact-model'
 
 void mock.module('@/components/icons', () => ({
@@ -75,6 +76,7 @@ afterAll(() => {
 afterEach(() => {
   cleanup()
   useComposerReferences.setState({ references: [] })
+  useArtifactView.getState().reset()
 })
 
 const sentTurns: unknown[] = []
@@ -145,6 +147,23 @@ test('the reply that carries a revision is found by the artifact it reads to', (
       revision: 'a'.repeat(64),
     }),
   ).toBeUndefined()
+})
+
+test('an unavailable pinned revision never displays another revision', async () => {
+  const revision = 'c'.repeat(64)
+  useArtifactView.getState().select('scene:cpu', revision)
+  const { container } = await render(<Dock />)
+  expect(container.textContent).toContain('This revision is unavailable')
+  expect(container.querySelector('iframe')).toBeNull()
+  expect(useArtifactView.getState().views['scene:cpu']?.revision).toBe(revision)
+
+  const current = [...container.querySelectorAll('button')].find(
+    (button) => button.textContent === 'Show current revision',
+  )
+  expect(current).toBeDefined()
+  await act(() => current!.click())
+  expect(container.querySelector('iframe')).not.toBeNull()
+  expect(useArtifactView.getState().views['scene:cpu']?.follow).toBe(true)
 })
 
 test('a scene in the panel keeps Ask, referring to the reply that carries it', async () => {

@@ -2483,9 +2483,9 @@
       "procedure": "Commit a new revision while an old view is selected.",
       "required_observations": "Keep the old view fixed; distinguish panel retention from revision selection; deliberately compare and follow current work.",
       "status": "not_run",
-      "blocker": "No per-view revision or presentation state yet; ownership map 3.",
+      "blocker": "A pinned revision has a browser panel state. Requires observing a concurrent commit, comparison and explicit follow in the product.",
       "evidence": [],
-      "progress": "Gate 3: a chosen revision is a separate choice from following (artifact-view.ts) and stays fixed while newer revisions arrive, with a quiet Newer version action. Store tests only; not run live."
+      "progress": "Gate 3: a chosen revision is a separate choice from following (artifact-view.ts) and stays fixed while newer revisions arrive, with a quiet Newer version action. If the exact revision is missing, the panel shows an unavailable state and waits for an explicit choice before following current. Component tests passed. The full browser case remains open."
     },
     {
       "id": "UAE-AC-16",
