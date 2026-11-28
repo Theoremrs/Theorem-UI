@@ -418,7 +418,9 @@ test('the compact preview counts work; its header opens the drawer on that run',
 })
 
 test('an unmounted workspace lists a project run, its specialist and a host terminal', async () => {
-  const fetch = spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+  const fetch = spyOn(globalThis, 'fetch').mockImplementation((async (
+    input: RequestInfo | URL,
+  ) => {
     const url = input instanceof Request ? input.url : String(input)
     if (url.includes('/project-runs?'))
       return Response.json({
@@ -455,7 +457,7 @@ test('an unmounted workspace lists a project run, its specialist and a host term
         ],
       })
     return new Response(null, { status: 404 })
-  })
+  }) as unknown as typeof fetch)
   const { container } = await mount([])
   act(() => useActivityView.getState().openView({ origin: null }))
   await waitFor(
