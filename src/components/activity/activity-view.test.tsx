@@ -418,7 +418,7 @@ test('the compact preview counts work; its header opens the drawer on that run',
 })
 
 test('an unmounted workspace lists a project run, its specialist and a host terminal', async () => {
-  const fetch = spyOn(globalThis, 'fetch').mockImplementation((async (
+  const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (
     input: RequestInfo | URL,
   ) => {
     const url = input instanceof Request ? input.url : String(input)
@@ -472,7 +472,7 @@ test('an unmounted workspace lists a project run, its specialist and a host term
   await waitFor(() => row(container, 'delegation:child'))
   await waitFor(() => row(container, 'terminal:p/exact'))
   expect(
-    fetch.mock.calls.every(
+    fetchSpy.mock.calls.every(
       ([, init]) => !init?.method || init.method === 'GET',
     ),
   ).toBe(true)

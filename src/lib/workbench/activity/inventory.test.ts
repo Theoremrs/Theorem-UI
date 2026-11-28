@@ -140,6 +140,34 @@ describe('inventory', () => {
     )
   })
 
+  test('keeps one row for a thread’s current run and lists its earlier attempts', () => {
+    const current = {
+      runId: 'current',
+      projectId: 'p',
+      threadId: 'a',
+      parentRunId: null,
+      label: 'Current assignment',
+      status: 'agent_acting',
+    }
+    const inv = buildInventory({
+      at: 10,
+      organization: org([
+        thread('a', { reasons: [], running: true, runId: current.runId }),
+      ]),
+      projectRuns: {
+        complete: true,
+        stale: false,
+        rows: [current, { ...current, runId: 'earlier', status: 'closed' }],
+      },
+    })
+    expect(
+      inv.entries.map((entry) => [entry.source, entry.resource, entry.runId]),
+    ).toEqual([
+      ['thread', 'a', 'current'],
+      ['run', 'earlier', 'earlier'],
+    ])
+  })
+
   test('a lost terminal session is not shown as running or current', () => {
     const inv = buildInventory({
       at: 0,

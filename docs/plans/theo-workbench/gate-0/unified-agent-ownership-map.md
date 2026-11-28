@@ -263,9 +263,10 @@ open. Side-chat view state comes from the mounted conversation port.
 The host HTTP suite passed all four tests on the host claim change, including
 a real PTY, two human views, explicit release, stale-claim refusals and
 settlement without killing the shell. The workbench process suite passed 136
-tests and the focused frontend suite passed 302 tests. The WebAssembly build
+tests and the focused frontend suite passed 303 tests. The WebAssembly build
 and generated wire test passed. Chromium showed a project lead, its specialist
-and an external terminal from fixture owner responses. Selection showed the
+and an external terminal from fixture owner responses. Both tested mutations
+of the current-run deduplication predicate were caught. Selection showed the
 human takeover state. These tests exercised the boundaries individually.
 The checked-in ledger retains the full-case live criteria for UAE-AC-02,
 UAE-AC-06 and UAE-AC-07. The frontend still labels the scope of terminal and
