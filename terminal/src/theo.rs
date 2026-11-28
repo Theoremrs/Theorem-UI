@@ -147,6 +147,15 @@ fn run_words(owner: &Owner) -> String {
 
 // ---- the owner's snapshot ---------------------------------------------------------------
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Recipient {
+    name: String,
+    draft_key: String,
+    previous_draft_key: Option<String>,
+    available: bool,
+}
+
 /// The conversation owner's snapshot (`src/lib/workbench/conversation/
 /// conversation.ts`, `ConversationSnapshot`), read as far as the panel draws and
 /// acts on it. A field the owner does not send reads as empty.
@@ -154,6 +163,7 @@ fn run_words(owner: &Owner) -> String {
 #[serde(rename_all = "camelCase", default)]
 struct Owner {
     conversation_id: String,
+    recipient: Option<Recipient>,
     loading: bool,
     messages: Vec<OwnerMessage>,
     run: OwnerRun,
@@ -808,6 +818,7 @@ struct Pending {
     state: PendingState,
     /// The draft that went, so a refusal can put it back whole.
     draft: Option<Draft>,
+    draft_key: Option<String>,
     /// The message the draft was an edit of.
     editing: Option<String>,
 }
@@ -998,6 +1009,8 @@ pub(crate) struct TheoPanel {
     area: Cell<Rect>,
     focused: Cell<bool>,
     composer: RefCell<Composer>,
+    draft_key: Option<String>,
+    drafts: BTreeMap<String, Draft>,
     /// Where the composer was last drawn, in frame cells.
     composer_area: Cell<Rect>,
     /// Whether the delegation list has the keys (Up and Down choose, Enter
@@ -1098,6 +1111,8 @@ impl TheoPanel {
             area: Cell::new(Rect::default()),
             focused: Cell::new(false),
             composer: RefCell::new(composer),
+            draft_key: state["draftKey"].as_str().map(str::to_owned),
+            drafts: BTreeMap::new(),
             composer_area: Cell::new(Rect::default()),
             in_list: false,
             picked: 0,
@@ -1165,6 +1180,11 @@ impl TheoPanel {
         self.project = project.to_owned();
         self.thread = thread.to_owned();
         self.revision = Some(revision);
+        self.switch_draft(owner.recipient.as_ref());
+        if let Some(recipient) = &owner.recipient {
+            let label = format!("Message to {}", visible(&recipient.name));
+            self.composer.borrow_mut().set_label(&label);
+        }
         let was_working = self.owner.working();
         self.owner = owner;
         // A turn that ended may have changed the work tree: the footer reads it again.
@@ -1187,6 +1207,36 @@ impl TheoPanel {
         {
             self.session.borrow_mut().pin = Some(index);
         }
+    }
+
+    fn switch_draft(&mut self, recipient: Option<&Recipient>) {
+        let next = recipient.map(|recipient| recipient.draft_key.clone());
+        let previous = recipient.and_then(|recipient| recipient.previous_draft_key.as_deref());
+        if self.draft_key == next {
+            return;
+        }
+        if previous.is_some() && self.draft_key.as_deref() == previous {
+            for pending in &mut self.pending {
+                if pending.draft_key == self.draft_key {
+                    pending.draft_key.clone_from(&next);
+                }
+            }
+            self.draft_key = next;
+            return;
+        }
+        let draft = self.composer.borrow_mut().take();
+        if let Some(previous) = self.draft_key.take()
+            && (!draft.text.is_empty() || !draft.references.is_empty() || !draft.attachments.is_empty())
+        {
+            self.drafts.insert(previous, draft);
+        }
+        self.editing = None;
+        if let Some(saved) = next.as_ref().and_then(|key| self.drafts.remove(key))
+            .or_else(|| previous.and_then(|key| self.drafts.remove(key))) {
+            self.editing = saved.editing.clone();
+            self.composer.borrow_mut().put_back(saved);
+        }
+        self.draft_key = next;
     }
 
     fn refresh(&self) {
@@ -1212,6 +1262,8 @@ impl TheoPanel {
             Policy::Blocked {
                 reason: "loading the conversation".to_owned(),
             }
+        } else if self.owner.recipient.as_ref().is_some_and(|recipient| !recipient.available) {
+            Policy::Blocked { reason: "choose an available recipient".to_owned() }
         } else if self.owner.working() {
             Policy::Running {
                 can_steer: self.owner.run.run_id.is_some(),
@@ -1362,6 +1414,7 @@ impl TheoPanel {
                     .collect();
                 EffectBody::ConversationSend(ConversationSend {
                     client_message_id: id.clone(),
+                    draft_key: self.draft_key.clone(),
                     text: text.clone(),
                     attachments: held,
                     references,
@@ -1370,8 +1423,9 @@ impl TheoPanel {
         };
         // The draft a refusal put back is the same message: sending it again replaces its
         // failed row. Other failed rows stay until they are sent again or removed.
-        self.pending
-            .retain(|p| !matches!(p.state, PendingState::Refused(_)) || p.text != text);
+        self.pending.retain(|p| {
+            p.draft_key != self.draft_key || !matches!(p.state, PendingState::Refused(_)) || p.text != text
+        });
         if self.emit(cx, body, Tracked::Turn(id.clone())) {
             let editing = self.editing.take();
             let draft = {
@@ -1384,6 +1438,7 @@ impl TheoPanel {
                 text,
                 state: PendingState::Sending,
                 draft: Some(draft),
+                draft_key: self.draft_key.clone(),
                 editing,
             });
         }
@@ -1671,7 +1726,7 @@ impl TheoPanel {
                     _ => QueueState::Queued,
                 },
             });
-        let mine = self.pending.iter().map(|p| QueueRow {
+        let mine = self.pending.iter().filter(|p| p.draft_key == self.draft_key).map(|p| QueueRow {
             id: p.client_message_id.clone(),
             text: p.text.clone(),
             kept: false,
@@ -1749,6 +1804,7 @@ impl TheoPanel {
             } else {
                 EffectBody::ConversationSend(ConversationSend {
                     client_message_id: row.id.clone(),
+                    draft_key: self.draft_key.clone(),
                     text: row.text.clone(),
                     attachments: Vec::new(),
                     references: Vec::new(),
@@ -1807,6 +1863,7 @@ impl TheoPanel {
         }
         Ok(EffectBody::ConversationSend(ConversationSend {
             client_message_id: id.to_owned(),
+            draft_key: self.draft_key.clone(),
             text: text.to_owned(),
             attachments: Vec::new(),
             references: Vec::new(),
@@ -1834,6 +1891,7 @@ impl TheoPanel {
                 text,
                 state: PendingState::Sending,
                 draft: None,
+                draft_key: self.draft_key.clone(),
                 editing: None,
             });
             return Ok(());
@@ -1852,6 +1910,7 @@ impl TheoPanel {
             text,
             state: PendingState::Sending,
             draft: None,
+            draft_key: self.draft_key.clone(),
             editing: None,
         });
         Ok(())
@@ -1866,6 +1925,12 @@ impl TheoPanel {
             (false, _) => None,
         };
         for (id, text, actor) in std::mem::take(&mut self.awaiting_run) {
+            if let Some(pending) = self.pending.iter_mut().find(|pending| pending.client_message_id == id)
+                && pending.draft_key != self.draft_key
+            {
+                pending.state = PendingState::Refused("The conversation recipient changed".into());
+                continue;
+            }
             let body = match &run_id {
                 Some(run_id) => EffectBody::ConversationInput(ConversationInput {
                     run_id: run_id.clone(),
@@ -1874,6 +1939,7 @@ impl TheoPanel {
                 }),
                 None => EffectBody::ConversationSend(ConversationSend {
                     client_message_id: id.clone(),
+                    draft_key: self.draft_key.clone(),
                     text,
                     attachments: Vec::new(),
                     references: Vec::new(),
@@ -2796,10 +2862,15 @@ impl TheoPanel {
                         // already begun another. The row keeps what it was, so
                         // retrying it is still the same kind of message.
                         let editing = self.pending[at].editing.clone();
-                        if let Some(draft) = self.pending[at].draft.take()
-                            && self.composer.borrow_mut().put_back(draft)
-                        {
-                            self.editing = editing;
+                        if let Some(draft) = self.pending[at].draft.take() {
+                            let key = self.pending[at].draft_key.clone();
+                            if key == self.draft_key {
+                                if self.composer.borrow_mut().put_back(draft) {
+                                    self.editing = editing;
+                                }
+                            } else if let Some(key) = key {
+                                self.drafts.entry(key).or_insert(draft);
+                            }
                         }
                     }
                 }
@@ -3798,10 +3869,13 @@ impl Panel for TheoPanel {
         self.draw_footer_row(buf, footer);
         // The prompt is the composer's, in the drawer's rounded box. The
         // caret is the root's overlay (`Panel::caret`), never a cell of this grid.
+        let recipient = self.owner.recipient.as_ref().map_or("primary agent", |recipient| &recipient.name);
+        let title = format!(" To {} ", visible(recipient));
         let block = Block::new()
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
-            .border_style(Style::new().fg(if cx.focused { p.sage } else { p.line }));
+            .border_style(Style::new().fg(if cx.focused { p.sage } else { p.line }))
+            .title(Line::from(title).style(Style::new().fg(p.muted)));
         let inner = block.inner(prompt);
         block.render(prompt, buf);
         let inner = inner.inner(ratatui::layout::Margin::new(1, 0));
@@ -4559,6 +4633,7 @@ impl Panel for TheoPanel {
             "allOutput": session.expanded,
             "activity": session.level.word(),
             "draft": self.composer.borrow().serialize(),
+            "draftKey": self.draft_key,
         })
     }
 
@@ -6314,6 +6389,33 @@ mod tests {
             Some(EffectBody::ConversationSend(send)) => send,
             other => panic!("expected a send, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn pane_restores_the_draft_for_the_recipient_it_names() {
+        let mut r = rig();
+        let recipient = |name: &str, key: &str| json!({
+            "recipient": {"name":name, "draftKey":key, "available":true},
+        });
+        r.show(1, "t1", recipient("Ada", "t1-ada"));
+        r.typed("Only for Ada");
+        assert!(r.drawn().contains("To Ada"));
+        r.show(2, "t1", json!({
+            "recipient": {"name":"Ada", "draftKey":"t1-ada-durable", "previousDraftKey":"t1-ada", "available":true},
+        }));
+        assert_eq!(draft_json(&r)["text"], "Only for Ada");
+        r.show(3, "t1", recipient("Bo", "t1-bo"));
+        assert_eq!(draft_json(&r)["text"], "");
+        r.typed("Only for Bo");
+        r.show(4, "t1", recipient("Ada", "t1-ada-durable"));
+        assert_eq!(draft_json(&r)["text"], "Only for Ada");
+        assert!(r.node("Message to Ada").is_some());
+        let effects = r.enter();
+        let send = send_effect(&effects);
+        assert_eq!(send.text, "Only for Ada");
+        assert_eq!(send.draft_key.as_deref(), Some("t1-ada-durable"));
+        r.show(5, "t1", recipient("Bo", "t1-bo"));
+        assert_eq!(draft_json(&r)["text"], "Only for Bo");
     }
 
     fn shift_enter(r: &mut Rig) -> Vec<Effect> {

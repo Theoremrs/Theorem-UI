@@ -42,8 +42,16 @@ import { reason as readableReason } from '../environment/workspace-recovery'
 import { runIdOf, transcriptOf } from './transcript'
 import type { Transcript } from './transcript'
 
+interface ConversationRecipient {
+  name: string
+  draftKey: string
+  previousDraftKey?: string
+  available: boolean
+}
+
 /** The part of an assistant-ui `AssistantRuntime` this owner reads and drives. */
 export interface ConversationRuntime {
+  recipient?: (conversation: string) => ConversationRecipient
   thread: {
     getState: () => {
       readonly messages: readonly ThreadMessage[]
@@ -223,6 +231,7 @@ export interface QueuedInput {
 export interface ConversationSnapshot extends Transcript {
   /** The thread's durable id when it has one, else the runtime's local id. */
   conversationId: string
+  recipient?: ConversationRecipient
   /** Goes up by one each time the content changes, across conversation switches. A lower one than already seen is stale. */
   revision: number
   loading: boolean
@@ -244,6 +253,7 @@ interface Request {
   requestId: string
   /** The conversation the caller drew; a different current one makes the action stale. */
   conversationId?: string
+  draftKey?: string
 }
 
 export interface Sent {
@@ -926,6 +936,7 @@ export function createConversation({
     const used = contextOf(state.messages)
     const body = {
       conversationId: conversationId(),
+      ...(runtime.recipient && { recipient: runtime.recipient(conversationId()) }),
       loading: state.isLoading,
       ...transcript,
       queued: rowsOf(keptInputs()),
@@ -1350,6 +1361,12 @@ export function createConversation({
 
     send(request) {
       return once(request, (answers) => {
+        const recipient = runtime.recipient?.(conversationId())
+        if (recipient && (!recipient.available ||
+          (request.draftKey !== undefined && recipient.draftKey !== request.draftKey &&
+            recipient.previousDraftKey !== request.draftKey))) {
+          return refused(answers, 'recipient_changed', 'Review the conversation recipient before sending')
+        }
         if (nothingSaid(request.text, request))
           return refused(
             answers,

@@ -129,84 +129,81 @@ export function resolutionLine(resolution: BindingResolution): string {
 
 // ── which agent the composer talks to ───────────────────────────────────────
 
+type Recipient = { agentId: string; organizationId: string | null }
+
 interface ChosenAgentState {
-  /** A further agent's id; null talks to the primary. */
-  agentId: string | null
-  /** The organization the choice was made in. A choice made in another is dropped. */
-  organizationId: string | null
-  /**
-   * Whether a successful read of the agents this session holds the chosen one. Not persisted:
-   * until a read confirms it, turns go to the primary and the primary is what shows.
-   */
-  confirmed: boolean
-  /** The organization the latest successful read was of. Not persisted. */
-  current: string | null
-  choose: (agentId: string | null) => void
+  recipients: Readonly<Record<string, Recipient>>
+  roster: OrganizationAgents | undefined
+  choose: (agentId: string | null, conversation: string) => void
+  adopt: (local: string, durable: string) => void
 }
 
 export const useChosenAgent = create<ChosenAgentState>()(
   persist(
-    (set, get) => ({
-      agentId: null,
-      organizationId: null,
-      confirmed: false,
-      current: null,
-      // Chosen from a list just read, so the choice is of the organization that list was.
-      choose: (agentId) =>
-        set({
-          agentId,
-          organizationId: agentId ? get().current : null,
-          confirmed: agentId !== null,
-        }),
+    (set) => ({
+      recipients: {},
+      roster: undefined,
+      choose: (agentId, conversation) => set((state) => {
+        const recipients = { ...state.recipients }
+        if (agentId && state.roster?.served && canChooseAgent(state, agentId)) {
+          recipients[conversation] = { agentId, organizationId: state.roster.organizationId }
+        } else if (!agentId) {
+          delete recipients[conversation]
+        }
+        return { recipients }
+      }),
+      adopt: (local, durable) => set((state) => {
+        const draft = state.recipients[local]
+        if (local === durable || !draft) return state
+        const recipients = { ...state.recipients }
+        delete recipients[local]
+        recipients[durable] ??= draft
+        return { recipients }
+      }),
     }),
     {
-      name: 'theorem.chosen-agent',
-      partialize: ({ agentId, organizationId }) => ({
-        agentId,
-        organizationId,
-      }),
+      // The old global choice has no conversation it can safely belong to.
+      name: 'theorem.conversation-recipients',
+      partialize: ({ recipients }) => ({ recipients }),
     },
   ),
 )
 
-/** The further agent turns go to and readers show: only one a read has confirmed. */
-export function chosenAgentId(state: ChosenAgentState): string | null {
-  return state.confirmed ? state.agentId : null
+export function chosenAgentId(state: ChosenAgentState, conversation: string): string | null {
+  return state.recipients[conversation]?.agentId ?? null
 }
 
-/**
- * Hold the persisted choice against a successful read of the agents: a choice made in another
- * organization, or of an agent this one no longer has, falls back to the primary.
- */
 export function reconcileChosenAgent(agents: OrganizationAgents) {
-  const organizationId = agents.served ? agents.organizationId : null
-  const { agentId, organizationId: chosenIn } = useChosenAgent.getState()
-  const held =
-    agents.served &&
-    agentId !== null &&
-    chosenIn === organizationId &&
-    agents.agents.some((agent) => agent.agent_id === agentId && !agent.primary)
-  useChosenAgent.setState(
-    held
-      ? { confirmed: true, current: organizationId }
-      : {
-          agentId: null,
-          organizationId: null,
-          confirmed: false,
-          current: organizationId,
-        },
-  )
+  useChosenAgent.setState({ roster: agents })
 }
 
-/** After a removal: forget the choice only if it still names the removed agent. */
-export function forgetRemovedAgent(agentId: string) {
+export function recipientAvailable(state: ChosenAgentState, conversation: string) {
+  const binding = state.recipients[conversation]
+  if (!binding) return true
+  return !!(state.roster?.served && state.roster.multipleAgents &&
+    state.roster.organizationId === binding.organizationId &&
+    state.roster.agents.some((agent) => agent.agent_id === binding.agentId &&
+      !agent.primary && agent.knowledge_resolution.state === 'resolved'))
+}
+
+export function canChooseAgent(state: ChosenAgentState, agentId: string | null) {
+  return agentId === null || !!(state.roster?.served && state.roster.multipleAgents &&
+    state.roster.agents.some((agent) => agent.agent_id === agentId &&
+      !agent.primary && agent.knowledge_resolution.state === 'resolved'))
+}
+
+export function recipientDraftKey(conversation: string, agentId: string | null) {
+  return JSON.stringify([conversation, agentId])
+}
+
+/** Capture the address before initializing a thread or awaiting another owner. */
+export function agentTurnOptions(conversation: string, local = conversation): { agent?: string } {
   const state = useChosenAgent.getState()
-  if (state.agentId === agentId) state.choose(null)
-}
-
-/** What a send declares of the chosen agent: nothing for the primary. */
-export function agentTurnOptions(): { agent?: string } {
-  const agentId = chosenAgentId(useChosenAgent.getState())
+  const binding = state.recipients[conversation] ? conversation : local
+  const agentId = chosenAgentId(state, binding)
+  if (!recipientAvailable(state, binding)) {
+    throw new Error('This conversation’s recipient is unavailable. Choose a recipient before sending.')
+  }
   return agentId ? { agent: agentId } : {}
 }
 
@@ -291,15 +288,8 @@ export function useSaveAgentKnowledge() {
 
 export function useRemoveAgent() {
   return useOrganizationWrite(
-    async ({ agentId, expectedRevision }: Write & { agentId: string }) => {
-      const record = await write<OrganizationRecord>(
-        `${AGENTS}/${encodeURIComponent(agentId)}?expected_revision=${expectedRevision}`,
-        'DELETE',
-      )
-      // Read the choice as it stands now: another may have been made while this ran.
-      forgetRemovedAgent(agentId)
-      return record
-    },
+    ({ agentId, expectedRevision }: Write & { agentId: string }) =>
+      write(`${AGENTS}/${encodeURIComponent(agentId)}?expected_revision=${expectedRevision}`, 'DELETE'),
   )
 }
 

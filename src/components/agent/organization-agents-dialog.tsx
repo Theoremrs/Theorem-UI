@@ -14,11 +14,12 @@ import {
 } from '@/components/ui/dialog'
 import { entriesOf, profileProblem } from '@/lib/theorem/agent-profile'
 import type { AgentProfile } from '@/lib/theorem/agent-profile'
+import { useConversationRecipient } from '@/lib/theorem/conversation-recipient'
+import { focusComposer } from '@/components/chat/composer-references'
 import { describeError } from '@/lib/theorem/client'
 import {
   agentName,
   checkImport,
-  chosenAgentId,
   exportAgent,
   lineageLine,
   packageFileName,
@@ -27,7 +28,6 @@ import {
   resolutionLine,
   runEvaluation,
   useAgentMemories,
-  useChosenAgent,
   useCreateAgent,
   useImportAgent,
   useKnowledgeProviders,
@@ -104,15 +104,34 @@ function SaveProblem({
 
 function AgentsBody() {
   const agents = useOrganizationAgents()
+  const recipient = useConversationRecipient()
+  const close = useOrganizationAgentsDialog((state) => state.setOpen)
   const [shown, setShown] = useState<string | null>(null)
   if (agents.isPending)
     return <p className="text-sm text-ink-muted">Reading the agents…</p>
   if (agents.error) return <Problem error={agents.error} />
   if (!agents.data.served)
     return (
-      <p className="text-sm text-ink-muted">
-        This Theorem keeps one agent. It cannot hold further agents yet.
-      </p>
+      <div className="flex flex-col items-start gap-3">
+        <p className="text-sm text-ink-muted">
+          This Theorem keeps one agent. It cannot hold further agents yet.
+        </p>
+        {recipient?.selected && (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!recipient.canChoose}
+            onClick={() => {
+              if (recipient.choose(null)) {
+                close(false)
+                requestAnimationFrame(focusComposer)
+              }
+            }}
+          >
+            Message primary agent
+          </Button>
+        )}
+      </div>
     )
   const { revision, multipleAgents, agents: list } = agents.data
   const detail = list.find((agent) => agent.agent_id === shown)
@@ -190,9 +209,9 @@ function AgentRow({
   open: boolean
   onToggle: () => void
 }) {
-  const agentId = useChosenAgent(chosenAgentId)
-  const choose = useChosenAgent((state) => state.choose)
-  const talking = agent.primary ? agentId === null : agentId === agent.agent_id
+  const recipient = useConversationRecipient()
+  const close = useOrganizationAgentsDialog((state) => state.setOpen)
+  const addressed = agent.primary ? recipient?.selected === null : recipient?.selected === agent.agent_id
   const lineage = lineageLine(agent)
   const failed = agent.knowledge_resolution.state === 'failed'
   return (
@@ -218,17 +237,22 @@ function AgentRow({
           {resolutionLine(agent.knowledge_resolution)}
         </span>
       </button>
-      <Button
-        size="xs"
-        variant={talking ? 'secondary' : 'ghost'}
-        disabled={talking || failed}
-        title={
-          failed ? 'Its knowledge cannot be reached on this host' : undefined
-        }
-        onClick={() => choose(agent.primary ? null : agent.agent_id)}
-      >
-        {talking ? 'Talking to' : 'Talk to'}
-      </Button>
+      {recipient && (
+        <Button
+          size="xs"
+          variant={addressed ? 'secondary' : 'ghost'}
+          disabled={addressed || !recipient.canChoose || (!agent.primary && failed)}
+          title={failed ? 'Its knowledge cannot be reached on this host' : undefined}
+          onClick={() => {
+            if (recipient.choose(agent.primary ? null : agent.agent_id)) {
+              close(false)
+              requestAnimationFrame(focusComposer)
+            }
+          }}
+        >
+          {addressed ? 'Recipient' : 'Message agent'}
+        </Button>
+      )}
     </li>
   )
 }

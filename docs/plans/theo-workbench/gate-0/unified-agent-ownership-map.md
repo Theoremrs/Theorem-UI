@@ -359,3 +359,43 @@ kernel. The primary link and signed-in runner were preserved under
 `/home/sprite/activity-acceptance` on the Sprite. The signed-in inventory and
 claim relay scenarios did not run. The authenticated server library tests
 also remain pending.
+
+
+## 14. Conversation recipients and memory scope, 2026-11-28
+
+The main composer has a visible recipient from its conversation binding.
+The organization roster opens for inspection without moving the recipient.
+Only **Message agent** changes the binding. The previous target keeps its
+text, quote, completed attachments and context references. A refused replay
+returns its text to the original recipient. Undelivered run input can only
+become a new turn under its original recipient. A local thread keeps its binding
+when the conversation owner assigns the durable ID.
+
+The Ratatui conversation pane draws its own address and stores inactive
+drafts against the host's conversation and recipient key. Its send carries
+that key. The conversation owner refuses a stale key before submitting
+words or attachments. Side chats address the primary agent on their own
+runtime. The signed-in UI and Ratatui workbench share the recipient authority.
+
+The pinned organization seat now reaches native memory tools, context recall
+and code mode. Records are admitted before ranking or graph traversal.
+Writes use the seat, guard explicit IDs and tag derived document records.
+The scoped native pipeline withholds tenant-only retrieval lanes and checks
+scope on deferred tool results. The existing provider binding still governs
+which knowledge provider answers.
+
+The mounted UI test sent one addressed message with the expected agent ID,
+with separate drafts in two conversations. The Ratatui render test showed
+the named recipient and restored its actual text after a switch. The
+workbench-port test refused a stale recipient. The focused Bun suites passed
+259 tests, all 278 Ratatui tests passed, TypeScript passed, and wire types
+regenerated successfully. The 22 native memory pipeline tests passed,
+including addressed writes, exact opens, and a cross-agent write refusal.
+The focused Rust owner suite also verified cross-agent edges, write
+collisions and scoped document projections. The rebuilt WebAssembly rendered
+the recipient in the Ratatui composer browser fixture.
+
+The recorded browser and provider scenarios for UAE-AC-05 and UAE-AC-22
+remain open. They require a signed-in stack with concurrent runs, recipient
+and focus observation during background output, and an injected provider
+failure. The Sprite link stall described above still blocks that stack run.

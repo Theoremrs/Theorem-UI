@@ -226,7 +226,7 @@ export function createConversationPort({
             opened,
           )
         case 'conversationSend': {
-          const { clientMessageId, text, attachments, references } =
+          const { clientMessageId, text, attachments, references, draftKey } =
             effect.payload
           // An id the draft holds is sent from the draft; any other names a file already uploaded.
           const draft = new Set(target.attachments().map(({ id }) => id))
@@ -237,6 +237,7 @@ export function createConversationPort({
               ...request,
               clientMessageId,
               text,
+              ...(draftKey !== undefined ? { draftKey } : {}),
               ...(uploaded.length
                 ? { attachments: uploaded.map(attachment) }
                 : {}),

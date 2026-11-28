@@ -54,15 +54,41 @@ export function referenceKey(reference: ComposerReference): string {
 
 type ComposerReferencesState = {
   references: readonly ComposerReference[]
+  activateDraft: (key: string) => void
+  forDraft: (key: string) => readonly ComposerReference[]
+  consumeForDraft: (key: string, sent: readonly ComposerReference[]) => void
   add: (reference: ComposerReference) => void
   remove: (key: string) => void
   /** The references for the turn being sent, leaving the composer empty. */
   take: () => readonly ComposerReference[]
 }
 
+let activeDraft: string | undefined
+const inactiveReferences = new Map<string, readonly ComposerReference[]>()
+
 export const useComposerReferences = create<ComposerReferencesState>()(
   (set, get) => ({
     references: [],
+    activateDraft: (key) => {
+      if (activeDraft === key) return
+      if (activeDraft !== undefined && get().references.length) {
+        inactiveReferences.set(activeDraft, get().references)
+      }
+      activeDraft = key
+      const references = inactiveReferences.get(key) ?? []
+      inactiveReferences.delete(key)
+      set({ references })
+    },
+    forDraft: (key) =>
+      activeDraft === undefined || activeDraft === key
+        ? get().references
+        : inactiveReferences.get(key) ?? [],
+    consumeForDraft: (key, sent) => {
+      const remaining = get().forDraft(key).filter((reference) => !sent.includes(reference))
+      if (activeDraft === undefined || activeDraft === key) set({ references: remaining })
+      else if (remaining.length) inactiveReferences.set(key, remaining)
+      else inactiveReferences.delete(key)
+    },
     add: (reference) =>
       set((s) => {
         const key = referenceKey(reference)

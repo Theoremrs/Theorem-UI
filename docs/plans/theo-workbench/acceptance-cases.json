@@ -2276,7 +2276,7 @@
       "procedure": "Type a draft for agent A while viewing B and receiving output from C.",
       "required_observations": "Confirm recipient, draft, focus, order, and scroll remain unchanged; subsequent submission reaches A once.",
       "status": "not_run",
-      "blocker": "Needs multiple real runs with independent drafts on a live stack; draft recipient retention lives in the conversation, not in this view.",
+      "blocker": "The mounted composer, native Ratatui render, and workbench-port regressions cover addressed drafts and stale recipient refusal. Requires the signed-in three-run browser scenario to observe recipient, focus, order, scroll and one delivery together.",
       "evidence": [],
       "progress": "Gate 2: owner events never change the selection, order or focus in the activity view (arrangement.test.ts, activity-view.test.tsx)."
     },
@@ -2596,7 +2596,7 @@
       "procedure": "Rename/customize an agent, run it again, and restart the client.",
       "required_observations": "Verify durable identity, saved characteristics, unchanged active-run configuration, and accurate attribution.",
       "status": "not_run",
-      "blocker": "No durable agent-profile authority exists yet; Gate 0 decision 2 (2026-11-26) chose to extend the Theorem backend organization record (ownership map 5 and 7 item 2).",
+      "blocker": "The organization record owns the saved profile. Requires a signed-in rename, new run and client restart to confirm identity and attribution together.",
       "evidence": [],
       "progress": "Gate 3: the name is saved on the organization record, so a new run and a client restart read it back; saving bumps the organization revision and leaves roles and models alone. Gate 4: further agents (behind the organization's multiple_agents setting) keep their own profiles, and a turn seated on one speaks with its profile and follows its working preferences. Backend tests cover the record; not run live."
     },
@@ -2613,7 +2613,7 @@
       "procedure": "Fail an explicitly configured provider and exercise concurrent runs/scoped retrieval.",
       "required_observations": "Preserve the binding; do not create empty fallback memory or leak another agent's data.",
       "status": "not_run",
-      "blocker": "Needs a live stack with fault injection; the backend behaviour is covered by tests only.",
+      "blocker": "The native runtime filters the tenant and seated agent before ranking and traversal, protects explicit write IDs and identifies derived records. Scoped owner regressions passed locally. Requires the signed-in provider-failure scenario to verify behavior with concurrent runs.",
       "evidence": [],
       "progress": "Gate 4 (Theoremrs/Theorem, claude/unified-agent-portability): each agent has a knowledge binding resolved in the DB-03 order (explicit, host-supplied, default). A failed explicit binding is kept and shown, and a turn for that agent is refused with chat_agent_knowledge_unavailable instead of falling back to empty memory. Memory is scoped per agent on writes, lists, recall and export; tests check that an imported agent's memories do not reach the primary."
     },

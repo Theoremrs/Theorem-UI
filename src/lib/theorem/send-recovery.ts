@@ -30,6 +30,7 @@ export class RefusedSend extends TheoremError {
     readonly text: string,
     statusCode: number,
     body: unknown,
+    readonly agent?: string,
   ) {
     super({ statusCode, body })
   }
@@ -77,7 +78,9 @@ export function createSendRecovery(
   transport: typeof fetch,
 ) {
   const slot = (threadId: string) => `${PREFIX}${threadId}`
-  const refusedSlot = (threadId: string) => `${REFUSED_PREFIX}${threadId}`
+  const refusedSlot = (threadId: string, agent?: string) => agent
+    ? `${REFUSED_PREFIX}recipient:${JSON.stringify([threadId, agent])}`
+    : `${REFUSED_PREFIX}${threadId}`
   const read = (threadId: string): PendingSend | undefined => {
     const value = storage.getItem(slot(threadId))
     return value ? (JSON.parse(value) as PendingSend) : undefined
@@ -148,8 +151,8 @@ export function createSendRecovery(
       const body = await response.json().catch(() => undefined)
       if (!response.ok) {
         if (!read(threadId) && body?.code !== 'chat_run_start_pending') {
-          const { text: refused } = JSON.parse(pending.body)
-          throw new RefusedSend(refused, response.status, body)
+          const { text: refused, agent } = JSON.parse(pending.body)
+          throw new RefusedSend(refused, response.status, body, agent)
         }
         throw new TheoremError({ statusCode: response.status, body })
       }
@@ -179,13 +182,13 @@ export function createSendRecovery(
       }
     },
     /** Keeps a refused send's text, which only this holds, for its chat's composer. */
-    holdRefused(threadId: string, text: string) {
-      const held = storage.getItem(refusedSlot(threadId))
-      storage.setItem(refusedSlot(threadId), held ? `${held}\n\n${text}` : text)
+    holdRefused(threadId: string, text: string, agent?: string) {
+      const held = storage.getItem(refusedSlot(threadId, agent))
+      storage.setItem(refusedSlot(threadId, agent), held ? `${held}\n\n${text}` : text)
     },
-    takeRefused(threadId: string) {
-      const text = storage.getItem(refusedSlot(threadId))
-      if (text !== null) storage.removeItem(refusedSlot(threadId))
+    takeRefused(threadId: string, agent?: string) {
+      const text = storage.getItem(refusedSlot(threadId, agent))
+      if (text !== null) storage.removeItem(refusedSlot(threadId, agent))
       return text ?? undefined
     },
   }

@@ -2,6 +2,7 @@
 import { useLocalRuntime } from '@assistant-ui/react'
 import { useEffect, useLayoutEffect, useSyncExternalStore } from 'react'
 import type { ReactNode } from 'react'
+import { agentName, recipientDraftKey, useChosenAgent } from '@/lib/theorem/organization-agents'
 import type {
   ConversationRuntime,
   SideChats,
@@ -113,6 +114,17 @@ function ownConversation(
 ): ConversationRuntime {
   const local = `side-${crypto.randomUUID()}`
   return {
+    recipient: () => {
+      const { roster } = useChosenAgent.getState()
+      const primary = roster?.served ? roster.agents.find((agent) => agent.primary) : undefined
+      const durable = model.threadId()
+      return {
+        name: primary ? agentName(primary) : 'primary agent',
+        draftKey: recipientDraftKey(durable ?? local, null),
+        ...(durable && { previousDraftKey: recipientDraftKey(local, null) }),
+        available: true,
+      }
+    },
     thread: runtime.thread,
     threads: {
       ...runtime.threads,

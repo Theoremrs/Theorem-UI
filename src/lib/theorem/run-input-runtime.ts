@@ -6,6 +6,7 @@ import {
   TERMINAL_RUN_EVENTS,
   theorem,
 } from './client'
+import { chosenAgentId, useChosenAgent } from './organization-agents'
 import { createRunInputQueue, inputReceipt, runInputReceipt } from './run-input'
 import { registerRunInputQueue, useRunInputs } from './run-input-store'
 
@@ -52,6 +53,10 @@ export function bindRunInput(
       }),
     )
   const queue = createRunInputQueue({
+    recipient() {
+      const state = useChosenAgent.getState()
+      return chosenAgentId(state, threadId() ?? threadKey) ?? chosenAgentId(state, threadKey)
+    },
     snapshot() {
       const remoteId = threadId()
       const state = runtime.thread.getState()

@@ -87,7 +87,7 @@ import { speechAdapter } from '@/lib/speech/adapter'
 import { dictationAdapter } from '@/lib/speech/dictation'
 import { useNarrateReplies } from '@/lib/speech/narrate'
 import { clientSurfaceTurnOptions } from './client-surface'
-import { agentTurnOptions } from './organization-agents'
+import { agentTurnOptions, chosenAgentId, recipientDraftKey, useChosenAgent } from './organization-agents'
 
 type RemoteThreadMetadata = Awaited<
   ReturnType<RemoteThreadListAdapter['fetch']>
@@ -493,7 +493,7 @@ export function createHistoryAdapter(
       } catch (error) {
         recoveryError = error
         if (error instanceof RefusedSend) {
-          holdRefusedText(remoteId, error.text)
+          holdRefusedText(remoteId, error.text, error.agent)
           onRefused?.()
         }
       }
@@ -525,7 +525,9 @@ export function createHistoryAdapter(
 function giveBackRefusedText(aui: ReturnType<typeof useAui>) {
   const { id, remoteId } = aui.threadListItem.getState()
   if (!remoteId || aui.threads.getState().mainThreadId !== id) return
-  const text = takeRefusedText(remoteId)
+  const bindings = useChosenAgent.getState()
+  const recipient = chosenAgentId(bindings, remoteId) ?? chosenAgentId(bindings, id)
+  const text = takeRefusedText(remoteId, recipient ?? undefined)
   if (text === undefined) return
   const composer = aui.threads.thread('main').composer()
   const draft = composer.getState().text.trimEnd()
@@ -537,9 +539,11 @@ function useThreadAdapters() {
   const open = useAuiState(
     (s) => s.threads.mainThreadId === s.threadListItem.id,
   )
+  const { id, remoteId } = useAuiState((s) => s.threadListItem)
+  const recipient = useChosenAgent((s) => chosenAgentId(s, remoteId ?? id) ?? chosenAgentId(s, id))
   useEffect(() => {
     if (open) giveBackRefusedText(aui)
-  }, [aui, open])
+  }, [aui, open, recipient])
   const history = useMemo(
     () =>
       createHistoryAdapter(
@@ -687,9 +691,11 @@ function useTheoremThreadRuntime() {
           // A send that names its own context (a question asked from inside an App) goes with that;
           // otherwise the composer's references go, unless the turn is a run's own input.
           const given = options.runConfig.custom?.theoremContextReferences as TheoremContextReference[] | undefined
-          const references = given ?? (options.runConfig.custom?.theoremRunInput === true
-            ? [] : useComposerReferences.getState().references)
           const { id: localId, remoteId: existingId } = aui.threadListItem.getState()
+          const recipient = agentTurnOptions(existingId ?? localId, localId)
+          const draft = recipientDraftKey(localId, recipient.agent ?? null)
+          const references = given ?? (options.runConfig.custom?.theoremRunInput === true
+            ? [] : useComposerReferences.getState().forDraft(draft))
           const isNew = !existingId
           const { remoteId } = await aui.threadListItem.initialize()
           // A new chat's response settings were kept as a draft until it had a thread to belong to.
@@ -704,14 +710,14 @@ function useTheoremThreadRuntime() {
           // The composer's context, Web, Plan and Code mode toggles, client surface and connection choice, read at each send like the model pick.
           // The skills picked in the draft ride as structured ids, so the harness loads them.
           const draftText = options.messages.at(-1)?.content.map((part) => part.type === 'text' ? part.text : '').join('\n') ?? ''
-          const added = {...(references.length ? {contextReferences:references} : {}),...webTurnOptions(),...planningTurnOptions(localId,remoteId),...codingTurnOptions(localId,remoteId),...clientSurfaceTurnOptions(),...connectionTurnOptions(localId,remoteId),...skillTurnOptions(draftText),...generationTurnOptions(remoteId),...agentTurnOptions(),...style}
+          const added = {...(references.length ? {contextReferences:references} : {}),...webTurnOptions(),...planningTurnOptions(localId,remoteId),...codingTurnOptions(localId,remoteId),...clientSurfaceTurnOptions(),...connectionTurnOptions(localId,remoteId),...skillTurnOptions(draftText),...generationTurnOptions(remoteId),...recipient,...style}
           const composed = Object.keys(added).length ? {
             ...options,
             runConfig:{...options.runConfig,custom:{...custom,theoremTurnOptions:{...configured,...added}}},
           } : options
           const turn = runTurn(remoteId,composed,modelTurnOptions,()=>{
             // Recovery replays its saved request; only a newly accepted send consumes these references.
-            if (!given) useComposerReferences.setState(state=>({references:state.references.filter(reference=>!references.includes(reference))}))
+            if (!given) useComposerReferences.getState().consumeForDraft(draft, references)
             consumePendingStyle(remoteId, style.responseStyle, queryClient)
           })
           for await (const step of timed(turn)) {
@@ -746,6 +752,7 @@ function useTheoremThreadRuntime() {
     const follow = () => {
       const { id, remoteId } = aui.threadListItem.getState()
       if (remoteId && remoteId !== id) {
+        useChosenAgent.getState().adopt(id, remoteId)
         usePlanning.getState().adopt(id, remoteId)
         useCodeMode.getState().adopt(id, remoteId)
       }

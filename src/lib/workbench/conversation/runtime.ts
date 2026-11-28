@@ -18,6 +18,9 @@ import {
 } from '@/lib/theorem/generation'
 import { parseModelList, usePickedModels } from '@/lib/theorem/models'
 import { theoremJson } from '@/lib/theorem/passthrough'
+import {
+  agentName, chosenAgentId, recipientAvailable, recipientDraftKey, useChosenAgent,
+} from '@/lib/theorem/organization-agents'
 import { sendRunInput } from '@/lib/theorem/run-input-runtime'
 import { loadThreadTree, selectBranch } from '@/lib/theorem/thread-origin'
 import type {
@@ -37,6 +40,21 @@ export function conversationRuntimeOf(
   aui: AssistantClient,
 ): ConversationRuntime {
   return {
+    recipient: (conversation) => {
+      const item = aui.threads().item('main').getState()
+      const state = useChosenAgent.getState()
+      const key = state.recipients[conversation] ? conversation : item.id
+      const agent = chosenAgentId(state, key)
+      const entry = state.roster?.served
+        ? state.roster.agents.find((candidate) => agent ? candidate.agent_id === agent : candidate.primary)
+        : undefined
+      return {
+        name: entry ? agentName(entry) : agent ?? 'primary agent',
+        draftKey: recipientDraftKey(item.remoteId ?? item.id, agent),
+        ...(item.remoteId && { previousDraftKey: recipientDraftKey(item.id, agent) }),
+        available: recipientAvailable(state, key),
+      }
+    },
     thread: {
       getState: () => aui.thread().getState(),
       subscribe: (listener) => aui.subscribe(listener),
@@ -46,7 +64,11 @@ export function conversationRuntimeOf(
     },
     threads: {
       getState: () => aui.threads().getState(),
-      subscribe: (listener) => aui.subscribe(listener),
+      subscribe: (listener) => {
+        const offAui = aui.subscribe(listener)
+        const offRecipient = useChosenAgent.subscribe(listener)
+        return () => { offAui(); offRecipient() }
+      },
       mainItem: { getState: () => aui.threads().item('main').getState() },
       switchToThread: async (threadId) => {
         await aui.threads().switchToThread(threadId)

@@ -1026,6 +1026,10 @@ pub struct ConversationSend {
     /// twice, so a retry of this effect reuses it and cannot double-send.
     pub client_message_id: String,
     pub text: String,
+    /// The recipient draft the composer drew. The owner refuses a stale one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub draft_key: Option<String>,
     /// Absent on input means none.
     #[serde(default)]
     pub attachments: Vec<AttachmentRef>,
@@ -1280,6 +1284,7 @@ mod tests {
         round_trip(
             EffectBody::ConversationSend(ConversationSend {
                 client_message_id: "c1".into(),
+                draft_key: None,
                 text: "hi".into(),
                 attachments: vec![AttachmentRef {
                     id: "a1".into(),

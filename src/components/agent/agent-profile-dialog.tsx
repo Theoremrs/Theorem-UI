@@ -28,12 +28,7 @@ import type {
   RepresentationKind,
 } from '@/lib/theorem/agent-profile'
 import { describeError } from '@/lib/theorem/client'
-import {
-  agentName,
-  chosenAgentId,
-  useChosenAgent,
-  useOrganizationAgents,
-} from '@/lib/theorem/organization-agents'
+import { useConversationRecipient } from '@/lib/theorem/conversation-recipient'
 import { useOrganizationAgentsDialog } from './agents-dialog-store'
 import { TheoremError } from '@theoremharness/sdk'
 
@@ -47,14 +42,9 @@ export function useAgentIdentityControl() {
   const identity = useAgentIdentity()
   const setOpen = useAgentProfileDialog((state) => state.setOpen)
   const openAgents = useOrganizationAgentsDialog((state) => state.setOpen)
-  const chosenId = useChosenAgent(chosenAgentId)
-  const agents = useOrganizationAgents()
-  // A further agent the composer talks to names the chip, and pressing it opens the agents.
-  const chosen =
-    chosenId && agents.data?.served
-      ? agents.data.agents.find((agent) => agent.agent_id === chosenId)
-      : undefined
-  const name = chosen ? agentName(chosen) : shownProfile(identity.data).name
+  const recipient = useConversationRecipient()
+  const chosen = recipient?.selected
+  const name = recipient?.name ?? shownProfile(identity.data).name
   return {
     name,
     label: `${chosen ? 'Agents' : 'Agent profile'} · ${name}`,

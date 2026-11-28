@@ -11,6 +11,9 @@ import {
   test,
 } from 'bun:test'
 import { defaultDirectiveFormatter, useAui, useAuiState } from '@assistant-ui/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { ConversationRecipientProvider, useConversationRecipient } from './conversation-recipient'
+import { organizationAgentsKey, reconcileChosenAgent, useChosenAgent } from './organization-agents'
 import { toastManager } from '@/components/coss/toast'
 import { TheoremError } from '@theoremharness/sdk'
 import type { ChatModelRunOptions, ChatModelRunResult } from '@assistant-ui/react'
@@ -37,6 +40,7 @@ import {
 type Send = {
   key: string
   text: string
+  agent?: string
   capabilityScope?: string[]
   webResearch?: boolean
   planning?: boolean
@@ -145,11 +149,12 @@ async function theoremApi(input: RequestInfo | URL, init?: RequestInit) {
     return Response.json({ record: { uploadId: 'upload-1' } }, { status: 201 })
   if (path.endsWith('/messages') && request.method === 'POST') {
     titleEvents.push(`send:${request.headers.get('If-Match')}`)
-    const { text, capabilityScope, webResearch, planning, toolSelection, skills, model, executionMode, ...limits } =
+    const { text, agent, capabilityScope, webResearch, planning, toolSelection, skills, model, executionMode, ...limits } =
       (await request.json()) as Omit<Send, 'key'>
     sends.push({
       key: request.headers.get('Idempotency-Key') ?? '',
       text,
+      ...(agent ? { agent } : {}),
       ...(capabilityScope ? { capabilityScope } : {}),
       ...(webResearch !== undefined ? { webResearch } : {}),
       ...(planning !== undefined ? { planning } : {}),
@@ -473,6 +478,73 @@ async function openChat(threadId: string) {
     },
   }
 }
+
+test('the mounted composer keeps independent addressed drafts and sends to the visible recipient', async () => {
+  const threadA = `thread-${crypto.randomUUID()}`
+  const threadB = `thread-${crypto.randomUUID()}`
+  const roster = {
+    served: true, organizationId: 'test-organization', multipleAgents: true, revision: 1,
+    agents: [{
+      agent_id: 'agent:ada', primary: false, profile: null, lineage: [], knowledge: {},
+      knowledge_resolution: { state: 'resolved', provider: 'theorem.lexical', source: 'explicit' },
+    }],
+  } as const
+  const agents = { ...roster, agents: [...roster.agents].map((agent) => ({ ...agent, lineage: [] })) }
+  const queryClient = new QueryClient()
+  queryClient.setQueryData(organizationAgentsKey, agents)
+  reconcileChosenAgent(agents)
+  let switchTo = (_: string) => {}
+  let aui: ReturnType<typeof useAui>
+  let recipient: ReturnType<typeof useConversationRecipient>
+
+  function ComposerBinding() {
+    aui = useAui()
+    recipient = useConversationRecipient()
+    const open = useAuiState((s) => s.threadListItem.remoteId)
+    const text = useAuiState((s) => s.composer.text)
+    return createElement('output', { 'data-open': open }, text)
+  }
+  function Chat() {
+    const [open, setOpen] = useState(threadA)
+    switchTo = setOpen
+    return createElement(QueryClientProvider, { client: queryClient },
+      createElement(TheoremRuntimeProvider, {
+        projectId: 'project', threadId: open, onThreadIdChange: () => {},
+        children: createElement(ConversationRecipientProvider, {
+          children: createElement(ComposerBinding),
+        }),
+      }),
+    )
+  }
+  const { container } = await render(createElement(Chat))
+  const current = () => container.querySelector('output')
+  await waitFor(() => current()?.dataset.open === threadA)
+  await act(async () => {
+    aui.composer.setText('Primary draft in A')
+    expect(recipient?.choose('agent:ada')).toBe(true)
+    aui.composer.setText('Ada draft in A')
+  })
+  await act(async () => switchTo(threadB))
+  await waitFor(() => current()?.dataset.open === threadB)
+  expect(current()?.textContent).toBe('')
+  expect(recipient!.selected).toBeNull()
+  await act(async () => aui.composer.setText('Primary draft in B'))
+  await act(async () => switchTo(threadA))
+  await waitFor(() => current()?.dataset.open === threadA)
+  expect(current()?.textContent).toBe('Ada draft in A')
+  expect(recipient!.selected).toBe('agent:ada')
+  await act(async () => aui.composer.send())
+  await waitFor(() => sends.length === 1)
+  expect(sends[0]).toMatchObject({ text: 'Ada draft in A', agent: 'agent:ada' })
+  await waitFor(() => !!recipient?.canChoose)
+  await act(async () => { expect(recipient?.choose(null)).toBe(true) })
+  expect(current()?.textContent).toBe('Primary draft in A')
+  await act(async () => switchTo(threadB))
+  await waitFor(() => current()?.dataset.open === threadB)
+  expect(current()?.textContent).toBe('Primary draft in B')
+  queryClient.clear()
+  useChosenAgent.setState({ recipients: {}, roster: undefined })
+})
 
 test('a send refused in the open chat goes back in its composer', async () => {
   const threadId = await threadWithLostSend()

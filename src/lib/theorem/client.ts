@@ -62,14 +62,14 @@ export function pendingSendText(threadId: string) {
 }
 
 /** Keeps a refused send's text under its thread until that chat can take it. */
-export function holdRefusedText(threadId: string, text: string) {
+export function holdRefusedText(threadId: string, text: string, agent?: string) {
   theorem()
-  sendRecovery?.holdRefused(threadId, text)
+  sendRecovery?.holdRefused(threadId, text, agent)
 }
 
-export function takeRefusedText(threadId: string) {
+export function takeRefusedText(threadId: string, agent?: string) {
   theorem()
-  return sendRecovery?.takeRefused(threadId)
+  return sendRecovery?.takeRefused(threadId, agent)
 }
 
 /** Only public event descriptions reach the UI; raw diagnostics stay server-side. */

@@ -4,7 +4,6 @@ import {
   agentName,
   agentTurnOptions,
   chosenAgentId,
-  forgetRemovedAgent,
   lineageLine,
   packageFileName,
   parsePackage,
@@ -13,6 +12,9 @@ import {
   resolutionLine,
   useChosenAgent,
 } from './organization-agents'
+import { changeRecipient } from './conversation-recipient'
+import type { AssistantState } from '@assistant-ui/react'
+import { useComposerReferences } from '@/components/chat/composer-references'
 import type {
   AgentPackage,
   OrganizationAgent,
@@ -93,83 +95,86 @@ const theo = agent({ agent_id: 'agent:theo', primary: true, profile: null })
 const ada = agent()
 const bo = agent({ agent_id: 'agent:bo' })
 
-/** As a fresh session finds it: a choice persisted earlier, nothing read yet. */
-const persisted = (agentId: string | null, organizationId: string | null) =>
+const persisted = (agentId?: string) =>
   useChosenAgent.setState({
-    agentId,
-    organizationId,
-    confirmed: false,
-    current: null,
+    recipients: agentId ? { 'thread-a': { agentId, organizationId: 'org:a' } } : {},
+    roster: undefined,
   })
 
-describe('agentTurnOptions', () => {
-  beforeEach(() => persisted(null, null))
-  test('declares nothing while the primary is chosen', () => {
-    reconcileChosenAgent(read('org:a', [theo, ada]))
-    expect(agentTurnOptions()).toEqual({})
-  })
-  test('declares the chosen further agent', () => {
-    reconcileChosenAgent(read('org:a', [theo, ada]))
-    useChosenAgent.getState().choose('agent:ada')
-    expect(useChosenAgent.getState().organizationId).toBe('org:a')
-    expect(agentTurnOptions()).toEqual({ agent: 'agent:ada' })
-  })
-  test('declares nothing for a persisted choice no read has confirmed', () => {
-    persisted('agent:ada', 'org:a')
-    expect(agentTurnOptions()).toEqual({})
-    expect(chosenAgentId(useChosenAgent.getState())).toBeNull()
-  })
-})
+describe('conversation recipient', () => {
+  beforeEach(() => persisted())
 
-describe('reconcileChosenAgent', () => {
-  beforeEach(() => persisted(null, null))
-  test('confirms a persisted choice this organization still has', () => {
-    persisted('agent:ada', 'org:a')
-    reconcileChosenAgent(read('org:a', [theo, ada]))
-    expect(agentTurnOptions()).toEqual({ agent: 'agent:ada' })
-  })
-  test('drops a choice made in another organization', () => {
-    persisted('agent:ada', 'org:a')
-    reconcileChosenAgent(read('org:b', [theo, ada]))
-    expect(useChosenAgent.getState().agentId).toBeNull()
-    expect(agentTurnOptions()).toEqual({})
-  })
-  test('falls back to the primary when the agent is gone', () => {
-    persisted('agent:ada', 'org:a')
-    reconcileChosenAgent(read('org:a', [theo, bo]))
-    expect(useChosenAgent.getState().agentId).toBeNull()
-    expect(agentTurnOptions()).toEqual({})
-  })
-  test('falls back to the primary where agents are not served', () => {
-    persisted('agent:ada', 'org:a')
-    reconcileChosenAgent({ served: false })
-    expect(useChosenAgent.getState().agentId).toBeNull()
-    expect(agentTurnOptions()).toEqual({})
-  })
-  test('a later read without the agent withdraws a confirmed choice', () => {
-    reconcileChosenAgent(read('org:a', [theo, ada]))
-    useChosenAgent.getState().choose('agent:ada')
-    reconcileChosenAgent(read('org:a', [theo]))
-    expect(agentTurnOptions()).toEqual({})
-  })
-})
-
-describe('forgetRemovedAgent', () => {
-  beforeEach(() => {
-    persisted(null, null)
+  test('an explicit choice is confined to the conversation making it', () => {
     reconcileChosenAgent(read('org:a', [theo, ada, bo]))
+    useChosenAgent.getState().choose('agent:ada', 'thread-a')
+    expect(agentTurnOptions('thread-a')).toEqual({ agent: 'agent:ada' })
+    expect(agentTurnOptions('thread-b')).toEqual({})
+    useChosenAgent.getState().choose('agent:bo', 'thread-b')
+    expect(agentTurnOptions('thread-a')).toEqual({ agent: 'agent:ada' })
+    expect(agentTurnOptions('thread-b')).toEqual({ agent: 'agent:bo' })
   })
-  test('falls back to the primary when the removed agent is still chosen', () => {
-    useChosenAgent.getState().choose('agent:ada')
-    forgetRemovedAgent('agent:ada')
-    expect(useChosenAgent.getState().agentId).toBeNull()
+
+  test('an unsaved conversation keeps its recipient through thread initialization', () => {
+    reconcileChosenAgent(read('org:a', [theo, ada]))
+    useChosenAgent.getState().choose('agent:ada', 'local')
+    expect(agentTurnOptions('durable', 'local')).toEqual({ agent: 'agent:ada' })
+    useChosenAgent.getState().adopt('local', 'durable')
+    expect(agentTurnOptions('durable')).toEqual({ agent: 'agent:ada' })
+    expect(agentTurnOptions('local')).toEqual({})
   })
-  test('keeps a choice made while the removal ran', () => {
-    useChosenAgent.getState().choose('agent:ada')
-    // The removal of Ada starts; meanwhile Bo is chosen; then the removal answers.
-    useChosenAgent.getState().choose('agent:bo')
-    forgetRemovedAgent('agent:ada')
-    expect(agentTurnOptions()).toEqual({ agent: 'agent:bo' })
+
+  test('blocks a saved binding until the same organization confirms the agent', () => {
+    persisted('agent:ada')
+    expect(() => agentTurnOptions('thread-a')).toThrow('recipient is unavailable')
+    reconcileChosenAgent(read('org:b', [theo, ada]))
+    expect(() => agentTurnOptions('thread-a')).toThrow('recipient is unavailable')
+    reconcileChosenAgent(read('org:a', [theo, ada]))
+    expect(agentTurnOptions('thread-a')).toEqual({ agent: 'agent:ada' })
+  })
+
+  test('keeps the recipient attached to a draft after an agent is removed', () => {
+    persisted('agent:ada')
+    reconcileChosenAgent(read('org:a', [theo, bo]))
+    expect(chosenAgentId(useChosenAgent.getState(), 'thread-a')).toBe('agent:ada')
+    expect(() => agentTurnOptions('thread-a')).toThrow('recipient is unavailable')
+    useChosenAgent.getState().choose('agent:bo', 'thread-a')
+    expect(agentTurnOptions('thread-a')).toEqual({ agent: 'agent:bo' })
+  })
+
+  test('puts away and restores a draft and its context for its own recipient', () => {
+    reconcileChosenAgent(read('org:a', [theo, ada, bo]))
+    let text = 'draft to the primary agent'
+    let quote: AssistantState['composer']['quote'] = { messageId: 'source', text: 'quoted primary text' }
+    const composer = {
+      getState: () => ({
+        text, quote, dictation: undefined, submission: undefined, attachments: [],
+        queue: [],
+      }) as unknown as AssistantState['composer'],
+      setText: (next: string) => { text = next },
+      setQuote: (next?: typeof quote) => { quote = next },
+      clearAttachments: async () => {},
+      addAttachment: async () => {},
+    }
+    const primaryDraft = JSON.stringify(['switch-draft', null])
+    useComposerReferences.getState().activateDraft(primaryDraft)
+    const reference = {
+      location: { resource: { kind: 'delegation' as const, runId: 'run-a', delegationId: 'delegation-a' } },
+    }
+    useComposerReferences.getState().add(reference)
+
+    expect(changeRecipient(composer, 'switch-draft', 'agent:ada')).toBe(true)
+    expect(text).toBe('')
+    expect(quote).toBeUndefined()
+    expect(useComposerReferences.getState().references).toEqual([])
+    text = 'draft to Ada'
+    expect(changeRecipient(composer, 'switch-draft', null)).toBe(true)
+    expect(text).toBe('draft to the primary agent')
+    expect(quote?.text).toBe('quoted primary text')
+    expect(useComposerReferences.getState().references).toEqual([reference])
+    expect(changeRecipient(composer, 'switch-draft', 'agent:ada')).toBe(true)
+    useComposerReferences.getState().consumeForDraft(primaryDraft, [reference])
+    expect(text).toBe('draft to Ada')
+    expect(useComposerReferences.getState().forDraft(primaryDraft)).toEqual([])
   })
 })
 
