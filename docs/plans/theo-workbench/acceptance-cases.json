@@ -2294,10 +2294,29 @@
       "delivery_gate": "Gate 1",
       "procedure": "Issue an agent command to an exact terminal while the user changes focus.",
       "required_observations": "The target remains fixed. Try a duplicate label and a deleted ID; no input reaches a fallback pane.",
-      "status": "not_run",
-      "blocker": "Needs the browser and live terminal host to exercise duplicate labels, a deleted target, and a focus change during dispatch.",
-      "evidence": [],
-      "progress": "The adapter test verifies exact session and run identity, epoch, and owner grant on the host write. The workbench preserves the original input id and fence on retries. The local authenticated backend fixture admitted the project workspace and refused a different workspace and a private delegated run."
+      "status": "pass",
+      "evidence": [
+        {
+          "build": "Theorem-UI d634c66c, Theorem server and IDE host 653deafcea",
+          "platform": "macOS 27.0.1",
+          "environment": "Local OpenID test tenant, live IDE host and Herdr Core 0.1.17, local streaming test model",
+          "browser": "Chromium 156, two contexts sharing one signed-in credential",
+          "command": [
+            "Start scripts/e2e/stack.mjs with the built server, IDE host and Herdr binaries.",
+            "Issue claimed terminal.input for the first session while the second browser clicks into the second session with the same shell label.",
+            "Read both owner transcripts, then end the disposable second session and retry by its deleted ID."
+          ],
+          "result": "pass",
+          "evidence_tier": "live two-browser integration",
+          "observed": [
+            "The marker appeared on the first terminal's painted grid and was absent from the duplicate terminal's host transcript after the focus change.",
+            "A write naming the deleted terminal returned 404. A run from another project could not claim the first terminal."
+          ],
+          "limitations": [
+            "The test dispatched the agent write on behalf of a real running assignment through the authenticated typed endpoint; the local model supplied run activity."
+          ]
+        }
+      ]
     },
     {
       "id": "UAE-AC-07",
@@ -2314,10 +2333,30 @@
       "delivery_gate": "Gate 1 and Gate 2",
       "procedure": "Give an agent an input claim on a terminal, type into it from the person's own views (two views of the same terminal), select/copy output, close a view and disconnect a client.",
       "required_observations": "Every view of the person's own types without locking another out (R28); the person's input stops further agent input until released; the agent's stale claim is fenced and it reacquires through the owner before typing again; closing a view or losing a client kills no process and leaves no lease to expire.",
-      "status": "not_run",
-      "blocker": "Needs the full live browser scenario with two views, selection and copy, view close, client loss and run settlement.",
-      "evidence": [],
-      "progress": "The host HTTP suite exercises a real native PTY with human takeover, hand-back, stale grant refusal, release and settlement. Chromium shows the human takeover state from a fixture owner response. The local server relay fixture verifies settlement remains reserved for the owner path.",
+      "status": "pass",
+      "evidence": [
+        {
+          "build": "Theorem-UI d634c66c, Theorem server and IDE host 653deafcea",
+          "platform": "macOS 27.0.1",
+          "environment": "Local OpenID test tenant, live IDE host and Herdr Core 0.1.17, local streaming test model",
+          "browser": "Chromium 156, two contexts sharing one signed-in credential",
+          "command": [
+            "Start scripts/e2e/stack.mjs with the built server, IDE host and Herdr binaries.",
+            "Open the claimed PTY in two workbench views. Drag-select and copy the agent's output, type from each browser, close a drawer and disconnect its browser.",
+            "Hand back control at the owner, reacquire, verify the old grant is fenced, then cancel the owning runs with the drawer closed."
+          ],
+          "result": "pass",
+          "evidence_tier": "live two-browser integration",
+          "observed": [
+            "Selection and copy returned the painted marker on the actual browser clipboard without interrupting the agent claim.",
+            "Both views typed into the same process. Human input fenced agent input until explicit hand-back, and the replacement grant invalidated the old grant.",
+            "Closing and disconnecting the second view preserved the process and binding epoch. Cancelling each owning run released its grant without a mounted drawer."
+          ],
+          "limitations": [
+            "Both browser contexts used one product credential under local OpenID. The provider response was scripted and the terminal and arbitration were live."
+          ]
+        }
+      ],
       "spec_note": "Restated from the companion's AC-07, which assumed a lease, to match Gate 0 decision 1."
     },
     {

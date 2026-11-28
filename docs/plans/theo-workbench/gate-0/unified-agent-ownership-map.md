@@ -501,3 +501,60 @@ The signed-in external host scenarios keep their existing acceptance status.
 TypeScript, the rebuilt WebAssembly, 298 focused Bun tests and 278 native
 terminal tests passed. The Chromium runtime fixture also passed the
 artifact-pane continuity checks after the merge.
+
+## 18. Signed-in workspace and host checks, 2026-11-28
+
+The local stack ran Theorem backend `653deafcea`, the matching IDE host,
+Herdr Core 0.1.17, and Theorem-UI `d634c66c`. The UI used its product
+OpenID sign-in, and a local streaming model sent synthetic responses
+through the product model path. The non-streaming model path refused its
+response before publication in the first attempt. Its request worker sets
+the step's stop flag on successful receipt and the publication check reads
+the same flag.
+
+Two Chromium contexts shared one signed-in credential. The project inventory
+returned two active runs and one completed run with the workbench closed.
+Paging at one row preserved that membership. A different project's run
+stayed outside the result, and an anonymous request returned 401. The signed-in
+Activity drawer showed the completed run before Theo mounted. A separately
+issued OpenID credential for the same test account could not read the first
+credential's conversation-owned runs.
+
+The live Herdr host accepted a claim for the active run's exact session and
+refused a cross-project claim. Attaching to a second terminal with the same
+display label did not redirect the command. Input for its deleted ID returned
+404. A second run could not take the held claim. Human input stopped agent
+input, explicit hand-back allowed a new claim, and the old grant stayed
+fenced. The product API refused a client settlement request. Cancelling the
+owning run released its claim while the workbench was closed, and the other
+run then acquired it.
+
+In the two-browser check, the second view clicked into the duplicate shell
+while the host delivered the agent's command to the first. The painted
+marker and both owner transcripts confirmed exact routing. The second view
+then opened the first shell, selected the marker in the painted terminal,
+and copied it to the browser clipboard while the claim stayed active.
+Both views typed into the same process. Closing and disconnecting the
+second view preserved the process and epoch, and the first view confirmed
+hand-back, grant replacement and release on cancellation. The acceptance
+ledger records UAE-AC-06 and UAE-AC-07 as passed in this environment.
+
+The live drawer exposed a Ratatui panic when the tab strip occupied the
+final row and left a running process with a zero-row body. The process pane
+now omits its End process control when there is no header area. The regression
+reproduced the out-of-bounds write before the fix and confirmed the same
+process output and control return as space is restored. All 137 process-pane
+tests passed and the WebAssembly build completed. The in-app browser kept the
+same workbench mount and Herdr epoch visible after resizing the bottom drawer
+through a zero-height terminal body and restoring it.
+
+Chromium 156 captured the full Theo workbench, compact Activity, and the
+bottom and right drawers inside the signed-in conversation. Vitesse dark and
+Paper Mono at 100% code scale matched the approved terminal's 12.5 px type
+at weight 450, 7.5625 × 17.5 px cell geometry, and settings for kerning,
+ligatures, and stylistic sets. Pointer clicks on the painted shell accepted
+keyboard input in both drawers. The bottom drawer's 65 × 16 resize request
+and right drawer's 51 × 13 request matched the visible terminal geometry
+and `stty size` in the live Herdr process. Both placements, expansion, and
+restore retained the same workbench mount, terminal session, and binding
+epoch.
