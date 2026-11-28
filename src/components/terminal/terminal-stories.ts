@@ -19,6 +19,7 @@ function message(
     id,
     role,
     content,
+    ...(role === 'user' && { attachments: [] }),
     createdAt: new Date(0),
     metadata: { custom: { theoremRunId: 'story-run' } },
     status: running

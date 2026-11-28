@@ -1,4 +1,4 @@
-// SOURCING: hand-roll — the mount of the Rust workbench (terminal/src/workbench.rs, Ratzilla on the DOM backend, loaded by terminal-screen's loadWasm exactly as the terminal drawer loads it): no library models a host element that forwards keys, pointer, wheel, IME and paste into a wasm Elm core. The owners are src/lib/workbench (connectEnvironment, createFiles, createLayout, createCheckpoints, createAdapter) and the terminal owner is that folder's terminalHost and TerminalSession from connectTerminalHost. The platform's ResizeObserver measures the host.
+// The Rust workbench uses the shared terminal screen for typography and cell geometry.
 import {
   createContext,
   useCallback,
@@ -9,7 +9,7 @@ import {
   useState,
 } from 'react'
 import type { ReactNode } from 'react'
-import { loadWasm } from '@/components/terminal/terminal-screen'
+import { CellProbe, loadWasm } from '@/components/terminal/terminal-screen'
 import { bootstrap, mutate, mutateThread, theorem } from '@/lib/theorem/client'
 import { readOrganization } from '@/lib/theorem/organization'
 import { createAdapter } from '@/lib/workbench/adapter'
@@ -211,9 +211,6 @@ export function WorkbenchSurface({
 }) {
   const hostId = `workbench-${useId().replace(/[^A-Za-z0-9_-]/g, '')}`
   const host = useRef<HTMLDivElement>(null)
-  // One cell wide and one line tall in the grid's own font: it changes size when the person's text
-  // size changes, which the host's box does not.
-  const probe = useRef<HTMLSpanElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const [inputElement, setInputElement] = useState<HTMLTextAreaElement | null>(
     null,
@@ -286,7 +283,6 @@ export function WorkbenchSurface({
       // The adapter is ready (and can take the load's effect): read the account's saved arrangements.
       if (arranging.current)
         mounted.arrangement(JSON.stringify({ type: 'load' }))
-      mounted.resize()
       // The keyboard works from load: take focus unless the person is already typing elsewhere.
       const active = document.activeElement
       const typing =
@@ -300,20 +296,6 @@ export function WorkbenchSurface({
         if (!disposed) drawn.current?.()
       })
     })
-    const observer = new ResizeObserver(() => handle.current?.resize())
-    observer.observe(element)
-    // Ratzilla's DOM backend measures a cell and rebuilds the grid only on a window `resize` event,
-    // so a change of the grid's font size (the probe's box) is announced the way it expects; the
-    // frame loop then follows the grid it built. The first report is the starting size.
-    let probed: string | undefined
-    const textSize = new ResizeObserver(([entry]) => {
-      if (!entry) return
-      const size = `${entry.contentRect.width}x${entry.contentRect.height}`
-      if (probed !== undefined && probed !== size)
-        window.dispatchEvent(new Event('resize'))
-      probed = size
-    })
-    if (probe.current) textSize.observe(probe.current)
     // The wheel needs preventDefault, which React's passive listener cannot do.
     const wheel = (event: WheelEvent) => {
       event.preventDefault()
@@ -325,8 +307,6 @@ export function WorkbenchSurface({
       sink.effect = () => {}
       sink.icons = () => {}
       stopMotion()
-      observer.disconnect()
-      textSize.disconnect()
       element.removeEventListener('wheel', wheel)
       adapter?.dispose()
       handle.current?.set_visible(false)
@@ -355,7 +335,8 @@ export function WorkbenchSurface({
     <FeedContext.Provider value={feed}>
       <div
         ref={setRoot}
-        className="relative flex h-full min-h-0 w-full flex-1 flex-col font-mono text-[length:calc(12.5px*var(--appearance-scale-code,1))]"
+        data-terminal-type=""
+        className="relative flex h-full min-h-0 w-full flex-1 flex-col"
         onKeyDown={(event) => {
           // Keys pressed during an IME composition belong to the composition, never to the
           // workbench; some browsers report them only as keyCode 229.
@@ -373,15 +354,12 @@ export function WorkbenchSurface({
           }
         }}
       >
-        <span
-          ref={probe}
-          aria-hidden="true"
-          className="pointer-events-none invisible absolute top-0 left-0 h-[1lh] w-[1ch]"
-        />
+        <CellProbe />
         <div
           ref={host}
           id={hostId}
           aria-hidden="true"
+          data-terminal-grid=""
           data-base-ui-swipe-ignore=""
           // A press on a non-focusable element would move focus to the page; the input keeps it.
           // The press goes in from `mousedown`, the one event whose `detail` is the click count.
@@ -400,10 +378,7 @@ export function WorkbenchSurface({
             handle.current?.pointer(pointerJson('move', event))
           }
           onContextMenu={(event) => event.preventDefault()}
-          // `normal` is the leading Ratzilla measures a cell with and pitches rows by. Under the
-          // page's inherited 1.5 a line box is taller than its row: it overlaps the next row, runs
-          // past the host's last row and sets every row's background low.
-          className="relative min-h-0 flex-1 cursor-default touch-none overflow-hidden bg-term leading-[normal] whitespace-pre text-term-ink outline-none"
+          className="relative min-h-0 flex-1 cursor-default touch-none overflow-hidden bg-term whitespace-pre text-term-ink outline-none"
         />
         {/* The host-input service (ARCHITECTURE section 8): the one real text control. It takes
             IME composition, typed text and paste, and forwards what was committed. It sits

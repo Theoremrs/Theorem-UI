@@ -20,8 +20,9 @@ import {
 } from '@/lib/blocks/app-source'
 import type { AppProblem } from '@/lib/blocks/app-source'
 import { traceFrameError } from '@/lib/blocks/app-trace'
-import { documentAppHost, documentAppState } from '@/lib/blocks/document-app'
+import { documentAppHost, useDocumentReplica } from '@/lib/blocks/document-app'
 import * as hosted from '@/lib/blocks/hosted-app'
+import { trackRunningApp } from '@/lib/blocks/running-apps'
 import type { AppDossier } from '@/lib/blocks/bridge'
 import type {
   AppSelection,
@@ -69,28 +70,6 @@ export type AppRunReport = {
   failed: boolean
   /** The frame runs the saved revision's own source. */
   current?: boolean
-}
-
-function useDocumentReplica(app: AppDocument) {
-  const [state, setState] = useState<ReturnType<typeof documentAppState>>()
-  const [error, setError] = useState<string>()
-  useEffect(() => {
-    let active = true
-    const replica = documentAppState(app)
-    void replica.ready.then(
-      () => {
-        if (active) setState(replica)
-      },
-      (failure) => {
-        if (active) setError(errorText(failure))
-      },
-    )
-    return () => {
-      active = false
-      replica.dispose()
-    }
-  }, [app])
-  return { state, error }
 }
 
 function errorText(error: unknown): string {
@@ -275,9 +254,14 @@ function AppPreview({
   const connected = useCallback(
     (connection: Parameters<typeof hosted.followTheme>[0]) => {
       start.current?.()
-      return hosted.followTheme(connection)
+      const unfollow = hosted.followTheme(connection)
+      const untrack = trackRunningApp(app.documentId, snapshot.title, connection)
+      return () => {
+        untrack()
+        unfollow()
+      }
     },
-    [],
+    [app.documentId, snapshot.title],
   )
   const [thrown, setThrown] = useState<{
     src: string
@@ -549,10 +533,13 @@ function AppToolbar({
   about,
   selected,
   reload,
+  attention,
 }: {
   snapshot: AppSnapshot
   pinnedPosition?: number | string
   running: boolean
+  /** Something here needs the person (a failed save): the toolbar stays in view. */
+  attention: boolean
   toggle: () => void
   edit: () => void
   /** Left out when the App's conversation is not the one on screen. */
@@ -560,15 +547,18 @@ function AppToolbar({
   selected: boolean
   reload: () => void
 }) {
+  const changed =
+    pinnedPosition !== undefined && String(pinnedPosition) !== String(snapshot.revision.position)
   return (
     <div
+      data-slot="app-toolbar"
       data-revision={String(snapshot.revision.position)}
+      // A stopped App, one that changed since this result, or a failed save
+      // keeps its actions in view; a healthy one shows them when reached for.
+      data-attention={!running || changed || attention || undefined}
       className="flex flex-wrap items-center gap-1 text-xs text-ink-muted"
     >
-      {pinnedPosition !== undefined &&
-        String(pinnedPosition) !== String(snapshot.revision.position) && (
-          <span>Changed since this result</span>
-        )}
+      {changed && <span>Changed since this result</span>}
       <Button size="xs" variant="ghost" onClick={toggle}>
         {running ? 'Stop App' : 'Run App'}
       </Button>
@@ -863,6 +853,7 @@ export function DocumentAppView({
         }
         selected={Boolean(selectionForSource(snapshot, selection))}
         reload={() => void attempt(() => app.load())}
+        attention={Boolean(error || snapshot.saveError)}
       />
       {snapshot.pendingState && (
         <p role="status" className="text-sm text-ink-muted">

@@ -1,7 +1,10 @@
 // SOURCING: loro-crdt through StateReplica (state collections) and the existing sandbox bridge; no library models an App document's bridge host
 // Adapt the existing sandbox bridge to one revisioned Documents SDK owner.
+import { useEffect, useState } from 'react'
 import type { AppDocument, AppSnapshot } from '../theorem/apps'
+import { describeError } from '../theorem/client'
 import { appArtifacts } from '../theorem/app-artifacts'
+import { appCompute } from '../theorem/app-compute'
 import { traceRecording } from '../theorem/app-traces'
 import { contentDigest } from '../theorem/note-canonical'
 import { BridgeDenied } from './bridge'
@@ -47,6 +50,41 @@ export function documentAppState(app: AppDocument) {
 }
 
 /**
+ * An App document's state as a view holds it while mounted: the replica,
+ * once it has read the document, or why it could not. Every view of one
+ * document reads and saves the same collections through its one owner.
+ */
+export function useDocumentReplica(app: AppDocument | undefined): {
+  state?: ReturnType<typeof documentAppState>
+  error?: string
+} {
+  const [held, setHeld] = useState<{
+    app: AppDocument
+    state?: ReturnType<typeof documentAppState>
+    error?: string
+  }>()
+  useEffect(() => {
+    if (!app) return
+    let active = true
+    const replica = documentAppState(app)
+    void replica.ready.then(
+      () => {
+        if (active) setHeld({ app, state: replica })
+      },
+      (failure: unknown) => {
+        if (active) setHeld({ app, error: describeError(failure, 'document') })
+      },
+    )
+    return () => {
+      active = false
+      replica.dispose()
+    }
+  }, [app])
+  // A replica read for another document is not this one's.
+  return held && held.app === app ? held : {}
+}
+
+/**
  * State for a pinned revision shown outside its live document: it starts from
  * `seed` (the saved document, when the revision is still current) and keeps
  * changes in this frame only. Nothing reaches the App's document.
@@ -79,6 +117,7 @@ export function pinnedAppHost(
     state,
     db,
     recording: traceRecording,
+    compute: appCompute(),
     client: {
       async read(path) {
         if (path !== 'index.html')
@@ -128,6 +167,7 @@ export function documentAppHost(
     state,
     db,
     recording: traceRecording,
+    compute: appCompute(),
     artifacts,
     client: {
       async read(path) {

@@ -1145,27 +1145,6 @@ impl WorkbenchHandle {
         self.send(Msg::Paste(text.to_owned()));
     }
 
-    /// The host element changed size: measure it in cells and tell the model.
-    /// The frame loop also follows the grid the backend actually built.
-    pub fn resize(&self) {
-        if !self.frames.visible.get() {
-            return;
-        }
-        let rect = self.parent.get_bounding_client_rect();
-        let mut core = self.core.borrow_mut();
-        let Some(cell) = core.cell else {
-            return;
-        };
-        let cols = (rect.width() / f64::from(cell.width_px)) as u16;
-        let rows = (rect.height() / f64::from(cell.height_px)) as u16;
-        if cols == 0 || rows == 0 {
-            return;
-        }
-        let effects = core.resize(Rect::new(0, 0, cols, rows), cell);
-        drop(core);
-        deliver(&self.on_effect, &self.on_semantics, &effects, None);
-    }
-
     /// Pauses rendering while the shell keeps the workspace and its sessions mounted.
     pub fn set_visible(&self, visible: bool) {
         let was_visible = self.frames.visible.get();

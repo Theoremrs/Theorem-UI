@@ -1,12 +1,19 @@
-// SOURCING: ui/button (ghost icon buttons) for header actions, useCopyToClipboard hook; bodies render through the registry (artifact-renderers' ArtifactView), except a live interactive newest, whose runtime belongs to its answer (artifact-referrer)
+// SOURCING: assistant-ui's canvas-split element (vendored in assistant-ui/elements): the document beside the thread, its header (title, version, saved or editing, close) and its body's writing caret; ui/button (ghost icon buttons) for the version steps and Expand; bodies render through the registry (artifact-renderers' ArtifactView), except a live interactive newest, whose runtime belongs to its answer (artifact-referrer)
+import { useAuiState } from '@assistant-ui/react'
 import { appearancePair } from '@/lib/appearance-policy'
 import { useLayoutEffect, useRef, useState } from 'react'
+import {
+  CanvasSplitBody,
+  CanvasSplitDocument,
+  CanvasSplitHeader,
+} from '@/components/assistant-ui/elements/canvas-split'
 import { Icon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { TextDiff } from '@/components/ui/text-diff'
 import { flyGhost, takeLaunch } from '@/lib/motion'
+import { FramePresentation, PRESENTATION_ROOM } from '@/lib/blocks/presentation'
 import { cn } from '@/lib/utils'
-import { kindLabel, useThreadArtifacts } from './artifact-model'
+import { messageIdOf, useThreadArtifacts } from './artifact-model'
 import type { TheoremArtifact } from './artifact-model'
 import { ArtifactActions } from './artifact-actions'
 import {
@@ -51,7 +58,11 @@ export function ArtifactKindIcon({
         : Icon.Article
   return <Glyph className={className} />
 }
-/** Canvas for one artifact: header actions, revision switcher, rendered body. */
+/**
+ * Canvas for one artifact, the document half of a canvas split: header
+ * actions, revision switcher, rendered body. The dock is the split itself,
+ * so the conversation keeps its reading width beside it.
+ */
 export function ArtifactPanel({
   artifactId,
   viewId = artifactId,
@@ -86,12 +97,25 @@ export function ArtifactPanel({
   const revision = shownRevision(view)
   const select = useArtifactView((s) => s.select)
   const keep = useArtifactView((s) => s.keep)
-  const sectionRef = useRef<HTMLElement>(null)
   const [comparison, setComparison] = useState<{
     artifactId: string
     base: string
     target: string
   }>()
+  const sectionRef = useRef<HTMLDivElement>(null)
+  const newestRevision = (given ?? artifacts.get(artifactId))?.at(-1)?.revision
+  // The turn is still writing the newest revision while the reply that
+  // carries it runs; only the last reply can be running.
+  const writing = useAuiState((s) => {
+    if (threadId) return false
+    const last = s.thread.messages.at(-1)
+    return (
+      last?.status?.type === 'running' &&
+      newestRevision !== undefined &&
+      messageIdOf([last], { artifactId, revision: newestRevision }) !==
+        undefined
+    )
+  })
 
   // Opened from a chat card, the canvas grows out of that card. The frame
   // after mount is when the dock or the phone overlay has its final size.
@@ -144,6 +168,7 @@ export function ArtifactPanel({
   const artifact = versions[index]
   if (!artifact || !newest) return null
   const showingCurrent = view.follow
+  const editing = writing && showingCurrent
   // A live interactive artifact has one runtime. With the runtime host
   // mounted, this panel is one more view of it and attaches (AR-08, AR-09);
   // without it, the runtime is the answer's, and the panel refers to that one
@@ -187,8 +212,9 @@ export function ArtifactPanel({
       : undefined
 
   return (
-    <section
+    <CanvasSplitDocument
       ref={sectionRef}
+      role="region"
       data-appearance-part="artifact"
       data-appearance-radius-role="artifact"
       data-surface-role="artifact"
@@ -201,7 +227,7 @@ export function ArtifactPanel({
         label: artifact.title,
         whole: true,
       })}
-      className={cn('flex h-full min-w-0 flex-col bg-artifact', className)}
+      className={cn('h-full bg-artifact', className)}
     >
       <ArtifactPanelHeader
         artifact={artifact}
@@ -212,6 +238,7 @@ export function ArtifactPanel({
         next={stepTo(index + 1)}
         kept={keepable ? view.keep : undefined}
         onKeptChange={(next) => keep(viewId, next)}
+        saved={!editing}
         expanded={expanded}
         onExpandedChange={onExpandedChange}
         onClose={onClose}
@@ -263,6 +290,7 @@ export function ArtifactPanel({
       )}
 
       <div
+        {...{ [PRESENTATION_ROOM]: '' }}
         className={cn(
           'min-h-0 flex-1',
           fills && !activeComparison ? 'flex flex-col' : 'overflow-y-auto',
@@ -308,58 +336,62 @@ export function ArtifactPanel({
           </section>
         )}
         <ArtifactElsewhere.Provider value={threadId}>
-          <div
-            className={cn(
-              activeComparison && 'hidden',
-              !activeComparison && fills
-                ? 'flex min-h-0 flex-1 flex-col'
-                : 'mx-auto w-full max-w-(--appearance-expanded-measure) px-6 py-6',
-            )}
-          >
-            {/* The newest slot stays mounted while an older revision is shown,
-              so the look back costs nothing on the way back. A passive body
-              keeps its unsaved edit; a live interactive one is already kept
-              by its answer, so this slot only refers there. */}
-            <div
-              hidden={!showingCurrent}
+          <FramePresentation value="panel">
+            <CanvasSplitBody
+              writing={editing && !fills && !activeComparison}
               className={cn(
-                !showingCurrent && 'hidden',
-                fills && showingCurrent && 'min-h-0 flex-1',
-                hostedNewest && showingCurrent && 'flex flex-col',
+                'min-h-0 overflow-visible',
+                activeComparison && 'hidden',
+                !activeComparison && fills
+                  ? 'min-h-0 flex-1 gap-0 p-0'
+                  : 'mx-auto w-full max-w-(--appearance-expanded-measure) px-6 py-6',
               )}
             >
-              {hostedNewest ? (
-                <RuntimeSurfaceContext value="docked">
-                  <RuntimeVersionsContext value={versions}>
-                    <ArtifactView
-                      artifact={newest}
-                      distance="interactive"
-                      latest
-                    />
-                  </RuntimeVersionsContext>
-                </RuntimeSurfaceContext>
-              ) : liveNewest ? (
-                <ArtifactReferrer artifact={newest} threadId={threadId} />
-              ) : (
-                <ArtifactView artifact={newest} distance="interactive" latest />
-              )}
-            </div>
-            {!showingCurrent && (
-              <div className={cn(fills && 'min-h-0 flex-1')}>
-                <OpenLatestContext value={() => show(undefined)}>
-                  <ArtifactView
-                    key={artifact.revision}
-                    artifact={artifact}
-                    distance="interactive"
-                    latest={false}
-                  />
-                </OpenLatestContext>
+              {/* The newest slot stays mounted while an older revision is shown,
+                so the look back costs nothing on the way back. A passive body
+                keeps its unsaved edit; a live interactive one is already kept
+                by its answer, so this slot only refers there. */}
+              <div
+                hidden={!showingCurrent}
+                className={cn(
+                  !showingCurrent && 'hidden',
+                  fills && showingCurrent && 'min-h-0 flex-1',
+                  hostedNewest && showingCurrent && 'flex flex-col',
+                )}
+              >
+                {hostedNewest ? (
+                  <RuntimeSurfaceContext value="docked">
+                    <RuntimeVersionsContext value={versions}>
+                      <ArtifactView
+                        artifact={newest}
+                        distance="interactive"
+                        latest
+                      />
+                    </RuntimeVersionsContext>
+                  </RuntimeSurfaceContext>
+                ) : liveNewest ? (
+                  <ArtifactReferrer artifact={newest} threadId={threadId} />
+                ) : (
+                  <ArtifactView artifact={newest} distance="interactive" latest />
+                )}
               </div>
-            )}
-          </div>
+              {!showingCurrent && (
+                <div className={cn(fills && 'min-h-0 flex-1')}>
+                  <OpenLatestContext value={() => show(undefined)}>
+                    <ArtifactView
+                      key={artifact.revision}
+                      artifact={artifact}
+                      distance="interactive"
+                      latest={false}
+                    />
+                  </OpenLatestContext>
+                </div>
+              )}
+            </CanvasSplitBody>
+          </FramePresentation>
         </ArtifactElsewhere.Provider>
       </div>
-    </section>
+    </CanvasSplitDocument>
   )
 }
 function ArtifactPanelHeader({
@@ -371,6 +403,7 @@ function ArtifactPanelHeader({
   next,
   kept,
   onKeptChange,
+  saved,
   expanded,
   onExpandedChange,
   onClose,
@@ -384,25 +417,27 @@ function ArtifactPanelHeader({
   /** Undefined where the panel cannot be kept across chats. */
   kept?: boolean
   onKeptChange: (kept: boolean) => void
+  saved: boolean
   expanded?: boolean
   onExpandedChange?: (expanded: boolean) => void
   onClose: () => void
 }) {
   return (
-    <header className="flex min-h-14 shrink-0 items-center gap-2 border-b border-separator px-3">
-      <ArtifactKindIcon
-        kind={artifact.kind}
-        className="size-4 shrink-0 text-ink-muted"
-      />
-      <div className="flex min-w-0 flex-1 flex-col">
-        <h2 className="truncate font-heading text-[16px] font-semibold leading-tight">
-          {artifact.title}
-        </h2>
-        <p className="truncate text-xs text-ink-faint">{kindLabel(artifact)}</p>
-      </div>
-
+    <CanvasSplitHeader
+      title={artifact.title}
+      version={index + 1}
+      versions={versionCount}
+      saved={saved}
+      icon={
+        <ArtifactKindIcon
+          kind={artifact.kind}
+          className="size-3.5 shrink-0 text-muted-foreground"
+        />
+      }
+      onClose={onClose}
+    >
       {versionCount > 1 && (
-        <div className="flex items-center text-xs text-ink-muted">
+        <div className="flex items-center">
           <Button
             variant="ghost"
             size="icon"
@@ -413,9 +448,6 @@ function ArtifactPanelHeader({
           >
             <Icon.Previous className="size-3.5" />
           </Button>
-          <span className="min-w-12 text-center tabular-nums">
-            v{index + 1} of {versionCount}
-          </span>
           <Button
             variant="ghost"
             size="icon"
@@ -460,15 +492,6 @@ function ArtifactPanelHeader({
           <Icon.Expand className="size-4" />
         </Button>
       )}
-      <Button
-        variant="ghost"
-        size="icon"
-        aria-label="Close"
-        className="size-8 p-1.5"
-        onClick={onClose}
-      >
-        <Icon.X className="size-4" />
-      </Button>
-    </header>
+    </CanvasSplitHeader>
   )
 }

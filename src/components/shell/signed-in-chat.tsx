@@ -4,6 +4,7 @@ import { OrganizationAgentsDialog } from '@/components/agent/organization-agents
 import { ArtifactLibraryPublication } from '@/components/artifacts/openui/publication'
 import { ArtifactRuntimeHost } from '@/components/artifacts/artifact-runtime-host'
 import { ConversationRecipientProvider } from '@/lib/theorem/conversation-recipient'
+import { CapabilityRecordsPublication } from '@/lib/artifacts/capabilities/publication'
 import { PreferencesSync } from '@/lib/theorem/models'
 import { TheoremRuntimeProvider } from '@/lib/theorem/runtime'
 import { ChatShell } from './chat-shell'
@@ -40,6 +41,7 @@ export default function SignedInChat({
         <OrganizationAgentsDialog />
         <PreferencesSync />
         <ArtifactLibraryPublication />
+        <CapabilityRecordsPublication />
         <Outlet />
       </ConversationRecipientProvider>
     </TheoremRuntimeProvider>

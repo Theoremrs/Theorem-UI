@@ -2,7 +2,7 @@
 // browser supplies semantic buttons and mounts the selected owner's surface.
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { loadWasm } from '@/components/terminal/terminal-screen'
+import { CellProbe, loadWasm } from '@/components/terminal/terminal-screen'
 import type { ArrangedItem } from '@/lib/workbench/activity/arrangement'
 import type { ActivityEntry } from '@/lib/workbench/activity/projection'
 import type { ActivityHandle } from '@/terminal-wasm/theorem_terminal'
@@ -282,16 +282,17 @@ export function NativeActivityDrawer(p: Props) {
   return (
     <div
       className="relative min-h-0 flex-1 overflow-hidden"
-      data-terminal-type={p.compactSummary ? '' : undefined}
+      data-terminal-type=""
       style={
         p.compactSummary
           ? { height: `${layout?.compactHeight ?? 3}lh` }
           : undefined
       }
     >
+      <CellProbe />
       <div
         id={id}
-        data-terminal-type=""
+        data-terminal-grid=""
         aria-hidden="true"
         className="pointer-events-none absolute inset-0"
       />

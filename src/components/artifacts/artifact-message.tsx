@@ -27,6 +27,7 @@ import { ArtifactActions } from './artifact-actions'
 import { focusInlineArtifact, InlineArtifact } from './inline-artifact'
 import { OpenLatestContext } from './app-history'
 import {
+  ArtifactOpener,
   ArtifactPlacement,
   artifactOfView,
   useArtifactView,
@@ -77,6 +78,12 @@ export function ArtifactMessage({ artifact }: { artifact: TheoremArtifact }) {
     const id = s.views[viewId]
     return id !== undefined && s.expanded === id
   })
+  const show = () => {
+    launch()
+    open(artifact.artifactId, latest ? undefined : artifact.revision)
+    // The dock is chat's; from a page the larger view is there.
+    if (inline) void openMode('chat')
+  }
   if (bare || card)
     return (
       <div
@@ -87,15 +94,11 @@ export function ArtifactMessage({ artifact }: { artifact: TheoremArtifact }) {
           label: artifact.title,
         })}
       >
-        <ArtifactView artifact={artifact} distance="preview" latest={latest} />
+        <ArtifactOpener value={show}>
+          <ArtifactView artifact={artifact} distance="preview" latest={latest} />
+        </ArtifactOpener>
       </div>
     )
-  const show = () => {
-    launch()
-    open(artifact.artifactId, latest ? undefined : artifact.revision)
-    // The dock is chat's; from a page the larger view is there.
-    if (inline) void openMode('chat')
-  }
   const previewed =
     representationOf(artifact, 'preview').rung !== 'theorem_card'
 

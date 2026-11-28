@@ -60,7 +60,7 @@ export function scenarios(h) {
         const besidePassive = await stillRunning()
         await moveBeside.click()
         const besideInteractive = await stillRunning()
-        await second.getByRole('button', { name: 'Close', exact: true }).click()
+        await second.getByRole('button', { name: 'Close the canvas', exact: true }).click()
         const besideClosed = await stillRunning()
 
         await answer.getByRole('button', { name: 'Expand', exact: true }).click()
@@ -74,7 +74,7 @@ export function scenarios(h) {
         await restore.click()
         const restored = await stillRunning()
 
-        await panel.getByRole('button', { name: 'Close', exact: true }).click()
+        await panel.getByRole('button', { name: 'Close the canvas', exact: true }).click()
         await answer.getByRole('button', { name: 'Close answer' }).click()
         await page.locator('[data-slot="artifact-runtime"][data-visible="false"]').waitFor({
           state: 'attached',

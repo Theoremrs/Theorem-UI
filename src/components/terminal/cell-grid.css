@@ -52,9 +52,11 @@
     'ss02' 0,
     'ss03' 0;
 }
-[data-terminal-type] pre {
+[data-terminal-type] [data-terminal-grid] pre {
   font-family: inherit;
   font-feature-settings: inherit;
+  /* The Ratzilla measurement pre has inline normal leading. Its measured
+     height sets both the backend's row pitch and the rendered row height. */
   line-height: inherit !important;
 }
 [data-terminal-type] [data-terminal-grid] span[style*='opacity: 0.5'] {
