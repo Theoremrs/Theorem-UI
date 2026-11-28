@@ -804,9 +804,16 @@ function PassiveRuntime({
   const actions = useArtifactRuntimes.getState()
   const reveal = () => {
     // A panel behind another tab comes forward first.
-    if (holderSurface === 'docked')
-      useArtifactView.getState().dock?.open(runtime.artifactId)
     const holder = runtime.holder ? slots.get(runtime.holder) : undefined
+    if (holderSurface === 'docked') {
+      const panel = holder?.element.closest<HTMLElement>(
+        '[data-artifact-panel-view]',
+      )
+      const viewId = panel?.dataset.artifactPanelView
+      const views = useArtifactView.getState()
+      if (viewId) views.dock?.open(viewId)
+      else views.open(runtime.artifactId)
+    }
     holder?.element.scrollIntoView({ block: 'center' })
     holder?.element.focus({ preventScroll: true })
   }

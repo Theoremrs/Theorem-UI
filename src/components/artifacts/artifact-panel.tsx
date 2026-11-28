@@ -18,6 +18,7 @@ import {
 } from './artifact-registry'
 import { ArtifactView } from './artifact-renderers'
 import { ArtifactReferrer } from './artifact-referrer'
+import { OpenLatestContext } from './app-history'
 import {
   isHostedRenderer,
   RuntimeSurfaceContext,
@@ -53,15 +54,19 @@ export function ArtifactKindIcon({
 /** Canvas for one artifact: header actions, revision switcher, rendered body. */
 export function ArtifactPanel({
   artifactId,
+  viewId = artifactId,
   versions: given,
   threadId,
   onClose,
   expanded,
   onExpandedChange,
   keepable,
+  onOpenBeside,
   className,
 }: {
   artifactId: string
+  /** Focused panel instance, which can share this artifact with other panels. */
+  viewId?: string
   /** Revisions read from another conversation; the conversation on screen is read otherwise. */
   versions?: readonly TheoremArtifact[]
   /** The conversation those revisions came from, when it is not the one on screen. */
@@ -72,11 +77,12 @@ export function ArtifactPanel({
   onExpandedChange?: (expanded: boolean) => void
   /** Offers to keep the panel open across chats; only the dock can. */
   keepable?: boolean
+  onOpenBeside?: () => void
   className?: string
 }) {
   const artifacts = useThreadArtifacts()
   const hostPresent = useRuntimeHostPresent()
-  const view = useArtifactView((s) => viewOf(s.views, artifactId))
+  const view = useArtifactView((s) => viewOf(s.views, viewId))
   const revision = shownRevision(view)
   const select = useArtifactView((s) => s.select)
   const keep = useArtifactView((s) => s.keep)
@@ -121,7 +127,7 @@ export function ArtifactPanel({
             <Button
               variant="secondary"
               size="sm"
-              onClick={() => select(artifactId, undefined)}
+              onClick={() => select(viewId, undefined)}
             >
               Show current revision
             </Button>
@@ -137,7 +143,7 @@ export function ArtifactPanel({
   const newest = versions.at(-1)
   const artifact = versions[index]
   if (!artifact || !newest) return null
-  const latest = artifact === newest
+  const showingCurrent = view.follow
   // A live interactive artifact has one runtime. With the runtime host
   // mounted, this panel is one more view of it and attaches (AR-08, AR-09);
   // without it, the runtime is the answer's, and the panel refers to that one
@@ -147,10 +153,11 @@ export function ArtifactPanel({
     liveNewest &&
     hostPresent &&
     isHostedRenderer(representationOf(newest, 'interactive').renderer)
-  const fills = fillsPanel(artifact, 'interactive') || (latest && hostedNewest)
+  const fills =
+    fillsPanel(artifact, 'interactive') || (showingCurrent && hostedNewest)
   const show = (revision: string | undefined) => {
     setComparison(undefined)
-    select(artifactId, revision)
+    select(viewId, revision)
   }
   const stepTo = (position: number) => {
     const entry = versions[position]
@@ -187,6 +194,7 @@ export function ArtifactPanel({
       data-surface-role="artifact"
       {...appearancePair('primary', 'artifact')}
       aria-label={`Artifact: ${artifact.title}`}
+      data-artifact-panel-view={viewId}
       // The whole of what the conversation's card shows an excerpt of: Theo
       // points here while it is open.
       {...thingProps('artifact', artifactId, {
@@ -197,18 +205,19 @@ export function ArtifactPanel({
     >
       <ArtifactPanelHeader
         artifact={artifact}
+        following={showingCurrent}
         index={index}
         versionCount={versions.length}
         previous={stepTo(index - 1)}
         next={stepTo(index + 1)}
         kept={keepable ? view.keep : undefined}
-        onKeptChange={(next) => keep(artifactId, next)}
+        onKeptChange={(next) => keep(viewId, next)}
         expanded={expanded}
         onExpandedChange={onExpandedChange}
         onClose={onClose}
       />
 
-      {(!view.follow || viewingCommitted || canCompare) && (
+      {(!view.follow || viewingCommitted || canCompare || onOpenBeside) && (
         <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-separator px-3 py-1">
           {view.follow ? (
             viewingCommitted && (
@@ -243,6 +252,11 @@ export function ArtifactPanel({
               }
             >
               {activeComparison ? 'Close comparison' : 'Compare revisions'}
+            </Button>
+          )}
+          {onOpenBeside && (
+            <Button size="xs" variant="ghost" onClick={onOpenBeside}>
+              Open beside
             </Button>
           )}
         </div>
@@ -307,10 +321,11 @@ export function ArtifactPanel({
               keeps its unsaved edit; a live interactive one is already kept
               by its answer, so this slot only refers there. */}
             <div
-              hidden={!latest}
+              hidden={!showingCurrent}
               className={cn(
-                fills && latest && 'min-h-0 flex-1',
-                hostedNewest && 'flex flex-col',
+                !showingCurrent && 'hidden',
+                fills && showingCurrent && 'min-h-0 flex-1',
+                hostedNewest && showingCurrent && 'flex flex-col',
               )}
             >
               {hostedNewest ? (
@@ -329,14 +344,16 @@ export function ArtifactPanel({
                 <ArtifactView artifact={newest} distance="interactive" latest />
               )}
             </div>
-            {!latest && (
+            {!showingCurrent && (
               <div className={cn(fills && 'min-h-0 flex-1')}>
-                <ArtifactView
-                  key={artifact.revision}
-                  artifact={artifact}
-                  distance="interactive"
-                  latest={false}
-                />
+                <OpenLatestContext value={() => show(undefined)}>
+                  <ArtifactView
+                    key={artifact.revision}
+                    artifact={artifact}
+                    distance="interactive"
+                    latest={false}
+                  />
+                </OpenLatestContext>
               </div>
             )}
           </div>
@@ -347,6 +364,7 @@ export function ArtifactPanel({
 }
 function ArtifactPanelHeader({
   artifact,
+  following,
   index,
   versionCount,
   previous,
@@ -358,6 +376,7 @@ function ArtifactPanelHeader({
   onClose,
 }: {
   artifact: TheoremArtifact
+  following: boolean
   index: number
   versionCount: number
   previous?: () => void
@@ -413,7 +432,7 @@ function ArtifactPanelHeader({
       <ArtifactActions
         key={artifact.revision}
         artifact={artifact}
-        latest={index === versionCount - 1}
+        latest={following}
         copy
       />
       {kept !== undefined && (

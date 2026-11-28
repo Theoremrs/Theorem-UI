@@ -75,4 +75,58 @@ describe('artifact view state', () => {
     store().keep('a', true)
     expect(kept).toEqual([['a', true]])
   })
+
+  test('opening current output preserves an existing fixed view and reuses the current panel', () => {
+    const panels: string[] = []
+    useArtifactView.setState({
+      threadId: 't1',
+      dock: {
+        open: (id) => panels.push(id),
+        expand: () => {},
+        close: () => {},
+        kept: () => {},
+      },
+    })
+    store().open('a', 'r1')
+    store().keep('a', true)
+    store().open('a')
+    const current = panels[1]!
+    expect(current).not.toBe('a')
+    expect(view('a')).toMatchObject({ keep: true, follow: false, revision: 'r1' })
+    expect(view(current)).toMatchObject({
+      artifactId: 'a',
+      keep: false,
+      follow: true,
+    })
+    store().open('a')
+    expect(panels[2]).toBe(current)
+    store().open('a', 'r1')
+    expect(panels[3]).toBe('a')
+  })
+
+  test('open beside creates a local view whose revision can change independently', () => {
+    const panels: [string, string | undefined][] = []
+    useArtifactView.setState({
+      threadId: 't1',
+      dock: {
+        open: (id, beside) => panels.push([id, beside]),
+        expand: () => {},
+        close: () => {},
+        kept: () => {},
+      },
+    })
+    store().open('a', 'r1')
+    store().openBeside('a')
+    const [second, beside] = panels[1]!
+    expect(beside).toBe('a')
+    expect(second).not.toBe('a')
+    expect(view(second)).toMatchObject({
+      artifactId: 'a',
+      threadId: 't1',
+      revision: 'r1',
+    })
+    store().select(second, 'r2')
+    expect(shownRevision(view('a'))).toBe('r1')
+    expect(shownRevision(view(second))).toBe('r2')
+  })
 })

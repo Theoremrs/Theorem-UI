@@ -400,6 +400,22 @@ remain open. They require a signed-in stack with concurrent runs, recipient
 and focus observation during background output, and an injected provider
 failure. The Sprite link stall described above still blocks that stack run.
 
+### Local authenticated backend verification
+
+The local executable test passed on backend `653deafcea`.
+
+```sh
+cargo test --locked --manifest-path rustyredcore_THG/Cargo.toml -p rustyred-thg-server --lib project_inventory_uses_durable_runs_and_conversation_ownership_without_a_mount
+```
+
+The authenticated Axum fixture returned the owned lead, delegated child,
+and earlier run with a working page cursor and no private run or private
+child. The terminal authorization helper admitted the owned run for the
+project workspace and refused a different workspace and the private child.
+The same binary also passed the native graph read isolation, native memory
+admission, and settlement relay operation tests. The signed-in browser check
+still needs the local product stack on the Sprite with the actual PTY relay.
+
 
 ## 15. Fixed artifact revisions, 2026-11-28
 
@@ -429,3 +445,23 @@ an earlier one, simulates a new commit, and then explicitly follows it.
 The focused artifact suite passed 28 cases. Chromium 156 kept the same
 iframe, startup token, and counter state through fixing and following the
 revision, expanding, restoring, and reopening the fixture App.
+
+## 16. Independent artifact panels, 2026-11-28
+
+An artifact can now have multiple dock panels. Opening an exact revision or
+current work focuses a suitable existing panel when available. If the
+existing panel stays fixed, stays open across chats, or belongs to another
+conversation, the second opening creates a separate view. **Open beside**
+creates an independent panel with the same starting revision. Dockview
+preserves its view ID and the artifact's resource ID on restore. A revision
+change, follow action, or close operates on the selected panel only.
+Fixing the latest HTML App revision shows that revision's saved source and
+leaves its live runtime mounted.
+
+A second live App panel attaches to the existing runtime as a passive view.
+In the Chromium and Firefox fixtures, moving the interactive attachment to
+that panel and closing it preserved the same iframe, startup token, and
+counter. The fixture uses the product runtime host and artifact panel with
+controlled placement. The signed-in Dockview layout and cross-window
+transfer remain open acceptance work. The focused viewer, runtime host, and
+responsive Dockview suites passed 46 tests.

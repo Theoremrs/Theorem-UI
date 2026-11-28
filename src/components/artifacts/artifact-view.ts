@@ -17,11 +17,11 @@ export const ArtifactElsewhere = createContext<string | undefined>(undefined)
 
 /** The desktop dock, which hosts each open artifact as its own panel. */
 export type ArtifactDock = {
-  open: (artifactId: string) => void
-  expand: (artifactId: string) => void
-  close: (artifactId: string) => void
+  open: (viewId: string, beside?: string) => void
+  expand: (viewId: string) => void
+  close: (viewId: string) => void
   /** Records on the panel itself that it stays open across chats, so a saved layout keeps it. */
-  kept: (artifactId: string, keep: boolean) => void
+  kept: (viewId: string, keep: boolean) => void
 }
 
 /**
@@ -31,6 +31,8 @@ export type ArtifactDock = {
  * its conversation's messages.
  */
 export type ArtifactViewState = {
+  /** Additional panels use their own ID and record the resource separately. */
+  artifactId?: string
   /** The conversation the artifact came from; undefined for a chat not saved yet. */
   threadId: string | undefined
   /** Shows the newest revision as it arrives. */
@@ -42,16 +44,17 @@ export type ArtifactViewState = {
 }
 
 type ArtifactView = {
-  /** Focused artifact: the active artifact tab on desktop, the full-screen view on phones. */
+  /** Focused view: the active artifact tab on desktop, the full-screen view on phones. */
   openId: string | undefined
-  /** Each open artifact's view; an absent entry follows the latest revision. */
+  /** Each open view; an absent entry follows the latest revision. */
   views: Readonly<Record<string, ArtifactViewState>>
   /** The conversation on screen, which a new view belongs to. Set by the shell. */
   threadId: string | undefined
   /** Set while the desktop dock is mounted; phones show `openId` alone. */
   dock: ArtifactDock | undefined
   open: (artifactId: string, revision?: string) => void
-  expand: (artifactId: string) => void
+  openBeside: (viewId: string) => void
+  expand: (viewId: string) => void
   /** Shows a revision and stops following; undefined follows the newest again. */
   select: (artifactId: string, revision: string | undefined) => void
   keep: (artifactId: string, keep: boolean) => void
@@ -88,6 +91,13 @@ export function shownRevision(view: ArtifactViewState): string | undefined {
   return view.follow ? undefined : view.revision
 }
 
+export function artifactOfView(
+  views: Readonly<Record<string, ArtifactViewState>>,
+  viewId: string,
+) {
+  return views[viewId]?.artifactId ?? viewId
+}
+
 function withView(
   state: Pick<ArtifactView, 'views' | 'threadId'>,
   artifactId: string,
@@ -118,11 +128,49 @@ export const useArtifactView = create<ArtifactView>()((set, get) => ({
   threadId: undefined,
   dock: undefined,
   open: (artifactId, revision) => {
+    const { views, threadId, dock } = get()
+    if (dock) {
+      const existing = Object.entries(views).find(
+        ([viewId, view]) =>
+          artifactOfView(views, viewId) === artifactId &&
+          view.threadId === threadId &&
+          shownRevision(view) === revision,
+      )?.[0]
+      if (existing) {
+        set({ openId: existing })
+        dock.open(existing)
+        return
+      }
+      const preview = views[artifactId]
+      if (
+        preview &&
+        (preview.keep || !preview.follow || preview.threadId !== threadId)
+      ) {
+        const viewId = `artifact-view:${crypto.randomUUID()}`
+        const view = showing(revision)({ ...FOLLOWING(threadId), artifactId })
+        set({ openId: viewId, views: { ...views, [viewId]: view } })
+        dock.open(viewId)
+        return
+      }
+    }
     set((s) => ({
       openId: artifactId,
       ...withView(s, artifactId, showing(revision)),
     }))
-    get().dock?.open(artifactId)
+    dock?.open(artifactId)
+  },
+  openBeside: (viewId) => {
+    const { dock, views } = get()
+    const source = views[viewId]
+    if (!dock || !source) return
+    const nextId = `artifact-view:${crypto.randomUUID()}`
+    const view = {
+      ...source,
+      artifactId: artifactOfView(views, viewId),
+      keep: false,
+    }
+    set({ openId: nextId, views: { ...views, [nextId]: view } })
+    dock.open(nextId, viewId)
   },
   expand: (artifactId) => {
     set({ openId: artifactId })

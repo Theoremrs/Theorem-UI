@@ -37,9 +37,11 @@ import { useShell } from '@/components/shell/shell-state'
 function Harness({
   messages,
   artifactId = 'app-draft-result',
+  secondViewId,
 }: {
   messages: ThreadMessageLike[]
   artifactId?: string
+  secondViewId?: string
 }) {
   const runtime = useExternalStoreRuntime({
     messages,
@@ -51,6 +53,13 @@ function Harness({
     <AssistantRuntimeProvider runtime={runtime}>
       <div data-testid="dock">
         <ArtifactPanel artifactId={artifactId} onClose={() => {}} />
+        {secondViewId && (
+          <ArtifactPanel
+            artifactId={artifactId}
+            viewId={secondViewId}
+            onClose={() => {}}
+          />
+        )}
       </div>
     </AssistantRuntimeProvider>
   )
@@ -206,6 +215,44 @@ test('revision steps and comparison stay fixed until following is requested', as
   expect(comparison()).toBeNull()
   expect(useArtifactView.getState().views[id]?.follow).toBe(true)
   expect(dock.textContent).toContain('v3 of 3')
+})
+
+test('revision navigation in a second viewer leaves the first viewer fixed', async () => {
+  const id = 'doc-draft-result'
+  const other = 'second-document-view'
+  useArtifactView.getState().select(id, '1')
+  const { container } = await render(
+    <Harness
+      artifactId={id}
+      secondViewId={other}
+      messages={[documentMessage(1, '# First'), documentMessage(2, '# Second')]}
+    />,
+  )
+  const first = container.querySelector<HTMLElement>(
+    `[data-artifact-panel-view="${id}"]`,
+  )!
+  const second = container.querySelector<HTMLElement>(
+    `[data-artifact-panel-view="${other}"]`,
+  )!
+  expect(first.textContent).toContain('v1 of 2')
+  expect(second.textContent).toContain('v2 of 2')
+
+  await click(buttonNamed(second, 'View this revision')!)
+  expect(useArtifactView.getState().views[other]?.revision).toBe('2')
+  await click(buttonNamed(second, 'Follow current work')!)
+  expect(useArtifactView.getState().views[id]?.revision).toBe('1')
+  expect(first.textContent).toContain('v1 of 2')
+})
+
+test('fixing the newest App revision shows its saved source', async () => {
+  const { container } = await render(
+    <Harness messages={[message(1, '<p>Immutable source</p>')]} />,
+  )
+  const dock = dockOf(container)
+  await click(buttonNamed(dock, 'View this revision')!)
+  const saved = dock.querySelector('[data-slot="app-revision"]')
+  expect(saved?.querySelector('pre')?.textContent).toBe('<p>Immutable source</p>')
+  expect(saved?.querySelector('iframe')).toBeNull()
 })
 
 test('a published revision refreshes the App in its answer, a stale editor save is refused, and the dock look back never discards the draft', async () => {

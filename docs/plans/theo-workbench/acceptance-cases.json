@@ -2297,7 +2297,7 @@
       "status": "not_run",
       "blocker": "Needs the browser and live terminal host to exercise duplicate labels, a deleted target, and a focus change during dispatch.",
       "evidence": [],
-      "progress": "The adapter test verifies exact session and run identity, epoch, and owner grant on the host write. The workbench preserves the original input id and fence on retries."
+      "progress": "The adapter test verifies exact session and run identity, epoch, and owner grant on the host write. The workbench preserves the original input id and fence on retries. The local authenticated backend fixture admitted the project workspace and refused a different workspace and a private delegated run."
     },
     {
       "id": "UAE-AC-07",
@@ -2317,7 +2317,7 @@
       "status": "not_run",
       "blocker": "Needs the full live browser scenario with two views, selection and copy, view close, client loss and run settlement.",
       "evidence": [],
-      "progress": "The host HTTP suite exercises a real native PTY with human takeover, hand-back, stale grant refusal, release and settlement. Chromium shows the human takeover state from a fixture owner response.",
+      "progress": "The host HTTP suite exercises a real native PTY with human takeover, hand-back, stale grant refusal, release and settlement. Chromium shows the human takeover state from a fixture owner response. The local server relay fixture verifies settlement remains reserved for the owner path.",
       "spec_note": "Restated from the companion's AC-07, which assumed a lease, to match Gate 0 decision 1."
     },
     {
@@ -2485,7 +2485,7 @@
       "status": "not_run",
       "blocker": "A pinned revision has a browser panel state. Requires observing a concurrent commit, comparison and explicit follow in the product.",
       "evidence": [],
-      "progress": "The viewer steps to exact committed revisions, including the newest, and follows again only when asked. A comparison holds two exact source revisions through an incoming commit. If the exact revision is missing, the panel shows it as unavailable until the person selects the current revision. Component tests passed. The full browser case remains open."
+      "progress": "The viewer steps to exact committed revisions, including the newest, and follows again only when asked. A comparison holds two exact source revisions through an incoming commit. Opening current work preserves a fixed panel, and Open beside creates a separate identified view. Component tests passed. Chromium and Firefox verified one live App runtime while moving between two panels in the fixture. The full browser case remains open."
     },
     {
       "id": "UAE-AC-16",

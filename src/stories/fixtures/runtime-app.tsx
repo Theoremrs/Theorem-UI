@@ -59,6 +59,7 @@ function Answer() {
 
 export function RuntimeAppStory() {
   const [docked, setDocked] = useState(false)
+  const [beside, setBeside] = useState(false)
   const [answerOpen, setAnswerOpen] = useState(true)
   const runtime = useExternalStoreRuntime({
     messages,
@@ -87,6 +88,19 @@ export function RuntimeAppStory() {
             <ArtifactPanel
               artifactId={artifactId}
               onClose={() => setDocked(false)}
+              onOpenBeside={() => setBeside(true)}
+            />
+          </section>
+        )}
+        {beside && (
+          <section
+            aria-label="Second App panel"
+            className="col-start-2 flex h-[75dvh] flex-col"
+          >
+            <ArtifactPanel
+              artifactId={artifactId}
+              viewId="counter-second-panel"
+              onClose={() => setBeside(false)}
             />
           </section>
         )}

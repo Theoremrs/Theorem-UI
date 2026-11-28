@@ -26,7 +26,11 @@ import { ArtifactView } from './artifact-renderers'
 import { ArtifactActions } from './artifact-actions'
 import { focusInlineArtifact, InlineArtifact } from './inline-artifact'
 import { OpenLatestContext } from './app-history'
-import { ArtifactPlacement, useArtifactView } from './artifact-view'
+import {
+  ArtifactPlacement,
+  artifactOfView,
+  useArtifactView,
+} from './artifact-view'
 import { OPENS_WHOLE, thingProps } from '@/lib/face/things'
 import { useArtifactRuntimes } from './artifact-runtime'
 import {
@@ -44,7 +48,9 @@ export function ArtifactMessage({ artifact }: { artifact: TheoremArtifact }) {
   const { open } = useArtifactView.getState()
   const openMode = useOpenMode()
   const selected = useArtifactView(
-    (s) => s.openId !== undefined && s.openId === artifact.artifactId,
+    (s) =>
+      s.openId !== undefined &&
+      artifactOfView(s.views, s.openId) === artifact.artifactId,
   )
   // A bare artifact is already whole in the reply: the working turn's does
   // not also open in the panel. A card renderer draws the reply's card itself.

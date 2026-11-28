@@ -2,6 +2,21 @@
 import { expect, test } from 'bun:test'
 import { panelView, viewParams } from './artifact-panel-params'
 
+test('restoring an additional panel keeps its resource ID and fixed revision', () => {
+  expect(
+    panelView(
+      { artifactId: 'a', threadId: 't', follow: 'false', revision: 'r2' },
+      'second-view',
+    ),
+  ).toEqual({
+    artifactId: 'a',
+    threadId: 't',
+    follow: false,
+    revision: 'r2',
+    keep: false,
+  })
+})
+
 test('a chosen revision survives the layout: recorded, then restored as not following', () => {
   const recorded = viewParams({ follow: false, revision: 'r1' })
   expect(recorded).toEqual({ follow: 'false', revision: 'r1' })

@@ -27,9 +27,13 @@ export function viewParams(
  * The view an artifact panel records about itself in the layout, so a saved layout restores it
  * with the conversation it came from and whether it stays open.
  */
-export function panelView(params: ArtifactPanelParams): ArtifactViewState {
+export function panelView(
+  params: ArtifactPanelParams,
+  viewId = params.artifactId,
+): ArtifactViewState {
   const following = params.follow !== 'false' || params.revision === undefined
   return {
+    ...(viewId !== params.artifactId && { artifactId: params.artifactId }),
     threadId: params.threadId,
     follow: following,
     revision: following ? undefined : params.revision,

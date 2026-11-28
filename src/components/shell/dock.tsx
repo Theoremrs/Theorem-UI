@@ -23,7 +23,11 @@ import {
 } from 'react'
 import { ArtifactPanel } from '@/components/artifacts/artifact-panel'
 import { useThreadArtifacts } from '@/components/artifacts/artifact-model'
-import { useArtifactView, viewOf } from '@/components/artifacts/artifact-view'
+import {
+  artifactOfView,
+  useArtifactView,
+  viewOf,
+} from '@/components/artifacts/artifact-view'
 import type { ArtifactViewState } from '@/components/artifacts/artifact-view'
 import { readThreadArtifacts } from '@/components/cabinet/catalog'
 import { panelView, viewParams } from './artifact-panel-params'
@@ -70,8 +74,8 @@ import { WORKBENCH_LABEL } from '@/components/workbench/label'
 
 const ARTIFACT = 'artifact:'
 const NOTE = 'note-panel:'
-const artifactPanelId = (artifactId: string) => `${ARTIFACT}${artifactId}`
-const artifactIdOf = (panelId: string) =>
+const artifactPanelId = (viewId: string) => `${ARTIFACT}${viewId}`
+const artifactViewIdOf = (panelId: string) =>
   panelId.startsWith(ARTIFACT) ? panelId.slice(ARTIFACT.length) : undefined
 const FILE = 'file:'
 const filePanelId = (path: string) => `${FILE}${path}`
@@ -87,7 +91,7 @@ const isReviewPanel = (panelId: string) => panelId.startsWith(REVIEW)
 
 /** Panels that open beside the conversation and share its side group. */
 const isSidePanel = (panelId: string) =>
-  Boolean(artifactIdOf(panelId)) ||
+  Boolean(artifactViewIdOf(panelId)) ||
   isFilePanel(panelId) ||
   isDelegationPanel(panelId)
 /** Colours come from the palette tokens, which already switch per palette and mode. */
@@ -149,6 +153,7 @@ function ArtifactDockPanel({
   params,
 }: IDockviewPanelProps<ArtifactPanelParams>) {
   const { artifactId, threadId: origin } = params
+  const viewId = artifactViewIdOf(api.id) ?? artifactId
   const onScreen = useArtifactView((s) => s.threadId)
   // An artifact kept open from another chat reads its revisions from that chat (AR-03).
   const elsewhere = origin !== undefined && origin !== onScreen
@@ -172,17 +177,17 @@ function ArtifactDockPanel({
     if (origin !== undefined || !onScreen || !found) return
     api.updateParameters({ ...params, threadId: onScreen })
     useArtifactView.setState((s) => {
-      const view = s.views[artifactId]
+      const view = s.views[viewId]
       return view && view.threadId === undefined
         ? {
             views: {
               ...s.views,
-              [artifactId]: { ...view, threadId: onScreen },
+              [viewId]: { ...view, threadId: onScreen },
             },
           }
         : {}
     })
-  }, [api, params, origin, onScreen, found, artifactId])
+  }, [api, params, origin, onScreen, found, viewId])
   useEffect(() => {
     if (title) api.setTitle(title)
   }, [api, title])
@@ -218,9 +223,11 @@ function ArtifactDockPanel({
   return (
     <ArtifactPanel
       artifactId={artifactId}
+      viewId={viewId}
       versions={elsewhere ? versions : undefined}
       threadId={elsewhere ? origin : undefined}
       keepable
+      onOpenBeside={() => useArtifactView.getState().openBeside(viewId)}
       onClose={() => api.close()}
       expanded={expanded}
       onExpandedChange={(next) => (next ? api.maximize() : api.exitMaximized())}
@@ -492,12 +499,14 @@ function openSide(
   }
   openBeside(api, sized, THREAD, 0.55)
 }
-function openArtifact(api: DockviewApi, artifactId: string) {
-  const view = viewOf(useArtifactView.getState().views, artifactId)
+function openArtifact(api: DockviewApi, viewId: string, beside?: string) {
+  const { views } = useArtifactView.getState()
+  const view = viewOf(views, viewId)
+  const artifactId = artifactOfView(views, viewId)
   const { threadId, keep } = view
   const { follow, revision } = viewParams(view)
-  openSide(api, {
-    id: artifactPanelId(artifactId),
+  const options = {
+    id: artifactPanelId(viewId),
     component: 'artifact',
     params: {
       artifactId,
@@ -507,16 +516,30 @@ function openArtifact(api: DockviewApi, artifactId: string) {
       ...(revision !== undefined && { revision }),
     },
     title: 'Artifact',
+  }
+  const sibling = beside && api.getPanel(artifactPanelId(beside))
+  if (!sibling || api.getPanel(options.id)) {
+    openSide(api, options)
+    return
+  }
+  api.addPanel({
+    ...options,
+    minimumWidth: 400,
+    initialWidth: Math.round(api.width * 0.35),
+    position: {
+      direction: 'right',
+      ...(sibling.api.location.type === 'grid' && { referencePanel: sibling.id }),
+    },
   })
 }
 
 /** Rewrites one artifact panel's recorded view; the layout saves with it. */
 function updateArtifactParams(
   api: DockviewApi,
-  artifactId: string,
+  viewId: string,
   change: (params: ArtifactPanelParams) => ArtifactPanelParams,
 ) {
-  const panel = api.getPanel(artifactPanelId(artifactId))
+  const panel = api.getPanel(artifactPanelId(viewId))
   if (!panel) return
   const current = panel.params as ArtifactPanelParams
   const { keep, threadId, follow, revision, ...rest } = change(current)
@@ -716,14 +739,14 @@ export function DockShell({
           dock: layout,
         })
     }
-    const active = dock.activePanel && artifactIdOf(dock.activePanel.id)
+    const active = dock.activePanel && artifactViewIdOf(dock.activePanel.id)
     if (active) useArtifactView.getState().focused(active)
     // A restored layout brings each artifact panel's own record of where it came from.
     const restored: Record<string, ArtifactViewState> = {}
     for (const panel of dock.panels) {
-      const artifactId = artifactIdOf(panel.id)
-      if (artifactId)
-        restored[artifactId] = panelView(panel.params as ArtifactPanelParams)
+      const viewId = artifactViewIdOf(panel.id)
+      if (viewId)
+        restored[viewId] = panelView(panel.params as ArtifactPanelParams, viewId)
     }
     // The layout is the record of this dock's views: views left in memory from another project or
     // an earlier mount do not shadow it.
@@ -731,11 +754,11 @@ export function DockShell({
     // Following and the chosen revision are saved on each panel, so a reload restores them.
     const unsubscribe = useArtifactView.subscribe((state, previous) => {
       if (state.views === previous.views) return
-      for (const [artifactId, view] of Object.entries(state.views)) {
-        const before = previous.views[artifactId]
+      for (const [viewId, view] of Object.entries(state.views)) {
+        const before = previous.views[viewId]
         if (before?.follow === view.follow && before.revision === view.revision)
           continue
-        updateArtifactParams(dock, artifactId, (params) => ({
+        updateArtifactParams(dock, viewId, (params) => ({
           ...params,
           ...viewParams(view),
         }))
@@ -743,20 +766,20 @@ export function DockShell({
     })
     useArtifactView.setState({
       dock: {
-        kept: (artifactId, keep) =>
-          updateArtifactParams(dock, artifactId, (params) => ({
+        kept: (viewId, keep) =>
+          updateArtifactParams(dock, viewId, (params) => ({
             ...params,
             keep: keep ? 'true' : undefined,
           })),
-        open: (artifactId) => openArtifact(dock, artifactId),
-        expand: (artifactId) => {
-          openArtifact(dock, artifactId)
-          dock.getPanel(artifactPanelId(artifactId))?.api.maximize()
+        open: (viewId, beside) => openArtifact(dock, viewId, beside),
+        expand: (viewId) => {
+          openArtifact(dock, viewId)
+          dock.getPanel(artifactPanelId(viewId))?.api.maximize()
         },
-        close: (artifactId) => {
-          const panel = dock.getPanel(artifactPanelId(artifactId))
+        close: (viewId) => {
+          const panel = dock.getPanel(artifactPanelId(viewId))
           if (panel) dock.removePanel(panel)
-          else useArtifactView.getState().closed(artifactId)
+          else useArtifactView.getState().closed(viewId)
         },
       },
     })
@@ -786,12 +809,12 @@ export function DockShell({
     })
     const listeners = [
       dock.onDidActivePanelChange(({ panel }) => {
-        const artifactId = panel && artifactIdOf(panel.id)
-        if (artifactId) useArtifactView.getState().focused(artifactId)
+        const viewId = panel && artifactViewIdOf(panel.id)
+        if (viewId) useArtifactView.getState().focused(viewId)
       }),
       dock.onDidRemovePanel((panel) => {
-        const artifactId = artifactIdOf(panel.id)
-        if (artifactId) useArtifactView.getState().closed(artifactId)
+        const viewId = artifactViewIdOf(panel.id)
+        if (viewId) useArtifactView.getState().closed(viewId)
       }),
       dock.onDidLayoutChange(save),
       { dispose: followFront(dock) },
@@ -823,10 +846,10 @@ export function DockShell({
     if (previous !== undefined) {
       const { views } = useArtifactView.getState()
       for (const panel of dock.panels) {
-        const artifactId = artifactIdOf(panel.id)
+        const viewId = artifactViewIdOf(panel.id)
         if (
-          artifactId
-            ? !viewOf(views, artifactId).keep
+          viewId
+            ? !viewOf(views, viewId).keep
             : isDelegationPanel(panel.id) || isReviewPanel(panel.id)
         )
           dock.removePanel(panel)

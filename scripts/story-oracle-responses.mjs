@@ -53,6 +53,15 @@ export function scenarios(h) {
         const fixed = await stillRunning()
         await panel.getByRole('button', { name: 'Follow current work', exact: true }).click()
         const following = await stillRunning()
+        await panel.getByRole('button', { name: 'Open beside', exact: true }).click()
+        const second = page.getByRole('region', { name: 'Second App panel', exact: true })
+        const moveBeside = second.getByRole('button', { name: 'Move here' })
+        await moveBeside.waitFor()
+        const besidePassive = await stillRunning()
+        await moveBeside.click()
+        const besideInteractive = await stillRunning()
+        await second.getByRole('button', { name: 'Close', exact: true }).click()
+        const besideClosed = await stillRunning()
 
         await answer.getByRole('button', { name: 'Expand', exact: true }).click()
         const stage = page.locator('dialog[data-runtime-stage]')
@@ -73,7 +82,10 @@ export function scenarios(h) {
         await answer.getByRole('button', { name: 'Reopen answer' }).click()
         await open()
         await move()
-        return { docked, fixed, following, expanded, restored, reopened: await stillRunning() }
+        return {
+          docked, fixed, following, besidePassive, besideInteractive, besideClosed,
+          expanded, restored, reopened: await stillRunning(),
+        }
       },
     ],
     'settings-appearance': [
