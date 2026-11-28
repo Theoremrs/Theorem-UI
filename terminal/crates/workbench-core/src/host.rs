@@ -128,10 +128,6 @@ pub struct TerminalSessionInfo {
     pub program: Option<u64>,
     #[serde(default)]
     pub state: TerminalSessionState,
-    /// The host's current agent input holder for this terminal.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "ts", ts(optional))]
-    pub agent_input: Option<String>,
     /// Why the host calls the session `lost`, in its own word
     /// (`core_closed`, `core_unavailable`, `subscribe_timed_out` or another).
     /// Absent unless the connection to the terminal is lost.
@@ -169,6 +165,10 @@ pub struct TerminalSessionInfo {
     #[serde(default = "yes")]
     #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
     pub admitted: bool,
+    // The host's current agent input holder for this terminal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub agent_input: Option<String>,
 }
 
 /// The words the host maps a program's own status report to. `Unknown`
