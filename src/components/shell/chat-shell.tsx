@@ -33,6 +33,7 @@ import {
   Suspense,
   createContext,
   lazy,
+  useCallback,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -435,7 +436,16 @@ function DesktopShell(route: DockRoute) {
   const [workbenchMounted, setWorkbenchMounted] = useState(
     requestedPlacement !== undefined,
   )
-  if (requestedPlacement !== undefined && !workbenchMounted)
+  const [activitySlot, setActivitySlot] = useState<{
+    host: HTMLDivElement
+    shown: boolean
+  } | null>(null)
+  const setActivityHost = useCallback(
+    (host: HTMLDivElement | null, shown: boolean) =>
+      setActivitySlot(host ? { host, shown } : null),
+    [],
+  )
+  if ((requestedPlacement !== undefined || activitySlot) && !workbenchMounted)
     setWorkbenchMounted(true)
   const { documentId } = useParams({ strict: false })
   const view = `${mode}:${route.threadId}:${documentId}`
@@ -523,11 +533,17 @@ function DesktopShell(route: DockRoute) {
               projectId={route.projectId}
               frame={sheetFrame}
               identity={<AgentIdentityChip />}
+              workbenchHost={setActivityHost}
             />
           )}
         </div>
         {workbenchMounted && (
-          <WorkbenchDock placement={requestedPlacement} frame={frame}>
+          <WorkbenchDock
+            placement={requestedPlacement}
+            frame={frame}
+            activityHost={activitySlot?.host}
+            activityShown={activitySlot?.shown}
+          >
             {({ shown, companion }) => (
               <Suspense
                 fallback={
@@ -541,6 +557,7 @@ function DesktopShell(route: DockRoute) {
                   projectId={route.projectId}
                   shown={shown}
                   companion={companion}
+                  focusOnMount={!activitySlot}
                 />
               </Suspense>
             )}

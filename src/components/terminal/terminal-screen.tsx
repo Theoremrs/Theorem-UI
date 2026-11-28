@@ -6,7 +6,7 @@ import type {
   ThreadMessage,
 } from '@assistant-ui/react'
 import type { TheoremContextReference } from '@theoremharness/sdk'
-import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef } from 'react'
 import { create } from 'zustand'
 import { TooltipIconButton } from '@/components/assistant-ui/elements/tooltip-icon-button'
 import { referenceKey } from '@/components/chat/composer-references'
@@ -565,6 +565,7 @@ export function TerminalScreen({
   active,
   onAction,
   closable = true,
+  observedSnapshot,
 }: {
   hostId: string
   tabbed: boolean
@@ -572,7 +573,10 @@ export function TerminalScreen({
   active: string
   onAction: (action: TerminalAction) => void
   closable?: boolean
+  /** An owner-supplied transcript with no local runtime or prompt. */
+  observedSnapshot?: string
 }) {
+  const readOnly = observedSnapshot !== undefined
   const host = useRef<HTMLDivElement>(null)
   const handle = useRef<TerminalHandle>(undefined)
   const latest = useRef(onAction)
@@ -599,16 +603,16 @@ export function TerminalScreen({
       if (disposed) return
       handle.current = mounted
     })
-    const unsubscribe = useTerminalSessions.subscribe((s, prev) => {
+    const unsubscribe = readOnly ? undefined : useTerminalSessions.subscribe((s, prev) => {
       for (const [id, session] of Object.entries(s))
         if (session && session.snapshot !== prev[id]?.snapshot)
           handle.current?.set_state(id, session.snapshot)
     })
     return () => {
       disposed = true
-      unsubscribe()
+      unsubscribe?.()
     }
-  }, [tabbed])
+  }, [readOnly, tabbed])
 
   // A tab the terminal has not seen starts blank, so every snapshot follows
   // the list.
@@ -620,13 +624,15 @@ export function TerminalScreen({
       latest.current(action),
     ).then((mounted) => {
       if (disposed) return
+      mounted.set_read_only(readOnly)
       mounted.set_tabs(list)
-      pushSnapshots(mounted, ids)
+      if (observedSnapshot === undefined) pushSnapshots(mounted, ids)
+      else mounted.set_state(active, observedSnapshot)
     })
     return () => {
       disposed = true
     }
-  }, [list, ids, tabbed])
+  }, [active, ids, list, observedSnapshot, readOnly, tabbed])
 
   return (
     <div
@@ -638,9 +644,16 @@ export function TerminalScreen({
         ref={host}
         id={hostId}
         tabIndex={0}
-        aria-label="Agent terminal"
+        aria-label={readOnly ? 'Agent terminal transcript' : 'Agent terminal'}
         data-base-ui-swipe-ignore=""
         onKeyDown={(event) => {
+          if (readOnly) {
+            if (event.key === 'PageUp' || event.key === 'PageDown') {
+              event.preventDefault()
+              handle.current?.scroll(event.key === 'PageUp' ? -10 : 10)
+            }
+            return
+          }
           // Copying text selected on the page wins over the terminal's own copy and stop. The
           // terminal answers false for a Command chord that is not its prompt's.
           if (
@@ -655,6 +668,7 @@ export function TerminalScreen({
           }
         }}
         onMouseDown={(event) => {
+          if (readOnly) return
           const rect = event.currentTarget.getBoundingClientRect()
           handle.current?.click(
             event.clientX - rect.left,
@@ -662,6 +676,7 @@ export function TerminalScreen({
           )
         }}
         onMouseMove={(event) => {
+          if (readOnly) return
           const rect = event.currentTarget.getBoundingClientRect()
           const cursor = handle.current?.cursor(
             event.clientX - rect.left,
@@ -671,6 +686,7 @@ export function TerminalScreen({
             event.currentTarget.style.cursor = cursor
         }}
         onPaste={(event) => {
+          if (readOnly) return
           event.preventDefault()
           handle.current?.paste(event.clipboardData.getData('text'))
         }}
@@ -693,5 +709,26 @@ export function TerminalScreen({
         </TooltipIconButton>
       )}
     </div>
+  )
+}
+
+export function ObservedTerminal({
+  title,
+  snapshot,
+}: {
+  title: string
+  snapshot: string
+}) {
+  const id = `observed-terminal-${useId().replace(/[^A-Za-z0-9_-]/g, '')}`
+  return (
+    <TerminalScreen
+      hostId={id}
+      tabbed={false}
+      tabs={[{ id, title }]}
+      active={id}
+      closable={false}
+      onAction={() => {}}
+      observedSnapshot={snapshot}
+    />
   )
 }

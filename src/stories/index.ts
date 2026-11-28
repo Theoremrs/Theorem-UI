@@ -547,6 +547,13 @@ export const STORIES: readonly StoryMeta[] = [
     viewport: { width: 1280, height: 800 },
   },
   {
+    id: 'agent-activity-inventory',
+    title: 'Agent activity: project runs and terminal control',
+    lane: 'original',
+    viewport: { width: 1280, height: 800 },
+    routes: { projectInventory: true },
+  },
+  {
     id: 'agent-activity-right-all',
     title: 'Agent activity: the right drawer over All work, with project labels',
     lane: 'original',

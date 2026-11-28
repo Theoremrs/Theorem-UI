@@ -154,6 +154,8 @@ export function FixtureStory({
   extra,
   overlay,
   onEffect,
+  focusOnMount = true,
+  companion = false,
 }: {
   id: string
   /** Pixels, or a CSS length for a story whose workbench fills the window (`100vw`). */
@@ -175,6 +177,8 @@ export function FixtureStory({
   overlay?: (feed: SemanticsFeed, parts: SurfaceParts) => ReactNode
   /** Told each effect the core asks the host for, whole: a story that records who asked reads its `actor`. */
   onEffect?: (effect: Effect) => void
+  focusOnMount?: boolean
+  companion?: boolean
 }) {
   const box = useRef<HTMLDivElement>(null)
   const feedRef = useRef<SemanticsFeed>(undefined)
@@ -283,6 +287,8 @@ export function FixtureStory({
         onDrawn={() => setDrawn(true)}
         project={project}
         loadArrangements={arrangements}
+        focusOnMount={focusOnMount}
+        companion={companion}
       >
         {(feed, parts) => {
           feedRef.current = feed
@@ -352,12 +358,16 @@ export function WorkbenchPickerStory() {
  * in colour, a pager that takes the alternate screen and gives it back, a full-screen program, and a
  * resize the script sends once the program is up.
  */
-export function WorkbenchTerminalStory() {
+export function WorkbenchTerminalStory({
+  embedded = false,
+}: { embedded?: boolean } = {}) {
   return (
     <FixtureStory
       id="workbench-terminal"
-      width={1280}
-      height={640}
+      width={embedded ? '100%' : 1280}
+      height={embedded ? '100%' : 640}
+      focusOnMount={!embedded}
+      companion={embedded}
       options={{
         granted: EVERY_TOOL,
         terminal: true,

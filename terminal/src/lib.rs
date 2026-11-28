@@ -48,6 +48,7 @@ use theorem_workbench_text::visible::visible;
 use tui_markdown::{Options, StyleSheet};
 use wasm_bindgen::prelude::*;
 
+mod activity;
 mod blocks;
 mod cabinet;
 mod cabinet_panel;
@@ -57,6 +58,7 @@ pub mod preview;
 mod theo;
 mod workbench;
 
+pub use activity::{ActivityHandle, mount_activity};
 pub use cabinet::{CabinetHandle, mount_cabinet};
 pub use workbench::{WorkbenchHandle, mount_workbench};
 
@@ -2463,6 +2465,7 @@ fn tool_row_extra(
 /// has one tab and draws its header in place of the bar.
 struct App {
     tabbed: bool,
+    read_only: bool,
     sessions: Vec<Session>,
     active: usize,
     focused: bool,
@@ -2483,6 +2486,7 @@ impl App {
     fn new(tabbed: bool) -> Self {
         Self {
             tabbed,
+            read_only: false,
             sessions: Vec::new(),
             active: 0,
             focused: false,
@@ -2538,7 +2542,7 @@ impl App {
             Block::new().style(Style::new().bg(palette().canvas()).fg(palette().ink)),
             area,
         );
-        let referenced = self
+        let referenced = !self.read_only && self
             .sessions
             .get(self.active)
             .is_some_and(|session| !session.snapshot.references.is_empty());
@@ -2547,7 +2551,7 @@ impl App {
             Constraint::Fill(1),
             Constraint::Length(1),
             Constraint::Length(u16::from(referenced)),
-            Constraint::Length(3),
+            Constraint::Length(if self.read_only { 0 } else { 3 }),
         ])
         .areas(area);
 
@@ -2579,7 +2583,9 @@ impl App {
         if referenced {
             session.draw_references(frame.buffer_mut(), references);
         }
-        self.cursor = Some(session.draw_prompt(frame.buffer_mut(), prompt, self.focused));
+        if !self.read_only {
+            self.cursor = Some(session.draw_prompt(frame.buffer_mut(), prompt, self.focused));
+        }
     }
 
     /// The tab bar: Ratatui's Tabs, with a spinner on running tabs, a close
@@ -2898,6 +2904,11 @@ impl TerminalHandle {
             .borrow_mut()
             .set_state(tab, json)
             .map_err(|error| JsValue::from_str(&error.to_string()))
+    }
+
+    /// Draw the transcript without a prompt or input cursor.
+    pub fn set_read_only(&self, read_only: bool) {
+        self.app.borrow_mut().read_only = read_only;
     }
 
     /// Handles a keydown; true when the terminal used it.

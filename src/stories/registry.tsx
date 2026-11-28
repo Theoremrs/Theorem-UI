@@ -890,7 +890,17 @@ function activityStory(state: Partial<ReturnType<typeof useActivityView.getState
             </div>
           </div>
         </div>
-        <ActivityView projectId="project-theorem" frame={frame} />
+        <ActivityView
+          projectId="project-theorem"
+          frame={frame}
+          workbenchPreview={(entry) =>
+            entry.source === 'terminal' && (
+              <div className="min-h-0 flex-1 overflow-hidden rounded-md">
+                <WorkbenchTerminalStory embedded />
+              </div>
+            )
+          }
+        />
       </div>
     )
   }
@@ -1648,6 +1658,10 @@ export const REGISTRY: Readonly<Record<string, ComponentType>> = {
   'agent-activity-drawer': activityStory({
     open: true,
     selected: 'thread:thread-python-sdk',
+  }),
+  'agent-activity-inventory': activityStory({
+    open: true,
+    selected: 'terminal:project-theorem/fixture-terminal',
   }),
   'agent-activity-right-all': activityStory({
     open: true,

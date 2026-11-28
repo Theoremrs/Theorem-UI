@@ -1,6 +1,8 @@
 // SOURCING: hand-roll over the shell's own pieces: @tanstack/react-router (useNavigate, the thread route the command palette opens), components/shell/shell-state (setProjectId, the workbench placement a reveal shows), lib/workbench/activity (inventory, arrangement and the workspace's lent owners) and the platform's ResizeObserver to keep the view above the composer. No library models a non-modal activity drawer that must leave the composer uncovered (DR-01), so this is a plain region rather than a Base UI Drawer, which would trap focus and dim the page.
 import { useNavigate } from '@tanstack/react-router'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { ExportedMessageRepository } from '@assistant-ui/react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type {
   KeyboardEvent as ReactKeyboardEvent,
   PointerEvent as ReactPointerEvent,
@@ -8,6 +10,11 @@ import type {
 } from 'react'
 import { Icon } from '@/components/icons'
 import { useShell } from '@/components/shell/shell-state'
+import { loadWasm, ObservedTerminal } from '@/components/terminal/terminal-screen'
+import { snapshotOf } from '@/components/terminal/terminal-transcript'
+import { theorem } from '@/lib/theorem/client'
+import { toHistoryMessages } from '@/lib/theorem/message-history'
+import type { ActivityHandle } from '@/terminal-wasm/theorem_terminal'
 import { cn } from '@/lib/utils'
 import {
   effectivePlacement,
@@ -25,7 +32,7 @@ import type {
   WaitingFor,
 } from '@/lib/workbench/activity/projection'
 import type { ActivitySource } from '@/lib/workbench/activity/sources'
-import { useActivity } from '@/lib/workbench/activity/use-activity'
+import { LIST_INTERVAL_MS, useActivity } from '@/lib/workbench/activity/use-activity'
 
 /** The space kept between the view and the composer it stays above. */
 const GAP = 8
@@ -289,6 +296,7 @@ function Row({
   onSelect,
   onOpen,
   onHeaderOpen,
+  cells = false,
 }: {
   item: ArrangedItem
   selected: boolean
@@ -298,10 +306,14 @@ function Row({
   onOpen: () => void
   /** Double-click on the header: opens the preferred surface, by default the drawer. */
   onHeaderOpen?: (origin: HTMLElement) => void
+  cells?: boolean
 }) {
   const { entry } = item
   return (
-    <li data-activity-item={entry.key} className="flex items-center gap-1">
+    <li
+      data-activity-item={entry.key}
+      className={cn('flex items-center gap-1', cells && 'h-[3lh]')}
+    >
       <button
         type="button"
         data-activity-chrome=""
@@ -313,13 +325,13 @@ function Row({
         }
         className={cn(
           'flex min-w-0 flex-1 items-start gap-2 rounded-md px-2 py-1.5 text-start outline-focus focus-visible:outline-2',
-          selected ? 'bg-selected' : 'hover:bg-hover',
+          cells ? 'h-full' : selected ? 'bg-selected' : 'hover:bg-hover',
         )}
       >
-        <ToneMark tone={toneOf(item)} className="mt-1.5" />
+        {!cells && <ToneMark tone={toneOf(item)} className="mt-1.5" />}
         {/* Rex's row anatomy: the name, a quieter line saying what it is
             doing, and where it lives at the far end. */}
-        <span className="flex min-w-0 flex-1 flex-col">
+        <span className={cells ? 'sr-only' : 'flex min-w-0 flex-1 flex-col'}>
           <span className="flex w-full items-baseline gap-2">
             <span className="min-w-0 flex-1 truncate text-sm text-ink">
               {entry.label}
@@ -347,10 +359,11 @@ function Row({
   )
 }
 
-/** The selected run's main surface: what it is, where it lives and what can be done with it. */
+/** The page owns the drawer controls. The workbench owns the selected work. */
 function Surface({
   item,
   projectLabel,
+  work,
   onOpen,
   onRemove,
   onMove,
@@ -358,6 +371,7 @@ function Surface({
 }: {
   item: ArrangedItem | undefined
   projectLabel?: string
+  work?: ReactNode
   onOpen: () => void
   onRemove: () => void
   onMove: (by: number) => void
@@ -371,7 +385,7 @@ function Surface({
     )
   const { entry } = item
   return (
-    <div className="flex min-h-0 flex-col gap-3 overflow-auto p-4">
+    <div className="flex min-h-0 flex-col gap-2 overflow-hidden p-3">
       <div>
         <h3 className="text-sm font-medium text-ink">{entry.label}</h3>
         <p className="text-xs text-ink-muted">
@@ -379,30 +393,9 @@ function Surface({
           {projectLabel ? ` in ${projectLabel}` : ''}
         </p>
       </div>
-      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
-        <dt className="text-ink-muted">State</dt>
-        <dd className="text-ink">{statusText(item)}</dd>
-        {entry.detail && item.listed && entry.execution !== 'unknown' && (
-          <>
-            <dt className="text-ink-muted">Detail</dt>
-            <dd className="text-ink">{entry.detail}</dd>
-          </>
-        )}
-        {entry.runId && (
-          <>
-            <dt className="text-ink-muted">Run</dt>
-            <dd className="select-text font-mono text-ink">{entry.runId}</dd>
-          </>
-        )}
-        {entry.reported && (
-          <>
-            <dt className="text-ink-muted">Source</dt>
-            <dd className="text-ink">
-              The program’s own report, not its agent’s outcome
-            </dd>
-          </>
-        )}
-      </dl>
+      {entry.detail && item.listed && entry.execution !== 'unknown' && (
+        <p className="text-xs text-ink-muted">{entry.detail}</p>
+      )}
       <div className="flex flex-wrap gap-2">
         <button
           type="button"
@@ -439,8 +432,121 @@ function Surface({
           Remove from view
         </button>
       </div>
+      {work}
     </div>
   )
+}
+
+function DrawerWorkbench({
+  entry,
+  source,
+  setHost,
+  attempt,
+}: {
+  entry: ActivityEntry
+  source: ActivitySource | undefined
+  setHost: (element: HTMLDivElement | null, shown: boolean) => void
+  attempt: number
+}) {
+  const ref = useRef<HTMLDivElement>(null)
+  const [revealed, setRevealed] = useState<{
+    source: ActivitySource
+    id: string
+    attempt: number
+    shown: boolean
+  }>()
+  const terminal = entry.source === 'terminal'
+  const id = entry.resource
+  const outcome =
+    revealed?.source === source && revealed?.id === id && revealed.attempt === attempt
+      ? revealed
+      : undefined
+  useLayoutEffect(() => {
+    setHost(ref.current, outcome?.shown === true)
+    return () => setHost(null, false)
+  }, [outcome?.shown, setHost])
+  useEffect(() => {
+    if (!source) return
+    const request = new AbortController()
+    const reveal = terminal ? source.revealTerminal : source.revealSideChat
+    void Promise.resolve(reveal?.(id, request.signal)).then(
+      (shown) => {
+        if (!request.signal.aborted)
+          setRevealed({ source, id, attempt, shown: Boolean(shown) })
+      },
+      () => {
+        if (!request.signal.aborted)
+          setRevealed({ source, id, attempt, shown: false })
+      },
+    )
+    return () => request.abort()
+  }, [attempt, id, source, terminal])
+  return (
+    <div className="relative min-h-0 flex-1 overflow-hidden rounded-md">
+      <div
+        ref={ref}
+        inert={!outcome?.shown}
+        className={cn('h-full', !outcome?.shown && 'invisible')}
+      />
+      {!outcome?.shown && (
+        <p
+          role="status"
+          className="absolute inset-x-0 top-0 p-2 text-sm text-ink-muted"
+        >
+          {outcome
+            ? 'This work is unavailable in the workbench.'
+            : 'Opening workbench…'}
+        </p>
+      )}
+    </div>
+  )
+}
+
+function canShowWork(entry: ActivityEntry, projectId: string) {
+  const inProject =
+    !entry.projectId ||
+    entry.projectId === projectId ||
+    entry.projects?.includes(projectId)
+  return Boolean(
+    inProject && (entry.source === 'terminal' || entry.source === 'sideChat'),
+  )
+}
+
+function ConversationWork({
+  entry,
+  threadId,
+}: {
+  entry: ActivityEntry
+  threadId: string
+}) {
+  const runId = entry.source === 'thread' ? undefined : entry.runId
+  const thread = useQuery({
+    queryKey: ['workbench', 'activity-thread', threadId],
+    queryFn: () => theorem().chat.threads.get({ threadId }),
+    refetchInterval: LIST_INTERVAL_MS,
+  })
+  if (thread.isError || !thread.data)
+    return (
+      <p role="status" className="text-xs text-ink-muted">
+        {thread.isError ? 'Conversation unavailable.' : 'Reading conversation…'}
+      </p>
+    )
+  const { messages, thread: record, liveRun } = thread.data
+  const transcript = runId
+    ? messages.filter((message) => message.runId === runId)
+    : messages
+  if (runId && transcript.length === 0)
+    return <p className="text-xs text-ink-muted">This run has no saved transcript yet.</p>
+  const history = ExportedMessageRepository.fromArray(
+    toHistoryMessages(transcript, record),
+  )
+  const snapshot = snapshotOf(
+    history.messages.map(({ message }) => message),
+    Boolean(liveRun && (!runId || liveRun.runId === runId)),
+    record.title ?? entry.label,
+    [],
+  )
+  return <ObservedTerminal title={entry.label} snapshot={snapshot.json} />
 }
 
 /** The drawer's resize edge: a separator that drags, and steps with the arrow keys. */
@@ -513,6 +619,76 @@ function ResizeEdge({
 const active = (item: ArrangedItem) =>
   item.listed &&
   ['running', 'waiting', 'starting', 'queued'].includes(item.entry.execution)
+
+/** The native grid draws text. Ordinary buttons supply its pointer and keyboard actions. */
+function CompactRows({
+  items,
+  labelFor,
+  onOpenWork,
+}: {
+  items: ArrangedItem[]
+  labelFor: (entry: ActivityEntry) => string | undefined
+  onOpenWork: (item: ArrangedItem) => void
+}) {
+  const id = `activity-${useId().replace(/[^A-Za-z0-9_-]/g, '')}`
+  const view = useActivityView()
+  const [grid, setGrid] = useState<ActivityHandle>()
+  const rows = JSON.stringify(
+    items.map((item) => ({
+      label: item.entry.label,
+      state: statusText(item),
+      excerpt: item.entry.detail || sourceWord[item.entry.source],
+      selected: view.selected === item.entry.key,
+    })),
+  )
+  useEffect(() => {
+    let stopped = false
+    let mount: ActivityHandle | undefined
+    void loadWasm()
+      .then((wasm) => {
+        if (stopped) return
+        mount = wasm.mount_activity(id)
+        setGrid(mount)
+      })
+      .catch((error: unknown) => {
+        if (!stopped) console.error('Could not draw the Activity preview', error)
+      })
+    return () => {
+      stopped = true
+      mount?.free()
+    }
+  }, [id])
+  useEffect(() => {
+    grid?.set_rows(rows)
+  }, [grid, rows])
+  return (
+    <div className="max-h-60 overflow-auto border-t border-separator p-1">
+      <div data-terminal-type="" className="relative">
+        <div
+          id={id}
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 start-0 end-20"
+        />
+        <ul className={cn('relative flex flex-col', !grid && 'gap-0.5')}>
+          {items.map((item) => (
+            <Row
+              key={item.entry.key}
+              item={item}
+              selected={item.entry.key === view.selected}
+              projectLabel={labelFor(item.entry)}
+              onSelect={() => view.select(item.entry.key)}
+              onOpen={() => onOpenWork(item)}
+              onHeaderOpen={(origin) =>
+                view.openView({ origin, select: item.entry.key })
+              }
+              cells={Boolean(grid)}
+            />
+          ))}
+        </ul>
+      </div>
+    </div>
+  )
+}
 
 /**
  * The compact preview: a quiet count above the composer, with a disclosure that lists the work
@@ -602,21 +778,7 @@ function ActivityCompact({
         </p>
       )}
       {expanded && (
-        <ul className="flex max-h-60 flex-col gap-0.5 overflow-auto border-t border-separator p-1">
-          {shown.map((item) => (
-            <Row
-              key={item.entry.key}
-              item={item}
-              selected={item.entry.key === view.selected}
-              projectLabel={labelFor(item.entry)}
-              onSelect={() => view.select(item.entry.key)}
-              onOpen={() => onOpenWork(item)}
-              onHeaderOpen={(origin) =>
-                view.openView({ origin, select: item.entry.key })
-              }
-            />
-          ))}
-        </ul>
+        <CompactRows items={shown} labelFor={labelFor} onOpenWork={onOpenWork} />
       )}
     </section>
   )
@@ -631,18 +793,31 @@ export function ActivityView({
   projectId,
   frame,
   identity,
+  workbenchHost,
+  workbenchPreview,
 }: {
   projectId: string
   frame: HTMLElement | null
   /** Who the work is done by, shown beside the title; the shell passes the agent's chip. */
   identity?: ReactNode
+  workbenchHost?: (element: HTMLDivElement | null, shown: boolean) => void
+  workbenchPreview?: (entry: ActivityEntry) => ReactNode
 }) {
   const view = useActivityView()
   const { arranged, completeness, projects, source } = useActivity(projectId)
   const clearance = useComposerClearance(frame)
   const width = useWidth(frame)
   const region = useRef<HTMLElement>(null)
-  const { open: openWork, notice } = useOpenWork(projectId, source)
+  const [revealAttempt, setRevealAttempt] = useState(0)
+  const { open: revealWork, notice } = useOpenWork(projectId, source)
+  const openWork = (entry: ActivityEntry) => {
+    if (!workbenchHost || !canShowWork(entry, projectId))
+      return revealWork(entry)
+    if (view.open && view.selected === entry.key)
+      setRevealAttempt((attempt) => attempt + 1)
+    view.select(entry.key)
+    if (!view.open) view.openView()
+  }
   // Commands that open the view are offered only while a view like this one is mounted.
   const host = useActivityView((s) => s.host)
   useEffect(() => host(), [host])
@@ -692,6 +867,10 @@ export function ActivityView({
 
   const selectedIndex = items.findIndex((i) => i.entry.key === view.selected)
   const selected = selectedIndex >= 0 ? items[selectedIndex] : undefined
+  const entry = selected?.entry
+  const threadId = entry?.source === 'thread' ? entry.resource : entry?.threadId
+  const showWorkbench =
+    entry && selected?.listed && workbenchHost && canShowWork(entry, projectId)
 
   const placement = view.expanded
     ? 'full'
@@ -725,6 +904,7 @@ export function ActivityView({
       role="region"
       aria-label="Agent activity"
       data-appearance-part="activity"
+      data-terminal-drawer={showWorkbench ? '' : undefined}
       data-activity-placement={placement}
       onKeyDown={onKeyDown}
       style={{
@@ -843,6 +1023,20 @@ export function ActivityView({
         <Surface
           item={selected}
           projectLabel={selected ? labelFor(selected.entry) : undefined}
+          work={
+            showWorkbench ? (
+              <DrawerWorkbench
+                entry={entry}
+                source={source}
+                setHost={workbenchHost}
+                attempt={revealAttempt}
+              />
+            ) : (
+              entry &&
+              (workbenchPreview?.(entry) ||
+                (threadId && <ConversationWork entry={entry} threadId={threadId} />))
+            )
+          }
           onOpen={() =>
             selected && void openWork(selected.entry)
           }

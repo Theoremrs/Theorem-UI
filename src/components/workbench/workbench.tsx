@@ -192,6 +192,7 @@ export function WorkbenchSurface({
   loadArrangements = false,
   shown = true,
   companion = false,
+  focusOnMount = true,
   children,
 }: {
   connect: (dispatch: Dispatch, surface: SurfaceHost) => Adapter
@@ -199,6 +200,7 @@ export function WorkbenchSurface({
   shown?: boolean
   /** Whether it stands beside the conversation rather than taking the whole sheet; the core decides what that leaves out. */
   companion?: boolean
+  focusOnMount?: boolean
   /** Called once, after the first frame is on the page: what a story or an oracle waits for. */
   onDrawn?: () => void
   /** The project whose artifacts the Artifacts panel shows; absent, the panel's page side is not mounted. */
@@ -227,10 +229,12 @@ export function WorkbenchSurface({
   const arranging = useRef(loadArrangements)
   const latest = useRef(connect)
   const drawn = useRef(onDrawn)
+  const mountFocus = useRef(focusOnMount)
   useEffect(() => {
     latest.current = connect
     drawn.current = onDrawn
     arranging.current = loadArrangements
+    mountFocus.current = focusOnMount
   })
 
   const [feed] = useState(createFeed)
@@ -290,7 +294,8 @@ export function WorkbenchSurface({
         active !== input.current &&
         (active.isContentEditable ||
           ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName))
-      if (!typing) input.current?.focus({ preventScroll: true })
+      if (mountFocus.current && !typing)
+        input.current?.focus({ preventScroll: true })
       mounted.when_drawn(() => {
         if (!disposed) drawn.current?.()
       })
@@ -508,6 +513,7 @@ export function Workbench({
   projectTitle = 'This project',
   shown = true,
   companion = false,
+  focusOnMount = true,
   children,
 }: {
   projectId: string
@@ -516,6 +522,7 @@ export function Workbench({
   shown?: boolean
   /** Whether it stands beside the conversation (WorkbenchSurface). */
   companion?: boolean
+  focusOnMount?: boolean
   children?: (feed: SemanticsFeed) => ReactNode
 }) {
   const runtime = useConversationRuntime()
@@ -848,6 +855,7 @@ export function Workbench({
           project={{ id: projectId, title: projectTitle }}
           shown={shown}
           companion={companion}
+          focusOnMount={focusOnMount}
         >
           {(feed, parts) => (
             <>

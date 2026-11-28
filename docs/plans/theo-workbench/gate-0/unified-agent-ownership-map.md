@@ -283,3 +283,36 @@ stopped. An earlier server package check passed before the final changes.
 The wider UI run reported 14 failures and one error outside the focused
 activity, adapter and terminal suites. The combined signed-in acceptance
 scenarios remain pending.
+
+The `agent-activity-inventory` story feeds the same project inventory and
+terminal observation hooks used by the product. Its fixture shows a current
+lead, the lead's specialist, an earlier completed run and a terminal under
+human control. It provides a UI preview while the signed-in checks run.
+
+The Linux Sprite `theorem-ide-host-build` ran all four
+`theorem-ide-host` HTTP integration tests from backend commit
+`1d7e9dfed3` with Rust 1.100.0. All four passed, including the real PTY
+claim and settlement test and the independent two-view input and resize
+test.
+
+## 11. Ratatui Activity surfaces, 2026-11-27
+
+The existing terminal renderer and WASM loader under `src/components/terminal`
+remain the presentation path. The drawer uses the existing workbench to show a
+selected shell or side chat. It reveals a terminal by workspace and session ID.
+The workbench mounts once, moves into the drawer, and returns to its previous
+placement on close. It waits for the owner to resolve the work before showing
+the pane. Regular threads and runs use the established Ratatui transcript with
+authorized history and no prompt. Open work navigates to the existing thread.
+
+The compact list draws its observed rows through the terminal crate's shared
+Ratzilla screen. Its browser buttons provide the semantic actions. The preview
+consumes inventory observations and never attaches to a session or takes input
+control. The fixture drawer replays recorded shell output in the same renderer.
+
+The WASM build and TypeScript check passed. The 87 focused Bun tests passed,
+including moving the mounted workspace between the drawer and dock, waiting for
+the host to resolve the exact terminal, and preserving Escape inside work
+content. Chromium showed the shell through expand and restore, the compact
+Ratatui rows, and the specialist's own transcript. These browser checks used
+fixture data.

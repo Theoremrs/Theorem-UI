@@ -95,6 +95,42 @@ const mouse = (
     }),
   )
 
+test('activity borrows the mounted workspace and returns the same view to its dock', async () => {
+  let move!: (embedded: boolean) => void
+  let seen: View | undefined
+  function BorrowedShell() {
+    const [slot, setSlot] = useState<HTMLDivElement | null>(null)
+    const [embedded, setEmbedded] = useState(false)
+    move = setEmbedded
+    return (
+      <>
+        <div ref={setSlot} data-testid="activity-slot" />
+        <WorkbenchDock
+          placement="side"
+          frame={null}
+          activityHost={embedded ? slot : null}
+          activityShown={embedded}
+        >
+          {(view) => {
+            seen = view
+            return <div data-testid="borrowed-workspace" />
+          }}
+        </WorkbenchDock>
+      </>
+    )
+  }
+  const { container } = await render(<BorrowedShell />)
+  const slot = container.querySelector('[data-testid="activity-slot"]')!
+  const dock = container.querySelector('[data-workbench-placement]')!
+  const workspace = dock.querySelector('[data-testid="borrowed-workspace"]')!
+  expect(workspace).not.toBeNull()
+  await act(async () => move(true))
+  expect(slot.querySelector('[data-testid="borrowed-workspace"]')).toBe(workspace)
+  expect(seen).toEqual({ shown: true, companion: true })
+  await act(async () => move(false))
+  expect(dock.querySelector('[data-testid="borrowed-workspace"]')).toBe(workspace)
+})
+
 async function open(placement: Placement) {
   let view: View | undefined
   useShell.getState().setWorkbench(placement)

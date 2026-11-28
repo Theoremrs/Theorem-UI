@@ -10,6 +10,7 @@ import {
   createRouter,
 } from '@tanstack/react-router'
 import { act, useState } from 'react'
+import type { ReactNode } from 'react'
 import { cleanup, render, waitFor } from '../../../test/workspace'
 import { useShell } from '@/components/shell/shell-state'
 import { organizationKey } from '@/lib/theorem/organization'
@@ -37,14 +38,27 @@ const organization = (threads: ThreadEntry[]) =>
     served: true,
   }) as unknown as OrganizationRead
 
-function Harness() {
+type WorkspaceHost = (element: HTMLDivElement | null, shown: boolean) => void
+
+function Harness({
+  workbenchHost,
+  preview,
+}: {
+  workbenchHost?: WorkspaceHost
+  preview?: ReactNode
+}) {
   const [frame, setFrame] = useState<HTMLDivElement | null>(null)
   return (
     <div ref={setFrame}>
       <button type="button" data-testid="origin">
         Origin
       </button>
-      <ActivityView projectId="p" frame={frame} />
+      <ActivityView
+        projectId="p"
+        frame={frame}
+        workbenchHost={workbenchHost}
+        workbenchPreview={() => preview}
+      />
       <Outlet />
     </div>
   )
@@ -55,10 +69,16 @@ let restoreFetch: (() => void) | undefined
 let originalUrl: string
 let client: QueryClient
 
-async function mount(threads: ThreadEntry[]) {
+async function mount(
+  threads: ThreadEntry[],
+  workbenchHost?: WorkspaceHost,
+  preview?: ReactNode,
+) {
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   client.setQueryData(organizationKey, organization(threads))
-  const root = createRootRoute({ component: Harness })
+  const root = createRootRoute({
+    component: () => <Harness workbenchHost={workbenchHost} preview={preview} />,
+  })
   const routeTree = root.addChildren([
     createRoute({ getParentRoute: () => root, path: '/' }),
     createRoute({ getParentRoute: () => root, path: '/c/$threadId' }),
@@ -190,6 +210,38 @@ test('Open work asks the owner to reveal the exact terminal, even with duplicate
   }
 })
 
+test('the drawer shows the workspace only after its owner reveals the selected session', async () => {
+  const requested: string[] = []
+  const shown: boolean[] = []
+  let complete!: (value: boolean) => void
+  const reveal = new Promise<boolean>((resolve) => (complete = resolve))
+  const unregister = registerActivitySource('p', {
+    terminals: async () => ['a', 'b'].map((session) => ({
+      workspace: 'w',
+      session,
+      label: 'Shell',
+      state: 'running',
+    })),
+    revealTerminal: async (resource) => {
+      requested.push(resource)
+      return reveal
+    },
+  })
+  try {
+    const { container } = await mount([], (_, visible) => shown.push(visible))
+    act(() => useActivityView.getState().openView({ select: 'terminal:w/b' }))
+    await waitFor(() => row(container, 'terminal:w/b'))
+    expect(requested).toEqual(['w/b'])
+    expect(shown).not.toContain(true)
+    await act(async () => complete(true))
+    expect(shown.at(-1)).toBe(true)
+    act(() => useActivityView.getState().close())
+    expect(shown.at(-1)).toBe(false)
+  } finally {
+    act(unregister)
+  }
+})
+
 test('a late response from the previous Open work request cannot reveal the workbench', async () => {
   let resolveFirst: (opened: boolean) => void = () => {}
   const first = new Promise<boolean>((resolve) => {
@@ -307,7 +359,11 @@ test('double-clicking a drawer row opens its work, like the Open work action', a
 })
 
 test('Escape closes only from the view’s own chrome and returns focus to the opener', async () => {
-  const { container } = await mount([thread('a')])
+  const { container } = await mount(
+    [thread('a')],
+    undefined,
+    <textarea aria-label="Workspace input" />,
+  )
   const origin = container.querySelector<HTMLButtonElement>(
     '[data-testid="origin"]',
   )!
@@ -315,14 +371,11 @@ test('Escape closes only from the view’s own chrome and returns focus to the o
   act(() => useActivityView.getState().openView({ origin }))
   const a = await waitFor(() => row(container, 'thread:a'))
   await act(async () => a.click())
-  // A run id is selectable text, not chrome: Escape there is left to it.
-  const runId = await waitFor(() =>
-    [...container.querySelectorAll('dd')].find(
-      (d) => d.textContent === 'run-a',
-    ),
+  const input = await waitFor(() =>
+    container.querySelector('[aria-label="Workspace input"]'),
   )
   await act(async () => {
-    runId.dispatchEvent(
+    input.dispatchEvent(
       new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
     )
   })
