@@ -107,8 +107,11 @@ export function connectionsOf({
       })
     // A title named in the text is a guess.
     const lower = text.toLowerCase()
+    // A page always names its own title; an object of the same name (the
+    // memory Theorem keeps of the page) is not something it mentions.
+    const own = entry.title.trim().toLowerCase()
     for (const [title, ref] of byTitle)
-      if (ref !== entry.ref && lower.includes(title))
+      if (ref !== entry.ref && title !== own && lower.includes(title))
         add({ from: entry.ref, to: ref, label: 'Mentions', kind: 'inferred' })
   }
 
@@ -157,10 +160,17 @@ export type GraphLink = {
   provenance: unknown[]
 }
 
-/** A graph link read as a connection: below full confidence, or derived, it is inferred. */
+/**
+ * Links Theorem writes when it derives one object from another (a page's
+ * memory document, a document's revisions): where something came from, never
+ * what it is about.
+ */
+const DERIVATION = /^(DERIVED_|HAS_REVISION$)/
+
+/** A graph link read as a connection: below full confidence it is inferred; carrying provenance, or a derivation, it is provenance. */
 export const linkKind = (link: GraphLink): Connection['kind'] =>
   link.confidence !== undefined && link.confidence < 1
     ? 'inferred'
-    : link.provenance.length
+    : link.provenance.length || DERIVATION.test(link.type)
       ? 'provenance'
       : 'explicit'

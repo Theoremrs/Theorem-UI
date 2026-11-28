@@ -28,7 +28,8 @@ import {
   classOfRef,
   notesExtension,
   objectClass,
-  withNotesExtension, boardFields 
+  withNotesExtension,
+  boardFields,
 } from '@/lib/objects/classes'
 import type { ClassTone, NotesExtension } from '@/lib/objects/classes'
 import { incompatibilities, refuses } from '@/lib/objects/evolution'
@@ -217,7 +218,9 @@ export function ClassEditor({
   if (classKey !== 'new' && !type)
     return (
       <p role="status" className="p-8 text-sm text-ink-muted">
-        {model.isPending ? 'Loading…' : 'This class is not in the register.'}
+        {model.isPending
+          ? 'Loading…'
+          : 'This object type is not in the register.'}
       </p>
     )
 
@@ -302,7 +305,7 @@ export function ClassEditor({
             <ClassIcon cls={preview} size="lg" />
             <h1 className="min-w-0 flex-1 truncate font-heading text-3xl font-semibold tracking-tight">
               {draft.singular ||
-                (base ? base.label_singular : 'New object class')}
+                (base ? base.label_singular : 'New object type')}
             </h1>
             {base && (
               <Button
@@ -452,11 +455,11 @@ export function ClassEditor({
                             {f.field_type.kind === 'relation' &&
                               ` to ${
                                 f.field_type.target_object_type_id === SELF
-                                  ? draft.plural.trim() || 'this class'
+                                  ? draft.plural.trim() || 'this type'
                                   : (classOfRef(
                                       registry,
                                       f.field_type.target_object_type_id,
-                                    )?.plural ?? 'a missing class')
+                                    )?.plural ?? 'a missing type')
                               }`}
                           </span>
                         </button>
@@ -653,8 +656,8 @@ export function ClassEditor({
                 {declare.isPending
                   ? 'Saving…'
                   : base
-                    ? 'Save class'
-                    : 'Create class'}
+                    ? 'Save object type'
+                    : 'Create object type'}
               </Button>
               {base && dirty && (
                 <Button variant="ghost" onClick={() => setDraft(draftOf(base))}>
@@ -666,7 +669,7 @@ export function ClassEditor({
                   variant="ghost"
                   onClick={() =>
                     ask(
-                      `Declare a new object class in my schema register${
+                      `Declare a new object type in my schema register${
                         draft.singular.trim()
                           ? ` called ${draft.singular.trim()}`
                           : ''
@@ -709,7 +712,7 @@ export function ClassEditor({
             </p>
             <p className="flex items-center gap-1.5 px-0.5 text-xs text-ink-faint">
               <ClassIcon cls={preview} className="size-3.5 [&_svg]:size-2.5" />
-              {draft.singular || 'Class'}
+              {draft.singular || 'Object type'}
             </p>
           </div>
           <div className="flex items-center gap-2 rounded-md px-2 py-1 text-sm">

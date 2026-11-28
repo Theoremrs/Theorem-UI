@@ -38,6 +38,7 @@ export const markupItems = (asks: readonly Ask[]): MarkupItem[] =>
       id: ask.id,
       kind: 'passage' as const,
       quote: ask.quotes?.[ask.id] ?? ask.passage,
+      person: ask.author === 'person' || undefined,
     },
     ...ask.marks.flatMap((mark) => markItems(ask, mark)),
   ])

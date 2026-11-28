@@ -16,6 +16,8 @@ export type AskTarget = {
   from: number
   to: number
   at: { x: number; y: number }
+  /** A question for Theorem, or a note the person writes themself. */
+  mode: 'ask' | 'note'
 }
 
 type HostState = {
@@ -52,12 +54,21 @@ export function createMarkupHost() {
      * Opens the ask popover on the selection, or the block at `pos`, at the
      * pointer or under the text. False when there is nothing to ask about.
      */
-    ask(view: EditorView, pos?: number, at?: { x: number; y: number }) {
+    ask(
+      view: EditorView,
+      pos?: number,
+      at?: { x: number; y: number },
+      mode: AskTarget['mode'] = 'ask',
+    ) {
       const range = askRange(view.state, pos)
       if (!range) return false
       const below = view.coordsAtPos(range.to)
       store.setState({
-        asking: { ...range, at: at ?? { x: below.left, y: below.bottom } },
+        asking: {
+          ...range,
+          at: at ?? { x: below.left, y: below.bottom },
+          mode,
+        },
       })
       return true
     },
@@ -72,3 +83,21 @@ export const askKeymap = (host: MarkupHost) =>
   keymap({
     'Mod-Alt-m': (_state, _dispatch, view) => (view ? host.ask(view) : false),
   })
+
+/**
+ * The hosts of the editors in Notes' workspace panes, by pane, so an action
+ * from the shared context menu (which knows the pane, not the editor) reaches
+ * the margin of the page it was opened on.
+ */
+const hosts = new Map<string, MarkupHost>()
+
+/** Makes `host` the margin of pane `key`; returns its removal. */
+export function registerMarkupHost(key: string, host: MarkupHost) {
+  hosts.set(key, host)
+  return () => {
+    if (hosts.get(key) === host) hosts.delete(key)
+  }
+}
+
+export const markupHostFor = (key: string | undefined) =>
+  key ? hosts.get(key) : undefined

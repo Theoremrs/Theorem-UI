@@ -1,11 +1,11 @@
-// SOURCING: @tanstack/react-query (server state for the schema register and its records through ./api: infinite record pages, optimistic cell writes with rollback, schema writes that re-read the model)
+// SOURCING: @tanstack/react-query (server state for the schema register and its records through ./api: infinite record pages, optimistic cell writes with rollback over every cached copy of a class's rows through setQueriesData/getQueriesData, schema writes that re-read the model)
 import {
   useInfiniteQuery,
   useMutation,
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
-import type { InfiniteData, QueryClient } from '@tanstack/react-query'
+import type { InfiniteData, QueryClient, QueryKey } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useReducer } from 'react'
 import { isSignedOut } from '@/lib/theorem/client'
 import * as api from './api'
@@ -152,23 +152,56 @@ export function useRecord(objectType: ObjectType | undefined, id: string) {
   })
 }
 
-/** Apply `change` to every cached copy of a type's rows and to single-record reads. */
+/**
+ * Apply `change` to every cached copy of a type's rows: the register's own
+ * pages, and each library, collection and every-object read kept under the
+ * same prefix, paged or not. A board move shows in the library at once.
+ */
 function editRows(
   client: QueryClient,
   nodeLabel: string,
   change: (rows: RecordRow[]) => RecordRow[],
 ) {
-  client.setQueryData<Pages>(recordKeys.rows(nodeLabel), (data) =>
-    data
-      ? {
+  client.setQueriesData<unknown>(
+    { queryKey: recordKeys.rows(nodeLabel) },
+    (data: unknown) => {
+      if (!data || typeof data !== 'object') return data
+      if ('pages' in data && Array.isArray(data.pages))
+        return {
           ...data,
-          pages: data.pages.map((page) => ({
+          pages: (data as Pages).pages.map((page) => ({
             ...page,
             rows: change(page.rows),
           })),
         }
-      : data,
+      if ('rows' in data && Array.isArray(data.rows))
+        return { ...data, rows: change(data.rows as RecordRow[]) }
+      return data
+    },
   )
+}
+
+type Copies = Array<[QueryKey, unknown]>
+
+/** Every cached copy of a type's rows, to put back when a write fails. */
+const copiesOf = (client: QueryClient, nodeLabel: string): Copies =>
+  client.getQueriesData({ queryKey: recordKeys.rows(nodeLabel) })
+
+const putBack = (client: QueryClient, copies: Copies | undefined) => {
+  for (const [key, data] of copies ?? []) client.setQueryData(key, data)
+}
+
+/**
+ * Re-reads the library's, collections' and every-object reads of a type: all
+ * under its prefix but the register's own pages, which keep a new row where
+ * Add New put it.
+ */
+function refreshScopes(client: QueryClient, nodeLabel: string) {
+  const prefix = recordKeys.rows(nodeLabel)
+  return client.invalidateQueries({
+    queryKey: prefix,
+    predicate: (query) => query.queryKey.length > prefix.length,
+  })
 }
 
 /** A new row lands on the last page, so it shows where Add New is. */
@@ -197,7 +230,7 @@ export function useUpdateRecord(objectType: ObjectType) {
     }) => api.updateRecord(objectType.object_type_id, id, patch),
     onMutate: async ({ id, patch }) => {
       await client.cancelQueries({ queryKey: rowsKey })
-      const before = client.getQueryData<Pages>(rowsKey)
+      const copies = copiesOf(client, objectType.node_label)
       const record = client.getQueryData<RecordRow | null>(
         recordKeys.record(id),
       )
@@ -205,14 +238,17 @@ export function useUpdateRecord(objectType: ObjectType) {
         row.id === id ? { ...row, values: { ...row.values, ...patch } } : row
       editRows(client, objectType.node_label, (rows) => rows.map(apply))
       if (record) client.setQueryData(recordKeys.record(id), apply(record))
-      return { before, record }
+      return { copies, record }
     },
     onError: (_error, { id }, context) => {
-      if (context?.before) client.setQueryData(rowsKey, context.before)
+      putBack(client, context?.copies)
       if (context?.record)
         client.setQueryData(recordKeys.record(id), context.record)
     },
-    onSettled: () => void client.invalidateQueries({ queryKey: CRM }),
+    onSettled: () => {
+      void client.invalidateQueries({ queryKey: CRM })
+      void refreshScopes(client, objectType.node_label)
+    },
   })
 }
 
@@ -226,6 +262,8 @@ export function useCreateRecord(objectType: ObjectType) {
       // The model's record counts are now one short.
       void client.invalidateQueries({ queryKey: recordKeys.model })
       void client.invalidateQueries({ queryKey: CRM })
+      // A library or board filtered or sorted by Theorem places it itself.
+      void refreshScopes(client, objectType.node_label)
     },
   })
 }
@@ -240,19 +278,18 @@ export function useDeleteRecords(objectType: ObjectType) {
     },
     onMutate: async (ids) => {
       await client.cancelQueries({ queryKey: rowsKey })
-      const before = client.getQueryData<Pages>(rowsKey)
+      const copies = copiesOf(client, objectType.node_label)
       const gone = new Set(ids)
       editRows(client, objectType.node_label, (rows) =>
         rows.filter((row) => !gone.has(row.id)),
       )
-      return { before }
+      return { copies }
     },
-    onError: (_error, _ids, context) => {
-      if (context?.before) client.setQueryData(rowsKey, context.before)
-    },
+    onError: (_error, _ids, context) => putBack(client, context?.copies),
     onSettled: () => {
       void client.invalidateQueries({ queryKey: recordKeys.model })
       void client.invalidateQueries({ queryKey: CRM })
+      void refreshScopes(client, objectType.node_label)
     },
   })
 }

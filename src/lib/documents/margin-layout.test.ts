@@ -1,7 +1,14 @@
 // SOURCING: bun:test over the margin's stacking, as the margin calls it with
 // each note's anchor and its height from pretext.
 import { expect, test } from 'bun:test'
-import { NOTE, noteHeight, stackNotes } from './margin-layout'
+import {
+  NOTE,
+  PAPER_NOTE,
+  noteHeight,
+  paperNoteHeight,
+  paperTextWidth,
+  stackNotes,
+} from './margin-layout'
 
 const GAP = 8
 
@@ -119,4 +126,28 @@ test('a note is as tall as its measured text, its summary too, and its actions r
       NOTE.gapRow +
       NOTE.actions,
   )
+})
+
+test('a Paper note is its head, its paragraphs, its kind line and its actions, 10 apart, inside its padding', () => {
+  // Body lines measure 21 per character, the kind line 14.
+  const measure = (text: string, size: 'body' | 'small') =>
+    text.length * (size === 'body' ? PAPER_NOTE.line : PAPER_NOTE.small)
+  const box = 2 * PAPER_NOTE.padBlock + PAPER_NOTE.head
+  expect(paperNoteHeight({ blocks: [] }, measure)).toBe(box)
+  expect(
+    paperNoteHeight(
+      { blocks: ['ab', 'c'], summary: 'x', actions: true },
+      measure,
+    ),
+  ).toBe(
+    box +
+      PAPER_NOTE.gap +
+      (42 + PAPER_NOTE.gapParagraph + 21) +
+      PAPER_NOTE.gap +
+      14 +
+      PAPER_NOTE.gap +
+      PAPER_NOTE.actions,
+  )
+  // The text wraps inside the rule and the padding either side: 382 is 352.
+  expect(paperTextWidth(PAPER_NOTE.width)).toBe(352)
 })

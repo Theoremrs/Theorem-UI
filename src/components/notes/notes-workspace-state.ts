@@ -18,6 +18,8 @@ export type PaneSpec =
   /** A class id, or `new`. */
   | { kind: 'class'; key: string }
   | { kind: 'classes'; key: 'all' }
+  /** A writing tool beside the document (notes-tools.ts): `insert`, `explore`, a contribution's id. */
+  | { kind: 'tool'; key: string }
 
 export type PaneKind = PaneSpec['kind']
 
@@ -28,6 +30,7 @@ const KINDS: readonly PaneKind[] = [
   'graph',
   'class',
   'classes',
+  'tool',
 ]
 
 /** A note's pane id in the notes workspace. */
@@ -62,6 +65,29 @@ const paneOptions = (spec: PaneSpec) => ({
 const asSpec = (target: string | PaneSpec): PaneSpec =>
   typeof target === 'string' ? { kind: 'note', key: target } : target
 
+const isTool = (panel: IDockviewPanel | undefined | null) =>
+  !!panel && panel.id.startsWith('tool:')
+
+/** The first document beside the tools: to their left, never inside their group. */
+const firstPane = (api: DockviewApi, spec: PaneSpec) =>
+  api.panels.length
+    ? { ...paneOptions(spec), position: { direction: 'left' as const } }
+    : paneOptions(spec)
+
+/**
+ * The pane being worked in: the focused one, or, while a tool's tab has
+ * focus, the one the tools follow. A tool is never replaced or split by what
+ * the list opens.
+ */
+function workingPanel(api: DockviewApi): IDockviewPanel | undefined {
+  const focused = api.activePanel ?? undefined
+  if (focused && !isTool(focused)) return focused
+  const subject = useNotesWorkspace.getState().active
+  return (
+    (subject && api.getPanel(subject)) || api.panels.find((p) => !isTool(p))
+  )
+}
+
 /**
  * Opens a note or other pane in the pane that has focus, in place of what it
  * shows: the list browses in the pane you are working in. One already open
@@ -74,13 +100,13 @@ export function openInFocus(api: DockviewApi, target: string | PaneSpec) {
     existing.api.setActive()
     return existing
   }
-  const replaced: IDockviewPanel | undefined = api.activePanel ?? undefined
+  const replaced = workingPanel(api)
   const added = replaced
     ? api.addPanel({
         ...paneOptions(spec),
         position: { referencePanel: replaced.id, direction: 'within' },
       })
-    : api.addPanel(paneOptions(spec))
+    : api.addPanel(firstPane(api, spec))
   if (replaced) api.removePanel(replaced)
   added.api.setActive()
   return added
@@ -94,13 +120,33 @@ export function openBeside(api: DockviewApi, target: string | PaneSpec) {
     existing.api.setActive()
     return existing
   }
-  const reference = api.activeGroup
+  const reference = workingPanel(api)?.group
   const added = reference
     ? api.addPanel({
         ...paneOptions(spec),
         position: { referenceGroup: reference, direction: 'right' },
       })
-    : api.addPanel(paneOptions(spec))
+    : api.addPanel(firstPane(api, spec))
+  added.api.setActive()
+  return added
+}
+
+/** Opens a note or other pane as a new tab of `group`, as its tab row's add button does. */
+export function openWithin(
+  api: DockviewApi,
+  group: IDockviewPanel['group'],
+  target: string | PaneSpec,
+) {
+  const spec = asSpec(target)
+  const existing = api.getPanel(paneId(spec))
+  if (existing) {
+    existing.api.setActive()
+    return existing
+  }
+  const added = api.addPanel({
+    ...paneOptions(spec),
+    position: { referenceGroup: group, direction: 'within' },
+  })
   added.api.setActive()
   return added
 }

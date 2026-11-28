@@ -89,7 +89,7 @@ export function ClassManager() {
       <div className="mx-auto flex w-full max-w-3xl flex-col gap-8 px-10 pt-14 pb-24">
         <header className="flex flex-wrap items-center gap-2">
           <h1 className="min-w-0 flex-1 font-heading text-3xl font-semibold tracking-tight">
-            Object classes
+            Object types
           </h1>
           <Button
             size="sm"
@@ -113,14 +113,14 @@ export function ClassManager() {
             onClick={() => openPane({ kind: 'class', key: 'new' })}
           >
             <Icon.Add aria-hidden className="size-4" />
-            New object class
+            New object type
           </Button>
           <input
             ref={file}
             type="file"
             accept="application/json,.json"
             className="hidden"
-            aria-label="Class definitions file"
+            aria-label="Object type definitions file"
             onChange={async (event) => {
               const chosen = event.target.files?.[0]
               event.target.value = ''
@@ -169,7 +169,7 @@ export function ClassManager() {
           </p>
         )}
 
-        <ol aria-label="Classes" className="flex flex-col">
+        <ol aria-label="Object types" className="flex flex-col">
           {classes.map((cls, index) => {
             const hidden = prefs.hidden.includes(cls.id)
             return (
@@ -404,7 +404,7 @@ function DeleteClass({
             >
               <p>
                 {cls.plural} are in use, so they cannot be deleted. Retiring
-                keeps them and their objects, and hides the class.
+                keeps them and their objects, and hides the type.
               </p>
               <ul className="flex flex-col gap-0.5">
                 {usage.data!.map((use) => (
@@ -418,8 +418,8 @@ function DeleteClass({
                     {use.kind === 'relation'
                       ? `${use.from.label_plural} · ${use.field.label}`
                       : use.count === 1
-                        ? '1 link from another class'
-                        : `${use.count} links from other classes`}
+                        ? '1 link from another type'
+                        : `${use.count} links from other types`}
                   </li>
                 ))}
               </ul>
@@ -429,7 +429,7 @@ function DeleteClass({
               {count === 1
                 ? `The 1 ${cls.label.toLowerCase()}`
                 : `All ${count} ${cls.plural.toLowerCase()}`}{' '}
-              will be deleted and the class retired. This cannot be undone.
+              will be deleted and the type retired. This cannot be undone.
             </AlertDialogDescription>
           )}
           {(remove.error ?? retire.error ?? usage.error) && (

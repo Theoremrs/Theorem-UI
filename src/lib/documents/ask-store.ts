@@ -32,6 +32,13 @@ export type Ask = {
   sendKey?: string
   runId?: string
   error?: string
+  /**
+   * A note the person wrote in the margin themself: no question, its text in
+   * `reply`, done from the start. Absent, the ask is the agent's.
+   */
+  author?: 'person'
+  /** When it was made, ms since the epoch; a person's note says how long ago. */
+  at?: number
 }
 
 type DocumentAsks = {

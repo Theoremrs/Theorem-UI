@@ -1,4 +1,4 @@
-// SOURCING: @tanstack/react-router (a note is /notes/$documentId), the Pages panel's row and heading grammar, Base UI Toolbar (the panel's tools, with arrow keys between them) and Menu (the sort menu), ThreadListSearch (the search that springs open, as in the Index and the threads), TooltipIconButton, ui/filesystem-item (the file tree's folder row, for the folders and Agent notes), lucide Folder and FolderPlus, @dnd-kit/core (a note dragged onto a folder, with the pointer or the keyboard; already used by the data table), the note library and folders (Theorem Documents v2 and its collections, through note-library.ts and note-folders.ts)
+// SOURCING: @tanstack/react-router (a note is /notes/$documentId), the Pages panel's row and heading grammar, the owner's Capacities sidebar captures (the workspace switcher with the hide control on top, a labelled + New beside search, flat rows), the IDE sessions panel's switcher slot and hide-the-sidebar control (organize/sessions-panel), Base UI Toolbar (the panel's tools, with arrow keys between them) and Menu (+ New and the sort menu), ThreadListSearch (the search that springs open, as in the Index and the threads), useNewObject and the class register and prefs (a record of any class from + New), ui/filesystem-item (the file tree's folder row, for the folders and Agent notes), lucide Folder and FolderPlus, @dnd-kit/core (a note dragged onto a folder, with the pointer or the keyboard; already used by the data table), the note library and folders (Theorem Documents v2 and its collections, through note-library.ts and note-folders.ts)
 import {
   DndContext,
   KeyboardSensor,
@@ -23,7 +23,6 @@ import { ChevronRight, Folder, FolderPlus, ListPlus } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
 import { ThreadListSearch } from '@/components/assistant-ui/elements/thread-list.aui'
-import { TooltipIconButton } from '@/components/assistant-ui/elements/tooltip-icon-button'
 import { Icon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import {
@@ -82,23 +81,32 @@ import {
   stepKeys,
 } from './note-drop'
 import type { DropStep } from './note-drop'
-import { useNote, useNoteStatus } from '@/lib/theorem/notes'
+import { useNoteStatus } from '@/lib/theorem/notes'
 import { cn } from '@/lib/utils'
-import { ObjectNav } from '@/components/objects/object-nav'
+import { ClassIcon } from '@/components/objects/class-icon'
+import { openPane, useNewObject } from '@/components/objects/object-actions'
+import { navHeading, navRow, ObjectNav } from '@/components/objects/object-nav'
+import type { ObjectClass } from '@/lib/objects/classes'
+import { orderedClasses, useClassPrefs } from '@/lib/objects/prefs'
+import { useClassRegistry } from '@/lib/objects/register'
 import { useNotesWorkspace } from './notes-workspace-state'
 
-const row =
-  'group relative flex h-7 w-full items-center gap-2 rounded-md px-2 text-start text-sm transition-colors duration-100 outline-none hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus data-active:bg-pill data-active:shadow-pill'
+const row = navRow
+
+const iconButton =
+  'flex size-8 shrink-0 items-center justify-center rounded-lg text-ink-muted outline-none hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus data-popup-open:bg-hover'
 
 const Hint = ({ children }: { children: ReactNode }) => (
   <p className="px-2 py-1 text-sm text-ink-faint-sheet">{children}</p>
 )
 
 /**
- * The navigator in Notes mode: the open note's name, the tools, the object
- * classes and collections, the person's folders and notes, the ones agents wrote, and the Trash.
+ * The navigator in Notes mode: the workspace and the control that hides the
+ * navigator, + New and search, the object classes and collections, the
+ * person's folders and notes, the ones agents wrote, and the Trash.
+ * `switcher` is the shell's workspace menu, which owns how a project opens.
  */
-export function NotesPanel() {
+export function NotesPanel({ switcher }: { switcher?: ReactNode }) {
   const navigate = useNavigate()
   const [query, setQuery] = useState('')
   const [shelf, setShelf] = useState<'notes' | 'trash'>('notes')
@@ -133,39 +141,28 @@ export function NotesPanel() {
     setNaming(into ?? sectionOf(layout, folderItem('')))
   }
   return (
-    <div className="flex h-full flex-col">
-      <div className="flex h-12 shrink-0 items-center px-3">
-        <PanelTitle shelf={shelf} />
+    <div data-notes-nav="" className="flex h-full flex-col">
+      <div className="flex h-12 shrink-0 items-center gap-0.5 px-1.5">
+        <div className="min-w-0 flex-1">{switcher}</div>
+        <button
+          type="button"
+          aria-label="Hide the sidebar"
+          onClick={() => useShell.getState().togglePanel('notes')}
+          className={iconButton}
+        >
+          <Icon.Panels className="size-[18px]" />
+        </button>
       </div>
       <Toolbar.Root
         aria-label="Notes tools"
-        className="flex shrink-0 items-center gap-0.5 px-2 pb-2"
+        className="flex shrink-0 items-center gap-1.5 px-3 pb-3.5"
       >
-        <Toolbar.Button
-          render={
-            <TooltipIconButton
-              tooltip="New note"
-              className="size-7 p-1.5"
-              disabled={create.isPending}
-              onClick={() => newNote()}
-            />
-          }
-        >
-          <Icon.NewNote className="size-4" />
-        </Toolbar.Button>
-        <Toolbar.Button
-          render={
-            <TooltipIconButton
-              tooltip="New folder"
-              className="size-7 p-1.5"
-              onClick={() => newFolder(null)}
-            />
-          }
-        >
-          <FolderPlus aria-hidden="true" className="size-4" />
-        </Toolbar.Button>
-        <SortMenu order={order} />
-        <div className="min-w-0 flex-1">
+        <NewMenu
+          pending={create.isPending}
+          onNote={() => newNote()}
+          onFolder={() => newFolder(null)}
+        />
+        <div data-notes-search="" className="min-w-0">
           <Toolbar.Input
             render={
               <ThreadListSearch
@@ -181,6 +178,7 @@ export function NotesPanel() {
             }
           />
         </div>
+        <SortMenu order={order} />
       </Toolbar.Root>
       {(create.error ?? removeFolder.error) && (
         <p role="alert" className="px-4 pb-2 text-xs text-error-ink">
@@ -264,35 +262,102 @@ export function NotesPanel() {
   )
 }
 
-const navClass = 'min-h-0 flex-1 overflow-y-auto px-2 pb-3'
+const navClass = 'min-h-0 flex-1 overflow-y-auto px-3 pb-3'
 
-const titleClass =
-  'min-w-0 flex-1 truncate font-heading text-[15px] font-medium'
+/** + New as Paper draws it: a slip of paper on the ground, beside search. */
+const newButton =
+  'flex h-[34px] min-w-0 flex-1 items-center gap-2 rounded-[7px] bg-(--notes-paper) px-2.5 font-(family-name:--font-notes-body) text-[13px] leading-4 font-semibold text-(--notes-strong) shadow-[0_1px_3px_#0000000a] outline-none hover:bg-(--notes-row) focus-visible:outline-2 focus-visible:outline-focus disabled:text-(--notes-quiet) data-popup-open:bg-(--notes-row)'
 
-/** The open note's name, or the shelf's when no note is open. */
-function PanelTitle({ shelf }: { shelf: 'notes' | 'trash' }) {
-  const { documentId } = useParams({ strict: false })
-  const fallback = shelf === 'trash' ? 'Trash' : 'Notes'
-  return documentId ? (
-    <OpenNoteTitle documentId={documentId} fallback={fallback} />
-  ) : (
-    <p className={titleClass}>{fallback}</p>
+/**
+ * + New: a note, a folder, a record of any class the register declares, or a
+ * new class. The popup stays mounted so a record made from it still opens
+ * once Theorem has it.
+ */
+function NewMenu({
+  pending,
+  onNote,
+  onFolder,
+}: {
+  pending: boolean
+  onNote: () => void
+  onFolder: () => void
+}) {
+  const { registry } = useClassRegistry()
+  const prefs = useClassPrefs()
+  // A Page is a note, which leads the menu.
+  const classes = orderedClasses(registry, prefs.order).filter(
+    (cls) => !prefs.hidden.includes(cls.id) && cls.native !== 'page',
+  )
+  return (
+    <Menu.Root>
+      <Toolbar.Button
+        render={
+          <Menu.Trigger
+            render={
+              <button
+                type="button"
+                data-new-button=""
+                disabled={pending}
+                className={newButton}
+              />
+            }
+          />
+        }
+      >
+        <Icon.Add className="size-[15px]" />
+        New
+      </Toolbar.Button>
+      <Menu.Portal keepMounted>
+        <Menu.Positioner
+          side="bottom"
+          align="start"
+          sideOffset={4}
+          className="z-50"
+        >
+          <ChromeMenuPopup className="min-w-52">
+            <Menu.Item className={menuItem} onClick={onNote}>
+              <Icon.NewNote className="size-4" />
+              Note
+            </Menu.Item>
+            <Menu.Item className={menuItem} onClick={onFolder}>
+              <FolderPlus aria-hidden="true" className="size-4" />
+              Folder
+            </Menu.Item>
+            {classes.length > 0 && (
+              <>
+                <Menu.Separator className="my-1 h-px bg-separator" />
+                <Menu.Group>
+                  <Menu.GroupLabel className="px-2 py-1 text-xs text-ink-faint">
+                    Objects
+                  </Menu.GroupLabel>
+                  {classes.map((cls) => (
+                    <NewObjectItem key={cls.id} cls={cls} />
+                  ))}
+                </Menu.Group>
+              </>
+            )}
+            <Menu.Separator className="my-1 h-px bg-separator" />
+            <Menu.Item
+              className={menuItem}
+              onClick={() => openPane({ kind: 'class', key: 'new' })}
+            >
+              <Icon.Add className="size-4" />
+              Object class
+            </Menu.Item>
+          </ChromeMenuPopup>
+        </Menu.Positioner>
+      </Menu.Portal>
+    </Menu.Root>
   )
 }
 
-/** Follows the note as it is written: its title is its first line. */
-function OpenNoteTitle({
-  documentId,
-  fallback,
-}: {
-  documentId: string
-  fallback: string
-}) {
-  const title = useNote(documentId).data?.title ?? fallback
+function NewObjectItem({ cls }: { cls: ObjectClass }) {
+  const { make } = useNewObject(cls)
   return (
-    <p className={titleClass} title={title} data-slot="notes-panel-title">
-      {title}
-    </p>
+    <Menu.Item className={menuItem} onClick={() => make()}>
+      <ClassIcon cls={cls} flat />
+      <span className="min-w-0 flex-1 truncate">{cls.label}</span>
+    </Menu.Item>
   )
 }
 
@@ -305,7 +370,7 @@ function SortMenu({ order }: { order: NoteOrder }) {
         render={
           <Menu.Trigger
             render={
-              <TooltipIconButton tooltip="Sort" className="size-7 p-1.5" />
+              <button type="button" aria-label="Sort" className={iconButton} />
             }
           />
         }
@@ -755,7 +820,7 @@ const dragStyle = ({
     position: isDragging ? 'relative' : undefined,
   }) satisfies CSSProperties
 
-const headingText = 'text-[14.5px] font-semibold'
+const headingText = navHeading
 
 /**
  * A section: its heading, set a size up and semibold, over its rows. Clicking
@@ -801,12 +866,12 @@ function NoteSectionBlock({
         position: isDragging ? 'relative' : undefined,
       }}
       className={cn(
-        'rounded-md pt-3 first:pt-0',
+        'rounded-md pt-3.5 first:pt-0',
         dropping && 'bg-hover',
         isDragging && 'bg-sheet shadow-pill',
       )}
     >
-      <h3 data-slot="notes-section" className="flex h-7 items-center px-2">
+      <h3 data-slot="notes-section" className="flex h-6 items-center px-2">
         {renaming ? (
           <input
             // The person asked to rename the section a moment ago.
@@ -854,7 +919,7 @@ function NoteSectionBlock({
           </button>
         )}
       </h3>
-      {open && <div className="flex flex-col">{children}</div>}
+      {open && <div className="flex flex-col gap-0.5">{children}</div>}
     </section>
   )
 }

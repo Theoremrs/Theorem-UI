@@ -44,6 +44,7 @@ export function RecordMenu({
     <>
       <Menu>
         <MenuTrigger
+          data-tab-menu=""
           aria-label={`${title} options`}
           className="flex size-6 shrink-0 items-center justify-center rounded-full text-ink-muted outline-none hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus data-popup-open:bg-hover data-popup-open:text-ink"
         >
@@ -64,7 +65,9 @@ export function RecordMenu({
       {asking && (
         <AlertDialog
           open
-          onOpenChange={(open) => !open && !remove.isPending && setAsking(false)}
+          onOpenChange={(open) =>
+            !open && !remove.isPending && setAsking(false)
+          }
         >
           <AlertDialogPopup>
             <AlertDialogHeader>
@@ -73,7 +76,10 @@ export function RecordMenu({
                 The {kind} and its links are deleted. This cannot be undone.
               </AlertDialogDescription>
               {remove.error && (
-                <p role="alert" className="text-sm wrap-anywhere text-error-ink">
+                <p
+                  role="alert"
+                  className="text-sm wrap-anywhere text-error-ink"
+                >
                   {describeError(remove.error)}
                 </p>
               )}

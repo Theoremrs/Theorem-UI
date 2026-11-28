@@ -17,7 +17,11 @@ import {
   isEditable,
 } from '@/components/records/fields'
 import type { FieldSpec } from '@/components/records/contract'
-import { displayHint, parseRecordItemId } from '@/components/records/model'
+import {
+  displayHint,
+  pageFieldOf,
+  parseRecordItemId,
+} from '@/components/records/model'
 import { useUpdateRecord } from '@/components/records/queries'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -37,6 +41,12 @@ import { cn } from '@/lib/utils'
 import { ClassIcon } from './class-icon'
 import { openPane, useOpenObject } from './object-actions'
 import { ObjectActions, OperationReceipts } from './object-operations'
+
+/** Which of Info's tabs shows; Explore's History opens it at its history. */
+export const useInspectorTab = create<{
+  tab: string
+  setTab: (tab: string) => void
+}>()((set) => ({ tab: 'properties', setTab: (tab) => set({ tab }) }))
 
 export const useInspector = create<{ open: boolean; toggle: () => void }>()(
   persist(
@@ -64,8 +74,19 @@ export function useLoadedMarkdown() {
   )
 }
 
-/** Everything known about one object, beside its page. */
-export function ObjectInspector({ objectRef }: { objectRef: string }) {
+/**
+ * Everything known about one object, beside its page. `bare` leaves out its
+ * own column, for a place that already gives it one (the notes shelf's Info).
+ */
+export function ObjectInspector({
+  objectRef,
+  bare = false,
+}: {
+  objectRef: string
+  bare?: boolean
+}) {
+  const InspectorFrame = bare ? BareFrame : AsideFrame
+  const { tab, setTab } = useInspectorTab()
   const { registry, model } = useClassRegistry()
   const collections = useCollections(registry)
   const markdown = useLoadedMarkdown()
@@ -96,7 +117,12 @@ export function ObjectInspector({ objectRef }: { objectRef: string }) {
     )
   return (
     <InspectorFrame>
-      <div className="flex items-center gap-2 px-4 pt-12 pb-2">
+      <div
+        className={cn(
+          'flex items-center gap-2 px-4 pb-2',
+          bare ? 'pt-1' : 'pt-12',
+        )}
+      >
         <ClassIcon cls={entry.cls} size="md" />
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-medium">{entry.title}</p>
@@ -104,7 +130,11 @@ export function ObjectInspector({ objectRef }: { objectRef: string }) {
         </div>
         <FavoriteToggle entry={entry} collections={collections} />
       </div>
-      <Tabs defaultValue="properties" className="min-h-0 flex-1">
+      <Tabs
+        value={tab}
+        onValueChange={(value) => setTab(String(value))}
+        className="min-h-0 flex-1"
+      >
         <TabsList variant="underline" className="px-2">
           <TabsTab value="properties">Properties</TabsTab>
           <TabsTab value="connections">Connections</TabsTab>
@@ -176,7 +206,11 @@ export function useLocalSeeds(
   )
 }
 
-const InspectorFrame = ({ children }: { children: ReactNode }) => (
+const BareFrame = ({ children }: { children: ReactNode }) => (
+  <div className="flex h-full min-h-0 flex-col overflow-hidden">{children}</div>
+)
+
+const AsideFrame = ({ children }: { children: ReactNode }) => (
   <aside
     aria-label="Inspector"
     className="flex h-full w-80 shrink-0 flex-col overflow-hidden border-s border-separator bg-(--notes-pane)"
@@ -252,22 +286,13 @@ export function RecordProperties({
 }) {
   const type = entry.cls.type
   const update = useUpdateRecord(type)
-  const client = useQueryClient()
   const [editing, setEditing] = useState<{
     key: string
     anchor: HTMLElement
   } | null>(null)
   const commit = (field: FieldSpec, value: unknown) => {
     setEditing(null)
-    update.mutate(
-      { id: entry.record.id, patch: { [field.key]: value } },
-      {
-        onSettled: () =>
-          void client.invalidateQueries({
-            queryKey: ['theorem', 'records', 'all'],
-          }),
-      },
-    )
+    update.mutate({ id: entry.record.id, patch: { [field.key]: value } })
   }
   return (
     <>
@@ -276,10 +301,12 @@ export function RecordProperties({
           fields ??
           type.fields.filter(
             (f) =>
-              !f.system ||
-              (entry.record.values[f.key] !== undefined &&
-                entry.record.values[f.key] !== null &&
-                entry.record.values[f.key] !== ''),
+              // The page is written on the page, not in a row.
+              f !== pageFieldOf(type) &&
+              (!f.system ||
+                (entry.record.values[f.key] !== undefined &&
+                  entry.record.values[f.key] !== null &&
+                  entry.record.values[f.key] !== '')),
           )
         ).map((field) => {
           const editable = isEditable(field)

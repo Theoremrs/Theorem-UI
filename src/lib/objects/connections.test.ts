@@ -1,0 +1,61 @@
+// SOURCING: bun:test over the pure connection readings (connections.ts): the kind a graph link reads as, and the mentions found in a page's text.
+import { expect, test } from 'bun:test'
+import type { ClassRegistry, ObjectClass } from './classes'
+import { connectionsOf, linkKind } from './connections'
+import type { GraphLink } from './connections'
+import type { ObjectEntry } from './library'
+
+const link = (over: Partial<GraphLink>): GraphLink => ({
+  id: 'l',
+  from: 'a',
+  to: 'b',
+  type: 'RELATES_TO',
+  direction: 'out',
+  provenance: [],
+  ...over,
+})
+
+test('a link Theorem writes when it derives one object from another is where it came from', () => {
+  expect(linkKind(link({ type: 'DERIVED_AS_MEMORY_DOCUMENT' }))).toBe(
+    'provenance',
+  )
+  expect(linkKind(link({ type: 'HAS_REVISION' }))).toBe('provenance')
+  expect(linkKind(link({ provenance: [{ run: 'r' }] }))).toBe('provenance')
+  expect(linkKind(link({ type: 'RELATES_TO' }))).toBe('explicit')
+  // A revision link of another name is no derivation.
+  expect(linkKind(link({ type: 'HAS_REVISIONS_OF' }))).toBe('explicit')
+  expect(linkKind(link({ type: 'DERIVED_AS_X', confidence: 0.5 }))).toBe(
+    'inferred',
+  )
+})
+
+const cls = { id: 'class:page', type: { fields: [] } } as unknown as ObjectClass
+const entry = (
+  ref: string,
+  title: string,
+  documentId?: string,
+): ObjectEntry => ({
+  ref,
+  cls,
+  title,
+  documentId,
+  origin: 'authored',
+})
+const registry = {} as ClassRegistry
+
+test('a page does not mention the object that shares its title, and does mention the others it names', () => {
+  const page = entry('note:p', 'Leverage points', 'p')
+  const memory = entry('memory:p', 'Leverage points')
+  const other = entry('note:q', 'Systems thinking', 'q')
+  const connections = connectionsOf({
+    entries: [page, memory, other],
+    registry,
+    collections: [],
+    markdown: new Map([
+      ['p', '# Leverage points\n\nSee Systems thinking for the loop.'],
+    ]),
+  })
+  expect(connections.map((c) => [c.from, c.to, c.label, c.kind])).toEqual([
+    ['note:p', 'note:q', 'Mentions', 'inferred'],
+  ])
+})

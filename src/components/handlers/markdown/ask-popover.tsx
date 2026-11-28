@@ -4,7 +4,9 @@
 //
 // Asking about a passage happens at the passage: a one-line question, or one
 // of the quick asks, from the selection's toolbar, Mod-Alt-m, or a right-click
-// on the paragraph. There is no composer on the document screen.
+// on the paragraph. There is no composer on the document screen. A Notes page
+// also writes the person's own note there, from its toolbar, its margin's +
+// and the shared context menu's Add a note.
 import { ContextMenu } from '@base-ui/react/context-menu'
 import { Popover } from '@base-ui/react/popover'
 import { useRef, useState } from 'react'
@@ -12,7 +14,8 @@ import type { ReactNode } from 'react'
 import { useStore } from 'zustand'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { askAbout } from '@/lib/documents/asks'
+import { Textarea } from '@/components/ui/textarea'
+import { askAbout, writeNote } from '@/lib/documents/asks'
 import type { NoteRef } from './document-markup'
 import type { MarkupHost } from './markup-host'
 import { askRange, plainText, proseExcerpt, quoteAt } from './selection'
@@ -86,6 +89,43 @@ function AskForm({ onSend }: { onSend: (question: string) => void }) {
   )
 }
 
+/** The person's own note on the passage: Enter keeps it, Shift+Enter breaks the line. */
+function NoteForm({ onSave }: { onSave: (body: string) => void }) {
+  const [body, setBody] = useState('')
+  const save = () => {
+    if (body.trim()) onSave(body.trim())
+  }
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault()
+        save()
+      }}
+    >
+      <Textarea
+        autoFocus
+        aria-label="Note on this passage"
+        placeholder="Write a note"
+        value={body}
+        rows={3}
+        onChange={(event) => setBody(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing) return
+          if (event.key === 'Enter' && !event.shiftKey) {
+            event.preventDefault()
+            save()
+          }
+        }}
+      />
+      <div className="mt-1.5 flex justify-end">
+        <Button type="submit" size="xs" disabled={!body.trim()}>
+          Add note
+        </Button>
+      </div>
+    </form>
+  )
+}
+
 /** The ask popover, opened by the host at the passage. */
 export function AskPopover({
   host,
@@ -104,9 +144,26 @@ export function AskPopover({
     host.store.getState().view?.focus()
     if (id) onAsked(id)
   }
+  const keep = (body: string) => {
+    const view = host.store.getState().view
+    if (!asking || !view) return
+    const { doc } = view.state
+    const excerpt = proseExcerpt(doc, asking.from, asking.to)
+    const id = writeNote(
+      file.key,
+      excerpt?.part ?? 'passage',
+      quoteAt(doc, asking.from, asking.to),
+      body,
+    )
+    host.close()
+    view.focus()
+    onAsked(id)
+  }
+  const noting = asking?.mode === 'note'
   return (
     <Popover.Root
-      open={!!asking && !!file.projectId}
+      // A note needs no conversation, so no project.
+      open={!!asking && (noting || !!file.projectId)}
       onOpenChange={(open) => {
         if (!open) host.close()
       }}
@@ -131,11 +188,16 @@ export function AskPopover({
           className="z-50"
         >
           <Popover.Popup className="w-[min(360px,calc(100vw-24px))] rounded-xl bg-popover p-2 text-sm text-popover-foreground shadow-lg ring-1 ring-foreground/10 outline-none data-closed:animate-out data-closed:fade-out-0 data-open:animate-in data-open:fade-in-0">
-            <Popover.Title className="sr-only">Ask Theorem</Popover.Title>
-            {asking && (
-              // A new passage starts a fresh question.
-              <AskForm key={`${asking.from}:${asking.to}`} onSend={send} />
-            )}
+            <Popover.Title className="sr-only">
+              {noting ? 'Add a note' : 'Ask Theorem'}
+            </Popover.Title>
+            {asking &&
+              // A new passage starts a fresh question or note.
+              (noting ? (
+                <NoteForm key={`${asking.from}:${asking.to}`} onSave={keep} />
+              ) : (
+                <AskForm key={`${asking.from}:${asking.to}`} onSend={send} />
+              ))}
           </Popover.Popup>
         </Popover.Positioner>
       </Popover.Portal>

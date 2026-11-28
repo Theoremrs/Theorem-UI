@@ -21,6 +21,15 @@ export type EmbedRef = {
   sha256?: string
   /** The conversation an artifact belongs to, which is where it opens. */
   threadId?: string
+  /**
+   * A typed block's own identity, written when the block is made and kept
+   * when it moves. Two blocks showing one target keep two identities.
+   */
+  block?: string
+  /** The version of the block's payload, which its renderer reads by. */
+  v?: number
+  /** How a typed block shows its target; never a copy of the target's data. */
+  settings?: Record<string, unknown>
 }
 
 const STRINGS = ['title', 'mime', 'sha256', 'threadId'] as const
@@ -39,6 +48,11 @@ export function parseEmbed(content: string): EmbedRef | undefined {
       if (typeof field === 'string') ref[key] = field
     }
     if (typeof size === 'number') ref.size = size
+    if (typeof fields.block === 'string') ref.block = fields.block
+    if (typeof fields.v === 'number') ref.v = fields.v
+    const settings = fields.settings
+    if (typeof settings === 'object' && settings && !Array.isArray(settings))
+      ref.settings = settings as Record<string, unknown>
     return ref
   } catch {
     return undefined

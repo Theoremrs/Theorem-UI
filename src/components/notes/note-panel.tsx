@@ -1,14 +1,14 @@
-// SOURCING: NoteEditor (Milkdown Crepe), ui/button, @tanstack/react-query via useNote and the Space cache; a saved artifact through the artifact registry's ArtifactView over saved-artifact's document head, laid out as artifact-panel lays one out
+// SOURCING: NoteEditor (Milkdown Crepe), page-context's meta and Related rows, ui/button, the shared context menu (context-actions) for selected text, @tanstack/react-query via useNote and the Space cache; a saved artifact through the artifact registry's ArtifactView over saved-artifact's document head, laid out as artifact-panel lays one out
 import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { fillsPanel } from '@/components/artifacts/artifact-registry'
 import { ArtifactView } from '@/components/artifacts/artifact-renderers'
 import { useDocumentArtifact } from '@/components/artifacts/saved-artifact'
-import { useComposer, quoteRange } from '@/components/canvas/composer-state'
+import { noteSource, useComposer } from '@/components/canvas/composer-state'
+import { contextMenuHandlers } from '@/components/context-actions/context-actions'
 import { Icon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
-import type { CanvasSource } from '@/lib/theorem/canvas-agent'
 import type { Theorem } from '@/lib/theorem/client'
 import {
   APP_KIND,
@@ -20,6 +20,8 @@ import {
 import type { Note } from '@/lib/theorem/notes'
 import { cn } from '@/lib/utils'
 import { NoteEditor } from './note-editor'
+import { PageMeta, PageRelated } from './page-context'
+import { usePageStyle } from './page-style'
 
 const STATUS_LABEL = {
   saved: 'Saved',
@@ -61,23 +63,7 @@ function placementOf(
   return undefined
 }
 
-/** A note source for the composer, narrowed to the selected text when there is one. */
-export function noteSource(
-  note: Note,
-  placementId: string | undefined,
-  quote: string | undefined,
-): CanvasSource {
-  const range = quote ? quoteRange(note.markdown, quote) : undefined
-  return {
-    documentId: note.documentId,
-    title: note.title,
-    markdown: note.markdown,
-    savedMarkdown: note.savedMarkdown,
-    revision: { ...note.revision },
-    placementId,
-    selection: quote ? { quote, range } : undefined,
-  }
-}
+export { noteSource }
 
 /** The caret's viewport point, where a slash-menu request opens the composer. */
 export function caretPoint() {
@@ -160,20 +146,11 @@ function Banner({
  * A saved artifact opened as a note: its document's head, drawn as its form
  * and worked as it is in a conversation, never as Markdown.
  */
-function SavedArtifactBody({
-  documentId,
-  page,
-}: {
-  documentId: string
-  page: boolean
-}) {
+function SavedArtifactBody({ documentId }: { documentId: string }) {
   const { artifact, error } = useDocumentArtifact(documentId)
   if (!artifact)
     return (
-      <p
-        role="status"
-        className={cn('p-6 text-sm text-ink-muted', page && 'pt-16')}
-      >
+      <p role="status" className="p-6 text-sm text-ink-muted">
         {error ?? 'Opening…'}
       </p>
     )
@@ -183,7 +160,6 @@ function SavedArtifactBody({
       className={cn(
         'min-h-0 flex-1',
         fills ? 'flex flex-col' : 'overflow-y-auto',
-        page && 'pt-12',
       )}
     >
       {error && (
@@ -234,6 +210,7 @@ export function NotePanel({
   const note = useNote(documentId)
   const openComposer = useComposer((s) => s.open)
   const page = chrome === 'page'
+  const style = usePageStyle(documentId)
 
   const ask = (anchor: { x: number; y: number }, quote?: string) => {
     // The editor flushes immediately before Ask, ahead of React's next render.
@@ -247,6 +224,24 @@ export function NotePanel({
     })
   }
 
+  // Selected text is the page's target; without a selection (or on a
+  // collection's record, which names its own) the browser's own menu stays.
+  const pageMenu = contextMenuHandlers((element) => {
+    const container = element.closest('[data-note-scroll]')
+    const quote = container ? selectedTextIn(container) : undefined
+    const current = queryClient.getQueryData<Note>(noteKey(documentId))
+    if (!quote || !current) return undefined
+    return {
+      origin: 'page',
+      sources: [
+        noteSource(current, placementOf(queryClient, documentId), quote),
+      ],
+      records: [],
+      quote,
+      toolsKey,
+    }
+  })
+
   return (
     <div
       className={cn(
@@ -256,50 +251,43 @@ export function NotePanel({
       )}
     >
       {!page && (
-      <header className="flex h-10 shrink-0 items-center gap-2 border-b border-separator px-4">
-        <Icon.Article className="size-4 shrink-0 text-ink-faint" />
-        <h2 className="min-w-0 flex-1 truncate text-sm font-medium">
-          {note.data?.title ?? 'Note'}
-        </h2>
-        <NoteStatus documentId={documentId} />
-        {actions}
-        {onClose && (
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            aria-label="Close"
-            onClick={onClose}
-          >
-            <Icon.Close />
-          </Button>
-        )}
-      </header>
+        <header className="flex h-10 shrink-0 items-center gap-2 border-b border-separator px-4">
+          <Icon.Article className="size-4 shrink-0 text-ink-faint" />
+          <h2 className="min-w-0 flex-1 truncate text-sm font-medium">
+            {note.data?.title ?? 'Note'}
+          </h2>
+          <NoteStatus documentId={documentId} />
+          {actions}
+          {onClose && (
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label="Close"
+              onClick={onClose}
+            >
+              <Icon.Close />
+            </Button>
+          )}
+        </header>
       )}
       {note.isPending ? (
-        <p className={cn('p-6 text-sm text-ink-muted', page && 'pt-16')}>
-          Loading note…
-        </p>
+        <p className="p-6 text-sm text-ink-muted">Loading note…</p>
       ) : note.isError ? (
-        <p className={cn('p-6 text-sm text-ink-muted', page && 'pt-16')}>
-          This note is unavailable.
-        </p>
+        <p className="p-6 text-sm text-ink-muted">This note is unavailable.</p>
       ) : note.data.documentKind === APP_KIND ? (
-        <SavedArtifactBody documentId={documentId} page={page} />
+        <SavedArtifactBody documentId={documentId} />
       ) : (
         <>
           {!page && <Banner note={note.data} readOnlyNotice={readOnlyNotice} />}
           <div
             className={cn(
               'min-h-0 flex-1 overflow-y-auto',
-              page && 'pt-12 [container-type:inline-size]',
+              page && '[container-type:inline-size]',
             )}
-            onContextMenu={(event) => {
-              const quote = selectedTextIn(event.currentTarget)
-              // Without a selection the browser's own menu stays.
-              if (!quote) return
-              event.preventDefault()
-              ask({ x: event.clientX, y: event.clientY }, quote)
-            }}
+            data-note-scroll=""
+            data-page-width={page ? style.width : undefined}
+            data-text-size={page ? style.size : undefined}
+            {...pageMenu}
           >
             {page && (
               <Banner
@@ -308,16 +296,17 @@ export function NotePanel({
                 className="mx-[clamp(20px,8cqi,72px)] mt-2 rounded-lg border"
               />
             )}
+            {page && <PageMeta documentId={documentId} />}
             <NoteEditor
               note={note.data}
               onAsk={() => ask(caretPoint())}
               toolsKey={toolsKey}
+              margin={page && toolsKey ? { shown: style.margin } : undefined}
               className={
-                page
-                  ? 'note-page pt-6'
-                  : 'mx-auto max-w-3xl px-2 py-4'
+                page ? 'note-page pt-6' : 'mx-auto max-w-3xl px-2 py-4'
               }
             />
+            {page && <PageRelated documentId={documentId} />}
           </div>
         </>
       )}

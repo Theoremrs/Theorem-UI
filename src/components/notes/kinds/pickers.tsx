@@ -1,4 +1,4 @@
-// SOURCING: ui/dialog and coss input for the link prompt, ItemPicker over Base UI Combobox for conversations and artifacts, NotePicker, the platform's file input, lib/theorem/uploads. What the canvas bar and a note's slash menu both ask for, in one place.
+// SOURCING: ui/dialog and coss input for the link prompt, ItemPicker over Base UI Combobox for conversations, artifacts and a collection's scope (the workspace's classes and curated collections, from lib/objects), NotePicker, the platform's file input, lib/theorem/uploads. What the canvas bar and a note's slash menu both ask for, in one place.
 import { useRef, useState } from 'react'
 import { Input } from '@/components/coss/input'
 import { Icon } from '@/components/icons'
@@ -14,6 +14,8 @@ import {
 } from '@/lib/theorem/organization'
 import type { ProjectOutput, ThreadEntry } from '@/lib/theorem/organization'
 import { MEDIA_ACCEPT, uploadBlock } from '@/lib/theorem/uploads'
+import { useCollections } from '@/lib/objects/collections'
+import { useClassRegistry } from '@/lib/objects/register'
 import { ItemPicker, NotePicker } from '../note-picker'
 
 /** What a person picked, ready to go in a note or become one. */
@@ -26,7 +28,41 @@ export type PickedBlock = {
   documentId?: string
 }
 
-export type BlockRequest = 'media' | 'link' | 'thread' | 'artifact' | 'note'
+/** How an embedded collection first shows its objects. */
+export type CollectionView = 'table' | 'kanban' | 'gallery'
+
+export type BlockRequest =
+  | 'media'
+  | 'link'
+  | 'thread'
+  | 'artifact'
+  | 'note'
+  | `collection:${CollectionView}`
+
+/** What a collection block can show: a class's objects, or a curated collection. */
+type ScopeChoice = { scope: string; label: string }
+
+/**
+ * A live collection block: a reference to a scope and how to show it, with
+ * an identity of its own. It holds no copy of the objects it shows.
+ */
+export function collectionBlock(
+  choice: ScopeChoice,
+  view: CollectionView,
+): PickedBlock {
+  return {
+    title: choice.label,
+    shape: 'object',
+    markdown: embedFence({
+      kind: 'collection',
+      id: choice.scope,
+      title: choice.label,
+      block: `blk_${crypto.randomUUID()}`,
+      v: 1,
+      settings: { view, mode: 'live' },
+    }),
+  }
+}
 
 /** A pasted or typed address, or nothing when it is not one. */
 export function asUrl(text: string): string | undefined {
@@ -67,7 +103,9 @@ function LinkPrompt({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="gap-3 p-3 sm:max-w-md">
-        <DialogTitle className="px-1 text-sm font-medium">Add a link</DialogTitle>
+        <DialogTitle className="px-1 text-sm font-medium">
+          Add a link
+        </DialogTitle>
         <form
           className="flex items-center gap-2"
           onSubmit={(event) => {
@@ -118,6 +156,20 @@ export function useBlockPickers<TAt = undefined>({
   const outputs = useProjectOutputs(open === 'artifact' ? projectId : undefined)
   const threads = [...views.byId.values()]
   const artifacts = (outputs.data?.items ?? []).filter(outputIsOpenable)
+  const { registry } = useClassRegistry()
+  const collections = useCollections(registry)
+  const scopes: ScopeChoice[] = open?.startsWith('collection:')
+    ? [
+        ...registry.workspace.map((cls) => ({
+          scope: `class:${cls.id}`,
+          label: cls.plural,
+        })),
+        ...collections.curated.map((c) => ({
+          scope: `collection:${c.id}`,
+          label: c.name,
+        })),
+      ]
+    : []
 
   const uploadFiles = async (files: readonly File[], at?: TAt) => {
     setError(undefined)
@@ -217,7 +269,9 @@ export function useBlockPickers<TAt = undefined>({
           itemKey={(item) => item.outputId}
           itemLabel={(item) => item.title}
           ItemIcon={Icon.Artifact}
-          empty={outputs.isPending ? 'Loading…' : 'Nothing has been made here yet.'}
+          empty={
+            outputs.isPending ? 'Loading…' : 'Nothing has been made here yet.'
+          }
           onPick={(item) =>
             void onPicked({
               title: item.title,
@@ -229,6 +283,30 @@ export function useBlockPickers<TAt = undefined>({
                 threadId: item.threadId,
               }),
             })
+          }
+        />
+        <ItemPicker<ScopeChoice>
+          open={!!open?.startsWith('collection:')}
+          onOpenChange={close}
+          title="Add a collection"
+          placeholder="Search object types and collections"
+          items={scopes}
+          itemKey={(choice) => choice.scope}
+          itemLabel={(choice) => choice.label}
+          ItemIcon={Icon.Table}
+          empty={
+            collections.isPending
+              ? 'Loading…'
+              : 'No object type or collection matches.'
+          }
+          onPick={(choice) =>
+            void onPicked(
+              collectionBlock(
+                choice,
+                (open?.slice('collection:'.length) ??
+                  'table') as CollectionView,
+              ),
+            )
           }
         />
       </>

@@ -68,6 +68,17 @@ export function presentationOf(type: Pick<ObjectType, 'extensions'>) {
   return (value && typeof value === 'object' ? value : {}) as Presentation
 }
 
+/** The long text a type's records are written in: the one its presentation names, else its first. */
+export function pageFieldOf(type: ObjectType) {
+  const named = presentationOf(type).body
+  const long = (f: ObjectType['fields'][number]) =>
+    f.field_type.kind === 'long_text'
+  return (
+    type.fields.find((f) => f.key === named && long(f)) ??
+    type.fields.find(long)
+  )
+}
+
 /** The field a class's records are named by, which search and title sort read. */
 export const titleField = (type: ObjectType) =>
   presentationOf(type).title ??

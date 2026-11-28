@@ -141,3 +141,26 @@ test('text under a passage or a comment that changed is quoted again as it now r
     },
   ])
 })
+
+test('a note the person wrote shows its passage as theirs, with nothing of the agent’s', () => {
+  const note: Ask = {
+    id: 'mine',
+    question: '',
+    passage: { exact: 'We saw teh results.' },
+    part: 'selected paragraph',
+    reply: 'Check this against the logs.',
+    marks: [],
+    edits: {},
+    status: 'done',
+    author: 'person',
+    at: 1,
+  }
+  expect(markupItems([note])).toEqual([
+    {
+      id: 'mine',
+      kind: 'passage',
+      quote: { exact: 'We saw teh results.' },
+      person: true,
+    },
+  ])
+})

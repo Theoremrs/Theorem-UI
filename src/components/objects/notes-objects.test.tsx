@@ -168,7 +168,7 @@ const pressed = (text: string, root: ParentNode = document) =>
 describe('a new class', () => {
   test('is declared once, with a property and a relation to itself', async () => {
     const view = await mountAt('/', () => <ClassEditor classKey="new" />)
-    await waitFor(() => view.container.textContent.includes('New object class'))
+    await waitFor(() => view.container.textContent.includes('New object type'))
     await type(
       view.container.querySelector<HTMLInputElement>(
         'input[placeholder="Book"]',
@@ -195,7 +195,7 @@ describe('a new class', () => {
     await waitFor(() => view.container.textContent.includes('Related notes'))
     expect(server.state.declares).toHaveLength(0)
 
-    await click(pressed('Create class')!)
+    await click(pressed('Create object type')!)
     await waitFor(() => server.state.declares.length === 1)
     const input = server.state.declares[0] as {
       name_singular: string

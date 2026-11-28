@@ -1,4 +1,4 @@
-// SOURCING: dockview-react (the panes: splits, tabs, drag to rearrange, serialization; the shell's dock uses it too), @tanstack/react-router (the focused pane is the route's documentId), OpenNote (each pane's note, set as a page), NoteMenu (a pane's chevron menu), NoteStatus, the workspace's store (notes-workspace-state.ts)
+// SOURCING: dockview-react (the panes: splits, tabs, drag to rearrange, serialization; the shell's dock uses it too), @tanstack/react-router (the focused pane is the route's documentId), OpenNote (each pane's note, set as a page), NoteMenu (a pane's chevron menu), NoteStatus, the workspace's store (notes-workspace-state.ts), the tools registry (notes-tools: Insert, Format, Style, Info, Graph, Explore as a second Dockview group of tabs that follows the focused document, Paper reference 2026-11-28 artboards 02 to 04), useNewNote for a tab row's add button, lib/workspace-role (design amendment 1.2 §1: writing or library, from the focused pane)
 import { useNavigate, useParams } from '@tanstack/react-router'
 import { DockviewReact } from 'dockview-react'
 import type {
@@ -18,32 +18,40 @@ import {
   useSyncExternalStore,
 } from 'react'
 import type { ReactNode } from 'react'
-import { Icon } from '@/components/icons'
-import { ClassIcon } from '@/components/objects/class-icon'
-import {
-  ObjectInspector,
-  useInspector,
-} from '@/components/objects/object-inspector'
+import { useInspector } from '@/components/objects/object-inspector'
+import { useNewNote } from '@/lib/theorem/note-library'
 import { ObjectLibrary } from '@/components/objects/object-library'
 import {
-  InspectorToggle,
-  noteClass,
+  ToolsToggle,
   objectPanes,
   objectTabs,
+  TabClose,
 } from '@/components/objects/object-panes'
-import { useClassRegistry } from '@/lib/objects/register'
-import { useNote } from '@/lib/theorem/notes'
+import { APP_KIND, useNote } from '@/lib/theorem/notes'
+import { setWorkspaceRole } from '@/lib/workspace-role'
 import { NoteMenu } from './note-actions'
 import { NoteStatus } from './note-panel'
-import { NoteToolbox } from './note-toolbox'
+import { installDefaultNotesTools } from './notes-tool-defaults'
+import {
+  isToolPane,
+  reconcileTools,
+  TOOL,
+  toolsFor,
+  useClosedTools,
+  useNotesTools,
+} from './notes-tools'
+import type { ToolSubject } from './notes-tools'
 import { OpenNote } from './open-note'
 import {
   documentOfPane,
   LAYOUT_KEY,
   openInFocus,
+  openWithin,
   specOfPane,
   useNotesWorkspace,
 } from './notes-workspace-state'
+
+installDefaultNotesTools()
 
 /** The panes stand apart as cards, a gap of the sheet between them. */
 const theme: DockviewTheme = {
@@ -81,6 +89,43 @@ const subscribe =
 
 /** The shell's panel controls, shown in the top-right pane's pill. */
 const ShellActions = createContext<ReactNode>(null)
+/** What the tools act on: the document or record last focused. */
+const ToolSubjectContext = createContext<ToolSubject | undefined>(undefined)
+
+/** A tool's pane: its registered component, acting on the subject. */
+function ToolPane({ params }: IDockviewPanelProps<{ key: string }>) {
+  const tool = useNotesTools((s) => s.tools.get(params.key))
+  const subject = useContext(ToolSubjectContext)
+  if (!tool || !subject) return null
+  const Tool = tool.component
+  return (
+    <div className="h-full min-h-0 overflow-y-auto">
+      <Tool subject={subject} />
+    </div>
+  )
+}
+
+/** A tool's tab: its name, and a close that keeps it closed on this device. */
+function ToolTab({ api, params }: IDockviewPanelHeaderProps<{ key: string }>) {
+  const label =
+    useNotesTools((s) => s.tools.get(params.key)?.label) ?? api.title
+  return (
+    <div
+      data-tab=""
+      data-tool-tab=""
+      className="flex h-full min-w-0 items-center gap-2.5 px-3"
+    >
+      <span className="min-w-0 truncate">{label}</span>
+      <TabClose
+        label={`Close ${label}`}
+        onClose={() => {
+          useClosedTools.getState().close(params.key)
+          api.close()
+        }}
+      />
+    </div>
+  )
+}
 
 function NotePane({
   api,
@@ -90,18 +135,8 @@ function NotePane({
   useEffect(() => {
     if (title) api.setTitle(title)
   }, [api, title])
-  const inspector = useInspector((s) => s.open)
   return (
-    <div className="flex h-full min-h-0">
-      <div className="min-w-0 flex-1">
-        <OpenNote
-          documentId={params.documentId}
-          chrome="page"
-          toolsKey={api.id}
-        />
-      </div>
-      {inspector && <ObjectInspector objectRef={params.documentId} />}
-    </div>
+    <OpenNote documentId={params.documentId} chrome="page" toolsKey={api.id} />
   )
 }
 
@@ -115,29 +150,21 @@ function NoteTab({
   params,
 }: IDockviewPanelHeaderProps<{ documentId: string }>) {
   const note = useNote(params.documentId).data
-  const cls = noteClass(useClassRegistry().registry, note)
+  const title = note?.title || 'Note'
   return (
-    <div className="flex h-full min-w-0 items-center gap-1.5 ps-1.5 pe-1">
-      {cls ? (
-        <ClassIcon cls={cls} />
-      ) : (
-        <Icon.Article
-          aria-hidden="true"
-          className="size-4 shrink-0 text-ink-faint"
-        />
-      )}
-      <span className="max-w-[16rem] min-w-0 truncate text-[13px] font-medium">
-        {note?.title || 'Note'}
-      </span>
-      {note ? (
+    <div
+      data-tab=""
+      className="flex h-full min-w-0 items-center gap-1 ps-3 pe-2.5"
+    >
+      <span className="max-w-[16rem] min-w-0 truncate">{title}</span>
+      {note && (
         <NoteMenu
           note={note}
           onClose={() => api.close()}
           onTrashed={() => api.close()}
         />
-      ) : (
-        <span className="size-1" />
       )}
+      <TabClose label={`Close ${title}`} onClose={() => api.close()} />
     </div>
   )
 }
@@ -172,14 +199,34 @@ function useShownNote(group: IDockviewHeaderActionsProps['group']) {
   return { active, documentId: active && documentOfPane(active.id) }
 }
 
-/** The pill after a pane's titles: the tools of the editor it shows. */
-function PaneTools({ group }: IDockviewHeaderActionsProps) {
-  const { active, documentId } = useShownNote(group)
-  return active && documentId ? (
-    <div className="notes-pane-tools flex h-full items-center ps-1.5">
-      <NoteToolbox toolsKey={active.id} />
-    </div>
-  ) : null
+/**
+ * The add button after a group's tabs: a new page in a document's group; in
+ * the tools' group, the tools closed by their tabs back again.
+ */
+function AddTab({ group, containerApi }: IDockviewHeaderActionsProps) {
+  const create = useNewNote()
+  const closed = useClosedTools((s) => s.closed.length > 0)
+  const { active } = useShownNote(group)
+  const tools = !!active && isToolPane(active.id)
+  if (tools && !closed) return null
+  return (
+    <button
+      type="button"
+      aria-label={tools ? 'Show every tool' : 'New page'}
+      disabled={create.isPending}
+      onClick={() =>
+        tools
+          ? useClosedTools.getState().reset()
+          : create.mutate(undefined, {
+              onSuccess: (note) =>
+                openWithin(containerApi, group, note.documentId),
+            })
+      }
+      className="ms-1 flex size-6 shrink-0 items-center justify-center self-center rounded-md text-[18px] leading-none text-(--notes-muted) outline-none hover:text-(--notes-ink) focus-visible:outline-2 focus-visible:outline-focus"
+    >
+      +
+    </button>
+  )
 }
 
 /** The pill at a pane's top right: the note's save state and Close, and in the corner pane the shell's controls. */
@@ -188,44 +235,55 @@ function PaneActions({ group, containerApi }: IDockviewHeaderActionsProps) {
   const corner = useTopRight(group, containerApi)
   const { active, documentId } = useShownNote(group)
   const kind = active && specOfPane(active.id)?.kind
+  const toolsOpen = useInspector((s) => s.open)
+  // A page being written and the tools beside it are paper; anything else in a pane is a card.
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/immutability -- dockview owns the group's element; a data attribute is how a pane's CSS role reaches it.
+    group.element.dataset.paneRole =
+      kind === 'note' || kind === TOOL ? 'paper' : 'card'
+  }, [group, kind])
   return (
-    <div className="flex h-full items-center gap-1.5 pe-2.5">
-      {active && kind && kind !== 'note' && (
-        <div className="notes-pill flex h-8 items-center gap-1 px-1">
-          {kind === 'record' && <InspectorToggle />}
-          <button
-            type="button"
-            aria-label="Close pane"
-            onClick={() => active.api.close()}
-            className="flex size-6 items-center justify-center rounded-full text-ink-muted outline-none hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
-          >
-            <Icon.Close className="size-3.5" />
-          </button>
-        </div>
-      )}
-      {active && documentId && (
-        <div className="notes-pill flex h-8 items-center gap-1 ps-3 pe-1">
-          <NoteStatus documentId={documentId} />
-          <InspectorToggle />
-          <button
-            type="button"
-            aria-label="Close pane"
-            onClick={() => active.api.close()}
-            className="flex size-6 items-center justify-center rounded-full text-ink-muted outline-none hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
-          >
-            <Icon.Close className="size-3.5" />
-          </button>
-        </div>
-      )}
+    <div className="flex h-full items-center gap-1 pe-1">
+      {active && documentId && <NoteStatus documentId={documentId} />}
+      {active &&
+        (kind === TOOL ||
+          (!toolsOpen && (kind === 'note' || kind === 'record'))) && (
+          <ToolsToggle />
+        )}
       {corner && shell && (
-        <div className="notes-pill flex h-8 items-center px-0.5">{shell}</div>
+        <div className="flex h-8 items-center px-0.5">{shell}</div>
       )}
     </div>
   )
 }
 
-const components = { note: NotePane, ...objectPanes }
-const tabComponents = { note: NoteTab, ...objectTabs }
+/**
+ * Names the workspace's role while note `documentId` has focus: writing for
+ * a page of prose, library for a saved artifact, which fills its pane.
+ */
+function WritingRole({ documentId }: { documentId: string }) {
+  const prose = useNote(documentId).data?.documentKind !== APP_KIND
+  useEffect(() => setWorkspaceRole(prose ? 'writing' : 'library'), [prose])
+  return null
+}
+
+const components = { note: NotePane, [TOOL]: ToolPane, ...objectPanes }
+const tabComponents = { note: NoteTab, [TOOL]: ToolTab, ...objectTabs }
+
+/** The document or record the tools follow, with the note's kind once it is read. */
+function useToolSubject(active: string | undefined): ToolSubject | undefined {
+  const spec = active ? specOfPane(active) : undefined
+  const note = spec?.kind === 'note'
+  const read = useNote(note ? spec.key : '', note).data
+  if (!active || (spec?.kind !== 'note' && spec?.kind !== 'record'))
+    return undefined
+  return {
+    kind: spec.kind,
+    key: spec.key,
+    paneId: active,
+    documentKind: note ? read?.documentKind : undefined,
+  }
+}
 
 /**
  * Notes mode on the desktop: open notes as panes, side by side or stacked,
@@ -240,6 +298,14 @@ export function NotesWorkspace({ actions }: { actions?: ReactNode }) {
   const navigate = useNavigate()
   const [api, setApi] = useState<DockviewApi>()
   const [empty, setEmpty] = useState(true)
+  const [groups, setGroups] = useState(1)
+  const active = useNotesWorkspace((s) => s.active)
+  const focused = active ? specOfPane(active) : undefined
+  const toolsOpen = useInspector((s) => s.open)
+  const subject = useToolSubject(active)
+  const installed = useNotesTools((s) => s.tools)
+  const closed = useClosedTools((s) => s.closed)
+  const reveal = useClosedTools((s) => s.reveal)
   const routed = useRef(documentId)
   useEffect(() => {
     routed.current = documentId
@@ -264,16 +330,47 @@ export function NotesWorkspace({ actions }: { actions?: ReactNode }) {
     return () => useNotesWorkspace.setState({ api: undefined })
   }, [api])
 
+  // Anything but a note in focus is browsing; leaving Notes leaves no role.
+  useEffect(() => {
+    if (focused?.kind !== 'note') setWorkspaceRole('library')
+  }, [focused?.kind])
+  useEffect(() => () => setWorkspaceRole(undefined), [])
+
   // The route names the note to show: it opens in the focused pane.
   useEffect(() => {
     if (api && documentId) openInFocus(api, documentId)
   }, [api, documentId])
 
-  // Focus names the route, and every change to the arrangement is kept.
+  // The tools' group shows what applies to the subject, less what was closed;
+  // closing the last tab closes the group, and opening it brings all back.
+  const subjectKey =
+    subject && `${subject.paneId}|${subject.documentKind ?? ''}`
   useEffect(() => {
     if (!api) return
+    const offered = toolsFor(installed, subject)
+    const wanted = offered.filter((tool) => !closed.includes(tool.id))
+    if (toolsOpen && offered.length && !wanted.length) {
+      useInspector.setState({ open: false })
+      useClosedTools.getState().reset()
+      return
+    }
+    reconcileTools(api, toolsOpen && !empty ? wanted : [])
+    if (reveal) {
+      api.getPanel(`${TOOL}:${reveal}`)?.api.setActive()
+      useClosedTools.setState({ reveal: undefined })
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `subjectKey` names the subject
+  }, [api, installed, subjectKey, closed, toolsOpen, empty, reveal])
+
+  // Focus names the route, and every change to the arrangement is kept. A
+  // tool's tab taking focus changes neither: the tools act on the subject.
+  useEffect(() => {
+    if (!api) return
+    const documents = () => api.panels.filter((p) => !isToolPane(p.id))
     const sync = () => {
-      setEmpty(api.panels.length === 0)
+      setEmpty(documents().length === 0)
+      setGroups(api.groups.length)
+      if (api.activePanel && isToolPane(api.activePanel.id)) return
       useNotesWorkspace.setState({ active: api.activePanel?.id })
       const active = api.activePanel && documentOfPane(api.activePanel.id)
       if (active && active !== routed.current)
@@ -285,14 +382,15 @@ export function NotesWorkspace({ actions }: { actions?: ReactNode }) {
       // A focused pane that is not a note leaves the route without one, so opening that note again opens it.
       else if (!active && api.activePanel && routed.current)
         void navigate({ to: '/notes', replace: true })
-      else if (!api.panels.length && routed.current)
+      else if (!documents().length && routed.current)
         void navigate({ to: '/notes', replace: true })
     }
     const listeners = [
       api.onDidActivePanelChange(sync),
       api.onDidRemovePanel(sync),
       api.onDidLayoutChange(() => {
-        setEmpty(api.panels.length === 0)
+        setEmpty(documents().length === 0)
+        setGroups(api.groups.length)
         saveLayout(api)
       }),
     ]
@@ -304,47 +402,60 @@ export function NotesWorkspace({ actions }: { actions?: ReactNode }) {
 
   return (
     <ShellActions.Provider value={actions}>
-      <div data-notes-workspace="" className="relative h-full p-2.5">
-        <DockviewReact
-          className="h-full w-full"
-          theme={theme}
-          components={components}
-          tabComponents={tabComponents}
-          defaultTabComponent={NoteTab}
-          leftHeaderActionsComponent={PaneTools}
-          rightHeaderActionsComponent={PaneActions}
-          defaultRenderer="always"
-          onReady={onReady}
-          getTabContextMenuItems={({ panel, api: dock }) =>
-            panel.group.panels.length > 1
-              ? [
-                  {
-                    label: 'Move to a pane on the right',
-                    action: () =>
-                      panel.api.moveTo({
-                        group: dock.addGroup({
-                          referenceGroup: panel.group,
-                          direction: 'right',
-                        }),
-                      }),
-                  },
-                  'separator',
-                  'close',
-                ]
-              : ['close']
-          }
-        />
-        {empty && (
-          <div className="absolute inset-2.5 rounded-(--notes-pane-radius) border border-separator bg-(--notes-pane)">
-            {actions && (
-              <div className="notes-pill absolute end-2.5 top-2 flex h-8 items-center px-0.5">
-                {actions}
+      <ToolSubjectContext.Provider value={subject}>
+        <div
+          data-notes-workspace=""
+          data-groups={groups > 1 ? 'many' : 'one'}
+          className="flex h-full bg-(--notes-ground) ps-1 pe-4 pb-4"
+        >
+          {focused?.kind === 'note' && <WritingRole documentId={focused.key} />}
+          <div className="relative min-w-0 flex-1">
+            <DockviewReact
+              className="h-full w-full"
+              theme={theme}
+              components={components}
+              tabComponents={tabComponents}
+              defaultTabComponent={NoteTab}
+              leftHeaderActionsComponent={AddTab}
+              rightHeaderActionsComponent={PaneActions}
+              defaultRenderer="always"
+              onReady={onReady}
+              getTabContextMenuItems={({ panel, api: dock }) =>
+                panel.group.panels.length > 1
+                  ? [
+                      {
+                        label: 'Move to a pane on the right',
+                        action: () =>
+                          panel.api.moveTo({
+                            group: dock.addGroup({
+                              referenceGroup: panel.group,
+                              direction: 'right',
+                            }),
+                          }),
+                      },
+                      'separator',
+                      'close',
+                    ]
+                  : ['close']
+              }
+            />
+            {empty && (
+              // Above Dockview's empty watermark (z-index 1), which otherwise takes every click.
+              <div className="absolute inset-x-0 top-12 bottom-0 z-2 rounded-(--notes-pane-radius) bg-(--notes-pane) shadow-(--notes-shadow-one)">
+                {actions && (
+                  <div
+                    data-floating=""
+                    className="notes-pill absolute end-2.5 top-2 z-1 flex h-8 items-center px-0.5"
+                  >
+                    {actions}
+                  </div>
+                )}
+                <ObjectLibrary scope="all" />
               </div>
             )}
-            <ObjectLibrary scope="all" />
           </div>
-        )}
-      </div>
+        </div>
+      </ToolSubjectContext.Provider>
     </ShellActions.Provider>
   )
 }

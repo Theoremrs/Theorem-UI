@@ -1,22 +1,30 @@
-// SOURCING: after Craft web's document page (Mobbin fe902442-73f0-4633-bbd6-84b521fe9b9d, f19df619-ca6e-4757-8866-fabe606c16a3: a centred page card on the canvas, a large title, the body under it) drawn from the record's class: the register's field specs decide every row, so one page serves any class, a person's own included; RecordProperties (object-inspector) for the field rows, useRecord and useUpdateRecord (records/queries) for the record itself
-import { useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
-import type { FieldSpec } from '@/components/records/contract'
+// SOURCING: after Craft web's document page (Mobbin fe902442-73f0-4633-bbd6-84b521fe9b9d, f19df619-ca6e-4757-8866-fabe606c16a3: a centred page card on the canvas, a large title, the body under it) drawn from the record's class: the register's field specs decide every row, so one page serves any class, a person's own included; RecordProperties (object-inspector) for the field rows, useRecord and useUpdateRecord (records/queries) for the record itself; MarkdownBlocks (Milkdown Crepe, as a note's page writes) for the page body, with @tanstack/react-pacer's useDebouncer for its saves (as the repo debounces elsewhere), held in the type's body field (the theorem.notes presentation names it), declared through useDeclareObjectType on the first words when the type has none
+import { useDebouncer } from '@tanstack/react-pacer'
+import { lazy, Suspense, useRef, useState } from 'react'
+import type { FieldSpec, ObjectType } from '@/components/records/contract'
 import { isEditable } from '@/components/records/fields'
 import {
+  pageFieldOf,
   parseRecordItemId,
+  presentationOf,
   recordTitle,
   objectTypeByName,
   titleKey,
 } from '@/components/records/model'
 import {
   useDataModel,
+  useDeclareObjectType,
   useRecord,
   useUpdateRecord,
 } from '@/components/records/queries'
+import { fieldKeyFor, withField } from '@/components/records/schema-edit'
 import { Textarea } from '@/components/ui/textarea'
 import { describeError } from '@/lib/theorem/client'
-import { objectClass, notesExtension } from '@/lib/objects/classes'
+import {
+  objectClass,
+  notesExtension,
+  withNotesExtension,
+} from '@/lib/objects/classes'
 import type { ObjectEntry } from '@/lib/objects/library'
 import { cn } from '@/lib/utils'
 import { ClassIcon } from './class-icon'
@@ -29,24 +37,44 @@ import {
   useInspector,
 } from './object-inspector'
 
+// Crepe is large; a record page loads it with its body.
+const MarkdownBlocks = lazy(() =>
+  import('@/components/notes/note-editor').then((m) => ({
+    default: m.MarkdownBlocks,
+  })),
+)
+
 const isBody = (field: FieldSpec) => field.field_type.kind === 'long_text'
 const filled = (value: unknown) =>
   value !== undefined && value !== null && value !== ''
 
-/** A record of any class as a page: its name, its properties, its long text as the body. */
-export function ObjectPage({ objectRef }: { objectRef: string }) {
+/**
+ * A record of any class as a page: its name, its properties, and a page to
+ * write in. `inspector` false leaves the inspector to the place around the
+ * page (the notes workspace's shelf); `toolsKey` names the workspace pane, so
+ * its tools act in the page.
+ */
+export function ObjectPage({
+  objectRef,
+  inspector: beside = true,
+  toolsKey,
+}: {
+  objectRef: string
+  inspector?: boolean
+  toolsKey?: string
+}) {
   const model = useDataModel()
   const parsed = parseRecordItemId(objectRef)
   const type = parsed
     ? objectTypeByName(model.data, parsed.nameSingular)
     : undefined
   const record = useRecord(type, parsed?.recordId ?? '')
-  const inspector = useInspector((s) => s.open)
+  const inspector = useInspector((s) => s.open) && beside
 
   if (!parsed) return <Status text="This object cannot be opened." />
   if (model.isPending || record.isPending) return <Status text="Loading…" />
   if (!type)
-    return <Status text={`There is no ${parsed.nameSingular} class.`} />
+    return <Status text={`There is no ${parsed.nameSingular} object type.`} />
   if (record.error) return <Status text={describeError(record.error)} alert />
   if (!record.data)
     return (
@@ -70,13 +98,14 @@ export function ObjectPage({ objectRef }: { objectRef: string }) {
       f.key !== titleFrom && (!f.system || filled(entry.record.values[f.key])),
   )
   const wide = notesExtension(type).layout === 'wide'
+  const page = pageFieldOf(type)
 
   return (
     <div className="flex h-full min-h-0">
       <div className="min-w-0 flex-1 overflow-y-auto">
         <article
           className={cn(
-            'mx-auto flex flex-col gap-6 px-10 pt-16 pb-24',
+            'mx-auto flex flex-col gap-6 px-10 pt-10 pb-24',
             wide ? 'max-w-5xl' : 'max-w-3xl',
           )}
         >
@@ -117,13 +146,22 @@ export function ObjectPage({ objectRef }: { objectRef: string }) {
               <ObjectActions entry={entry} className="-mx-2 max-w-md" />
             </section>
           )}
-          {fields.filter(isBody).map((field) => (
-            <BodyField
-              key={`${field.key}:${String(entry.record.values[field.key] ?? '')}`}
-              entry={entry}
-              field={field}
-            />
-          ))}
+          <PageBody
+            key={page?.key ?? 'page'}
+            entry={entry}
+            type={type}
+            field={page}
+            toolsKey={toolsKey}
+          />
+          {fields
+            .filter((f) => isBody(f) && f !== page)
+            .map((field) => (
+              <BodyField
+                key={`${field.key}:${String(entry.record.values[field.key] ?? '')}`}
+                entry={entry}
+                field={field}
+              />
+            ))}
         </article>
       </div>
       {inspector && <ObjectInspector objectRef={objectRef} />}
@@ -145,18 +183,9 @@ type RecordEntry = ObjectEntry & { record: NonNullable<ObjectEntry['record']> }
 /** Saves a field when the person leaves it, through the register's write verb. */
 function useFieldSave(entry: RecordEntry) {
   const update = useUpdateRecord(entry.cls.type)
-  const client = useQueryClient()
   return {
     save: (key: string, value: unknown) =>
-      update.mutate(
-        { id: entry.record.id, patch: { [key]: value } },
-        {
-          onSettled: () =>
-            void client.invalidateQueries({
-              queryKey: ['theorem', 'records', 'all'],
-            }),
-        },
-      ),
+      update.mutate({ id: entry.record.id, patch: { [key]: value } }),
     error: update.error,
   }
 }
@@ -197,6 +226,112 @@ function TitleField({
         </p>
       )}
     </div>
+  )
+}
+
+/** The field a type gets when its first object is written in. */
+function declarePage(
+  type: ObjectType,
+  declare: ReturnType<typeof useDeclareObjectType>,
+) {
+  const key = fieldKeyFor(
+    'Page',
+    type.fields.map((f) => f.key),
+  )
+  const input = withField(type, {
+    key,
+    label: 'Page',
+    field_type: { kind: 'long_text' },
+    required: false,
+    system: false,
+  })
+  return declare
+    .mutateAsync({
+      input: {
+        ...input,
+        extensions: withNotesExtension(type, {
+          presentation: { ...presentationOf(type), body: key },
+        }),
+      },
+      anchor: type.content_anchor,
+    })
+    .then(() => key)
+}
+
+/**
+ * What an object says in its own words, in the editor a note's page uses.
+ * A system type's page is read-only and shows only when it holds something.
+ */
+function PageBody({
+  entry,
+  type,
+  field,
+  toolsKey,
+}: {
+  entry: RecordEntry
+  type: ObjectType
+  field: FieldSpec | undefined
+  toolsKey?: string
+}) {
+  const saved = field ? String(entry.record.values[field.key] ?? '') : ''
+  // While the page is open its editor holds the text (MarkdownBlocks is
+  // controlled); a save coming back never replaces what is being typed.
+  const [text, setText] = useState(saved)
+  const editable = field ? isEditable(field) : !type.system
+  const update = useUpdateRecord(type)
+  const declare = useDeclareObjectType()
+  const [failed, setFailed] = useState<unknown>()
+  const key = useRef(field?.key)
+  const declaring = useRef<Promise<string>>(undefined)
+
+  // The debouncer runs the latest render's callback; leaving the page
+  // writes what was typed last.
+  const save = useDebouncer(
+    async (markdown: string) => {
+      try {
+        if (!key.current) {
+          declaring.current ??= declarePage(type, declare)
+          key.current = await declaring.current
+        }
+        setFailed(undefined)
+        update.mutate({
+          id: entry.record.id,
+          patch: { [key.current]: markdown },
+        })
+      } catch (error) {
+        declaring.current = undefined
+        setFailed(error)
+      }
+    },
+    { wait: 600, onUnmount: (debouncer) => debouncer.flush() },
+  )
+
+  if (!editable && !saved) return null
+  const error = failed ?? update.error
+  return (
+    <section
+      aria-label="Page"
+      className="flex flex-col"
+      onBlur={() => save.flush()}
+    >
+      <Suspense fallback={<div className="min-h-40" />}>
+        <MarkdownBlocks
+          markdown={text}
+          editable={editable}
+          onChange={(markdown) => {
+            setText(markdown)
+            save.maybeExecute(markdown)
+          }}
+          toolsFor={toolsKey}
+          className="note-page record-page"
+        />
+      </Suspense>
+      {error != null && (
+        <p role="alert" className="text-sm wrap-anywhere text-error-ink">
+          {describeError(error)}
+        </p>
+      )}
+    </section>
   )
 }
 

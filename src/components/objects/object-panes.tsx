@@ -21,7 +21,6 @@ import { useClassRegistry } from '@/lib/objects/register'
 import { useNotesWorkspace } from '@/components/notes/notes-workspace-state'
 import type { PaneSpec } from '@/components/notes/notes-workspace-state'
 import { ClassEditor } from './class-editor'
-import { ClassIcon } from './class-icon'
 import { ClassManager } from './class-manager'
 import { ObjectGraph } from './object-graph'
 import { useInspector } from './object-inspector'
@@ -110,12 +109,12 @@ function usePaneLabel(spec: PaneSpec): Label {
     case 'class': {
       const cls = spec.key === 'new' ? undefined : registry.byId.get(spec.key)
       return {
-        title: cls ? `${cls.label} class` : 'New object class',
+        title: cls ? `${cls.label} type` : 'New object type',
         cls: cls ?? { icon: 'box', tone: 'neutral' },
       }
     }
     case 'classes':
-      return { title: 'Object classes', glyph: 'settings' }
+      return { title: 'Object types', glyph: 'settings' }
     default:
       return { title: 'Note' }
   }
@@ -138,7 +137,9 @@ function LibraryPane({ api, params }: Props) {
 
 function RecordPane({ api, params }: Props) {
   useTitle(api, specOf('record', params.key))
-  return <ObjectPage objectRef={params.key} />
+  return (
+    <ObjectPage objectRef={params.key} inspector={false} toolsKey={api.id} />
+  )
 }
 
 function GraphPane({ api, params }: Props) {
@@ -165,7 +166,32 @@ function ClassesPane({ api }: Props) {
   return <ClassManager />
 }
 
-/** The pill at a non-note pane's top left: its class icon and title. */
+/** A tab's close, shown on the tab that is showing and on any tab under the pointer or focus. */
+export function TabClose({
+  label,
+  onClose,
+}: {
+  label: string
+  onClose: () => void
+}) {
+  return (
+    <button
+      type="button"
+      data-tab-close=""
+      aria-label={label}
+      onPointerDown={(event) => event.stopPropagation()}
+      onClick={(event) => {
+        event.stopPropagation()
+        onClose()
+      }}
+      className="flex size-4 shrink-0 items-center justify-center rounded-sm text-(--notes-muted) outline-none hover:text-(--notes-ink) focus-visible:outline-2 focus-visible:outline-focus"
+    >
+      <Icon.Close className="size-3" />
+    </button>
+  )
+}
+
+/** A non-note pane's tab, as the Paper reference draws tabs: its title, a record's menu, and a close. */
 function ObjectTab({
   api,
   params,
@@ -174,18 +200,10 @@ function ObjectTab({
   const label = usePaneLabel(specOf(kind, params.key))
   return (
     <div
-      className={`flex h-full min-w-0 items-center gap-1.5 ps-1.5 ${label.record ? 'pe-1' : 'pe-2.5'}`}
+      data-tab=""
+      className="flex h-full min-w-0 items-center gap-1 ps-3 pe-2.5"
     >
-      {label.cls ? (
-        <ClassIcon cls={label.cls} />
-      ) : label.glyph === 'graph' ? (
-        <Icon.Graph aria-hidden className="size-4 shrink-0 text-ink-faint" />
-      ) : (
-        <Icon.Settings aria-hidden className="size-4 shrink-0 text-ink-faint" />
-      )}
-      <span className="max-w-[16rem] min-w-0 truncate text-[13px] font-medium">
-        {label.title}
-      </span>
+      <span className="max-w-[16rem] min-w-0 truncate">{label.title}</span>
       {label.record && (
         <RecordMenu
           type={label.record.type}
@@ -194,6 +212,7 @@ function ObjectTab({
           onClose={() => api.close()}
         />
       )}
+      <TabClose label={`Close ${label.title}`} onClose={() => api.close()} />
     </div>
   )
 }
@@ -214,18 +233,22 @@ export const objectTabs = {
   classes: ObjectTab,
 }
 
-/** The inspector's toggle, for a pane that shows an object. */
-export function InspectorToggle() {
+/**
+ * Opens and closes the tools beside a page, as the sidebar's own button does
+ * on the left: it sits in the tools' header while they are open, and in the
+ * page's header while they are closed, so the way back is where they were.
+ */
+export function ToolsToggle() {
   const { open, toggle } = useInspector()
   return (
     <button
       type="button"
-      aria-label={open ? 'Hide the inspector' : 'Show the inspector'}
-      aria-pressed={open}
+      aria-label={open ? 'Hide tools' : 'Show tools'}
+      aria-expanded={open}
       onClick={toggle}
-      className="flex size-6 items-center justify-center rounded-full text-ink-muted outline-none hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus aria-pressed:text-ink"
+      className="flex size-7 shrink-0 items-center justify-center rounded-lg text-ink-muted outline-none hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
     >
-      <Icon.Panels className="size-3.5" />
+      <Icon.Panels className="size-4 -scale-x-100" />
     </button>
   )
 }

@@ -14,13 +14,16 @@ import { fileShape } from '@/lib/theorem/note-kinds'
 import { attentionLabel, useOrganizedViews } from '@/lib/theorem/organization'
 import { useImageUrl } from '@/lib/theorem/uploads'
 import { cn } from '@/lib/utils'
+import { rendererFor } from '../blocks/registry'
 import { uploadClient } from './upload-client'
 
 const MediaPanel = lazy(async () => ({
-  default: (await import('@/components/handlers/media/media-handler')).MediaPanel,
+  default: (await import('@/components/handlers/media/media-handler'))
+    .MediaPanel,
 }))
 const MediaCard = lazy(async () => ({
-  default: (await import('@/components/handlers/media/media-handler')).MediaCard,
+  default: (await import('@/components/handlers/media/media-handler'))
+    .MediaCard,
 }))
 const PdfPanel = lazy(async () => ({
   default: (await import('@/components/handlers/pdf/pdf-handler')).PdfPanel,
@@ -33,7 +36,8 @@ const PdfCard = lazy(async () => ({
 export const BLOCK_CONTROLS = 'data-block-controls'
 const controls = { [BLOCK_CONTROLS]: '' }
 
-const CARD = 'theorem-block-card flex w-full min-w-0 items-center gap-2.5 text-start text-sm'
+const CARD =
+  'theorem-block-card flex w-full min-w-0 items-center gap-2.5 text-start text-sm'
 
 function Details({
   title,
@@ -54,7 +58,9 @@ function Details({
       >
         {title}
       </span>
-      {detail && <span className="truncate text-xs text-ink-muted">{detail}</span>}
+      {detail && (
+        <span className="truncate text-xs text-ink-muted">{detail}</span>
+      )}
     </span>
   )
 }
@@ -93,8 +99,12 @@ function FileBlock({
       )}
     >
       <Suspense fallback={fallback}>
-        {preview && shape === 'pdf' && <PdfCard {...file} zoom={1} selected={false} />}
-        {preview && shape !== 'pdf' && <MediaCard {...file} zoom={1} selected={false} />}
+        {preview && shape === 'pdf' && (
+          <PdfCard {...file} zoom={1} selected={false} />
+        )}
+        {preview && shape !== 'pdf' && (
+          <MediaCard {...file} zoom={1} selected={false} />
+        )}
         {!preview && shape === 'pdf' && <PdfPanel {...file} />}
         {!preview && shape !== 'pdf' && <MediaPanel {...file} fill />}
       </Suspense>
@@ -149,8 +159,14 @@ function ThreadBlock({ embed, fill }: { embed: EmbedRef; fill?: boolean }) {
         threadId={embed.id}
         className="size-4 shrink-0 text-ink-muted"
       />
-      <Details title={thread?.title ?? embed.title ?? 'Conversation'} detail={detail} />
-      <Icon.ChevronRight aria-hidden className="size-3.5 shrink-0 text-ink-muted" />
+      <Details
+        title={thread?.title ?? embed.title ?? 'Conversation'}
+        detail={detail}
+      />
+      <Icon.ChevronRight
+        aria-hidden
+        className="size-3.5 shrink-0 text-ink-muted"
+      />
     </Link>
   )
 }
@@ -174,7 +190,10 @@ function ArtifactBlock({ embed, fill }: { embed: EmbedRef; fill?: boolean }) {
     >
       <Icon.Artifact className="size-4 shrink-0 text-ink-muted" />
       <Details title={embed.title ?? 'Artifact'} detail="App or artifact" />
-      <Icon.ChevronRight aria-hidden className="size-3.5 shrink-0 text-ink-muted" />
+      <Icon.ChevronRight
+        aria-hidden
+        className="size-3.5 shrink-0 text-ink-muted"
+      />
     </button>
   )
 }
@@ -233,13 +252,18 @@ export function EmbedBlock({
       return <ArtifactBlock embed={embed} fill={fill} />
     case 'space':
       return <SpaceBlock embed={embed} fill={fill} />
-    default:
+    default: {
+      const Render = rendererFor(embed.kind)
+      // eslint-disable-next-line react-hooks/static-components -- the registry returns each installed block's module-level renderer.
+      if (Render && !preview) return <Render embed={embed} />
+      // A kind no installed block draws keeps its reference, readable.
       return (
-        <div className={cn(CARD, fill && 'h-full')}>
+        <div className={cn(CARD, fill && 'h-full')} data-missing-renderer="">
           <Icon.Link className="size-4 shrink-0 text-ink-muted" />
           <Details title={embed.title ?? embed.id} detail={embed.kind} />
         </div>
       )
+    }
   }
 }
 
@@ -282,7 +306,9 @@ export function NoteImage({
 }) {
   const { url, error } = useImageUrl(src)
   if (error)
-    return <span className="text-xs text-ink-muted">This image is unavailable.</span>
+    return (
+      <span className="text-xs text-ink-muted">This image is unavailable.</span>
+    )
   return url ? (
     <img src={url} alt={alt ?? ''} draggable={false} className={className} />
   ) : null

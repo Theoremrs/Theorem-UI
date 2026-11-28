@@ -25,7 +25,8 @@ import { Icon } from '@/components/icons'
 import { useNoteTools } from './note-tools'
 import type { NoteBlock, NoteMark } from './note-tools'
 
-const BLOCKS: ReadonlyArray<{
+/** The kinds of text block, in the order the text menu and the shelf show them. */
+export const BLOCKS: ReadonlyArray<{
   block: NoteBlock
   label: string
   Mark: ComponentType<{ 'aria-hidden'?: boolean }>
@@ -41,7 +42,8 @@ const BLOCKS: ReadonlyArray<{
   { block: 'code', label: 'Code block', Mark: Icon.Code },
 ]
 
-const MARKS: ReadonlyArray<{
+/** The marks a selection can take. */
+export const MARKS: ReadonlyArray<{
   mark: NoteMark
   label: string
   Mark: ComponentType<{ 'aria-hidden'?: boolean }>

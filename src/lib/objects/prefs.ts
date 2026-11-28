@@ -6,7 +6,7 @@ import type { ClassRegistry, ObjectClass } from './classes'
 type ClassPrefs = {
   /** Class ids in the order the sidebar lists them; a class not here sorts after, by name. */
   order: string[]
-  /** Classes kept out of the sidebar's Object types; they stay declared and reachable from Manage classes. */
+  /** Classes kept out of the sidebar's Object types; they stay declared and reachable from Manage object types. */
   hidden: string[]
   /** Classes in the sidebar's Pinned group. Undefined until the person pins or unpins one. */
   pinned?: string[]

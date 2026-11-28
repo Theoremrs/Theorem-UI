@@ -1,6 +1,5 @@
 // SOURCING: @tanstack/react-router (a document is /notes/$documentId), the notes workspace's store (notes-workspace-state.ts) for every other pane, useNewNote (note-library.ts) for a Page, useCreateRecord (records/queries) for any declared class's record, useAskTheorem (index/navigation) for what only the agent makes: an App or Notebook, and a class described in words
 import { useNavigate } from '@tanstack/react-router'
-import { useQueryClient } from '@tanstack/react-query'
 import { useCallback } from 'react'
 import { useCreateRecord } from '@/components/records/queries'
 import { recordItemId } from '@/components/records/model'
@@ -56,7 +55,6 @@ export function useNewObject(cls: ObjectClass | undefined) {
   const create = useCreateRecord(cls?.type ?? PLACEHOLDER)
   const open = useOpenObject()
   const ask = useAskTheorem()
-  const client = useQueryClient()
   const make = useCallback(
     (name?: string) => {
       if (!cls) return
@@ -75,16 +73,11 @@ export function useNewObject(cls: ObjectClass | undefined) {
             name || `Untitled ${cls.label.toLowerCase()}`,
         },
         {
-          onSuccess: (row) => {
-            void client.invalidateQueries({
-              queryKey: ['theorem', 'records', 'all'],
-            })
-            open(recordItemId(cls.type, row.id))
-          },
+          onSuccess: (row) => open(recordItemId(cls.type, row.id)),
         },
       )
     },
-    [cls, newNote, create, open, ask, client],
+    [cls, newNote, create, open, ask],
   )
   return {
     make,

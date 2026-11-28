@@ -369,10 +369,11 @@ export function primeNote(queryClient: QueryClient, note: Note) {
   queryClient.setQueryData(noteKey(note.documentId), note)
 }
 
-export function useNote(documentId: string) {
+export function useNote(documentId: string, enabled = true) {
   return useQuery({
     queryKey: noteKey(documentId),
     queryFn: () => fetchNote(documentId),
+    enabled,
     // Local edits live in this entry; a refetch would drop unsaved text.
     staleTime: Infinity,
     refetchOnWindowFocus: false,

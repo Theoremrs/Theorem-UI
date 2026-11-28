@@ -1,4 +1,4 @@
-// SOURCING: after Craft web's All Docs (Mobbin f707841e-dcd8-4c1d-82cb-e69a6d232e48: a large title with a round + before it, the gallery, compact and list toggle at the top right, page-thumbnail cards with the title and where the page lives under it) and its list view (174b04f5-d5cc-4d0a-97a1-6bf8417c3407: name with thumbnail and excerpt, then columns); coss Menu for sort and views; field-form's Segmented (coss segmented control) for the layout toggle; NoteExcerpt for a page's thumbnail and FieldDisplay (records/fields) for a record's; the saved views are Theorem's DataViews (lib/objects/views)
+// SOURCING: after Craft web's All Docs (Mobbin f707841e-dcd8-4c1d-82cb-e69a6d232e48: a large title with a round + before it, the gallery, compact and list toggle at the top right, page-thumbnail cards with the title and where the page lives under it) and its list view (174b04f5-d5cc-4d0a-97a1-6bf8417c3407: name with thumbnail and excerpt, then columns); coss Menu for sort and views; field-form's Segmented (coss segmented control) for the layout toggle; NoteExcerpt for a page's thumbnail and FieldDisplay (records/fields) for a record's; the saved views are Theorem's DataViews (lib/objects/views); objects/record-context-menu for a record's right-click, as a page's collection opens it
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { RefObject, ReactNode } from 'react'
@@ -30,15 +30,8 @@ import { describeError } from '@/lib/theorem/client'
 import { useNote } from '@/lib/theorem/notes'
 import type { ObjectClass } from '@/lib/objects/classes'
 import { boardField, notesExtension } from '@/lib/objects/classes'
-import { useCollections } from '@/lib/objects/collections'
 import type { ObjectEntry } from '@/lib/objects/library'
 import { ORIGIN_SHORT } from '@/lib/objects/library'
-import { useClassRegistry } from '@/lib/objects/register'
-import {
-  useClassObjects,
-  useCollectionObjects,
-  useEveryObject,
-} from '@/lib/objects/scoped'
 import type { Scoped } from '@/lib/objects/scoped'
 import {
   rememberLibraryShape,
@@ -51,6 +44,8 @@ import { cn } from '@/lib/utils'
 import { ClassIcon } from './class-icon'
 import { ObjectBoard } from './object-board'
 import { openPane, useNewObject, useOpenObject } from './object-actions'
+import { useRecordContextMenu } from './record-context-menu'
+import { useScope } from './use-scope'
 
 const SORTS: { value: LibraryQuery['sort']; label: string }[] = [
   { value: 'updated', label: 'Last updated' },
@@ -85,8 +80,6 @@ export function cardFields(cls: ObjectClass, every = false) {
  * a view and opened again from the Views menu.
  */
 export function ObjectLibrary({ scope: initialScope }: { scope: string }) {
-  const { registry, model } = useClassRegistry()
-  const collections = useCollections(registry)
   const views = useSavedViews()
   const save = useSaveView()
   const [query, setQuery] = useState<LibraryQuery>(() =>
@@ -97,30 +90,17 @@ export function ObjectLibrary({ scope: initialScope }: { scope: string }) {
   useEffect(() => rememberLibraryShape(query), [query])
   const open = useOpenObject()
 
-  const [kind, id] = splitScope(query.scope)
-  const cls = kind === 'class' ? registry.byId.get(id) : undefined
+  // Each scope asks its owner, a page at a time.
+  const { registry, model, kind, cls, collection, source, title, mark } =
+    useScope(query.scope, { search: query.search, sort: query.sort })
   // A board is the class's own optional view; without it the layout falls back.
   const board = cls && !cls.native ? boardField(cls.type) : undefined
   const layout = query.layout === 'board' && !board ? 'gallery' : query.layout
-  const collection =
-    kind === 'collection'
-      ? collections.collections.find((c) => c.id === id)
-      : undefined
   const make = useNewObject(cls ?? registry.native.page)
   const scroller = useRef<HTMLElement>(null)
-
-  // Each scope asks its owner, a page at a time.
-  const byClass = useClassObjects(registry, cls, query.search, query.sort)
-  const every = useEveryObject(
-    registry,
-    query.search,
-    query.sort,
-    kind === 'all',
-  )
-  const inCollection = useCollectionObjects(registry, collection)
-  const source: Scoped =
-    kind === 'class' ? byClass : kind === 'collection' ? inCollection : every
   const scoped = source.entries
+  // A card, row or board card names its object, as in a page's collection.
+  const menu = useRecordContextMenu(scoped, 'library')
 
   const present = useMemo(() => {
     const seen = new Map<string, ObjectClass>()
@@ -146,16 +126,14 @@ export function ObjectLibrary({ scope: initialScope }: { scope: string }) {
       )
   }, [scoped, query, collection, cls])
 
-  const title = cls?.plural ?? collection?.name ?? 'All objects'
-  const mark = cls ?? (collection && registry.collection) ?? undefined
-
   return (
     <section
       ref={scroller}
       aria-label={title}
       className="flex h-full min-h-0 flex-col overflow-y-auto"
+      {...menu}
     >
-      <div className="mx-auto flex w-full max-w-6xl flex-col gap-5 px-8 pt-16 pb-12">
+      <div className="mx-auto flex w-full max-w-6xl flex-col gap-5 px-8 pt-8 pb-12">
         <header className="flex flex-wrap items-center gap-3">
           <button
             type="button"
@@ -223,7 +201,7 @@ export function ObjectLibrary({ scope: initialScope }: { scope: string }) {
           {!cls && present.length > 1 && (
             <div
               role="group"
-              aria-label="Classes"
+              aria-label="Object types"
               className="flex flex-wrap gap-1"
             >
               {present.map((c) => {
@@ -311,24 +289,12 @@ export function ObjectLibrary({ scope: initialScope }: { scope: string }) {
   )
 }
 
-const splitScope = (
-  scope: string,
-): ['all' | 'class' | 'collection', string] => {
-  const at = scope.indexOf(':')
-  if (at < 0) return ['all', '']
-  const kind = scope.slice(0, at)
-  return [
-    kind === 'class' || kind === 'collection' ? kind : 'all',
-    scope.slice(at + 1),
-  ]
-}
-
 const openClick =
   (onOpen: (beside: boolean) => void) => (event: React.MouseEvent) =>
     onOpen(event.metaKey || event.ctrlKey)
 
 /** One object as a page thumbnail, its title and class under it. */
-function ObjectCard({
+export function ObjectCard({
   entry,
   model,
   onOpen,
@@ -340,7 +306,10 @@ function ObjectCard({
   // The thumbnail can hold a live artifact with controls of its own, so the
   // open control lies over the whole card rather than around it.
   return (
-    <div className="group relative flex w-full flex-col gap-2 rounded-lg text-start has-focus-visible:outline-2 has-focus-visible:outline-offset-4 has-focus-visible:outline-focus">
+    <div
+      data-object-ref={entry.ref}
+      className="group relative flex w-full flex-col gap-2 rounded-lg text-start has-focus-visible:outline-2 has-focus-visible:outline-offset-4 has-focus-visible:outline-focus"
+    >
       <div
         inert
         className="relative aspect-[4/3] w-full overflow-hidden rounded-lg border border-separator bg-(--notes-pane) shadow-sm transition-shadow duration-150 group-hover:shadow-md"
@@ -625,7 +594,7 @@ function ObjectTable({
       <thead>
         <tr className="text-start text-xs text-ink-faint">
           <Th className="w-[45%]">Name</Th>
-          {single ? null : <Th>Class</Th>}
+          {single ? null : <Th>Type</Th>}
           {columns.map((field) => (
             <Th key={field.key}>{field.label}</Th>
           ))}
@@ -643,6 +612,7 @@ function ObjectTable({
           return (
             <tr
               key={entry.ref}
+              data-object-ref={entry.ref}
               data-index={item.index}
               ref={virtualizer.measureElement}
               tabIndex={0}

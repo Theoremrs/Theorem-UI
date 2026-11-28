@@ -1,11 +1,14 @@
-// SOURCING: @theoremharness/sdk chat client (threads.create, messages.send with spaceContext, runs.cancel) and the runtime's tailRun
+// SOURCING: @theoremharness/sdk chat client (threads.create, messages.send with spaceContext, runs.cancel) and the runtime's tailRun; a record goes as the CRM's record reference (crm/reference), the one its Ask Theorem button sends
 //
 // Each canvas request is its own conversation in the project, so the chat
 // thread's adapter options stay untouched. Canonical document references pin
 // the saved sources for the front and workers; Space references retain placement.
 import type { TheoremContextReference } from '@theoremharness/sdk'
+import { recordReference } from '@/components/crm/reference'
+import type { RecordReference } from '@/components/crm/reference'
 import { mutate, theorem } from './client'
 import type { Theorem } from './client'
+import type { ObjectEntry } from '@/lib/objects/library'
 import { tailRun } from './runtime'
 
 export type CanvasSource = {
@@ -19,6 +22,35 @@ export type CanvasSource = {
   placementId?: string
   /** A text selection inside the note. */
   selection?: { quote: string; range?: { start: number; end: number } }
+}
+
+/**
+ * A saved record as context: its class by the register's singular name (the
+ * reference's `objectType`) and id, and what was seen of it (its revision
+ * when the surface holds one, else the values shown), which the composer
+ * checks again before it sends.
+ */
+/** A record as Theorem context: its class and id, with the values it was seen with. */
+export const recordSourceOf = (entry: ObjectEntry): RecordSource[] =>
+  entry.record
+    ? [
+        {
+          objectTypeId: entry.cls.type.object_type_id,
+          objectType: entry.cls.type.name_singular,
+          objectId: entry.record.id,
+          title: entry.title,
+          observed: entry.record.values,
+        },
+      ]
+    : []
+
+export type RecordSource = {
+  objectTypeId: string
+  objectType: string
+  objectId: string
+  title: string
+  version?: number
+  observed?: Record<string, unknown>
 }
 
 export type CanvasAction = { id: string; label: string; prompt: string }
@@ -38,6 +70,18 @@ export const CANVAS_ACTIONS: readonly CanvasAction[] = [
       'Critique this: weak claims, gaps, and what would make it stronger.',
   },
   {
+    id: 'evidence',
+    label: 'Find evidence',
+    prompt:
+      'Find the evidence behind this: what supports it, what contradicts it, and where each comes from.',
+  },
+  {
+    id: 'improve',
+    label: 'Suggest improvements',
+    prompt:
+      'Suggest improvements to this. Where a change to a saved record would help, propose it for my approval instead of making it.',
+  },
+  {
     id: 'continue',
     label: 'Continue writing',
     prompt: 'Continue writing from where this leaves off, in the same voice.',
@@ -50,8 +94,9 @@ const MAX_LOCATORS = 256
 
 function contextReferencesFor(
   sources: readonly CanvasSource[],
-): TheoremContextReference[] {
-  return sources.map((source) => {
+  records: readonly RecordSource[],
+): Array<TheoremContextReference | RecordReference> {
+  const documents = sources.map((source): TheoremContextReference => {
     if (source.markdown !== source.savedMarkdown)
       throw new Error(
         'The selected note has unsaved changes. Save or refresh the note, then select it again.',
@@ -65,6 +110,10 @@ function contextReferencesFor(
       excerpt: source.selection?.quote,
     }
   })
+  return [
+    ...documents,
+    ...records.map((r) => recordReference(r.objectType, r.objectId, r.title)),
+  ]
 }
 
 /** The chat spaceContext for the sources that are placed on the saved Space. */
@@ -113,6 +162,8 @@ export type CanvasRunUpdate = {
   threadId: string
   runId: string
   text: string
+  /** The message's parts as streamed, for the data parts a surface draws (a proposed record change). */
+  parts: readonly { type: string; name?: string; data?: unknown }[]
   done: boolean
   failed: boolean
 }
@@ -123,17 +174,20 @@ export async function* askOnCanvas({
   spaceId,
   prompt,
   sources,
+  records = [],
   signal,
 }: {
   projectId: string
   spaceId: string
   prompt: string
   sources: readonly CanvasSource[]
+  records?: readonly RecordSource[]
   signal: AbortSignal
 }): AsyncGenerator<CanvasRunUpdate, void> {
-  const contextReferences = contextReferencesFor(sources)
-  const title = sources.length
-    ? `${prompt.split('\n')[0]!.slice(0, 40)}: ${sources[0]!.title}`
+  const contextReferences = contextReferencesFor(sources, records)
+  const first = sources[0]?.title ?? records[0]?.title
+  const title = first
+    ? `${prompt.split('\n')[0]!.slice(0, 40)}: ${first}`
     : prompt.split('\n')[0]!.slice(0, 60)
   const { record: thread } = await mutate((headers) =>
     theorem().chat.threads.create({ projectId, title, ...headers }),
@@ -159,12 +213,14 @@ export async function* askOnCanvas({
   let settled = false
   try {
     for await (const step of tailRun(runId, signal)) {
-      const text = textOf(step.content as { type: string; text?: string }[])
+      const parts = step.content as CanvasRunUpdate['parts']
+      const text = textOf(parts)
       settled = step.status !== undefined
       yield {
         threadId: thread.threadId,
         runId,
         text,
+        parts,
         done: settled,
         failed: step.status?.type === 'incomplete',
       }

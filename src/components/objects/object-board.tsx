@@ -10,6 +10,7 @@ import {
 } from '@dnd-kit/core'
 import type { DragEndEvent } from '@dnd-kit/core'
 import { useEffect, useState } from 'react'
+import { Icon } from '@/components/icons'
 import { FieldDisplay } from '@/components/records/fields'
 import type { FieldSpec } from '@/components/records/contract'
 import { displayHint, isEmptyValue } from '@/components/records/model'
@@ -38,6 +39,7 @@ export function ObjectBoard({
   source,
   model,
   onOpen,
+  onCreate,
 }: {
   cls: ObjectClass
   field: FieldSpec
@@ -45,6 +47,11 @@ export function ObjectBoard({
   source: Scoped
   model: Parameters<typeof FieldDisplay>[0]['model']
   onOpen: (entry: ObjectEntry, beside: boolean) => void
+  /**
+   * Makes a new object in a column, its value set to the column's, so it
+   * lands where it was made. Null is the column of objects without one.
+   */
+  onCreate?: (value: string | null) => void
 }) {
   useEveryPage(source)
   const update = useUpdateRecord(cls.type)
@@ -124,6 +131,9 @@ export function ObjectBoard({
                 id={column}
                 name={columnName(column)}
                 count={cards.length}
+                onCreate={
+                  onCreate && (() => onCreate(column === NONE ? null : column))
+                }
               >
                 {cards.map((entry) => (
                   <BoardCard
@@ -147,11 +157,13 @@ function Column({
   id,
   name,
   count,
+  onCreate,
   children,
 }: {
   id: string
   name: string
   count: number
+  onCreate?: () => void
   children: React.ReactNode
 }) {
   const { setNodeRef, isOver } = useDroppable({ id })
@@ -161,7 +173,8 @@ function Column({
       role="listitem"
       aria-label={name}
       className={cn(
-        'flex w-64 shrink-0 flex-col gap-2 rounded-lg bg-frame p-2 transition-colors',
+        // A surface can set --board-column; Notes sets its paper's tile tone.
+        'flex w-64 shrink-0 flex-col gap-2 rounded-lg bg-[var(--board-column,var(--color-frame))] p-2 transition-colors',
         isOver && 'bg-hover',
       )}
     >
@@ -170,6 +183,17 @@ function Column({
         <span className="text-ink-faint tabular-nums">{count}</span>
       </h3>
       <ul className="flex min-h-12 flex-col gap-2">{children}</ul>
+      {onCreate && (
+        <button
+          type="button"
+          onClick={onCreate}
+          aria-label={`New in ${name}`}
+          className="flex h-7 items-center gap-1.5 rounded-md px-1.5 text-xs text-ink-muted outline-none hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
+        >
+          <Icon.Add aria-hidden className="size-3.5" />
+          New
+        </button>
+      )}
     </section>
   )
 }
@@ -197,6 +221,7 @@ function BoardCard({
   return (
     <li
       ref={setNodeRef}
+      data-object-ref={entry.ref}
       style={
         transform
           ? { transform: `translate(${transform.x}px, ${transform.y}px)` }
