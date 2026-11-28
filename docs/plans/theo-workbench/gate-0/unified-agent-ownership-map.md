@@ -262,12 +262,24 @@ open. Side-chat view state comes from the mounted conversation port.
 
 The host HTTP suite passed all four tests on the host claim change, including
 a real PTY, two human views, explicit release, stale-claim refusals and
-settlement without killing the shell. The workbench process suite passed 136
-tests and the focused frontend suite passed 303 tests. The WebAssembly build
-and generated wire test passed. Chromium showed a project lead, its specialist
+settlement without killing the shell. The host also passed 18 terminal unit
+tests. The core and process suites passed 575 tests on the pinned Rust
+toolchain. The focused frontend suite passed 303 tests, and TypeScript,
+WebAssembly and generated wire checks passed. Chromium showed a project lead, its specialist
 and an external terminal from fixture owner responses. Both tested mutations
 of the current-run deduplication predicate were caught. Selection showed the
 human takeover state. These tests exercised the boundaries individually.
 The checked-in ledger retains the full-case live criteria for UAE-AC-02,
 UAE-AC-06 and UAE-AC-07. The frontend still labels the scope of terminal and
 side-chat observations in All work.
+
+
+The authenticated server inventory test covers the authorized cursor, a lead
+and its specialist, earlier attempts, private-run exclusion and the exact
+terminal workspace. Its executable build was stopped as the shared Cargo
+volume reached 9.8 GiB free. Another checkout held the pool lock while the
+volume fell to 7.2 GiB free, so the queued test-target compile check was also
+stopped. An earlier server package check passed before the final changes.
+The wider UI run reported 14 failures and one error outside the focused
+activity, adapter and terminal suites. The combined signed-in acceptance
+scenarios remain pending.
