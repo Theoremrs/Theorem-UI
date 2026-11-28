@@ -565,12 +565,11 @@ test('work that finishes under focus keeps its row and the preview until focus l
     return now?.textContent.includes('Nothing working now') ? now : null
   })
   expect(document.activeElement).toBe(row(container, 'thread:a'))
-  // The summary's mark says idle, not working, once nothing is.
   expect(
-    settled
-      .querySelector('[aria-expanded] [data-activity-tone]')
-      ?.getAttribute('data-activity-tone'),
-  ).toBe('idle')
+    settled.querySelector('[aria-expanded][aria-label="Nothing working now"]'),
+  ).not.toBeNull()
+  act(() => container.querySelector<HTMLButtonElement>('[data-testid="origin"]')?.focus())
+  await waitFor(() => !container.querySelector('[aria-label="Agent activity preview"]'))
 })
 
 test('a mounted view counts as a host, so commands can open it', async () => {

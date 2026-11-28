@@ -42,11 +42,8 @@ export const useAgentProfileDialog = create<{
   setOpen: (open: boolean) => void
 }>()((set) => ({ open: false, setOpen: (open) => set({ open }) }))
 
-/**
- * The agent's name as a quiet chip, like the title of a Rex row: the name only, with what it is
- * shown as left to the profile itself. Pressing it opens the profile.
- */
-export function AgentIdentityChip() {
+/** The account's active profile action, lent to the Activity terminal. */
+export function useAgentIdentityControl() {
   const identity = useAgentIdentity()
   const setOpen = useAgentProfileDialog((state) => state.setOpen)
   const openAgents = useOrganizationAgentsDialog((state) => state.setOpen)
@@ -58,20 +55,11 @@ export function AgentIdentityChip() {
       ? agents.data.agents.find((agent) => agent.agent_id === chosenId)
       : undefined
   const name = chosen ? agentName(chosen) : shownProfile(identity.data).name
-  return (
-    <button
-      type="button"
-      data-activity-chrome=""
-      onClick={() => (chosen ? openAgents(true) : setOpen(true))}
-      title={chosen ? 'Agents' : 'Agent profile'}
-      className="max-w-40 truncate rounded px-1.5 py-0.5 text-xs text-ink-muted outline-focus hover:bg-hover hover:text-ink focus-visible:outline-2"
-    >
-      <span className="sr-only">
-        {chosen ? 'Talking to' : 'Agent profile'}:{' '}
-      </span>
-      {name}
-    </button>
-  )
+  return {
+    name,
+    label: `${chosen ? 'Agents' : 'Agent profile'} · ${name}`,
+    open: () => (chosen ? openAgents(true) : setOpen(true)),
+  }
 }
 
 export function AgentProfileDialog() {

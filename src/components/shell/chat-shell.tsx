@@ -43,7 +43,7 @@ import {
 import type { CSSProperties } from 'react'
 
 import { ActivityView } from '@/components/activity/activity-view'
-import { AgentIdentityChip } from '@/components/agent/agent-profile-dialog'
+import { useAgentIdentityControl } from '@/components/agent/agent-profile-dialog'
 import { ModePage } from '@/components/pages/mode-page'
 import { IdePageShown, OnIdePage } from '@/components/ide/ide-page'
 import { IdeStatusBar } from '@/components/ide/ide-status-bar'
@@ -384,6 +384,7 @@ function SheetSplit({
  * panel and dock stay mounted under it for the same reason.
  */
 function DesktopShell(route: DockRoute) {
+  const agentIdentity = useAgentIdentityControl()
   const mode = useShellMode()
   const {
     placement,
@@ -532,7 +533,7 @@ function DesktopShell(route: DockRoute) {
             <ActivityView
               projectId={route.projectId}
               frame={sheetFrame}
-              identity={<AgentIdentityChip />}
+              identity={agentIdentity}
               workbenchHost={setActivityHost}
             />
           )}

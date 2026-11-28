@@ -316,3 +316,24 @@ the host to resolve the exact terminal, and preserving Escape inside work
 content. Chromium showed the shell through expand and restore, the compact
 Ratatui rows, and the specialist's own transcript. These browser checks used
 fixture data.
+
+## 12. The full Activity drawer is a terminal surface, 2026-11-27
+
+The existing Ratatui/Ratzilla terminal now draws the Activity header and scope
+controls, work index, selected work title and actions, and visibility footer.
+The same renderer draws the compact Activity disclosure. Rust chooses the
+layout, scrolls the index, and returns the selected work rectangle and named
+control bounds. The browser positions accessible controls at those bounds and
+mounts the already-owned workspace or read-only transcript into the selected
+rectangle. The native grid also displays inventory scope, unavailable work,
+and the selected owner's loading state.
+
+The focused TypeScript check, WASM build, and all 87 focused Bun tests passed.
+Chromium exercised the complete grid, visibility disclosure, shell mount
+through expand and restore, thread transcript, and compact rows with fixture
+inventory and terminal observations. The Linux PTY host suite result from
+section 10 still applies. The combined signed-in inventory and claim relay
+checks remain open. The Sprite backend build initially failed on Rust 2024
+syntax in an edition 2021 crate. Backend commit `c6484e3a50` corrects the
+syntax. The retry on `theorem-ide-host-build` stalled in the Sprite's ext4
+filesystem before producing the authenticated test or server executable.
