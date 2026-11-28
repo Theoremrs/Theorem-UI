@@ -642,6 +642,20 @@ fn paste_and_focus_leave_through_the_encoders() {
 }
 
 #[test]
+fn a_running_process_draws_again_after_the_dock_leaves_no_body_rows() {
+    let mut r = rig();
+    r.live();
+    r.bytes(1, 0, b"still running");
+
+    // A one-row dock can show the tab strip without a row for the body.
+    assert!(r.draw(80, 0).content.is_empty());
+
+    let screen = r.text(80, 10).join("\n");
+    assert!(screen.contains("still running"));
+    assert!(screen.contains("[End process]"));
+}
+
+#[test]
 fn the_screen_resizes_only_when_the_host_confirms_and_one_resize_is_in_flight() {
     let mut r = rig();
     let fx = r.key(Key::Enter);

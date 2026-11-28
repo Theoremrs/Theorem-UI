@@ -53,7 +53,7 @@ const END_LABEL: &str = "[End process]";
 /// Where the End process control sits, when the process can be ended.
 pub(crate) fn end_button(header: Rect, b: &Bound) -> Option<Rect> {
     let width = END_LABEL.chars().count() as u16;
-    if !b.running() || b.attaching() || header.width <= width + 8 {
+    if header.is_empty() || !b.running() || b.attaching() || header.width <= width + 8 {
         return None;
     }
     Some(Rect::new(header.right() - width, header.y, width, 1))
