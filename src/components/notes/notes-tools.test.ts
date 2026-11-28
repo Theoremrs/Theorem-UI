@@ -58,7 +58,7 @@ test('a later install of the same id replaces a tool, and an old uninstall leave
   expect(useNotesTools.getState().tools.get('graph')).toBe(second)
 })
 
-test('the defaults are Insert, Format, Style, Info, Graph and Explore on a page; an object page writes without Style; a saved artifact has no page to write in', () => {
+test('the defaults are Insert, Format, Style, Info, Graph and Explore on a page and on an object page; a saved artifact has no page to write in', () => {
   const tools = new Map(DEFAULT_NOTES_TOOLS.map((t) => [t.id, t]))
   expect(toolsFor(tools, page).map((t) => t.label)).toEqual([
     'Insert',
@@ -76,6 +76,7 @@ test('the defaults are Insert, Format, Style, Info, Graph and Explore on a page;
   expect(toolsFor(tools, record).map((t) => t.label)).toEqual([
     'Insert',
     'Format',
+    'Style',
     'Info',
     'Graph',
     'Explore',
@@ -97,7 +98,10 @@ type FakeGroup = { id: string; panels: FakePanel[] }
 type FakePanel = {
   id: string
   group: FakeGroup
-  api: { moveTo: (to: { group: FakeGroup; index: number }) => void }
+  api: {
+    moveTo: (to: { group: FakeGroup; index: number }) => void
+    setActive: () => void
+  }
 }
 
 /** Just enough of a dock: groups of panels, and the calls reconcileTools makes. */
@@ -106,6 +110,7 @@ function fakeDock(documents: string[]) {
   const groups = [docs]
   const panels: FakePanel[] = []
   const added: Array<Record<string, unknown>> = []
+  let active: FakePanel | undefined
   const place = (id: string, group: FakeGroup) => {
     const panel: FakePanel = {
       id,
@@ -115,6 +120,9 @@ function fakeDock(documents: string[]) {
           panel.group.panels.splice(panel.group.panels.indexOf(panel), 1)
           to.panels.splice(index, 0, panel)
           panel.group = to
+        },
+        setActive: () => {
+          active = panel
         },
       },
     }
@@ -127,10 +135,17 @@ function fakeDock(documents: string[]) {
     get panels() {
       return [...panels]
     },
+    get activePanel() {
+      return active
+    },
     getPanel: (id: string) => panels.find((p) => p.id === id),
+    // As dockview-core does: removing a panel makes its group active, and a
+    // group it empties goes, giving focus to the first group's last tab.
     removePanel: (panel: FakePanel) => {
       panels.splice(panels.indexOf(panel), 1)
-      panel.group.panels.splice(panel.group.panels.indexOf(panel), 1)
+      const group = panel.group
+      group.panels.splice(group.panels.indexOf(panel), 1)
+      active = group.panels.at(-1) ?? groups[0]!.panels.at(-1)
     },
     addPanel: (options: {
       id: string
@@ -191,4 +206,29 @@ test('a tool no longer offered leaves the group, a new one joins it, and the tab
     toolPaneId('graph'),
   ])
   expect(dock.groups).toHaveLength(2)
+})
+
+test('hiding the tools hands focus back to the page they followed, not to whichever pane Dockview picks', () => {
+  const dock = fakeDock(['note:doc-1', 'library:books'])
+  reconcileTools(dock.api, [tool('insert', 10), tool('info', 40)], 'note:doc-1')
+  // Hide tools is pressed in the tools' own header, so they hold focus.
+  dock.api.getPanel(toolPaneId('insert'))!.api.setActive()
+  reconcileTools(dock.api, [], 'note:doc-1')
+  expect(dock.api.activePanel?.id).toBe('note:doc-1')
+})
+
+test('hiding the tools while writing keeps the page in focus', () => {
+  const dock = fakeDock(['note:doc-1', 'library:books'])
+  reconcileTools(dock.api, [tool('insert', 10)], 'note:doc-1')
+  dock.api.getPanel('note:doc-1')!.api.setActive()
+  reconcileTools(dock.api, [], 'note:doc-1')
+  expect(dock.api.activePanel?.id).toBe('note:doc-1')
+})
+
+test('closing the tools leaves focus where it was when another pane has it', () => {
+  const dock = fakeDock(['library:books', 'note:doc-1'])
+  reconcileTools(dock.api, [tool('insert', 10)], 'note:doc-1')
+  dock.api.getPanel('library:books')!.api.setActive()
+  reconcileTools(dock.api, [], 'note:doc-1')
+  expect(dock.api.activePanel?.id).toBe('library:books')
 })

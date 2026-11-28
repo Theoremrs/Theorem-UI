@@ -148,6 +148,8 @@ export function useRecord(objectType: ObjectType | undefined, id: string) {
         : undefined
       return held ?? (await api.readRecord(id)) ?? null
     },
+    // A pane that holds no record (a library) passes no id; there is nothing to read.
+    enabled: id !== '',
     retry,
   })
 }

@@ -1,6 +1,8 @@
 // SOURCING: Base UI Popover with a virtual anchor (as canvas/agent-composer.tsx
 // opens at the pointer) and Base UI ContextMenu (as the thread list's rows),
-// ui/input and ui/button; zustand's useStore over the editor's markup host.
+// ui/input and ui/button; zustand's useStore over the editor's markup host;
+// note-picker's ItemSearch over lib/objects useEveryObject for the object a
+// person's note links to.
 //
 // Asking about a passage happens at the passage: a one-line question, or one
 // of the quick asks, from the selection's toolbar, Mod-Alt-m, or a right-click
@@ -9,13 +11,18 @@
 // and the shared context menu's Add a note.
 import { ContextMenu } from '@base-ui/react/context-menu'
 import { Popover } from '@base-ui/react/popover'
-import { useRef, useState } from 'react'
+import { useDeferredValue, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useStore } from 'zustand'
+import { Icon } from '@/components/icons'
+import { ItemSearch } from '@/components/notes/note-picker'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { askAbout, writeNote } from '@/lib/documents/asks'
+import type { ObjectEntry } from '@/lib/objects/library'
+import { useClassRegistry } from '@/lib/objects/register'
+import { useEveryObject } from '@/lib/objects/scoped'
 import type { NoteRef } from './document-markup'
 import type { MarkupHost } from './markup-host'
 import { askRange, plainText, proseExcerpt, quoteAt } from './selection'
@@ -89,12 +96,67 @@ function AskForm({ onSend }: { onSend: (question: string) => void }) {
   )
 }
 
-/** The person's own note on the passage: Enter keeps it, Shift+Enter breaks the line. */
-function NoteForm({ onSave }: { onSave: (body: string) => void }) {
+/** Every object in the workspace, searched as the person types. */
+function ObjectSearch({ onPick }: { onPick: (entry: ObjectEntry) => void }) {
+  const { registry } = useClassRegistry()
+  const [query, setQuery] = useState('')
+  const objects = useEveryObject(
+    registry,
+    useDeferredValue(query),
+    'updated',
+    true,
+  )
+  return (
+    <ItemSearch
+      placeholder="Find an object"
+      items={objects.entries}
+      itemKey={(entry) => entry.ref}
+      itemLabel={(entry) => entry.title}
+      ItemIcon={Icon.Link}
+      empty={objects.isPending ? 'Searching…' : 'No objects match.'}
+      query={query}
+      onQueryChange={setQuery}
+      onPick={onPick}
+    />
+  )
+}
+
+/**
+ * The person's own note on the passage: Enter keeps it, Shift+Enter breaks
+ * the line. It may link one object, shown on the note as "↗ Title".
+ */
+function NoteForm({
+  onSave,
+}: {
+  onSave: (body: string, link?: string) => void
+}) {
   const [body, setBody] = useState('')
+  const [link, setLink] = useState<ObjectEntry>()
+  const [linking, setLinking] = useState(false)
   const save = () => {
-    if (body.trim()) onSave(body.trim())
+    if (body.trim()) onSave(body.trim(), link?.ref)
   }
+  if (linking)
+    return (
+      <div className="flex flex-col gap-1.5">
+        <ObjectSearch
+          onPick={(entry) => {
+            setLink(entry)
+            setLinking(false)
+          }}
+        />
+        <div className="flex">
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost"
+            onClick={() => setLinking(false)}
+          >
+            Back
+          </Button>
+        </div>
+      </div>
+    )
   return (
     <form
       onSubmit={(event) => {
@@ -117,7 +179,30 @@ function NoteForm({ onSave }: { onSave: (body: string) => void }) {
           }
         }}
       />
-      <div className="mt-1.5 flex justify-end">
+      <div className="mt-1.5 flex items-center gap-1">
+        {link ? (
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost"
+            aria-label={`Remove the link to ${link.title}`}
+            className="min-w-0"
+            onClick={() => setLink(undefined)}
+          >
+            <span aria-hidden="true">↗</span>
+            <span className="min-w-0 truncate">{link.title}</span>
+          </Button>
+        ) : (
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost"
+            onClick={() => setLinking(true)}
+          >
+            Link an object
+          </Button>
+        )}
+        <span className="flex-1" />
         <Button type="submit" size="xs" disabled={!body.trim()}>
           Add note
         </Button>
@@ -144,7 +229,7 @@ export function AskPopover({
     host.store.getState().view?.focus()
     if (id) onAsked(id)
   }
-  const keep = (body: string) => {
+  const keep = (body: string, link?: string) => {
     const view = host.store.getState().view
     if (!asking || !view) return
     const { doc } = view.state
@@ -154,6 +239,7 @@ export function AskPopover({
       excerpt?.part ?? 'passage',
       quoteAt(doc, asking.from, asking.to),
       body,
+      link,
     )
     host.close()
     view.focus()

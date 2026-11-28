@@ -39,6 +39,8 @@ export type Ask = {
   author?: 'person'
   /** When it was made, ms since the epoch; a person's note says how long ago. */
   at?: number
+  /** The object a person's note links to, as the library names it (`record:type/id`, or a document's id). */
+  link?: string
 }
 
 type DocumentAsks = {

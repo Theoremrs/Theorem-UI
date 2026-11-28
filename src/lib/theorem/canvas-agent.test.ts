@@ -90,7 +90,7 @@ test('a whole unplaced note carries its saved revision as canonical context', as
   expect(source.revision).toEqual({ position: 17, contentDigest: 'digest' })
   await send([source])
   expect(requests.at(-1)?.body).toMatchObject({
-    text: 'Explain',
+    text: 'Explain\n\nThis is the note “Evidence”.',
     contextReferences: [
       {
         location: {
@@ -186,6 +186,9 @@ test('mixed whole notes and passages retain each canonical source and only valid
     noteSource(note({ documentId: 'note-43' }), 'placement-2', 'paragraph'),
   ])
   const body = requests.at(-1)!.body
+  expect(body.text).toBe(
+    'Explain\n\nThis is the note “Evidence” and a passage of the note “Evidence”.',
+  )
   expect(body.contextReferences).toMatchObject([
     { location: { resource: { objectId: 'note-42' }, revision: '17' } },
     { location: { resource: { objectId: 'note-43' }, revision: '17' } },
@@ -215,6 +218,9 @@ test('a record asked about from a collection goes as its record reference, with 
     /* consume the real SDK stream */
   }
   const body = requests.at(-1)!.body
+  expect(body.text).toBe(
+    'Find the evidence behind this.\n\nThis is the benchmark “Run 1”.',
+  )
   expect(body.contextReferences).toEqual([
     {
       location: {

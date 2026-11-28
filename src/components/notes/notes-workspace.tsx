@@ -354,7 +354,7 @@ export function NotesWorkspace({ actions }: { actions?: ReactNode }) {
       useClosedTools.getState().reset()
       return
     }
-    reconcileTools(api, toolsOpen && !empty ? wanted : [])
+    reconcileTools(api, toolsOpen && !empty ? wanted : [], subject?.paneId)
     if (reveal) {
       api.getPanel(`${TOOL}:${reveal}`)?.api.setActive()
       useClosedTools.setState({ reveal: undefined })
@@ -372,18 +372,25 @@ export function NotesWorkspace({ actions }: { actions?: ReactNode }) {
       setGroups(api.groups.length)
       if (api.activePanel && isToolPane(api.activePanel.id)) return
       useNotesWorkspace.setState({ active: api.activePanel?.id })
-      const active = api.activePanel && documentOfPane(api.activePanel.id)
-      if (active && active !== routed.current)
-        void navigate({
-          to: '/notes/$documentId',
-          params: { documentId: active },
-          replace: true,
-        })
+      const shown = api.activePanel && documentOfPane(api.activePanel.id)
+      // The route asked for is the one compared next, before it lands: focus
+      // that passes through another pane and comes back routes back too.
+      const route = (note: string | undefined) => {
+        routed.current = note
+        void navigate(
+          note
+            ? {
+                to: '/notes/$documentId',
+                params: { documentId: note },
+                replace: true,
+              }
+            : { to: '/notes', replace: true },
+        )
+      }
+      if (shown && shown !== routed.current) route(shown)
       // A focused pane that is not a note leaves the route without one, so opening that note again opens it.
-      else if (!active && api.activePanel && routed.current)
-        void navigate({ to: '/notes', replace: true })
-      else if (!documents().length && routed.current)
-        void navigate({ to: '/notes', replace: true })
+      else if (!shown && api.activePanel && routed.current) route(undefined)
+      else if (!documents().length && routed.current) route(undefined)
     }
     const listeners = [
       api.onDidActivePanelChange(sync),

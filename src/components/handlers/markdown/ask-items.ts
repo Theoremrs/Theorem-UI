@@ -1,8 +1,9 @@
 // SOURCING: plain mapping from the ask store's asks to the markup plugin's
 // items (markup.ts), and back from its ranges to quotes (selection.ts).
 //
-// What a note's asks show in it: each ask's passage, the comments and
-// highlights the agent left, and the edits it made, found by their new text.
+// What a note's asks show in it: each ask's passage, the comments,
+// connections and highlights the agent left, and the edits it made, found by
+// their new text. A connection marks its words as a comment does.
 import type { EditorState } from '@milkdown/kit/prose/state'
 import type { Ask } from '@/lib/documents/ask-store'
 import type { Mark, Quote } from '@/lib/documents/marks'
@@ -20,7 +21,7 @@ function markItems(ask: Ask, mark: Mark): MarkupItem[] {
     return [
       {
         id: mark.markId,
-        kind: mark.kind,
+        kind: mark.kind === 'connection' ? 'comment' : mark.kind,
         quote,
         near: ask.id,
         label: mark.body,
@@ -70,6 +71,7 @@ export function markSummary(ask: Ask, found: ReadonlySet<string>) {
   const missing = ask.marks.filter(lost).length
   return [
     count('comment') && plural(count('comment'), 'comment'),
+    count('connection') && plural(count('connection'), 'connection'),
     count('highlight') && plural(count('highlight'), 'highlight'),
     count('edit') && `changed ${plural(count('edit'), 'place')}`,
     missing && `${missing} not found`,

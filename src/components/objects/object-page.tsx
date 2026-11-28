@@ -1,4 +1,4 @@
-// SOURCING: after Craft web's document page (Mobbin fe902442-73f0-4633-bbd6-84b521fe9b9d, f19df619-ca6e-4757-8866-fabe606c16a3: a centred page card on the canvas, a large title, the body under it) drawn from the record's class: the register's field specs decide every row, so one page serves any class, a person's own included; RecordProperties (object-inspector) for the field rows, useRecord and useUpdateRecord (records/queries) for the record itself; MarkdownBlocks (Milkdown Crepe, as a note's page writes) for the page body, with @tanstack/react-pacer's useDebouncer for its saves (as the repo debounces elsewhere), held in the type's body field (the theorem.notes presentation names it), declared through useDeclareObjectType on the first words when the type has none
+// SOURCING: the notes shelf's Style (notes/page-style) for the page's width and text size; after Craft web's document page (Mobbin fe902442-73f0-4633-bbd6-84b521fe9b9d, f19df619-ca6e-4757-8866-fabe606c16a3: a centred page card on the canvas, a large title, the body under it) drawn from the record's class: the register's field specs decide every row, so one page serves any class, a person's own included; RecordProperties (object-inspector) for the field rows, useRecord and useUpdateRecord (records/queries) for the record itself; MarkdownBlocks (Milkdown Crepe, as a note's page writes) for the page body, with @tanstack/react-pacer's useDebouncer for its saves (as the repo debounces elsewhere), held in the type's body field (the theorem.notes presentation names it), declared through useDeclareObjectType on the first words when the type has none
 import { useDebouncer } from '@tanstack/react-pacer'
 import { lazy, Suspense, useRef, useState } from 'react'
 import type { FieldSpec, ObjectType } from '@/components/records/contract'
@@ -18,6 +18,7 @@ import {
   useUpdateRecord,
 } from '@/components/records/queries'
 import { fieldKeyFor, withField } from '@/components/records/schema-edit'
+import { usePageStyle, usePageStyles } from '@/components/notes/page-style'
 import { Textarea } from '@/components/ui/textarea'
 import { describeError } from '@/lib/theorem/client'
 import {
@@ -70,6 +71,9 @@ export function ObjectPage({
     : undefined
   const record = useRecord(type, parsed?.recordId ?? '')
   const inspector = useInspector((s) => s.open) && beside
+  // Style is kept by the object's reference, as a note's is by its id.
+  const style = usePageStyle(objectRef)
+  const chosenWidth = usePageStyles((s) => s.styles[objectRef]?.width)
 
   if (!parsed) return <Status text="This object cannot be opened." />
   if (model.isPending || record.isPending) return <Status text="Loading…" />
@@ -97,16 +101,26 @@ export function ObjectPage({
     (f) =>
       f.key !== titleFrom && (!f.system || filled(entry.record.values[f.key])),
   )
-  const wide = notesExtension(type).layout === 'wide'
+  // A class laid out wide opens wide until the person chooses otherwise.
+  const width =
+    chosenWidth ?? (notesExtension(type).layout === 'wide' ? 'wide' : 'prose')
   const page = pageFieldOf(type)
 
   return (
     <div className="flex h-full min-h-0">
-      <div className="min-w-0 flex-1 overflow-y-auto">
+      <div
+        className="min-w-0 flex-1 overflow-y-auto"
+        data-page-width={width}
+        data-text-size={style.size}
+      >
         <article
           className={cn(
             'mx-auto flex flex-col gap-6 px-10 pt-10 pb-24',
-            wide ? 'max-w-5xl' : 'max-w-3xl',
+            width === 'full'
+              ? 'max-w-none'
+              : width === 'wide'
+                ? 'max-w-5xl'
+                : 'max-w-3xl',
           )}
         >
           <button

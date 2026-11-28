@@ -2,13 +2,16 @@
 // each margin note's height without reflow, margin-layout's stackNotes to
 // keep notes level with their passages, React portals into the markup
 // plugin's inline widgets, zustand's useStore over the editor's markup host,
-// ResizeObserver for the width that decides margin or inline, ui/button.
+// ResizeObserver for the width that decides margin or inline, ui/button;
+// lib/objects useObjectEntry and useOpenObject for the object a note links to,
+// and the notes tools' store to bring Explore forward on it.
 //
 // On the document screen an ask's reply appears where it was asked: beside
 // its passage in the right margin when the panel has room, under the
 // passage's block when it has not. The agent's comments are notes of their
 // own; its highlights and edits mark the text, and its edits are made in the
-// note at once, as one undoable step.
+// note at once, as one undoable step. A connection is a comment that names an
+// object in the person's graph; a person's note may link one too.
 //
 // A Notes page (variant `notes`) draws the same margin as the Paper reference
 // does (docs/plans/notes-redesign/PAPER-REFERENCE-2026-11-28.md, artboard 01):
@@ -19,9 +22,11 @@ import { clearCache, layout, prepare } from '@chenglou/pretext'
 import { Sparkles } from 'lucide-react'
 import type { EditorView } from '@milkdown/kit/prose/view'
 import { useEffect, useLayoutEffect, useMemo, useState } from 'react'
-import type { MouseEvent, ReactNode } from 'react'
+import type { CSSProperties, MouseEvent, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useStore } from 'zustand'
+import { useClosedTools } from '@/components/notes/notes-tools'
+import { useOpenObject } from '@/components/objects/object-actions'
 import { Button } from '@/components/ui/button'
 import { useDocumentAsks } from '@/lib/documents/ask-store'
 import type { Ask } from '@/lib/documents/ask-store'
@@ -37,7 +42,10 @@ import {
   stackNotes,
 } from '@/lib/documents/margin-layout'
 import type { NoteText } from '@/lib/documents/margin-layout'
+import { linkedRef } from '@/lib/documents/marks'
 import type { Mark } from '@/lib/documents/marks'
+import { useObjectEntry } from '@/lib/objects/graph'
+import { useClassRegistry } from '@/lib/objects/register'
 import { replyBlocks } from '@/lib/documents/note-text'
 import { cn } from '@/lib/utils'
 import {
@@ -102,7 +110,8 @@ function useNoteFonts(paper: boolean, frame: HTMLElement | null) {
       .getPropertyValue('--font-sans')
       .trim()
     // A document without a FontFaceSet (a test's DOM) measures at once.
-    void (document.fonts?.ready ?? Promise.resolve()).then(() => {
+    const faces = document.fonts as FontFaceSet | undefined
+    void (faces ? faces.ready : Promise.resolve()).then(() => {
       if (!live) return
       clearCache()
       const face = family || fallback
@@ -158,8 +167,10 @@ function statusLine(ask: Ask, hasReply: boolean) {
 type Note = {
   id: string
   ask: Ask
-  /** A comment's mark, for a note of its own. */
-  comment?: Extract<Mark, { kind: 'comment' }>
+  /** A comment's or a connection's mark, for a note of its own. */
+  comment?: Extract<Mark, { kind: 'comment' | 'connection' }>
+  /** The object the note links to, as the library names it. */
+  link?: string
   text: NoteText
   status?: string
 }
@@ -172,25 +183,43 @@ function notesOf(asks: readonly Ask[], found: ReadonlySet<string>): Note[] {
       id: ask.id,
       ask,
       status,
+      link: ask.link,
       text: {
         question: ask.question || undefined,
         blocks: status ? [...blocks, status] : blocks,
         summary: markSummary(ask, found) || undefined,
+        link: !!ask.link,
         actions: true,
       },
     }
-    const comments = ask.marks.flatMap((mark): Note[] =>
-      mark.kind === 'comment' && found.has(mark.markId)
-        ? [
-            {
-              id: mark.markId,
-              ask,
-              comment: mark,
-              text: { blocks: replyBlocks(mark.body) },
+    const comments = ask.marks.flatMap((mark): Note[] => {
+      if (!found.has(mark.markId)) return []
+      if (mark.kind === 'comment')
+        return [
+          {
+            id: mark.markId,
+            ask,
+            comment: mark,
+            text: { blocks: replyBlocks(mark.body) },
+          },
+        ]
+      if (mark.kind === 'connection')
+        return [
+          {
+            id: mark.markId,
+            ask,
+            comment: mark,
+            link: linkedRef(mark.object),
+            text: {
+              blocks: replyBlocks(mark.body),
+              summary: 'Suggested connection',
+              link: true,
+              actions: true,
             },
-          ]
-        : [],
-    )
+          },
+        ]
+      return []
+    })
     return [note, ...comments]
   })
 }
@@ -246,16 +275,20 @@ function NoteBody({
   file,
   active,
   onActivate,
+  onReply,
 }: {
   note: Note
   view: EditorView
   file: NoteRef
   active: boolean
   onActivate: () => void
+  /** Asks a follow-up on the note's passage, in its conversation; absent where nothing can be asked. */
+  onReply?: (at: { x: number; y: number }) => void
 }) {
   const { ask, comment, text, status } = note
   const { made, showing, running, undo, reapply, retry, dismiss } =
     useNoteActions(ask, view, file)
+  const explore = useExplore()
 
   return (
     <article
@@ -282,7 +315,33 @@ function NoteBody({
           {text.summary}
         </p>
       )}
-      {text.actions && (
+      {note.link && (
+        <NoteLink
+          objectRef={note.link}
+          className="theorem-note-link"
+          style={{ marginTop: NOTE.gapRow, height: NOTE.actions }}
+        />
+      )}
+      {text.actions && comment && note.link && (
+        <div
+          className="theorem-note-actions"
+          style={{ marginTop: NOTE.gapRow, height: NOTE.actions }}
+        >
+          <Button size="xs" variant="ghost" onClick={() => explore(note.link!)}>
+            Explore connection
+          </Button>
+          {onReply && (
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={(event) => onReply(below(event.currentTarget))}
+            >
+              Reply
+            </Button>
+          )}
+        </div>
+      )}
+      {text.actions && !comment && (
         <div
           className="theorem-note-actions"
           style={{ marginTop: NOTE.gapRow, height: NOTE.actions }}
@@ -312,6 +371,15 @@ function NoteBody({
                 Retry
               </Button>
             )}
+          {onReply && ask.status === 'done' && (
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={(event) => onReply(below(event.currentTarget))}
+            >
+              Reply
+            </Button>
+          )}
           <span className="flex-1" />
           <Button size="xs" variant="ghost" onClick={dismiss}>
             Dismiss
@@ -320,6 +388,53 @@ function NoteBody({
       )}
     </article>
   )
+}
+
+/** Opens a connected object beside the page, with Explore following it. */
+function useExplore() {
+  const open = useOpenObject()
+  return (objectRef: string) => {
+    open(objectRef, true)
+    useClosedTools.getState().show('explore')
+  }
+}
+
+/** "↗ Title": the object a note links to, opened beside the page. */
+function NoteLink({
+  objectRef,
+  className,
+  style,
+}: {
+  objectRef: string
+  className: string
+  style: CSSProperties
+}) {
+  const { registry } = useClassRegistry()
+  const { entry, isPending } = useObjectEntry(registry, objectRef)
+  const open = useOpenObject()
+  const title = entry?.title ?? (isPending ? '' : 'Not found')
+  return (
+    <button
+      type="button"
+      className={className}
+      style={style}
+      disabled={!entry}
+      aria-label={entry ? `Open ${entry.title}` : undefined}
+      onClick={(event) => {
+        event.stopPropagation()
+        open(objectRef, true)
+      }}
+    >
+      <span aria-hidden="true">↗</span>
+      <span className="min-w-0 truncate">{title}</span>
+    </button>
+  )
+}
+
+/** The point under the note `button` sits in, where a reply to it opens. */
+function below(button: HTMLElement) {
+  const box = (button.closest('article') ?? button).getBoundingClientRect()
+  return { x: box.left, y: box.bottom }
 }
 
 /** How long ago a person's note was written, as the Paper reference says it. */
@@ -342,6 +457,7 @@ function ago(at: number | undefined) {
 function paperHead(note: Note) {
   if (note.ask.author === 'person')
     return ['Your note', ago(note.ask.at)].filter(Boolean).join(' · ')
+  if (note.comment?.kind === 'connection') return 'Theorem · Connection'
   if (note.comment) return 'Theorem · Comment'
   return `Theorem · ${note.ask.question}`
 }
@@ -353,33 +469,50 @@ function PaperNoteBody({
   file,
   active,
   onActivate,
+  onReply,
 }: {
   note: Note
   view: EditorView
   file: NoteRef
   active: boolean
   onActivate: () => void
+  /** Asks a follow-up on the note's passage, in its conversation; absent where nothing can be asked. */
+  onReply?: (at: { x: number; y: number }) => void
 }) {
   const { ask, text, status } = note
   const person = ask.author === 'person'
   const { made, showing, running, undo, reapply, retry, dismiss } =
     useNoteActions(ask, view, file)
-  const actions: Array<{ label: string; run: () => void }> = person
+  const explore = useExplore()
+  const reply = onReply && {
+    label: 'Reply',
+    run: (button: HTMLElement) => onReply(below(button)),
+  }
+  const actions: Array<{
+    label: string
+    run: (button: HTMLElement) => void
+  }> = person
     ? [{ label: 'Delete', run: dismiss }]
-    : [
-        ...(running
-          ? [{ label: 'Stop', run: () => stopAsk(file.key, ask.id) }]
-          : []),
-        ...(showing.length > 0 ? [{ label: 'Undo changes', run: undo }] : []),
-        ...(!running && made.length > 0 && showing.length === 0
-          ? [{ label: 'Reapply', run: reapply }]
-          : []),
-        ...((ask.status === 'failed' || ask.status === 'stopped') &&
-        file.projectId
-          ? [{ label: 'Retry', run: retry }]
-          : []),
-        { label: 'Dismiss', run: dismiss },
-      ]
+    : note.comment && note.link
+      ? [
+          { label: 'Explore connection', run: () => explore(note.link!) },
+          ...(reply ? [reply] : []),
+        ]
+      : [
+          ...(running
+            ? [{ label: 'Stop', run: () => stopAsk(file.key, ask.id) }]
+            : []),
+          ...(showing.length > 0 ? [{ label: 'Undo changes', run: undo }] : []),
+          ...(!running && made.length > 0 && showing.length === 0
+            ? [{ label: 'Reapply', run: reapply }]
+            : []),
+          ...((ask.status === 'failed' || ask.status === 'stopped') &&
+          file.projectId
+            ? [{ label: 'Retry', run: retry }]
+            : []),
+          ...(reply && ask.status === 'done' ? [reply] : []),
+          { label: 'Dismiss', run: dismiss },
+        ]
   return (
     <article
       data-note={note.id}
@@ -412,6 +545,13 @@ function PaperNoteBody({
           ))}
         </div>
       )}
+      {note.link && (
+        <NoteLink
+          objectRef={note.link}
+          className="notes-margin-note-link"
+          style={{ height: PAPER_NOTE.actions }}
+        />
+      )}
       {text.summary && <p className="notes-margin-note-kind">{text.summary}</p>}
       {text.actions && (
         <div
@@ -424,7 +564,7 @@ function PaperNoteBody({
               type="button"
               onClick={(event) => {
                 event.stopPropagation()
-                action.run()
+                action.run(event.currentTarget)
               }}
             >
               {action.label}
@@ -587,6 +727,17 @@ export function DocumentMarkup({
     const current = host.store.getState().view
     if (current) host.ask(current, undefined, undefined, 'note')
   }
+  // A reply is the next turn of the note's conversation, about the same passage.
+  const replyTo =
+    readOnly || !file.projectId
+      ? undefined
+      : (id: string) => (at: { x: number; y: number }) => {
+          const current = host.store.getState().view
+          const range =
+            current && markupKey.getState(current.state)?.ranges.get(id)
+          if (range)
+            host.open({ from: range.from, to: range.to, at, mode: 'ask' })
+        }
   // Notes' right-click belongs to the shared context menu (W06), which
   // carries Add a note; the document screen keeps its own.
   const editor = paper ? (
@@ -662,6 +813,7 @@ export function DocumentMarkup({
                         file={file}
                         active={active === note.id}
                         onActivate={() => activate(note.id)}
+                        onReply={replyTo?.(note.id)}
                       />
                     </div>
                   ))}
@@ -675,6 +827,7 @@ export function DocumentMarkup({
                   file={file}
                   active={active === note.id}
                   onActivate={() => activate(note.id)}
+                  onReply={replyTo?.(note.id)}
                 />,
                 host.element(note.id),
                 note.id,

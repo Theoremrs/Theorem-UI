@@ -281,6 +281,7 @@ export function useBlockPickers<TAt = undefined>({
                 id: item.artifactId ?? item.outputId,
                 title: item.title,
                 threadId: item.threadId,
+                documentId: item.documentId,
               }),
             })
           }

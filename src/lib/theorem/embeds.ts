@@ -22,6 +22,12 @@ export type EmbedRef = {
   /** The conversation an artifact belongs to, which is where it opens. */
   threadId?: string
   /**
+   * The saved document an artifact is kept in. A note runs its head in place,
+   * as Notes and the conversation do; without it the block opens the
+   * conversation.
+   */
+  documentId?: string
+  /**
    * A typed block's own identity, written when the block is made and kept
    * when it moves. Two blocks showing one target keep two identities.
    */
@@ -32,7 +38,7 @@ export type EmbedRef = {
   settings?: Record<string, unknown>
 }
 
-const STRINGS = ['title', 'mime', 'sha256', 'threadId'] as const
+const STRINGS = ['title', 'mime', 'sha256', 'threadId', 'documentId'] as const
 
 export function parseEmbed(content: string): EmbedRef | undefined {
   try {

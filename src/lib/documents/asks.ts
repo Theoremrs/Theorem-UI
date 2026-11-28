@@ -311,6 +311,8 @@ export function writeNote(
   part: string,
   passage: Quote,
   body: string,
+  /** An object the note links to, as the library names it. */
+  link?: string,
 ): string {
   const id = crypto.randomUUID()
   store().add(key, {
@@ -324,6 +326,7 @@ export function writeNote(
     status: 'done',
     author: 'person',
     at: Date.now(),
+    ...(link && { link }),
   })
   return id
 }

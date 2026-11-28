@@ -168,6 +168,28 @@ export type CanvasRunUpdate = {
   failed: boolean
 }
 
+const AND = new Intl.ListFormat('en', { type: 'conjunction' })
+
+/**
+ * What "this" is, in words the message carries: the references give the model
+ * the things themselves, and a prompt that says only "this" leaves it reading
+ * the conversation for a subject.
+ */
+export function subjectOf(
+  sources: readonly CanvasSource[],
+  records: readonly RecordSource[],
+) {
+  const names = [
+    ...sources.map((s) =>
+      s.selection
+        ? `a passage of the note “${s.title}”`
+        : `the note “${s.title}”`,
+    ),
+    ...records.map((r) => `the ${r.objectType.toLowerCase()} “${r.title}”`),
+  ]
+  return names.length ? `This is ${AND.format(names)}.` : undefined
+}
+
 /** Start a conversation for one canvas request and stream its answer. */
 export async function* askOnCanvas({
   projectId,
@@ -193,13 +215,14 @@ export async function* askOnCanvas({
     theorem().chat.threads.create({ projectId, title, ...headers }),
   )
   const spaceContext = spaceContextFor(spaceId, sources)
+  const subject = subjectOf(sources, records)
   const turn = await mutate((headers) =>
     theorem().chat.messages.send({
       ...headers,
       'If-Match': String(thread.revision),
       threadId: thread.threadId,
       branchId: thread.selectedBranchId,
-      text: prompt,
+      text: subject ? `${prompt}\n\n${subject}` : prompt,
       ...(contextReferences.length
         ? {
             contextReferences:

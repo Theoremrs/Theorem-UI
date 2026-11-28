@@ -35,7 +35,7 @@ export const DEFAULT_NOTES_TOOLS: readonly NotesTool[] = [
     id: 'style',
     label: 'Style',
     order: 30,
-    applies: isPage,
+    applies: isWritable,
     component: ({ subject }) => <StyleTab documentId={subject.key} />,
   },
   {

@@ -213,8 +213,19 @@ function ComposerBody({
   const crumb = useCanvasView((s) => s.trail.at(-1))
   const spaceId = crumb?.spaceId ?? spaceIdFor(projectId)
 
-  // Closing the composer stops a run that is still streaming.
-  useEffect(() => () => abort.current?.abort(), [])
+  // Closing the composer stops a run that is still streaming. The stop waits a
+  // microtask, so StrictMode's mount, cleanup, mount in development does not
+  // stop the run the menu item just started.
+  const mounted = useRef(false)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      queueMicrotask(() => {
+        if (!mounted.current) abort.current?.abort()
+      })
+    }
+  }, [])
 
   const records = request.records ?? []
   const place =

@@ -101,12 +101,29 @@ const TOOLS_WIDTH = 498
  * Makes the workspace's tools group show exactly `wanted`: the group is added
  * at the right edge when it has no panel, a missing tool is added inside it
  * without taking focus, and a tool no longer wanted is removed. Nothing else
- * in the dock is touched.
+ * in the dock is touched, except that closing tools that held focus gives it
+ * back to `subject`, the pane they follow.
  */
-export function reconcileTools(api: DockviewApi, wanted: readonly NotesTool[]) {
+export function reconcileTools(
+  api: DockviewApi,
+  wanted: readonly NotesTool[],
+  subject?: string,
+) {
   const shown = api.panels.filter((panel) => isToolPane(panel.id))
   const want = new Set(wanted.map((tool) => toolPaneId(tool.id)))
-  for (const panel of shown) if (!want.has(panel.id)) api.removePanel(panel)
+  const leaving = shown.filter((panel) => !want.has(panel.id))
+  const before = api.activePanel?.id
+  for (const panel of leaving) api.removePanel(panel)
+  // Removing a panel makes its group active, and removing that emptied group
+  // gives focus to the first group (dockview-core's doRemoveGroup). Focus
+  // goes back where it was; from a tool that left, to `subject`, the pane the
+  // tools follow.
+  const back =
+    before === undefined || leaving.some((panel) => panel.id === before)
+      ? subject
+      : before
+  if (leaving.length && back && api.activePanel?.id !== back)
+    api.getPanel(back)?.api.setActive()
   let group = api.panels.find((panel) => isToolPane(panel.id))?.group
   for (const tool of wanted) {
     const id = toolPaneId(tool.id)

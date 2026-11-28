@@ -1,7 +1,9 @@
-// SOURCING: after Craft web's collection field editor (Mobbin ebf78810-7a01-4f15-a3af-3051010ed5cd: Add Field with a name and type, Hide and Order Fields, Edit Field) and Capacities' object type settings (icon, colour, properties); FieldDialog (records/field-form, the register's own field form) for adding and editing a property; field-form Segmented for the advanced choices; schema-edit newObjectType and toInput, and evolution.ts for what a change would do to existing objects; useAskTheorem (index/navigation) for describing a class in words, which reaches the same declareSchema through the agent
+// SOURCING: after Craft web's collection field editor (Mobbin ebf78810-7a01-4f15-a3af-3051010ed5cd: Add Field with a name and type, Hide and Order Fields, Edit Field) and Capacities' object type settings (icon, colour, properties); FieldDialog (records/field-form, the register's own field form) for adding and editing a property; field-form Segmented for the advanced choices; schema-edit newObjectType and toInput, the CRM's contextPolicy (crm/model) for whether Theorem may read a class's objects, as the CRM table sets it, and evolution.ts for what a change would do to existing objects; useAskTheorem (index/navigation) for describing a class in words, which reaches the same declareSchema through the agent
 import { useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Icon } from '@/components/icons'
+import { CONTEXT_EXTENSION, contextPolicy } from '@/components/crm/model'
+import type { ContextPolicy } from '@/components/crm/model'
 import { useAskTheorem } from '@/components/index/navigation'
 import { SchemaConflictError } from '@/components/records/api'
 import type {
@@ -60,6 +62,8 @@ type Draft = {
   /** The actions its objects offer (`theorem.operations`). */
   operations: OperationBinding[]
   board: NotesExtension['board']
+  /** Whether Theorem may read its objects when it answers (`theorem.context`). */
+  assistance: ContextPolicy['assistance']
 }
 
 const NEW_FIELDS = newObjectType({
@@ -89,6 +93,11 @@ const draftOf = (type: ObjectType | undefined): Draft => {
     cardFields: ext.cardFields,
     operations: type ? operationsOf(type) : [],
     board: ext.board,
+    // A class the person makes is theirs for Theorem to read; one declared
+    // without a setting is left out, as the server leaves it out.
+    assistance: type
+      ? (contextPolicy(type).policy?.assistance ?? 'excluded')
+      : 'available',
   }
 }
 
@@ -135,6 +144,20 @@ function inputOf(
       key,
       draft.fields.some((f) => f.key === key) ? draft.hints[key] : undefined,
     )
+  // A setting this version cannot read is kept as it is, never overwritten;
+  // an unchanged one is not written.
+  const context = base ? contextPolicy(base) : undefined
+  if (
+    context?.state !== 'unreadable' &&
+    draft.assistance !== (context?.policy?.assistance ?? (base && 'excluded'))
+  )
+    extensions = {
+      ...extensions,
+      [CONTEXT_EXTENSION]: {
+        ...(context?.policy ?? { version: 1 }),
+        assistance: draft.assistance,
+      },
+    }
   return {
     ...start,
     label_singular: singular || start.label_singular,
@@ -267,11 +290,11 @@ export function ClassEditor({
     ...input,
   }
   const editField = (
-    field: FieldSpec,
+    edited: FieldSpec,
     hint: DisplayHint | undefined,
     previous?: string,
   ) => {
-    const spec = base ? field : toSelf([field], workingId, SELF)[0]!
+    const spec = base ? edited : toSelf([edited], workingId, SELF)[0]!
     setDraft((d) => ({
       ...d,
       fields: previous
@@ -575,6 +598,19 @@ export function ClassEditor({
                   ]}
                 />
               </Labeled>
+              {(!type || contextPolicy(type).state !== 'unreadable') && (
+                <Labeled label="When Theorem answers">
+                  <Segmented
+                    label="When Theorem answers"
+                    value={draft.assistance}
+                    onChange={(assistance) => set({ assistance })}
+                    options={[
+                      { value: 'available', label: 'Use its objects' },
+                      { value: 'excluded', label: 'Leave them out' },
+                    ]}
+                  />
+                </Labeled>
+              )}
               <Labeled label="Page layout">
                 <Segmented
                   label="Page layout"

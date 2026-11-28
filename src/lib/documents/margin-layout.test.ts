@@ -148,6 +148,18 @@ test('a Paper note is its head, its paragraphs, its kind line and its actions, 1
       PAPER_NOTE.gap +
       PAPER_NOTE.actions,
   )
+  // A link to an object is one more 16px row, 10 below the text.
+  expect(
+    paperNoteHeight({ blocks: ['ab'], link: true, actions: true }, measure),
+  ).toBe(
+    box +
+      PAPER_NOTE.gap +
+      42 +
+      PAPER_NOTE.gap +
+      PAPER_NOTE.actions +
+      PAPER_NOTE.gap +
+      PAPER_NOTE.actions,
+  )
   // The text wraps inside the rule and the padding either side: 382 is 352.
   expect(paperTextWidth(PAPER_NOTE.width)).toBe(352)
 })

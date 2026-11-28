@@ -342,10 +342,10 @@
   --notes-shadow-two: 0 2px 12px #302a2110;
   --notes-pane-radius: 12px;
   --notes-pane: var(--notes-paper);
-  --font-notes-display: 'Manrope Variable', 'Manrope', ui-sans-serif, system-ui,
-    sans-serif;
-  --font-notes-body: 'Inter Variable', 'Inter', ui-sans-serif, system-ui,
-    sans-serif;
+  --font-notes-display:
+    'Manrope Variable', 'Manrope', ui-sans-serif, system-ui, sans-serif;
+  --font-notes-body:
+    'Inter Variable', 'Inter', ui-sans-serif, system-ui, sans-serif;
   --dv-tabs-and-actions-container-height: 48px;
 }
 /* Dockview colours a tab by group and visibility; in Notes the tab showing
@@ -448,7 +448,11 @@
    until it folds back. */
 [data-notes-nav] {
   --notes-nav-active: #e4e1dc;
-  --notes-nav-hover: color-mix(in oklab, var(--notes-nav-active) 55%, var(--notes-ground));
+  --notes-nav-hover: color-mix(
+    in oklab,
+    var(--notes-nav-active) 55%,
+    var(--notes-ground)
+  );
 }
 .dark [data-notes-nav] {
   --notes-nav-active: color-mix(in oklab, var(--ink) 10%, var(--notes-ground));
@@ -538,7 +542,8 @@
    hover and when focus is inside, always on a screen without hover. A toolbar
    that needs the person (data-attention) stays in the flow and in view. */
 [data-slot='inline-artifact'][data-layout='inline'] > [data-host-actions],
-[data-slot='inline-artifact'][data-layout='inline'] [data-slot='app-toolbar']:not([data-attention]) {
+[data-slot='inline-artifact'][data-layout='inline']
+  [data-slot='app-toolbar']:not([data-attention]) {
   position: absolute;
   top: 8px;
   z-index: 2;
@@ -551,23 +556,31 @@
 [data-slot='inline-artifact'][data-layout='inline'] > [data-host-actions] {
   right: 8px;
 }
-[data-slot='inline-artifact'][data-layout='inline'] [data-slot='app-toolbar']:not([data-attention]) {
+[data-slot='inline-artifact'][data-layout='inline']
+  [data-slot='app-toolbar']:not([data-attention]) {
   right: 120px;
   flex-wrap: nowrap;
   white-space: nowrap;
 }
-[data-slot='inline-artifact'][data-layout='inline'] [data-slot='app-toolbar'][data-attention] {
+[data-slot='inline-artifact'][data-layout='inline']
+  [data-slot='app-toolbar'][data-attention] {
   padding-right: 120px;
 }
 @media (hover: hover) {
-  [data-slot='inline-artifact'][data-layout='inline']:not(:hover):not(:focus-within) > [data-host-actions],
-  [data-slot='inline-artifact'][data-layout='inline']:not(:hover):not(:focus-within)
+  [data-slot='inline-artifact'][data-layout='inline']:not(:hover):not(
+      :focus-within
+    )
+    > [data-host-actions],
+  [data-slot='inline-artifact'][data-layout='inline']:not(:hover):not(
+      :focus-within
+    )
     [data-slot='app-toolbar']:not([data-attention]) {
     opacity: 0;
   }
 }
 @container artifact (width < 640px) {
-  [data-slot='inline-artifact'][data-layout='inline'] [data-slot='app-toolbar']:not([data-attention]) {
+  [data-slot='inline-artifact'][data-layout='inline']
+    [data-slot='app-toolbar']:not([data-attention]) {
     right: 8px;
     top: 56px;
   }
@@ -2355,12 +2368,23 @@
   width: 16px;
   height: 16px;
 }
-.theorem-note .milkdown .milkdown-slash-menu .menu-groups .menu-group li > span {
+.theorem-note
+  .milkdown
+  .milkdown-slash-menu
+  .menu-groups
+  .menu-group
+  li
+  > span {
   font-size: 13px;
   font-weight: 500;
   line-height: 16px;
 }
-.theorem-note .milkdown .milkdown-slash-menu .menu-groups .menu-group + .menu-group::before {
+.theorem-note
+  .milkdown
+  .milkdown-slash-menu
+  .menu-groups
+  .menu-group
+  + .menu-group::before {
   margin: 4px 8px;
 }
 .theorem-note .milkdown .milkdown-toolbar {
@@ -2407,7 +2431,12 @@
   --crepe-shadow-1: var(--notes-shadow-two);
   --crepe-shadow-2: 0 0 0 1px #302a210d, var(--notes-shadow-one);
 }
-[data-notes-workspace] .theorem-note .milkdown .milkdown-toolbar .toolbar-item:not(.active) svg {
+[data-notes-workspace]
+  .theorem-note
+  .milkdown
+  .milkdown-toolbar
+  .toolbar-item:not(.active)
+  svg {
   color: var(--notes-muted);
   fill: var(--notes-muted);
 }
@@ -2457,10 +2486,11 @@
 [data-page-width='full'] .theorem-note.note-page .milkdown .ProseMirror {
   max-width: none;
 }
-[data-text-size='small'] .theorem-note {
+/* On .milkdown itself, where `.theorem-note .milkdown` sets the default. */
+[data-text-size='small'] .theorem-note .milkdown {
   --crepe-base-font-size: 15px;
 }
-[data-text-size='large'] .theorem-note {
+[data-text-size='large'] .theorem-note .milkdown {
   --crepe-base-font-size: 18px;
 }
 /* The rows around a page's prose (page-context.tsx) keep its column: the
@@ -2596,7 +2626,11 @@
   color: var(--notes-body);
   font-family: var(--font-notes-body);
 }
-[data-notes-workspace] .theorem-note.note-page .milkdown .ProseMirror h1:not(.theorem-block *) {
+[data-notes-workspace]
+  .theorem-note.note-page
+  .milkdown
+  .ProseMirror
+  h1:not(.theorem-block *) {
   color: var(--notes-ink);
   font-family: var(--font-notes-display);
   font-size: 2.375em;
@@ -2613,7 +2647,11 @@
   font-size: 2em;
   line-height: 1.1875;
 }
-[data-notes-workspace] .theorem-note.note-page .milkdown .ProseMirror h2:not(.theorem-block *) {
+[data-notes-workspace]
+  .theorem-note.note-page
+  .milkdown
+  .ProseMirror
+  h2:not(.theorem-block *) {
   padding-top: 8px;
   color: var(--notes-strong);
   font-family: var(--font-notes-display);
@@ -3134,6 +3172,19 @@
 .theorem-margin-note .theorem-note-summary {
   color: var(--ink-muted);
 }
+.theorem-margin-note .theorem-note-link {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--link);
+  font-size: 12px;
+  line-height: 16px;
+}
+.theorem-margin-note .theorem-note-link:disabled {
+  color: var(--ink-faint);
+}
 .theorem-margin-note .theorem-note-actions {
   display: flex;
   align-items: center;
@@ -3267,6 +3318,29 @@
 .notes-margin-note .notes-margin-note-kind {
   color: var(--note-ink);
   font: 400 11px / 14px var(--font-notes-body);
+}
+/* "↗ Social infrastructure": the object a note links to, one line. */
+.theorem-note .notes-margin-note .notes-margin-note-link,
+.notes-margin-note .notes-margin-note-link {
+  display: flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  border-radius: 3px;
+  color: var(--note-ink);
+  font: 650 12px / 16px var(--font-notes-display);
+}
+.notes-margin-note-link:enabled:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.notes-margin-note-link:focus-visible {
+  outline: 2px solid var(--focus);
+}
+.notes-margin-note-link:disabled {
+  color: var(--notes-quiet);
 }
 .notes-margin-note-actions {
   display: flex;

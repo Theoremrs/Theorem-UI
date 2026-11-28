@@ -99,6 +99,21 @@ const noteIcon = iconMarkup(MessageSquarePlus)
 /** Paper's mark for Theorem's own work, as Explore's Ask Theorem draws it. */
 const agentIcon = iconMarkup(Sparkles)
 
+/**
+ * Runs `open` once the press that started it ends. Crepe runs toolbar items on
+ * pointerdown, so a popover opened there would read the click that follows as
+ * a press outside it and close at once.
+ */
+function afterPress(open: () => void) {
+  const done = new AbortController()
+  const run = () => {
+    done.abort()
+    setTimeout(open)
+  }
+  for (const type of ['pointerup', 'pointercancel'])
+    window.addEventListener(type, run, { capture: true, signal: done.signal })
+}
+
 /** The marginalia of a page, kept by its document. */
 export const pageNotesKey = (documentId: string) => `notes:${documentId}`
 
@@ -170,7 +185,7 @@ function CrepeEditor({
     onChange,
     build: (root, editor) => {
       // Made once the editor is; the menu and drops reach it when they run.
-      let tools: NoteTools | undefined
+      const made: { tools?: NoteTools } = {}
       const crepe = new Crepe({
         root,
         defaultValue: editor.markdown,
@@ -202,20 +217,20 @@ function CrepeEditor({
                   active: () => false,
                   onRun: (ctx) => {
                     editor.flush()
-                    host.ask(ctx.get(editorViewCtx))
+                    const view = ctx.get(editorViewCtx)
+                    afterPress(() => host.ask(view))
                   },
                 })
                 group.addItem('note', {
                   label: 'Add a note',
                   icon: noteIcon,
                   active: () => false,
-                  onRun: (ctx) =>
-                    host.ask(
-                      ctx.get(editorViewCtx),
-                      undefined,
-                      undefined,
-                      'note',
-                    ),
+                  onRun: (ctx) => {
+                    const view = ctx.get(editorViewCtx)
+                    afterPress(() =>
+                      host.ask(view, undefined, undefined, 'note'),
+                    )
+                  },
                 })
               },
             },
@@ -227,7 +242,11 @@ function CrepeEditor({
             // or removed, so a block installed while the note is open is offered.
             buildMenu: (builder) => {
               const group = builder.addGroup('theorem', 'Insert')
-              for (const block of blocksFor(installed.value, 'page', tools))
+              for (const block of blocksFor(
+                installed.value,
+                'page',
+                made.tools,
+              ))
                 group.addItem(block.id, {
                   label: block.label,
                   icon: iconMarkup(block.icon),
@@ -235,7 +254,7 @@ function CrepeEditor({
                     ctx
                       .get(commandsCtx)
                       .call(clearTextInCurrentBlockCommand.key)
-                    if (tools) insertBlock('', block.id, tools)
+                    if (made.tools) insertBlock('', block.id, made.tools)
                   },
                 })
               if (callbacks.current.onAsk)
@@ -263,7 +282,7 @@ function CrepeEditor({
         .use(theoremBlockView)
         .use(
           blockDrop((id, coords) => {
-            if (tools?.placeAt(coords)) insertBlock('', id, tools)
+            if (made.tools?.placeAt(coords)) insertBlock('', id, made.tools)
           }),
         )
       if (host)
@@ -293,13 +312,14 @@ function CrepeEditor({
             view.focus()
           }),
         )
-      tools = createNoteTools({
+      const tools = createNoteTools({
         crepe,
         root,
         upload,
         onImage,
         request: (request) => callbacks.current.onRequest(request),
       })
+      made.tools = tools
       // What a picker picks lands as blocks at the cursor.
       onInsertReady(tools.insertMarkdown)
       onFlushReady(editor.flush)

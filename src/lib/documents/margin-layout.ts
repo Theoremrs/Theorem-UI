@@ -69,12 +69,14 @@ export type NoteText = {
   blocks: readonly string[]
   /** What the agent marked, in a line that wraps like the rest. */
   summary?: string
+  /** A one-line link to the object the note names. */
+  link?: boolean
   actions?: boolean
 }
 
 /**
  * A note's height: its text as `measure` lays it out (pretext, at
- * NOTE_TEXT_WIDTH), and its actions row.
+ * NOTE_TEXT_WIDTH), and its one-line link and actions rows.
  */
 export function noteHeight(
   note: NoteText,
@@ -90,6 +92,7 @@ export function noteHeight(
     (note.question ? measure(note.question, true) + NOTE.gapQuestion : 0) +
     body +
     (note.summary ? NOTE.gapRow + measure(note.summary, false) : 0) +
+    (note.link ? NOTE.gapRow + NOTE.actions : 0) +
     (note.actions ? NOTE.gapRow + NOTE.actions : 0)
   )
 }
@@ -123,7 +126,8 @@ export const paperTextWidth = (width: number) =>
 
 /**
  * A Paper note's height: its one-line head, its text and its kind line as
- * `measure` lays them out (pretext, at paperTextWidth), and its actions row.
+ * `measure` lays them out (pretext, at paperTextWidth), and its one-line link
+ * and actions rows.
  */
 export function paperNoteHeight(
   note: Omit<NoteText, 'question'>,
@@ -138,6 +142,7 @@ export function paperNoteHeight(
     2 * PAPER_NOTE.padBlock +
     PAPER_NOTE.head +
     (note.blocks.length ? PAPER_NOTE.gap + body : 0) +
+    (note.link ? PAPER_NOTE.gap + PAPER_NOTE.actions : 0) +
     (note.summary ? PAPER_NOTE.gap + measure(note.summary, 'small') : 0) +
     (note.actions ? PAPER_NOTE.gap + PAPER_NOTE.actions : 0)
   )

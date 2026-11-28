@@ -72,6 +72,8 @@ export function createMarkupHost() {
       })
       return true
     },
+    /** Opens the ask popover on a known part of the note, as a reply to a note on it. */
+    open: (target: AskTarget) => store.setState({ asking: target }),
     close: () => store.setState({ asking: undefined }),
   }
 }
