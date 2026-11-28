@@ -1037,6 +1037,7 @@ export class TerminalSession {
     // Connectivity first, and only when the update states it: an update without `state` changes none.
     const stated = readConnectivity(data)
     if (stated) this.connect(stated)
+    if ('agent_input' in data && !('program_report' in data)) return
     const update = parseProgramReport(data.program_report)
     // An update with no report clears what was held; the host then says nothing, which is `unavailable`, not any word.
     if (replaces(this.current.programReport, update)) this.report(update)
@@ -1056,8 +1057,6 @@ export class TerminalSession {
       return
     }
     if (event.kind === 'terminal.updated') {
-      if ('agent_input' in event.data && !('program_report' in event.data))
-        return
       this.onUpdated(event.data)
       return
     }
