@@ -337,3 +337,25 @@ checks remain open. The Sprite backend build initially failed on Rust 2024
 syntax in an edition 2021 crate. Backend commit `c6484e3a50` corrects the
 syntax. The retry on `theorem-ide-host-build` stalled in the Sprite's ext4
 filesystem before producing the authenticated test or server executable.
+
+## 13. Fresh Sprite acceptance run, 2026-11-28
+
+The isolated `theorem-activity-acceptance-20261128` Sprite staged backend
+`c6484e3a50` and UI `4deb9eba` from verified archives. Rust 1.100.0 built the
+PTY host on Linux and all four `environment_http` tests passed. Chromium
+156.0.8078.4 launched successfully. Herdr 0.1.17 and PDFium 7897 matched
+their pinned checksums.
+
+The long-running build made substantially more progress with a foreground
+Sprite session attached. The build retry included the ALSA development files
+required by the product server's audio dependency. This run uses the product
+server, UI, and Herdr host with a test OpenID issuer and scripted model.
+
+The server library compiled. Linking the executable stalled in kernel
+filesystem reads on the Sprite. After 85 minutes the primary linker had read
+15.5 GB and written no executable. LLD, using the same Rust objects, reached
+the same filesystem wait. Its termination signal remained pending in the
+kernel. The primary link and signed-in runner were preserved under
+`/home/sprite/activity-acceptance` on the Sprite. The signed-in inventory and
+claim relay scenarios did not run. The authenticated server library tests
+also remain pending.
