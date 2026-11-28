@@ -69,6 +69,7 @@ fn session_named(name: &str, backend: TerminalBackend, profile: &str) -> Termina
         host: Some("devbox".into()),
         program: Some(1),
         state: TerminalSessionState::Running,
+        agent_input: None,
         reason: None,
         next_step: None,
         modes: None,
@@ -414,6 +415,7 @@ fn kinds(fx: &[Effect]) -> Vec<&'static str> {
             EffectBody::TerminalOpen(_) => "open",
             EffectBody::TerminalAttach(_) => "attach",
             EffectBody::TerminalInput(_) => "input",
+            EffectBody::TerminalAgentInput(_) => "agent input",
             EffectBody::TerminalInputBytes(_) => "bytes",
             EffectBody::TerminalAbandonOpen(_) => "abandon",
             EffectBody::TerminalResize(_) => "resize",
@@ -428,6 +430,7 @@ fn kinds(fx: &[Effect]) -> Vec<&'static str> {
 fn inputs(fx: &[Effect]) -> Vec<(String, String, u64)> {
     fx.iter()
         .filter_map(|e| match &e.body {
+            EffectBody::TerminalAgentInput(i) => Some((i.bytes.clone(), i.input_id.clone(), i.epoch)),
             EffectBody::TerminalInput(i) => Some((
                 i.bytes.clone(),
                 i.input_id.clone(),
@@ -3842,11 +3845,21 @@ fn agent() -> Actor {
     }
 }
 
-/// Take the input claim for run `run-7` on `panel`, as an agent must before it types.
+fn grant_payload() -> CompletionPayload {
+    CompletionPayload::TerminalAgentGrant(theorem_workbench_core::completion::TerminalAgentGrant {
+        control_id: "host-fence".into(),
+    })
+}
+
+/// The run can write once the host's grant has arrived.
 fn claim(m: &mut Model, panel: &str) {
     let (outcome, fx) = act(m, "code.claim", Some(panel), None);
     assert!(matches!(outcome, AgentOutcome::Accepted { .. }), "{outcome:?}");
-    assert!(fx.is_empty(), "a claim emits nothing: {fx:?}");
+    assert!(matches!(fx.as_slice(), [Effect { body: EffectBody::TerminalAgentControl(_), .. }]));
+    let request = &fx[0];
+    let completion = Completion::new(request.id, request.resource.clone(), Outcome::Accepted)
+        .with_payload(grant_payload());
+    update(m, Msg::Completion(completion));
 }
 
 fn coding_profile(available: bool) -> TerminalProfileInfo {
@@ -3960,7 +3973,7 @@ fn code_send_pastes_then_presses_enter_and_code_stop_sends_ctrl_c() {
         "{outcome:?}"
     );
     let sent: Vec<String> = inputs(&fx).into_iter().map(|i| i.0).collect();
-    assert_eq!(sent, vec!["run the tests".to_owned(), "\r".to_owned()]);
+    assert_eq!(sent, vec!["run the tests\r".to_owned()]);
     assert!(fx.iter().all(|e| e.actor == agent()));
 
     // Once the program asks for bracketed paste, the words go bracketed.
@@ -3969,7 +3982,7 @@ fn code_send_pastes_then_presses_enter_and_code_stop_sends_ctrl_c() {
     let sent: Vec<String> = inputs(&fx).into_iter().map(|i| i.0).collect();
     assert_eq!(
         sent,
-        vec!["\x1b[200~y\x1b[201~".to_owned(), "\r".to_owned()]
+        vec!["\x1b[200~y\x1b[201~\r".to_owned()]
     );
 
     let (outcome, fx) = act(&mut r.m, "code.stop", Some(&id), None);
@@ -3979,7 +3992,7 @@ fn code_send_pastes_then_presses_enter_and_code_stop_sends_ctrl_c() {
     );
     assert_eq!(
         kinds(&fx),
-        vec!["input"],
+        vec!["agent input"],
         "Ctrl-C, never the end of the process"
     );
     assert_eq!(inputs(&fx)[0].0, "\x03");
@@ -4059,7 +4072,7 @@ fn code_send_steers_an_adopted_coding_session_the_host_names() {
         "{outcome:?}"
     );
     let sent: Vec<String> = inputs(&fx).into_iter().map(|i| i.0).collect();
-    assert_eq!(sent, vec!["run the tests".to_owned(), "\r".to_owned()]);
+    assert_eq!(sent, vec!["run the tests\r".to_owned()]);
     assert!(fx.iter().all(|e| e.actor == agent()));
 }
 
@@ -4081,7 +4094,7 @@ fn code_send_and_stop_follow_a_coding_program_started_inside_an_existing_shell()
     assert!(matches!(outcome, AgentOutcome::Accepted { .. }), "{outcome:?}");
     assert_eq!(
         inputs(&effects).into_iter().map(|input| input.0).collect::<Vec<_>>(),
-        vec!["run the tests".to_owned(), "\r".to_owned()]
+        vec!["run the tests\r".to_owned()]
     );
     let (outcome, effects) = act(&mut r.m, "code.stop", Some(&id), None);
     assert!(matches!(outcome, AgentOutcome::Accepted { .. }), "{outcome:?}");
@@ -4204,58 +4217,42 @@ fn an_agent_types_nothing_into_a_terminal_without_a_claim() {
 }
 
 #[test]
-fn one_agent_holds_the_claim_at_a_time_until_it_releases() {
+fn a_claim_request_needs_the_hosts_acknowledgement_before_input() {
     let mut r = coding_rig();
     let id = r.id.as_str().to_owned();
-    claim(&mut r.m, &id);
-    claim(&mut r.m, &id);
-    let (outcome, _) = act_as(&mut r.m, "run-9", "code.claim", Some(&id), None);
-    refused_with(&outcome, "run-7 holds");
-    let (outcome, fx) = act_as(
-        &mut r.m,
-        "run-9",
-        "code.send",
-        Some(&id),
-        Some(r#"{"input":"ls"}"#),
-    );
+    let (_, requested) = act(&mut r.m, "code.claim", Some(&id), None);
+    let (outcome, fx) = act(&mut r.m, "code.stop", Some(&id), None);
     assert!(fx.is_empty(), "{fx:?}");
-    refused_with(&outcome, "run-7 holds");
-
-    let (outcome, _) = act(&mut r.m, "code.release", Some(&id), None);
-    assert!(matches!(outcome, AgentOutcome::Accepted { .. }), "{outcome:?}");
-    let (outcome, _) = act_as(&mut r.m, "run-9", "code.claim", Some(&id), None);
-    assert!(matches!(outcome, AgentOutcome::Accepted { .. }), "{outcome:?}");
+    refused_with(&outcome, "holds no input claim");
+    r.answer(&requested[0], Outcome::Accepted, Some(grant_payload()));
+    let (other, effects) = act_as(&mut r.m, "another-run", "code.stop", Some(&id), None);
+    assert!(effects.is_empty());
+    refused_with(&other, "holds no input claim");
+    let (_, fx) = act(&mut r.m, "code.stop", Some(&id), None);
+    let EffectBody::TerminalAgentInput(input) = &fx[0].body else { panic!("{fx:?}") };
+    assert_eq!(input.control_id, "host-fence");
+    assert_eq!(input.epoch, 1);
+    r.answer(&fx[0], Outcome::Uncertain { reason: "link lost".into() }, None);
+    let resent = r.send(Msg::Action { id: ActionId::new("shell.resend"), actor: Actor::Human });
+    assert!(resent.iter().any(|effect| effect.actor == agent() && effect.body == fx[0].body));
 }
 
 #[test]
-fn the_persons_input_stops_the_agent_until_they_hand_it_back() {
+fn only_the_person_can_request_hand_back_from_the_host() {
     let mut r = coding_rig();
     let id = r.id.as_str().to_owned();
     claim(&mut r.m, &id);
-
-    // The person types: their key goes through and the agent is stopped.
     let fx = r.key(Key::Char('x'));
-    assert_eq!(kinds(&fx), vec!["input"], "{fx:?}");
-    assert!(fx.iter().all(|e| e.actor == Actor::Human));
-    let (outcome, fx) = act(&mut r.m, "code.send", Some(&id), Some(r#"{"input":"ls"}"#));
-    assert!(fx.is_empty(), "{fx:?}");
-    refused_with(&outcome, "taken over");
-    let (outcome, _) = act(&mut r.m, "code.claim", Some(&id), None);
-    refused_with(&outcome, "taken over");
+    assert_eq!(kinds(&fx), vec!["input"]);
+    assert_eq!(fx[0].actor, Actor::Human);
 
-    // An agent cannot hand it back for the person.
-    let (outcome, _) = act(&mut r.m, "shell.hand_back", Some(&id), None);
+    let (outcome, fx) = act(&mut r.m, "shell.hand_back", Some(&id), None);
     assert!(matches!(outcome, AgentOutcome::Refused { .. }), "{outcome:?}");
-
-    let fx = r.send(Msg::Action {
-        id: ActionId::new("shell.hand_back"),
-        actor: Actor::Human,
-    });
-    assert!(fx.is_empty(), "{fx:?}");
-    claim(&mut r.m, &id);
-    let (outcome, fx) = act(&mut r.m, "code.send", Some(&id), Some(r#"{"input":"ls"}"#));
-    assert!(matches!(outcome, AgentOutcome::Accepted { .. }), "{outcome:?}");
-    assert_eq!(kinds(&fx), vec!["input", "input"]);
+    assert!(fx.is_empty());
+    let fx = r.send(Msg::Action { id: ActionId::new("shell.hand_back"), actor: Actor::Human });
+    let EffectBody::TerminalAgentControl(request) = &fx[0].body else { panic!("{fx:?}") };
+    assert_eq!(fx[0].actor, Actor::Human);
+    assert_eq!(request.action, theorem_workbench_core::effect::TerminalControlAction::HandBack);
 }
 
 #[test]
@@ -4293,11 +4290,10 @@ fn leaving_the_followed_conversation_ends_no_claim() {
 }
 
 #[test]
-fn the_agent_that_starts_a_coding_session_holds_its_claim() {
-    let m = coding_model(true);
+fn the_agent_that_starts_a_coding_session_requests_its_claim_from_the_host() {
     let mut r = Rig {
         id: PanelInstanceId::new("unset"),
-        m,
+        m: coding_model(true),
     };
     let (outcome, fx) = act(
         &mut r.m,
@@ -4307,45 +4303,15 @@ fn the_agent_that_starts_a_coding_session_holds_its_claim() {
     );
     assert!(matches!(outcome, AgentOutcome::Accepted { .. }), "{outcome:?}");
     r.id = shell_id(&r.m);
-    let open = fx[0].clone();
-    let fx = r.accept_attach(&open, opened(1, 1, 80, 24, "created"));
-    r.settle_resize(fx);
-    // The host lists the session it made under the coding profile.
-    r.send(coding_listing());
-    let id = r.id.as_str().to_owned();
-    let (outcome, fx) = act(&mut r.m, "code.send", Some(&id), Some(r#"{"input":"y"}"#));
-    assert!(matches!(outcome, AgentOutcome::Accepted { .. }), "{outcome:?}");
-    assert!(!fx.is_empty());
-    let (outcome, _) = act_as(&mut r.m, "run-9", "code.claim", Some(&id), None);
-    refused_with(&outcome, "run-7 holds");
-}
-
-#[test]
-fn a_run_that_finished_before_its_shell_existed_gets_no_claim() {
-    let m = coding_model(true);
-    let mut r = Rig {
-        id: PanelInstanceId::new("unset"),
-        m,
-    };
-    // Said while no shell panel existed to hear it.
-    r.host(HostMessage::RunsEnded {
-        runs: vec!["run-7".into()],
-    });
-    let (outcome, fx) = act(
-        &mut r.m,
-        "code.start",
-        None,
-        Some(r#"{"input":"fix it","option":"claude"}"#),
-    );
-    assert!(matches!(outcome, AgentOutcome::Accepted { .. }), "{outcome:?}");
-    r.id = shell_id(&r.m);
-    let open = fx[0].clone();
-    let fx = r.accept_attach(&open, opened(1, 1, 80, 24, "created"));
+    let fx = r.accept_attach(&fx[0], opened(1, 1, 80, 24, "created"));
+    let request = fx.iter().find(|effect| matches!(effect.body, EffectBody::TerminalAgentControl(_))).unwrap();
+    assert_eq!(request.actor, agent());
+    r.answer(request, Outcome::Accepted, Some(grant_payload()));
     r.settle_resize(fx);
     r.send(coding_listing());
     let id = r.id.as_str().to_owned();
-    let (outcome, _) = act(&mut r.m, "code.claim", Some(&id), None);
-    refused_with(&outcome, "no longer working");
+    let (_, fx) = act(&mut r.m, "code.send", Some(&id), Some(r#"{"input":"y"}"#));
+    assert_eq!(kinds(&fx), ["agent input"]);
 }
 
 #[test]

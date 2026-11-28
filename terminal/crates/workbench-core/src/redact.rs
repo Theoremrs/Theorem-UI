@@ -21,6 +21,7 @@ const CONTENT_KEYS: &[&str] = &[
     "text",
     "query",
     "bytes",
+    "controlId",
     "data",
     "patch",
     "header",
@@ -108,7 +109,7 @@ use crate::draft::SourceReference;
 use crate::effect::{
     ClipboardWrite, ConversationEdit, ConversationInput, ConversationSend, DocumentCreate,
     DocumentKeep, DocumentOpen, FilesSearch, KeptEdit, ScmAmend, ScmCommit, ScmResolve,
-    SearchQuery, TerminalInput, TerminalInputBytes, TextChange,
+    SearchQuery, TerminalAgentInput, TerminalInput, TerminalInputBytes, TextChange,
 };
 use crate::host::{HostMessage, ProgramStatus};
 use crate::msg::Msg;
@@ -129,6 +130,9 @@ withhold!(
     SearchQuery,
     TerminalInput,
     TerminalInputBytes,
+    TerminalAgentInput,
+    crate::completion::TerminalAgentGrant,
+    crate::effect::TerminalControlAction,
     ConversationSend,
     ConversationInput,
     ConversationEdit,

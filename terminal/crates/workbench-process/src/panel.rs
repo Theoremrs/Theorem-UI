@@ -12,7 +12,7 @@ use terminput::{MouseButton, MouseEvent, MouseEventKind, ScrollDirection};
 use theorem_workbench_core::completion::{Completion, CompletionPayload, Outcome};
 use theorem_workbench_core::effect::{
     ClipboardWrite, Effect, EffectBody, InputKind, TerminalAbandonOpen, TerminalBackend,
-    TerminalClaim, TerminalOpen,
+    TerminalClaim, TerminalControlAction, TerminalOpen,
 };
 use theorem_workbench_core::host::{ConnectionState, HostMessage};
 use theorem_workbench_core::ids::{
@@ -463,7 +463,6 @@ impl ProcessPanel {
     }
 
     fn bound_key(&mut self, key: KeyInput, cx: &mut Ctx) {
-        let catalog = self.catalog.clone();
         let Some(b) = self.bound_mut() else { return };
         // A question waiting for a yes takes the keyboard.
         if b.end == EndAsk::Asking {
@@ -525,7 +524,7 @@ impl ProcessPanel {
             return;
         };
         match b.send(cx, &bytes, InputKind::Human) {
-            Ok(()) => took_over(&catalog, b),
+            Ok(()) => {},
             Err(block) => b.notice = Some(block_note(&block)),
         }
     }
@@ -584,7 +583,6 @@ impl ProcessPanel {
     // ---- text and paste -------------------------------------------------
 
     fn on_text(&mut self, text: String, cx: &mut Ctx) {
-        let catalog = self.catalog.clone();
         let Some(b) = self.bound_mut() else { return };
         if b.end == EndAsk::Asking {
             return;
@@ -593,13 +591,12 @@ impl ProcessPanel {
             return;
         }
         match b.send(cx, text.as_bytes(), InputKind::Human) {
-            Ok(()) => took_over(&catalog, b),
+            Ok(()) => {},
             Err(block) => b.notice = Some(block_note(&block)),
         }
     }
 
     fn on_paste(&mut self, text: String, cx: &mut Ctx) {
-        let catalog = self.catalog.clone();
         let Some(b) = self.bound_mut() else { return };
         if b.end == EndAsk::Asking {
             return;
@@ -609,7 +606,7 @@ impl ProcessPanel {
         }
         let bytes = encode_paste(&text, &b.screen.input_modes());
         match b.send(cx, &bytes, InputKind::Human) {
-            Ok(()) => took_over(&catalog, b),
+            Ok(()) => {},
             Err(block) => b.notice = Some(block_note(&block)),
         }
     }
@@ -805,6 +802,9 @@ impl ProcessPanel {
             Some(CompletionPayload::Terminal(t)) => Some(t),
             _ => None,
         };
+        if b.control_complete(c.effect, &c.outcome, c.payload.as_ref()) {
+            return;
+        }
         if let Some(failure) = b.complete(cx, c.effect, c.outcome, opened) {
             let (session, backend) = (b.session.clone(), b.backend);
             self.stage = Stage::Failed(failure_of(failure, session, backend));
@@ -842,7 +842,7 @@ impl ProcessPanel {
                 b.follows = op.follows;
                 b.opened(cx, &t);
                 if let Some(run) = &op.grant {
-                    let _ = self.catalog.control().claim(control_key(&b), &run, b.epoch);
+                    let _ = b.request_control(cx, Actor::Agent { run_id: run.clone() }, TerminalControlAction::Claim);
                 }
                 self.stage = Stage::Bound(Box::new(b));
             }
@@ -884,7 +884,11 @@ impl ProcessPanel {
 
     fn on_host(&mut self, message: HostMessage, cx: &mut Ctx) {
         if let HostMessage::RunsEnded { runs } = &message {
-            self.catalog.control().runs_ended(runs);
+            if let Some(b) = self.bound_mut()
+                && b.agent_grant.as_ref().is_some_and(|(run, _, _)| runs.contains(run))
+            {
+                b.agent_grant = None;
+            }
             cx.invalidate();
             return;
         }
@@ -1056,50 +1060,43 @@ impl ProcessPanel {
         named.filter(|id| CODING_PROFILES.iter().any(|(_, label)| id == label))
     }
 
-    /// `code.claim`: an agent run asks for the input claim on this pane's
-    /// terminal. Issued unless the person took over or another run holds it.
     fn claim_input(&mut self, cx: &mut Ctx) {
-        let Actor::Agent { run_id } = cx.actor().clone() else {
+        let actor = cx.actor().clone();
+        if actor == Actor::Human {
             cx.refuse("code.claim is an agent's request; the person types without one.");
             return;
-        };
-        let Some(b) = self.bound() else {
-            cx.refuse("This shell is not attached to a terminal.");
-            return;
-        };
-        let (key, epoch) = (control_key(b), b.epoch);
-        if let Err(refusal) = self.catalog.control().claim(key, &run_id, epoch) {
-            cx.refuse(refusal.text());
         }
-        cx.invalidate();
+        self.request_terminal_control(cx, actor, TerminalControlAction::Claim);
     }
 
-    /// `code.release`: the agent run gives its claim up. Ending a claim
-    /// never ends the process.
     fn release_input(&mut self, cx: &mut Ctx) {
-        let Actor::Agent { run_id } = cx.actor().clone() else {
+        let actor = cx.actor().clone();
+        let Actor::Agent { run_id } = &actor else {
             cx.refuse("code.release gives up an agent's claim; the person holds none.");
             return;
         };
-        let Some(b) = self.bound() else {
-            cx.refuse("This shell is not attached to a terminal.");
+        let Some(control_id) = self.bound().and_then(|b| current_claim(b, run_id)) else {
+            cx.refuse("This run holds no input claim on this terminal.");
             return;
         };
-        if !self.catalog.control().release(&control_key(b), &run_id) {
-            cx.refuse("This run holds no input claim on this terminal.");
-        }
-        cx.invalidate();
+        self.request_terminal_control(cx, actor, TerminalControlAction::Release { control_id });
     }
 
-    /// `shell.hand_back` (human only): the person ends their takeover. No
-    /// agent holds the terminal afterwards until one claims it again.
     fn hand_back(&mut self, cx: &mut Ctx) {
-        let Some(b) = self.bound() else {
+        if cx.actor() != &Actor::Human {
+            cx.refuse("Only the person can hand back terminal input.");
+            return;
+        }
+        self.request_terminal_control(cx, Actor::Human, TerminalControlAction::HandBack);
+    }
+
+    fn request_terminal_control(&mut self, cx: &mut Ctx, actor: Actor, action: TerminalControlAction) {
+        let Some(b) = self.bound_mut() else {
             cx.refuse("This shell is not attached to a terminal.");
             return;
         };
-        if !self.catalog.control().hand_back(&control_key(b)) {
-            cx.refuse("No agent was stopped from typing into this terminal.");
+        if let Err(block) = b.request_control(cx, actor, action) {
+            cx.refuse(block_note(&block).text);
         }
         cx.invalidate();
     }
@@ -1108,7 +1105,6 @@ impl ProcessPanel {
     /// Ctrl-C, which asks the program to stop and never ends the process.
     fn type_coding(&mut self, cx: &mut Ctx, send: bool) {
         let coding = self.coding_profile();
-        let catalog = self.catalog.clone();
         let text = cx.args().input().map(str::to_owned);
         let Some(b) = self.bound_mut() else {
             cx.refuse("This shell is not attached to a terminal.");
@@ -1125,12 +1121,16 @@ impl ProcessPanel {
             cx.refuse("The person is being asked whether to end this process.");
             return;
         }
-        if let Actor::Agent { run_id } = cx.actor().clone()
-            && let Err(refusal) = catalog.control().check(&control_key(b), &run_id, b.epoch)
-        {
-            cx.refuse(refusal.text());
-            return;
-        }
+        let claim = match cx.actor() {
+            Actor::Agent { run_id } => match current_claim(b, run_id) {
+                Some(claim) => Some(claim),
+                None => {
+                    cx.refuse("This run holds no input claim. Ask the host with code.claim.");
+                    return;
+                }
+            },
+            Actor::Human => None,
+        };
         let bytes: Vec<Vec<u8>> = if send {
             let Some(text) = text else {
                 cx.refuse("code.send needs the words to send as input.");
@@ -1140,6 +1140,14 @@ impl ProcessPanel {
         } else {
             vec![b"\x03".to_vec()]
         };
+        if let Some(claim) = claim {
+            // Paste and Enter are one host write under one claim.
+            let command = String::from_utf8(bytes.concat()).expect("coding input is UTF-8");
+            if let Err(block) = b.agent_input(cx, command, claim) {
+                cx.refuse(block_note(&block).text);
+            }
+            return;
+        }
         for chunk in bytes {
             if let Err(block) = b.send(cx, &chunk, InputKind::Human) {
                 let note = block_note(&block);
@@ -1543,21 +1551,10 @@ mod tests {
     }
 }
 
-/// The control table's key for a bound terminal.
-pub(crate) fn control_key(b: &Bound) -> crate::control::Key {
-    crate::control::Key {
-        workspace: b.workspace.clone(),
-        session: b.session.clone(),
-    }
-}
-
-/// The person's own input reached the terminal: an agent holding its claim
-/// stops (IN-03), and the pane says so.
-fn took_over(catalog: &Catalog, b: &mut Bound) {
-    if catalog.control().person_input(&control_key(b), b.epoch) {
-        b.notice = Some(Note::new(
-            Tone::Warning,
-            "You took over from the agent. It sends no more input here until you hand it back.",
-        ));
-    }
+/// A cached receipt only permits a request with the original fence. The
+/// owner still decides whether the claim is current when the bytes arrive.
+fn current_claim(b: &Bound, run_id: &str) -> Option<String> {
+    b.agent_grant.as_ref()
+        .filter(|(run, epoch, _)| run == run_id && *epoch == b.epoch)
+        .map(|(_, _, claim)| claim.clone())
 }

@@ -17,6 +17,10 @@ profile: string, command?: string, backend: TerminalBackend, workspace: string, 
  */
 program?: number, state: TerminalSessionState, 
 /**
+ * The host's current agent input holder for this terminal.
+ */
+agentInput?: string, 
+/**
  * Why the host calls the session `lost`, in its own word
  * (`core_closed`, `core_unavailable`, `subscribe_timed_out` or another).
  * Absent unless the connection to the terminal is lost.

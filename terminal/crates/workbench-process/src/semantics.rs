@@ -78,10 +78,16 @@ pub(crate) fn nodes(p: &ProcessPanel, area: Rect, cx: &ViewCtx) -> Vec<Node> {
             vec![alert, retry]
         }
         Stage::Bound(b) => {
-            let control = p
-                .catalog
-                .control()
-                .describe(&crate::panel::control_key(b), b.epoch);
+            let listing = p.catalog.snapshot(&b.workspace);
+            let control = match listing.sessions.iter()
+                .find(|session| session.session == b.session)
+                .and_then(|session| session.agent_input.as_deref())
+            {
+                Some("agent") => "agent input: claimed",
+                Some("human") => "agent input: stopped until hand-back",
+                Some("none") => "agent input: no claim",
+                _ => "agent input: controller unavailable",
+            };
             live(b, area, cx, control)
         }
     };

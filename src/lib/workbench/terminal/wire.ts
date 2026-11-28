@@ -137,6 +137,7 @@ export type TerminalLiveEvent =
         session: string
         epoch?: unknown
         program_report?: unknown
+        agent_input?: unknown
         /** `lost` or `running`; absent leaves connectivity unchanged. */
         state?: unknown
         reason?: unknown

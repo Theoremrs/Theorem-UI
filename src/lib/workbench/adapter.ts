@@ -73,6 +73,12 @@ export type FilesPort = Pick<
   'list' | 'stat' | 'search' | 'create' | 'rename' | 'copy' | 'delete' | 'watch'
 >
 
+function readInputController(value: unknown) {
+  return value === 'agent' || value === 'human' || value === 'none'
+    ? value
+    : undefined
+}
+
 const MOUSE_PROTOCOLS: readonly MouseProtocol[] = [
   'none',
   'press',
@@ -109,7 +115,12 @@ export interface TerminalOwner {
      * `admitted: false`) into it. Absent, or on a host whose `canAdmit` says no, `terminalAdmit` is
      * refused `owner_unavailable`.
      */
-    Partial<Pick<TerminalHost, 'canList' | 'list' | 'admit' | 'canAdmit'>>
+    Partial<
+      Pick<
+        TerminalHost,
+        'canList' | 'list' | 'admit' | 'canAdmit' | 'agentOperation'
+      >
+    >
 }
 
 /** What the adapter reads of the environment. `Environment` satisfies it. */
@@ -577,7 +588,8 @@ export function createAdapter(options: AdapterOptions): AccountAdapter {
       const modes = wireModes(row.modes)
       const held = sessions.get(row.session)
       const report = row.programReport
-      const extra = row as { host?: unknown }
+      const extra = row as { host?: unknown; agent_input?: unknown }
+      const controller = readInputController(extra.agent_input)
       // What its owner called it, else the program in its foreground (`claude`, `zsh`): either says
       // which terminal this is, where the profile alone would call every Herdr session the same.
       const name = row.name ?? row.command
@@ -591,6 +603,7 @@ export function createAdapter(options: AdapterOptions): AccountAdapter {
           const { name: _name, cwd: _cwd, profile: _profile, ...rest } = held
           sessions.set(row.session, {
             ...rest,
+            ...(controller ? { agentInput: controller } : {}),
             profile,
             ...(row.command ? { command: row.command } : {}),
             ...(modes ? { modes } : {}),
@@ -606,6 +619,7 @@ export function createAdapter(options: AdapterOptions): AccountAdapter {
           ? { programReport: report }
           : {}),
         session: row.session,
+        ...(controller ? { agentInput: controller } : {}),
         profile,
         ...(row.command ? { command: row.command } : {}),
         backend: row.backend,
@@ -752,6 +766,14 @@ export function createAdapter(options: AdapterOptions): AccountAdapter {
 
   stops.push(
     options.terminal.host.onEvent((event) => {
+      if (
+        event.kind === 'terminal.updated' &&
+        readInputController(event.data.agent_input)
+      ) {
+        // Read the owner snapshot so a delayed event from an old epoch can't replace the controller.
+        void refreshList()
+        return
+      }
       if (event.kind === 'terminal.adoption') {
         // The inventory's completeness changed; a settled one is read again, and a terminal that
         // arrived late is then listed.
@@ -862,28 +884,6 @@ export function createAdapter(options: AdapterOptions): AccountAdapter {
     effect: Of<'terminal'>,
     requestId: string,
   ): Promise<OwnerReply> {
-    // A terminal an agent run sent words to (code.send) is watched for that run.
-    if (
-      effect.actor?.type === 'agent' &&
-      effect.kind !== 'terminalOpen' &&
-      effect.resource.type === 'terminal'
-    ) {
-      const session = effect.resource.session
-      const port = terminals.get(session)?.port
-      const listedProfile = sessions.get(session)?.profile
-      const portProfile = port?.state.profile?.id
-      const defaultProfile = port ? profileLabel(backendOf(port)) : undefined
-      agentSessions.acted(
-        session,
-        effect.actor.runId,
-        portProfile && profileById(portProfile)?.argv?.length
-          ? portProfile
-          : listedProfile && listedProfile !== defaultProfile
-            ? listedProfile
-            : (portProfile ?? listedProfile ?? 'the terminal'),
-        port ? reportState(port.state.programReport) : undefined,
-      )
-    }
     if (effect.kind === 'terminalOpen') {
       const opening = openTerminal(effect, requestId)
       openings.set(effect.id, opening)
@@ -898,7 +898,7 @@ export function createAdapter(options: AdapterOptions): AccountAdapter {
     if (effect.kind === 'terminalAdmit')
       return admitTerminal(effect.payload.session)
 
-    return terminalOperation(effect)
+    return terminalOperation(effect, requestId)
   }
 
   /** What each `terminalOpen` answered, by effect id, so the open can be undone after it settled. */
@@ -982,6 +982,7 @@ export function createAdapter(options: AdapterOptions): AccountAdapter {
       Of<'terminal'>,
       { kind: 'terminalOpen' | 'terminalAbandonOpen' | 'terminalAdmit' }
     >,
+    requestId: string,
   ): Promise<OwnerReply> {
     const session = terminalOf(effect.resource)
     if (!session) return noTerminal(effect.resource)
@@ -1012,7 +1013,106 @@ export function createAdapter(options: AdapterOptions): AccountAdapter {
     const bound = terminals.get(session)
     if (!bound) return noTerminal(effect.resource)
     switch (effect.kind) {
+      case 'terminalAgentControl': {
+        const host = options.terminal.host.agentOperation
+        const { action, epoch } = effect.payload
+        const actor = effect.actor
+        if (!host)
+          return refusal(
+            'terminal_control_unavailable',
+            'The host does not offer agent input claims.',
+          )
+        if ((action.kind === 'handBack') === (actor?.type === 'agent')) {
+          return refusal(
+            'terminal_control_actor',
+            'This action requires a different caller.',
+          )
+        }
+        const result = await host(
+          'terminal.control',
+          {
+            action: action.kind === 'handBack' ? 'hand_back' : action.kind,
+            session,
+            epoch,
+            ...(actor?.type === 'agent' ? { run_id: actor.runId } : {}),
+            ...(action.kind === 'release'
+              ? { control_id: action.controlId }
+              : {}),
+          },
+          requestId,
+        )
+        if (
+          action.kind === 'claim' &&
+          result.outcome === 'accepted' &&
+          !result.value.control_id
+        ) {
+          return {
+            outcome: 'uncertain',
+            reason: 'The host did not return an input claim.',
+          }
+        }
+        return reply(result, (value) =>
+          value.control_id
+            ? {
+                value: {
+                  type: 'terminalAgentGrant',
+                  controlId: value.control_id,
+                },
+              }
+            : {},
+        )
+      }
+      case 'terminalAgentInput': {
+        const host = options.terminal.host.agentOperation
+        if (!host || effect.actor?.type !== 'agent') {
+          return refusal(
+            'terminal_control_unavailable',
+            'Agent input needs a host-issued claim.',
+          )
+        }
+        const { bytes, epoch, inputId, controlId } = effect.payload
+        const result = await host(
+          'terminal.input',
+          {
+            kind: 'agent',
+            session,
+            epoch,
+            bytes,
+            run_id: effect.actor.runId,
+            input_id: inputId,
+            control_id: controlId,
+          },
+          inputId,
+        )
+        if (result.outcome === 'accepted' && result.value.accepted !== true) {
+          return refusal(
+            'terminal_input_discarded',
+            'The terminal owner discarded the input.',
+          )
+        }
+        if (result.outcome === 'accepted') {
+          const listedProfile = sessions.get(session)?.profile
+          const portProfile = bound.port.state.profile?.id
+          const defaultProfile = profileLabel(backendOf(bound.port))
+          agentSessions.acted(
+            session,
+            effect.actor.runId,
+            portProfile && profileById(portProfile)?.argv?.length
+              ? portProfile
+              : listedProfile && listedProfile !== defaultProfile
+                ? listedProfile
+                : (portProfile ?? listedProfile ?? 'the terminal'),
+            reportState(bound.port.state.programReport),
+          )
+        }
+        return reply(result)
+      }
       case 'terminalInput':
+        if (effect.actor?.type === 'agent')
+          return refusal(
+            'terminal_control_required',
+            'Agent input needs a host-issued claim.',
+          )
         // The panel minted the id and named the claim; the session sends both as they are, so a
         // resend of an uncertain input is the same input to the host.
         return reply(
@@ -1022,6 +1122,11 @@ export function createAdapter(options: AdapterOptions): AccountAdapter {
           }),
         )
       case 'terminalInputBytes':
+        if (effect.actor?.type === 'agent')
+          return refusal(
+            'terminal_control_required',
+            'Agent input needs a host-issued claim.',
+          )
         // Exact bytes, under the panel's id and claim; the session sends them as `bytes_base64`.
         return reply(
           await bound.port.inputBytes(
@@ -1315,6 +1420,8 @@ export function createAdapter(options: AdapterOptions): AccountAdapter {
       case 'terminalDetach':
       case 'terminalEnd':
       case 'terminalInputBytes':
+      case 'terminalAgentInput':
+      case 'terminalAgentControl':
       case 'terminalAbandonOpen':
       case 'terminalAdmit':
         return terminalEffect(effect, requestId)

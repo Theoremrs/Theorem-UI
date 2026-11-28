@@ -8,7 +8,6 @@
 mod bound;
 mod catalog;
 mod chooser;
-mod control;
 mod draw;
 mod keys;
 mod panel;
@@ -69,7 +68,7 @@ pub fn register(
 /// `shell.start` and `shell.end`. Each is a workflow a person otherwise
 /// reaches only by a key.
 pub fn actions() -> Vec<ActionDescriptor> {
-    use ActionIntent::{Create, Destroy, Local, Start};
+    use ActionIntent::{Create, Destroy, Start};
     vec![
         // The selected session row of the chooser.
         ActionDescriptor::new("shell.attach", "Attach to session", Create)
@@ -79,7 +78,8 @@ pub fn actions() -> Vec<ActionDescriptor> {
         ActionDescriptor::new("shell.reconnect", "Reconnect to the terminal", Create)
             .emits(EffectKind::TerminalAttach),
         ActionDescriptor::new("shell.resend", "Resend unconfirmed input", Start)
-            .emits(EffectKind::TerminalInput),
+            .emits(EffectKind::TerminalInput)
+            .emits(EffectKind::TerminalAgentInput),
         // `shell.end` only asks; this confirms, and a model-origin request is
         // refused whatever it names.
         ActionDescriptor::new("shell.end.confirm", "Confirm end process", Destroy)
@@ -87,10 +87,13 @@ pub fn actions() -> Vec<ActionDescriptor> {
             .human_only(),
         // Agent input control (IN-02, IN-03, Gate 0 decision 1). There is no
         // lease between the person's views; these arbitrate agent input.
-        // They change no host state, so they are local to the pane.
-        ActionDescriptor::new(ACTION_CODE_CLAIM, "Claim agent input", Local),
-        ActionDescriptor::new(ACTION_CODE_RELEASE, "Release agent input", Local),
-        ActionDescriptor::new(ACTION_SHELL_HAND_BACK, "Hand back to the agent", Local)
+        // The host arbitrates each change for the exact bound terminal.
+        ActionDescriptor::new(ACTION_CODE_CLAIM, "Claim agent input", Start)
+            .emits(EffectKind::TerminalAgentControl),
+        ActionDescriptor::new(ACTION_CODE_RELEASE, "Release agent input", Start)
+            .emits(EffectKind::TerminalAgentControl),
+        ActionDescriptor::new(ACTION_SHELL_HAND_BACK, "Hand back to the agent", Start)
+            .emits(EffectKind::TerminalAgentControl)
             .human_only(),
     ]
 }

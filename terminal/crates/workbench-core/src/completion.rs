@@ -156,6 +156,7 @@ pub enum CompletionPayload {
     ScmState(RepoState),
     /// `terminalOpen`, `terminalAttach`.
     Terminal(TerminalOpened),
+    TerminalAgentGrant(TerminalAgentGrant),
     /// `layoutLoad`.
     LayoutLoaded(LayoutLoaded),
     /// `layoutSave`.
@@ -769,6 +770,14 @@ pub struct ConflictSides {
 }
 
 // ---- terminal ----------------------------------------------------------
+
+/// The opaque grant the PTY owner issued for the requested binding epoch.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalAgentGrant {
+    pub control_id: String,
+}
 
 /// The binding a terminal open or attach reports (`terminal-path.md` 2.1).
 ///

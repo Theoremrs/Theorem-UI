@@ -1056,6 +1056,8 @@ export class TerminalSession {
       return
     }
     if (event.kind === 'terminal.updated') {
+      if ('agent_input' in event.data && !('program_report' in event.data))
+        return
       this.onUpdated(event.data)
       return
     }

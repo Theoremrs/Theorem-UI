@@ -227,6 +227,8 @@ pub enum EffectBody {
     /// Input that is not text (a legacy mouse report): the bytes as base64,
     /// beside `terminalInput`, which stays the text form.
     TerminalInputBytes(TerminalInputBytes),
+    TerminalAgentInput(TerminalAgentInput),
+    TerminalAgentControl(TerminalAgentControl),
     TerminalResize(TerminalResize),
     TerminalDetach(TerminalClaim),
     TerminalEnd,
@@ -363,7 +365,7 @@ impl EffectKind {
             RunConfigure | RunStart | RunStop | RunPoll | RunList => Owner::Run,
             SearchQuery | SearchCancel => Owner::Search,
             TerminalOpen | TerminalAttach | TerminalInput | TerminalInputBytes | TerminalResize
-            | TerminalDetach | TerminalEnd | TerminalAbandonOpen | TerminalAdmit => Owner::Terminal,
+            | TerminalAgentInput | TerminalAgentControl | TerminalDetach | TerminalEnd | TerminalAbandonOpen | TerminalAdmit => Owner::Terminal,
             ConversationCreate
             | ConversationSend
             | ConversationInput
@@ -945,6 +947,36 @@ pub struct TerminalInputBytes {
     pub kind: InputKind,
     pub input_id: String,
     pub claim: TerminalClaim,
+}
+
+/// An agent input keeps the owner-issued claim and id it carried the first time.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalAgentInput {
+    pub bytes: String,
+    pub input_id: String,
+    pub control_id: String,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub epoch: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalAgentControl {
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub epoch: u64,
+    pub action: TerminalControlAction,
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum TerminalControlAction {
+    Claim,
+    Release { control_id: String },
+    HandBack,
 }
 
 /// The session the host lists as outside this workspace, to be taken into it.
