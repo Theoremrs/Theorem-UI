@@ -466,3 +466,38 @@ counter. The fixture uses the product runtime host and artifact panel with
 controlled placement. The signed-in Dockview layout and cross-window
 transfer remain open acceptance work. The focused viewer, runtime host, and
 responsive Dockview suites passed 46 tests.
+
+## 17. Terminal readability across the workspace, 2026-11-28
+
+The continuation merged Theorem-UI main `4d56356b` at `d04c99a8`.
+`WorkbenchSurface` and the compact, bottom and right Activity mounts now
+consume the same terminal type recipe, font probe and palette loader as
+`TerminalScreen`. The CSS rule reaches both Ratzilla's measurement probe and
+its rendered rows. Workbench pointer geometry and PTY resize requests now
+derive from the Ratzilla frame instead of an additional host-size observer.
+Theo continues to render its conversation through the shared Rust `Session`.
+
+Chromium 156 captured the standalone `terminal-reading` story, the full
+`workbench-terminal-readability` story, the expanded compact Activity
+preview, and both placements of `agent-activity-readability`. The transcript
+views replayed the parser fixture from terminal-readability-v2. With Vitesse
+dark and Paper Mono at 100% code scale, the grid advances were 7.5625 px
+wide and 17.5 px high, with 12.5 px type, weight 450, bold 600, and kerning
+and ligatures off. The standalone image differed from the approved
+`c1a0e4b26` reference by 326 of 2,304,000 pixels at the original Pixelmatch
+threshold of 0.2. The differences were confined to code tokens inside the
+diff block. The transcript canvas was `#121212`.
+
+At 125% code scale, the mounted grids remeasured to 9.453125 × 21.875 px.
+Pointer clicks changed the Activity placement at both scales and a
+double-click on the painted workbench chooser attached the intended
+fixture terminal. The fixture host received one resize after the scale
+change, from a 43 × 48 screen to 34 × 38, matching the rendered viewport.
+A live switch to Menlo remeasured the standalone terminal, workbench and
+both grids inside the Activity drawer with the same new cell advance.
+The PTY observations cover the workbench request sent to the fixture owner.
+The signed-in external host scenarios keep their existing acceptance status.
+
+TypeScript, the rebuilt WebAssembly, 298 focused Bun tests and 278 native
+terminal tests passed. The Chromium runtime fixture also passed the
+artifact-pane continuity checks after the merge.
