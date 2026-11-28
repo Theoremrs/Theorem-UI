@@ -183,6 +183,7 @@ function CrepeEditor({
   const { flush } = useCrepeMarkdown({
     markdown,
     onChange,
+    keepSource: true,
     build: (root, editor) => {
       // Made once the editor is; the menu and drops reach it when they run.
       const made: { tools?: NoteTools } = {}

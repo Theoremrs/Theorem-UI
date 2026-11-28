@@ -111,9 +111,10 @@ test('NotePanel captures the synchronously flushed source rather than its prior 
     window.getSelection()!.addRange(range)
     editor.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
   })
-  // The right-click opens the one context menu (W06), holding the source as flushed.
+  // The right-click opens the one context menu (W06), holding the source as
+  // flushed: the edit on the note's own bytes, which end without a line break.
   expect(useContextMenu.getState().request?.target.sources[0]).toMatchObject({
-    markdown: 'Unsaved Saved.\n',
+    markdown: 'Unsaved Saved.',
     savedMarkdown: 'Saved.',
     revision: { position: 17 },
   })
@@ -211,5 +212,5 @@ test('Add a note from the right-click menu opens the note form with the caret in
     status: 'done',
     passage: { exact: 'Meadows ranks places to intervene.' },
   })
-  await waitFor(() => container.textContent?.includes('Your note'))
+  await waitFor(() => container.textContent.includes('Your note'))
 })
