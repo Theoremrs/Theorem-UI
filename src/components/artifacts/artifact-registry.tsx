@@ -23,6 +23,7 @@ import { observableSource } from '@/lib/notebooks/observable-document'
 import { appDocumentFor } from '@/lib/theorem/apps'
 import { fileNameFor } from './artifact-model'
 import type { TheoremArtifact } from './artifact-model'
+import { isDraftLifecycle } from './artifact-runtime-revisions'
 
 export type RendererProps = {
   artifact: TheoremArtifact
@@ -386,6 +387,21 @@ export function sourceOf(
 /** What Download names the revision: the extension follows the source's media type. */
 export const fileNameOf = (artifact: TheoremArtifact, latest: boolean) =>
   fileNameFor(artifact, sourceOf(artifact, latest).mediaType)
+
+/** Exact source already carried by a committed revision. Comparison never opens its runtime. */
+export function revisionComparisonSource(
+  artifact: TheoremArtifact,
+): (() => string) | undefined {
+  const { content, notebook, scene } = artifact
+  if (
+    isDraftLifecycle(artifact.lifecycle) ||
+    !representationOf(artifact, 'thing').renderer
+  )
+    return undefined
+  if (scene) return () => JSON.stringify(scene.scenePackage, null, 2)
+  if (notebook?.form === 'marimo') return () => notebook.source
+  return content ? () => content : undefined
+}
 
 /**
  * Whether showing the artifact at a distance holds a live session. A live

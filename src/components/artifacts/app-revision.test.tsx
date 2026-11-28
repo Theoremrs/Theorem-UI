@@ -118,7 +118,10 @@ function message(
   }
 }
 
-function documentMessage(revision: number): ThreadMessageLike {
+function documentMessage(
+  revision: number,
+  content = '# Document',
+): ThreadMessageLike {
   return {
     id: `document-${revision}`,
     role: 'assistant',
@@ -135,7 +138,7 @@ function documentMessage(revision: number): ThreadMessageLike {
           lifecycle: 'ready',
           payload: {
             title: 'Field notes',
-            content: '# Document',
+            content,
             language: 'markdown',
           },
         },
@@ -166,6 +169,43 @@ afterEach(async () => {
   await cleanup()
   compile?.mockRestore()
   useArtifactView.getState().reset()
+})
+
+test('revision steps and comparison stay fixed until following is requested', async () => {
+  const id = 'doc-draft-result'
+  const first = documentMessage(1, '# First')
+  const second = documentMessage(2, '# Second')
+  const { container, rerender } = await render(
+    <Harness artifactId={id} messages={[first, second]} />,
+  )
+  const dock = dockOf(container)
+  await click(dock.querySelector('[aria-label="Previous version"]')!)
+  await click(dock.querySelector('[aria-label="Next version"]')!)
+  expect(useArtifactView.getState().views[id]).toMatchObject({
+    follow: false,
+    revision: '2',
+  })
+  await click(buttonNamed(dock, 'Compare revisions')!)
+  const comparison = () =>
+    dock.querySelector('[aria-label="Revision comparison"]')
+  expect(comparison()?.textContent).toContain('1 line added, 1 line removed.')
+  expect(comparison()?.querySelector('select')?.value).toBe('1')
+
+  await rerender(
+    <Harness
+      artifactId={id}
+      messages={[first, second, documentMessage(3, '# Third')]}
+    />,
+  )
+  expect(dock.textContent).toContain('v2 of 3')
+  expect(comparison()?.querySelector('select')?.value).toBe('1')
+  expect(
+    [...comparison()!.querySelectorAll('option')].map((option) => option.value),
+  ).toEqual(['1', '3'])
+  await click(buttonNamed(dock, 'Follow current work')!)
+  expect(comparison()).toBeNull()
+  expect(useArtifactView.getState().views[id]?.follow).toBe(true)
+  expect(dock.textContent).toContain('v3 of 3')
 })
 
 test('a published revision refreshes the App in its answer, a stale editor save is refused, and the dock look back never discards the draft', async () => {

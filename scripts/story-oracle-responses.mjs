@@ -49,6 +49,10 @@ export function scenarios(h) {
         await open()
         await move()
         const docked = await stillRunning()
+        await panel.getByRole('button', { name: 'View this revision', exact: true }).click()
+        const fixed = await stillRunning()
+        await panel.getByRole('button', { name: 'Follow current work', exact: true }).click()
+        const following = await stillRunning()
 
         await answer.getByRole('button', { name: 'Expand', exact: true }).click()
         const stage = page.locator('dialog[data-runtime-stage]')
@@ -69,7 +73,7 @@ export function scenarios(h) {
         await answer.getByRole('button', { name: 'Reopen answer' }).click()
         await open()
         await move()
-        return { docked, expanded, restored, reopened: await stillRunning() }
+        return { docked, fixed, following, expanded, restored, reopened: await stillRunning() }
       },
     ],
     'settings-appearance': [

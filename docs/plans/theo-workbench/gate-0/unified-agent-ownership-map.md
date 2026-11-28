@@ -417,3 +417,15 @@ pinned source. Existing posters remain available to historical previews
 without running their source. Tests verify that opening history leaves the
 current App's one live runtime intact and starts the saved App only when
 asked. This covers the HTML App viewer behavior in AR-06.
+
+Revision navigation now selects an exact committed revision, including the
+newest entry. **Follow current work** is an explicit action. The viewer can
+compare two revisions whose source it has, using the existing text diff.
+Both sides keep their selected revision IDs if another revision arrives.
+The comparison reads saved source and does not open an execution surface.
+Reference-only revisions without available source do not get a comparison
+option. The mounted regression steps to the newest revision, compares it to
+an earlier one, simulates a new commit, and then explicitly follows it.
+The focused artifact suite passed 28 cases. Chromium 156 kept the same
+iframe, startup token, and counter state through fixing and following the
+revision, expanding, restoring, and reopening the fixture App.

@@ -2485,7 +2485,7 @@
       "status": "not_run",
       "blocker": "A pinned revision has a browser panel state. Requires observing a concurrent commit, comparison and explicit follow in the product.",
       "evidence": [],
-      "progress": "Gate 3: a chosen revision is a separate choice from following (artifact-view.ts) and stays fixed while newer revisions arrive, with a quiet Newer version action. If the exact revision is missing, the panel shows an unavailable state and waits for an explicit choice before following current. Component tests passed. The full browser case remains open."
+      "progress": "The viewer steps to exact committed revisions, including the newest, and follows again only when asked. A comparison holds two exact source revisions through an incoming commit. If the exact revision is missing, the panel shows it as unavailable until the person selects the current revision. Component tests passed. The full browser case remains open."
     },
     {
       "id": "UAE-AC-16",

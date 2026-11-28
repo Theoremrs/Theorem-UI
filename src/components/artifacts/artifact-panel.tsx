@@ -1,14 +1,21 @@
 // SOURCING: ui/button (ghost icon buttons) for header actions, useCopyToClipboard hook; bodies render through the registry (artifact-renderers' ArtifactView), except a live interactive newest, whose runtime belongs to its answer (artifact-referrer)
 import { appearancePair } from '@/lib/appearance-policy'
-import { useLayoutEffect, useRef } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { Icon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { TextDiff } from '@/components/ui/text-diff'
 import { flyGhost, takeLaunch } from '@/lib/motion'
 import { cn } from '@/lib/utils'
 import { kindLabel, useThreadArtifacts } from './artifact-model'
 import type { TheoremArtifact } from './artifact-model'
 import { ArtifactActions } from './artifact-actions'
-import { fillsPanel, isLive, representationOf } from './artifact-registry'
+import {
+  fileNameOf,
+  fillsPanel,
+  isLive,
+  representationOf,
+  revisionComparisonSource,
+} from './artifact-registry'
 import { ArtifactView } from './artifact-renderers'
 import { ArtifactReferrer } from './artifact-referrer'
 import {
@@ -23,6 +30,7 @@ import {
   useArtifactView,
   viewOf,
 } from './artifact-view'
+import { isDraftLifecycle } from './artifact-runtime-revisions'
 import { thingProps } from '@/lib/face/things'
 
 export { download } from './artifact-actions'
@@ -73,6 +81,11 @@ export function ArtifactPanel({
   const select = useArtifactView((s) => s.select)
   const keep = useArtifactView((s) => s.keep)
   const sectionRef = useRef<HTMLElement>(null)
+  const [comparison, setComparison] = useState<{
+    artifactId: string
+    base: string
+    target: string
+  }>()
 
   // Opened from a chat card, the canvas grows out of that card. The frame
   // after mount is when the dock or the phone overlay has its final size.
@@ -135,11 +148,36 @@ export function ArtifactPanel({
     hostPresent &&
     isHostedRenderer(representationOf(newest, 'interactive').renderer)
   const fills = fillsPanel(artifact, 'interactive') || (latest && hostedNewest)
-  const goTo = (next: number) =>
-    select(
-      artifactId,
-      next >= versions.length - 1 ? undefined : versions[next]?.revision,
-    )
+  const show = (revision: string | undefined) => {
+    setComparison(undefined)
+    select(artifactId, revision)
+  }
+  const stepTo = (position: number) => {
+    const entry = versions[position]
+    return entry && !isDraftLifecycle(entry.lifecycle)
+      ? () => show(entry.revision)
+      : undefined
+  }
+  const activeComparison =
+    comparison?.artifactId === artifactId ? comparison : undefined
+  const comparisonBase = activeComparison?.base ?? artifact.revision
+  const sources = versions.flatMap((entry, position) => {
+    const read = revisionComparisonSource(entry)
+    return read ? [{ entry, read, position }] : []
+  })
+  const baseline = sources.find(({ entry }) => entry.revision === comparisonBase)
+  const choices = sources.filter(({ entry }) => entry.revision !== comparisonBase)
+  const comparisonTarget = activeComparison?.target
+  const target = choices.find(({ entry }) => entry.revision === comparisonTarget)
+  const other = choices.at(-1)
+  const canCompare = activeComparison || (baseline && other)
+  const viewingCommitted = !isDraftLifecycle(artifact.lifecycle)
+  const ordered =
+    baseline && target
+      ? baseline.position < target.position
+        ? [baseline, target] as const
+        : [target, baseline] as const
+      : undefined
 
   return (
     <section
@@ -161,8 +199,8 @@ export function ArtifactPanel({
         artifact={artifact}
         index={index}
         versionCount={versions.length}
-        goTo={goTo}
-        following={view.follow}
+        previous={stepTo(index - 1)}
+        next={stepTo(index + 1)}
         kept={keepable ? view.keep : undefined}
         onKeptChange={(next) => keep(artifactId, next)}
         expanded={expanded}
@@ -170,16 +208,96 @@ export function ArtifactPanel({
         onClose={onClose}
       />
 
+      {(!view.follow || viewingCommitted || canCompare) && (
+        <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-separator px-3 py-1">
+          {view.follow ? (
+            viewingCommitted && (
+              <Button
+                size="xs"
+                variant="ghost"
+                onClick={() => show(artifact.revision)}
+              >
+                View this revision
+              </Button>
+            )
+          ) : (
+            <Button size="xs" variant="ghost" onClick={() => show(undefined)}>
+              Follow current work
+            </Button>
+          )}
+          {canCompare && (
+            <Button
+              size="xs"
+              variant="ghost"
+              aria-pressed={Boolean(activeComparison)}
+              onClick={() =>
+                setComparison(
+                  activeComparison || !other
+                    ? undefined
+                    : {
+                        artifactId,
+                        base: comparisonBase,
+                        target: other.entry.revision,
+                      },
+                )
+              }
+            >
+              {activeComparison ? 'Close comparison' : 'Compare revisions'}
+            </Button>
+          )}
+        </div>
+      )}
+
       <div
         className={cn(
           'min-h-0 flex-1',
-          fills ? 'flex flex-col' : 'overflow-y-auto',
+          fills && !activeComparison ? 'flex flex-col' : 'overflow-y-auto',
         )}
       >
+        {activeComparison && (
+          <section
+            aria-label="Revision comparison"
+            className="mx-auto flex w-full max-w-(--appearance-expanded-measure) flex-col gap-3 px-6 py-6"
+          >
+            {baseline && target && ordered ? (
+              <>
+                <label className="flex flex-wrap items-center gap-2 text-sm text-ink-muted">
+                  Compare version {baseline.position + 1} with
+                  <select
+                    className="rounded-md border border-separator bg-raised px-2 py-1 text-ink"
+                    value={target.entry.revision}
+                    onChange={(event) =>
+                      setComparison({
+                        ...activeComparison,
+                        target: event.currentTarget.value,
+                      })
+                    }
+                  >
+                    {choices.map(({ entry, position }) => (
+                      <option key={entry.revision} value={entry.revision}>
+                        Version {position + 1}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <TextDiff
+                  before={ordered[0].read()}
+                  after={ordered[1].read()}
+                  name={fileNameOf(baseline.entry, false)}
+                />
+              </>
+            ) : (
+              <p role="status" className="text-sm text-ink-muted">
+                A revision in this comparison is unavailable.
+              </p>
+            )}
+          </section>
+        )}
         <ArtifactElsewhere.Provider value={threadId}>
           <div
             className={cn(
-              fills
+              activeComparison && 'hidden',
+              !activeComparison && fills
                 ? 'flex min-h-0 flex-1 flex-col'
                 : 'mx-auto w-full max-w-(--appearance-expanded-measure) px-6 py-6',
             )}
@@ -231,8 +349,8 @@ function ArtifactPanelHeader({
   artifact,
   index,
   versionCount,
-  goTo,
-  following,
+  previous,
+  next,
   kept,
   onKeptChange,
   expanded,
@@ -242,9 +360,8 @@ function ArtifactPanelHeader({
   artifact: TheoremArtifact
   index: number
   versionCount: number
-  goTo: (index: number) => void
-  /** Whether the view moves to each new revision; a chosen revision stays put. */
-  following: boolean
+  previous?: () => void
+  next?: () => void
   /** Undefined where the panel cannot be kept across chats. */
   kept?: boolean
   onKeptChange: (kept: boolean) => void
@@ -265,18 +382,6 @@ function ArtifactPanelHeader({
         <p className="truncate text-xs text-ink-faint">{kindLabel(artifact)}</p>
       </div>
 
-      {/* A chosen revision stays fixed while newer ones arrive (AR-06); this is the one quiet
-          way back to the current work. */}
-      {!following && index < versionCount - 1 && (
-        <Button
-          variant="ghost"
-          size="sm"
-          className="h-7 px-2 text-xs text-ink-muted"
-          onClick={() => goTo(versionCount - 1)}
-        >
-          Newer version
-        </Button>
-      )}
       {versionCount > 1 && (
         <div className="flex items-center text-xs text-ink-muted">
           <Button
@@ -284,8 +389,8 @@ function ArtifactPanelHeader({
             size="icon"
             aria-label="Previous version"
             className="size-7 p-1.5"
-            disabled={index === 0}
-            onClick={() => goTo(index - 1)}
+            disabled={!previous}
+            onClick={previous}
           >
             <Icon.Previous className="size-3.5" />
           </Button>
@@ -297,8 +402,8 @@ function ArtifactPanelHeader({
             size="icon"
             aria-label="Next version"
             className="size-7 p-1.5"
-            disabled={index === versionCount - 1}
-            onClick={() => goTo(index + 1)}
+            disabled={!next}
+            onClick={next}
           >
             <Icon.Next className="size-3.5" />
           </Button>
