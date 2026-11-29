@@ -469,7 +469,12 @@ function ExportChooser({
   classes: ObjectClass[]
   onDone: () => void
 }) {
-  const [chosen, setChosen] = useState(() => new Set(classes.map((c) => c.id)))
+  // Every class goes unless it is unticked, including one that loads after
+  // the chooser opens.
+  const [skipped, setSkipped] = useState(() => new Set<string>())
+  const chosen = new Set(
+    classes.filter((c) => !skipped.has(c.id)).map((c) => c.id),
+  )
   const [withObjects, setWithObjects] = useState(() => new Set<string>())
   const toggle = (set: Set<string>, id: string, on: boolean) => {
     const next = new Set(set)
@@ -514,7 +519,7 @@ function ExportChooser({
                 type="checkbox"
                 checked={chosen.has(cls.id)}
                 onChange={(event) =>
-                  setChosen(toggle(chosen, cls.id, event.target.checked))
+                  setSkipped(toggle(skipped, cls.id, !event.target.checked))
                 }
               />
               <ClassIcon cls={cls} />
