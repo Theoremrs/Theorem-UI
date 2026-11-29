@@ -9,6 +9,7 @@ import { noteSource, useComposer } from '@/components/canvas/composer-state'
 import { contextMenuHandlers } from '@/components/context-actions/context-actions'
 import { Icon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { describeError, hasStatus } from '@/lib/theorem/client'
 import type { Theorem } from '@/lib/theorem/client'
 import {
   APP_KIND,
@@ -273,7 +274,18 @@ export function NotePanel({
       {note.isPending ? (
         <p className="p-6 text-sm text-ink-muted">Loading note…</p>
       ) : note.isError ? (
-        <p className="p-6 text-sm text-ink-muted">This note is unavailable.</p>
+        // A note Theorem does not have is unavailable; one it could not read
+        // says why and can be asked for again.
+        hasStatus(note.error, 404, 410) ? (
+          <p className="p-6 text-sm text-ink-muted">This note is unavailable.</p>
+        ) : (
+          <p className="flex flex-wrap items-baseline gap-x-3 p-6 text-sm text-ink-muted">
+            This note could not be read. {describeError(note.error, 'document')}
+            <Button variant="link" size="sm" onClick={() => void note.refetch()}>
+              Try again
+            </Button>
+          </p>
+        )
       ) : note.data.documentKind === APP_KIND ? (
         <SavedArtifactBody documentId={documentId} />
       ) : (
