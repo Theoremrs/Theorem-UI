@@ -2721,10 +2721,20 @@
       "delivery_gate": "Gate 4",
       "procedure": "Fail an explicitly configured provider and exercise concurrent runs/scoped retrieval.",
       "required_observations": "Preserve the binding; do not create empty fallback memory or leak another agent's data.",
-      "status": "not_run",
-      "blocker": "The native runtime filters the tenant and seated agent before ranking and traversal, protects explicit write IDs and identifies derived records. Scoped owner regressions passed locally. Requires the signed-in provider-failure scenario to verify behavior with concurrent runs.",
-      "evidence": [],
-      "progress": "Gate 4 (Theoremrs/Theorem, claude/unified-agent-portability): each agent has a knowledge binding resolved in the DB-03 order (explicit, host-supplied, default). A failed explicit binding is kept and shown, and a turn for that agent is refused with chat_agent_knowledge_unavailable instead of falling back to empty memory. Memory is scoped per agent on writes, lists, recall and export; tests check that an imported agent's memories do not reach the primary."
+      "status": "pass",
+      "evidence": [
+        {
+          "environment": "Signed-in Theorem Agents dialog and native conversation, memory and evaluation owners with a local streaming test model",
+          "browser": "Chromium 156",
+          "observed": [
+            "Two primary-agent runs stayed active while a separate agent's explicit lexical binding failed its required vector capability.",
+            "The scoped queries returned the primary agent's test memory only to the primary agent. The separate agent retained its own imported memory, which the primary listing did not expose.",
+            "Submitting a turn to the failed agent returned chat_agent_knowledge_unavailable and the project inventory still contained only the two admitted runs.",
+            "The failed agent kept its binding and memory listing. The signed-in Agents dialog identified the retained provider and the missing vector capability."
+          ],
+          "result": "pass"
+        }
+      ]
     },
     {
       "id": "UAE-AC-23",

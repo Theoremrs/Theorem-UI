@@ -680,3 +680,13 @@ in their respective copies and the source listing was unchanged.
 The exported optional dependency omitted the content hash for a linked
 memory readable in the source scope. UAE-AC-23 remains open on the external
 payload identity requirement.
+
+## 25. Explicit knowledge provider failure
+
+The signed-in conversation owner held two primary-agent runs while a second
+agent's configured lexical provider failed its required vector capability.
+Scoped retrieval found a test decision for the primary agent only, and the
+second agent retained its imported memory separately. A send to the failed
+agent was refused before a third run appeared. Its memory and explicit binding
+read back intact, and the Agents dialog displayed the missing capability.
+UAE-AC-22 passed for an explicitly incompatible provider configuration.
