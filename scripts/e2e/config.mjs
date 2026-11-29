@@ -48,6 +48,6 @@ export const ACCOUNT = 'claude-e2e'
 /**
  * A second person with a workspace of their own, for scenarios that prove one
  * workspace's records never reach another's. Admitted only by a stack started
- * with E2E_CONTEXT_STANDIN.
+ * with E2E_CONTEXT_STANDIN or E2E_TWO_WORKSPACES.
  */
 export const OTHER_ACCOUNT = 'claude-e2e-other'
