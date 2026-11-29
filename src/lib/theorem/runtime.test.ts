@@ -20,6 +20,7 @@ import { ComposerSavedSend } from '@/components/chat/composer-saved-send'
 import { usePlanning, useWebSearch } from '@/components/chat/composer-tools'
 import { usePendingStyle } from './response-styles'
 import {
+  bootstrap,
   mutateThread,
   pendingSendKey,
   takeRefusedText,
@@ -385,6 +386,7 @@ afterEach(cleanup)
 /** A thread with a send saved for recovery, because its reply was lost. */
 async function threadWithLostSend(text = 'Hello') {
   const threadId = `thread-${crypto.randomUUID()}`
+  await bootstrap(true)
   lostReplies = 1
   await mutateThread(threadId, (headers) =>
     theorem().chat.messages.send({
@@ -435,7 +437,7 @@ test('a passive reload keeps a saved request for an explicit retry', async () =>
   expect(sends).toHaveLength(1)
   expect(takeRefusedText(threadId)).toBeUndefined()
 
-  await expect(retrySavedSend(threadId)).rejects.toThrow()
+  await expect(retrySavedSend(threadId)).rejects.toMatchObject({ statusCode: 409 })
   expect(takeRefusedText(threadId)).toBe('Hello')
   expect(pendingSendKey(threadId)).toBeUndefined()
 })
