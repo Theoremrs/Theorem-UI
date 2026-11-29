@@ -2739,8 +2739,20 @@
       "procedure": "Export/import a template and selected memory with external payloads.",
       "required_observations": "Check lineage, required bindings, missing-object handling, and independence from window geometry.",
       "status": "not_run",
-      "blocker": "Needs a live stack; covered by backend tests and the Agents dialog, not run live.",
-      "evidence": [],
+      "blocker": "The selected-memory exporter records a link to an external memory but omits its content hash even when the source agent can read that memory.",
+      "evidence": [
+        {
+          "environment": "Signed-in Theorem Agents dialog and durable package and memory owners",
+          "browser": "Chromium 156",
+          "observed": [
+            "The dialog downloaded a template and a selected-memory package with no workspace geometry. The selected package contained exactly the selected memory and its hash.",
+            "The receiving host reported the optional external memory, and refused a missing required role and an incomplete package with a valid package hash.",
+            "Both imports minted new identities with the original agent and package hash in their lineage. The imported memories were scoped to each copy and the source memories were unchanged.",
+            "The linked memory existed in the source agent's scope but its external dependency omitted the content hash."
+          ],
+          "result": "partial"
+        }
+      ],
       "progress": "Gate 4: theorem.agent-package with a content hash, template and selected_memory modes (checkpoint is refused), lineage, role and model requirements and dependencies. Selected memories carry their links as optional dependencies; an import check reports missing bindings before import; an import is always a copy with a new agent id and the source in its lineage; a tampered package is refused. The package holds no window geometry. The UI exports, checks and imports from the Agents dialog."
     },
     {

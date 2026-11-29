@@ -667,3 +667,16 @@ order preserved the hash and the reported provider and retrieval differences.
 Each candidate learned one probe in its own copy. The source memory listing
 and organization record read back unchanged. The Agents dialog showed both
 candidate results for the same snapshot. UAE-AC-24 passed.
+
+## 24. Live agent package round trips
+
+Signed-in Chromium downloaded and imported a template and a selected-memory
+package without workspace geometry. The receiving host reported the optional
+linked memory and refused a missing required role and an incomplete package
+whose package hash was valid. Both imports minted separate agent IDs with
+the source and package hash in their lineage. The imported memories stayed
+in their respective copies and the source listing was unchanged.
+
+The exported optional dependency omitted the content hash for a linked
+memory readable in the source scope. UAE-AC-23 remains open on the external
+payload identity requirement.
