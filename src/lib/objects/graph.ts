@@ -13,7 +13,7 @@ import { fetchNote, noteKey } from '@/lib/theorem/notes'
 import type { Note } from '@/lib/theorem/notes'
 import type { ClassRegistry, ObjectClass } from './classes'
 import type { CollectionEntry } from './collections'
-import { connectionsOf, linkKind } from './connections'
+import { connectionsOf, graphConnections } from './connections'
 import type { Connection, GraphLink } from './connections'
 import type { ObjectEntry, ObjectRef } from './library'
 import { noteEntry, recordEntry } from './scoped'
@@ -247,19 +247,12 @@ export function useObjectGraph({
     const entries = [...byRef.values()]
 
     const out = new Map<string, Connection>()
-    for (const link of hood.data?.links ?? []) {
-      const from = refOfNode.get(link.from) ?? link.from
-      const to = refOfNode.get(link.to) ?? link.to
-      const field = fieldLabel(byRef.get(from)?.cls, link.type)
-      out.set(`graph:${link.id}`, {
-        id: `graph:${link.id}`,
-        from,
-        to,
-        label: field ?? link.type,
-        kind: linkKind(link),
-        confidence: link.confidence,
-      })
-    }
+    for (const c of graphConnections(
+      hood.data?.links ?? [],
+      (id) => refOfNode.get(id) ?? id,
+      (from, type) => fieldLabel(byRef.get(from)?.cls, type),
+    ))
+      out.set(c.id, c)
     // What the graph does not hold: page links, membership, shared runs.
     for (const c of connectionsOf({
       entries,

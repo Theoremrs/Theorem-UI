@@ -1,7 +1,12 @@
 // SOURCING: bun:test over the pure connection readings (connections.ts): the kind a graph link reads as, and the mentions found in a page's text.
 import { expect, test } from 'bun:test'
 import type { ClassRegistry, ObjectClass } from './classes'
-import { connectionsOf, linkKind } from './connections'
+import {
+  connectionsOf,
+  graphConnections,
+  linkKind,
+  linkLabel,
+} from './connections'
 import type { GraphLink } from './connections'
 import type { ObjectEntry } from './library'
 
@@ -27,6 +32,52 @@ test('a link Theorem writes when it derives one object from another is where it 
   expect(linkKind(link({ type: 'DERIVED_AS_X', confidence: 0.5 }))).toBe(
     'inferred',
   )
+})
+
+test('the graph between objects leaves revisions to History and says a link once', () => {
+  const links = [
+    link({ id: '1', from: 'n:page', to: 'n:page:rev:1', type: 'HAS_REVISION' }),
+    link({
+      id: '2',
+      from: 'n:page',
+      to: 'n:mem',
+      type: 'DERIVED_AS_MEMORY_DOCUMENT',
+    }),
+    link({
+      id: '3',
+      from: 'n:page',
+      to: 'n:mem',
+      type: 'DERIVED_AS_MEMORY_DOCUMENT',
+    }),
+    link({
+      id: '4',
+      from: 'n:spec',
+      to: 'n:page',
+      type: 'describedIn',
+      confidence: 0.4,
+    }),
+    link({ id: '5', from: 'n:spec', to: 'n:page', type: 'describedIn' }),
+  ]
+  const refs: Record<string, string> = { 'n:page': 'note:p', 'n:mem': 'note:m' }
+  const got = graphConnections(
+    links,
+    (id) => refs[id] ?? id,
+    (from, type) =>
+      from === 'n:spec' && type === 'describedIn' ? 'Described in' : undefined,
+  )
+  expect(got.map((c) => [c.from, c.label, c.to, c.kind])).toEqual([
+    ['note:p', 'Derived as memory document', 'note:m', 'provenance'],
+    ['n:spec', 'Described in', 'note:p', 'explicit'],
+  ])
+})
+
+test('a link type no field declares reads in words', () => {
+  expect(linkLabel('DERIVED_AS_MEMORY_DOCUMENT')).toBe(
+    'Derived as memory document',
+  )
+  expect(linkLabel('relatedTo')).toBe('Related to')
+  expect(linkLabel('related')).toBe('Related')
+  expect(linkLabel('')).toBe('')
 })
 
 const cls = { id: 'class:page', type: { fields: [] } } as unknown as ObjectClass

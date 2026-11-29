@@ -174,3 +174,44 @@ export const linkKind = (link: GraphLink): Connection['kind'] =>
     : link.provenance.length || DERIVATION.test(link.type)
       ? 'provenance'
       : 'explicit'
+
+/** A link type no field declares, in words: `DERIVED_AS_MEMORY_DOCUMENT` reads "Derived as memory document". */
+export const linkLabel = (type: string) => {
+  const words = type
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/[_\s-]+/g, ' ')
+    .trim()
+    .toLowerCase()
+  return words ? words[0]!.toUpperCase() + words.slice(1) : type
+}
+
+/**
+ * The graph's links between objects as connections. A document's revisions are
+ * its history, not objects it relates to, so they are left to History. Theorem
+ * writes some links again on every save; one connection stands for each end,
+ * type and end, at its strongest confidence.
+ */
+export function graphConnections(
+  links: GraphLink[],
+  refOf: (nodeId: string) => string,
+  labelOf: (from: string, type: string) => string | undefined,
+): Connection[] {
+  const out = new Map<string, Connection>()
+  for (const link of links) {
+    if (link.type === 'HAS_REVISION') continue
+    const from = refOf(link.from)
+    const to = refOf(link.to)
+    const key = `${from}\u0000${link.type}\u0000${to}`
+    const held = out.get(key)
+    if (held && (held.confidence ?? 1) >= (link.confidence ?? 1)) continue
+    out.set(key, {
+      id: `graph:${link.id}`,
+      from,
+      to,
+      label: labelOf(from, link.type) ?? linkLabel(link.type),
+      kind: linkKind(link),
+      confidence: link.confidence,
+    })
+  }
+  return [...out.values()]
+}
