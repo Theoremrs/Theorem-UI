@@ -331,6 +331,70 @@ test('compact status reports waiting without adding an approval counter', async 
   expect(preview.textContent).not.toContain('waiting for you')
 })
 
+test('compact Activity lists a running host terminal before opening the drawer', async () => {
+  spyOn(globalThis, 'fetch').mockImplementation((async (
+    input: RequestInfo | URL,
+    init?: RequestInit,
+  ) => {
+    const url = input instanceof Request ? input.url : String(input)
+    calls.push({ url, method: init?.method ?? 'GET' })
+    if (!url.endsWith('/workspaces/p/terminals'))
+      return new Response(null, { status: 404 })
+    return Response.json({
+      adoption: { state: 'settled' },
+      sessions: [
+        { session: 'shell-a', name: 'Host shell', backend: 'herdr', state: 'running' },
+      ],
+    })
+  }) as typeof fetch)
+  const { container } = await mount([])
+  const preview = '[aria-label="Agent activity preview"]'
+  const disclosure = await waitFor(() =>
+    container.querySelector<HTMLButtonElement>(
+      `${preview} [aria-label="1 working"]`,
+    ),
+  )
+  await act(async () => disclosure.click())
+  await waitFor(() =>
+    container.querySelector(`${preview} [data-activity-row="terminal:p/shell-a"]`),
+  )
+  expect(region(container)).toBeNull()
+  expect(calls.filter((call) => call.url.includes('/api/environment/'))).toEqual([
+    { method: 'GET', url: expect.stringMatching(/\/workspaces\/p\/terminals$/) },
+  ])
+})
+
+test('compact Open work and double-click reveal the same running thread in the drawer', async () => {
+  const { container, router } = await mount([thread('a')])
+  const disclosure = () => waitFor(() =>
+    container.querySelector<HTMLButtonElement>(
+      '[aria-label="Agent activity preview"] [aria-label="1 working"]',
+    ),
+  )
+  const summary = await disclosure()
+  await act(async () => summary.click())
+  const open = await waitFor(() =>
+    container.querySelector<HTMLButtonElement>(
+      '[aria-label="Agent activity preview"] [aria-label="Open work: Thread a"]',
+    ),
+  )
+  await act(async () => open.click())
+  expect(router.state.location.pathname).toBe('/')
+  expect(region(container)).not.toBeNull()
+  expect(row(container, 'thread:a')?.getAttribute('aria-pressed')).toBe('true')
+
+  await act(async () => useActivityView.getState().close())
+  const again = await disclosure()
+  await act(async () => again.click())
+  const entry = await waitFor(() => row(container, 'thread:a'))
+  await act(async () =>
+    entry.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })),
+  )
+  expect(router.state.location.pathname).toBe('/')
+  expect(row(container, 'thread:a')?.getAttribute('aria-pressed')).toBe('true')
+  expect(calls.filter((call) => call.method !== 'GET')).toEqual([])
+})
+
 test('closing after Show all returns focus to the preview’s Show all', async () => {
   const { container } = await mount([thread('a')])
   const show = await waitFor(() =>

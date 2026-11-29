@@ -2235,10 +2235,24 @@
       "delivery_gate": "Gate 2",
       "procedure": "Repeatedly open a compact entry using double-click, keyboard, and touch-equivalent controls; expand and restore.",
       "required_observations": "Assert unchanged run/resource IDs and no extra launch request.",
-      "status": "not_run",
-      "blocker": "The compact Ratatui component, selected work in the drawer, and the mounted live-owner keyboard and touch journey are outstanding.",
-      "evidence": [],
-      "progress": "The existing activity arrangement keeps the selection. At 6f0a6594, Open work resolves the exact host terminal or side chat and opens or focuses its workbench pane. Tests verify one attach or reopen, selection by ID with duplicate terminal labels, refusal of a foreign workspace, and no start or send."
+      "status": "pass",
+      "evidence": [
+        {
+          "build": "Theorem-UI continuation with the compact Open work fix, Theorem server 653deafcea",
+          "environment": "Local OpenID test tenant, durable conversation owner and local streaming test model",
+          "browser": "Chromium 156, desktop and touch-enabled contexts",
+          "observed": [
+            "Double-clicking the live compact row, activating its Open work button by keyboard, and tapping it all opened the drawer on the same thread.",
+            "Expand, restore, and repeated open kept the selected thread and left the underlying conversation in place.",
+            "The native project inventory returned the same single run ID before and after. The browser sent no launch or conversation message."
+          ],
+          "limitations": [
+            "The touch-equivalent input was exercised in a touch-enabled Chromium context."
+          ],
+          "result": "pass",
+          "evidence_tier": "signed-in browser interaction"
+        }
+      ]
     },
     {
       "id": "UAE-AC-04",
@@ -2256,9 +2270,19 @@
       "procedure": "Close and reopen a running side-chat view and a terminal view after more output occurs.",
       "required_observations": "Verify work continued. Separately Stop and verify acknowledgment, affected child scope, and final outcome.",
       "status": "not_run",
-      "blocker": "Needs a live Theorem run: closing must be shown not to cancel the server run, and reopen must be shown to resume it.",
-      "evidence": [],
-      "progress": "Gate 1 detached a side chat from its view. At 6f0a6594, Open work asks the same owner to reattach its stored thread. The native terminal host two-client HTTP test passed on backend ab95d95b48. The running side-chat and Stop acknowledgment journey still needs a live harness."
+      "blocker": "The Stop receipt lacks an explicit delegated-child scope and affected run IDs. Post-detach output still needs verification in the reopened panes.",
+      "evidence": [
+        {
+          "environment": "Signed-in Theorem workbench, durable conversation owner and local streaming test model",
+          "browser": "Chromium 156",
+          "observed": [
+            "The native Ratatui close control left the side chat's server run active and sent no cancel request.",
+            "The chooser reopened the saved side chat, displaying the original turn without sending another message.",
+            "The separate Stop control returned the same run ID in its receipt, and the run journal reported cancelled."
+          ],
+          "result": "partial"
+        }
+      ]
     },
     {
       "id": "UAE-AC-05",

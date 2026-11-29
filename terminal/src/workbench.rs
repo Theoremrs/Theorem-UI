@@ -25,7 +25,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use theorem_workbench_core::{
     ActionId, Actor, ArrangementMsg, Button, Capability, Caret, CaretPhase, CaretShape,
-    Composition, Effect, Inbound, Model, Msg, PanelFactories, PlacedIcon, Pointer, PointerKind,
+    Composition, DockMsg, Effect, Inbound, Model, Msg, PanelFactories, PlacedIcon, Pointer, PointerKind,
     RestoreError, Theme,
     agent::{AgentOutcome, action_msg, agent_outcome, agent_request},
     builtin,
@@ -824,6 +824,8 @@ impl Core {
         let threads = !self.threads_opened && has(self, "threads");
         let changes = !self.changes_opened && has(self, "scm");
         let files = !self.files_opened && has(self, "files");
+        let opening_defaults = !self.theo_opened || threads || changes || files;
+        let selected = opening_defaults.then(|| self.model.focus().panel).flatten();
         if !self.theo_opened {
             self.theo_opened = true;
             effects.extend(self.focus("theo.focus"));
@@ -854,7 +856,12 @@ impl Core {
                 // Real tools stand where the picker waited.
                 self.model.dismiss_resting_picker();
             }
-            // The conversation keeps the focus: it is the principal panel.
+        }
+        // An explicit reveal can select a pane before the first draw. Opening
+        // default tabs or adding tools after host admission keeps that selection.
+        if let Some(panel) = selected {
+            effects.extend(self.update(Msg::Dock(DockMsg::FocusPanel(panel))));
+        } else if threads || changes || files {
             effects.extend(self.focus("theo.focus"));
         }
         effects.extend(self.update(Msg::Tick));
@@ -1966,6 +1973,28 @@ mod tests {
             .find(|(id, _)| **id == focused)
             .map(|(_, k)| k.as_str().to_owned());
         assert_eq!(kind.as_deref(), Some("theo"));
+    }
+
+    #[test]
+    fn the_first_paint_keeps_an_explicitly_revealed_terminal_selected() {
+        let mut core = Core::new(Platform::Other);
+        core.update(Msg::Host(HostMessage::WorkspaceChanged {
+            workspace: "project".into(),
+            environment: Some("host".into()),
+        }));
+        granted(&mut core, &["conversation", "files", "threads", "terminal.herdr"]);
+        assert!(core.model.reveal_terminal(
+            "project".into(),
+            "already-running".into(),
+            theorem_workbench_core::effect::TerminalBackend::Herdr,
+        ));
+        let selected = core.model.focus().panel.expect("the existing shell is selected");
+
+        core.step(WIDE, CELL, Theme::plain());
+
+        assert_eq!(core.model.focus().panel.as_ref(), Some(&selected));
+        assert_eq!(focused_kind(&core).as_deref(), Some("shell"));
+        assert!(core.model.panel_ids().any(|(_, kind)| kind.as_str() == "theo"));
     }
 
     /// The kinds showing in the frame, one per drawn group.

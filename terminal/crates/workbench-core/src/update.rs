@@ -1660,19 +1660,24 @@ impl Model {
         } else {
             Mode::Forbid(self.destroying.clone())
         };
-        let out = self.run_ctx(id, mode, |cx| entry.panel.teardown(cx, destroy));
+        let resource = entry.binding().resource;
+        let last_view = !self
+            .panels
+            .values()
+            .any(|other| other.binding().resource == resource);
+        let out = self.run_ctx(id, mode, |cx| {
+            entry.panel.teardown(cx, destroy);
+            if last_view {
+                entry.panel.close_last_view(cx);
+            }
+        });
         self.origins.retain(|e, _| self.in_flight.is_pending(*e));
         self.searches.retain(|_, panel| panel != id);
-        let resource = entry.binding().resource;
         if destroy {
             self.retained.forget(&resource);
         }
         // A document nobody has open any more keeps no local state.
-        if !self
-            .panels
-            .values()
-            .any(|e| e.binding().resource == resource)
-        {
+        if last_view {
             self.retained.forget_local(&resource);
         }
         self.dirty = true;

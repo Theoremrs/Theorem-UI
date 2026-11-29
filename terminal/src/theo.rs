@@ -3466,6 +3466,13 @@ fn event_of(input: &KeyInput) -> Option<KeyEvent> {
 }
 
 impl Panel for TheoPanel {
+    fn close_last_view(&mut self, cx: &mut Ctx) {
+        if self.kind == Kind::Side && self.bound() {
+            let resource = self.resource();
+            let _ = cx.emit(|id| Effect::new(id, resource, EffectBody::ConversationSideClose));
+        }
+    }
+
     fn update(&mut self, msg: PanelMsg, cx: &mut Ctx) {
         match msg {
             PanelMsg::Key(input) => self.on_key(&input, cx),
@@ -4983,6 +4990,7 @@ mod tests {
                         | EffectKind::ConversationApproval
                         | EffectKind::ConversationCreate
                         | EffectKind::ConversationSideChat
+                        | EffectKind::ConversationSideClose
                         | EffectKind::ConversationSwitchBranch
                 )
             })
@@ -6257,6 +6265,29 @@ mod tests {
         };
         assert_eq!(send.text, "next");
         assert_eq!(sent[0].actor, the_agent());
+    }
+
+    #[test]
+    fn closing_a_running_side_chat_detaches_its_exact_owner_without_stopping() {
+        let mut r = rig();
+        let side = started_side_chat(&mut r, "start");
+        r.send(snapshot(
+            5,
+            "side-1",
+            json!({"run": {"state": "streaming", "runId": "r-9"}}),
+        ));
+        let before = r.seen.len();
+        r.send(Msg::Dock(theorem_workbench_core::DockMsg::ClosePanel(
+            theorem_workbench_core::PanelInstanceId::new(side),
+        )));
+
+        let effects = conversation_effects(&r.seen[before..]);
+        assert_eq!(effects.len(), 1);
+        assert!(matches!(effects[0].body, EffectBody::ConversationSideClose));
+        assert_eq!(
+            effects[0].resource,
+            ResourceRef::Conversation { project: PROJECT.into(), thread: "side-1".into() }
+        );
     }
 
     #[test]

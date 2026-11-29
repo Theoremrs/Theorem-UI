@@ -847,4 +847,8 @@ pub trait Panel {
     /// when a `Destroy` action is running; without it the root refuses any
     /// effect that a `Destroy` action emits.
     fn teardown(&mut self, _cx: &mut Ctx, _destroy: bool) {}
+
+    /// The last panel in this workbench showing the resource is closing.
+    /// Shared observations can detach here without taking work away from a remaining view.
+    fn close_last_view(&mut self, _cx: &mut Ctx) {}
 }

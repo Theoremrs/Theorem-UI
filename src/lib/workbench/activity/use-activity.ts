@@ -16,8 +16,9 @@ import { activitySource, activitySources } from './sources'
 import type { ActivitySource } from './sources'
 import type { ActivitySource as EntrySource } from './projection'
 
-/** How often an open view asks the workspace's owners again. Observational: nothing is attached or resized. */
+/** Listing is observational. The compact preview can refresh less often than the drawer. */
 export const LIST_INTERVAL_MS = 4_000
+const COMPACT_LIST_INTERVAL_MS = 12_000
 
 export async function readProjectRuns(projectId?: string) {
   const rows = new Map<string, ProjectRunRow>()
@@ -65,6 +66,7 @@ export function useActivity(projectId: string) {
     activitySources.version,
   )
   const source = activitySource(projectId)
+  const listInterval = open ? LIST_INTERVAL_MS : COMPACT_LIST_INTERVAL_MS
   const ownerTerminals = useQuery({
     queryKey: ['workbench', 'terminal-inventory', projectId],
     queryFn: async () => {
@@ -93,11 +95,12 @@ export function useActivity(projectId: string) {
         complete: listed.adoption.state === 'settled',
       }
     },
-    enabled: open && !source && Boolean(projectId),
-    refetchInterval: open && !source ? LIST_INTERVAL_MS : false,
+    enabled: !source && Boolean(projectId),
+    retry: false,
+    refetchInterval: !source && projectId ? listInterval : false,
   })
-  // What the lent owners last listed, kept with the source it came from: a closed view, or another
-  // project's source, reads as unlisted without resetting state in the effect.
+  // The listing belongs to the source that produced it. A different project's source
+  // reads as unlisted until it replies.
   const [listing, setListing] = useState<{
     source: ActivitySource
     terminals?: TerminalRow[]
@@ -106,7 +109,7 @@ export function useActivity(projectId: string) {
   }>()
 
   useEffect(() => {
-    if (!open || !source) return
+    if (!source) return
     let live = true
     // Reads can overlap when the host is slow; only the newest one started may land, so a late
     // reply never rolls the listing back.
@@ -127,17 +130,17 @@ export function useActivity(projectId: string) {
       setListing({ source, terminals, sideChats, at: Date.now() })
     }
     void read()
-    const timer = setInterval(() => void read(), LIST_INTERVAL_MS)
+    const timer = setInterval(() => void read(), listInterval)
     return () => {
       live = false
       clearInterval(timer)
     }
-  }, [open, source])
+  }, [listInterval, source])
 
-  const current = open && listing?.source === source ? listing : undefined
+  const current = listing?.source === source ? listing : undefined
   const terminals =
     current?.terminals ??
-    (open && !source ? ownerTerminals.data?.rows : undefined)
+    (!source && !ownerTerminals.isError ? ownerTerminals.data?.rows : undefined)
   const terminalReadComplete = source
     ? Boolean(current?.terminals)
     : ownerTerminals.data?.complete === true && !ownerTerminals.isError

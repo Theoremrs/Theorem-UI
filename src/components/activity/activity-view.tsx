@@ -391,14 +391,12 @@ function ActivityCompact({
   items,
   clearance,
   labelFor,
-  onOpenWork,
   notice,
 }: {
   items: ArrangedItem[]
   notice?: string
   clearance: number
   labelFor: (entry: ActivityEntry) => string | undefined
-  onOpenWork: (item: ArrangedItem) => void
 }) {
   const view = useActivityView()
   // While focus is inside the preview, the row holding it and the preview itself stay, so work
@@ -453,13 +451,10 @@ function ActivityCompact({
         compactSummary={summary}
         work={null}
         onAction={(action, key, doubled) => {
-          const item = key ? shown.find((candidate) => candidate.entry.key === key) : undefined
           if (action === 'show-all') view.openView()
-          else if (action === 'open' && item) onOpenWork(item)
-          else if (action === 'select' && key) {
-            if (doubled) view.openView({ select: key })
-            else view.select(key)
-          }
+          else if (key && (action === 'open' || (action === 'select' && doubled)))
+            view.openView({ select: key })
+          else if (key && action === 'select') view.select(key)
         }}
       />
     </section>
@@ -494,10 +489,9 @@ export function ActivityView({
   const openWork = (entry: ActivityEntry) => {
     if (!workbenchHost || !canShowWork(entry, projectId))
       return revealWork(entry)
-    if (view.open && view.selected === entry.key)
+    if (view.selected === entry.key)
       setRevealAttempt((attempt) => attempt + 1)
     view.select(entry.key)
-    if (!view.open) view.openView()
   }
   // Commands that open the view are offered only while a view like this one is mounted.
   const host = useActivityView((s) => s.host)
@@ -562,7 +556,6 @@ export function ActivityView({
         clearance={clearance}
         labelFor={labelFor}
         notice={notice}
-        onOpenWork={(item) => void openWork(item.entry)}
       />
     )
 

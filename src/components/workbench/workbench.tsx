@@ -615,7 +615,7 @@ export function Workbench({
           client: theorem(),
           onAccountChange: (listener) => watch.onChange(() => listener()),
         })
-        // The activity view reads these owners' own listings while it is open; it takes none of them over.
+        // The drawer and compact preview read these owners' listings.
         const stopActivity = registerActivitySource(projectId, {
           terminals: async () => {
             if (!(await host.canList())) return undefined

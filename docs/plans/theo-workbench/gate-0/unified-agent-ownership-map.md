@@ -558,3 +558,44 @@ and right drawer's 51 × 13 request matched the visible terminal geometry
 and `stty size` in the live Herdr process. Both placements, expansion, and
 restore retained the same workbench mount, terminal session, and binding
 epoch.
+
+## 19. Fresh sign-in and compact Activity, 2026-11-28
+
+Two separate OpenID sign-ins resolved to the same verified account and
+different credential keys. Before the backend fix the second credential
+lost the previous credential's project inventory. The upgraded server
+loaded the same persisted graph and returned the completed run after a
+fresh sign-in. The signed-in project Activity view opened the correct
+history and rendered the saved response. A separate signed-in account
+could read neither the run nor its history and did not see the inventory
+row. The new session rejected a CSRF token from the earlier session with
+403. This covers read recovery from a matching saved turn admission. The
+run and terminal mutation checks retain their credential scope.
+
+In Chromium, a compact Activity row for a live native conversation opened
+its drawer using double-click, Enter on Open work, and a touch-equivalent
+tap. Expansion and restore kept the selected conversation. The underlying
+page and the owner-reported run ID were unchanged. No browser request
+launched work or sent another message. The compact button and double-click
+now share the same drawer action. This passes UAE-AC-03.
+
+Revealing an active Herdr terminal from Activity with Theo initially
+closed now keeps the requested terminal focused through the first paint.
+The normal startup path still opens the standard tabs. The signed-in
+browser showed the exact existing terminal after opening it from the
+drawer.
+
+Compact Activity also listed the active Herdr session before any
+workbench mounted. It queries the same owner at a lower cadence while
+the drawer is closed. No attach, launch or resize was requested until
+an explicit open.
+
+Closing a bound side-chat tab now tells the conversation owner to detach
+when the workbench has no other view of that conversation. Before the
+fix, the owner still considered it open and the chooser offered Join.
+The signed-in browser used the close control, verified the server run
+remained active without a cancel request, and reopened the original
+thread through Reopen without sending another turn. Explicit Stop then
+returned a receipt naming the same run, whose durable state became
+cancelled. The child cancellation scope and post-detach output are
+still required to complete UAE-AC-04.
