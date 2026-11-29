@@ -125,6 +125,15 @@ export function ObjectLibrary({ scope: initialScope }: { scope: string }) {
           : compare[query.sort],
       )
   }, [scoped, query, collection, cls])
+  // Theorem's total counts the scope and its search; a filter applied here
+  // narrows it further, so the count is the rows shown once all are loaded.
+  const narrowed =
+    query.classes.length > 0 || (!!collection && !!query.search.trim())
+  const count = !narrowed
+    ? source.total
+    : source.hasMore
+      ? undefined
+      : shown.length
 
   return (
     <section
@@ -147,9 +156,9 @@ export function ObjectLibrary({ scope: initialScope }: { scope: string }) {
           {mark && <ClassIcon cls={mark} size="lg" />}
           <h1 className="flex min-w-0 flex-1 items-baseline gap-3 font-heading text-3xl font-semibold tracking-tight">
             <span className="truncate">{title}</span>
-            {source.total !== undefined && (
+            {count !== undefined && (
               <span className="font-sans text-sm font-normal tracking-normal text-ink-faint tabular-nums">
-                {source.total}
+                {count}
               </span>
             )}
           </h1>

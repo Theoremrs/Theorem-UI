@@ -170,7 +170,7 @@ describe('the inspector', () => {
     })
     const request = useContextMenu.getState().request
     expect(request?.target.origin).toBe('library')
-    expect(request?.target.entry?.ref).toBe(row.getAttribute('data-object-ref'))
+    expect(request?.target.entry?.ref).toBe(row.dataset.objectRef)
     act(() => useContextMenu.getState().close())
   })
 })
