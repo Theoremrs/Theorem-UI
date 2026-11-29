@@ -36,13 +36,27 @@ export function setViewer(
   const previous = viewerKey()
   if (next === previous) return
   useViewer.setState({ key: next })
+  // What another viewer's key holds always goes. The first identification
+  // names the cookie's own session, so what the root caches under no viewer
+  // (its settings) was read by this same session: it stays, and the screens
+  // gated on it do not reload. After any later change it goes too.
+  const first = previous === SESSION_VIEWER
   for (const root of roots)
     client?.removeQueries({
-      predicate: (query) =>
-        root.every((part, at) => query.queryKey[at] === part) &&
-        query.queryKey[root.length] !== next,
+      predicate: (query) => {
+        if (!root.every((part, at) => query.queryKey[at] === part)) return false
+        const slot = query.queryKey[root.length]
+        if (slot === next) return false
+        return isViewerKey(slot) || !first
+      },
     })
 }
+
+/** A viewer slot: the session, signed out, or `<tenant>:<principal>`. */
+const isViewerKey = (slot: unknown) =>
+  slot === SESSION_VIEWER ||
+  slot === SIGNED_OUT_VIEWER ||
+  (typeof slot === 'string' && slot.includes(':'))
 
 /** The query roots whose next key part is the viewer. */
 export const VIEWER_SCOPED_ROOTS: ReadonlyArray<readonly unknown[]> = [

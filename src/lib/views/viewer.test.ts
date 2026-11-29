@@ -1,5 +1,5 @@
 // SOURCING: bun:test over the viewer scope (./viewer) with a real QueryClient and the Work keys that read it.
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { QueryClient } from '@tanstack/react-query'
 import { workKeys } from '@/components/work/cache'
 import {
@@ -10,7 +10,10 @@ import {
   viewerKey,
 } from './viewer'
 
-afterEach(() => useViewer.setState({ key: SESSION_VIEWER }))
+// Another file's screens may have named a viewer; every test starts unnamed.
+const unnamed = () => useViewer.setState({ key: SESSION_VIEWER })
+beforeEach(unnamed)
+afterEach(unnamed)
 
 describe('the viewer a query key is scoped to (DATA-03)', () => {
   test('Work keys name the viewer before the source', () => {
@@ -40,6 +43,19 @@ describe('the viewer a query key is scoped to (DATA-03)', () => {
     expect(client.getQueryData(['theorem', 'chat', 'run', 'r1'])).toBe(
       'other owner',
     )
+  })
+
+  test('the first identification keeps what the same session read under no viewer; a later change drops it', () => {
+    const client = new QueryClient()
+    const settings = ['theorem', 'work', 'settings']
+    client.setQueryData(settings, { enabled: true })
+    client.setQueryData(workKeys('theorem').items, ['session'])
+    setViewer(client, 't1:alice')
+    // Same cookie session: the tracker's gate does not reload.
+    expect(client.getQueryData(settings)).toEqual({ enabled: true })
+    expect(client.getQueryData(workKeys('theorem').items)).toBeUndefined()
+    setViewer(client, 't1:bob')
+    expect(client.getQueryData(settings)).toBeUndefined()
   })
 
   test('signing out is a viewer of its own', () => {
