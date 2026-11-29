@@ -341,6 +341,16 @@ export function NotesWorkspace({ actions }: { actions?: ReactNode }) {
     if (api && documentId) openInFocus(api, documentId)
   }, [api, documentId])
 
+  // What was opened while the workspace was still loading (or on a phone,
+  // before the window widened) opens once it is here, after the route's note.
+  useEffect(() => {
+    if (!api) return
+    const { phone } = useNotesWorkspace.getState()
+    if (!phone) return
+    useNotesWorkspace.setState({ phone: undefined })
+    openInFocus(api, phone)
+  }, [api])
+
   // The tools' group shows what applies to the subject, less what was closed;
   // closing the last tab closes the group, and opening it brings all back.
   const subjectKey =
