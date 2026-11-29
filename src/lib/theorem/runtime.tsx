@@ -68,7 +68,7 @@ import {
 } from './client'
 import type { Theorem } from './client'
 import { chatAttachments, turnUploads } from './chat-attachments'
-import { RefusedSend } from './send-recovery'
+import { isModelSetupFailure, RefusedSend } from './send-recovery'
 import { generationTurnOptions, requestedEffort, useGenerationOverrides } from './generation'
 import { saveThreadGeneration, takeThreadGeneration } from './thread-generation'
 import { modelTurnOptions } from './models'
@@ -115,10 +115,11 @@ function toMetadata(
 async function titleUntitledThread(
   threadId: string,
   messages: ChatModelRunOptions['messages'],
+  abortSignal: AbortSignal,
 ) {
   const client = theorem()
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    const snapshot = await client.chat.threads.get({ threadId })
+    const snapshot = await client.chat.threads.get({ threadId }, admissionReadOptions(abortSignal))
     const title = threadTitle(snapshot, messages)
     if (!isUntitledTitle(snapshot.thread.title) || isUntitledTitle(title))
       return
@@ -129,7 +130,7 @@ async function titleUntitledThread(
           title,
           ...headers,
           'If-Match': String(snapshot.thread.revision),
-        }),
+        }, admissionReadOptions(abortSignal)),
       )
       return
     } catch (error) {
@@ -167,6 +168,8 @@ function chatAdapterFor(
     adapter = createTheoremChatAdapter({
       client: theorem(),
       threadId,
+      emitAdmission: true,
+      retryAdmission: recoverAdmission,
       onEvent(event) {
         if (event.sourceEventType === 'RUN.FAILED') {
           runFailures.set(threadId, describeRunFailure(event.payload))
@@ -192,13 +195,14 @@ function chatAdapterFor(
 async function alignWithDurableBranch(
   threadId: string,
   messages: ChatModelRunOptions['messages'],
+  abortSignal: AbortSignal,
 ): Promise<{
   messages: ChatModelRunOptions['messages']
   uploadIds: string[]
 }> {
   const user = messages.at(-1)
   if (!user || user.role !== 'user') return { messages, uploadIds: [] }
-  const { messages: durable } = await theorem().chat.threads.get({ threadId })
+  const { messages: durable } = await theorem().chat.threads.get({ threadId }, admissionReadOptions(abortSignal))
   const slot = durable[messages.length - 1]
   const id = durable.some((message) => message.messageId === user.id)
     ? user.id
@@ -266,7 +270,7 @@ export function isDetachedAbort(signal: AbortSignal): boolean {
  * durable events arrive again, so brief drops across a long run do not
  * accumulate against one lifetime counter.
  */
-const RECONNECT_BUDGET_MS = 180_000
+const RECONNECT_BUDGET_MS = 10 * 60_000
 const RECONNECT_BASE_DELAY_MS = 250
 const RECONNECT_MAX_DELAY_MS = 5_000
 const RECONCILE_TIMEOUT_SECS = 15
@@ -283,6 +287,8 @@ export type TailRunOptions = {
   maxDelayMs?: number
   /** Starting durable sequence cursor; 0 replays from the start of the run. */
   afterSeq?: number
+  /** The client is resuming a stream that failed before it could settle. */
+  recovering?: boolean
   /** Clock override for deterministic tests. */
   now?: () => number
   /** Sleep override for deterministic tests. */
@@ -358,6 +364,38 @@ function isRetryableTailError(error: unknown): boolean {
   )
 }
 
+function admissionReadOptions(abortSignal: AbortSignal) {
+  return { abortSignal, timeoutInSeconds: RECONCILE_TIMEOUT_SECS, maxRetries: 0 }
+}
+
+/** Bound continuous unavailability while replaying an exact write or retrying a read. */
+async function recoverAdmission<T>(operation: () => Promise<T>, signal: AbortSignal): Promise<T> {
+  const deadline = Date.now() + RECONNECT_BUDGET_MS
+  for (let failures = 0; ; failures++) {
+    signal.throwIfAborted()
+    try {
+      return await operation()
+    } catch (error) {
+      signal.throwIfAborted()
+      const problem = error instanceof TheoremError
+        ? error.body as { code?: unknown; detail?: unknown } | undefined
+        : undefined
+      if (isModelSetupFailure(problem)) throw error
+      const pending = problem?.code === 'chat_run_start_pending'
+      const remaining = deadline - Date.now()
+      const transient = error instanceof TheoremError
+        ? isRetryableTailError(error) && error.statusCode !== 429
+        : (error instanceof DOMException && error.name === 'TimeoutError') ||
+          error instanceof TypeError
+      if (remaining <= 0 || (!pending && !transient)) throw error
+      await sleepWithAbort(
+        Math.min(remaining, reconnectDelayMs(failures, RECONNECT_BASE_DELAY_MS, RECONNECT_MAX_DELAY_MS, error)),
+        signal,
+      )
+    }
+  }
+}
+
 function statusFromSnapshot(
   snapshotStatus: string,
   interrupted: boolean,
@@ -409,7 +447,7 @@ export async function* tailRun(
   let assistantMessageId: string | undefined
   let lastSeq = options.afterSeq ?? 0
   let interrupted = false
-  let reconnecting = false
+  let reconnecting = options.recovering ?? false
   let disconnectedSince: number | undefined
   let consecutiveFailures = 0
 
@@ -492,14 +530,17 @@ export async function* tailRun(
     return { yieldStep }
   }
 
+  if (reconnecting) yield { metadata: stepMetadata(true) }
+
   for (;;) {
+    if (abortSignal.aborted) return
     let status: RunStatus | undefined
     let lastError: unknown
     let hintedDelayMs: number | undefined
     try {
       const stream = await theorem().chat.runs.events(
         { runId, after_seq: lastSeq },
-        { abortSignal, maxRetries: 0 },
+        admissionReadOptions(abortSignal),
       )
       for await (const event of stream) {
         const applied = applyEvent(event)
@@ -613,11 +654,12 @@ async function* resumeLiveRun(
   runId: string,
   abortSignal: AbortSignal,
   threadId: string,
+  recovering = false,
 ): AsyncGenerator<ChatModelRunResult, void> {
   let settled = false
   noteLiveRun(threadId, runId)
   try {
-    for await (const result of tailRun(runId, abortSignal)) {
+    for await (const result of tailRun(runId, abortSignal, { recovering })) {
       if (result.status) settled = true
       yield result
     }
@@ -822,11 +864,15 @@ export async function* runTurn(
   turnOptions?: TurnOptions,
   accepted?: () => void,
 ): AsyncGenerator<ChatModelRunResult, void> {
+  const signal = options.abortSignal
   const text = options.messages.at(-1)?.content
     .map((part) => part.type === 'text' ? part.text : '').join('\n')
-  const recovered = await recoverPendingSend(threadId, text, options.abortSignal).catch((error: unknown) => {
+  const recovered = await recoverAdmission(
+    () => recoverPendingSend(threadId, text, signal),
+    signal,
+  ).catch((error: unknown) => {
     // Refused for good: that one is over, so this send is the turn.
-    if (pendingSendKey(threadId)) throw error
+    if (signal.aborted || pendingSendKey(threadId)) throw error
     return undefined
   })
   if (recovered) {
@@ -834,10 +880,10 @@ export async function* runTurn(
     return
   }
   runFailures.delete(threadId)
-  await titleUntitledThread(threadId, options.messages)
-  const { messages, uploadIds } = await alignWithDurableBranch(
-    threadId,
-    options.messages,
+  await recoverAdmission(() => titleUntitledThread(threadId, options.messages, signal), signal)
+  const { messages, uploadIds } = await recoverAdmission(
+    () => alignWithDurableBranch(threadId, options.messages, signal),
+    signal,
   )
   // The adapter retains SDK message identity across runs; model and surface
   // options belong to this invocation, even when another surface opened it.
@@ -868,10 +914,14 @@ export async function* runTurn(
   let didAccept = false
   try {
     for await (const step of result) {
-      if (!didAccept) { accepted?.(); didAccept = true }
       const custom = step.metadata?.custom as
         { theoremRunId?: string } | undefined
       runId = custom?.theoremRunId ?? runId
+      if (!didAccept && runId) {
+        noteLiveRun(threadId, runId)
+        accepted?.()
+        didAccept = true
+      }
       if (step.status?.type === 'incomplete' && step.status.reason === 'error') {
         yield { ...step, status: { ...step.status, error: runFailures.get(threadId) ?? describeRunFailure({}) } }
         runFailures.delete(threadId)
@@ -880,26 +930,10 @@ export async function* runTurn(
       }
     }
   } catch (error) {
-    // The SDK adapter throws when its event stream dies before a terminal
-    // event; that is a disconnect the contract resumes from the durable log,
-    // so finish the turn from there instead of surfacing the banner. The run
-    // id comes from streamed metadata, or from the SDK's disconnect message
-    // when nothing streamed yet.
-    if (options.abortSignal.aborted) throw error
-    const known =
-      runId ??
-      /^Theorem run (\S+) disconnected before a terminal event/.exec(
-        error instanceof Error ? error.message : '',
-      )?.[1]
-    if (!known) {
-      const resumed = await recoverPendingSend(threadId, text, options.abortSignal)
-      if (!resumed) throw error
-      if (!didAccept) accepted?.()
-      yield* resumeLiveRun(resumed, options.abortSignal, threadId)
-      return
-    }
-    if (!didAccept) accepted?.()
-    yield* resumeLiveRun(known, options.abortSignal, threadId)
+    // The SDK publishes admission before it opens the first event stream.
+    // An accepted run can always be tailed without sending its message again.
+    if (signal.aborted || !runId) throw error
+    yield* resumeLiveRun(runId, signal, threadId, true)
   } finally {
     // A stop ends the stream without a terminal event.
     noteLiveRun(threadId, undefined)

@@ -53,6 +53,8 @@ type Send = {
 }
 
 let sends: Send[] = []
+let bootstrapFailures = 0
+let bootstrapRequests = 0
 /** Sends whose reply is lost after Theorem received them. */
 let lostReplies = 0
 /** How the next sends are answered, in place of a run. */
@@ -196,8 +198,14 @@ async function theoremApi(input: RequestInfo | URL, init?: RequestInit) {
   const request = new Request(input, init)
   const url = new URL(request.url)
   const path = url.pathname
-  if (path.endsWith('/bootstrap'))
+  if (path.endsWith('/bootstrap')) {
+    bootstrapRequests++
+    if (bootstrapFailures > 0) {
+      bootstrapFailures--
+      return Response.json({ code: 'store_not_ready' }, { status: 503 })
+    }
     return Response.json({ csrfToken: 'csrf', tenantId: 't' })
+  }
   if (path.endsWith('/events')) {
     const match = /\/runs\/([^/]+)\/events$/.exec(path)
     eventRequests.push({
@@ -306,6 +314,8 @@ afterAll(() => {
 })
 beforeEach(() => {
   sends = []
+  bootstrapFailures = 0
+  bootstrapRequests = 0
   lostReplies = 0
   answers = []
   liveRunId = undefined
@@ -1593,4 +1603,111 @@ test('tailRun exhausts its time budget on continuous 503 store_not_ready and fai
     ),
   ).rejects.toThrow()
   expect(authWaits).toEqual([])
+})
+
+test('a failed first stream resumes the accepted run without submitting again', async () => {
+  runEventHandlers.push(() =>
+    Response.json({ code: 'store_not_ready' }, { status: 503 }),
+  )
+  let admissions = 0
+  const steps: ChatModelRunResult[] = []
+  for await (const step of runTurn(
+    'first-stream-recovery',
+    options('Recover this reply'),
+    undefined,
+    () => admissions++,
+  )) steps.push(step)
+
+  expect(admissions).toBe(1)
+  expect(sends).toHaveLength(1)
+  expect(eventRequests.map((request) => request.runId)).toEqual(['run-1', 'run-1'])
+  expect(steps.some((step) => step.metadata?.custom?.theoremReconnecting)).toBe(true)
+  expect(steps.at(-1)?.status?.type).toBe('complete')
+})
+
+test('bootstrap and admission recover without changing the send identity', async () => {
+  bootstrapFailures = 1
+  answers = [Response.json({ code: 'store_not_ready' }, { status: 503 })]
+  await drain(runTurn('bootstrap-recovery', options('Send this once')))
+  expect(bootstrapRequests).toBe(2)
+  expect(sends).toHaveLength(2)
+  expect(new Set(sends.map((send) => send.key)).size).toBe(1)
+  expect(eventRequests.map((request) => request.runId)).toEqual(['run-1'])
+})
+
+test('the default stream recovery budget spans an eight-minute outage', async () => {
+  let now = 0
+  const unavailable = () => Response.json({ code: 'store_not_ready' }, { status: 503 })
+  runEventHandlers = Array.from({ length: 110 }, () => () =>
+    now < 8 * 60_000
+      ? unavailable()
+      : new Response(closedRun, { headers: { 'content-type': 'text/event-stream' } }),
+  )
+  runSnapshotHandlers = Array.from({ length: 110 }, () => unavailable)
+  const steps: ChatModelRunResult[] = []
+  for await (const step of tailRun('long-outage', new AbortController().signal, {
+    now: () => now,
+    sleep: async (ms) => { now += ms },
+  })) steps.push(step)
+  expect(now).toBeGreaterThanOrEqual(8 * 60_000)
+  expect(steps.at(-1)?.status?.type).toBe('complete')
+  expect(eventRequests.every(({ runId }) => runId === 'long-outage')).toBe(true)
+  expect(sends).toHaveLength(0)
+})
+
+test('a mounted conversation reconnects after an accepted send and renders its reply', async () => {
+  const threadId = `thread-recover-view-${crypto.randomUUID()}`
+  const reply = Promise.withResolvers<Response>()
+  runEventHandlers = [
+    () => Response.json({ code: 'store_not_ready' }, { status: 503 }),
+    () => reply.promise,
+  ]
+
+  function Chat() {
+    const aui = useAui()
+    const assistant = useAuiState((state) =>
+      state.thread.messages.findLast((message) => message.role === 'assistant'),
+    )
+    return createElement('div', {},
+      createElement('button', {
+        onClick: () => {
+          aui.composer.setText('Answer after reconnecting')
+          aui.composer.send()
+        },
+      }, 'Send'),
+      createElement('output', {
+        'data-run': assistant?.metadata.custom.theoremRunId,
+        'data-recovering': assistant?.metadata.custom.theoremReconnecting,
+      }, assistant?.content.map((part) => part.type === 'text' ? part.text : '').join('')),
+    )
+  }
+
+  const { container } = await render(
+    createElement(TheoremRuntimeProvider, {
+      projectId: 'project',
+      threadId,
+      onThreadIdChange: () => {},
+      children: createElement(Chat),
+    }),
+  )
+  const output = () => container.querySelector('output')!
+  try {
+    await act(async () => container.querySelector('button')!.click())
+    await waitFor(() => output().dataset.recovering === 'true')
+    expect(output().dataset.run).toBe('run-1')
+  } finally {
+    reply.resolve(new Response(closedRun, { headers: { 'content-type': 'text/event-stream' } }))
+  }
+  await waitFor(() => output().textContent === 'Answered')
+  expect(output().dataset.recovering).toBe('false')
+  expect(sends).toHaveLength(1)
+  expect(eventRequests.map((request) => request.runId)).toEqual(['run-1', 'run-1'])
+  expect(cancels).toEqual([])
+})
+
+test('a model setup error is definitive even when reported as 503', async () => {
+  answers = [Response.json({ code: 'chat_model_credential_missing' }, { status: 503 })]
+  await expect(drain(runTurn('missing-model-credential', options('Explain this')))).rejects.toThrow()
+  expect(sends).toHaveLength(1)
+  expect(eventRequests).toEqual([])
 })
