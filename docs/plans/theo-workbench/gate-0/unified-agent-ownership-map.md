@@ -629,6 +629,11 @@ keyboard from the tool picker, while automatic startup focus changes
 preserve a picker the person opened. The replacement assertion and
 other providers remain open in UAE-AC-12.
 
+The two-browser host claim checks also passed on the updated stack.
+Exact input routing, clipboard selection, human takeover, hand-back,
+and claim release on cancellation were verified again with disposable
+Herdr sessions and signed-in native runs.
+
 ## 21. Live agent profile revision
 
 The signed-in Chromium workbench exposed a stacking conflict. An already
@@ -643,7 +648,13 @@ the dialog read back the saved profile and a new run completed with the
 same actor and the new organization revision and hash. UAE-AC-21 passed on
 the signed-in local candidate using the native owners and a scripted model.
 
-The two-browser host claim checks also passed on the updated stack.
-Exact input routing, clipboard selection, human takeover, hand-back,
-and claim release on cancellation were verified again with disposable
-Herdr sessions and signed-in native runs.
+## 22. Three owners in one Activity view
+
+Signed-in Chromium sent a turn through a native workbench side chat. The
+scripted model recorded an intent and delegated one child through the native
+organization owner. Activity read the active parent and child from the durable
+project inventory. An independent Herdr PTY ran under the real workspace host.
+The expanded Ratatui Activity showed both native runs as working and the Herdr
+row as running by its own report. The generic thread row seen before Activity
+learned it was a side chat stayed in the arrangement as unlisted. UAE-AC-02
+passed for simultaneous visibility and source attribution.

@@ -2215,10 +2215,20 @@
       "delivery_gate": "Gate 1",
       "procedure": "Observe a native side chat, a delegated specialist, and an external terminal session together.",
       "required_observations": "Each uses its existing owner; instrumented and uninstrumented states remain distinguishable.",
-      "status": "not_run",
-      "blocker": "Needs the combined live scenario with a native side chat, a specialist and an external terminal.",
-      "evidence": [],
-      "progress": "The durable project run endpoint feeds Activity before a workbench mounts. The Chromium fixture exercises a lead, its specialist and an external terminal together. Side-chat view state comes from the mounted conversation owner."
+      "status": "pass",
+      "evidence": [
+        {
+          "environment": "Signed-in Theorem workbench and expanded Ratatui Activity, durable conversation and run owners, local streaming test model and a real Herdr PTY",
+          "browser": "Chromium 156",
+          "observed": [
+            "A turn sent through the native workbench side chat admitted a specialist and both model calls remained open.",
+            "The drawer's signed-in project inventory response named the specialist and its exact parent run ID.",
+            "The same Activity view showed the side chat and its specialist as Working, and a separate Herdr terminal as Running, by its own report.",
+            "Activity also retained a generic row for the same conversation and marked that row no longer listed."
+          ],
+          "result": "pass"
+        }
+      ]
     },
     {
       "id": "UAE-AC-03",
