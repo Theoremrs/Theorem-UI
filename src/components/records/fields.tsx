@@ -210,13 +210,28 @@ export const isEditable = (field: FieldSpec) =>
 
 // Values
 
+/** The record a relation value names: its id, or `{ id, name }` as Theorem reads it back. */
+const relatedId = (value: unknown): string | undefined => {
+  if (typeof value === 'string') return value || undefined
+  if (typeof value === 'object' && value !== null && 'id' in value)
+    return typeof value.id === 'string' && value.id ? value.id : undefined
+  return undefined
+}
+
 /** Related ids from the property, else from the record's hydrated links. */
 export function relationIds(row: RecordRow, field: FieldSpec): string[] {
   const value = row.values[field.key]
-  if (typeof value === 'string' && value) return [value]
-  if (Array.isArray(value))
-    return value.filter((v): v is string => typeof v === 'string')
-  return row.relations[field.key] ?? []
+  const named = (Array.isArray(value) ? value : [value])
+    .map(relatedId)
+    .filter((id): id is string => !!id)
+  if (named.length) return named
+  // A link to a saved document arrives as its graph node, `doc:{tenant}:{id}`;
+  // the relation names the document.
+  const tenant = row.values.tenant_id
+  const node = typeof tenant === 'string' ? `doc:${tenant}:` : undefined
+  return (row.relations[field.key] ?? []).map((id) =>
+    node && id.startsWith(node) ? id.slice(node.length) : id,
+  )
 }
 
 const asString = (value: unknown) =>
