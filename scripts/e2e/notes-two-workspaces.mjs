@@ -9,15 +9,19 @@
 // pointed at that class there; one to a class it lacks comes in as text. Nothing
 // the import makes reaches the first workspace, and the file grants nothing.
 //
-// Start the stack with E2E_TWO_WORKSPACES=1. CLASS names the test account's class
-// to carry (Specimens by default); it needs objects, and a relation to a class
-// the second workspace will not have shows the text fallback.
+// Start the stack with E2E_TWO_WORKSPACES=1. SOURCE names the test account's
+// class to copy (Specimens by default): each run carries a fresh copy of it,
+// named for the run, with its objects, since a retired class keeps its name and
+// an earlier run's would make every import a copy. It needs objects, and a
+// relation to a class the second workspace will not have shows the text
+// fallback. The run's class is emptied and retired in both workspaces at the end.
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { OTHER_ACCOUNT } from './config.mjs'
 import { SHOTS, check, finish, log, open } from './lib.mjs'
 
-const CLASS = process.env.CLASS ?? 'Specimens'
+const SOURCE = process.env.SOURCE ?? 'Specimens'
+const STAMP = Date.now().toString(36).slice(-4)
 const SETTLE = 90_000
 
 /** Run `body` in the page against the records API the app itself uses. */
@@ -67,35 +71,96 @@ const objectTypes = async (page) => {
   await page.getByRole('heading', { name: 'Object types', exact: true }).last().waitFor()
 }
 
+/** Empty and retire every class a run of this scenario made here: `SOURCE <stamp>` and its imported copies. */
+const clearRuns = (page) =>
+  inPage(
+    page,
+    async (api, source) => {
+      const run = new RegExp(`^${source} [a-z0-9]{4}( \\(imported.*\\))?$`)
+      const { objectTypes } = await api.readDataModel(false)
+      const made = objectTypes.filter((t) => run.test(t.label_plural))
+      for (const type of made) {
+        const found = await api.findRecords(type.object_type_id, { limit: 200 })
+        for (const row of found.rows) await api.deleteRecord(type.object_type_id, row.id)
+        await api.retireObjectType(type.object_type_id)
+      }
+      return made.map((t) => t.label_plural)
+    },
+    SOURCE,
+  )
+
 // The test account: the class, its objects, and the file.
 const first = await open('/notes')
 const a = first.page
 await a.getByRole('button', { name: 'Manage object types' }).waitFor({ timeout: SETTLE })
+log('cleared what earlier runs left here:', JSON.stringify(await clearRuns(a)))
+// This run's class: a copy of SOURCE, under names of its own, with its objects.
+const made = await inPage(
+  a,
+  async (api, { source, stamp }) => {
+    const { exportClasses } = await import('/src/lib/objects/portability.ts')
+    const { objectTypes } = await api.readDataModel(false)
+    const from = objectTypes.find((t) => t.label_plural === source)
+    if (!from) return { error: `no ${source} here` }
+    const [input] = exportClasses([from]).classes
+    const declared = await api.declareObjectType({
+      ...input,
+      name_singular: `${input.name_singular}_${stamp}`,
+      name_plural: `${input.name_plural}_${stamp}`,
+      label_singular: `${input.label_singular} ${stamp}`,
+      label_plural: `${input.label_plural} ${stamp}`,
+      node_label: `${input.node_label}${stamp[0].toUpperCase()}${stamp.slice(1)}`,
+    })
+    const typeId = declared.object_type.object_type_id
+    const relations = new Set(from.fields.filter((f) => f.field_type.kind === 'relation').map((f) => f.key))
+    const found = await api.findRecords(from.object_type_id, { limit: 200 })
+    for (const row of found.rows) {
+      const values = Object.fromEntries(
+        Object.entries(row.values).filter(([key]) => key !== 'id' && !relations.has(key)),
+      )
+      await api.createRecord(typeId, values)
+    }
+    return { plural: declared.object_type.label_plural, objects: found.rows.length }
+  },
+  { source: SOURCE, stamp: STAMP },
+)
+log(`this run carries a copy of ${SOURCE}:`, JSON.stringify(made))
+const CLASS = made.plural
 const before = await model(a)
 const carried = before.find((t) => t.plural === CLASS)
-check(`the test account has ${CLASS}`, !!carried, before.map((t) => t.plural).join(', '))
+check(`the test account has ${CLASS}`, !!carried, made.error ?? before.map((t) => t.plural).join(', '))
 if (!carried) await finish(first)
 const own = await records(a, carried.id)
 check(`${CLASS} has objects to carry`, own.count > 0, JSON.stringify(own).slice(0, 200))
 log(`${CLASS}: ${own.count} objects, relations`, JSON.stringify(carried.relations))
 
+// Declared by a client, not this page: the page reads it as anyone would, on load.
+await a.reload({ waitUntil: 'domcontentloaded' })
+await a.getByRole('button', { name: 'Manage object types' }).waitFor({ timeout: SETTLE })
 await objectTypes(a)
 await a.getByRole('button', { name: 'Export' }).click()
 const chooser = a.getByRole('region', { name: 'Export' })
-for (const box of await chooser.getByRole('checkbox').all()) {
-  const row = (await box.locator('xpath=ancestor::li[1]').innerText()).trim()
-  const label = (await box.locator('xpath=ancestor::label[1]').innerText()).trim()
-  const wanted = row.startsWith(CLASS)
-  // The class itself and, beside it, its objects; nothing else.
-  if (label.startsWith('With its')) {
-    if (wanted && !(await box.isChecked())) await box.check()
-  } else if ((await box.isChecked()) !== wanted) await box.setChecked(wanted)
+// The class itself and, beside it, its objects; nothing else.
+await chooser.getByRole('listitem').filter({ hasText: CLASS }).first().waitFor({ timeout: SETTLE })
+for (const row of await chooser.getByRole('listitem').all()) {
+  const [cls, objects] = await row.getByRole('checkbox').all()
+  const wanted = (await row.locator('label').first().innerText()).trim() === CLASS
+  await cls.setChecked(wanted)
+  if (wanted) await objects.setChecked(true)
 }
+const picked = await chooser.getByRole('listitem').evaluateAll((rows) =>
+  rows.map((row) => `${row.innerText.trim().replace(/\s+/g, ' ')}: ${[...row.querySelectorAll('input')].map((i) => i.checked).join('/')}`),
+)
+log('export chooses:\n  ' + picked.join('\n  '))
 const [download] = await Promise.all([
   a.waitForEvent('download'),
   chooser.getByRole('button', { name: 'Download' }).click(),
-])
-const saved = join(SHOTS, `two-workspaces-${CLASS.toLowerCase()}.json`)
+]).catch(async (error) => {
+  await a.screenshot({ path: join(SHOTS, 'two-workspaces-export.png') })
+  log('export:\n' + (await chooser.innerText().catch(() => '')))
+  throw error
+})
+const saved = join(SHOTS, `two-workspaces-${STAMP}.json`)
 await download.saveAs(saved)
 const file = JSON.parse(readFileSync(saved, 'utf8'))
 check(
@@ -111,6 +176,7 @@ const aRecord = own.rows[0]
 const second = await open('/notes', { account: OTHER_ACCOUNT })
 const b = second.page
 await b.getByRole('button', { name: 'Manage object types' }).waitFor({ timeout: SETTLE })
+log('cleared what earlier runs left there:', JSON.stringify(await clearRuns(b)))
 const theirs = await model(b)
 check(
   "the second workspace lists none of the first's classes",
@@ -259,6 +325,9 @@ const back = await inPage(a, async (api, id) => api.readRecord(id), theirRecords
 check("the second workspace's object does not read in the first", !back || !!back.error)
 const ownAfter = await records(a, carried.id)
 check(`${CLASS} still has its ${own.count} objects in the first`, ownAfter.count === own.count)
+
+// Empty and retire what this run made, in both workspaces.
+log('cleared:', JSON.stringify(await clearRuns(b)), JSON.stringify(await clearRuns(a)))
 
 await second.browser.close()
 second.problems.forEach((p) => first.problems.push(`(second) ${p}`))
