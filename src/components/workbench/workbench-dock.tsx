@@ -420,7 +420,12 @@ export function WorkbenchDock({
   activityHost?: HTMLDivElement | null
   activityShown?: boolean
   /** The workbench, told whether it shows and whether it stands beside the conversation. */
-  children: (view: { shown: boolean; companion: boolean }) => ReactNode
+  children: (view: {
+    shown: boolean
+    companion: boolean
+    /** Full screen: the panes tile edge to edge, the page draws their seams (workbench-seams.tsx). */
+    immersive: boolean
+  }) => ReactNode
 }) {
   const region = useRef<HTMLDivElement>(null)
   const parked = useRef<HTMLDivElement>(null)
@@ -439,6 +444,7 @@ export function WorkbenchDock({
   const share = useShell((s) => s.terminalHeight)
   const attachment = useShell((s) => s.workbenchAttachment)
   const ground = useTerminalTheme((s) => s.roles.chrome.bg)
+  const seam = useTerminalTheme((s) => s.roles.chrome.deep)
   const viewport = useViewportWidth()
   const dockPlacement = activityHost ? undefined : placement
   const drawn = dockPresentation(dockPlacement, viewport)
@@ -446,6 +452,9 @@ export function WorkbenchDock({
   const sideDrawer = drawn === 'side' && attachment === 'drawer'
   const drawer = bottom || sideDrawer
   const dockedSide = drawn === 'side' && !sideDrawer
+  // The immersive workspace has no sheet of its own: its panes meet the rail and the window's
+  // edges across the same seam they meet each other across.
+  const immersive = drawn === 'full'
 
   useCloseOnOutsideDoubleClick(drawer, closeWorkbench)
   useColumnEdges(sideDrawer, frame, region)
@@ -484,12 +493,20 @@ export function WorkbenchDock({
         // The drawers' shared hook leaves a double-click inside any drawer alone.
         data-terminal-drawer={drawer ? '' : undefined}
         hidden={dockPlacement === undefined}
-        style={drawer ? { background: ground } : undefined}
+        style={
+          drawer
+            ? { background: ground }
+            : immersive
+              ? { background: seam }
+              : undefined
+        }
         className={cn(
-          'min-h-0 min-w-0 flex-col overflow-hidden rounded-xl',
+          'min-h-0 min-w-0 flex-col overflow-hidden',
           drawn && 'flex',
-          !drawer && 'relative bg-sheet shadow-sheet',
-          drawn === 'full' && 'my-(--sheet-inset) me-(--sheet-inset) flex-1',
+          !immersive && 'rounded-xl',
+          !drawer && 'relative',
+          !drawer && !immersive && 'bg-sheet shadow-sheet',
+          immersive && 'flex-1',
           dockedSide &&
             'my-(--sheet-inset) me-(--sheet-inset) w-(--dock-width) shrink-0',
           drawer && 'absolute',
@@ -524,6 +541,7 @@ export function WorkbenchDock({
             shown: activityHost ? activityShown : drawn !== undefined,
             companion:
               Boolean(activityHost) || drawn === 'side' || drawn === 'bottom',
+            immersive: !activityHost && immersive,
           }),
           surface,
         )}

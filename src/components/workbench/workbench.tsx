@@ -66,6 +66,7 @@ import { isMac, isPasteChord } from './paste-chord'
 import { WorkbenchCabinet } from '@/components/cabinet/workbench-cabinet'
 import { WorkbenchFace } from './workbench-face'
 import { IconLayer } from './icon-layer'
+import { WorkbenchSeams } from './workbench-seams'
 import { createIconStore } from './icon-layer/store'
 import { SemanticOverlay } from './semantic-overlay'
 import { settle, typedSince } from './semantic-overlay/mirror'
@@ -192,6 +193,7 @@ export function WorkbenchSurface({
   loadArrangements = false,
   shown = true,
   companion = false,
+  immersive = false,
   focusOnMount = true,
   children,
 }: {
@@ -200,6 +202,11 @@ export function WorkbenchSurface({
   shown?: boolean
   /** Whether it stands beside the conversation rather than taking the whole sheet; the core decides what that leaves out. */
   companion?: boolean
+  /**
+   * The immersive workspace (SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0 §M1): panes tiled edge to
+   * edge with their controls in each strip, the seams drawn by the page (workbench-seams.tsx).
+   */
+  immersive?: boolean
   focusOnMount?: boolean
   /** Called once, after the first frame is on the page: what a story or an oracle waits for. */
   onDrawn?: () => void
@@ -331,6 +338,10 @@ export function WorkbenchSurface({
     mountedHandle?.set_companion(companion)
   }, [companion, mountedHandle])
 
+  useEffect(() => {
+    mountedHandle?.set_immersive(immersive)
+  }, [immersive, mountedHandle])
+
   return (
     <FeedContext.Provider value={feed}>
       <div
@@ -445,6 +456,8 @@ export function WorkbenchSurface({
         />
         {/* Over the grid, under whatever the page draws over it (the cabinet, the face). */}
         <IconLayer store={icons} handle={mountedHandle} />
+        {/* The seams, under the icons' layer in order but never over a cell the core drew. */}
+        {mountedHandle ? <WorkbenchSeams host={mountedHandle} /> : null}
         {mountedHandle && project ? (
           <WorkbenchCabinet
             host={mountedHandle}
@@ -488,6 +501,7 @@ export function Workbench({
   projectTitle = 'This project',
   shown = true,
   companion = false,
+  immersive = false,
   focusOnMount = true,
   children,
 }: {
@@ -497,6 +511,8 @@ export function Workbench({
   shown?: boolean
   /** Whether it stands beside the conversation (WorkbenchSurface). */
   companion?: boolean
+  /** The immersive workspace (WorkbenchSurface). */
+  immersive?: boolean
   focusOnMount?: boolean
   children?: (feed: SemanticsFeed) => ReactNode
 }) {
@@ -830,6 +846,7 @@ export function Workbench({
           project={{ id: projectId, title: projectTitle }}
           shown={shown}
           companion={companion}
+          immersive={immersive}
           focusOnMount={focusOnMount}
         >
           {(feed, parts) => (

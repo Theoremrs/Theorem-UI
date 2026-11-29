@@ -3,6 +3,7 @@
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Direction, Rect};
+use ratatui::style::Style;
 use theorem_workbench_dock::{
     GroupFrame, PaneControl, Presentation, SolvedFrame, Suppressed, TabFrame,
 };
@@ -303,17 +304,91 @@ fn draw_tab(
 /// Stands where a modified tab's leading space is.
 const MODIFIED: &str = "\u{25cf}";
 
-fn draw_gutters(model: &Model, frame: &SolvedFrame, buf: &mut Buffer, theme: &Theme) {
-    // The immersive workspace's seams are the page's to draw, in pixels, over
-    // gutters left blank here.
-    if model.immersive {
-        for splitter in &frame.splitters {
-            for y in splitter.rect.top()..splitter.rect.bottom() {
-                for x in splitter.rect.left()..splitter.rect.right() {
-                    if let Some(cell) = buf.cell_mut((x, y)) {
-                        cell.set_symbol(" ").set_style(theme.bg);
-                    }
+/// The style most of `rect` is drawn on: its commonest background, over the
+/// frame's ground.
+fn ground(buf: &Buffer, rect: Rect, theme: &Theme) -> Style {
+    let rect = rect.intersection(buf.area);
+    let mut counts: Vec<(ratatui::style::Color, usize)> = Vec::new();
+    for y in rect.top()..rect.bottom() {
+        for x in rect.left()..rect.right() {
+            if let Some(cell) = buf.cell((x, y)) {
+                match counts.iter_mut().find(|(c, _)| *c == cell.bg) {
+                    Some((_, n)) => *n += 1,
+                    None => counts.push((cell.bg, 1)),
                 }
+            }
+        }
+    }
+    counts
+        .into_iter()
+        .max_by_key(|(_, n)| *n)
+        .map_or(theme.bg, |(bg, _)| theme.bg.bg(bg))
+}
+
+fn draw_gutters(model: &Model, frame: &SolvedFrame, buf: &mut Buffer, theme: &Theme) {
+    // The immersive workspace's seams are the page's to draw, in pixels, at
+    // the middle of each gutter and margin. Each side of that middle is room
+    // inside the frame of the pane beside it, so it takes that pane's ground:
+    // the strip's on the strip row, the body's below it. The ground is the
+    // colour most of the strip or body is drawn on, so a cursor or a selected
+    // row at the pane's edge stays inside the pane.
+    if model.immersive {
+        let grounds: Vec<(Rect, Rect, Style, Style)> = frame
+            .groups
+            .iter()
+            .filter(|g| !g.overlay)
+            .map(|g| {
+                (
+                    g.rect,
+                    g.tab_strip,
+                    ground(buf, g.tab_strip, theme),
+                    ground(buf, g.body, theme),
+                )
+            })
+            .collect();
+        let ground_at = |x: Option<u16>, y: u16| -> Style {
+            x.and_then(|x| {
+                grounds.iter().find(|(rect, ..)| {
+                    x >= rect.left() && x < rect.right() && y >= rect.top() && y < rect.bottom()
+                })
+            })
+            .map_or(theme.bg, |(_, strip, strip_ground, body_ground)| {
+                if y >= strip.top() && y < strip.bottom() {
+                    *strip_ground
+                } else {
+                    *body_ground
+                }
+            })
+        };
+        let mut blank = |x: u16, y: u16, style: Style| {
+            if let Some(cell) = buf.cell_mut((x, y)) {
+                cell.set_symbol(" ").set_style(style);
+            }
+        };
+        for splitter in &frame.splitters {
+            if splitter.direction != Direction::Horizontal {
+                continue;
+            }
+            let r = splitter.rect;
+            let middle = r.left() + r.width / 2;
+            for y in r.top()..r.bottom() {
+                let left = ground_at(r.left().checked_sub(1), y);
+                let right = ground_at(Some(r.right()), y);
+                for x in r.left()..r.right() {
+                    blank(x, y, if x < middle { left } else { right });
+                }
+            }
+        }
+        let area = frame.area;
+        let margin = crate::notice::IMMERSIVE_MARGIN_COLS;
+        for y in area.top()..area.bottom() {
+            let left = ground_at(Some(area.left()), y);
+            let right = ground_at(area.right().checked_sub(1), y);
+            for x in area.left().saturating_sub(margin)..area.left() {
+                blank(x, y, left);
+            }
+            for x in area.right()..area.right().saturating_add(margin) {
+                blank(x, y, right);
             }
         }
         return;

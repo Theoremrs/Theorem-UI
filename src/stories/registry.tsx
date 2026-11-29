@@ -90,6 +90,7 @@ import {
   WorkbenchMarkdownVisualStory,
   WorkbenchPickerStory,
   WorkbenchTerminalStory,
+  WorkbenchImmersiveStory,
 } from '@/components/workbench/workbench-story'
 import { WorkbenchTerminalProgramReportStory } from '@/components/workbench/workbench-program-report-story'
 import { WorkbenchAppearanceStory } from '@/components/workbench/workbench-appearance-story'
@@ -1688,6 +1689,7 @@ export const REGISTRY: Readonly<Record<string, ComponentType>> = {
   ),
   'workbench-theo-composer': WorkbenchTheoComposerStory,
   'workbench-terminal': WorkbenchTerminalStory,
+  'workbench-immersive': WorkbenchImmersiveStory,
   'workbench-terminal-adoption-pending': WorkbenchTerminalAdoptionPendingStory,
   'workbench-terminal-adoption-unavailable':
     WorkbenchTerminalAdoptionUnavailableStory,

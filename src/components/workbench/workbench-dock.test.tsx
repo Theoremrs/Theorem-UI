@@ -29,7 +29,7 @@ afterEach(async () => {
   localStorage.removeItem('theorem-ui:shell')
 })
 
-type View = { shown: boolean; companion: boolean }
+type View = { shown: boolean; companion: boolean; immersive: boolean }
 
 /**
  * The shell's row as chat-shell draws it: the conversation column the
@@ -126,7 +126,7 @@ test('activity borrows the mounted workspace and returns the same view to its do
   expect(workspace).not.toBeNull()
   await act(async () => move(true))
   expect(slot.querySelector('[data-testid="borrowed-workspace"]')).toBe(workspace)
-  expect(seen).toEqual({ shown: true, companion: true })
+  expect(seen).toEqual({ shown: true, companion: true, immersive: false })
   await act(async () => move(false))
   expect(dock.querySelector('[data-testid="borrowed-workspace"]')).toBe(workspace)
 })
@@ -170,11 +170,11 @@ describe('the Workspace is a drawer unless the person makes it part of the scree
 
   test('drawers accompany the conversation without a second Theo composer', async () => {
     const drawer = await open('bottom')
-    expect(drawer.view()).toEqual({ shown: true, companion: true })
+    expect(drawer.view()).toEqual({ shown: true, companion: true, immersive: false })
     await cleanup()
     useShell.getState().setWorkbenchAttachment('docked')
     const docked = await open('side')
-    expect(docked.view()).toEqual({ shown: true, companion: true })
+    expect(docked.view()).toEqual({ shown: true, companion: true, immersive: false })
   })
 
   test('as part of the screen it stays open on a double-click outside', async () => {
@@ -192,12 +192,12 @@ describe('the Workspace is a drawer unless the person makes it part of the scree
     await act(async () => useShell.getState().setWorkbench('bottom'))
     expect(region.getAttribute('data-workbench-attachment')).toBe('drawer')
     expect(region.classList.contains('absolute')).toBe(true)
-    expect(side.view()).toEqual({ shown: true, companion: true })
+    expect(side.view()).toEqual({ shown: true, companion: true, immersive: false })
     expect(useShell.getState().workbenchAttachment).toBe('docked')
 
     await act(async () => useShell.getState().setWorkbench('side'))
     expect(region.getAttribute('data-workbench-attachment')).toBe('docked')
-    expect(side.view()).toEqual({ shown: true, companion: true })
+    expect(side.view()).toEqual({ shown: true, companion: true, immersive: false })
   })
 })
 
@@ -361,9 +361,19 @@ describe('the drawer keeps only its edge handle around the terminal', () => {
 
   test('the full workspace retains its conversation view', async () => {
     const { view, frame } = await open('full')
-    expect(view()).toEqual({ shown: true, companion: false })
+    expect(view()).toEqual({ shown: true, companion: false, immersive: true })
     expect(
       frame.querySelector('nav[aria-label="Workspace controls"]') === null,
     ).toBe(true)
+  })
+
+  test('the full workspace is immersive: no sheet, inset or shadow of its own', async () => {
+    const { frame } = await open('full')
+    const region = frame.querySelector('[data-workbench-placement="full"]')!
+    for (const name of ['rounded-xl', 'bg-sheet', 'shadow-sheet'])
+      expect(region.classList.contains(name)).toBe(false)
+    expect(region.className).not.toContain('sheet-inset')
+    // The seams' colour shows wherever the panes do not reach.
+    expect((region as HTMLElement).style.background).not.toBe('')
   })
 })

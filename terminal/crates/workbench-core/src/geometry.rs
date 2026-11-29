@@ -20,6 +20,10 @@ pub struct LayoutGeometry {
     pub presentation: &'static str,
     /// Whether the immersive chrome is on (the page draws the seams).
     pub immersive: bool,
+    /// The columns between side-by-side panes.
+    pub gutter_cols: u16,
+    /// The columns kept at either side of the dock, outside `area`.
+    pub margin_cols: u16,
     pub panes: Vec<PaneGeometry>,
     pub splitters: Vec<SplitterGeometry>,
 }
@@ -146,6 +150,12 @@ pub fn layout_geometry(model: &Model) -> Option<LayoutGeometry> {
             theorem_workbench_dock::Presentation::Maximized => "maximized",
         },
         immersive: model.immersive,
+        gutter_cols: model.dock.config().gutter_cols,
+        margin_cols: if model.immersive && frame.area.x > vp_x(model) {
+            crate::notice::IMMERSIVE_MARGIN_COLS
+        } else {
+            0
+        },
         panes,
         splitters,
     })
@@ -160,4 +170,9 @@ pub fn parse_path(path: &str) -> Option<Vec<bool>> {
             _ => None,
         })
         .collect()
+}
+
+/// The left edge of the viewport the frame was solved in.
+fn vp_x(model: &Model) -> u16 {
+    model.viewport().map_or(0, |vp| vp.area.x)
 }

@@ -545,7 +545,7 @@ function DesktopShell(route: DockRoute) {
             activityHost={activitySlot?.host}
             activityShown={activitySlot?.shown}
           >
-            {({ shown, companion }) => (
+            {({ shown, companion, immersive }) => (
               <Suspense
                 fallback={
                   <p role="status" className="p-3 text-sm">
@@ -558,6 +558,7 @@ function DesktopShell(route: DockRoute) {
                   projectId={route.projectId}
                   shown={shown}
                   companion={companion}
+                  immersive={immersive}
                   focusOnMount={!activitySlot}
                 />
               </Suspense>

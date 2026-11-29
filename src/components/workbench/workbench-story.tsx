@@ -156,6 +156,7 @@ export function FixtureStory({
   onEffect,
   focusOnMount = true,
   companion = false,
+  immersive = false,
 }: {
   id: string
   /** Pixels, or a CSS length for a story whose workbench fills the window (`100vw`). */
@@ -179,6 +180,8 @@ export function FixtureStory({
   onEffect?: (effect: Effect) => void
   focusOnMount?: boolean
   companion?: boolean
+  /** The full-screen workspace's chrome (WorkbenchSurface). */
+  immersive?: boolean
 }) {
   const box = useRef<HTMLDivElement>(null)
   const feedRef = useRef<SemanticsFeed>(undefined)
@@ -289,6 +292,7 @@ export function FixtureStory({
         loadArrangements={arrangements}
         focusOnMount={focusOnMount}
         companion={companion}
+        immersive={immersive}
       >
         {(feed, parts) => {
           feedRef.current = feed
@@ -381,6 +385,34 @@ export function WorkbenchTerminalStory({
         { see: 'resized to fit' },
       ]}
       wait={['resized to fit']}
+    />
+  )
+}
+
+/**
+ * `workbench-immersive`: the full-screen workspace (SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0 §M1).
+ * The panes tile edge to edge with their controls in each strip and the page draws the seams.
+ */
+export function WorkbenchImmersiveStory() {
+  return (
+    <FixtureStory
+      id="workbench-immersive"
+      width="100vw"
+      height="100vh"
+      immersive
+      options={{
+        granted: EVERY_TOOL,
+        terminal: true,
+      }}
+      script={[
+        { chord: 's' },
+        { see: 'Existing sessions' },
+        { key: 'Enter' },
+        { see: 'PID' },
+        { host: (host) => host.resizeTerminal() },
+        { see: 'resized to fit' },
+      ]}
+      wait={['resized to fit', 'pane controls']}
     />
   )
 }

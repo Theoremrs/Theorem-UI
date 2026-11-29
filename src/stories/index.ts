@@ -193,6 +193,7 @@ export const STORIES: readonly StoryMeta[] = [
   { id: 'workbench-delta-parity-before', title: 'Workbench: the same fixture as workbench-delta-parity in the colours from before the ladder', lane: 'translation', viewport: { width: 1568, height: 914 } },
   { id: 'workbench-threads-withheld', title: 'Workbench: the Threads panel where the host grants no delete, tags, pin or admission', lane: 'translation', viewport: { width: 1280, height: 640 } },
   { id: 'workbench-terminal', title: 'Workbench: a recorded terminal session with an alternate screen and a resize', lane: 'original', viewport: { width: 1280, height: 640 } },
+  { id: 'workbench-immersive', title: 'Workbench: the immersive full-screen workspace, panes tiled edge to edge with page-drawn seams and pane controls', lane: 'original', viewport: { width: 1440, height: 900 } },
   { id: 'workbench-terminal-adoption-pending', title: 'Workbench: the Shell chooser while the host is still looking for terminals', lane: 'original', viewport: { width: 1600, height: 640 } },
   { id: 'workbench-terminal-adoption-unavailable', title: 'Workbench: the Shell chooser when the host cannot list its terminals, with a reason', lane: 'original', viewport: { width: 1600, height: 640 } },
   { id: 'workbench-terminal-adoption-settled', title: 'Workbench: the Shell chooser when the host has settled and has no terminals', lane: 'original', viewport: { width: 1600, height: 640 } },
