@@ -1,6 +1,6 @@
 // SOURCING: bun:test over the work event stream's subscription (parsing, reconnect with a resync, stopping), against a stand-in EventSource
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { subscribeToEvents } from './source'
+import { FOREGROUND_RESYNC_MS, subscribeToEvents } from './source'
 import type { WorkSignal } from './source'
 
 type Listener = (message: { data: string }) => void
@@ -136,5 +136,73 @@ describe('the work event stream', () => {
     const second = subscribeToEvents(() => undefined, open)
     second()
     expect(opened[1]!.closed).toBe(true)
+  })
+})
+
+describe('coming back (DATA-03)', () => {
+  function page() {
+    const listeners = new Map<string, () => void>()
+    let hidden = false
+    let now = 0
+    return {
+      signals: {
+        on: (type: 'online' | 'visibilitychange', listener: () => void) => {
+          listeners.set(type, listener)
+          return () => listeners.delete(type)
+        },
+        hidden: () => hidden,
+        now: () => now,
+      },
+      hide: (at: number) => {
+        hidden = true
+        now = at
+        listeners.get('visibilitychange')?.()
+      },
+      show: (at: number) => {
+        hidden = false
+        now = at
+        listeners.get('visibilitychange')?.()
+      },
+      online: () => listeners.get('online')?.(),
+      listening: () => listeners.size,
+    }
+  }
+
+  test('a page back in front after a long absence reads everything again; a short one does not', () => {
+    const signals: WorkSignal[] = []
+    const fake = page()
+    const stop = subscribeToEvents(
+      (signal) => signals.push(signal),
+      open,
+      fake.signals,
+    )
+    fake.hide(0)
+    fake.show(5_000)
+    expect(signals).toEqual([])
+    fake.hide(10_000)
+    fake.show(10_000 + FOREGROUND_RESYNC_MS)
+    expect(signals).toEqual([{ type: 'work.resync' }])
+    stop()
+    expect(fake.listening()).toBe(0)
+  })
+
+  test('back online, a stream the browser gave up on reconnects at once and asks for a resync', () => {
+    const signals: WorkSignal[] = []
+    const fake = page()
+    const stop = subscribeToEvents(
+      (signal) => signals.push(signal),
+      open,
+      fake.signals,
+    )
+    opened[0]!.fail()
+    expect(opened).toHaveLength(1)
+    fake.online()
+    expect(opened).toHaveLength(2)
+    expect(timers[0]!.cleared).toBe(true)
+    expect(signals).toEqual([{ type: 'work.resync' }])
+    // An open stream is left alone.
+    fake.online()
+    expect(opened).toHaveLength(2)
+    stop()
   })
 })

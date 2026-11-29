@@ -36,6 +36,7 @@ import type {
   WorkView,
 } from './contract'
 import { useWorkSource } from './source'
+import { useViewerKey } from '@/lib/views/viewer'
 
 const retry = (failures: number, error: unknown) =>
   !isSignedOut(error) && !isNotServed(error) && failures < 1
@@ -45,7 +46,8 @@ export const PAGE_SIZE = 50
 
 export function useWorkKeys() {
   const { id } = useWorkSource()
-  return useMemo(() => workKeys(id), [id])
+  const viewer = useViewerKey()
+  return useMemo(() => workKeys(id, viewer), [id, viewer])
 }
 
 // Reads

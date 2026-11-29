@@ -40,6 +40,7 @@ import type { NewItemDefaults } from './new-item'
 import { EditErrorContext, Notice, useNotice } from './notice'
 import { FieldPicker, useQuickEdit } from './pickers'
 import { flattenPages, useWorkFacets, useWorkItems } from './queries'
+import { describeExtent, describeSelection } from '@/lib/views/selection'
 import { useWorkSource } from './source'
 import { WorkEmpty } from './states'
 import type { ViewState } from './view-state'
@@ -178,10 +179,12 @@ function ListBody({
   const items = useWorkItems(query)
   const { notice, say, clear } = useNotice()
   const edit = useQuickEdit(say)
-  const { items: loaded, groups } = useMemo(
+  const { items: loaded, groups, total } = useMemo(
     () => flattenPages(items.data),
     [items.data],
   )
+  // DATA-03: the loaded rows are the server's first ones, not the result.
+  const extent = { loaded: loaded.length, total, more: !!items.hasNextPage }
 
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
   const [rowSelection, setRowSelection] = useState<RowSelectionState>({})
@@ -460,14 +463,28 @@ function ListBody({
           </div>
         </div>
 
+        {describeExtent(extent) && (
+          <p
+            role="note"
+            className="border-t border-separator px-3 py-1 text-xs text-ink-faint"
+          >
+            {describeExtent(extent)}
+          </p>
+        )}
         {selectedIds.length > 0 && (
           <div
             role="toolbar"
             aria-label="Selected items"
             className="absolute inset-x-0 bottom-3 mx-auto flex w-fit items-center gap-1 rounded-lg border border-separator bg-raised px-2 py-1 shadow-lg"
           >
-            <span className="px-2 text-sm tabular-nums">
+            <span
+              className="px-2 text-sm tabular-nums"
+              title={describeSelection({ kind: 'ids', ids: selectedIds }, extent)}
+            >
               {selectedIds.length} selected
+              <span className="sr-only">
+                . {describeSelection({ kind: 'ids', ids: selectedIds }, extent)}
+              </span>
             </span>
             {edit.canEdit &&
               BULK_FIELDS.map((field) => (

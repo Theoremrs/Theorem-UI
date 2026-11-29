@@ -88,14 +88,41 @@ const RECONNECT_MS = [1_000, 2_000, 5_000, 15_000, 30_000]
  * one has no cursor to send, asks for everything to be read again. The
  * server asks for the same with `work.reset` when a cursor is too old.
  */
+/** How long a page may be hidden before coming back reads everything again. */
+export const FOREGROUND_RESYNC_MS = 60_000
+
+/** Where the page says it went offline, came back, or was hidden; the browser's own by default. */
+export type PageSignals = {
+  /** Calls `listener` on the event; returns the way to stop. */
+  on: (type: 'online' | 'visibilitychange', listener: () => void) => () => void
+  hidden: () => boolean
+  now: () => number
+}
+
+const browserSignals = (): PageSignals | undefined =>
+  typeof window === 'undefined' || typeof document === 'undefined'
+    ? undefined
+    : {
+        on: (type, listener) => {
+          // `online` is the window's; `visibilitychange` the document's.
+          const target = type === 'online' ? window : document
+          target.addEventListener(type, listener)
+          return () => target.removeEventListener(type, listener)
+        },
+        hidden: () => document.visibilityState === 'hidden',
+        now: Date.now,
+      }
+
 export function subscribeToEvents(
   listener: (signal: WorkSignal) => void,
   open: (url: string) => EventSource = (url) => new EventSource(url),
+  page: PageSignals | undefined = browserSignals(),
 ): () => void {
   let source: EventSource | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
   let stopped = false
   let failures = 0
+  let hiddenSince: number | undefined
 
   const connect = (resync: boolean) => {
     source = open(api.WORK_EVENTS)
@@ -128,10 +155,36 @@ export function subscribeToEvents(
   }
   connect(false)
 
+  // DATA-03: back online, a closed stream reconnects now rather than at the
+  // end of its backoff; back in the foreground after a long absence (a phone
+  // that slept, a tab the browser froze), everything is read again, since the
+  // stream may have been frozen with the page and missed what changed.
+  const online = () => {
+    if (stopped || source?.readyState !== EventSource.CLOSED) return
+    clearTimeout(timer)
+    failures = 0
+    connect(true)
+  }
+  const visibility = () => {
+    if (!page) return
+    if (page.hidden()) {
+      hiddenSince ??= page.now()
+      return
+    }
+    const away = hiddenSince === undefined ? 0 : page.now() - hiddenSince
+    hiddenSince = undefined
+    if (!stopped && away >= FOREGROUND_RESYNC_MS)
+      listener({ type: 'work.resync' })
+  }
+  const stopOnline = page?.on('online', online)
+  const stopVisibility = page?.on('visibilitychange', visibility)
+
   return () => {
     stopped = true
     clearTimeout(timer)
     source?.close()
+    stopOnline?.()
+    stopVisibility?.()
   }
 }
 
