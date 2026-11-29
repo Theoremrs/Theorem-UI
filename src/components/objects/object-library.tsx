@@ -11,6 +11,9 @@ import {
   MenuRadioGroup,
   MenuRadioItem,
   MenuSeparator,
+  MenuSub,
+  MenuSubPopup,
+  MenuSubTrigger,
   MenuTrigger,
 } from '@/components/coss/menu'
 import { previewKey } from '@/components/artifacts/app-revision-frame'
@@ -36,6 +39,7 @@ import type { Scoped } from '@/lib/objects/scoped'
 import {
   rememberLibraryShape,
   rememberedLibraryQuery,
+  useRemoveView,
   useSaveView,
   useSavedViews,
 } from '@/lib/objects/views'
@@ -82,6 +86,7 @@ export function cardFields(cls: ObjectClass, every = false) {
 export function ObjectLibrary({ scope: initialScope }: { scope: string }) {
   const views = useSavedViews()
   const save = useSaveView()
+  const remove = useRemoveView()
   const [query, setQuery] = useState<LibraryQuery>(() =>
     rememberedLibraryQuery(initialScope),
   )
@@ -181,6 +186,7 @@ export function ObjectLibrary({ scope: initialScope }: { scope: string }) {
               views={views.data ?? []}
               onApply={(view) => setQuery(view)}
               onSave={(name) => save.mutate({ title: name, query })}
+              onRemove={(id) => remove.mutate(id)}
               saving={save.isPending}
             />
             <SortMenu value={query.sort} onChange={(sort) => set({ sort })} />
@@ -191,9 +197,7 @@ export function ObjectLibrary({ scope: initialScope }: { scope: string }) {
               options={[
                 { value: 'gallery', label: 'Gallery' },
                 { value: 'list', label: 'List' },
-                ...(board
-                  ? [{ value: 'board' as const, label: 'Board' }]
-                  : []),
+                ...(board ? [{ value: 'board' as const, label: 'Board' }] : []),
               ]}
             />
           </div>
@@ -245,9 +249,11 @@ export function ObjectLibrary({ scope: initialScope }: { scope: string }) {
             </div>
           )}
         </div>
-        {(save.error ?? views.error ?? make.error) && (
+        {(save.error ?? remove.error ?? views.error ?? make.error) && (
           <p role="alert" className="text-sm wrap-anywhere text-error-ink">
-            {describeError(save.error ?? views.error ?? make.error)}
+            {describeError(
+              save.error ?? remove.error ?? views.error ?? make.error,
+            )}
           </p>
         )}
         {source.error != null && !shown.length ? (
@@ -666,7 +672,9 @@ function ObjectTable({
                   )}
                 </Td>
               ))}
-              <Td className={cn('text-ink-muted', extra(lead + columns.length))}>
+              <Td
+                className={cn('text-ink-muted', extra(lead + columns.length))}
+              >
                 {ORIGIN_SHORT[entry.origin]}
               </Td>
             </tr>
@@ -755,11 +763,13 @@ function ViewsMenu({
   views,
   onApply,
   onSave,
+  onRemove,
   saving,
 }: {
   views: { id: string; title: string; query: LibraryQuery }[]
   onApply: (query: LibraryQuery) => void
   onSave: (name: string) => void
+  onRemove: (id: string) => void
   saving: boolean
 }) {
   const [naming, setNaming] = useState(false)
@@ -807,6 +817,22 @@ function ViewsMenu({
         )}
         {views.length > 0 && <MenuSeparator />}
         <MenuItem onClick={() => setNaming(true)}>Save this view…</MenuItem>
+        {views.length > 0 && (
+          <MenuSub>
+            <MenuSubTrigger>Remove a view</MenuSubTrigger>
+            <MenuSubPopup className="min-w-44">
+              {views.map((view) => (
+                <MenuItem
+                  key={view.id}
+                  variant="destructive"
+                  onClick={() => onRemove(view.id)}
+                >
+                  {view.title}
+                </MenuItem>
+              ))}
+            </MenuSubPopup>
+          </MenuSub>
+        )}
       </MenuPopup>
     </Menu>
   )

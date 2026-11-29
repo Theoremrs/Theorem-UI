@@ -158,3 +158,26 @@ export function useSaveView() {
     onSettled: () => void client.invalidateQueries({ queryKey: viewsKey }),
   })
 }
+
+/**
+ * Remove a saved view from every list. Theorem keeps it retired, so saving
+ * under the same id brings it back.
+ */
+export function useRemoveView() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) =>
+      mutate((headers) =>
+        graphql(
+          `
+            mutation RemoveView($id: String!) {
+              deleteDataView(id: $id)
+            }
+          `,
+          { id },
+          headers,
+        ),
+      ),
+    onSettled: () => void client.invalidateQueries({ queryKey: viewsKey }),
+  })
+}
