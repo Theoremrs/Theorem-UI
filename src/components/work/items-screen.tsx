@@ -5,7 +5,12 @@ import {
   EmptyHeader,
   EmptyTitle,
 } from '@/components/coss/empty'
+import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
+import {
+  LayoutFallbackNotice,
+  ViewBlockedNotice,
+} from '@/components/views/saved-view-notice'
 import { NewItemButton } from './new-item'
 import type { NewItemDefaults } from './new-item'
 import { SyncStatus } from './states'
@@ -29,10 +34,31 @@ export function WorkItems({
   selectedId?: string
   onOpen?: (itemId: string) => void
 }) {
-  return (layout ?? state.view?.layout) === 'board' ? (
-    <WorkBoard state={state} selectedId={selectedId} onOpen={onOpen} />
-  ) : (
-    <WorkList state={state} selectedId={selectedId} onOpen={onOpen} />
+  if (state.blocked)
+    return (
+      <ViewBlockedNotice
+        unsupported={state.blocked}
+        action={
+          state.dirty ? (
+            <Button size="sm" variant="outline" onClick={state.reset}>
+              Discard unsaved changes
+            </Button>
+          ) : undefined
+        }
+      />
+    )
+  const shown = layout ?? state.layout
+  return (
+    <>
+      {!layout && state.layoutNotice && (
+        <LayoutFallbackNotice text={state.layoutNotice} />
+      )}
+      {shown === 'board' ? (
+        <WorkBoard state={state} selectedId={selectedId} onOpen={onOpen} />
+      ) : (
+        <WorkList state={state} selectedId={selectedId} onOpen={onOpen} />
+      )}
+    </>
   )
 }
 

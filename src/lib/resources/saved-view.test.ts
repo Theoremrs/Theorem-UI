@@ -4,10 +4,13 @@ import type { IndexView } from '@/components/index/contract'
 import type { WorkView } from '@/components/work/contract'
 import {
   compileIndex,
+  compileIndexBindings,
   compileWork,
+  describeBlock,
   fromIndexView,
   fromWorkView,
   isAdjusted,
+  presentView,
 } from './saved-view'
 
 const work = (over: Partial<WorkView> = {}): WorkView => ({
@@ -144,5 +147,78 @@ describe('saved views over the Index', () => {
     const result = compileIndex(widened)
     expect(result.ok).toBe(false)
     if (!result.ok) expect(result.original).toBe(view.original)
+  })
+})
+
+describe('saved views the Index cannot fully run', () => {
+  const bindings = (query: object, more: object = {}) =>
+    ({ main: { kind: 'items', query }, ...more }) as never
+
+  test('an item-query key a newer definition added blocks instead of being dropped', () => {
+    const result = compileIndexBindings(bindings({ q: 'kiln', tag: 'ops' }))
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.unsupported).toEqual([
+      { field: 'tag', operator: 'unknown', value: 'ops' },
+    ])
+    expect((result.original as Record<string, unknown>).main).toEqual({
+      kind: 'items',
+      query: { q: 'kiln', tag: 'ops' },
+    })
+  })
+
+  test('a binding of a kind this client does not know blocks', () => {
+    const result = compileIndexBindings(
+      bindings({}, { side: { kind: 'semantic_neighbours', seed: 'x' } }),
+    )
+    expect(result.ok).toBe(false)
+    if (!result.ok)
+      expect(result.unsupported[0]).toEqual({
+        field: 'binding:side',
+        operator: 'semantic_neighbours',
+      })
+  })
+
+  test('known bindings and filters run as stored', () => {
+    const stored = bindings(
+      { q: 'x', sort: 'title', limit: 5 },
+      { m: { kind: 'map' } },
+    )
+    const result = compileIndexBindings(stored)
+    expect(result.ok).toBe(true)
+    if (result.ok) expect(result.query).toBe(stored)
+  })
+})
+
+describe('presenting a saved view', () => {
+  test('a drawable layout is drawn as stored', () => {
+    const presented = presentView(
+      fromWorkView(work({ layout: 'board' })),
+      compileWork,
+      ['list', 'board'],
+    )
+    expect(presented.layout).toBe('board')
+    expect(presented.announcement).toBeUndefined()
+    expect(presented.run.ok).toBe(true)
+  })
+
+  test('another layout falls back to a list and announces it', () => {
+    const presented = presentView(
+      fromWorkView(work({ layout: 'calendar' as never })),
+      compileWork,
+      ['list', 'board'],
+    )
+    expect(presented.layout).toBe('list')
+    expect(presented.announcement).toContain('calendar')
+  })
+
+  test('a block names what cannot run and promises the definition is kept', () => {
+    const text = describeBlock([
+      { field: 'sprintGoal', operator: 'matches' },
+      { field: 'binding:side', operator: 'unsupported' },
+    ])
+    expect(text).toContain('sprintGoal matches')
+    expect(text).toContain('binding:side')
+    expect(text).toContain('saved definition is unchanged')
   })
 })

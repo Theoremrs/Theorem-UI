@@ -219,9 +219,33 @@ export function compileWork(
 // Index
 
 const INDEX_PRESENTATION = 'program'
+/** The item-query keys the Index runs as filters; `sort` and `limit` are not filters. */
+const INDEX_ITEM_KEYS = ['q', 'collectionId', 'kind', 'ids', 'sort', 'limit']
+/** The binding kinds this client knows; each is a query of its own the Index runs. */
+const INDEX_BINDINGS = [
+  'items',
+  'collections',
+  'used_together',
+  'filing_history',
+  'records',
+  'record_documents',
+  'map',
+]
+const INDEX_FIELDS = ['q', 'collection', 'kind', 'id']
 
-/** The structured filters an Index `items` binding holds: the filter semantics the Index can run. */
+/**
+ * The structured filters an Index `items` binding holds. A key this client
+ * does not know (a filter a newer definition added) is kept as a condition the
+ * Index cannot run here, so the view blocks rather than dropping it.
+ */
 function indexConditions(query: ItemQuery): ViewCondition[] {
+  const unknown = Object.keys(query)
+    .filter((key) => !INDEX_ITEM_KEYS.includes(key))
+    .map((key) => ({
+      field: key,
+      operator: 'unknown',
+      value: (query as Record<string, unknown>)[key],
+    }))
   return [
     ...(query.q ? [{ field: 'q', operator: 'contains', value: query.q }] : []),
     ...(query.collectionId
@@ -231,18 +255,35 @@ function indexConditions(query: ItemQuery): ViewCondition[] {
       ? [{ field: 'kind', operator: 'is', value: query.kind }]
       : []),
     ...(query.ids ? [{ field: 'id', operator: 'in', value: query.ids }] : []),
+    ...unknown,
   ]
+}
+
+/**
+ * Every condition a revision's bindings hold. A binding of a kind this client
+ * does not know is a query it cannot run, so it is named as one.
+ */
+export function indexBindingConditions(
+  bindings: Record<string, Binding>,
+): ViewCondition[] {
+  const conditions: ViewCondition[] = []
+  for (const [name, binding] of Object.entries(bindings)) {
+    if (binding.kind === 'items')
+      conditions.push(...indexConditions(binding.query))
+    else if (!INDEX_BINDINGS.includes(binding.kind))
+      conditions.push({
+        field: `binding:${name}`,
+        operator: String((binding as { kind: unknown }).kind),
+      })
+    // Another known binding (a map, used-together, filing history) is a query
+    // of its own, not a filter this contract expresses; it stays in `original`.
+  }
+  return conditions
 }
 
 export function fromIndexView(view: IndexView): SavedView {
   const bindings = Object.values(view.current.bindings)
-  const conditions: ViewCondition[] = []
-  for (const binding of bindings) {
-    if (binding.kind === 'items')
-      conditions.push(...indexConditions(binding.query))
-    // Another binding (a map, used-together, filing history) is a query of
-    // its own, not a filter this contract can express; it stays in `original`.
-  }
+  const conditions = indexBindingConditions(view.current.bindings)
   const items = bindings.find(
     (b): b is Extract<Binding, { kind: 'items' }> => b.kind === 'items',
   )
@@ -276,6 +317,27 @@ export function fromIndexView(view: IndexView): SavedView {
 }
 
 /**
+ * The bindings the Index runs for one revision, or the block that stops them:
+ * a condition or binding the Index cannot run here keeps the stored bindings
+ * untouched and runs nothing.
+ */
+export function compileIndexBindings(
+  bindings: Record<string, Binding>,
+): CompileResult<Record<string, Binding>> {
+  const unsupported = indexBindingConditions(bindings).filter(
+    (c) => !INDEX_FIELDS.includes(c.field) || c.operator === 'unknown',
+  )
+  if (unsupported.length)
+    return {
+      ok: false,
+      blocked: 'unsupported-filter',
+      unsupported,
+      original: bindings,
+    }
+  return { ok: true, query: bindings }
+}
+
+/**
  * The bindings the Index runs for a definition. Filters this contract holds
  * for an `items` binding are rebuilt; a definition carrying a condition the
  * Index cannot run is blocked, and the original bindings are returned
@@ -285,12 +347,57 @@ export function compileIndex(
   view: SavedView,
 ): CompileResult<Record<string, Binding>> {
   const original = view.original as IndexView
-  const unsupported = conditionsOf(view.filters).filter(
-    (c) => !['q', 'collection', 'kind', 'id'].includes(c.field),
-  )
+  const unsupported = [
+    ...conditionsOf(view.filters),
+    ...indexBindingConditions(original.current.bindings),
+  ].filter((c) => !INDEX_FIELDS.includes(c.field) || c.operator === 'unknown')
   if (unsupported.length)
     return { ok: false, blocked: 'unsupported-filter', unsupported, original }
   return { ok: true, query: original.current.bindings }
+}
+
+// Presentation
+
+/**
+ * What a consumer draws for one saved view: the owner's compiled query (or
+ * the block that keeps it from running), and the layout actually drawn. A
+ * stored layout this consumer cannot draw falls back to `fallback` and says
+ * so; the stored layout is untouched.
+ */
+export type PresentedView<TQuery> = {
+  run: CompileResult<TQuery>
+  /** The layout drawn. */
+  layout: string
+  /** Present when `layout` is a fallback for the stored one. */
+  announcement?: string
+}
+
+export function presentView<TQuery>(
+  view: SavedView,
+  compile: (view: SavedView) => CompileResult<TQuery>,
+  drawable: readonly string[],
+  fallback = 'list',
+): PresentedView<TQuery> {
+  const stored = view.presentation.layout
+  const run = compile(view)
+  if (drawable.includes(stored)) return { run, layout: stored }
+  return {
+    run,
+    layout: fallback,
+    announcement:
+      view.presentation.fallback?.reason ??
+      `Layout ${stored} is not available here, so this view is shown as a ${fallback}. Its saved layout is kept.`,
+  }
+}
+
+/** A blocked view in words: what it holds that cannot run here, never what it would show. */
+export function describeBlock(unsupported: readonly ViewCondition[]): string {
+  const named = unsupported.map((c) =>
+    c.operator === 'unsupported' || c.operator === 'unknown'
+      ? c.field
+      : `${c.field} ${c.operator}`,
+  )
+  return `This view filters by ${named.join(', ')}, which this app cannot apply. It is not run, so it never shows more than it means; its saved definition is unchanged.`
 }
 
 /** Whether a viewer's adjusted filters are saved: only a deliberate save changes the definition. */
