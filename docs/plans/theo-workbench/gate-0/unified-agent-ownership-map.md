@@ -622,8 +622,12 @@ same-workspace Herdr pane now reattaches by its exact saved session ID
 after an environment epoch change. It drops its old input claim and
 waits for the owner to admit the new binding. The browser showed the
 next epoch and a new shell command returned the original PID and a
-variable set before the restart. The replacement assertion and other
-providers remain open in UAE-AC-12.
+variable set before the restart. A separate browser refresh recovered
+the same session at the same epoch and accepted a command in the
+original process. An explicit reveal or pane click now returns the
+keyboard from the tool picker, while automatic startup focus changes
+preserve a picker the person opened. The replacement assertion and
+other providers remain open in UAE-AC-12.
 
 The two-browser host claim checks also passed on the updated stack.
 Exact input routing, clipboard selection, human takeover, hand-back,
