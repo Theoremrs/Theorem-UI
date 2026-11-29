@@ -69,3 +69,21 @@ test('stacking moves every panel into the anchor group and closes nothing', () =
   expect(stackPanels(api, 'thread')).toEqual(['a', 'b'])
   expect(moved).toEqual(['a', 'b'])
 })
+
+test('the host describes itself through a command, which reads and changes nothing', async () => {
+  const { executeCommand, registerCommands } =
+    await import('@/lib/commands/registry')
+  const { HOST_DESCRIBE_COMMAND } = await import('./host')
+  const remove = registerCommands([HOST_DESCRIBE_COMMAND])
+  const answer = await executeCommand(
+    'theorem.host.describe',
+    undefined,
+    { focus: 'none', path: '/' },
+    'agent',
+  )
+  remove()
+  expect(answer.ok).toBe(true)
+  expect(answer.ok && (answer.value as { schema: string }).schema).toBe(
+    'theorem.host/1',
+  )
+})

@@ -27,6 +27,7 @@ import {
   useCommandRegistry,
 } from '@/lib/commands/registry'
 import type { CommandContext } from '@/lib/commands/registry'
+import { HOST_DESCRIBE_COMMAND } from '@/lib/shell/host'
 import { useCatalogEntries } from '@/lib/theorem/catalog'
 import {
   modelCatalogIssue,
@@ -79,6 +80,7 @@ function useShellCommands() {
   useEffect(
     () =>
       registerCommands([
+        HOST_DESCRIBE_COMMAND,
         {
           id: 'theorem.palette.toggle',
           label: 'Command palette',

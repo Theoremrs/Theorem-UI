@@ -164,6 +164,21 @@ file listed below. Generated App declarations were refreshed with
   - Outputs are the run's incoming `citation` references, so they inherit ART-02's
     coverage limits.
 
+## HOST-02: the web host describes itself (CW-09)
+
+- Paths: `src/lib/shell/host.ts` (`describeHost`, `HOST_DESCRIBE_COMMAND`),
+  `src/components/shell/command-palette.tsx` (registers it).
+- Behavior:
+  - `theorem.host.describe` returns the `theorem.host/1` description to agents,
+    extensions and code by command id. It reads and changes nothing.
+  - Platform commands come from the live registry.
+  - Unsupported targets are declared, not left out.
+- Tests: `src/lib/shell/host.test.ts`, with 45 tests passing across `src/lib/shell`
+  and `src/lib/contributions/registry.test.ts`.
+- The cross-host matrix, with claimed and observed evidence for each host, is
+  `docs/plans/connected-workspace/hosts.md` in the Theorem substrate repository.
+  Only this web host and headless clients claim support.
+
 ## Backend dependencies (expected, not found in the substrate)
 
 1. **Supported agent operations.** `GET /api/work/v1/agents` entries have no field

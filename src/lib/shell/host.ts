@@ -4,6 +4,7 @@
 // the spec's HOST-02; nothing models it. It describes this web host honestly:
 // what it does, and what it declares it does not.
 import { useCommandRegistry } from '@/lib/commands/registry'
+import type { CommandDefinition } from '@/lib/commands/registry'
 import { CONTRIBUTION_KINDS } from '@/lib/contributions/registry'
 import { LAYOUT_SCHEMA, LAYOUT_VERSION } from './layout-envelope'
 import { LAYOUT_STORE_KEY } from './layout-store'
@@ -165,4 +166,21 @@ export function describeHost(): HostDescription {
       },
     ],
   }
+}
+
+/**
+ * `theorem.host.describe`: the matrix above, reachable the way agents and
+ * extensions reach every other host verb, by command id. It reads and returns;
+ * nothing changes.
+ */
+export const HOST_DESCRIBE_COMMAND: CommandDefinition<undefined> = {
+  id: 'theorem.host.describe',
+  label: 'Describe this host',
+  group: 'Host',
+  description:
+    'Presentation targets, layout engines, storage bindings, opening intents, platform commands and what this host does not support.',
+  effect: 'presentation',
+  target: 'host',
+  palette: false,
+  run: () => describeHost(),
 }
