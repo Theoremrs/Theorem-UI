@@ -2538,7 +2538,11 @@
 [data-note-scroll]:has(.notes-page-meta) .theorem-note.note-page {
   padding-top: 0;
 }
+/* It rises into the editor's bottom padding, so it stacks above the editor:
+   its chips take the click, not the prose beneath them. */
 .notes-page-related {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex-direction: column;
   gap: 10px;
