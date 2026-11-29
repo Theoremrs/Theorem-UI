@@ -5,7 +5,7 @@
 // lib/capabilities/rules.
 import { useState } from 'react'
 import type { ReactNode } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Checkbox } from '@/components/coss/checkbox'
 import { Switch } from '@/components/coss/switch'
 import { Icon } from '@/components/icons'
@@ -21,18 +21,24 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { refusalCode, ruleRefusalMessage } from '@/lib/capabilities/api'
-import { codes } from '@/lib/capabilities/contract'
+import {
+  readModule,
+  refusalCode,
+  ruleRefusalMessage,
+} from '@/lib/capabilities/api'
+import { codes, ruleCodes } from '@/lib/capabilities/contract'
 import type {
   ActionSpec,
   CapabilityDefinition,
   CollectionSchema,
   DescribeResult,
+  Grant,
   InputField,
   PatchOp,
   RuleEnablement,
   RuleInputSource,
   RuleSpec,
+  RuleState,
   RuleTrigger,
 } from '@/lib/capabilities/contract'
 import { parseValue, schemaFor, valueText } from '@/lib/capabilities/model'
@@ -44,11 +50,15 @@ import {
   removeRuleOp,
   replaceRuleOp,
   ruleActions,
+  ruleDependencies,
+  ruleDetails,
   ruleEnabled,
   ruleProblems,
   rulesOf,
   setRuleEnabledOp,
 } from '@/lib/capabilities/rules'
+import type { ModuleRead } from '@/lib/capabilities/rules'
+import { DependencyList } from '@/components/views/dependency-list'
 import { Choice } from './authoring-parts'
 import { capabilityKeys, useCapabilityAuthor } from './queries'
 import { RunHistory } from './runs'
@@ -663,10 +673,82 @@ function RuleEditor({
   )
 }
 
+/** The module an action's effects come from, read only when a rule's details are open. */
+function useModuleRead(moduleId: string | undefined): ModuleRead | undefined {
+  const read = useQuery({
+    queryKey: ['theorem', 'capabilities', 'module', moduleId],
+    queryFn: () => readModule(moduleId!),
+    enabled: !!moduleId,
+    staleTime: 60_000,
+    retry: false,
+  })
+  if (!moduleId) return undefined
+  if (read.isPending) return { state: 'loading' }
+  if (read.isError)
+    return refusalCode(read.error) === ruleCodes.MODULE_NOT_FOUND
+      ? { state: 'missing' }
+      : {
+          state: 'failed',
+          message: ruleRefusalMessage(read.error, 'Reading the module'),
+        }
+  return { state: 'found', module: read.data }
+}
+
+/** A rule in full: what starts it, what it runs as and on, its budget, and what it depends on (AUTO-02/03). */
+function RuleDetails({
+  rule,
+  definition,
+  schemas,
+  definitionId,
+  state,
+  grant,
+}: {
+  rule: RuleSpec
+  definition: CapabilityDefinition
+  schemas: CollectionSchema[]
+  definitionId: string
+  state: RuleState | undefined
+  grant: Grant
+}) {
+  const action = definition.actions.find((one) => one.key === rule.actionKey)
+  const module = useModuleRead(action?.implementation?.moduleId)
+  const details = ruleDetails(rule, {
+    definition,
+    schemas,
+    definitionId,
+    state,
+  })
+  const dependencies = ruleDependencies(rule, {
+    definition,
+    grant,
+    state,
+    module,
+  })
+  return (
+    <div
+      aria-label={`${rule.label} in detail`}
+      className="mt-2 flex flex-col gap-2 rounded-md bg-raised p-2"
+    >
+      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs">
+        {details.map((detail) => (
+          <div key={detail.label} className="contents">
+            <dt className="text-ink-muted">{detail.label}</dt>
+            <dd className="min-w-0 break-words text-ink">{detail.value}</dd>
+          </div>
+        ))}
+      </dl>
+      <DependencyList dependencies={dependencies} />
+    </div>
+  )
+}
+
 function RuleItem({
   rule,
   definition,
   schemas,
+  definitionId,
+  state,
+  grant,
   on,
   canSwitch,
   canEdit,
@@ -678,6 +760,9 @@ function RuleItem({
   rule: RuleSpec
   definition: CapabilityDefinition
   schemas: CollectionSchema[]
+  definitionId: string
+  state: RuleState | undefined
+  grant: Grant
   on: boolean
   canSwitch: boolean
   canEdit: boolean
@@ -687,50 +772,72 @@ function RuleItem({
   onRemove: () => void
 }) {
   const action = definition.actions.find((one) => one.key === rule.actionKey)
+  const [open, setOpen] = useState(false)
   return (
-    <li className="flex items-center gap-3 py-2">
-      <div className="min-w-0 flex-1">
-        <p className="truncate text-sm text-ink">{rule.label}</p>
-        <p className="text-xs text-ink-muted">
-          {describeTrigger(rule.trigger, definition, schemas)}, then{' '}
-          {action?.label ?? rule.actionKey}
-        </p>
+    <li className="py-2">
+      <div className="flex items-center gap-3">
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-sm text-ink">{rule.label}</p>
+          <p className="text-xs text-ink-muted">
+            {describeTrigger(rule.trigger, definition, schemas)}, then{' '}
+            {action?.label ?? rule.actionKey}
+          </p>
+        </div>
+        {canSwitch ? (
+          <Switch
+            aria-label={`${rule.label} is on`}
+            checked={on}
+            disabled={busy}
+            onCheckedChange={onSwitch}
+          />
+        ) : (
+          <span className="shrink-0 text-xs text-ink-faint">
+            {on ? 'On' : 'Off'}
+          </span>
+        )}
+        <Button
+          size="xs"
+          variant="ghost"
+          aria-label={`Details of ${rule.label}`}
+          aria-expanded={open}
+          onClick={() => setOpen((shown) => !shown)}
+        >
+          {open ? 'Hide' : 'Details'}
+        </Button>
+        {canEdit && (
+          <>
+            <Button
+              size="xs"
+              variant="ghost"
+              aria-label={`Edit ${rule.label}`}
+              disabled={busy}
+              onClick={onEdit}
+            >
+              <Icon.Edit className="size-3.5" />
+              Edit
+            </Button>
+            <Button
+              size="xs"
+              variant="ghost"
+              aria-label={`Remove ${rule.label}`}
+              disabled={busy}
+              onClick={onRemove}
+            >
+              <Icon.Delete className="size-3.5" />
+              Remove
+            </Button>
+          </>
+        )}
       </div>
-      {canSwitch ? (
-        <Switch
-          aria-label={`${rule.label} is on`}
-          checked={on}
-          disabled={busy}
-          onCheckedChange={onSwitch}
+      {open && (
+        <RuleDetails
+          rule={rule}
+          definition={definition}
+          schemas={schemas}
+          definitionId={definitionId}
+          state={state}
+          grant={grant}
         />
-      ) : (
-        <span className="shrink-0 text-xs text-ink-faint">
-          {on ? 'On' : 'Off'}
-        </span>
-      )}
-      {canEdit && (
-        <>
-          <Button
-            size="xs"
-            variant="ghost"
-            aria-label={`Edit ${rule.label}`}
-            disabled={busy}
-            onClick={onEdit}
-          >
-            <Icon.Edit className="size-3.5" />
-            Edit
-          </Button>
-          <Button
-            size="xs"
-            variant="ghost"
-            aria-label={`Remove ${rule.label}`}
-            disabled={busy}
-            onClick={onRemove}
-          >
-            <Icon.Delete className="size-3.5" />
-            Remove
-          </Button>
-        </>
       )}
     </li>
   )
@@ -744,6 +851,8 @@ function RuleList({
   rules,
   definition,
   schemas,
+  definitionId,
+  grant,
   states,
   canSwitch,
   canEdit,
@@ -754,6 +863,8 @@ function RuleList({
   rules: RuleSpec[]
   definition: CapabilityDefinition
   schemas: CollectionSchema[]
+  definitionId: string
+  grant: Grant
   states: ReturnType<typeof currentRuleStates>
   canSwitch: boolean
   canEdit: boolean
@@ -776,6 +887,9 @@ function RuleList({
               rule={rule}
               definition={definition}
               schemas={schemas}
+              definitionId={definitionId}
+              state={states[rule.key]}
+              grant={grant}
               on={ruleEnabled(states, rule.key)}
               canSwitch={canSwitch}
               canEdit={canEdit}
@@ -948,6 +1062,8 @@ export function RulesDialog({
               rules={rules}
               definition={definition}
               schemas={schemas}
+              definitionId={described.definitionId}
+              grant={grant}
               states={states}
               canSwitch={canSwitch}
               canEdit={grant.author}

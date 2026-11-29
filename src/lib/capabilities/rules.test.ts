@@ -13,14 +13,17 @@ import {
   addRuleOp,
   canRetry,
   currentRuleStates,
+  describeEffect,
   describeRunStatus,
   describeRunTrigger,
   describeTrigger,
+  effectUnknown,
   isLoopSkip,
   mayRunInBackground,
   removeRuleOp,
   replaceRuleOp,
   ruleActions,
+  ruleDependencies,
   ruleEnabled,
   ruleProblems,
   rulesOf,
@@ -672,5 +675,109 @@ describe('the edges each reading turns on', () => {
         }),
       ),
     ).toBe(true)
+  })
+})
+
+describe('effect and dependencies (AUTO-02, AUTO-03)', () => {
+  const base = {
+    runId: 'caprun:1',
+    instanceId: 'tracker/main',
+    ruleKey: 'nightly_review',
+    definitionId: 'capdef:abc',
+    trigger: { kind: 'schedule' as const, slot: 1, slotStartMs: 0 },
+    runAs: 'user:travis',
+    cause: { depth: 0, chain: [] },
+    nextAttemptAtMs: 0,
+    createdAtMs: 0,
+  }
+  const attempt = {
+    attempt: 1,
+    invocationKey: 'k',
+    journalId: 'j',
+    startedAtMs: 1,
+  }
+
+  test('only a failed or dead run with an unfinished last attempt has an unknown effect', () => {
+    const dead = {
+      ...base,
+      status: 'dead',
+      code: 'x',
+      message: 'm',
+      attempts: [attempt],
+    } as RuleRun
+    expect(effectUnknown(dead)).toBe(true)
+    expect(describeEffect(dead)).toContain('Effect unknown')
+    expect(canRetry(dead)).toBe(false)
+    const finished = {
+      ...dead,
+      attempts: [{ ...attempt, finishedAtMs: 2 }],
+    } as RuleRun
+    expect(effectUnknown(finished)).toBe(false)
+    const leased = {
+      ...base,
+      status: 'leased',
+      leaseExpiresAtMs: 9,
+      attempts: [attempt],
+    } as RuleRun
+    expect(effectUnknown(leased)).toBe(false)
+  })
+
+  test('a module not yet read, or whose read failed, is not available', () => {
+    const definition = {
+      ...withRules,
+      actions: withRules.actions.map((action) =>
+        action.key === 'add'
+          ? {
+              ...action,
+              implementation: {
+                moduleId: 'capmod:m',
+                export: 'effects',
+                writes: [],
+              },
+            }
+          : action,
+      ),
+    }
+    const grant = { principal: 'p', read: true, invoke: ['*'], author: false }
+    const status = (module: Parameters<typeof ruleDependencies>[1]['module']) =>
+      ruleDependencies(nightly, {
+        definition,
+        grant,
+        state: undefined,
+        module,
+      }).find((one) => one.id === 'module')?.status
+    expect(status(undefined)).toBe('unknown')
+    expect(status({ state: 'failed', message: 'down' })).toBe('unknown')
+    expect(status({ state: 'missing' })).toBe('unavailable')
+    expect(
+      status({
+        state: 'found',
+        module: {
+          moduleId: 'capmod:m',
+          language: 'wasm',
+          source: { kind: 'wat', text: '' },
+          exports: ['other'],
+        },
+      }),
+    ).toBe('unavailable')
+    expect(
+      status({
+        state: 'found',
+        module: {
+          moduleId: 'capmod:m',
+          language: 'wasm',
+          source: { kind: 'wat', text: '' },
+          exports: ['effects'],
+        },
+      }),
+    ).toBe('available')
+    const missingAction = { ...nightly, actionKey: 'gone' }
+    expect(
+      ruleDependencies(missingAction, {
+        definition,
+        grant,
+        state: undefined,
+      })[0]?.status,
+    ).toBe('unavailable')
   })
 })

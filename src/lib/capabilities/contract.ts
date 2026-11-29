@@ -546,6 +546,12 @@ export const codes = {
 /** The shortest interval a schedule rule may run at, in minutes. */
 export const SCHEDULE_MINUTES_MIN = 5
 
+/** How deep a chain of rules may go before the next run is skipped as a loop (capabilities_api.rs). */
+export const RULE_CHAIN_MAX_DEPTH = 3
+
+/** How many attempts one run gets before it is dead (capabilities_api.rs). */
+export const RULE_RUN_MAX_ATTEMPTS = 5
+
 /** What starts a rule, tagged by `kind`. Absent optional filters mean any. */
 export type RuleTrigger =
   | { kind: 'record_created'; collectionKey: string }

@@ -246,6 +246,15 @@ test('a refused list or run read says why, and an empty list says no rule has ru
   expect(button(screen(), 'Older runs')).toBeUndefined()
 })
 
+test('a run whose last attempt never finished says its effect is unknown and is not retried (AUTO-02)', async () => {
+  await openRuns()
+  const text = row('caprun:d1')?.textContent ?? ''
+  expect(text).toContain('Effect unknown')
+  expect(text).toContain('not retried')
+  expect(named('Retry run caprun:d1')).toBeNull()
+  expect(row('caprun:f1')?.textContent).not.toContain('Effect unknown')
+})
+
 test('a skipped loop run shows why it did not run', async () => {
   await openRuns()
   expect(row('caprun:s1')?.textContent).toContain(

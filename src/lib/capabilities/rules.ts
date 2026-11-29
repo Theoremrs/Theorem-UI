@@ -2,20 +2,28 @@
 // model.ts's slug check, value parser and value text rather than a second copy. The rules here are
 // the ones the plan pins (docs/plans/user-authored-capabilities/README.md, "Durable rules"); the
 // server stays the authority, and these name its refusals before a patch is sent.
+import type { Dependency } from '@/lib/dependencies/dependency'
 import type {
   ActionSpec,
+  CapabilityModule,
   CapabilityDefinition,
   CollectionSchema,
   Grant,
   PatchOp,
   RuleEnablement,
+  RuleInputSource,
   RuleRun,
   RuleSpec,
   RuleState,
   RuleTrigger,
   RunTrigger,
 } from './contract'
-import { SCHEDULE_MINUTES_MIN, ruleCodes } from './contract'
+import {
+  RULE_CHAIN_MAX_DEPTH,
+  RULE_RUN_MAX_ATTEMPTS,
+  SCHEDULE_MINUTES_MIN,
+  ruleCodes,
+} from './contract'
 import { isValidFieldKey, parseValue, valueText } from './model'
 
 // ── Ops ─────────────────────────────────────────────────────────────────────
@@ -388,4 +396,195 @@ export function canRetry(run: RuleRun): boolean {
   if (run.status !== 'failed' && run.status !== 'dead') return false
   const last = run.attempts.at(-1)
   return last !== undefined && last.finishedAtMs !== undefined
+}
+
+/**
+ * A failed or dead run whose last attempt never finished: the action may have
+ * taken effect, or not. It is not retried (that could do the work twice) and
+ * needs someone to look at the record and reconcile (AUTO-02).
+ */
+export function effectUnknown(run: RuleRun): boolean {
+  if (run.status !== 'failed' && run.status !== 'dead') return false
+  const last = run.attempts.at(-1)
+  return last !== undefined && last.finishedAtMs === undefined
+}
+
+/** What is known about a run's effect, when that is not simply its status. */
+export function describeEffect(run: RuleRun): string | undefined {
+  if (effectUnknown(run))
+    return `Effect unknown: attempt ${run.attempts.at(-1)!.attempt} never finished, so it may or may not have taken effect. It is not retried; check the record and reconcile it by hand.`
+  if (isLoopSkip(run))
+    return 'Nothing ran: the chain of rules would have looped or gone too deep.'
+  return undefined
+}
+
+// ── A rule in full ──────────────────────────────────────────────────────────
+
+export type RuleDetail = { label: string; value: string }
+
+function describeSource(source: RuleInputSource): string {
+  switch (source.source) {
+    case 'literal':
+      return valueText(source.value) || '(empty)'
+    case 'trigger_field':
+      return `the triggering record's ${source.fieldKey}`
+    case 'now':
+      return 'the time it runs'
+  }
+}
+
+/**
+ * Everything a rule does and under what terms: trigger, scope, run-as, target,
+ * inputs, the definition revision it belongs to, its budget and whether it is
+ * on (AUTO-02). A schedule is an interval from an anchor; a missed slot is
+ * never made up.
+ */
+export function ruleDetails(
+  rule: RuleSpec,
+  context: {
+    definition: CapabilityDefinition
+    schemas: ReadonlyArray<CollectionSchema>
+    definitionId: string
+    state: RuleState | RuleEnablement | undefined
+  },
+): RuleDetail[] {
+  const { definition, schemas, definitionId, state } = context
+  const action = definition.actions.find((one) => one.key === rule.actionKey)
+  const trigger = rule.trigger
+  const scope =
+    trigger.kind === 'schedule'
+      ? 'This capability instance'
+      : `${labelOf(definition, trigger.collectionKey)} records in this instance`
+  const target = action
+    ? `${action.label}: ${action.creates ? 'creates' : 'updates'} a ${labelOf(definition, action.collectionKey)} record${action.creates ? '' : ' (the one that triggered it)'}`
+    : `${rule.actionKey} (not in this definition)`
+  const declared = action?.input.map((input) => input.key) ?? []
+  const keys = [...new Set([...declared, ...Object.keys(rule.inputs)])]
+  const inputs = keys.length
+    ? keys
+        .map((key) => {
+          const source = rule.inputs[key]
+          return `${key} = ${source ? describeSource(source) : 'not set'}`
+        })
+        .join('; ')
+    : 'None'
+  const runAs = state?.runAs
+    ? state.runAs
+    : state?.enabled
+      ? 'Not shown to you'
+      : 'Whoever switches it on'
+  const budget = [
+    `Up to ${RULE_RUN_MAX_ATTEMPTS} attempts a run`,
+    `a chain of rules stops at depth ${RULE_CHAIN_MAX_DEPTH}`,
+    ...(trigger.kind === 'schedule'
+      ? [
+          `at most one run every ${Math.max(trigger.intervalMinutes, SCHEDULE_MINUTES_MIN)} minutes; a missed slot is not made up`,
+        ]
+      : []),
+  ].join(', ')
+  const enablement = state
+    ? `${state.enabled ? 'On' : 'Off'} since ${new Date(state.changedAtMs).toISOString()}`
+    : 'Off (never switched on)'
+  return [
+    { label: 'Trigger', value: describeTrigger(trigger, definition, schemas) },
+    { label: 'Scope', value: scope },
+    { label: 'Runs as', value: runAs },
+    { label: 'Target', value: target },
+    { label: 'Inputs', value: inputs },
+    { label: 'Definition', value: definitionId },
+    { label: 'Budget', value: budget },
+    { label: 'Enabled', value: enablement },
+  ]
+}
+
+/** What a read of an action's module answered; `loading` and `failed` are not yet known. */
+export type ModuleRead =
+  | { state: 'loading' }
+  | { state: 'found'; module: CapabilityModule }
+  | { state: 'missing' }
+  | { state: 'failed'; message: string }
+
+/**
+ * What a rule relies on: its action, the module that computes that action's
+ * effects, and the background permission it runs under. A module not yet read,
+ * or one whose read failed, is not known to be there and never shows as
+ * available (AUTO-03).
+ */
+export function ruleDependencies(
+  rule: RuleSpec,
+  context: {
+    definition: CapabilityDefinition
+    grant: Grant
+    state: RuleState | RuleEnablement | undefined
+    module?: ModuleRead
+  },
+): Dependency[] {
+  const { definition, grant, state, module } = context
+  const action = definition.actions.find((one) => one.key === rule.actionKey)
+  const dependencies: Dependency[] = [
+    action
+      ? { id: 'action', label: `Action ${action.label}`, status: 'available' }
+      : {
+          id: 'action',
+          label: `Action ${rule.actionKey}`,
+          status: 'unavailable',
+          detail: 'This definition has no such action, so the rule cannot run.',
+        },
+  ]
+  const implementation = action?.implementation
+  if (implementation) {
+    const label = `Module ${implementation.moduleId} (${implementation.export})`
+    const read = module ?? { state: 'loading' }
+    dependencies.push(
+      read.state === 'found'
+        ? read.module.exports.includes(implementation.export)
+          ? { id: 'module', label, status: 'available' }
+          : {
+              id: 'module',
+              label,
+              status: 'unavailable',
+              detail: `The module does not export ${implementation.export}.`,
+            }
+        : read.state === 'missing'
+          ? {
+              id: 'module',
+              label,
+              status: 'unavailable',
+              detail: 'The module is not in the library.',
+            }
+          : read.state === 'failed'
+            ? {
+                id: 'module',
+                label,
+                status: 'unknown',
+                detail: `The module could not be read: ${read.message}`,
+              }
+            : { id: 'module', label, status: 'unknown', detail: 'Reading…' },
+    )
+  }
+  dependencies.push(
+    state?.enabled
+      ? {
+          id: 'background',
+          label: 'Background permission',
+          status: 'available',
+          detail: state.runAs ? `Held by ${state.runAs}.` : undefined,
+        }
+      : mayRunInBackground(grant)
+        ? {
+            id: 'background',
+            label: 'Background permission',
+            status: 'partial',
+            detail:
+              'You hold it, but the rule is off: nothing runs until it is switched on.',
+          }
+        : {
+            id: 'background',
+            label: 'Background permission',
+            status: 'unavailable',
+            detail:
+              'The rule is off, and you cannot switch it on without this permission.',
+          },
+  )
+  return dependencies
 }

@@ -350,3 +350,67 @@ test('a schedule rule saved unchanged keeps its start time, in any time zone', a
     Bun.env.TZ = zone ?? 'Etc/UTC'
   }
 })
+
+test('a rule in detail shows its trigger, scope, run-as, target, inputs, definition, budget and enablement (AUTO-02)', async () => {
+  await openRules()
+  await press(named('Details of Nightly review'))
+  const detail = named('Nightly review in detail')
+  const text = detail?.textContent ?? ''
+  expect(text).toContain('Every 1440 minutes')
+  expect(text).toContain('This capability instance')
+  expect(text).toContain('user:travis')
+  expect(text).toContain('Add task: creates a Tasks record')
+  expect(text).toContain('title = Review the day')
+  expect(text).toContain(server.described.definitionId)
+  expect(text).toContain('Up to 5 attempts a run')
+  expect(text).toContain('depth 3')
+  expect(text).toContain('a missed slot is not made up')
+  expect(text).toContain('On since')
+  // Interval from an anchor: never cron, a calendar, or catch-up.
+  expect(text).not.toMatch(/cron|catch up|backfill/i)
+})
+
+test('a module the library does not have is an unavailable dependency, never a working one (AUTO-03)', async () => {
+  const described = withRules()
+  described.definition = {
+    ...described.definition,
+    actions: described.definition.actions.map((action) =>
+      action.key === 'add'
+        ? {
+            ...action,
+            implementation: {
+              moduleId: 'capmod:gone',
+              export: 'effects',
+              writes: ['title'],
+            },
+          }
+        : action,
+    ),
+  }
+  server.refuse.set('/library/modules/capmod%3Agone', {
+    status: 404,
+    code: ruleCodes.MODULE_NOT_FOUND,
+    detail: 'no module',
+  })
+  await openRules(described)
+  await press(named('Details of Nightly review'))
+  await waitFor(() =>
+    (named('Nightly review in detail')?.textContent ?? '').includes(
+      'not in the library',
+    ),
+  )
+  expect(named('Module capmod:gone (effects): Unavailable')).toBeTruthy()
+  expect(named('Action Add task: Available')).toBeTruthy()
+  expect(named('Nightly review in detail')?.textContent).toContain(
+    'Unavailable: Module capmod:gone (effects).',
+  )
+})
+
+test('a rule that is off shows its background dependency as not yet met', async () => {
+  await openRules()
+  await press(named('Details of Unassign finished tasks'))
+  expect(named('Background permission: Partly available')).toBeTruthy()
+  expect(named('Unassign finished tasks in detail')?.textContent).toContain(
+    'Off (never switched on)',
+  )
+})
