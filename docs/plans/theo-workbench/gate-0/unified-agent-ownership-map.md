@@ -629,6 +629,20 @@ keyboard from the tool picker, while automatic startup focus changes
 preserve a picker the person opened. The replacement assertion and
 other providers remain open in UAE-AC-12.
 
+## 21. Live agent profile revision
+
+The signed-in Chromium workbench exposed a stacking conflict. An already
+visible terminal drawer intercepted the Activity profile control at the same
+layer. Activity now opens above that drawer using its existing overlay.
+
+The profile dialog saved a new name, characteristics and working preference
+while an admitted conversation run was at the test model. The durable
+organization kept the same agent ID and role bindings. The active run's
+actor and admission scope remained identical. After restarting Chromium,
+the dialog read back the saved profile and a new run completed with the
+same actor and the new organization revision and hash. UAE-AC-21 passed on
+the signed-in local candidate using the native owners and a scripted model.
+
 The two-browser host claim checks also passed on the updated stack.
 Exact input routing, clipboard selection, human takeover, hand-back,
 and claim release on cancellation were verified again with disposable

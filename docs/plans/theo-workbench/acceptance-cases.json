@@ -2684,10 +2684,20 @@
       "delivery_gate": "Gate 3",
       "procedure": "Rename/customize an agent, run it again, and restart the client.",
       "required_observations": "Verify durable identity, saved characteristics, unchanged active-run configuration, and accurate attribution.",
-      "status": "not_run",
-      "blocker": "The organization record owns the saved profile. Requires a signed-in rename, new run and client restart to confirm identity and attribution together.",
-      "evidence": [],
-      "progress": "Gate 3: the name is saved on the organization record, so a new run and a client restart read it back; saving bumps the organization revision and leaves roles and models alone. Gate 4: further agents (behind the organization's multiple_agents setting) keep their own profiles, and a turn seated on one speaks with its profile and follows its working preferences. Backend tests cover the record; not run live."
+      "status": "pass",
+      "evidence": [
+        {
+          "environment": "Signed-in Theorem workbench, durable organization and conversation owners, local streaming test model",
+          "browser": "Chromium 156",
+          "observed": [
+            "The Agent profile control remained clickable above an already open terminal drawer.",
+            "Saving a new name, description, characteristics and working preference advanced the organization revision while preserving the agent ID and role bindings.",
+            "The run already at the model retained its original actor and full admission scope after the save.",
+            "A restarted browser showed the saved name and characteristics. A new run completed with the original actor and the new organization revision and hash."
+          ],
+          "result": "pass"
+        }
+      ]
     },
     {
       "id": "UAE-AC-22",

@@ -609,7 +609,8 @@ export function ActivityView({
         ...(placement === 'right' ? { width: size } : {}),
       }}
       className={cn(
-        'absolute z-30 flex flex-col overflow-hidden bg-term text-term-ink shadow-lg',
+        // Activity opens above an already visible terminal drawer.
+        'absolute z-40 flex flex-col overflow-hidden bg-term text-term-ink shadow-lg',
         placement === 'bottom' && 'inset-x-(--sheet-inset)',
         placement === 'right' && 'top-(--sheet-inset) end-(--sheet-inset)',
         placement === 'full' && 'top-(--sheet-inset) inset-x-(--sheet-inset)',
