@@ -17,7 +17,14 @@ const MODEL_SETUP_FAILURES = new Set([
  * say nothing about the send itself.
  */
 const NO_VERDICT = new Set([401, 403, 408, 425, 429])
-type PendingSend = { body: string; key: string; revision: string; originalBody?: string }
+type SendOwner = { tenantId: string; principalId: string }
+type PendingSend = {
+  body: string
+  key: string
+  revision: string
+  originalBody?: string
+  owner?: SendOwner
+}
 type Answer = {
   code?: string
   detail?: string
@@ -148,21 +155,47 @@ export function createSendRecovery(
     const value = storage.getItem(slot(threadId))
     return value ? (JSON.parse(value) as PendingSend) : undefined
   }
+  // Map a live CSRF token to the principal that obtained it. Only the owner,
+  // never the token, travels with a pending send in session storage.
+  const owners = new Map<string, SendOwner>()
+  const rememberOwner = async (response: Response) => {
+    if (!response.ok) return
+    const session = await response.clone().json().catch(() => undefined)
+    if (typeof session?.csrfToken !== 'string' || !session.csrfToken ||
+        typeof session.tenantId !== 'string' || !session.tenantId ||
+        typeof session.principalId !== 'string' || !session.principalId) return
+    owners.delete(session.csrfToken)
+    owners.set(session.csrfToken, { tenantId: session.tenantId, principalId: session.principalId })
+    const oldest = owners.keys().next().value
+    if (owners.size > 32 && oldest !== undefined) owners.delete(oldest)
+  }
   const trackedFetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(input, init)
     const path = new URL(request.url).pathname
+    if (request.method === 'GET' && path === '/api/chat/v1/bootstrap') {
+      const response = await transport(request)
+      await rememberOwner(response)
+      return response
+    }
     const match = /^\/api\/chat\/v1\/threads\/([^/]+)\/messages$/.exec(path)
     if (request.method !== 'POST' || !match?.[1]) return transport(request)
     const body = await request.clone().text()
     const payload = JSON.parse(body) as TurnPayload
     if ('role' in payload) return transport(request)
     const threadId = decodeURIComponent(match[1])
+    const owner = owners.get(request.headers.get('X-CSRF-Token') ?? '')
     const pending = {
       body,
       key: request.headers.get('Idempotency-Key') ?? '',
       revision: request.headers.get('If-Match') ?? '',
+      owner,
     }
     const existing = read(threadId)
+    if (existing?.owner && (
+      owner?.tenantId !== existing.owner.tenantId || owner.principalId !== existing.owner.principalId
+    )) {
+      throw new Error('The signed-in account for this saved send has changed.')
+    }
     if (existing && (
       existing.key !== pending.key ||
       existing.revision !== pending.revision ||
@@ -252,6 +285,15 @@ export function createSendRecovery(
     /** The idempotency key of the send saved for this thread. */
     pendingKey(threadId: string) {
       return read(threadId)?.key
+    },
+    pendingOwner(threadId: string) {
+      return read(threadId)?.owner
+    },
+    pendingResponseStyle(threadId: string) {
+      const pending = read(threadId)
+      if (!pending) return
+      const { responseStyle } = JSON.parse(pending.body) as { responseStyle?: unknown }
+      return typeof responseStyle === 'string' ? responseStyle : undefined
     },
     /** The text of the send saved for this thread, once that write has happened. */
     pendingText(threadId: string) {
