@@ -245,3 +245,27 @@ test('reply Details opens request inspection only for the identified run', async
     queryClient.clear()
   }
 })
+
+test('a running reply shows reconnecting status while preserving its partial text', async () => {
+  const messages = withStatus(
+    turn([], 'running').map((item) =>
+      item.role === 'assistant'
+        ? {
+            ...item,
+            metadata: {
+              ...item.metadata,
+              custom: {
+                ...item.metadata?.custom,
+                theoremRunId: 'run-reconnecting',
+                theoremReconnecting: true,
+              },
+            },
+          }
+        : item,
+    ),
+    { type: 'running' },
+  )
+  const { container } = await render(<Harness isRunning messages={messages} />)
+  await waitFor(() => container.textContent.includes('Denver gets 300 days of sun.'))
+  expect(activity(container).textContent).toContain('Connection interrupted; reconnecting')
+})
