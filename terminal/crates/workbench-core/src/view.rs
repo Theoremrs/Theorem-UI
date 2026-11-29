@@ -3,7 +3,9 @@
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Direction, Rect};
-use theorem_workbench_dock::{GroupFrame, Presentation, SolvedFrame, Suppressed, TabFrame};
+use theorem_workbench_dock::{
+    GroupFrame, PaneControl, Presentation, SolvedFrame, Suppressed, TabFrame,
+};
 
 use crate::icons::{PlacedIcon, take_icons};
 use crate::ids::PanelInstanceId;
@@ -119,6 +121,7 @@ fn draw_group(
         draw_tab(tab, &label, group.focused && window, buf, theme);
     }
     draw_strip_marks(group, frame, buf, theme);
+    draw_controls(group, frame, buf, theme, group.focused && window);
 
     let active = group
         .active
@@ -189,10 +192,14 @@ fn draw_strip_marks(group: &GroupFrame, frame: &SolvedFrame, buf: &mut Buffer, t
     if presentation.is_empty() && overflow.is_empty() {
         return;
     }
+    // The strip's end before its pane controls, if it has them.
+    let end = group
+        .controls
+        .first()
+        .map_or(strip.right(), |c| c.rect.x.saturating_sub(1));
     // The cells after the last tab, plus that tab's trailing space.
     let used = group.tabs.last().map_or(strip.x, |t| t.rect.right());
-    let room =
-        usize::from(strip.right().saturating_sub(used)) + usize::from(!group.tabs.is_empty());
+    let room = usize::from(end.saturating_sub(used)) + usize::from(!group.tabs.is_empty());
     let width = |s: &String| s.chars().count();
     let pick = |list: &[String], level: usize| -> String {
         list.get(level.min(list.len().saturating_sub(1)))
@@ -215,7 +222,7 @@ fn draw_strip_marks(group: &GroupFrame, frame: &SolvedFrame, buf: &mut Buffer, t
         _ => (pick(&presentation, usize::MAX), String::new(), 0),
     });
     let total = width(&p) + gap + width(&o);
-    let Some(start) = (usize::from(strip.right())).checked_sub(total) else {
+    let Some(start) = (usize::from(end)).checked_sub(total) else {
         return;
     };
     let mut x = u16::try_from(start).unwrap_or(strip.x).max(strip.x);
@@ -227,6 +234,37 @@ fn draw_strip_marks(group: &GroupFrame, frame: &SolvedFrame, buf: &mut Buffer, t
         buf.set_stringn(x, strip.y, &p, width(&p), theme.selected);
     }
 }
+
+/// The pane controls at the end of a strip: split right, split down, and
+/// maximize (restore while this group is the maximized one). Quiet until their
+/// group has the keyboard.
+fn draw_controls(
+    group: &GroupFrame,
+    frame: &SolvedFrame,
+    buf: &mut Buffer,
+    theme: &Theme,
+    focused: bool,
+) {
+    let style = if focused { theme.text } else { theme.muted };
+    for c in &group.controls {
+        let glyph = match c.control {
+            PaneControl::SplitRight => SPLIT_RIGHT,
+            PaneControl::SplitDown => SPLIT_DOWN,
+            PaneControl::Maximize if frame.presentation == Presentation::Maximized => RESTORE,
+            PaneControl::Maximize => MAXIMIZE,
+        };
+        buf.set_stringn(c.rect.x, c.rect.y, glyph, 1, style);
+    }
+}
+
+/// A square cut by a vertical line: a pane beside this one.
+const SPLIT_RIGHT: &str = "\u{25eb}";
+/// A square cut by a horizontal line: a pane under this one.
+const SPLIT_DOWN: &str = "\u{229f}";
+/// Arrows out to the corners: take the whole workspace.
+const MAXIMIZE: &str = "\u{2922}";
+/// Arrows in from the corners: back among the others.
+const RESTORE: &str = "\u{2921}";
 
 fn draw_tab(
     tab: &TabFrame,
@@ -266,6 +304,20 @@ fn draw_tab(
 const MODIFIED: &str = "\u{25cf}";
 
 fn draw_gutters(model: &Model, frame: &SolvedFrame, buf: &mut Buffer, theme: &Theme) {
+    // The immersive workspace's seams are the page's to draw, in pixels, over
+    // gutters left blank here.
+    if model.immersive {
+        for splitter in &frame.splitters {
+            for y in splitter.rect.top()..splitter.rect.bottom() {
+                for x in splitter.rect.left()..splitter.rect.right() {
+                    if let Some(cell) = buf.cell_mut((x, y)) {
+                        cell.set_symbol(" ").set_style(theme.bg);
+                    }
+                }
+            }
+        }
+        return;
+    }
     for splitter in &frame.splitters {
         let dragging = model.drag.as_ref().is_some_and(|d| d.path == splitter.path);
         let style = if dragging { theme.focus } else { theme.line };

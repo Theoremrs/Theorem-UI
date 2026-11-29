@@ -161,6 +161,15 @@ impl Dock {
         &self.cfg
     }
 
+    /// Change the device-local chrome: gutter thickness on each axis and
+    /// whether strips carry pane controls. The arrangement is untouched, so
+    /// the next solve lays the same tree out with the new seams.
+    pub fn set_chrome(&mut self, gutter_cols: u16, gutter_rows: u16, pane_controls: bool) {
+        self.cfg.gutter_cols = gutter_cols;
+        self.cfg.gutter_rows = gutter_rows;
+        self.cfg.pane_controls = pane_controls;
+    }
+
     pub fn group(&self, id: GroupId) -> Option<&Group> {
         self.groups.get(&id)
     }

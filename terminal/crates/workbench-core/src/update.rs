@@ -99,6 +99,20 @@ pub fn update(model: &mut Model, msg: Msg) -> Vec<Effect> {
             model.companion = on;
             vec![]
         }
+        Msg::Immersive(on) => {
+            model.immersive = on;
+            // Side by side keeps a one-column seam; stacked panes meet with
+            // no row between them, and the page draws that seam in pixels.
+            if on {
+                model.dock.set_chrome(1, 0, true);
+            } else {
+                let base = dock::DockConfig::default();
+                model
+                    .dock
+                    .set_chrome(base.gutter_cols, base.gutter_rows, base.pane_controls);
+            }
+            vec![]
+        }
         Msg::Host(message) => model.on_host(message),
         Msg::Completion(completion) => model.on_completion(completion),
         Msg::Action { id, actor } => model.run_action(id, actor, None),
@@ -903,6 +917,9 @@ impl Model {
             return vec![];
         }
         // The tab strip's and the picker's own semantic actions.
+        if let Some(effects) = self.pane_node_action(&id) {
+            return effects;
+        }
         if let Some(effects) = self.tab_node_action(&id) {
             return effects;
         }
@@ -1278,7 +1295,14 @@ impl Model {
             title,
         );
         tab.unavailable = !available;
-        let at = match self.group_of_role(role) {
+        // An empty pane the person split off and focused is where the next
+        // view goes, whatever its role: they asked for it there.
+        let asked = Some(self.dock.focused()).filter(|g| {
+            self.dock
+                .group(*g)
+                .is_some_and(|g| g.keeps_empty() && g.tabs().is_empty())
+        });
+        let at = match asked.or_else(|| self.group_of_role(role)) {
             Some(group) => OpenAt::Group(group),
             None => OpenAt::Split {
                 group: self.dock.focused(),
@@ -1409,6 +1433,50 @@ impl Model {
         } else {
             DockMsg::FocusPanel(panel)
         }))
+    }
+
+    /// `pane.split.right.<group>`, `pane.split.down.<group>` and
+    /// `pane.maximize.<group>`: a pane's controls on the semantic tree, each
+    /// the operation a click on that control does. None when `id` is not one.
+    fn pane_node_action(&mut self, id: &ActionId) -> Option<Vec<Effect>> {
+        use crate::panels::{
+            ACTION_PANE_MAXIMIZE, ACTION_PANE_SPLIT_DOWN, ACTION_PANE_SPLIT_RIGHT,
+        };
+        let name = id.as_str();
+        let (raw, control) = [
+            (ACTION_PANE_SPLIT_RIGHT, dock::PaneControl::SplitRight),
+            (ACTION_PANE_SPLIT_DOWN, dock::PaneControl::SplitDown),
+            (ACTION_PANE_MAXIMIZE, dock::PaneControl::Maximize),
+        ]
+        .into_iter()
+        .find_map(|(prefix, control)| name.strip_prefix(prefix).map(|raw| (raw, control)))?;
+        let Some(group) = raw
+            .parse::<u32>()
+            .ok()
+            .map(GroupId::from_raw)
+            .filter(|g| self.dock.group(*g).is_some())
+        else {
+            self.notify(Notice::Refused(Refusal::UnknownAction(id.clone())));
+            return Some(vec![]);
+        };
+        Some(self.pane_control(group, control))
+    }
+
+    /// What a pane control does to its group.
+    fn pane_control(&mut self, group: GroupId, control: dock::PaneControl) -> Vec<Effect> {
+        match control {
+            dock::PaneControl::SplitRight => self.split_pane(group, dock::NavDirection::Right),
+            dock::PaneControl::SplitDown => self.split_pane(group, dock::NavDirection::Down),
+            dock::PaneControl::Maximize => {
+                if self.dock.maximized() == Some(group) {
+                    self.dock.unmaximize();
+                } else {
+                    let r = self.dock.maximize(group);
+                    self.dock_result(r);
+                }
+                vec![]
+            }
+        }
     }
 
     /// `theo.delegation.open.<delegation>`: handed to the conversation panel the
@@ -1841,6 +1909,8 @@ impl Model {
             ("resize", "taller") => self.resize_focused([Down, Up], RESIZE_ROWS),
             ("resize", "shorter") => self.resize_focused([Down, Up], -RESIZE_ROWS),
             ("drawer", "close") => self.close_drawer(),
+            ("split", "right") => return self.split_pane(self.dock.focused(), Right),
+            ("split", "down") => return self.split_pane(self.dock.focused(), Down),
             ("maximize", _) => {
                 if self.dock.maximized().is_some() {
                     self.dock.unmaximize();
@@ -2193,6 +2263,8 @@ impl Model {
                 self.dock_result(r);
             }
             DockMsg::CloseDrawer => self.close_drawer(),
+            DockMsg::GrabSplitter(path) => self.grab_splitter(path, None),
+            DockMsg::Split { group, side } => return self.split_pane(group, side),
             DockMsg::ResizeSplit { path, delta } => {
                 if let Some(vp) = vp {
                     let r = self.dock.resize_split(
@@ -2265,26 +2337,61 @@ impl Model {
                 }
             }
             Hit::Splitter { path } => {
-                let found = self
-                    .frame
-                    .as_ref()
-                    .and_then(|f| f.splitters.iter().find(|s| s.path == path))
-                    .map(|s| (s.direction, s.rect));
-                if let Some((axis, rect)) = found {
-                    let grab = match axis {
-                        Direction::Horizontal => i32::from(p.x) - i32::from(rect.x),
-                        Direction::Vertical => i32::from(p.y) - i32::from(rect.y),
-                    };
-                    self.drag = Some(Drag {
-                        path,
-                        axis,
-                        grab,
-                        start: Box::new(self.dock.clone()),
-                    });
-                }
+                self.grab_splitter(path, Some(p));
                 vec![]
             }
+            Hit::Control { group, control } => self.pane_control(group, control),
             Hit::Outside => vec![],
+        }
+    }
+
+    /// Take hold of the splitter at `path`. `at` is the press that took it,
+    /// when it landed on the gutter's cells; the pointer then stays where it
+    /// went down inside the gutter. A grab from a pixel handle has no cell of
+    /// its own and holds the seam itself.
+    fn grab_splitter(&mut self, path: Vec<bool>, at: Option<Pointer>) {
+        let found = self
+            .frame
+            .as_ref()
+            .and_then(|f| f.splitters.iter().find(|s| s.path == path))
+            .map(|s| (s.direction, s.rect));
+        let Some((axis, rect)) = found else {
+            return;
+        };
+        let grab = match (axis, at) {
+            (Direction::Horizontal, Some(p)) => i32::from(p.x) - i32::from(rect.x),
+            (Direction::Vertical, Some(p)) => i32::from(p.y) - i32::from(rect.y),
+            (_, None) => 0,
+        };
+        self.drag = Some(Drag {
+            path,
+            axis,
+            grab,
+            start: Box::new(self.dock.clone()),
+        });
+    }
+
+    /// An empty pane beside or under `group`, focused, with the picker open in
+    /// it: the person composes the workspace by choosing what fills it. The
+    /// new pane takes `group`'s role, except that a split of Files makes tools.
+    pub(crate) fn split_pane(&mut self, group: GroupId, side: dock::NavDirection) -> Vec<Effect> {
+        let role = match self.dock.group(group).map(dock::Group::role) {
+            Some(dock::Role::Files) | None => dock::Role::Tools,
+            Some(role) => role,
+        };
+        if self.dock.maximized().is_some() {
+            self.dock.unmaximize();
+        }
+        match self.dock.split_empty(group, side, Some(role)) {
+            Ok(id) => {
+                let r = self.dock.focus_group(id);
+                self.dock_result(r);
+                self.picker_msg(PickerMsg::Open)
+            }
+            Err(e) => {
+                self.notify(Notice::Dock(e));
+                vec![]
+            }
         }
     }
 

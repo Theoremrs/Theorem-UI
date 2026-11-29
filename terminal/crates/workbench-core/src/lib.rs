@@ -15,6 +15,7 @@ pub mod completion;
 pub mod draft;
 pub mod effect;
 pub mod factory;
+pub mod geometry;
 pub mod host;
 pub mod icons;
 pub mod ids;

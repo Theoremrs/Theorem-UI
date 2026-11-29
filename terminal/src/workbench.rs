@@ -598,6 +598,9 @@ struct Core {
     cabinet: CabinetLink,
     /// When the person last typed, so a blinking caret holds solid a beat after each key.
     typed_at: f64,
+    /// The layout geometry last handed to the page and its epoch, so a page
+    /// layer polling each frame is told only when the panes moved.
+    geometry: (u64, String),
 }
 
 impl Core {
@@ -652,6 +655,7 @@ impl Core {
             conversations,
             cabinet,
             typed_at: 0.0,
+            geometry: (0, String::new()),
         }
     }
 
@@ -1172,6 +1176,37 @@ impl WorkbenchHandle {
     /// a companion leaves out.
     pub fn set_companion(&self, companion: bool) {
         self.send(Msg::Companion(companion));
+    }
+
+    /// Whether the workbench is the immersive workspace: panes edge to edge,
+    /// each strip ending in its pane controls, stacked panes meeting with no
+    /// row between them. The page then draws the seams from `layout_geometry`.
+    pub fn set_immersive(&self, immersive: bool) {
+        self.send(Msg::Immersive(immersive));
+    }
+
+    /// Take hold of the splitter `path` (as `layout_geometry` names it) from
+    /// the page's pixel handle on a seam: the pointer moves that follow, sent
+    /// through `pointer`, drag it until the pointer comes up.
+    pub fn grab_splitter(&self, path: &str) -> Result<(), JsValue> {
+        let path = theorem_workbench_core::geometry::parse_path(path)
+            .ok_or_else(|| JsValue::from_str("a splitter path is 0 and 1 digits"))?;
+        self.send(Msg::Dock(DockMsg::GrabSplitter(path)));
+        Ok(())
+    }
+
+    /// Where the panes and seams are, in cells, as JSON `{epoch, geometry}`,
+    /// or nothing while `since` is the latest epoch. The seams, splitter
+    /// handles and presence layer read it; none of them lay anything out.
+    pub fn layout_geometry(&self, since: f64) -> Option<String> {
+        let mut core = self.core.borrow_mut();
+        let geometry = theorem_workbench_core::geometry::layout_geometry(&core.model)?;
+        let json = serde_json::to_string(&geometry).ok()?;
+        if json != core.geometry.1 {
+            core.geometry = (core.geometry.0 + 1, json);
+        }
+        let (epoch, json) = &core.geometry;
+        (*epoch as f64 != since).then(|| format!("{{\"epoch\":{epoch},\"geometry\":{json}}}"))
     }
 
     /// The person's reduced-motion preference, from

@@ -13,8 +13,42 @@ use crate::dock::Dock;
 use crate::types::{CellMetrics, GroupId, PanelId, Role};
 use theorem_workbench_layout::Node;
 
-/// Thickness of a splitter gutter, in cells, along its split's axis.
+/// Default thickness of a splitter gutter, in cells, along its split's axis.
+/// `DockConfig::gutter_cols` and `gutter_rows` set the thickness a dock uses.
 pub const GUTTER: u16 = 1;
+
+/// A control at the end of a group's strip that acts on the whole group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PaneControl {
+    SplitRight,
+    SplitDown,
+    /// Maximize, or restore when the group is already maximized.
+    Maximize,
+}
+
+impl PaneControl {
+    pub const ALL: [Self; 3] = [Self::SplitRight, Self::SplitDown, Self::Maximize];
+
+    /// Stable wire name.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::SplitRight => "splitRight",
+            Self::SplitDown => "splitDown",
+            Self::Maximize => "maximize",
+        }
+    }
+}
+
+/// One pane control's cell in a strip.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ControlFrame {
+    pub control: PaneControl,
+    pub rect: Rect,
+}
+
+/// Cells the pane controls take at the end of a strip: a space before each
+/// one-cell control and one after the last.
+const CONTROLS_CELLS: u16 = 2 * PaneControl::ALL.len() as u16 + 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Presentation {
@@ -61,6 +95,8 @@ pub struct GroupFrame {
     pub focused: bool,
     /// A drawer drawn over the content; hit tests reach it first.
     pub overlay: bool,
+    /// The pane controls at the end of the strip, when configured and room allows.
+    pub controls: Vec<ControlFrame>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -104,11 +140,27 @@ pub struct SolvedFrame {
 /// What lies under a cell.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Hit {
-    TabClose { group: GroupId, panel: PanelId },
-    Tab { group: GroupId, panel: PanelId },
-    TabStrip { group: GroupId },
-    Body { group: GroupId },
-    Splitter { path: Vec<bool> },
+    TabClose {
+        group: GroupId,
+        panel: PanelId,
+    },
+    Tab {
+        group: GroupId,
+        panel: PanelId,
+    },
+    TabStrip {
+        group: GroupId,
+    },
+    Control {
+        group: GroupId,
+        control: PaneControl,
+    },
+    Body {
+        group: GroupId,
+    },
+    Splitter {
+        path: Vec<bool>,
+    },
     Outside,
 }
 
@@ -151,6 +203,12 @@ fn has(r: Rect, x: u16, y: u16) -> bool {
 
 fn hit_group(g: &GroupFrame, x: u16, y: u16) -> Hit {
     if has(g.tab_strip, x, y) {
+        if let Some(c) = g.controls.iter().find(|c| has(c.rect, x, y)) {
+            return Hit::Control {
+                group: g.id,
+                control: c.control,
+            };
+        }
         for t in &g.tabs {
             if has(t.close, x, y) {
                 return Hit::TabClose {
@@ -328,7 +386,33 @@ impl Dock {
         let strip_h = rect.height.min(1);
         let tab_strip = Rect::new(rect.x, rect.y, rect.width, strip_h);
         let body = Rect::new(rect.x, rect.y + strip_h, rect.width, rect.height - strip_h);
-        let (tabs, before, after) = layout_tabs(group, tab_strip, self.cfg.max_tab_cells);
+        let room = self.cfg.pane_controls && tab_strip.width >= CONTROLS_CELLS + 8;
+        let controls = if room {
+            PaneControl::ALL
+                .iter()
+                .enumerate()
+                .map(|(i, control)| ControlFrame {
+                    control: *control,
+                    rect: Rect::new(
+                        tab_strip.right() - CONTROLS_CELLS + 1 + 2 * i as u16,
+                        tab_strip.y,
+                        1,
+                        1,
+                    ),
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let tabs_area = if room {
+            Rect {
+                width: tab_strip.width - CONTROLS_CELLS,
+                ..tab_strip
+            }
+        } else {
+            tab_strip
+        };
+        let (tabs, before, after) = layout_tabs(group, tabs_area, self.cfg.max_tab_cells);
         GroupFrame {
             id,
             role: group.role,
@@ -341,6 +425,7 @@ impl Dock {
             active: group.active.map(|i| group.tabs[i].panel.clone()),
             focused: id == focus,
             overlay,
+            controls,
         }
     }
 }
@@ -462,7 +547,7 @@ impl Ctx<'_> {
                 let b = self.min_extent(second, horizontal, fit);
                 match (vf, vs) {
                     (true, true) if (*direction == Direction::Horizontal) == horizontal => {
-                        a + u32::from(GUTTER) + b
+                        a + u32::from(self.gutter(horizontal)) + b
                     }
                     (true, true) => a.max(b),
                     (true, false) => a,
@@ -514,7 +599,8 @@ impl Ctx<'_> {
                 }
                 let horizontal = *direction == Direction::Horizontal;
                 let total = if horizontal { area.width } else { area.height };
-                let avail = total.saturating_sub(GUTTER);
+                let gap = self.gutter(horizontal);
+                let avail = total.saturating_sub(gap);
                 let min_first = self
                     .min_extent(first, horizontal, false)
                     .min(u32::from(u16::MAX)) as u16;
@@ -538,14 +624,14 @@ impl Ctx<'_> {
                 let (a, gutter, b) = if horizontal {
                     (
                         Rect::new(area.x, area.y, first_len, area.height),
-                        Rect::new(area.x + first_len, area.y, GUTTER.min(total), area.height),
-                        Rect::new(area.x + first_len + GUTTER, area.y, second_len, area.height),
+                        Rect::new(area.x + first_len, area.y, gap.min(total), area.height),
+                        Rect::new(area.x + first_len + gap, area.y, second_len, area.height),
                     )
                 } else {
                     (
                         Rect::new(area.x, area.y, area.width, first_len),
-                        Rect::new(area.x, area.y + first_len, area.width, GUTTER.min(total)),
-                        Rect::new(area.x, area.y + first_len + GUTTER, area.width, second_len),
+                        Rect::new(area.x, area.y + first_len, area.width, gap.min(total)),
+                        Rect::new(area.x, area.y + first_len + gap, area.width, second_len),
                     )
                 };
                 splitters.push(SplitterFrame {
@@ -577,22 +663,37 @@ impl Ctx<'_> {
         }
     }
 
-    /// The gutter widened (about its centre) to the configured hit size.
+    /// Gutter thickness along the axis a split shares (`horizontal`: side by side).
+    fn gutter(&self, horizontal: bool) -> u16 {
+        if horizontal {
+            self.dock.cfg.gutter_cols
+        } else {
+            self.dock.cfg.gutter_rows
+        }
+    }
+
+    /// The gutter widened (about its centre) to the configured hit size. A
+    /// zero-thickness gutter has no cell hit region: the page gives it a pixel
+    /// handle instead.
     fn hit_rect(&self, gutter: Rect, area: Rect, horizontal: bool) -> Rect {
         let cfg = &self.dock.cfg;
+        let gap = self.gutter(horizontal);
+        if gap == 0 {
+            return Rect::ZERO;
+        }
         let want = if horizontal {
             self.m.cols_ceil(cfg.splitter_hit_px)
         } else {
             self.m.rows_ceil(cfg.splitter_hit_px)
         };
-        let extra = want.saturating_sub(GUTTER);
+        let extra = want.saturating_sub(gap);
         let before = extra / 2;
         let wide = if horizontal {
             let x = gutter.x.saturating_sub(before);
-            Rect::new(x, gutter.y, GUTTER + extra, gutter.height)
+            Rect::new(x, gutter.y, gap + extra, gutter.height)
         } else {
             let y = gutter.y.saturating_sub(before);
-            Rect::new(gutter.x, y, gutter.width, GUTTER + extra)
+            Rect::new(gutter.x, y, gutter.width, gap + extra)
         };
         wide.intersection(area)
     }

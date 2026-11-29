@@ -61,6 +61,12 @@ pub const ACTION_TOGGLE_PIN: &str = "picker.toggle-pin";
 pub const ACTION_TAB_FOCUS: &str = "tab.focus.";
 pub const ACTION_TAB_CLOSE: &str = "tab.close.";
 
+/// Prefixes of a pane's controls as semantic actions; the group's id follows
+/// (`pane.split.right.4`). Each is what a click on that control does.
+pub const ACTION_PANE_SPLIT_RIGHT: &str = "pane.split.right.";
+pub const ACTION_PANE_SPLIT_DOWN: &str = "pane.split.down.";
+pub const ACTION_PANE_MAXIMIZE: &str = "pane.maximize.";
+
 /// Prefix of a delegation row's semantic action in the conversation panel; the
 /// delegation's id follows (`theo.delegation.open.d-1`). It opens that
 /// delegation's changes panel, which only reads.

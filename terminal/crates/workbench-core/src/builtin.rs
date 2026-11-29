@@ -515,6 +515,16 @@ pub fn registry() -> Registry {
             ),
             ActionDescriptor::new("workbench.maximize", "Maximise or restore the group", Focus)
                 .key("Mod+Alt+M", KeyScope::Global),
+            // Compose the workspace: an empty pane beside or under the focused
+            // one, which the picker then fills.
+            ActionDescriptor::new(
+                "workbench.split.right",
+                "Split the pane to the right",
+                Focus,
+            )
+            .key("Mod+Alt+\\", KeyScope::Global),
+            ActionDescriptor::new("workbench.split.down", "Split the pane downward", Focus)
+                .key("Mod+Alt+-", KeyScope::Global),
             // Under More tools too, so the picker leads to them.
             ActionDescriptor::new("workbench.layouts", "Layouts", Open)
                 .more()

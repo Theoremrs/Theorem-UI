@@ -85,6 +85,15 @@ pub struct DockConfig {
     pub min_rows: u16,
     /// Longest a tab label may be, in cells, close button included.
     pub max_tab_cells: u16,
+    /// Thickness, in columns, of the gutter between side-by-side groups.
+    pub gutter_cols: u16,
+    /// Thickness, in rows, of the gutter between stacked groups. Zero leaves
+    /// the seam to the page, which draws it between the rows and gives the
+    /// splitter a pixel handle (the immersive workspace).
+    pub gutter_rows: u16,
+    /// Whether each group's strip ends in its pane controls (split right,
+    /// split down, maximize).
+    pub pane_controls: bool,
 }
 
 impl Default for DockConfig {
@@ -98,6 +107,9 @@ impl Default for DockConfig {
             main_to_tools: 2.0,
             min_rows: 4,
             max_tab_cells: 24,
+            gutter_cols: 1,
+            gutter_rows: 1,
+            pane_controls: false,
         }
     }
 }

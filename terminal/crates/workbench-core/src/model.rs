@@ -381,6 +381,8 @@ pub struct Model {
     pub(crate) settled_focus: Option<PanelInstanceId>,
     /// Whether the host stands the workbench beside the conversation.
     pub(crate) companion: bool,
+    /// The immersive workspace's chrome is on (`Msg::Immersive`).
+    pub(crate) immersive: bool,
     /// The conversation panel's group a companion hid, and the focus history
     /// from before, so the saved layout and the whole sheet get both back.
     pub(crate) companion_hid: Option<CompanionHold>,
@@ -465,6 +467,7 @@ impl Model {
             before_drawer: None,
             settled_focus: None,
             companion: false,
+            immersive: false,
             companion_hid: None,
             panel_seq: 0,
             arrangements: Default::default(),

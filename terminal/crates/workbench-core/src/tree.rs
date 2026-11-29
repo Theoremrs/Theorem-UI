@@ -286,6 +286,45 @@ fn group_nodes(model: &Model, group: &GroupFrame, cx: &ViewCtx, out: &mut Vec<No
     group_node.children.push(strip.id.clone());
     out.push(strip);
 
+    if !group.controls.is_empty() {
+        use crate::panels::{
+            ACTION_PANE_MAXIMIZE, ACTION_PANE_SPLIT_DOWN, ACTION_PANE_SPLIT_RIGHT,
+        };
+        use theorem_workbench_dock::PaneControl;
+        let bar = group
+            .controls
+            .iter()
+            .map(|c| c.rect)
+            .reduce(|a, b| a.union(b))
+            .unwrap_or_default();
+        let mut toolbar = Node::new(
+            &format!("pane:{gid}"),
+            Role::Toolbar,
+            &format!("{name} pane controls"),
+            bar,
+        );
+        let maximized = model.dock().maximized() == Some(group.id);
+        for c in &group.controls {
+            let (prefix, label, key) = match c.control {
+                PaneControl::SplitRight => (ACTION_PANE_SPLIT_RIGHT, "Split right", "split-right"),
+                PaneControl::SplitDown => (ACTION_PANE_SPLIT_DOWN, "Split down", "split-down"),
+                PaneControl::Maximize if maximized => (ACTION_PANE_MAXIMIZE, "Restore", "maximize"),
+                PaneControl::Maximize => (ACTION_PANE_MAXIMIZE, "Maximize", "maximize"),
+            };
+            let mut button = Node::new(&format!("pane:{gid}:{key}"), Role::Button, label, c.rect);
+            button.actions = vec![NodeAction {
+                id: ActionId::new(format!("{prefix}{gid}")),
+                enabled: true,
+                reason: None,
+                title: Some(label.to_owned()),
+            }];
+            toolbar.children.push(button.id.clone());
+            out.push(button);
+        }
+        group_node.children.push(toolbar.id.clone());
+        out.push(toolbar);
+    }
+
     if let Some(active) = &group.active {
         let pid = PanelInstanceId::new(active.0.clone());
         let registered = tabs
