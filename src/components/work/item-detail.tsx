@@ -37,6 +37,7 @@ import { useWorkSource } from './source'
 import { describeEvent } from './timeline'
 import type { TimelineEvent, TimelineEventType, WorkItem } from './contract'
 import { ResourceChip } from '@/components/resources/resource-chip'
+import { ProducedPanel } from '@/components/resources/references-panel'
 import { fromWireLocation } from '@/lib/resources/backend-http'
 
 // Crepe is large and only wanted once someone edits a description.
@@ -244,12 +245,42 @@ function Properties({
           <ResourceChip resourceRef={fromWireLocation(item.origin.source)} />
         </Row>
       )}
+      <ProducedRow item={item} />
       <Row label="Created">
         <span className="px-1.5 text-sm text-ink-muted">
           {format(parseISO(item.createdAt), 'MMM d, yyyy')}
         </span>
       </Row>
     </dl>
+  )
+}
+
+/** What this item's work produced, read only when asked (ART-02). */
+function ProducedRow({ item }: { item: WorkItem }) {
+  const [shown, setShown] = useState(false)
+  return (
+    <>
+      <Row label="Produced">
+        <Button
+          size="xs"
+          variant="ghost"
+          aria-expanded={shown}
+          onClick={() => setShown((open) => !open)}
+        >
+          {shown ? 'Hide results' : 'Show results'}
+        </Button>
+      </Row>
+      {shown && (
+        <div className="max-h-60 overflow-y-auto ps-22">
+          <ProducedPanel
+            target={{
+              resource: { kind: 'work-item', itemId: item.id },
+              revision: { mode: 'live' },
+            }}
+          />
+        </div>
+      )}
+    </>
   )
 }
 

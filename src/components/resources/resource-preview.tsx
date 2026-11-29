@@ -9,7 +9,7 @@ import { STATE_DETAIL, STATE_LABEL } from '@/lib/resources/state'
 import { serveKeys } from '@/lib/resources/types'
 import type { ResourceRef } from '@/lib/resources/types'
 import { openResource } from './open-resource'
-import { ReferencesPanel } from './references-panel'
+import { ProducedPanel, ReferencesPanel } from './references-panel'
 import { usePreview } from './use-resource'
 
 export type PreviewRendererProps = {
@@ -123,15 +123,7 @@ function Related({ resourceRef }: { resourceRef: ResourceRef }) {
       {shown && (
         <div className="max-h-60 overflow-y-auto">
           {shown === 'produced' ? (
-            // The results that name this as their provenance, through the
-            // same reference contract (ART-02).
-            <ReferencesPanel
-              target={resourceRef}
-              direction="incoming"
-              relationships={['citation']}
-              label="Produced results"
-              empty="No result you can see names this as where it came from."
-            />
+            <ProducedPanel target={resourceRef} />
           ) : (
             <ReferencesPanel target={resourceRef} direction={shown} />
           )}

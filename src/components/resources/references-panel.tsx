@@ -104,6 +104,23 @@ export function ReferenceRow({ group }: { group: ReferenceGroup }) {
 }
 
 /**
+ * The results that name a resource as their provenance: what a run, document
+ * or task produced, through the same reference contract as every other
+ * connection (ART-02).
+ */
+export function ProducedPanel({ target }: { target: ResourceRef }) {
+  return (
+    <ReferencesPanel
+      target={target}
+      direction="incoming"
+      relationships={['citation']}
+      label="Produced results"
+      empty="No result you can see names this as where it came from."
+    />
+  )
+}
+
+/**
  * Incoming (or outgoing) references to a resource, with a filter for each
  * meaning. The count says what it counts; more pages load on request.
  */
