@@ -55,6 +55,8 @@ type Send = {
 let sends: Send[] = []
 let bootstrapFailures = 0
 let bootstrapRequests = 0
+let bootstrapTokens: string[] = []
+let wireSends: Array<{ csrf: string | null; key: string | null; revision: string | null; body: string }> = []
 /** Sends whose reply is lost after Theorem received them. */
 let lostReplies = 0
 /** How the next sends are answered, in place of a run. */
@@ -204,7 +206,7 @@ async function theoremApi(input: RequestInfo | URL, init?: RequestInit) {
       bootstrapFailures--
       return Response.json({ code: 'store_not_ready' }, { status: 503 })
     }
-    return Response.json({ csrfToken: 'csrf', tenantId: 't' })
+    return Response.json({ csrfToken: bootstrapTokens.shift() ?? 'csrf', tenantId: 't', principalId: 'person' })
   }
   if (path.endsWith('/events')) {
     const match = /\/runs\/([^/]+)\/events$/.exec(path)
@@ -232,8 +234,15 @@ async function theoremApi(input: RequestInfo | URL, init?: RequestInit) {
     return Response.json({ record: { uploadId: 'upload-1' } }, { status: 201 })
   if (path.endsWith('/messages') && request.method === 'POST') {
     titleEvents.push(`send:${request.headers.get('If-Match')}`)
+    const body = await request.text()
+    wireSends.push({
+      csrf: request.headers.get('x-csrf-token'),
+      key: request.headers.get('idempotency-key'),
+      revision: request.headers.get('if-match'),
+      body,
+    })
     const { text, capabilityScope, webResearch, planning, toolSelection, skills, model, executionMode, ...limits } =
-      (await request.json()) as Omit<Send, 'key'>
+      JSON.parse(body) as Omit<Send, 'key'>
     sends.push({
       key: request.headers.get('Idempotency-Key') ?? '',
       text,
@@ -316,6 +325,8 @@ beforeEach(() => {
   sends = []
   bootstrapFailures = 0
   bootstrapRequests = 0
+  bootstrapTokens = []
+  wireSends = []
   lostReplies = 0
   answers = []
   liveRunId = undefined
@@ -1633,6 +1644,31 @@ test('bootstrap and admission recover without changing the send identity', async
   expect(sends).toHaveLength(2)
   expect(new Set(sends.map((send) => send.key)).size).toBe(1)
   expect(eventRequests.map((request) => request.runId)).toEqual(['run-1'])
+})
+
+test('a relay outage and stale CSRF replay the same send with a refreshed session', async () => {
+  bootstrapTokens = ['before-restart', 'after-restart']
+  answers = [
+    new Response('Bad Gateway', { status: 502 }),
+    new Response('Bad Gateway', { status: 502 }),
+    Response.json({ code: 'csrf_token_refused' }, {
+      status: 403,
+      headers: { 'Content-Type': 'application/problem+json' },
+    }),
+  ]
+  const thread = 'restart-csrf-recovery'
+  let accepted = 0
+  await drain(runTurn(thread, options('Deliver this once'), undefined, () => accepted++))
+
+  expect(accepted).toBe(1)
+  expect(bootstrapRequests).toBe(2)
+  expect(wireSends.map(({ csrf }) => csrf)).toEqual([
+    'before-restart', 'before-restart', 'before-restart', 'after-restart',
+  ])
+  const { csrf: _originalCsrf, ...original } = wireSends[0]!
+  expect(wireSends.map(({ csrf: _csrf, ...wire }) => wire)).toEqual(Array(4).fill(original))
+  expect(pendingSendKey(thread)).toBeUndefined()
+  expect(eventRequests.map(({ runId }) => runId)).toEqual(['run-1'])
 })
 
 test('the default stream recovery budget spans an eight-minute outage', async () => {
