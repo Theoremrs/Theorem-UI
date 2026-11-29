@@ -17,7 +17,7 @@ const MODEL_SETUP_FAILURES = new Set([
  * say nothing about the send itself.
  */
 const NO_VERDICT = new Set([401, 403, 408, 425, 429])
-type PendingSend = { body: string; key: string; revision: string }
+type PendingSend = { body: string; key: string; revision: string; originalBody?: string }
 type Answer = {
   code?: string
   detail?: string
@@ -110,6 +110,12 @@ export function modelCannotStart(
   )
 }
 
+/** A model problem that would recur if this turn were replayed unchanged. */
+export function isModelSetupFailure(problem: { code?: unknown; detail?: unknown } | undefined) {
+  return (typeof problem?.code === 'string' && MODEL_SETUP_FAILURES.has(problem.code)) ||
+    modelCannotStart(problem)
+}
+
 /**
  * Whether Theorem's answer settles a send, so it is not replayed. Unknown outcomes
  * stay replayable. A first send's refusal cannot have gone in; a replay's can only
@@ -121,8 +127,7 @@ function settles(
   replay: boolean,
 ) {
   if (response.ok) return typeof answer?.run?.runId === 'string'
-  if (MODEL_SETUP_FAILURES.has(answer?.code ?? '') || modelCannotStart(answer))
-    return true
+  if (isModelSetupFailure(answer)) return true
   if (response.status < 400 || response.status >= 500) return false
   if (answer?.code === 'chat_run_start_pending') return false
   return (
@@ -158,13 +163,21 @@ export function createSendRecovery(
       revision: request.headers.get('If-Match') ?? '',
     }
     const existing = read(threadId)
-    if (existing && (existing.key !== pending.key || existing.body !== body)) {
+    if (existing && (
+      existing.key !== pending.key ||
+      existing.revision !== pending.revision ||
+      (existing.body !== body && existing.originalBody !== body)
+    )) {
       throw new Error(
         'A previous message is awaiting recovery. Reload this conversation to resume it.',
       )
     }
-    storage.setItem(slot(threadId), JSON.stringify(pending))
-    let response = await transport(request)
+    storage.setItem(slot(threadId), JSON.stringify(existing ?? pending))
+    // The SDK can retry its original request after the compatibility rewrite.
+    // Keep the already-selected wire body paired with this idempotency key.
+    let response = await transport(
+      existing && existing.body !== body ? new Request(request, { body: existing.body }) : request,
+    )
     let answer = await turnAnswer(response)
     const retryBody =
       !existing && response.status === 422
@@ -175,7 +188,7 @@ export function createSendRecovery(
       // Persist the exact retry body before it can be accepted under this key.
       storage.setItem(
         slot(threadId),
-        JSON.stringify({ ...pending, body: retryBody }),
+        JSON.stringify({ ...pending, body: retryBody, originalBody: body }),
       )
       response = await transport(new Request(request, { body: retryBody }))
       answer = await turnAnswer(response)
@@ -205,7 +218,7 @@ export function createSendRecovery(
         {
           method: 'POST',
           signal: AbortSignal.any([
-            AbortSignal.timeout(600_000),
+            AbortSignal.timeout(30_000),
             ...(abortSignal ? [abortSignal] : []),
           ]),
           credentials: 'same-origin',
