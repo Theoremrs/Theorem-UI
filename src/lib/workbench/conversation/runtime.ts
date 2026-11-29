@@ -230,15 +230,23 @@ export const conversationServices: ConversationServices = {
     // Leave the observation attached so the server's terminal event settles
     // the conversation. Aborting the assistant-ui runtime would send a
     // second cancel through the adapter.
-    const { receipt } = await mutate((headers) =>
-      theorem().chat.runs.cancel({
-        runId,
-        ...headers,
-        reason: 'Stopped from Theorem UI',
-      }),
+    const scope = 'run_and_delegated_children'
+    const { receipt, cancellation } = await mutate((headers) =>
+      theorem().chat.runs.cancel(
+        { runId, ...headers, reason: 'Stopped from Theorem UI' },
+        { additionalBodyParameters: { scope } },
+      ),
     )
-    if (receipt.runId !== runId)
-      throw new Error('The Stop receipt did not identify the requested run')
+    const affected = cancellation.affectedRunIds
+    if (
+      receipt.runId !== runId ||
+      cancellation.scope !== scope ||
+      !Array.isArray(affected) ||
+      !affected.includes(runId) ||
+      affected.some((id) => typeof id !== 'string')
+    ) {
+      throw new Error('The Stop receipt did not confirm the requested run and scope')
+    }
   },
   answerApproval: async ({ runId, approvalId, toolCallId, choice }) => {
     await sendApprovalDecision(runId, { approvalId, toolCallId }, choice)

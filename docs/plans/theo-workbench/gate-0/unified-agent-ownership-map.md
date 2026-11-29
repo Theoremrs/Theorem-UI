@@ -690,3 +690,18 @@ second agent retained its imported memory separately. A send to the failed
 agent was refused before a third run appeared. Its memory and explicit binding
 read back intact, and the Agents dialog displayed the missing capability.
 UAE-AC-22 passed for an explicitly incompatible provider configuration.
+
+## 26. Scoped Stop with a live delegated child
+
+The signed-in workbench reproduced a 400 refusal of the explicit Stop scope
+on the prior build. It now sends `run_and_delegated_children`. The native
+owner records the targeted run IDs in the durable cancellation event.
+Delegation admission and Stop compete for the same parent journal position.
+A child that has yet to start can settle without calling its model.
+
+On the rebuilt candidate, the workbench stopped a side chat while its child
+was at the scripted provider and an unrelated run was active. The receipt
+named exactly the two target runs and replayed unchanged for the same key.
+Their journals reported cancelled and the unrelated run remained active.
+The singleton signed-in request also passed. With the earlier live detach
+and reopen checks, this completes UAE-AC-04.

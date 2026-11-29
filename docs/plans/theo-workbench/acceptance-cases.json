@@ -2279,8 +2279,7 @@
       "delivery_gate": "Gate 1",
       "procedure": "Close and reopen a running side-chat view and a terminal view after more output occurs.",
       "required_observations": "Verify work continued. Separately Stop and verify acknowledgment, affected child scope, and final outcome.",
-      "status": "not_run",
-      "blocker": "The Stop receipt lacks an explicit delegated-child scope and affected run IDs.",
+      "status": "pass",
       "evidence": [
         {
           "environment": "Signed-in Theorem workbench, durable conversation owner and local streaming test model",
@@ -2293,6 +2292,17 @@
             "The separate Stop control displayed Stop requested while the browser held its request. One cancel reached the owner, whose receipt named the same run and whose journal reported cancelled."
           ],
           "result": "partial"
+        },
+        {
+          "environment": "Signed-in Ratatui workbench and rebuilt native conversation and run owners, local streaming test model",
+          "browser": "Chromium 156",
+          "observed": [
+            "Before Stop, the inventory listed the side-chat run, its active delegated child and an unrelated active run.",
+            "The workbench sent run_and_delegated_children. The owner returned exactly the side-chat and delegated run IDs and replayed the same receipt on retry.",
+            "The native journals settled both target runs as cancelled while the unrelated run stayed active.",
+            "A separate signed-in run with no child returned and replayed a singleton receipt."
+          ],
+          "result": "pass"
         }
       ]
     },
