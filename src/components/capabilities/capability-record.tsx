@@ -2,7 +2,7 @@
 // capability record is edited with the same keys the CRM uses; the page module boundary
 // (lib/modules/registry) and the composer reference path. Every read and write is the instance's own
 // contract: the resolved fields from describe, one declared action per save.
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { askAbout } from '@/components/chat/composer-references'
 import {
   Empty,
@@ -18,7 +18,8 @@ import {
 } from '@/components/records/fields'
 import { Button } from '@/components/ui/button'
 import { fieldControl } from '@/components/pages/resource-field'
-import { readReceipt } from '@/lib/capabilities/api'
+import { readReceipt, refusalCode } from '@/lib/capabilities/api'
+import { afterSave, createIntent } from '@/lib/forms/submission'
 import {
   canInvoke,
   capabilityRecordItem,
@@ -185,6 +186,11 @@ function CapabilityRecordBody({
   const [status, setStatus] = useState<Status>()
   const [calling, setCalling] = useState<ActionSpec>()
   const [busy, setBusy] = useState(false)
+  // One key per intended call: a retry of the same values after a lost answer
+  // is the same invocation to the executor (DATA-04).
+  const [intent] = useState(() => createIntent())
+  /** The edits the last call carried, which a later receipt check settles. */
+  const lastSubmitted = useRef<Record<string, unknown>>({})
 
   const row = found.data?.row
   const key = found.data?.collectionKey ?? collectionKey ?? ''
@@ -249,30 +255,50 @@ function CapabilityRecordBody({
     )
   }, [output, row, instanceId, key, fields])
 
-  /** What a receipt means: a saved call leaves nothing unsaved. */
-  const report = (receipt: InvocationReceipt): boolean => {
+  /**
+   * What a receipt means. A saved call clears only the edits it carried: a
+   * field typed again while it was in flight stays unsaved (UX-02). Any other
+   * answer keeps the whole draft.
+   */
+  const report = (
+    receipt: InvocationReceipt,
+    submitted: Record<string, unknown>,
+  ): boolean => {
     const next = receiptStatus(receipt)
-    if (next.kind === 'saved') setDraft({})
+    if (next.kind === 'saved') setDraft((held) => afterSave(held, submitted))
     setStatus(next)
     return next.kind === 'saved'
   }
 
-  const run = async (action: ActionSpec, values: Record<string, unknown>) => {
+  const run = async (
+    action: ActionSpec,
+    values: Record<string, unknown>,
+    submitted: Record<string, unknown> = {},
+  ) => {
     if (!row) return
     setBusy(true)
     setStatus({ kind: 'pending', message: `${action.label}…` })
+    lastSubmitted.current = submitted
+    const request = {
+      instanceId,
+      actionKey: action.key,
+      recordId: row.id,
+      // The revision the person is looking at: a record that moved on is
+      // refused rather than overwritten.
+      expectedRevision: row.revision,
+      inputs: values,
+    }
     try {
       const receipt = await invoking.mutateAsync({
-        instanceId,
-        actionKey: action.key,
-        recordId: row.id,
-        // The revision the person is looking at: a record that moved on is
-        // refused rather than overwritten.
-        expectedRevision: row.revision,
-        inputs: values,
+        ...request,
+        invocationKey: intent.keyFor(request),
       })
-      if (report(receipt)) setCalling(undefined)
+      intent.settle()
+      if (report(receipt, submitted)) setCalling(undefined)
     } catch (error) {
+      // The executor answered: the intent is settled, and the draft stays.
+      // Nothing came back: the same values sent again reuse the key.
+      if (refusalCode(error) !== undefined) intent.settle()
       setStatus(refusedStatus(error, action.label))
     } finally {
       setBusy(false)
@@ -305,7 +331,7 @@ function CapabilityRecordBody({
     }
     // The action's inputs are the record's current values with the edits over
     // them, so an input the person never touched is not sent as a blank.
-    void run(action, inputsFor(action, { ...row.fields, ...draft }))
+    void run(action, inputsFor(action, { ...row.fields, ...draft }), draft)
   }
 
   if (found.isPending) return <Loading rows={4} />
@@ -358,7 +384,10 @@ function CapabilityRecordBody({
           const at = status?.receipt
           if (!at) return
           try {
-            report(await readReceipt(at.instanceId, at.recordId))
+            report(
+              await readReceipt(at.instanceId, at.recordId),
+              lastSubmitted.current,
+            )
           } catch (error) {
             setStatus(refusedStatus(error, 'The receipt'))
           }

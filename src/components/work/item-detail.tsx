@@ -1,4 +1,5 @@
 // SOURCING: the app's MarkdownDocument (react-markdown) to read a body and a comment, and MarkdownBlocks (Milkdown Crepe, as the notes use it) to write the body; date-fns and ./date-picker for the due date; ./pickers for every property edit. The timeline is hand-rolled: an item's history as the tracker records it (created, comment, status, review, check) has no upstream component
+import { textAfterSave } from '@/lib/forms/submission'
 import { format, parseISO } from 'date-fns'
 import { Suspense, lazy, useContext, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
@@ -292,7 +293,16 @@ function Title({ item }: { item: WorkItem }) {
     draftRef.current = undefined
     setDraft(undefined)
     if (next && next !== item.title)
-      patch.mutate({ id: item.id, patch: { title: next } }, { onError: report })
+      patch.mutate(
+        { id: item.id, patch: { title: next } },
+        {
+          // A refused or conflicting save keeps what was typed (DATA-04).
+          onError: (error) => {
+            report(error)
+            if (draftRef.current === undefined) edit(next)
+          },
+        },
+      )
   }
   return (
     <Textarea
@@ -339,15 +349,24 @@ function Body({ item }: { item: WorkItem }) {
         <div className="flex gap-2">
           <Button
             size="sm"
+            disabled={patch.isPending}
+            aria-busy={patch.isPending}
             onClick={() => {
+              const submitted = draft
+              // The draft stays open until the owner answers: a refusal or a
+              // conflict keeps it, and a success clears it only if nothing was
+              // typed while it was saving (DATA-04, UX-02).
               patch.mutate(
-                { id: item.id, patch: { bodyMarkdown: draft } },
-                { onError: report },
+                { id: item.id, patch: { bodyMarkdown: submitted } },
+                {
+                  onSuccess: () =>
+                    setDraft((held) => textAfterSave(held, submitted)),
+                  onError: report,
+                },
               )
-              setDraft(undefined)
             }}
           >
-            Save
+            {patch.isPending ? 'Saving…' : 'Save'}
           </Button>
           <Button size="sm" variant="ghost" onClick={() => setDraft(undefined)}>
             Cancel
