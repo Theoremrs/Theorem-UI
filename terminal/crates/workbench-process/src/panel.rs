@@ -174,11 +174,33 @@ impl ProcessPanel {
     // ---- identity -------------------------------------------------------
 
     fn adopt(&mut self, now: &WorkspaceIdentity) {
-        if now.workspace == self.identity.workspace && now.environment == self.identity.environment
-        {
+        let same_workspace =
+            now.workspace == self.identity.workspace && now.account == self.identity.account;
+        if same_workspace && now.environment == self.identity.environment {
             self.identity.generation = now.generation;
             return;
         }
+        // The environment epoch changes on a host restart. The owning host
+        // can still attach the exact Herdr session, but the old attachment
+        // and input authorization belong to the previous epoch.
+        let reconnect = match &self.stage {
+            Stage::Bound(b)
+                if same_workspace
+                    && now.environment.is_some()
+                    && self.identity.environment.is_some()
+                    && b.backend == TerminalBackend::Herdr
+                    && b.epoch != 0
+                    && !b.gone
+                    && !b.status.program_ended() =>
+            {
+                Some(Saved {
+                    workspace: b.workspace.clone(),
+                    session: b.session.clone(),
+                    backend: b.backend,
+                })
+            }
+            _ => None,
+        };
         let was_set = self.identity.is_set();
         let previous = std::mem::replace(&mut self.identity, now.clone());
         if !was_set {
@@ -186,7 +208,14 @@ impl ProcessPanel {
             // on its first call that may start work.
             return;
         }
-        self.leave_for_workspace(&previous);
+        if let Some(saved) = reconnect {
+            // A detach for the retired host must not run against the
+            // replacement attachment. Restore through the new host directly.
+            self.stage = Stage::Restoring(saved);
+            self.note = None;
+        } else {
+            self.leave_for_workspace(&previous);
+        }
     }
 
     /// The host named another workspace: detach from what this pane was

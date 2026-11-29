@@ -1142,6 +1142,24 @@ fn a_workspace_change_detaches_and_returns_to_the_chooser() {
 }
 
 #[test]
+fn a_host_restart_reattaches_the_same_herdr_session_without_relaunching() {
+    let mut r = rig();
+    r.live();
+    let mut effects = r.host(HostMessage::WorkspaceChanged {
+        workspace: "w".into(),
+        environment: Some("devbox-restarted".into()),
+    });
+    effects.extend(r.tick());
+
+    assert_eq!(kinds(&effects), ["attach"]);
+    let attach = only_attach(&effects);
+    assert_eq!(attach.resource, terminal());
+    assert!(r.typed("while awaiting the host").is_empty());
+    r.accept_attach(&attach, opened(2, 1, 80, 24, "reattached"));
+    assert!(r.screen().contains("epoch 2"));
+}
+
+#[test]
 fn serialize_then_restore_attaches_by_identity_and_does_not_relaunch() {
     let mut r = rig();
     r.live();
