@@ -19,6 +19,20 @@ const quote = z.object({
 })
 export type Quote = z.infer<typeof quote>
 
+/**
+ * An object in the person's graph a connection names: a record by its type's
+ * singular name and id, or a document as type `document`.
+ */
+const linked = z.object({
+  type: z.string().min(1),
+  id: z.string().min(1),
+})
+export type LinkedObject = z.infer<typeof linked>
+
+/** The library's reference for a linked object (lib/objects ObjectRef). */
+export const linkedRef = ({ type, id }: LinkedObject) =>
+  type === 'document' ? id : `record:${type}/${id}`
+
 const mark = z.discriminatedUnion('kind', [
   z.object({
     markId: z.string(),
@@ -37,6 +51,13 @@ const mark = z.discriminatedUnion('kind', [
     kind: z.literal('edit'),
     quote,
     replacement: z.string(),
+  }),
+  z.object({
+    markId: z.string(),
+    kind: z.literal('connection'),
+    quote,
+    object: linked,
+    body: z.string().min(1),
   }),
 ])
 export type Mark = z.infer<typeof mark>

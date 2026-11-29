@@ -1,30 +1,45 @@
 // SOURCING: zustand (the open composer request; the conversation it starts lives in Theorem chat)
 import { create } from 'zustand'
-import type { CanvasSource } from '@/lib/theorem/canvas-agent'
+import type { CanvasSource, RecordSource } from '@/lib/theorem/canvas-agent'
+import type { Note } from '@/lib/theorem/notes'
 
 export type ComposerRequest = {
   /** Viewport point the composer opens at. */
   anchor: { x: number; y: number }
   sources: CanvasSource[]
+  /** Saved records the request is about, by class and id. */
+  records?: RecordSource[]
   /** Canvas point for the result when no source is placed. */
   at?: { x: number; y: number }
+  /** A CANVAS_ACTIONS id to run at once, as a context menu item asks. */
+  start?: string
+  /**
+   * Whether the answer becomes a note on the canvas. A request from the
+   * canvas, or about a note placed on it, defaults to yes; one from a page
+   * or a collection keeps the answer in its conversation.
+   */
+  place?: boolean
 }
 
 type ComposerState = {
   request: ComposerRequest | undefined
+  /** Counts requests, so each one opens a fresh body even at the same point. */
+  seq: number
   /** A run is streaming; only Stop ends it, so dismissal waits. */
   busy: boolean
   setBusy: (busy: boolean) => void
   open: (request: ComposerRequest) => void
   close: () => void
   removeSource: (index: number) => void
+  removeRecord: (index: number) => void
 }
 
 export const useComposer = create<ComposerState>()((set) => ({
   request: undefined,
+  seq: 0,
   busy: false,
   setBusy: (busy) => set({ busy }),
-  open: (request) => set((s) => (s.busy ? s : { request })),
+  open: (request) => set((s) => (s.busy ? s : { request, seq: s.seq + 1 })),
   close: () => set({ request: undefined, busy: false }),
   removeSource: (index) =>
     set((s) =>
@@ -37,6 +52,17 @@ export const useComposer = create<ComposerState>()((set) => ({
           }
         : s,
     ),
+  removeRecord: (index) =>
+    set((s) =>
+      s.request
+        ? {
+            request: {
+              ...s.request,
+              records: s.request.records?.filter((_, i) => i !== index),
+            },
+          }
+        : s,
+    ),
 }))
 
 /** Code-point offsets of a quote in Markdown, as Theorem counts characters. */
@@ -45,4 +71,22 @@ export function quoteRange(markdown: string, quote: string) {
   if (index < 0 || !quote) return undefined
   const start = [...markdown.slice(0, index)].length
   return { start, end: start + [...quote].length }
+}
+
+/** A note source for the composer, narrowed to the selected text when there is one. */
+export function noteSource(
+  note: Note,
+  placementId: string | undefined,
+  quote: string | undefined,
+): CanvasSource {
+  const range = quote ? quoteRange(note.markdown, quote) : undefined
+  return {
+    documentId: note.documentId,
+    title: note.title,
+    markdown: note.markdown,
+    savedMarkdown: note.savedMarkdown,
+    revision: { ...note.revision },
+    placementId,
+    selection: quote ? { quote, range } : undefined,
+  }
 }

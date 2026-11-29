@@ -128,7 +128,9 @@ for (const url of ['javascript:alert(1)', undefined]) {
     })
     await waitFor(() => document.querySelector('[data-slot="source-entry"]'))
     expect(document.body.textContent).toContain('Browser comparison')
-    expect(document.querySelector('a[href]')).toBeNull()
+    // Nothing leads anywhere. The composer's Crepe keeps its link tooltip's
+    // empty preview anchor in the body; it is not a source.
+    expect(document.querySelector('a[href]:not([href=""])')).toBeNull()
   })
 }
 

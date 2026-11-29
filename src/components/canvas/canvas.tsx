@@ -27,7 +27,14 @@ import type {
 import '@xyflow/react/dist/style.css'
 import { useQueryClient } from '@tanstack/react-query'
 import { useTheme } from 'next-themes'
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  Fragment,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import type { MouseEvent as ReactMouseEvent } from 'react'
 import { Input } from '@/components/coss/input'
 import { Icon } from '@/components/icons'
@@ -35,7 +42,10 @@ import { BLOCK_CONTROLS } from '@/components/notes/kinds/embed-block'
 import { linkBlock, useBlockPickers } from '@/components/notes/kinds/pickers'
 import type { PickedBlock } from '@/components/notes/kinds/pickers'
 import { useNoteView } from '@/components/notes/note-view'
-import { noteSource, selectedTextIn } from '@/components/notes/note-panel'
+import { useContextMenu } from '@/components/context-actions/context-actions'
+import type { ContextTarget } from '@/components/context-actions/context-actions'
+import { selectedTextIn } from '@/components/notes/note-panel'
+import { noteSource, useComposer } from './composer-state'
 import { useActiveProject } from '@/components/shell/projects'
 import { freeSpot } from '@/lib/free-spot'
 import { Button } from '@/components/ui/button'
@@ -69,7 +79,6 @@ import {
 } from '@/lib/theorem/spaces'
 import type { SpaceSeed } from '@/lib/theorem/spaces'
 import { useCanvasView } from './canvas-view'
-import { useComposer } from './composer-state'
 import { ExportToFolder } from './export-to-folder'
 import { GroupNodeView } from './group-node'
 import type { GroupNode } from './group-node'
@@ -118,16 +127,14 @@ function nodesFrom(space: Theorem.Space): CanvasNode[] {
   const frames = new Map(groups.map((group) => [group.id, group]))
   return [
     // React Flow wants a group before what it holds.
-    ...groups.map(
-      (group): GroupNode => ({
-        id: group.id,
-        type: 'frame',
-        position: { x: group.rect.x, y: group.rect.y },
-        width: group.rect.w,
-        height: group.rect.h,
-        data: { spaceId: space.id, group },
-      }),
-    ),
+    ...groups.map((group): GroupNode => ({
+      id: group.id,
+      type: 'frame',
+      position: { x: group.rect.x, y: group.rect.y },
+      width: group.rect.w,
+      height: group.rect.h,
+      data: { spaceId: space.id, group },
+    })),
     ...(space.placements ?? []).flatMap((placement): CanvasNode[] => {
       const { x, y, w, h } = placement.rect
       const frame = placement.group ? frames.get(placement.group) : undefined
@@ -322,7 +329,7 @@ function Surface({ seed, rootTitle }: { seed: SpaceSeed; rootTitle: string }) {
         const now = current.get(node.id)
         const selected = arrived ? node.id === arrived : !!now?.selected
         return now?.dragging || now?.resizing
-          ? ({
+          ? {
               ...node,
               selected,
               position: now.position,
@@ -330,7 +337,7 @@ function Surface({ seed, rootTitle }: { seed: SpaceSeed; rootTitle: string }) {
               height: now.height,
               dragging: now.dragging,
               resizing: now.resizing,
-            })
+            }
           : { ...node, selected }
       }),
     )
@@ -534,7 +541,8 @@ function Surface({ seed, rootTitle }: { seed: SpaceSeed; rootTitle: string }) {
     // A link card reads as its own title, so it gets none above it.
     else if (picked.shape === 'link')
       await placeNote(picked.markdown, point, size)
-    else await placeNote(noteHolding(picked.title, picked.markdown), point, size)
+    else
+      await placeNote(noteHolding(picked.title, picked.markdown), point, size)
   }
 
   const pickers = useBlockPickers<Point>({ onPicked: placePicked })
@@ -623,8 +631,7 @@ function Surface({ seed, rootTitle }: { seed: SpaceSeed; rootTitle: string }) {
       if (files.length) void pickers.uploadFiles(files)
       else if (text && /^https?:\/\/\S+$/i.test(text))
         void placePicked(linkBlock(text))
-      else if (text)
-        void placeNote(text, openSpot(SIZES.text), SIZES.text)
+      else if (text) void placeNote(text, openSpot(SIZES.text), SIZES.text)
       else return
       event.preventDefault()
     }
@@ -644,6 +651,19 @@ function Surface({ seed, rootTitle }: { seed: SpaceSeed; rootTitle: string }) {
 
   const selectedIds = () => nodes.filter((n) => n.selected).map((n) => n.id)
 
+  /** The shared context menu (context-actions), on what was right-clicked. */
+  const openMenu = (
+    anchor: { x: number; y: number },
+    target: Omit<ContextTarget, 'origin' | 'records'>,
+  ) => {
+    const active = document.activeElement
+    useContextMenu.getState().open({
+      anchor,
+      target: { origin: 'canvas', records: [], ...target },
+      restore: active instanceof HTMLElement ? active : null,
+    })
+  }
+
   const onNodeContextMenu = (event: ReactMouseEvent, node: Node) => {
     const element = (event.target as Element).closest('.react-flow__node')
     const quote = element ? selectedTextIn(element) : undefined
@@ -651,29 +671,34 @@ function Surface({ seed, rootTitle }: { seed: SpaceSeed; rootTitle: string }) {
     if (!quote && (event.target as Element).closest('.milkdown')) return
     event.preventDefault()
     const selection = selectedIds()
-    openComposer({
-      anchor: { x: event.clientX, y: event.clientY },
-      sources: quote
-        ? sourcesFor([node.id], quote)
-        : sourcesFor(selection.includes(node.id) ? selection : [node.id]),
-    })
+    openMenu(
+      { x: event.clientX, y: event.clientY },
+      {
+        sources: quote
+          ? sourcesFor([node.id], quote)
+          : sourcesFor(selection.includes(node.id) ? selection : [node.id]),
+        quote,
+      },
+    )
   }
 
   const onPaneContextMenu = (event: ReactMouseEvent | MouseEvent) => {
     event.preventDefault()
-    openComposer({
-      anchor: { x: event.clientX, y: event.clientY },
-      sources: [],
-      at: flow.screenToFlowPosition({ x: event.clientX, y: event.clientY }),
-    })
+    openMenu(
+      { x: event.clientX, y: event.clientY },
+      {
+        sources: [],
+        at: flow.screenToFlowPosition({ x: event.clientX, y: event.clientY }),
+      },
+    )
   }
 
   const onSelectionContextMenu = (event: ReactMouseEvent) => {
     event.preventDefault()
-    openComposer({
-      anchor: { x: event.clientX, y: event.clientY },
-      sources: sourcesFor(selectedIds()),
-    })
+    openMenu(
+      { x: event.clientX, y: event.clientY },
+      { sources: sourcesFor(selectedIds()) },
+    )
   }
 
   /**
@@ -709,13 +734,30 @@ function Surface({ seed, rootTitle }: { seed: SpaceSeed; rootTitle: string }) {
     useCanvasView.setState({ editing: undefined })
     // The editor is going away; the card keeps the keyboard.
     wrapper.current
-      ?.querySelector<HTMLElement>(`.react-flow__node[data-id="${CSS.escape(id)}"]`)
+      ?.querySelector<HTMLElement>(
+        `.react-flow__node[data-id="${CSS.escape(id)}"]`,
+      )
       ?.focus()
   }
 
   /** Enter goes into the selected card; Cmd/Ctrl+Enter asks about the selection. */
   const onKeyDown = (event: React.KeyboardEvent) => {
     const target = event.target as Element
+    // The context-menu key and Shift+F10 on the selected cards, at their corner.
+    if (
+      (event.key === 'ContextMenu' ||
+        (event.shiftKey && event.key === 'F10')) &&
+      !target.closest('.milkdown, input, textarea')
+    ) {
+      const ids = selectedIds()
+      if (!ids.length) return
+      event.preventDefault()
+      const box = flow.getNodesBounds(ids)
+      openMenu(flow.flowToScreenPosition({ x: box.x + box.width, y: box.y }), {
+        sources: sourcesFor(ids),
+      })
+      return
+    }
     if (event.key === 'Escape' && editing) {
       // Crepe's slash menu takes its own Escape first.
       if (!document.querySelector('.milkdown-slash-menu[data-show="true"]'))
@@ -767,11 +809,12 @@ function Surface({ seed, rootTitle }: { seed: SpaceSeed; rootTitle: string }) {
           x: event.clientX,
           y: event.clientY,
         })
-        files.forEach((file, index) =>
-          void pickers.uploadFiles([file], {
-            x: at.x + index * 32,
-            y: at.y + index * 32,
-          }),
+        files.forEach(
+          (file, index) =>
+            void pickers.uploadFiles([file], {
+              x: at.x + index * 32,
+              y: at.y + index * 32,
+            }),
         )
       }}
     >
@@ -803,9 +846,7 @@ function Surface({ seed, rootTitle }: { seed: SpaceSeed; rootTitle: string }) {
           // Inside the editor a double-click selects a word, and a viewer's
           // controls keep theirs.
           if (
-            (event.target as Element).closest(
-              `.milkdown, [${BLOCK_CONTROLS}]`,
-            )
+            (event.target as Element).closest(`.milkdown, [${BLOCK_CONTROLS}]`)
           )
             return
           activate(node.id)

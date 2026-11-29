@@ -171,6 +171,43 @@ async function recoverSend(key: string) {
   return runId ? ask.id : undefined
 }
 
+/**
+ * A document's blocks without the empty paragraphs an editor keeps after its
+ * last block (Milkdown's trailing plugin, after an embed or a code block), which
+ * Markdown does not hold; nothing before them moves, so a selection is the same.
+ */
+function blocksOf(doc: ProseNode) {
+  const blocks: ProseNode[] = []
+  doc.forEach((block) => blocks.push(block))
+  while (blocks.at(-1)?.isTextblock && blocks.at(-1)!.content.size === 0)
+    blocks.pop()
+  return blocks
+}
+
+/** Nodes whose `id` an editor derives from their text after load (Milkdown's heading ids). */
+const DERIVED_ID = new Set(['heading'])
+
+/** Node equality that leaves out attributes Markdown does not hold. */
+function sameNode(a: ProseNode, b: ProseNode): boolean {
+  if (a.isText || b.isText) return a.eq(b)
+  const markup = DERIVED_ID.has(a.type.name)
+    ? a.hasMarkup(b.type, { ...b.attrs, id: a.attrs.id }, b.marks)
+    : a.sameMarkup(b)
+  if (!markup || a.childCount !== b.childCount) return false
+  for (let index = 0; index < a.childCount; index++)
+    if (!sameNode(a.child(index), b.child(index))) return false
+  return true
+}
+
+const sameContent = (a: ProseNode, b: ProseNode) => {
+  const ours = blocksOf(a)
+  const saved = blocksOf(b)
+  return (
+    ours.length === saved.length &&
+    ours.every((block, index) => sameNode(block, saved[index]!))
+  )
+}
+
 async function canonicalSource(note: AskedNote, signal: AbortSignal) {
   const source = note.documentSource
   if (!source) return undefined
@@ -184,7 +221,7 @@ async function canonicalSource(note: AskedNote, signal: AbortSignal) {
       : undefined
   if (
     markdown === undefined ||
-    !source.doc.eq(source.parse(splitFrontmatter(markdown).body))
+    !sameContent(source.doc, source.parse(splitFrontmatter(markdown).body))
   )
     throw new Error(
       'The selected note differs from its saved document. Save or refresh the note, then select the passage again.',
@@ -261,6 +298,36 @@ export function askAbout(
       stops.delete(id),
     ),
   )
+  return id
+}
+
+/**
+ * Keeps a note the person wrote beside `passage`, quoted so it is found again
+ * as the text changes. Nothing is sent; it is kept with the asks on this
+ * device. Returns its id.
+ */
+export function writeNote(
+  key: string,
+  part: string,
+  passage: Quote,
+  body: string,
+  /** An object the note links to, as the library names it. */
+  link?: string,
+): string {
+  const id = crypto.randomUUID()
+  store().add(key, {
+    id,
+    question: '',
+    passage,
+    part,
+    reply: body,
+    marks: [],
+    edits: {},
+    status: 'done',
+    author: 'person',
+    at: Date.now(),
+    ...(link && { link }),
+  })
   return id
 }
 

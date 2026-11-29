@@ -1,18 +1,28 @@
 // SOURCING: Base UI Popover with a virtual anchor (as canvas/agent-composer.tsx
 // opens at the pointer) and Base UI ContextMenu (as the thread list's rows),
-// ui/input and ui/button; zustand's useStore over the editor's markup host.
+// ui/input and ui/button; zustand's useStore over the editor's markup host;
+// note-picker's ItemSearch over lib/objects useEveryObject for the object a
+// person's note links to.
 //
 // Asking about a passage happens at the passage: a one-line question, or one
 // of the quick asks, from the selection's toolbar, Mod-Alt-m, or a right-click
-// on the paragraph. There is no composer on the document screen.
+// on the paragraph. There is no composer on the document screen. A Notes page
+// also writes the person's own note there, from its toolbar, its margin's +
+// and the shared context menu's Add a note.
 import { ContextMenu } from '@base-ui/react/context-menu'
 import { Popover } from '@base-ui/react/popover'
-import { useRef, useState } from 'react'
+import { useDeferredValue, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useStore } from 'zustand'
+import { Icon } from '@/components/icons'
+import { ItemSearch } from '@/components/notes/note-picker'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { askAbout } from '@/lib/documents/asks'
+import { Textarea } from '@/components/ui/textarea'
+import { askAbout, writeNote } from '@/lib/documents/asks'
+import type { ObjectEntry } from '@/lib/objects/library'
+import { useClassRegistry } from '@/lib/objects/register'
+import { useEveryObject } from '@/lib/objects/scoped'
 import type { NoteRef } from './document-markup'
 import type { MarkupHost } from './markup-host'
 import { askRange, plainText, proseExcerpt, quoteAt } from './selection'
@@ -86,6 +96,121 @@ function AskForm({ onSend }: { onSend: (question: string) => void }) {
   )
 }
 
+/** Every object in the workspace, searched as the person types. */
+function ObjectSearch({ onPick }: { onPick: (entry: ObjectEntry) => void }) {
+  const { registry } = useClassRegistry()
+  const [query, setQuery] = useState('')
+  const objects = useEveryObject(
+    registry,
+    useDeferredValue(query),
+    'updated',
+    true,
+  )
+  return (
+    <ItemSearch
+      placeholder="Find an object"
+      items={objects.entries}
+      itemKey={(entry) => entry.ref}
+      itemLabel={(entry) => entry.title}
+      ItemIcon={Icon.Link}
+      empty={objects.isPending ? 'Searching…' : 'No objects match.'}
+      query={query}
+      onQueryChange={setQuery}
+      onPick={onPick}
+    />
+  )
+}
+
+/**
+ * The person's own note on the passage: Enter keeps it, Shift+Enter breaks
+ * the line. It may link one object, shown on the note as "↗ Title".
+ */
+function NoteForm({
+  onSave,
+}: {
+  onSave: (body: string, link?: string) => void
+}) {
+  const [body, setBody] = useState('')
+  const [link, setLink] = useState<ObjectEntry>()
+  const [linking, setLinking] = useState(false)
+  const save = () => {
+    if (body.trim()) onSave(body.trim(), link?.ref)
+  }
+  if (linking)
+    return (
+      <div className="flex flex-col gap-1.5">
+        <ObjectSearch
+          onPick={(entry) => {
+            setLink(entry)
+            setLinking(false)
+          }}
+        />
+        <div className="flex">
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost"
+            onClick={() => setLinking(false)}
+          >
+            Back
+          </Button>
+        </div>
+      </div>
+    )
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault()
+        save()
+      }}
+    >
+      <Textarea
+        autoFocus
+        aria-label="Note on this passage"
+        placeholder="Write a note"
+        value={body}
+        rows={3}
+        onChange={(event) => setBody(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing) return
+          if (event.key === 'Enter' && !event.shiftKey) {
+            event.preventDefault()
+            save()
+          }
+        }}
+      />
+      <div className="mt-1.5 flex items-center gap-1">
+        {link ? (
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost"
+            aria-label={`Remove the link to ${link.title}`}
+            className="min-w-0"
+            onClick={() => setLink(undefined)}
+          >
+            <span aria-hidden="true">↗</span>
+            <span className="min-w-0 truncate">{link.title}</span>
+          </Button>
+        ) : (
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost"
+            onClick={() => setLinking(true)}
+          >
+            Link an object
+          </Button>
+        )}
+        <span className="flex-1" />
+        <Button type="submit" size="xs" disabled={!body.trim()}>
+          Add note
+        </Button>
+      </div>
+    </form>
+  )
+}
+
 /** The ask popover, opened by the host at the passage. */
 export function AskPopover({
   host,
@@ -104,9 +229,27 @@ export function AskPopover({
     host.store.getState().view?.focus()
     if (id) onAsked(id)
   }
+  const keep = (body: string, link?: string) => {
+    const view = host.store.getState().view
+    if (!asking || !view) return
+    const { doc } = view.state
+    const excerpt = proseExcerpt(doc, asking.from, asking.to)
+    const id = writeNote(
+      file.key,
+      excerpt?.part ?? 'passage',
+      quoteAt(doc, asking.from, asking.to),
+      body,
+      link,
+    )
+    host.close()
+    view.focus()
+    onAsked(id)
+  }
+  const noting = asking?.mode === 'note'
   return (
     <Popover.Root
-      open={!!asking && !!file.projectId}
+      // A note needs no conversation, so no project.
+      open={!!asking && (noting || !!file.projectId)}
       onOpenChange={(open) => {
         if (!open) host.close()
       }}
@@ -131,11 +274,16 @@ export function AskPopover({
           className="z-50"
         >
           <Popover.Popup className="w-[min(360px,calc(100vw-24px))] rounded-xl bg-popover p-2 text-sm text-popover-foreground shadow-lg ring-1 ring-foreground/10 outline-none data-closed:animate-out data-closed:fade-out-0 data-open:animate-in data-open:fade-in-0">
-            <Popover.Title className="sr-only">Ask Theorem</Popover.Title>
-            {asking && (
-              // A new passage starts a fresh question.
-              <AskForm key={`${asking.from}:${asking.to}`} onSend={send} />
-            )}
+            <Popover.Title className="sr-only">
+              {noting ? 'Add a note' : 'Ask Theorem'}
+            </Popover.Title>
+            {asking &&
+              // A new passage starts a fresh question or note.
+              (noting ? (
+                <NoteForm key={`${asking.from}:${asking.to}`} onSave={keep} />
+              ) : (
+                <AskForm key={`${asking.from}:${asking.to}`} onSend={send} />
+              ))}
           </Popover.Popup>
         </Popover.Positioner>
       </Popover.Portal>

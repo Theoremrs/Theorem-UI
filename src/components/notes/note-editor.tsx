@@ -1,26 +1,36 @@
-// SOURCING: @milkdown/crepe (block handles, slash menu, toolbar, tables, CodeMirror code blocks, LaTeX, image blocks with upload) via @milkdown/react and the shared Markdown round trip in crepe-markdown, @prosemirror-adapter/react for theorem-embed blocks as React node views, Crepe code-block renderPreview for Mermaid (beautiful-mermaid) and data fences (react-dom/server static markup)
+// SOURCING: @milkdown/crepe (block handles, slash menu, toolbar, tables, CodeMirror code blocks, LaTeX, image blocks with upload) via @milkdown/react, the document screen's margin owner (handlers/markdown: markupPlugin, the markup host and askKeymap, DocumentMarkup's Notes variant) for a page's marginalia, the context-action registry for its Add a note, the block registry (blocks/registry: the slash menu's Theorem blocks and the shelf's drops) and the shared Markdown round trip in crepe-markdown, @prosemirror-adapter/react for theorem-embed blocks as React node views, Crepe code-block renderPreview for Mermaid (beautiful-mermaid) and data fences (react-dom/server static markup), a Vue shallowRef (the reactivity Crepe's own slash menu computes its groups with) so an installed block rebuilds them
 import { Crepe } from '@milkdown/crepe'
 import '@milkdown/crepe/theme/common/style.css'
-import { commandsCtx, editorViewCtx } from '@milkdown/kit/core'
+import { commandsCtx, editorViewCtx, parserCtx } from '@milkdown/kit/core'
 import { clearTextInCurrentBlockCommand } from '@milkdown/kit/preset/commonmark'
+import type { Node as ProseNode } from '@milkdown/kit/prose/model'
 import { Selection } from '@milkdown/kit/prose/state'
-import { insert } from '@milkdown/kit/utils'
+import { $prose } from '@milkdown/kit/utils'
 import { Milkdown, MilkdownProvider } from '@milkdown/react'
 import {
   ProsemirrorAdapterProvider,
   useNodeViewFactory,
 } from '@prosemirror-adapter/react'
 import { useQueryClient } from '@tanstack/react-query'
+import { MessageSquarePlus, Sparkles } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ComponentType } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { shallowRef } from 'vue'
 import askIcon from '@/assets/icons/rail/noun-chat-52762.svg?raw'
 import { renderMermaidSvg } from '@/components/assistant-ui/elements/mermaid-diagram'
+import { registerContextAction } from '@/components/context-actions/context-actions'
+import { DocumentMarkup } from '@/components/handlers/markdown/document-markup'
+import { markupPlugin } from '@/components/handlers/markdown/markup'
+import {
+  askKeymap,
+  createMarkupHost,
+  markupHostFor,
+  registerMarkupHost,
+} from '@/components/handlers/markdown/markup-host'
+import type { MarkupHost } from '@/components/handlers/markdown/markup-host'
 import { nodeViewFactoryCtx } from '@/components/handlers/markdown/syntax'
-import { Icon } from '@/components/icons'
 import { useActiveProject } from '@/components/shell/projects'
-import { blockFor } from '@/lib/theorem/note-kinds'
-import type { NoteKind } from '@/lib/theorem/note-kinds'
 import { editNote, onLeavePage } from '@/lib/theorem/notes'
 import type { Note } from '@/lib/theorem/notes'
 import {
@@ -38,17 +48,28 @@ import { DataTable } from './kinds/embed-block'
 import { useBlockPickers } from './kinds/pickers'
 import type { BlockRequest } from './kinds/pickers'
 import { EMBED_ATTR } from './note-excerpt'
+import { blockDrop } from './blocks/block-drop'
+import { installDefaultBlocks } from './blocks/defaults'
+import { blocksFor, insertBlock, useBlockRegistry } from './blocks/registry'
 import { createNoteTools, registerNoteTools } from './note-tools'
 import type { NoteTools } from './note-tools'
 import { useNoteView } from './note-view'
+
+installDefaultBlocks()
+
+// Crepe's slash menu keeps its groups in a Vue computed that changes only with
+// what is typed. Read inside buildMenu, this ref makes an install or uninstall
+// rebuild them, so the menu offers what the shelf offers the moment it is open.
+const installed = shallowRef(useBlockRegistry.getState().blocks)
+useBlockRegistry.subscribe((state) => {
+  installed.value = state.blocks
+})
 
 type Callbacks = {
   /** "Ask Theorem" from the slash menu. */
   onAsk?: () => void
   /** Something the slash menu needs a picker for. */
   onRequest: (request: BlockRequest) => void
-  /** A block the slash menu writes as it is. */
-  onKind: (kind: NoteKind) => void
   /** Where an image goes, read when a person picks one. */
   projectId?: string
 }
@@ -60,8 +81,7 @@ function fencePreview(
   applyPreview: (value: string) => void,
 ) {
   const fence = language.toLowerCase()
-  if (fence === 'csv')
-    return renderToStaticMarkup(<DataTable csv={content} />)
+  if (fence === 'csv') return renderToStaticMarkup(<DataTable csv={content} />)
   if (fence === 'mermaid') {
     renderMermaidSvg(content).then(applyPreview, () =>
       applyPreview('<p>This diagram has an error in it.</p>'),
@@ -72,63 +92,46 @@ function fencePreview(
   return null
 }
 
-const iconMarkup = (Mark: ComponentType) => renderToStaticMarkup(<Mark />)
+const iconMarkup = (
+  Mark: ComponentType<{ 'aria-hidden'?: boolean | 'true' }>,
+) => renderToStaticMarkup(<Mark aria-hidden />)
+const noteIcon = iconMarkup(MessageSquarePlus)
+/** Paper's mark for Theorem's own work, as Explore's Ask Theorem draws it. */
+const agentIcon = iconMarkup(Sparkles)
 
-const MENU: ReadonlyArray<{
-  key: string
-  label: string
-  icon: () => string
-  run: (callbacks: Callbacks) => void
-}> = [
-  {
-    key: 'embed-note',
-    label: 'Embed note',
-    icon: () => iconMarkup(Icon.Article),
-    run: (c) => c.onRequest('note'),
+/**
+ * Runs `open` once the press that started it ends. Crepe runs toolbar items on
+ * pointerdown, so a popover opened there would read the click that follows as
+ * a press outside it and close at once.
+ */
+function afterPress(open: () => void) {
+  const done = new AbortController()
+  const run = () => {
+    done.abort()
+    setTimeout(open)
+  }
+  for (const type of ['pointerup', 'pointercancel'])
+    window.addEventListener(type, run, { capture: true, signal: done.signal })
+}
+
+/** The marginalia of a page, kept by its document. */
+export const pageNotesKey = (documentId: string) => `notes:${documentId}`
+
+// Right-click on a page's selection writes a margin note, through the pane's host.
+registerContextAction({
+  id: 'edit.note',
+  group: 'edit',
+  label: 'Add a note',
+  icon: MessageSquarePlus,
+  order: 35,
+  applies: (t) =>
+    t.origin === 'page' && !!t.quote && !!markupHostFor(t.toolsKey),
+  run: ({ target, anchor }) => {
+    const host = markupHostFor(target.toolsKey)
+    const view = host?.store.getState().view
+    if (host && view) host.ask(view, undefined, anchor, 'note')
   },
-  {
-    key: 'media',
-    label: 'Audio, video or PDF',
-    icon: () => iconMarkup(Icon.Video),
-    run: (c) => c.onRequest('media'),
-  },
-  {
-    key: 'link',
-    label: 'Link',
-    icon: () => iconMarkup(Icon.Web),
-    run: (c) => c.onRequest('link'),
-  },
-  {
-    key: 'thread',
-    label: 'Conversation',
-    icon: () => askIcon,
-    run: (c) => c.onRequest('thread'),
-  },
-  {
-    key: 'artifact',
-    label: 'App or artifact',
-    icon: () => iconMarkup(Icon.Artifact),
-    run: (c) => c.onRequest('artifact'),
-  },
-  {
-    key: 'diagram',
-    label: 'Diagram',
-    icon: () => iconMarkup(Icon.Diagram),
-    run: (c) => c.onKind('diagram'),
-  },
-  {
-    key: 'data',
-    label: 'Data',
-    icon: () => iconMarkup(Icon.Table),
-    run: (c) => c.onKind('data'),
-  },
-  {
-    key: 'json',
-    label: 'JSON',
-    icon: () => iconMarkup(Icon.Json),
-    run: (c) => c.onKind('json'),
-  },
-]
+})
 
 function CrepeEditor({
   markdown,
@@ -140,6 +143,8 @@ function CrepeEditor({
   onFlushReady,
   onToolsReady,
   onImage,
+  host,
+  onParserReady,
 }: {
   markdown: string
   editable: boolean
@@ -150,6 +155,10 @@ function CrepeEditor({
   onFlushReady: (flush: () => void) => void
   onToolsReady: (tools: NoteTools) => void
   onImage: (state: { uploading?: string; error?: string }) => void
+  /** A page's margin: its highlights, its shortcut and its toolbar items. */
+  host?: MarkupHost
+  /** Hands over the editor's Markdown parser, which an ask checks its passage with. */
+  onParserReady?: (parse: (markdown: string) => ProseNode) => void
 }) {
   const nodeViewFactory = useNodeViewFactory()
   const crepeRef = useRef<Crepe>(undefined)
@@ -174,7 +183,10 @@ function CrepeEditor({
   const { flush } = useCrepeMarkdown({
     markdown,
     onChange,
+    keepSource: true,
     build: (root, editor) => {
+      // Made once the editor is; the menu and drops reach it when they run.
+      const made: { tools?: NoteTools } = {}
       const crepe = new Crepe({
         root,
         defaultValue: editor.markdown,
@@ -196,18 +208,54 @@ function CrepeEditor({
               return blob
             },
           },
+          ...(host && {
+            [Crepe.Feature.Toolbar]: {
+              buildToolbar: (builder) => {
+                const group = builder.addGroup('theorem', 'Theorem')
+                group.addItem('ask', {
+                  label: 'Ask Theorem',
+                  icon: agentIcon,
+                  active: () => false,
+                  onRun: (ctx) => {
+                    editor.flush()
+                    const view = ctx.get(editorViewCtx)
+                    afterPress(() => host.ask(view))
+                  },
+                })
+                group.addItem('note', {
+                  label: 'Add a note',
+                  icon: noteIcon,
+                  active: () => false,
+                  onRun: (ctx) => {
+                    const view = ctx.get(editorViewCtx)
+                    afterPress(() =>
+                      host.ask(view, undefined, undefined, 'note'),
+                    )
+                  },
+                })
+              },
+            },
+          }),
           [Crepe.Feature.BlockEdit]: {
+            // Image, code, table and math are installed blocks like any other.
+            advancedGroup: null,
+            // Rebuilt on each letter typed and whenever a block is installed
+            // or removed, so a block installed while the note is open is offered.
             buildMenu: (builder) => {
-              const group = builder.addGroup('theorem', 'Theorem')
-              for (const item of MENU)
-                group.addItem(item.key, {
-                  label: item.label,
-                  icon: item.icon(),
+              const group = builder.addGroup('theorem', 'Insert')
+              for (const block of blocksFor(
+                installed.value,
+                'page',
+                made.tools,
+              ))
+                group.addItem(block.id, {
+                  label: block.label,
+                  icon: iconMarkup(block.icon),
                   onRun: (ctx) => {
                     ctx
                       .get(commandsCtx)
                       .call(clearTextInCurrentBlockCommand.key)
-                    item.run(callbacks.current)
+                    if (made.tools) insertBlock('', block.id, made.tools)
                   },
                 })
               if (callbacks.current.onAsk)
@@ -233,6 +281,26 @@ function CrepeEditor({
         .use(remarkTheoremBlocks)
         .use(theoremBlockNode)
         .use(theoremBlockView)
+        .use(
+          blockDrop((id, coords) => {
+            if (made.tools?.placeAt(coords)) insertBlock('', id, made.tools)
+          }),
+        )
+      if (host)
+        crepe.editor
+          .use(
+            $prose((ctx) => {
+              // Read when an edit is made, once the parser is ready.
+              const parse = (text: string) => ctx.get(parserCtx)(text)
+              onParserReady?.(parse)
+              return markupPlugin({
+                onUpdate: host.update,
+                widget: host.element,
+                parse,
+              })
+            }),
+          )
+          .use($prose(() => askKeymap(host)))
       crepeRef.current = crepe
       if (autoFocus)
         crepe.on((listener) =>
@@ -245,9 +313,18 @@ function CrepeEditor({
             view.focus()
           }),
         )
-      onInsertReady((next) => crepe.editor.action(insert(next)))
+      const tools = createNoteTools({
+        crepe,
+        root,
+        upload,
+        onImage,
+        request: (request) => callbacks.current.onRequest(request),
+      })
+      made.tools = tools
+      // What a picker picks lands as blocks at the cursor.
+      onInsertReady(tools.insertMarkdown)
       onFlushReady(editor.flush)
-      onToolsReady(createNoteTools({ crepe, root, upload, onImage }))
+      onToolsReady(tools)
       return crepe
     },
   })
@@ -261,6 +338,13 @@ function CrepeEditor({
   useEffect(() => onLeavePage(flush))
 
   return <Milkdown />
+}
+
+/** A page's marginalia: what it is, and whether its Style shows them. */
+export type PageMargin = {
+  documentId: string
+  title: string
+  shown: boolean
 }
 
 /**
@@ -279,6 +363,7 @@ export function MarkdownBlocks({
   exclude,
   toolsFor,
   className,
+  margin,
 }: {
   markdown: string
   editable?: boolean
@@ -288,15 +373,23 @@ export function MarkdownBlocks({
   exclude?: string
   toolsFor?: string
   className?: string
+  /** Gives the page its marginalia (Paper reference, artboard 01). */
+  margin?: PageMargin
 }) {
   const { project } = useActiveProject()
   const [tools, setTools] = useState<NoteTools>()
+  // Made with the editor; a page keeps the one it was opened with.
+  const [host] = useState(() => (margin ? createMarkupHost() : undefined))
+  useEffect(() => {
+    if (toolsFor && host) return registerMarkupHost(toolsFor, host)
+  }, [toolsFor, host])
   const [image, setImage] = useState<{ uploading?: string; error?: string }>({})
   useEffect(() => {
     if (toolsFor && tools && editable) return registerNoteTools(toolsFor, tools)
   }, [toolsFor, tools, editable])
   const insertRef = useRef<(markdown: string) => void>(undefined)
   const flushRef = useRef<() => void>(() => undefined)
+  const parseOf = useRef<(markdown: string) => ProseNode>(undefined)
   const pickers = useBlockPickers({
     excludeNote: exclude,
     onPicked: (picked) => insertRef.current?.(picked.markdown),
@@ -304,7 +397,6 @@ export function MarkdownBlocks({
   const callbacks = useRef<Callbacks>({
     onAsk,
     onRequest: pickers.request,
-    onKind: (kind) => insertRef.current?.(blockFor(kind)),
     projectId: project?.projectId,
   })
   // The slash menu is built once; it reads the latest callbacks when it runs.
@@ -312,15 +404,38 @@ export function MarkdownBlocks({
     callbacks.current = {
       onAsk,
       onRequest: pickers.request,
-      onKind: (kind) => insertRef.current?.(blockFor(kind)),
       projectId: project?.projectId,
     }
   })
+
+  const crepe = (
+    <CrepeEditor
+      markdown={markdown}
+      editable={editable}
+      autoFocus={autoFocus}
+      onChange={onChange}
+      callbacks={callbacks}
+      onInsertReady={(fn) => (insertRef.current = fn)}
+      onFlushReady={(fn) => (flushRef.current = fn)}
+      onToolsReady={setTools}
+      onImage={setImage}
+      host={host}
+      onParserReady={(parse) => (parseOf.current = parse)}
+    />
+  )
 
   return (
     <div
       className={cn('theorem-note', className)}
       onContextMenu={() => flushRef.current()}
+      onKeyDown={(event) => {
+        // The context-menu key and Shift+F10 read the note the way a right-click does.
+        if (
+          event.key === 'ContextMenu' ||
+          (event.shiftKey && event.key === 'F10')
+        )
+          flushRef.current()
+      }}
       onBlurCapture={() => flushRef.current()}
       onClick={(event) => {
         const embed = (event.target as Element).closest(`[${EMBED_ATTR}]`)
@@ -330,17 +445,33 @@ export function MarkdownBlocks({
     >
       <MilkdownProvider>
         <ProsemirrorAdapterProvider>
-          <CrepeEditor
-            markdown={markdown}
-            editable={editable}
-            autoFocus={autoFocus}
-            onChange={onChange}
-            callbacks={callbacks}
-            onInsertReady={(fn) => (insertRef.current = fn)}
-            onFlushReady={(fn) => (flushRef.current = fn)}
-            onToolsReady={setTools}
-            onImage={setImage}
-          />
+          {host && margin ? (
+            <DocumentMarkup
+              host={host}
+              variant="notes"
+              hidden={!margin.shown}
+              readOnly={!editable}
+              file={{
+                key: pageNotesKey(margin.documentId),
+                projectId: project?.projectId,
+                workspaceId: '',
+                path: margin.title,
+                title: margin.title,
+                captureDocument: () => {
+                  const view = host.store.getState().view!
+                  return {
+                    documentId: margin.documentId,
+                    doc: view.state.doc,
+                    parse: parseOf.current!,
+                  }
+                },
+              }}
+            >
+              {crepe}
+            </DocumentMarkup>
+          ) : (
+            crepe
+          )}
         </ProsemirrorAdapterProvider>
       </MilkdownProvider>
       {(pickers.uploading ?? image.uploading) && (
@@ -365,6 +496,7 @@ export function NoteEditor({
   onAsk,
   className,
   toolsKey,
+  margin,
 }: {
   note: Note
   autoFocus?: boolean
@@ -372,6 +504,8 @@ export function NoteEditor({
   className?: string
   /** The workspace pane this editor is in; that pane's toolbox acts in it. */
   toolsKey?: string
+  /** Whether the page shows its marginalia; without it, it has none. */
+  margin?: { shown: boolean }
 }) {
   const queryClient = useQueryClient()
   return (
@@ -384,6 +518,13 @@ export function NoteEditor({
       exclude={note.documentId}
       toolsFor={toolsKey}
       className={className}
+      margin={
+        margin && {
+          documentId: note.documentId,
+          title: note.title,
+          shown: margin.shown,
+        }
+      }
     />
   )
 }
