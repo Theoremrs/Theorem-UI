@@ -5,11 +5,14 @@
 import { autoType, csvParse } from 'd3-dsv'
 import picomatch from 'picomatch'
 import { z } from 'zod'
+import type { AppCompute } from '@/lib/theorem/app-compute'
 import type { WorkspaceClient } from '@/lib/workspace/types'
 import type { Capabilities } from './declarations'
 import type { AgentScope, GrantableAgentOperation } from '@/lib/agents/runtime'
 import {
   DB_READS,
+  MAX_CELL_ERROR,
+  MAX_CELL_SHOWS,
   MAX_OUTLINE,
   MAX_SNAPSHOT,
   call,
@@ -29,6 +32,7 @@ import type {
   CapabilityMethod,
   CapabilityOutcome,
   CapabilityQueryParams,
+  CellStatus,
   DbFailure,
   DbMethod,
   DbOutcome,
@@ -149,6 +153,8 @@ export interface BridgeHost {
   onSelection?: (selection: AppSelection) => void
   /** The frame's code threw and nothing caught it. */
   onError?: (error: FrameError) => void
+  /** A notebook cell first showed its value or its failure. */
+  onStatus?: (status: CellStatus) => void
   /** A static copy of the frame, unsanitized: snapshots.ts cleans it before showing it. */
   onSnapshot?: (html: string, outline?: string) => void
   /** The page's conversation, where questions asked from inside the App go. */
@@ -161,6 +167,8 @@ export interface BridgeHost {
   capability?: AppCapabilities
   /** The agent runtime a sandboxed module was allowed. Absent: every agent call is denied. */
   agents?: AppAgents
+  /** Theorem's computations (theorem/app-compute.ts). Absent where no Theorem backend is reached. */
+  compute?: AppCompute
 }
 
 /**
@@ -257,6 +265,12 @@ const params = {
     column: z.number().int().nonnegative().optional(),
     stack: z.string().max(8000).optional(),
   }),
+  status: z.object({
+    cell: z.string().max(200),
+    stage: z.enum(['ready', 'failed']),
+    error: z.string().max(MAX_CELL_ERROR).optional(),
+    shows: z.string().max(MAX_CELL_SHOWS).optional(),
+  }),
   resize: z.object({
     height: z.number().finite().nonnegative(),
     fills: z.boolean().optional(),
@@ -306,6 +320,12 @@ const params = {
   resolve: z.strictObject({ subject: z.record(z.string(), z.json()) }),
   openResult: z.strictObject({ id: z.string().regex(/^sha256:[0-9a-f]{64}$/) }),
   openRun: z.strictObject({ id: z.string().min(1).max(256) }),
+  computeCall: z.strictObject({
+    request: z.record(z.string(), z.json()).refine((request) => typeof request.action === 'string', {
+      message: 'A computation call names its `action`.',
+    }),
+  }),
+  computeOutput: z.strictObject({ job: z.string().min(1).max(200), name: z.string().min(1).max(200) }),
   trace: z.strictObject({
     recordingId: z.string().trim().min(1).max(200),
     frames: z.array(
@@ -606,6 +626,11 @@ export function serveBridge(rpc: Rpc, host: BridgeHost): () => void {
     return null
   })
 
+  serve<PageMethods, 'frame.status'>(rpc, 'frame.status', (raw) => {
+    host.onStatus?.(params.status.parse(raw))
+    return null
+  })
+
   serve<PageMethods, 'frame.resize'>(rpc, 'frame.resize', (raw) => {
     const { height, fills } = params.resize.parse(raw)
     host.onResize?.(Math.min(height, MAX_HEIGHT), fills)
@@ -716,6 +741,19 @@ export function serveBridge(rpc: Rpc, host: BridgeHost): () => void {
     const { runId, cursor } = params.agentsOutputs.parse(raw)
     const lent = lentAgents(host, 'outputs')
     return capabilityOutcome(() => lent.outputs(runId, cursor))
+  })
+
+  const compute = () => {
+    if (!host.compute)
+      throw new BridgeDenied('This App is shown where no Theorem backend runs computations.')
+    return host.compute
+  }
+  serve<PageMethods, 'compute.call'>(rpc, 'compute.call', async (raw) =>
+    compute().call(params.computeCall.parse(raw).request),
+  )
+  serve<PageMethods, 'compute.output'>(rpc, 'compute.output', async (raw) => {
+    const { job, name: output } = params.computeOutput.parse(raw)
+    return compute().output(job, output)
   })
 
   serve<PageMethods, 'trace.recording'>(rpc, 'trace.recording', async (raw) => {

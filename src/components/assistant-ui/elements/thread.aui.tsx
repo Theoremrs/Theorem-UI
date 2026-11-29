@@ -27,6 +27,7 @@ import { CitationSources } from '@/components/chat/citation-sources'
 import { ComposerEditor } from '@/components/chat/composer-editor'
 import { Composer, composerSurface } from '@/components/chat/composer'
 import type { ComposerLayout, ComposerSlots } from '@/components/chat/composer'
+import { SavedPassageSearch } from '@/components/chat/saved-passage-search'
 import { ReadAloud } from '@/components/chat/read-aloud'
 import { CREATE_FROM_COMMAND as MAKE_WORK } from '@/components/work/from-source'
 import { commandById, executeCommand } from '@/lib/commands/registry'
@@ -313,6 +314,8 @@ const ThreadRoot: FC<{
           <ProjectContextChip />
 
           <ThreadLoadEarlier />
+
+          {!isEmpty && <SavedPassageSearch />}
 
           <div
             data-slot="aui_message-group"
