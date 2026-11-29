@@ -47,6 +47,8 @@ import { appearancePair } from '@/lib/appearance-policy'
 import { attendKit } from '@/lib/kit/store'
 import { kick, recordLaunch } from '@/lib/motion'
 import { useComposerSurface } from '@/lib/surfaces'
+import { useSavedSendStatus } from '@/lib/theorem/runtime'
+import { ComposerSavedSend } from './composer-saved-send'
 import type { ComposerSurface } from '@/lib/surfaces'
 import { cn } from '@/lib/utils'
 
@@ -84,6 +86,7 @@ export const Composer: FC<{
   slots?: ComposerSlots | undefined
 }> = ({ autoFocus, layout, slots }) => {
   const aui = useAui()
+  const recovery = useSavedSendStatus()
   // While the mic listens the editor stays mounted (its draft, undo history,
   // and the .theorem-composer target the Skills menu writes to all survive)
   // but is hidden; the waveform takes the editor track instead.
@@ -137,7 +140,12 @@ export const Composer: FC<{
             if (review.canSend) review.send()
             return
           }
-          if (!busyInput.onSubmit(event)) recordLaunches()
+          if (busyInput.onSubmit(event)) return
+          if (recovery) {
+            event.preventDefault()
+            return
+          }
+          recordLaunches()
         }}
         onKeyDown={busyInput.onKeyDown}
         className="aui-composer-root relative flex w-full min-w-0 flex-col"
@@ -157,6 +165,7 @@ export const Composer: FC<{
           />
         )}
         <AttachmentRefusals />
+        <ComposerSavedSend />
         <ComposerPrimitive.AttachmentDropzone
           render={
             <div
@@ -293,9 +302,10 @@ export const ComposerPrimaryActions: FC<{
   review: ComposerReview | undefined
 }> = ({ review }) => {
   const chatDisabled = useRunInputSendDisabled()
-  // A choice can be sent with nothing written.
-  const sendDisabled = review ? !review.canSend : chatDisabled
+  const recovery = useSavedSendStatus()
   const running = useAuiState((s) => s.thread.isRunning)
+  // A choice can be sent with nothing written.
+  const sendDisabled = review ? !review.canSend : chatDisabled || (!running && recovery !== undefined)
   // The stop control only cancels the send while no run it could stop is going.
   const isSending = useAuiState(
     (s) =>
@@ -346,7 +356,7 @@ export const ComposerPrimaryActions: FC<{
           </Button>
         </Magnet>
       </AuiIf>
-      <AuiIf condition={shouldShowComposerResume}>
+      <AuiIf condition={(s) => !recovery && shouldShowComposerResume(s)}>
         <Magnet>
           <ComposerPrimitive.Resume
             render={
