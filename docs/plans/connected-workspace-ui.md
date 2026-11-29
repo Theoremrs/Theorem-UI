@@ -198,7 +198,7 @@ file listed below. Generated App declarations were refreshed with
 7. **Query-scoped bulk edits.** No route applies an edit to a saved query. Bulk
    edits stay id-scoped.
 
-Backend status on `feat/connected-workspace` (Theorem PR #1186), waiting on an
+Backend status on `feat/connected-workspace` (Theorem PR #1203; #1186 merged earlier), waiting on an
 SDK release before the UI switches over:
 
 - 1: `WorkAgent.operations` is served (`assign`, `observe`, `cancel`, `outputs`).
