@@ -63,7 +63,8 @@ const records = (page, typeId) =>
 
 const objectTypes = async (page) => {
   await page.getByRole('button', { name: 'Manage object types' }).click()
-  await page.getByRole('heading', { name: 'Object types' }).waitFor()
+  // The sidebar's group is a heading too; the manager opens after it.
+  await page.getByRole('heading', { name: 'Object types', exact: true }).last().waitFor()
 }
 
 // The test account: the class, its objects, and the file.
