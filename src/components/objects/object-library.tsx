@@ -154,7 +154,8 @@ export function ObjectLibrary({ scope: initialScope }: { scope: string }) {
             <Icon.Add className="size-4" />
           </button>
           {mark && <ClassIcon cls={mark} size="lg" />}
-          <h1 className="flex min-w-0 flex-1 items-baseline gap-3 font-heading text-3xl font-semibold tracking-tight">
+          {/* The title keeps a readable width; in a narrow pane the toolbar wraps below it. */}
+          <h1 className="flex min-w-48 flex-1 items-baseline gap-3 font-heading text-3xl font-semibold tracking-tight">
             <span className="truncate">{title}</span>
             {count !== undefined && (
               <span className="font-sans text-sm font-normal tracking-normal text-ink-faint tabular-nums">
@@ -162,36 +163,40 @@ export function ObjectLibrary({ scope: initialScope }: { scope: string }) {
               </span>
             )}
           </h1>
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() =>
-              openPane({
-                kind: 'graph',
-                key: kind === 'all' ? 'global' : query.scope,
-              })
-            }
-          >
-            <Icon.Graph aria-hidden className="size-4" />
-            Graph
-          </Button>
-          <ViewsMenu
-            views={views.data ?? []}
-            onApply={(view) => setQuery(view)}
-            onSave={(name) => save.mutate({ title: name, query })}
-            saving={save.isPending}
-          />
-          <SortMenu value={query.sort} onChange={(sort) => set({ sort })} />
-          <Segmented
-            label="Layout"
-            value={layout}
-            onChange={(next) => set({ layout: next })}
-            options={[
-              { value: 'gallery', label: 'Gallery' },
-              { value: 'list', label: 'List' },
-              ...(board ? [{ value: 'board' as const, label: 'Board' }] : []),
-            ]}
-          />
+          <div className="flex flex-wrap items-center gap-3">
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() =>
+                openPane({
+                  kind: 'graph',
+                  key: kind === 'all' ? 'global' : query.scope,
+                })
+              }
+            >
+              <Icon.Graph aria-hidden className="size-4" />
+              Graph
+            </Button>
+            <ViewsMenu
+              views={views.data ?? []}
+              onApply={(view) => setQuery(view)}
+              onSave={(name) => save.mutate({ title: name, query })}
+              saving={save.isPending}
+            />
+            <SortMenu value={query.sort} onChange={(sort) => set({ sort })} />
+            <Segmented
+              label="Layout"
+              value={layout}
+              onChange={(next) => set({ layout: next })}
+              options={[
+                { value: 'gallery', label: 'Gallery' },
+                { value: 'list', label: 'List' },
+                ...(board
+                  ? [{ value: 'board' as const, label: 'Board' }]
+                  : []),
+              ]}
+            />
+          </div>
         </header>
         {collection?.description && (
           <p className="-mt-2 max-w-prose text-sm text-ink-muted">
