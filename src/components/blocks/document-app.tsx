@@ -1,4 +1,6 @@
 // Reuse the HTML App sandbox, CodeMirror source editor, and native document owner.
+import { DependencyList } from '@/components/views/dependency-list'
+import { liveSessionDependency } from '@/lib/artifacts/live'
 import {
   useCallback,
   useEffect,
@@ -542,10 +544,12 @@ export function DocumentApp({
   documentId,
   pinnedPosition,
   initiallyRunning = false,
+  onRunningChange,
 }: {
   documentId: string
   pinnedPosition?: number | string
   initiallyRunning?: boolean
+  onRunningChange?: (running: boolean) => void
 }) {
   const app = useMemo(() => appDocumentFor(documentId), [documentId])
   return (
@@ -553,6 +557,7 @@ export function DocumentApp({
       app={app}
       pinnedPosition={pinnedPosition}
       initiallyRunning={initiallyRunning}
+      onRunningChange={onRunningChange}
     />
   )
 }
@@ -705,10 +710,13 @@ export function DocumentAppView({
   app,
   pinnedPosition,
   initiallyRunning = false,
+  onRunningChange,
 }: {
   app: AppDocument
   pinnedPosition?: number | string
   initiallyRunning?: boolean
+  /** Hears each Run and Stop, so a host can keep a started App started across a remount. */
+  onRunningChange?: (running: boolean) => void
 }) {
   const { snapshot, error, attempt } = useAppSnapshot(app, pinnedPosition)
   const [edit, setEdit] = useState<Edit>()
@@ -738,7 +746,8 @@ export function DocumentAppView({
         pinnedPosition={pinnedPosition}
         running={running}
         toggle={() => {
-          setRunning((value) => !value)
+          setRunning(!running)
+          onRunningChange?.(!running)
           setSelection(undefined)
         }}
         edit={() => setEdit({ html: snapshot.html, base: snapshot })}
@@ -792,10 +801,15 @@ export function DocumentAppView({
           displayedRef={displayedRef}
         />
       ) : (
-        <p className="text-sm text-ink-muted">
-          Run this App to use its controls. Changes to its declared state are
-          saved in this document.
-        </p>
+        <div className="flex flex-col gap-1">
+          <p className="text-sm text-ink-muted">
+            Run this App to use its controls. Changes to its declared state are
+            saved in this document.
+          </p>
+          <DependencyList
+            dependencies={[liveSessionDependency(false, 'App session', 'Run App')]}
+          />
+        </div>
       )}
     </section>
   )

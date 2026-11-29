@@ -4,6 +4,7 @@
 // is the registry's answer (artifact-registry: contributions + resolve); a
 // representation with no mounted renderer gets the Theorem card, which says
 // what the artifact is and shows its fallbackText.
+import { useLiveStart } from '@/lib/artifacts/live'
 import { createElement, isValidElement, useMemo } from 'react'
 import type { FC, ReactElement, ReactNode } from 'react'
 import Markdown from 'react-markdown'
@@ -144,20 +145,27 @@ const CodeExcerpt: FC<RendererProps> = ({ artifact }) => (
   </div>
 )
 
-/** The App's workspace body: the live App for its newest revision, the pinned source for an older one. */
-const AppArtifact: FC<RendererProps> = ({ artifact, latest }) =>
-  !latest ? (
+/**
+ * The App's workspace body: the live App for its newest revision, the pinned
+ * source for an older one. It runs at once only where the person already
+ * asked for it (ART-01); a retained answer waits for Run App.
+ */
+const AppArtifact: FC<RendererProps> = ({ artifact, latest }) => {
+  const start = useLiveStart()
+  return !latest ? (
     <AppRevision artifact={artifact} />
   ) : artifact.documentId ? (
     <DocumentApp
       key={artifact.documentId}
       documentId={artifact.documentId}
       pinnedPosition={artifact.documentPosition}
-      initiallyRunning
+      initiallyRunning={start.autostart}
+      onRunningChange={start.onRunningChange}
     />
   ) : (
     <p role="alert">This App couldn't be opened.</p>
   )
+}
 
 const AppPreviewArtifact: FC<RendererProps> = ({ artifact }) => (
   <AppPreview artifact={artifact} />

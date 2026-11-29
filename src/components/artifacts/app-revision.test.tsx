@@ -32,6 +32,7 @@ import { ArtifactPanel, download } from './artifact-panel'
 import { ArtifactActions } from './artifact-actions'
 import { readArtifact } from './artifact-model'
 import { useArtifactView } from './artifact-view'
+import { useStartedLive } from '@/lib/artifacts/live'
 import { useShell } from '@/components/shell/shell-state'
 
 function Harness({
@@ -75,6 +76,20 @@ function Workspace({ messages }: { messages: ThreadMessageLike[] }) {
       </div>
     </AssistantRuntimeProvider>
   )
+}
+
+/**
+ * A retained answer starts nothing on its own (ART-01): the person runs the
+ * answer's App, as they would after reopening the conversation.
+ */
+async function runAnswerApp(root: ParentNode) {
+  const answer = await waitFor(() =>
+    root.querySelector<HTMLElement>(
+      '[data-slot="inline-artifact"][data-current="true"]',
+    ),
+  )
+  await click(await waitFor(() => buttonNamed(answer, 'Run App'), 10_000))
+  return answer
 }
 
 /** The panel's own element, so a test can say what the dock does not hold. */
@@ -166,6 +181,7 @@ afterEach(async () => {
   await cleanup()
   compile?.mockRestore()
   useArtifactView.getState().reset()
+  useStartedLive.setState({ ids: new Set() })
 })
 
 test('a published revision refreshes the App in its answer, a stale editor save is refused, and the dock look back never discards the draft', async () => {
@@ -182,11 +198,7 @@ test('a published revision refreshes the App in its answer, a stale editor save 
       <Workspace messages={[message(1, undefined, 'draft-survivor-app')]} />,
     )
     // The one live runtime is the answer's; the panel holds a referrer.
-    const answer = await waitFor(() =>
-      container.querySelector<HTMLElement>(
-        '[data-slot="inline-artifact"][data-current="true"]',
-      ),
-    )
+    const answer = await runAnswerApp(container)
     await waitFor(() => buttonNamed(answer, 'Edit source'))
     await click(buttonNamed(answer, 'Edit source')!)
     const content = await waitFor(() =>
@@ -274,6 +286,7 @@ test('an older revision opens its pinned source, labeled, while the answer keeps
         ]}
       />,
     )
+    await runAnswerApp(container)
     const dock = dockOf(container)
     const referrer = await waitFor(() =>
       dock.querySelector<HTMLElement>('[data-slot="artifact-referrer"]'),
@@ -752,6 +765,7 @@ test('the answer and the panel of the same live App hold exactly one runtime', a
       />,
     )
     // The answer runs the App; the panel refers to that answer.
+    await runAnswerApp(container)
     const frame = await waitFor(() => container.querySelector('iframe'), 10_000)
     expect(frame.getAttribute('sandbox')).toBe(BLOCK_SANDBOX)
     await waitFor(() =>
