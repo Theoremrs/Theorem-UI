@@ -94,10 +94,17 @@ const nameLike = (value: unknown) =>
     value.length <= TITLE_MAX &&
     !value.includes('\n'))
 
+/** A one-line value, however long: what a class declares as its name. */
+const declaredName = (value: unknown) =>
+  typeof value === 'number' ||
+  (typeof value === 'string' && value.trim() !== '' && !value.includes('\n'))
+
 /**
  * The key a record's title is read from. The declared presentation first,
- * then the label identifier, the names records commonly carry, and short
- * text fields. Long text (a claim, a body) is never a title.
+ * then the label identifier: what the class names its records by is their
+ * title however long, and the layout truncates it. Without either, the names
+ * records commonly carry and short text fields, where a long value (a claim,
+ * a body) is never a title.
  */
 export function titleKey(type: ObjectType, row: RecordRow | undefined) {
   if (!row) return undefined
@@ -105,16 +112,18 @@ export function titleKey(type: ObjectType, row: RecordRow | undefined) {
     type.label_identifier_field === 'id'
       ? undefined
       : type.label_identifier_field
+  const declared = [presentationOf(type).title, identifier].find(
+    (key) => key !== undefined && declaredName(row.values[key]),
+  )
+  if (declared) return declared
   return [
-    presentationOf(type).title,
-    identifier,
     'name',
     'title',
     'label',
     ...type.fields
       .filter((field) => field.field_type.kind === 'text')
       .map((field) => field.key),
-  ].find((key) => key !== undefined && nameLike(row.values[key]))
+  ].find((key) => nameLike(row.values[key]))
 }
 
 /** The record's id as a reader can tell records apart by: its last characters. */

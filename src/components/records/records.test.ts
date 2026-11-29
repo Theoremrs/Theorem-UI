@@ -122,13 +122,22 @@ describe('model lookups', () => {
       'Company 1',
     )
     const claim = 'A long claim. '.repeat(20)
+    // A class named by its id guesses at name-like keys, and a paragraph is not one.
+    const register = { ...company, label_identifier_field: 'id' }
     expect(
-      recordTitle(company, {
+      recordTitle(register, {
         id: 'claim:sha256:abcdef123456',
         values: { name: claim, text: claim },
         relations: {},
       }),
     ).toBe('Company 123456')
+    // What the class declares as its name is the title however long.
+    const long =
+      'Crustose lichen on the north-facing bark of a pedunculate oak beside ' +
+      'the lower ride in Wytham Woods, collected after three days of rain'
+    expect(
+      recordTitle(company, { id: '1', values: { name: long }, relations: {} }),
+    ).toBe(long)
     expect(
       recordSummary(company, {
         id: '1',
