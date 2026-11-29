@@ -266,10 +266,23 @@ export type TimelineEvent = {
 
 /** An agent an assignment can start (GET /api/work/v1/agents). */
 export type WorkAgent = {
+  /** The catalog id an assignment names: `theorem`, or `acp:<id>`. */
   id: string
   label: string
   available: boolean
   unavailableReason?: string
+  /** The configured agent this entry runs as, where it has one (AGENT-01). */
+  identity?: WorkAgentIdentity
+}
+
+/** A configured agent's persistent identity and configuration revision, as the harness records it. */
+export type WorkAgentIdentity = {
+  agentId: string
+  configurationId: string
+  /** Decimal text. */
+  revision: string
+  name?: string
+  description?: string
 }
 
 /**

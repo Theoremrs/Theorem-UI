@@ -4,6 +4,7 @@ import {
   afterEach,
   beforeAll,
   beforeEach,
+  describe,
   expect,
   spyOn,
   test,
@@ -19,7 +20,7 @@ import {
 import { TheoremError } from '@theoremharness/sdk'
 import { act } from 'react'
 import { cleanup, render, waitFor } from '../../../test/workspace'
-import { AgentRow } from './agent-row'
+import { AgentRow, agentChoiceLabel } from './agent-row'
 import type {
   AgentAssignmentResult,
   AssignAgentInput,
@@ -208,4 +209,25 @@ test('Stop cancels the run; leaving the item does not', async () => {
   expect(chat.filter((c) => c.endsWith('/cancel'))).toEqual([
     'POST /api/chat/v1/runs/run-1/cancel',
   ])
+})
+
+describe('the agent picker', () => {
+  test('an agent offers its configured name and revision, so revisions stay apart', () => {
+    expect(
+      agentChoiceLabel({
+        id: 'acp:writer',
+        label: 'Writer (ACP)',
+        available: true,
+        identity: {
+          agentId: 'agent:writer',
+          configurationId: 'config:writer',
+          revision: 'rev-3',
+          name: 'Writer',
+        },
+      }),
+    ).toBe('Writer (revision rev-3)')
+    expect(
+      agentChoiceLabel({ id: 'theorem', label: 'Theorem', available: true }),
+    ).toBe('Theorem')
+  })
 })

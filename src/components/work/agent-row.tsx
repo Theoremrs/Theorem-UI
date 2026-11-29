@@ -4,11 +4,24 @@ import { useState } from 'react'
 import { Icon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { describeError, hasStatus, mutate, theorem } from '@/lib/theorem/client'
-import type { AssignAgentInput, WorkItem } from './contract'
+import { agentIdentityOf } from '@/lib/agents/runtime'
+import type { AssignAgentInput, WorkAgent, WorkItem } from './contract'
 import { ThreadLink } from './marks'
 import { OptionPicker } from './pickers'
 import { useAssignAgent, useWorkAgents } from './queries'
 import { useWorkSource } from './source'
+
+/**
+ * An agent as the picker offers it: its configured name and the configuration
+ * revision an assignment will run, so two revisions of one agent stay apart
+ * (AGENT-01). An entry with no configured identity shows its catalog label.
+ */
+export function agentChoiceLabel(agent: WorkAgent): string {
+  const identity = agentIdentityOf(agent)
+  return identity.revision
+    ? `${identity.label} (revision ${identity.revision})`
+    : identity.label
+}
 
 /** What a run is doing, from its owner's snapshot. */
 export function runPhase(snapshot: { status: string; terminal: boolean }) {
@@ -159,7 +172,7 @@ export function AgentRow({ item }: { item: WorkItem }) {
         onClose={() => setAnchor(null)}
         options={available.map((agent) => ({
           value: agent.id,
-          label: agent.label,
+          label: agentChoiceLabel(agent),
         }))}
         chosen={[]}
         placeholder="Assign an agent..."

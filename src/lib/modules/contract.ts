@@ -130,6 +130,24 @@ const instanceRequest = z
   )
 export type InstanceRequest = z.infer<typeof instanceRequest>
 
+/**
+ * The agent runtime a module asks to reach (AGENT-04): the operations, and
+ * the agents an assignment may name. Describing comes with any of it.
+ */
+export const agentsRequest = z
+  .looseObject({
+    operations: z
+      .array(z.enum(['assign', 'observe', 'cancel', 'outputs']))
+      .min(1),
+    /** Catalog ids (`theorem`, `acp:<id>`) `assign` may name; nothing else is assigned. */
+    agents: z.array(z.string().min(1).max(200)).default([]),
+  })
+  .refine(
+    (one) => one.operations.includes('assign') === one.agents.length > 0,
+    'assign names the agents it may assign, and agents need assign',
+  )
+export type AgentsRequest = z.infer<typeof agentsRequest>
+
 /** What a sandboxed module asks to reach. Asking is not being granted. */
 export const requestedCapabilities = z.looseObject({
   read: z.array(z.string()).default([]),
@@ -138,6 +156,8 @@ export const requestedCapabilities = z.looseObject({
   net: z.array(z.string().regex(/^[a-z0-9.-]+(:\d+)?$/i)).default([]),
   /** Capability instances, reached only through the host's scoped bridge methods. */
   instances: z.array(instanceRequest).optional(),
+  /** The agent runtime, reached only through the host's scoped bridge methods. */
+  agents: agentsRequest.optional(),
 })
 export type RequestedCapabilities = z.infer<typeof requestedCapabilities>
 

@@ -4,7 +4,11 @@
 // as people, so a grant stored beside it could be granted by whoever wrote it.
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
-import type { InstanceRequest, RequestedCapabilities } from './contract'
+import type {
+  AgentsRequest,
+  InstanceRequest,
+  RequestedCapabilities,
+} from './contract'
 
 /** What the person allowed one module, for one exact version of its files. */
 export interface Grant {
@@ -74,6 +78,23 @@ function grantedInstances(
   })
 }
 
+/** The granted part of an agent request: operations and agents both asked and allowed. */
+function grantedAgents(
+  asked: AgentsRequest | undefined,
+  given: AgentsRequest | undefined,
+): AgentsRequest | undefined {
+  if (!asked || !given) return undefined
+  const agents = asked.agents.filter((id) => given.agents.includes(id))
+  const operations = asked.operations.filter(
+    (operation) =>
+      given.operations.includes(operation) &&
+      (operation !== 'assign' || agents.length > 0),
+  )
+  return operations.length
+    ? { operations, agents: operations.includes('assign') ? agents : [] }
+    : undefined
+}
+
 /** The granted part of a request: never more than was both asked and allowed. */
 export function granted(
   requested: RequestedCapabilities,
@@ -87,16 +108,15 @@ export function granted(
     state: both('state'),
     net: both('net'),
   }
-  // A grant kept from before capability access existed allows none of it.
-  return requested.instances
-    ? {
-        ...paths,
-        instances: grantedInstances(
-          requested.instances,
-          allowed.instances ?? [],
-        ),
-      }
-    : paths
+  // A grant kept from before capability or agent access existed allows none of it.
+  const agents = grantedAgents(requested.agents, allowed.agents)
+  return {
+    ...paths,
+    ...(requested.instances && {
+      instances: grantedInstances(requested.instances, allowed.instances ?? []),
+    }),
+    ...(agents && { agents }),
+  }
 }
 
 /** SHA-256 over the manifest and the page, so either changing asks again. */
@@ -122,6 +142,12 @@ export function capabilitiesWithin(
     return false
   const asked = requested.instances ?? []
   const given = kept.instances ?? []
+  if (
+    requested.agents &&
+    (kept.agents?.operations.length !== requested.agents.operations.length ||
+      kept.agents.agents.length !== requested.agents.agents.length)
+  )
+    return false
   return (
     asked.length === given.length &&
     asked.every((one, i) => {
@@ -153,12 +179,21 @@ export function addedCapabilities(
       ? [{ instanceId: one.instanceId, methods, actions }]
       : []
   })
+  const operations = (next.agents?.operations ?? []).filter(
+    (operation) => !previous.agents?.operations.includes(operation),
+  )
+  const agents = (next.agents?.agents ?? []).filter(
+    (id) => !previous.agents?.agents.includes(id),
+  )
   return {
     read: fresh('read'),
     write: fresh('write'),
     state: fresh('state'),
     net: fresh('net'),
     ...(instances.length ? { instances } : {}),
+    ...(operations.length || agents.length
+      ? { agents: { operations, agents } }
+      : {}),
   }
 }
 
@@ -168,7 +203,9 @@ export const asksForNothing = (requested: RequestedCapabilities) =>
     requested.write.length +
     requested.state.length +
     requested.net.length ===
-    0 && !(requested.instances?.length ?? 0)
+    0 &&
+  !(requested.instances?.length ?? 0) &&
+  !requested.agents
 
 /**
  * A host-managed policy that lets future revisions of one module run inside a

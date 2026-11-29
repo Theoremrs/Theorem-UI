@@ -68,6 +68,18 @@ export function previewCapabilities(
             }),
           }
         : {}),
+      // A preview reads how runs went and what they produced; it never
+      // assigns or stops one.
+      ...(requested.agents
+        ? (() => {
+            const operations = requested.agents.operations.filter(
+              (one) => one === 'observe' || one === 'outputs',
+            )
+            return operations.length
+              ? { agents: { operations, agents: [] } }
+              : {}
+          })()
+        : {}),
     },
     get attemptedWrites() {
       return attempted

@@ -18,6 +18,7 @@ import {
 } from './display'
 import { MAX_FRAME_ERRORS, call, rpcOver, serve } from './protocol'
 import type {
+  AgentAssignParams,
   ArtifactObservation,
   CapabilityInvokeParams,
   CapabilityQueryParams,
@@ -335,6 +336,36 @@ const theorem = {
       call<PageMethods, 'capability.query'>((await context_()).rpc, 'capability.query', request),
     invoke: async (request: CapabilityInvokeParams) =>
       call<PageMethods, 'capability.invoke'>((await context_()).rpc, 'capability.invoke', request),
+  },
+  /**
+   * The installed agent runtime, as far as the module's manifest declared it
+   * and the person allowed it, reached through the page with its own
+   * session. An agent, a conversation, a work item and a run are separate
+   * identities: `describe` lists the agents and which operations are
+   * supported (pause and resume are not); `assign` is the one call that
+   * starts work; `observe` and `outputs` only read. A refusal comes back as
+   * `{ ok: false, error }`; an operation or agent that was not allowed is
+   * refused by the page before anything is reached.
+   */
+  agents: {
+    describe: async () =>
+      call<PageMethods, 'agents.describe'>((await context_()).rpc, 'agents.describe', {}),
+    assign: async (request: AgentAssignParams) =>
+      call<PageMethods, 'agents.assign'>((await context_()).rpc, 'agents.assign', request),
+    observe: async (runId: string) =>
+      call<PageMethods, 'agents.observe'>((await context_()).rpc, 'agents.observe', { runId }),
+    cancel: async (runId: string, reason?: string) =>
+      call<PageMethods, 'agents.cancel'>(
+        (await context_()).rpc,
+        'agents.cancel',
+        reason === undefined ? { runId } : { runId, reason },
+      ),
+    outputs: async (runId: string, cursor?: string) =>
+      call<PageMethods, 'agents.outputs'>(
+        (await context_()).rpc,
+        'agents.outputs',
+        cursor === undefined ? { runId } : { runId, cursor },
+      ),
   },
   /**
    * Names what the person selected in a view the DOM cannot see, such as a

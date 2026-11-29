@@ -111,14 +111,33 @@ export type Request =
       method: 'describe' | 'query'
     }
   | { kind: 'instance'; instanceId: string; method: 'invoke'; action: string }
+  | { kind: 'agent'; operation: 'observe' | 'cancel' | 'outputs' }
+  | { kind: 'agent'; operation: 'assign'; agentId: string }
 
 /** A request's stable name, for the line that allows it. */
 export const requestId = (request: Request): string =>
-  request.kind !== 'instance'
-    ? `${request.kind}:${request.value}`
-    : request.method === 'invoke'
-      ? `instance:${request.instanceId}:invoke:${request.action}`
-      : `instance:${request.instanceId}:${request.method}`
+  request.kind === 'agent'
+    ? request.operation === 'assign'
+      ? `agent:assign:${request.agentId}`
+      : `agent:${request.operation}`
+    : request.kind !== 'instance'
+      ? `${request.kind}:${request.value}`
+      : request.method === 'invoke'
+        ? `instance:${request.instanceId}:invoke:${request.action}`
+        : `instance:${request.instanceId}:${request.method}`
+
+const agentRequests = (
+  asked: NonNullable<RequestedCapabilities['agents']>,
+): Request[] =>
+  asked.operations.flatMap((operation): Request[] =>
+    operation === 'assign'
+      ? asked.agents.map((agentId) => ({
+          kind: 'agent',
+          operation,
+          agentId,
+        }))
+      : [{ kind: 'agent', operation }],
+  )
 
 const instanceRequests = (asked: InstanceRequest): Request[] =>
   asked.methods.flatMap((method): Request[] =>
@@ -137,9 +156,21 @@ export const requestsOf = (requested: RequestedCapabilities): Request[] => [
     requested[kind].map((value): Request => ({ kind, value })),
   ),
   ...(requested.instances ?? []).flatMap(instanceRequests),
+  ...(requested.agents ? agentRequests(requested.agents) : []),
 ]
 
 export const describeRequest = (request: Request): string => {
+  if (request.kind === 'agent')
+    switch (request.operation) {
+      case 'assign':
+        return `Assign the agent ${request.agentId} to work items, which starts a run`
+      case 'observe':
+        return 'See how agent runs are going'
+      case 'cancel':
+        return 'Stop agent runs'
+      case 'outputs':
+        return 'Read what agent runs produced'
+    }
   if (request.kind === 'instance')
     switch (request.method) {
       case 'describe':
@@ -174,7 +205,17 @@ export function allowedFrom(
     instances: [],
   }
   const instances = new Map<string, InstanceRequest>()
+  const agents: NonNullable<RequestedCapabilities['agents']> = {
+    operations: [],
+    agents: [],
+  }
   for (const request of requests) {
+    if (request.kind === 'agent') {
+      if (!agents.operations.includes(request.operation))
+        agents.operations.push(request.operation)
+      if (request.operation === 'assign') agents.agents.push(request.agentId)
+      continue
+    }
     if (request.kind !== 'instance') {
       allowed[request.kind].push(request.value)
       continue
@@ -190,5 +231,6 @@ export function allowedFrom(
     instances.set(request.instanceId, entry)
   }
   allowed.instances = [...instances.values()]
+  if (agents.operations.length) allowed.agents = agents
   return allowed
 }
