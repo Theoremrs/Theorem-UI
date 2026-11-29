@@ -179,7 +179,11 @@ if (await saveButton.isDisabled()) {
 const [visualResponse] = await Promise.all([
   declared(),
   page.getByRole('button', { name: 'Save object type' }).click(),
-])
+]).catch(async (failure) => {
+  await page.screenshot({ path: join(SHOTS, 'class-routes-no-save.png') })
+  log('no save answered; the page says:', await page.getByRole('alert').allInnerTexts())
+  throw failure
+})
 const visualResult = (await visualResponse.json())?.data?.declareSchema
 const afterVisual = await current(page)
 check(
@@ -350,11 +354,12 @@ await chat.getByRole('textbox').first().waitFor({ timeout: SETTLE })
 const beforeAgent = await current(page)
 log('asking the agent to add a property')
 await thread.send(
-  `Add an optional text property called "${LABELS.agent}" to my ${start.label_singular} object type.`,
+  `Add an optional text property called "${LABELS.agent}" to my ${start.label_singular} object type. Use whatever key you like.`,
 )
 const added = await thread.ended({ looks: 200 })
 log('thread', thread.threadId())
 if (added?.runId) log('the agent:\n  ' + (await thread.steps(added.runId)).join('\n  '))
+log('it replied:', (await thread.lastReply().catch(() => '')).slice(0, 800))
 const afterAgent = await current(page)
 check('the turn ended', !!added?.outcome, added?.outcome)
 check(

@@ -51,20 +51,30 @@ const origin = new URL(chat.url()).origin
 const thread = turns({ context, page: chat })
 await chat.getByRole('textbox').first().waitFor({ timeout: SETTLE })
 const partsNow = async () => appParts(await thread.json(`/threads/${encodeURIComponent(thread.threadId())}`))
-const ask = async (text) => {
-  await thread.send(text)
-  const run = await thread.ended({ looks: 200 })
-  log('thread', thread.threadId(), run?.outcome)
-  const steps = run?.runId ? await thread.steps(run.runId) : []
-  log('the agent:\n  ' + steps.join('\n  '))
-  if (!steps.length) log('it replied:', (await thread.lastReply().catch(() => '')).slice(0, 800))
-  return run
+/** Nudges each conversation needed: a turn that said what it would do and did not do it. */
+const nudges = []
+/** Asks, and once more with "Go ahead." when `done` is still false, as a person would. */
+const ask = async (text, done) => {
+  for (const said of [text, 'Go ahead.']) {
+    await thread.send(said)
+    const run = await thread.ended({ looks: 200 })
+    log('thread', thread.threadId(), run?.outcome)
+    const steps = run?.runId ? await thread.steps(run.runId) : []
+    if (steps.length) log('the agent:\n  ' + steps.join('\n  '))
+    if (await done()) return run
+    log('it replied:', (await thread.lastReply().catch(() => '')).slice(0, 800))
+    if (said === text) {
+      nudges.push(text.slice(0, 60))
+      log('nothing made yet; nudging once')
+    }
+  }
 }
 
 // 1. Published in a conversation.
 log('asking for an App')
 await ask(
   `Make me a small working app I can keep, called "${ASKED}": a tally with a plus button, a minus button and the count between them.`,
+  async () => (await partsNow()).length > 0,
 )
 const app = (await partsNow()).at(-1)
 check('the agent publishes an App document', !!app?.documentId, JSON.stringify(app))
@@ -85,7 +95,11 @@ const library = (name, make) =>
 await objects.getByRole('button', { name: /^(\d+\s*)?Apps(\s*\d+)?$/ }).click()
 const apps = library('Apps', 'New app')
 await apps.getByLabel('Search apps').pressSequentially(title.slice(0, 24))
-const appRow = apps.getByRole('list', { name: 'Objects' }).getByRole('button', { name: title, exact: true })
+// By its document: the agent may save more than one App under the same title.
+const appRow = apps
+  .getByRole('list', { name: 'Objects' })
+  .locator(`[data-object-ref="${app.documentId}"]`)
+  .getByRole('button', { name: title, exact: true })
 await appRow.waitFor({ timeout: SETTLE }).catch(() => {})
 check('the Apps class lists it', await appRow.isVisible())
 await appRow.click()
@@ -111,6 +125,7 @@ await objects
   .click()
 const shelfRow = notes
   .getByRole('region', { name: COLLECTION, exact: true })
+  .locator(`[data-object-ref="${app.documentId}"]`)
   .getByRole('button', { name: title, exact: true })
 await shelfRow.waitFor({ timeout: SETTLE }).catch(() => {})
 check(`${COLLECTION} lists it`, await shelfRow.isVisible())
@@ -145,7 +160,10 @@ check(
 // 5. Revised in the conversation.
 await chat.bringToFront()
 log('asking for a revision')
-await ask(`Please update the "${title}" app you just made so it also has a reset button that sets the count back to zero.`)
+await ask(
+  `Please change the "${title}" app you just made so its count starts at 10 instead of zero.`,
+  async () => (await partsNow()).some((p) => Number(p.position) > Number(app.position)),
+)
 const after = await partsNow()
 const newest = after.at(-1)
 const earlier = after.find((p) => p.partId === app.partId) ?? after[0]
@@ -269,4 +287,5 @@ check('and saves when tried again', (await newer(notes, firstTab)) !== undefined
 // Leave the collection as it was.
 await info.click()
 if (await membership.isChecked()) await membership.uncheck()
+log(nudges.length ? `nudged after: ${JSON.stringify(nudges)}` : 'no nudges needed')
 await finish(session)
