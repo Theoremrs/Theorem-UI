@@ -6,7 +6,7 @@ import {
 } from '@/components/chat/composer-references'
 import { useShell } from '@/components/shell/shell-state'
 import { sendApprovalDecision } from '@/lib/theorem/approval'
-import { theorem, TERMINAL_RUN_EVENTS } from '@/lib/theorem/client'
+import { mutate, theorem, TERMINAL_RUN_EVENTS } from '@/lib/theorem/client'
 import { inputReceipt, runInputReceipt } from '@/lib/theorem/run-input'
 import type { InputReceipt } from '@/lib/theorem/run-input'
 import {
@@ -226,6 +226,20 @@ async function readRunInputReceipts(
 
 /** What the conversation sends to Theorem that the runtime does not carry. */
 export const conversationServices: ConversationServices = {
+  stopRun: async (runId) => {
+    // Leave the observation attached so the server's terminal event settles
+    // the conversation. Aborting the assistant-ui runtime would send a
+    // second cancel through the adapter.
+    const { receipt } = await mutate((headers) =>
+      theorem().chat.runs.cancel({
+        runId,
+        ...headers,
+        reason: 'Stopped from Theorem UI',
+      }),
+    )
+    if (receipt.runId !== runId)
+      throw new Error('The Stop receipt did not identify the requested run')
+  },
   answerApproval: async ({ runId, approvalId, toolCallId, choice }) => {
     await sendApprovalDecision(runId, { approvalId, toolCallId }, choice)
   },

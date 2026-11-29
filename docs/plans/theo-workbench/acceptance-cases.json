@@ -2280,7 +2280,7 @@
             "The chooser reopened the saved side chat, displaying the original turn without sending another message.",
             "A second side chat produced and saved its response while the pane was closed. Reopen showed the new output in the original thread.",
             "A live Herdr PTY produced output while its Activity drawer was closed. Reopen painted it under the same terminal ID and binding epoch.",
-            "The separate Stop control returned the same run ID in its receipt, and the run journal reported cancelled."
+            "The separate Stop control displayed Stop requested while the browser held its request. One cancel reached the owner, whose receipt named the same run and whose journal reported cancelled."
           ],
           "result": "partial"
         }

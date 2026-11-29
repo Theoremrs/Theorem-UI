@@ -20,7 +20,7 @@ const settle = async () => {
   for (let i = 0; i < 12; i++) await Promise.resolve()
 }
 
-function setup() {
+function setup(overrides: Partial<ConversationServices> = {}) {
   const stub = new StubRuntime()
   const answers: unknown[] = []
   const inputs: unknown[] = []
@@ -36,6 +36,7 @@ function setup() {
         status: 'queued',
       }
     },
+    ...overrides,
   }
   let frame: (() => void) | undefined
   let cancelled = 0
@@ -641,6 +642,31 @@ describe('send', () => {
     expect(
       await conversation.stop({ ...base('r3'), runId: 'run1' }),
     ).toMatchObject({ outcome: 'accepted', value: { runId: 'run1' } })
+  })
+
+  test('Stop waits for the durable owner and keeps observing the run', async () => {
+    let acknowledge!: () => void
+    const receipt = new Promise<void>((resolve) => { acknowledge = resolve })
+    const stopped: string[] = []
+    const { stub, conversation } = setup({
+      stopRun: async (runId) => {
+        stopped.push(runId)
+        await receipt
+      },
+    })
+    stub.isRunning = true
+    stub.messages = [assistant('a1', 'x', { runId: 'run1' })]
+    let answered = false
+    const result = conversation.stop({ ...base('r1'), runId: 'run1' }).then((value) => {
+      answered = true
+      return value
+    })
+    await Promise.resolve()
+    expect(stopped).toEqual(['run1'])
+    expect(answered).toBe(false)
+    acknowledge()
+    expect(await result).toMatchObject({ outcome: 'accepted', value: { runId: 'run1' } })
+    expect(stub.cancels).toBe(0)
   })
 })
 

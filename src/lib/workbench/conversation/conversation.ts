@@ -117,6 +117,8 @@ export interface RunInputThread {
 
 /** What the chat sends to Theorem that the runtime does not carry. A rejection is read as an SDK request error. */
 export interface ConversationServices {
+  /** Wait for the execution owner's acknowledgment of an exact durable run. */
+  stopRun?: (runId: string) => Promise<void>
   answerApproval: (request: {
     runId: string
     approvalId: string
@@ -1485,7 +1487,8 @@ export function createConversation({
           'That run is no longer the one working',
         )
       try {
-        runtime.thread.cancelRun()
+        if (runId && services.stopRun) await services.stopRun(runId)
+        else runtime.thread.cancelRun()
       } catch (error) {
         return failure(answers, error, true)
       }

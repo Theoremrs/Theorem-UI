@@ -595,12 +595,13 @@ when the workbench has no other view of that conversation. Before the
 fix, the owner still considered it open and the chooser offered Join.
 The signed-in browser used the close control, verified the server run
 remained active without a cancel request, and reopened the original
-thread through Reopen without sending another turn. Explicit Stop then
-returned a receipt naming the same run, whose durable state became
-cancelled. A second side chat saved new output after its view detached
-and showed it on reopen. A live Herdr process also produced output
-after its drawer closed. Its reopened pane painted that output under
-the same terminal ID and binding epoch. The child cancellation scope
+thread through Reopen without sending another turn. Explicit Stop
+displayed its pending state while the owner request was held. The
+workspace then received one receipt naming the original run, whose
+durable state became cancelled. A second side chat saved new output
+after its view detached and showed it on reopen. A live Herdr process
+also produced output after its drawer closed. The reopened pane painted
+it under the same terminal ID and binding epoch. The child cancellation scope
 and affected IDs remain required for UAE-AC-04.
 
 ## 20. Live terminal observation

@@ -828,7 +828,10 @@ struct Pending {
 enum Tracked {
     /// A send, input or edit: the pending entry's client message id.
     Turn(String),
-    Stop,
+    Stop {
+        thread: String,
+        run_id: Option<String>,
+    },
     Approval,
     Retry,
     NewConversation,
@@ -2357,7 +2360,12 @@ impl TheoPanel {
                 .map_or_else(|| model.clone(), |c| c.label.clone());
             items.push((FooterItem::Model, visible(&label)));
         }
-        items.push((FooterItem::Stop, "\u{25A0} stop".to_owned()));
+        let stop = if self.stop_pending() {
+            "Stop requested"
+        } else {
+            "\u{25A0} stop"
+        };
+        items.push((FooterItem::Stop, stop.to_owned()));
         items
     }
 
@@ -2569,7 +2577,18 @@ impl TheoPanel {
         }
     }
 
+    fn stop_pending(&self) -> bool {
+        self.owner.working()
+            && self.tracked.values().any(|effect| {
+                matches!(effect, Tracked::Stop { thread, run_id }
+                    if thread == &self.thread && run_id == &self.owner.run.run_id)
+            })
+    }
+
     fn stop(&mut self, cx: &mut Ctx) {
+        if self.stop_pending() {
+            return;
+        }
         if !self.owner.working() {
             self.session.borrow_mut().notify("no run is working");
             return;
@@ -2577,8 +2596,11 @@ impl TheoPanel {
         let run_id = self.owner.run.run_id.clone();
         self.emit(
             cx,
-            EffectBody::ConversationCancel(ConversationCancel { run_id }),
-            Tracked::Stop,
+            EffectBody::ConversationCancel(ConversationCancel { run_id: run_id.clone() }),
+            Tracked::Stop {
+                thread: self.thread.clone(),
+                run_id,
+            },
         );
     }
 
@@ -2987,7 +3009,7 @@ impl TheoPanel {
                 }
             }
             Tracked::Control
-            | Tracked::Stop
+            | Tracked::Stop { .. }
             | Tracked::Retry
             | Tracked::NewConversation
             | Tracked::NewSideChat
@@ -4555,6 +4577,7 @@ impl Panel for TheoPanel {
                         ("footer:effort", Role::Button, format!("Effort: {text}"))
                     }
                     FooterItem::Model => ("footer:model", Role::Button, format!("Model: {text}")),
+                    FooterItem::Stop if self.stop_pending() => ("footer:stop", Role::Status, text),
                     FooterItem::Stop => ("footer:stop", Role::Button, "Stop the run".to_owned()),
                 };
                 let mut node = Node::new(id, role, &name, *rect);
@@ -4573,7 +4596,7 @@ impl Panel for TheoPanel {
                         node.shortcut = Some("Alt+M".to_owned());
                         node.actions = vec![act("theo.model", "Choose the model", true, "")];
                     }
-                    FooterItem::Stop => {
+                    FooterItem::Stop if !self.stop_pending() => {
                         node.shortcut = Some("Esc".to_owned());
                         node.state.disabled = !working;
                         node.actions = vec![act(
@@ -5357,6 +5380,8 @@ mod tests {
             panic!("{fx:?}")
         };
         assert_eq!(cancel.run_id.as_deref(), Some("run-2"));
+        let stop = effects[0].clone();
+        assert!(r.drawn().contains("Stop requested"));
         let fx = update(
             &mut r.m,
             Msg::Action {
@@ -5364,7 +5389,13 @@ mod tests {
                 actor: Actor::Human,
             },
         );
-        assert_eq!(conversation_effects(&fx).len(), 1, "{fx:?}");
+        assert!(conversation_effects(&fx).is_empty(), "{fx:?}");
+        r.send(Msg::Completion(Completion::new(
+            stop.id,
+            stop.resource,
+            Outcome::Accepted,
+        )));
+        assert!(!r.drawn().contains("Stop requested"));
     }
 
     #[test]
@@ -7583,7 +7614,12 @@ mod tests {
         let fx = r.key(Key::Char('c'), Mods::CTRL);
         assert_eq!(fx[0].kind(), EffectKind::ConversationCancel);
         assert_eq!(draft_json(&r)["text"], json!("keep"));
-        // Esc stops it too, as the footer says.
+        // Esc can ask for Stop after the earlier request gets its answer.
+        r.send(Msg::Completion(Completion::new(
+            fx[0].id,
+            fx[0].resource.clone(),
+            Outcome::Accepted,
+        )));
         let fx = r.key(Key::Esc, Mods::NONE);
         assert_eq!(fx[0].kind(), EffectKind::ConversationCancel);
         // Idle: Ctrl+C clears the draft.
