@@ -183,6 +183,20 @@ file listed below. Generated App declarations were refreshed with
 7. **Query-scoped bulk edits.** No route applies an edit to a saved query. Bulk
    edits stay id-scoped.
 
+Backend status on `feat/connected-workspace` (Theorem PR #1186), waiting on an
+SDK release before the UI switches over:
+
+- 1: `WorkAgent.operations` is served (`assign`, `observe`, `cancel`, `outputs`).
+- 3: a work item's incoming provenance is served (`relationType: work.result`, the
+  results its runs produced). Documents already had it.
+- 5: `ResourcePreview.dependencies` carries owner-known dependencies (the GitHub
+  connector of a mirrored item). An App's live session stays client-declared,
+  so the registry derivation here is the right owner.
+- 6: `GET /api/capabilities/v1/rules/limits` serves `RuleLimits`.
+- 7: `POST /api/work/v1/items/bulk` takes `items`, a saved `view` or a `filter`
+  selection, with `expectedCount`.
+- 2 and 4 are unchanged.
+
 Present and used: incoming provenance with `relationType`, the artifact
 `Content`/`Size`/`Media type`/`Reproducibility` fields, coverage limitations,
 `WorkAgent.identity`, and the session bootstrap tenant and principal.
