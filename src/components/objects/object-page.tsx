@@ -128,7 +128,7 @@ export function ObjectPage({
             onClick={() =>
               openPane({ kind: 'library', key: `class:${cls.id}` })
             }
-            className="flex items-center gap-1.5 self-start rounded-full py-0.5 ps-0.5 pe-2.5 text-xs text-ink-muted outline-none hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus"
+            className="flex items-center gap-1.5 self-start rounded-full py-0.5 ps-0.5 pe-2.5 text-xs text-ink-muted outline-hidden hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus"
           >
             <ClassIcon cls={cls} />
             {cls.label}
@@ -220,19 +220,24 @@ function TitleField({
   const named = value.trim()
   return (
     <div className="flex flex-col gap-1">
-      <input
+      {/* One line of text that wraps, as a page title does: a long name
+          reads whole instead of running past the pane. Enter ends the edit. */}
+      <textarea
+        rows={1}
         aria-label={
           entry.cls.type.fields.find((f) => f.key === fieldKey)?.label ?? 'Name'
         }
         value={value}
         placeholder={untitled}
         autoFocus={saved === untitled}
-        onChange={(event) => setValue(event.target.value)}
+        onChange={(event) => setValue(event.target.value.replace(/\n/g, ' '))}
         onBlur={() => named && named !== saved && save(fieldKey, named)}
-        onKeyDown={(event) =>
-          event.key === 'Enter' && event.currentTarget.blur()
-        }
-        className="w-full bg-transparent font-heading text-4xl font-semibold tracking-tight outline-none placeholder:text-ink-faint"
+        onKeyDown={(event) => {
+          if (event.key !== 'Enter') return
+          event.preventDefault()
+          event.currentTarget.blur()
+        }}
+        className="field-sizing-content w-full resize-none overflow-hidden bg-transparent font-heading text-4xl font-semibold tracking-tight wrap-break-word outline-none placeholder:text-ink-faint"
       />
       {error && (
         <p role="alert" className="text-sm wrap-anywhere text-error-ink">

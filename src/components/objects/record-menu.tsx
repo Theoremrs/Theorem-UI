@@ -46,7 +46,7 @@ export function RecordMenu({
         <MenuTrigger
           data-tab-menu=""
           aria-label={`${title} options`}
-          className="flex size-6 shrink-0 items-center justify-center rounded-full text-ink-muted outline-none hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus data-popup-open:bg-hover data-popup-open:text-ink"
+          className="flex size-6 shrink-0 items-center justify-center rounded-full text-ink-muted outline-hidden hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus data-popup-open:bg-hover data-popup-open:text-ink"
         >
           <Icon.ChevronDown className="size-3.5" />
         </MenuTrigger>

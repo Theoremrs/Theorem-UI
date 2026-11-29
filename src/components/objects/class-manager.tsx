@@ -336,7 +336,7 @@ const Tool = ({
     aria-pressed={pressed}
     disabled={disabled}
     onClick={onClick}
-    className="flex size-7 items-center justify-center rounded-md text-ink-faint outline-none hover:bg-pill hover:text-ink focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-30 aria-pressed:text-ink"
+    className="flex size-7 items-center justify-center rounded-md text-ink-faint outline-hidden hover:bg-pill hover:text-ink focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-30 aria-pressed:text-ink"
   >
     {children}
   </button>

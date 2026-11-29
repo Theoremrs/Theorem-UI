@@ -222,7 +222,7 @@ function AddTab({ group, containerApi }: IDockviewHeaderActionsProps) {
                 openWithin(containerApi, group, note.documentId),
             })
       }
-      className="ms-1 flex size-6 shrink-0 items-center justify-center self-center rounded-md text-[18px] leading-none text-(--notes-muted) outline-none hover:text-(--notes-ink) focus-visible:outline-2 focus-visible:outline-focus"
+      className="ms-1 flex size-6 shrink-0 items-center justify-center self-center rounded-md text-[18px] leading-none text-(--notes-muted) outline-hidden hover:text-(--notes-ink) focus-visible:outline-2 focus-visible:outline-focus"
     >
       +
     </button>

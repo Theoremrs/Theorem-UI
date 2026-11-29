@@ -324,7 +324,7 @@ export function RecordProperties({
                   onClick={(event) =>
                     setEditing({ key: field.key, anchor: event.currentTarget })
                   }
-                  className="flex min-h-7 w-full min-w-0 items-center truncate rounded-md px-1.5 text-start outline-none hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus disabled:hover:bg-transparent"
+                  className="flex min-h-7 w-full min-w-0 items-center truncate rounded-md px-1.5 text-start outline-hidden hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus disabled:hover:bg-transparent"
                 >
                   <FieldDisplay
                     row={entry.record}
@@ -383,7 +383,7 @@ function FavoriteToggle({
           .finally(() => setPending(false))
       }}
       className={cn(
-        'flex size-7 items-center justify-center rounded-md outline-none hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus',
+        'flex size-7 items-center justify-center rounded-md outline-hidden hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus',
         on ? 'text-ochre-ink' : 'text-ink-faint',
       )}
     >
@@ -592,7 +592,7 @@ function Connections({
                       }
                       className={cn(
                         rowClass,
-                        'w-full text-start outline-none hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus',
+                        'w-full text-start outline-hidden hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus',
                       )}
                     >
                       <ClassIcon cls={other.cls} />

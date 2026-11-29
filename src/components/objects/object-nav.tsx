@@ -56,7 +56,7 @@ import { openPane, useNewObject } from './object-actions'
  * The notes list below wears the same.
  */
 export const navRow =
-  'group relative flex h-7 w-full items-center gap-[9px] rounded-[5px] px-2 text-start font-(family-name:--font-notes-display) text-[13px] leading-4 font-medium text-(--notes-body) transition-colors duration-100 outline-none hover:bg-(--notes-nav-hover) focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus data-active:bg-(--notes-nav-active) data-active:font-semibold'
+  'group relative flex h-7 w-full items-center gap-[9px] rounded-[5px] px-2 text-start font-(family-name:--font-notes-display) text-[13px] leading-4 font-medium text-(--notes-body) transition-colors duration-100 outline-hidden hover:bg-(--notes-nav-hover) focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus data-active:bg-(--notes-nav-active) data-active:font-semibold'
 /** A section's label: Manrope 12 at 650, quiet. */
 export const navHeading =
   'font-(family-name:--font-notes-display) text-xs leading-4 font-[650] text-(--notes-muted)'
@@ -106,7 +106,7 @@ function Section({
           type="button"
           aria-expanded={open}
           onClick={() => toggle(id)}
-          className={`group/section flex min-w-0 flex-1 items-center gap-1 rounded-sm text-start ${navHeading} outline-none focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus`}
+          className={`group/section flex min-w-0 flex-1 items-center gap-1 rounded-sm text-start ${navHeading} outline-hidden focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus`}
         >
           <span className="min-w-0 truncate">{name}</span>
           <ChevronRight
@@ -137,7 +137,7 @@ const HeadingAdd = ({
     type="button"
     aria-label={label}
     onClick={onClick}
-    className="flex size-6 items-center justify-center rounded-md text-ink-faint opacity-0 outline-none group-hover/heading:opacity-100 hover:bg-hover hover:text-ink focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-focus"
+    className="flex size-6 items-center justify-center rounded-md text-ink-faint opacity-0 outline-hidden group-hover/heading:opacity-100 hover:bg-hover hover:text-ink focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-focus"
   >
     <Icon.Add className="size-3.5" />
   </button>
@@ -259,7 +259,7 @@ function ClassRow({
           aria-label={`New ${cls.label.toLowerCase()}`}
           disabled={add.isPending}
           onClick={() => add.make()}
-          className="absolute end-1 top-1/2 flex size-6 -translate-y-1/2 items-center justify-center rounded-md text-(--notes-muted) opacity-0 outline-none group-focus-within/row:opacity-100 group-hover/row:opacity-100 hover:bg-(--notes-nav-active) hover:text-(--notes-ink) focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-50"
+          className="absolute end-1 top-1/2 flex size-6 -translate-y-1/2 items-center justify-center rounded-md text-(--notes-muted) opacity-0 outline-hidden group-focus-within/row:opacity-100 group-hover/row:opacity-100 hover:bg-(--notes-nav-active) hover:text-(--notes-ink) focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-50"
         >
           <Icon.Add className="size-3.5" />
         </button>

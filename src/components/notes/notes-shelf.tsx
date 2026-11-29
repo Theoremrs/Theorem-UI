@@ -16,7 +16,7 @@ import { usePageStyle, usePageStyles } from './page-style'
 import type { PageWidth, TextSize } from './page-style'
 
 const row =
-  'flex h-8 w-full items-center gap-2 rounded-md px-2 text-start text-[13px] text-(--notes-ink) outline-none hover:bg-(--notes-row) focus-visible:outline-2 focus-visible:outline-focus disabled:pointer-events-none disabled:text-ink-faint aria-pressed:bg-(--notes-tile) [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-(--notes-muted)'
+  'flex h-8 w-full items-center gap-2 rounded-md px-2 text-start text-[13px] text-(--notes-ink) outline-hidden hover:bg-(--notes-row) focus-visible:outline-2 focus-visible:outline-focus disabled:pointer-events-none disabled:text-ink-faint aria-pressed:bg-(--notes-tile) [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-(--notes-muted)'
 
 /**
  * The installed blocks a page takes, by group; each inserts at the cursor or
@@ -81,7 +81,7 @@ function BlockRow({
       onClick={() => {
         if (tools) insertBlock(paneId, block.id, tools)
       }}
-      className="flex h-[34px] w-full cursor-grab items-center gap-2.5 rounded-md bg-(--notes-row) px-2.5 text-start outline-none hover:bg-(--notes-tile) focus-visible:outline-2 focus-visible:outline-focus active:cursor-grabbing disabled:pointer-events-none disabled:opacity-50"
+      className="flex h-[34px] w-full cursor-grab items-center gap-2.5 rounded-md bg-(--notes-row) px-2.5 text-start outline-hidden hover:bg-(--notes-tile) focus-visible:outline-2 focus-visible:outline-focus active:cursor-grabbing disabled:pointer-events-none disabled:opacity-50"
     >
       <Mark aria-hidden className="size-4 shrink-0 text-(--notes-muted)" />
       <span className="min-w-0 flex-1 truncate font-(family-name:--font-notes-display) text-[13px] leading-4 text-(--notes-body)">
@@ -142,7 +142,7 @@ export function FormatTab({ paneId }: { paneId: string }) {
               // The editor keeps its selection; the mark goes on it.
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => tools?.toggleMark(mark)}
-              className="flex size-8 items-center justify-center rounded-md text-(--notes-muted) outline-none hover:bg-(--notes-row) hover:text-(--notes-ink) focus-visible:outline-2 focus-visible:outline-focus disabled:pointer-events-none disabled:text-ink-faint aria-pressed:bg-(--notes-tile) aria-pressed:text-(--notes-ink) [&_svg]:size-4"
+              className="flex size-8 items-center justify-center rounded-md text-(--notes-muted) outline-hidden hover:bg-(--notes-row) hover:text-(--notes-ink) focus-visible:outline-2 focus-visible:outline-focus disabled:pointer-events-none disabled:text-ink-faint aria-pressed:bg-(--notes-tile) aria-pressed:text-(--notes-ink) [&_svg]:size-4"
             >
               <Mark aria-hidden />
             </button>

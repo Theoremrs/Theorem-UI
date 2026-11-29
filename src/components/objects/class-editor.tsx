@@ -405,7 +405,7 @@ export function ClassEditor({
                     aria-label={name}
                     onClick={() => set({ icon: name })}
                     className={cn(
-                      'flex size-8 items-center justify-center rounded-md text-ink-muted outline-none hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus',
+                      'flex size-8 items-center justify-center rounded-md text-ink-muted outline-hidden hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus',
                       draft.icon === name && 'bg-pill text-ink shadow-pill',
                     )}
                   >
@@ -427,7 +427,7 @@ export function ClassEditor({
                     aria-label={tone}
                     onClick={() => set({ tone })}
                     className={cn(
-                      'size-7 rounded-full outline-none ring-offset-2 ring-offset-(--notes-pane) focus-visible:outline-2 focus-visible:outline-focus',
+                      'size-7 rounded-full outline-hidden ring-offset-2 ring-offset-(--notes-pane) focus-visible:outline-2 focus-visible:outline-focus',
                       TONE_TILE[tone],
                       draft.tone === tone && 'ring-2 ring-ink',
                     )}
@@ -835,7 +835,7 @@ function BoardSetting({
         onChange={(event) =>
           onChange({ field: event.target.value, enabled: !!value?.enabled })
         }
-        className="h-8 rounded-md border border-input bg-transparent px-2 text-sm outline-none focus-visible:outline-2 focus-visible:outline-focus"
+        className="h-8 rounded-md border border-input bg-transparent px-2 text-sm outline-hidden focus-visible:outline-2 focus-visible:outline-focus"
       >
         {fields.map((f) => (
           <option key={f.key} value={f.key}>
@@ -876,7 +876,7 @@ const IconButton = ({
     aria-label={label}
     disabled={disabled}
     onClick={onClick}
-    className="flex size-6 items-center justify-center rounded text-ink-faint opacity-0 outline-none group-hover:opacity-100 hover:bg-hover hover:text-ink focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-30"
+    className="flex size-6 items-center justify-center rounded text-ink-faint opacity-0 outline-hidden group-hover:opacity-100 hover:bg-hover hover:text-ink focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-30"
   >
     {children}
   </button>

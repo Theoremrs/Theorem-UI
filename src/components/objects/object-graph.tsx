@@ -250,7 +250,7 @@ function ZoomControl() {
   const flow = useReactFlow()
   const duration = reducedMotion() ? 0 : 160
   const step =
-    'flex size-6 items-center justify-center rounded-md outline-none hover:bg-(--notes-tile) hover:text-(--notes-ink) focus-visible:outline-2 focus-visible:outline-focus'
+    'flex size-6 items-center justify-center rounded-md outline-hidden hover:bg-(--notes-tile) hover:text-(--notes-ink) focus-visible:outline-2 focus-visible:outline-focus'
   return (
     <div role="group" aria-label="Zoom" className="flex items-center gap-1.5">
       <button
@@ -524,7 +524,7 @@ export function ObjectGraph({
               aria-pressed={!pinned}
               onClick={() => setPinned(pinned ? undefined : key)}
               className={cn(
-                'rounded-md py-1 font-[650] outline-none focus-visible:outline-2 focus-visible:outline-focus',
+                'rounded-md py-1 font-[650] outline-hidden focus-visible:outline-2 focus-visible:outline-focus',
                 pinned
                   ? 'text-(--notes-muted) hover:text-(--notes-ink)'
                   : 'text-(--notes-agent)',
@@ -586,7 +586,7 @@ export function ObjectGraph({
                   )
                 }
                 className={cn(
-                  'flex h-7 items-center gap-1.5 rounded-full border border-separator ps-1 pe-2.5 text-xs outline-none focus-visible:outline-2 focus-visible:outline-focus',
+                  'flex h-7 items-center gap-1.5 rounded-full border border-separator ps-1 pe-2.5 text-xs outline-hidden focus-visible:outline-2 focus-visible:outline-focus',
                   on ? 'bg-pill text-ink' : 'text-ink-faint',
                 )}
               >
@@ -612,7 +612,7 @@ export function ObjectGraph({
                   )
                 }
                 className={cn(
-                  'flex h-7 items-center gap-1.5 rounded-full border border-separator px-2.5 text-xs outline-none focus-visible:outline-2 focus-visible:outline-focus',
+                  'flex h-7 items-center gap-1.5 rounded-full border border-separator px-2.5 text-xs outline-hidden focus-visible:outline-2 focus-visible:outline-focus',
                   on ? cn('bg-pill', KIND_TONE[kind]) : 'text-ink-faint',
                 )}
               >
@@ -957,7 +957,7 @@ const EntryButton = ({
   <button
     type="button"
     onClick={() => onOpen(entry)}
-    className="flex max-w-full items-center gap-1.5 rounded text-start outline-none hover:underline focus-visible:outline-2 focus-visible:outline-focus"
+    className="flex max-w-full items-center gap-1.5 rounded text-start outline-hidden hover:underline focus-visible:outline-2 focus-visible:outline-focus"
   >
     <ClassIcon cls={entry.cls} />
     <span className="truncate">{entry.title}</span>

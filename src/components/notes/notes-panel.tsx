@@ -94,7 +94,7 @@ import { useNotesWorkspace } from './notes-workspace-state'
 const row = navRow
 
 const iconButton =
-  'flex size-8 shrink-0 items-center justify-center rounded-lg text-ink-muted outline-none hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus data-popup-open:bg-hover'
+  'flex size-8 shrink-0 items-center justify-center rounded-lg text-ink-muted outline-hidden hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus data-popup-open:bg-hover'
 
 const Hint = ({ children }: { children: ReactNode }) => (
   <p className="px-2 py-1 text-sm text-ink-faint-sheet">{children}</p>
@@ -266,7 +266,7 @@ const navClass = 'min-h-0 flex-1 overflow-y-auto px-3 pb-3'
 
 /** + New as Paper draws it: a slip of paper on the ground, beside search. */
 const newButton =
-  'flex h-[34px] min-w-0 flex-1 items-center gap-2 rounded-[7px] bg-(--notes-paper) px-2.5 font-(family-name:--font-notes-body) text-[13px] leading-4 font-semibold text-(--notes-strong) shadow-[0_1px_3px_#0000000a] outline-none hover:bg-(--notes-row) focus-visible:outline-2 focus-visible:outline-focus disabled:text-(--notes-quiet) data-popup-open:bg-(--notes-row)'
+  'flex h-[34px] min-w-0 flex-1 items-center gap-2 rounded-[7px] bg-(--notes-paper) px-2.5 font-(family-name:--font-notes-body) text-[13px] leading-4 font-semibold text-(--notes-strong) shadow-[0_1px_3px_#0000000a] outline-hidden hover:bg-(--notes-row) focus-visible:outline-2 focus-visible:outline-focus disabled:text-(--notes-quiet) data-popup-open:bg-(--notes-row)'
 
 /**
  * + New: a note, a folder, a record of any class the register declares, or a
@@ -878,7 +878,7 @@ function NoteSectionBlock({
             autoFocus
             aria-label="Section name"
             defaultValue={section.name}
-            className={`min-w-0 flex-1 rounded-sm bg-transparent ${headingText} outline-none focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus`}
+            className={`min-w-0 flex-1 rounded-sm bg-transparent ${headingText} outline-hidden focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus`}
             onFocus={(event) => event.target.select()}
             onBlur={(event) => {
               const name = event.currentTarget.value
@@ -902,7 +902,7 @@ function NoteSectionBlock({
             {...listeners}
             aria-expanded={open}
             title={open ? 'Fold this section away' : 'Open this section'}
-            className={`group/section flex min-w-0 flex-1 items-center gap-1 rounded-sm text-start ${headingText} outline-none focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus`}
+            className={`group/section flex min-w-0 flex-1 items-center gap-1 rounded-sm text-start ${headingText} outline-hidden focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus`}
             onClick={() => edit(refold(section.id))}
             onDoubleClick={() => onRename(section.id)}
           >

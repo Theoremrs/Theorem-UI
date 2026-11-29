@@ -142,14 +142,14 @@ export function ObjectLibrary({ scope: initialScope }: { scope: string }) {
       className="flex h-full min-h-0 flex-col overflow-y-auto"
       {...menu}
     >
-      <div className="mx-auto flex w-full max-w-6xl flex-col gap-5 px-8 pt-8 pb-12">
+      <div className="@container mx-auto flex w-full max-w-6xl flex-col gap-5 px-8 pt-8 pb-12">
         <header className="flex flex-wrap items-center gap-3">
           <button
             type="button"
             aria-label={cls ? `New ${cls.label.toLowerCase()}` : 'New page'}
             disabled={make.isPending || (!cls && !registry.native.page)}
             onClick={() => make.make()}
-            className="flex size-8 shrink-0 items-center justify-center rounded-full border border-separator text-ink-muted outline-none hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-50"
+            className="flex size-8 shrink-0 items-center justify-center rounded-full border border-separator text-ink-muted outline-hidden hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-50"
           >
             <Icon.Add className="size-4" />
           </button>
@@ -233,7 +233,7 @@ export function ObjectLibrary({ scope: initialScope }: { scope: string }) {
                       })
                     }
                     className={cn(
-                      'flex h-7 items-center gap-1.5 rounded-full border border-separator ps-1 pe-2.5 text-xs outline-none hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus',
+                      'flex h-7 items-center gap-1.5 rounded-full border border-separator ps-1 pe-2.5 text-xs outline-hidden hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus',
                       on && 'bg-pill shadow-pill',
                     )}
                   >
@@ -600,6 +600,10 @@ function ObjectTable({
   const after =
     virtualizer.getTotalSize() - ((items.at(-1)?.end ?? box.top) - box.top)
   const span = columns.length + (single ? 2 : 3)
+  // The name always shows; the columns after it come in as the pane can hold them.
+  const lead = single ? 0 : 1
+  const extra = (k: number) =>
+    cn('hidden', EXTRA_FROM[Math.min(k, EXTRA_FROM.length - 1)])
   return (
     <table
       ref={body}
@@ -607,12 +611,14 @@ function ObjectTable({
     >
       <thead>
         <tr className="text-start text-xs text-ink-faint">
-          <Th className="w-[45%]">Name</Th>
-          {single ? null : <Th>Type</Th>}
-          {columns.map((field) => (
-            <Th key={field.key}>{field.label}</Th>
+          <Th className="@sm:w-[45%]">Name</Th>
+          {single ? null : <Th className={extra(0)}>Type</Th>}
+          {columns.map((field, i) => (
+            <Th key={field.key} className={extra(lead + i)}>
+              {field.label}
+            </Th>
           ))}
-          <Th>Origin</Th>
+          <Th className={extra(lead + columns.length)}>Origin</Th>
         </tr>
       </thead>
       <tbody>
@@ -635,7 +641,7 @@ function ObjectTable({
                 if (event.key === 'Enter')
                   onOpen(entry, event.metaKey || event.ctrlKey)
               }}
-              className="cursor-default outline-none hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
+              className="cursor-default outline-hidden hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
             >
               <Td>
                 <span className="flex min-w-0 items-center gap-2">
@@ -644,10 +650,12 @@ function ObjectTable({
                 </span>
               </Td>
               {single ? null : (
-                <Td className="text-ink-muted">{entry.cls.label}</Td>
+                <Td className={cn('text-ink-muted', extra(0))}>
+                  {entry.cls.label}
+                </Td>
               )}
-              {columns.map((field) => (
-                <Td key={field.key}>
+              {columns.map((field, i) => (
+                <Td key={field.key} className={extra(lead + i)}>
                   {entry.record && (
                     <FieldDisplay
                       row={entry.record}
@@ -658,7 +666,9 @@ function ObjectTable({
                   )}
                 </Td>
               ))}
-              <Td className="text-ink-muted">{ORIGIN_SHORT[entry.origin]}</Td>
+              <Td className={cn('text-ink-muted', extra(lead + columns.length))}>
+                {ORIGIN_SHORT[entry.origin]}
+              </Td>
             </tr>
           )
         })}
@@ -672,6 +682,16 @@ function ObjectTable({
   )
 }
 
+/** The pane width at which each column after the name comes in, in order. */
+const EXTRA_FROM = [
+  '@sm:table-cell',
+  '@lg:table-cell',
+  '@2xl:table-cell',
+  '@3xl:table-cell',
+  '@4xl:table-cell',
+  '@5xl:table-cell',
+] as const
+
 const Th = ({
   children,
   className,
@@ -681,7 +701,7 @@ const Th = ({
 }) => (
   <th
     className={cn(
-      'border-b border-separator px-2 py-1.5 text-start font-normal',
+      'truncate border-b border-separator px-2 py-1.5 text-start font-normal',
       className,
     )}
   >

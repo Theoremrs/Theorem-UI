@@ -54,7 +54,7 @@ export const MARKS: ReadonlyArray<{
 ]
 
 const tool =
-  'flex size-6 shrink-0 items-center justify-center rounded-full text-ink-muted outline-none hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus data-popup-open:bg-hover data-popup-open:text-ink [&_svg]:size-4'
+  'flex size-6 shrink-0 items-center justify-center rounded-full text-ink-muted outline-hidden hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus data-popup-open:bg-hover data-popup-open:text-ink [&_svg]:size-4'
 
 /** A tool that acts at the cursor: pressing it leaves the cursor where it is. */
 function Tool({

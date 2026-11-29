@@ -236,7 +236,7 @@ export function CollectionBlock({
           onClick={() =>
             void open({ ref: embed.id, documentId: undefined }, false)
           }
-          className="min-w-0 truncate rounded-md text-[15px] font-semibold outline-none hover:underline focus-visible:outline-2 focus-visible:outline-focus"
+          className="min-w-0 truncate rounded-md text-[15px] font-semibold outline-hidden hover:underline focus-visible:outline-2 focus-visible:outline-focus"
           disabled={scope.missing}
         >
           {title}
@@ -422,7 +422,7 @@ const ShowMore = ({
     type="button"
     onClick={onPress}
     disabled={busy}
-    className="self-start rounded-md px-2 py-1 text-xs text-ink-muted outline-none hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
+    className="self-start rounded-md px-2 py-1 text-xs text-ink-muted outline-hidden hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
   >
     {busy ? 'Loading…' : 'Show more'}
   </button>
@@ -463,7 +463,7 @@ function RecordTable({
               onClick={(event) =>
                 onOpen(row.original, event.metaKey || event.ctrlKey)
               }
-              className="flex min-w-0 items-center gap-2 rounded-sm text-start font-medium outline-none hover:underline focus-visible:outline-2 focus-visible:outline-focus"
+              className="flex min-w-0 items-center gap-2 rounded-sm text-start font-medium outline-hidden hover:underline focus-visible:outline-2 focus-visible:outline-focus"
             >
               <ClassIcon
                 cls={row.original.cls}
@@ -607,7 +607,7 @@ function FieldCell({
         aria-label={`${field.label} of ${entry.title}`}
         onClick={(event) => setAnchor(event.currentTarget)}
         className={cn(
-          'flex h-7 w-full min-w-0 items-center truncate rounded-sm px-1 text-start outline-none focus-visible:outline-2 focus-visible:outline-focus',
+          'flex h-7 w-full min-w-0 items-center truncate rounded-sm px-1 text-start outline-hidden focus-visible:outline-2 focus-visible:outline-focus',
           editable && 'hover:bg-hover',
           update.error != null && 'text-error-ink',
         )}

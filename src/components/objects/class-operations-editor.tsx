@@ -15,7 +15,7 @@ import type {
 import { useToolCatalog } from '@/lib/theorem/tools'
 
 const selectClass =
-  'h-8 w-full rounded-md border border-input bg-transparent px-2 text-sm outline-none focus-visible:outline-2 focus-visible:outline-focus'
+  'h-8 w-full rounded-md border border-input bg-transparent px-2 text-sm outline-hidden focus-visible:outline-2 focus-visible:outline-focus'
 
 /** A class's actions: each binds an existing tool, its arguments made from the object. */
 export function OperationsEditor({
@@ -42,7 +42,7 @@ export function OperationsEditor({
               type="button"
               aria-expanded={open === at}
               onClick={() => setOpen(open === at ? undefined : at)}
-              className="flex min-w-0 flex-1 items-center gap-2 text-start text-sm outline-none focus-visible:outline-2 focus-visible:outline-focus"
+              className="flex min-w-0 flex-1 items-center gap-2 text-start text-sm outline-hidden focus-visible:outline-2 focus-visible:outline-focus"
             >
               <span className="truncate">{binding.label || 'Action'}</span>
               <span className="truncate font-mono text-xs text-ink-faint">
@@ -53,7 +53,7 @@ export function OperationsEditor({
               type="button"
               aria-label={`Remove ${binding.label || 'action'}`}
               onClick={() => onChange(value.filter((_, i) => i !== at))}
-              className="flex size-6 items-center justify-center rounded text-ink-faint outline-none hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
+              className="flex size-6 items-center justify-center rounded text-ink-faint outline-hidden hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
             >
               <Icon.Delete aria-hidden className="size-3.5" />
             </button>
@@ -262,7 +262,7 @@ function BindingForm({
               type="button"
               aria-label={`Remove ${input.label || 'input'}`}
               onClick={() => setInputs(inputs.filter((_, n) => n !== at))}
-              className="flex size-6 shrink-0 items-center justify-center rounded text-ink-faint outline-none hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
+              className="flex size-6 shrink-0 items-center justify-center rounded text-ink-faint outline-hidden hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
             >
               <Icon.Close aria-hidden className="size-3.5" />
             </button>

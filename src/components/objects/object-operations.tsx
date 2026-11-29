@@ -47,7 +47,7 @@ export function ObjectActions({
                 current === binding.key ? undefined : binding.key,
               )
             }
-            className="flex min-h-7 items-center gap-2 rounded-md px-2 text-start text-sm outline-none hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus"
+            className="flex min-h-7 items-center gap-2 rounded-md px-2 text-start text-sm outline-hidden hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus"
           >
             {binding.effect === 'write' ? (
               <Icon.Edit

@@ -184,7 +184,7 @@ export function TabClose({
         event.stopPropagation()
         onClose()
       }}
-      className="flex size-4 shrink-0 items-center justify-center rounded-sm text-(--notes-muted) outline-none hover:text-(--notes-ink) focus-visible:outline-2 focus-visible:outline-focus"
+      className="flex size-4 shrink-0 items-center justify-center rounded-sm text-(--notes-muted) outline-hidden hover:text-(--notes-ink) focus-visible:outline-2 focus-visible:outline-focus"
     >
       <Icon.Close className="size-3" />
     </button>
@@ -246,7 +246,7 @@ export function ToolsToggle() {
       aria-label={open ? 'Hide tools' : 'Show tools'}
       aria-expanded={open}
       onClick={toggle}
-      className="flex size-7 shrink-0 items-center justify-center rounded-lg text-ink-muted outline-none hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
+      className="flex size-7 shrink-0 items-center justify-center rounded-lg text-ink-muted outline-hidden hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
     >
       <Icon.Panels className="size-4 -scale-x-100" />
     </button>

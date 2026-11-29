@@ -188,7 +188,7 @@ function Column({
           type="button"
           onClick={onCreate}
           aria-label={`New in ${name}`}
-          className="flex h-7 items-center gap-1.5 rounded-md px-1.5 text-xs text-ink-muted outline-none hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
+          className="flex h-7 items-center gap-1.5 rounded-md px-1.5 text-xs text-ink-muted outline-hidden hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
         >
           <Icon.Add aria-hidden className="size-3.5" />
           New

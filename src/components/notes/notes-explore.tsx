@@ -225,7 +225,7 @@ export function NotesExplore({ subject }: { subject: ToolSubject }) {
             disabled={tile.disabled}
             onClick={tile.run}
             className={cn(
-              'flex h-[86px] flex-col items-start justify-between rounded-[7px] bg-(--notes-tile) px-2.5 py-3.5 text-start outline-none',
+              'flex h-[86px] flex-col items-start justify-between rounded-[7px] bg-(--notes-tile) px-2.5 py-3.5 text-start outline-hidden',
               'transition-colors hover:bg-(--notes-row) focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-45',
               tile.pressed && 'ring-1 ring-(--notes-edge) ring-inset',
             )}
@@ -253,7 +253,7 @@ export function NotesExplore({ subject }: { subject: ToolSubject }) {
             type="button"
             disabled={!one.entry}
             onClick={(event) => ask(event, 'connections')}
-            className="rounded text-xs leading-4 text-(--notes-agent) outline-none hover:underline focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-45"
+            className="rounded text-xs leading-4 text-(--notes-agent) outline-hidden hover:underline focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-45"
           >
             Find more
           </button>
@@ -284,7 +284,7 @@ export function NotesExplore({ subject }: { subject: ToolSubject }) {
                   onClick={(event) =>
                     open(entry, event.metaKey || event.ctrlKey)
                   }
-                  className="flex h-[38px] w-full items-center gap-2.5 rounded-md px-1 text-start outline-none hover:bg-(--notes-row) focus-visible:outline-2 focus-visible:outline-focus"
+                  className="flex h-[38px] w-full items-center gap-2.5 rounded-md px-1 text-start outline-hidden hover:bg-(--notes-row) focus-visible:outline-2 focus-visible:outline-focus"
                 >
                   <ToneMark cls={entry.cls} size="md" />
                   <span className="flex min-w-0 flex-1 flex-col">
