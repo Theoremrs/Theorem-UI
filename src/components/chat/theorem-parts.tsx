@@ -758,6 +758,11 @@ export const Activity: FC<{
   work?: ReactNode
 }> = ({ speaker, work }) => {
   const running = useAuiState((s) => s.message.status?.type === 'running')
+  const reconnecting = useAuiState(
+    (s) =>
+      (s.message.metadata.custom as { theoremReconnecting?: unknown } | undefined)
+        ?.theoremReconnecting === true,
+  )
   const runId = useAuiState((s) => {
     const id = (s.message.metadata.custom as { theoremRunId?: unknown } | undefined)?.theoremRunId
     return typeof id === 'string' ? id : undefined
@@ -831,14 +836,16 @@ export const Activity: FC<{
     const doing = (
       <ThinkingIndicator
         label={
-          awaiting
-            ? 'Waiting for your approval'
-            : ((LIVE_STATUSES.has(status ?? '')
-                ? str(progress.label)
-                : undefined) ??
-              (calling ? callWords(calling.name, 'running') : 'Thinking'))
+          reconnecting
+            ? 'Connection interrupted; reconnecting'
+            : awaiting
+              ? 'Waiting for your approval'
+              : ((LIVE_STATUSES.has(status ?? '')
+                  ? str(progress.label)
+                  : undefined) ??
+                (calling ? callWords(calling.name, 'running') : 'Thinking'))
         }
-        orb={awaiting ? 'breathing' : 'working'}
+        orb={reconnecting || awaiting ? 'breathing' : 'working'}
       />
     )
     notes.push(

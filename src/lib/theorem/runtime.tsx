@@ -28,6 +28,7 @@ import {
   toAssistantMessages,
 } from '@theoremharness/sdk/assistant-ui'
 import type { TheoremChatAdapterOptions } from '@theoremharness/sdk/assistant-ui'
+import { TheoremError } from '@theoremharness/sdk'
 import type { TheoremContextReference } from '@theoremharness/sdk'
 import { QueryClientContext } from '@tanstack/react-query'
 import { createAssistantStream } from 'assistant-stream'
@@ -80,6 +81,7 @@ import { Figures } from '@/components/face/figures'
 import { useKitRequests } from '@/lib/kit/operations'
 import { usePresentRequests } from '@/lib/generative/operations'
 import { useAppRequests } from '@/lib/blocks/app-operations'
+import { usePythonRequests } from '@/lib/python/operations'
 import { useFaceRequests } from '@/lib/face/operations'
 import { useWorkbenchRequests } from '@/lib/workbench/agent/operations'
 import { useSessionNoticeDelivery } from '@/lib/workbench/agent/deliver'
@@ -245,115 +247,364 @@ function contentOf(parts: Map<string, Theorem.StoredPart>) {
   return (message?.content ?? []) as ThreadAssistantMessagePart[]
 }
 
-/** Reopen attempts for a run-event stream that died before a terminal event. */
-const RESUME_ATTEMPTS = 8
-const RESUME_BACKOFF_MS = 250
+/**
+ * Whether an abort only detached the view (thread switch, panel close, unmount).
+ * assistant-ui aborts with `{ detach: true }` when a thread runtime detaches
+ * and `{ detach: false }` when the person explicitly stops the run.
+ */
+export function isDetachedAbort(signal: AbortSignal): boolean {
+  const reason: unknown = signal.reason
+  return (
+    typeof reason === 'object' &&
+    reason !== null &&
+    (reason as { detach?: unknown }).detach === true
+  )
+}
+
+/**
+ * Continuous disconnect budget before a live tail gives up. Resets whenever
+ * durable events arrive again, so brief drops across a long run do not
+ * accumulate against one lifetime counter.
+ */
+const RECONNECT_BUDGET_MS = 180_000
+const RECONNECT_BASE_DELAY_MS = 250
+const RECONNECT_MAX_DELAY_MS = 5_000
+const RECONCILE_TIMEOUT_SECS = 15
+const RECONCILE_MAX_PAGES = 20
 
 type RunStatus = NonNullable<ChatModelRunResult['status']>
 
-function resumeBackoff(attempt: number): Promise<void> {
-  const ms = Math.min(RESUME_BACKOFF_MS * 2 ** attempt, 2000)
-  return new Promise((resolve) => setTimeout(resolve, ms))
+export type TailRunOptions = {
+  /** Continuous disconnect duration before giving up. */
+  budgetMs?: number
+  /** Initial backoff delay between reconnect attempts. */
+  baseDelayMs?: number
+  /** Ceiling on exponential backoff between reconnect attempts. */
+  maxDelayMs?: number
+  /** Starting durable sequence cursor; 0 replays from the start of the run. */
+  afterSeq?: number
+  /** Clock override for deterministic tests. */
+  now?: () => number
+  /** Sleep override for deterministic tests. */
+  sleep?: (ms: number, signal: AbortSignal) => Promise<void>
+}
+
+function sleepWithAbort(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted || ms <= 0) return Promise.resolve()
+  return new Promise((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer)
+      resolve()
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+function reconnectDelayMs(
+  failureCount: number,
+  baseDelayMs: number,
+  maxDelayMs: number,
+  error?: unknown,
+): number {
+  const exponential = Math.min(
+    baseDelayMs * 2 ** Math.min(failureCount, 10),
+    maxDelayMs,
+  )
+  const retryAfter = retryAfterMs(error)
+  if (retryAfter !== undefined) {
+    return Math.min(Math.max(exponential, retryAfter), maxDelayMs)
+  }
+  return exponential
+}
+
+function retryAfterMs(error: unknown): number | undefined {
+  if (!(error instanceof TheoremError)) return undefined
+  const raw = (
+    error as {
+      rawResponse?: {
+        headers?:
+          | { get?: (name: string) => string | null }
+          | Record<string, string | undefined>
+      }
+    }
+  ).rawResponse
+  const headers = raw?.headers
+  if (!headers) return undefined
+  const value =
+    typeof (headers as { get?: unknown }).get === 'function'
+      ? (headers as { get: (name: string) => string | null }).get('retry-after')
+      : Object.entries(headers as Record<string, string | undefined>).find(
+          ([key]) => key.toLowerCase() === 'retry-after',
+        )?.[1]
+  if (!value) return undefined
+  const seconds = Number(value.trim())
+  return Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : undefined
+}
+
+function isRetryableTailError(error: unknown): boolean {
+  if (!(error instanceof TheoremError) || error.statusCode === undefined) {
+    return true
+  }
+  const status = error.statusCode
+  return (
+    status === 408 ||
+    status === 425 ||
+    status === 429 ||
+    status >= 500
+  )
+}
+
+function statusFromSnapshot(
+  snapshotStatus: string,
+  interrupted: boolean,
+): RunStatus {
+  const normalized = snapshotStatus.trim().toLowerCase()
+  if (normalized === 'cancelled' || normalized === 'canceled') {
+    return { type: 'incomplete', reason: 'cancelled' }
+  }
+  if (
+    normalized === 'failed' ||
+    normalized === 'interrupted' ||
+    normalized === 'error' ||
+    interrupted
+  ) {
+    return {
+      type: 'incomplete',
+      reason: 'error',
+      error: describeRunFailure({}),
+    }
+  }
+  return { type: 'complete', reason: 'stop' }
 }
 
 /**
  * Tail a run's durable events to a terminal event, rebuilding message parts as
  * they arrive. A stream that ends or fails before a terminal event is a
- * disconnect, not a completion: the contract resumes it from the last durable
- * sequence, so this reopens the tail as a bounded replay from sequence zero
- * and continues, up to RESUME_ATTEMPTS times. An abort ends silently; the
- * caller settles the run.
+ * disconnect, not a completion: this preserves the partial reply, reconciles
+ * against the server's run snapshot, and reopens from the last applied
+ * sequence with backoff for up to `budgetMs` of continuous disconnection. Any
+ * new durable event resets the disconnect budget. An abort ends silently; the
+ * caller decides whether it was a view detach or an explicit stop.
  */
 export async function* tailRun(
   runId: string,
   abortSignal: AbortSignal,
+  options: TailRunOptions = {},
 ): AsyncGenerator<ChatModelRunResult, void> {
+  const budgetMs = options.budgetMs ?? RECONNECT_BUDGET_MS
+  const baseDelayMs = options.baseDelayMs ?? RECONNECT_BASE_DELAY_MS
+  const maxDelayMs = options.maxDelayMs ?? RECONNECT_MAX_DELAY_MS
+  const now = options.now ?? Date.now
+  const sleep = options.sleep ?? sleepWithAbort
+
   const parts = new Map<string, Theorem.StoredPart>()
   // The saved assistant message's durable id, from the run's own PERSISTED
   // event. Before it arrives the reply has no savable message name: the
   // assistant-ui local id is synthetic, and the retained-passage opener
   // must not be aimed at it.
   let assistantMessageId: string | undefined
-  for (let attempt = 0; ; attempt++) {
-    let interrupted = false
+  let lastSeq = options.afterSeq ?? 0
+  let interrupted = false
+  let reconnecting = false
+  let disconnectedSince: number | undefined
+  let consecutiveFailures = 0
+
+  const stepMetadata = (isReconnecting: boolean) => ({
+    custom: {
+      theoremRunId: runId,
+      theoremCursor: lastSeq,
+      theoremReconnecting: isReconnecting,
+      ...(assistantMessageId ? { theoremMessageId: assistantMessageId } : {}),
+    },
+  })
+
+  const applyEvent = (
+    event: Theorem.RunEvent,
+  ): { yieldStep?: ChatModelRunResult; terminalStatus?: RunStatus } => {
+    if (typeof event.seq === 'number' && event.seq > lastSeq) {
+      lastSeq = event.seq
+    }
+    const wasReconnecting = reconnecting
+    reconnecting = false
+    disconnectedSince = undefined
+    consecutiveFailures = 0
+
+    let yieldStep: ChatModelRunResult | undefined
+    if (event.sourceEventType === 'CHAT.MESSAGE.PART') {
+      const part = event.payload.part as Record<string, unknown> | undefined
+      if (
+        typeof part?.partId === 'string' &&
+        typeof part.type === 'string'
+      ) {
+        parts.set(part.partId, {
+          partId: part.partId,
+          type: part.type,
+          payload: part,
+        })
+        yieldStep = {
+          content: contentOf(parts),
+          metadata: stepMetadata(false),
+        }
+      }
+    }
+    if (event.sourceEventType === 'CHAT.MESSAGE.PERSISTED') {
+      const saved = event.payload as { messageId?: unknown; role?: unknown }
+      if (saved.role === 'assistant' && typeof saved.messageId === 'string') {
+        assistantMessageId = saved.messageId
+        // A metadata step: assistant-ui merges it into the running
+        // message without touching the parts, so the reply gains its
+        // durable name without reflow.
+        yieldStep = {
+          content: contentOf(parts),
+          metadata: stepMetadata(false),
+        }
+      }
+    }
+    if (
+      event.sourceEventType === 'OUTCOME.RECORDED' &&
+      event.payload.interrupted != null
+    ) {
+      interrupted = true
+    }
+    if (TERMINAL_RUN_EVENTS.has(event.sourceEventType)) {
+      const terminalStatus: RunStatus =
+        event.sourceEventType === 'RUN.CANCELLED'
+          ? { type: 'incomplete', reason: 'cancelled' }
+          : event.sourceEventType === 'RUN.FAILED' || interrupted
+            ? {
+                type: 'incomplete',
+                reason: 'error',
+                error: describeRunFailure(event.payload),
+              }
+            : { type: 'complete', reason: 'stop' }
+      return { yieldStep, terminalStatus }
+    }
+    if (!yieldStep && wasReconnecting) {
+      yieldStep = {
+        content: contentOf(parts),
+        metadata: stepMetadata(false),
+      }
+    }
+    return { yieldStep }
+  }
+
+  for (;;) {
     let status: RunStatus | undefined
+    let lastError: unknown
+    let hintedDelayMs: number | undefined
     try {
       const stream = await theorem().chat.runs.events(
-        { runId, after_seq: 0 },
-        { abortSignal },
+        { runId, after_seq: lastSeq },
+        { abortSignal, maxRetries: 0 },
       )
       for await (const event of stream) {
-        if (event.sourceEventType === 'CHAT.MESSAGE.PART') {
-          const part = event.payload.part as Record<string, unknown> | undefined
-          if (
-            typeof part?.partId === 'string' &&
-            typeof part.type === 'string'
-          ) {
-            parts.set(part.partId, {
-              partId: part.partId,
-              type: part.type,
-              payload: part,
-            })
-            yield {
-              content: contentOf(parts),
-              metadata: {
-                custom: {
-                  theoremRunId: runId,
-                  theoremCursor: event.seq,
-                  ...(assistantMessageId ? { theoremMessageId: assistantMessageId } : {}),
-                },
-              },
-            }
-          }
-        }
-        if (event.sourceEventType === 'CHAT.MESSAGE.PERSISTED') {
-          const saved = event.payload as { messageId?: unknown; role?: unknown }
-          if (saved.role === 'assistant' && typeof saved.messageId === 'string') {
-            assistantMessageId = saved.messageId
-            // A metadata step: assistant-ui merges it into the running
-            // message without touching the parts, so the reply gains its
-            // durable name without reflow.
-            yield {
-              content: contentOf(parts),
-              metadata: {
-                custom: { theoremRunId: runId, theoremMessageId: assistantMessageId },
-              },
-            }
-          }
-        }
-        if (
-          event.sourceEventType === 'OUTCOME.RECORDED' &&
-          event.payload.interrupted != null
-        )
-          interrupted = true
-        if (TERMINAL_RUN_EVENTS.has(event.sourceEventType)) {
-          status =
-            event.sourceEventType === 'RUN.CANCELLED'
-              ? { type: 'incomplete', reason: 'cancelled' }
-              : event.sourceEventType === 'RUN.FAILED' || interrupted
-                ? {
-                    type: 'incomplete',
-                    reason: 'error',
-                    error: describeRunFailure(event.payload),
-                  }
-                : { type: 'complete', reason: 'stop' }
-        }
+        const applied = applyEvent(event)
+        if (applied.yieldStep) yield applied.yieldStep
+        if (applied.terminalStatus) status = applied.terminalStatus
       }
     } catch (error) {
       if (abortSignal.aborted) return
-      if (attempt + 1 >= RESUME_ATTEMPTS) throw error
+      if (!isRetryableTailError(error)) throw error
+      lastError = error
+      const hinted = retryAfterMs(error)
+      if (hinted !== undefined) hintedDelayMs = Math.max(hintedDelayMs ?? 0, hinted)
     }
     if (abortSignal.aborted) return
     if (status) {
-      yield { content: contentOf(parts), status }
+      yield {
+        content: contentOf(parts),
+        metadata: stepMetadata(false),
+        status,
+      }
       return
     }
-    if (attempt + 1 >= RESUME_ATTEMPTS) {
+
+    // Reconcile against the server's durable run snapshot before waiting to
+    // reopen the event stream: if the run settled right before or during the
+    // drop (or after a server restart), settle it cleanly here.
+    try {
+      for (let page = 0; page < RECONCILE_MAX_PAGES; page++) {
+        const snapshot = await theorem().chat.runs.get(
+          { runId, after_seq: lastSeq, limit: 200 },
+          { abortSignal, timeoutInSeconds: RECONCILE_TIMEOUT_SECS, maxRetries: 0 },
+        )
+        if (abortSignal.aborted) return
+        if (
+          !snapshot ||
+          typeof snapshot.terminal !== 'boolean' ||
+          !Array.isArray(snapshot.events)
+        ) {
+          break
+        }
+        const beforeSeq = lastSeq
+        for (const event of snapshot.events) {
+          const applied = applyEvent(event)
+          if (applied.yieldStep) yield applied.yieldStep
+          if (applied.terminalStatus) status = applied.terminalStatus
+        }
+        if (status) {
+          yield {
+            content: contentOf(parts),
+            metadata: stepMetadata(false),
+            status,
+          }
+          return
+        }
+        if (snapshot.terminal && !snapshot.hasMore) {
+          yield {
+            content: contentOf(parts),
+            metadata: stepMetadata(false),
+            status: statusFromSnapshot(snapshot.status, interrupted),
+          }
+          return
+        }
+        if (!snapshot.hasMore || lastSeq <= beforeSeq) break
+      }
+    } catch (error) {
+      if (abortSignal.aborted) return
+      if (!isRetryableTailError(error)) throw error
+      lastError = error
+      const hinted = retryAfterMs(error)
+      if (hinted !== undefined) hintedDelayMs = Math.max(hintedDelayMs ?? 0, hinted)
+    }
+    if (abortSignal.aborted) return
+
+    const timestamp = now()
+    disconnectedSince ??= timestamp
+    const elapsedMs = timestamp - disconnectedSince
+    if (elapsedMs >= budgetMs) {
+      if (lastError !== undefined) throw lastError
       throw new Error(
         `Theorem run ${runId} disconnected before a terminal event`,
       )
     }
-    await resumeBackoff(attempt)
+
+    if (!reconnecting) {
+      reconnecting = true
+      yield {
+        content: contentOf(parts),
+        metadata: stepMetadata(true),
+      }
+    }
+
+    const backoff = reconnectDelayMs(
+      consecutiveFailures,
+      baseDelayMs,
+      maxDelayMs,
+      lastError,
+    )
+    const bounded =
+      hintedDelayMs !== undefined
+        ? Math.min(Math.max(backoff, hintedDelayMs), maxDelayMs)
+        : backoff
+    const waitMs = Math.min(bounded, Math.max(0, budgetMs - elapsedMs))
+    consecutiveFailures += 1
+    await sleep(waitMs, abortSignal)
+    if (abortSignal.aborted) return
   }
 }
 
@@ -372,7 +623,7 @@ async function* resumeLiveRun(
     }
   } finally {
     noteLiveRun(threadId, undefined)
-    if (!settled && abortSignal.aborted) {
+    if (!settled && abortSignal.aborted && !isDetachedAbort(abortSignal)) {
       await mutate((headers) =>
         theorem().chat.runs.cancel({
           runId,
@@ -762,6 +1013,8 @@ function useTheoremThreadRuntime() {
   useKitRequests(runtime)
   // The agent checks Apps with the page's compiler; this answers it.
   useAppRequests(runtime)
+  // The agent runs Python in the page's Pyodide; this answers it.
+  usePythonRequests(runtime)
   // The agent drives Theo, its face, through the page; this answers it.
   useFaceRequests(runtime, faceEffort)
   // The agent reads and acts on the workbench; this answers it.

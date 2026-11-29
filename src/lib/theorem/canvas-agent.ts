@@ -9,7 +9,7 @@ import type { RecordReference } from '@/components/crm/reference'
 import { mutate, theorem } from './client'
 import type { Theorem } from './client'
 import type { ObjectEntry } from '@/lib/objects/library'
-import { tailRun } from './runtime'
+import { isDetachedAbort, tailRun } from './runtime'
 
 export type CanvasSource = {
   documentId: string
@@ -249,7 +249,7 @@ export async function* askOnCanvas({
       }
     }
   } finally {
-    if (!settled && signal.aborted)
+    if (!settled && signal.aborted && !isDetachedAbort(signal))
       await mutate((headers) =>
         theorem().chat.runs.cancel({
           runId,
