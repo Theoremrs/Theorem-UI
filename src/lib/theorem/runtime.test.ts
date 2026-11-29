@@ -67,7 +67,17 @@ let titleReadGate: (() => Promise<void>) | undefined
 let titleReads: string[] = []
 /** The event streams the next runs answer with; a run past them answers with `closedRun`. */
 let runEvents: string[] = []
-/** Runs a cancel was asked for. */
+/** Optional custom responses for `/events` (for open streams, errors, or partial drops). */
+let runEventHandlers: Array<
+  (url: URL, signal: AbortSignal) => Response | Promise<Response>
+> = []
+/** Optional responses for `GET /api/chat/v1/runs/:runId` snapshots. */
+let runSnapshotHandlers: Array<
+  (url: URL, runId: string) => Response | Promise<Response>
+> = []
+/** Recorded `/events` requests (runId + after_seq). */
+let eventRequests: Array<{ runId: string; afterSeq: string | null }> = []
+/** Recorded `/cancel` calls by runId. */
 let cancels: string[] = []
 
 function titleSnapshot(threadId: string) {
@@ -184,17 +194,31 @@ const draftingRun = [
 
 async function theoremApi(input: RequestInfo | URL, init?: RequestInit) {
   const request = new Request(input, init)
-  const path = new URL(request.url).pathname
+  const url = new URL(request.url)
+  const path = url.pathname
   if (path.endsWith('/bootstrap'))
     return Response.json({ csrfToken: 'csrf', tenantId: 't' })
-  if (path.endsWith('/cancel') && request.method === 'POST') {
-    cancels.push(path.split('/').at(-2)!)
-    return Response.json({ runId: path.split('/').at(-2), seq: 1 })
-  }
   if (path.endsWith('/events')) {
+    const match = /\/runs\/([^/]+)\/events$/.exec(path)
+    eventRequests.push({
+      runId: match?.[1] ?? '',
+      afterSeq: url.searchParams.get('after_seq'),
+    })
+    const handler = runEventHandlers.shift()
+    if (handler) return handler(url, request.signal)
     return new Response(runEvents.shift() ?? closedRun, {
       headers: { 'content-type': 'text/event-stream' },
     })
+  }
+  if (path.endsWith('/cancel') && request.method === 'POST') {
+    const match = /\/runs\/([^/]+)\/cancel$/.exec(path)
+    cancels.push(match?.[1] ?? '')
+    return Response.json({ runId: match?.[1] ?? '', cancelled: true })
+  }
+  const runSnapshotMatch = /\/api\/chat\/v1\/runs\/([^/]+)$/.exec(path)
+  if (runSnapshotMatch && request.method === 'GET') {
+    const handler = runSnapshotHandlers.shift()
+    if (handler) return handler(url, runSnapshotMatch[1]!)
   }
   if (path.endsWith('/projects/project/uploads') && request.method === 'POST')
     return Response.json({ record: { uploadId: 'upload-1' } }, { status: 201 })
@@ -292,6 +316,10 @@ beforeEach(() => {
   titleReadGate = undefined
   titleReads = []
   runEvents = []
+  runEventHandlers = []
+  runSnapshotHandlers = []
+  eventRequests = []
+  cancels = []
   useWebSearch.setState({ on: false })
   usePlanning.setState({ byThread: {} })
   useToolSelections.setState({ byThread: {} })
@@ -411,30 +439,6 @@ test('a reload reattaches to the run left live', async () => {
   const steps: unknown[] = []
   for await (const step of resume) steps.push(step)
   expect(JSON.stringify(steps)).toContain('Answered')
-})
-
-test('a view going away stops watching a live run; only a stop cancels it', async () => {
-  // assistant-ui's AbortError carries `detach` when its runtime goes away.
-  const abortedWith = (reason: unknown) => {
-    const controller = new AbortController()
-    controller.abort(reason)
-    return controller.signal
-  }
-  for (const [reason, cancelled] of [
-    [Object.assign(new Error('detached'), { detach: true }), []],
-    [Object.assign(new Error('stopped'), { detach: false }), ['run-live']],
-  ] as const) {
-    cancels = []
-    const threadId = `thread-${crypto.randomUUID()}`
-    liveRunId = 'run-live'
-    await createHistoryAdapter(() => threadId).load()
-    const resume = createHistoryAdapter(() => threadId).resume!({
-      ...options(''),
-      abortSignal: abortedWith(reason),
-    })
-    await drain(resume).catch(() => undefined)
-    expect(cancels).toEqual([...cancelled])
-  }
 })
 
 test('tailRun names the durable assistant message only once the run persists it', async () => {
@@ -1151,4 +1155,442 @@ test('a lost thread-creation reply does not claim that the thread was not saved'
     await expect(createThreadListAdapter(() => 'project').initialize('local-chat')).rejects.toBe(failure)
     expect(notify).toHaveBeenCalledWith({ type: 'error', title: 'Could not confirm chat creation', description: 'Network disconnected' })
   } finally { createThread.mockRestore(); notify.mockRestore() }
+})
+
+function openSseStream(firstEvent: Record<string, unknown>) {
+  const encoder = new TextEncoder()
+  return (_url: URL, signal: AbortSignal) =>
+    new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify(firstEvent)}\n\n`))
+          signal.addEventListener(
+            'abort',
+            () => {
+              try {
+                controller.close()
+              } catch {
+                /* already closed */
+              }
+            },
+            { once: true },
+          )
+        },
+      }),
+      { headers: { 'content-type': 'text/event-stream' } },
+    )
+}
+
+function ssePayload(events: Array<Record<string, unknown>>) {
+  return events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join('')
+}
+
+test('detaching a resumed live run does not cancel it, while an explicit stop does', async () => {
+  const firstPart = {
+    seq: 1,
+    sourceEventType: 'CHAT.MESSAGE.PART',
+    payload: { part: { partId: 'p1', type: 'text', text: 'Still working' } },
+  }
+
+  // Case 1: view detach ({ detach: true }) leaves the server run alone.
+  const detachedThread = `thread-detach-${crypto.randomUUID()}`
+  liveRunId = 'run-detach-keep'
+  runEventHandlers = [openSseStream(firstPart)]
+  await createHistoryAdapter(() => detachedThread).load()
+  const detachAbort = new AbortController()
+  const detachedResume = createHistoryAdapter(() => detachedThread).resume?.({
+    ...options(''),
+    abortSignal: detachAbort.signal,
+  })
+  const detachIter = detachedResume![Symbol.asyncIterator]()
+  const firstStep = await detachIter.next()
+  expect(firstStep.value?.content).toMatchObject([{ type: 'text', text: 'Still working' }])
+  detachAbort.abort(Object.assign(new Error('detached'), { name: 'AbortError', detach: true }))
+  expect((await detachIter.next()).done).toBe(true)
+  expect(cancels).toEqual([])
+
+  // Case 2: explicit stop ({ detach: false }) cancels the server run.
+  const stoppedThread = `thread-stop-${crypto.randomUUID()}`
+  liveRunId = 'run-stop-cancel'
+  runEventHandlers = [openSseStream(firstPart)]
+  await createHistoryAdapter(() => stoppedThread).load()
+  const stopAbort = new AbortController()
+  const stoppedResume = createHistoryAdapter(() => stoppedThread).resume?.({
+    ...options(''),
+    abortSignal: stopAbort.signal,
+  })
+  const stopIter = stoppedResume![Symbol.asyncIterator]()
+  await stopIter.next()
+  stopAbort.abort(Object.assign(new Error('stopped'), { name: 'AbortError', detach: false }))
+  expect((await stopIter.next()).done).toBe(true)
+  expect(cancels).toEqual(['run-stop-cancel'])
+})
+
+test('unmounting a thread view mid-run does not cancel the run, and reopening reattaches', async () => {
+  const threadId = `thread-unmount-${crypto.randomUUID()}`
+  const firstPart = {
+    seq: 1,
+    sourceEventType: 'CHAT.MESSAGE.PART',
+    payload: { part: { partId: 'p1', type: 'text', text: 'Streaming before unmount' } },
+  }
+  runEventHandlers = [
+    openSseStream(firstPart),
+    () =>
+      new Response(
+        ssePayload([
+          firstPart,
+          {
+            seq: 2,
+            sourceEventType: 'CHAT.MESSAGE.PART',
+            payload: { part: { partId: 'p1', type: 'text', text: 'Finished after reopen' } },
+          },
+          { seq: 3, sourceEventType: 'RUN.CLOSED', payload: {} },
+        ]),
+        { headers: { 'content-type': 'text/event-stream' } },
+      ),
+  ]
+
+  function Sender() {
+    const aui = useAui()
+    const isRunning = useAuiState((s) => s.thread.isRunning)
+    useEffect(() => {
+      aui.composer.setText('Keep going after unmount')
+      aui.composer.send()
+    }, [aui])
+    return createElement('output', { 'data-running': String(isRunning) })
+  }
+
+  await render(
+    createElement(TheoremRuntimeProvider, {
+      projectId: 'project',
+      threadId,
+      onThreadIdChange: () => {},
+      children: createElement(Sender),
+    }),
+  )
+  await waitFor(() => eventRequests.length === 1)
+  // Unmounting disposes the view; assistant-ui calls detach(), which must NOT cancel.
+  await act(async () => {
+    await cleanup()
+  })
+  expect(cancels).toEqual([])
+
+  // Reopening the thread while the server run is still live reattaches and finishes it.
+  liveRunId = 'run-1'
+  const { repository, resume } = await loaded(threadId)
+  expect(repository.unstable_resume).toBe(true)
+  const steps: ChatModelRunResult[] = []
+  for await (const step of resume) steps.push(step)
+  expect(steps.at(-1)).toMatchObject({
+    content: [{ type: 'text', text: 'Finished after reopen' }],
+    status: { type: 'complete', reason: 'stop' },
+  })
+  expect(cancels).toEqual([])
+})
+
+test('switching threads while a turn is streaming does not cancel the running turn', async () => {
+  const first = `thread-a-${crypto.randomUUID()}`
+  const second = `thread-b-${crypto.randomUUID()}`
+  runEventHandlers = [
+    openSseStream({
+      seq: 1,
+      sourceEventType: 'CHAT.MESSAGE.PART',
+      payload: { part: { partId: 'p1', type: 'text', text: 'Working in thread A' } },
+    }),
+  ]
+
+  let aui: ReturnType<typeof useAui> | undefined
+  let switchTo = (_: string) => {}
+  function View() {
+    aui = useAui()
+    const open = useAuiState((s) => s.threadListItem.remoteId)
+    return createElement('output', { 'data-open': open })
+  }
+  function Chat() {
+    const [open, setOpen] = useState(first)
+    switchTo = setOpen
+    return createElement(TheoremRuntimeProvider, {
+      projectId: 'project',
+      threadId: open,
+      onThreadIdChange: () => {},
+      children: createElement(View),
+    })
+  }
+  const { container } = await render(createElement(Chat))
+  await waitFor(() => container.querySelector('output')?.getAttribute('data-open') === first)
+  await act(async () => {
+    aui!.composer.setText('Long task in thread A')
+    aui!.composer.send()
+  })
+  await waitFor(() => eventRequests.length === 1)
+
+  await act(async () => switchTo(second))
+  await waitFor(() => container.querySelector('output')?.getAttribute('data-open') === second)
+  expect(cancels).toEqual([])
+})
+
+test('tailRun resumes from the last applied sequence, signals reconnecting, and preserves partial content', async () => {
+  runEventHandlers = [
+    () =>
+      new Response(
+        ssePayload([
+          {
+            seq: 1,
+            sourceEventType: 'CHAT.MESSAGE.PART',
+            payload: { part: { partId: 'p1', type: 'text', text: 'Part one' } },
+          },
+        ]),
+        { headers: { 'content-type': 'text/event-stream' } },
+      ),
+    () =>
+      new Response(
+        ssePayload([
+          {
+            seq: 2,
+            sourceEventType: 'CHAT.MESSAGE.PART',
+            payload: { part: { partId: 'p2', type: 'text', text: 'Part two' } },
+          },
+          { seq: 3, sourceEventType: 'RUN.CLOSED', payload: {} },
+        ]),
+        { headers: { 'content-type': 'text/event-stream' } },
+      ),
+  ]
+  runSnapshotHandlers = [
+    () =>
+      Response.json({
+        schema: 'theorem.chat.run-snapshot/v1',
+        runId: 'run-cursor',
+        threadId: 'thread-1',
+        status: 'running',
+        terminal: false,
+        actor: 'agent',
+        events: [],
+        nextAfterSeq: 1,
+        hasMore: false,
+        undeliveredMessages: [],
+      }),
+  ]
+
+  let clock = 1_000
+  const waits: number[] = []
+  const steps: ChatModelRunResult[] = []
+  for await (const step of tailRun('run-cursor', new AbortController().signal, {
+    budgetMs: 60_000,
+    baseDelayMs: 250,
+    maxDelayMs: 5_000,
+    now: () => clock,
+    sleep: async (ms) => {
+      waits.push(ms)
+      clock += ms
+    },
+  })) {
+    steps.push(step)
+  }
+
+  expect(eventRequests).toEqual([
+    { runId: 'run-cursor', afterSeq: '0' },
+    { runId: 'run-cursor', afterSeq: '1' },
+  ])
+  expect(waits).toEqual([250])
+  const reconnectingStep = steps.find(
+    (step) => (step.metadata?.custom as { theoremReconnecting?: boolean } | undefined)?.theoremReconnecting === true,
+  )
+  expect(reconnectingStep).toBeDefined()
+  expect(reconnectingStep?.content).toMatchObject([{ type: 'text', text: 'Part one' }])
+  expect(reconnectingStep?.metadata?.custom).toMatchObject({
+    theoremRunId: 'run-cursor',
+    theoremCursor: 1,
+    theoremReconnecting: true,
+  })
+  expect(steps.at(-1)).toMatchObject({
+    content: [
+      { type: 'text', text: 'Part one' },
+      { type: 'text', text: 'Part two' },
+    ],
+    metadata: {
+      custom: {
+        theoremRunId: 'run-cursor',
+        theoremCursor: 3,
+        theoremReconnecting: false,
+      },
+    },
+    status: { type: 'complete', reason: 'stop' },
+  })
+})
+
+test('tailRun resets its disconnect budget whenever new durable events arrive', async () => {
+  // Five separate drops across a long run; each wait (300ms) is under the
+  // 500ms budget, while the total disconnected time (1500ms) exceeds it.
+  runEventHandlers = [
+    ...[1, 2, 3, 4, 5].map(
+      (seq) => () =>
+        new Response(
+          ssePayload([
+            {
+              seq,
+              sourceEventType: 'CHAT.MESSAGE.PART',
+              payload: { part: { partId: `p${seq}`, type: 'text', text: `Chunk ${seq}` } },
+            },
+          ]),
+          { headers: { 'content-type': 'text/event-stream' } },
+        ),
+    ),
+    () =>
+      new Response(
+        ssePayload([{ seq: 6, sourceEventType: 'RUN.CLOSED', payload: {} }]),
+        { headers: { 'content-type': 'text/event-stream' } },
+      ),
+  ]
+  runSnapshotHandlers = Array.from({ length: 5 }, (_, index) => () =>
+    Response.json({
+      schema: 'theorem.chat.run-snapshot/v1',
+      runId: 'run-long',
+      threadId: 'thread-1',
+      status: 'running',
+      terminal: false,
+      actor: 'agent',
+      events: [],
+      nextAfterSeq: index + 1,
+      hasMore: false,
+      undeliveredMessages: [],
+    }),
+  )
+
+  let clock = 0
+  const steps: ChatModelRunResult[] = []
+  for await (const step of tailRun('run-long', new AbortController().signal, {
+    budgetMs: 500,
+    baseDelayMs: 300,
+    maxDelayMs: 300,
+    now: () => clock,
+    sleep: async (ms) => {
+      clock += ms
+    },
+  })) {
+    steps.push(step)
+  }
+
+  expect(clock).toBe(1500)
+  expect(eventRequests.map((request) => request.afterSeq)).toEqual([
+    '0',
+    '1',
+    '2',
+    '3',
+    '4',
+    '5',
+  ])
+  expect(steps.at(-1)?.status).toEqual({ type: 'complete', reason: 'stop' })
+})
+
+test('tailRun reconciles a run settled as interrupted after a server restart', async () => {
+  runEventHandlers = [
+    () =>
+      new Response(
+        ssePayload([
+          {
+            seq: 1,
+            sourceEventType: 'CHAT.MESSAGE.PART',
+            payload: { part: { partId: 'p1', type: 'text', text: 'Partial before restart' } },
+          },
+        ]),
+        { headers: { 'content-type': 'text/event-stream' } },
+      ),
+  ]
+  runSnapshotHandlers = [
+    () =>
+      Response.json({
+        schema: 'theorem.chat.run-snapshot/v1',
+        runId: 'run-interrupted',
+        threadId: 'thread-1',
+        status: 'closed',
+        terminal: true,
+        actor: 'agent',
+        events: [
+          {
+            seq: 2,
+            sourceEventType: 'OUTCOME.RECORDED',
+            payload: { interrupted: { resume_required: true } },
+          },
+          {
+            seq: 3,
+            sourceEventType: 'RUN.CLOSED',
+            payload: { message: 'The server restarted while this reply was running.' },
+          },
+        ],
+        nextAfterSeq: 3,
+        hasMore: false,
+        undeliveredMessages: [],
+      }),
+  ]
+
+  const steps: ChatModelRunResult[] = []
+  for await (const step of tailRun('run-interrupted', new AbortController().signal, {
+    budgetMs: 60_000,
+  })) {
+    steps.push(step)
+  }
+
+  // Settled immediately from snapshot without reopening /events.
+  expect(eventRequests).toHaveLength(1)
+  expect(steps.at(-1)).toMatchObject({
+    content: [{ type: 'text', text: 'Partial before restart' }],
+    status: {
+      type: 'incomplete',
+      reason: 'error',
+      error: 'The server restarted while this reply was running.',
+    },
+  })
+})
+
+test('tailRun exhausts its time budget on continuous 503 store_not_ready and fails fast on 401', async () => {
+  // Continuous 503 with Retry-After honors the time budget and fails once elapsed.
+  runEventHandlers = [
+    () =>
+      Response.json(
+        { code: 'store_unavailable', detail: 'store_not_ready' },
+        { status: 503, headers: { 'retry-after': '5' } },
+      ),
+    () =>
+      Response.json(
+        { code: 'store_unavailable', detail: 'store_not_ready' },
+        { status: 503, headers: { 'retry-after': '5' } },
+      ),
+  ]
+  runSnapshotHandlers = [
+    () => Response.json({ code: 'store_unavailable', detail: 'store_not_ready' }, { status: 503 }),
+    () => Response.json({ code: 'store_unavailable', detail: 'store_not_ready' }, { status: 503 }),
+  ]
+
+  let clock = 0
+  const waits: number[] = []
+  await expect(
+    drain(
+      tailRun('run-unavailable', new AbortController().signal, {
+        budgetMs: 4_000,
+        baseDelayMs: 250,
+        maxDelayMs: 5_000,
+        now: () => clock,
+        sleep: async (ms) => {
+          waits.push(ms)
+          clock += ms
+        },
+      }),
+    ),
+  ).rejects.toThrow()
+  expect(waits).toEqual([4_000])
+
+  // Non-retryable 401 fails immediately with zero waits.
+  runEventHandlers = [() => Response.json({ code: 'authentication_required' }, { status: 401 })]
+  const authWaits: number[] = []
+  await expect(
+    drain(
+      tailRun('run-unauth', new AbortController().signal, {
+        budgetMs: 60_000,
+        sleep: async (ms) => {
+          authWaits.push(ms)
+        },
+      }),
+    ),
+  ).rejects.toThrow()
+  expect(authWaits).toEqual([])
 })

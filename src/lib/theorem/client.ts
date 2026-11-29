@@ -209,6 +209,12 @@ function explainStorageCapacity(
   detail: string | undefined,
 ): string | undefined {
   if (
+    (code === 'chat_store_unavailable' || code === 'store_unavailable') &&
+    detail === 'store_not_ready'
+  ) {
+    return 'Theorem is starting up after a restart. Try again in a moment.'
+  }
+  if (
     code === 'chat_store_error' &&
     detail?.startsWith('tenant_memory_quota_exceeded:')
   ) {
