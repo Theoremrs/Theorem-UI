@@ -2755,10 +2755,20 @@
       "delivery_gate": "Gate 5",
       "procedure": "Evaluate two provider configurations from one fixed snapshot.",
       "required_observations": "Verify candidate isolation, recorded differences, and unchanged source-agent memory.",
-      "status": "not_run",
-      "blocker": "Needs a live stack; covered by backend tests and the Agents dialog, not run live.",
-      "evidence": [],
-      "progress": "Gate 5: a second, materially different provider (theorem.lexical beside rustyred.embedded) declares its capabilities. An evaluation copies the agent's memories into one fixed snapshot, runs each candidate in its own isolated store, records the differences and the snapshot hash, and checks the source agent's memory and the organization revision are unchanged. The Agents dialog runs it and shows recall and time per candidate."
+      "status": "pass",
+      "evidence": [
+        {
+          "environment": "Signed-in Theorem Agents dialog and native evaluation owner with a durable test memory",
+          "browser": "Chromium 156",
+          "observed": [
+            "Embedded and lexical configurations evaluated the same snapshot and both retrieved the expected memory.",
+            "Repeating the evaluation in reverse candidate order retained the snapshot hash and differences. Each candidate kept exactly one additional probe in its own copy.",
+            "Reading the source agent again returned the same memories and organization revision.",
+            "The signed-in Agents dialog displayed both providers from the same snapshot and reported that the source was unchanged."
+          ],
+          "result": "pass"
+        }
+      ]
     }
   ],
   "execution_record": {

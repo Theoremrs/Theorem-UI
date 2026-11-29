@@ -658,3 +658,12 @@ The expanded Ratatui Activity showed both native runs as working and the Herdr
 row as running by its own report. The generic thread row seen before Activity
 learned it was a side chat stayed in the arrangement as unlisted. UAE-AC-02
 passed for simultaneous visibility and source attribution.
+
+## 23. Live knowledge provider evaluation
+
+The signed-in native memory owner stored a test decision. Embedded and lexical
+candidates both retrieved it from the same hashed snapshot. Reversing candidate
+order preserved the hash and the reported provider and retrieval differences.
+Each candidate learned one probe in its own copy. The source memory listing
+and organization record read back unchanged. The Agents dialog showed both
+candidate results for the same snapshot. UAE-AC-24 passed.
