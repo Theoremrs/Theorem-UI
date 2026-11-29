@@ -114,10 +114,13 @@ const made = await inPage(
     const typeId = declared.object_type.object_type_id
     const relations = new Set(from.fields.filter((f) => f.field_type.kind === 'relation').map((f) => f.key))
     const found = await api.findRecords(from.object_type_id, { limit: 200 })
+    // Titled for the run, so a search for one finds only this run's.
+    const titleKey = from.label_identifier_field || 'name'
     for (const row of found.rows) {
       const values = Object.fromEntries(
         Object.entries(row.values).filter(([key]) => key !== 'id' && !relations.has(key)),
       )
+      values[titleKey] = `${values[titleKey] ?? 'Untitled'} ${stamp}`
       await api.createRecord(typeId, values)
     }
     return { plural: declared.object_type.label_plural, objects: found.rows.length }
@@ -177,6 +180,23 @@ const second = await open('/notes', { account: OTHER_ACCOUNT })
 const b = second.page
 await b.getByRole('button', { name: 'Manage object types' }).waitFor({ timeout: SETTLE })
 log('cleared what earlier runs left there:', JSON.stringify(await clearRuns(b)))
+// Before runs carried their own class, they imported SOURCE itself there.
+const legacy = await inPage(
+  b,
+  async (api, source) => {
+    const old = new RegExp(`^${source}( \\(imported.*\\))?$`)
+    const { objectTypes } = await api.readDataModel(false)
+    const left = objectTypes.filter((t) => old.test(t.label_plural))
+    for (const type of left) {
+      const found = await api.findRecords(type.object_type_id, { limit: 200 })
+      for (const row of found.rows) await api.deleteRecord(type.object_type_id, row.id)
+      await api.retireObjectType(type.object_type_id)
+    }
+    return left.map((t) => t.label_plural)
+  },
+  SOURCE,
+)
+if (legacy.length) log('and what older runs imported there:', JSON.stringify(legacy))
 const theirs = await model(b)
 check(
   "the second workspace lists none of the first's classes",
@@ -209,7 +229,7 @@ check(
   !!reach.listed.error || reach.listed.count === 0,
 )
 check("the first workspace's object cannot be changed there", reach.changed !== 'written')
-const title = Object.values(aRecord.values).find((v) => typeof v === 'string' && v.trim())
+const title = Object.values(aRecord.values).find((v) => typeof v === 'string' && v.includes(STAMP))
 const seen = await inPage(
   b,
   async (api, { id, title, classes }) => {
