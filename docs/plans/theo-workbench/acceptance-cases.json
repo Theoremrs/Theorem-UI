@@ -2270,7 +2270,7 @@
       "procedure": "Close and reopen a running side-chat view and a terminal view after more output occurs.",
       "required_observations": "Verify work continued. Separately Stop and verify acknowledgment, affected child scope, and final outcome.",
       "status": "not_run",
-      "blocker": "The Stop receipt lacks an explicit delegated-child scope and affected run IDs. Post-detach output still needs verification in the reopened panes.",
+      "blocker": "The Stop receipt lacks an explicit delegated-child scope and affected run IDs.",
       "evidence": [
         {
           "environment": "Signed-in Theorem workbench, durable conversation owner and local streaming test model",
@@ -2278,6 +2278,8 @@
           "observed": [
             "The native Ratatui close control left the side chat's server run active and sent no cancel request.",
             "The chooser reopened the saved side chat, displaying the original turn without sending another message.",
+            "A second side chat produced and saved its response while the pane was closed. Reopen showed the new output in the original thread.",
+            "A live Herdr PTY produced output while its Activity drawer was closed. Reopen painted it under the same terminal ID and binding epoch.",
             "The separate Stop control returned the same run ID in its receipt, and the run journal reported cancelled."
           ],
           "result": "partial"
@@ -2454,9 +2456,22 @@
       "delivery_gate": "Gate 1",
       "procedure": "Disconnect the observation channel while the host continues.",
       "required_observations": "Mark the display stale, recover current state, and keep stopped/completed/unknown outcomes accurate.",
-      "status": "not_run",
-      "blocker": "Needs a live host and the Gate 1 activity projection; no deployed host on the cloud runner.",
-      "evidence": []
+      "status": "pass",
+      "evidence": [
+        {
+          "environment": "Signed-in product browser, native IDE host and Herdr Core 0.1.17",
+          "browser": "Chromium 156",
+          "procedure": "Abort the browser's workspace live request and hold only that route offline. Read the terminal through a second signed-in context and let the original stream reconnect.",
+          "observed": [
+            "Activity reported that it was reconnecting and its listing could be out of date.",
+            "The same terminal and epoch produced output while the browser could not see it. Reconnecting recovered that output without launching a terminal.",
+            "When the host dropped the test session from its inventory during a second outage, Activity kept the selected pane and disclosed a lost terminal with an unknown outcome.",
+            "In the separate workbench end test, an owner-reported exit appeared as ended and started no replacement."
+          ],
+          "result": "pass",
+          "evidence_tier": "signed-in browser with live terminal owner"
+        }
+      ]
     },
     {
       "id": "UAE-AC-12",

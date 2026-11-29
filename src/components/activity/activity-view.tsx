@@ -207,6 +207,7 @@ function useOpenWork(projectId: string, source: ActivitySource | undefined) {
 
 function useDrawerWorkbench(
   entry: ActivityEntry | undefined,
+  listed: boolean,
   source: ActivitySource | undefined,
   setHost: ((element: HTMLDivElement | null, shown: boolean) => void) | undefined,
   attempt: number,
@@ -227,16 +228,21 @@ function useDrawerWorkbench(
     revealed?.attempt === attempt
       ? revealed
       : undefined
+  // A terminal already held by the workbench can still report its ending
+  // after the listing drops it. An unlisted row cannot start a new reveal.
+  const showing = Boolean(entry && (listed || (terminal && outcome?.shown)))
   useLayoutEffect(() => {
-    if (!id || !setHost) return
+    if (!showing || !id || !setHost) return
     setHost(ref.current, outcome?.shown === true)
     return () => setHost(null, false)
-  }, [id, key, outcome?.shown, setHost])
+  }, [id, key, outcome?.shown, setHost, showing])
   useEffect(() => {
     if (!id || !key || !source) {
       setRevealed(undefined)
       return
     }
+    if (!listed || outcome) return
+    setRevealed(undefined)
     const request = new AbortController()
     const reveal = terminal ? source.revealTerminal : source.revealSideChat
     void Promise.resolve(reveal?.(id, request.signal)).then(
@@ -250,9 +256,10 @@ function useDrawerWorkbench(
       },
     )
     return () => request.abort()
-  }, [attempt, id, key, source, terminal])
+  }, [attempt, id, key, listed, outcome, source, terminal])
   return {
-    work: entry && (
+    showing,
+    work: showing && (
       <div
         ref={ref}
         inert={!outcome?.shown}
@@ -489,6 +496,7 @@ export function ActivityView({
   const openWork = (entry: ActivityEntry) => {
     if (!workbenchHost || !canShowWork(entry, projectId))
       return revealWork(entry)
+    if (arranged?.items[entry.key]?.listed === false) return
     if (view.selected === entry.key)
       setRevealAttempt((attempt) => attempt + 1)
     view.select(entry.key)
@@ -532,20 +540,23 @@ export function ActivityView({
   const selectedIndex = items.findIndex((i) => i.entry.key === view.selected)
   const selected = selectedIndex >= 0 ? items[selectedIndex] : undefined
   const entry = selected?.entry
-  const showWorkbench =
+  const workspaceEntry =
     view.open &&
     entry &&
-    selected?.listed &&
     workbenchHost &&
     canShowWork(entry, projectId)
-  const preview =
-    view.open && !showWorkbench && entry ? workbenchPreview?.(entry) : undefined
+      ? entry
+      : undefined
   const workbench = useDrawerWorkbench(
-    showWorkbench ? entry : undefined,
+    workspaceEntry,
+    selected?.listed === true,
     source,
     workbenchHost,
     revealAttempt,
   )
+  const showWorkbench = workbench.showing
+  const preview =
+    view.open && !showWorkbench && entry ? workbenchPreview?.(entry) : undefined
   const conversation = useConversationWork(entry, view.open && !showWorkbench && !preview)
   const work = showWorkbench ? workbench.work : preview || conversation.work
   const workMessage = showWorkbench ? workbench.message : conversation.message

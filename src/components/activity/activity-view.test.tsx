@@ -242,6 +242,30 @@ test('the drawer shows the workspace only after its owner reveals the selected s
   }
 })
 
+test('a selected terminal keeps its revealed pane when the owner stops listing it', async () => {
+  const visible: boolean[] = []
+  const owner = {
+    terminals: async () => [
+      { workspace: 'p', session: 'shell-a', label: 'Shell', state: 'running' },
+    ],
+    revealTerminal: async () => true,
+  }
+  const reveal = spyOn(owner, 'revealTerminal')
+  const unregister = registerActivitySource('p', owner)
+  try {
+    const { container } = await mount([], (_, shown) => visible.push(shown))
+    act(() => useActivityView.getState().openView({ select: 'terminal:p/shell-a' }))
+    await waitFor(() => visible.at(-1))
+    await act(async () => useActivityView.getState().sync([], 'p', new Set(['terminal'])))
+
+    expect(row(container, 'terminal:p/shell-a')?.getAttribute('aria-pressed')).toBe('true')
+    expect(visible.at(-1)).toBe(true)
+    expect(reveal).toHaveBeenCalledTimes(1)
+  } finally {
+    act(unregister)
+  }
+})
+
 test('a late response from the previous Open work request cannot reveal the workbench', async () => {
   let resolveFirst: (opened: boolean) => void = () => {}
   const first = new Promise<boolean>((resolve) => {

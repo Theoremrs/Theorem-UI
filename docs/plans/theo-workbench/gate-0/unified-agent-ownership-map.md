@@ -597,5 +597,19 @@ The signed-in browser used the close control, verified the server run
 remained active without a cancel request, and reopened the original
 thread through Reopen without sending another turn. Explicit Stop then
 returned a receipt naming the same run, whose durable state became
-cancelled. The child cancellation scope and post-detach output are
-still required to complete UAE-AC-04.
+cancelled. A second side chat saved new output after its view detached
+and showed it on reopen. A live Herdr process also produced output
+after its drawer closed. Its reopened pane painted that output under
+the same terminal ID and binding epoch. The child cancellation scope
+and affected IDs remain required for UAE-AC-04.
+
+## 20. Live terminal observation
+
+The signed-in browser's workspace live request was interrupted while
+the Herdr process and the terminal owner's read endpoints kept working.
+Activity marked its listing as reconnecting. The same terminal binding
+produced output during the fault, and the drawer recovered that output
+after reconnecting. On a second fault, the host stopped listing the
+test terminal. The drawer now keeps the already-revealed pane selected,
+so it can report the terminal's loss without inventing an exit status
+or attaching a replacement. This passes UAE-AC-11.
