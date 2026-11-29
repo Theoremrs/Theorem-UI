@@ -1,5 +1,5 @@
 // SOURCING: after Craft web's collection field editor (Mobbin ebf78810-7a01-4f15-a3af-3051010ed5cd: Add Field with a name and type, Hide and Order Fields, Edit Field) and Capacities' object type settings (icon, colour, properties); FieldDialog (records/field-form, the register's own field form) for adding and editing a property; field-form Segmented for the advanced choices; schema-edit newObjectType and toInput, the CRM's contextPolicy (crm/model) for whether Theorem may read a class's objects, as the CRM table sets it, and evolution.ts for what a change would do to existing objects; useAskTheorem (index/navigation) for describing a class in words, which reaches the same declareSchema through the agent
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Icon } from '@/components/icons'
 import { CONTEXT_EXTENSION, contextPolicy } from '@/components/crm/model'
@@ -195,6 +195,12 @@ export function ClassEditor({
   onCreated?: (id: string) => void
 }) {
   const { registry, model } = useClassRegistry()
+  const { refetch } = model
+  // Opening a class reads it again: a change declared elsewhere since the
+  // register was last read is the base, not a conflict found at save.
+  useEffect(() => {
+    if (classKey !== 'new') void refetch()
+  }, [classKey, refetch])
   const tenant = model.data?.objectTypes[0]?.tenant_id
   const type =
     classKey === 'new' ? undefined : registry.byId.get(classKey)?.type
