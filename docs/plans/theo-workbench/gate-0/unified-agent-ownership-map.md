@@ -705,3 +705,14 @@ named exactly the two target runs and replayed unchanged for the same key.
 Their journals reported cancelled and the unrelated run remained active.
 The singleton signed-in request also passed. With the earlier live detach
 and reopen checks, this completes UAE-AC-04.
+
+The rebuilt stack also preserved a completed run and its transcript after a
+fresh OpenID sign-in to the same account. The two-browser Herdr rerun confirmed
+exact terminal input routing, selection and copy, human takeover, hand-back,
+and host claim release after Stop. It kept the same terminal process alive.
+
+On the native build, five focused Rust checks passed, including the active
+delegation, the fresh credential, and Stop during an active provider call
+or a keepalive-only stream. The separate late research usage check failed
+before its second provider request and before its Stop command. Two test
+binaries built before the change reproduced that same failure.
