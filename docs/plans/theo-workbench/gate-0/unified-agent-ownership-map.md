@@ -614,3 +614,18 @@ after reconnecting. On a second fault, the host stopped listing the
 test terminal. The drawer now keeps the already-revealed pane selected,
 so it can report the terminal's loss without inventing an exit status
 or attaching a replacement. This passes UAE-AC-11.
+
+In the isolated live IDE-host restart, the first build detached the
+selected terminal as though the workspace had changed. Reattach was then
+fenced by an old detach that raced the new binding. A same-account,
+same-workspace Herdr pane now reattaches by its exact saved session ID
+after an environment epoch change. It drops its old input claim and
+waits for the owner to admit the new binding. The browser showed the
+next epoch and a new shell command returned the original PID and a
+variable set before the restart. The replacement assertion and other
+providers remain open in UAE-AC-12.
+
+The two-browser host claim checks also passed on the updated stack.
+Exact input routing, clipboard selection, human takeover, hand-back,
+and claim release on cancellation were verified again with disposable
+Herdr sessions and signed-in native runs.

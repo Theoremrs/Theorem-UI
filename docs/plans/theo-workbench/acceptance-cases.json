@@ -2489,8 +2489,18 @@
       "procedure": "Refresh a client, then separately restart an execution host.",
       "required_observations": "Demonstrate which resources reconnect, which resume through supported checkpoints, and which ended. Restored panes never masquerade as resumed runs.",
       "status": "not_run",
-      "blocker": "Needs a live host restart fault and per-provider continuation capability records, which are not enumerated yet.",
-      "evidence": []
+      "blocker": "The pinned Herdr build did not produce the kept-terminal replacement in the end/replacement test. Continuation evidence for checkpoint-backed providers remains open.",
+      "evidence": [
+        {
+          "environment": "Signed-in product browser and isolated IDE host backed by Herdr Core 0.1.17",
+          "observed": [
+            "The browser disclosed the connection gap when the IDE host process stopped. Herdr kept the shell running.",
+            "The restarted host adopted the same terminal ID. The drawer reattached at the next epoch, and a new command returned the original PID and a retained shell variable.",
+            "A separately ended Herdr process was shown ended and did not silently start a replacement."
+          ],
+          "result": "partial"
+        }
+      ]
     },
     {
       "id": "UAE-AC-13",
@@ -2637,7 +2647,7 @@
       "procedure": "Narrow and widen the container; expand the composer; use keyboard, screen reader semantics, touch, and reduced motion.",
       "required_observations": "Preserve arrangement, usable input, readable state, and equivalent actions.",
       "status": "not_run",
-      "blocker": "No real browser layout, touch, reduced motion or screen reader pass yet: this machine cannot download a browser, so the design-feedback capture of the four agent-activity stories has not run.",
+      "blocker": "The signed-in narrow layout, reduced-motion behavior, and screen-reader journey still need verification.",
       "evidence": [],
       "progress": "Gate 2: placement follows the measured container (a right drawer shows at the bottom below 720px without overwriting the saved choice), the view ends above the measured composer, every state is named in text, every double-click has an Open work button, the resize edge steps with the arrow keys, and Escape closes only from the view's own chrome. Covered by arrangement.test.ts and activity-view.test.tsx in happy-dom."
     },

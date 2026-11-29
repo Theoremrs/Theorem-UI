@@ -1134,13 +1134,11 @@ impl Model {
         if workspace != self.workspace.workspace || session.is_empty() {
             return false;
         }
-        let opened = self.open_target(OpenTarget::Terminal {
+        self.reveal_work(OpenTarget::Terminal {
             workspace,
             session,
             backend,
-        });
-        self.settle();
-        opened
+        })
     }
 
     /// Reveal a side chat already known by the project's conversation owner.
@@ -1153,11 +1151,18 @@ impl Model {
         if project.is_empty() || conversation.is_empty() || reopen.as_deref() == Some("") {
             return false;
         }
-        let opened = self.open_target(OpenTarget::SideChat {
+        self.reveal_work(OpenTarget::SideChat {
             project,
             conversation,
             reopen,
-        });
+        })
+    }
+
+    fn reveal_work(&mut self, target: OpenTarget) -> bool {
+        let opened = self.open_target(target);
+        if opened && let Some(panel) = self.focus_owner() {
+            self.rest_picker_for_focus(&panel);
+        }
         self.settle();
         opened
     }
@@ -1583,6 +1588,15 @@ impl Model {
             }
         } else {
             self.before_picker = Some(owner);
+        }
+    }
+
+    /// A direct reveal or click gives the newly selected pane the keyboard.
+    /// Automatic focus changes from loading default panels leave the picker alone.
+    fn rest_picker_for_focus(&mut self, panel: &PanelInstanceId) {
+        if self.picker.holds_keys() && !self.is_picker_panel(panel) {
+            self.picker
+                .update(PickerMsg::Rest, &self.registry, &self.caps, &self.pinned);
         }
     }
 
@@ -2228,6 +2242,7 @@ impl Model {
         match hit {
             Hit::TabClose { panel, .. } => self.close_panel(&PanelInstanceId::new(panel.0), false),
             Hit::Tab { panel, .. } => {
+                self.rest_picker_for_focus(&PanelInstanceId::new(panel.0.clone()));
                 let r = self.dock.focus_panel(&panel);
                 self.dock_result(r);
                 vec![]
@@ -2242,7 +2257,10 @@ impl Model {
                 self.dock_result(r);
                 self.capture = self.active_of(group);
                 match self.capture.clone() {
-                    Some(id) => self.pointer_to(&id, p),
+                    Some(id) => {
+                        self.rest_picker_for_focus(&id);
+                        self.pointer_to(&id, p)
+                    }
                     None => vec![],
                 }
             }

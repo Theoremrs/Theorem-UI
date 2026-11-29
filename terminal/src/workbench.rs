@@ -2536,6 +2536,21 @@ mod tests {
     }
 
     #[test]
+    fn revealing_a_terminal_returns_the_keyboard_from_the_tool_picker() {
+        let mut core = ide_core();
+        core.focus("picker.open");
+        assert!(core.model.focus().modal);
+
+        assert!(core.model.reveal_terminal(
+            "w".into(),
+            "terminal".into(),
+            theorem_workbench_core::effect::TerminalBackend::Herdr,
+        ));
+        assert_eq!(focused_kind(&core).as_deref(), Some("shell"));
+        assert!(!core.model.focus().modal, "the picker must release the keys");
+    }
+
+    #[test]
     fn reveal_side_chat_requests_only_one_reopen_for_the_stored_thread() {
         use theorem_workbench_core::EffectBody;
         let mut core = ide_core();
