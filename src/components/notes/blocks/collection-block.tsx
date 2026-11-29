@@ -1,4 +1,4 @@
-// SOURCING: the shared context menu (objects/record-context-menu over context-actions) for a record's right-click and menu key, at the record's identity and the values shown; TanStack Table v9 through the app's kit hook (components/data-table/table-hook: headless rows keyed by record id), ui/table for the rows, records/fields FieldDisplay and FieldEditorPopover with useUpdateRecord for a cell's edit (as the inspector's properties), ObjectBoard (dnd-kit, a card moved is the record's own update) and the library's ObjectCard for Gallery, one scope read through useScope as the library reads it. Design amendment 1.2 §4: a block holds a reference to a scope and how to show it, never a copy of the objects.
+// SOURCING: the shared context menu (objects/record-context-menu over context-actions) for a record's right-click and menu key, at the record's identity and the values shown; TanStack Table v9 through the app's kit hook (components/data-table/table-hook: headless rows keyed by record id), ui/table for the rows, records/fields FieldDisplay and FieldEditorPopover with useUpdateRecord for a cell's edit (as the inspector's properties), ObjectBoard (dnd-kit, a card moved is the record's own update) and the library's ObjectCard for Gallery, one scope read through useScope as the library reads it. Design amendment 1.2 §4: a block holds a reference to a scope and how to show it, never a copy of the objects. The one copy is a pinned block's snapshot, which §4 asks for so a revision of the page does not show today's results as its own: it holds the rows shown when pinned, with only the fields the block shows, kept in the block's settings and drawn by the same table and gallery, read-only. Pinning is hand-rolled; nothing in the stack snapshots a scoped read into a Markdown fence.
 import { useMemo, useState } from 'react'
 import {
   createAppColumnHelper,
@@ -16,7 +16,7 @@ import {
   FieldEditorPopover,
   isEditable,
 } from '@/components/records/fields'
-import type { FieldSpec } from '@/components/records/contract'
+import type { FieldSpec, RecordRow } from '@/components/records/contract'
 import { displayHint } from '@/components/records/model'
 import { useCreateRecord, useUpdateRecord } from '@/components/records/queries'
 import {
@@ -48,9 +48,93 @@ type Model = Parameters<typeof FieldDisplay>[0]['model']
 /** The first gallery cards shown; the rest a press away. */
 const GALLERY_STEP = 12
 
+/** One row of a pinned block, as it was shown when the block was pinned. */
+type PinnedRow = {
+  ref: string
+  /** The row's class id, which draws its icon and fields. */
+  cls: string
+  title: string
+  documentId?: string
+  record?: RecordRow
+}
+
 /**
- * A live view of a class or a collection inside a page. Its view is a
- * setting of the block; changing it changes nothing about the objects.
+ * What a pinned block shows: the rows it held when it was pinned, so a page
+ * revision never shows today's results as its own. Each row keeps its
+ * object's identity and opens the object as it is now.
+ */
+type Pinned = { at: string; total?: number; rows: PinnedRow[] }
+
+type Mode = 'live' | 'pinned'
+
+function readPinned(value: unknown): Pinned | undefined {
+  if (typeof value !== 'object' || value === null) return undefined
+  const { at, total, rows } = value as Record<string, unknown>
+  if (typeof at !== 'string' || !Array.isArray(rows)) return undefined
+  return {
+    at,
+    total: typeof total === 'number' ? total : undefined,
+    rows: rows.filter(
+      (row): row is PinnedRow =>
+        typeof row === 'object' &&
+        row !== null &&
+        typeof (row as PinnedRow).ref === 'string' &&
+        typeof (row as PinnedRow).cls === 'string' &&
+        typeof (row as PinnedRow).title === 'string',
+    ),
+  }
+}
+
+const only = <T,>(values: Record<string, T>, keys: ReadonlySet<string>) =>
+  Object.fromEntries(Object.entries(values).filter(([key]) => keys.has(key)))
+
+/** The rows shown now, each with only the fields a table or card shows. */
+function pin(entries: readonly ObjectEntry[], total?: number): Pinned {
+  return {
+    at: new Date().toISOString(),
+    total,
+    rows: entries.map((entry) => {
+      const { cls, record } = entry
+      const keys = new Set(
+        cls.native
+          ? []
+          : [
+              cls.type.label_identifier_field,
+              ...cardFields(cls, true).map((field) => field.key),
+            ],
+      )
+      return {
+        ref: entry.ref,
+        cls: cls.id,
+        title: entry.title,
+        ...(entry.documentId ? { documentId: entry.documentId } : {}),
+        ...(record
+          ? {
+              record: {
+                id: record.id,
+                values: only(record.values, keys),
+                relations: only(record.relations, keys),
+              },
+            }
+          : {}),
+      }
+    }),
+  }
+}
+
+const pinnedAt = (at: string) => {
+  const date = new Date(at)
+  return Number.isNaN(date.getTime())
+    ? at
+    : new Intl.DateTimeFormat(undefined, {
+        dateStyle: 'medium',
+        timeStyle: 'short',
+      }).format(date)
+}
+
+/**
+ * A view of a class or a collection inside a page, live or pinned. Its view
+ * is a setting of the block; changing it changes nothing about the objects.
  * Removing the block leaves its objects where they are.
  */
 export function CollectionBlock({
@@ -64,19 +148,75 @@ export function CollectionBlock({
   const { cls, source, model } = scope
   const open = useOpenObject()
   const settings = embed.settings ?? {}
-  const board = cls && !cls.native ? boardField(cls.type) : undefined
+  // The block's fence is read again on every render; its text keeps the
+  // snapshot the same object while it is unchanged.
+  const pinnedText =
+    settings.mode === 'pinned' ? JSON.stringify(settings.pinned ?? null) : ''
+  const snapshot = useMemo(
+    () => (pinnedText ? readPinned(JSON.parse(pinnedText)) : undefined),
+    [pinnedText],
+  )
+  const held = useMemo((): Scoped | undefined => {
+    if (!snapshot) return undefined
+    const entries = snapshot.rows.flatMap((row): ObjectEntry[] => {
+      const rowClass = scope.registry.byId.get(row.cls) ?? scope.mark
+      return rowClass
+        ? [
+            {
+              ref: row.ref,
+              cls: rowClass,
+              title: row.title,
+              documentId: row.documentId,
+              record: row.record,
+              origin: 'unknown',
+            },
+          ]
+        : []
+    })
+    return {
+      entries,
+      total: snapshot.total ?? entries.length,
+      hasMore: false,
+      loadMore: () => undefined,
+      isPending: false,
+      isFetchingMore: false,
+      error: null,
+    }
+  }, [snapshot, scope.registry, scope.mark])
+  const shown = held ?? source
+  // Moving a card writes the object as it is now, so a pinned block has no board.
+  const board = cls && !cls.native && !held ? boardField(cls.type) : undefined
   const views: CollectionView[] = board
     ? ['table', 'kanban', 'gallery']
     : ['table', 'gallery']
   const asked = settings.view as CollectionView | undefined
   const view = asked && views.includes(asked) ? asked : 'table'
-  const pinned = settings.mode === 'pinned'
+  const mode: Mode = held ? 'pinned' : 'live'
   const setView = (next: CollectionView) =>
     update?.({ ...embed, settings: { ...settings, view: next } })
+  const setMode = (next: Mode) => {
+    if (next === mode) return
+    if (next === 'live') {
+      const rest = { ...settings }
+      delete rest.pinned
+      update?.({ ...embed, settings: { ...rest, mode: 'live' } })
+      return
+    }
+    // Only what has been read can be pinned.
+    if (scope.missing || (source.isPending && !source.entries.length)) return
+    update?.({
+      ...embed,
+      settings: {
+        ...settings,
+        mode: 'pinned',
+        pinned: pin(source.entries, source.total),
+      },
+    })
+  }
   const title = scope.missing ? (embed.title ?? 'Collection') : scope.title
   // A row, card or board card names its object; the menu acts on it alone,
   // in this block's class and view.
-  const menu = useRecordContextMenu(source.entries, 'collection', {
+  const menu = useRecordContextMenu(shown.entries, 'collection', {
     collection: embed.id,
     view,
   })
@@ -102,13 +242,32 @@ export function CollectionBlock({
           {title}
         </button>
         <span className="text-xs text-ink-faint tabular-nums">
-          {source.total ?? source.entries.length}
+          {shown.total ?? shown.entries.length}
         </span>
-        <span
-          className="rounded-sm px-1.5 py-0.5 text-[11px] text-ink-muted ring-1 ring-separator"
-          data-mode={pinned ? 'pinned' : 'live'}
-        >
-          {pinned ? 'Pinned' : 'Live'}
+        <span data-mode={mode} className="flex items-center gap-2">
+          {update ? (
+            <Segmented
+              label="Results"
+              value={mode}
+              options={[
+                { value: 'live', label: 'Live' },
+                { value: 'pinned', label: 'Pinned' },
+              ]}
+              onChange={setMode}
+            />
+          ) : (
+            <span className="rounded-sm px-1.5 py-0.5 text-[11px] text-ink-muted ring-1 ring-separator">
+              {held ? 'Pinned' : 'Live'}
+            </span>
+          )}
+          {snapshot && (
+            <time
+              dateTime={snapshot.at}
+              className="text-xs text-ink-faint tabular-nums"
+            >
+              {pinnedAt(snapshot.at)}
+            </time>
+          )}
         </span>
         {update && (
           <div className="ms-auto">
@@ -125,9 +284,10 @@ export function CollectionBlock({
         view={view}
         cls={cls}
         board={board}
-        source={source}
+        source={shown}
         model={model.data}
-        missing={scope.missing}
+        missing={scope.missing && !held}
+        editable={!held}
         onOpen={(entry, beside) => open(entry, beside)}
       />
     </section>
@@ -141,6 +301,7 @@ function CollectionBody({
   source,
   model,
   missing,
+  editable,
   onOpen,
 }: {
   view: CollectionView
@@ -149,6 +310,8 @@ function CollectionBody({
   source: Scoped
   model: Model
   missing: boolean
+  /** Cells edit their record; a pinned block's do not. */
+  editable: boolean
   onOpen: (entry: ObjectEntry, beside: boolean) => void
 }) {
   const create = useCreateRecord(
@@ -200,7 +363,15 @@ function CollectionBody({
     )
   if (view === 'gallery')
     return <Gallery source={source} model={model} onOpen={onOpen} />
-  return <RecordTable source={source} cls={cls} model={model} onOpen={onOpen} />
+  return (
+    <RecordTable
+      source={source}
+      cls={cls}
+      model={model}
+      editable={editable}
+      onOpen={onOpen}
+    />
+  )
 }
 
 function Gallery({
@@ -266,11 +437,13 @@ function RecordTable({
   source,
   cls,
   model,
+  editable,
   onOpen,
 }: {
   source: Scoped
   cls?: ObjectClass
   model: Model
+  editable: boolean
   onOpen: (entry: ObjectEntry, beside: boolean) => void
 }) {
   const fields = useMemo(
@@ -307,7 +480,12 @@ function RecordTable({
                 header: field.label,
                 size: 160,
                 cell: ({ row }) => (
-                  <FieldCell entry={row.original} field={field} model={model} />
+                  <FieldCell
+                    entry={row.original}
+                    field={field}
+                    model={model}
+                    editable={editable}
+                  />
                 ),
               }),
             )
@@ -324,7 +502,7 @@ function RecordTable({
               }),
             ]),
       ]),
-    [fields, model, onOpen],
+    [fields, model, editable, onOpen],
   )
   const table = useAppTable({
     columns,
@@ -404,10 +582,12 @@ function FieldCell({
   entry,
   field,
   model,
+  editable: allowed,
 }: {
   entry: ObjectEntry
   field: FieldSpec
   model: Model
+  editable: boolean
 }) {
   const record = entry.record
   const update = useUpdateRecord(entry.cls.type)
@@ -418,7 +598,7 @@ function FieldCell({
     setAnchor(null)
     update.mutate({ id: record.id, patch: { [field.key]: value } })
   }
-  const editable = isEditable(field)
+  const editable = allowed && isEditable(field)
   return (
     <>
       <button
