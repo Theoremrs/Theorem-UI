@@ -1,4 +1,4 @@
-// SOURCING: after Craft web's right-hand document panel (Mobbin fe902442-73f0-4633-bbd6-84b521fe9b9d: tabbed Insert, Format, Style and Info beside the page) with Capacities' object properties and backlinks as its content; coss Tabs; zustand persist (whether the inspector is open on this device); records/fields FieldDisplay and FieldEditorPopover with useUpdateRecord for a record's properties; crm/api readRecordChanges and crm/model actorName for a record's history; lib/objects collections and connections for membership and relationships
+// SOURCING: after Craft web's right-hand document panel (Mobbin fe902442-73f0-4633-bbd6-84b521fe9b9d: tabbed Insert, Format, Style and Info beside the page) with Capacities' object properties and backlinks as its content; coss Tabs; zustand persist (whether the inspector is open on this device); records/fields FieldDisplay and FieldEditorPopover with useUpdateRecord for a record's properties; crm/api readRecordChanges and crm/model actorName for a record's history; lib/objects collections and connections for membership and relationships; objects/record-context-menu for a connected object's right-click, as the library opens it
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
@@ -41,6 +41,7 @@ import { cn } from '@/lib/utils'
 import { ClassIcon } from './class-icon'
 import { openPane, useOpenObject } from './object-actions'
 import { ObjectActions, OperationReceipts } from './object-operations'
+import { useRecordContextMenu } from './record-context-menu'
 
 /** Which of Info's tabs shows; Explore's History opens it at its history. */
 export const useInspectorTab = create<{
@@ -516,6 +517,8 @@ function Connections({
     () => new Map(entries.map((e) => [e.ref, e])),
     [entries],
   )
+  // A connected object opens the same right-click menu as in the library.
+  const menu = useRecordContextMenu(entries, 'library')
   // An end no class declares stays a plain row: the graph holds it, but
   // there is no object page to open.
   const derived = connectionsAt(connections, entry.ref)
@@ -558,7 +561,7 @@ function Connections({
           title={direction === 'out' ? 'Points to' : 'Pointed to by'}
         >
           {list.length ? (
-            <ul className="flex flex-col">
+            <ul className="flex flex-col" {...menu}>
               {list.map((row, index) => {
                 const other = byRef.get(row.ref)
                 if (!other)
@@ -578,7 +581,10 @@ function Connections({
                     </li>
                   )
                 return (
-                  <li key={`${row.ref}:${row.label}:${index}`}>
+                  <li
+                    key={`${row.ref}:${row.label}:${index}`}
+                    data-object-ref={other.ref}
+                  >
                     <button
                       type="button"
                       onClick={(event) =>

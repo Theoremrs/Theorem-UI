@@ -21,6 +21,7 @@ import {
   FIXTURE_TYPE,
 } from '@/components/crm/fixture'
 import { mountAt } from '@/components/crm/test-harness'
+import { useContextMenu } from '@/components/context-actions/context-actions'
 import { ClassEditor } from './class-editor'
 import { ObjectInspector } from './object-inspector'
 import { ObjectLibrary } from './object-library'
@@ -151,6 +152,26 @@ describe('the inspector', () => {
     await waitFor(() => view.container.textContent.includes('Glaze workshop'))
     // Read through the neighbourhood, not by listing every class.
     expect(finds()).toHaveLength(0)
+
+    // A connected object opens the one record menu, at that object (W06).
+    const row = [
+      ...view.container.querySelectorAll<HTMLElement>('li[data-object-ref]'),
+    ].find((li) => li.textContent.includes('Kiln Street Studio'))!
+    act(() => {
+      row.querySelector('button')!.dispatchEvent(
+        new MouseEvent('contextmenu', {
+          bubbles: true,
+          cancelable: true,
+          button: 2,
+          clientX: 10,
+          clientY: 10,
+        }),
+      )
+    })
+    const request = useContextMenu.getState().request
+    expect(request?.target.origin).toBe('library')
+    expect(request?.target.entry?.ref).toBe(row.getAttribute('data-object-ref'))
+    act(() => useContextMenu.getState().close())
   })
 })
 
