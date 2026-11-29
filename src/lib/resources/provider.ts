@@ -104,6 +104,11 @@ export interface ReferenceOccurrence {
   destination: ResourceRef
   sourceRevision?: number | string
   snippet?: string
+  /**
+   * The owner's finer meaning within the relationship, as it names it:
+   * provenance's `PRODUCED_BY`, `COMPUTED_FROM`, `CAPTURED_BY` (ART-02).
+   */
+  relationType?: string
 }
 
 export interface ReferencesPage {
@@ -111,6 +116,8 @@ export interface ReferencesPage {
   next?: string
   /** What the count counts: sources or occurrences the caller may see. */
   total?: { count: number; unit: 'sources' | 'occurrences'; exact: boolean }
+  /** What an owner said it could not answer: a partial page names what is missing, never reads as whole. */
+  limitations?: string[]
 }
 
 /** How a provider says what it can do. Every flag is checked against the functions it supplies. */

@@ -41,6 +41,18 @@ export const RELATIONSHIP_DESCRIPTION: Record<RelationshipKind, string> = {
     'Execution or work ordering, blocking or production.',
 }
 
+/** Provenance's finer meanings, as the artifact owner names them (ART-02). */
+const RELATION_TYPE_LABEL: Record<string, string> = {
+  PRODUCED_BY: 'Produced by',
+  COMPUTED_FROM: 'Computed from',
+  CAPTURED_BY: 'Captured by',
+}
+
+/** An owner's relation type in words; one this build does not know is shown as the owner wrote it, lower-cased. */
+export const relationTypeLabel = (relationType: string): string =>
+  RELATION_TYPE_LABEL[relationType] ??
+  relationType.toLowerCase().replace(/_/g, ' ')
+
 export const isRelationshipKind = (value: unknown): value is RelationshipKind =>
   (RELATIONSHIP_KINDS as readonly unknown[]).includes(value)
 

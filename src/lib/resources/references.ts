@@ -60,6 +60,8 @@ export interface ReferencesState {
   rows: readonly ReferenceOccurrence[]
   next?: string
   total?: ReferencesPage['total']
+  /** Every limitation the owners named on the pages read so far. */
+  limitations?: readonly string[]
   error?: string
 }
 
@@ -89,7 +91,14 @@ export function referencesReducer(
     case 'page': {
       const seen = new Set(action.append ? state.rows.map((r) => r.id) : [])
       const fresh = action.page.occurrences.filter((r) => !seen.has(r.id))
+      const limitations = [
+        ...new Set([
+          ...(action.append ? (state.limitations ?? []) : []),
+          ...(action.page.limitations ?? []),
+        ]),
+      ]
       return {
+        ...(limitations.length > 0 && { limitations }),
         status: 'ready',
         rows: action.append ? [...state.rows, ...fresh] : fresh,
         next: action.page.next,

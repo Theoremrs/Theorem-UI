@@ -367,11 +367,18 @@ export function referencesFromWire(
           sourceRevision: occurrence.source.revision,
         }),
         ...(occurrence.label && { snippet: occurrence.label }),
+        ...(occurrence.relationType && {
+          relationType: occurrence.relationType,
+        }),
       })
     }
   }
+  const limitations = read.flatMap((c) =>
+    c.state !== 'complete' && c.limitation ? [c.limitation] : [],
+  )
   return {
     occurrences,
+    ...(limitations.length > 0 && { limitations }),
     ...(page.nextCursor && { next: page.nextCursor }),
     ...(page.visiblePeerCount !== undefined && {
       total: { count: page.visiblePeerCount, unit: 'sources', exact },

@@ -10,6 +10,7 @@ import {
   RELATIONSHIP_KINDS,
   RELATIONSHIP_LABEL,
   filterByRelationship,
+  relationTypeLabel,
 } from '@/lib/resources/relationships'
 import type { RelationshipKind } from '@/lib/resources/relationships'
 import type { ResourceRef } from '@/lib/resources/types'
@@ -22,6 +23,9 @@ export function ReferenceRow({ group }: { group: ReferenceGroup }) {
   const [expanded, setExpanded] = useState(false)
   const [refusal, setRefusal] = useState<string>()
   const many = group.occurrences.length > 1
+  const relationTypes = [
+    ...new Set(group.occurrences.flatMap((one) => one.relationType ?? [])),
+  ]
   return (
     <li className="flex flex-col gap-1 rounded-md border border-separator bg-raised px-2 py-1.5">
       <div className="flex flex-wrap items-center gap-1.5">
@@ -33,6 +37,11 @@ export function ReferenceRow({ group }: { group: ReferenceGroup }) {
             title={RELATIONSHIP_DESCRIPTION[kind]}
           >
             {RELATIONSHIP_LABEL[kind]}
+          </Badge>
+        ))}
+        {relationTypes.map((type) => (
+          <Badge key={type} variant="secondary">
+            {relationTypeLabel(type)}
           </Badge>
         ))}
         {many && (
@@ -101,14 +110,25 @@ export function ReferenceRow({ group }: { group: ReferenceGroup }) {
 export function ReferencesPanel({
   target,
   direction = 'incoming',
+  relationships,
+  label = 'References',
+  empty = 'Nothing references this that you can see.',
 }: {
   target: ResourceRef
   direction?: ReferencesRequest['direction']
+  /** Only these meanings, asked of the owner; absent asks for every meaning. */
+  relationships?: ReferencesRequest['relationships']
+  label?: string
+  /** What an exhausted, empty answer says. */
+  empty?: string
 }) {
   const [selected, setSelected] = useState<ReadonlySet<RelationshipKind>>(
     new Set(),
   )
-  const state = useReferences(target, { direction })
+  const state = useReferences(target, {
+    direction,
+    ...(relationships && { relationships }),
+  })
   const rows = useMemo(
     () => filterByRelationship(state.rows, selected),
     [state.rows, selected],
@@ -150,9 +170,18 @@ export function ReferencesPanel({
       </div>
     )
   return (
-    <section aria-label="References" className="flex flex-col gap-2">
+    <section aria-label={label} className="flex flex-col gap-2">
       <header className="flex flex-col gap-1">
         <p className="text-xs text-ink-muted">{countLabel(state)}</p>
+        {state.limitations?.map((limitation) => (
+          <p
+            key={limitation}
+            role="note"
+            className="text-xs text-warning-foreground"
+          >
+            Partial: {limitation}
+          </p>
+        ))}
         <div
           role="group"
           aria-label="Show meanings"
@@ -178,7 +207,9 @@ export function ReferencesPanel({
         <p className="text-sm text-ink-muted">
           {state.next
             ? 'None of the loaded references match. Load more to look further.'
-            : 'Nothing references this that you can see.'}
+            : state.limitations?.length
+              ? `${empty} What could not be read is noted above.`
+              : empty}
         </p>
       ) : (
         <ul className="flex flex-col gap-1">

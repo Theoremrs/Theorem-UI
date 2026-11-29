@@ -397,6 +397,69 @@ describe('preview', () => {
   })
 })
 
+describe('produced results (ART-02)', () => {
+  test('a run opens the results it produced, labeled, and says what could not be read', async () => {
+    const asked: Array<{
+      direction: string
+      relationships?: readonly string[]
+    }> = []
+    const run: ResourceRef = {
+      resource: { kind: 'run', runId: 'run-7' },
+      revision: { mode: 'live' },
+    }
+    registerProvider(
+      provider({
+        id: 'theorem.runs',
+        serves: ['run'],
+        support: { preview: true, references: true },
+        preview: async () => ({
+          state: 'ready',
+          preview: {
+            title: 'Run 7',
+            typeLabel: 'Run',
+            fields: [{ key: 'size', label: 'Size', value: '' }],
+          },
+        }),
+        references: async (_target, request) => {
+          asked.push({
+            direction: request.direction,
+            relationships: request.relationships,
+          })
+          return {
+            occurrences: [
+              {
+                ...occurrenceTo(run, 'kiln-result'),
+                relationship: 'citation',
+                relationType: 'PRODUCED_BY',
+              },
+            ],
+            limitations: ['some recent changes are not indexed yet'],
+          }
+        },
+      }),
+    )
+    const { container } = await render(<ResourcePreview resourceRef={run} />)
+    await waitFor(() => container.textContent.includes('Run 7'))
+    // An empty field is not recorded, not blank.
+    expect(container.textContent).toContain('Not recorded')
+    await act(async () =>
+      [...container.querySelectorAll('button')]
+        .find((b) => b.textContent === 'Produced')!
+        .click(),
+    )
+    await waitFor(() =>
+      container.querySelector('[aria-label="Produced results"]'),
+    )
+    await waitFor(() => container.textContent.includes('Produced by'))
+    expect(asked).toEqual([
+      { direction: 'incoming', relationships: ['citation'] },
+    ])
+    expect(container.textContent).toContain(
+      'Partial: some recent changes are not indexed yet',
+    )
+  })
+})
+
 const occurrenceTo = (
   target: ResourceRef,
   source: string,

@@ -43,7 +43,13 @@ export function DefaultPreviewBody({ preview }: { preview: PreviewData }) {
             <div key={field.key} className="contents">
               <dt className="text-ink-muted">{field.label}</dt>
               <dd className="min-w-0 truncate text-ink">
-                {String(field.value ?? '')}
+                {field.value === undefined ||
+                field.value === null ||
+                field.value === '' ? (
+                  <span className="text-ink-faint">Not recorded</span>
+                ) : (
+                  String(field.value)
+                )}
               </dd>
             </div>
           ))}
@@ -67,11 +73,23 @@ const MAKE_WORK = 'theorem.work.create-from'
  * source revisions and inputs (ART-02); each opens through the same
  * reference contract as anything else.
  */
+/** Kinds that produce artifacts: a run, a document, a work item. Their results are incoming provenance. */
+const PRODUCES = new Set([
+  'run',
+  'document',
+  'graph-object',
+  'work-item',
+  'file',
+])
+
+type Shown = 'outgoing' | 'incoming' | 'produced'
+
 function Related({ resourceRef }: { resourceRef: ResourceRef }) {
-  const [shown, setShown] = useState<'outgoing' | 'incoming'>()
+  const [shown, setShown] = useState<Shown>()
   const artifact = resourceRef.resource.kind === 'artifact'
-  const toggle = (direction: 'outgoing' | 'incoming') =>
-    setShown((current) => (current === direction ? undefined : direction))
+  const produces = PRODUCES.has(resourceRef.resource.kind)
+  const toggle = (next: Shown) =>
+    setShown((current) => (current === next ? undefined : next))
   return (
     <div className="flex flex-col gap-1">
       <div className="flex gap-1">
@@ -91,10 +109,32 @@ function Related({ resourceRef }: { resourceRef: ResourceRef }) {
         >
           Referenced by
         </Button>
+        {produces && (
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-pressed={shown === 'produced'}
+            onClick={() => toggle('produced')}
+          >
+            Produced
+          </Button>
+        )}
       </div>
       {shown && (
         <div className="max-h-60 overflow-y-auto">
-          <ReferencesPanel target={resourceRef} direction={shown} />
+          {shown === 'produced' ? (
+            // The results that name this as their provenance, through the
+            // same reference contract (ART-02).
+            <ReferencesPanel
+              target={resourceRef}
+              direction="incoming"
+              relationships={['citation']}
+              label="Produced results"
+              empty="No result you can see names this as where it came from."
+            />
+          ) : (
+            <ReferencesPanel target={resourceRef} direction={shown} />
+          )}
         </div>
       )}
     </div>

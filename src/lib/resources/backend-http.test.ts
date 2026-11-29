@@ -275,6 +275,8 @@ test('a partial index says its count is not exact; a page every provider failed 
     ]),
   ).toEqual({
     occurrences: [],
+    // The limitation travels with the page, so a reader can say what is missing.
+    limitations: ['older work items are still being indexed'],
     total: { count: 0, unit: 'sources', exact: false },
   })
   await expect(
@@ -336,4 +338,46 @@ test('an artifact’s preview comes from the route when no provider here preview
     })),
   ).preview!(ref, {})
   expect(gone).toEqual({ state: 'unavailable' })
+})
+
+test("provenance keeps the owner's relation type, and a partial coverage names its limitation (ART-02)", async () => {
+  uninstall = installBackend(
+    httpBackend(
+      answering(() => ({
+        contract: 'theorem.resource-ref/1',
+        resource: { kind: 'run', runId: 'run_1' },
+        direction: 'incoming',
+        groups: [
+          {
+            peer: {
+              reference: { resource: { kind: 'work-item', itemId: 'wi_src' } },
+              state: 'available',
+              operations: ['resolve'],
+            },
+            occurrences: [
+              {
+                ...occurrence('o1', 'provenance'),
+                relationType: 'PRODUCED_BY',
+              },
+            ],
+          },
+        ],
+        coverage: [
+          { provider: 'theorem.apps.artifacts', state: 'complete' },
+          {
+            provider: 'theorem.references',
+            state: 'partial',
+            limitation: 'some recent changes are not indexed yet',
+          },
+        ],
+      })),
+    ),
+  )
+  const page = await references(live({ kind: 'run', runId: 'run_1' }), {
+    direction: 'incoming',
+    relationships: ['citation'],
+  })
+  if (!('occurrences' in page)) throw new Error('expected a page')
+  expect(page.occurrences[0]!.relationType).toBe('PRODUCED_BY')
+  expect(page.limitations).toEqual(['some recent changes are not indexed yet'])
 })
