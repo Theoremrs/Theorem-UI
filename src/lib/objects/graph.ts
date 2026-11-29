@@ -13,7 +13,7 @@ import { fetchNote, noteKey } from '@/lib/theorem/notes'
 import type { Note } from '@/lib/theorem/notes'
 import type { ClassRegistry, ObjectClass } from './classes'
 import type { CollectionEntry } from './collections'
-import { connectionsOf, graphConnections } from './connections'
+import { connectionsOf, graphConnections, noteLinks } from './connections'
 import type { Connection, GraphLink } from './connections'
 import type { ObjectEntry, ObjectRef } from './library'
 import { noteEntry, recordEntry } from './scoped'
@@ -148,8 +148,6 @@ export function useObjectEntry(
 
 type RecordRowOrNote = ReturnType<typeof decodeRecord> | null | Note
 
-const NOTE_LINK = /\/notes\/([A-Za-z0-9_-]{6,})/g
-
 const settledNotes = (
   results: { data?: Note; isPending: boolean; error: unknown }[],
 ) => ({
@@ -206,8 +204,8 @@ export function useObjectGraph({
     if (!local) return [...out].slice(0, 100)
     for (const entry of seeds) {
       const text = entry.documentId ? markdown.get(entry.documentId) : undefined
-      for (const match of text?.matchAll(NOTE_LINK) ?? [])
-        if (!known.has(match[1]!)) out.add(match[1]!)
+      for (const id of text ? noteLinks(text) : [])
+        if (!known.has(id)) out.add(id)
     }
     return [...out].slice(0, 100)
   }, [local, seeds, markdown, hood.data, tenant])

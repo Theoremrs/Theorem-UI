@@ -6,6 +6,7 @@ import {
   graphConnections,
   linkKind,
   linkLabel,
+  noteLinks,
 } from './connections'
 import type { GraphLink } from './connections'
 import type { ObjectEntry } from './library'
@@ -78,6 +79,17 @@ test('a link type no field declares reads in words', () => {
   expect(linkLabel('relatedTo')).toBe('Related to')
   expect(linkLabel('related')).toBe('Related')
   expect(linkLabel('')).toBe('')
+})
+
+test("a page's links name documents by their ids, encoded or not", () => {
+  const id = `note:${'a1'.repeat(32)}`
+  expect(
+    noteLinks(
+      `See [the tally](/notes/${encodeURIComponent(id)}), https://theorem.rs/notes/${id}: and /notes/abc.`,
+    ),
+  ).toEqual([id, id])
+  // A broken escape is no link.
+  expect(noteLinks('/notes/note%3Zabcdef')).toEqual([])
 })
 
 const cls = { id: 'class:page', type: { fields: [] } } as unknown as ObjectClass

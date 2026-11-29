@@ -22,7 +22,24 @@ export type Connection = {
 
 // Edges
 
-const NOTE_LINK = /\/notes\/([A-Za-z0-9_-]{6,})/g
+// A document id is `note:<digest>`; a link carries it as written or encoded
+// (`/notes/note%3A…`, as project-context writes one).
+const NOTE_LINK = /\/notes\/((?:[A-Za-z0-9_:-]|%[0-9A-Fa-f]{2})+)/g
+
+/** The documents a page's text links to, by id, in the order written. */
+export function noteLinks(text: string): string[] {
+  const out: string[] = []
+  for (const match of text.matchAll(NOTE_LINK)) {
+    let id: string
+    try {
+      id = decodeURIComponent(match[1]!).replace(/:+$/u, '')
+    } catch {
+      continue
+    }
+    if (id.length >= 6) out.push(id)
+  }
+  return out
+}
 
 /**
  * The connections among `entries`: relation fields, collection membership,
@@ -98,10 +115,10 @@ export function connectionsOf({
     const text = markdown.get(entry.documentId)
     if (!text) continue
     // A link written in the page is explicit.
-    for (const match of text.matchAll(NOTE_LINK))
+    for (const id of noteLinks(text))
       add({
         from: entry.ref,
-        to: match[1]!,
+        to: id,
         label: 'Links to',
         kind: 'explicit',
       })
