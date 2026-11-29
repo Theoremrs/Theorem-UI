@@ -124,3 +124,23 @@ test('Files failures name their own service and payload', () => {
     'The file is too large.',
   )
 })
+
+test.each(['chat_store_unavailable', 'store_unavailable'] as const)(
+  '%s with store_not_ready explains startup recovery and keeps the reference',
+  (code) => {
+    const message = describeError(
+      new TheoremError({
+        statusCode: 503,
+        body: {
+          code,
+          title: 'The chat store is unavailable',
+          detail: 'store_not_ready',
+          correlationId: 'chatreq-starting',
+        },
+      }),
+    )
+    expect(message).toBe(
+      'Theorem is starting up after a restart. Try again in a moment. Reference: chatreq-starting',
+    )
+  },
+)
