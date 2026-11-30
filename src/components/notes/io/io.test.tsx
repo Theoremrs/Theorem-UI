@@ -128,7 +128,7 @@ test('Delete forever asks first, then removes the note for good', async () => {
     ...base,
     'DELETE /api/documents/v2/documents/:id': (p, request) => {
       calls.push(
-        `delete ${decodeURIComponent(p.id)} ${new URL(request.url).searchParams.get('permanent')}`,
+        `delete ${decodeURIComponent(p.id ?? '')} ${new URL(request.url).searchParams.get('permanent')}`,
       )
       return {}
     },

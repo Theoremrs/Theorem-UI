@@ -83,8 +83,8 @@ test('restoring revision 2 of five writes a new revision with revision 2 content
     await settle()
     const rows = document.querySelectorAll('[aria-label="Revisions"] button')
     expect(rows).toHaveLength(5)
-    expect(rows[0].textContent).toContain('Revision 5')
-    expect(rows[1].textContent).toContain('Agent front')
+    expect(rows[0]?.textContent).toContain('Revision 5')
+    expect(rows[1]?.textContent).toContain('Agent front')
     await act(async () => (rows[3] as HTMLElement).click())
     await settle()
     const restoreButton = [...document.querySelectorAll('button')].find((b) =>
@@ -93,9 +93,9 @@ test('restoring revision 2 of five writes a new revision with revision 2 content
     await act(async () => restoreButton.click())
     await settle()
     expect(writes).toHaveLength(1)
-    expect(writes[0].ifMatch).toBe('5')
-    expect(writes[0].markdown).toBe('two')
-    const bytes = Uint8Array.from(atob(writes[0].canonical!), (c) =>
+    expect(writes[0]?.ifMatch).toBe('5')
+    expect(writes[0]?.markdown).toBe('two')
+    const bytes = Uint8Array.from(atob(writes[0]?.canonical ?? ''), (c) =>
       c.charCodeAt(0),
     )
     expect(noteMarkdown(bytes)).toBe('two')
