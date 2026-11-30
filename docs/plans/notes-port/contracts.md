@@ -113,7 +113,7 @@ No new route. When a document's title changes (its Files path changes), theorem-
 
 ## Documents v2 additions (`/api/documents/v2`)
 
-- Summaries (list and get) carry `created_at` and `updated_at` (NP-BLOCK-09).
+- Summaries (list and get) carry `createdAt` and `updatedAt`, in milliseconds since the epoch, in the summary's camelCase like its other fields (NP-BLOCK-09).
 - `GET /documents/{id}/revisions` lists `{ "revisions": [{ "revision", "at", "author": { "kind": "person | agent", "id" }, "summary" }] }`; `GET /documents/{id}/revisions/{revision}` returns that revision's Markdown and snapshot (NP-HIST-02). Restore is a normal revise with the old content.
 - `DELETE /documents/{id}?permanent=true` removes a retired document for good, and `POST /trash/emptying` removes every retired document (NP-HIST-01, D15: never automatic).
 - `GET` and `PUT /layouts/workspace` hold one revisioned workspace document per person: `{ "revision", "active": "default", "layouts": { "default": { "dockview": {...}, "views": {...} } }, "preferences": {...}, "history": [{ "entry_id", "at" }] }` (NP-NAV-05, NP-NAV-06, NP-NAV-08). Same If-Match pattern as `layouts/notes` on #992.
