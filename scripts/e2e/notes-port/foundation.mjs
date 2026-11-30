@@ -300,8 +300,22 @@ export default function foundation() {
     const there = await until(async () => (await second.locator('.dv-tabs-container .dv-tab').count()) >= 3, { what: 'the same panes on another page' }).catch(() => false)
     t.expect('another browser page loads the same panes', there)
     await second.close()
-    const save = t.page.getByRole('button', { name: /save (this )?(arrangement|layout)/i }).or(t.page.getByRole('menuitem', { name: /save (this )?(arrangement|layout)/i }))
-    t.expect('the UI offers Save arrangement as "Writing"', (await save.count()) > 0, 'saveLayoutAs has no caller in the UI')
+    // Save layout as… and Open layout: <name> are Notes commands in the palette.
+    await t.ui.quickSwitch('Save layout as')
+    const name = t.page.getByLabel('Layout name')
+    await name.waitFor(READ)
+    await name.fill('Writing')
+    await name.press('Enter')
+    const saved = await until(async () => {
+      const doc = await t.api('GET', '/api/documents/v2/layouts/workspace', { query: { schema: 'theorem-document/2' } })
+      return doc.json?.active === 'Writing' && doc.json?.layouts?.Writing ? doc.json : false
+    }, { what: 'Writing saved as the active layout' }).catch(() => false)
+    t.expect('Save layout as keeps the arrangement as "Writing" and makes it active', Boolean(saved))
+    await t.ui.quickSwitch('Open layout: Default')
+    await until(async () => (await t.api('GET', '/api/documents/v2/layouts/workspace', { query: { schema: 'theorem-document/2' } })).json?.active === 'default', { what: 'the default layout active' }).catch(() => false)
+    await t.ui.quickSwitch('Open layout: Writing')
+    const back = await until(async () => (await paneCount(t)) >= 3, { what: 'the Writing panes back' }).catch(() => false)
+    t.expect('Open layout: Writing brings its three panes back', back, await paneCount(t))
   })
 
   define('NP-NAV-01', 'each modifier opens the note in its stated place', async (t) => {
