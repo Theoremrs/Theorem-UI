@@ -24,6 +24,7 @@ import { ContextTasks } from '@/components/notes/tasks/task-list'
 import { TaskDetails } from '@/components/notes/tasks/task-details'
 import { ReminderControl, remindable } from '@/components/notes/tasks/reminders'
 import { describeError } from '@/lib/theorem/client'
+import { HostObjectContext } from '@/components/notes/queries/query-block'
 import { useNote } from '@/lib/theorem/notes'
 import { isTaskType } from '@/lib/theorem/notes-index/tasks'
 import {
@@ -200,7 +201,8 @@ export function ObjectPage({
             </PropertiesSection>
           }
           body={
-            <>
+            // A query block on the page runs for this object.
+            <HostObjectContext value={objectRef}>
               {isTaskType(type) && (
                 <TaskDetails type={type} row={entry.record} />
               )}
@@ -256,7 +258,7 @@ export function ObjectPage({
                     field={field}
                   />
                 ))}
-            </>
+            </HostObjectContext>
           }
         />
       </div>

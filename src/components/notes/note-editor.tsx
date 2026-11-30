@@ -1,4 +1,4 @@
-// SOURCING: @milkdown/crepe (block handles, slash menu, toolbar, tables, CodeMirror code blocks, LaTeX, image blocks with upload) via @milkdown/react, the document screen's margin owner (handlers/markdown: markupPlugin, the markup host and askKeymap, DocumentMarkup's Notes variant) for a page's marginalia, the context-action registry for its Add a note, the block registry (blocks/registry: the slash menu's Theorem blocks and the shelf's drops) and the shared Markdown round trip in crepe-markdown, @prosemirror-adapter/react for theorem-embed blocks as React node views, Crepe code-block renderPreview for Mermaid (beautiful-mermaid) and data fences (react-dom/server static markup), a Vue shallowRef (the reactivity Crepe's own slash menu computes its groups with) so an installed block rebuilds them
+// SOURCING: @milkdown/crepe (block handles, slash menu, toolbar, tables, CodeMirror code blocks, LaTeX, image blocks with upload) via @milkdown/react, the document screen's margin owner (handlers/markdown: markupPlugin, the markup host and askKeymap, DocumentMarkup's Notes variant) for a page's marginalia, the context-action registry for its Add a note, the block registry (blocks/registry: the slash menu's Theorem blocks and the shelf's drops) and the shared Markdown round trip in crepe-markdown, @prosemirror-adapter/react for theorem-embed blocks as React node views, Crepe code-block renderPreview for Mermaid (beautiful-mermaid) and data fences (react-dom/server static markup), a Vue shallowRef (the reactivity Crepe's own slash menu computes its groups with) so an installed block rebuilds them, the Notes lanes' ProseMirror plugins (agent edits with the ui Dialog for a review, media paste and highlight blocks, the task live decorations) and the query block's HostObjectContext
 import { Crepe } from '@milkdown/crepe'
 import '@milkdown/crepe/theme/common/style.css'
 import { commandsCtx, editorViewCtx, parserCtx } from '@milkdown/kit/core'
@@ -6,6 +6,7 @@ import type { MilkdownPlugin } from '@milkdown/kit/ctx'
 import { clearTextInCurrentBlockCommand } from '@milkdown/kit/preset/commonmark'
 import type { Node as ProseNode } from '@milkdown/kit/prose/model'
 import { Selection } from '@milkdown/kit/prose/state'
+import type { EditorView } from '@milkdown/kit/prose/view'
 import { $prose } from '@milkdown/kit/utils'
 import { Milkdown, MilkdownProvider } from '@milkdown/react'
 import {
@@ -20,7 +21,15 @@ import {
 } from '@/components/handlers/markdown/wiki-suggest'
 import type { WikiSuggestStore } from '@/components/handlers/markdown/wiki-suggest'
 import { MessageSquarePlus, Sparkles } from 'lucide-react'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import type { ComponentType } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { shallowRef } from 'vue'
@@ -38,6 +47,8 @@ import {
 import type { MarkupHost } from '@/components/handlers/markdown/markup-host'
 import { nodeViewFactoryCtx } from '@/components/handlers/markdown/syntax'
 import { useActiveProject } from '@/components/shell/projects'
+import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
+import type { AgentBlockEdit } from '@/lib/theorem/notes-index/ai'
 import { convertOnOpen } from '@/lib/theorem/notes-index/blocks'
 import { editNote, onLeavePage } from '@/lib/theorem/notes'
 import type { Note } from '@/lib/theorem/notes'
@@ -49,7 +60,10 @@ import {
 } from '@/lib/theorem/uploads'
 import { uploadFile } from '@/lib/theorem/imports'
 import { cn } from '@/lib/utils'
+import { AgentEditReview, useSyncAgentEdits } from './ai/agent-edit-review'
 import { navigationPlugins } from './editor-plugins'
+import { agentEdits, undoAgentEdit } from './editor-plugins/agent-edits'
+import type { AgentEditsOptions } from './editor-plugins/agent-edits'
 import { useCrepeMarkdown } from './crepe-markdown'
 import { NoteLinksContext, theoremLinkApi } from './editor/link-api'
 import { LinkSuggest, NOTE_TRIGGERS } from './editor/note-suggest'
@@ -60,7 +74,14 @@ import { theoremBlockView } from './kinds/block-view'
 import { DataTable } from './kinds/embed-block'
 import { useBlockPickers } from './kinds/pickers'
 import type { BlockRequest } from './kinds/pickers'
+import { highlightBlockPlugin } from './media/highlight-blocks'
+import { mediaPastePlugin } from './media/media-paste'
 import { EMBED_ATTR } from './note-excerpt'
+import { noteItem } from './note-sections'
+import { HostObjectContext } from './queries/query-block'
+import { taskLivePlugin } from './tasks/task-live-plugin'
+import type { TaskLiveHost } from './tasks/task-live-plugin'
+import { useTaskLive } from './tasks/use-task-live'
 import { blockActions } from './blocks/block-actions'
 import { blockDrop } from './blocks/block-drop'
 import {
@@ -95,6 +116,10 @@ export const noteEditorPlugins: Array<MilkdownPlugin | MilkdownPlugin[]> = [
   remarkTheoremBlocks,
   theoremBlockNode,
   theoremBlockView,
+  // Highlights from a PDF, web page or video jump back to where they were made.
+  highlightBlockPlugin,
+  // A pasted URL may become a Weblink; pasted and dropped files become objects.
+  mediaPastePlugin,
 ]
 
 type Callbacks = {
@@ -104,7 +129,12 @@ type Callbacks = {
   onRequest: (request: BlockRequest) => void
   /** Where an image goes, read when a person picks one. */
   projectId?: string
+  /** Review was chosen on a block the agent changed. */
+  onReview?: (edit: AgentBlockEdit) => void
 }
+
+/** The editor once it is mounted, with the parser an agent edit is undone through. */
+type MountedEditor = { view: EditorView; parse: AgentEditsOptions['parse'] }
 
 /** Mermaid and data fences show as what they draw; their source stays a click away. */
 function fencePreview(
@@ -180,6 +210,8 @@ function CrepeEditor({
   suggest,
   refs,
   queryClient,
+  tasks,
+  onMounted,
 }: {
   markdown: string
   editable: boolean
@@ -200,6 +232,9 @@ function CrepeEditor({
   refs: BlockRefsStore
   /** What blocks moved out of the note are saved through. */
   queryClient: QueryClient
+  /** The Task records behind the note's to-dos. */
+  tasks: TaskLiveHost
+  onMounted: (editor: MountedEditor) => void
 }) {
   const nodeViewFactory = useNodeViewFactory()
   const crepeRef = useRef<Crepe>(undefined)
@@ -333,6 +368,19 @@ function CrepeEditor({
           }),
         )
       for (const plugin of noteEditorPlugins) crepe.editor.use(plugin)
+      crepe.editor
+        // Blocks the agent changed carry Review and Undo.
+        .use(agentEdits((edit) => callbacks.current.onReview?.(edit)))
+        // A to-do made a Task shows the task's state; Mod-Alt-t makes one.
+        .use($prose(() => taskLivePlugin(tasks)))
+      crepe.on((listener) =>
+        listener.mounted((ctx) =>
+          onMounted({
+            view: ctx.get(editorViewCtx),
+            parse: (text) => ctx.get(parserCtx)(text).content,
+          }),
+        ),
+      )
       if (host)
         crepe.editor
           .use(
@@ -441,6 +489,9 @@ export function MarkdownBlocks({
   const [suggest] = useState(createWikiSuggestStore)
   const [refs] = useState(createBlockRefsStore)
   const queryClient = useQueryClient()
+  const tasks = useTaskLive(documentId)
+  const [mounted, setMounted] = useState<MountedEditor>()
+  const [reviewing, setReviewing] = useState<AgentBlockEdit>()
   const links = useMemo(
     () => ({ documentId, api: theoremLinkApi }),
     [documentId],
@@ -458,6 +509,7 @@ export function MarkdownBlocks({
     onAsk,
     onRequest: pickers.request,
     projectId: project?.projectId,
+    onReview: setReviewing,
   })
   // The slash menu is built once; it reads the latest callbacks when it runs.
   useLayoutEffect(() => {
@@ -465,8 +517,13 @@ export function MarkdownBlocks({
       onAsk,
       onRequest: pickers.request,
       projectId: project?.projectId,
+      onReview: setReviewing,
     }
   })
+  const failure =
+    pickers.error ??
+    image.error ??
+    (tasks.error instanceof Error ? tasks.error.message : undefined)
 
   const crepe = (
     <CrepeEditor
@@ -484,6 +541,8 @@ export function MarkdownBlocks({
       suggest={suggest}
       refs={refs}
       queryClient={queryClient}
+      tasks={tasks.host}
+      onMounted={setMounted}
     />
   )
 
@@ -546,14 +605,53 @@ export function MarkdownBlocks({
           Uploading {pickers.uploading ?? image.uploading}…
         </p>
       )}
-      {(pickers.error ?? image.error) && (
+      {failure && (
         <p role="alert" className="px-3 py-1 text-xs text-error-ink">
-          {pickers.error ?? image.error}
+          {failure}
         </p>
       )}
       {pickers.element}
+      {documentId && mounted && (
+        <AgentEditsSync documentId={documentId} view={mounted.view} />
+      )}
+      <Dialog
+        open={!!reviewing}
+        onOpenChange={(open) => !open && setReviewing(undefined)}
+      >
+        <DialogContent className="gap-3 p-3 sm:max-w-xl">
+          <DialogTitle className="sr-only">Agent edit</DialogTitle>
+          {reviewing && (
+            <AgentEditReview
+              edit={reviewing}
+              onUndo={(edit) => {
+                if (!mounted) return
+                const tr = undoAgentEdit(
+                  mounted.view,
+                  edit.blockId,
+                  mounted.parse,
+                )
+                if (tr) mounted.view.dispatch(tr)
+              }}
+              onClose={() => setReviewing(undefined)}
+            />
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   )
+}
+
+/** Keeps the marks on the blocks the agent changed in step with the note's provenance. */
+function AgentEditsSync({
+  documentId,
+  view,
+}: {
+  documentId: string
+  view: EditorView
+}) {
+  const getView = useCallback(() => view, [view])
+  useSyncAgentEdits(documentId, getView)
+  return null
 }
 
 /** A note's Markdown in Crepe. Read-only notes still render; their editor is locked. */
@@ -583,24 +681,31 @@ export function NoteEditor({
   useEffect(() => {
     void convertOnOpen(queryClient, opened.current).catch(() => undefined)
   }, [queryClient, note.documentId])
+  // A query block in the note runs for the object it sits in: the object
+  // whose page holds the note, else the note itself.
+  const host = useContext(HostObjectContext) ?? noteItem(note.documentId)
   return (
-    <MarkdownBlocks
-      markdown={note.markdown}
-      editable={note.editable}
-      autoFocus={autoFocus}
-      onChange={(markdown) => editNote(queryClient, note.documentId, markdown)}
-      onAsk={onAsk}
-      exclude={note.documentId}
-      documentId={note.documentId}
-      toolsFor={toolsKey}
-      className={className}
-      margin={
-        margin && {
-          documentId: note.documentId,
-          title: note.title,
-          shown: margin.shown,
+    <HostObjectContext value={host}>
+      <MarkdownBlocks
+        markdown={note.markdown}
+        editable={note.editable}
+        autoFocus={autoFocus}
+        onChange={(markdown) =>
+          editNote(queryClient, note.documentId, markdown)
         }
-      }
-    />
+        onAsk={onAsk}
+        exclude={note.documentId}
+        documentId={note.documentId}
+        toolsFor={toolsKey}
+        className={className}
+        margin={
+          margin && {
+            documentId: note.documentId,
+            title: note.title,
+            shown: margin.shown,
+          }
+        }
+      />
+    </HostObjectContext>
   )
 }
