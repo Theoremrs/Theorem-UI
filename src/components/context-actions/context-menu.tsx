@@ -1,4 +1,4 @@
-// SOURCING: coss ui menu over Base UI Menu (opened without a trigger at a virtual anchor, the pointer or the caret; MenuGroupLabel per group; MenuSub for an action that draws its own items; finalFocus back to where the menu was opened), the shared request and registry (./context-actions), the default actions (./defaults), useOpenObject for Open
+// SOURCING: coss ui menu over Base UI Menu (opened without a trigger at a virtual anchor, the pointer or the caret; MenuGroupLabel per group; MenuSub for an action that draws its own items; finalFocus back to where the menu was opened), the shared request and registry (./context-actions), the default actions (./defaults), useOpenObject for Open, and the Notes actions installed app-wide (Export as Markdown; Share, Publish and the Publish tool)
 import { Fragment } from 'react'
 import {
   Menu,
@@ -20,8 +20,12 @@ import {
 } from './context-actions'
 import type { ContextAction, ContextActionEnv } from './context-actions'
 import { installDefaultContextActions } from './defaults'
+import { installExportContextAction } from '@/components/notes/io/export-actions'
+import { installPublishing } from '@/components/notes/publish/install'
 
 installDefaultContextActions()
+installExportContextAction()
+installPublishing()
 
 /**
  * The one context menu, mounted once in the shell. A surface opens it with
