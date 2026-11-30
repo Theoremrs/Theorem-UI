@@ -9,7 +9,8 @@ import type { ObjectEntry, ObjectRef } from './library'
  * One relationship between two objects. Explicit ones were declared (a
  * relation field, a collection's membership, a link written in a page);
  * provenance ones say where an object came from; inferred ones are the
- * register's guesses, below full confidence, or a mention by name.
+ * register's guesses, below full confidence. A name in a page's text is not
+ * a connection until the person links it (Explore's Unlinked mentions).
  */
 export type Connection = {
   id: string
@@ -18,6 +19,8 @@ export type Connection = {
   label: string
   kind: 'explicit' | 'provenance' | 'inferred'
   confidence?: number
+  /** The frontmatter key of a property link; a graph names the edge by it. */
+  property?: string
 }
 
 // Edges
@@ -43,8 +46,8 @@ export function noteLinks(text: string): string[] {
 
 /**
  * The connections among `entries`: relation fields, collection membership,
- * links between pages, shared runs and promotions, and mentions by name in
- * the pages whose text is at hand.
+ * links between pages, shared runs and promotions. Links written as wikilinks,
+ * embeds and properties come from the Files index (filesConnections).
  */
 export function connectionsOf({
   entries,
@@ -105,11 +108,6 @@ export function connectionsOf({
       add({ from: ref, to: member, label: 'Contains', kind: 'explicit' })
   }
 
-  const byTitle = new Map<string, ObjectRef>()
-  for (const entry of entries)
-    if (entry.title.trim().length >= 4)
-      byTitle.set(entry.title.trim().toLowerCase(), entry.ref)
-
   for (const entry of entries) {
     if (!entry.documentId) continue
     const text = markdown.get(entry.documentId)
@@ -122,14 +120,6 @@ export function connectionsOf({
         label: 'Links to',
         kind: 'explicit',
       })
-    // A title named in the text is a guess.
-    const lower = text.toLowerCase()
-    // A page always names its own title; an object of the same name (the
-    // memory Theorem keeps of the page) is not something it mentions.
-    const own = entry.title.trim().toLowerCase()
-    for (const [title, ref] of byTitle)
-      if (ref !== entry.ref && title !== own && lower.includes(title))
-        add({ from: entry.ref, to: ref, label: 'Mentions', kind: 'inferred' })
   }
 
   // Objects made in the same run share where they came from.
@@ -229,6 +219,60 @@ export function graphConnections(
       kind: linkKind(link),
       confidence: link.confidence,
     })
+  }
+  return [...out.values()]
+}
+
+// The Files link index
+
+/** A link between two notes as the Files index reports it. */
+export type FileLinkEdge = {
+  from: string
+  to: string | null
+  kind: 'wikilink' | 'markdown' | 'embed' | 'related' | 'property'
+  /** The frontmatter key of a property link. */
+  property?: string
+}
+
+const FILE_LINK_LABEL: Record<FileLinkEdge['kind'], string> = {
+  wikilink: 'Links to',
+  markdown: 'Links to',
+  embed: 'Embeds',
+  related: 'Related',
+  property: 'Property',
+}
+
+/** The word a Files link is drawn with: a property link by its property's name. */
+export const fileLinkLabel = (link: Pick<FileLinkEdge, 'kind' | 'property'>) =>
+  (link.kind === 'property' && link.property) || FILE_LINK_LABEL[link.kind]
+
+/**
+ * The Files index's links as connections between objects. `refOf` names the
+ * object a vault path is (a note's document id); links that end nowhere, or
+ * at a file that is no object, draw nothing. A link written twice with the
+ * same label is one connection.
+ */
+export function filesConnections(
+  links: ReadonlyArray<FileLinkEdge>,
+  refOf: (path: string) => ObjectRef | undefined,
+): Connection[] {
+  const out = new Map<string, Connection>()
+  for (const link of links) {
+    if (link.to === null) continue
+    const from = refOf(link.from)
+    const to = refOf(link.to)
+    if (!from || !to || from === to) continue
+    const label = fileLinkLabel(link)
+    const id = `files:${label}:${from}>${to}`
+    if (!out.has(id))
+      out.set(id, {
+        id,
+        from,
+        to,
+        label,
+        kind: 'explicit',
+        ...(link.kind === 'property' && link.property && { property: label }),
+      })
   }
   return [...out.values()]
 }

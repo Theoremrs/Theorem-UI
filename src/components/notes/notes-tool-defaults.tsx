@@ -1,8 +1,9 @@
-// SOURCING: the tools registry (./notes-tools) filled with what Notes already has: the block registry's Insert, Format and Style (./notes-shelf), ObjectInspector for Info, ObjectGraph's local scope for Graph (following the focused document), and Explore (./notes-explore). Each is a contribution like any other; nothing reads them by name. Paper reference 2026-11-28 artboards 02 to 04 fix the tab order: Insert, Format, Style, Info, then Graph before Explore (artboard 02).
+// SOURCING: the tools registry (./notes-tools) filled with what Notes already has: the block registry's Insert, Format and Style (./notes-shelf), ObjectInspector for Info, ObjectGraph's local scope for Graph (following the focused document), Explore (./notes-explore), and the Backlinks and Outgoing lists (./explore/link-panes) read from the Files index. Other lanes add a pane by registering one more entry here; nothing else changes. Each is a contribution like any other; nothing reads them by name. Paper reference 2026-11-28 artboards 02 to 04 fix the tab order: Insert, Format, Style, Info, then Graph before Explore (artboard 02).
 import { ObjectGraph } from '@/components/objects/object-graph'
 import { ObjectInspector } from '@/components/objects/object-inspector'
 import { APP_KIND } from '@/lib/theorem/notes'
 import { CalendarTool } from './daily/calendar-pane'
+import { BacklinksPane, OutgoingPane } from './explore/link-panes'
 import { NotesExplore } from './notes-explore'
 import { registerNotesTool } from './notes-tools'
 import type { NotesTool, ToolSubject } from './notes-tools'
@@ -13,6 +14,9 @@ const isPage = (s: ToolSubject) =>
   s.kind === 'note' &&
   s.documentKind !== undefined &&
   s.documentKind !== APP_KIND
+
+/** A note, which has a path in the Files index to read links from. */
+const isNote = (s: ToolSubject) => s.kind === 'note'
 
 /** Anything with a page to write in: a note's page, or an object's (object-page.tsx). */
 const isWritable = (s: ToolSubject) => isPage(s) || s.kind === 'record'
@@ -56,6 +60,20 @@ export const DEFAULT_NOTES_TOOLS: readonly NotesTool[] = [
     component: ({ subject }) => (
       <NotesExplore key={subject.key} subject={subject} />
     ),
+  },
+  {
+    id: 'backlinks',
+    label: 'Backlinks',
+    order: 46,
+    applies: isNote,
+    component: ({ subject }) => <BacklinksPane subject={subject} />,
+  },
+  {
+    id: 'outgoing',
+    label: 'Outgoing',
+    order: 47,
+    applies: isNote,
+    component: ({ subject }) => <OutgoingPane subject={subject} />,
   },
   {
     id: 'calendar',

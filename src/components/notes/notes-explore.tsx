@@ -3,7 +3,6 @@ import { useQueryClient } from '@tanstack/react-query'
 import {
   ArrowDownLeft,
   Boxes,
-  ChevronRight,
   History,
   Layers,
   MessageSquareText,
@@ -14,76 +13,31 @@ import {
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { useMemo, useState } from 'react'
+import { describeError } from '@/lib/theorem/client'
 import type { MouseEvent } from 'react'
 import { useComposer, noteSource } from '@/components/canvas/composer-state'
-import { ToneMark } from '@/components/objects/class-icon'
-import { useOpenObject } from '@/components/objects/object-actions'
-import {
-  useInspectorTab,
-  useLoadedMarkdown,
-  useLocalSeeds,
-} from '@/components/objects/object-inspector'
+import { useInspectorTab } from '@/components/objects/object-inspector'
 import { useCommandPalette } from '@/components/shell/command-palette'
-import { useCollections } from '@/lib/objects/collections'
-import { connectionsAt } from '@/lib/objects/connections'
-import { useObjectEntry, useObjectGraph } from '@/lib/objects/graph'
-import type { ObjectEntry } from '@/lib/objects/library'
-import { useClassRegistry } from '@/lib/objects/register'
 import { recordSourceOf } from '@/lib/theorem/canvas-agent'
 import { noteKey } from '@/lib/theorem/notes'
 import type { Note } from '@/lib/theorem/notes'
-import { describeError } from '@/lib/theorem/client'
 import { cn } from '@/lib/utils'
+import {
+  BacklinksList,
+  EntryRow,
+  ListSection,
+  MentionsList,
+  OutgoingList,
+  RelatedList,
+} from './explore/link-lists'
+import { connectedEntries, useLocalGraph } from './explore/local-graph'
+import type { ListKind } from './explore/local-graph'
 import { useClosedTools } from './notes-tools'
 import type { ToolSubject } from './notes-tools'
 import { usePageStyle, usePageStyles } from './page-style'
 
-export type ListKind = 'related' | 'backlinks' | 'inside'
-
-/** One object and its one-hop graph, as Info's Connections reads them. */
-export function useLocalGraph(key: string) {
-  const { registry } = useClassRegistry()
-  const collections = useCollections(registry)
-  const markdown = useLoadedMarkdown()
-  const one = useObjectEntry(registry, key)
-  const seeds = useLocalSeeds(one.entry, collections, registry)
-  const graph = useObjectGraph({
-    registry,
-    seeds,
-    depth: 1,
-    collections: collections.collections,
-    markdown,
-    local: true,
-  })
-  return { one, graph }
-}
-
-/** The objects one hop from `key`: what links to it, what it holds, or both. */
-export function connectedEntries(
-  graph: Pick<ReturnType<typeof useObjectGraph>, 'entries' | 'connections'>,
-  key: string,
-  list: ListKind,
-  /** Leave out where things came from (a run, a promotion), keeping what they are about. */
-  concepts = false,
-) {
-  const byRef = new Map(graph.entries.map((e) => [e.ref, e]))
-  const { incoming, outgoing } = connectionsAt(
-    concepts
-      ? graph.connections.filter((c) => c.kind !== 'provenance')
-      : graph.connections,
-    key,
-  )
-  const refs =
-    list === 'backlinks'
-      ? incoming.map((c) => c.from)
-      : list === 'inside'
-        ? outgoing.map((c) => c.to)
-        : [...outgoing.map((c) => c.to), ...incoming.map((c) => c.from)]
-  return [...new Set(refs)]
-    .filter((ref) => ref !== key)
-    .map((ref) => byRef.get(ref))
-    .filter((e): e is ObjectEntry => !!e)
-}
+export { connectedEntries, useLocalGraph }
+export type { ListKind }
 
 const LIST_LABEL: Record<ListKind, string> = {
   related: 'Related content',
@@ -100,7 +54,6 @@ const anchorOf = (event: MouseEvent<HTMLElement>) => {
 /** The surfaces around the document in focus, and what it is connected to. */
 export function NotesExplore({ subject }: { subject: ToolSubject }) {
   const client = useQueryClient()
-  const open = useOpenObject()
   const { one, graph } = useLocalGraph(subject.key)
   const [list, setList] = useState<ListKind>('related')
   const page = subject.kind === 'note' && subject.documentKind !== undefined
@@ -108,10 +61,10 @@ export function NotesExplore({ subject }: { subject: ToolSubject }) {
   const setStyle = usePageStyles((s) => s.set)
 
   const rows = useMemo(
-    // Related content is what it is about; Info's Connections keeps where it came from.
-    () => connectedEntries(graph, subject.key, list, list === 'related'),
+    // What the document holds, leaving out where things came from.
+    () => connectedEntries(graph, subject.key, 'inside', true),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the graph's parts, not its object
-    [graph.entries, graph.connections, subject.key, list],
+    [graph.entries, graph.connections, subject.key],
   )
 
   /** Opens the composer on this document or record alone. */
@@ -244,11 +197,9 @@ export function NotesExplore({ subject }: { subject: ToolSubject }) {
           </button>
         ))}
       </div>
-      <section aria-label={LIST_LABEL[list]} className="flex flex-col gap-1">
-        <div className="flex items-baseline justify-between pt-5 pb-1.5">
-          <h3 className="font-(family-name:--font-notes-display) text-sm leading-[18px] font-bold text-(--notes-body)">
-            {LIST_LABEL[list]}
-          </h3>
+      <ListSection
+        title={LIST_LABEL[list]}
+        action={
           <button
             type="button"
             disabled={!one.entry}
@@ -257,8 +208,13 @@ export function NotesExplore({ subject }: { subject: ToolSubject }) {
           >
             Find more
           </button>
-        </div>
-        {graph.error != null ? (
+        }
+      >
+        {list === 'backlinks' ? (
+          <BacklinksList subject={subject} />
+        ) : list === 'related' ? (
+          <RelatedList subject={subject} />
+        ) : graph.error != null ? (
           <p role="alert" className="truncate text-xs text-error-ink">
             {describeError(graph.error)}
           </p>
@@ -268,43 +224,22 @@ export function NotesExplore({ subject }: { subject: ToolSubject }) {
           </p>
         ) : !rows.length ? (
           <p role="status" className="text-xs text-(--notes-muted)">
-            {list === 'backlinks'
-              ? 'Nothing links here yet.'
-              : list === 'inside'
-                ? 'Nothing inside yet.'
-                : 'Nothing connected yet.'}
+            Nothing inside yet.
           </p>
         ) : (
           <ul className="flex flex-col">
             {rows.map((entry) => (
-              <li key={entry.ref}>
-                <button
-                  type="button"
-                  data-object-ref={entry.ref}
-                  onClick={(event) =>
-                    open(entry, event.metaKey || event.ctrlKey)
-                  }
-                  className="flex h-[38px] w-full items-center gap-2.5 rounded-md px-1 text-start outline-hidden hover:bg-(--notes-row) focus-visible:outline-2 focus-visible:outline-focus"
-                >
-                  <ToneMark cls={entry.cls} size="md" />
-                  <span className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate font-(family-name:--font-notes-display) text-[13px] leading-4 font-semibold text-(--notes-body)">
-                      {entry.title}
-                    </span>
-                    <span className="truncate text-[11px] leading-[14px] text-(--notes-muted)">
-                      {entry.cls.label}
-                    </span>
-                  </span>
-                  <ChevronRight
-                    aria-hidden="true"
-                    className="size-[15px] shrink-0 text-(--notes-muted)"
-                  />
-                </button>
-              </li>
+              <EntryRow key={entry.ref} entry={entry} />
             ))}
           </ul>
         )}
-      </section>
+      </ListSection>
+      <ListSection title="Outgoing">
+        <OutgoingList subject={subject} />
+      </ListSection>
+      <ListSection title="Unlinked mentions">
+        <MentionsList subject={subject} />
+      </ListSection>
     </div>
   )
 }

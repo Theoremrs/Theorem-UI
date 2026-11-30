@@ -4,7 +4,9 @@ import {
   BackgroundVariant,
   BaseEdge,
   Controls,
+  EdgeLabelRenderer,
   Handle,
+  Panel,
   Position,
   ReactFlow,
   ReactFlowProvider,
@@ -28,7 +30,25 @@ import type {
   SimulationNodeDatum,
 } from 'd3-force'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import type { RefObject } from 'react'
+import {
+  contextMenuHandlers,
+  useContextMenu,
+} from '@/components/context-actions/context-actions'
 import { Icon } from '@/components/icons'
+import { GraphCanvas as CosmosGraph } from '@/components/inspector/graph-panel'
+import {
+  exportGraphPng,
+  resolveColour,
+} from '@/components/notes/explore/graph-export'
+import type { GraphScene } from '@/components/notes/explore/graph-export'
+import {
+  cosmosModel,
+  dropOrphans,
+  tagNodes,
+  tagsByRef,
+} from '@/components/notes/explore/graph-scene'
+import type { TagNode } from '@/components/notes/explore/graph-scene'
 import { Segmented } from '@/components/records/field-form'
 import { Button } from '@/components/ui/button'
 import type { ObjectClass } from '@/lib/objects/classes'
@@ -39,6 +59,8 @@ import type { ObjectEntry, ObjectRef } from '@/lib/objects/library'
 import { useClassRegistry } from '@/lib/objects/register'
 import { useCollectionObjects, useEveryObject } from '@/lib/objects/scoped'
 import { describeError } from '@/lib/theorem/client'
+import { useFilesGraph } from '@/lib/theorem/notes-index/links'
+import { useNotePaths, useNotesVault } from '@/lib/theorem/notes-index/paths'
 import { cn } from '@/lib/utils'
 import { ClassGlyph, ClassIcon, toneFill } from './class-icon'
 import { openPane, useOpenObject } from './object-actions'
@@ -97,8 +119,15 @@ type ObjectNode = Node<
   { entry: ObjectEntry; centre: boolean; selected: boolean },
   'object' | 'paper'
 >
+type TagFlowNode = Node<{ name: string }, 'tag'>
 type KindEdge = Edge<
-  { kind: Connection['kind']; label: string; paper?: boolean },
+  {
+    kind: Connection['kind']
+    label: string
+    paper?: boolean
+    /** The frontmatter key of a property link, written on the edge. */
+    property?: string
+  },
   'kind'
 >
 
@@ -199,6 +228,26 @@ function PaperNodeView({ data }: NodeProps<ObjectNode>) {
   )
 }
 
+function TagNodeView({ data }: NodeProps<TagFlowNode>) {
+  return (
+    <div className="relative size-3">
+      <Handle type="target" position={Position.Top} className={centreHandle} />
+      <span
+        aria-hidden
+        className="block size-3 rotate-45 rounded-[3px] bg-(--notes-muted)"
+      />
+      <span className="absolute top-full left-1/2 mt-1 max-w-32 -translate-x-1/2 truncate text-[11px] leading-4 whitespace-nowrap text-(--notes-muted)">
+        #{data.name}
+      </span>
+      <Handle
+        type="source"
+        position={Position.Bottom}
+        className={centreHandle}
+      />
+    </div>
+  )
+}
+
 const EDGE_STYLE: Record<
   Connection['kind'],
   { strokeDasharray?: string; opacity: number }
@@ -217,31 +266,55 @@ function KindEdgeView({
   data,
   markerEnd,
 }: EdgeProps<KindEdge>) {
-  const [path] = getStraightPath({ sourceX, sourceY, targetX, targetY })
+  const [path, labelX, labelY] = getStraightPath({
+    sourceX,
+    sourceY,
+    targetX,
+    targetY,
+  })
   const style = EDGE_STYLE[data?.kind ?? 'explicit']
   return (
-    <BaseEdge
-      id={id}
-      path={path}
-      markerEnd={markerEnd}
-      style={
-        data?.paper
-          ? {
-              stroke: 'var(--notes-edge)',
-              strokeWidth: 1.2,
-              strokeDasharray: style.strokeDasharray,
-            }
-          : {
-              stroke: 'var(--color-ink-muted, currentColor)',
-              strokeWidth: 1.25,
-              ...style,
-            }
-      }
-    />
+    <>
+      <BaseEdge
+        id={id}
+        path={path}
+        markerEnd={markerEnd}
+        style={
+          data?.paper
+            ? {
+                stroke: 'var(--notes-edge)',
+                strokeWidth: 1.2,
+                strokeDasharray: style.strokeDasharray,
+              }
+            : {
+                stroke: 'var(--color-ink-muted, currentColor)',
+                strokeWidth: 1.25,
+                ...style,
+              }
+        }
+      />
+      {data?.property && (
+        <EdgeLabelRenderer>
+          <span
+            data-edge-property={data.property}
+            className="pointer-events-none absolute rounded-sm bg-(--notes-pane)/85 px-1 text-[10px] leading-4 text-(--notes-muted)"
+            style={{
+              transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)`,
+            }}
+          >
+            {data.property}
+          </span>
+        </EdgeLabelRenderer>
+      )}
+    </>
   )
 }
 
-const nodeTypes = { object: ObjectNodeView, paper: PaperNodeView }
+const nodeTypes = {
+  object: ObjectNodeView,
+  paper: PaperNodeView,
+  tag: TagNodeView,
+}
 const edgeTypes = { kind: KindEdgeView }
 
 /** React Flow's zoom, read and stepped from outside the canvas. */
@@ -301,6 +374,16 @@ export function ObjectGraph({
     'provenance',
   ])
   const [selected, setSelected] = useState<ObjectRef>()
+  // Obsidian's graph filters: orphans shown, tags not.
+  const [showTags, setShowTags] = useState(false)
+  const [orphans, setOrphans] = useState(true)
+  const vault = useNotesVault()
+  const paths = useNotePaths(vault)
+  const filesGraph = useFilesGraph(showTags)
+  const tags = useMemo(
+    () => tagsByRef(filesGraph.data, paths.byPath),
+    [filesGraph.data, paths.byPath],
+  )
 
   const collection =
     scope.kind === 'collection'
@@ -376,10 +459,17 @@ export function ObjectGraph({
           (!hiddenClasses.includes(e.cls.id) ||
             (scope.kind === 'local' && e.ref === scope.ref)),
       )
-    const count = shown.length
     const refs = () => new Set(shown.map((e) => e.ref))
+    if (!orphans)
+      shown = dropOrphans(
+        shown,
+        inScope.typed.filter((c) => refs().has(c.from) && refs().has(c.to)),
+        scope.kind === 'local' ? scope.ref : undefined,
+      )
+    const count = shown.length
     let present = refs()
-    if (shown.length > MOST) {
+    // A large global graph is drawn whole by cosmos.gl; elsewhere the most connected are kept.
+    if (shown.length > MOST && scope.kind !== 'global') {
       const degree = new Map<string, number>()
       for (const c of inScope.typed)
         if (present.has(c.from) && present.has(c.to)) {
@@ -398,7 +488,23 @@ export function ObjectGraph({
       ),
       total: count,
     }
-  }, [graph.entries, inScope, hiddenClasses, scope])
+  }, [graph.entries, inScope, hiddenClasses, scope, orphans])
+
+  const large = scope.kind === 'global' && entries.length > MOST
+  const tagged = useMemo(
+    () =>
+      showTags
+        ? tagNodes(
+            entries.map((e) => e.ref),
+            tags,
+          )
+        : [],
+    [showTags, entries, tags],
+  )
+  const bigModel = useMemo(
+    () => (large ? cosmosModel(entries, edges, tagged) : undefined),
+    [large, entries, edges, tagged],
+  )
 
   const centre = scope.kind === 'local' ? scope.ref : undefined
   const title =
@@ -631,6 +737,26 @@ export function ObjectGraph({
               </button>
             )
           })}
+          <span aria-hidden className="mx-1 h-4 w-px bg-separator" />
+          {(
+            [
+              ['Tags', showTags, setShowTags],
+              ['Orphans', orphans, setOrphans],
+            ] as const
+          ).map(([label, on, set]) => (
+            <button
+              key={label}
+              type="button"
+              aria-pressed={on}
+              onClick={() => set(!on)}
+              className={cn(
+                'flex h-7 items-center rounded-full border border-separator px-2.5 text-xs outline-hidden focus-visible:outline-2 focus-visible:outline-focus',
+                on ? 'bg-pill text-ink' : 'text-ink-faint',
+              )}
+            >
+              {label}
+            </button>
+          ))}
           {(total > entries.length || graph.truncated) && (
             <span role="status" className="ms-auto text-xs text-ink-faint">
               {total > entries.length
@@ -657,14 +783,24 @@ export function ObjectGraph({
         <div className="relative flex min-h-0 flex-1">
           {status ??
             (view === 'graph' ? (
-              <GraphCanvas
-                entries={entries}
-                edges={edges}
-                centre={centre}
-                selected={selected}
-                onSelect={setSelected}
-                onOpen={(entry) => open(entry, true)}
-              />
+              bigModel ? (
+                <LargeGraph
+                  model={bigModel}
+                  entries={entries}
+                  selected={selected}
+                  onSelect={setSelected}
+                />
+              ) : (
+                <GraphCanvas
+                  entries={entries}
+                  edges={edges}
+                  tags={tagged}
+                  centre={centre}
+                  selected={selected}
+                  onSelect={setSelected}
+                  onOpen={(entry) => open(entry, true)}
+                />
+              )
             ) : (
               <ConnectionList
                 entries={entries}
@@ -692,8 +828,8 @@ const HALF = 12
  * reduced motion only the dragged object moves, and it stays where it is put.
  */
 function useForceLayout(
-  entries: ObjectEntry[],
-  edges: Connection[],
+  ids: string[],
+  edges: Array<{ from: string; to: string }>,
   shape: string,
   edgeLength: number,
 ) {
@@ -704,9 +840,7 @@ function useForceLayout(
   }>(undefined)
 
   useEffect(() => {
-    const bodies = new Map<string, Body>(
-      entries.map((e) => [e.ref, { id: e.ref }]),
-    )
+    const bodies = new Map<string, Body>(ids.map((id) => [id, { id }]))
     const links = edges
       .filter((c) => bodies.has(c.from) && bodies.has(c.to))
       .map((c) => ({ source: c.from, target: c.to }))
@@ -775,6 +909,7 @@ function GraphCanvas({
   variant = 'page',
   entries,
   edges,
+  tags = [],
   centre,
   selected,
   onSelect,
@@ -783,23 +918,28 @@ function GraphCanvas({
   variant?: 'page' | 'follow'
   entries: ObjectEntry[]
   edges: Connection[]
+  tags?: TagNode[]
   centre?: ObjectRef
   selected?: ObjectRef
   onSelect: (ref: ObjectRef | undefined) => void
   onOpen: (entry: ObjectEntry) => void
 }) {
-  const shape = `${entries.map((e) => e.ref).join(',')}|${edges.map((e) => e.id).join(',')}`
+  const shape = `${entries.map((e) => e.ref).join(',')}|${edges.map((e) => e.id).join(',')}|${tags.map((t) => t.id).join(',')}`
+  const tagLinks = useMemo(
+    () => tags.flatMap((t) => t.refs.map((ref) => ({ from: t.id, to: ref }))),
+    [tags],
+  )
   const { positions, drag } = useForceLayout(
-    entries,
-    edges,
+    [...entries.map((e) => e.ref), ...tags.map((t) => t.id)],
+    [...edges, ...tagLinks],
     shape,
     // The pane's names are always shown, so its objects stand further apart.
     variant === 'follow' ? 160 : 120,
   )
 
-  const nodes: ObjectNode[] = useMemo(
-    () =>
-      entries.map((entry) => ({
+  const nodes: Array<ObjectNode | TagFlowNode> = useMemo(
+    () => [
+      ...entries.map((entry): ObjectNode => ({
         id: entry.ref,
         type: variant === 'follow' ? 'paper' : 'object',
         position: positions?.[entry.ref] ?? { x: 0, y: 0 },
@@ -810,70 +950,225 @@ function GraphCanvas({
         },
         ariaLabel: `${entry.cls.label}: ${entry.title}`,
       })),
-    [entries, positions, centre, selected, variant],
+      ...tags.map((tag): TagFlowNode => ({
+        id: tag.id,
+        type: 'tag',
+        position: positions?.[tag.id] ?? { x: 0, y: 0 },
+        data: { name: tag.name },
+        ariaLabel: `Tag: ${tag.name}`,
+      })),
+    ],
+    [entries, tags, positions, centre, selected, variant],
   )
   const flowEdges: KindEdge[] = useMemo(
-    () =>
-      edges.map((c) => ({
+    () => [
+      ...edges.map((c): KindEdge => ({
         id: c.id,
         source: c.from,
         target: c.to,
         type: 'kind',
-        data: { kind: c.kind, label: c.label, paper: variant === 'follow' },
+        data: {
+          kind: c.kind,
+          label: c.label,
+          paper: variant === 'follow',
+          property: c.property,
+        },
         ariaLabel: `${c.label} (${KIND_LABEL[c.kind]})`,
       })),
-    [edges, variant],
+      ...tagLinks.map((l): KindEdge => ({
+        id: `${l.from}>${l.to}`,
+        source: l.from,
+        target: l.to,
+        type: 'kind',
+        data: {
+          kind: 'inferred',
+          label: 'Tagged',
+          paper: variant === 'follow',
+        },
+      })),
+    ],
+    [edges, tagLinks, variant],
   )
+
+  // A node's own menu: Open, Open beside and Copy reference, as every object has.
+  const menu = contextMenuHandlers((element) => {
+    const id = element.closest<HTMLElement>('[data-id]')?.dataset.id
+    const entry = entries.find((e) => e.ref === id)
+    return entry && { origin: 'library', sources: [], records: [], entry }
+  })
   if (!positions)
     return (
       <p role="status" className="m-auto text-sm text-ink-muted">
         Laying out…
       </p>
     )
+  const exportPng = (host: HTMLElement) => {
+    const at = positions
+    const labelled = [
+      ...entries.map((e) => ({
+        id: e.ref,
+        label: e.title,
+        color: toneFill(e.cls.tone),
+      })),
+      ...tags.map((t) => ({
+        id: t.id,
+        label: `#${t.name}`,
+        color: 'var(--notes-muted)',
+      })),
+    ]
+    const index = new Map(labelled.map((n, i) => [n.id, i]))
+    const scene: GraphScene = {
+      nodes: labelled.map((n) => ({
+        x: (at[n.id]?.x ?? 0) + HALF,
+        y: (at[n.id]?.y ?? 0) + HALF,
+        label: n.label,
+        color: resolveColour(host, n.color),
+        radius: 6,
+      })),
+      links: [...edges, ...tagLinks].flatMap(({ from, to }) => {
+        const a = index.get(from)
+        const b = index.get(to)
+        return a === undefined || b === undefined
+          ? []
+          : [[a, b] as [number, number]]
+      }),
+      background: resolveColour(host, 'var(--notes-pane, white)'),
+      ink: resolveColour(host, 'var(--notes-body, black)'),
+    }
+    exportGraphPng(scene, 'graph')
+  }
   return (
-    <ReactFlow<ObjectNode, KindEdge>
-      key={shape}
-      nodes={nodes}
-      edges={flowEdges}
-      nodeTypes={nodeTypes}
-      edgeTypes={edgeTypes}
-      fitView
-      fitViewOptions={{
-        padding: 0.2,
-        maxZoom: 1,
-        duration: reducedMotion() ? 0 : 200,
-      }}
-      minZoom={0.1}
-      nodesConnectable={false}
-      onNodeDragStart={(_, node) => drag.start(node.id, node.position)}
-      // A drag's positions arrive as node changes; the layout places the node.
-      onNodesChange={(changes) => {
-        for (const change of changes)
-          if (change.type === 'position' && change.position)
-            drag.move(change.id, change.position)
-      }}
-      onNodeDragStop={(_, node) => drag.stop(node.id, node.position)}
-      onNodeClick={(_, node) => onSelect(node.id)}
-      onNodeDoubleClick={(_, node) => onOpen(node.data.entry)}
-      onPaneClick={() => onSelect(undefined)}
-      onKeyDown={(event) => {
-        const target = event.target as HTMLElement
-        const id = target.closest<HTMLElement>('[data-id]')?.dataset.id
-        if (event.key === 'Enter' && id) {
-          const entry = entries.find((e) => e.ref === id)
-          if (entry) onOpen(entry)
+    <div className="contents" {...(variant === 'page' ? menu : {})}>
+      <ReactFlow<ObjectNode | TagFlowNode, KindEdge>
+        key={shape}
+        nodes={nodes}
+        edges={flowEdges}
+        nodeTypes={nodeTypes}
+        edgeTypes={edgeTypes}
+        fitView
+        fitViewOptions={{
+          padding: 0.2,
+          maxZoom: 1,
+          duration: reducedMotion() ? 0 : 200,
+        }}
+        minZoom={0.1}
+        nodesConnectable={false}
+        onNodeDragStart={(_, node) => drag.start(node.id, node.position)}
+        // A drag's positions arrive as node changes; the layout places the node.
+        onNodesChange={(changes) => {
+          for (const change of changes)
+            if (change.type === 'position' && change.position)
+              drag.move(change.id, change.position)
+        }}
+        onNodeDragStop={(_, node) => drag.stop(node.id, node.position)}
+        onNodeClick={(_, node) =>
+          onSelect(node.type === 'tag' ? undefined : node.id)
         }
-      }}
-      zoomOnDoubleClick={false}
-      proOptions={{ hideAttribution: true }}
+        onNodeDoubleClick={(_, node) => {
+          if (node.type !== 'tag') onOpen(node.data.entry)
+        }}
+        onPaneClick={() => onSelect(undefined)}
+        onKeyDown={(event) => {
+          const target = event.target as HTMLElement
+          const id = target.closest<HTMLElement>('[data-id]')?.dataset.id
+          if (event.key === 'Enter' && id) {
+            const entry = entries.find((e) => e.ref === id)
+            if (entry) onOpen(entry)
+          }
+        }}
+        zoomOnDoubleClick={false}
+        proOptions={{ hideAttribution: true }}
+      >
+        {variant === 'page' && (
+          <>
+            <Background variant={BackgroundVariant.Dots} gap={16} size={1} />
+            <Controls position="bottom-left" showInteractive={false} />
+            <Panel position="top-left">
+              <ExportButton onExport={exportPng} />
+            </Panel>
+          </>
+        )}
+      </ReactFlow>
+    </div>
+  )
+}
+
+const EXPORT =
+  'pointer-events-auto rounded-md border border-separator bg-(--notes-pane) px-2 py-1 text-xs text-ink-muted outline-hidden hover:text-ink focus-visible:outline-2 focus-visible:outline-focus'
+
+function ExportButton({ onExport }: { onExport: (host: HTMLElement) => void }) {
+  return (
+    <button
+      type="button"
+      aria-label="Export as PNG"
+      className={EXPORT}
+      onClick={(event) => onExport(event.currentTarget)}
     >
-      {variant === 'page' && (
-        <>
-          <Background variant={BackgroundVariant.Dots} gap={16} size={1} />
-          <Controls position="bottom-left" showInteractive={false} />
-        </>
-      )}
-    </ReactFlow>
+      PNG
+    </button>
+  )
+}
+
+/**
+ * The global graph past MOST objects, which the DOM cannot lay out: cosmos.gl
+ * draws every object on the GPU, with the same selection, menu and export.
+ */
+function LargeGraph({
+  model,
+  entries,
+  selected,
+  onSelect,
+}: {
+  model: ReturnType<typeof cosmosModel>
+  entries: ObjectEntry[]
+  selected?: ObjectRef
+  onSelect: (ref: ObjectRef | undefined) => void
+}) {
+  const positions: RefObject<(() => ArrayLike<number>) | undefined> =
+    useRef(undefined)
+  const byRef = useMemo(
+    () => new Map(entries.map((e) => [e.ref, e])),
+    [entries],
+  )
+  const exportPng = (host: HTMLElement) => {
+    const at = positions.current?.()
+    if (!at) return
+    const scene: GraphScene = {
+      nodes: model.nodes.map((n, i) => ({
+        x: at[2 * i] ?? 0,
+        y: at[2 * i + 1] ?? 0,
+        label: n.label,
+        color: resolveColour(
+          host,
+          n.kind === 'tag'
+            ? 'var(--notes-muted)'
+            : toneFill(byRef.get(n.id)?.cls.tone ?? 'neutral'),
+        ),
+        radius: 3 + Math.sqrt(n.degree),
+      })),
+      links: model.links,
+      background: resolveColour(host, 'var(--notes-pane, white)'),
+      ink: resolveColour(host, 'var(--notes-body, black)'),
+    }
+    exportGraphPng(scene, 'graph')
+  }
+  return (
+    <CosmosGraph
+      model={model}
+      focus={selected}
+      positionsRef={positions}
+      onPick={(node) => onSelect(byRef.has(node.id) ? node.id : undefined)}
+      onContext={(node, anchor) => {
+        const entry = byRef.get(node.id)
+        if (entry)
+          useContextMenu.getState().open({
+            anchor,
+            target: { origin: 'library', sources: [], records: [], entry },
+            restore: null,
+          })
+      }}
+      controls={<ExportButton onExport={exportPng} />}
+    />
   )
 }
 

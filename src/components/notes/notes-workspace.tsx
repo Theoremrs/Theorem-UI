@@ -1,4 +1,5 @@
 // SOURCING: dockview-react (the panes: splits, tabs, drag to rearrange, serialization; the shell's dock uses it too), @tanstack/react-router (the focused pane is the route's documentId), OpenNote (each pane's note, set as a page), NoteMenu (a pane's chevron menu), NoteStatus, the workspace's store (notes-workspace-state.ts), the tools registry (notes-tools: Insert, Format, Style, Info, Graph, Explore as a second Dockview group of tabs that follows the focused document, Paper reference 2026-11-28 artboards 02 to 04), useNewNote for a tab row's add button, lib/workspace-role (design amendment 1.2 §1: writing or library, from the focused pane)
+import { useQueryClient } from '@tanstack/react-query'
 import { useLocation, useNavigate, useParams } from '@tanstack/react-router'
 import { DockviewReact } from 'dockview-react'
 import { Pin } from 'lucide-react'
@@ -28,6 +29,7 @@ import {
   objectTabs,
   TabClose,
 } from '@/components/objects/object-panes'
+import { useNotesEvents } from '@/lib/theorem/notes-events'
 import { APP_KIND, useNote } from '@/lib/theorem/notes'
 import { setWorkspaceRole } from '@/lib/workspace-role'
 import { useAnchors, useAnchorScroll } from './commands/anchors'
@@ -331,6 +333,8 @@ function useToolSubject(active: string | undefined): ToolSubject | undefined {
 export function NotesWorkspace({ actions }: { actions?: ReactNode }) {
   const { documentId } = useParams({ strict: false })
   const navigate = useNavigate()
+  // Lists, links and open notes follow the vault's changes from anywhere.
+  useNotesEvents(useQueryClient())
   const [api, setApi] = useState<DockviewApi>()
   const [empty, setEmpty] = useState(true)
   const [groups, setGroups] = useState(1)
