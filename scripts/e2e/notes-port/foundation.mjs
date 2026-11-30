@@ -502,7 +502,7 @@ export default function foundation() {
     await t.page.keyboard.press('Enter')
     const today = new Date().toISOString().slice(0, 10)
     const note = await until(async () => {
-      const r = await t.api('POST', '/api/files/v1/periodic', { data: { period: 'day', date: today } })
+      const r = await t.api('POST', '/api/files/v1/periodic', { data: { schema: 'theorem-files/1', period: 'day', date: today } })
       return r.ok ? r.json : undefined
     })
     const md = await until(async () => {

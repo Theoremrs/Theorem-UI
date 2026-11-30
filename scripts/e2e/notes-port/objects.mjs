@@ -474,7 +474,7 @@ export default function objects() {
     const set = await t.api('PUT', '/api/files/v1/settings', { data: { ...keep, schema: 'theorem-files/1', periodic: { day: { folder: `${t.dir}/Days`, format: 'YYYY-MM-DD', template: template.path } } } })
     t.expect('the periodic setting accepts a template', set.ok, set.text.slice(0, 200))
     const date = iso(40 + (Date.now() % 300))
-    const made = await t.api('POST', '/api/files/v1/periodic', { data: { period: 'day', date } })
+    const made = await t.api('POST', '/api/files/v1/periodic', { data: { schema: 'theorem-files/1', period: 'day', date } })
     t.expect('a daily note is made', made.ok, made.text.slice(0, 160))
     const md = made.json?.documentId ? await t.markdownOf(made.json.documentId) : ''
     t.expect('the title is the formatted date', md.includes(`# ${date}`), md.slice(0, 120))
@@ -562,7 +562,7 @@ export default function objects() {
   define('NP-TASK-04', 'a task dated today shows in today\'s note', async (t) => {
     const type = await TASK(t)
     await t.verb(type.object_type_id, 'create_one', { title: `due today ${MARK}`, date: iso(0) })
-    const today = await t.api('POST', '/api/files/v1/periodic', { data: { period: 'day', date: iso(0) } })
+    const today = await t.api('POST', '/api/files/v1/periodic', { data: { schema: 'theorem-files/1', period: 'day', date: iso(0) } })
     await t.ui.openNote(today.json.documentId)
     t.expect("today's note lists the task", await yes(t.page.getByText(`due today ${MARK}`).first().waitFor(READ)))
   })
@@ -596,7 +596,7 @@ export default function objects() {
     const deadline = Date.now() + 150_000
     let position
     while (Date.now() < deadline && !arrived.includes(due.id)) {
-      const r = await t.api('GET', '/api/files/v1/events', { query: { schema: 'theorem-files/1', ...(position ? { after: position } : {}), wait_ms: 20_000 } })
+      const r = await t.api('GET', '/api/files/v1/events', { query: { schema: 'theorem-files/1', ...(position ? { after: position } : {}), waitMs: 20_000 } })
       position = r.json?.position ?? position
       for (const e of r.json?.events ?? []) {
         const body = { ...e, ...(e.payload ?? {}) }
