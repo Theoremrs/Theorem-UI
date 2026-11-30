@@ -1183,7 +1183,7 @@ describe('AT-COR-014-02: a generated view of a music artifact', () => {
       {
         receipt: check.receipt.id,
         criterion: check.receipt.criterion,
-        at: check.at,
+        at: check.at!,
         passed: 1,
         failed: 0,
         establishes: check.receipt.establishes,
@@ -1434,7 +1434,7 @@ describe('a domain receipt that records the revision it judged', () => {
     })
     expect(acceptance.unmet).toEqual([])
     expect(acceptance.accepted).toBe(true)
-    expect(acceptance.domain[0]!.at).toEqual(plain.at)
+    expect(acceptance.domain[0]!.at).toEqual(plain.at!)
   })
 
   test('the recorded revision is what is checked: an older one, a contradicting one, or none is not met', async () => {
@@ -1473,7 +1473,7 @@ describe('a domain receipt that records the revision it judged', () => {
     const inspection = await heardScore(scene)
     const head = await scene.owner.head()
     const at = (await scoreCheck(scene.owner, 2)).at!
-    const accept = async (perception: Array<string>) =>
+    const accept = async (perception: Array<`sha256:${string}`>) =>
       acceptWithPerception({
         head,
         require: ['audio'],
@@ -1494,7 +1494,7 @@ describe('a domain receipt that records the revision it judged', () => {
     await expect(scoreCheck(scene.owner, 2, undefined, { at: unpinned })).rejects.toThrow('pinned location')
     const id = await digestOf({ some: 'observation' })
     await expect(scoreCheck(scene.owner, 2, undefined, { perception: [id, id] })).rejects.toThrow('distinct digests')
-    await expect(scoreCheck(scene.owner, 2, undefined, { perception: ['not a digest'] })).rejects.toThrow(
+    await expect(scoreCheck(scene.owner, 2, undefined, { perception: ['not a digest' as `sha256:${string}`] })).rejects.toThrow(
       'distinct digests',
     )
     // Positive control: one pinned revision and one observation are recorded.

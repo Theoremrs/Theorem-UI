@@ -557,7 +557,7 @@ describe('coverage and exactness are two facts', () => {
     expect(read.every((semantics) => semantics !== undefined)).toBe(true)
     // JSON -> TS -> JSON: the same bytes.
     expect(canonicalJson(read)).toBe(SHARED_SEMANTICS)
-    const [capped, sampled] = read as Array<ResultSemantics>
+    const [capped, sampled] = read as [ResultSemantics, ResultSemantics]
     expect(capped.coverage).toEqual({
       kind: 'partial',
       scope: 'first 100 of 4210 rows',
