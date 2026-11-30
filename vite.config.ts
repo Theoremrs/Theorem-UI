@@ -241,6 +241,7 @@ const config = defineConfig({
           '/api/project-files/v1/**': {
             handler: './src/server/files-proxy.ts',
           },
+          '/api/publish/v1/**': { handler: './src/server/publish-nitro.ts' },
         }),
         // Dictation upgrades to a WebSocket on both hosts: the fetch proxy
         // drops the upgrade header, so this nitro route hands it to crossws
