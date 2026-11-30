@@ -13,6 +13,7 @@
 import { z } from 'zod'
 import { styledGenerativeUILibrary } from '@/components/assistant-ui/elements/generative-ui'
 import { APP_LIBRARIES } from '@/lib/blocks/app-libraries'
+import { ARTIFACT_RUNTIME_SCHEMA } from '@/lib/blocks/artifact-runtime/types'
 import { importMap } from '@/lib/blocks/vendor/manifest'
 import { FRAME_BUILTINS } from '@/lib/notebooks/cells'
 import type {
@@ -43,6 +44,29 @@ const pinned = (specifier: string) =>
 
 /** @assistant-ui/generative-ui's version; records.test.ts pins it to the installed package. */
 export const RENDERER_VERSION = '0.0.11'
+
+// ── Where a frame is shown ──────────────────────────────────────────────────
+
+/**
+ * What a frame is told about where it is shown, as `sandbox/presentation.ts`
+ * writes it and the host sends it (`presentation.changed`). One text, because
+ * every record whose output draws in a frame reads the same environment: the
+ * mode, the room, and what the host lays over it (plan D5, D8).
+ */
+const PRESENTATION_FACTS = [
+  '`theorem.presentation.now()` answers `{ mode, width, height }`: `mode` is `inline` in a reply, `panel` beside the conversation or `expanded` in the focused workspace, and `width` and `height` are the CSS pixels the frame may fill. `theorem.presentation.onChange(listener)` hears each change and returns what stops it. Nothing reloads: the same page, its state and its frame move between them.',
+  '',
+  'For CSS the same values are on the root element: `data-theorem-presentation` is the mode, `--theorem-available-width` and `--theorem-available-height` are the room, and `window` gets a `theorem:presentation` event after each change.',
+  '',
+  "In `panel` and `expanded` the host allocates a fixed rectangle and the frame fills it, so a page that fills the workspace takes the room it is given rather than choosing a height of its own. The environment also carries what the host lays over the frame and how it is drawn: `dpr` (device pixels per CSS pixel, for backing buffers only — annotation coordinates stay CSS pixels), `exclusions` (boxes the host draws over the frame, such as its composer and its menu, in CSS pixels from the frame's top left) and `visible` (whether the frame is on screen, since one nobody can see need not draw). Each is optional on `presentation.changed`: read the ones you are sent, keep notes, controls and overlays inside the safe region that is left, and a host that sends none changes nothing.",
+].join('\n')
+
+/** The section a record carries when its output draws in a frame; `lead` says how. */
+const presentationSection = (lead: string): DocSection => ({
+  id: 'presentation',
+  title: 'Where it is shown',
+  body: [lead, '', PRESENTATION_FACTS].join('\n'),
+})
 
 // ── Observable ──────────────────────────────────────────────────────────────
 
@@ -243,6 +267,8 @@ const observable: CapabilityRecord = {
     'simulation',
     'notebook',
     'save a view with its state',
+    'presentation',
+    'the room it is given',
   ],
   related: [
     'library:plot',
@@ -261,7 +287,7 @@ const observable: CapabilityRecord = {
   language:
     'Observable JavaScript as Notebook Kit compiles it; the older Observable dialect (`viewof`, `mutable`, `x = ...`) also compiles.',
   runsIn:
-    "A frame of its own in the reply, sandboxed with allow-scripts, on the reader's page; @observablehq/runtime runs the cells.",
+    "A frame of its own in the reply, sandboxed with allow-scripts, on the reader's page; @observablehq/runtime runs the cells. The frame is told where it is shown (`inline`, `panel` or `expanded`) and the room it has, so `width` is the room's width and a resize does not reload the view.",
   provides: [...FRAME_BUILTINS].filter((name) => !name.startsWith('@')),
   imports:
     "Bare specifiers resolve through the frame's import map (d3, @observablehq/plot, @observablehq/inputs, htl); any other module is imported by URL.",
@@ -281,7 +307,12 @@ const observable: CapabilityRecord = {
     'brush extents and chosen records',
     'parameters the reader moved',
   ],
-  sections: observableSections,
+  sections: [
+    ...observableSections,
+    presentationSection(
+      'The frame a view runs in is told where it is shown and the room it has; `width` is that room, and a cell that reads it runs again when the room changes.',
+    ),
+  ],
   examples: [
     present('A histogram with a bin-count input', histogramView),
     present('A scatter linked to a table of what the brush holds', linkedView),
@@ -408,7 +439,7 @@ const ui: CapabilityRecord = {
   version: ASTRYX,
   title: 'Theorem UI',
   summary:
-    "Astryx's controls in Theorem's theme for an App or a notebook cell: slider, number, switch, checkbox, toggle, button, segmented control, selector and text input, plus a Stage for the picture and a Dock that floats its controls over it. A control given `control` can be read and moved by the agent while the App runs.",
+    "Astryx's controls in Theorem's theme for an App or a notebook cell: slider, number, switch, checkbox, toggle, button, segmented control, selector and text input, plus a Stage for the picture and a Dock of floating controls over it. A control given `control` can be read and moved by the agent while the App runs, and the kit reads `theorem.presentation` so the same Stage and Dock fill a reply, the panel or the focused workspace.",
   affordances: [
     'slider',
     'number input',
@@ -421,13 +452,18 @@ const ui: CapabilityRecord = {
     'text field',
     'parameter panel',
     'controls over a canvas',
+    'floating controls',
     'play and pause',
     'reset',
     'agent-operable controls',
     'theme tokens',
     'responsive layout',
+    'fill workspace',
+    'safe region',
+    'host exclusion',
+    'presentation',
   ],
-  related: ['format:html-app', OBSERVABLE],
+  related: ['format:html-app', OBSERVABLE, 'library:@theorem/annotate'],
   import: '@theorem/ui',
   formats: ['format:html-app', OBSERVABLE],
   reference: 'https://astryx.atmeta.com/components',
@@ -449,7 +485,9 @@ const ui: CapabilityRecord = {
       body: [
         '`<Stage aspect="16 / 9" narrowAspect="1">` is the picture: full width, its height from its aspect, so a resize never changes what it is drawing. A canvas, video or image inside it fills it.',
         '',
-        '`<Dock panel={...}>` floats over the Stage: its children are the few controls that are always there (a primary action first), and Parameters opens `panel`. `DockRow` spans the panel for presets or secondary actions.',
+        'Inline that aspect is the height. In `panel` or `expanded` the host allocates the rectangle and the Stage fills it: the room is `--theorem-available-width` and `--theorem-available-height`, no aspect, so the picture takes the room it is given and an App never picks a height of its own.',
+        '',
+        '`<Dock panel={...}>` floats over the Stage: its children are the few controls that are always there (a primary action first), and Parameters opens `panel`. `DockRow` spans the panel for presets or secondary actions. It keeps itself and its panel clear of anything the host lays over the frame, and of the notes an annotation layer places.',
         '',
         '```tsx',
         "import { Button, Dock, Slider, Stage, mount } from '@theorem/ui'",
@@ -485,11 +523,177 @@ const ui: CapabilityRecord = {
         '```',
       ].join('\n'),
     },
+    presentationSection(
+      'The frame an App runs in is told where it is shown and the room it has, by `theorem.presentation` and in CSS.',
+    ),
+  ],
+}
+
+// ── Theorem's own libraries ─────────────────────────────────────────────────
+
+const annotate: CapabilityRecord = {
+  id: 'library:@theorem/annotate',
+  kind: 'library',
+  version: '1',
+  title: 'Theorem annotations',
+  summary:
+    "Notes, callouts and labels on what a scene draws: a store of anchors the picture writes each frame (where each part is on screen), an annotation layer that places every note beside its subject and keeps it off the floating controls it must not cover, and glass surfaces for the furniture over a picture. The vocabulary of a label and a note over a scene, placed by the App and not by the reader's pointer.",
+  affordances: [
+    'callout',
+    'note on a scene',
+    'annotation layer',
+    'anchor',
+    'anchor store',
+    'where a part is on screen',
+    'label on a picture',
+    'floating controls',
+    'leader line',
+    'subject outline',
+    'pinned note',
+    'drag a note',
+    'keep clear of controls',
+    'safe region',
+    'exclusion',
+    'automatic placement',
+    'glass panel',
+    'refraction',
+    'presentation',
+  ],
+  related: ['library:@theorem/ui', 'format:html-app', OBSERVABLE],
+  import: '@theorem/annotate',
+  formats: ['format:html-app', OBSERVABLE],
+  sections: [
     {
-      id: 'presentation',
-      title: 'Where it is shown',
+      id: 'anchors',
+      title: 'Anchors: where the picture says things are',
       body: [
-        '`theorem.presentation.now()` is `{ mode, width, height }`: `mode` is `inline` in a reply, `panel` beside the conversation or `expanded`, and `height` is the room it has. `theorem.presentation.onChange(listener)` hears each change and returns what stops it. The frame also sets `data-theorem-presentation` on the root element and `--theorem-available-width` and `--theorem-available-height`. Moving between them does not reload the App.',
+        "`anchorStore()` is a small store the renderer writes each frame: `set(id, anchor)` with an `Anchor` of `{ box, visible, occluded? }`, then `commit()` once the frame is drawn. `get(id)` and `subscribe(listener)` are what reads it. A `Box` is `{ x, y, width, height }` in CSS pixels from the layer's top left, so a renderer projects each part into the layer once and nothing reads the page per frame; `boxAround(points)` is the smallest box holding them.",
+        '',
+        "`useAnchor(anchors, id, select)` re-reads after each commit (React's `useSyncExternalStore`) and returns what `select` makes of the anchor, for a component that changes with its subject; a note itself is moved by the layer without a render.",
+      ].join('\n'),
+    },
+    {
+      id: 'notes',
+      title: 'Notes, labels and the layer',
+      body: [
+        '`<AnnotationLayer anchors={anchors}>` covers its positioned parent: an SVG for subjects and leaders and a plane for the notes, with pointer events passing through except on the notes themselves. `<Annotation anchor="plate" subject connector attach placements gap padding priority pinned offset onPlace yields>` draws into that layer wherever the App writes it, and puts its children in a slot the layer moves.',
+        '',
+        "`subject` marks what the note is about: `'none'`, `'point'`, `'circle'`, `'rect'`, `'bracket'`, or a function from the box to path data. `connector` joins note to subject: `'none'`, `'line'`, `'elbow'`, `'curve'`, `'leader'` (out from the subject's corner at 45 degrees, one elbow, then level into the note), or a function of its two ends. `attach` is how far below the note's top a leader enters it, or `'bottom'` along a label's rule.",
+        '',
+        "`pinned` keeps a note shown when its subject leaves the view, at the nearest edge, and makes it draggable by any element marked `data-drag-handle`; `onPlace` reports where the person left it, as its top left from the subject's centre, which `offset` reopens it at. `yields` hides a note rather than cover a reserved control or a note of higher `priority`: for labels whose subjects crowd.",
+        '',
+        "`<Label name values emphasis surface detail>` is the resting tier: a name, the values that matter now, `emphasis` `'quiet'`, `'normal'` or `'strong'`, `surface` `'bare'` (text over the scene with a rule a leader runs into) or `'box'`, and `detail` for hover and focus. `<Note title detail showDetail pinned onPinnedChange onClose expanded onExpandedChange>` is Astryx's card with a title and any controls the App writes; it is nonmodal, focus moves into it only when the person puts it there, and `onClose` gives it a close button and Escape.",
+        '',
+        "`<KeepClear>` wraps any control that sits over the scene, and no note is placed over it. `Theme` is re-exported from `@theorem/ui`, so a scene's furniture and its controls share one theme.",
+        '',
+        '```tsx',
+        "import { Annotation, AnnotationLayer, KeepClear, Note, anchorStore } from '@theorem/annotate'",
+        '',
+        'const anchors = anchorStore()',
+        "// each frame, after drawing: anchors.set('plate', { box, visible: true }); anchors.commit()",
+        '',
+        '<AnnotationLayer anchors={anchors}>',
+        '  <KeepClear>{dock}</KeepClear>',
+        '  <Annotation anchor="plate" subject="bracket" connector="leader" placements={[\'right-start\', \'right\']}>',
+        '    <Note title="Plate 3" detail="Warmest at the edge">{controls}</Note>',
+        '  </Annotation>',
+        '</AnnotationLayer>',
+        '```',
+      ].join('\n'),
+    },
+    {
+      id: 'placement',
+      title: 'Choosing where a note goes',
+      body: [
+        "Each note's candidates come from Floating UI's core (`@floating-ui/core`: its placement, the gap, shift back into the layer, hide when the subject leaves it), and `choose(candidates, options)` takes the cheapest: overlap with the subject outweighs overlap with the controls and other notes, leaving the layer costs, and a longer leader costs a little. The side chosen last frame has a small head start, so a note does not flicker between two near-equal sides; among near-ties the order the caller lists wins, which is `PLACEMENTS` (`right`, `left`, `top`, `bottom` and their `-start` and `-end`) or, for a leader, `LEADER_PLACEMENTS` (off a corner first).",
+        '',
+        'An App that places its own furniture uses the same pieces: `choose`, `cost`, `overlap` and `nearest` over `Placement`, `Candidate` and `PlaceOptions`; and, from the same library, `subjectPath`, `connectorPath`, `connectorEnds`, `leaderEnds` and `attachOffset` with `LEADER_RUN`, over the `Subject`, `Connector`, `Attach` and `Point` types.',
+      ].join('\n'),
+    },
+    {
+      id: 'glass',
+      title: 'Glass',
+      body: [
+        "`<Glass />` inside a surface makes that surface glass: liquidGL refracts what is behind it in WebGPU or WebGL, and in CSS `backdrop-filter` where neither runs. Its pane is empty and the surface's content stays live DOM, so a note's buttons and composer work through it. `GLASS` is the default look: `veil` (how much of the surface colour lies over the glass), `frost`, `refraction`, `bevelDepth`, `bevelWidth`, `aberration` and `specular`. `GlassScope snapshot={element} options` says what is refracted, mirroring a canvas under it into a video so the glass follows the scene as it redraws, and `GLASS_Z` is the stacking its canvas takes under the chrome.",
+      ].join('\n'),
+    },
+    presentationSection(
+      'The frame a scene runs in is told where it is shown and the room it has; its notes and floating controls belong inside that room, clear of what the host lays over it.',
+    ),
+  ],
+}
+
+const runtimeReferences: CapabilityRecord = {
+  id: 'library:@theorem/runtime',
+  kind: 'library',
+  version: ARTIFACT_RUNTIME_SCHEMA,
+  title: 'Theorem runtime references',
+  summary:
+    "The references a durable artifact's surfaces agree on: what is shown and what a question is about (a source revision, a result with how it came to be, or one moment of a run, with a selection the artifact interprets), the operations it can be asked to perform, with whether a kept result can be reused for this invocation and what changed if not, and the criteria and evaluation receipts a candidate is judged by. Exact signal values, canonical JSON and SHA-256 digests sit under all of it.",
+  affordances: [
+    'durable artifact',
+    'context binding',
+    'what a question is about',
+    'source revision reference',
+    'result reference',
+    'run moment reference',
+    'selection inside a subject',
+    'operation descriptor',
+    'discoverable operations',
+    'results by exact key',
+    'reuse verdict',
+    'recovery',
+    'criterion',
+    'evaluation receipt',
+    'compare evaluations',
+    'canonical JSON',
+    'sha256 digest',
+    'exact integer text',
+    'bits and signal values',
+    'observation and checkpoint',
+  ],
+  related: ['format:html-app', OBSERVABLE],
+  import: '@theorem/runtime',
+  formats: ['format:html-app', OBSERVABLE],
+  sections: [
+    {
+      id: 'context',
+      title: 'What is shown, and what a question is about',
+      body: [
+        '`ContextBinding` is what is on screen, bound together: `{ schema, presentation: { source, build? }, subject?, selection?, mapping?, latest? }`. `presentation` here is the revision actually rendered — a source and a build, which may be older than the latest source when a newer revision failed — and not where the frame is shown, which is `theorem.presentation`; `subject` is what it shows, `selection` is where inside it, `mapping` is how the presentation reads its subject, and `latest` says why the newest source is not the one on screen.',
+        '',
+        "`SubjectRef` is `{kind: 'source', source}`, `{kind: 'result', result}` or `{kind: 'moment', observation, run?}`. `ArtifactSourceRef` is a document revision (`documentId`, `position`, `contentDigest`) or a repository commit (`repository`, `commit`, `path?`), immutable once named. `ResultRef` is one output by the digest of its bytes, with how it came to be: `computed` from a source, a build and inputs, or `captured` from somewhere else with what is not known listed. `RunRef`, `ObservationRef` and `CheckpointRef` are the run, one exact moment of it, and a saved state to resume from, for an artifact that executes over time.",
+        '',
+        '`ContextSession` holds the binding: `set`, `focus(subject, selection?)`, `select`, `capture()` (a copy taken when a question is made, so a later selection, build or newer data never changes what it was about) and `subscribe`. `readContextBinding`, `readSubjectRef`, `readResultRef`, `readSelectionRef`, `readSourceRef` and `readObservationRef` read JSON and refuse anything that is not theirs; `sameSubject` and `subjectLabel` compare and name them. `ENTITY_SELECTOR` is the schema a host uses for a `[data-entity-id]` it saw clicked when the App names no selection of its own.',
+      ].join('\n'),
+    },
+    {
+      id: 'operations',
+      title: 'Operations, and whether a kept result stands',
+      body: [
+        '`new Operations({ source, build })` is what an artifact defines and the results it has made: `define(operation)`, `list()` and `describe(name)` for descriptors, `key(name, input)` for the exact key a result is kept under, and `invoke(name, input)`, which answers an `Invocation` — `{ output, result, reused }`, a kept result instead of a run when the operation is `deterministic`.',
+        '',
+        'An `OperationDescriptor` is `{ name, version, summary, input, output, representation?, reproducibility, recovery, examples?, dependencies?, source?, implementation? }`. `recovery` says how its results can be had again: `rerun`, `input-replay`, `checkpoint-restore`, `reopen`, or an `x-` one an adapter defines. `implementation` is the digest of what its results actually depend on, so a presentation-only revision keeps them and a change to the code is a miss.',
+        '',
+        "`explain(name, input, previous)` answers a `ReuseVerdict` — `{ reusable: true }`, or `{ reusable: false, changed }` with the `ReuseChange`s (`operation`, `version`, `implementation`, `input`, `source`, `build`) — read from the result's own provenance, so it holds after the App that made it is gone. `adopt` keeps a stored result once that verdict says it stands for this invocation.",
+      ].join('\n'),
+    },
+    {
+      id: 'evaluation',
+      title: 'Criteria and evaluation receipts',
+      body: [
+        '`criterion({ name, version, establishes, doesNotEstablish, assumptions, cases, revises? })` answers a `Criterion` whose id is the digest of everything it fixes, so a criterion with another expected value is another criterion; `criterionIdHolds` checks one read back, and a revision names the criterion it revises and why.',
+        '',
+        "`evaluate(criterion, candidate, evaluator, run)` runs every case and keeps what happened as an `EvaluationReceipt`: each `CaseOutcome` is `pass`, `fail` or `error`, and `establishes` is the criterion's only when every case passed, with `notEstablished` carried either way. `matches(actual, expected, tolerance)` is the comparison, with `absolute` and `relative` `Tolerance`. `evaluationResult(receipt)` turns a receipt into a `ResultRef` (representation `EVALUATION_REPRESENTATION`), so an evaluation is kept and resolved like any other result; `compareEvaluations(before, after, revision?)` answers what an evaluation fixed, broke or left unchanged, and refuses to compare two receipts judged against different criteria.",
+      ].join('\n'),
+    },
+    {
+      id: 'exactness',
+      title: 'Exact values, digests and kept observations',
+      body: [
+        'Every count, index and time is decimal integer text, never a JavaScript number, so a 64-bit counter or a hardware cycle past 2^53 crosses JSON exactly: `integerText`, `integerOf`, `isIntegerText`, `bitsOf`, `bitsValue`, `unresolvedBits`, `signalValue` and `signalText` over `SignalValue` (`bits` as hex with unknown and high-Z masks, `integer`, `real`, `text`, `bool`).',
+        '',
+        '`canonicalJson` (`CANONICAL_JSON`, keys sorted, no whitespace), `digestBytes`, `digestOf` and `isDigest` are how equal states have equal digests; `sha256:` digests are of canonical JSON or of the bytes they name. `SessionObservations` keeps observations for the session only, and `resolve` answers `available` with the value and its lifetime, or `unavailable` with the reason (`not-kept`, `evicted`, `digest-mismatch`, `identity-mismatch`): a dropped moment never resolves as the latest state instead.',
       ].join('\n'),
     },
   ],
@@ -915,6 +1119,7 @@ const generativeUi: CapabilityRecord = {
     'diagram',
     'tabs',
     'buttons the reader clicks',
+    'presentation',
   ],
   related: [A2UI, OBSERVABLE],
   accepts:
@@ -941,6 +1146,9 @@ const generativeUi: CapabilityRecord = {
         '\n\nA name the vocabulary does not hold is still drawn, from what it carries. `describe` a component (`component:<Name>`) for its properties.',
     },
     { id: 'actions', title: 'Actions', body: actionsOut },
+    presentationSection(
+      'The tree is drawn by the page; a View node inside it runs in a frame of its own, which is told where it is shown and the room it has.',
+    ),
   ],
   examples: [present('Two options and a choice', decision)],
 }
@@ -959,6 +1167,7 @@ const a2ui: CapabilityRecord = {
     'data model binding',
     'custom catalog',
     'form with bound fields',
+    'presentation',
   ],
   related: [GENERATIVE_UI, ...undrawn.map((record) => record.id)],
   accepts:
@@ -988,6 +1197,9 @@ const a2ui: CapabilityRecord = {
         `Any other component, in any catalog, is ${FROM_PROPS}.`,
       ].join('\n'),
     },
+    presentationSection(
+      'A surface is drawn by the page; a View inside it runs in a frame of its own, which is told where it is shown and the room it has.',
+    ),
   ],
   examples: [present('An RSVP with a live button', a2uiSurface)],
 }
@@ -1002,6 +1214,8 @@ export const INTERFACE_RECORDS: ReadonlyArray<CapabilityRecord> = [
   inputs,
   htl,
   ui,
+  annotate,
+  runtimeReferences,
   ...viewsComponents,
   ...vocabulary,
   ...undrawn,

@@ -73,6 +73,10 @@ describe('capability record publication', () => {
     expect(sent.digest).toBe(await sha256Hex(JSON.stringify(INTERFACE_RECORDS)))
     expect(sent.records).toHaveLength(INTERFACE_RECORDS.length)
     expect(held.ids).toContain('format:observable')
+    // The libraries Theorem ships are published with the formats, so an agent
+    // searching for one finds it in the same index.
+    expect(held.ids).toContain('library:@theorem/annotate')
+    expect(held.ids).toContain('library:@theorem/runtime')
   })
 
   test('leaves matching records alone', async () => {

@@ -162,4 +162,130 @@ describe('interface capability records', () => {
     expect(DISPLAYED_CAPABILITIES).toContain('format:html-app')
     expect(DISPLAYED_CAPABILITIES).not.toContain('library:plot')
   })
+
+  test("a task's words find the record it needs", () => {
+    // What Theorem's capability search reads: the record's name, title and kind,
+    // its summary and its affordances. A term kept only in a section body is
+    // not findable, so the words a task would use live in those fields.
+    const find = (term: string) =>
+      INTERFACE_RECORDS.filter((record) =>
+        [
+          record.id,
+          record.title,
+          record.kind,
+          record.summary,
+          ...(record.affordances ?? []),
+        ].some((field) => field.toLowerCase().includes(term)),
+      ).map((record) => record.id)
+    const found = (term: string, id: string) =>
+      expect({ term, id, finds: find(term).includes(id) }).toEqual({
+        term,
+        id,
+        finds: true,
+      })
+
+    // An annotation is found by the words a task would use for one.
+    for (const term of [
+      'callout',
+      'anchor',
+      'note on a scene',
+      'floating controls',
+      'safe region',
+      'exclusion',
+    ])
+      found(term, 'library:@theorem/annotate')
+    // The kit that fills a workspace, and keeps clear of what the host lays over it.
+    for (const term of [
+      'floating controls',
+      'fill workspace',
+      'safe region',
+      'presentation',
+    ])
+      found(term, 'library:@theorem/ui')
+    // A durable artifact's references.
+    for (const term of [
+      'durable artifact',
+      'reuse verdict',
+      'evaluation receipt',
+    ])
+      found(term, 'library:@theorem/runtime')
+
+    // Every record that draws inside a frame can be found by where the frame is.
+    const framed = [
+      'library:@theorem/ui',
+      'library:@theorem/annotate',
+      'format:observable',
+      'format:generative-ui',
+      'format:a2ui',
+    ]
+    expect(framed.filter((id) => find('presentation').includes(id))).toEqual(
+      framed,
+    )
+  })
+
+  test('the libraries Theorem ships describe what they export', () => {
+    const said = (id: string) =>
+      JSON.stringify(INTERFACE_RECORDS.find((record) => record.id === id) ?? {})
+    // The names src/lib/blocks/annotate/index.ts exports.
+    for (const name of [
+      'anchorStore',
+      'Anchor',
+      'Box',
+      'AnnotationLayer',
+      'KeepClear',
+      'Label',
+      'Note',
+      'Glass',
+    ])
+      expect({
+        name,
+        inRecord: said('library:@theorem/annotate').includes(name),
+      }).toEqual({ name, inRecord: true })
+    // The names src/lib/blocks/artifact-runtime/index.ts exports.
+    for (const name of [
+      'ContextBinding',
+      'SubjectRef',
+      'RunRef',
+      'ResultRef',
+      'ArtifactSourceRef',
+      'Operations',
+      'Invocation',
+      'ReuseVerdict',
+    ])
+      expect({
+        name,
+        inRecord: said('library:@theorem/runtime').includes(name),
+      }).toEqual({ name, inRecord: true })
+  })
+
+  test('every record that draws inside a frame says where the frame is shown', () => {
+    const framed = [
+      'library:@theorem/ui',
+      'library:@theorem/annotate',
+      'format:observable',
+      'format:generative-ui',
+      'format:a2ui',
+    ]
+    for (const id of framed) {
+      const body = (
+        INTERFACE_RECORDS.find((record) => record.id === id)?.sections ?? []
+      )
+        .map((section) => section.body)
+        .join('\n')
+      for (const said of [
+        'theorem.presentation',
+        'data-theorem-presentation',
+        '--theorem-available-width',
+        '--theorem-available-height',
+        'inline',
+        'panel',
+        'expanded',
+      ])
+        expect({ id, said, found: body.includes(said) }).toEqual({
+          id,
+          said,
+          found: true,
+        })
+    }
+  })
 })
