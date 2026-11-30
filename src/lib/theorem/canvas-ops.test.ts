@@ -14,6 +14,7 @@ import type { CanvasMutation } from './canvas-wire'
 import {
   connectOp,
   disconnectOp,
+  editFrameOp,
   labelEdgeOp,
   moveCardOp,
   moveFrameOp,
@@ -393,4 +394,33 @@ test('NP-CANVAS-04: dragging a frame carries its cards with it; resizing it leav
     space,
   )
   expect(resized.placements).toEqual(space.placements)
+})
+
+test("NP-CANVAS-04: a frame's edit carries its whole look, since the authority clears what an edit leaves out", () => {
+  const [send] = editFrameOp({
+    id: 'g:1',
+    rect: { x: 0, y: 0, w: 300, h: 200 },
+    label: 'Sources',
+    color: '4',
+    background: 'Attachments/board.png',
+    background_style: 'ratio',
+  }).sends!
+  const ledger = {
+    id: (id: string) => id,
+    placement: () => 1,
+    content: () => 3,
+    edge: () => 1,
+  }
+  expect(send!(ledger)).toEqual({
+    op: 'edit_content',
+    id: 'g:1',
+    base_content_revision: 3,
+    edit: {
+      edit: 'group',
+      label: 'Sources',
+      color: '4',
+      background: 'Attachments/board.png',
+      background_style: 'ratio',
+    },
+  })
 })

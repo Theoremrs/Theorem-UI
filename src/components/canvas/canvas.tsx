@@ -59,6 +59,7 @@ import {
   connectOp,
   createFrameOp,
   disconnectOp,
+  editFrameOp,
   labelEdgeOp,
   moveCardOp,
   moveFrameOp,
@@ -86,6 +87,7 @@ import type { SpaceSeed } from '@/lib/theorem/spaces'
 import { colorOf } from './canvas-colors'
 import { useCanvasView } from './canvas-view'
 import { EdgeEditor } from './edge-editor'
+import { FrameEditor, FrameList } from './frame-editor'
 import {
   installJsonCanvasActions,
   JsonCanvasButtons,
@@ -395,6 +397,14 @@ function Surface({ seed, rootTitle }: { seed: SpaceSeed; rootTitle: string }) {
     )
   }
 
+  const selectedFrames = new Set(
+    nodes.filter((n) => n.type === 'frame' && n.selected).map((n) => n.id),
+  )
+  const selectedGroup =
+    !selectedConnection && selectedFrames.size === 1
+      ? space?.groups?.find((g) => selectedFrames.has(g.id))
+      : undefined
+
   // Typing ends when the card stops being selected. A card still on its way
   // in is selected as soon as it lands.
   useEffect(() => {
@@ -434,6 +444,24 @@ function Surface({ seed, rootTitle }: { seed: SpaceSeed; rootTitle: string }) {
 
   const edit = (spaceEdit: Parameters<typeof editSpace>[2]) =>
     editSpace(queryClient, spaceId, spaceEdit)
+
+  /** The frame list's choice: select the frame alone and bring it into view. */
+  const jumpToFrame = (group: Theorem.SpaceGroup) => {
+    setNodes((current) =>
+      current.map((n) =>
+        n.selected === (n.id === group.id)
+          ? n
+          : { ...n, selected: n.id === group.id },
+      ),
+    )
+    setSelectedEdges(new Set())
+    void flow.fitView({
+      nodes: [{ id: group.id }],
+      duration: 300,
+      padding: 0.2,
+      maxZoom: 1,
+    })
+  }
 
   /** A finished gesture, as a Space edit. */
   const finishGesture = (
@@ -955,6 +983,23 @@ function Surface({ seed, rootTitle }: { seed: SpaceSeed; rootTitle: string }) {
               onDisconnect={() =>
                 edit(disconnectOp(new Set([selectedConnection.id])))
               }
+            />
+          </Panel>
+        )}
+        {selectedGroup && (
+          <Panel position="top-left">
+            <FrameEditor
+              group={selectedGroup}
+              onChange={(next) => edit(editFrameOp(next))}
+            />
+          </Panel>
+        )}
+        {!!space.groups?.length && (
+          <Panel position="center-left">
+            <FrameList
+              groups={space.groups}
+              selected={selectedFrames}
+              onJump={jumpToFrame}
             />
           </Panel>
         )}

@@ -132,6 +132,8 @@ export const disconnectOp = (ids: ReadonlySet<string>): Op => ({
 
 const groupContent = (group: Theorem.SpaceGroup) => ({
   color: group.color,
+  background: group.background,
+  background_style: group.background_style,
 })
 
 export const createFrameOp = (group: Theorem.SpaceGroup): Op => ({
@@ -166,7 +168,7 @@ export const resizeFrameOp = (id: string, rect: Theorem.SpaceRect): Op => ({
   edit: resizeGroup(id, rect),
 })
 
-/** A frame's label or colour. */
+/** A frame's label, colour or background. */
 export const editFrameOp = (group: Theorem.SpaceGroup): Op => ({
   edit: upsertGroup(group),
   sends: [
