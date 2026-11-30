@@ -15,6 +15,7 @@ import { LayoutPriority, Orientation, SplitviewReact } from 'dockview-react'
 import { modeLabel, navigatorMode, useShellMode } from './modes'
 import { useProjectHomeTitle } from '@/components/projects/project-home'
 import { PANEL_WIDTH, useShell } from './shell-state'
+import { WorkspaceSurface } from './workspace-surface'
 import { Rail } from './rail'
 import {
   SideTerminal,
@@ -159,6 +160,7 @@ function DockView() {
     // composer above it while the sidebar retains its full height.
     <div
       data-workbench-anchor=""
+      data-workspace-area=""
       className="relative h-full pb-(--workbench-reserve,0px)"
     >
       {/* Dockview layers its panels with z-index; isolate keeps them under the page. */}
@@ -180,6 +182,9 @@ function DockView() {
           </OnIdePage>
         </div>
       )}
+      {/* Last, so the scene a focused artifact opens stands over the
+          conversation it took the workspace from (workspace-surface.tsx). */}
+      <WorkspaceSurface />
     </div>
   )
 }
