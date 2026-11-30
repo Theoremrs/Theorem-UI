@@ -39,7 +39,10 @@ type Entry = {
 }
 type Edge = Theorem.SpaceConnection & { revision: number }
 
-const card = (id: string, x: number): Placement => ({
+const card = (
+  id: string,
+  x: number,
+): Extract<Placement, { target: 'object' }> => ({
   target: 'object',
   id,
   rect: { x, y: 0, w: 100, h: 80 },
