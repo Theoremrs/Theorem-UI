@@ -1,17 +1,20 @@
-// SOURCING: lib/resources preview and open through ./use-resource; the contribution registry's `preview` kind (resolveHandler) so a context-specific renderer can enrich a kind's preview, with the Records field renderer (components/records/fields FieldDisplay) as the shipped one for records (DATA-01); the owner-reported dependencies a preview carries, in components/views DependencyList (also when the resource is not there); the app's Button.
+// SOURCING: lib/resources preview and open through ./use-resource; the contribution registry's `preview` kind (resolveHandler) so a context-specific renderer can enrich a kind's preview, with the Records field renderer (components/records/fields FieldDisplay) as the shipped one for records (DATA-01); the owner-reported dependencies, in components/views DependencyList (also when the resource is not there): carried by the route's preview, or for a kind a provider here previews read lazily through ./use-resource useOwnerDependencies and merged with the provider's own (lib/dependencies mergeDependencies, the owner winning); the app's Button.
 import type { ComponentType } from 'react'
 import { createElement, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { DependencyList } from '@/components/views/dependency-list'
 import { commandById, executeCommand } from '@/lib/commands/registry'
 import { resolveHandler } from '@/lib/contributions/registry'
+import { mergeDependencies } from '@/lib/dependencies/dependency'
+import type { Dependency } from '@/lib/dependencies/dependency'
 import type { PreviewData } from '@/lib/resources/provider'
+import { providerFor, supports } from '@/lib/resources/registry'
 import { STATE_DETAIL, STATE_LABEL } from '@/lib/resources/state'
 import { serveKeys } from '@/lib/resources/types'
 import type { ResourceRef } from '@/lib/resources/types'
 import { openResource } from './open-resource'
 import { ProducedPanel, ReferencesPanel } from './references-panel'
-import { usePreview } from './use-resource'
+import { useOwnerDependencies, usePreview } from './use-resource'
 
 export type PreviewRendererProps = {
   resourceRef: ResourceRef
@@ -134,6 +137,13 @@ function Related({ resourceRef }: { resourceRef: ResourceRef }) {
   )
 }
 
+/** Listed only when something is named: an owner that names none, or serves no list, adds no row. */
+function Dependencies({ dependencies }: { dependencies: Dependency[] }) {
+  return dependencies.length > 0 ? (
+    <DependencyList dependencies={dependencies} />
+  ) : null
+}
+
 export function ResourcePreview({
   resourceRef,
   enabled = true,
@@ -143,6 +153,12 @@ export function ResourcePreview({
 }) {
   const view = usePreview(resourceRef, enabled)
   const [refusal, setRefusal] = useState<string>()
+  // A provider here previews the kind, so the owner's list is read beside
+  // it; where the route previews, its answer already carries the list.
+  const local = supports(providerFor(resourceRef.resource), 'preview')
+  const owner = useOwnerDependencies(resourceRef, enabled && local)
+  const dependenciesOf = (declared: readonly Dependency[] = []) =>
+    local ? mergeDependencies(owner ?? [], declared) : [...declared]
   if (view.status === 'loading')
     return (
       <p role="status" className="text-sm text-ink-muted">
@@ -159,9 +175,7 @@ export function ResourcePreview({
             {view.tombstone.kindLabel}
           </span>
         )}
-        {view.dependencies && view.dependencies.length > 0 && (
-          <DependencyList dependencies={view.dependencies} />
-        )}
+        <Dependencies dependencies={dependenciesOf(view.dependencies)} />
       </div>
     )
   const renderer = rendererFor(resourceRef)
@@ -180,9 +194,7 @@ export function ResourcePreview({
       ) : (
         <DefaultPreviewBody preview={preview} />
       )}
-      {preview.dependencies && preview.dependencies.length > 0 && (
-        <DependencyList dependencies={preview.dependencies} />
-      )}
+      <Dependencies dependencies={dependenciesOf(preview.dependencies)} />
       {refusal && (
         <p role="alert" className="text-xs text-ink-muted">
           {refusal}

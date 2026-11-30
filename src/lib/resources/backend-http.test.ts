@@ -431,8 +431,8 @@ test('an unavailable resource keeps the dependencies that say why', async () => 
 
 test('the owner’s dependencies are read from the route whichever provider previews the kind', async () => {
   const ref = live({ kind: 'document', documentId: 'd1' })
-  // Nothing served: not known, which is not "it needs nothing".
-  expect(await ownerDependencies(ref)).toBeUndefined()
+  // Nothing served: no list to show.
+  expect(await ownerDependencies(ref)).toBeNull()
   uninstall = installBackend(
     httpBackend(
       answering(() => ({
@@ -470,20 +470,28 @@ test('the owner’s dependencies are read from the route whichever provider prev
   )
   expect(await ownerDependencies(ref)).toEqual([])
   uninstall()
-  // A failed read is not known either, and a Theorem without the route says so.
+  // A failed read rejects, so it is never taken for "it needs nothing".
   uninstall = installBackend(
     httpBackend(async () => {
       throw new TheoremError({ statusCode: 500, body: {} })
     }),
   )
-  expect(await ownerDependencies(ref)).toBeUndefined()
+  await expect(ownerDependencies(ref)).rejects.toBeInstanceOf(TheoremError)
   uninstall()
-  uninstall = installBackend(
-    httpBackend(async () => {
-      throw new TheoremError({ statusCode: 404, body: {} })
-    }),
-  )
-  expect(await ownerDependencies(ref)).toBeUndefined()
+  // A Theorem without the route, and an owner that has no list for this
+  // resource, are both no list: a 404 or 405 with or without a resource code.
+  for (const body of [{}, { code: 'resource_not_found' }]) {
+    for (const statusCode of [404, 405]) {
+      uninstall = installBackend(
+        httpBackend(async () => {
+          throw new TheoremError({ statusCode, body })
+        }),
+      )
+      expect(await ownerDependencies(ref)).toBeNull()
+      uninstall()
+    }
+  }
+  uninstall = undefined
 })
 
 test("provenance keeps the owner's relation type, and a partial coverage names its limitation (ART-02)", async () => {

@@ -135,6 +135,14 @@ file listed below. Generated App declarations were refreshed with
   - A preview lists the dependencies its owner reports
     (`ResourcePreview.dependencies`: connected, failing, disabled), also when the
     resource is unavailable. A state this client does not know reads "Not known".
+  - Every kind shows them. Where the Preview route makes the preview, its answer
+    carries them. Where a provider here makes it (documents, records, Work items,
+    threads, runs, files), the owner's list is read from the same route only
+    while the preview is on screen, through the shared query cache keyed by
+    viewer and resource identity (five minutes stale), and merged with the
+    provider's own entries, the owner's winning on an id. A listed chip reads
+    nothing. A 404, a 405 or no route adds no row; any other failure is one
+    "What its owner says it needs: Not known" row, never "nothing".
 - Tests: `src/lib/resources/backend-http.test.ts`, `src/components/resources/resources.test.tsx`,
   `src/lib/dependencies/dependency.test.ts`, `src/components/blocks/document-app.test.tsx`.
 - Limits: work-item and document incoming provenance depends on the occurrence
@@ -227,12 +235,10 @@ the UI calls its typed clients:
 - 1: `work.agents.list` with `operations`.
 - 3: a work item's incoming provenance is served (`relationType: work.result`, the
   results its runs produced). Documents already had it.
-- 5: `ResourcePreview.dependencies` reaches the preview for the kinds the
-  Preview route previews here (artifacts, extensions without their own
-  provider). A stopped App reads its owner's list from the same route and adds
-  its session. Kinds previewed by a client provider (documents, records, Work
-  items, threads, runs, files) do not show the owner's list in their preview
-  yet, so the GitHub connector of a mirrored Work item is not shown there.
+- 5: `ResourcePreview.dependencies` reaches every preview (ART-02): carried
+  by the route's own preview, or read lazily beside a provider's preview, so a
+  mirrored Work item's chip preview shows its GitHub connector. A stopped App
+  reads its owner's list from the same route and adds its session.
 - 6: `capabilities.rules.limits`; rule runs through `capabilities.rules`.
 - 7: `work.items.updateInBulk`.
 - Connections and connectors: `connections.*` and `chat.connectors.*` in place

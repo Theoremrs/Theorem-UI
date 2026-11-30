@@ -1,8 +1,14 @@
 // SOURCING: bun:test over the shared resource components (this folder) mounted with React into happy-dom through test/blocks/render, against in-memory providers. No network and no Theorem.
 import { act } from 'react'
+import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { TheoremError } from '@theoremharness/sdk'
 import { cleanup, render, waitFor } from '../../../test/blocks/render'
 import { useContributions } from '@/lib/contributions/registry'
+import type { Dependency } from '@/lib/dependencies/dependency'
+import { installBackend } from '@/lib/resources/backend'
+import { httpBackend } from '@/lib/resources/backend-http'
 import {
   registerProvider,
   useResourceProviders,
@@ -543,3 +549,174 @@ const occurrenceTo = (
   },
 })
 const canonical = (ref: ResourceRef) => JSON.stringify(ref.resource)
+
+describe("the owner's dependencies in a preview a provider here makes", () => {
+  const item: ResourceRef = {
+    resource: { kind: 'work-item', itemId: 'i1' },
+    revision: { mode: 'live' },
+  }
+  /** The Work owner's answer for a mirrored item, as the Preview route sends it. */
+  const mirrored = {
+    resource: {
+      reference: { resource: { kind: 'work-item', itemId: 'i1' } },
+      state: 'available',
+      operations: ['resolve', 'preview'],
+    },
+    fields: [],
+    dependencies: [
+      {
+        id: 'github',
+        kind: 'connector',
+        label: 'GitHub',
+        status: { state: 'failing', detail: 'Token expired' },
+      },
+    ],
+  }
+  let reads = 0
+  let uninstall: (() => void) | undefined
+  const owner = (answer: () => unknown) => {
+    uninstall = installBackend(
+      httpBackend(async <T,>() => {
+        reads++
+        return answer() as T
+      }),
+    )
+  }
+  const workItems = (dependencies?: Dependency[]) =>
+    registerProvider(
+      provider({
+        id: 'theorem.work',
+        serves: ['work-item'],
+        support: { resolve: true, preview: true },
+        resolve: async () => ({
+          state: 'ready',
+          meta: { title: 'Fix the login', typeLabel: 'Work item', actions: [] },
+        }),
+        preview: async () => ({
+          state: 'ready',
+          preview: {
+            title: 'Fix the login',
+            typeLabel: 'Work item',
+            ...(dependencies && { dependencies }),
+          },
+        }),
+      }),
+    )
+  let client: QueryClient
+  const shared = (node: ReactNode) => (
+    <QueryClientProvider client={client}>{node}</QueryClientProvider>
+  )
+  beforeEach(() => {
+    reads = 0
+    client = new QueryClient()
+  })
+  afterEach(() => {
+    uninstall?.()
+    uninstall = undefined
+  })
+
+  test("a mirrored Work item's chip preview shows its GitHub connector, read once and only when previewed", async () => {
+    workItems()
+    owner(() => mirrored)
+    const { container } = await render(
+      shared(<ResourceChip resourceRef={item} />),
+    )
+    await waitFor(() =>
+      container.querySelector('[aria-label="Preview Fix the login"]'),
+    )
+    await settle()
+    // A listed chip reads nothing of its owner's dependencies.
+    expect(reads).toBe(0)
+    const trigger = container.querySelector<HTMLElement>(
+      '[aria-label="Preview Fix the login"]',
+    )!
+    await act(async () => trigger.click())
+    const github = await waitFor(() =>
+      document.querySelector('[aria-label="GitHub: Partly available"]'),
+    )
+    expect(github.textContent).toContain('Token expired')
+    expect(reads).toBe(1)
+    await cleanup()
+    // Previewed again, and a second preview of the same item: one read.
+    for (let again = 0; again < 2; again++) {
+      const next = await render(shared(<ResourcePreview resourceRef={item} />))
+      await waitFor(() =>
+        next.container.querySelector('[aria-label="GitHub: Partly available"]'),
+      )
+      await cleanup()
+    }
+    expect(reads).toBe(1)
+  })
+
+  test("the owner's entries come first and replace the provider's own where both name one", async () => {
+    workItems([
+      { id: 'github', label: 'GitHub', status: 'available' },
+      { id: 'index', label: 'Search index', status: 'available' },
+    ])
+    owner(() => mirrored)
+    const { container } = await render(
+      shared(<ResourcePreview resourceRef={item} />),
+    )
+    await waitFor(() =>
+      container.querySelector('[aria-label="GitHub: Partly available"]'),
+    )
+    const listed = [
+      ...container.querySelectorAll('[aria-label="Depends on"] li'),
+    ].map((row) => row.getAttribute('aria-label'))
+    expect(listed).toEqual([
+      'GitHub: Partly available',
+      'Search index: Available',
+    ])
+  })
+
+  test('a 404 or an unserved route adds no row; any other failure is not known, never "nothing"', async () => {
+    workItems()
+    owner(() => {
+      throw new TheoremError({ statusCode: 404, body: {} })
+    })
+    const silent = await render(shared(<ResourcePreview resourceRef={item} />))
+    await waitFor(() => silent.container.textContent.includes('Fix the login'))
+    await waitFor(() => reads === 1)
+    await settle()
+    expect(reads).toBe(1)
+    expect(
+      silent.container.querySelector('[aria-label="Depends on"]'),
+    ).toBeNull()
+    await cleanup()
+    uninstall?.()
+    // No Preview route at all.
+    uninstall = installBackend({})
+    client = new QueryClient()
+    const unserved = await render(
+      shared(<ResourcePreview resourceRef={item} />),
+    )
+    await waitFor(() =>
+      unserved.container.textContent.includes('Fix the login'),
+    )
+    await settle()
+    expect(
+      unserved.container.querySelector('[aria-label="Depends on"]'),
+    ).toBeNull()
+    await cleanup()
+    uninstall()
+    reads = 0
+    owner(() => {
+      throw new TheoremError({ statusCode: 500, body: {} })
+    })
+    client = new QueryClient({
+      defaultOptions: { queries: { retryDelay: 0 } },
+    })
+    const failed = await render(shared(<ResourcePreview resourceRef={item} />))
+    const unknown = await waitFor(() =>
+      failed.container.querySelector(
+        '[aria-label="What its owner says it needs: Not known"]',
+      ),
+    )
+    expect(unknown.textContent).toContain('This could not be read.')
+    expect(
+      failed.container.querySelector('[aria-label="Depends on"]')?.textContent,
+    ).not.toContain('It depends on nothing outside itself.')
+    // One retry, as the other owner reads have; a 404 is not retried.
+    expect(reads).toBe(2)
+  })
+})

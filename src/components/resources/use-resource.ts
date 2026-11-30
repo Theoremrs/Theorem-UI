@@ -1,5 +1,17 @@
-// SOURCING: React state and effects over the resource facade (lib/resources): resolve, preview, references and the owner-reported dependencies (ownerDependencies) with an AbortController per request, the provider's change subscription, and the browser's online event. No query library: a request is keyed by the reference and replaced by the next.
-import { useCallback, useEffect, useMemo, useReducer, useState } from 'react'
+// SOURCING: React state and effects over the resource facade (lib/resources): resolve, preview and references with an AbortController per request, the provider's change subscription, and the browser's online event. No query library for those: a request is keyed by the reference and replaced by the next. The owner-reported dependencies (ownerDependencies) alone go through @tanstack/react-query's shared cache, keyed by viewer (lib/views/viewer) and resource identity, so repeated previews read them once.
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useReducer,
+  useState,
+} from 'react'
+import {
+  QueryClient,
+  QueryClientContext,
+  useQuery,
+} from '@tanstack/react-query'
 import type { Dependency } from '@/lib/dependencies/dependency'
 import {
   initialReferences,
@@ -20,8 +32,11 @@ import type {
   ResourceMeta,
 } from '@/lib/resources/provider'
 import type { NotReady, Tombstone } from '@/lib/resources/state'
-import { refKey } from '@/lib/resources/types'
-import type { ResourceRef } from '@/lib/resources/types'
+import { identityKey, refKey } from '@/lib/resources/types'
+import type { ResourceIdentity, ResourceRef } from '@/lib/resources/types'
+import { isSignedOut } from '@/lib/theorem/client'
+import { isNotServed } from '@/lib/theorem/passthrough'
+import { useViewerKey } from '@/lib/views/viewer'
 
 export type ResolvedView =
   /** Asked, not answered: the label shown is a hint, not verified. */
@@ -126,31 +141,56 @@ export function usePreview(ref: ResourceRef, enabled: boolean): PreviewView {
   return answer.key === key ? answer.view : { status: 'loading' }
 }
 
+/** Where the owner's dependency list could not be read: shown as not known, never as nothing. */
+export const OWNER_DEPENDENCIES_NOT_KNOWN: Dependency = {
+  id: 'owner-dependencies',
+  label: 'What its owner says it needs',
+  status: 'unknown',
+  detail: 'This could not be read.',
+}
+
+/** The cache key of `resource`'s owner-reported dependencies, for one viewer. */
+export const ownerDependenciesKey = (
+  viewer: string,
+  resource: ResourceIdentity,
+) =>
+  [
+    'theorem',
+    'resources',
+    viewer,
+    'owner-dependencies',
+    identityKey(resource),
+  ] as const
+
+/** Outside a QueryClientProvider (a test, a root of its own) the reads still share one cache. */
+const standalone = new QueryClient()
+
 /**
- * What the owner reports `ref` needs, read while `enabled`. Undefined while it
- * is read and when it cannot be known (the route is not served, the read failed).
+ * What the owner reports `ref` needs, read only while `enabled` (a preview
+ * on screen) and at most once per resource and viewer in five minutes,
+ * through the shared query cache. Undefined while it is read and where the
+ * owner serves no list; a failed read is the one not-known entry.
  */
 export function useOwnerDependencies(
   ref: ResourceRef,
   enabled: boolean,
 ): Dependency[] | undefined {
-  const key = refKey(ref)
-  const [answer, setAnswer] = useState<{
-    key?: string
-    dependencies?: Dependency[]
-  }>({})
-  useEffect(() => {
-    if (!enabled) return
-    const controller = new AbortController()
-    ownerDependencies(ref, { signal: controller.signal }).then(
-      (dependencies) => {
-        if (!controller.signal.aborted) setAnswer({ key, dependencies })
-      },
-      () => {},
-    )
-    return () => controller.abort()
-  }, [key, enabled]) // eslint-disable-line react-hooks/exhaustive-deps
-  return answer.key === key ? answer.dependencies : undefined
+  const client = useContext(QueryClientContext) ?? standalone
+  const viewer = useViewerKey()
+  const query = useQuery(
+    {
+      queryKey: ownerDependenciesKey(viewer, ref.resource),
+      queryFn: ({ signal }) => ownerDependencies(ref, { signal }),
+      enabled,
+      staleTime: 5 * 60_000,
+      retry: (failures, error) =>
+        !isSignedOut(error) && !isNotServed(error) && failures < 1,
+    },
+    client,
+  )
+  if (query.data) return query.data
+  if (query.isError) return [OWNER_DEPENDENCIES_NOT_KNOWN]
+  return undefined
 }
 
 /**

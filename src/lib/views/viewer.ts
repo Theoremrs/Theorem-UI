@@ -61,6 +61,7 @@ const isViewerKey = (slot: unknown) =>
 /** The query roots whose next key part is the viewer. */
 export const VIEWER_SCOPED_ROOTS: ReadonlyArray<readonly unknown[]> = [
   ['theorem', 'work'],
+  ['theorem', 'resources'],
 ]
 
 const watches = new WeakMap<
