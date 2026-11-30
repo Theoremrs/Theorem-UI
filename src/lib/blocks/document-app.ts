@@ -166,9 +166,14 @@ export function pinnedAppHost(
 // The App's page is one region of its document. An edit to it, from a person
 // at the editor or from the sandbox's `files.write`, is proposed against the
 // revision the editor inspected and decided by the document's owner; the
-// receipt says whether it was applied, reconciled or refused. State
-// collections are different on purpose: they are CRDT updates that merge, so
-// two writers do not conflict and there is no revision to fence them by.
+// receipt says whether it was applied, reconciled or refused.
+//
+// State collections are CRDT updates that merge, so two writers do not
+// conflict and a newer revision another state write made is no reason to
+// refuse one (IMP-COR-017). What a sandbox's state write is made against is
+// the page its frame renders: `fencedAppState` holds each write to the page
+// the host's snapshot read, and refuses it, before the replica or the owner
+// sees it, when the document's page has since changed.
 
 /** The one region of an App's document a source edit replaces. */
 const APP_SOURCE_REGION = { kind: 'region', id: 'source' } as const
@@ -331,6 +336,65 @@ export class AppEditRefused extends Error {
 }
 
 /**
+ * A state write the fence refused: its frame renders a page the document no
+ * longer holds. Nothing reached the replica or the owner, so the document is
+ * exactly as it was. The write is not kept: a frame built from the current
+ * page starts from the document's state and makes it again.
+ */
+export class AppStateRefused extends Error {
+  constructor(
+    /** The page the frame renders: the source region of the revision its host was built from. */
+    readonly read: ReferenceLocation,
+    /** The same region at the document's head when the write was refused. */
+    readonly now: ReferenceLocation,
+  ) {
+    super(
+      'This App changed since the page in this view loaded, so the change was not saved. Reload the App to continue.',
+    )
+    this.name = 'AppStateRefused'
+  }
+}
+
+/**
+ * `state` with every write held to the page `snapshot` read. The head is read
+ * from the owner for each write, not taken from the host's cached snapshot; a
+ * head whose page is not the one read refuses the write with `AppStateRefused`
+ * before the replica changes. A head that only moved (another state write, a
+ * save of the same page) is not a conflict: state merges. A head that cannot
+ * be read is thrown as it came, never read as agreement.
+ *
+ * The check and the save are two owner reads, not one: `AppDocument.flush`
+ * re-reads the head to merge at it, so a page change landing between them is
+ * saved over. Closing that takes the owner's save to carry the page it expects.
+ */
+export function fencedAppState(
+  app: AppDocument,
+  snapshot: AppSnapshot,
+  state: StateCollections,
+): StateCollections {
+  let page: Promise<ReferenceLocation> | undefined
+  const fence = async () => {
+    page ??= appSourceRegion(app.documentId, snapshot.revision, snapshot.html)
+    const read = await page
+    const head = await app.load()
+    const now = await appSourceRegion(app.documentId, head.revision, head.html)
+    if (now.contentDigest !== read.contentDigest) throw new AppStateRefused(read, now)
+  }
+  return {
+    snapshot: state.snapshot,
+    subscribe: state.subscribe,
+    set: async (name, key, value) => {
+      await fence()
+      await state.set(name, key, value)
+    },
+    delete: async (name, key) => {
+      await fence()
+      await state.delete(name, key)
+    },
+  }
+}
+
+/**
  * The owner's feed of document changes as the follower reads it: the SDK's
  * `changes`, page by page, each event with who made it and the revision it
  * made. `nextPosition` is present exactly when the owner has more.
@@ -385,7 +449,7 @@ export function documentAppHost(
       )
   }
   return {
-    state,
+    state: fencedAppState(app, snapshot, state),
     db,
     recording: traceRecording,
     compute: appCompute(),
