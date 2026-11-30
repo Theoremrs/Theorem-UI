@@ -251,6 +251,14 @@ export default function objects() {
             extensions: (await t.classNamed(name))?.extensions,
           })
       t.expect(`the record page uses data-page-layout=${layout}`, marked, seen)
+      // A side column holds its properties: none runs past the column into the body.
+      const spill = await t.page.evaluate(() => {
+        const aside = document.querySelector('[data-page-layout] aside')
+        if (!aside) return 0
+        const edge = aside.getBoundingClientRect().right
+        return Math.max(0, ...[...aside.querySelectorAll('dl')].map((dl) => dl.getBoundingClientRect().right - edge))
+      })
+      t.expect(`the ${layout} layout keeps its properties in their column`, spill <= 1, `${Math.round(spill)}px past`)
       for (const scheme of ['light', 'dark']) {
         await t.page.emulateMedia({ colorScheme: scheme })
         await sleep(900)

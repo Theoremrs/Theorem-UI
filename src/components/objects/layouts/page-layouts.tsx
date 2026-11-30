@@ -118,7 +118,7 @@ export function PageFrame({
           data-page-layout="profile"
           className="mx-auto grid w-full max-w-5xl grid-cols-1 gap-8 px-4 pt-10 pb-24 md:grid-cols-[16rem_minmax(0,1fr)] md:px-10"
         >
-          <aside className="flex flex-col items-start gap-5">
+          <aside className="flex min-w-0 flex-col gap-5">
             {cover && (
               <Cover
                 src={cover}
