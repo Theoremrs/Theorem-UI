@@ -2054,8 +2054,19 @@
       "id": "IDE-039",
       "area": "IDE",
       "specification": "SPEC-THEOREM-IDE-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "e49e641",
+          "verified_at": "e49e641",
+          "runtime_profile": "bun test (in-process), linux container",
+          "fixture": "run/script.test.ts, language/servers.test.ts, terminal/nu-bash-profiles.test.ts over the stub host fakes",
+          "commands": [
+            "bun test src/lib/workbench/run src/lib/workbench/language src/lib/workbench/terminal"
+          ],
+          "observed_result": "265 pass, 0 fail; tsc 21 pre-existing; eslint clean. profileAvailability: Herdr profile unavailable and labelled unless the host is Herdr-ready; Shell default unchanged. Needs a browser terminal side by side."
+        }
+      ],
       "exercise": "Open Nu and Bash profiles side by side in the browser terminal workspace",
       "expected": "Qualified native/remote runtimes use existing PTY/execution owners, direct input and resize work, selected shell preferences remain intact, and no browser WASM claim is made",
       "evidence_required": [
@@ -2097,8 +2108,19 @@
       "id": "IDE-041",
       "area": "IDE",
       "specification": "SPEC-THEOREM-IDE-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "e49e641",
+          "verified_at": "e49e641",
+          "runtime_profile": "bun test (in-process), linux container",
+          "fixture": "run/script.test.ts, language/servers.test.ts, terminal/nu-bash-profiles.test.ts over the stub host fakes",
+          "commands": [
+            "bun test src/lib/workbench/run src/lib/workbench/language src/lib/workbench/terminal"
+          ],
+          "observed_result": "265 pass, 0 fail; tsc 21 pre-existing; eslint clean. nu --lsp descriptor with explicit config; frame reader keeps noise out of protocol; old sessionEpoch findings dropped on an unsaved .nu document. Descriptor not launched or wired to a provider; needs a real nu --lsp."
+        }
+      ],
       "exercise": "Edit an unsaved `.nu` file while Nu LSP restarts or returns old findings",
       "expected": "Declared configuration and workspace context are used; protocol output stays clean, current source remains editable, and stale diagnostics/completions cannot replace current-generation data",
       "evidence_required": [
@@ -2112,8 +2134,19 @@
       "id": "IDE-042",
       "area": "IDE",
       "specification": "SPEC-THEOREM-IDE-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "e49e641",
+          "verified_at": "e49e641",
+          "runtime_profile": "bun test (in-process), linux container",
+          "fixture": "run/script.test.ts, language/servers.test.ts, terminal/nu-bash-profiles.test.ts over the stub host fakes",
+          "commands": [
+            "bun test src/lib/workbench/run src/lib/workbench/language src/lib/workbench/terminal"
+          ],
+          "observed_result": "265 pass, 0 fail; tsc 21 pre-existing; eslint clean. createDraftRuns binds digestOf{source,interpreter,modules,profile}+cwd per handle; earlier result keeps identity. Host run.configure takes only {name, argv}, so cwd is recorded but not sent."
+        }
+      ],
       "exercise": "Run a `.nu` draft, edit it again, and inspect the earlier result",
       "expected": "Execution binds the chosen exact snapshot, runtime, modules, cwd and profile; old output retains that source identity, and source submission is distinct from focused-terminal text injection",
       "evidence_required": [
@@ -2181,8 +2214,19 @@
       "id": "IDE-045",
       "area": "IDE",
       "specification": "SPEC-THEOREM-IDE-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "e49e641",
+          "verified_at": "e49e641",
+          "runtime_profile": "bun test (in-process), linux container",
+          "fixture": "run/script.test.ts, language/servers.test.ts, terminal/nu-bash-profiles.test.ts over the stub host fakes",
+          "commands": [
+            "bun test src/lib/workbench/run src/lib/workbench/language src/lib/workbench/terminal"
+          ],
+          "observed_result": "265 pass, 0 fail; tsc 21 pre-existing; eslint clean. argv with quotes, $, pipes, backticks and Nu closures reaches run.configure element for element; profile never enters argv."
+        }
+      ],
       "exercise": "Launch existing Bash and new Nushell run configurations containing language-specific syntax",
       "expected": "Each invokes its declared interpreter with explicit arguments; neither selected terminal profile nor quoting heuristics reinterpret the script",
       "evidence_required": [
