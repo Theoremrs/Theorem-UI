@@ -5,7 +5,12 @@
 import { createContext } from 'react'
 import type { FrameConnection } from './executor'
 import { call } from './sandbox/protocol'
-import type { Presentation, PresentationMode, SandboxMethods } from './sandbox/protocol'
+import type {
+  Presentation,
+  PresentationExclusion,
+  PresentationMode,
+  SandboxMethods,
+} from './sandbox/protocol'
 
 /** Where the frames inside are shown; a reply's are `inline` unless a surface says otherwise. */
 export const FramePresentation = createContext<PresentationMode>('inline')
@@ -13,44 +18,134 @@ export const FramePresentation = createContext<PresentationMode>('inline')
 /** The attribute on the element whose height a panel's or an expanded frame's room is. */
 export const PRESENTATION_ROOM = 'data-presentation-room'
 
-/** The height an inline frame may fill: the same bounds as a filling frame's (FILL_HEIGHT). */
-const inlineHeight = () => Math.round(Math.min(720, Math.max(360, window.innerHeight * 0.7)))
+/** The mark the host sets on the element it shows a runtime in, and its on-screen value. */
+export const PRESENTATION_VISIBLE = 'data-visible'
 
-function measure(element: HTMLElement, mode: PresentationMode): Presentation {
-  const room = element.closest<HTMLElement>(`[${PRESENTATION_ROOM}]`)
-  const height = mode === 'inline' || !room ? inlineHeight() : room.clientHeight
-  return { mode, width: Math.round(element.clientWidth), height }
+// The height an inline frame may fill: a page laid out by its viewport (100vh)
+// has none of its own, so it gets most of the window, within what reads as one
+// figure in a reply. The bounds are written once and read two ways: as CSS for
+// the frame's own height and as pixels for `presentation.changed`.
+const INLINE_FILL_MIN = 360
+const INLINE_FILL_MAX = 720
+const INLINE_FILL_SHARE = 0.7
+
+/** That height as CSS, for the frame of an inline App that fills. */
+export const INLINE_FILL_HEIGHT = `clamp(${INLINE_FILL_MIN}px, ${INLINE_FILL_SHARE * 100}vh, ${INLINE_FILL_MAX}px)`
+
+/** That same height in pixels now, as the wire carries it. */
+export function inlineFillHeight(): number {
+  return Math.round(
+    Math.min(
+      INLINE_FILL_MAX,
+      Math.max(INLINE_FILL_MIN, window.innerHeight * INLINE_FILL_SHARE),
+    ),
+  )
+}
+
+/**
+ * What the holder of a frame tells it about where it is shown, beyond its mode
+ * (D1, D5). Every part is a getter: the holder may publish a different room,
+ * other overlays or another on-screen state between two measurements.
+ */
+export type PresentationEnvironment = {
+  /**
+   * The element whose rectangle the frame fills: the holder's own slot. Given,
+   * it is the room; a frame drawn in place keeps the ancestry lookup.
+   */
+  room?: () => HTMLElement | null
+  /** Host overlays to keep clear of, in CSS px from the frame's top-left. */
+  exclusions?: () => Array<PresentationExclusion> | undefined
+  /** Whether the frame is on screen now: a hidden frame should pause drawing. */
+  visible?: () => boolean
+}
+
+/**
+ * The element whose height this frame's rectangle follows, if it has one: the
+ * room its holder publishes, or else the one it is drawn inside.
+ */
+export function presentationRoom(
+  element: HTMLElement,
+  room?: () => HTMLElement | null,
+): HTMLElement | null {
+  return room ? room() : element.closest<HTMLElement>(`[${PRESENTATION_ROOM}]`)
+}
+
+/**
+ * Whether the element the host shows this frame in is on screen: the host keeps
+ * the runtime working while it is hidden (`data-visible`), and the frame may
+ * stop drawing then.
+ */
+export function frameVisible(element: HTMLElement): boolean {
+  return (
+    element.closest<HTMLElement>(`[${PRESENTATION_VISIBLE}]`)?.dataset
+      .visible !== 'false'
+  )
+}
+
+function measure(
+  element: HTMLElement,
+  mode: PresentationMode,
+  environment: PresentationEnvironment,
+): Presentation {
+  const room = presentationRoom(element, environment.room)
+  const exclusions = environment.exclusions?.()
+  return {
+    mode,
+    width: Math.round(element.clientWidth),
+    height: mode === 'inline' || !room ? inlineFillHeight() : room.clientHeight,
+    dpr: window.devicePixelRatio,
+    ...(environment.visible && { visible: environment.visible() }),
+    ...(exclusions && { exclusions }),
+  }
 }
 
 /**
  * Sends `connection`'s frame its presentation, measured on `element`, now and
- * after each change of size or of `mode()`. Returns `update`, to call when the
- * mode changes, and `stop`.
+ * after each change of size, of `mode()`, or of what its holder publishes.
+ * Returns `update`, to call when the mode changes, and `stop`.
  */
 export function followPresentation(
   connection: FrameConnection,
   element: HTMLElement,
   mode: () => PresentationMode,
+  environment: PresentationEnvironment = {},
 ): { update: () => void; stop: () => void } {
   let sent = ''
   let send = () => {}
   let active = true
   const observer = new ResizeObserver(() => send())
+  // The host takes a runtime off screen by marking the element it shows it in;
+  // that is a change to tell the frame about, though nothing was resized.
+  const marked = environment.visible
+    ? element.closest(`[${PRESENTATION_VISIBLE}]`)
+    : null
+  const marking =
+    marked && typeof MutationObserver !== 'undefined'
+      ? new MutationObserver(() => send())
+      : undefined
   void connection.connected.then(
     (rpc) => {
       if (!active) return
       send = () => {
-        const presentation = measure(element, mode())
+        const presentation = measure(element, mode(), environment)
         const key = JSON.stringify(presentation)
         if (key === sent) return
         sent = key
         // A frame without the App bridge (a cell's) does not serve it.
-        void call<SandboxMethods, 'presentation.changed'>(rpc, 'presentation.changed', presentation).catch(() => {})
+        void call<SandboxMethods, 'presentation.changed'>(
+          rpc,
+          'presentation.changed',
+          presentation,
+        ).catch(() => {})
       }
       send()
       observer.observe(element)
-      const room = element.closest<HTMLElement>(`[${PRESENTATION_ROOM}]`)
+      const room = presentationRoom(element, environment.room)
       if (room) observer.observe(room)
+      marking?.observe(marked!, {
+        attributes: true,
+        attributeFilter: ['data-visible'],
+      })
       window.addEventListener('resize', send)
     },
     () => {},
@@ -60,6 +155,7 @@ export function followPresentation(
     stop: () => {
       active = false
       observer.disconnect()
+      marking?.disconnect()
       window.removeEventListener('resize', send)
     },
   }

@@ -369,12 +369,26 @@ export const MAX_OUTLINE = 128 * 1024
 /** Where a frame is shown: in a reply, in the side panel, or expanded over the page. */
 export type PresentationMode = 'inline' | 'panel' | 'expanded'
 
+/** A region of a frame a host overlay covers, in CSS px from the frame's top-left. */
+export interface PresentationExclusion {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
 /** A frame's presentation: where it is shown and the CSS pixels it has to fill. */
 export interface Presentation {
   mode: PresentationMode
   width: number
   /** The height it may fill without the page scrolling past it. */
   height: number
+  /** Device pixels per CSS pixel, for backing buffers only. */
+  dpr?: number
+  /** Host overlays to keep clear of, in CSS px from the frame's top-left. */
+  exclusions?: Array<PresentationExclusion>
+  /** Whether the frame is on screen; a hidden frame should pause drawing. */
+  visible?: boolean
 }
 
 /** What a control is, as the agent reads it. */

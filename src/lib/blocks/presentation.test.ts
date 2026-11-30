@@ -1,0 +1,165 @@
+// SOURCING: bun:test over presentation.ts, with the frame's end of the bridge
+// served as a real page serves it (rpcOver over a MessageChannel).
+import { afterEach, expect, test } from 'bun:test'
+import type { FrameConnection } from './executor'
+import {
+  INLINE_FILL_HEIGHT,
+  followPresentation,
+  frameVisible,
+  inlineFillHeight,
+} from './presentation'
+import { rpcOver, serve } from './sandbox/protocol'
+import type { Presentation, SandboxMethods } from './sandbox/protocol'
+
+const open = new Set<() => void>()
+afterEach(() => {
+  for (const close of open) close()
+  open.clear()
+})
+
+/** The frame's end of the bridge, keeping each presentation the page sends it. */
+function frameEnd() {
+  const sent: Array<Presentation> = []
+  const { port1, port2 } = new MessageChannel()
+  serve<SandboxMethods, 'presentation.changed'>(
+    rpcOver(port1),
+    'presentation.changed',
+    (params) => {
+      sent.push(params)
+      return null
+    },
+  )
+  open.add(() => {
+    port1.close()
+    port2.close()
+  })
+  const connection = {
+    connected: Promise.resolve(rpcOver(port2)),
+  } as unknown as FrameConnection
+  return { sent, connection }
+}
+
+/** Lets the port deliver what was sent. */
+const deliver = () => new Promise((resolve) => setTimeout(resolve, 10))
+
+/** An element of the page, with the size this test says the browser gave it. */
+function sized(tag: string, size: { width?: number; height?: number }) {
+  const element = document.createElement(tag)
+  document.body.append(element)
+  Object.defineProperty(element, 'clientWidth', {
+    value: size.width ?? 0,
+    configurable: true,
+  })
+  Object.defineProperty(element, 'clientHeight', {
+    value: size.height ?? 0,
+    configurable: true,
+  })
+  return element
+}
+
+/** The room a holder gives a frame: an element of the view, not an ancestor. */
+function roomOfHeight(height: { value: number }) {
+  const room = document.createElement('div')
+  Object.defineProperty(room, 'clientHeight', {
+    get: () => height.value,
+    configurable: true,
+  })
+  return room
+}
+
+test('a frame in a panel is told the room its holder gives it, and again when the room changes (D2)', async () => {
+  const { sent, connection } = frameEnd()
+  const element = sized('div', { width: 800 })
+  const height = { value: 540 }
+  const presenting = followPresentation(connection, element, () => 'panel', {
+    room: () => roomOfHeight(height),
+  })
+  await deliver()
+  expect(sent.at(-1)).toMatchObject({ mode: 'panel', width: 800, height: 540 })
+  // The same presentation is not sent twice.
+  presenting.update()
+  await deliver()
+  expect(sent).toHaveLength(1)
+  height.value = 500
+  presenting.update()
+  await deliver()
+  expect(sent.map((one) => one.height)).toEqual([540, 500])
+  presenting.stop()
+})
+
+test('an inline frame is told the height it may fill, whatever room it is drawn in (D2)', async () => {
+  const { sent, connection } = frameEnd()
+  const element = sized('div', { width: 700 })
+  const height = { value: 900 }
+  const presenting = followPresentation(connection, element, () => 'inline', {
+    room: () => roomOfHeight(height),
+  })
+  await deliver()
+  expect(INLINE_FILL_HEIGHT).toBe('clamp(360px, 70vh, 720px)')
+  expect(inlineFillHeight()).toBeGreaterThanOrEqual(360)
+  expect(inlineFillHeight()).toBeLessThanOrEqual(720)
+  expect(sent.at(-1)).toMatchObject({
+    mode: 'inline',
+    width: 700,
+    height: inlineFillHeight(),
+  })
+  presenting.stop()
+})
+
+test('a frame in a panel with no published holder finds the room it is drawn in (D1)', async () => {
+  const { sent, connection } = frameEnd()
+  const room = sized('div', { height: 480 })
+  room.setAttribute('data-presentation-room', '')
+  const element = sized('div', { width: 600 })
+  room.append(element)
+  const presenting = followPresentation(connection, element, () => 'panel')
+  await deliver()
+  expect(sent.at(-1)).toMatchObject({ mode: 'panel', width: 600, height: 480 })
+  presenting.stop()
+})
+
+test('the frame is told the device pixel ratio, the host overlays to keep clear of, and whether it is on screen (D5)', async () => {
+  const { sent, connection } = frameEnd()
+  const held = document.createElement('div')
+  held.dataset.visible = 'true'
+  document.body.append(held)
+  const element = sized('div', { width: 800 })
+  held.append(element)
+  const exclusions = [{ x: 10, y: 20, width: 300, height: 60 }]
+  const presenting = followPresentation(connection, element, () => 'expanded', {
+    room: () => roomOfHeight({ value: 620 }),
+    exclusions: () => exclusions,
+    visible: () => frameVisible(element),
+  })
+  await deliver()
+  expect(sent.at(-1)).toMatchObject({
+    mode: 'expanded',
+    height: 620,
+    dpr: window.devicePixelRatio,
+    exclusions,
+    visible: true,
+  })
+  // The host takes the runtime off screen: the frame is told at once.
+  held.dataset.visible = 'false'
+  await deliver()
+  expect(sent.at(-1)?.visible).toBe(false)
+  presenting.stop()
+})
+
+test('a frame the host does not mark is on screen, and carries no fields the host did not send', async () => {
+  const element = document.createElement('div')
+  expect(frameVisible(element)).toBe(true)
+  const { sent, connection } = frameEnd()
+  const presenting = followPresentation(connection, element, () => 'panel', {
+    room: () => roomOfHeight({ value: 400 }),
+  })
+  await deliver()
+  const presentation = sent.at(-1)!
+  expect(Object.keys(presentation).sort()).toEqual([
+    'dpr',
+    'height',
+    'mode',
+    'width',
+  ])
+  presenting.stop()
+})
