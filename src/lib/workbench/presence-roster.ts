@@ -58,6 +58,9 @@ export type Representation = {
   execution?: Execution
 }
 
+/** The one id an agent's representation has, whichever surface it is on (./presence-session moves a session without changing it). */
+export const representationId = (agentId: string) => `representation:${agentId}`
+
 /** The primary agent's presence key: the one Theo's mode was always kept under. */
 export const THEO_PREFERENCE = 'theo'
 
@@ -83,7 +86,12 @@ export function presenceRoster(inputs: RosterInputs): Representation[] {
   const byId = new Map(agents.map((a) => [a.agentId, a]))
   const found = new Map<
     string,
-    { agent: RosterAgent; surfaces: string[]; focused?: string; states: Execution[] }
+    {
+      agent: RosterAgent
+      surfaces: string[]
+      focused?: string
+      states: Execution[]
+    }
   >()
   const entry = (agent: RosterAgent) => {
     let held = found.get(agent.agentId)
@@ -98,7 +106,9 @@ export function presenceRoster(inputs: RosterInputs): Representation[] {
     const panel = pane.panel
     if (!panel || !CONVERSATION_KINDS.has(panel.kind)) continue
     const thread =
-      panel.resource?.type === 'conversation' ? panel.resource.thread : undefined
+      panel.resource?.type === 'conversation'
+        ? panel.resource.thread
+        : undefined
     // A conversation panel with no conversation yet speaks to the primary agent.
     const chosen = thread ? inputs.recipientOf(thread) : null
     // A choice of an agent the roster no longer has is not an agent here.
@@ -118,7 +128,7 @@ export function presenceRoster(inputs: RosterInputs): Representation[] {
     const execution = PRESSING.find((s) => states.includes(s))
     const reference = agent.representation.reference ?? undefined
     return {
-      id: `representation:${agent.agentId}`,
+      id: representationId(agent.agentId),
       agentId: agent.agentId,
       name: agent.name,
       kind: agent.representation.kind,
@@ -126,7 +136,7 @@ export function presenceRoster(inputs: RosterInputs): Representation[] {
       face,
       preference: agent.primary ? THEO_PREFERENCE : agent.agentId,
       surfaces,
-      ...(focused ?? surfaces[0] ? { anchor: focused ?? surfaces[0] } : {}),
+      ...((focused ?? surfaces[0]) ? { anchor: focused ?? surfaces[0] } : {}),
       ...(execution ? { execution } : {}),
     }
   })
