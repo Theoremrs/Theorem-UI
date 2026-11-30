@@ -15,6 +15,7 @@ import {
   settle,
   waitFor,
 } from '../../../../test/workspace'
+import * as notesEvents from '@/lib/theorem/notes-events'
 import { NotesVaultContext } from '@/lib/theorem/notes-index/paths'
 import type { WorkspaceClient } from '@/lib/workspace/types'
 import {
@@ -23,7 +24,7 @@ import {
   OutgoingList,
   RelatedList,
 } from './link-lists'
-import { BacklinksPane } from './link-panes'
+import { BacklinksPane, MentionsPane, OutgoingPane } from './link-panes'
 
 const { happyDOM } = globalThis as unknown as {
   happyDOM: { setURL: (url: string) => void }
@@ -216,8 +217,14 @@ test('Link rewrites the mention through a write with If-Match, and the list asks
     container.querySelector('button[aria-label^="Link Engine"]'),
   )
   const before = calls.filter((c) => c.includes('/mentions')).length
+  const refresh = spyOn(notesEvents, 'refreshOpenNote').mockResolvedValue(
+    undefined,
+  )
   await act(async () => (button as HTMLButtonElement).click())
   await settle(8)
+  // The note that was rewritten is read again if it is open.
+  expect(refresh.mock.calls.map(([, id]) => id)).toEqual(['log'])
+  refresh.mockRestore()
   expect(ws.text('Notes/Log.md')).toBe('x\nMet [[Engine]] today')
   expect(ws.writes.at(-1)?.expectedHash).toMatch(/^[0-9a-f]{64}$/)
   expect(calls.filter((c) => c.includes('/mentions')).length).toBeGreaterThan(
@@ -295,7 +302,9 @@ test('a pane follows the note in focus', async () => {
   await waitFor(() =>
     calls.some((c) => c.includes(encodeURIComponent('Notes/Engine.md'))),
   )
-  expect(view.container.textContent).toContain('Backlinks')
+  expect(
+    view.container.querySelector('section[aria-label="Backlinks"] h2'),
+  ).toBeNull()
   calls.length = 0
   const next = await mount(
     <BacklinksPane subject={{ ...ENGINE, key: 'plan', paneId: 'note:plan' }} />,
@@ -305,4 +314,23 @@ test('a pane follows the note in focus', async () => {
     calls.some((c) => c.includes(encodeURIComponent('Notes/Plan.md'))),
   )
   expect(next.container.textContent).toContain('Nothing links here yet.')
+})
+
+test('the panes draw the lists Explore draws, with no heading of their own', async () => {
+  const ws = vault()
+  serve({
+    backlinks: { links: [] },
+    links: { links: [] },
+    mentions: { mentions: [] },
+  })
+  for (const [Pane, name] of [
+    [BacklinksPane, 'Backlinks'],
+    [OutgoingPane, 'Outgoing'],
+    [MentionsPane, 'Unlinked mentions'],
+  ] as const) {
+    const view = await mount(<Pane subject={ENGINE} />, ws.client)
+    const region = view.container.querySelector(`section[aria-label="${name}"]`)
+    expect(region).not.toBeNull()
+    expect(region!.querySelector('h2')).toBeNull()
+  }
 })

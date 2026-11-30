@@ -157,7 +157,10 @@ test('export as Markdown downloads the zip from the exports route', async () => 
   )
   try {
     await downloadMarkdownExport({ paths: ['a.md', 'b/c.md'] }, 'notes.zip')
-    expect(new URLSearchParams(query).get('paths')).toBe('a.md,b/c.md')
+    expect(new URLSearchParams(query).getAll('paths')).toEqual([
+      'a.md',
+      'b/c.md',
+    ])
     expect(clicked).toEqual(['notes.zip'])
     await downloadMarkdownExport({ all: true })
     expect(new URLSearchParams(query).get('scope')).toBe('all')
@@ -255,6 +258,58 @@ test('Empty Trash names the count and posts only after confirming', async () => 
     await settle()
     expect(calls).toEqual(['empty'])
   } finally {
+    restore()
+  }
+})
+
+test('applying an import refreshes the library and the notes index, so imported notes appear without a reload (NP-IO-01, NP-IO-02)', async () => {
+  const client = new QueryClient()
+  const invalidated: string[] = []
+  const invalidate = spyOn(client, 'invalidateQueries').mockImplementation(
+    ((filters?: { queryKey?: readonly unknown[] }) => {
+      invalidated.push(String(filters?.queryKey?.join('/')))
+      return Promise.resolve()
+    }) as never,
+  )
+  const restore = installFakeTheorem({
+    ...base,
+    'POST /api/files/v1/imports/foreign/plans': () => ({
+      plan_id: 'plan-1',
+      summary: {
+        notes: 1,
+        folders: 0,
+        attachments: 0,
+        canvases: 0,
+        bases: 0,
+        properties: 0,
+        unresolved_links: 0,
+      },
+    }),
+    'POST /api/files/v1/imports/foreign/:id/applications': () => ({
+      import_id: 'imp-1',
+      tag: 'import-1',
+    }),
+  })
+  try {
+    await render(
+      <QueryClientProvider client={client}>
+        <ImportDialog open onOpenChange={() => {}} />
+      </QueryClientProvider>,
+    )
+    const input = document.querySelector('input[type=file]') as HTMLInputElement
+    Object.defineProperty(input, 'files', {
+      value: [new File(['zip'], 'v.zip', { type: 'application/zip' })],
+    })
+    await act(async () =>
+      input.dispatchEvent(new Event('change', { bubbles: true })),
+    )
+    await settle()
+    await click(buttons('Import')[0])
+    await settle()
+    expect(invalidated).toContain('theorem/notes/library')
+    expect(invalidated).toContain('theorem/notes-index')
+  } finally {
+    invalidate.mockRestore()
     restore()
   }
 })

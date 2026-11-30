@@ -6,9 +6,7 @@ import { listRevisions } from './history'
 import { theoremJson } from '../passthrough'
 
 const DOCS = '/api/documents/v2'
-const FILES = '/api/files/v1'
 const DOCUMENT_SCHEMA = 'theorem-document/2'
-const FILES_SCHEMA = 'theorem-files/1'
 const enc = encodeURIComponent
 
 type Raw = Record<string, unknown>
@@ -154,62 +152,6 @@ export const useAgentEdits = (documentId: string) =>
     queryKey: agentEditsKey(documentId),
     queryFn: () => fetchAgentEdits(documentId),
     staleTime: 10_000,
-    retry: false,
-  })
-
-// Conversations in backlinks (NP-AI-04)
-
-/** A chat thread that read or wrote this note. */
-export type ConversationBacklink = {
-  threadId: string
-  title: string
-  at: string | undefined
-}
-
-export function decodeConversation(
-  raw: unknown,
-): ConversationBacklink | undefined {
-  if (!isRaw(raw) || raw.kind !== 'conversation') return undefined
-  const threadId = text(pick(raw, 'thread_id', 'threadId'))
-  if (!threadId) return undefined
-  return {
-    threadId,
-    title: text(raw.title) ?? 'Conversation',
-    at: text(raw.at),
-  }
-}
-
-/**
- * The conversations in a note's backlinks. The contract returns them beside
- * the note links, as `kind: "conversation"` rows; a list of their own under
- * `conversations` is read as well.
- */
-export async function fetchConversations(path: string) {
-  const body = await theoremJson<Raw>(
-    `${FILES}/backlinks?${new URLSearchParams({ schema: FILES_SCHEMA, path })}`,
-  )
-  const rows = [body.backlinks, body.links, body.conversations].flatMap(
-    (list) => (Array.isArray(list) ? list : []),
-  )
-  const seen = new Set<string>()
-  return rows.flatMap((raw): ConversationBacklink[] => {
-    const row = decodeConversation(
-      isRaw(raw) && raw.kind === undefined
-        ? { ...raw, kind: 'conversation' }
-        : raw,
-    )
-    if (!row || seen.has(row.threadId)) return []
-    seen.add(row.threadId)
-    return [row]
-  })
-}
-
-export const useConversations = (path: string | undefined) =>
-  useQuery({
-    queryKey: ['theorem', 'notes-index', 'conversations', path] as const,
-    enabled: !!path,
-    queryFn: () => fetchConversations(path!),
-    staleTime: 30_000,
     retry: false,
   })
 

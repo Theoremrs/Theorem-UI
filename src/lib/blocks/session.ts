@@ -510,6 +510,10 @@ export class BlockSession {
           documentPath: this.path,
           line: block.line,
           embark: () => this.embarkDocument(),
+          tasks: () =>
+            import('@/lib/theorem/notes-index/tasks').then(
+              ({ fetchNoteTasks }) => fetchNoteTasks('all'),
+            ),
           inputs: values,
           today: (this.options.today ?? today)(),
         }),

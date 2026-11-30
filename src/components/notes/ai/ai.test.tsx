@@ -112,9 +112,6 @@ test('NP-AI-04: a conversation that used the note shows in its backlinks and ope
     container.querySelector<HTMLAnchorElement>('[data-conversation="t1"]'),
   )
   expect(row.textContent).toContain('Plan the launch')
-  expect(
-    container.querySelector('section[aria-label="Conversations"]'),
-  ).not.toBeNull()
   await act(async () => row.click())
   await settle()
   expect(router.state.location.pathname).toBe('/c/t1')

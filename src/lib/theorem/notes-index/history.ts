@@ -19,8 +19,9 @@ export type RevisionEntry = {
 export type RevisionContent = { revision: number; markdown: string }
 
 const enc = encodeURIComponent
-const historyKey = (documentId: string) =>
-  ['theorem', 'note', documentId, 'revisions'] as const
+/** Under its own root, so a change to the note's cache entry does not also refetch its revisions. */
+export const historyKey = (documentId: string) =>
+  ['theorem', 'note-history', documentId] as const
 
 export const listRevisions = async (documentId: string) =>
   (

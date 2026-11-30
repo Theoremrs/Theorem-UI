@@ -88,7 +88,6 @@ export function openPeriodic(period: Period, date: Date) {
       method: 'POST',
       headers: {
         ...headers,
-        'Idempotency-Key': `periodic:${period}:${periodKey(period, date)}`,
       },
       body: { period, date: dayKey(date) },
     }),

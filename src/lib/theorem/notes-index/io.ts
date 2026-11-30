@@ -1,7 +1,9 @@
 // SOURCING: theoremJson and readTheoremJson (the SDK passthrough, for routes the vendored SDK has no client for yet), mutate (CSRF and idempotency), @tanstack/react-query (plan, apply, undo and export mutations). Contract: "Foreign import and Markdown export" in docs/plans/notes-port/contracts.md.
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { refreshLibrary } from '../note-library'
 import { mutate, theorem } from '../client'
 import { readTheoremJson, theoremJson } from '../passthrough'
+import { invalidateNotesIndex } from './links'
 
 const BASE = '/api/files/v1'
 const SCHEMA = 'theorem-files/1'
@@ -87,7 +89,7 @@ export type ExportScope = { paths: string[] } | { all: true }
 export const exportMarkdownPath = (scope: ExportScope) => {
   const query = new URLSearchParams({ schema: SCHEMA })
   if ('all' in scope) query.set('scope', 'all')
-  else query.set('paths', scope.paths.join(','))
+  else for (const path of scope.paths) query.append('paths', path)
   return `${BASE}/exports/markdown?${query}`
 }
 
@@ -121,10 +123,22 @@ export const usePlanImport = () =>
       preset: ForeignPreset
     }) => planForeignImport(archive, preset),
   })
+/** An import or its undo changes the vault: the library and the notes index read again. */
+function useVaultChanged() {
+  const client = useQueryClient()
+  return () =>
+    Promise.all([refreshLibrary(client), invalidateNotesIndex(client)])
+}
 export const useApplyImport = () =>
-  useMutation({ mutationFn: applyForeignImport })
+  useMutation({
+    mutationFn: applyForeignImport,
+    onSuccess: useVaultChanged(),
+  })
 export const useUndoImport = () =>
-  useMutation({ mutationFn: undoForeignImport })
+  useMutation({
+    mutationFn: undoForeignImport,
+    onSuccess: useVaultChanged(),
+  })
 export const useMarkdownExport = () =>
   useMutation({
     mutationFn: ({

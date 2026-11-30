@@ -18,9 +18,10 @@ const button = (label: string) =>
     (b) => b.textContent === label || b.getAttribute('aria-label') === label,
   )
 
-test('a share lists the note it references, and trimming it re-shares without it', async () => {
+test('a share lists the note it references, and trimming it changes the same share without it', async () => {
   const posts: unknown[] = []
   const revoked: string[] = []
+  const patches: Array<{ id: string; body: { include?: string[] } }> = []
   const restore = installFakeTheorem({
     'GET /api/chat/v1/bootstrap': () => ({ csrfToken: 'c' }),
     'POST /api/publish/v1/shares': async (_p, request) => {
@@ -28,6 +29,13 @@ test('a share lists the note it references, and trimming it re-shares without it
       posts.push(body)
       const id = `share-${posts.length}`
       return { share_id: id, url: `/s/${id}/doc%3AA`, objects: [] }
+    },
+    'PATCH /api/publish/v1/shares/:id': async (p, request) => {
+      patches.push({
+        id: p.id!,
+        body: (await request.json()) as { include?: string[] },
+      })
+      return { share_id: p.id, url: `/s/${p.id}/doc%3AA`, objects: [] }
     },
     'GET /api/publish/v1/shares/:id/references': () => ({
       references: [{ entry_id: 'doc:B', title: 'Note B' }],
@@ -52,20 +60,18 @@ test('a share lists the note it references, and trimming it re-shares without it
       ),
     )
     expect(reference).toBeTruthy()
-    // Included by default, so the link covers B.
-    await waitFor(() =>
-      (posts.at(-1) as { include: string[] }).include.includes('doc:B'),
-    )
+    // Included by default, so the link covers B: the share is changed, not made again.
+    await waitFor(() => patches.at(-1)?.body.include?.includes('doc:B'))
     const box = reference.querySelector('[role="checkbox"]')!
     await click(box)
-    await waitFor(
-      () => (posts.at(-1) as { include: string[] }).include.length === 0,
-    )
-    expect(revoked.length).toBeGreaterThan(0)
+    await waitFor(() => patches.at(-1)?.body.include?.length === 0)
+    expect(posts).toHaveLength(1)
+    expect(revoked).toEqual([])
+    expect(new Set(patches.map((p) => p.id))).toEqual(new Set(['share-1']))
     const link = document.body.querySelector<HTMLInputElement>(
       'input[aria-label="Share link"]',
     )!
-    expect(link.value).toContain('/s/share-')
+    expect(link.value).toContain('/s/share-1/')
     await click(button('Revoke')!)
     await waitFor(() => button('Create link'))
   } finally {
@@ -97,10 +103,16 @@ test('the public share page links a shared note and shows an unshared one as pla
         onOpen={(a) => opened.push(a)}
       />,
     )
-    await waitFor(() => container.querySelector('article'))
-    const links = [...container.querySelectorAll('article a')]
+    // The page is shown in a sandboxed frame.
+    const frame = await waitFor(() =>
+      container.querySelector<HTMLIFrameElement>('article iframe'),
+    )
+    const body = await waitFor(
+      () => frame.contentDocument?.querySelector('a') && frame.contentDocument,
+    )
+    const links = [...body.querySelectorAll('a')]
     expect(links.map((a) => a.textContent)).toEqual(['Note B'])
-    expect(container.querySelector('article')!.textContent).toContain('Note C')
+    expect(body.body.textContent).toContain('Note C')
     await click(links[0]!)
     expect(opened).toEqual(['/s/s1/doc%3AB'])
   } finally {

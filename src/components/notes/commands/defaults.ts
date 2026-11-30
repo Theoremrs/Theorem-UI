@@ -31,7 +31,7 @@ export const DEFAULT_NOTES_COMMANDS: readonly NotesCommand[] = [
   {
     id: 'notes.new',
     label: 'New note',
-    defaultKey: 'Mod+Alt+N',
+    defaultKey: 'Mod+Alt+Shift+N',
     keywords: 'create page',
     run: ({ queryClient }) => {
       void createNote('').then((note) => {
@@ -46,7 +46,7 @@ export const DEFAULT_NOTES_COMMANDS: readonly NotesCommand[] = [
   {
     id: 'notes.back',
     label: 'Go back',
-    defaultKey: 'Mod+[',
+    defaultKey: 'Mod+Alt+ArrowLeft',
     run: () => {
       const dock = api()
       return !!dock && goHistory(dock, 'back')
@@ -55,7 +55,7 @@ export const DEFAULT_NOTES_COMMANDS: readonly NotesCommand[] = [
   {
     id: 'notes.forward',
     label: 'Go forward',
-    defaultKey: 'Mod+]',
+    defaultKey: 'Mod+Alt+ArrowRight',
     run: () => {
       const dock = api()
       return !!dock && goHistory(dock, 'forward')

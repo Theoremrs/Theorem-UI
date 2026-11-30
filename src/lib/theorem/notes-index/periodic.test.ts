@@ -73,7 +73,7 @@ test('Previous from 2026-11-29 is 2026-11-28', () => {
   )
 })
 
-test("opening a period posts its date under that period's key, every time", async () => {
+test('opening a period posts its date, each call under a fresh key so a second create after a delete is not swallowed', async () => {
   const first = await openPeriodic('day', day('2026-11-29'))
   await openPeriodic('day', day('2026-11-29'))
   expect(first.document_id).toBe('doc:day')
@@ -82,17 +82,15 @@ test("opening a period posts its date under that period's key, every time", asyn
     '/api/files/v1/periodic',
   ])
   expect(seen[0]!.body).toEqual({ period: 'day', date: '2026-11-29' })
-  expect(seen[0]!.key).toBe('periodic:day:2026-11-29')
-  expect(seen[1]!.key).toBe(seen[0]!.key)
+  expect(seen[0]!.key).toBeTruthy()
+  expect(seen[1]!.key).toBeTruthy()
+  expect(seen[1]!.key).not.toBe(seen[0]!.key)
 })
 
-test('pressing Week twice asks for one week note, and Month for one month note', async () => {
-  await openPeriodic('week', day('2026-11-29'))
+test('Week and Month ask for their period by its first day', async () => {
   await openPeriodic('week', day('2026-11-29'))
   await openPeriodic('month', day('2026-11-29'))
-  expect(seen[0]!.key).toBe('periodic:week:2026-W48')
-  expect(seen[1]!.key).toBe(seen[0]!.key)
-  expect(seen[2]!.key).toBe('periodic:month:2026-11')
+  expect(seen.map((s) => s.body.period)).toEqual(['week', 'month'])
 })
 
 test('a capture appends its Markdown to the day', async () => {

@@ -33,26 +33,47 @@ const toObject = (wire: WireObject | string): ShareObject =>
         title: wire.title ?? wire.path ?? wire.entry_id,
       }
 
+type WireShare = { share_id: string; url: string; objects?: WireObject[] }
+
+const toShare = (wire: WireShare): Share => ({
+  shareId: wire.share_id,
+  url: wire.url,
+  objects: (wire.objects ?? []).map(toObject),
+})
+
 /** Shares `objectIds` read-only, with the referenced objects named in `include` as part of it. */
 export async function createShare(
   objectIds: readonly string[],
   include: readonly string[] = [],
 ): Promise<Share> {
-  const wire = await mutate((headers) =>
-    theoremJson<{ share_id: string; url: string; objects?: WireObject[] }>(
-      `${BASE}/shares`,
-      {
+  return toShare(
+    await mutate((headers) =>
+      theoremJson<WireShare>(`${BASE}/shares`, {
         method: 'POST',
         headers,
         body: { object_ids: objectIds, include },
-      },
+      }),
     ),
   )
-  return {
-    shareId: wire.share_id,
-    url: wire.url,
-    objects: (wire.objects ?? []).map(toObject),
-  }
+}
+
+/** Changes what a share carries, keeping its link: the fields of the create body, each optional. */
+export async function updateShare(
+  shareId: string,
+  changes: { objectIds?: readonly string[]; include?: readonly string[] },
+): Promise<Share> {
+  return toShare(
+    await mutate((headers) =>
+      theoremJson<WireShare>(`${BASE}/shares/${encodeURIComponent(shareId)}`, {
+        method: 'PATCH',
+        headers,
+        body: {
+          ...(changes.objectIds && { object_ids: changes.objectIds }),
+          ...(changes.include && { include: changes.include }),
+        },
+      }),
+    ),
+  )
 }
 
 /** What the shared objects link to, for the dialog's include-or-trim step. */

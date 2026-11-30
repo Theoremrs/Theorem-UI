@@ -1,7 +1,9 @@
 // SOURCING: the Files API's link routes (/links, /backlinks, /mentions) through theoremJson, one typed function per route because the vendored SDK predates the contract's link fields (kind property, fragment_exists, context); the vault's WorkspaceClient (shared with Vault) for the suggestion and decision calls and for the read-and-write-with-If-Match that turns a mention into a link; @tanstack/react-query for the reads, as lib/theorem/notes does. Notes keeps no link index of its own: Theorem's resolver owns what a link points at.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { QueryClient } from '@tanstack/react-query'
+import { refreshOpenNote } from '@/lib/theorem/notes-events'
 import { theoremJson } from '@/lib/theorem/passthrough'
+import { documentIdOfEntryId } from './paths'
 import { WorkspaceConflictError } from '@/lib/workspace/types'
 import type { LinkSuggestions, WorkspaceClient } from '@/lib/workspace/types'
 
@@ -31,6 +33,8 @@ export type NoteLink = {
   context?: { text: string; start: number; end: number }
   fromEntryId?: string
   resolvedEntryId?: string
+  /** Set when the source is a chat thread that used the note rather than a note: `from` is then empty. */
+  conversation?: ConversationBacklink
 }
 
 /** Plain text in another note that names this one. */
@@ -57,6 +61,21 @@ const text = (value: unknown) => (typeof value === 'string' ? value : undefined)
 const num = (value: unknown) =>
   value === undefined ? undefined : Number(value)
 
+/** A chat thread that read or wrote this note, as a row of /backlinks (NP-AI-04). */
+export type ConversationBacklink = {
+  threadId: string
+  title: string
+  at: string | undefined
+}
+
+const decodeConversation = (raw: unknown): ConversationBacklink | undefined => {
+  if (!isRaw(raw) || raw.kind !== 'conversation') return undefined
+  const threadId = text(pick(raw, 'thread_id', 'threadId'))
+  return threadId
+    ? { threadId, title: text(raw.title) ?? 'Conversation', at: text(raw.at) }
+    : undefined
+}
+
 const KINDS: ReadonlyArray<LinkKind> = [
   'wikilink',
   'markdown',
@@ -66,6 +85,16 @@ const KINDS: ReadonlyArray<LinkKind> = [
 ]
 
 export function decodeLink(raw: unknown): NoteLink | undefined {
+  const conversation = decodeConversation(raw)
+  if (conversation)
+    return {
+      from: '',
+      target: '',
+      resolved: null,
+      kind: 'related',
+      line: 0,
+      conversation,
+    }
   if (!isRaw(raw) || typeof raw.from !== 'string') return undefined
   const kind = KINDS.find((k) => k === raw.kind) ?? 'wikilink'
   const context = pick(raw, 'context', 'context')
@@ -100,8 +129,19 @@ const query = (params: Record<string, string | number | undefined>) =>
     ),
   ).toString()
 
-const decodeLinks = (body: { links?: unknown[] }) =>
-  (body.links ?? []).flatMap((raw) => decodeLink(raw) ?? [])
+/** The links of a read; a conversation that appears twice is listed once. */
+const decodeLinks = (body: { links?: unknown[] }) => {
+  const threads = new Set<string>()
+  return (body.links ?? []).flatMap((raw) => {
+    const link = decodeLink(raw)
+    if (!link) return []
+    if (link.conversation) {
+      if (threads.has(link.conversation.threadId)) return []
+      threads.add(link.conversation.threadId)
+    }
+    return [link]
+  })
+}
 
 /** What the note at `path` links to, each with how it resolved. */
 export async function fetchLinks(path: string) {
@@ -222,13 +262,23 @@ export const useFilesGraph = (enabled = true) =>
     queryFn: fetchFilesGraph,
   })
 
+const backlinksQuery = (path: string | undefined) => ({
+  ...READ,
+  queryKey: notesIndexKey('backlinks', path),
+  enabled: !!path,
+  queryFn: () => fetchBacklinks(path!),
+})
+
+/** The notes that link to the note at `path`. */
 export const useBacklinks = (path: string | undefined) =>
   useQuery({
-    ...READ,
-    queryKey: notesIndexKey('backlinks', path),
-    enabled: !!path,
-    queryFn: () => fetchBacklinks(path!),
+    ...backlinksQuery(path),
+    select: (links) => links.filter((link) => !link.conversation),
   })
+
+/** Everything that refers to the note: the notes that link to it, and the conversations that used it. */
+export const useBacklinkSources = (path: string | undefined) =>
+  useQuery(backlinksQuery(path))
 
 export const useMentions = (path: string | undefined) =>
   useQuery({
@@ -341,7 +391,13 @@ export function useLinkMention(client: WorkspaceClient | undefined) {
       targetPath: string
     }) => linkMention(client!, mention, targetPath),
     // The write is this client's own, so the event loop skips it: the lists it
-    // changes are refreshed here.
-    onSettled: () => invalidateNotesIndex(queries),
+    // changes and the note if it is open are refreshed here.
+    onSettled: async (_result, _error, { mention }) => {
+      const documentId = documentIdOfEntryId(mention.entryId)
+      await Promise.all([
+        invalidateNotesIndex(queries),
+        documentId && refreshOpenNote(queries, documentId),
+      ])
+    },
   })
 }

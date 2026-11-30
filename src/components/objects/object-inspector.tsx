@@ -27,6 +27,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { FilledByMark } from '@/components/notes/ai/agent-fills'
 import { describeError } from '@/lib/theorem/client'
+import { useNote } from '@/lib/theorem/notes'
 import type { Note } from '@/lib/theorem/notes'
 import { useCollections } from '@/lib/objects/collections'
 import type { Collections } from '@/lib/objects/collections'
@@ -40,6 +41,7 @@ import { useClassRegistry } from '@/lib/objects/register'
 import { operationsOf } from '@/lib/objects/operations'
 import { cn } from '@/lib/utils'
 import { useNoteFacts } from '@/components/notes/commands/note-stats'
+import { useFootnotes } from '@/components/notes/editor/footnotes'
 import { NoteHistory } from '@/components/notes/history/note-history'
 import { ClassIcon } from './class-icon'
 import { openPane, useOpenObject } from './object-actions'
@@ -272,9 +274,10 @@ function Properties({
   )
 }
 
-/** A note's counts, which move as it is typed, and its created and edited dates. */
-function NoteFacts({ documentId }: { documentId: string }) {
+/** A note's counts, which move as it is typed, its created and edited dates, and its footnotes. */
+export function NoteFacts({ documentId }: { documentId: string }) {
   const facts = useNoteFacts(documentId)
+  const footnotes = useFootnotes(useNote(documentId).data?.markdown ?? '')
   return (
     <>
       {facts.words !== undefined && <Prop label="Words">{facts.words}</Prop>}
@@ -283,6 +286,11 @@ function NoteFacts({ documentId }: { documentId: string }) {
       )}
       {facts.created && <Prop label="Created">{facts.created}</Prop>}
       {facts.edited && <Prop label="Edited">{facts.edited}</Prop>}
+      {footnotes.map((note) => (
+        <Prop key={note.label} label={`Footnote ${note.label}`}>
+          {note.text}
+        </Prop>
+      ))}
     </>
   )
 }

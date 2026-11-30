@@ -6,6 +6,7 @@ import { useAnchors } from '../commands/anchors'
 import { useNotesPrefs } from '../commands/notes-prefs'
 import { useNotesWorkspace } from '../notes-workspace-state'
 import { NoteLinks } from './note-links'
+import { useModalAnchor } from './peek-layer'
 import { usePeek } from './peek-state'
 
 const opened: Array<{
@@ -166,4 +167,26 @@ test('a short press is just a click', async () => {
   await pointer(link, 'pointerup')
   await pause(560)
   expect(usePeek.getState().modal).toBeUndefined()
+})
+
+test('leaving the pane ends a hover wait and a long press', async () => {
+  useNotesPrefs.setState({ peekOnHover: true, peekDelayMs: 40 })
+  const link = await mount()
+  await pointer(link, 'pointerover', { pointerType: 'mouse' })
+  await pointer(link, 'pointerdown', { button: 0, clientX: 1, clientY: 1 })
+  cleanup()
+  await pause(600)
+  expect(usePeek.getState().card).toBeUndefined()
+  expect(usePeek.getState().modal).toBeUndefined()
+})
+
+test('the peek modal asks for the heading or block its link named, and lets go when it closes', async () => {
+  function Modal() {
+    useModalAnchor('target', 'Intro')
+    return null
+  }
+  await render(<Modal />)
+  expect(useAnchors.getState().pending.target?.fragment).toBe('Intro')
+  cleanup()
+  expect(useAnchors.getState().pending.target).toBeUndefined()
 })

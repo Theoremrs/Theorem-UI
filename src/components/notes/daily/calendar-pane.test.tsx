@@ -3,6 +3,7 @@ import { afterAll, afterEach, beforeAll, expect, spyOn, test } from 'bun:test'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act } from 'react'
 import { cleanup, render, waitFor } from '../../../../test/blocks/render'
+import { invalidateNotesIndex } from '@/lib/theorem/notes-index/links'
 import { CalendarPane } from './calendar-pane'
 
 const at = (day: string) => new Date(`${day}T12:00:00`).getTime()
@@ -82,4 +83,25 @@ test('days with a daily note are marked, and clicking one opens it', async () =>
     (rows.find((r) => r.textContent === 'Roadmap') as HTMLElement).click(),
   )
   expect(notes).toEqual(['doc:road'])
+})
+
+test('the calendar reads again when the notes index is invalidated', async () => {
+  const client = new QueryClient()
+  await render(
+    <QueryClientProvider client={client}>
+      <CalendarPane
+        today={new Date('2026-11-29T12:00:00')}
+        openDay={() => {}}
+        openNote={() => {}}
+      />
+    </QueryClientProvider>,
+  )
+  const entriesCalls = () =>
+    fetchSpy.mock.calls.filter(([input]: [RequestInfo | URL]) =>
+      new URL(new Request(input).url).pathname.endsWith('/entries'),
+    ).length
+  await waitFor(() => entriesCalls() > 0)
+  const before = entriesCalls()
+  await act(async () => void invalidateNotesIndex(client))
+  await waitFor(() => entriesCalls() > before)
 })

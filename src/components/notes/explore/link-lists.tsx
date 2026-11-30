@@ -1,20 +1,26 @@
-// SOURCING: the Explore pane's own list rows (notes-explore: a 38px row, a tone mark, a display-font title over a muted line), filled from the Files index through lib/theorem/notes-index (links, backlinks, mentions, suggestions: Theorem's resolver and link service decide what links where; nothing is inferred in the browser), the one-hop graph (./local-graph) for the relation and collection edges the index does not hold, and useOpenObject to open a row. lucide-react for the two decision glyphs, as the rest of Notes uses it.
+// SOURCING: tanstack-router Link to the chat thread as the Conversation block opens one (kinds/embed-block) for a conversation's row; the Explore pane's own list rows (notes-explore: a 38px row, a tone mark, a display-font title over a muted line), filled from the Files index through lib/theorem/notes-index (links, backlinks, mentions, suggestions: Theorem's resolver and link service decide what links where; nothing is inferred in the browser), the one-hop graph (./local-graph) for the relation and collection edges the index does not hold, and useOpenObject to open a row. lucide-react for the two decision glyphs, as the rest of Notes uses it.
+import { Link } from '@tanstack/react-router'
 import { Check, ChevronRight, X } from 'lucide-react'
 import type { ReactNode } from 'react'
+import { SessionGlyph } from '@/components/organize/glyphs'
 import { ToneMark } from '@/components/objects/class-icon'
 import { useOpenObject } from '@/components/objects/object-actions'
 import type { ObjectEntry } from '@/lib/objects/library'
 import { describeError } from '@/lib/theorem/client'
 import {
   linkNameOf,
-  useBacklinks,
+  useBacklinkSources,
   useDecideSuggestion,
   useLinkMention,
   useLinks,
   useMentions,
   useSuggestions,
 } from '@/lib/theorem/notes-index/links'
-import type { Mention, NoteLink } from '@/lib/theorem/notes-index/links'
+import type {
+  ConversationBacklink,
+  Mention,
+  NoteLink,
+} from '@/lib/theorem/notes-index/links'
 import {
   documentIdOfEntryId,
   useNotePaths,
@@ -123,19 +129,49 @@ export function EntryRow({ entry }: { entry: ObjectEntry }) {
   )
 }
 
+/** A chat thread that used the note, opening its thread. */
+function ConversationRow({
+  conversation,
+}: {
+  conversation: ConversationBacklink
+}) {
+  return (
+    <li>
+      <Link
+        to="/c/$threadId"
+        params={{ threadId: conversation.threadId }}
+        data-conversation={conversation.threadId}
+        className={ROW}
+      >
+        <SessionGlyph
+          threadId={conversation.threadId}
+          className="size-4 shrink-0 text-(--notes-muted)"
+        />
+        <span className={cn(TITLE, 'min-w-0 flex-1')}>
+          {conversation.title}
+        </span>
+        <Chevron />
+      </Link>
+    </li>
+  )
+}
+
 /**
- * Who links here: the Files index's backlinks, each with the line around the
+ * Who links here, and the conversations that used the note: the Files index's backlinks, each with the line around the
  * link, then what the index does not hold (relation fields, collections).
  */
 export function BacklinksList({ subject }: { subject: ToolSubject }) {
   const open = useOpenObject()
   const { paths, path } = useSubjectPath(subject)
-  const backlinks = useBacklinks(path)
+  const backlinks = useBacklinkSources(path)
   const { graph } = useLocalGraph(subject.key)
   const rows = backlinks.data ?? []
   const documents = new Set(
     rows.flatMap(
-      (link) => documentOf(paths, link.from, link.fromEntryId) ?? [],
+      (link) =>
+        (!link.conversation &&
+          documentOf(paths, link.from, link.fromEntryId)) ||
+        [],
     ),
   )
   const others = connectedEntries(graph, subject.key, 'backlinks').filter(
@@ -157,6 +193,13 @@ export function BacklinksList({ subject }: { subject: ToolSubject }) {
   return (
     <ul className="flex flex-col" data-list="backlinks">
       {rows.map((link, i) => {
+        if (link.conversation)
+          return (
+            <ConversationRow
+              key={`conversation:${link.conversation.threadId}`}
+              conversation={link.conversation}
+            />
+          )
         const id = documentOf(paths, link.from, link.fromEntryId)
         return (
           <li key={`${link.from}:${link.line}:${i}`}>

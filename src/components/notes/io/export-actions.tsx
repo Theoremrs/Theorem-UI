@@ -64,7 +64,7 @@ export const installExportContextAction = () =>
     group: 'edit',
     label: 'Export as Markdown',
     icon: Download,
-    order: 90,
+    order: 93,
     applies: (target) => target.sources.length === 1,
     run: async ({ target }) => {
       const [source] = target.sources

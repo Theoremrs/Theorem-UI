@@ -18,6 +18,7 @@ import {
   createShare,
   revokeShare,
   shareReferences,
+  updateShare,
 } from '@/lib/theorem/notes-index/publish'
 import type {
   Share,
@@ -78,15 +79,15 @@ export function ShareDialog({
     }
   }, [])
 
-  /** Makes the share carry exactly `next`; a new share replaces the old one. */
+  /** Makes the share carry exactly `next`: the first call makes it, a later one changes it and keeps its link. */
   const apply = async (next: ReadonlySet<string>) => {
     const before = current.current
-    const made = await createShare(ids, [...next])
+    const made = before
+      ? await updateShare(before.shareId, { include: [...next] })
+      : await createShare(ids, [...next])
     current.current = made
     setShare(made)
     setIncluded(next)
-    if (before && before.shareId !== made.shareId)
-      await revokeShare(before.shareId)
   }
 
   const startShare = () =>

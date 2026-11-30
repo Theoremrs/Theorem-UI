@@ -197,4 +197,55 @@ views:
     expect(summarize('Filled', [1, '', null, 0])).toBe(2)
     expect(summarize('Checked', [true, false, true])).toBe(2)
   })
+
+  test('from: tasks lists the checkbox items of every note, with the dates, priority and tags their text carries', async () => {
+    const spec = parseQuery(`
+from: tasks
+filters: 'done == false'
+views:
+  - type: table
+    order: [text, due, scheduled, priority, tags, file.path]
+    sort: [{ property: priority, direction: DESC }]
+`)
+    expect(queryReads(spec)).toEqual(['**/*.md'])
+    const tasks = [
+      {
+        path: 'Daily/2026-10-23.md',
+        entry_id: 'doc:a',
+        line: 3,
+        text: 'call Rosa #people',
+        status: ' ',
+      },
+      {
+        path: 'Projects/Plan.md',
+        entry_id: 'doc:b',
+        line: 9,
+        text: 'ship it ⏫ ⏳ 2026-10-24',
+        status: ' ',
+        due: '2026-10-30',
+      },
+      {
+        path: 'Projects/Plan.md',
+        entry_id: 'doc:b',
+        line: 10,
+        text: 'tidy',
+        status: 'x',
+      },
+    ]
+    const result = await runQuery(
+      spec,
+      await context({ tasks: async () => tasks }),
+    )
+    expect(result.rows.map((row) => row.text)).toEqual([
+      'ship it ⏫ ⏳ 2026-10-24',
+      'call Rosa #people',
+    ])
+    expect(result.rows[0]).toMatchObject({
+      due: '2026-10-30',
+      scheduled: '2026-10-24',
+      priority: 3,
+      'file.path': 'Projects/Plan.md',
+    })
+    expect(result.rows[1]).toMatchObject({ tags: ['people'], priority: 0 })
+  })
 })
