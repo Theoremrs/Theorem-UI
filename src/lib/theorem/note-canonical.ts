@@ -7,6 +7,12 @@
 // and update that text, so the document keeps its Loro history.
 import { LoroDoc } from 'loro-crdt/base64'
 import type { TreeID } from 'loro-crdt/base64'
+import {
+  isBlockDoc,
+  projectBlocks,
+  reviseBlocks,
+  writeBlocks,
+} from './note-blocks'
 
 const BLOCKS = 'blocks'
 const textKey = (block: TreeID) => `text:${block}`
@@ -45,7 +51,31 @@ export function encodeNote(markdown: string): Uint8Array {
 
 /** Whether a canonical snapshot is a note this editor can revise without losing structure. */
 export function isEditableNote(canonical: Uint8Array): boolean {
-  return noteBlock(LoroDoc.fromSnapshot(canonical)) !== undefined
+  const doc = LoroDoc.fromSnapshot(canonical)
+  return isBlockDoc(doc) || noteBlock(doc) !== undefined
+}
+
+/**
+ * The same note as blocks (NP-MODEL-01): one tree node per top-level block,
+ * each with an id. Undefined when the note already is, or is not a note.
+ * Committing it is an ordinary revise, so a second tab that converts at the
+ * same time is refused by If-Match and reads the first one's blocks.
+ */
+export function convertNote(canonical: Uint8Array): Uint8Array | undefined {
+  const doc = LoroDoc.fromSnapshot(canonical)
+  const block = noteBlock(doc)
+  const root = doc.getTree(BLOCKS).roots()[0]
+  if (!block || !root || isBlockDoc(doc)) return undefined
+  const markdown = doc.getText(textKey(block)).toString()
+  doc.getTree(BLOCKS).delete(block)
+  writeBlocks(doc, root, markdown)
+  doc.commit()
+  return doc.export({ mode: 'snapshot' })
+}
+
+/** Whether a note is held as blocks. */
+export function isBlockNote(canonical: Uint8Array): boolean {
+  return isBlockDoc(LoroDoc.fromSnapshot(canonical))
 }
 
 /** The next canonical snapshot: the previous one with its Markdown replaced by a minimal diff. */
@@ -54,6 +84,11 @@ export function reviseNote(
   markdown: string,
 ): Uint8Array {
   const doc = LoroDoc.fromSnapshot(canonical)
+  if (isBlockDoc(doc)) {
+    reviseBlocks(doc, markdown)
+    doc.commit()
+    return doc.export({ mode: 'snapshot' })
+  }
   const block = noteBlock(doc)
   if (!block) throw new Error('This document is not a one-paragraph note')
   doc.getText(textKey(block)).update(markdown)
@@ -72,10 +107,26 @@ export function mergeNote(
   remote: Uint8Array,
 ): { canonical: Uint8Array; markdown: string } | undefined {
   const doc = LoroDoc.fromSnapshot(base)
+  if (isBlockDoc(doc)) {
+    reviseBlocks(doc, markdown)
+    doc.commit()
+    doc.import(remote)
+    return { canonical: doc.export({ mode: 'snapshot' }), markdown: projectBlocks(doc) }
+  }
   const block = noteBlock(doc)
   if (!block) return undefined
   doc.getText(textKey(block)).update(markdown)
   doc.commit()
+  // Another tab converted the note first: the text typed here goes onto its blocks.
+  const converted = LoroDoc.fromSnapshot(remote)
+  if (isBlockDoc(converted)) {
+    reviseBlocks(converted, markdown)
+    converted.commit()
+    return {
+      canonical: converted.export({ mode: 'snapshot' }),
+      markdown: projectBlocks(converted),
+    }
+  }
   doc.import(remote)
   const merged = noteBlock(doc)
   if (!merged) return undefined
@@ -88,6 +139,7 @@ export function mergeNote(
 /** The Markdown a note snapshot holds. */
 export function noteMarkdown(canonical: Uint8Array): string | undefined {
   const doc = LoroDoc.fromSnapshot(canonical)
+  if (isBlockDoc(doc)) return projectBlocks(doc)
   const block = noteBlock(doc)
   return block && doc.getText(textKey(block)).toString()
 }
