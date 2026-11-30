@@ -20,14 +20,25 @@ import {
   ArtifactRuntimeHost,
   HostedArtifact,
   mountRuntimes,
+  presentationModeOf,
   runtimeElement,
   RuntimeSurfaceContext,
   visibleArea,
 } from './artifact-runtime-host'
+import type { RuntimePresentation } from './artifact-runtime-host'
 
 let startups = 0
 let stops = 0
-function CounterRuntime({ runtime }: { runtime: RuntimeRecord }) {
+/** What each runtime's renderer was last told about where it is shown. */
+const seen = new Map<string, RuntimePresentation | undefined>()
+function CounterRuntime({
+  runtime,
+  presentation,
+}: {
+  runtime: RuntimeRecord
+  presentation?: RuntimePresentation
+}) {
+  seen.set(runtime.id, presentation)
   const [count, setCount] = useState(0)
   useEffect(() => {
     startups++
@@ -129,6 +140,7 @@ afterEach(async () => {
   useArtifactRuntimes.getState().reset()
   startups = 0
   stops = 0
+  seen.clear()
 })
 
 const frame = () =>
@@ -332,4 +344,66 @@ test('asking about the expanded App returns it to its view before the composer t
   ).toBe('inline:part-1')
   expect(useComposerReferences.getState().references).toHaveLength(1)
   expect(startups).toBe(1)
+})
+
+test('each surface a view is drawn on has one wire mode (D1)', () => {
+  expect(
+    (['inline', 'docked', 'expanded', 'cabinet'] as const).map(
+      presentationModeOf,
+    ),
+  ).toEqual(['inline', 'panel', 'expanded', 'inline'])
+})
+
+test('a hosted runtime is told where its holder shows it: the mode and the holder’s slot (AP-04, D1)', async () => {
+  const { rerender } = await render(
+    <Shell>
+      <View surface="inline" />
+    </Shell>,
+  )
+  const iframe = await waitFor(frame)
+  const id = iframe.closest<HTMLElement>('[data-slot="artifact-runtime"]')!
+    .dataset.runtimeId!
+  const slot = (within: ParentNode = document) =>
+    within.querySelector<HTMLElement>('[data-slot="artifact-runtime-slot"]')
+  // The answer's own slot is what the frame fills, and the wire says inline.
+  await waitFor(() => seen.get(id)?.room === slot())
+  expect(seen.get(id)).toEqual({ mode: 'inline', room: slot(), fill: false })
+
+  // The dock takes the runtime: the panel's slot decides, and the frame is told
+  // it is in a panel.
+  await rerender(
+    <Shell>
+      <View surface="inline" />
+      <View surface="docked" />
+    </Shell>,
+  )
+  const passive = await waitFor(() =>
+    document.querySelector('[data-slot="artifact-runtime-passive"]'),
+  )
+  await click(buttonNamed(passive, 'Move here')!)
+  const interactive = () =>
+    document.querySelector<HTMLElement>(
+      '[data-slot="artifact-runtime-view"][data-interactive]',
+    )
+  await waitFor(() => seen.get(id)?.room === slot(interactive()!))
+  expect(seen.get(id)).toEqual({
+    mode: 'panel',
+    room: slot(interactive()!),
+    fill: true,
+  })
+
+  // Expanded over the page: the host's own view holds it, as the expanded mode.
+  const holder = useArtifactRuntimes.getState().runtimes[id]!.holder!
+  await act(() => useArtifactRuntimes.getState().expand(holder))
+  const expanded = await waitFor(() =>
+    document.querySelector<HTMLElement>(
+      '[data-slot="artifact-runtime-expanded"]',
+    ),
+  )
+  await waitFor(() => seen.get(id)?.room === slot(expanded))
+  expect(seen.get(id)).toEqual({
+    mode: 'expanded',
+    room: slot(expanded),
+    fill: true,
+  })
 })

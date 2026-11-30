@@ -53,9 +53,11 @@ import { hold, queued, sent, undelivered, useQueued } from '@/lib/theorem/dossie
 import type { Queued } from '@/lib/theorem/dossier-queue'
 import type { AppDocument, AppSnapshot } from '@/lib/theorem/apps'
 import type { RuntimeRevisions } from '@/components/artifacts/artifact-runtime-revisions'
+import { cn } from '@/lib/utils'
 import { AppElement } from './app-element'
 import { AppProblems } from './app-problems'
 import { BlockFrame } from './block-frame'
+import type { FrameRoom } from './block-frame'
 import { BlockMessage } from './block-status'
 import { appDeclarations } from './html-app-handler'
 import { SourceEditor } from './source-editor'
@@ -209,6 +211,7 @@ function AppPreview({
   onStart,
   onReport,
   elsewhere = false,
+  presentation,
 }: {
   app: AppDocument
   snapshot: AppSnapshot
@@ -220,6 +223,8 @@ function AppPreview({
   onReport?: (report: AppRunReport) => void
   /** Its conversation is not the one on screen: no Ask to fix there. */
   elsewhere?: boolean
+  /** Where a runtime host shows this frame; absent, the page around it decides. */
+  presentation?: FrameRoom
 }) {
   const { state, error: stateError } = useDocumentReplica(app)
   const preview = useHostedPreview(snapshot, state?.ready)
@@ -372,6 +377,8 @@ function AppPreview({
           host={host}
           title={snapshot.title}
           onConnection={connected}
+          presentation={presentation}
+          className={presentation && 'min-h-0 flex-1'}
         />
       ) : (
         !error && !problems.length && <p role="status">Loading App…</p>
@@ -760,6 +767,7 @@ export function DocumentAppView({
   elsewhere = false,
   onStart,
   onRevisions,
+  presentation,
 }: {
   app: AppDocument
   pinnedPosition?: number | string
@@ -770,6 +778,11 @@ export function DocumentAppView({
   onStart?: () => void
   /** What runs, what is saved and what is being edited, for a runtime host. */
   onRevisions?: (revisions: RuntimeRevisions) => void
+  /**
+   * Where a runtime host shows this App: the holder's mode and the element its
+   * frame fills (D1). Given, the stage is the holder's rectangle.
+   */
+  presentation?: FrameRoom
 }) {
   const { snapshot, error, attempt } = useAppSnapshot(app, pinnedPosition)
   const [edit, setEdit] = useState<Edit>()
@@ -831,7 +844,15 @@ export function DocumentAppView({
       </BlockMessage>
     )
   return (
-    <section aria-label={snapshot.title} className="flex flex-col gap-3">
+    <section
+      aria-label={snapshot.title}
+      className={cn(
+        'flex flex-col gap-3',
+        // A hosted view is the holder's rectangle: the frame fills it, and the
+        // chrome that floats over the stage takes no height from it (D2).
+        presentation && 'relative h-full min-h-0',
+      )}
+    >
       <AppToolbar
         snapshot={snapshot}
         pinnedPosition={pinnedPosition}
@@ -898,6 +919,7 @@ export function DocumentAppView({
           onStart={onStart}
           onReport={setRun}
           elsewhere={elsewhere}
+          presentation={presentation}
         />
       ) : (
         <p className="text-sm text-ink-muted">

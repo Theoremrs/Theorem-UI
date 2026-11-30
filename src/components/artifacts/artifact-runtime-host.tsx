@@ -34,6 +34,7 @@ import { createPortal } from 'react-dom'
 import { useComposerReferences } from '@/components/chat/composer-references'
 import { Icon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import type { PresentationMode } from '@/lib/blocks/sandbox/protocol'
 import { cn } from '@/lib/utils'
 import type { TheoremArtifact } from './artifact-model'
 import { useArtifactView } from './artifact-view'
@@ -54,8 +55,14 @@ import type { SourceDraft } from './artifact-runtime-revisions'
 
 /** What a renderer that runs in the host supplies. */
 export type HostedRenderer = {
-  /** The runtime itself, rendered once by the host for as long as it runs. */
-  Runtime: FC<{ runtime: RuntimeRecord }>
+  /**
+   * The runtime itself, rendered once by the host for as long as it runs, with
+   * where its holder shows it.
+   */
+  Runtime: FC<{
+    runtime: RuntimeRecord
+    presentation?: RuntimePresentation
+  }>
   /**
    * Present only for a renderer that implements several interactive views
    * over one runtime (AR-09): each view draws this in its own slot instead of
@@ -103,6 +110,8 @@ const slots = new Map<string, Slot>()
 const elements = new Map<string, HTMLDivElement>()
 const heights = new Map<string, number>()
 const heightListeners = new Map<string, Set<() => void>>()
+const presentations = new Map<string, RuntimePresentation>()
+const presentationListeners = new Map<string, Set<() => void>>()
 
 /** The element a runtime renders into, made once. */
 function elementFor(runtimeId: string): HTMLDivElement {
@@ -141,6 +150,73 @@ function useRuntimeHeight(runtimeId: string | undefined): number | undefined {
       [runtimeId],
     ),
     () => (runtimeId ? heights.get(runtimeId) : undefined),
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Where the holder shows a runtime
+
+/**
+ * What the host tells a persistent runtime about where it is shown (D1): the
+ * wire mode of its holder's surface, the element whose rectangle its frame
+ * fills, and whether that rectangle is fixed.
+ */
+export type RuntimePresentation = {
+  mode: PresentationMode
+  /** The holder's slot; null while the holder has not registered one yet. */
+  room: HTMLElement | null
+  /** The slot allocates a fixed rectangle rather than following the content. */
+  fill: boolean
+}
+
+/** The wire mode of each surface a view is drawn on. No other mapping exists. */
+const PRESENTATION_MODES: Record<RuntimeSurface, PresentationMode> = {
+  inline: 'inline',
+  docked: 'panel',
+  expanded: 'expanded',
+  cabinet: 'inline',
+}
+
+export const presentationModeOf = (surface: RuntimeSurface): PresentationMode =>
+  PRESENTATION_MODES[surface]
+
+const samePresentation = (
+  before: RuntimePresentation | undefined,
+  next: RuntimePresentation | undefined,
+) =>
+  before === next ||
+  (before !== undefined &&
+    next !== undefined &&
+    before.mode === next.mode &&
+    before.room === next.room &&
+    before.fill === next.fill)
+
+function setPresentation(
+  runtimeId: string,
+  next: RuntimePresentation | undefined,
+) {
+  if (samePresentation(presentations.get(runtimeId), next)) return
+  if (next) presentations.set(runtimeId, next)
+  else presentations.delete(runtimeId)
+  for (const listener of presentationListeners.get(runtimeId) ?? []) listener()
+}
+
+/** Where the active holder of `runtimeId` shows it, once it has one. */
+export function useRuntimePresentation(
+  runtimeId: string | undefined,
+): RuntimePresentation | undefined {
+  return useSyncExternalStore(
+    useCallback(
+      (listener) => {
+        if (!runtimeId) return () => {}
+        const set = presentationListeners.get(runtimeId) ?? new Set()
+        set.add(listener)
+        presentationListeners.set(runtimeId, set)
+        return () => set.delete(listener)
+      },
+      [runtimeId],
+    ),
+    () => (runtimeId ? presentations.get(runtimeId) : undefined),
   )
 }
 
@@ -240,6 +316,17 @@ function usePlacement(stage: React.RefObject<HTMLDialogElement | null>) {
         if (!element) continue
         const holder = record.shared ? undefined : record.holder
         const slot = holder ? slots.get(holder) : undefined
+        // What the holder shows the runtime as (D1): its surface's wire mode
+        // and the slot whose rectangle the frame fills.
+        const surface = holder ? surfaceOf(record, holder) : undefined
+        setPresentation(
+          record.id,
+          surface && {
+            mode: presentationModeOf(surface),
+            room: slot?.element ?? null,
+            fill: slot?.fill ?? surface !== 'inline',
+          },
+        )
         const before = placed.get(record.id)
         const state: Placed =
           before && before.slot === slot?.element && before.age < 60
@@ -318,7 +405,8 @@ function apply(element: HTMLDivElement, style: string) {
   element.style.transform = `translate(${left}px, ${top}px)`
   element.style.width = `${width}px`
   element.style.height = height === -1 ? '' : `${height}px`
-  element.style.overflow = height === -1 ? '' : 'auto'
+  // A slot with a fixed rectangle shows one scroll owner: the frame inside it.
+  element.style.overflow = height === -1 ? '' : 'hidden'
   element.style.clipPath =
     clipTop || clipRight || clipBottom || clipLeft
       ? `inset(${clipTop}px ${clipRight}px ${clipBottom}px ${clipLeft}px)`
@@ -428,6 +516,7 @@ export function ArtifactRuntimeHost() {
         for (const element of elements.values()) element.remove()
         elements.clear()
         heights.clear()
+        presentations.clear()
         useArtifactRuntimes.getState().reset()
       })
     }
@@ -455,6 +544,7 @@ export function ArtifactRuntimeHost() {
         element.remove()
         elements.delete(id)
         heights.delete(id)
+        setPresentation(id, undefined)
       }
   }, [runtimes])
 
@@ -577,7 +667,7 @@ export function ArtifactRuntimeHost() {
         if (!entry) return null
         return createPortal(
           <RuntimeGuards runtime={record}>
-            <entry.Runtime runtime={record} />
+            <RuntimeEntry entry={entry} runtime={record} />
           </RuntimeGuards>,
           elementFor(record.id),
           record.id,
@@ -586,6 +676,22 @@ export function ArtifactRuntimeHost() {
     </dialog>,
     document.body,
   )
+}
+
+/**
+ * One runtime, rendered with the environment its holder publishes. It is its
+ * own component so that a change of holder re-renders the runtime and nothing
+ * else in the stage.
+ */
+function RuntimeEntry({
+  entry,
+  runtime,
+}: {
+  entry: HostedRenderer
+  runtime: RuntimeRecord
+}) {
+  const presentation = useRuntimePresentation(runtime.id)
+  return <entry.Runtime runtime={runtime} presentation={presentation} />
 }
 
 function ExpandedView({

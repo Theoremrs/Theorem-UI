@@ -52,6 +52,7 @@ import {
   mountRuntimes,
   useRuntimeHostPresent,
 } from './artifact-runtime-host'
+import type { RuntimePresentation } from './artifact-runtime-host'
 
 /** A fenced block inside a document: the child of <pre> is <code class="language-x">. */
 function fencedCode(
@@ -207,7 +208,11 @@ const InPlaceApp: FC<{ artifact: TheoremArtifact }> = ({ artifact }) =>
  * the runtime lives, whichever view shows it. It tells the host each startup
  * and what runs, and it asks nothing of a conversation other than its own.
  */
-const AppRuntime: FC<{ runtime: RuntimeRecord }> = ({ runtime }) => {
+const AppRuntime: FC<{
+  runtime: RuntimeRecord
+  /** Where the holder shows its frame (artifact-runtime-host, D1). */
+  presentation?: RuntimePresentation
+}> = ({ runtime, presentation }) => {
   const { id, documentId, conversation, pinnedPosition } = runtime
   const app = useMemo(() => appDocumentFor(documentId), [documentId])
   const onScreen = useArtifactView((s) => s.threadId)
@@ -228,6 +233,7 @@ const AppRuntime: FC<{ runtime: RuntimeRecord }> = ({ runtime }) => {
       pinnedPosition={pinnedPosition}
       initiallyRunning
       elsewhere={elsewhere}
+      presentation={presentation}
       onStart={() => useArtifactRuntimes.getState().started(id)}
       onRevisions={(revisions) =>
         useArtifactRuntimes.getState().report(id, revisions)
