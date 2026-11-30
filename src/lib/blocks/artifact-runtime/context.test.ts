@@ -31,10 +31,30 @@ import type {
   Coverage,
   Exactness,
   ObservationRef,
+  ReferenceLocation,
+  ReferenceResource,
   ResultRef,
   ResultSemantics,
   SelectionRef,
 } from './index'
+// The dependency ledger's reading half (IMP-COR-016). index.ts, which the
+// lane does not own, does not export it yet, so it is imported from its module.
+import {
+  canonicalDependencySet,
+  classifyCorrection,
+  conventionLocation,
+  currentDependencyView,
+  dependencyDisclosure,
+  dependencyProblem,
+  dependencySetDigest,
+  readDependencyRecordView,
+  readSemanticDependencySet,
+} from './context'
+import type {
+  DependencyCorrection,
+  DependencyRecordView,
+  SemanticDependencySet,
+} from './context'
 
 const source: ArtifactSourceRef = {
   kind: 'document',
@@ -621,5 +641,503 @@ describe('every termination survives beside independent coverage and exactness',
       'effect_unknown',
     ] as const)
       expect(isPlainSuccess(completeSemantics({ lifecycle }))).toBe(false)
+  })
+})
+
+// ── What a derived result rests on (IMP-COR-016) ────────────────────────────
+
+// The reconstruction engine's closure as it is written to the ledger, pinned
+// byte for byte by the same constant in reconstruction-engine/src/persist.rs
+// (its test checks the Rust type writes this) and in the Rust ledger's
+// integration test (which checks the set it reads has the digest below). The
+// Rust ledger cannot be run from this lane, so the digest was computed here,
+// by the canonical-JSON code the browser uses, and is what the ledger must
+// reproduce.
+const WIRE_VECTOR =
+  '{"sourceRefs":[{"resource":{"kind":"extension","namespace":"theorem.reconstruction","resourceType":"artifact","id":"artifact-7"},"revision":"sha256:00ff"},{"resource":{"kind":"extension","namespace":"theorem.reconstruction","resourceType":"golden-record","id":"gr-3"}}],"ruleRefs":[],"modelPreprocessingRefs":[{"resource":{"kind":"extension","namespace":"theorem.reconstruction","resourceType":"embedding-model","id":"spacetime-embedder"},"revision":"v2"}],"nativeEngineRefs":[{"resource":{"kind":"extension","namespace":"theorem.reconstruction","resourceType":"reconstruction-engine","id":"reconstruction-engine"},"revision":"0.1.0"}],"completeness":{"kind":"conservative","unrecorded":["schema","mapping","rule","algebra","annotation_projection","operation","convention"]}}'
+const WIRE_VECTOR_DIGEST =
+  'sha256:29bd091b095b514849086982089fe50fb91bb915a408002da41b58698195e820'
+// The id of `heat` resting on the vector's set: a regression pin on the
+// canonical form a result's id digests, computed by the code under test.
+const DEPENDENCIES_ID = 'sha256:438d64f27055215bf587e32588d64eb087fa8a0727e1dc7750f22f24bb90312b'
+
+const unitsMapping: ReferenceResource = {
+  kind: 'extension',
+  namespace: 'theorem.units',
+  resourceType: 'mapping',
+  id: 'length-conversion',
+}
+const place = (
+  resourceType: string,
+  id: string,
+  revision?: number | string,
+): ReferenceLocation => ({
+  resource: { kind: 'extension', namespace: 'theorem.units', resourceType, id },
+  ...(revision !== undefined && { revision }),
+})
+const complete = (overrides: Partial<SemanticDependencySet> = {}): SemanticDependencySet => ({
+  sourceRefs: [],
+  schemaRefs: [],
+  mappingRefs: [],
+  ruleRefs: [],
+  algebraRefs: [],
+  annotationProjectionRefs: [],
+  operationRefs: [],
+  modelPreprocessingRefs: [],
+  nativeEngineRefs: [],
+  conventions: {},
+  completeness: { kind: 'complete' },
+  ...overrides,
+})
+const asRead = (value: unknown): unknown => JSON.parse(JSON.stringify(value))
+
+describe('a result keeps everything it rests on', () => {
+  test('the shared wire vector reads, takes its defaults, and has the digest the ledger must reproduce', async () => {
+    const set = readSemanticDependencySet(JSON.parse(WIRE_VECTOR))
+    expect(set).toBeDefined()
+    // Every list the vector left out is empty, as the ledger's `serde(default)` reads it.
+    expect(set!.schemaRefs).toEqual([])
+    expect(set!.mappingRefs).toEqual([])
+    expect(set!.conventions).toEqual({})
+    expect(set!.completeness).toEqual({
+      kind: 'conservative',
+      unrecorded: ['schema', 'mapping', 'rule', 'algebra', 'annotation_projection', 'operation', 'convention'],
+    })
+    expect(await dependencySetDigest(set!)).toBe(WIRE_VECTOR_DIGEST)
+    // The canonical order is by the digest of each entry, which the ledger
+    // reproduces: the golden record's digest sorts before the artifact's.
+    const canonical = await canonicalDependencySet(set!)
+    expect(canonical.sourceRefs.map((location) => (location.resource as { id: string }).id)).toEqual([
+      'gr-3',
+      'artifact-7',
+    ])
+  })
+
+  test('the same knowledge in another order has one digest, and a different dependency has another', async () => {
+    const vector = JSON.parse(WIRE_VECTOR)
+    const reordered = {
+      ...vector,
+      sourceRefs: [...vector.sourceRefs].reverse(),
+      completeness: {
+        kind: 'conservative',
+        unrecorded: [...vector.completeness.unrecorded, 'schema'].reverse(),
+      },
+    }
+    expect(await dependencySetDigest(readSemanticDependencySet(reordered)!)).toBe(WIRE_VECTOR_DIGEST)
+    // Positive control: a dependency that differs by one revision is another set.
+    const changed = {
+      ...vector,
+      modelPreprocessingRefs: [{ ...vector.modelPreprocessingRefs[0], revision: 'v3' }],
+    }
+    expect(await dependencySetDigest(readSemanticDependencySet(changed)!)).not.toBe(WIRE_VECTOR_DIGEST)
+    // Recording that nothing is unrecorded is not the same claim.
+    expect(
+      await dependencySetDigest(readSemanticDependencySet({ ...vector, completeness: { kind: 'complete' } })!),
+    ).not.toBe(WIRE_VECTOR_DIGEST)
+  })
+
+  test('a set that does not say whether it is complete is conservative about every category', () => {
+    const silent = readSemanticDependencySet({})
+    expect(silent?.completeness).toEqual({
+      kind: 'conservative',
+      unrecorded: [
+        'source',
+        'schema',
+        'mapping',
+        'rule',
+        'algebra',
+        'annotation_projection',
+        'operation',
+        'model_preprocessing',
+        'native_engine',
+        'convention',
+      ],
+    })
+    // Positive control: saying it is complete is accepted as said.
+    expect(readSemanticDependencySet({ completeness: { kind: 'complete' } })?.completeness).toEqual({
+      kind: 'complete',
+    })
+  })
+
+  test('a set that names nothing real, or contradicts itself, is refused with the reason', () => {
+    const valid = { mappingRefs: [place('mapping', 'length-conversion', 2)], completeness: { kind: 'complete' } }
+    expect(dependencyProblem(valid)).toBeUndefined()
+    expect(dependencyProblem([])).toBe('a dependency set is not an object')
+    expect(dependencyProblem({ ...valid, mappingRef: [] })).toBe('mappingRef is not a dependency category')
+    expect(dependencyProblem({ ...valid, mappingRefs: 'length-conversion' })).toBe('mappingRefs is not a list')
+    expect(
+      dependencyProblem({
+        ...valid,
+        mappingRefs: [{ resource: { kind: 'graph-object', objectId: ' ' } }],
+      }),
+    ).toBe('mappingRefs names something that is not a location, or one that contradicts itself')
+    expect(
+      dependencyProblem({
+        ...valid,
+        mappingRefs: [{ ...place('mapping', 'm'), revisionKind: 'native_document', revision: 'v3' }],
+      }),
+    ).toBe('mappingRefs names something that is not a location, or one that contradicts itself')
+    expect(dependencyProblem({ ...valid, conventions: { rounding: ' ' } })).toBe(
+      'the convention "rounding" names no value',
+    )
+    expect(dependencyProblem({ ...valid, conventions: { ' ': 'half-even' } })).toBe(
+      'the convention " " names no value',
+    )
+    expect(dependencyProblem({ ...valid, completeness: { kind: 'conservative', unrecorded: [] } })).toBe(
+      'a conservative set names the categories it did not record; none named is a complete set',
+    )
+    expect(
+      dependencyProblem({ ...valid, completeness: { kind: 'conservative', unrecorded: ['colour'] } }),
+    ).toBe('completeness names a category the ledger does not know')
+    expect(dependencyProblem({ ...valid, completeness: 'complete' })).toBe(
+      'completeness is neither complete nor conservative',
+    )
+    expect(dependencyProblem({ ...valid, completeness: { kind: 'complete', unrecorded: ['mapping'] } })).toBe(
+      'completeness is neither complete nor conservative',
+    )
+  })
+
+  test('a result keeps its dependencies in canonical order under an id that digests them', async () => {
+    const dependencies = readSemanticDependencySet(JSON.parse(WIRE_VECTOR))!
+    const result = await resultRef({ ...heat, dependencies })
+    expect(await resultIdHolds(result)).toBe(true)
+    expect(result.dependencies).toEqual(await canonicalDependencySet(dependencies))
+    // Absent, it is not part of the record, so the id it had stays.
+    const without = await resultRef({ ...heat, dependencies: undefined })
+    expect(without.id).toBe(WITHOUT_SEMANTICS_ID)
+    expect(result.id).not.toBe(WITHOUT_SEMANTICS_ID)
+    expect(result.id).toBe(DEPENDENCIES_ID)
+    // The order the caller listed them in does not make another result.
+    const reversed = await resultRef({
+      ...heat,
+      dependencies: { ...dependencies, sourceRefs: [...dependencies.sourceRefs].reverse() },
+    })
+    expect(reversed.id).toBe(result.id)
+    // The caller's set is not the result's: changing it later changes neither.
+    dependencies.sourceRefs.length = 0
+    expect(result.dependencies!.sourceRefs).toHaveLength(2)
+    expect(readResultRef(asRead(result))).toEqual(result)
+  })
+
+  test('a result cannot drop a dependency, or claim it recorded all of them, under its old id', async () => {
+    const result = await resultRef({
+      ...heat,
+      dependencies: readSemanticDependencySet(JSON.parse(WIRE_VECTOR))!,
+    })
+    const dropped = { ...result, dependencies: { ...result.dependencies!, sourceRefs: [] } }
+    const claimed = { ...result, dependencies: { ...result.dependencies!, completeness: { kind: 'complete' as const } } }
+    for (const tampered of [dropped, claimed]) {
+      // Still a readable result, whose id no longer holds.
+      expect(readResultRef(asRead(tampered))).toBeDefined()
+      expect(await resultIdHolds(tampered)).toBe(false)
+    }
+    // Positive control: the untouched result holds.
+    expect(await resultIdHolds(result)).toBe(true)
+  })
+
+  test('creating or reading a result with refused dependencies says why', async () => {
+    await expect(
+      resultRef({ ...heat, dependencies: { ...complete(), conventions: { rounding: '' } } }),
+    ).rejects.toThrow('The result\'s dependencies are refused: the convention "rounding" names no value')
+    const result = await resultRef({ ...heat, dependencies: complete({ mappingRefs: [place('mapping', 'm', 2)] }) })
+    expect(readResultRef(asRead(result))).toBeDefined()
+    expect(
+      readResultRef({ ...(asRead(result) as object), dependencies: { ...complete(), colour: [] } }),
+    ).toBeUndefined()
+  })
+})
+
+describe('a correction reaches what rests on it, and nothing it can rule out', () => {
+  // The unit conversion was 2; it is 3. Procedures A and B convert with it;
+  // C rests on a direct measurement and never names it.
+  const correction: DependencyCorrection = {
+    category: 'mapping',
+    resource: unitsMapping,
+    superseded: 2,
+    replacement: 3,
+    reason: 'feet were converted at 0.3 instead of 0.3048',
+  }
+  const procA = complete({
+    sourceRefs: [place('survey', 'field-survey', 1)],
+    mappingRefs: [place('mapping', 'length-conversion', 2)],
+  })
+  const procB = complete({
+    sourceRefs: [place('log', 'gauge-log', 5)],
+    mappingRefs: [place('mapping', 'length-conversion', 2)],
+  })
+  const procC = complete({ sourceRefs: [place('measurement', 'lab-direct', 1)] })
+
+  test('the two procedures on the conversion are reached precisely and the independent one is left alone', () => {
+    expect(classifyCorrection(procA, correction)).toEqual({ kind: 'precise' })
+    expect(classifyCorrection(procB, correction)).toEqual({ kind: 'precise' })
+    expect(classifyCorrection(procC, correction)).toBeUndefined()
+  })
+
+  test('a result recomputed against the new mapping is not reached by the correction that caused it', async () => {
+    const before = await resultRef({ ...heat, dependencies: procA })
+    const recomputed = await resultRef({
+      ...heat,
+      dependencies: { ...procA, mappingRefs: [place('mapping', 'length-conversion', 3)] },
+    })
+    expect(classifyCorrection(before.dependencies, correction)).toEqual({ kind: 'precise' })
+    expect(classifyCorrection(recomputed.dependencies, correction)).toBeUndefined()
+    // It is another result, with another id; the first is not rewritten.
+    expect(recomputed.id).not.toBe(before.id)
+    expect(await resultIdHolds(before)).toBe(true)
+    expect(await resultIdHolds(recomputed)).toBe(true)
+  })
+
+  test('naming the corrected thing without a fixed revision, or at another one, expands', () => {
+    const live = complete({ mappingRefs: [place('mapping', 'length-conversion')] })
+    const older = complete({ mappingRefs: [place('mapping', 'length-conversion', 1)] })
+    const alias = complete({
+      mappingRefs: [{ ...place('mapping', 'length-conversion', 2), revisionKind: 'mutable_alias' }],
+    })
+    for (const set of [live, older, alias])
+      expect(classifyCorrection(set, correction)).toEqual({ kind: 'expanded_revision' })
+    // The same revision spelled as text is the same pin.
+    expect(
+      classifyCorrection(complete({ mappingRefs: [place('mapping', 'length-conversion', '2')] }), correction),
+    ).toEqual({ kind: 'precise' })
+    // A correction that cannot say which revision was wrong makes nothing precise.
+    expect(classifyCorrection(procA, { ...correction, superseded: undefined })).toEqual({
+      kind: 'expanded_revision',
+    })
+  })
+
+  test('a set that did not record the category expands to it, and one that did not need to is left alone', () => {
+    const conservative = (unrecorded: Array<'mapping' | 'rule'>) =>
+      complete({
+        sourceRefs: [place('measurement', 'lab-direct', 1)],
+        completeness: { kind: 'conservative', unrecorded },
+      })
+    expect(classifyCorrection(conservative(['mapping']), correction)).toEqual({
+      kind: 'expanded_unrecorded',
+      category: 'mapping',
+    })
+    // Positive control: the same set, conservative only about rules, is
+    // unaffected by a correction to a mapping.
+    expect(classifyCorrection(conservative(['rule']), correction)).toBeUndefined()
+    // A result with no recorded set recorded nothing: everything expands to it.
+    expect(classifyCorrection(undefined, correction)).toEqual({
+      kind: 'expanded_unrecorded',
+      category: 'mapping',
+    })
+  })
+
+  test('a convention is corrected like any other dependency', () => {
+    const binary32 = complete({ conventions: { 'float-width': 'binary32' } })
+    const binary64 = complete({ conventions: { 'float-width': 'binary64' } })
+    const widened: DependencyCorrection = {
+      category: 'convention',
+      resource: conventionLocation('float-width', 'binary32').resource,
+      superseded: 'binary32',
+      replacement: 'binary64',
+      reason: 'results must be computed in binary64',
+    }
+    expect(classifyCorrection(binary32, widened)).toEqual({ kind: 'precise' })
+    expect(classifyCorrection(binary64, widened)).toBeUndefined()
+    expect(classifyCorrection(complete(), widened)).toBeUndefined()
+  })
+})
+
+describe('the client reads what the ledger says became of a record', () => {
+  const resultA: ReferenceResource = {
+    kind: 'extension',
+    namespace: 'theorem.apps',
+    resourceType: 'result',
+    id: 'result-a',
+  }
+  const onMapping = (revision: number) =>
+    complete({
+      sourceRefs: [place('survey', 'field-survey', 1)],
+      mappingRefs: [place('mapping', 'length-conversion', revision)],
+    })
+  const direct = complete({ sourceRefs: [place('measurement', 'lab-direct', 1)] })
+  const staleView = (): DependencyRecordView => ({
+    id: 'sdep:rec:a1',
+    record: {
+      subject: resultA,
+      revision: 1,
+      kind: 'result',
+      justifications: [{ id: 'conversion', dependencies: onMapping(2) }],
+    },
+    standing: 'stale',
+    retractions: [
+      {
+        justification: 'conversion',
+        cause: 'sdep:cor:c1',
+        reason: 'feet were converted at 0.3 instead of 0.3048',
+        scope: { kind: 'precise' },
+      },
+    ],
+    liveJustifications: [],
+  })
+  const narrowedView = (): DependencyRecordView => ({
+    id: 'sdep:rec:d1',
+    record: {
+      subject: { ...resultA, id: 'result-d' },
+      revision: 1,
+      kind: 'result',
+      justifications: [
+        { id: 'conversion', dependencies: onMapping(2) },
+        { id: 'direct-measurement', dependencies: direct },
+      ],
+    },
+    standing: 'valid',
+    retractions: staleView().retractions.map((retraction) => ({ ...retraction })),
+    liveJustifications: ['direct-measurement'],
+  })
+
+  test('a stale record, a record that kept an alternate justification, and a recompute that replaced one', () => {
+    const stale = readDependencyRecordView(asRead(staleView()))!
+    expect(stale).toEqual(staleView())
+    expect(dependencyDisclosure(stale)).toEqual({
+      standing: 'stale',
+      claim: 'precise',
+      unrecorded: [],
+      live: [],
+    })
+    const narrowed = readDependencyRecordView(asRead(narrowedView()))!
+    expect(dependencyDisclosure(narrowed)).toEqual({
+      standing: 'valid',
+      claim: 'precise',
+      unrecorded: [],
+      live: ['direct-measurement'],
+    })
+    // The recompute is a new record that replaces the old one, which stays.
+    const old = readDependencyRecordView(
+      asRead({ ...staleView(), standing: 'superseded', replacedBy: 'sdep:rec:a2' }),
+    )!
+    const recomputed = readDependencyRecordView(
+      asRead({
+        id: 'sdep:rec:a2',
+        record: {
+          subject: resultA,
+          revision: 2,
+          kind: 'result',
+          justifications: [{ id: 'conversion', dependencies: onMapping(3) }],
+          replaces: 'sdep:rec:a1',
+        },
+        standing: 'valid',
+        retractions: [],
+        liveJustifications: ['conversion'],
+      }),
+    )!
+    expect(dependencyDisclosure(old)).toEqual({
+      standing: 'superseded',
+      claim: 'precise',
+      unrecorded: [],
+      live: [],
+      replacedBy: 'sdep:rec:a2',
+    })
+    expect(dependencyDisclosure(recomputed).claim).toBe('untouched')
+    expect(currentDependencyView([old, recomputed])).toBe(recomputed)
+    // The history still names the inputs the old record had known.
+    expect(old.record.justifications[0]!.dependencies.mappingRefs).toEqual([
+      place('mapping', 'length-conversion', 2),
+    ])
+    // Until one is registered, the stale record is what there is to show.
+    expect(currentDependencyView([stale])).toBe(stale)
+    expect(currentDependencyView([])).toBeUndefined()
+  })
+
+  test('a record the ledger expanded to says it did not prove the correction reached it', () => {
+    const legacy: DependencyRecordView = {
+      id: 'sdep:rec:legacy',
+      record: {
+        subject: { ...resultA, id: 'drv-legacy-1' },
+        revision: 1,
+        kind: 'result',
+        justifications: [
+          {
+            id: 'derivation',
+            dependencies: complete({
+              sourceRefs: [place('survey', 'field-survey', 1)],
+              completeness: { kind: 'conservative', unrecorded: ['mapping', 'convention'] },
+            }),
+          },
+        ],
+      },
+      standing: 'stale',
+      retractions: [
+        {
+          justification: 'derivation',
+          cause: 'sdep:cor:c1',
+          reason: 'feet were converted at 0.3 instead of 0.3048',
+          scope: { kind: 'expanded_unrecorded', category: 'mapping' },
+        },
+      ],
+      liveJustifications: [],
+    }
+    const read = readDependencyRecordView(asRead(legacy))!
+    expect(dependencyDisclosure(read)).toEqual({
+      standing: 'stale',
+      claim: 'conservative',
+      unrecorded: ['mapping'],
+      live: [],
+    })
+    // The inputs it had known are still named.
+    expect(read.record.justifications[0]!.dependencies.sourceRefs).toEqual([
+      place('survey', 'field-survey', 1),
+    ])
+    // One expansion among precise retractions makes the whole claim conservative.
+    const mixed = narrowedView()
+    mixed.retractions.push({ ...legacy.retractions[0]!, justification: 'direct-measurement' })
+    mixed.liveJustifications = []
+    mixed.standing = 'stale'
+    expect(dependencyDisclosure(readDependencyRecordView(asRead(mixed))!).claim).toBe('conservative')
+  })
+
+  test('a view that disagrees with its own retractions, or is not the ledger\'s shape, is refused', () => {
+    // Positive control: the coherent views read back as they were written.
+    expect(readDependencyRecordView(asRead(staleView()))).toEqual(staleView())
+    expect(readDependencyRecordView(asRead(narrowedView()))).toEqual(narrowedView())
+
+    const refused: Array<[string, unknown]> = [
+      ['valid with every justification retracted', { ...staleView(), standing: 'valid' }],
+      ['stale while a justification stands', { ...narrowedView(), standing: 'stale' }],
+      ['live list that is not what was left', { ...narrowedView(), liveJustifications: ['conversion'] }],
+      ['superseded without a replacement', { ...staleView(), standing: 'superseded' }],
+      ['a replacement without superseded', { ...staleView(), replacedBy: 'sdep:rec:a2' }],
+      [
+        'a retraction of a justification the record lacks',
+        { ...staleView(), retractions: [{ ...staleView().retractions[0], justification: 'nonesuch' }] },
+      ],
+      [
+        'an expansion with no category',
+        { ...staleView(), retractions: [{ ...staleView().retractions[0], scope: { kind: 'expanded_unrecorded' } }] },
+      ],
+      [
+        'an expansion naming an unknown category',
+        {
+          ...staleView(),
+          retractions: [
+            { ...staleView().retractions[0], scope: { kind: 'expanded_unrecorded', category: 'colour' } },
+          ],
+        },
+      ],
+      [
+        'a precise scope carrying a category',
+        { ...staleView(), retractions: [{ ...staleView().retractions[0], scope: { kind: 'precise', category: 'mapping' } }] },
+      ],
+      ['a member the ledger does not write', { ...staleView(), confidence: 0.9 }],
+      [
+        'a record with no justification',
+        { ...staleView(), record: { ...staleView().record, justifications: [] } },
+      ],
+      [
+        'a justification listed twice',
+        {
+          ...staleView(),
+          record: {
+            ...staleView().record,
+            justifications: [staleView().record.justifications[0], staleView().record.justifications[0]],
+          },
+        },
+      ],
+      ['a record of an unknown kind', { ...staleView(), record: { ...staleView().record, kind: 'report' } }],
+    ]
+    for (const [what, view] of refused) expect([what, readDependencyRecordView(asRead(view))]).toEqual([what, undefined])
   })
 })
