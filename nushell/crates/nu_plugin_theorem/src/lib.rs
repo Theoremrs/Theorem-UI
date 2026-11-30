@@ -19,6 +19,7 @@ use serde_json::json;
 use theorem_bridge::catalog::{Availability, Capabilities, Family};
 use theorem_bridge::context::{CONTEXT_VARIABLE, Context, ContextError};
 use theorem_bridge::exact::Exact;
+use theorem_bridge::freshness::{self, Stamp};
 use theorem_bridge::outcome::{Effect, Outcome, accepted_if_running, interpret};
 use theorem_bridge::transport::Transport;
 
@@ -107,10 +108,11 @@ enum Kind {
     AgentsList,
     SimulationRuns,
     Open,
+    Refresh,
 }
 
 impl Kind {
-    const ALL: [Self; 11] = [
+    const ALL: [Self; 12] = [
         Self::Status,
         Self::CapabilitySearch,
         Self::RunsList,
@@ -122,6 +124,7 @@ impl Kind {
         Self::AgentsList,
         Self::SimulationRuns,
         Self::Open,
+        Self::Refresh,
     ];
 
     const fn family(self) -> Option<Family> {
@@ -134,7 +137,7 @@ impl Kind {
             Self::AppsList => Some(Family::AppsList),
             Self::AgentsList => Some(Family::AgentsList),
             Self::SimulationRuns => Some(Family::SimulationRuns),
-            Self::Status | Self::CapabilitySearch | Self::Open => None,
+            Self::Status | Self::CapabilitySearch | Self::Open | Self::Refresh => None,
         }
     }
 
@@ -144,6 +147,7 @@ impl Kind {
             None => match self {
                 Self::Status => "theorem status",
                 Self::CapabilitySearch => "theorem capability search",
+                Self::Refresh => "theorem refresh",
                 _ => "theorem open",
             },
         }
@@ -157,10 +161,16 @@ impl Kind {
             Self::CapabilitySearch => {
                 "The operations the workspace host lists, with whether each can be sent now"
             }
-            Self::RunsList => "The runs the workspace's run owner holds (a snapshot)",
-            Self::RunsShow => "One run's state and output so far",
+            Self::RunsList => {
+                "The runs the workspace's run owner holds (a snapshot; filtering the table in Nu is local to it)"
+            }
+            Self::RunsShow => {
+                "One run's state and output so far, by handle or from a piped row's complete `ref` and `query`"
+            }
             Self::RunsStart => "Start a run through the run owner; returns the owner's outcome",
-            Self::RunsStop => "Stop a run by handle; returns the owner's outcome",
+            Self::RunsStop => {
+                "Stop a run by handle or from a piped row's complete `ref` and `query`; returns the owner's outcome"
+            }
             Self::IdeDiagnostics => "Diagnostics for one document revision",
             Self::AppsList => {
                 "Saved Theorem applications (no workspace-host operation serves this yet)"
@@ -171,6 +181,9 @@ impl Kind {
             Self::SimulationRuns => "Simulation runs (no workspace-host operation serves this yet)",
             Self::Open => {
                 "Re-read the item a row's `ref` names; refuses a ref the owner no longer holds"
+            }
+            Self::Refresh => {
+                "Re-read piped run rows by identity and say whether they are current or stale (a re-read, not a live subscription)"
             }
         }
     }
@@ -198,8 +211,15 @@ impl Kind {
                 base.input_output_type(Type::Nothing, Type::table())
             }
             Self::RunsShow => base
-                .required("handle", SyntaxShape::String, "The run's handle")
-                .input_output_type(Type::Nothing, Type::record()),
+                .optional(
+                    "handle",
+                    SyntaxShape::String,
+                    "The run's handle; omit it to use a piped row",
+                )
+                .input_output_types(vec![
+                    (Type::Nothing, Type::record()),
+                    (Type::record(), Type::record()),
+                ]),
             Self::RunsStart => request_id(
                 base.required("name", SyntaxShape::String, "The run configuration's name")
                     .named(
@@ -210,10 +230,15 @@ impl Kind {
                     ),
             )
             .input_output_type(Type::Nothing, Type::record()),
-            Self::RunsStop => {
-                request_id(base.required("handle", SyntaxShape::String, "The run's handle"))
-                    .input_output_type(Type::Nothing, Type::record())
-            }
+            Self::RunsStop => request_id(base.optional(
+                "handle",
+                SyntaxShape::String,
+                "The run's handle; omit it to use a piped row",
+            ))
+            .input_output_types(vec![
+                (Type::Nothing, Type::record()),
+                (Type::record(), Type::record()),
+            ]),
             Self::IdeDiagnostics => base
                 .required(
                     "resource",
@@ -227,6 +252,10 @@ impl Kind {
                 )
                 .input_output_type(Type::Nothing, Type::table()),
             Self::Open => base.input_output_types(vec![(Type::record(), Type::record())]),
+            Self::Refresh => base.input_output_types(vec![
+                (Type::record(), Type::record()),
+                (Type::table(), Type::record()),
+            ]),
         }
     }
 }
@@ -272,6 +301,7 @@ impl SimplePluginCommand for Command {
                 Ok(session.capability_search(call.opt::<String>(0)?.as_deref()))
             }
             Kind::Open => session.reopen(input),
+            Kind::Refresh => session.refresh(input),
             kind => {
                 let family = kind.family().expect("every other command is a family");
                 let configures =
@@ -279,9 +309,12 @@ impl SimplePluginCommand for Command {
                 session.require(family, configures)?;
                 match kind {
                     Kind::RunsList => session.runs_list(),
-                    Kind::RunsShow => session.runs_show(&call.req::<String>(0)?),
+                    Kind::RunsShow => {
+                        let handle = session.run_handle(call.opt::<String>(0)?, input)?;
+                        session.runs_show(&handle)
+                    }
                     Kind::RunsStart => session.runs_start(call),
-                    Kind::RunsStop => session.runs_stop(call),
+                    Kind::RunsStop => session.runs_stop(call, input),
                     Kind::IdeDiagnostics => session.diagnostics(call),
                     _ => unreachable!("families with no host operation are refused by `require`"),
                 }
@@ -289,6 +322,31 @@ impl SimplePluginCommand for Command {
         }
     }
 }
+
+/// How much of a row's identity a command needs proven.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Needs {
+    /// A complete `ref`, and `query.id` when the input is a row.
+    Ref,
+    /// A complete `ref` and a fully stamped `query` (a refresh needs both).
+    Stamped,
+}
+
+/// A row's or ref's proven identity.
+struct Identity {
+    handle: String,
+    query: Option<RowQuery>,
+}
+
+/// What a row says about the read it came from.
+struct RowQuery {
+    operation: String,
+    stamp: Stamp,
+}
+
+/// The most cumulative run output a refresh will hold (1 MiB); more is `output_overflow`, never a
+/// partly kept tail.
+const MAX_RESIDENT_OUTPUT: usize = 1024 * 1024;
 
 /// One command's view of the host: the listing it read and when.
 struct Session {
@@ -335,21 +393,41 @@ impl Session {
         }
     }
 
+    /// How a read was made. `coverage` describes the host read, not the table a pipeline later
+    /// makes of it: `where` in Nu is local to the page, which `rows_read` lets a consumer see.
     fn query(&self, request_id: &str, operation: &str, coverage: &str) -> Value {
+        self.query_of(request_id, operation, coverage, None)
+    }
+
+    fn query_of(
+        &self,
+        request_id: &str,
+        operation: &str,
+        coverage: &str,
+        rows_read: Option<usize>,
+    ) -> Value {
         let s = self.span;
         let c = &self.capabilities;
-        record(
-            s,
-            [
-                ("id", Value::string(request_id, s)),
-                ("operation", Value::string(operation, s)),
-                ("coverage", Value::string(coverage, s)),
-                ("read_at_ms", int(self.read_at_ms, s)),
-                ("workspace", Value::string(&c.workspace_id, s)),
-                ("epoch", Value::string(&c.epoch, s)),
-                ("cursor", Value::string(&c.cursor, s)),
-            ],
-        )
+        let mut q = Record::new();
+        q.push("id", Value::string(request_id, s));
+        q.push("operation", Value::string(operation, s));
+        q.push("coverage", Value::string(coverage, s));
+        q.push("read_at_ms", int(self.read_at_ms, s));
+        q.push("workspace", Value::string(&c.workspace_id, s));
+        q.push("epoch", Value::string(&c.epoch, s));
+        q.push("cursor", Value::string(&c.cursor, s));
+        if let Some(n) = rows_read {
+            q.push("rows_read", int_of(n, s));
+        }
+        Value::record(q, s)
+    }
+
+    fn stamp(&self) -> Stamp {
+        Stamp {
+            workspace: self.capabilities.workspace_id.clone(),
+            epoch: self.capabilities.epoch.clone(),
+            cursor: self.capabilities.cursor.clone(),
+        }
     }
 
     fn read(
@@ -479,32 +557,43 @@ impl Session {
                 self.span,
             ));
         };
-        let query = self.query(&id, "run.list", "snapshot");
+        let query = self.query_of(&id, "run.list", "snapshot", Some(runs.len()));
         let rows = runs
             .iter()
-            .filter_map(|run| {
-                let handle = run
-                    .field("handle")
-                    .and_then(Exact::as_str)
-                    .filter(|h| !h.is_empty())?;
-                let mut row = values::to_record(run, self.span);
-                row.push("ref", self.run_ref(handle));
-                row.push("query", query.clone());
-                Some(Value::record(row, self.span))
-            })
+            .filter_map(|run| self.run_row(run, &query))
             .collect();
         Ok(Value::list(rows, self.span))
+    }
+
+    /// One listed run as a row; a run with no handle has no identity and no row.
+    fn run_row(&self, run: &Exact, query: &Value) -> Option<Value> {
+        let handle = run
+            .field("handle")
+            .and_then(Exact::as_str)
+            .filter(|h| !h.is_empty())?;
+        let mut row = values::to_record(run, self.span);
+        row.push("ref", self.run_ref(handle));
+        row.push("query", query.clone());
+        Some(Value::record(row, self.span))
     }
 
     fn runs_show(&self, handle: &str) -> Result<Value, LabeledError> {
         let id = request_id();
         let answer = self.read("run.subscribe", &json!({ "handle": handle }), &id)?;
-        let mut row = values::to_record(&answer, self.span);
+        Ok(self.show_row(
+            handle,
+            &answer,
+            &self.query(&id, "run.subscribe", "snapshot"),
+        ))
+    }
+
+    /// A run's cumulative state as a row. stdout and stderr are everything so far, not a delta.
+    fn show_row(&self, handle: &str, answer: &Exact, query: &Value) -> Value {
+        let mut row = values::to_record(answer, self.span);
         row.insert("handle", Value::string(handle, self.span));
         row.push("ref", self.run_ref(handle));
-        // stdout and stderr are everything so far, not a delta: a snapshot of a live run.
-        row.push("query", self.query(&id, "run.subscribe", "snapshot"));
-        Ok(Value::record(row, self.span))
+        row.push("query", query.clone());
+        Value::record(row, self.span)
     }
 
     fn runs_start(&self, call: &EvaluatedCall) -> Result<Value, LabeledError> {
@@ -544,8 +633,8 @@ impl Session {
         Ok(self.outcome(&started, &id, "start"))
     }
 
-    fn runs_stop(&self, call: &EvaluatedCall) -> Result<Value, LabeledError> {
-        let handle: String = call.req(0)?;
+    fn runs_stop(&self, call: &EvaluatedCall, input: &Value) -> Result<Value, LabeledError> {
+        let handle = self.run_handle(call.opt::<String>(0)?, input)?;
         let id = call
             .get_flag::<String>("request-id")?
             .unwrap_or_else(request_id);
@@ -614,46 +703,160 @@ impl Session {
         Ok(Value::list(rows, s))
     }
 
-    /// Re-reads what a row's `ref` names. Only run refs are reopened; a ref from another workspace,
-    /// or one the run owner no longer lists, is refused rather than matched by label.
-    fn reopen(&self, input: &Value) -> Result<Value, LabeledError> {
+    /// What a piped row or ref names, once every identity field is proven present.
+    ///
+    /// A row is a record with `ref` and `query`; a bare ref is a record of `kind`, `workspace` and
+    /// `handle`. Whatever a pipeline dropped is named in the refusal: identity is never rebuilt
+    /// from a label, from a sibling column, or from the row's own fields.
+    fn identity(&self, input: &Value, needs: Needs) -> Result<Identity, LabeledError> {
         let s = self.span;
-        let target = match input {
-            Value::Record { val, .. } => val
-                .get("ref")
-                .and_then(|r| r.as_record().ok())
-                .unwrap_or(val),
-            _ => {
+        let Value::Record { val, .. } = input else {
+            return Err(refusal(
+                "invalid_args",
+                "Pipe one row with a `ref`, or a ref record",
+                s,
+            ));
+        };
+        let (reference, query) = if let Some(reference) = val.get("ref") {
+            let Ok(reference) = reference.as_record() else {
                 return Err(refusal(
-                    "invalid_args",
-                    "Pipe a row with a `ref`, or a ref record, into theorem open",
+                    "incomplete_ref",
+                    "The row's `ref` is not a record",
                     s,
                 ));
-            }
+            };
+            let Some(query) = val.get("query").and_then(|q| q.as_record().ok()) else {
+                return Err(refusal(
+                    "incomplete_query",
+                    "The row has no `query` record; read it again rather than guessing which read it came from",
+                    s,
+                ));
+            };
+            (reference, Some(query))
+        } else if val.contains("query") {
+            return Err(refusal(
+                "incomplete_ref",
+                "The row has a `query` but no `ref`: its identity was dropped in the pipeline",
+                s,
+            ));
+        } else if needs == Needs::Stamped {
+            return Err(refusal(
+                "incomplete_query",
+                "A bare ref has no `query`: pipe the row the read returned",
+                s,
+            ));
+        } else {
+            (&**val, None)
         };
-        let text = |key: &str| {
-            target
-                .get(key)
-                .and_then(|v| v.as_str().ok())
-                .map(str::to_owned)
-        };
-        if text("kind").as_deref() != Some("run") {
+        let [kind, workspace, handle] = self.texts(
+            reference,
+            ["kind", "workspace", "handle"],
+            "incomplete_ref",
+            "The ref",
+        )?;
+        if kind != "run" {
             return Err(refusal(
                 "unsupported_ref",
-                "theorem open reopens run refs only so far",
+                "Only run refs are supported so far",
                 s,
             ));
         }
-        if text("workspace").as_deref() != Some(self.capabilities.workspace_id.as_str()) {
+        if workspace != self.capabilities.workspace_id {
             return Err(refusal(
                 "other_workspace",
                 "The ref names another workspace than this shell's",
                 s,
             ));
         }
-        let Some(handle) = text("handle") else {
-            return Err(refusal("invalid_args", "The ref names no handle", s));
+        let query = match (query, needs) {
+            (None, _) => None,
+            (Some(q), Needs::Ref) => {
+                self.texts(q, ["id"], "incomplete_query", "The row's query")?;
+                None
+            }
+            (Some(q), Needs::Stamped) => {
+                let [_, operation, workspace, epoch, cursor] = self.texts(
+                    q,
+                    ["id", "operation", "workspace", "epoch", "cursor"],
+                    "incomplete_query",
+                    "The row's query",
+                )?;
+                Some(RowQuery {
+                    operation,
+                    stamp: Stamp {
+                        workspace,
+                        epoch,
+                        cursor,
+                    },
+                })
+            }
         };
+        Ok(Identity { handle, query })
+    }
+
+    /// The named fields as non-empty text, or a refusal naming every one that is missing.
+    fn texts<const N: usize>(
+        &self,
+        record: &Record,
+        keys: [&str; N],
+        code: &str,
+        what: &str,
+    ) -> Result<[String; N], LabeledError> {
+        let found = keys.map(|key| {
+            record
+                .get(key)
+                .and_then(|v| v.as_str().ok())
+                .filter(|t| !t.is_empty())
+                .map(str::to_owned)
+        });
+        let missing: Vec<&str> = keys
+            .iter()
+            .zip(&found)
+            .filter(|(_, f)| f.is_none())
+            .map(|(k, _)| *k)
+            .collect();
+        if !missing.is_empty() {
+            return Err(refusal(
+                code,
+                &format!(
+                    "{what} lacks {}; identity is never guessed from labels. Read the row again with the command that made it",
+                    missing.join(", ")
+                ),
+                self.span,
+            ));
+        }
+        Ok(found.map(Option::unwrap_or_default))
+    }
+
+    /// The handle an operation acts on: the positional argument, or a piped row's proven identity.
+    fn run_handle(&self, given: Option<String>, input: &Value) -> Result<String, LabeledError> {
+        let s = self.span;
+        match (given, input) {
+            (Some(handle), Value::Nothing { .. }) => Ok(handle),
+            (Some(_), _) => Err(refusal(
+                "invalid_args",
+                "Give a run handle or pipe a row, not both",
+                s,
+            )),
+            (None, Value::Nothing { .. }) => Err(refusal(
+                "invalid_args",
+                "Give a run handle or pipe one row with its `ref` and `query`",
+                s,
+            )),
+            (None, Value::List { .. }) => Err(refusal(
+                "several_rows",
+                "Pipe exactly one row; a table names several runs",
+                s,
+            )),
+            (None, row) => Ok(self.identity(row, Needs::Ref)?.handle),
+        }
+    }
+
+    /// Re-reads what a row's `ref` names. Only run refs are reopened; a ref from another workspace,
+    /// a row whose identity a pipeline dropped, or one the run owner no longer lists, is refused
+    /// rather than matched by label.
+    fn reopen(&self, input: &Value) -> Result<Value, LabeledError> {
+        let handle = self.identity(input, Needs::Ref)?.handle;
         self.require(Family::RunsList, false)?;
         let listed = self.read("run.list", &json!({}), &request_id())?;
         let present = matches!(listed.field("runs"), Some(Exact::List(runs))
@@ -662,11 +865,188 @@ impl Session {
             return Err(refusal(
                 "ref_removed",
                 &format!("The run owner no longer holds run {handle}"),
-                s,
+                self.span,
             ));
         }
         self.require(Family::RunsShow, false)?;
         self.runs_show(&handle)
+    }
+
+    /// Re-reads piped run rows by identity and says whether they still describe the host.
+    ///
+    /// This is a re-read, not a subscription: the host route has no cursor feed for runs, so an
+    /// epoch change or a cursor that moved since the rows were read marks them stale and asks for
+    /// a reload, and cumulative output that is no longer an extension of what the row held (or no
+    /// longer fits the resident bound) does the same. Nothing is ever spliced onto the old rows.
+    fn refresh(&self, input: &Value) -> Result<Value, LabeledError> {
+        let s = self.span;
+        let rows: Vec<&Value> = match input {
+            Value::List { vals, .. } => vals.iter().collect(),
+            Value::Record { .. } => vec![input],
+            _ => {
+                return Err(refusal(
+                    "invalid_args",
+                    "Pipe run rows with their `ref` and `query` into theorem refresh",
+                    s,
+                ));
+            }
+        };
+        if rows.is_empty() {
+            return Err(refusal(
+                "empty_page",
+                "An empty table names no query to refresh; reload it with the command that made it",
+                s,
+            ));
+        }
+        let mut handles = Vec::with_capacity(rows.len());
+        let mut queries = Vec::with_capacity(rows.len());
+        for row in &rows {
+            let identity = self.identity(row, Needs::Stamped)?;
+            let query = identity
+                .query
+                .ok_or_else(|| refusal("incomplete_query", "The row has no stamped query", s))?;
+            handles.push(identity.handle);
+            queries.push(query);
+        }
+        let operation = queries[0].operation.clone();
+        if queries.iter().any(|q| q.operation != operation) {
+            return Err(refusal(
+                "mixed_queries",
+                "The rows come from different reads; refresh one read's rows at a time",
+                s,
+            ));
+        }
+        let now = self.stamp();
+        for q in &queries {
+            let verdict = freshness::compare(&q.stamp, &now)
+                .map_err(|e| refusal("other_workspace", &e.to_string(), s))?;
+            if let Some(stale) = verdict {
+                return Ok(self.stale(&stale));
+            }
+        }
+        match operation.as_str() {
+            "run.list" => {
+                self.require(Family::RunsList, false)?;
+                self.refresh_list(&handles)
+            }
+            "run.subscribe" => {
+                self.require(Family::RunsShow, false)?;
+                match (rows.as_slice(), handles.as_slice()) {
+                    ([Value::Record { val, .. }], [handle]) => self.refresh_show(val, handle),
+                    _ => Err(refusal(
+                        "several_rows",
+                        "A run's output is refreshed one run at a time",
+                        s,
+                    )),
+                }
+            }
+            other => Err(refusal(
+                "unsupported_query",
+                &format!("Rows read by {other} cannot be refreshed"),
+                s,
+            )),
+        }
+    }
+
+    /// The result of a refresh that cannot vouch for what it was given: no rows, a named reason.
+    fn stale(&self, stale: &freshness::Stale) -> Value {
+        let s = self.span;
+        record(
+            s,
+            [
+                ("freshness", Value::string("stale", s)),
+                ("needs_reload", Value::bool(true, s)),
+                ("reason", Value::string(stale.word(), s)),
+                ("detail", Value::string(stale.to_string(), s)),
+                ("rows", Value::list(vec![], s)),
+                (
+                    "query",
+                    self.query(&request_id(), "capabilities", "snapshot"),
+                ),
+            ],
+        )
+    }
+
+    fn refresh_list(&self, handles: &[String]) -> Result<Value, LabeledError> {
+        let s = self.span;
+        let id = request_id();
+        let answer = self.read("run.list", &json!({}), &id)?;
+        let Some(Exact::List(runs)) = answer.field("runs") else {
+            return Err(refusal(
+                "runs_not_listed",
+                "The host's run.list names no runs; it may list only configurations",
+                s,
+            ));
+        };
+        let query = self.query_of(&id, "run.list", "resident", Some(runs.len()));
+        let mut rows = Vec::new();
+        let mut removed = Vec::new();
+        for handle in handles {
+            match runs.iter().find(|r| listed(r) == Some(handle.as_str())) {
+                Some(run) => rows.extend(self.run_row(run, &query)),
+                None => removed.push(self.run_ref(handle)),
+            }
+        }
+        let outside = runs
+            .iter()
+            .filter(|r| listed(r).is_none_or(|h| !handles.iter().any(|w| w == h)))
+            .count();
+        Ok(record(
+            s,
+            [
+                ("freshness", Value::string("current", s)),
+                ("needs_reload", Value::bool(false, s)),
+                ("reason", Value::nothing(s)),
+                ("coverage", Value::string("resident", s)),
+                // Only the rows that were piped in are re-read: complete means they were all of it.
+                ("complete", Value::bool(outside == 0, s)),
+                ("page_rows", int_of(handles.len(), s)),
+                ("rows_read", int_of(runs.len(), s)),
+                ("host_runs_not_in_page", int_of(outside, s)),
+                ("removed", Value::list(removed, s)),
+                ("rows", Value::list(rows, s)),
+                ("query", query),
+            ],
+        ))
+    }
+
+    fn refresh_show(&self, held: &Record, handle: &str) -> Result<Value, LabeledError> {
+        let s = self.span;
+        let id = request_id();
+        let answer = self.read("run.subscribe", &json!({ "handle": handle }), &id)?;
+        let mut appended = Record::new();
+        for key in ["stdout", "stderr"] {
+            let Some(now) = answer.field(key).and_then(Exact::as_str) else {
+                continue;
+            };
+            let Some(before) = held.get(key).and_then(|v| v.as_str().ok()) else {
+                return Err(refusal(
+                    "incomplete_row",
+                    &format!(
+                        "The row lacks {key}, so its continuity cannot be checked; reload it with theorem runs show"
+                    ),
+                    s,
+                ));
+            };
+            match freshness::output_continuity(before, now, MAX_RESIDENT_OUTPUT) {
+                Ok(n) => appended.push(key, int_of(n, s)),
+                Err(stale) => return Ok(self.stale(&stale)),
+            }
+        }
+        let query = self.query(&id, "run.subscribe", "snapshot");
+        let row = self.show_row(handle, &answer, &query);
+        Ok(record(
+            s,
+            [
+                ("freshness", Value::string("current", s)),
+                ("needs_reload", Value::bool(false, s)),
+                ("reason", Value::nothing(s)),
+                ("coverage", Value::string("snapshot", s)),
+                ("appended", Value::record(appended, s)),
+                ("rows", Value::list(vec![row], s)),
+                ("query", query),
+            ],
+        ))
     }
 
     fn outcome(&self, outcome: &Outcome, request_id: &str, stage: &str) -> Value {
@@ -763,6 +1143,14 @@ fn record<const N: usize>(span: Span, fields: [(&str, Value); N]) -> Value {
 fn int(n: u64, span: Span) -> Value {
     // Milliseconds since 1970 fit i64 for the next 292 million years.
     Value::int(i64::try_from(n).unwrap_or(i64::MAX), span)
+}
+
+fn listed(run: &Exact) -> Option<&str> {
+    run.field("handle").and_then(Exact::as_str)
+}
+
+fn int_of(n: usize, span: Span) -> Value {
+    int(u64::try_from(n).unwrap_or(u64::MAX), span)
 }
 
 fn now_ms() -> u64 {

@@ -10,7 +10,7 @@ license = "MIT"
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["preserve_order"] }
+serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision"] }
 # Nushell and its plugin protocol are shipped and qualified as one pair (SDK §4.3).
 nu-plugin = "=0.116.1"
 nu-protocol = "=0.116.1"
