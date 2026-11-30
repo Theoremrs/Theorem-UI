@@ -257,14 +257,14 @@
       ],
       "parts": {
         "ui": {
-          "status": "partial",
+          "status": "done",
           "lanes": [
             "np-nav"
           ],
           "evidence": [
-            "np-nav merge 78554f10"
-          ],
-          "missing": "no test that opening an anchored URL scrolls to and focuses the block"
+            "np-nav merge 78554f10",
+            "navigationPlugins load in every editor d64e1cf2; commands/anchors.test.tsx"
+          ]
         },
         "live": {
           "status": "not_started",
@@ -2784,9 +2784,10 @@
             "ui-canvas"
           ],
           "evidence": [
-            "ui-canvas merge 26c4967b, 8380b6df"
+            "ui-canvas merge 26c4967b, 8380b6df",
+            "frame drag carries its cards, resize leaves them 0d50302c; canvas-ops.test.ts"
           ],
-          "missing": "frame outline done; frame drag moving its cards untested; no frame background"
+          "missing": "frame outline and frame drag carrying its cards done; frame background needs the group background field (np-canvas) and SDK regeneration"
         },
         "backend": {
           "status": "not_started",
@@ -3437,6 +3438,7 @@
     "2026-11-30: the sidebar's Export selected first depended on the class registry's Page class and showed nothing without it; it reads the library now (d8a37878).",
     "2026-11-30: resolve.ts keeps its private entries cache. Moving it onto useNotePaths needs the path index passed to the link API through context, since the link API is not a hook and there is no global QueryClient; recorded as a follow-up.",
     "2026-11-30: NP-TYPE-05 is built as four layout settings; per D19 the owner picks from renders in each theme, so the UI half stays partial until then.",
+    "2026-11-30: anchors, folding and find (navigationPlugins) only loaded in editors with a margin host, so an object page body opened at #^block did not scroll; they load in every editor now (d64e1cf2).",
     "2026-11-30: NP-BLOCK-05's two-document write needs POST /api/documents/v2/transactions in ui-blocks' moveBlocks shape; that backend half belongs to be-model."
   ]
 }
