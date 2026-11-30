@@ -63,6 +63,22 @@ test('NP-BLOCK-01: a block that already ends with an id gives that id', async ()
   expect(writes(vault)).toHaveLength(0)
 })
 
+test('NP-BLOCK-01: a code block or embed is given its id on its own line, as Obsidian writes it', async () => {
+  const C = '# C\n\n```ts\nconst x = 1\n```\n\nAfter.\n'
+  const vault = fakeVault({ c: C })
+  vault.install()
+  const queryClient = await loaded(vault, 'c')
+  const id = await referenceBlock(queryClient, 'c', { text: 'const x = 1' })
+  expect(vault.markdown('c')).toBe(
+    C.replace('```\n\nAfter.', `\`\`\`\n\n^${id}\n\nAfter.`),
+  )
+  // Read back, the id names the code block and the next block is untouched.
+  expect(await referenceBlock(queryClient, 'c', { text: 'const x = 1' })).toBe(
+    id,
+  )
+  expect(writes(vault)).toHaveLength(1)
+})
+
 test('NP-BLOCK-02: a slice is read from its source and an edit writes the whole note with only that slice changed', async () => {
   const vault = fakeVault({ a: '# A\n\nSee below.\n', b: B })
   vault.install()

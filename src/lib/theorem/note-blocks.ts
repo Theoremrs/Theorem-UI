@@ -4,7 +4,8 @@
 // identity in the Loro document"). Theorem owns the canonical block tree and
 // its node ids; the UI reads and writes Markdown. A block that is linked to
 // carries Obsidian's ` ^id` at the end of its last line, which Theorem keeps
-// as the block's text.
+// as the block's text, or, for a structured block (a list, quote, callout,
+// table, code fence or embed), on its own line after it, as Obsidian writes.
 import type { RootContent } from 'mdast'
 import { parseMarkdown } from '@/lib/blocks/format'
 
@@ -45,16 +46,40 @@ export function mintBlockId(taken: ReadonlySet<string> = new Set()): string {
   }
 }
 
+/**
+ * Blocks whose id goes on its own line after them, with a blank line before
+ * and after, as Obsidian requires for structured blocks: a ` ^id` at the end
+ * of their last line would belong to their last item, line or cell.
+ */
+const OWN_LINE = new Set<BlockKind>([
+  'list',
+  'task',
+  'quote',
+  'callout',
+  'table',
+  'code',
+  'embed',
+])
+
+/** Blocks that cannot be linked to: front matter, raw HTML, definitions. */
+export const canTakeId = (kind: BlockKind) => kind !== 'html'
+
+/** `id` written the way a block of `kind` carries it, to follow the block's text. */
+export const idSuffix = (kind: BlockKind, id: string) =>
+  OWN_LINE.has(kind) ? `\n\n^${id}` : ` ^${id}`
+
 /** The Markdown of pieces taken out of a note: a block that carried an `^id` keeps it. */
 export const joinPieces = (pieces: readonly Piece[]) =>
   pieces.length
-    ? `${pieces.map((p) => (p.id ? `${p.md} ^${p.id}` : p.md)).join('\n\n')}\n`
+    ? `${pieces.map((p) => (p.id ? p.md + idSuffix(p.kind, p.id) : p.md)).join('\n\n')}\n`
     : ''
 
 // ---- Splitting a Markdown string ------------------------------------------------
 
 /** Obsidian's block id: a space, `^`, the id, at the end of the block. */
 const SUFFIX = /\s+\^([A-Za-z0-9-]+)[ \t]*$/
+/** A structured block's id, on a line of its own after the block. */
+const OWN_LINE_ID = /^\^([A-Za-z0-9-]+)[ \t]*$/
 /** Blocks whose text a trailing `^x` is not an id of. */
 const NO_ID = new Set(['yaml', 'code', 'math', 'definition'])
 
@@ -93,17 +118,29 @@ function kindOf(node: RootContent): BlockKind {
   }
 }
 
-/** A Markdown string's top-level blocks, each with the `^id` it was written with. */
+/**
+ * A Markdown string's top-level blocks, each with the `^id` it was written
+ * with. A lone `^id` line names the block above it and is not a block itself.
+ */
 export function splitBlocks(markdown: string): Piece[] {
-  return parseMarkdown(markdown).children.flatMap((node) => {
+  const pieces: Piece[] = []
+  for (const node of parseMarkdown(markdown).children) {
     const start = node.position?.start.offset
     const end = node.position?.end.offset
-    if (start === undefined || end === undefined) return []
+    if (start === undefined || end === undefined) continue
     let md = markdown.slice(start, end)
+    const above = pieces.at(-1)
+    const own = node.type === 'paragraph' ? OWN_LINE_ID.exec(md) : null
+    if (own && above && !above.id && canTakeId(above.kind)) {
+      above.id = own[1]
+      above.end = end
+      continue
+    }
     const match = NO_ID.has(node.type) ? null : SUFFIX.exec(md)
     if (match) md = md.slice(0, match.index)
     let kind = kindOf(node)
     if (kind === 'quote' && /^>\s*\[!/.test(md)) kind = 'callout'
-    return [{ id: match?.[1], kind, md, start, end }]
-  })
+    pieces.push({ id: match?.[1], kind, md, start, end })
+  }
+  return pieces
 }

@@ -31,6 +31,26 @@ describe('NP-MODEL-01 blocks as Markdown', () => {
     ).toBe('one ^aaaaaa\n\ntwo\n')
   })
 
+  test('NP-BLOCK-01: a structured block carries its id on its own line, and that line is not a block', () => {
+    const markdown =
+      '> quoted\n\n^quote1\n\n```ts\nconst x = 1\n```\n\n^code01\n\n| a |\n| - |\n| 1 |\n\n^tabl01\n\nAfter.\n'
+    const pieces = splitBlocks(markdown)
+    expect(pieces.map((p) => [p.kind, p.id])).toEqual([
+      ['quote', 'quote1'],
+      ['code', 'code01'],
+      ['table', 'tabl01'],
+      ['paragraph', undefined],
+    ])
+    expect(pieces[0]!.md).toBe('> quoted')
+    // Its span runs through the id line, so replacing the block replaces its id with it.
+    expect(markdown.slice(pieces[1]!.start, pieces[1]!.end)).toBe(
+      '```ts\nconst x = 1\n```\n\n^code01',
+    )
+    expect(joinPieces(pieces.slice(0, 2))).toBe(
+      '> quoted\n\n^quote1\n\n```ts\nconst x = 1\n```\n\n^code01\n',
+    )
+  })
+
   test('a minted id is six base-36 characters and avoids the ones taken', () => {
     const id = mintBlockId(new Set(['aaaaaa']))
     expect(id).toMatch(/^[0-9a-z]{6}$/)

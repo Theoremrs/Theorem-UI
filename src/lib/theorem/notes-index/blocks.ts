@@ -8,7 +8,13 @@
 import { QueryClient } from '@tanstack/react-query'
 import { theorem } from '../client'
 import type { Theorem } from '../client'
-import { joinPieces, mintBlockId, splitBlocks } from '../note-blocks'
+import {
+  canTakeId,
+  idSuffix,
+  joinPieces,
+  mintBlockId,
+  splitBlocks,
+} from '../note-blocks'
 import type { Piece } from '../note-blocks'
 import {
   fetchNote,
@@ -196,14 +202,12 @@ function findBlock(blocks: readonly Piece[], match: BlockMatch) {
   )
 }
 
-/** Blocks whose last line cannot take a trailing `^id`: code, an embed, front matter. */
-const NO_ID = new Set(['code', 'embed', 'html'])
-
 /**
  * Gives a block the `^id` a link to it names, as Obsidian does: ` ^id` goes
- * at the end of the block's last line through an ordinary save of the note.
- * A block that already ends with one gives it back, so the note is written
- * once. Returns the id.
+ * at the end of a paragraph's or heading's last line, and on its own line
+ * after a structured block, through an ordinary save of the note. A block
+ * that already has one gives it back, so the note is written once. Returns
+ * the id.
  */
 export async function referenceBlock(
   queryClient: QueryClient | undefined,
@@ -219,11 +223,11 @@ export async function referenceBlock(
       id = block.id
       return markdown
     }
-    if (NO_ID.has(block.kind))
+    if (!canTakeId(block.kind))
       throw new Error('That block cannot take a block link.')
     id = mintBlockId(new Set(blocks.flatMap((b) => (b.id ? [b.id] : []))))
     const at = block.start! + block.md.length
-    return `${markdown.slice(0, at)} ^${id}${markdown.slice(at)}`
+    return markdown.slice(0, at) + idSuffix(block.kind, id) + markdown.slice(at)
   })
   return id!
 }
