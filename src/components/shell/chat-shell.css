@@ -98,33 +98,72 @@
   min-width: 1.5rem;
   min-height: 1.5rem;
 }
-/* The sidebar's rhythm, after the ChatGPT and Codex sidebars the owner's
-   review on 2026-11-14 named as its reference: 28px rows that touch, 14px
-   marks, and section labels in the row's own size, set apart by weight, a
-   quieter ink and the space above them rather than by being larger. Touch
-   density and coarse pointers keep their larger targets. */
-[data-organize-panel] {
-  --appearance-navigation-min: 1.75rem;
+/* The navigation panel's rhythm (SPEC-THEOREM-ADAPTIVE-SIDEBAR-1.0 D7): rows,
+   lanes, gaps and marks come from the --nav-* tokens (appearance.css), which
+   each density sets, and the text from the nav.* recipes, so every module of
+   every application sits on one grid. Rows touch; groups are set apart by the
+   space above their label, not by size. */
+[data-nav-panel] {
+  --appearance-navigation-min: var(--nav-row);
 }
-:root[data-density='touch'] [data-organize-panel] {
-  --appearance-navigation-min: 2.75rem;
-}
-@media (pointer: coarse) {
-  :root[data-density]:not([data-density='compact']) [data-organize-panel] {
-    --appearance-navigation-min: 2.75rem;
-  }
-}
-[data-organize-panel] :is([data-sidebar='menu'], [data-sidebar='menu-sub']) {
+[data-nav-panel] :is([data-sidebar='menu'], [data-sidebar='menu-sub']) {
   gap: 0;
 }
-[data-organize-panel]
-  :is([data-sidebar='menu-button'], [data-sidebar='menu-sub-button'])
-  > :is(svg, .rail-mark) {
-  width: 0.875rem;
-  height: 0.875rem;
+[data-nav-panel]
+  :is([data-sidebar='menu-button'], [data-sidebar='menu-sub-button']) {
+  gap: var(--nav-gap);
+  min-height: var(--nav-row);
+  padding-inline: var(--nav-row-pad);
+  border-radius: var(--nav-radius);
+  font: var(--recipe-nav-label);
+  letter-spacing: normal;
 }
-[data-organize-panel] [data-sidebar='group-label'] {
-  min-height: var(--appearance-navigation-min);
-  font: var(--recipe-ui-section);
+[data-nav-panel]
+  :is([data-sidebar='menu-button'], [data-sidebar='menu-sub-button'])[data-active] {
+  font: var(--recipe-nav-selected);
+}
+[data-nav-panel]
+  :is([data-sidebar='menu-button'], [data-sidebar='menu-sub-button'])
+  > :is(svg, .rail-mark, .icon-mask) {
+  width: var(--nav-icon);
+  height: var(--nav-icon);
+}
+[data-nav-panel] [data-sidebar='menu-sub'] {
+  margin-inline-start: calc(var(--nav-row-pad) + var(--nav-icon) / 2);
+  padding-inline-start: calc(var(--nav-indent) - var(--nav-icon) / 2);
+}
+[data-nav-panel] [data-sidebar='group'] {
+  padding-block: 0;
+}
+[data-nav-panel] [data-sidebar='group'] + [data-sidebar='group'] {
+  margin-block-start: var(--nav-gap-group);
+}
+/* Modules are set apart by the list's gap, which skips a module with nothing
+   to show (Pinned before anything is pinned), so it leaves no space. */
+[data-nav-panel] [data-nav-list] {
+  gap: var(--nav-gap-group);
+}
+[data-nav-panel] [data-nav-module]:not(:has(> *)) {
+  display: none;
+}
+/* A dragged project moves rows away from where the pill measured them. */
+[data-nav-panel]:has([data-nav-sorting]) [data-nav-pill] {
+  visibility: hidden;
+}
+[data-nav-panel] [data-sidebar='group-label'] {
+  min-height: var(--nav-row);
+  padding-inline: var(--nav-row-pad);
+  font: var(--recipe-nav-section);
   color: var(--ink-muted);
+}
+[data-nav-panel] [data-nav-meta] {
+  font: var(--recipe-nav-meta);
+  color: var(--ink-muted);
+}
+[data-nav-panel] [data-nav-status] {
+  font: var(--recipe-nav-status);
+}
+[data-nav-panel] [data-nav-action] {
+  min-width: var(--nav-action);
+  min-height: var(--nav-action);
 }

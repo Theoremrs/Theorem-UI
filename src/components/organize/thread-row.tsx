@@ -343,9 +343,10 @@ function Row({
               <SidebarMenuSubButton
                 ref={dragRef}
                 {...dragListeners}
-                data-organize-row={
+                data-nav-row={
                   current ? (primary ? 'primary' : 'also') : undefined
                 }
+                data-nav-walk=""
                 aria-current={current || undefined}
                 data-appearance-part="navigation-row"
                 data-appearance-recipe="ui.label"
@@ -356,7 +357,7 @@ function Row({
                   current ? 'selected' : 'navigation',
                 )}
                 className={cn(
-                  'h-8 w-full translate-x-0 pe-1 data-[organize-row=also]:bg-hover sm:h-8',
+                  'h-auto min-h-(--nav-row) w-full translate-x-0 pe-1 data-[nav-row=also]:bg-hover sm:h-auto',
                   'relative z-[1] hover:bg-hover',
                   isDragging && 'opacity-40',
                 )}

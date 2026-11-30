@@ -3,6 +3,7 @@ import { useThreadDisplayTitle } from '@/lib/theorem/thread-title'
 import type { SplitviewApi, SplitviewReadyEvent } from 'dockview-react'
 import { useParams } from '@tanstack/react-router'
 import { AgentComposer } from '@/components/canvas/agent-composer'
+import { NavHostContext } from './navigation/placed'
 import { ContextPanel } from './sidebar'
 import { DockShell } from './dock'
 import { Drawer } from '@base-ui/react/drawer'
@@ -15,7 +16,7 @@ import { LayoutPriority, Orientation, SplitviewReact } from 'dockview-react'
 import { modeLabel, navigatorMode, useShellMode } from './modes'
 import { useProjectHomeTitle } from '@/components/projects/project-home'
 import { PANEL_WIDTH, useShell } from './shell-state'
-import { Rail } from './rail'
+import { Rail, useRailPresentation } from './rail'
 import {
   SideTerminal,
   useCabinetExpanded,
@@ -36,6 +37,7 @@ import {
   useContext,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react'
@@ -118,7 +120,9 @@ function NavigationDrawer({
               <Rail />
             </div>
             <div className="min-w-0 flex-1 py-(--sheet-inset)">
-              <GlassPanel />
+              <NavHostContext.Provider value={{ hide: () => onOpenChange(false) }}>
+                <GlassPanel />
+              </NavHostContext.Provider>
             </div>
           </Drawer.Popup>
         </Drawer.Viewport>
@@ -325,6 +329,12 @@ function SheetSplit({
     return () => cancelAnimationFrame(frame)
   }, [split, panelOpen, overlay])
 
+  // Hiding the docked panel folds this mode's column; the drawer closes instead.
+  const dockedHost = useMemo(
+    () => ({ hide: () => useShell.getState().setPanelOpen(panelMode, false) }),
+    [panelMode],
+  )
+
   // The width a drag leaves the panel at is the width it reopens with.
   useEffect(() => {
     const panel = split?.getPanel(PANEL)
@@ -357,13 +367,15 @@ function SheetSplit({
           </div>
         )}
         <div className="min-h-0 flex-1">
-          <SplitviewReact
-            className="sheet-split dockview-theme-theorem h-full w-full"
-            orientation={Orientation.HORIZONTAL}
-            proportionalLayout={false}
-            components={splitComponents}
-            onReady={onReady}
-          />
+          <NavHostContext.Provider value={dockedHost}>
+            <SplitviewReact
+              className="sheet-split dockview-theme-theorem h-full w-full"
+              orientation={Orientation.HORIZONTAL}
+              proportionalLayout={false}
+              components={splitComponents}
+              onReady={onReady}
+            />
+          </NavHostContext.Provider>
         </div>
       </div>
     </DockRouteContext.Provider>
@@ -444,16 +456,21 @@ function DesktopShell(route: DockRoute) {
   const ide = mode === 'ide'
   // An expanded artifact cabinet covers the workspace: what it dims is inert.
   const covered = useCabinetExpanded()
+  const railLabels = useRailPresentation() === 'labels'
   const [vaultLoaded, setVaultLoaded] = useState(vault)
   if (vault && !vaultLoaded) setVaultLoaded(true)
   return (
     <div
       data-appearance-part="shell"
       data-appearance-width-role="usable"
-      className={`appearance-shell flex h-full w-full ${FLOATING_CARD_VARS} [--sheet-h:calc(100dvh-2*var(--sheet-inset))] [--sheet-inset:3px]`}
+      data-rail-presentation={railLabels ? 'labels' : 'icons'}
+      className={cn(
+        `appearance-shell flex h-full w-full ${FLOATING_CARD_VARS} [--sheet-h:calc(100dvh-2*var(--sheet-inset))] [--sheet-inset:3px]`,
+        railLabels && '[--spacing-rail:var(--spacing-rail-expanded)]',
+      )}
     >
       <div className="appearance-docked-rail" data-appearance-width-role="rail">
-        <Rail collapsible workspaceFull={full} />
+        <Rail collapsible workspaceFull={full} labels={railLabels} />
       </div>
       {/* A docked cabinet reserves its width here (side-terminal sets
           --cabinet-dock); an overlay reserves none. The workbench sits in the

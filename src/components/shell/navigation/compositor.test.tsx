@@ -1,0 +1,129 @@
+// The compositor against the real catalog and the shell's persisted arrangement: a contribution that comes and goes, a person's arrangement that outlives it, and a fault that stays inside its module (A06, A07, A08).
+import { afterEach, expect, test } from 'bun:test'
+import { act } from 'react'
+import { SidebarProvider } from '@/components/coss/sidebar'
+import {
+  registerComposition,
+  registerNavModule,
+  registerNavProvider,
+} from '@/lib/navigation/registry'
+import { cleanup, click, render, waitFor } from '../../../../test/blocks/render'
+import { useShell } from '../shell-state'
+import { NavigationPanel } from './compositor'
+
+const removals: Array<() => void> = []
+afterEach(async () => {
+  await cleanup()
+  for (const remove of removals.splice(0)) remove()
+  useShell.getState().restoreNavigation('test')
+})
+
+function Greeting() {
+  return <p data-testid="greeting">Hello from a contribution</p>
+}
+function Broken(): never {
+  throw new Error('the module broke')
+}
+
+const greeting = {
+  id: 'acme.greeting',
+  label: 'Greeting',
+  provider: 'acme',
+  role: 'utility' as const,
+  scopes: ['test'],
+  Component: Greeting,
+}
+
+function install() {
+  removals.push(registerNavProvider({ id: 'acme', label: 'Acme' }))
+  removals.push(
+    registerComposition({
+      id: 'test',
+      label: 'Test',
+      modules: [{ id: 'greeting', module: 'acme.greeting', label: 'Greeting' }],
+    }),
+  )
+}
+
+const panel = (
+  <SidebarProvider>
+    <NavigationPanel id="test" />
+  </SidebarProvider>
+)
+
+test('a contribution shows, goes away with its provider by name, and comes back where it was', async () => {
+  install()
+  let remove = registerNavModule(greeting)
+  const { container } = await render(panel)
+  expect(container.textContent).toContain('Hello from a contribution')
+
+  // The provider goes; the placement stays and says what it was.
+  await act(async () => remove())
+  const status = await waitFor(() =>
+    container.querySelector('[data-nav-status]'),
+  )
+  expect(status.textContent).toContain('Greeting is not available')
+  expect(useShell.getState().navigation.test).toBeUndefined()
+
+  // It comes back, and shows where it was placed.
+  await act(async () => {
+    remove = registerNavModule(greeting)
+  })
+  await waitFor(() =>
+    container.querySelector('[data-testid="greeting"]') ?? undefined,
+  )
+  expect(container.querySelector('[data-nav-status]')).toBeNull()
+  removals.push(remove)
+})
+
+test('a module placed outside its scope is not drawn, and says so', async () => {
+  install()
+  removals.push(registerNavModule({ ...greeting, scopes: ['elsewhere'] }))
+  const { container } = await render(panel)
+  expect(container.querySelector('[data-testid="greeting"]')).toBeNull()
+  expect(container.textContent).toContain('Greeting is not offered here')
+})
+
+test('a module that throws stays inside its frame, with a retry', async () => {
+  install()
+  removals.push(registerNavModule({ ...greeting, Component: Broken }))
+  const original = console.error
+  console.error = () => {}
+  try {
+    const { container } = await render(panel)
+    const status = await waitFor(() =>
+      container.querySelector('[data-nav-status]'),
+    )
+    expect(status.textContent).toContain('Greeting stopped working')
+    expect(container.querySelector('[data-nav-header]')).not.toBeNull()
+  } finally {
+    console.error = original
+  }
+})
+
+test('hiding a module from the customize menu persists, and restore brings the default back', async () => {
+  install()
+  removals.push(registerNavModule(greeting))
+  const { container } = await render(panel)
+  await click(
+    container.querySelector('[aria-label="Customize Test sidebar"]')!,
+  )
+  const toggle = await waitFor(() =>
+    document.querySelector<HTMLElement>('[aria-label="Show Greeting"]'),
+  )
+  await click(toggle)
+  await waitFor(() =>
+    container.querySelector('[data-testid="greeting"]') ? undefined : true,
+  )
+  expect(useShell.getState().navigation.test).toEqual([
+    { id: 'greeting', module: 'acme.greeting', label: 'Greeting', hidden: true },
+  ])
+  const restore = [...document.querySelectorAll('button')].find(
+    (button) => button.textContent === 'Restore defaults',
+  )!
+  await click(restore)
+  await waitFor(() =>
+    container.querySelector('[data-testid="greeting"]') ?? undefined,
+  )
+  expect(useShell.getState().navigation.test).toBeUndefined()
+})

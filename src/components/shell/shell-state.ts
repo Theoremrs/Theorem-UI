@@ -7,6 +7,7 @@ import type {
   Companion,
   PlacementChoice,
 } from '@/components/workbench/placement'
+import type { ModuleInstance } from '@/lib/navigation/registry'
 import type { NoteOrder } from '@/lib/theorem/note-order'
 import type { ShellMode } from './modes'
 
@@ -28,10 +29,23 @@ export type SideDrawer = 'terminal' | 'outputs'
  * is the one place a sidebar's width is set: the phone drawer and the settings
  * sidebar take the default from here too.
  */
-export const PANEL_WIDTH = { min: 184, default: 240, max: 420 } as const
+export const PANEL_WIDTH = { min: 220, default: 276, max: 420 } as const
 
-/** Defaults before version 10 (354 before 7, 280 in 7, 248 in 8, 210 in 9): a panel still at one was never dragged. */
-const OLD_PANEL_WIDTHS: readonly number[] = [354, 280, 248, 210]
+/** Defaults before version 11 (354 before 7, 280 in 7, 248 in 8, 210 in 9, 240 in 10): a panel still at one was never dragged. */
+const OLD_PANEL_WIDTHS: readonly number[] = [354, 280, 248, 210, 240]
+
+/**
+ * A saved width under the current range: an old default takes the new one,
+ * and a dragged width is kept, raised to the new minimum if it sat below it.
+ */
+export function migratePanelWidth(width: number | undefined) {
+  if (width === undefined) return undefined
+  if (OLD_PANEL_WIDTHS.includes(width)) return PANEL_WIDTH.default
+  return Math.min(PANEL_WIDTH.max, Math.max(PANEL_WIDTH.min, width))
+}
+
+/** How the global rail shows its destinations: marks alone, or marks with their names. */
+export type RailPresentation = 'icons' | 'labels'
 
 type ShellState = {
   /** Project whose threads the sidebar lists. Falls back to the first project. */
@@ -65,6 +79,15 @@ type ShellState = {
   ideFilesOpen: boolean
   /** Which quick views and projects a person opened or closed in the sidebar. */
   organizeOpen: Readonly<Record<string, boolean>>
+  /**
+   * The person's own arrangement of each navigation composition (an
+   * application's panel, or the files), by composition id. A composition with
+   * no entry shows its application's default; restoring deletes the entry.
+   * Entries refer to modules and never copy what they show.
+   */
+  navigation: Readonly<Record<string, readonly ModuleInstance[]>>
+  /** The rail the person chose: marks alone, or marks and names. Width may show it narrower. */
+  railPresentation: RailPresentation
   /** The IDE panel's Files height in px, set by dragging the line above it. Unset, Files takes half. */
   ideFilesHeight?: number
   /**
@@ -132,6 +155,9 @@ type ShellState = {
   setIdeFilesOpen: (open: boolean) => void
   setOrganizeOpen: (key: string, open: boolean) => void
   setIdeFilesHeight: (height: number) => void
+  setNavigation: (composition: string, placed: readonly ModuleInstance[]) => void
+  restoreNavigation: (composition: string) => void
+  setRailPresentation: (presentation: RailPresentation) => void
   setProjectOrder: (order: readonly string[]) => void
   /** Puts the workbench somewhere, or closes it; a docked placement becomes the one a toggle reopens. */
   setWorkbench: (choice: PlacementChoice) => void
@@ -177,6 +203,8 @@ export const useShell = create<ShellState>()(
       explorerOpen: false,
       ideFilesOpen: true,
       organizeOpen: {},
+      navigation: {},
+      railPresentation: 'icons',
       projectOrder: [],
       workbench: undefined,
       workbenchAttachment: 'drawer',
@@ -215,6 +243,14 @@ export const useShell = create<ShellState>()(
       setOrganizeOpen: (key, open) =>
         set((s) => ({ organizeOpen: { ...s.organizeOpen, [key]: open } })),
       setIdeFilesHeight: (ideFilesHeight) => set({ ideFilesHeight }),
+      setNavigation: (composition, placed) =>
+        set((s) => ({ navigation: { ...s.navigation, [composition]: placed } })),
+      restoreNavigation: (composition) =>
+        set((s) => {
+          const { [composition]: _, ...rest } = s.navigation
+          return { navigation: rest }
+        }),
+      setRailPresentation: (railPresentation) => set({ railPresentation }),
       setProjectOrder: (projectOrder) => set({ projectOrder }),
       setWorkbench: (workbench) =>
         set(
@@ -319,8 +355,10 @@ export const useShell = create<ShellState>()(
       // default takes the new one, and a width the person dragged to is kept.
       // Version 9 was the cabinet spec's 210px navigation; version 10 opens at
       // 240px, where the owner's review on 2026-11-15 found 210 cut thread
-      // titles short.
-      version: 10,
+      // titles short. Version 11 (the adaptive sidebar) opens at 276px in a
+      // 220-420px range, keeps the person's module arrangements and rail
+      // presentation, and changes nothing else that was saved.
+      version: 11,
       partialize: ({
         projectId,
         layouts,
@@ -330,6 +368,8 @@ export const useShell = create<ShellState>()(
         explorerOpen,
         ideFilesOpen,
         organizeOpen,
+        navigation,
+        railPresentation,
         ideFilesHeight,
         projectOrder,
         workbench,
@@ -351,6 +391,8 @@ export const useShell = create<ShellState>()(
         explorerOpen,
         ideFilesOpen,
         organizeOpen,
+        navigation,
+        railPresentation,
         ideFilesHeight,
         projectOrder,
         workbench,
@@ -368,12 +410,8 @@ export const useShell = create<ShellState>()(
         const state = persisted as Partial<ShellState> | undefined
         const { ide, ...collapsed } = state?.panelCollapsed ?? {}
         const theia = { panelCollapsed: collapsed, ideFilesOpen: !ide }
-        const panelWidth =
-          state?.panelWidth !== undefined &&
-          OLD_PANEL_WIDTHS.includes(state.panelWidth)
-            ? PANEL_WIDTH.default
-            : state?.panelWidth
-        if (version >= 6 && version <= 9) return { ...state, panelWidth }
+        const panelWidth = migratePanelWidth(state?.panelWidth)
+        if (version >= 6 && version <= 10) return { ...state, panelWidth }
         if (version === 5) return { ...state, ...theia, panelWidth }
         if (version >= 2 && version <= 4) {
           const { filesShown: _, ...kept } = (state ?? {}) as ShellState
