@@ -156,7 +156,7 @@ describe('stage and commit act on what the host has saved', () => {
     const r = await rig()
     const editsBefore = r.docCalls.filter((c) => c === 'edit').length
     // A commit is held to a status the person has seen.
-    await r.port.perform(r.effect('scmStatus') as never, 'req-1')
+    await r.port.perform(r.effect('scmStatus', {}) as never, 'req-1')
     const answer = await r.port.perform(
       r.effect('scmCommit', {
         message: 'save it',
