@@ -19,6 +19,7 @@ import {
   moveFrameOp,
   placeCardOp,
   removeCardsOp,
+  resizeFrameOp,
   restyleEdgeOp,
 } from './canvas-ops'
 import { loadSpace, settleSpace, spaceKey } from './spaces'
@@ -367,4 +368,29 @@ test('a frame move is one mutation on the frame', async () => {
       rect: { x: 50, y: 0, w: 100, h: 80 },
     },
   ])
+})
+
+test('NP-CANVAS-04: dragging a frame carries its cards with it; resizing it leaves them where they are', () => {
+  const inside = { ...card('in', 20), group: 'g:1' }
+  const outside = card('out', 500)
+  const space: Theorem.Space = {
+    role: 'custom',
+    format: 1,
+    id: SP,
+    title: 'T',
+    groups: [{ id: 'g:1', rect: { x: 0, y: 0, w: 300, h: 200 } }],
+    placements: [inside, outside],
+  }
+  const moved = moveFrameOp('g:1', { x: 100, y: 50, w: 300, h: 200 }).edit(
+    space,
+  )
+  expect(moved.groups?.[0]?.rect).toEqual({ x: 100, y: 50, w: 300, h: 200 })
+  expect(moved.placements?.map((p) => [p.id, p.rect.x, p.rect.y])).toEqual([
+    ['in', 120, 50],
+    ['out', 500, 0],
+  ])
+  const resized = resizeFrameOp('g:1', { x: 0, y: 0, w: 600, h: 400 }).edit(
+    space,
+  )
+  expect(resized.placements).toEqual(space.placements)
 })
