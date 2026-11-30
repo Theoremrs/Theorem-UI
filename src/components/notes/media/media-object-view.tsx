@@ -188,10 +188,13 @@ export function MediaObjectView({
   path,
   client,
   body,
+  properties = true,
 }: {
   path: string
   client: WorkspaceClient
   body?: (documentId: string) => ReactNode
+  /** False where the host page already lists the object's properties. */
+  properties?: boolean
 }) {
   const queryClient = useQueryClient()
   const record = useMediaRecord(path).data
@@ -211,7 +214,7 @@ export function MediaObjectView({
   return (
     <article data-media-object={record.class} className="space-y-4">
       <MediaViewer record={record} client={client} pdf={pdf} reader={reader} />
-      <Properties record={record} />
+      {properties && <Properties record={record} />}
       <MediaAnalysis record={record} />
       <MediaBacklinks path={path} />
       <div ref={bodyRoot}>{bodyId && body?.(bodyId)}</div>

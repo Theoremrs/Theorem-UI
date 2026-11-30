@@ -481,6 +481,7 @@ function MediaBody({
       <MediaObjectView
         path={path}
         client={client}
+        properties={false}
         body={(id) => <DocumentBody documentId={id} toolsKey={toolsKey} />}
       />
     </Suspense>

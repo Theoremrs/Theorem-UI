@@ -137,6 +137,8 @@ test('NP-MEDIA-01, NP-MEDIA-04: a media class object opens as its media page, wi
     container.querySelector('[data-media-object="Weblink"]'),
   )
   await waitFor(() => media.querySelector('ul[aria-label="Backlinks"] a'))
+  // The page lists the object's properties itself, so the media view does not again.
+  expect(media.querySelector('[aria-label="Properties"]')).toBeNull()
 
   await click(
     await waitFor(() => media.querySelector('[role="tab"]:nth-child(2)')),
