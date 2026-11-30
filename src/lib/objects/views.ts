@@ -10,9 +10,74 @@ export type LibraryQuery = {
   /** Classes to keep, when narrowed; empty keeps all. */
   classes: string[]
   search: string
-  sort: 'updated' | 'created' | 'title'
+  /** `property` sorts by `orderBy`; `manual` keeps `order`, set by dragging. */
+  sort: 'updated' | 'created' | 'title' | 'property' | 'manual'
   /** `board` only where the class has one on (classes.ts boardField). */
-  layout: 'gallery' | 'list' | 'board'
+  layout: 'gallery' | 'list' | 'board' | 'table' | 'calendar'
+  /** NP-QUERY-01: the filter, as AND and OR groups. Absent means no filter. */
+  filter?: FilterGroup
+  /** NP-QUERY-02: rows grouped by one property. */
+  groupBy?: GroupBy
+  /** NP-QUERY-07: the property `sort: 'property'` orders by. */
+  orderBy?: { field: string; direction: 'asc' | 'desc' }
+  /** NP-QUERY-07: at most this many rows, after filter and sort. */
+  limit?: number
+  /** NP-QUERY-07: the properties shown, in order; absent means the class's own choice. */
+  visible?: string[]
+  /** NP-QUERY-09: column widths of the table, by property. */
+  widths?: Record<string, number>
+  /** NP-QUERY-09: object references in the order the person dragged them to. */
+  order?: string[]
+  /** NP-QUERY-09: the date property a calendar places rows on. */
+  dateField?: string
+  /** NP-TYPE-04: the classes this view is pinned to as a tab of their page. */
+  pinnedTo?: string[]
+  /** NP-QUERY-07: the first day of a week: 1 is Monday, 0 is Sunday. */
+  weekStart?: 0 | 1
+}
+
+/** NP-QUERY-01: how a property is compared. */
+export type FilterOperator =
+  | 'is'
+  | 'is_not'
+  | 'contains'
+  | 'not_contains'
+  | 'starts_with'
+  | 'gt'
+  | 'gte'
+  | 'lt'
+  | 'lte'
+  | 'in'
+  | 'empty'
+  | 'not_empty'
+  | 'is_true'
+  | 'is_false'
+
+/**
+ * One comparison. A date's `value` is a day (`2026-12-01`) or a relative
+ * value that is resolved when the view runs: `today`, `-7d`, `+2w`,
+ * `this-week` (see query.ts).
+ */
+export type FilterCondition = {
+  kind: 'condition'
+  field: string
+  op: FilterOperator
+  value?: unknown
+}
+
+export type FilterGroup = {
+  kind: 'group'
+  op: 'and' | 'or'
+  items: (FilterCondition | FilterGroup)[]
+}
+
+/** NP-QUERY-02: dates group by day, week or month; numbers by a width. */
+export type GroupStep = 'day' | 'week' | 'month' | 'year' | number
+export type GroupBy = {
+  field: string
+  step?: GroupStep
+  /** Group keys in the order the person put them; others follow. */
+  order?: string[]
 }
 
 export const defaultLibraryQuery = (scope: string): LibraryQuery => ({
@@ -25,8 +90,8 @@ export const defaultLibraryQuery = (scope: string): LibraryQuery => ({
 
 /** Where this browser keeps how each scope was last laid out and sorted. */
 const shapeKey = (scope: string) => `theorem.notes.shape.${scope}`
-const LAYOUTS = new Set(['gallery', 'list', 'board'])
-const SORTS = new Set(['updated', 'created', 'title'])
+const LAYOUTS = new Set(['gallery', 'list', 'board', 'table', 'calendar'])
+const SORTS = new Set(['updated', 'created', 'title', 'property', 'manual'])
 
 /**
  * A scope as this person last left it: its layout and sort come back after

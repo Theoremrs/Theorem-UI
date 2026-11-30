@@ -57,10 +57,12 @@ const SORTS: { value: LibraryQuery['sort']; label: string }[] = [
   { value: 'title', label: 'Title' },
 ]
 
-const compare: Record<
-  LibraryQuery['sort'],
-  (a: ObjectEntry, b: ObjectEntry) => number
-> = {
+/** The orders Theorem's owners sort by; property and manual order are applied here (views/query). */
+type OwnerSort = 'updated' | 'created' | 'title'
+const ownerSort = (sort: LibraryQuery['sort']): OwnerSort =>
+  sort === 'created' || sort === 'title' ? sort : 'updated'
+
+const compare: Record<OwnerSort, (a: ObjectEntry, b: ObjectEntry) => number> = {
   updated: (a, b) => (b.updated ?? -1) - (a.updated ?? -1),
   created: (a, b) => (b.created ?? -1) - (a.created ?? -1),
   title: (a, b) => a.title.localeCompare(b.title),
@@ -97,7 +99,10 @@ export function ObjectLibrary({ scope: initialScope }: { scope: string }) {
 
   // Each scope asks its owner, a page at a time.
   const { registry, model, kind, cls, collection, source, title, mark } =
-    useScope(query.scope, { search: query.search, sort: query.sort })
+    useScope(query.scope, {
+      search: query.search,
+      sort: ownerSort(query.sort),
+    })
   // A board is the class's own optional view; without it the layout falls back.
   const board = cls && !cls.native ? boardField(cls.type) : undefined
   const layout = query.layout === 'board' && !board ? 'gallery' : query.layout
@@ -127,7 +132,7 @@ export function ObjectLibrary({ scope: initialScope }: { scope: string }) {
       .sort(
         ordered || (collection && query.sort === 'updated')
           ? () => 0
-          : compare[query.sort],
+          : compare[ownerSort(query.sort)],
       )
   }, [scoped, query, collection, cls])
   // Theorem's total counts the scope and its search; a filter applied here

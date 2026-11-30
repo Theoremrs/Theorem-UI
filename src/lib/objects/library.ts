@@ -40,6 +40,9 @@ export type ObjectEntry = {
   /** Theorem's history position of the last change, for sorting. */
   updated?: number
   created?: number
+  /** Wall-clock times (ms), when the owner says them: what a relative date filter reads. */
+  updatedAt?: number
+  createdAt?: number
   /**
    * Who made it: a person, an agent encoding from memory, or not recorded.
    * A register record carries no author, so it says unknown.
@@ -87,6 +90,17 @@ export function useArtifactForms(summaries: Theorem.DocumentSummary[]) {
   })
 }
 
+/** A time the owner states, as ms: a number, or an ISO string (Documents v2 summaries gain `created_at` and `updated_at`). */
+export function stamp(value: unknown): number | undefined {
+  const ms =
+    typeof value === 'number'
+      ? value
+      : typeof value === 'string'
+        ? Date.parse(value)
+        : NaN
+  return Number.isFinite(ms) ? ms : undefined
+}
+
 export const documentEntry = (
   summary: Theorem.DocumentSummary,
   cls: ObjectClass,
@@ -97,6 +111,8 @@ export const documentEntry = (
   documentId: summary.documentId,
   updated: Number(summary.updatedPosition),
   created: Number(summary.createdPosition),
+  updatedAt: stamp((summary as { updatedAt?: unknown }).updatedAt),
+  createdAt: stamp((summary as { createdAt?: unknown }).createdAt),
   origin: summary.origin.kind === 'agent_encoded' ? 'encoded' : 'authored',
   actors: summary.actors,
   runs: [
