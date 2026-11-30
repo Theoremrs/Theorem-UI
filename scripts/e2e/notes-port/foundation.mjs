@@ -213,11 +213,11 @@ export default function foundation() {
     // Two tabs edit two blocks of the same note; both edits survive.
     const other = await t.context.newPage()
     await other.goto(`${UI}/notes/${encodeURIComponent(n.documentId)}`, { waitUntil: 'domcontentloaded' })
-    await other.locator('.ProseMirror').first().waitFor(READ)
+    await other.locator('.note-page .ProseMirror').first().waitFor(READ)
     await t.ui.editor().locator('p', { hasText: 'Second paragraph.' }).click()
     await t.page.keyboard.press('End')
     await t.page.keyboard.type(' alpha')
-    await other.locator('.ProseMirror p', { hasText: 'Third paragraph.' }).click()
+    await other.locator('.note-page .ProseMirror p', { hasText: 'Third paragraph.' }).click()
     await other.keyboard.press('End')
     await other.keyboard.type(' omega')
     const merged = await until(async () => {
@@ -245,7 +245,7 @@ export default function foundation() {
     // Second tab, concurrent edit on the same record body.
     const other = await t.context.newPage()
     await other.goto(t.page.url(), { waitUntil: 'domcontentloaded' })
-    const box = other.locator('.ProseMirror').first()
+    const box = other.locator('.note-page .ProseMirror').first()
     await box.waitFor(READ)
     await box.click()
     await other.keyboard.press('Control+End')
@@ -253,7 +253,7 @@ export default function foundation() {
     await t.ui.type(' first tab')
     await sleep(4000)
     await other.reload({ waitUntil: 'domcontentloaded' })
-    const text = await other.locator('.ProseMirror').first().innerText()
+    const text = await other.locator('.note-page .ProseMirror').first().innerText()
     t.expect('a concurrent edit from a second tab merges', text.includes('first tab') && text.includes('second tab'), text.slice(-80))
     await other.close()
   })
@@ -265,7 +265,7 @@ export default function foundation() {
     await t.ui.editor().waitFor(READ)
     const visible = await until(
       () => t.page.evaluate(() => {
-        const el = [...document.querySelectorAll('.ProseMirror p')].find((p) => p.textContent?.includes('The anchored block'))
+        const el = [...document.querySelectorAll('.note-page .ProseMirror p')].find((p) => p.textContent?.includes('The anchored block'))
         if (!el) return false
         const r = el.getBoundingClientRect()
         return r.top >= 0 && r.bottom <= window.innerHeight
@@ -348,7 +348,7 @@ export default function foundation() {
     await t.ui.openNote(a.documentId)
     await t.page.locator('a.note-link').first().scrollIntoViewIfNeeded()
     const scroller = () => t.page.evaluate(() => {
-      let el = document.querySelector('.ProseMirror')
+      let el = document.querySelector('.note-page .ProseMirror')
       while (el && el.scrollHeight <= el.clientHeight + 4) el = el.parentElement
       return el?.scrollTop ?? 0
     })
@@ -431,7 +431,7 @@ export default function foundation() {
     const recent = t.page.getByRole('region', { name: 'Recent' }).or(t.page.getByLabel('Recent')).first()
     t.expect('the Recent list shows the last opened note', await recent.getByText(`Recent 3 ${MARK}`).first().waitFor(READ).then(() => true, () => false))
     await t.ui.openNote(made[0].documentId)
-    await t.page.locator('.ProseMirror h2', { hasText: 'Part 0' }).click()
+    await t.page.locator('.note-page .ProseMirror h2', { hasText: 'Part 0' }).click()
     await t.page.keyboard.press(`${MOD}+Alt+B`).catch(() => undefined)
     await t.ui.tool('Bookmarks').click().catch(() => undefined)
     const mark = t.page.locator('[data-bookmark="heading"]').first()
@@ -439,7 +439,7 @@ export default function foundation() {
     await t.ui.openNote(made[1].documentId)
     await mark.click().catch(() => undefined)
     await sleep(1200)
-    t.expect('the bookmark opens the note at that heading', await t.page.locator('.ProseMirror h2', { hasText: 'Part 0' }).isVisible().catch(() => false))
+    t.expect('the bookmark opens the note at that heading', await t.page.locator('.note-page .ProseMirror h2', { hasText: 'Part 0' }).isVisible().catch(() => false))
   })
 
   define('NP-NAV-07', 'moving focus between two notes updates Outline, Backlinks and Graph', async (t) => {
@@ -519,7 +519,7 @@ export default function foundation() {
     const target = await t.note(`Sync target ${MARK}`, `# Sync target ${MARK}`)
     const second = await t.context.newPage()
     await second.goto(`${UI}/notes/${encodeURIComponent(target.documentId)}`, { waitUntil: 'domcontentloaded' })
-    await second.locator('.ProseMirror').first().waitFor(READ)
+    await second.locator('.note-page .ProseMirror').first().waitFor(READ)
     await second.getByRole('tab', { name: 'Backlinks' }).or(second.getByRole('button', { name: 'Backlinks' })).first().click().catch(() => undefined)
     const title = `Sync source ${MARK}`
     await t.ui.go('/notes')

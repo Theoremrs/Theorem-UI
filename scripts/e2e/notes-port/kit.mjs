@@ -257,7 +257,7 @@ export async function startSession() {
   }
 
   const ui = {
-    editor: () => page.locator('.ProseMirror').first(),
+    editor: () => page.locator('.note-page .ProseMirror').first(),
     notesNav: () => page.getByRole('navigation', { name: 'Notes' }),
     async go(path) {
       await page.goto(UI + path, { waitUntil: 'domcontentloaded', timeout: 120_000 })

@@ -65,7 +65,7 @@ export default function links() {
     const device = await t.browser.newContext({ storageState: await t.context.storageState(), viewport: { width: 1280, height: 900 } })
     const second = await device.newPage()
     await second.goto(`${UI}/notes/${encodeURIComponent(b.documentId)}`, { waitUntil: 'domcontentloaded' })
-    await second.locator('.ProseMirror').first().waitFor(READ)
+    await second.locator('.note-page .ProseMirror').first().waitFor(READ)
     await second.getByRole('tab', { name: 'Backlinks' }).or(second.getByRole('button', { name: 'Backlinks' })).first().click()
     const row = second.locator('[data-list="backlinks"]').getByText(`Back A ${MARK}`).first()
     t.expect("B's Backlinks lists A on a second device", await yes(row.waitFor(READ)))
@@ -134,7 +134,7 @@ export default function links() {
     const a = await t.note(`Frag A ${MARK}`, `# Frag A ${MARK}\n\n[[Frag B ${MARK}#Setup]]\n`)
     await t.ui.openNote(a.documentId)
     await t.page.locator('a.note-link').first().click()
-    t.expect('[[B#Setup]] opens B at "Setup"', await yes(t.page.locator('.ProseMirror h2', { hasText: 'Setup' }).first().waitFor(READ)))
+    t.expect('[[B#Setup]] opens B at "Setup"', await yes(t.page.locator('.note-page .ProseMirror h2', { hasText: 'Setup' }).first().waitFor(READ)))
     await t.files.write(b.path, `# Frag B ${MARK}\n\n## Install\n\nsteps\n`)
     const link = await until(async () => {
       const rows = (await t.files.links(a.path)).json?.links ?? []
@@ -399,7 +399,7 @@ export default function links() {
     for (const h of ['Tree A', 'Two', 'Three']) t.expect(`the tree has ${h}`, await yes(outline.getByText(h).first().waitFor(READ)))
     await outline.getByText('Three').first().click()
     await sleep(700)
-    t.expect('clicking jumps to the heading', await t.page.locator('.ProseMirror h3', { hasText: 'Three' }).isVisible())
+    t.expect('clicking jumps to the heading', await t.page.locator('.note-page .ProseMirror h3', { hasText: 'Three' }).isVisible())
     await t.ui.quickSwitch(b.title, `${MOD}+Enter`)
     await sleep(1500)
     t.expect('the pane follows focus to another note', await yes(outline.getByText('Other two').first().waitFor(READ)))
@@ -408,7 +408,7 @@ export default function links() {
   define('NP-BLOCK-08', 'a folded H2 is still folded after a reload in that pane', async (t) => {
     const n = await t.note(`Fold ${MARK}`, `# Fold ${MARK}\n\n## Folded section\n\nhidden words here\n\n## Next\n\nvisible\n`)
     await t.ui.openNote(n.documentId)
-    await t.page.locator('.ProseMirror h2', { hasText: 'Folded section' }).click()
+    await t.page.locator('.note-page .ProseMirror h2', { hasText: 'Folded section' }).click()
     await t.page.keyboard.press(`${MOD}+Alt+[`)
     await sleep(800)
     t.expect('the section folds', !(await t.page.getByText('hidden words here').isVisible()))
