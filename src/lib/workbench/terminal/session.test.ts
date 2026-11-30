@@ -426,6 +426,16 @@ describe('output and reconnect', () => {
     expect(r.session.state.offset).toBe(5)
   })
 
+  test('keys typed without waiting reach the host in typed order', async () => {
+    const r = rig()
+    await opened(r)
+    r.handlers.input = () => ({ accepted: true })
+    // No await between keys: each joins the send queue in the turn it was typed, with no hop before it.
+    const keys = ['l', 's', ' ', '-', 'a', '\n']
+    await Promise.all(keys.map((key) => r.session.input(key, 'human')))
+    expect(r.of('input').map((call) => call.bytes)).toEqual(keys)
+  })
+
   test('after a dropped connection it reattaches from the last applied offset and says so', async () => {
     const r = rig()
     await opened(r)

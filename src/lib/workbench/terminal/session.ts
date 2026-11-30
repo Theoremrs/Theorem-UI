@@ -235,8 +235,12 @@ interface Sent {
   epoch: number | undefined
   /** Set when the host itself reported the outcome unknown: the input is never sent again. */
   blocked?: string
-  /** A digest of what the id was first used for (kind, bytes, supplied claim); a repeat naming other input is refused. The keystrokes themselves are not kept. */
-  digest: string
+  /**
+   * What the id was first used for (kind and bytes), compared synchronously so an input takes no extra
+   * turn before it joins the typed order; a repeat naming other input is refused. The ledger already holds
+   * the bytes in `body` for a resend, so this keeps nothing new.
+   */
+  fingerprint: string
   /** The claim the caller supplied with the first use, as JSON, or none. */
   suppliedClaim: string | undefined
   /** The destination the caller chose, checked again at the moment of writing. */
@@ -251,17 +255,6 @@ interface Sent {
 export interface InputTarget {
   terminalId: string
   bindingEpoch?: number
-}
-
-/** A hex SHA-256 of `text`: enough to tell two inputs apart without keeping either. */
-async function digestOf(text: string): Promise<string> {
-  const sum = await crypto.subtle.digest(
-    'SHA-256',
-    new TextEncoder().encode(text),
-  )
-  return [...new Uint8Array(sum)]
-    .map((byte) => byte.toString(16).padStart(2, '0'))
-    .join('')
 }
 
 /** One terminal binding: its open, attach, input and end, as the host's contract defines them. */
@@ -287,7 +280,7 @@ export class TerminalSession {
   private readonly listeners = new Set<(event: TerminalEvent) => void>()
   private readonly stops: (() => void)[] = []
   private readonly ledger = new Map<string, Sent>()
-  /** The launch ids this session has sent, each with a digest of what it asked for. */
+  /** The launch ids this session has sent, each with the body it asked for. */
   private readonly launches = new Map<string, string>()
   /** The last input sent: the next waits for its answer, so keys reach the host in typed order. */
   private inputTail: Promise<unknown> = Promise.resolve()
@@ -519,7 +512,7 @@ export class TerminalSession {
     const moved = this.moved(options.target)
     if (moved) return moved
     const known = this.ledger.get(inputId)
-    const digest = await digestOf(JSON.stringify([kind, what]))
+    const fingerprint = JSON.stringify([kind, what])
     const suppliedClaim = options.claim
       ? JSON.stringify(options.claim)
       : undefined
@@ -527,7 +520,7 @@ export class TerminalSession {
       // The same id for other input is not a retry: refused here, and the first input is left as it was.
       // A repeat that names no claim is the same input: it resends the claim the first use carried.
       if (
-        known.digest !== digest ||
+        known.fingerprint !== fingerprint ||
         (suppliedClaim !== undefined && suppliedClaim !== known.suppliedClaim)
       ) {
         return this.answer<never>({
@@ -564,7 +557,7 @@ export class TerminalSession {
       claim,
       uncertain: false,
       epoch: this.current.bindingEpoch,
-      digest,
+      fingerprint,
       suppliedClaim,
       ...(options.target ? { target: options.target } : {}),
     })
