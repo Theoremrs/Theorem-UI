@@ -10,8 +10,8 @@
   ],
   "counts": {
     "total": 113,
-    "not_started": 31,
-    "partial": 81,
+    "not_started": 11,
+    "partial": 101,
     "done": 0,
     "deferred": 1
   },
@@ -177,7 +177,7 @@
       "id": "NP-MODEL-01",
       "phase": 1,
       "phase_name": "Note model",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [
         "D2"
       ],
@@ -188,11 +188,13 @@
       ],
       "parts": {
         "ui": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "ui-blocks"
           ],
-          "evidence": []
+          "evidence": [
+            "ui-blocks merge fcd7ed6b, 75d34d0e"
+          ]
         },
         "backend": {
           "status": "not_started",
@@ -274,7 +276,7 @@
       "id": "NP-NAV-05",
       "phase": 1,
       "phase_name": "Note model",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
       "check": "Arrange three panes on one machine, then open another: the same panes and page styles load. Save the arrangement as \"Writing\" and switch back to it",
       "lanes": [
@@ -283,11 +285,13 @@
       ],
       "parts": {
         "ui": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "ui-props"
           ],
-          "evidence": []
+          "evidence": [
+            "ui-props merge d5e66f88"
+          ]
         },
         "backend": {
           "status": "not_started",
@@ -403,7 +407,7 @@
       ],
       "parts": {
         "ui": {
-          "status": "partial",
+          "status": "done",
           "lanes": [
             "np-editor",
             "np-explore",
@@ -411,9 +415,9 @@
           ],
           "evidence": [
             "np-editor merge 13e56b84",
-            "np-explore merge 9d07ca98"
-          ],
-          "missing": "Outgoing list and unresolved rendering done; create-on-click with ui-blocks"
+            "np-explore merge 9d07ca98",
+            "ui-blocks merge fcd7ed6b, 75d34d0e"
+          ]
         },
         "backend": {
           "status": "not_started",
@@ -432,7 +436,7 @@
       "id": "NP-LINK-05",
       "phase": 2,
       "phase_name": "Links and index",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [
         "D6"
       ],
@@ -443,11 +447,13 @@
       ],
       "parts": {
         "ui": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "ui-props"
           ],
-          "evidence": []
+          "evidence": [
+            "ui-props merge d5e66f88"
+          ]
         },
         "backend": {
           "status": "not_started",
@@ -480,7 +486,8 @@
             "np-explore"
           ],
           "evidence": [
-            "np-explore merge 9d07ca98"
+            "np-explore merge 9d07ca98",
+            "Mentions tab in the tools group 0398e530"
           ]
         },
         "backend": {
@@ -627,7 +634,7 @@
       "id": "NP-LINK-07",
       "phase": 3,
       "phase_name": "Blocks and transclusion",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
       "check": "[[B#Setup]] opens B at \"Setup\"; after the heading is renamed, Outgoing marks the link as broken",
       "lanes": [
@@ -636,11 +643,13 @@
       ],
       "parts": {
         "ui": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "ui-blocks"
           ],
-          "evidence": []
+          "evidence": [
+            "ui-blocks merge fcd7ed6b, 75d34d0e"
+          ]
         },
         "backend": {
           "status": "not_started",
@@ -659,7 +668,7 @@
       "id": "NP-BLOCK-01",
       "phase": 3,
       "phase_name": "Blocks and transclusion",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
       "check": "((setup st lists the block, and inserting it writes [[B#^k3x9]]; only that block of B gains ^k3x9",
       "lanes": [
@@ -667,11 +676,13 @@
       ],
       "parts": {
         "ui": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "ui-blocks"
           ],
-          "evidence": []
+          "evidence": [
+            "ui-blocks merge fcd7ed6b, 75d34d0e"
+          ]
         },
         "live": {
           "status": "not_started",
@@ -683,7 +694,7 @@
       "id": "NP-BLOCK-02",
       "phase": 3,
       "phase_name": "Blocks and transclusion",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
       "check": "Embed B's \"Setup\" block in A and edit it there: B shows the edit after reload",
       "lanes": [
@@ -692,11 +703,13 @@
       ],
       "parts": {
         "ui": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "ui-blocks"
           ],
-          "evidence": []
+          "evidence": [
+            "ui-blocks merge fcd7ed6b, 75d34d0e"
+          ]
         },
         "backend": {
           "status": "not_started",
@@ -715,7 +728,7 @@
       "id": "NP-BLOCK-03",
       "phase": 3,
       "phase_name": "Blocks and transclusion",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
       "check": "Two notes reference a block: the source shows \"2\", and pressing it lists both",
       "lanes": [
@@ -723,11 +736,13 @@
       ],
       "parts": {
         "ui": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "ui-blocks"
           ],
-          "evidence": []
+          "evidence": [
+            "ui-blocks merge fcd7ed6b, 75d34d0e"
+          ]
         },
         "live": {
           "status": "not_started",
@@ -739,7 +754,7 @@
       "id": "NP-BLOCK-04",
       "phase": 3,
       "phase_name": "Blocks and transclusion",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
       "check": "Switch a link block from card to embed and reload: it is still an embed. A new link to a class whose default is wide card renders wide",
       "lanes": [
@@ -747,11 +762,13 @@
       ],
       "parts": {
         "ui": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "ui-blocks"
           ],
-          "evidence": []
+          "evidence": [
+            "ui-blocks merge fcd7ed6b, 75d34d0e"
+          ]
         },
         "live": {
           "status": "not_started",
@@ -763,7 +780,7 @@
       "id": "NP-BLOCK-05",
       "phase": 3,
       "phase_name": "Blocks and transclusion",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
       "check": "Select three blocks and choose \"Turn into Page\": the new page holds them, the source holds a link in their place, and both writes land together",
       "lanes": [
@@ -772,11 +789,13 @@
       ],
       "parts": {
         "ui": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "ui-blocks"
           ],
-          "evidence": []
+          "evidence": [
+            "ui-blocks merge fcd7ed6b, 75d34d0e"
+          ]
         },
         "backend": {
           "status": "not_started",
@@ -933,7 +952,7 @@
       "id": "NP-LINK-11",
       "phase": 4,
       "phase_name": "Properties, types, tags",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
       "check": "Set Project.members to Rosa: Rosa.projects lists the project with no second write, and removing it on either side removes both",
       "lanes": [
@@ -942,11 +961,13 @@
       ],
       "parts": {
         "ui": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "ui-props"
           ],
-          "evidence": []
+          "evidence": [
+            "ui-props merge d5e66f88"
+          ]
         },
         "backend": {
           "status": "not_started",
@@ -965,7 +986,7 @@
       "id": "NP-PROP-01",
       "phase": 4,
       "phase_name": "Properties, types, tags",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [
         "D7"
       ],
@@ -976,11 +997,13 @@
       ],
       "parts": {
         "ui": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "ui-props"
           ],
-          "evidence": []
+          "evidence": [
+            "ui-props merge d5e66f88"
+          ]
         },
         "backend": {
           "status": "not_started",
@@ -999,7 +1022,7 @@
       "id": "NP-PROP-02",
       "phase": 4,
       "phase_name": "Properties, types, tags",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
       "check": "Change a property in tab 1 while typing in tab 2: both changes survive",
       "lanes": [
@@ -1007,11 +1030,13 @@
       ],
       "parts": {
         "ui": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "ui-props"
           ],
-          "evidence": []
+          "evidence": [
+            "ui-props merge d5e66f88"
+          ]
         },
         "live": {
           "status": "not_started",
@@ -1023,7 +1048,7 @@
       "id": "NP-PROP-03",
       "phase": 4,
       "phase_name": "Properties, types, tags",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
       "check": "Rename status to state across 12 notes from a preview; Undo restores all 12",
       "lanes": [
@@ -1032,11 +1057,13 @@
       ],
       "parts": {
         "ui": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "ui-props"
           ],
-          "evidence": []
+          "evidence": [
+            "ui-props merge d5e66f88"
+          ]
         },
         "backend": {
           "status": "not_started",
@@ -1081,7 +1108,7 @@
       "id": "NP-TYPE-01",
       "phase": 4,
       "phase_name": "Properties, types, tags",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
       "check": "Change a Page into a Book, mapping \"author\": the id and backlinks stay, and the unmapped values show under Previous fields",
       "lanes": [
@@ -1090,11 +1117,13 @@
       ],
       "parts": {
         "ui": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "ui-props"
           ],
-          "evidence": []
+          "evidence": [
+            "ui-props merge d5e66f88"
+          ]
         },
         "backend": {
           "status": "not_started",
@@ -1113,7 +1142,7 @@
       "id": "NP-TYPE-02",
       "phase": 4,
       "phase_name": "Properties, types, tags",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
       "check": "Merge \"Bob\" into \"Robert\": notes that linked Bob now link Robert, and Bob is in the Trash",
       "lanes": [
@@ -1122,11 +1151,13 @@
       ],
       "parts": {
         "ui": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "ui-props"
           ],
-          "evidence": []
+          "evidence": [
+            "ui-props merge d5e66f88"
+          ]
         },
         "backend": {
           "status": "not_started",
@@ -1197,7 +1228,7 @@
       "id": "NP-TYPE-05",
       "phase": 4,
       "phase_name": "Properties, types, tags",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [
         "D19"
       ],
@@ -1207,11 +1238,14 @@
       ],
       "parts": {
         "ui": {
-          "status": "not_started",
+          "status": "partial",
           "lanes": [
             "owner-render"
           ],
-          "evidence": []
+          "evidence": [
+            "ui-layouts merge 54f3421b; class-editor controls kept beside linkView fcd7ed6b; page-layouts.test.tsx"
+          ],
+          "missing": "the four layouts are built as settings with tests; the owner's pick from renders in each theme (D19) is not made"
         },
         "live": {
           "status": "not_started",
@@ -1233,7 +1267,7 @@
       ],
       "parts": {
         "ui": {
-          "status": "partial",
+          "status": "done",
           "lanes": [
             "np-views",
             "ui-props",
@@ -1241,9 +1275,9 @@
           ],
           "evidence": [
             "np-views merge 99ee19cc",
+            "ui-props merge d5e66f88",
             "ui-queries merge b91b57f0, 770316fd"
-          ],
-          "missing": "add tag, add to collection and change type tested (ui-queries); sidebar multi-select with ui-props"
+          ]
         },
         "live": {
           "status": "not_started",
@@ -1271,7 +1305,7 @@
           "evidence": [
             "np-editor merge 13e56b84"
           ],
-          "missing": "editor tag syntax and # suggestions done; tags system field on every class not started"
+          "missing": "editor tag syntax and # suggestions done; the tags system field on every class is be-classes' and not built"
         },
         "backend": {
           "status": "not_started",
@@ -1290,7 +1324,7 @@
       "id": "NP-TAG-02",
       "phase": 4,
       "phase_name": "Properties, types, tags",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [
         "D8"
       ],
@@ -1300,11 +1334,13 @@
       ],
       "parts": {
         "ui": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "ui-props"
           ],
-          "evidence": []
+          "evidence": [
+            "ui-props merge d5e66f88"
+          ]
         },
         "live": {
           "status": "not_started",
@@ -1316,7 +1352,7 @@
       "id": "NP-TAG-03",
       "phase": 4,
       "phase_name": "Properties, types, tags",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
       "check": "Renaming #ml to #machine-learning rewrites all 20 notes; merging #ai into #ml unions them; deleting a tag strips it",
       "lanes": [
@@ -1325,11 +1361,13 @@
       ],
       "parts": {
         "ui": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "ui-props"
           ],
-          "evidence": []
+          "evidence": [
+            "ui-props merge d5e66f88"
+          ]
         },
         "backend": {
           "status": "not_started",
@@ -1411,14 +1449,14 @@
       ],
       "parts": {
         "ui": {
-          "status": "partial",
+          "status": "done",
           "lanes": [
             "ui-queries"
           ],
           "evidence": [
-            "ui-queries merge b91b57f0, 770316fd"
-          ],
-          "missing": "Query objects and saved views done; query block not registered at app start (ui-fixes) or offered in the editor picker (QueryPickerHost, after ui-blocks)"
+            "ui-queries merge b91b57f0, 770316fd",
+            "QueryPickerHost mounted once in signed-in-chat 54ca79b0; registerQueryBlock at app start (ui-fixes 13)"
+          ]
         },
         "backend": {
           "status": "not_started",
@@ -1514,14 +1552,14 @@
       ],
       "parts": {
         "ui": {
-          "status": "partial",
+          "status": "done",
           "lanes": [
             "ui-queries"
           ],
           "evidence": [
-            "ui-queries merge b91b57f0, 770316fd"
-          ],
-          "missing": "this-object variable done in the engine; HostObjectContext not yet around a note body (after ui-blocks)"
+            "ui-queries merge b91b57f0, 770316fd",
+            "HostObjectContext around note and object bodies 54ca79b0; note-editor-lanes.test.tsx"
+          ]
         },
         "backend": {
           "status": "not_started",
@@ -1755,7 +1793,8 @@
             "np-nav"
           ],
           "evidence": [
-            "np-nav merge 78554f10"
+            "np-nav merge 78554f10",
+            "cleared search drops stale note hits cc27ad0f"
           ]
         },
         "live": {
@@ -1841,7 +1880,8 @@
             "np-nav"
           ],
           "evidence": [
-            "np-nav merge 78554f10"
+            "np-nav merge 78554f10",
+            "Mod+Alt+Shift+click window with noopener cc27ad0f"
           ]
         },
         "live": {
@@ -1934,7 +1974,7 @@
       "id": "NP-NAV-06",
       "phase": 6,
       "phase_name": "Search and navigation",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
       "check": "Recent shows the last ten items opened on any device, and a bookmarked heading opens at that heading",
       "lanes": [
@@ -1942,11 +1982,13 @@
       ],
       "parts": {
         "ui": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "ui-props"
           ],
-          "evidence": []
+          "evidence": [
+            "ui-props merge d5e66f88"
+          ]
         },
         "live": {
           "status": "not_started",
@@ -2283,14 +2325,14 @@
       ],
       "parts": {
         "ui": {
-          "status": "partial",
+          "status": "done",
           "lanes": [
             "ui-tasks"
           ],
           "evidence": [
-            "ui-tasks merge c350540d, f44320cf"
-          ],
-          "missing": "task list UI done; tasks as a query source with ui-fixes"
+            "ui-tasks merge c350540d, f44320cf",
+            "query blocks accept from: tasks (ui-fixes 12)"
+          ]
         },
         "backend": {
           "status": "not_started",
@@ -2387,14 +2429,14 @@
       ],
       "parts": {
         "ui": {
-          "status": "partial",
+          "status": "done",
           "lanes": [
             "ui-tasks"
           ],
           "evidence": [
-            "ui-tasks merge c350540d, f44320cf"
-          ],
-          "missing": "daily-note and context tasks done; taskLivePlugin not mounted in note-editor.tsx (after ui-blocks)"
+            "ui-tasks merge c350540d, f44320cf",
+            "taskLivePlugin mounted 54ca79b0; note-editor-lanes.test.tsx"
+          ]
         },
         "live": {
           "status": "not_started",
@@ -2485,14 +2527,14 @@
       ],
       "parts": {
         "ui": {
-          "status": "partial",
+          "status": "done",
           "lanes": [
             "ui-media"
           ],
           "evidence": [
-            "ui-media merge 9b422501"
-          ],
-          "missing": "media objects done; ![[media]] embeds render MediaViewer with ui-blocks"
+            "ui-media merge 9b422501",
+            "ui-blocks MediaViewer embeds; resize through pointer capture ec7fa56a"
+          ]
         },
         "backend": {
           "status": "not_started",
@@ -2519,14 +2561,14 @@
       ],
       "parts": {
         "ui": {
-          "status": "partial",
+          "status": "done",
           "lanes": [
             "ui-media"
           ],
           "evidence": [
-            "ui-media merge 9b422501"
-          ],
-          "missing": "highlight blocks done; highlightBlockPlugin not mounted in note-editor.tsx (after ui-blocks)"
+            "ui-media merge 9b422501",
+            "highlightBlockPlugin mounted 54ca79b0; note-editor-lanes.test.tsx"
+          ]
         },
         "live": {
           "status": "not_started",
@@ -2547,14 +2589,14 @@
       ],
       "parts": {
         "ui": {
-          "status": "partial",
+          "status": "done",
           "lanes": [
             "ui-media"
           ],
           "evidence": [
-            "ui-media merge 9b422501"
-          ],
-          "missing": "weblinks and reader text done; mediaPastePlugin and UrlChoice not mounted in note-editor.tsx (after ui-blocks)"
+            "ui-media merge 9b422501",
+            "mediaPastePlugin and UrlChoice mounted 54ca79b0"
+          ]
         },
         "backend": {
           "status": "not_started",
@@ -2581,14 +2623,14 @@
       ],
       "parts": {
         "ui": {
-          "status": "partial",
+          "status": "done",
           "lanes": [
             "ui-media"
           ],
           "evidence": [
-            "ui-media merge 9b422501"
-          ],
-          "missing": "web highlights done; highlightBlockPlugin not mounted in note-editor.tsx (after ui-blocks)"
+            "ui-media merge 9b422501",
+            "highlightBlockPlugin mounted 54ca79b0"
+          ]
         },
         "live": {
           "status": "not_started",
@@ -2668,7 +2710,7 @@
       "id": "NP-CANVAS-02",
       "phase": 10,
       "phase_name": "Canvas",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
       "check": "Edit a note's card on the board: the note shows the edit",
       "lanes": [
@@ -2676,11 +2718,13 @@
       ],
       "parts": {
         "ui": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "ui-blocks"
           ],
-          "evidence": []
+          "evidence": [
+            "ui-blocks merge fcd7ed6b, 75d34d0e"
+          ]
         },
         "live": {
           "status": "not_started",
@@ -2906,7 +2950,7 @@
           ],
           "evidence": [
             "np-io merge d3443971, e420a6e7",
-            "Files-path export 0b56fe7e"
+            "Files-path export 0b56fe7e; sidebar Export all and Export selected d8a37878"
           ]
         },
         "backend": {
@@ -3097,14 +3141,14 @@
       ],
       "parts": {
         "ui": {
-          "status": "partial",
+          "status": "done",
           "lanes": [
             "ui-ai"
           ],
           "evidence": [
-            "ui-ai merge 1a718b8d"
-          ],
-          "missing": "agent edit marks with Undo and Review done; agentEdits plugin and useSyncAgentEdits not mounted in note-editor.tsx (after ui-blocks)"
+            "ui-ai merge 1a718b8d",
+            "agentEdits and useSyncAgentEdits mounted in note-editor.tsx 54ca79b0, 4657eca3; note-editor-lanes.test.tsx"
+          ]
         },
         "backend": {
           "status": "not_started",
@@ -3388,6 +3432,11 @@
     "NP-TMPL-02: expansion is server-side at creation; ui-tasks told not to expand in the UI.",
     "NP-SYNC-03 had no lane: deferred by D14.",
     "2026-11-30: wave-2 editor plugins (agent edits, highlight blocks, media paste, query block, live tasks) were built but not mounted in note-editor.tsx, which ui-blocks owns; mounting is an integration step after ui-blocks.",
-    "2026-11-30: review findings on merged code went to a new lane ui-fixes (public page sandbox, hotkey clashes, peek fragment, cache keys, import refresh, share PATCH, tasks query source)."
+    "2026-11-30: review findings on merged code went to a new lane ui-fixes (public page sandbox, hotkey clashes, peek fragment, cache keys, import refresh, share PATCH, tasks query source).",
+    "2026-11-30: ui-fixes could not touch note-embed.tsx or notes-tool-defaults.tsx; the ResizableImage listener cleanup (ec7fa56a) and the Mentions tab (0398e530) were done at integration.",
+    "2026-11-30: the sidebar's Export selected first depended on the class registry's Page class and showed nothing without it; it reads the library now (d8a37878).",
+    "2026-11-30: resolve.ts keeps its private entries cache. Moving it onto useNotePaths needs the path index passed to the link API through context, since the link API is not a hook and there is no global QueryClient; recorded as a follow-up.",
+    "2026-11-30: NP-TYPE-05 is built as four layout settings; per D19 the owner picks from renders in each theme, so the UI half stays partial until then.",
+    "2026-11-30: NP-BLOCK-05's two-document write needs POST /api/documents/v2/transactions in ui-blocks' moveBlocks shape; that backend half belongs to be-model."
   ]
 }
