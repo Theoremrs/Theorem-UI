@@ -6,26 +6,39 @@
 //! row is) and a `query` (how and when it was read), so `theorem open` acts on identity, never on a
 //! label. Writes return the owner's outcome as a record; a lost write is `uncertain` and the same
 //! `--request-id` must be used to resend it.
+//!
+//! Two commands make the bridge general-purpose rather than a fixed command set. `theorem invoke`
+//! sends any operation the host lists through the canonical envelope, classifying its effect from
+//! the descriptor the host declared and never from the operation's name. `theorem adapters` prints
+//! a Nu module with one first-class command per listed operation, each dispatching through
+//! `theorem invoke`, so a newly registered capability needs a regenerated module and no plugin
+//! change. See `nushell/README.md` for what both preserve and what they do not claim.
+//!
 
+pub mod adapters;
 mod http;
 mod values;
 
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use nu_plugin::{EngineInterface, EvaluatedCall, Plugin, PluginCommand, SimplePluginCommand};
 use nu_protocol::{Category, LabeledError, Record, Signature, Span, SyntaxShape, Type, Value};
 use serde_json::json;
-use theorem_bridge::catalog::{Availability, Capabilities, Family, SWEEP_OPERATION};
+use theorem_bridge::catalog::{self, Availability, Capabilities, Family, SWEEP_OPERATION};
 use theorem_bridge::context::{CONTEXT_VARIABLE, Context, ContextError};
 use theorem_bridge::exact::Exact;
 use theorem_bridge::freshness::{self, Snapshot, Stamp};
-use theorem_bridge::outcome::{Effect, Outcome, accepted_if_running, interpret};
+use theorem_bridge::outcome::{
+    Effect, Outcome, Reply, accepted_if_running, accepted_with_handle, interpret,
+};
 use theorem_bridge::sweep;
-use theorem_bridge::transport::Transport;
+use theorem_bridge::transport::{Admission, KeyBook, Transport};
 
 pub use http::HttpTransport;
+
+/// The plugin's own version, recorded in a generated module so a saved file says what made it.
+pub const PLUGIN_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 type SharedTransport = Arc<dyn Transport + Send + Sync>;
 
@@ -40,10 +53,12 @@ enum Connector {
 /// The plugin.
 pub struct TheoremPlugin {
     connector: Connector,
-    /// Which request each sweep idempotency key was first used with, for as long as this plugin
-    /// process lives. It catches a reused key before anything is sent; the owner, which sees the
-    /// request digest, is the authority across processes.
-    sweep_keys: Mutex<HashMap<String, String>>,
+    /// Which request each idempotency key was first used with, for as long as this plugin process
+    /// lives. Every keyed dispatch shares it, so a key handed to one operation cannot silently
+    /// become a second request on another. It catches a reused key before anything is sent; the
+    /// owner, which sees the request, is the authority across processes, and this cache manufactures
+    /// no durable dispatch guarantee (SDK §6.3).
+    keys: Mutex<KeyBook>,
 }
 
 impl TheoremPlugin {
@@ -52,7 +67,7 @@ impl TheoremPlugin {
     pub fn from_environment() -> Self {
         Self {
             connector: Connector::Environment,
-            sweep_keys: Mutex::new(HashMap::new()),
+            keys: Mutex::new(KeyBook::default()),
         }
     }
 
@@ -61,7 +76,7 @@ impl TheoremPlugin {
     pub fn with_transport(transport: SharedTransport) -> Self {
         Self {
             connector: Connector::Fixed(transport),
-            sweep_keys: Mutex::new(HashMap::new()),
+            keys: Mutex::new(KeyBook::default()),
         }
     }
 
@@ -107,6 +122,8 @@ impl Plugin for TheoremPlugin {
 enum Kind {
     Status,
     CapabilitySearch,
+    Invoke,
+    Adapters,
     RunsList,
     RunsShow,
     RunsStart,
@@ -122,9 +139,11 @@ enum Kind {
 }
 
 impl Kind {
-    const ALL: [Self; 14] = [
+    const ALL: [Self; 16] = [
         Self::Status,
         Self::CapabilitySearch,
+        Self::Invoke,
+        Self::Adapters,
         Self::RunsList,
         Self::RunsShow,
         Self::RunsStart,
@@ -150,9 +169,13 @@ impl Kind {
             Self::AgentsList => Some(Family::AgentsList),
             Self::SimulationRuns => Some(Family::SimulationRuns),
             Self::SimulationSweep => Some(Family::SimulationSweep),
-            Self::Status | Self::CapabilitySearch | Self::Open | Self::Snapshot | Self::Refresh => {
-                None
-            }
+            Self::Status
+            | Self::CapabilitySearch
+            | Self::Invoke
+            | Self::Adapters
+            | Self::Open
+            | Self::Snapshot
+            | Self::Refresh => None,
         }
     }
 
@@ -162,6 +185,8 @@ impl Kind {
             None => match self {
                 Self::Status => "theorem status",
                 Self::CapabilitySearch => "theorem capability search",
+                Self::Invoke => "theorem invoke",
+                Self::Adapters => "theorem adapters",
                 Self::Refresh => "theorem refresh",
                 Self::Snapshot => "theorem snapshot",
                 _ => "theorem open",
@@ -176,6 +201,12 @@ impl Kind {
             }
             Self::CapabilitySearch => {
                 "The operations the workspace host lists, with whether each can be sent now"
+            }
+            Self::Invoke => {
+                "Send any operation the host lists, through the canonical envelope, with its declared effect"
+            }
+            Self::Adapters => {
+                "Generate a Nu module of first-class commands, one per operation the host lists"
             }
             Self::RunsList => {
                 "The runs the workspace's run owner holds (a snapshot; filtering the table in Nu is local to it)"
@@ -221,7 +252,13 @@ impl Kind {
             )
         };
         match self {
-            Self::Status => base.input_output_type(Type::Nothing, Type::record()),
+            Self::Status => base
+                .switch(
+                    "explain",
+                    "Also say what authority this shell sends: the admitted context's redacted face, and the headers it sets",
+                    None,
+                )
+                .input_output_type(Type::Nothing, Type::record()),
             Self::CapabilitySearch => base
                 .optional(
                     "term",
@@ -229,6 +266,32 @@ impl Kind {
                     "Only operations whose name contains this",
                 )
                 .input_output_type(Type::Nothing, Type::table()),
+            Self::Invoke => base
+                .required("operation", SyntaxShape::String, "The host's operation word, such as `run.list`")
+                .optional(
+                    "arguments",
+                    SyntaxShape::Any,
+                    "The input record, exactly as the owner's declared schema names its fields; \
+                     `{}` for none. Omit it to pipe one record in.",
+                )
+                .named(
+                    "request-id",
+                    SyntaxShape::String,
+                    "Idempotency key; resend an uncertain write with the same one",
+                    None,
+                )
+                .input_output_types(vec![
+                    (Type::Nothing, Type::record()),
+                    (Type::record(), Type::record()),
+                ]),
+            Self::Adapters => base
+                .named(
+                    "operation",
+                    SyntaxShape::String,
+                    "Only operations whose name contains this",
+                    None,
+                )
+                .input_output_type(Type::Nothing, Type::String),
             Self::RunsList | Self::AppsList | Self::AgentsList | Self::SimulationRuns => {
                 base.input_output_type(Type::Nothing, Type::table())
             }
@@ -342,15 +405,19 @@ impl SimplePluginCommand for Command {
         let span = call.head;
         let transport = match plugin.connect(engine) {
             Ok(t) => t,
-            Err(e) if self.0 == Kind::Status => return Ok(status_without_context(&e, span)),
+            Err(e) if self.0 == Kind::Status => {
+                return Ok(status_without_context(&e, span, call.has_flag("explain")?));
+            }
             Err(e) => return Err(refusal(e.code(), &e.to_string(), span)),
         };
         let session = Session::connect(transport, span)?;
         match self.0 {
-            Kind::Status => Ok(session.status()),
+            Kind::Status => Ok(session.status(call.has_flag("explain")?)),
             Kind::CapabilitySearch => {
                 Ok(session.capability_search(call.opt::<String>(0)?.as_deref()))
             }
+            Kind::Invoke => session.invoke(call, input, &plugin.keys),
+            Kind::Adapters => session.adapters(call.get_flag::<String>("operation")?.as_deref()),
             Kind::Open => session.reopen(input),
             Kind::Snapshot => session.snapshot(input),
             Kind::Refresh => session.refresh(input, call.has_flag("resync")?),
@@ -365,10 +432,10 @@ impl SimplePluginCommand for Command {
                         let handle = session.run_handle(call.opt::<String>(0)?, input)?;
                         session.runs_show(&handle)
                     }
-                    Kind::RunsStart => session.runs_start(call),
-                    Kind::RunsStop => session.runs_stop(call, input),
+                    Kind::RunsStart => session.runs_start(call, &plugin.keys),
+                    Kind::RunsStop => session.runs_stop(call, input, &plugin.keys),
                     Kind::IdeDiagnostics => session.diagnostics(call),
-                    Kind::SimulationSweep => session.sweep(call, &plugin.sweep_keys),
+                    Kind::SimulationSweep => session.sweep(call, &plugin.keys),
                     _ => unreachable!("families with no host operation are refused by `require`"),
                 }
             }
@@ -418,6 +485,7 @@ const MAX_RESIDENT_OUTPUT: usize = 1024 * 1024;
 struct Session {
     transport: SharedTransport,
     host: String,
+    admission: Admission,
     capabilities: Capabilities,
     read_at_ms: u64,
     span: Span,
@@ -426,6 +494,7 @@ struct Session {
 impl Session {
     fn connect(transport: SharedTransport, span: Span) -> Result<Self, LabeledError> {
         let read_at_ms = now_ms();
+        let admission = transport.admission();
         let body = match interpret(transport.capabilities(), Effect::Read) {
             Outcome::Completed(value) => value
                 .to_json()
@@ -434,8 +503,24 @@ impl Session {
         };
         let capabilities = Capabilities::from_json(&body)
             .map_err(|e| refusal("capabilities_unreadable", &e.to_string(), span))?;
+        // The context, not the listing, decides which workspace this shell may act in. A host that
+        // answers for another workspace than the one it admitted is refused before anything else is
+        // read, so no row, ref or receipt is ever built from someone else's workspace.
+        if let Some(admitted) = admission.workspace()
+            && admitted != capabilities.workspace_id
+        {
+            return Err(refusal(
+                "context_workspace_mismatch",
+                &format!(
+                    "The admitted context binds workspace {admitted}, but the listing it fetched describes workspace {}; nothing was sent beyond the listing",
+                    capabilities.workspace_id
+                ),
+                span,
+            ));
+        }
         Ok(Self {
             host: transport.host(),
+            admission,
             transport,
             capabilities,
             read_at_ms,
@@ -521,7 +606,7 @@ impl Session {
         )
     }
 
-    fn status(&self) -> Value {
+    fn status(&self, explain: bool) -> Value {
         let s = self.span;
         let families = Family::ALL
             .iter()
@@ -555,19 +640,59 @@ impl Session {
                 )
             })
             .collect();
-        record(
-            s,
-            [
-                ("context", Value::string("admitted", s)),
-                ("reason", Value::nothing(s)),
-                ("host_version", Value::string(&self.capabilities.version, s)),
-                (
-                    "query",
-                    self.query(&request_id(), "capabilities", "snapshot"),
-                ),
-                ("families", Value::list(families, s)),
-            ],
-        )
+        let mut row = Record::new();
+        row.push("context", Value::string("admitted", s));
+        row.push("reason", Value::nothing(s));
+        row.push("host_version", Value::string(&self.capabilities.version, s));
+        row.push(
+            "query",
+            self.query(&request_id(), "capabilities", "snapshot"),
+        );
+        row.push("families", Value::list(families, s));
+        if explain {
+            row.push("admission", self.admission_record(s));
+        }
+        Value::record(row, s)
+    }
+
+    /// What this shell sends as authority, with nothing a credential can sit in. The bearer is
+    /// named as withheld; [`Transport::sends`] supplies header names and placeholders only.
+    fn admission_record(&self, s: Span) -> Value {
+        match &self.admission {
+            Admission::Admitted { context } => record(
+                s,
+                [
+                    ("admitted", Value::bool(true, s)),
+                    ("why", Value::nothing(s)),
+                    ("schema", Value::string(&context.schema, s)),
+                    ("host", Value::string(&context.host, s)),
+                    ("workspace", Value::string(&context.workspace_id, s)),
+                    ("epoch", Value::string(&context.epoch, s)),
+                    ("expires_at_ms", int(context.expires_at_ms, s)),
+                    (
+                        "remaining_ms",
+                        int(context.expires_at_ms.saturating_sub(self.read_at_ms), s),
+                    ),
+                    ("bearer", Value::string("<withheld>", s)),
+                    ("sends", strings(&self.transport.sends(), s)),
+                ],
+            ),
+            Admission::NoContext { why } => record(
+                s,
+                [
+                    ("admitted", Value::bool(false, s)),
+                    ("why", Value::string(why, s)),
+                    ("schema", Value::nothing(s)),
+                    ("host", Value::string(self.transport.host(), s)),
+                    ("workspace", Value::nothing(s)),
+                    ("epoch", Value::nothing(s)),
+                    ("expires_at_ms", Value::nothing(s)),
+                    ("remaining_ms", Value::nothing(s)),
+                    ("bearer", Value::string("<none>", s)),
+                    ("sends", strings(&self.transport.sends(), s)),
+                ],
+            ),
+        }
     }
 
     fn capability_search(&self, term: Option<&str>) -> Value {
@@ -592,6 +717,24 @@ impl Session {
                         ("ready", Value::bool(e.ready, s)),
                         ("available", Value::bool(available, s)),
                         ("reason", reason),
+                        // What the host declared the operation does, and which rule decided. An
+                        // agent reads these before dispatching: discovery alone never dispatches,
+                        // and a name is not evidence of an effect (SDK §6.1).
+                        (
+                            "effect",
+                            Value::string(self.capabilities.effect_class(&e.operation).word(), s),
+                        ),
+                        (
+                            "effect_source",
+                            Value::string(self.capabilities.effect_source(&e.operation), s),
+                        ),
+                        (
+                            "kind",
+                            self.capabilities
+                                .declaration(&e.operation)
+                                .and_then(|d| d.kind)
+                                .map_or_else(|| Value::nothing(s), |k| Value::string(k, s)),
+                        ),
                         ("query", self.query(&id, "capabilities", "snapshot")),
                     ],
                 )
@@ -665,11 +808,14 @@ impl Session {
         Value::record(row, self.span)
     }
 
-    fn runs_start(&self, call: &EvaluatedCall) -> Result<Value, LabeledError> {
+    fn runs_start(
+        &self,
+        call: &EvaluatedCall,
+        keys: &Mutex<KeyBook>,
+    ) -> Result<Value, LabeledError> {
         let name: String = call.req(0)?;
-        let id = call
-            .get_flag::<String>("request-id")?
-            .unwrap_or_else(request_id);
+        let supplied = call.get_flag::<String>("request-id")?;
+        let id = supplied.clone().unwrap_or_else(request_id);
         if name.trim().is_empty() {
             return Ok(self.outcome(
                 &Outcome::refused("empty_name", "A run needs a configuration name"),
@@ -694,19 +840,48 @@ impl Session {
                 return Ok(self.outcome(&configured, &id, "configure"));
             }
         }
-        let started = accepted_if_running(self.write(
-            "run.start",
-            &json!({ "name": name.trim(), "wait": false }),
-            &format!("{id}.start"),
-        ));
+        let body = json!({ "name": name.trim(), "wait": false });
+        // One key, one composed request: a changed name or argv under the same `--request-id` is
+        // refused before the start leaves the shell, exactly as a bare resend of the same request
+        // is permitted to reach the owner.
+        if let Some((code, reason)) = self.reused(supplied.as_deref(), &body, keys) {
+            return Ok(self.outcome(&Outcome::refused(code, reason), &id, "start"));
+        }
+        let started = accepted_if_running(self.write("run.start", &body, &format!("{id}.start")));
         Ok(self.outcome(&started, &id, "start"))
     }
 
-    fn runs_stop(&self, call: &EvaluatedCall, input: &Value) -> Result<Value, LabeledError> {
+    /// Binds a caller-supplied idempotency key to the digest of `body`, returning the refusal if
+    /// the key is already bound to a request it cannot be shown to match.
+    ///
+    /// The rule is one rule for every keyed dispatch in this plugin. A key the bridge generated is
+    /// never recorded: it cannot reach a second command, so storing it would grow a long-running
+    /// shell's book for no protection. A request with no canonical form is sent unbound — the
+    /// bridge cannot compare it, and refusing a legitimate call because its own cache is unsure
+    /// would be worse than letting the owner, which sees the request, decide.
+    fn reused(
+        &self,
+        supplied: Option<&str>,
+        body: &serde_json::Value,
+        keys: &Mutex<KeyBook>,
+    ) -> Option<(&'static str, String)> {
+        let key = supplied?;
+        let digest = Exact::from_json(body).and_then(|exact| exact.digest()).ok();
+        let mut keys = keys
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        keys.bind(key, digest.as_deref()).err()
+    }
+
+    fn runs_stop(
+        &self,
+        call: &EvaluatedCall,
+        input: &Value,
+        keys: &Mutex<KeyBook>,
+    ) -> Result<Value, LabeledError> {
         let handle = self.run_handle(call.opt::<String>(0)?, input)?;
-        let id = call
-            .get_flag::<String>("request-id")?
-            .unwrap_or_else(request_id);
+        let supplied = call.get_flag::<String>("request-id")?;
+        let id = supplied.clone().unwrap_or_else(request_id);
         if handle.is_empty() {
             return Ok(self.outcome(
                 &Outcome::refused("no_handle", "A stop needs the run handle"),
@@ -714,7 +889,11 @@ impl Session {
                 "stop",
             ));
         }
-        let stopped = self.write("run.stop", &json!({ "handle": handle }), &id);
+        let body = json!({ "handle": handle });
+        if let Some((code, reason)) = self.reused(supplied.as_deref(), &body, keys) {
+            return Ok(self.outcome(&Outcome::refused(code, reason), &id, "stop"));
+        }
+        let stopped = self.write("run.stop", &body, &id);
         Ok(self.outcome(&stopped, &id, "stop"))
     }
 
@@ -909,6 +1088,29 @@ impl Session {
         Ok(found.map(Option::unwrap_or_default))
     }
 
+    /// The input record an operation acts on: the positional argument, or a piped one, never both.
+    ///
+    /// Nothing is defaulted. An operation with no arguments is called with `{}`, written by the
+    /// caller, because an omitted record is not the same claim as an empty one and the owner's
+    /// validation cannot be pre-empted from the shell.
+    fn arguments(&self, given: Option<Value>, input: &Value) -> Result<Value, LabeledError> {
+        let s = self.span;
+        match (given, input) {
+            (Some(arguments), Value::Nothing { .. }) => Ok(arguments),
+            (Some(_), _) => Err(refusal(
+                "invalid_args",
+                "Give an input record or pipe one, not both",
+                s,
+            )),
+            (None, Value::Nothing { .. }) => Err(refusal(
+                "invalid_args",
+                "Give the input record (`{}` for no arguments) or pipe one",
+                s,
+            )),
+            (None, piped) => Ok(piped.clone()),
+        }
+    }
+
     /// The handle an operation acts on: the positional argument, or a piped row's proven identity.
     fn run_handle(&self, given: Option<String>, input: &Value) -> Result<String, LabeledError> {
         let s = self.span;
@@ -933,9 +1135,170 @@ impl Session {
         }
     }
 
-    /// Re-reads what a row's `ref` names. Only run refs are reopened; a ref from another workspace,
-    /// a row whose identity a pipeline dropped, or one the run owner no longer lists, is refused
-    /// rather than matched by label.
+    /// Sends `operation` through the canonical envelope, once, and reports the owner's outcome.
+    ///
+    /// Three rules decide everything here, and none of them looks at the operation's name:
+    ///
+    /// - Admission comes from the host's listing, read for this command. An unlisted, ungranted,
+    ///   unimplemented or unready operation is refused before anything is sent, with the host's own
+    ///   cause word and reason. Discovery alone never dispatches.
+    /// - The effect class comes from what the host declared ([`Capabilities::effect_class`]). That
+    ///   decides whether a lost answer is `failed` or `uncertain`, and whether an answer carrying a
+    ///   handle is `accepted`. A host that declared nothing is treated as a write, so nothing that
+    ///   may have affected the world is ever reported as a harmless failure.
+    /// - The owner's answer is retained, not flattened: the whole value on `completed` and
+    ///   `accepted`, the whole problem record on `rejected`, `conflict` and `cancelled`, so a
+    ///   revision number or a receipt the owner named survives however the presentation drops it.
+    ///
+    /// No `ref` is invented: only the curated commands know what kind of resource a handle names,
+    /// and a display string is not a substitute identity.
+    fn invoke(
+        &self,
+        call: &EvaluatedCall,
+        input: &Value,
+        keys: &Mutex<KeyBook>,
+    ) -> Result<Value, LabeledError> {
+        let s = self.span;
+        let operation: String = call.req(0)?;
+        if operation.trim().is_empty() {
+            return Err(refusal(
+                "invalid_args",
+                "`theorem invoke` needs the host's operation word",
+                s,
+            ));
+        }
+        let supplied = call.get_flag::<String>("request-id")?;
+        let arguments = self.arguments(call.opt::<Value>(1)?, input)?;
+        // The arguments are the owner's input, exactly as the caller wrote it: field order, explicit
+        // nulls, IntegerText and the `$bytes` encoding all cross unchanged, and anything with no
+        // declared representation is refused before sending rather than approximated.
+        let arguments = values::to_exact(&arguments)?;
+        if !matches!(arguments, Exact::Record(_)) {
+            return Err(refusal(
+                "invalid_args",
+                &format!(
+                    "the input to an operation is a record of the owner's declared fields (`{{}}` for none); a {} is not one",
+                    arguments_kind(&arguments)
+                ),
+                s,
+            ));
+        }
+        let body = arguments
+            .to_json()
+            .map_err(|e| refusal("invalid_args", &e.to_string(), s))?;
+        // Admission, from this host's listing, at call time.
+        match self.capabilities.availability(&operation) {
+            Availability::Available => {}
+            Availability::Unavailable { cause, reason } => {
+                return Err(refusal(cause.word(), &format!("{operation}: {reason}"), s));
+            }
+        }
+        let class = self.capabilities.effect_class(&operation);
+        let effect = match class {
+            catalog::EffectClass::Read => Effect::Read,
+            catalog::EffectClass::Mutation => Effect::Write,
+        };
+        let id = supplied.clone().unwrap_or_else(request_id);
+        // The same rule as every keyed dispatch here, surfaced as an error because a reused key is
+        // the caller's misuse of the command rather than an outcome the owner reported — the shape
+        // `invoke` already gives an admission refusal.
+        if let Some((code, reason)) = self.reused(supplied.as_deref(), &body, keys) {
+            return Err(refusal(code, &reason, s));
+        }
+        let reply = self.transport.operation(&operation, &body, &id);
+        // The owner's whole problem record, kept before `interpret` reduces it to a code and words.
+        let problem = match &reply {
+            Reply::Status {
+                status: 400..=499,
+                body: Some(body),
+            } => Some(
+                Exact::from_json(body)
+                    .map_err(|e| refusal("problem_inexact", &e.to_string(), s))?,
+            ),
+            _ => None,
+        };
+        let outcome = match effect {
+            // A declared write that handed back work is `accepted`; a read's answer is its answer.
+            Effect::Write => accepted_with_handle(interpret(reply, effect)),
+            Effect::Read => interpret(reply, effect),
+        };
+        Ok(self.dispatched(&outcome, &operation, &id, class, problem.as_ref()))
+    }
+
+    /// One generic dispatch as a record: the owner's outcome, what it answered, and what decided
+    /// the effect class.
+    fn dispatched(
+        &self,
+        outcome: &Outcome,
+        operation: &str,
+        request_id: &str,
+        class: catalog::EffectClass,
+        problem: Option<&Exact>,
+    ) -> Value {
+        let s = self.span;
+        let mut row = Record::new();
+        row.push("outcome", Value::string(outcome.word(), s));
+        row.push("operation", Value::string(operation, s));
+        row.push("stage", Value::string("dispatch", s));
+        row.push("request_id", Value::string(request_id, s));
+        row.push("effect", Value::string(class.word(), s));
+        row.push(
+            "effect_source",
+            Value::string(self.capabilities.effect_source(operation), s),
+        );
+        match outcome {
+            Outcome::Completed(value) => {
+                row.push("answer", values::to_value(value, s));
+                if class == catalog::EffectClass::Read {
+                    row.push("query", self.query(request_id, operation, "undeclared"));
+                }
+            }
+            Outcome::Accepted { handle, value } => {
+                row.push("handle", Value::string(handle, s));
+                row.push("answer", values::to_value(value, s));
+            }
+            Outcome::Rejected { code, reason } | Outcome::Conflict { code, reason } => {
+                row.push("code", Value::string(code, s));
+                row.push("reason", Value::string(reason, s));
+                if let Some(problem) = problem {
+                    row.push("problem", values::to_value(problem, s));
+                }
+            }
+            // A cancellation is the owner's own confirmation, not a refusal: it carries its words
+            // and its problem record, and no refusal code.
+            Outcome::Cancelled { reason } => {
+                row.push("reason", Value::string(reason, s));
+                if let Some(problem) = problem {
+                    row.push("problem", values::to_value(problem, s));
+                }
+            }
+            Outcome::Failed { reason } | Outcome::Uncertain { reason } => {
+                row.push("reason", Value::string(reason, s));
+                if let Some(problem) = problem {
+                    row.push("problem", values::to_value(problem, s));
+                }
+            }
+        }
+        Value::record(row, s)
+    }
+
+    /// The generated adapter module for this host's current listing.
+    ///
+    /// The projection is of the listing this command read, so the module's header carries the same
+    /// workspace, generation and cursor the shell's own reads did. A filter narrows which
+    /// operations become commands; it never narrows what the host said about the listing.
+    fn adapters(&self, filter: Option<&str>) -> Result<Value, LabeledError> {
+        let mut filtered = self.capabilities.clone();
+        if let Some(term) = filter {
+            filtered.operations.retain(|e| e.operation.contains(term));
+        }
+        Ok(Value::string(
+            adapters::module_source(&filtered, PLUGIN_VERSION),
+            self.span,
+        ))
+    }
+
+    /// Re-reads what a row's `ref` names.
     fn reopen(&self, input: &Value) -> Result<Value, LabeledError> {
         let handle = self.identity(input, Needs::Ref)?.handle;
         self.require(Family::RunsList, false)?;
@@ -1456,14 +1819,9 @@ impl Session {
     /// The plugin sends the declared bounds and the pinned iterations and nothing else: no
     /// iteration is started here, and no retry is sent. A lost answer is `uncertain`; resend it
     /// with the same `--request-id` and the same plan.
-    fn sweep(
-        &self,
-        call: &EvaluatedCall,
-        keys: &Mutex<HashMap<String, String>>,
-    ) -> Result<Value, LabeledError> {
-        let id = call
-            .get_flag::<String>("request-id")?
-            .unwrap_or_else(request_id);
+    fn sweep(&self, call: &EvaluatedCall, keys: &Mutex<KeyBook>) -> Result<Value, LabeledError> {
+        let supplied = call.get_flag::<String>("request-id")?;
+        let id = supplied.clone().unwrap_or_else(request_id);
         let rerun_of = call.get_flag::<String>("rerun-of")?;
         let refused =
             |code: &str, reason: String| self.outcome(&Outcome::refused(code, reason), &id, "plan");
@@ -1485,24 +1843,10 @@ impl Session {
             Ok(prepared) => prepared,
             Err(e) => return Ok(refused(e.code, e.reason)),
         };
-        {
-            let mut keys = keys
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            match keys.get(&id) {
-                Some(digest) if *digest != prepared.request_digest => {
-                    return Ok(refused(
-                        "idempotency_key_reused",
-                        format!(
-                            "--request-id {id} was first used with a different request; a changed plan needs a new key"
-                        ),
-                    ));
-                }
-                Some(_) => {}
-                None => {
-                    keys.insert(id.clone(), prepared.request_digest.clone());
-                }
-            }
+        // The same rule as every keyed dispatch here, surfaced as an outcome record because a sweep
+        // reports its own pre-send refusals in the same shape the owner's would take.
+        if let Some((code, reason)) = self.reused(supplied.as_deref(), &prepared.body, keys) {
+            return Ok(refused(code, reason));
         }
         let answered = accepted_if_running(self.write(SWEEP_OPERATION, &prepared.body, &id));
         let s = self.span;
@@ -1589,7 +1933,20 @@ impl Session {
     }
 }
 
-fn status_without_context(error: &ContextError, s: Span) -> Value {
+/// The kind of an [`Exact`] for a refusal that has to name what it was given instead of a record.
+fn arguments_kind(exact: &Exact) -> &'static str {
+    match exact {
+        Exact::Nothing => "nothing",
+        Exact::Bool(_) => "bool",
+        Exact::Int(_) | Exact::Float(_) => "number",
+        Exact::String(_) => "string",
+        Exact::Bytes(_) => "binary",
+        Exact::List(_) => "list",
+        Exact::Record(_) => "record",
+    }
+}
+
+fn status_without_context(error: &ContextError, s: Span, explain: bool) -> Value {
     let families = Family::ALL
         .iter()
         .map(|f| {
@@ -1614,16 +1971,39 @@ fn status_without_context(error: &ContextError, s: Span) -> Value {
             )
         })
         .collect();
-    record(
-        s,
-        [
-            ("context", Value::string(error.code(), s)),
-            ("reason", Value::string(error.to_string(), s)),
-            ("host_version", Value::nothing(s)),
-            ("query", Value::nothing(s)),
-            ("families", Value::list(families, s)),
-        ],
-    )
+    let mut row = Record::new();
+    row.push("context", Value::string(error.code(), s));
+    row.push("reason", Value::string(error.to_string(), s));
+    row.push("host_version", Value::nothing(s));
+    row.push("query", Value::nothing(s));
+    row.push("families", Value::list(families, s));
+    if explain {
+        // There is no context to describe, so there is nothing a token could be printed from.
+        // The reason is the context's own words, which name fields and never values.
+        row.push(
+            "admission",
+            record(
+                s,
+                [
+                    ("admitted", Value::bool(false, s)),
+                    ("why", Value::string(error.to_string(), s)),
+                    ("schema", Value::nothing(s)),
+                    ("host", Value::nothing(s)),
+                    ("workspace", Value::nothing(s)),
+                    ("epoch", Value::nothing(s)),
+                    ("expires_at_ms", Value::nothing(s)),
+                    ("remaining_ms", Value::nothing(s)),
+                    ("bearer", Value::string("<none>", s)),
+                    ("sends", Value::list(vec![], s)),
+                ],
+            ),
+        );
+    }
+    Value::record(row, s)
+}
+
+fn strings(values: &[String], s: Span) -> Value {
+    Value::list(values.iter().map(|v| Value::string(v, s)).collect(), s)
 }
 
 fn outcome_error(outcome: &Outcome, what: &str, span: Span) -> LabeledError {
