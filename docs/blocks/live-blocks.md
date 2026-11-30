@@ -346,7 +346,13 @@ An `.html` file, or a folder with `index.html`, opens as an app.
   - `theorem.files` (`text`, `json`, `csv`, `bytes`, `list`, `write`);
   - `theorem.state(name)`;
   - `theorem.db(name)`, for a conversation App (see [App databases](#app-databases));
-  - `theorem.run(target)`.
+  - `theorem.run(target)`;
+  - `theorem.presentation`: `now()` is where the frame is shown (`mode`: `inline`,
+    `panel` or `expanded`) and the CSS pixels it may fill (`width`, `height`), and
+    `onChange(listener)` hears each change, returning what stops it. The same
+    values are on the root as `data-theorem-presentation`,
+    `--theorem-available-width` and `--theorem-available-height`; a change never
+    reloads the page.
 
   Everything the page reaches is checked against the entry page's
   declarations.
