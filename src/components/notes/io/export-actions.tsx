@@ -55,6 +55,7 @@ export const installExportContextAction = () =>
     applies: (target) => target.sources.length === 1,
     run: ({ target }) => {
       const [source] = target.sources
+      if (!source) return
       return downloadMarkdownExport(
         { paths: [notePath(source.title)] },
         `${source.title.trim() || 'note'}.zip`,
