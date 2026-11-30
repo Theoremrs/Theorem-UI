@@ -1,0 +1,113 @@
+{
+  "schema": "theorem.exact-integers-vectors/1",
+  "description": "Exact-integer vectors shared by the TypeScript artifact runtime (src/lib/blocks/artifact-runtime/digest.ts, values.ts) and the Nushell bridge (nushell/crates/theorem-bridge/src/exact.rs). Digests were produced by the TypeScript canonicalJson and digestOf; a consumer in either language must reproduce `canonical` byte for byte and `digest` exactly.",
+  "canonical_form": "theorem.canonical-json/1",
+  "integer_text": {
+    "valid": [
+      "0",
+      "7",
+      "10",
+      "9007199254740991",
+      "9007199254740992",
+      "9007199254740993",
+      "9223372036854775807",
+      "9223372036854775808",
+      "18446744073709551615",
+      "18446744073709551616",
+      "340282366920938463463374607431768211456"
+    ],
+    "invalid": ["", "-1", "-0", "01", "+1", " 1", "1.0", "1e3", "0x10", "1_000"]
+  },
+  "refused_raw_json_numbers": {
+    "description": "Raw JSON number literals that a JavaScript JSON.parse would round. The Rust bridge must refuse them rather than read them through a float.",
+    "sources": [
+      "9223372036854775808",
+      "18446744073709551615",
+      "18446744073709551616",
+      "340282366920938463463374607431768211456",
+      "-9223372036854775809"
+    ]
+  },
+  "digests": [
+    {
+      "name": "counter just above 2^53 as integer text",
+      "value": {
+        "observation": {
+          "index": "9007199254740993",
+          "schema": "theorem.artifact-runtime/1"
+        }
+      },
+      "canonical": "{\"observation\":{\"index\":\"9007199254740993\",\"schema\":\"theorem.artifact-runtime/1\"}}",
+      "digest": "sha256:8e2f8468817814019d4fd204c37cbcc0ae9528a08b0dfbf62cb94c7854becccc"
+    },
+    {
+      "name": "u64 maximum and the first value above it",
+      "value": {
+        "b": "18446744073709551616",
+        "a": "18446744073709551615"
+      },
+      "canonical": "{\"a\":\"18446744073709551615\",\"b\":\"18446744073709551616\"}",
+      "digest": "sha256:bf206ce46f94631e36c5b20cd710851649578bccc1ca6f1828678f3d8f537225"
+    },
+    {
+      "name": "i64 boundary values, keys out of order",
+      "value": {
+        "max": "9223372036854775807",
+        "over": "9223372036854775808",
+        "zero": "0"
+      },
+      "canonical": "{\"max\":\"9223372036854775807\",\"over\":\"9223372036854775808\",\"zero\":\"0\"}",
+      "digest": "sha256:4bc72c333743149b8434979ad9f3267fef8b7d1e2628add7cbdcd25050d6bb22"
+    },
+    {
+      "name": "integer text in a list, null kept",
+      "value": {
+        "bytes": ["0", "9007199254740992", "9007199254740993"],
+        "exit_code": null
+      },
+      "canonical": "{\"bytes\":[\"0\",\"9007199254740992\",\"9007199254740993\"],\"exit_code\":null}",
+      "digest": "sha256:46d04d041e48216f526bbd4dbc5cb8adf96e45d59e44732d23baff7642978877"
+    },
+    {
+      "name": "safe integers stay JSON numbers beside integer text",
+      "value": {
+        "n": 9007199254740991,
+        "big": "9007199254740992"
+      },
+      "canonical": "{\"big\":\"9007199254740992\",\"n\":9007199254740991}",
+      "digest": "sha256:782428048ab24c1add0a44e857674c3318616ba444e0b38af0899a6058a3f545"
+    },
+    {
+      "name": "a counter far beyond u64",
+      "value": {
+        "time": "340282366920938463463374607431768211456"
+      },
+      "canonical": "{\"time\":\"340282366920938463463374607431768211456\"}",
+      "digest": "sha256:aae80a986d43124971fa7957207e4c1807bb824c03ea1d3e9b453c923d7866d9"
+    }
+  ],
+  "bigints": [
+    {
+      "decimal": "9007199254740993",
+      "canonical": "{\"$bigint\":\"9007199254740993\"}",
+      "digest": "sha256:9e69b2b9a12c0c5082f46abdb23e056adbd7ad319303305d11063d5da21911fb"
+    },
+    {
+      "decimal": "18446744073709551616",
+      "canonical": "{\"$bigint\":\"18446744073709551616\"}",
+      "digest": "sha256:f5436a120872ce7c8b870283d849e949b8b9663686c21072a936a85b496361e0"
+    }
+  ],
+  "bytes": [
+    {
+      "hex": "",
+      "canonical": "{\"$bytes\":\"\",\"type\":\"Uint8Array\"}",
+      "digest": "sha256:c40d5b4ea3848624d74c27229cafef6cae3e8d21076402c8251d56fb10a6e00a"
+    },
+    {
+      "hex": "00ff10",
+      "canonical": "{\"$bytes\":\"00ff10\",\"type\":\"Uint8Array\"}",
+      "digest": "sha256:4adbf3265a22320a64ff3a4e2d0d15f16d5284c8716a312aa4a306b33d89914f"
+    }
+  ]
+}

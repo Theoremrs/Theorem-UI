@@ -11,6 +11,7 @@ pub fn to_value(v: &Exact, s: Span) -> Value {
         Exact::Int(i) => Value::int(*i, s),
         Exact::Float(f) => Value::float(*f, s),
         Exact::String(t) => Value::string(t, s),
+        Exact::Bytes(b) => Value::binary(b.clone(), s),
         Exact::List(items) => Value::list(items.iter().map(|i| to_value(i, s)).collect(), s),
         Exact::Record(_) => Value::record(to_record(v, s), s),
     }
@@ -27,7 +28,8 @@ pub fn to_record(v: &Exact, s: Span) -> Record {
     r
 }
 
-/// A shell argument as a host value. Binary, dates, durations, file sizes, ranges, closures and
+/// A shell argument as a host value. Binary becomes the explicit `$bytes` encoding (never text).
+/// Dates, durations, file sizes, ranges, closures and
 /// custom values are refused: no host schema here declares them.
 ///
 /// # Errors
@@ -40,6 +42,7 @@ pub fn to_exact(v: &Value) -> Result<Exact, LabeledError> {
         Value::Int { val, .. } => Exact::Int(*val),
         Value::Float { val, .. } => Exact::Float(*val),
         Value::String { val, .. } => Exact::String(val.clone()),
+        Value::Binary { val, .. } => Exact::Bytes(val.to_vec()),
         Value::List { vals, .. } => {
             Exact::List(vals.iter().map(to_exact).collect::<Result<_, _>>()?)
         }
