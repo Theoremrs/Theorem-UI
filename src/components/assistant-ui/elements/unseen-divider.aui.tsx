@@ -32,9 +32,14 @@ export function useUnseenFrom(covered: boolean) {
       watching.current = undefined;
       return;
     }
-    const { mark: markHere, show } = useSeenThreads.getState();
+    const { mark: markHere, show, kept, keepUnread } = useSeenThreads.getState();
+    // Opening another thread ends a mark made on the last one.
+    if (kept && kept !== threadId) keepUnread(undefined);
+    const keptHere = () => useSeenThreads.getState().kept === threadId;
     // A look starts and ends here and on Theorem, which holds it for every device.
     const mark = (id: string, atMs: number) => {
+      // Marked unread during the look: the owner means to come back to it.
+      if (keptHere()) return;
       markHere(id, atMs);
       if (useSeenThreads.getState().showing === id) show(undefined);
       void markThreadSeen(client, id).catch(() => {});
@@ -61,6 +66,7 @@ export function useUnseenFrom(covered: boolean) {
           since: useSeenThreads.getState().at[threadId],
           openedAt: Date.now(),
         });
+        if (keptHere()) return;
         show(threadId);
         void markThreadSeen(client, threadId).catch(() => {});
       } else mark(threadId, Date.now());

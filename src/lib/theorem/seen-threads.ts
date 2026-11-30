@@ -9,6 +9,13 @@ type SeenThreads = {
   /** The thread on screen in this tab now, in whichever app shows it. Not kept. */
   showing?: string
   show: (threadId: string | undefined) => void
+  /**
+   * A thread the owner marked unread while it was open: that look ends there,
+   * and neither leaving it nor another app showing it again counts as seeing
+   * it, until another thread is opened or it is marked read. Not kept.
+   */
+  kept?: string
+  keepUnread: (threadId: string | undefined) => void
 }
 
 export const useSeenThreads = create<SeenThreads>()(
@@ -18,6 +25,11 @@ export const useSeenThreads = create<SeenThreads>()(
       mark: (threadId, atMs) =>
         set((state) => ({ at: { ...state.at, [threadId]: atMs } })),
       show: (showing) => set({ showing }),
+      keepUnread: (kept) =>
+        set((state) => ({
+          kept,
+          showing: kept && state.showing === kept ? undefined : state.showing,
+        })),
     }),
     {
       name: 'theorem-seen-threads',

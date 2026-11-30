@@ -13,6 +13,7 @@ import { documentThreadIds } from '@/lib/documents/ask-store'
 import { mutate, mutateProject, mutateThread, theorem } from './client'
 import type { MutationHeaders, Theorem } from './client'
 import { isNotServed, theoremJson } from './passthrough'
+import { useSeenThreads } from './seen-threads'
 
 export type Actor = 'user' | 'agent' | 'librarian'
 
@@ -830,6 +831,30 @@ export function useLater({ onError }: Refusal = {}) {
       condition
         ? sendJson(`${threadPath(threadId)}/later`, 'PUT', { condition, note })
         : sendJson(`${threadPath(threadId)}/later`, 'DELETE'),
+    onError,
+    onSettled: () => invalidate(client),
+  })
+}
+
+/**
+ * Marks a thread unread, or read, on Theorem. Marking the thread on screen
+ * unread ends that look, so leaving it later keeps the mark.
+ */
+export function useThreadUnread({ onError }: Refusal = {}) {
+  const client = useQueryClient()
+  return useMutation({
+    // Read is a look, so a reply that came in since stops counting as new too.
+    mutationFn: ({ threadId, unread }: { threadId: string; unread: boolean }) =>
+      sendJson(
+        `${threadPath(threadId)}/${unread ? 'marks' : 'seen'}`,
+        'POST',
+        unread ? { unread } : undefined,
+      ),
+    onSuccess: (_, { threadId, unread }) => {
+      const seen = useSeenThreads.getState()
+      if (unread) seen.keepUnread(threadId)
+      else if (seen.kept === threadId) seen.keepUnread(undefined)
+    },
     onError,
     onSettled: () => invalidate(client),
   })
