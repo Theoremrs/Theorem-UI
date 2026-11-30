@@ -8,6 +8,13 @@ import { MARK, MOD, define, field, sleep, textField, until } from './kit.mjs'
 const yes = (promise) => promise.then(() => true, () => false)
 const iso = (offsetDays = 0) => new Date(Date.now() + offsetDays * 86_400_000).toISOString().slice(0, 10)
 
+/** /notes with its workspace restored, so a click is not undone by the restore. */
+async function notesReady(t) {
+  await t.ui.go('/notes')
+  await t.page.getByText('Loading Notes').first().waitFor({ state: 'detached', timeout: 120_000 }).catch(() => undefined)
+  await t.page.waitForTimeout(500)
+}
+
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 /**
@@ -17,7 +24,7 @@ const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
  * entry, which would make a new page and test the wrong object.
  */
 async function openByTitle(t, title, className) {
-  await t.ui.go('/notes')
+  await notesReady(t)
   if (className) {
     await t.page.getByRole('navigation', { name: 'Objects' }).getByRole('button', { name: new RegExp(escape(className)) }).first().click()
     await t.page.getByText(title, { exact: true }).last().click({ timeout: 30_000 }).catch(() => undefined)
@@ -200,9 +207,15 @@ export default function objects() {
         extensions: { 'theorem.notes': { icon: 'user', tone: 'teal', ...(layout === 'standard' ? {} : { pageLayout: layout }) } },
       })
       // Set through the class editor, the way the owner would: Manage object types, then the class.
-      await t.ui.go('/notes')
-      await t.page.getByRole('button', { name: 'Manage object types' }).click()
-      await t.page.getByRole('list', { name: 'Object types' }).getByRole('button', { name: new RegExp(`^${name}`) }).first().click()
+      await notesReady(t)
+      const types = t.page.getByRole('list', { name: 'Object types' })
+      // The saved workspace can still be restoring; press again if the first press was undone.
+      for (let tries = 0; tries < 3 && !(await types.isVisible().catch(() => false)); tries++) {
+        await t.page.getByRole('button', { name: 'Manage object types' }).click()
+        await types.waitFor({ timeout: 10_000 }).catch(() => undefined)
+      }
+      // On its name, where an owner points, not under the row's tools.
+      await types.getByRole('button', { name: new RegExp(`^${name}`) }).first().click({ position: { x: 8, y: 8 } })
       const group = t.page.getByLabel('Page layout', { exact: true })
       const label = { standard: /^standard$/i, 'index-card': /^index card$/i, profile: /^profile$/i, encyclopedia: /^encyclopedia$/i }[layout]
       const offered = group.getByRole('button', { name: label }).first()

@@ -169,14 +169,14 @@ export function ClassManager() {
           </p>
         )}
 
-        <ol aria-label="Object types" className="flex flex-col">
+        <ol aria-label="Object types" className="@container flex flex-col">
           {classes.map((cls, index) => {
             const hidden = prefs.hidden.includes(cls.id)
             return (
               <li
                 key={cls.id}
                 className={cn(
-                  'group flex h-11 items-center gap-3 rounded-lg px-2 hover:bg-hover',
+                  'group relative flex h-11 items-center gap-3 rounded-lg px-2 hover:bg-hover',
                   hidden && 'text-ink-muted',
                 )}
               >
@@ -311,8 +311,9 @@ export function ClassManager() {
   )
 }
 
+// Below 24rem the tools float over the row's end while it is hovered or focused, so the name keeps its room.
 const Row = ({ children }: { children: ReactNode }) => (
-  <div className="flex items-center gap-0.5 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100">
+  <div className="absolute inset-y-1 end-1 hidden items-center gap-0.5 rounded-md bg-raised opacity-0 group-focus-within:flex group-focus-within:opacity-100 group-hover:flex group-hover:opacity-100 @sm:static @sm:flex @sm:bg-transparent">
     {children}
   </div>
 )
