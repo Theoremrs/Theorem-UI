@@ -96,7 +96,8 @@ type Inputs = {
   /** What `[[Note#`, `[[##`, `[[^^` and `((` found. */
   fragments?: Fragments
   queryClient?: QueryClient
-  api: Pick<LinkApi, 'createObject' | 'referenceBlock' | 'documentIdOf'>
+  api: Pick<LinkApi, 'createObject'> &
+    Partial<Pick<LinkApi, 'referenceBlock' | 'documentIdOf'>>
 }
 
 /** The headings and blocks one typed text asks for. */
@@ -120,7 +121,9 @@ export function fragmentItems({
   fragments,
   queryClient,
   api,
-}: Pick<Inputs, 'fragments' | 'queryClient' | 'api'>): WikiSuggestion[] {
+}: Pick<Inputs, 'fragments' | 'queryClient'> & {
+  api: Pick<LinkApi, 'referenceBlock' | 'documentIdOf'>
+}): WikiSuggestion[] {
   if (!fragments) return []
   const { query, outline, found = [] } = fragments
   const wants = query.search.toLowerCase()
@@ -210,8 +213,16 @@ export function suggestionItems({
   fragments,
   queryClient,
 }: Inputs): WikiSuggestion[] {
-  if (mode === 'block' || (fragments && fragments.query.kind !== 'note'))
-    return fragmentItems({ fragments, queryClient, api })
+  if (mode === 'block' || (fragments && fragments.query.kind !== 'note')) {
+    const { referenceBlock, documentIdOf } = api
+    return referenceBlock && documentIdOf
+      ? fragmentItems({
+          fragments,
+          queryClient,
+          api: { referenceBlock, documentIdOf },
+        })
+      : []
+  }
   if (mode === 'tag') {
     const typed = text.trim()
     const found = tags

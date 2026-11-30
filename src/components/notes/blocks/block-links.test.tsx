@@ -20,7 +20,7 @@ import {
   fetchOutline,
   searchBlocks,
 } from '@/lib/theorem/notes-index/blocks'
-import type { NoteLink } from '@/lib/theorem/notes-index/links'
+import type { NoteLink as Backlink } from '@/lib/theorem/notes-index/links'
 import { cleanup, click, render, waitFor } from '../../../../test/blocks/render'
 import { useAnchors } from '../commands/anchors'
 import { followLink } from '../editor/follow-link'
@@ -44,7 +44,9 @@ import { linkQuery } from './link-query'
 
 afterEach(cleanup)
 beforeAll(() => {
-  window.happyDOM.setURL('http://localhost:3000/')
+  ;(
+    window as unknown as { happyDOM: { setURL: (url: string) => void } }
+  ).happyDOM.setURL('http://localhost:3000/')
 })
 
 const B =
@@ -304,14 +306,14 @@ test('NP-BLOCK-01: ((setup st lists the block, and choosing it writes [[B#^id]] 
 })
 
 test('NP-BLOCK-03: a referenced block shows how many notes link to it, and pressing it lists them', async () => {
-  const links = (from: string, line: number): NoteLink =>
+  const links = (from: string, line: number): Backlink =>
     ({
       from,
       fromEntryId: `doc:${from}`,
       line,
       block: 'k3x9',
       context: { text: `see ${from}` },
-    }) as unknown as NoteLink
+    }) as unknown as Backlink
   const grouped = groupByBlock([
     links('Notes/A.md', 1),
     links('Notes/C.md', 4),
@@ -369,9 +371,7 @@ test('NP-LINK-07: a link to a heading or block the note no longer has is unresol
   ] as const) {
     const mounted = await render(
       <QueryClientProvider client={new QueryClient()}>
-        <NoteLinksContext
-          value={{ documentId: 'a', api: gone(kind, value) }}
-        >
+        <NoteLinksContext value={{ documentId: 'a', api: gone(kind, value) }}>
           <NoteLink value={value} alias={null} />
         </NoteLinksContext>
       </QueryClientProvider>,

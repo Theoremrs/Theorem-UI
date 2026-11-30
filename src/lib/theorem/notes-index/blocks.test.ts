@@ -15,10 +15,12 @@ import {
 } from './blocks'
 
 beforeAll(() => {
-  window.happyDOM.setURL('http://localhost:3000/')
+  ;(
+    window as unknown as { happyDOM: { setURL: (url: string) => void } }
+  ).happyDOM.setURL('http://localhost:3000/')
 })
 
-const loaded = async (vault: ReturnType<typeof fakeVault>, id: string) => {
+const loaded = async (_vault: ReturnType<typeof fakeVault>, id: string) => {
   const queryClient = new QueryClient()
   queryClient.setQueryData(noteKey(id), await fetchNote(id))
   return queryClient
@@ -134,8 +136,8 @@ test('NP-BLOCK-05: moving blocks writes the new page and the source in one trans
   expect(result.title).toBe('Setup')
   expect(vault.markdown('b')).toContain(`[[${result.title}]]`)
   expect(vault.markdown('b')).not.toContain('Install the thing.')
-  expect(vault.markdown(result.documentId)).toContain('Install the thing.')
-  expect(vault.markdown(result.documentId).startsWith('#')).toBe(true)
+  expect(vault.markdown(result.documentId!)).toContain('Install the thing.')
+  expect(vault.markdown(result.documentId!).startsWith('#')).toBe(true)
 })
 
 test('NP-BLOCK-05: moving into another note appends there and changes both notes together', async () => {

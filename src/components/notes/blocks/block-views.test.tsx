@@ -4,11 +4,12 @@ import { $prose } from '@milkdown/kit/utils'
 import { Plugin } from '@milkdown/kit/prose/state'
 import type { EditorView } from '@milkdown/kit/prose/view'
 import { ReactFlowProvider } from '@xyflow/react'
+import type { NodeProps } from '@xyflow/react'
+import type { NoteNode } from '@/components/canvas/note-node'
 import { LoroDoc } from 'loro-crdt/base64'
 import { act } from 'react'
 import type { ReactNode } from 'react'
 import { NoteNodeView } from '@/components/canvas/note-node'
-import type { NoteNode } from '@/components/canvas/note-node'
 import { useCanvasView } from '@/components/canvas/canvas-view'
 import { withNotesExtension } from '@/lib/objects/classes'
 import type { ObjectClass } from '@/lib/objects/classes'
@@ -26,7 +27,9 @@ import { Transclusion } from './transclusion'
 
 afterEach(cleanup)
 beforeAll(() => {
-  window.happyDOM.setURL('http://localhost:3000/')
+  ;(
+    window as unknown as { happyDOM: { setURL: (url: string) => void } }
+  ).happyDOM.setURL('http://localhost:3000/')
 })
 
 const B =
@@ -283,7 +286,11 @@ test('NP-BLOCK-05: the blocks that are not moved keep their bytes', () => {
 // ---- NP-CANVAS-02 -------------------------------------------------------------
 
 const card = (documentId: string) =>
-  ({ id: 'card-1', data: { documentId }, selected: false }) as never
+  ({
+    id: 'card-1',
+    data: { documentId },
+    selected: false,
+  }) as unknown as NodeProps<NoteNode>
 
 const canvasCard = (documentId: string) => (
   <ReactFlowProvider>
