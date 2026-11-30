@@ -20,6 +20,8 @@ import {
 } from '@/lib/theorem/notes'
 import type { Note } from '@/lib/theorem/notes'
 import { cn } from '@/lib/utils'
+import { PeriodicBar } from './daily/periodic-bar'
+import { useOpenPeriodic } from './daily/use-periodic'
 import { NoteEditor } from './note-editor'
 import { PageMeta, PageRelated } from './page-context'
 import { usePageStyle } from './page-style'
@@ -211,6 +213,7 @@ export function NotePanel({
   const note = useNote(documentId)
   const openComposer = useComposer((s) => s.open)
   const page = chrome === 'page'
+  const openPeriodic = useOpenPeriodic()
   const style = usePageStyle(documentId)
 
   const ask = (anchor: { x: number; y: number }, quote?: string) => {
@@ -277,11 +280,17 @@ export function NotePanel({
         // A note Theorem does not have is unavailable; one it could not read
         // says why and can be asked for again.
         hasStatus(note.error, 404, 410) ? (
-          <p className="p-6 text-sm text-ink-muted">This note is unavailable.</p>
+          <p className="p-6 text-sm text-ink-muted">
+            This note is unavailable.
+          </p>
         ) : (
           <p className="flex flex-wrap items-baseline gap-x-3 p-6 text-sm text-ink-muted">
             This note could not be read. {describeError(note.error, 'document')}
-            <Button variant="link" size="sm" onClick={() => void note.refetch()}>
+            <Button
+              variant="link"
+              size="sm"
+              onClick={() => void note.refetch()}
+            >
               Try again
             </Button>
           </p>
@@ -306,6 +315,12 @@ export function NotePanel({
                 note={note.data}
                 readOnlyNotice={readOnlyNotice}
                 className="mx-[clamp(20px,8cqi,72px)] mt-2 rounded-lg border"
+              />
+            )}
+            {page && (
+              <PeriodicBar
+                title={note.data.title}
+                open={(period, date) => void openPeriodic(period, date)}
               />
             )}
             {page && <PageMeta documentId={documentId} />}
