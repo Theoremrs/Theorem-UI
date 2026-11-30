@@ -18,8 +18,10 @@ export interface StageCanvasProps extends Omit<
   /**
    * Draws the picture, in CSS pixels of the stage's box: the context already
    * maps one CSS pixel to one CSS pixel on both axes, so nothing drawn is
-   * stretched, and it is drawn at device resolution. Called after each commit
-   * and never while the stage is hidden.
+   * stretched, and it is drawn at device resolution. Called after each commit,
+   * and never while the stage is hidden: an App that animates drives its own
+   * loop on its own canvas, with `useStageSize` for the same box, ratio and
+   * visibility.
    */
   paint: (context: CanvasRenderingContext2D, size: StageSize) => void
 }
