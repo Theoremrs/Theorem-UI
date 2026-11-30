@@ -1,0 +1,322 @@
+# Plan: Artifact Presentation Contract implementation
+
+Date: 2026-11-30. Source contract: `THEOREM-ARTIFACT-PRESENTATION-CONTRACT-2026-11-30.md`
+(Travis's handoff). Base revision: `86b8e905` (current `main`). This plan is the
+single source of truth for the work packages below; each package names its files,
+its rule, and the acceptance criteria (AP-xx) it proves.
+
+## Product outcome
+
+An interactive artifact that is the main answer owns the application workspace:
+full-bleed stage, no transcript-width card, no title bar, no persistent
+"Running / What's saved" row. A compact dock floats playback/parameter controls;
+notes attach to semantic anchors; the real composer stays usable over the scene
+and its bounds are published as exclusion geometry. The same runtime, iframe and
+state survive inline → panel → focused → inline. Every interactive format (HTML/
+React App, Observable, marimo/Python, scenes) goes through the same host boundary.
+
+## Decisions (data shape first)
+
+### D1. Presentation comes from the active holder, never DOM ancestry
+
+The host already knows the holder: `record.holder` → `slots.get(holder)` →
+`{ element, fill }`, and `surfaceOf(record, holder)` → `RuntimeSurface`
+(`artifact-runtime.ts`). Add a host-published environment per runtime:
+
+```ts
+/** What the host tells a persistent runtime about where it is shown. */
+export type RuntimePresentation = {
+  mode: PresentationMode // inline | panel | expanded (wire enum unchanged)
+  room: HTMLElement | null // the active holder's slot element
+  fill: boolean // the slot allocates a fixed rectangle
+}
+```
+
+- Surface → wire mode: `inline → 'inline'`, `docked → 'panel'`,
+  `expanded → 'expanded'`, `cabinet → 'inline'`. No new wire enum value: the
+  focused workspace is the host's `expanded` surface with real workspace
+  geometry (contract §4.1 allows reusing mode values whose meaning fits).
+- Published from the placement loop (`usePlacement`) into a small external
+  store keyed by runtime id (same pattern as `heights`/`heightListeners`),
+  read by a `useRuntimePresentation(runtimeId)` hook. Only changes are published.
+- `HostedRenderer.Runtime` gains an optional `presentation` prop; `AppRuntime`
+  passes it to `DocumentAppView` → `BlockFrame`.
+- `BlockFrame` gains optional `presentation?: { mode; room }` overriding
+  `FramePresentation` context and the `closest('[data-presentation-room]')`
+  lookup. `followPresentation(connection, element, mode, room?)` takes an
+  explicit room getter; non-hosted frames keep the ancestry lookup.
+
+Proves: G1, G4, AP-04.
+
+### D2. One sizing rule: the holder owns the outer rectangle
+
+- `mode === 'inline'`: unchanged. `fills` → `clamp(360px, 70vh, 720px)`;
+  otherwise measured content height. Inline is a reading reference.
+- `mode === 'panel' | 'expanded'` with a room: the frame's outer width and
+  height are the room's. `frame.resize` content messages cannot enlarge it.
+  The iframe fills the room; a document artifact scrolls inside its own frame
+  (one scroll owner). Fill slots set the runtime element's `overflow: hidden`
+  (no nested host scrollbar).
+- Height chain invariant for fill: runtime element (px from placement) →
+  DocumentAppView root → BlockFrame container → iframe all have determined
+  height (`h-full` chain). Chrome in hosted mode floats (absolute), it does not
+  take flow space away from the stage.
+- `measure()` in `presentation.ts`: non-inline height = room.clientHeight.
+
+Proves: G5, AP-01, AP-05.
+
+### D3. Focused workspace is a shell surface, not a modal card
+
+- `ExpandedView`'s inset card (`inset-2 sm:inset-6 rounded-artifact bg-artifact
+  p-3` + title h2 + RuntimeStatus) is replaced by a full-bleed workspace surface
+  owned by the shell's workspace area. The stage `<dialog>` stays a non-modal
+  overlay layer for runtime elements; `showModal()` for expanded goes away.
+- The focused slot covers the workspace area edge-to-edge. The real composer
+  remains in the shell above the scene (higher stacking), usable while the scene
+  is open; its measured rect is published as an exclusion region. The host menu
+  rect is also an exclusion.
+- Transcript is recoverable: a host action ("Show conversation") restores the
+  previous holder; historical inline references remain navigable.
+- Escape policy: close a local open panel/menu first, then exit focused
+  presentation (`restore()`), explicitly in the host.
+- The composer-collapse subscription in `ArtifactRuntimeHost` (asking collapses
+  the modal) is removed: asking keeps the scene open (AP-09).
+- Opening focused presentation for a new main answer is under the user's current
+  preference; an unrelated output must not steal focus while typing elsewhere.
+
+Proves: G6, AP-02 (geometry side), AP-08, AP-09, AP-12 (focus/keyboard).
+
+### D4. Chrome policy lives at the runtime owner
+
+- `AppToolbar` (document-app.tsx): in hosted views a healthy toolbar collapses to
+  one small "App actions" menu button (Stop/Run, Edit source, Ask, Reload,
+  What's saved inside). Attention (`!running || changed || attention`) keeps the
+  full row visible. No CSS-ancestry hiding: the component decides from a
+  `hosted` flag, so it works under the portal. The stale
+  `[data-slot='inline-artifact'] … [data-slot='app-toolbar']` selectors in
+  styles.css are removed/replaced by the owner policy.
+- `RuntimeStatus`: no persistent row in hosted views at rest. Status text and
+  receipts are available on demand in the host menu; attention states
+  (negative tone, restart needed, unsaved work needing action) stay visible in
+  context.
+- Management remains keyboard and touch reachable (menu is a real button;
+  `pointer-coarse` sizing).
+
+Proves: G3, AP-02.
+
+### D5. Wire environment extension (backward compatible)
+
+`Presentation` (sandbox/protocol.ts) gains optional fields; old frames ignore
+them, old hosts omit them:
+
+```ts
+export interface Presentation {
+  mode: PresentationMode
+  width: number
+  height: number
+  /** Device pixels per CSS pixel, for backing buffers only. */
+  dpr?: number
+  /** Host overlays to keep clear of, CSS px from the frame's top-left. */
+  exclusions?: Array<{ x: number; y: number; width: number; height: number }>
+  /** Whether the frame is on screen; hidden frames should pause drawing. */
+  visible?: boolean
+}
+```
+
+- `applyPresentation` keeps writing `data-theorem-presentation` and
+  `--theorem-available-width/height`; listeners read the new fields.
+- `followPresentation` fills `dpr` (window.devicePixelRatio), `visible`
+  (from the runtime element's `data-visible`), and `exclusions` when the host
+  supplies them (composer + host menu rects, converted to frame coordinates).
+- Coordinates are CSS pixels from the frame's top-left; GPU backing buffers may
+  use device pixels but annotation coordinates never do.
+
+Proves: contract §4.2, AP-08, AP-15 (visibility signal).
+
+### D6. Stage/Dock fill and measured exclusions
+
+- `Stage` (lib/blocks/ui/stage.tsx): presentation-driven fill. Non-inline with a
+  bounded allocation → use `--theorem-available-width/height`, no aspect ratio,
+  no outer padding/width cap; redraw without recreating the model. Inline keeps
+  aspect ratio. Canvas backing buffers scale by dpr; mathematical transforms
+  stay uniform (AP-06).
+- `Dock`: replace hard-coded 56/104px top strips with measured exclusions from
+  the presentation environment plus local `KeepClear` regions. Preferred corner
+  with stable placement (no per-frame corner jumping); collapse secondary
+  controls or use a sheet when space is insufficient.
+- `AnnotationLayer` placement avoids host exclusions as well as controls.
+
+Proves: G5 (Stage/Dock), AP-06, AP-07, AP-08, AP-12.
+
+### D7. Notebooks join the same host boundary
+
+Observable and marimo render through a hosted renderer (one persistent frame per
+runtime, views slot it) instead of an in-place `BlockFrame` per view. A notebook
+may nominate a stage output (`theorem.stage` cell/output identity) that fills the
+workspace; other outputs remain inspectable. Re-execution disposes old mounts
+and control registrations through cell invalidation. Static exports advertise
+their limits (no live picking/sliders claimed).
+
+Proves: AP-11, AP-03/AP-15 for notebooks.
+
+### D8. Capability records (UI side)
+
+`src/lib/artifacts/capabilities/records.ts`: publish records for
+`@theorem/annotate` and `@theorem/runtime`; make `theorem.presentation`
+discoverable from the generic bridge reference and every relevant format record;
+searchable terms ("callout", "anchor", "floating controls", "fill workspace",
+"safe region") in summaries/affordances, not only section bodies. Backend
+records (`Theorem` repo: conversation_app/source.md, bridge.md,
+conversation_app.rs) are NOT in this worktree — report as follow-up.
+
+Proves: G7 (UI half), contract §9.
+
+## Verified source facts (scout map, base 86b8e905)
+
+- Shell mounts the host once: `src/components/shell/signed-in-chat.tsx:37`,
+  beside `ChatShell`, inside `TheoremRuntimeProvider`.
+- Composer: `src/components/chat/composer.tsx:85` (`Composer`), editor in
+  `composer-editor.tsx:712`; Ask path: `composer-references.tsx:124` (`askAbout`),
+  `focusComposer()` at `:135`. The composer is NOT inside the host dialog; the
+  modal expanded state makes it inert — D3 must change the modal rules.
+- `inline-artifact.tsx` is itself a `<dialog data-slot="inline-artifact"
+  data-layout>` with `[data-presentation-room]` at `:149` and
+  `FramePresentation` at `:150`; hosted apps delegate expansion to the host.
+- Panel: `artifact-panel.tsx` room wrapper `:292-298`, `FramePresentation
+  value="panel"` `:339`, hosted view under `RuntimeSurfaceContext value="docked"`
+  `:363`.
+- Chromeless CSS: `src/styles.css:341-380`, all gated on
+  `[data-slot='inline-artifact'][data-layout='inline']` ancestry; no
+  `artifact-runtime-layer` selectors exist. `@container artifact` set in
+  `inline-artifact.tsx:121`.
+- Stage/Dock: `stage.tsx:20-29` (aspect vars), `:43-68` (Dock); `stage.css:20-30`
+  dock `inset: 56px 10px 10px`, `:61-67` narrow `top: 104px`. `KeepClear`:
+  `annotate/layer.tsx:339-348`; placement `annotate/place.ts` (`choose`,
+  `cleared`, `cost`).
+- Notebooks: `notebook-artifact.tsx:261` renders `BlockFrame` in place; not a
+  hosted renderer. Only `theorem-app` is hosted (`artifact-renderers.tsx:239`).
+- Capability records: `records.ts:701` `INTERFACE_RECORDS`; `@theorem/ui` record
+  `:302` with `presentation` section `:372-375`; no annotate/runtime records.
+  Records are digested: `publication.test.ts:49` expectations must be updated
+  with any record change.
+- Tests: `bun test` (happy-dom preload `test/happy-dom.ts`, helpers in `test/`,
+  incl. `test/blocks/render`). Existing: `artifact-runtime-host.test.tsx`,
+  `artifact-runtime-ac14.test.tsx`, `artifact-panel.test.tsx`,
+  `inline-artifact.test.tsx`, `inline-app.test.tsx`, `document-app.test.tsx`,
+  `notebook-artifact.test.tsx`. NO tests for `block-frame.tsx`,
+  `presentation.ts`, `sandbox/presentation.ts`, `stage.tsx` — WP1/WP3 add them.
+- e2e: `scripts/e2e/*.mjs` with `playwright-core` via `scripts/e2e/lib.mjs`
+  (chromium/firefox); no playwright.config. Dev server: `bun run dev` → port
+  3000; stories at `/story/<id>`. Fixtures: `src/stories/fixtures/` (Gray–Scott
+  is the closest analog; no gradient-descent fixture exists).
+- Binding docs: `docs/plans/chromeless-artifacts.md` (Study C: picture alone,
+  floating Pause/Reset/Parameters; one owner per control; presentation bridge;
+  no restart on resize/theme) and `docs/plans/interactive-answer-artifacts.md`
+  (inline chromeless; expanded "light framing"). The 2026-11-30 contract
+  SUPERSEDES the "expanded adds light framing" direction: focused workspace has
+  no title bar or status row at rest. Keep the rest (identity, one control
+  owner, no restart).
+
+## Work packages and order
+
+| WP | Scope | Decisions | Files | Depends on |
+| --- | --- | --- | --- | --- |
+| WP1 | Host environment + fill sizing + chrome policy | D1, D2, D4, D5 (wire fields) | artifact-runtime-host.tsx, artifact-runtime.ts, artifact-renderers.tsx, block-frame.tsx, presentation.ts, sandbox/presentation.ts, sandbox/protocol.ts, document-app.tsx, styles.css, bridge.ts (+tests) | — |
+| WP2 | Focused workspace + composer integration | D3 | shell workspace owner, artifact-runtime-host.tsx (expanded path), artifact-panel.tsx, composer exclusion publication (+tests) | WP1 |
+| WP3 | Stage/Dock fill + exclusions | D6 | lib/blocks/ui/stage.tsx, stage.css, dock, lib/blocks/annotate/layer.tsx (+tests) | WP1 |
+| WP4 | Notebook hosted renderer + stage output | D7 | notebook-artifact.tsx, notebook runtime/frame adapters, artifact-renderers.tsx (+tests) | WP1, WP2 |
+| WP5 | Gradient-descent exemplar + real-host browser checks | contract §10 | new fixture + e2e script under scripts/e2e/, tests/fixtures | WP1–WP3 |
+| WP6 | Capability records + docs | D8 | lib/artifacts/capabilities/records.ts, docs | — |
+
+WP1 first (foundation). Then WP2, WP3, WP6 in parallel (disjoint files). Then
+WP4, WP5 in parallel. Review + browser verification last.
+
+## Verification
+
+- Unit: `bun test <file>` per package; full `bun test` before landing.
+- Types/lint: `bun run typecheck`, `bun run lint` (scoped), `bun run check`
+  (prettier) on touched files.
+- Real host boundary: e2e script (playwright-core, pattern of scripts/e2e/*.mjs)
+  driving the dev server (`bun run dev`, port 3000) with the actual composer and
+  portal host. Receipts kept separate: source saved / build completed / runtime
+  started / revision visible in a named surface / interaction performed
+  (contract §9). Wide desktop, split pane, narrow mobile viewport; light/dark;
+  keyboard; reduced motion.
+- AP-03: pause execution, record exact step/state, cycle inline → panel →
+  focused → inline + window resize, assert same runtime id, same iframe element,
+  equal state.
+- Visual confirmation in a real browser (screenshot) distinct from build
+  receipts; when no page is attached, report unavailable once (AP-14).
+
+## Rules for every package (ub-mode)
+
+- Write the failing test first; see it fail for the expected reason; smallest
+  change that passes. Test behavior a user would see, not implementation.
+- One decision in one place; subtract before adding; keep illegal states
+  unrepresentable.
+- Commit small and ordered: why / what / how proved. Do not push (landing is
+  coordinated at the end).
+- Report an action log with the final message.
+
+## Verification path (confirmed on this machine)
+
+- Full real stack: `E2E_SERVER_BIN=~/.theorem/e2e/bin/rustyred-thg-server node
+  scripts/e2e/stack.mjs` (binary present, e2e store/secrets exist from prior
+  runs). UI on port 3102, dev sign-in as `claude-e2e`; scenarios use
+  `scripts/e2e/lib.mjs` (`open`, `check`, `finish`). This is the AP-13 path:
+  real composer + portal host.
+- Story path (no backend): dev server `/story/runtime-app` mounts the real
+  `ArtifactRuntimeHost` + `ArtifactPanel` + part renderers
+  (`src/stories/fixtures/runtime-app.tsx`); `/story/presentation-frame-counter`
+  and `/story/chromeless-gray-scott` exist. Useful for geometry/state checks.
+
+## Review guidance (Modern Web Guidance skill)
+
+Travis installed `modern-web-guidance` (GoogleChrome) at
+`.agents/skills/modern-web-guidance` (gitignored; local). Use it for review:
+`npx -y modern-web-guidance@latest search "<2–5 word capability query>"` then
+`retrieve "<ids>"` (set `TMPDIR="$DELTA_SCRATCH_DIR"` so large saved guides
+survive for read_file). Retrieved `dialog` + `menu` guides; rulings that bind
+this work:
+
+- Focused workspace = dialog guide **Rule 2** (user keeps working in the page):
+  non-modal, page interactive, visible close control, no manual focus trap /
+  inert toggling on native modals, focused elements not completely obscured
+  (WCAG 2.4.11). `showModal()` only for genuinely blocking overlays.
+- Host actions = popup **menu** (Rule 3: not a dialog). Reuse the repo's Base UI
+  menu primitive. Verify: Tab reaches trigger without opening; Enter/Space/
+  ArrowDown open+enter; Esc closes one level and restores focus to trigger;
+  pointer-open keeps focus on trigger without ring; arrows move items; menu
+  flips at viewport edges (position-try-fallbacks / the primitive's collision
+  handling). Tab leaves the menu; no focus left in hidden content.
+- Don't set `display` on `<dialog>` unconditionally (scope `dialog[open]`); the
+  stage's always-open non-modal `block` is intentional.
+- Menu animation (if any): <150ms opacity/translate under
+  `prefers-reduced-motion: no-preference`.
+- Reviewer and WP2/WP3/WP5 must search+retrieve the guides for their own
+  patterns (anchor positioning, accessibility, resize/canvas) and cross-check
+  the implementation against them; attribute Modern Web Guidance in summaries
+  where it shaped code.
+
+## Master action log
+
+1. Read contract handoff (Downloads) + screenshot; mapped completion criteria to
+   AP-01…AP-15 and the per-format fill table.
+2. DeepSeek scout mapped the architecture at base 86b8e905 (report folded into
+   "Verified source facts" above); confirmed G1–G7 against current source.
+3. Read core files directly: protocol.ts, presentation.ts (host + sandbox),
+   block-frame.tsx, artifact-runtime-host.tsx, artifact-runtime.ts,
+   artifact-renderers.tsx, app-revision-frame.tsx, document-app.tsx toolbar,
+   signed-in-chat.tsx; wrote decisions D1–D8 and this plan.
+4. `bun install` (16s); baseline `bun test` on host/document-app/inline-artifact:
+   18 pass, 0 fail.
+5. Dispatched WP1 (DeepSeek, peer-worker, shared) — foundation D1/D2/D4/D5.
+6. Dispatched WP6 (DeepSeek, peer-worker, shared) — capability records D8.
+7. Confirmed e2e server binary at ~/.theorem/e2e/bin/rustyred-thg-server for
+   real-stack verification; identified story fixtures as the no-backend path.
+8. Travis installed modern-web-guidance skill; reviewed SKILL.md (safe, scoped
+   npx commands). Reverted installer's degradation of tracked skills-lock.json
+   (it blanked every existing computedHash); skill works from gitignored
+   .agents/ without the lock entry. Removed stray data/ dirs created by probes.
+9. Retrieved dialog+menu guides; folded rulings into review checklist; sent
+   WP1 the menu/focus + non-modal guidance mid-flight.
