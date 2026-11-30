@@ -33,7 +33,9 @@ describe('NP-MODEL-01 stable block ids', () => {
     ])
     expect(blocks.every((b) => /^[0-9a-z]{6}$/.test(b.id))).toBe(true)
     expect(new Set(ids(converted)).size).toBe(4)
-    expect(noteMarkdown(converted)).toBe('# Plan\n\nFirst.\n\n- a\n- b\n\n> quote\n')
+    expect(noteMarkdown(converted)).toBe(
+      '# Plan\n\nFirst.\n\n- a\n- b\n\n> quote\n',
+    )
     expect(isEditableNote(converted)).toBe(true)
     // Converting twice changes nothing.
     expect(convertNote(converted)).toBeUndefined()
@@ -54,7 +56,7 @@ describe('NP-MODEL-01 stable block ids', () => {
     expect(ids(edited)).toEqual([a!, b!, c!])
     const inserted = reviseNote(edited, 'one\n\nnew\n\ntwo changed\n\nthree\n')
     const after = ids(inserted)
-    expect(after[0]).toBe(a!)
+    expect(after[0]).toBe(a)
     expect(after.slice(2)).toEqual([b!, c!])
     expect(after[1]).not.toBe(a!)
     const removed = reviseNote(inserted, 'one\n\nthree\n')
@@ -71,7 +73,10 @@ describe('NP-MODEL-01 stable block ids', () => {
     const text = noteMarkdown(referenced)!
     expect(text).toBe(`one\n\ntwo\n\nthree ^${c!.id}\n`)
     // Moved, and edited in the same step: the ^id still names the block.
-    const moved = reviseNote(referenced, `three, edited ^${c!.id}\n\none\n\ntwo\n`)
+    const moved = reviseNote(
+      referenced,
+      `three, edited ^${c!.id}\n\none\n\ntwo\n`,
+    )
     expect(blocksOf(moved)[0]).toMatchObject({ id: c!.id, ref: true })
     expect(ids(moved)[1]).toBe(a!.id)
     // A paste repeats the carried id; the second is a new block.

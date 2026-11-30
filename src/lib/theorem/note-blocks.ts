@@ -104,6 +104,12 @@ export const joinBlocks = (blocks: readonly Block[]) =>
 
 export const projectBlocks = (doc: LoroDoc) => joinBlocks(readBlocks(doc))
 
+/** The Markdown of pieces taken out of a note: a block that carried an `^id` keeps it. */
+export const joinPieces = (pieces: readonly Piece[]) =>
+  pieces.length
+    ? `${pieces.map((p) => (p.id ? `${p.md} ^${p.id}` : p.md)).join('\n\n')}\n`
+    : ''
+
 // ---- Splitting a Markdown string ------------------------------------------------
 
 /** Obsidian's block id: a space, `^`, the id, at the end of the block. */
@@ -119,7 +125,9 @@ function kindOf(node: RootContent): BlockKind {
       const items = (node as { children: Array<{ checked?: boolean | null }> })
         .children
       return items.length &&
-        items.every((item) => item.checked !== null && item.checked !== undefined)
+        items.every(
+          (item) => item.checked !== null && item.checked !== undefined,
+        )
         ? 'task'
         : 'list'
     }
@@ -151,7 +159,7 @@ export function splitBlocks(markdown: string): Piece[] {
     const end = node.position?.end.offset
     if (start === undefined || end === undefined) return []
     let md = markdown.slice(start, end)
-    const match = NO_ID.has(node.type as string) ? null : SUFFIX.exec(md)
+    const match = NO_ID.has(node.type) ? null : SUFFIX.exec(md)
     if (match) md = md.slice(0, match.index)
     let kind = kindOf(node)
     if (kind === 'quote' && /^>\s*\[!/.test(md)) kind = 'callout'
@@ -295,11 +303,14 @@ function setAttrs(
 }
 
 /** Makes `root` hold `markdown` as blocks, as a document's first body. */
-export function writeBlocks(doc: LoroDoc, root: LoroTreeNode, markdown: string) {
+export function writeBlocks(
+  doc: LoroDoc,
+  root: LoroTreeNode,
+  markdown: string,
+) {
   const taken = new Set<string>()
   for (const piece of splitBlocks(markdown)) {
-    const id =
-      piece.id && !taken.has(piece.id) ? piece.id : mintBlockId(taken)
+    const id = piece.id && !taken.has(piece.id) ? piece.id : mintBlockId(taken)
     taken.add(id)
     const child = root.createNode()
     setAttrs(doc, child.id, { id, kind: piece.kind, ref: piece.id === id })
@@ -358,8 +369,7 @@ export function reviseBlocks(
       return
     }
     // A duplicate id is a paste; the copy is a block of its own.
-    const id =
-      piece.id && !taken.has(piece.id) ? piece.id : mintBlockId(taken)
+    const id = piece.id && !taken.has(piece.id) ? piece.id : mintBlockId(taken)
     taken.add(id)
     const child = root.createNode()
     setAttrs(doc, child.id, { id, kind: piece.kind, ref: piece.id === id })
@@ -379,11 +389,7 @@ export function reviseBlocks(
     ? outside.filter((node) => current.indexOf(node) < firstScoped)
     : []
   const after = inScope ? outside.filter((node) => !before.includes(node)) : []
-  const wanted = [
-    ...before.map(idOfNode),
-    ...ids,
-    ...after.map(idOfNode),
-  ]
+  const wanted = [...before.map(idOfNode), ...ids, ...after.map(idOfNode)]
   wanted.forEach((id, k) => {
     const children = root.children() ?? []
     if (idOfNode(children[k]!) === id) return
