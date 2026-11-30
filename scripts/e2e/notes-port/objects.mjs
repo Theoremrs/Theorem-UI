@@ -27,7 +27,8 @@ async function openByTitle(t, title, className) {
   await notesReady(t)
   if (className) {
     await t.page.getByRole('navigation', { name: 'Objects' }).getByRole('button', { name: new RegExp(escape(className)) }).first().click()
-    await t.page.getByText(title, { exact: true }).last().click({ timeout: 30_000 }).catch(() => undefined)
+    // A gallery card's open control lies over the whole card and carries its title.
+    await t.page.getByRole('listitem').getByRole('button', { name: title, exact: true }).first().click({ timeout: 30_000 }).catch(() => undefined)
     await t.page.waitForTimeout(1500)
     return
   }
