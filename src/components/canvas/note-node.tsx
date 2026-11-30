@@ -10,7 +10,10 @@ import { MermaidDiagram } from '@/components/assistant-ui/elements/mermaid-diagr
 import { Icon } from '@/components/icons'
 import { EmbedBlock, NoteImage } from '@/components/notes/kinds/embed-block'
 import { cardTarget, cardTitle } from '@/components/notes/blocks/card-target'
-import { Transclusion, useSliceBlocks } from '@/components/notes/blocks/transclusion'
+import {
+  Transclusion,
+  useSliceBlocks,
+} from '@/components/notes/blocks/transclusion'
 import { useAnchors } from '@/components/notes/commands/anchors'
 import { NoteEditor } from '@/components/notes/note-editor'
 import { NoteExcerpt } from '@/components/notes/note-excerpt'
@@ -63,7 +66,8 @@ export function NoteNodeView({ id, data, selected }: NodeProps<NoteNode>) {
 
   const body = () => {
     if (note.isPending) return <Message>Loading…</Message>
-    if (note.isError || !shape) return <Message>This note is unavailable.</Message>
+    if (note.isError || !shape)
+      return <Message>This note is unavailable.</Message>
     // Part of a note is the note's own text, edited where it is.
     if (slice)
       return editing ? (
@@ -169,9 +173,7 @@ export function NoteNodeView({ id, data, selected }: NodeProps<NoteNode>) {
             aria-label="Open note"
             title="Open note"
             onClick={() => {
-              const fragment = slice?.block
-                ? `^${slice.block}`
-                : slice?.heading
+              const fragment = slice?.block ? `^${slice.block}` : slice?.heading
               if (fragment) useAnchors.getState().request(documentId, fragment)
               useNoteView.getState().open(documentId)
             }}

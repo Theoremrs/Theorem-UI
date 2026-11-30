@@ -111,7 +111,10 @@ export function mergeNote(
     reviseBlocks(doc, markdown)
     doc.commit()
     doc.import(remote)
-    return { canonical: doc.export({ mode: 'snapshot' }), markdown: projectBlocks(doc) }
+    return {
+      canonical: doc.export({ mode: 'snapshot' }),
+      markdown: projectBlocks(doc),
+    }
   }
   const block = noteBlock(doc)
   if (!block) return undefined

@@ -3610,11 +3610,17 @@
   position: relative;
 }
 
-.theorem-note .milkdown .note-link-block[data-view='card'] > [data-theorem-embed] {
+.theorem-note
+  .milkdown
+  .note-link-block[data-view='card']
+  > [data-theorem-embed] {
   max-width: 24rem;
 }
 
-.theorem-note .milkdown .note-link-block[data-view='wide'] > [data-theorem-embed] {
+.theorem-note
+  .milkdown
+  .note-link-block[data-view='wide']
+  > [data-theorem-embed] {
   width: 100%;
   padding-block: 20px;
 }
