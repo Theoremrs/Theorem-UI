@@ -48,12 +48,20 @@ file listed below. Generated App declarations were refreshed with
   - The event stream reconnects when the browser comes back online. A page that
     returns to the front after a minute away reads everything again.
   - The list says when it shows one page of the server's result.
-  - Bulk edits apply to the selected ids, not to every match.
+  - Bulk edits apply to the selected ids, not to every match. An edit to
+    several items is one `POST /api/work/v1/items/bulk` (`work.items.updateInBulk`)
+    per distinct change, with each item's revision; it is applied optimistically,
+    and the items the owner did not update are rolled back and named. A refused
+    selection (`work_bulk_selection_changed`, or a stale `expectedCount`) rolls
+    everything back with "Nothing was changed: …".
 - Tests: `src/lib/views/viewer.test.ts`, `src/lib/views/selection.test.ts`,
-  `src/components/work/source.test.ts`.
+  `src/components/work/source.test.ts`, `src/components/work/bulk.test.tsx`,
+  `src/components/work/api.test.ts`.
 - Limits:
   - "Every match" bulk edits and exports are named (the saved-query form) but not
-    offered. No server route was found that applies an edit to a query.
+    offered. The bulk route takes a saved `view` or a `filter` with
+    `expectedCount`, and the client (`updateInBulk`, `bulkSelectionOf`) sends
+    them, but no surface offers an every-match edit yet.
 
 ## DATA-04: forms keep drafts and reuse one idempotency key per intent
 
@@ -75,9 +83,14 @@ file listed below. Generated App declarations were refreshed with
   `src/lib/dependencies/dependency.ts`, `src/components/views/dependency-list.tsx`.
 - Behavior:
   - A rule's details show trigger, scope, runs-as, target, inputs, definition,
-    budget and enabled state. The budget names RULE_RUN_MAX_ATTEMPTS=5,
-    RULE_CHAIN_MAX_DEPTH=3, the schedule interval and that a missed slot is not
-    made up.
+    budget and enabled state. The budget names the attempt and chain limits
+    served by `GET /api/capabilities/v1/rules/limits` (`capabilities.rules.limits`),
+    the schedule interval and that a missed slot is not made up. While the limits
+    are read it says so, and when they cannot be read it says they are not known;
+    no number is shown in either case. The form checks the schedule minimum only
+    against served limits and otherwise leaves it to the server.
+  - Rule runs are listed, read, started and retried through the SDK
+    (`capabilities.rules.listRuns`, `getRun`, `run`, `retryRun`).
   - Dependencies are the action, the module export and the background grant.
     Each is available, partial, unavailable or unknown, and nothing unknown is
     shown as available.
@@ -86,8 +99,6 @@ file listed below. Generated App declarations were refreshed with
 - Tests: `src/lib/capabilities/rules.test.ts`, `src/lib/dependencies/dependency.test.ts`,
   `src/components/capabilities/rules.test.tsx`, `src/components/capabilities/runs.test.tsx`.
 - Limits:
-  - The limits are mirrored constants from `capabilities_api.rs`. No route serves
-    them, so they can drift.
   - There is no reconcile action. The note is the whole UI.
 
 ## ART-01: opening a retained artifact never starts its live session
@@ -98,7 +109,9 @@ file listed below. Generated App declarations were refreshed with
   - An App autostarts only while its answer is producing it, or after the person
     pressed Run App in this session.
   - A retained App shows the live session as a dependency ("Not started. Run App
-    starts it; opening this never does.").
+    starts it; opening this never does."). The session is declared by this
+    client; it is listed after the dependencies the App's owner reports through
+    the resource Preview route, and an owner entry with the same id replaces it.
 - Tests: `src/components/artifacts/inline-app.test.tsx`, `artifact-message.test.tsx`,
   `app-revision.test.tsx`.
   - These tests' expectations were changed on purpose: they now press Run App.
@@ -119,7 +132,11 @@ file listed below. Generated App declarations were refreshed with
   - Runs, documents, graph objects, work items and files get a "Produced" panel.
   - Partial coverage is shown as a "Partial: …" note.
   - Empty preview fields read "Not recorded".
-- Tests: `src/lib/resources/backend-http.test.ts`, `src/components/resources/resources.test.tsx`.
+  - A preview lists the dependencies its owner reports
+    (`ResourcePreview.dependencies`: connected, failing, disabled), also when the
+    resource is unavailable. A state this client does not know reads "Not known".
+- Tests: `src/lib/resources/backend-http.test.ts`, `src/components/resources/resources.test.tsx`,
+  `src/lib/dependencies/dependency.test.ts`, `src/components/blocks/document-app.test.tsx`.
 - Limits: work-item and document incoming provenance depends on the occurrence
   projection linking them, which may legitimately be empty today.
 
@@ -132,6 +149,11 @@ file listed below. Generated App declarations were refreshed with
     configuration id and the revision. Conversation, work item and run
     identities are separate types.
   - The assign picker shows the configured name and revision.
+  - Each action is offered only where the agent lists its operation
+    (`WorkAgent.operations`): the picker holds the available agents that list
+    `assign`; a run an assignment started shows its state only for `observe` and
+    a Stop only for `cancel` of that agent. A run no assignment started keeps the
+    run owner's observe and cancel.
 - Tests: `src/lib/agents/runtime.test.ts`, `src/components/work/agent-row.test.tsx`.
 
 ## AGENT-04: a module reaches the agent runtime only as granted
@@ -153,7 +175,9 @@ file listed below. Generated App declarations were refreshed with
   - Assign reads the item revision first and sends it.
   - Observe, describe and outputs only read. Opening a run or its conversation
     never creates an agent or a run.
-  - Pause and resume are reported as unsupported.
+  - Pause and resume are reported as unsupported. A granted operation that no
+    catalog agent lists is unsupported too, and the bridge refuses it with
+    `agent_operation_not_offered` before the owner is reached.
   - Release previews are lent observe/outputs only.
 - Tests: `src/lib/agents/runtime.test.ts`; regression boundaries
   `src/lib/blocks/bridge.test.ts`, `capability-bridge.test.ts`,
@@ -179,38 +203,43 @@ file listed below. Generated App declarations were refreshed with
   `docs/plans/connected-workspace/hosts.md` in the Theorem substrate repository.
   Only this web host and headless clients claim support.
 
-## Backend dependencies (expected, not found in the substrate)
+## Backend dependencies (expected from the substrate)
 
-1. **Supported agent operations.** `GET /api/work/v1/agents` entries have no field
-   for the operations an agent supports. The UI assumes assign, observe, cancel
-   and outputs.
+1. **Supported agent operations.** Served as `WorkAgent.operations` and used
+   (AGENT-01, AGENT-04).
 2. **Run pause and resume.** No such operation exists in the run owner. The UI
    reports both as unsupported.
 3. **Work-item and document provenance coverage.** The occurrence projection may
    not link these, so their "Produced" panels can be empty.
 4. **Artifact `Size`.** The preview field is empty when `bytes` is absent. The UI
    shows "Not recorded".
-5. **Artifact live-session dependency.** The resource preview has no
-   live-session or provider dependency field, so the UI derives it from the
-   client contribution registry.
-6. **Rule limits.** RULE_RUN_MAX_ATTEMPTS and RULE_CHAIN_MAX_DEPTH are not
-   served. They are mirrored from `capabilities_api.rs`.
-7. **Query-scoped bulk edits.** No route applies an edit to a saved query. Bulk
-   edits stay id-scoped.
+5. **Owner-reported dependencies.** Served as `ResourcePreview.dependencies` and
+   used (ART-01, ART-02). An App's live session stays client-declared.
+6. **Rule limits.** Served by `GET /api/capabilities/v1/rules/limits` and used
+   (AUTO-01/02/03). Nothing is mirrored from `capabilities_api.rs` any more.
+7. **Query-scoped bulk edits.** Served by `POST /api/work/v1/items/bulk` and used
+   for id selections (DATA-03). View and filter selections are sent by the
+   client but not offered in the UI.
 
-Backend status on `feat/connected-workspace` (Theorem PR #1203; #1186 merged earlier), waiting on an
-SDK release before the UI switches over:
+Backend status: `@theoremharness/sdk` 0.6.0-alpha.15 is vendored (b753fa11) and
+the UI calls its typed clients:
 
-- 1: `WorkAgent.operations` is served (`assign`, `observe`, `cancel`, `outputs`).
+- 1: `work.agents.list` with `operations`.
 - 3: a work item's incoming provenance is served (`relationType: work.result`, the
   results its runs produced). Documents already had it.
-- 5: `ResourcePreview.dependencies` carries owner-known dependencies (the GitHub
-  connector of a mirrored item). An App's live session stays client-declared,
-  so the registry derivation here is the right owner.
-- 6: `GET /api/capabilities/v1/rules/limits` serves `RuleLimits`.
-- 7: `POST /api/work/v1/items/bulk` takes `items`, a saved `view` or a `filter`
-  selection, with `expectedCount`.
+- 5: `ResourcePreview.dependencies` reaches the preview for the kinds the
+  Preview route previews here (artifacts, extensions without their own
+  provider). A stopped App reads its owner's list from the same route and adds
+  its session. Kinds previewed by a client provider (documents, records, Work
+  items, threads, runs, files) do not show the owner's list in their preview
+  yet, so the GitHub connector of a mirrored Work item is not shown there.
+- 6: `capabilities.rules.limits`; rule runs through `capabilities.rules`.
+- 7: `work.items.updateInBulk`.
+- Connections and connectors: `connections.*` and `chat.connectors.*` in place
+  of the raw requests.
 - 2 and 4 are unchanged.
+- The resource resolve, preview and references requests still go through
+  `theoremJson` as POST read queries without CSRF.
 
 Present and used: incoming provenance with `relationType`, the artifact
 `Content`/`Size`/`Media type`/`Reproducibility` fields, coverage limitations,
