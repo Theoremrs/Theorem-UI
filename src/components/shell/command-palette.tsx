@@ -135,7 +135,8 @@ function useGroups(
       if (aside && useNotesWorkspace.getState().openBeside(documentId)) return
       void navigate({ to: '/notes/$documentId', params: { documentId } })
     }
-    const notes: Entry[] = (hits ?? []).map((hit) => ({
+    // The last search's hits stay as placeholder data; an empty search has none.
+    const notes: Entry[] = (needle ? (hits ?? []) : []).map((hit) => ({
       id: `note:${hit.documentId}`,
       label: hit.title,
       hint: hit.matched === 'alias' ? 'alias' : undefined,

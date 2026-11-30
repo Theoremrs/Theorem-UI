@@ -31,7 +31,9 @@ const hits = [
 // and later files call the real search.
 mock.module('@/lib/theorem/notes-index/search', () => ({
   ...realSearch,
-  useNoteHits: (query: string) => ({ data: query.trim() ? hits : undefined }),
+  // As the real hook does: the last answer stays as placeholder data, even
+  // once the search is empty and the query is off.
+  useNoteHits: () => ({ data: hits }),
 }))
 
 const { CommandPalette, useCommandPalette } = await import('./command-palette')
@@ -108,6 +110,15 @@ test('typing a name lists matching notes, with an alias marked, and a Create row
     rows.some((o) => o.includes('Garden tools') && o.includes('alias')),
   ).toBe(true)
   expect(rows.some((o) => o.includes('Create Garden'))).toBe(true)
+})
+
+test('clearing the search drops the notes the last one found', async () => {
+  const { input } = await openPalette()
+  await type(input, 'Garden')
+  await waitFor(() => options().some((o) => o.includes('Garden plan')))
+  await type(input, '')
+  await waitFor(() => !options().some((o) => o.includes('Garden')))
+  expect(options().some((o) => o.includes('Create'))).toBe(false)
 })
 
 test('no Create row when a note already has that title', async () => {

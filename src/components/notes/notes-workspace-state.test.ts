@@ -126,16 +126,21 @@ test('each target opens the note in its stated place', () => {
   openAt(api, 'doc-d', 'split')
   expect(panes(api)).toEqual([['doc-b', 'doc-c'], ['doc-d']])
   const windows: unknown[][] = []
+  const opened = { opener: window as unknown }
   const original = window.open
+  // As a browser does: a window opened with `noopener` comes back as null.
   window.open = ((...args: unknown[]) => (
     windows.push(args),
-    {}
+    String(args[2] ?? '').includes('noopener') ? null : opened
   )) as typeof window.open
   openAt(api, 'doc-e', 'window')
   window.open = () => null
   openAt(api, 'doc-f', 'window')
   window.open = original
   expect(windows[0]?.[0]).toBe('/notes/doc-e')
+  // The window it opened is cut from this one, and the note is not also a tab.
+  expect(opened.opener).toBeNull()
+  expect(panes(api).flat()).not.toContain('doc-e')
   // Where the shell blocks a window, the note opens as a tab instead.
   expect(panes(api).flat()).toContain('doc-f')
 })

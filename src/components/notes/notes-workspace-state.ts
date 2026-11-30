@@ -270,12 +270,18 @@ export function openAt(
   from?: string,
 ) {
   const spec = asSpec(target)
-  if (
-    where === 'window' &&
-    spec.kind === 'note' &&
-    window.open(`/notes/${encodeURIComponent(spec.key)}`, '_blank', 'noopener')
-  )
-    return undefined
+  if (where === 'window' && spec.kind === 'note') {
+    // `noopener` makes window.open return null even when the window opens, so
+    // the new window is cut from this one after it opens instead.
+    const opened = window.open(
+      `/notes/${encodeURIComponent(spec.key)}`,
+      '_blank',
+    )
+    if (opened) {
+      opened.opener = null
+      return undefined
+    }
+  }
   if (where === 'split') return openBeside(api, spec, from)
   if (where === 'here') return openInFocus(api, spec, { from })
   const group = ((from && api.getPanel(from)) || workingPanel(api))?.group
