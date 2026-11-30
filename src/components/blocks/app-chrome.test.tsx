@@ -5,7 +5,13 @@ import { afterEach, expect, spyOn, test } from 'bun:test'
 import { act } from 'react'
 import * as esbuild from 'esbuild-wasm'
 import * as hosted from '@/lib/blocks/hosted-app'
+import { serve } from '@/lib/blocks/sandbox/protocol'
+import type {
+  Presentation,
+  SandboxMethods,
+} from '@/lib/blocks/sandbox/protocol'
 import { AppDocument } from '@/lib/theorem/apps'
+import { connectAppFrame } from '../../../test/blocks/app-frame'
 import { appDocumentFixture } from '../../../test/blocks/app-documents'
 import {
   buttonNamed,
@@ -128,6 +134,54 @@ test('the menu opens from the keyboard and Escape returns to its trigger (D4)', 
     })
     await waitFor(() => !document.querySelector('[data-slot="menu-popup"]'))
     expect(document.activeElement).toBe(trigger)
+  } finally {
+    compile.mockRestore()
+  }
+}, 20_000)
+
+test('a hosted App’s frame is told the holder’s mode and room on the wire (D1, D2, D5)', async () => {
+  const compile = spyOn(hosted, 'hostedAppDocument').mockImplementation(
+    (html) => originalHosted(html, esbuild),
+  )
+  // The holder's slot, with the height this test says the browser gave it.
+  const held = room()
+  const height = { value: 540 }
+  Object.defineProperty(held, 'clientHeight', {
+    get: () => height.value,
+    configurable: true,
+  })
+  try {
+    const { container } = await render(
+      <DocumentAppView
+        app={await app()}
+        initiallyRunning
+        hosted
+        presentation={{ mode: 'panel', room: held }}
+      />,
+    )
+    const frame = await connectAppFrame(container)
+    const sent: Array<Presentation> = []
+    serve<SandboxMethods, 'presentation.changed'>(
+      frame.rpc,
+      'presentation.changed',
+      (params) => {
+        sent.push(params)
+        return null
+      },
+    )
+    // The room the holder gave it, and the device's own ratio, on the wire.
+    height.value = 500
+    await act(async () => {
+      window.dispatchEvent(new Event('resize'))
+    })
+    await waitFor(() => sent.at(-1)?.height === 500)
+    expect(sent.at(-1)).toMatchObject({
+      mode: 'panel',
+      height: 500,
+      dpr: window.devicePixelRatio,
+      visible: true,
+    })
+    frame.close()
   } finally {
     compile.mockRestore()
   }
