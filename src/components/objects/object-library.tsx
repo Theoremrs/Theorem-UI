@@ -149,13 +149,15 @@ export function ObjectLibrary({
     setQuery(view.query)
   }
   useEffect(() => rememberLibraryShape(query), [query])
+  // Open on the requested saved view once it loads, and only once per view,
+  // so a refetch never overwrites what the person changed since.
   const wanted = views.data?.find((v) => v.id === viewId)
-  useEffect(() => {
-    if (wanted) {
-      setActiveView(wanted)
-      setQuery(wanted.query)
-    }
-  }, [wanted])
+  const [openedView, setOpenedView] = useState<string>()
+  if (wanted && openedView !== wanted.id) {
+    setOpenedView(wanted.id)
+    setActiveView(wanted)
+    setQuery(wanted.query)
+  }
   const open = useOpenObject()
 
   // Each scope asks its owner, a page at a time.

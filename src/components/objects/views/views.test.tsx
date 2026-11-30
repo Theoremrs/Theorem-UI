@@ -384,7 +384,7 @@ describe('NP-QUERY-09: manual order', () => {
 })
 
 const idOf = (title: string) =>
-  server.state.nodes.find((n) => n.properties?.title === title)?.id as string
+  server.state.nodes.find((n) => n.properties.title === title)?.id as string
 const asked = () =>
   sent
     .filter((b) => b.query?.includes('dataQuery('))

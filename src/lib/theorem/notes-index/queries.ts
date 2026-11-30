@@ -83,7 +83,7 @@ function decodeRow(raw: unknown, at: number): QueryRow | undefined {
     key: `${ref}:${at}`,
     kind,
     ref,
-    title: title ?? ref,
+    title,
     ...(className && kind === 'record' ? { className } : {}),
     ids: [ref, ...(id ? [id] : []), ...(entry ? [entry] : [])],
     values,
