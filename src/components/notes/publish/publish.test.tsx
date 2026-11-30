@@ -19,6 +19,37 @@ const button = (label: string) =>
       b.textContent.startsWith(label) || b.getAttribute('aria-label') === label,
   )
 
+test('a public page runs no scripts, still renders, and opens links in the top window', async () => {
+  const restore = installFakeTheorem({
+    'GET /api/publish/v1/public/sites/:slug/:path': () =>
+      sitePage(
+        'Home',
+        '<p id="p">Hello</p><script>window.ran = true</script><img src="x" onerror="window.ran = true">',
+        [],
+      ),
+  })
+  try {
+    const { container } = await render(
+      <PublicSite slug="notes" path="Home" onOpen={() => {}} />,
+    )
+    const frame = await waitFor(() =>
+      container.querySelector<HTMLIFrameElement>('article iframe'),
+    )
+    const doc = await waitFor(
+      () => frame.contentDocument?.querySelector('#p') && frame.contentDocument,
+    )
+    expect(doc.querySelector('#p')!.textContent).toBe('Hello')
+    expect(frame.getAttribute('sandbox')).not.toContain('allow-scripts')
+    expect(frame.getAttribute('sandbox')).toContain('allow-same-origin')
+    expect(doc.querySelector('base')!.getAttribute('target')).toBe('_top')
+    expect((frame.contentWindow as unknown as { ran?: boolean }).ran).toBe(
+      undefined,
+    )
+  } finally {
+    restore()
+  }
+})
+
 test('Publish shows added, changed and removed pages first, and publishes exactly that plan', async () => {
   const calls: string[] = []
   const restore = installFakeTheorem({
@@ -122,9 +153,13 @@ test('a published site follows a link between pages, reads an unpublished link a
       <PublicSite slug="notes" path="Home" onOpen={(a) => opened.push(a)} />,
     )
     const article = await waitFor(() => container.querySelector('article'))
-    const links = [...article.querySelectorAll('a')]
+    const frame = article.querySelector('iframe')!
+    const body = await waitFor(
+      () => frame.contentDocument?.querySelector('a') && frame.contentDocument,
+    )
+    const links = [...body.querySelectorAll('a')]
     expect(links.map((a) => a.textContent)).toEqual(['Guide'])
-    expect(article.textContent).toContain('Secret')
+    expect(body.body.textContent).toContain('Secret')
     await click(links[0]!)
     expect(opened).toEqual(['/site/notes/Guide'])
 
