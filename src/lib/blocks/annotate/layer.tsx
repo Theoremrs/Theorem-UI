@@ -14,7 +14,7 @@ import { attachOffset, connectorEnds, connectorPath, LEADER_RUN, leaderEnds, sub
 import type { Attach, Connector, Point, Subject } from './paths'
 import { choose, cleared, overlap } from './place'
 import type { Candidate, Placement } from './place'
-import { Theme } from '@theorem/ui'
+import { keepClear as keepClearInFrame, onPresentation, presentationNow, Theme } from '@theorem/ui'
 
 /** One annotation as the layer places it. */
 export interface Entry {
@@ -117,6 +117,8 @@ export function AnnotationLayer({ anchors, margin = 8, children, className, styl
   const [svg, setSvg] = useState<SVGSVGElement | null>(null)
   const entries = useRef(new Set<Entry>())
   const clear = useRef(new Map<Element, Box>())
+  /** What the page lays over the frame, from the layer's own top left (plan D6). */
+  const overlays = useRef<Box[]>([])
   const bounds = useRef<Box>({ x: 0, y: 0, width: 0, height: 0 })
   const running = useRef(false)
   const again = useRef(false)
@@ -130,6 +132,14 @@ export function AnnotationLayer({ anchors, margin = 8, children, className, styl
       const box = element.getBoundingClientRect()
       clear.current.set(element, { x: box.left - layer.left, y: box.top - layer.top, width: box.width, height: box.height })
     }
+    // The host's own composer and menu, in the same coordinates: a note keeps
+    // off them exactly as it keeps off the App's own controls.
+    overlays.current = (presentationNow()?.exclusions ?? []).map((each) => ({
+      x: each.x - layer.left,
+      y: each.y - layer.top,
+      width: each.width,
+      height: each.height,
+    }))
   }, [])
 
   const layout = useCallback(async () => {
@@ -151,7 +161,7 @@ export function AnnotationLayer({ anchors, margin = 8, children, className, styl
   async function place() {
     const area = bounds.current
     const boundary = inset(area, margin)
-    const reserved = [...clear.current.values()]
+    const reserved = [...clear.current.values(), ...overlays.current]
     const ordered = [...entries.current].sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.priority - a.priority)
     const subjects: Box[] = []
     for (const entry of ordered) {
@@ -278,9 +288,16 @@ export function AnnotationLayer({ anchors, margin = 8, children, className, styl
     if (root.current) observer.current.observe(root.current)
     measureClear()
     const unsubscribe = anchors.subscribe(() => void layout())
+    // What the page covers the frame with is part of where a note may go, so a
+    // change of it is a change to lay out for.
+    const unwatch = onPresentation(() => {
+      measureClear()
+      void layout()
+    })
     window.addEventListener('scroll', measureClear, true)
     return () => {
       unsubscribe()
+      unwatch()
       window.removeEventListener('scroll', measureClear, true)
       observer.current?.disconnect()
     }
@@ -339,7 +356,18 @@ export function AnnotationLayer({ anchors, margin = 8, children, className, styl
 export function KeepClear({ children, ...rest }: HTMLAttributes<HTMLDivElement>) {
   const { keepClear } = useLayer()
   const ref = useRef<HTMLDivElement>(null)
-  useEffect(() => (ref.current ? keepClear(ref.current) : undefined), [keepClear])
+  useEffect(() => {
+    const element = ref.current
+    if (!element) return
+    // Two readers: this layer places its notes around it, and whatever else
+    // floats in the frame — a Dock — keeps off it too (obstacles.ts).
+    const forget = keepClear(element)
+    const unregister = keepClearInFrame(element)
+    return () => {
+      forget()
+      unregister()
+    }
+  }, [keepClear])
   return (
     <div ref={ref} {...rest} className={['tn-keep-clear', rest.className].filter(Boolean).join(' ')}>
       {children}
