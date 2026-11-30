@@ -2,6 +2,7 @@
 import { ObjectGraph } from '@/components/objects/object-graph'
 import { ObjectInspector } from '@/components/objects/object-inspector'
 import { APP_KIND } from '@/lib/theorem/notes'
+import { CalendarTool } from './daily/calendar-pane'
 import { NotesExplore } from './notes-explore'
 import { registerNotesTool } from './notes-tools'
 import type { NotesTool, ToolSubject } from './notes-tools'
@@ -55,6 +56,13 @@ export const DEFAULT_NOTES_TOOLS: readonly NotesTool[] = [
     component: ({ subject }) => (
       <NotesExplore key={subject.key} subject={subject} />
     ),
+  },
+  {
+    id: 'calendar',
+    label: 'Calendar',
+    order: 48,
+    applies: () => true,
+    component: () => <CalendarTool />,
   },
   {
     id: 'graph',
