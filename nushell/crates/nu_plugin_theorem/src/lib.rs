@@ -717,6 +717,24 @@ impl Session {
                         ("ready", Value::bool(e.ready, s)),
                         ("available", Value::bool(available, s)),
                         ("reason", reason),
+                        // What the host declared the operation does, and which rule decided. An
+                        // agent reads these before dispatching: discovery alone never dispatches,
+                        // and a name is not evidence of an effect (SDK §6.1).
+                        (
+                            "effect",
+                            Value::string(self.capabilities.effect_class(&e.operation).word(), s),
+                        ),
+                        (
+                            "effect_source",
+                            Value::string(self.capabilities.effect_source(&e.operation), s),
+                        ),
+                        (
+                            "kind",
+                            self.capabilities
+                                .declaration(&e.operation)
+                                .and_then(|d| d.kind)
+                                .map_or_else(|| Value::nothing(s), |k| Value::string(k, s)),
+                        ),
                         ("query", self.query(&id, "capabilities", "snapshot")),
                     ],
                 )

@@ -28,7 +28,13 @@ theorem invoke search.query {query: "bridge"} | get answer
 from the same listing the plugin reads:
 
 ```nu
+# Phase 1: generate it from what this host lists now.
 theorem adapters | save --force theorem-adapters.nu
+```
+
+```nu
+# Phase 2, in a later invocation: Nu resolves `use` while parsing, before anything runs, so the
+# module must already be on disk. Ship it with a script, or generate it in a setup step.
 use theorem-adapters.nu *
 theorem run.list
 theorem scm.push --remote origin --expected_head a1b2 --request-id push-1
@@ -38,7 +44,13 @@ A generated command is a projection, not a second catalog: its operation, its he
 come from the host's listing, and it dispatches by calling `theorem invoke`. Adding a capability to
 a host needs no change here — regenerate the module. Admission is checked when a command runs, not
 when the module was written, so a command whose operation has left the host's listing refuses with
-`unlisted` rather than sending anything.
+`unlisted` rather than sending anything. Because the module is generated from a listing taken at one
+moment, its header records that listing's workspace, generation and cursor: regenerate it when the
+host's generation moves rather than trusting an old file.
+
+`theorem capability search` lists the same operations with their declared effect and the rule that
+classified it, so a caller reads what an operation does before dispatching it. Discovery alone never
+dispatches.
 
 ## What both routes preserve
 
