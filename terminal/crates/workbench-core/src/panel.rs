@@ -122,6 +122,9 @@ pub enum OpenTarget {
         conversation: String,
         reopen: Option<String>,
     },
+    /// A Simulation Studio view (`fractal`: the Fractal Explorer), in a pane
+    /// of the workspace's main region. A `studio` pane serves it.
+    Studio { workspace: String, view: String },
 }
 
 impl OpenTarget {
@@ -185,6 +188,10 @@ impl OpenTarget {
                 project: project.clone(),
                 thread: conversation.clone(),
             },
+            Self::Studio { workspace, view } => ResourceRef::Studio {
+                workspace: workspace.clone(),
+                view: view.clone(),
+            },
         }
     }
 
@@ -197,7 +204,10 @@ impl OpenTarget {
     /// Where the target opens when it is not the kind's own place: a terminal
     /// session is read beside the conversation, not in the tools group.
     pub fn main_region(&self) -> bool {
-        matches!(self, Self::Terminal { .. } | Self::SideChat { .. })
+        matches!(
+            self,
+            Self::Terminal { .. } | Self::SideChat { .. } | Self::Studio { .. }
+        )
     }
 
     /// The panel kind named when nothing serves the target: the placeholder
@@ -214,6 +224,7 @@ impl OpenTarget {
             Self::Delegation { .. } => "delegation",
             Self::Terminal { .. } => "shell",
             Self::SideChat { .. } => "side-chat",
+            Self::Studio { .. } => "studio",
         }
     }
 
@@ -264,6 +275,9 @@ impl OpenTarget {
             } => serde_json::json!({
                 "project": project, "conversation": conversation, "reopen": reopen
             }),
+            Self::Studio { workspace, view } => {
+                serde_json::json!({ "workspace": workspace, "view": view })
+            }
             Self::Terminal {
                 workspace,
                 session,
@@ -303,6 +317,7 @@ impl OpenTarget {
             Self::Delegation { path, .. } => last_part(path),
             Self::Terminal { session, .. } => session.clone(),
             Self::SideChat { .. } => "Side chat".into(),
+            Self::Studio { .. } => "Studio".into(),
         }
     }
 
@@ -324,6 +339,7 @@ impl OpenTarget {
             }
             Self::Terminal { session, .. } => format!("the terminal \"{session}\""),
             Self::SideChat { .. } => "the side chat".into(),
+            Self::Studio { view, .. } => format!("the Studio view \"{view}\""),
         }
     }
 }

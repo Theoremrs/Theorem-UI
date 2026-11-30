@@ -37,6 +37,8 @@ const EDITOR_PACKAGES = [
   'theorem-workbench-changes',
   'theorem-workbench-process',
   'theorem-workbench-markdown',
+  // SIM-001, SIM-002: the Studio panel and its integer Fractal Explorer kernel.
+  'theorem-workbench-studio',
 ]
 // Native APIs that shared logic must not call: the editor reaches files, the clipboard and the
 // process only through the host's messages. Tested on source lines outside `//` comments.

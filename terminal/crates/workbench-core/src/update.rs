@@ -2796,6 +2796,7 @@ impl Model {
                             | ResourceRef::Commit { .. }
                             | ResourceRef::Revision { .. }
                             | ResourceRef::Delegation { .. }
+                            | ResourceRef::Studio { .. }
                     )
                 })
                 .map(|(id, _)| id.clone())

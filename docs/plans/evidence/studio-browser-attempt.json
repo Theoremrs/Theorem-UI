@@ -1,0 +1,18 @@
+{
+  "case": ["SIM-001", "SIM-002"],
+  "result": "blocked",
+  "note": "Browser evidence NOT obtained. Not a pass. Local attempt only.",
+  "steps": [
+    {"command": "sh terminal/build.sh", "outcome": "exit 0 (wasm release build and wasm-bindgen; theorem-workbench-studio compiled in)"},
+    {"command": "node node_modules/vite/bin/vite.js dev --port 3137 --host 127.0.0.1", "outcome": "serves; GET / is 200"},
+    {"command": "playwright chromium goto http://127.0.0.1:3137/", "outcome": "page body: 'Theorem is unreachable. Set THEOREM_API_URL in .env (see .env.example).'; screenshot studio-browser-blocked.png"},
+    {"command": "curl http://127.0.0.1:3137/api/workbench/v1/health", "outcome": "HTTP 503 {\"title\":\"Theorem backend is not configured\",\"code\":\"theorem_unconfigured\",\"detail\":\"Set THEOREM_API_URL in .env (see .env.example).\"}"},
+    {"command": "curl http://127.0.0.1:8082/ (the authority .env.example names)", "outcome": "connection refused; no backend or sign-in exists in this environment"}
+  ],
+  "stopped_because": "the page needs a Theorem authority and sign-in that do not exist here; no substitute harness was used",
+  "native_pins_for_later_browser_comparison": {
+    "mandelbrot_home_80x48_fnv1a64": "0x4ef4d1a7cb47cb15",
+    "julia_home_80x48_fnv1a64": "0x3bd4fd5f21dcc2c5",
+    "readout": "the bottom row prints 'fp' and the top 32 bits of the field digest for the pane size"
+  }
+}
