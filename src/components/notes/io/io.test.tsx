@@ -5,6 +5,7 @@ import type { ReactNode } from 'react'
 import { cleanup, render } from '../../../../test/blocks/render'
 import { installFakeTheorem } from '@/stories/fake-theorem'
 import type { FakeRoutes } from '@/stories/fake-theorem'
+import { noteFilesPath } from './export-actions'
 import { ImportDialog } from './import-dialog'
 import { downloadMarkdownExport } from '@/lib/theorem/notes-index/io'
 import {
@@ -164,6 +165,45 @@ test('export as Markdown downloads the zip from the exports route', async () => 
     created.mockRestore()
     revoked.mockRestore()
     anchor.mockRestore()
+    restore()
+  }
+})
+
+test('a note in a folder exports under its Files path, not its title at the top (NP-IO-03)', async () => {
+  const restore = installFakeTheorem({
+    ...base,
+    'GET /api/files/v1/vault': () => ({
+      schema: 'theorem-files/1',
+      vaultId: 'v1',
+      name: 'Theorem',
+      trusted: true,
+    }),
+    'GET /api/files/v1/entries': () => ({
+      schema: 'theorem-files/1',
+      entries: [
+        {
+          entryId: 'doc:d1',
+          path: 'Projects/Plan.md',
+          kind: 'file',
+          size: '3',
+          mtimeMs: '0',
+          backing: 'document',
+          readOnly: false,
+          placed: true,
+          document: {
+            documentId: 'd1',
+            documentKind: 'authored',
+            origin: { kind: 'user_authored' },
+          },
+        },
+      ],
+    }),
+  })
+  try {
+    expect(await noteFilesPath('d1', 'Plan')).toBe('Projects/Plan.md')
+    // A note the tree does not list yet exports under its title.
+    expect(await noteFilesPath('d2', 'Fresh')).toBe('Fresh.md')
+  } finally {
     restore()
   }
 })

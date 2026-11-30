@@ -30,7 +30,7 @@ import {
   DeleteForeverButton,
   DeleteForeverDialog,
 } from '@/components/notes/history/confirm-removal'
-import { notePath } from '@/components/notes/io/export-actions'
+import { noteFilesPath } from '@/components/notes/io/export-actions'
 import { useMarkdownExport } from '@/lib/theorem/notes-index/io'
 
 const TOP_LEVEL = ''
@@ -129,10 +129,12 @@ export function NoteMenu({
           {owned && !note.retired && (
             <MenuItem
               onClick={() =>
-                exporting.mutate({
-                  scope: { paths: [notePath(note.title)] },
-                  filename: `${note.title.trim() || 'note'}.zip`,
-                })
+                void noteFilesPath(note.documentId, note.title).then((path) =>
+                  exporting.mutate({
+                    scope: { paths: [path] },
+                    filename: `${note.title.trim() || 'note'}.zip`,
+                  }),
+                )
               }
             >
               <Download />
