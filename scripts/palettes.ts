@@ -40,7 +40,8 @@ import {
 } from '../src/components/terminal/terminal-theme'
 import { editorFor } from '../src/components/terminal/terminal-editor'
 
-type Family = 'redwood' | 'teal' | 'ochre' | 'error' | 'focus' | 'action' | 'insight'
+type Family =
+  'redwood' | 'teal' | 'ochre' | 'error' | 'focus' | 'action' | 'insight'
 type Tier = 'strong' | 'ink' | 'container' | 'graph' | 'focus'
 type Role = 'strong' | 'hover' | 'pressed' | 'ink' | 'container'
 
@@ -178,7 +179,15 @@ const modes: Array<Mode & { hue: number }> = [
     saturation: 0.1,
     neutrals: githubNeutrals.light,
     selected: 0.4,
-    hues: { redwood: 247, teal: 150, ochre: 95, error: 18, focus: 247, action: 13, insight: 85 },
+    hues: {
+      redwood: 247,
+      teal: 150,
+      ochre: 95,
+      error: 18,
+      focus: 247,
+      action: 13,
+      insight: 85,
+    },
     tiers: {
       strong: { l: 0.558, c: 0.132 },
       ink: { l: 0.485, c: 0.108 },
@@ -196,7 +205,15 @@ const modes: Array<Mode & { hue: number }> = [
     saturation: 0.034,
     neutrals: githubNeutrals.dark,
     selected: 0.12,
-    hues: { redwood: 247, teal: 150, ochre: 95, error: 18, focus: 247, action: 13, insight: 85 },
+    hues: {
+      redwood: 247,
+      teal: 150,
+      ochre: 95,
+      error: 18,
+      focus: 247,
+      action: 13,
+      insight: 85,
+    },
     tiers: {
       strong: { l: 0.633, c: 0.123 },
       ink: { l: 0.779, c: 0.105 },
@@ -240,7 +257,15 @@ const modes: Array<Mode & { hue: number }> = [
       'graph-link': githubNeutrals.light['graph-link'],
     },
     selected: 0.35,
-    hues: { redwood: 311, teal: 177, ochre: 95, error: 18, focus: 311, action: 9, insight: 80 },
+    hues: {
+      redwood: 311,
+      teal: 177,
+      ochre: 95,
+      error: 18,
+      focus: 311,
+      action: 9,
+      insight: 80,
+    },
     tiers: {
       strong: { l: 0.558, c: 0.132 },
       ink: { l: 0.485, c: 0.108 },
@@ -282,7 +307,15 @@ const modes: Array<Mode & { hue: number }> = [
       'graph-label': githubNeutrals.dark['graph-label'],
     },
     selected: 0.25,
-    hues: { redwood: 307, teal: 169, ochre: 95, error: 18, focus: 307, action: 7, insight: 84 },
+    hues: {
+      redwood: 307,
+      teal: 169,
+      ochre: 95,
+      error: 18,
+      focus: 307,
+      action: 7,
+      insight: 84,
+    },
     tiers: {
       strong: { l: 0.633, c: 0.123 },
       ink: { l: 0.779, c: 0.105 },
@@ -325,7 +358,15 @@ const modes: Array<Mode & { hue: number }> = [
       'graph-unresolved': githubNeutrals.light['graph-unresolved'],
       'graph-link': githubNeutrals.light['graph-link'],
     },
-    hues: { redwood: 13, teal: 182, ochre: 85, error: 12, focus: 226, action: 13, insight: 85 },
+    hues: {
+      redwood: 13,
+      teal: 182,
+      ochre: 85,
+      error: 12,
+      focus: 226,
+      action: 13,
+      insight: 85,
+    },
     tiers: {
       strong: { l: 0.476, c: 0.108 },
       ink: { l: 0.394, c: 0.087 },
@@ -367,7 +408,15 @@ const modes: Array<Mode & { hue: number }> = [
       'graph-link': githubNeutrals.dark['graph-link'],
       'graph-label': githubNeutrals.dark['graph-label'],
     },
-    hues: { redwood: 222, teal: 182, ochre: 85, error: 12, focus: 197, action: 13, insight: 85 },
+    hues: {
+      redwood: 222,
+      teal: 182,
+      ochre: 85,
+      error: 12,
+      focus: 197,
+      action: 13,
+      insight: 85,
+    },
     tiers: {
       strong: { l: 0.666, c: 0.108 },
       ink: { l: 0.822, c: 0.092 },
@@ -416,7 +465,15 @@ const modes: Array<Mode & { hue: number }> = [
     selected: 0.4,
     // Its accent and links #1c6b48, functions #59873a, warnings #bda437,
     // errors #ab5959.
-    hues: { redwood: 160, teal: 134, ochre: 96, error: 21, focus: 160, action: 21, insight: 96 },
+    hues: {
+      redwood: 160,
+      teal: 134,
+      ochre: 96,
+      error: 21,
+      focus: 160,
+      action: 21,
+      insight: 96,
+    },
     tiers: {
       strong: { l: 0.471, c: 0.095 },
       ink: { l: 0.44, c: 0.09 },
@@ -472,7 +529,15 @@ const modes: Array<Mode & { hue: number }> = [
     selected: 0.12,
     // Its accent, links and focus #4d9375, functions #80a665, warnings
     // #e6cc77, errors #cb7676.
-    hues: { redwood: 164, teal: 133, ochre: 93, error: 20, focus: 164, action: 20, insight: 93 },
+    hues: {
+      redwood: 164,
+      teal: 133,
+      ochre: 93,
+      error: 20,
+      focus: 164,
+      action: 20,
+      insight: 93,
+    },
     tiers: {
       strong: { l: 0.609, c: 0.085 },
       ink: { l: 0.77, c: 0.095 },
@@ -596,9 +661,20 @@ export function modeTokens(mode: Mode & { hue: number }) {
   return tokens
 }
 
-export function appearanceTokens(mode: (typeof modes)[number], calm = false) {
+/**
+ * A mode's tokens as the page paints them: `calm` lays Calm's fixed
+ * assignments over the default palette, all of them (true) or only those given
+ * (a palette recipe drops the ones its controls move), then every registered
+ * edge is repaired.
+ */
+export function appearanceTokens(
+  mode: (typeof modes)[number],
+  calm: boolean | Record<string, string> = false,
+) {
   const tokens = modeTokens(mode)
-  if (calm) Object.assign(tokens, CALM_COLORS[mode.dark ? 'dark' : 'light'])
+  if (calm === true)
+    Object.assign(tokens, CALM_COLORS[mode.dark ? 'dark' : 'light'])
+  else if (calm) Object.assign(tokens, calm)
   tokens['surface-user-message'] ??= tokens['surface-composer']!
   tokens['popover'] ??= tokens['surface-raised']!
   tokens['error-solid'] = tokens['error-ink']!
@@ -608,7 +684,14 @@ export function appearanceTokens(mode: (typeof modes)[number], calm = false) {
   // registered edge. Fixed Calm assignments already pass and stay unchanged.
   const readable = [
     'ink-muted',
+    // The accent's fills carry on-accent text; a made palette's accent hue
+    // (generatePalette) can leave them too light for it.
+    'redwood',
+    'redwood-hover',
     'redwood-ink',
+    // The focus ring keeps 3:1 on every surface; a made palette's depth and
+    // tint can move a surface close to it.
+    'focus',
     'line-control',
     'redwood-pressed',
     // Inline code's ink (COLOR_ROLES.code) reads on every reading surface.
@@ -686,7 +769,10 @@ export function palettesCss() {
     // person's own colours change.
     for (const [name, value] of Object.entries(
       terminalCss(
-        terminalTheme(workspaceOf((token) => tokens[token]!), modeEditor(mode)),
+        terminalTheme(
+          workspaceOf((token) => tokens[token]!),
+          modeEditor(mode),
+        ),
       ),
     ))
       lines.push(`  ${name}: ${value};`)
@@ -708,14 +794,8 @@ ${blocks.join('\n')}\n${['light', 'dark']
 
 export { modes }
 
-/**
- * One built-in palette's tokens in both modes, by token name: what a
- * person's custom palette starts from when they edit the colours of the
- * palette they are looking at. Calm's fixed assignments are included for
- * the default palette unless the active expression opts out; a named
- * palette always paints its own tokens.
- */
-export function paletteTokens(value: string, calm = true) {
+/** One built-in palette's light and dark modes. */
+function paletteModes(value: string) {
   const light = modes.find(
     (mode) =>
       !mode.dark &&
@@ -728,10 +808,169 @@ export function paletteTokens(value: string, calm = true) {
       (mode.selector === `.dark[data-palette='${value}']` ||
         (value === 'github-sharp' && mode.selector === '.dark')),
   )
-  if (!light || !dark) return undefined
+  return light && dark ? { light, dark } : undefined
+}
+
+/**
+ * One built-in palette's tokens in both modes, by token name: what a
+ * person's custom palette starts from when they edit the colours of the
+ * palette they are looking at. Calm's fixed assignments are included for
+ * the default palette unless the active expression opts out; a named
+ * palette always paints its own tokens.
+ */
+export function paletteTokens(value: string, calm = true) {
+  const both = paletteModes(value)
+  if (!both) return undefined
   return {
-    light: appearanceTokens(light, value === 'github-sharp' && calm),
-    dark: appearanceTokens(dark, value === 'github-sharp' && calm),
+    light: appearanceTokens(both.light, value === 'github-sharp' && calm),
+    dark: appearanceTokens(both.dark, value === 'github-sharp' && calm),
+  }
+}
+
+/**
+ * A palette a person makes (Settings > Appearance): a built-in to start
+ * from, and the few inputs this file places every colour by, moved.
+ * - hue, tint: the neutrals' one hue and their saturation (a multiple of
+ *   each mode's own), so every grey keeps the same tint, as the built-ins do;
+ * - depth: how far the surfaces step from the canvas;
+ * - contrast: how far the inks and lines stand from it;
+ * - accent: the accent's and the focus ring's hue;
+ * - colourfulness: every tier's chroma ceiling, scaled;
+ * - success, warning, error, action, insight: each family's hue.
+ * Lightness, the tiers and the edge repair are the base's, so a made palette
+ * keeps the built-ins' hierarchy and contrast. `pins` are colours the person
+ * set one by one; they go over everything.
+ */
+export type PaletteRecipe = {
+  base: string
+  hue?: number
+  tint?: number
+  depth?: number
+  contrast?: number
+  accent?: number
+  colour?: number
+  success?: number
+  warning?: number
+  error?: number
+  action?: number
+  insight?: number
+  pins?: { light?: Record<string, string>; dark?: Record<string, string> }
+}
+
+/** Where each of a base's controls starts: its light mode's hues, and 1 for every scale. */
+export function recipeStart(base: string) {
+  const light = paletteModes(base)?.light ?? modes[0]!
+  return {
+    hue: light.hue,
+    tint: 1,
+    depth: 1,
+    contrast: 1,
+    accent: light.hues.redwood,
+    colour: 1,
+    success: light.hues.teal,
+    warning: light.hues.ochre,
+    error: light.hues.error,
+    action: light.hues.action,
+    insight: light.hues.insight,
+  }
+}
+
+/** The controls that place the neutrals again. */
+const NEUTRAL_CONTROLS = ['hue', 'tint', 'depth', 'contrast'] as const
+const toOkhsl = converter('okhsl')
+const unit = (v: number) => Math.min(1, Math.max(0, v))
+
+/** `mode` with the recipe's controls moved. */
+function recipeMode<TMode extends (typeof modes)[number]>(
+  mode: TMode,
+  r: PaletteRecipe,
+): TMode {
+  const regrounds = NEUTRAL_CONTROLS.some((key) => r[key] !== undefined)
+  // A neutral a source theme gives as hex is read as its lightness once the
+  // neutrals are placed again, so it takes the hue and tint like the rest.
+  const lightness = (v: number | string) =>
+    typeof v === 'number' ? v : toOkhsl(blend([mode.ground ?? '#000000', v])).l
+  const canvas = lightness(mode.neutrals['surface-neutral'] ?? 0.5)
+  const neutrals = regrounds
+    ? Object.fromEntries(
+        Object.entries(mode.neutrals).map(([name, v]) => {
+          const l = lightness(v)
+          const spread = /^(surface-|sheet-)/.test(name)
+            ? (r.depth ?? 1)
+            : /^(ink|line-)/.test(name)
+              ? (r.contrast ?? 1)
+              : 1
+          return [name, unit(canvas + (l - canvas) * spread)]
+        }),
+      )
+    : mode.neutrals
+  const colour = r.colour ?? 1
+  const tiers = Object.fromEntries(
+    Object.entries(mode.tiers).map(([tier, { l, c }]) => [
+      tier,
+      { l, c: c * colour },
+    ]),
+  ) as Mode['tiers']
+  return {
+    ...mode,
+    hue: r.hue ?? mode.hue,
+    saturation: unit(mode.saturation * (r.tint ?? 1)),
+    neutrals,
+    hues: {
+      ...mode.hues,
+      redwood: r.accent ?? mode.hues.redwood,
+      focus: r.accent ?? mode.hues.focus,
+      teal: r.success ?? mode.hues.teal,
+      ochre: r.warning ?? mode.hues.ochre,
+      error: r.error ?? mode.hues.error,
+      action: r.action ?? mode.hues.action,
+      insight: r.insight ?? mode.hues.insight,
+    },
+    tiers,
+    attention: {
+      strong: { ...mode.attention.strong, c: mode.attention.strong.c * colour },
+      ink: { ...mode.attention.ink, c: mode.attention.ink.c * colour },
+    },
+  }
+}
+
+/** Calm's fixed assignments the recipe leaves alone: those its controls do not move. */
+function calmLeft(dark: boolean, r: PaletteRecipe) {
+  const regrounds = NEUTRAL_CONTROLS.some((key) => r[key] !== undefined)
+  const accent = r.accent !== undefined || r.colour !== undefined
+  return Object.fromEntries(
+    Object.entries(CALM_COLORS[dark ? 'dark' : 'light']).filter(([token]) => {
+      if (regrounds && /^(surface-|ink|line-)/.test(token)) return false
+      if (accent && /^(redwood|on-redwood|focus|surface-selected)/.test(token))
+        return false
+      if (r.colour !== undefined && token === 'attention-ink') return false
+      return true
+    }),
+  ) as Record<string, string>
+}
+
+/**
+ * The palette `recipe` makes, in both modes, by token name; undefined for an
+ * unknown base. With nothing moved and nothing pinned it is the base's own
+ * tokens (paletteTokens), Calm's included where `calm` says.
+ */
+export function generatePalette(recipe: PaletteRecipe, calm = true) {
+  const both = paletteModes(recipe.base)
+  if (!both) return undefined
+  const withCalm = recipe.base === 'github-sharp' && calm
+  const make = (
+    mode: (typeof modes)[number],
+    pins?: Record<string, string>,
+  ) => ({
+    ...appearanceTokens(
+      recipeMode(mode, recipe),
+      withCalm ? calmLeft(mode.dark, recipe) : false,
+    ),
+    ...pins,
+  })
+  return {
+    light: make(both.light, recipe.pins?.light),
+    dark: make(both.dark, recipe.pins?.dark),
   }
 }
 

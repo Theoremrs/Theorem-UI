@@ -229,11 +229,43 @@ export const EDITABLE_COLOR_ROLES = [
   },
 ] as const satisfies readonly { token: string; label: string; hint: string }[]
 
+const hue = z.number().min(0).max(360)
+
+/**
+ * How a made palette was made (scripts/palettes.ts `PaletteRecipe`): the
+ * built-in it started from, the controls moved and the colours pinned. The
+ * colours themselves are still saved whole beside it, so a palette paints the
+ * same whatever later changes the generator; the recipe is what the editor
+ * moves from.
+ */
+export const paletteRecipeSchema = z.strictObject({
+  base: paletteSchema,
+  hue: hue.optional(),
+  tint: z.number().min(0).max(3).optional(),
+  depth: z.number().min(0.4).max(2).optional(),
+  contrast: z.number().min(0.85).max(1.3).optional(),
+  accent: hue.optional(),
+  colour: z.number().min(0.4).max(1.5).optional(),
+  success: hue.optional(),
+  warning: hue.optional(),
+  error: hue.optional(),
+  action: hue.optional(),
+  insight: hue.optional(),
+  pins: z
+    .strictObject({
+      light: customColors.optional(),
+      dark: customColors.optional(),
+    })
+    .optional(),
+})
+export type PaletteRecipeInput = z.infer<typeof paletteRecipeSchema>
+
 export const customPaletteSchema = z
   .strictObject({
     name: z.string().trim().min(1).max(60),
     light: customColors,
     dark: customColors,
+    recipe: paletteRecipeSchema.optional(),
   })
   .superRefine((palette, context) => {
     const colors = completeCustomPalette(palette)
