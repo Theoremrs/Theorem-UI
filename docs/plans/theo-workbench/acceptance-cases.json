@@ -2801,6 +2801,388 @@
           "result": "pass"
         }
       ]
+    },
+    {
+      "id": "IAW-AC-01",
+      "spec": "SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0",
+      "spec_case": "§11.1",
+      "title": "The rail is the only persistent application chrome in full workspace mode",
+      "requirements": [
+        "§3.1"
+      ],
+      "oracle_class": "mounted web",
+      "delivery_gate": "Immersive workspace M1-M6",
+      "procedure": "Open the full agent workspace.",
+      "required_observations": "Only the left navigation rail persists; no sheet, inset, title bar or shadow of the workspace's own.",
+      "status": "not_run",
+      "evidence": [],
+      "progress": "Source and component tests at 55f7d41: 'the full workspace is immersive: no sheet, inset or shadow of its own'. Seen in the story fixture during M1-M5; not recorded against a signed-in shell.",
+      "blocker": "Needs a signed-in workbench with live terminal and conversation owners; only deterministic core tests and the story fixture were run."
+    },
+    {
+      "id": "IAW-AC-02",
+      "spec": "SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0",
+      "spec_case": "§11.2",
+      "title": "Terminals fill the viewport with minimal seams",
+      "requirements": [
+        "§3.2"
+      ],
+      "oracle_class": "rendered geometry",
+      "delivery_gate": "Immersive workspace M1-M6",
+      "procedure": "Open several panes in the immersive workspace and measure the seams.",
+      "required_observations": "Panes meet with one SEAM-wide page-drawn seam, no row between stacked panes, a margin column at either side.",
+      "status": "not_run",
+      "evidence": [],
+      "progress": "Deterministic: stacked_panes_meet_with_no_row_between_them, the_immersive_workspace_keeps_a_margin_column_at_either_side (17476bb, 55f7d41); 'every seam is SEAM wide, whichever way the panes meet'. Not measured in a signed-in session.",
+      "blocker": "Needs a signed-in workbench with live terminal and conversation owners; only deterministic core tests and the story fixture were run."
+    },
+    {
+      "id": "IAW-AC-03",
+      "spec": "SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0",
+      "spec_case": "§11.3",
+      "title": "No global composer in the immersive workspace",
+      "requirements": [
+        "§3.1",
+        "§4.1"
+      ],
+      "oracle_class": "mounted web",
+      "delivery_gate": "Immersive workspace M1-M6",
+      "procedure": "Open the immersive workspace.",
+      "required_observations": "No composer outside a pane; input goes to the pane that owns focus.",
+      "status": "not_run",
+      "evidence": [],
+      "progress": "Source: the immersive presentation renders no conversation sheet (55f7d41). Story fixture shows only the Theo pane's own input.",
+      "blocker": "Needs a signed-in workbench with live terminal and conversation owners; only deterministic core tests and the story fixture were run."
+    },
+    {
+      "id": "IAW-AC-04",
+      "spec": "SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0",
+      "spec_case": "§11.4",
+      "title": "Direct text entry into several independent terminals",
+      "requirements": [
+        "§4.1",
+        "§4.2"
+      ],
+      "oracle_class": "live owner/provider",
+      "delivery_gate": "Immersive workspace M1-M6",
+      "procedure": "Type into two terminals in turn, each bound to its own session.",
+      "required_observations": "Each session receives only its own input; switching does not move input to another.",
+      "status": "not_run",
+      "evidence": [],
+      "progress": "Existing process-panel tests cover per-session input (workbench-process tests/process.rs). Not run against live Herdr sessions in this work.",
+      "blocker": "Needs a signed-in workbench with live terminal and conversation owners; only deterministic core tests and the story fixture were run."
+    },
+    {
+      "id": "IAW-AC-05",
+      "spec": "SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0",
+      "spec_case": "§11.5",
+      "title": "Split, resize, rearrange, maximize and restore panes",
+      "requirements": [
+        "§3.2",
+        "§3.3"
+      ],
+      "oracle_class": "deterministic reducer/replay plus browser interaction",
+      "delivery_gate": "Immersive workspace M1-M6",
+      "procedure": "Use the pane controls, drag a seam, carry a tab onto another pane and to a side, maximize and restore.",
+      "required_observations": "Each operation changes only the layout; the panes keep their sessions.",
+      "status": "not_run",
+      "evidence": [],
+      "progress": "Deterministic: split_controls_add_a_focused_pane_the_picker_fills, maximize_toggles_from_its_control, a_seam_grabbed_from_the_page_follows_the_pointer, a_tab_carried_onto_another_panes_tabs_joins_them, a_tab_carried_to_a_panes_side_becomes_a_new_pane_there (17476bb, 9eb7954). Browser interaction not recorded against a signed-in shell.",
+      "blocker": "Needs a signed-in workbench with live terminal and conversation owners; only deterministic core tests and the story fixture were run."
+    },
+    {
+      "id": "IAW-AC-06",
+      "spec": "SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0",
+      "spec_case": "§11.6",
+      "title": "Switching panes keeps unfinished input and ongoing work",
+      "requirements": [
+        "§4.2"
+      ],
+      "oracle_class": "live owner/provider",
+      "delivery_gate": "Immersive workspace M1-M6",
+      "procedure": "Leave a half-typed line in one terminal, work in another, return.",
+      "required_observations": "The line and the process are as left.",
+      "status": "not_run",
+      "evidence": [],
+      "progress": "Panels keep their own state while inactive (only the active tab is drawn; nothing is torn down). Not run live.",
+      "blocker": "Needs a signed-in workbench with live terminal and conversation owners; only deterministic core tests and the story fixture were run."
+    },
+    {
+      "id": "IAW-AC-07",
+      "spec": "SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0",
+      "spec_case": "§11.7",
+      "title": "Closing a view does not end execution",
+      "requirements": [
+        "§4.3"
+      ],
+      "oracle_class": "live owner/provider",
+      "delivery_gate": "Immersive workspace M1-M6",
+      "procedure": "Close a pane on a running process; reopen it from the session list.",
+      "required_observations": "The process kept running; the pane reattaches by identity; no second process.",
+      "status": "not_run",
+      "evidence": [],
+      "progress": "Deterministic: closing_the_pane_detaches_with_the_claim_and_never_ends, a_destroy_close_still_only_detaches (workbench-process), choosing_a_session_another_pane_shows_focuses_that_pane_instead_of_a_second_view (9eb7954).",
+      "blocker": "Needs a signed-in workbench with live terminal and conversation owners; only deterministic core tests and the story fixture were run."
+    },
+    {
+      "id": "IAW-AC-08",
+      "spec": "SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0",
+      "spec_case": "§11.8",
+      "title": "Terminal theme derives from the editable appearance system",
+      "requirements": [
+        "§5.1",
+        "§5.2"
+      ],
+      "oracle_class": "browser interaction",
+      "delivery_gate": "Immersive workspace M1-M6",
+      "procedure": "Change the terminal colours in Settings > Appearance > Terminal; restyle the workspace and one pane.",
+      "required_observations": "The application level, the workspace level and the pane level each restyle what they own; unset fields inherit.",
+      "status": "pass",
+      "evidence": [
+        {
+          "environment": "Local dev server, story workbench-immersive (story fixture host: a native story shell, no signed-in owners), revision 01acaa3 on claude/vibrant-darwin-yrkrry",
+          "browser": "Chromium (pre-installed Playwright)",
+          "observed": [
+            "A right-click on the Changes tab opened 'Restyle Changes'; setting its Background turned only that pane.",
+            "Workspace scope restyled every pane and the page-drawn seams followed.",
+            "The Settings Terminal section persisted a keyword colour to the appearance record in localStorage."
+          ],
+          "result": "pass"
+        }
+      ],
+      "progress": "Unit: terminal-appearance.test.ts (17 tests). Rust: a_pane_with_a_theme_of_its_own_is_drawn_in_it_and_its_neighbours_are_not."
+    },
+    {
+      "id": "IAW-AC-09",
+      "spec": "SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0",
+      "spec_case": "§11.9",
+      "title": "ANSI styling stays compatible with external programs",
+      "requirements": [
+        "§5.2"
+      ],
+      "oracle_class": "deterministic",
+      "delivery_gate": "Immersive workspace M1-M6",
+      "procedure": "Resolve the ANSI palette for a theme and draw program output with it.",
+      "required_observations": "Sixteen distinct ANSI colours, brights differ from normals, a person's own choices are drawn as set.",
+      "status": "pass",
+      "evidence": [
+        {
+          "environment": "bun test and cargo test at 01acaa3 on claude/vibrant-darwin-yrkrry",
+          "observed": [
+            "The Rust derivation and the TypeScript mirror agree on the pinned slate palette."
+          ],
+          "result": "pass"
+        }
+      ],
+      "progress": "the_bright_ansi_colours_differ_from_the_normal_ones_and_the_pages_own_win (Rust); 'derive as the Rust terminal derives them', 'every bright differs from its normal' (TS); the slate ANSI pin in terminal-appearance.test.ts."
+    },
+    {
+      "id": "IAW-AC-10",
+      "spec": "SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0",
+      "spec_case": "§11.10",
+      "title": "Structured code and agent output are highlighted",
+      "requirements": [
+        "§5.3"
+      ],
+      "oracle_class": "mounted web",
+      "delivery_gate": "Immersive workspace M1-M6",
+      "procedure": "View code, a diff and agent output in their panes.",
+      "required_observations": "Highlighting comes from the owners' structure, not guessed from terminal text.",
+      "status": "not_run",
+      "evidence": [],
+      "progress": "Existing Markdown, Changes and conversation owners highlight their structured content. No structured test-result event exists to highlight test output semantically; arbitrary terminal output is not reinterpreted.",
+      "blocker": "No structured event for test results; not run live."
+    },
+    {
+      "id": "IAW-AC-11",
+      "spec": "SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0",
+      "spec_case": "§11.11",
+      "title": "Appearance changes apply without restarting sessions",
+      "requirements": [
+        "§5.4"
+      ],
+      "oracle_class": "browser interaction",
+      "delivery_gate": "Immersive workspace M1-M6",
+      "procedure": "Restyle a pane while its terminal is attached.",
+      "required_observations": "The new palette draws at once; the session is not reattached or restarted.",
+      "status": "pass",
+      "evidence": [
+        {
+          "environment": "Local dev server, story workbench-immersive (story fixture host: a native story shell, no signed-in owners), revision 01acaa3 on claude/vibrant-darwin-yrkrry",
+          "browser": "Chromium (pre-installed Playwright)",
+          "observed": [
+            "The pane restyled in place while the story shell stayed attached; no reload or reattach."
+          ],
+          "result": "pass"
+        }
+      ],
+      "progress": "Palettes are sent to the core (set_workspace_palette, set_pane_palette); no session effect is emitted."
+    },
+    {
+      "id": "IAW-AC-12",
+      "spec": "SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0",
+      "spec_case": "§11.12",
+      "title": "Theo uses the existing expressive face",
+      "requirements": [
+        "§6.1"
+      ],
+      "oracle_class": "browser interaction",
+      "delivery_gate": "Immersive workspace M1-M6",
+      "procedure": "Open the immersive workspace with the face shown.",
+      "required_observations": "The face driver carries Theo's one face to the workspace perch.",
+      "status": "pass",
+      "evidence": [
+        {
+          "environment": "Local dev server, story workbench-immersive (story fixture host: a native story shell, no signed-in owners), revision 01acaa3 on claude/vibrant-darwin-yrkrry",
+          "browser": "Chromium (pre-installed Playwright)",
+          "observed": [
+            "A single workspace perch was present and the face was drawn over the Theo pane (M5 browser check)."
+          ],
+          "result": "pass"
+        }
+      ],
+      "progress": "WorkbenchPresence renders [data-face-perch=\"workspace\"]; components/face/driver carries the face."
+    },
+    {
+      "id": "IAW-AC-13",
+      "spec": "SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0",
+      "spec_case": "§11.13",
+      "title": "Theo moves independently across pane boundaries",
+      "requirements": [
+        "§6.2",
+        "§6.3"
+      ],
+      "oracle_class": "deterministic plus browser interaction",
+      "delivery_gate": "Immersive workspace M1-M6",
+      "procedure": "Move the pointer onto Theo; change the focused surface.",
+      "required_observations": "Theo leaves the pointer's way, across a seam if that is nearest, and follows its working surface.",
+      "status": "not_run",
+      "evidence": [],
+      "progress": "presence.test.ts: 'it follows its working surface to another pane', 'it moves out of the pointer’s way, across the seam if that is nearest'; workbench-presence.test.tsx 'it moves out of the pointer’s way'. Not recorded in a signed-in session.",
+      "blocker": "Needs a signed-in workbench with live terminal and conversation owners; only deterministic core tests and the story fixture were run."
+    },
+    {
+      "id": "IAW-AC-14",
+      "spec": "SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0",
+      "spec_case": "§11.14",
+      "title": "Presence never obstructs interaction or moves focus",
+      "requirements": [
+        "§6.4"
+      ],
+      "oracle_class": "deterministic plus browser interaction",
+      "delivery_gate": "Immersive workspace M1-M6",
+      "procedure": "Click and type through and around the face and marks.",
+      "required_observations": "Clicks reach the terminal under them; focus never changes; caret, strips and selection stay clear.",
+      "status": "not_run",
+      "evidence": [],
+      "progress": "The layer and every mark are pointer-events-none and take no focus; 'it never covers the caret, a selection or any strip' (presence.test.ts). Selection geometry is not yet exposed to the layer, so a live selection is not avoided.",
+      "blocker": "Selection geometry not exposed; not run live."
+    },
+    {
+      "id": "IAW-AC-15",
+      "spec": "SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0",
+      "spec_case": "§11.15",
+      "title": "Agents have independently configurable representations",
+      "requirements": [
+        "§6.2",
+        "§7.3"
+      ],
+      "oracle_class": "deterministic",
+      "delivery_gate": "Immersive workspace M1-M6",
+      "procedure": "Give two agents different representation kinds and modes.",
+      "required_observations": "Each is drawn as its own kind and keeps its own mode.",
+      "status": "not_run",
+      "evidence": [],
+      "progress": "presence-roster.test.ts; workbench-presence.test.tsx 'each keeps its own mode, and marks stay while the face is off'; Settings > Companions rows per agent (6bcc45b). Needs a served multi-agent organization to run live.",
+      "blocker": "Needs an organization record with several agents."
+    },
+    {
+      "id": "IAW-AC-16",
+      "spec": "SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0",
+      "spec_case": "§11.16",
+      "title": "Independent agent tasks stay distinguishable",
+      "requirements": [
+        "§7.3",
+        "§7.5"
+      ],
+      "oracle_class": "live owner/provider",
+      "delivery_gate": "Immersive workspace M1-M6",
+      "procedure": "Run two agents' conversations in two panes.",
+      "required_observations": "One representation per agent, near its own pane, with no implied collaboration.",
+      "status": "not_run",
+      "evidence": [],
+      "progress": "presence-roster: one representation per agent, grouped by recorded binding; terminals bring nobody. Not run live.",
+      "blocker": "Needs a signed-in workbench with live terminal and conversation owners; only deterministic core tests and the story fixture were run."
+    },
+    {
+      "id": "IAW-AC-17",
+      "spec": "SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0",
+      "spec_case": "§11.17",
+      "title": "Operational state comes from authoritative runtime events",
+      "requirements": [
+        "§7.4",
+        "§7.5"
+      ],
+      "oracle_class": "live owner/provider",
+      "delivery_gate": "Immersive workspace M1-M6",
+      "procedure": "Run a conversation; ask it for approval.",
+      "required_observations": "Marks say working or waiting only when the organization read says so; never from terminal output.",
+      "status": "not_run",
+      "evidence": [],
+      "progress": "executionOfThreads reads attention.running and review/approval reasons only; 'a state shows only as its owner reports it, in words as well as a glyph'. Not run live.",
+      "blocker": "Needs a signed-in workbench with live terminal and conversation owners; only deterministic core tests and the story fixture were run."
+    },
+    {
+      "id": "IAW-AC-18",
+      "spec": "SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0",
+      "spec_case": "§11.18",
+      "title": "Reconnecting restores observation without duplicating execution",
+      "requirements": [
+        "§4.3",
+        "§8"
+      ],
+      "oracle_class": "live restart fault",
+      "delivery_gate": "Immersive workspace M1-M6",
+      "procedure": "Reload the page; restart the host.",
+      "required_observations": "Views reattach by identity; nothing relaunches; gone terminals say so.",
+      "status": "not_run",
+      "evidence": [],
+      "progress": "Deterministic: restored_terminal_views_reattach_by_identity_once_and_never_start_a_shell (01acaa3), serialize_then_restore_attaches_by_identity_and_does_not_relaunch, a_host_restart_reattaches_the_same_herdr_session_without_relaunching, a_restored_pane_whose_terminal_is_gone_says_so_and_offers_the_chooser.",
+      "blocker": "Needs a signed-in workbench with live terminal and conversation owners; only deterministic core tests and the story fixture were run."
+    },
+    {
+      "id": "IAW-AC-19",
+      "spec": "SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0",
+      "spec_case": "§11.19",
+      "title": "Saved arrangements can be reopened",
+      "requirements": [
+        "§8"
+      ],
+      "oracle_class": "deterministic plus browser interaction",
+      "delivery_gate": "Immersive workspace M1-M6",
+      "procedure": "Save an arrangement with restyled panes; reopen it.",
+      "required_observations": "Layout, split ratios, tab names and appearance records come back.",
+      "status": "not_run",
+      "evidence": [],
+      "progress": "appearances_are_kept_with_the_layout_and_a_pane_keeps_its_own_when_carried; a_changed_layout_is_kept_once_it_settles_and_only_after_the_record_is_read; pins_survive_a_save_and_a_restore.",
+      "blocker": "Needs a signed-in workbench with live terminal and conversation owners; only deterministic core tests and the story fixture were run."
+    },
+    {
+      "id": "IAW-AC-20",
+      "spec": "SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0",
+      "spec_case": "§11.20",
+      "title": "Reduced-motion and hidden-presence modes stay fully functional",
+      "requirements": [
+        "§9"
+      ],
+      "oracle_class": "deterministic plus browser interaction",
+      "delivery_gate": "Immersive workspace M1-M6",
+      "procedure": "Turn on reduced motion; set each agent hidden.",
+      "required_observations": "Representations rest still or are not drawn; every working function is unchanged.",
+      "status": "not_run",
+      "evidence": [],
+      "progress": "Reduced motion maps free to still; 'hidden: the perch tells the face not to be drawn in the workspace'; the layer takes no input in any mode.",
+      "blocker": "Needs a signed-in workbench with live terminal and conversation owners; only deterministic core tests and the story fixture were run."
     }
   ],
   "execution_record": {
@@ -2817,10 +3199,18 @@
     "recorded_at": "2026-11-17",
     "tally": "37 pass, 25 not_run, 0 fail"
   },
-  "companion_cases": {
-    "spec": "SPEC-UNIFIED-AGENT-EXPERIENCE-1.0",
-    "id_prefix": "UAE-",
-    "note": "Cases from Section 14 of the unified agent experience companion. Their own spec numbers AC-01..AC-24 collide with this file's ids, so they are recorded as UAE-AC-01..UAE-AC-24 with spec_case naming the original number. The tally in execution_record counts workbench cases only. UAE-AC-01..21 gate the companion's first coherent release (Gates 0-3) as applicable to supported providers; UAE-AC-22..23 gate portable state; UAE-AC-24 gates provider experiments. A case needing live evidence stays not_run when only mocks or replay are available. The UAE- prefix was confirmed by the owner on 2026-11-26 (Gate 0 decision 3).",
-    "added": "2026-11-26, Gate 0, against c1a0e4b26"
-  }
+  "companion_cases": [
+    {
+      "spec": "SPEC-UNIFIED-AGENT-EXPERIENCE-1.0",
+      "id_prefix": "UAE-",
+      "note": "Cases from Section 14 of the unified agent experience companion. Their own spec numbers AC-01..AC-24 collide with this file's ids, so they are recorded as UAE-AC-01..UAE-AC-24 with spec_case naming the original number. The tally in execution_record counts workbench cases only. UAE-AC-01..21 gate the companion's first coherent release (Gates 0-3) as applicable to supported providers; UAE-AC-22..23 gate portable state; UAE-AC-24 gates provider experiments. A case needing live evidence stays not_run when only mocks or replay are available. The UAE- prefix was confirmed by the owner on 2026-11-26 (Gate 0 decision 3).",
+      "added": "2026-11-26, Gate 0, against c1a0e4b26"
+    },
+    {
+      "spec": "SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0",
+      "id_prefix": "IAW-",
+      "note": "Acceptance criteria from Section 11 of the immersive agent workspace extension, recorded as IAW-AC-01..IAW-AC-20 in the order the spec lists them. pass means evidence of the case's own oracle class was observed; the story fixture is not a signed-in owner, so a case needing live owners stays not_run.",
+      "added": "2026-11-30, against 01acaa3 on claude/vibrant-darwin-yrkrry"
+    }
+  ]
 }

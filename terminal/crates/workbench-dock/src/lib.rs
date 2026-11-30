@@ -7,8 +7,13 @@
 //!
 //! The dock is solved in terminal cells. Pixel targets (Files 224 px, main
 //! minimum 480 px, tools minimum 320 px, 8 px splitter hit regions) are
-//! converted with the caller's cell metrics. Regions and one-cell gutters add
-//! up to the area exactly; rounding leaves its remainder at a boundary.
+//! converted with the caller's cell metrics. Regions and gutters (one cell
+//! by default; `DockConfig::gutter_cols` and `gutter_rows` set them) add up
+//! to the area exactly; rounding leaves its remainder at a boundary.
+//!
+//! A tab keeps a person's name for it and its own appearance record, so both
+//! travel with the tab when it is carried and are saved with the layout. The
+//! dock stores the record; the workbench core resolves and draws it.
 
 mod doc;
 mod dock;
