@@ -109,7 +109,11 @@ fn data() -> Msg {
 fn coding_listing() -> Msg {
     listing(
         "w",
-        vec![session_named("s1", TerminalBackend::Herdr, "Claude Code (Herdr)")],
+        vec![session_named(
+            "s1",
+            TerminalBackend::Herdr,
+            "Claude Code (Herdr)",
+        )],
     )
 }
 
@@ -430,12 +434,12 @@ fn kinds(fx: &[Effect]) -> Vec<&'static str> {
 fn inputs(fx: &[Effect]) -> Vec<(String, String, u64)> {
     fx.iter()
         .filter_map(|e| match &e.body {
-            EffectBody::TerminalAgentInput(i) => Some((i.bytes.clone(), i.input_id.clone(), i.epoch)),
-            EffectBody::TerminalInput(i) => Some((
-                i.bytes.clone(),
-                i.input_id.clone(),
-                i.claim.epoch,
-            )),
+            EffectBody::TerminalAgentInput(i) => {
+                Some((i.bytes.clone(), i.input_id.clone(), i.epoch))
+            }
+            EffectBody::TerminalInput(i) => {
+                Some((i.bytes.clone(), i.input_id.clone(), i.claim.epoch))
+            }
             _ => None,
         })
         .collect()
@@ -475,7 +479,10 @@ fn choosing_a_session_emits_exactly_one_attach() {
     let EffectBody::TerminalAttach(a) = &fx[0].body else {
         unreachable!()
     };
-    assert!(!a.attachment.is_empty(), "the view names its own attachment");
+    assert!(
+        !a.attachment.is_empty(),
+        "the view names its own attachment"
+    );
     assert_eq!(fx[0].resource, terminal());
     assert!(r.tick().is_empty(), "no second effect while attaching");
 }
@@ -874,8 +881,14 @@ fn a_stale_epoch_refusal_says_so_and_attaches_again_without_resending() {
         None,
     );
     let s = one_line(&r.screen());
-    assert!(s.contains("rebound") && s.contains("(host: stale_epoch)"), "{s}");
-    assert!(inputs(&fx).is_empty(), "the refused input is not sent again");
+    assert!(
+        s.contains("rebound") && s.contains("(host: stale_epoch)"),
+        "{s}"
+    );
+    assert!(
+        inputs(&fx).is_empty(),
+        "the refused input is not sent again"
+    );
     let attach = only_attach(&fx);
     let EffectBody::TerminalAttach(a) = &attach.body else {
         unreachable!()
@@ -883,7 +896,10 @@ fn a_stale_epoch_refusal_says_so_and_attaches_again_without_resending() {
     assert_eq!(a.from_offset, 3);
     r.accept_attach(&attach, opened(2, 1, 80, 24, "reattached"));
     let typed = r.typed("b");
-    assert_eq!(inputs(&typed), [("b".to_owned(), inputs(&typed)[0].1.clone(), 2)]);
+    assert_eq!(
+        inputs(&typed),
+        [("b".to_owned(), inputs(&typed)[0].1.clone(), 2)]
+    );
 }
 
 #[test]
@@ -901,7 +917,10 @@ fn any_other_control_refusal_is_a_failed_send_and_the_pane_still_types() {
     );
     assert!(fx.is_empty(), "{fx:?}");
     let s = one_line(&r.screen());
-    assert!(s.contains("Input refused: held (terminal_control_refused)."), "{s}");
+    assert!(
+        s.contains("Input refused: held (terminal_control_refused)."),
+        "{s}"
+    );
     assert!(!s.contains("observ") && !s.contains("control."), "{s}");
     assert_eq!(inputs(&r.typed("b"))[0].0, "b");
 }
@@ -1548,11 +1567,7 @@ fn the_pane_registers_its_workflows_and_only_the_confirmation_is_human_only() {
         extend_registry(&mut reg).unwrap();
         reg
     };
-    for id in [
-        "shell.attach",
-        "shell.resend",
-        "shell.end.confirm",
-    ] {
+    for id in ["shell.attach", "shell.resend", "shell.end.confirm"] {
         assert!(registry.action(&ActionId::new(id)).is_some(), "{id}");
     }
     let human = |id: &str| registry.action(&ActionId::new(id)).unwrap().1.human_only;
@@ -2549,7 +2564,10 @@ fn a_later_attach_asks_by_the_hosts_name_and_a_new_answer_replaces_it_again() {
     r.accept_attach(&attach, o);
     // Typing names the new attachment (a resize may ride along with it).
     let claims = claim_of(&r.typed("a"));
-    assert!(!claims.is_empty() && claims.iter().all(|c| c == "ta-host-2"), "{claims:?}");
+    assert!(
+        !claims.is_empty() && claims.iter().all(|c| c == "ta-host-2"),
+        "{claims:?}"
+    );
 }
 
 #[test]
@@ -3886,8 +3904,17 @@ fn grant_payload() -> CompletionPayload {
 /// The run can write once the host's grant has arrived.
 fn claim(m: &mut Model, panel: &str) {
     let (outcome, fx) = act(m, "code.claim", Some(panel), None);
-    assert!(matches!(outcome, AgentOutcome::Accepted { .. }), "{outcome:?}");
-    assert!(matches!(fx.as_slice(), [Effect { body: EffectBody::TerminalAgentControl(_), .. }]));
+    assert!(
+        matches!(outcome, AgentOutcome::Accepted { .. }),
+        "{outcome:?}"
+    );
+    assert!(matches!(
+        fx.as_slice(),
+        [Effect {
+            body: EffectBody::TerminalAgentControl(_),
+            ..
+        }]
+    ));
     let request = &fx[0];
     let completion = Completion::new(request.id, request.resource.clone(), Outcome::Accepted)
         .with_payload(grant_payload());
@@ -4012,10 +4039,7 @@ fn code_send_pastes_then_presses_enter_and_code_stop_sends_ctrl_c() {
     r.bytes(1, 0, b"\x1b[?2004h");
     let (_, fx) = act(&mut r.m, "code.send", Some(&id), Some(r#"{"input":"y"}"#));
     let sent: Vec<String> = inputs(&fx).into_iter().map(|i| i.0).collect();
-    assert_eq!(
-        sent,
-        vec!["\x1b[200~y\x1b[201~\r".to_owned()]
-    );
+    assert_eq!(sent, vec!["\x1b[200~y\x1b[201~\r".to_owned()]);
 
     let (outcome, fx) = act(&mut r.m, "code.stop", Some(&id), None);
     assert!(
@@ -4123,13 +4147,22 @@ fn code_send_and_stop_follow_a_coding_program_started_inside_an_existing_shell()
         Some(&id),
         Some(r#"{"input":"run the tests"}"#),
     );
-    assert!(matches!(outcome, AgentOutcome::Accepted { .. }), "{outcome:?}");
+    assert!(
+        matches!(outcome, AgentOutcome::Accepted { .. }),
+        "{outcome:?}"
+    );
     assert_eq!(
-        inputs(&effects).into_iter().map(|input| input.0).collect::<Vec<_>>(),
+        inputs(&effects)
+            .into_iter()
+            .map(|input| input.0)
+            .collect::<Vec<_>>(),
         vec!["run the tests\r".to_owned()]
     );
     let (outcome, effects) = act(&mut r.m, "code.stop", Some(&id), None);
-    assert!(matches!(outcome, AgentOutcome::Accepted { .. }), "{outcome:?}");
+    assert!(
+        matches!(outcome, AgentOutcome::Accepted { .. }),
+        "{outcome:?}"
+    );
     assert_eq!(inputs(&effects)[0].0, "\x03");
 }
 
@@ -4148,7 +4181,10 @@ fn code_send_does_not_keep_steering_a_coding_session_after_it_returns_to_a_shell
         Some(&id),
         Some(r#"{"input":"rm -rf /"}"#),
     );
-    assert!(matches!(outcome, AgentOutcome::Refused { .. }), "{outcome:?}");
+    assert!(
+        matches!(outcome, AgentOutcome::Refused { .. }),
+        "{outcome:?}"
+    );
     assert!(effects.is_empty(), "{effects:?}");
 }
 
@@ -4167,7 +4203,10 @@ fn code_send_refuses_a_coding_profile_whose_current_program_is_a_shell() {
         Some(&id),
         Some(r#"{"input":"rm -rf /"}"#),
     );
-    assert!(matches!(outcome, AgentOutcome::Refused { .. }), "{outcome:?}");
+    assert!(
+        matches!(outcome, AgentOutcome::Refused { .. }),
+        "{outcome:?}"
+    );
     assert!(effects.is_empty(), "{effects:?}");
 }
 
@@ -4196,6 +4235,253 @@ fn the_terminal_node_leads_with_the_process_state_and_keeps_the_last_sixty_rows(
     assert_eq!(rows.len(), 60, "{shown}");
     assert!(shown.contains("row 100"), "{shown}");
     assert!(!rows.iter().any(|row| row.trim() == "row 1"), "{shown}");
+}
+
+// ---- 7. input fences: a person's hands win over an agent's queue -----------------
+
+fn send_words(
+    r: &mut Rig,
+    id: &str,
+    words: &str,
+    option: Option<&str>,
+) -> (AgentOutcome, Vec<Effect>) {
+    let args = match option {
+        Some(option) => format!(r#"{{"input":"{words}","option":"{option}"}}"#),
+        None => format!(r#"{{"input":"{words}"}}"#),
+    };
+    act(&mut r.m, "code.send", Some(id), Some(&args))
+}
+
+/// The person hands the terminal back and the host acknowledges it.
+fn person_hands_back(r: &mut Rig) {
+    let fx = r.send(Msg::Action {
+        id: ActionId::new("shell.hand_back"),
+        actor: Actor::Human,
+    });
+    r.answer(&fx[0], Outcome::Accepted, None);
+}
+
+fn refusal_text(outcome: &AgentOutcome) -> &str {
+    let AgentOutcome::Refused { reason, .. } = outcome else {
+        panic!("accepted: {outcome:?}")
+    };
+    reason
+}
+
+fn control_words(r: &Rig) -> String {
+    r.valid_tree()
+        .nodes
+        .iter()
+        .find(|n| n.id.as_str() == "terminal")
+        .and_then(|n| n.state.description.clone())
+        .unwrap_or_default()
+}
+
+fn claimed_rig() -> (Rig, String) {
+    let mut r = coding_rig();
+    let id = r.id.as_str().to_owned();
+    claim(&mut r.m, &id);
+    (r, id)
+}
+
+#[test]
+fn a_person_typing_holds_queued_agent_input_and_fences_the_next() {
+    // SDK-016.
+    let (mut r, id) = claimed_rig();
+    let (outcome, queued) = send_words(&mut r, &id, "run the tests", None);
+    assert!(
+        matches!(outcome, AgentOutcome::Accepted { .. }),
+        "{outcome:?}"
+    );
+    r.answer(
+        &queued[0],
+        Outcome::Uncertain {
+            reason: "timeout".into(),
+        },
+        None,
+    );
+    assert!(r.screen().contains("Input unconfirmed (timeout)"));
+
+    // The person types: it goes out, and nothing of the agent's goes behind it.
+    let typed = r.typed("n");
+    assert_eq!(inputs(&typed)[0].0, "n");
+    let screen = one_line(&r.screen());
+    assert!(screen.contains("held: you typed here"), "{screen}");
+    let resent = r.send(Msg::Action {
+        id: ActionId::new("shell.resend"),
+        actor: Actor::Human,
+    });
+    assert!(
+        resent.is_empty(),
+        "held agent input is not resent: {resent:?}"
+    );
+
+    // Further agent input is refused by name, with no effect at all.
+    for (action, args) in [
+        ("code.send", Some(r#"{"input":"more"}"#)),
+        ("code.stop", None),
+    ] {
+        let (outcome, fx) = act(&mut r.m, action, Some(&id), args);
+        assert!(fx.is_empty(), "{fx:?}");
+        assert!(
+            refusal_text(&outcome).starts_with("Human intervened"),
+            "{outcome:?}"
+        );
+    }
+    let (outcome, fx) = act(&mut r.m, "code.claim", Some(&id), None);
+    assert!(fx.is_empty(), "{fx:?}");
+    assert!(
+        refusal_text(&outcome).starts_with("Human intervened"),
+        "{outcome:?}"
+    );
+
+    // No global pause and no lease: the person keeps typing.
+    assert_eq!(inputs(&r.typed("o")).len(), 1);
+}
+
+#[test]
+fn a_person_pasting_into_an_agent_terminal_fences_it_until_handback() {
+    // IDE-030.
+    let (mut r, id) = claimed_rig();
+    assert!(!control_words(&r).contains("typing here"));
+
+    let fx = r.send(Msg::Paste("pasted words".into()));
+    assert_eq!(inputs(&fx)[0].0, "pasted words");
+    assert!(control_words(&r).contains("A person is typing here (control revision 1)"));
+    let (outcome, fx) = send_words(&mut r, &id, "ls", None);
+    assert!(fx.is_empty());
+    assert!(
+        refusal_text(&outcome).contains("has not handed it back"),
+        "{outcome:?}"
+    );
+
+    // An agent cannot hand the terminal back to itself.
+    let (outcome, fx) = act(&mut r.m, "shell.hand_back", Some(&id), None);
+    assert!(fx.is_empty());
+    assert!(
+        matches!(outcome, AgentOutcome::Refused { .. }),
+        "{outcome:?}"
+    );
+
+    // The host's acknowledgement of the person's handback lifts the fence;
+    // the agent claims again and quotes the revision it observed.
+    person_hands_back(&mut r);
+    assert!(!control_words(&r).contains("is typing here"));
+    let (outcome, fx) = send_words(&mut r, &id, "ls", Some("1"));
+    assert!(fx.is_empty(), "the old claim ended with the intervention");
+    refused_with(&outcome, "holds no input claim");
+    claim(&mut r.m, &id);
+    let (outcome, fx) = send_words(&mut r, &id, "ls", None);
+    assert!(fx.is_empty());
+    assert!(
+        refusal_text(&outcome).contains("Read the terminal again"),
+        "{outcome:?}"
+    );
+    let (outcome, fx) = send_words(&mut r, &id, "ls", Some("1"));
+    assert!(
+        matches!(outcome, AgentOutcome::Accepted { .. }),
+        "{outcome:?}"
+    );
+    assert!(
+        matches!(fx[0].body, EffectBody::TerminalAgentInput(_)),
+        "{fx:?}"
+    );
+}
+
+#[test]
+fn handback_discards_held_agent_input_by_name_and_never_sends_it() {
+    let (mut r, id) = claimed_rig();
+    let (_, queued) = send_words(&mut r, &id, "rm old", None);
+    r.answer(&queued[0], Outcome::Uncertain { reason: "t".into() }, None);
+    r.typed("x");
+    person_hands_back(&mut r);
+    assert!(
+        one_line(&r.screen()).contains("1 held agent input(s) were discarded"),
+        "{}",
+        r.screen()
+    );
+    let resent = r.send(Msg::Action {
+        id: ActionId::new("shell.resend"),
+        actor: Actor::Human,
+    });
+    assert!(resent.is_empty(), "{resent:?}");
+}
+
+#[test]
+fn selecting_and_copying_while_an_agent_works_neither_fences_nor_reaches_the_program() {
+    // SDK-017.
+    let (mut r, id) = claimed_rig();
+    r.bytes(1, 0, b"hello world\r\n");
+    let b = r.body();
+    let at = |kind, x, y| {
+        Msg::Pointer(Pointer {
+            kind,
+            x: b.x + x,
+            y: b.y + y,
+            mods: Mods::NONE,
+            clicks: 1,
+        })
+    };
+    r.send(at(PointerKind::Down(Button::Left), 0, 1));
+    r.send(at(PointerKind::Move, 4, 1));
+    let up = r.send(at(PointerKind::Up(Button::Left), 4, 1));
+    assert!(inputs(&up).is_empty(), "{up:?}");
+
+    // The agent's task runs and its output arrives while the selection stands.
+    let (outcome, fx) = send_words(&mut r, &id, "go", None);
+    assert!(
+        matches!(outcome, AgentOutcome::Accepted { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(fx.len(), 1);
+    r.bytes(1, 13, b"agent output\r\n");
+
+    let copy = r.mods(Key::Char('c'), Mods::CMD);
+    assert_eq!(kinds(&copy), ["clipboard"], "a copy is not input");
+    let EffectBody::ClipboardWrite(w) = &copy[0].body else {
+        unreachable!()
+    };
+    assert_eq!(
+        w.text, "hello",
+        "the agent's output did not disturb the selection"
+    );
+
+    // Not a handback, not a cancellation: the claim stands and the agent
+    // carries on without a revision to quote.
+    assert!(!control_words(&r).contains("typed here"));
+    let (outcome, fx) = send_words(&mut r, &id, "next", None);
+    assert!(
+        matches!(outcome, AgentOutcome::Accepted { .. }),
+        "{outcome:?}"
+    );
+    assert_eq!(fx.len(), 1);
+}
+
+#[test]
+fn an_agent_must_observe_the_newest_revision_after_each_intervention() {
+    // SDK-018.
+    let (mut r, id) = claimed_rig();
+    r.typed("a");
+    person_hands_back(&mut r);
+    assert!(control_words(&r).contains("control revision 1"));
+    claim(&mut r.m, &id);
+    r.typed("b");
+    person_hands_back(&mut r);
+    assert!(control_words(&r).contains(r#"needs option "2""#));
+    claim(&mut r.m, &id);
+
+    // The revision it read before the second intervention is stale.
+    let (outcome, fx) = send_words(&mut r, &id, "go", Some("1"));
+    assert!(fx.is_empty());
+    assert!(
+        refusal_text(&outcome).contains(r#"option "2""#),
+        "{outcome:?}"
+    );
+    let (outcome, _) = send_words(&mut r, &id, "go", Some("2"));
+    assert!(
+        matches!(outcome, AgentOutcome::Accepted { .. }),
+        "{outcome:?}"
+    );
 }
 
 // ---- 6. who may type: the agent's input claim ------------------------------
@@ -4261,12 +4547,27 @@ fn a_claim_request_needs_the_hosts_acknowledgement_before_input() {
     assert!(effects.is_empty());
     refused_with(&other, "holds no input claim");
     let (_, fx) = act(&mut r.m, "code.stop", Some(&id), None);
-    let EffectBody::TerminalAgentInput(input) = &fx[0].body else { panic!("{fx:?}") };
+    let EffectBody::TerminalAgentInput(input) = &fx[0].body else {
+        panic!("{fx:?}")
+    };
     assert_eq!(input.control_id, "host-fence");
     assert_eq!(input.epoch, 1);
-    r.answer(&fx[0], Outcome::Uncertain { reason: "link lost".into() }, None);
-    let resent = r.send(Msg::Action { id: ActionId::new("shell.resend"), actor: Actor::Human });
-    assert!(resent.iter().any(|effect| effect.actor == agent() && effect.body == fx[0].body));
+    r.answer(
+        &fx[0],
+        Outcome::Uncertain {
+            reason: "link lost".into(),
+        },
+        None,
+    );
+    let resent = r.send(Msg::Action {
+        id: ActionId::new("shell.resend"),
+        actor: Actor::Human,
+    });
+    assert!(
+        resent
+            .iter()
+            .any(|effect| effect.actor == agent() && effect.body == fx[0].body)
+    );
 }
 
 #[test]
@@ -4279,12 +4580,23 @@ fn only_the_person_can_request_hand_back_from_the_host() {
     assert_eq!(fx[0].actor, Actor::Human);
 
     let (outcome, fx) = act(&mut r.m, "shell.hand_back", Some(&id), None);
-    assert!(matches!(outcome, AgentOutcome::Refused { .. }), "{outcome:?}");
+    assert!(
+        matches!(outcome, AgentOutcome::Refused { .. }),
+        "{outcome:?}"
+    );
     assert!(fx.is_empty());
-    let fx = r.send(Msg::Action { id: ActionId::new("shell.hand_back"), actor: Actor::Human });
-    let EffectBody::TerminalAgentControl(request) = &fx[0].body else { panic!("{fx:?}") };
+    let fx = r.send(Msg::Action {
+        id: ActionId::new("shell.hand_back"),
+        actor: Actor::Human,
+    });
+    let EffectBody::TerminalAgentControl(request) = &fx[0].body else {
+        panic!("{fx:?}")
+    };
     assert_eq!(fx[0].actor, Actor::Human);
-    assert_eq!(request.action, theorem_workbench_core::effect::TerminalControlAction::HandBack);
+    assert_eq!(
+        request.action,
+        theorem_workbench_core::effect::TerminalControlAction::HandBack
+    );
 }
 
 #[test]
@@ -4297,7 +4609,10 @@ fn a_claim_ends_when_its_run_finishes() {
         runs: vec!["run-1".into()],
     });
     let (outcome, _) = act(&mut r.m, "code.send", Some(&id), Some(r#"{"input":"ls"}"#));
-    assert!(matches!(outcome, AgentOutcome::Accepted { .. }), "{outcome:?}");
+    assert!(
+        matches!(outcome, AgentOutcome::Accepted { .. }),
+        "{outcome:?}"
+    );
 
     r.host(HostMessage::RunsEnded {
         runs: vec!["run-7".into()],
@@ -4318,7 +4633,10 @@ fn leaving_the_followed_conversation_ends_no_claim() {
     // The person opened another chat: the run is out of view, not finished.
     r.host(HostMessage::FollowedRuns { runs: vec![] });
     let (outcome, _) = act(&mut r.m, "code.send", Some(&id), Some(r#"{"input":"ls"}"#));
-    assert!(matches!(outcome, AgentOutcome::Accepted { .. }), "{outcome:?}");
+    assert!(
+        matches!(outcome, AgentOutcome::Accepted { .. }),
+        "{outcome:?}"
+    );
 }
 
 #[test]
@@ -4333,10 +4651,16 @@ fn the_agent_that_starts_a_coding_session_requests_its_claim_from_the_host() {
         None,
         Some(r#"{"input":"fix it","option":"claude"}"#),
     );
-    assert!(matches!(outcome, AgentOutcome::Accepted { .. }), "{outcome:?}");
+    assert!(
+        matches!(outcome, AgentOutcome::Accepted { .. }),
+        "{outcome:?}"
+    );
     r.id = shell_id(&r.m);
     let fx = r.accept_attach(&fx[0], opened(1, 1, 80, 24, "created"));
-    let request = fx.iter().find(|effect| matches!(effect.body, EffectBody::TerminalAgentControl(_))).unwrap();
+    let request = fx
+        .iter()
+        .find(|effect| matches!(effect.body, EffectBody::TerminalAgentControl(_)))
+        .unwrap();
     assert_eq!(request.actor, agent());
     r.answer(request, Outcome::Accepted, Some(grant_payload()));
     r.settle_resize(fx);
@@ -4422,7 +4746,10 @@ fn an_agent_open_the_person_leaves_grants_no_claim_on_their_next_open() {
         None,
         Some(r#"{"input":"fix it","option":"claude"}"#),
     );
-    assert!(matches!(outcome, AgentOutcome::Accepted { .. }), "{outcome:?}");
+    assert!(
+        matches!(outcome, AgentOutcome::Accepted { .. }),
+        "{outcome:?}"
+    );
     r.id = shell_id(&r.m);
     // The person stops waiting for the agent's open.
     update(&mut r.m, Msg::Dock(DockMsg::FocusPanel(r.id.clone())));

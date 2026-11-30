@@ -553,7 +553,7 @@ impl ProcessPanel {
             return;
         };
         match b.send(cx, &bytes, InputKind::Human) {
-            Ok(()) => {},
+            Ok(()) => b.intervene(),
             Err(block) => b.notice = Some(block_note(&block)),
         }
     }
@@ -620,7 +620,7 @@ impl ProcessPanel {
             return;
         }
         match b.send(cx, text.as_bytes(), InputKind::Human) {
-            Ok(()) => {},
+            Ok(()) => b.intervene(),
             Err(block) => b.notice = Some(block_note(&block)),
         }
     }
@@ -635,7 +635,7 @@ impl ProcessPanel {
         }
         let bytes = encode_paste(&text, &b.screen.input_modes());
         match b.send(cx, &bytes, InputKind::Human) {
-            Ok(()) => {},
+            Ok(()) => b.intervene(),
             Err(block) => b.notice = Some(block_note(&block)),
         }
     }
@@ -871,7 +871,13 @@ impl ProcessPanel {
                 b.follows = op.follows;
                 b.opened(cx, &t);
                 if let Some(run) = &op.grant {
-                    let _ = b.request_control(cx, Actor::Agent { run_id: run.clone() }, TerminalControlAction::Claim);
+                    let _ = b.request_control(
+                        cx,
+                        Actor::Agent {
+                            run_id: run.clone(),
+                        },
+                        TerminalControlAction::Claim,
+                    );
                 }
                 self.stage = Stage::Bound(Box::new(b));
             }
@@ -914,7 +920,9 @@ impl ProcessPanel {
     fn on_host(&mut self, message: HostMessage, cx: &mut Ctx) {
         if let HostMessage::RunsEnded { runs } = &message {
             if let Some(b) = self.bound_mut()
-                && b.agent_grant.as_ref().is_some_and(|(run, _, _)| runs.contains(run))
+                && b.agent_grant
+                    .as_ref()
+                    .is_some_and(|(run, _, _)| runs.contains(run))
             {
                 b.agent_grant = None;
             }
@@ -1095,6 +1103,12 @@ impl ProcessPanel {
             cx.refuse("code.claim is an agent's request; the person types without one.");
             return;
         }
+        if let Some(b) = self.bound()
+            && b.control.fenced
+        {
+            cx.refuse(b.agent_refusal(None).unwrap_or_default());
+            return;
+        }
         self.request_terminal_control(cx, actor, TerminalControlAction::Claim);
     }
 
@@ -1119,7 +1133,12 @@ impl ProcessPanel {
         self.request_terminal_control(cx, Actor::Human, TerminalControlAction::HandBack);
     }
 
-    fn request_terminal_control(&mut self, cx: &mut Ctx, actor: Actor, action: TerminalControlAction) {
+    fn request_terminal_control(
+        &mut self,
+        cx: &mut Ctx,
+        actor: Actor,
+        action: TerminalControlAction,
+    ) {
         let Some(b) = self.bound_mut() else {
             cx.refuse("This shell is not attached to a terminal.");
             return;
@@ -1148,6 +1167,12 @@ impl ProcessPanel {
         }
         if b.end == EndAsk::Asking {
             cx.refuse("The person is being asked whether to end this process.");
+            return;
+        }
+        if let Actor::Agent { .. } = cx.actor()
+            && let Some(why) = b.agent_refusal(cx.args().option())
+        {
+            cx.refuse(why);
             return;
         }
         let claim = match cx.actor() {
@@ -1269,6 +1294,10 @@ fn block_note(block: &Block) -> Note {
         ),
         Block::Attaching => Note::new(Tone::Muted, "Still attaching; nothing was sent."),
         Block::Ending => Note::new(Tone::Muted, "Ending the process; nothing was sent."),
+        Block::Fenced => Note::new(
+            Tone::Warning,
+            "A person typed here and has not handed the terminal back; agent input was held out.",
+        ),
         Block::Full => Note::new(
             Tone::Error,
             "Too many unanswered inputs; this one was not sent.",
@@ -1276,11 +1305,7 @@ fn block_note(block: &Block) -> Note {
     }
 }
 
-fn failure_of(
-    failure: AttachFailure,
-    session: String,
-    backend: TerminalBackend,
-) -> Failure {
+fn failure_of(failure: AttachFailure, session: String, backend: TerminalBackend) -> Failure {
     let kind = match failure.code.as_deref() {
         Some("terminal_session_not_found") => FailureKind::NotFound,
         Some("terminal_backend_unavailable") => FailureKind::Unavailable,
@@ -1420,8 +1445,7 @@ impl Panel for ProcessPanel {
     }
 
     fn text_entry(&self) -> bool {
-        self.bound()
-            .is_some_and(|b| b.running() && !b.attaching())
+        self.bound().is_some_and(|b| b.running() && !b.attaching())
     }
 
     /// Escape belongs to the pane wherever it means something here: out of a
@@ -1432,12 +1456,7 @@ impl Panel for ProcessPanel {
         match &self.stage {
             Stage::Choosing => false,
             Stage::Restoring(_) | Stage::Opening(_) | Stage::Failed(_) => true,
-            Stage::Bound(b) => {
-                self.text_entry()
-                    || b.end != EndAsk::No
-                    || !b.running()
-                    || b.gone
-            }
+            Stage::Bound(b) => self.text_entry() || b.end != EndAsk::No || !b.running() || b.gone,
         }
     }
 
@@ -1501,6 +1520,15 @@ pub(crate) fn terminal_name(profile_id: &str, unique: &str) -> Option<String> {
     let mut hasher = DefaultHasher::new();
     unique.hash(&mut hasher);
     Some(format!("{slug}-{:08x}", hasher.finish() as u32))
+}
+
+/// A cached receipt only permits a request with the original fence. The
+/// owner still decides whether the claim is current when the bytes arrive.
+fn current_claim(b: &Bound, run_id: &str) -> Option<String> {
+    b.agent_grant
+        .as_ref()
+        .filter(|(run, epoch, _)| run == run_id && *epoch == b.epoch)
+        .map(|(_, _, claim)| claim.clone())
 }
 
 #[cfg(test)]
@@ -1578,12 +1606,4 @@ mod tests {
             terminal_name("Herdr shell", "n1.p.1")
         );
     }
-}
-
-/// A cached receipt only permits a request with the original fence. The
-/// owner still decides whether the claim is current when the bytes arrive.
-fn current_claim(b: &Bound, run_id: &str) -> Option<String> {
-    b.agent_grant.as_ref()
-        .filter(|(run, epoch, _)| run == run_id && *epoch == b.epoch)
-        .map(|(_, _, claim)| claim.clone())
 }
