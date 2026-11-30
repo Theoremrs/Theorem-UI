@@ -10,6 +10,7 @@ import { useFileBytes, useObjectUrl } from '@/lib/handlers/file-sync'
 import type { WorkspaceClient } from '@/lib/workspace/types'
 import { useMediaRecord } from '@/lib/theorem/notes-index/media'
 import { Transclusion, sliceOf } from '../blocks/transclusion'
+import { useMediaAnnotations } from '../media/media-object-view'
 import { MediaViewer } from '../media/media-viewer'
 import { embedSettings } from './embed-settings'
 import { lookUp } from './follow-link'
@@ -134,6 +135,8 @@ export function EmbedBody({
   // A file that is a media object (a PDF, image or audio class) shows as that object.
   const media = useMediaRecord(settings.kind === 'note' ? undefined : path)
   const record = media.data?.class ? media.data : undefined
+  // Highlights made here are written to the object's body, as on its page.
+  const annotate = useMediaAnnotations(record)
   const asObject =
     record &&
     client &&
@@ -172,7 +175,14 @@ export function EmbedBody({
       data-note-embed={value}
       data-selected={selected || undefined}
     >
-      {asObject && <MediaViewer record={record} client={client} />}
+      {asObject && (
+        <MediaViewer
+          record={record}
+          client={client}
+          pdf={annotate.pdf}
+          reader={annotate.reader}
+        />
+      )}
       {!asObject && settings.kind === 'image' && path && client && (
         <VaultImage
           client={client}

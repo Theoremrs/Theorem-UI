@@ -26,6 +26,7 @@ import {
   FolderPlus,
   Download,
   ListPlus,
+  Mic,
   Upload,
 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
@@ -122,6 +123,7 @@ import { useMarkdownExport } from '@/lib/theorem/notes-index/io'
 import { useNotePaths, useNotesVault } from '@/lib/theorem/notes-index/paths'
 import { ImportDialog } from './io/import-dialog'
 import { useNotesWorkspace } from './notes-workspace-state'
+import { useRecordAudio } from './media/record-audio'
 import { installTaskCommands } from './tasks/task-commands'
 
 installBookmarks()
@@ -522,6 +524,13 @@ function NewMenu({
               >
                 <Upload aria-hidden="true" className="size-4" />
                 Import
+              </Menu.Item>
+              <Menu.Item
+                className={menuItem}
+                onClick={() => useRecordAudio.getState().set(true)}
+              >
+                <Mic aria-hidden="true" className="size-4" />
+                Record audio
               </Menu.Item>
               <Menu.Item
                 className={menuItem}

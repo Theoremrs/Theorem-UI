@@ -1,7 +1,7 @@
 // SOURCING: @tanstack/react-query (the object's fields and body, through lib/theorem/notes-index/media and lib/theorem/notes), the Files link index's useBacklinks and documentIdOf (notes-index/links, notes-index/resolve), and the PDF handler's annotation layer. The body is a Documents v2 document: this view lays the object around it and takes it as a slot, so the note editor shows and edits it as it does any note.
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef } from 'react'
-import type { ReactNode } from 'react'
+import type { ReactNode, RefObject } from 'react'
 import { useBacklinks } from '@/lib/theorem/notes-index/links'
 import { documentIdOf } from '@/lib/theorem/notes-index/resolve'
 import { textOf, useMediaRecord } from '@/lib/theorem/notes-index/media'
@@ -123,6 +123,56 @@ export function MediaBacklinks({ path }: { path: string }) {
 }
 
 /**
+ * What a media object's viewers need to take notes: its highlights (read from
+ * the body), what a new highlight and a press on a mark do, and the PDF page a
+ * pressed highlight block asks for. `bodyRoot` is where the body's highlight
+ * blocks are, when this view shows the body.
+ */
+export function useMediaAnnotations(
+  record: MediaRecord | undefined,
+  bodyRoot?: RefObject<HTMLElement | null>,
+) {
+  const queryClient = useQueryClient()
+  const bodyId = record?.body
+  const note = useNote(bodyId ?? '', !!bodyId)
+  const highlights = useMemo(
+    () => parseHighlights(note.data?.markdown ?? ''),
+    [note.data?.markdown],
+  )
+  // A pressed highlight block jumps the PDF to its page.
+  const pressed = useHighlightJump((state) => state.jump)
+  const jump = useMemo(() => {
+    const page = pressed && highlights.find((h) => h.id === pressed.id)?.page
+    return page ? { page } : undefined
+  }, [pressed, highlights])
+  const add = bodyId
+    ? (selection: { text: string; page?: number }) =>
+        void appendHighlight(queryClient, bodyId, {
+          id: mintBlockId(),
+          ...selection,
+        })
+    : undefined
+  const onOpenMark = (id: string) =>
+    bodyRoot?.current && focusHighlightBlock(bodyRoot.current, id)
+  return {
+    note,
+    pdf: {
+      marks: highlights.flatMap(({ id, text, page }) =>
+        page ? [{ id, text, page }] : [],
+      ),
+      onHighlight: add,
+      onOpenMark,
+      jump,
+    },
+    reader: {
+      highlights: highlights.filter((h) => h.page === undefined),
+      onHighlight: add,
+      onOpenMark,
+    },
+  }
+}
+
+/**
  * A media object as a page: the object, its properties, what Theorem read out
  * of it, its backlinks, and its body, which takes notes (`body`, given the
  * body's document id, is the note editor). Highlights made on the PDF or in
@@ -141,12 +191,8 @@ export function MediaObjectView({
   const queryClient = useQueryClient()
   const record = useMediaRecord(path).data
   const bodyId = record?.body
-  const note = useNote(bodyId ?? '', !!bodyId)
-  const highlights = useMemo(
-    () => parseHighlights(note.data?.markdown ?? ''),
-    [note.data?.markdown],
-  )
   const bodyRoot = useRef<HTMLDivElement>(null)
+  const { note, pdf, reader } = useMediaAnnotations(record, bodyRoot)
 
   // The transcript lands in the body, once, when ingest has written it.
   const transcript =
@@ -156,38 +202,10 @@ export function MediaObjectView({
       void appendOnce(queryClient, bodyId, 'Transcript', transcript)
   }, [queryClient, bodyId, note.data, transcript])
 
-  // A pressed highlight block jumps the PDF to its page.
-  const pressed = useHighlightJump((state) => state.jump)
-  const jump = useMemo(() => {
-    const page = pressed && highlights.find((h) => h.id === pressed.id)?.page
-    return page ? { page } : undefined
-  }, [pressed, highlights])
-
   if (!record) return null
-  const add = (selection: { text: string; page?: number }) =>
-    bodyId &&
-    appendHighlight(queryClient, bodyId, { id: mintBlockId(), ...selection })
-  const open = (id: string) =>
-    bodyRoot.current && focusHighlightBlock(bodyRoot.current, id)
   return (
     <article data-media-object={record.class} className="space-y-4">
-      <MediaViewer
-        record={record}
-        client={client}
-        pdf={{
-          marks: highlights.flatMap(({ id, text, page }) =>
-            page ? [{ id, text, page }] : [],
-          ),
-          onHighlight: bodyId ? add : undefined,
-          onOpenMark: open,
-          jump,
-        }}
-        reader={{
-          highlights: highlights.filter((h) => h.page === undefined),
-          onHighlight: bodyId ? add : undefined,
-          onOpenMark: open,
-        }}
-      />
+      <MediaViewer record={record} client={client} pdf={pdf} reader={reader} />
       <Properties record={record} />
       <MediaAnalysis record={record} />
       <MediaBacklinks path={path} />

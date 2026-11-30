@@ -6,6 +6,7 @@ import { registerNotesCommand } from '../commands/registry'
 import { QuickCapture } from '../capture/quick-capture'
 import { NamedLayouts } from '../layouts/named-layouts'
 import { useCapture } from '../capture/capture-state'
+import { RecordAudioDialog, useRecordAudioCommand } from '../media/record-audio'
 import { SlidesHost } from '../slides/slides-host'
 import { useReminderNotices } from '../tasks/reminders'
 import { installSaveAsTemplate } from '../templates/save-as-template'
@@ -38,6 +39,7 @@ export function DailyHost() {
   const open = useOpenPeriodic()
   const openToday = useCallback(() => void open('day', new Date()), [open])
   useDailyCommands(openToday)
+  useRecordAudioCommand()
   // Reminders that fall due while the app is open, and Save as template in the menu.
   useReminderNotices()
   const client = useQueryClient()
@@ -46,6 +48,7 @@ export function DailyHost() {
     <>
       <NotesHotkeys />
       <QuickCapture />
+      <RecordAudioDialog />
       <NamedLayouts />
       <SlidesHost />
     </>

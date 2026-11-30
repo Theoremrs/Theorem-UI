@@ -26,7 +26,9 @@ import { ReminderControl, remindable } from '@/components/notes/tasks/reminders'
 import { describeError } from '@/lib/theorem/client'
 import { HostObjectContext } from '@/components/notes/queries/query-block'
 import { useNote } from '@/lib/theorem/notes'
+import { isMediaClass } from '@/lib/theorem/notes-index/media'
 import { isTaskType } from '@/lib/theorem/notes-index/tasks'
+import { theoremLinkApi } from '@/components/notes/editor/link-api'
 import {
   objectClass,
   notesExtension,
@@ -60,6 +62,13 @@ const MarkdownBlocks = lazy(() =>
 const NoteEditor = lazy(() =>
   import('@/components/notes/note-editor').then((m) => ({
     default: m.NoteEditor,
+  })),
+)
+
+// A media object's page lays the file out with its backlinks and its body.
+const MediaObjectView = lazy(() =>
+  import('@/components/notes/media/media-object-view').then((m) => ({
+    default: m.MediaObjectView,
   })),
 )
 
@@ -131,6 +140,10 @@ export function ObjectPage({
     ? String(entry.record.values[documentField.key] ?? '')
     : ''
   const reminders = remindable(type.fields, entry.record)
+  // The vault path Theorem's media object lives at, kept on the record.
+  const mediaPath = isMediaClass(cls.label)
+    ? String(entry.record.values.path ?? '')
+    : ''
 
   return (
     <div className="flex h-full min-h-0">
@@ -231,7 +244,13 @@ export function ObjectPage({
                 </section>
               )}
               {type.name_singular === 'query' && <QueryPanel entry={entry} />}
-              {documentId ? (
+              {mediaPath ? (
+                <MediaBody
+                  path={mediaPath}
+                  documentId={documentId}
+                  toolsKey={toolsKey}
+                />
+              ) : documentId ? (
                 <DocumentBody
                   key={documentId}
                   documentId={documentId}
@@ -435,6 +454,36 @@ function PageBody({
         </p>
       )}
     </section>
+  )
+}
+
+/**
+ * A media object (Image, PDF, Audio, File, Weblink) as its page: the file,
+ * what Theorem read out of it, its backlinks, and its body to take notes in,
+ * where highlights land. Without a vault yet, the body alone.
+ */
+function MediaBody({
+  path,
+  documentId,
+  toolsKey,
+}: {
+  path: string
+  documentId: string
+  toolsKey?: string
+}) {
+  const client = theoremLinkApi.useVault()
+  if (!client)
+    return documentId ? (
+      <DocumentBody documentId={documentId} toolsKey={toolsKey} />
+    ) : null
+  return (
+    <Suspense fallback={<div className="min-h-40" />}>
+      <MediaObjectView
+        path={path}
+        client={client}
+        body={(id) => <DocumentBody documentId={id} toolsKey={toolsKey} />}
+      />
+    </Suspense>
   )
 }
 
