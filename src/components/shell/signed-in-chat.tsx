@@ -6,6 +6,7 @@ import { TheoremRuntimeProvider } from '@/lib/theorem/runtime'
 import { ChatShell } from './chat-shell'
 import { CommandPalette } from './command-palette'
 import { useShellMode } from './modes'
+import { DailyHost } from '@/components/notes/daily/daily-host'
 import { useWorkbenchPlacement } from '@/components/workbench/use-workbench-placement'
 
 export default function SignedInChat({
@@ -28,6 +29,7 @@ export default function SignedInChat({
     >
       <ChatShell projectId={projectId} threadId={threadId} />
       <CommandPalette />
+      <DailyHost />
       <PreferencesSync />
       <ArtifactLibraryPublication />
       <CapabilityRecordsPublication />
