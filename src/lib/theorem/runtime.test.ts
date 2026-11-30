@@ -76,8 +76,8 @@ const titleThreads = new Map<string, { title: string; revision: number; text: st
 const inaccessibleTitles = new Set<string>()
 let titleEvents: string[] = []
 let concurrentTitle: string | undefined
-let titleReadGate: (() => Promise<void>) | undefined
 let titleReads: string[] = []
+let foregroundCreateId: string | undefined
 /** The event streams the next runs answer with; a run past them answers with `closedRun`. */
 let runEvents: string[] = []
 /** Optional custom responses for `/events` (for open streams, errors, or partial drops). */
@@ -290,6 +290,10 @@ async function theoremApi(input: RequestInfo | URL, init?: RequestInit) {
     )
   }
   if (path.endsWith('/projects')) return Response.json({ items: [] })
+  if (foregroundCreateId && path.endsWith('/threads') && request.method === 'POST') {
+    threadOperations.push('create')
+    return Response.json({ record: { threadId: foregroundCreateId } }, { status: 201 })
+  }
   if (path.endsWith('/threads')) return Response.json({ items: [...titleThreads.keys()].map((id) => titleSnapshot(id).thread) })
   const threadId = path.split('/').pop()!
   if (request.method === 'GET') {
@@ -314,7 +318,6 @@ async function theoremApi(input: RequestInfo | URL, init?: RequestInit) {
       return Response.json({ record: titleSnapshot(threadId).thread })
     }
     titleReads.push(threadId)
-    await titleReadGate?.()
     return Response.json(titleSnapshot(threadId))
   }
   return Response.json({
@@ -369,8 +372,8 @@ beforeEach(() => {
   inaccessibleTitles.clear()
   titleEvents = []
   concurrentTitle = undefined
-  titleReadGate = undefined
   titleReads = []
+  foregroundCreateId = undefined
   runEvents = []
   runEventHandlers = []
   runSnapshotHandlers = []
@@ -1005,42 +1008,41 @@ test('a concurrent custom rename wins over automatic naming', async () => {
   expect(titleEvents).toEqual(['title:1', 'send:2'])
 })
 
-test('metadata returns before the bounded background title reads finish', async () => {
-  for (let index = 0; index < 9; index += 1) {
-    titleThreads.set(`title-bound-${index}`, {
-      title: 'New Chat',
-      revision: 1,
-      text: `Question ${index}`,
-    })
-  }
-  let active = 0
-  let peak = 0
-  const releases: Array<() => void> = []
-  titleReadGate = async () => {
-    active += 1
-    peak = Math.max(peak, active)
-    await new Promise<void>((resolve) => releases.push(resolve))
-    active -= 1
+test('sidebar listing leaves unopened thread histories unread', async () => {
+  const ids = Array.from({ length: 30 }, (_, index) => `sidebar-title-${index}`)
+  const selected = ids[0]!
+  const another = ids[29]!
+  for (const [index, threadId] of ids.entries()) {
+    titleThreads.set(threadId, { title: 'New Chat', revision: 1, text: `Question ${index}` })
   }
   const adapter = createThreadListAdapter(() => 'project')
-  const firstPage = await adapter.list()
-  expect(firstPage.threads).toHaveLength(9)
-  expect(firstPage.threads.every((thread) => thread.title === 'New Chat')).toBe(true)
+  const page = await adapter.list()
+  expect(page.threads).toHaveLength(30)
+  expect(page.threads.every((thread) => thread.title === 'New Chat')).toBe(true)
+  await new Promise((resolve) => setTimeout(resolve, 50))
   expect(titleReads).toEqual([])
-  await waitFor(() => titleReads.length === 4)
-  expect(active).toBe(4)
-  releases.splice(0).forEach((release) => release())
-  await waitFor(() => titleReads.length === 8)
-  releases.splice(0).forEach((release) => release())
-  await waitFor(() => titleReads.length === 9)
-  releases.splice(0).forEach((release) => release())
-  await waitFor(() => active === 0)
+
+  await loaded(selected)
+  expect(titleReads).toEqual([selected])
   const reloaded = await adapter.list()
-  expect(reloaded.threads.map((thread) => thread.title)).toEqual(
-    Array.from({ length: 9 }, (_, index) => `Question ${index}`),
-  )
-  expect(peak).toBe(4)
+  expect(reloaded.threads[0]?.title).toBe('Question 0')
+  expect(reloaded.threads.slice(1).every((thread) => thread.title === 'New Chat')).toBe(true)
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  expect(titleReads).toEqual([selected])
   expect(titleEvents).toEqual([])
+
+  await loaded(another)
+  expect(titleReads).toEqual([selected, another])
+  expect((await adapter.list()).threads.find((thread) => thread.remoteId === another)?.title).toBe('Question 29')
+
+  foregroundCreateId = 'foreground-created-thread'
+  const { remoteId } = await adapter.initialize('foreground-draft')
+  let accepted = 0
+  await drain(runTurn(remoteId, options('Send the foreground draft'), undefined, () => accepted++))
+  expect(threadOperations.filter((operation) => operation === 'create')).toHaveLength(1)
+  expect(sends.map(({ text }) => text)).toEqual(['Send the foreground draft'])
+  expect(accepted).toBe(1)
+  expect(titleReads).toEqual([selected, another])
 })
 
 test('only a finished draft_plan call turns Plan off', () => {
