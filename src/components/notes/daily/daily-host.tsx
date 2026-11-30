@@ -1,9 +1,10 @@
-// SOURCING: the tasks lane's reminder feed and Save as template (it is the one component the shell mounts for these lanes); the Notes command registry and its hotkeys (mounted here so the shortcuts work wherever the shell is). It is the single component the shell mounts for the daily and present lanes: the Today and capture shortcuts, the capture box and the slide deck.
+// SOURCING: the tasks lane's reminder feed and Save as template (it is the one component the shell mounts for these lanes); the Notes command registry and its hotkeys (mounted here so the shortcuts work wherever the shell is). It is the single component the shell mounts for the daily and present lanes: the Today and capture shortcuts, the capture box, the named layouts and the slide deck.
 import { useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect } from 'react'
 import { NotesHotkeys } from '../commands/notes-hotkeys'
 import { registerNotesCommand } from '../commands/registry'
 import { QuickCapture } from '../capture/quick-capture'
+import { NamedLayouts } from '../layouts/named-layouts'
 import { useCapture } from '../capture/capture-state'
 import { SlidesHost } from '../slides/slides-host'
 import { useReminderNotices } from '../tasks/reminders'
@@ -45,6 +46,7 @@ export function DailyHost() {
     <>
       <NotesHotkeys />
       <QuickCapture />
+      <NamedLayouts />
       <SlidesHost />
     </>
   )

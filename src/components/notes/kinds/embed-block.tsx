@@ -134,7 +134,6 @@ function LinkBlock({ embed, fill }: { embed: EmbedRef; fill?: boolean }) {
       href={embed.id}
       target="_blank"
       rel="noopener noreferrer"
-      title={embed.id}
       className={cn(CARD, fill && 'h-full')}
     >
       <Icon.Web className="size-4 shrink-0 text-ink-muted" />
