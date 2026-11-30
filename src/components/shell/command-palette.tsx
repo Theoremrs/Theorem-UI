@@ -36,9 +36,12 @@ import {
   displayKey,
   useBoundCommands,
 } from '@/components/notes/commands/registry'
+import { useAnchors } from '@/components/notes/commands/anchors'
 import { installDefaultNotesCommands } from '@/components/notes/commands/defaults'
+import { QueryParts } from '@/components/notes/media/query-parts'
 import { useNotesWorkspace } from '@/components/notes/notes-workspace-state'
 import { useNoteHits } from '@/lib/theorem/notes-index/search'
+import type { NoteHitBlock } from '@/lib/theorem/notes-index/search'
 import { createNote, noteLibraryKey, primeNote } from '@/lib/theorem/notes'
 
 installDefaultNotesCommands()
@@ -81,6 +84,10 @@ function useHotkey() {
 /** Whether a note is opened beside by the press that runs a row: Mod+Enter, or Mod-click. */
 export type TakeBeside = () => boolean
 
+/** The fragment a note opens at for its first matched block: its `^id`, or its heading. */
+const blockFragment = (block?: NoteHitBlock) =>
+  block?.blockId ? `^${block.blockId}` : block?.heading
+
 function useGroups(
   close: () => void,
   query: string,
@@ -121,9 +128,10 @@ function useGroups(
         (a.lastMessageAtMs ?? a.createdAtMs),
     )
     const needle = query.trim()
-    const openNote = (documentId: string) => () => {
+    const openNote = (documentId: string, fragment?: string) => () => {
       const aside = takeBeside()
       close()
+      if (fragment) useAnchors.getState().request(documentId, fragment)
       if (aside && useNotesWorkspace.getState().openBeside(documentId)) return
       void navigate({ to: '/notes/$documentId', params: { documentId } })
     }
@@ -134,7 +142,7 @@ function useGroups(
       // The match was made by Theorem, on titles and aliases the row does not show.
       keywords: needle,
       Mark: Icon.Article,
-      run: openNote(hit.documentId),
+      run: openNote(hit.documentId, blockFragment(hit.blocks?.[0])),
     }))
     if (
       needle &&
@@ -366,6 +374,7 @@ function Palette({ close }: { close: () => void }) {
         beside.current = event.metaKey || event.ctrlKey
       }}
     >
+      <QueryParts query={query} />
       <PaletteSurface
         commands={commands}
         query={query}
