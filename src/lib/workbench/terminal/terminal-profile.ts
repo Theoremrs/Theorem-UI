@@ -56,6 +56,24 @@ export function herdrReady(capabilities: unknown): boolean {
   return herdrIdentity(backends?.herdr).supported
 }
 
+/**
+ * Whether the host can honour a profile now, and why not. A Herdr profile the host cannot start is
+ * unavailable and labelled; it is never opened as the native shell, which would run bash under its name.
+ * Whether `nu` is installed is not advertised, so "available" means only that Herdr can start a program.
+ */
+export function profileAvailability(
+  profile: TheoremTerminalProfile,
+  capabilities: unknown,
+): { available: true } | { available: false; label: string } {
+  if (profile.backend === 'native') return { available: true }
+  return herdrReady(capabilities)
+    ? { available: true }
+    : {
+        available: false,
+        label: `${profile.id} (unavailable: the host has no Herdr terminals)`,
+      }
+}
+
 /** Native profiles first, then the Herdr ones, which wait for the host to report Herdr ready. */
 export function partitionProfiles(
   profiles: readonly TheoremTerminalProfile[],
