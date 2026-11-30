@@ -997,8 +997,21 @@
       "id": "IDE-001",
       "area": "IDE",
       "specification": "SPEC-THEOREM-IDE-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "17609b0",
+          "verified_at": "17609b0",
+          "runtime_profile": "cargo test (native), Rust 1.96.1; bun test (in-process); linux container",
+          "fixture": "workbench-editor tests/editor.rs with in-process owner fakes; language/feed.test.ts",
+          "commands": [
+            "cd terminal && cargo test -q -p theorem-workbench-core -p theorem-workbench-editor -p theorem-workbench-markdown-panel -p theorem-workbench-text -p theorem-workbench-process -p theorem-workbench-changes",
+            "bun test src/lib/workbench/language",
+            "CARGO_TARGET_DIR=<dir> node scripts/check-layout-isolation.mjs"
+          ],
+          "observed_result": "1353 Rust pass, 48 TS pass, 0 fail; clippy and rustfmt clean on touched crates. composition unchanged; no dedicated proof of \"no global composer/title/avatar rail\"."
+        }
+      ],
       "exercise": "Open an IDE beside two agent terminals",
       "expected": "Approved rail-and-panes composition remains; no global composer, workspace title, or avatar rail appears",
       "evidence_required": [
@@ -1012,8 +1025,21 @@
       "id": "IDE-002",
       "area": "IDE",
       "specification": "SPEC-THEOREM-IDE-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "17609b0",
+          "verified_at": "17609b0",
+          "runtime_profile": "cargo test (native), Rust 1.96.1; bun test (in-process); linux container",
+          "fixture": "workbench-editor tests/editor.rs with in-process owner fakes; language/feed.test.ts",
+          "commands": [
+            "cd terminal && cargo test -q -p theorem-workbench-core -p theorem-workbench-editor -p theorem-workbench-markdown-panel -p theorem-workbench-text -p theorem-workbench-process -p theorem-workbench-changes",
+            "bun test src/lib/workbench/language",
+            "CARGO_TARGET_DIR=<dir> node scripts/check-layout-isolation.mjs"
+          ],
+          "observed_result": "1353 Rust pass, 48 TS pass, 0 fail; clippy and rustfmt clean on touched crates. node scripts/check-layout-isolation.mjs: wasm32 build + banned-dependency scan pass; browser Ratzilla not run."
+        }
+      ],
       "exercise": "Open a project resource in browser Ratzilla",
       "expected": "Useful editor renders and edits through existing owners; no native filesystem or clipboard dependency runs in shared logic",
       "evidence_required": [
@@ -1027,8 +1053,21 @@
       "id": "IDE-003",
       "area": "IDE",
       "specification": "SPEC-THEOREM-IDE-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "17609b0",
+          "verified_at": "17609b0",
+          "runtime_profile": "cargo test (native), Rust 1.96.1; bun test (in-process); linux container",
+          "fixture": "workbench-editor tests/editor.rs with in-process owner fakes; language/feed.test.ts",
+          "commands": [
+            "cd terminal && cargo test -q -p theorem-workbench-core -p theorem-workbench-editor -p theorem-workbench-markdown-panel -p theorem-workbench-text -p theorem-workbench-process -p theorem-workbench-changes",
+            "bun test src/lib/workbench/language",
+            "CARGO_TARGET_DIR=<dir> node scripts/check-layout-isolation.mjs"
+          ],
+          "observed_result": "1353 Rust pass, 48 TS pass, 0 fail; clippy and rustfmt clean on touched crates. No live host, language provider or browser."
+        }
+      ],
       "exercise": "Open one document in two views, then close one",
       "expected": "Remaining view retains its document and accepted revision; no attached process stops",
       "evidence_required": [
@@ -1042,8 +1081,21 @@
       "id": "IDE-004",
       "area": "IDE",
       "specification": "SPEC-THEOREM-IDE-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "17609b0",
+          "verified_at": "17609b0",
+          "runtime_profile": "cargo test (native), Rust 1.96.1; bun test (in-process); linux container",
+          "fixture": "workbench-editor tests/editor.rs with in-process owner fakes; language/feed.test.ts",
+          "commands": [
+            "cd terminal && cargo test -q -p theorem-workbench-core -p theorem-workbench-editor -p theorem-workbench-markdown-panel -p theorem-workbench-text -p theorem-workbench-process -p theorem-workbench-changes",
+            "bun test src/lib/workbench/language",
+            "CARGO_TARGET_DIR=<dir> node scripts/check-layout-isolation.mjs"
+          ],
+          "observed_result": "1353 Rust pass, 48 TS pass, 0 fail; clippy and rustfmt clean on touched crates. No live host, language provider or browser."
+        }
+      ],
       "exercise": "Type, change focus, maximize, and restore",
       "expected": "Draft, cursor, selection, scroll, and active target remain correct",
       "evidence_required": [
@@ -1189,8 +1241,21 @@
       "id": "IDE-009",
       "area": "IDE",
       "specification": "SPEC-THEOREM-IDE-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "17609b0",
+          "verified_at": "17609b0",
+          "runtime_profile": "cargo test (native), Rust 1.96.1; bun test (in-process); linux container",
+          "fixture": "workbench-editor tests/editor.rs with in-process owner fakes; language/feed.test.ts",
+          "commands": [
+            "cd terminal && cargo test -q -p theorem-workbench-core -p theorem-workbench-editor -p theorem-workbench-markdown-panel -p theorem-workbench-text -p theorem-workbench-process -p theorem-workbench-changes",
+            "bun test src/lib/workbench/language",
+            "CARGO_TARGET_DIR=<dir> node scripts/check-layout-isolation.mjs"
+          ],
+          "observed_result": "1353 Rust pass, 48 TS pass, 0 fail; clippy and rustfmt clean on touched crates. No live host, language provider or browser."
+        }
+      ],
       "exercise": "Edit emoji, combining text, CJK, tabs, and CRLF",
       "expected": "Source offsets, cell geometry, selection, clipboard, and service positions agree",
       "evidence_required": [
@@ -1204,8 +1269,21 @@
       "id": "IDE-010",
       "area": "IDE",
       "specification": "SPEC-THEOREM-IDE-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "17609b0",
+          "verified_at": "17609b0",
+          "runtime_profile": "cargo test (native), Rust 1.96.1; bun test (in-process); linux container",
+          "fixture": "workbench-editor tests/editor.rs with in-process owner fakes; language/feed.test.ts",
+          "commands": [
+            "cd terminal && cargo test -q -p theorem-workbench-core -p theorem-workbench-editor -p theorem-workbench-markdown-panel -p theorem-workbench-text -p theorem-workbench-process -p theorem-workbench-changes",
+            "bun test src/lib/workbench/language",
+            "CARGO_TARGET_DIR=<dir> node scripts/check-layout-isolation.mjs"
+          ],
+          "observed_result": "1353 Rust pass, 48 TS pass, 0 fail; clippy and rustfmt clean on touched crates. No live host, language provider or browser."
+        }
+      ],
       "exercise": "Use IME composition while diagnostics arrive",
       "expected": "Preedit stays local; one committed edit reaches authority; stale ranges are not applied",
       "evidence_required": [
@@ -1219,8 +1297,21 @@
       "id": "IDE-011",
       "area": "IDE",
       "specification": "SPEC-THEOREM-IDE-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "17609b0",
+          "verified_at": "17609b0",
+          "runtime_profile": "cargo test (native), Rust 1.96.1; bun test (in-process); linux container",
+          "fixture": "workbench-editor tests/editor.rs with in-process owner fakes; language/feed.test.ts",
+          "commands": [
+            "cd terminal && cargo test -q -p theorem-workbench-core -p theorem-workbench-editor -p theorem-workbench-markdown-panel -p theorem-workbench-text -p theorem-workbench-process -p theorem-workbench-changes",
+            "bun test src/lib/workbench/language",
+            "CARGO_TARGET_DIR=<dir> node scripts/check-layout-isolation.mjs"
+          ],
+          "observed_result": "1353 Rust pass, 48 TS pass, 0 fail; clippy and rustfmt clean on touched crates. No live host, language provider or browser."
+        }
+      ],
       "exercise": "Receive old completion/token/diagnostic results",
       "expected": "Wrong revision or provider generation is discarded or re-requested",
       "evidence_required": [
@@ -1668,8 +1759,21 @@
       "id": "IDE-027",
       "area": "IDE",
       "specification": "SPEC-THEOREM-IDE-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "17609b0",
+          "verified_at": "17609b0",
+          "runtime_profile": "cargo test (native), Rust 1.96.1; bun test (in-process); linux container",
+          "fixture": "workbench-editor tests/editor.rs with in-process owner fakes; language/feed.test.ts",
+          "commands": [
+            "cd terminal && cargo test -q -p theorem-workbench-core -p theorem-workbench-editor -p theorem-workbench-markdown-panel -p theorem-workbench-text -p theorem-workbench-process -p theorem-workbench-changes",
+            "bun test src/lib/workbench/language",
+            "CARGO_TARGET_DIR=<dir> node scripts/check-layout-isolation.mjs"
+          ],
+          "observed_result": "1353 Rust pass, 48 TS pass, 0 fail; clippy and rustfmt clean on touched crates. Rust theme-swap tests only; TS code-theme.ts/codemirror-theme.ts untouched."
+        }
+      ],
       "exercise": "Change theme and syntax roles at runtime",
       "expected": "Editor, Git, search, Markdown, and native terminal colors follow resolved host roles without new hardcoded palette",
       "evidence_required": [
@@ -1698,8 +1802,21 @@
       "id": "IDE-029",
       "area": "IDE",
       "specification": "SPEC-THEOREM-IDE-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "17609b0",
+          "verified_at": "17609b0",
+          "runtime_profile": "cargo test (native), Rust 1.96.1; bun test (in-process); linux container",
+          "fixture": "workbench-editor tests/editor.rs with in-process owner fakes; language/feed.test.ts",
+          "commands": [
+            "cd terminal && cargo test -q -p theorem-workbench-core -p theorem-workbench-editor -p theorem-workbench-markdown-panel -p theorem-workbench-text -p theorem-workbench-process -p theorem-workbench-changes",
+            "bun test src/lib/workbench/language",
+            "CARGO_TARGET_DIR=<dir> node scripts/check-layout-isolation.mjs"
+          ],
+          "observed_result": "1353 Rust pass, 48 TS pass, 0 fail; clippy and rustfmt clean on touched crates. reduced motion changes no state; caret phase not asserted (editor panel has no Panel::caret)."
+        }
+      ],
       "exercise": "Enable reduced motion or hide the view",
       "expected": "Nonessential effects stop; no operation or feedback correctness changes",
       "evidence_required": [
