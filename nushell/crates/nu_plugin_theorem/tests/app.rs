@@ -39,6 +39,13 @@ fn op(name: &str) -> Value {
     json!({"operation": name, "implemented": true, "ready": true, "granted": true})
 }
 
+/// A row with the host's declared descriptor beside it, the shape the bridge reads for effect
+/// classification and generated signatures.
+fn declared(name: &str, declaration: Value) -> Value {
+    json!({"operation": name, "implemented": true, "ready": true, "granted": true,
+           "declaration": declaration})
+}
+
 /// A host that lists the run owner's operations, holds one running run, and stops it once.
 fn stub() -> Stub {
     stub_with(false)
@@ -48,6 +55,15 @@ fn stub() -> Stub {
 /// The real host lists none; this exists to exercise the plugin's sweep path and is no evidence
 /// that an owner exists. The fake enforces the concurrency limit and idempotency itself.
 fn stub_with(owner: bool) -> Stub {
+    stub_declaring(owner, false)
+}
+
+/// The same host, additionally sending a `declaration` beside each operation row it knows one for:
+/// `run.list` as a declared read, `run.stop` as a declared mutation with a required `handle`, and
+/// `run.inspect`, whose name sounds like a read and which declares a write. The declarations are
+/// the fixture's, written by this test, not a host's: they prove the plugin reads what it is told
+/// and classifies from that, not from a name.
+fn stub_declaring(owner: bool, declare: bool) -> Stub {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
     let origin = format!("http://{}", listener.local_addr().expect("addr"));
     let seen = Arc::new(Mutex::new(Vec::new()));
@@ -96,6 +112,40 @@ fn stub_with(owner: bool) -> Stub {
                 body,
             });
             let mut operations = vec![op("run.list"), op("run.subscribe"), op("run.stop")];
+            if declare {
+                operations = operations
+                    .into_iter()
+                    .map(|row| {
+                        let operation = row["operation"].as_str().unwrap_or("");
+                        match operation {
+                            "run.list" => declared(
+                                operation,
+                                json!({"kind": "query", "effects": ["read"],
+                                       "mutates_state": false, "idempotency": "idempotent",
+                                       "input_schema_ref": "run.list.args.v1"}),
+                            ),
+                            "run.stop" => declared(
+                                operation,
+                                json!({"kind": "mutation", "effects": ["write"],
+                                       "mutates_state": true, "idempotency": "idempotent_with_key",
+                                       "input_schema": {"type": "object",
+                                                         "properties": {"handle": {"type": "string"}},
+                                                         "required": ["handle"]}}),
+                            ),
+                            _ => row,
+                        }
+                    })
+                    .chain(std::iter::once(declared(
+                        "run.inspect",
+                        json!({"kind": "mutation", "effects": ["write"],
+                               "mutates_state": true, "idempotency": "idempotent_with_key"}),
+                    )))
+                    .chain(std::iter::once(json!({
+                        "operation": "search.query", "implemented": true, "ready": false,
+                        "granted": true, "reason": "the search owner is draining",
+                    })))
+                    .collect();
+            }
             if owner {
                 operations.push(op("simulation.sweep.submit"));
             }
@@ -125,6 +175,13 @@ fn stub_with(owner: bool) -> Stub {
                     stopped = true;
                     (200, json!({}))
                 }
+                // A run-sounding read that the listing declares as a write: the stub answers it,
+                // and the plugin must treat the answer as a mutation's because the declaration said
+                // so, whatever the name suggests.
+                "run.inspect" => (
+                    200,
+                    json!({"handle": "r1", "state": "running", "bytes": "18446744073709551616"}),
+                ),
                 "simulation.sweep.submit" if owner => {
                     let key = idempotency_key.clone().unwrap_or_default();
                     let request_digest = body_seen["request_digest"]
@@ -225,7 +282,9 @@ impl Shell {
             "--plugin-config",
             shell.plugins.to_str().expect("utf-8"),
             "-c",
-            &format!("plugin add {plugin}"),
+            // Quoted: the built plugin's path can contain spaces (a cargo target on a volume
+            // named with one), and `plugin add` takes the filename as one positional.
+            &format!("plugin add '{}'", plugin.replace('\'', "\\'")),
         ]);
         shell
     }
@@ -495,4 +554,188 @@ fn a_saved_snapshot_reopens_as_a_snapshot_and_a_gap_is_resynced_without_a_rerun(
         "only reads reached the owner: {operations:?}"
     );
     assert_eq!(host.sweeps.load(Ordering::SeqCst), 0);
+}
+
+// ---- The general-purpose bridge: generic invoke and a generated module, in the real shell ------
+
+#[test]
+#[ignore = "needs THEOREM_TEST_NU pointing at a Nushell 0.116.1 binary"]
+fn generic_invoke_reaches_the_owner_and_reports_the_outcome_it_gave() {
+    let host = stub_declaring(false, true);
+    let shell = Shell::new(&host.origin, &scratch("invoke"));
+    let out = shell.eval(r#"theorem invoke run.list {}"#);
+    assert_eq!(out["outcome"], "completed");
+    assert_eq!(out["operation"], "run.list");
+    // The declared read is classified as a read, and the answer is the owner's whole value.
+    assert_eq!(out["effect"], "read");
+    assert_eq!(out["effect_source"], "declared:read");
+    assert_eq!(out["answer"]["runs"][0]["handle"], "r1");
+    assert_eq!(
+        out["answer"]["runs"][0]["started_at_ms"],
+        1_764_460_800_000_i64
+    );
+    // The read's provenance rides along, so a later command can act on identity, not a label.
+    assert_eq!(out["query"]["coverage"], "undeclared");
+    assert_eq!(out["query"]["epoch"], "3");
+    let seen = host.seen.lock().expect("lock").clone();
+    assert!(
+        seen.iter()
+            .any(|s| s.path.ends_with("/operations/run.list")),
+        "the generic route reached the owner's own operation route"
+    );
+    assert!(
+        seen.iter()
+            .all(|s| s.authorization.as_deref() == Some("Bearer tok-1"))
+    );
+}
+
+#[test]
+#[ignore = "needs THEOREM_TEST_NU pointing at a Nushell 0.116.1 binary"]
+fn an_unlisted_operation_is_refused_by_the_real_plugin_and_never_reaches_the_stub() {
+    let host = stub_declaring(false, true);
+    let shell = Shell::new(&host.origin, &scratch("invoke-unlisted"));
+    // A refusal's code sits in the error record's `details`, which is what a script branches on.
+    let out = shell.eval(
+        r#"(try { theorem invoke absent.op {} } catch {|e| {refused: true, code: $e.details.code, msg: $e.msg}})"#,
+    );
+    assert_eq!(out["refused"], true);
+    assert_eq!(out["code"], "theorem::unlisted", "{out}");
+    assert!(
+        out["msg"].as_str().is_some_and(|m| m.contains("absent.op")),
+        "the refusal names the operation: {out}"
+    );
+    let seen = host.seen.lock().expect("lock").clone();
+    assert!(
+        seen.iter().all(|s| !s.path.contains("absent.op")),
+        "discovery alone never dispatches: nothing was sent for an unlisted operation"
+    );
+    assert!(
+        seen.iter()
+            .all(|s| s.path.ends_with("capabilities") || s.path.ends_with("bootstrap")),
+        "only the listing was read: {seen:?}"
+    );
+}
+
+#[test]
+#[ignore = "needs THEOREM_TEST_NU pointing at a Nushell 0.116.1 binary"]
+fn an_unready_operation_keeps_the_hosts_reason_in_the_real_shell() {
+    // The stub lists `search.query` as not ready; the refusal must carry the host's words, not a
+    // generic failure, and must send nothing.
+    let host = stub_declaring(false, true);
+    let shell = Shell::new(&host.origin, &scratch("invoke-unready"));
+    let out = shell.eval(
+        r#"(try { theorem invoke search.query {} } catch {|e| {code: $e.details.code, msg: $e.msg}})"#,
+    );
+    assert_eq!(out["code"], "theorem::not_ready", "{out}");
+    assert!(
+        out["msg"].as_str().is_some_and(|m| m.contains("draining")),
+        "the host's own reason survived: {out}"
+    );
+    let seen = host.seen.lock().expect("lock").clone();
+    assert!(seen.iter().all(|s| !s.path.contains("search.query")));
+}
+
+#[test]
+#[ignore = "needs THEOREM_TEST_NU pointing at a Nushell 0.116.1 binary"]
+fn a_declared_mutation_with_a_read_sounding_name_is_classified_from_the_declaration() {
+    let host = stub_declaring(false, true);
+    let shell = Shell::new(&host.origin, &scratch("invoke-effect"));
+    let out = shell.eval(r#"theorem invoke run.inspect {handle: "r1"} --request-id inspect-1"#);
+    assert_eq!(
+        out["effect"], "write",
+        "the name says inspect, the host said write"
+    );
+    assert_eq!(out["effect_source"], "declared:write");
+    // It answered with a handle, so the write is `accepted` and the handle is retained.
+    assert_eq!(out["outcome"], "accepted");
+    assert_eq!(out["handle"], "r1");
+    assert_eq!(
+        out["answer"]["bytes"], "18446744073709551616",
+        "IntegerText stays text"
+    );
+    let seen = host.seen.lock().expect("lock").clone();
+    let inspect: Vec<_> = seen
+        .iter()
+        .filter(|s| s.path.ends_with("run.inspect"))
+        .collect();
+    assert_eq!(inspect.len(), 1);
+    assert_eq!(inspect[0].idempotency.as_deref(), Some("inspect-1"));
+    assert_eq!(inspect[0].csrf.as_deref(), Some("csrf-1"));
+    assert_eq!(inspect[0].body, json!({"handle": "r1"}));
+}
+
+#[test]
+#[ignore = "needs THEOREM_TEST_NU pointing at a Nushell 0.116.1 binary"]
+fn the_generated_module_makes_every_listed_operation_a_first_class_nu_command() {
+    let host = stub_declaring(false, true);
+    let scratch = scratch("adapters");
+    let shell = Shell::new(&host.origin, &scratch);
+    let module = scratch.join("theorem-adapters.nu");
+    let path = module.to_str().expect("utf-8");
+    // The module is generated by the plugin itself, from the live listing, and saved by Nu.
+    let written = shell.eval(&format!(
+        "theorem adapters | save --force '{path}'; (open '{path}' | str length)"
+    ));
+    assert!(written.as_i64().expect("a length") > 0);
+    let source = std::fs::read_to_string(&module).expect("the module was written");
+    assert!(source.contains("theorem.nu-adapters/0"), "{source}");
+    assert!(
+        source.contains(r##"export def "theorem run.list""##),
+        "one command per listed operation: {source}"
+    );
+    assert!(source.contains(r##"export def "theorem run.inspect""##));
+    assert!(
+        source.contains("--handle: string"),
+        "the declared schema became a flag"
+    );
+    assert!(
+        source.contains("\"handle\""),
+        "required arguments are checked before sending"
+    );
+
+    // `use` it and call the capability as a first-class command: no plugin code was involved.
+    let listed = shell.eval(&format!("use '{path}' *; theorem run.list"));
+    assert_eq!(listed["outcome"], "completed");
+    assert_eq!(listed["answer"]["runs"][0]["handle"], "r1");
+    assert_eq!(listed["query"]["coverage"], "undeclared");
+
+    // A generated command passes the idempotency key through to the same envelope. A mutation's
+    // outcome carries no `query`: provenance belongs to a read, and the write keeps its request id
+    // so an uncertain answer can be resent under the same key.
+    let stopped = shell.eval(&format!(
+        "use '{path}' *; theorem run.stop --handle r1 --request-id stop-7"
+    ));
+    assert_eq!(stopped["outcome"], "completed");
+    assert_eq!(stopped["request_id"], "stop-7");
+    assert_eq!(stopped["effect"], "write");
+    assert_eq!(stopped["effect_source"], "declared:write");
+    let seen = host.seen.lock().expect("lock").clone();
+    let stops: Vec<_> = seen
+        .iter()
+        .filter(|s| s.path.ends_with("run.stop"))
+        .collect();
+    assert_eq!(
+        stops.len(),
+        1,
+        "the generated command sent exactly one request"
+    );
+    assert_eq!(stops[0].idempotency.as_deref(), Some("stop-7"));
+    assert_eq!(stops[0].body, json!({"handle": "r1"}));
+
+    // The generated module prints no bearer, however the shell shapes it.
+    assert!(
+        !source.contains("tok-1"),
+        "a generated file must never carry the credential"
+    );
+    let explained = shell.eval(&format!(
+        "use '{path}' *; theorem status --explain | to json -r"
+    ));
+    // `to json -r` of a record is JSON text; the eval parses it back, so the string form is what a
+    // shell would print and what a log would carry.
+    let explained = explained
+        .as_str()
+        .map(str::to_owned)
+        .unwrap_or_else(|| explained.to_string());
+    assert!(!explained.contains("tok-1"), "{explained}");
+    assert!(explained.contains("<withheld>"), "{explained}");
 }
