@@ -133,7 +133,7 @@ test('no Create row when a note already has that title', async () => {
 test('Enter on a note opens it; Mod+Enter opens it beside when the workspace is open', async () => {
   const beside: string[] = []
   useNotesWorkspace.setState({
-    api: {} as never,
+    api: { panels: [] } as never,
     openBeside: (id: string) => (beside.push(id), true),
   })
   const { input, router } = await openPalette()
@@ -183,7 +183,7 @@ test('a Notes commands group shows the commands with their shortcut, only while 
   expect(options().some((o) => o.startsWith('Go somewhere'))).toBe(false)
   cleanup()
   useCommandPalette.setState({ open: false })
-  useNotesWorkspace.setState({ api: {} as never })
+  useNotesWorkspace.setState({ api: { panels: [] } as never })
   const open = await openPalette()
   await type(open.input, 'Go somewhere')
   const row = await waitFor(() =>
