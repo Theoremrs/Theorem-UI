@@ -235,6 +235,26 @@ interface Sent {
   epoch: number | undefined
   /** Set when the host itself reported the outcome unknown: the input is never sent again. */
   blocked?: string
+  /**
+   * What the id was first used for (kind and bytes), compared synchronously so an input takes no extra
+   * turn before it joins the typed order; a repeat naming other input is refused. The ledger already holds
+   * the bytes in `body` for a resend, so this keeps nothing new.
+   */
+  fingerprint: string
+  /** The claim the caller supplied with the first use, as JSON, or none. */
+  suppliedClaim: string | undefined
+  /** The destination the caller chose, checked again at the moment of writing. */
+  target?: InputTarget
+}
+
+/**
+ * Where an input was meant to go, as the caller chose it (a dictation target, a focused pane): the
+ * terminal and, when known, the binding epoch. It is compared with what is bound when the bytes are
+ * written, not only when they were asked for, because an input waits behind the one before it.
+ */
+export interface InputTarget {
+  terminalId: string
+  bindingEpoch?: number
 }
 
 /** One terminal binding: its open, attach, input and end, as the host's contract defines them. */
@@ -260,6 +280,8 @@ export class TerminalSession {
   private readonly listeners = new Set<(event: TerminalEvent) => void>()
   private readonly stops: (() => void)[] = []
   private readonly ledger = new Map<string, Sent>()
+  /** The launch ids this session has sent, each with the body it asked for. */
+  private readonly launches = new Map<string, string>()
   /** The last input sent: the next waits for its answer, so keys reach the host in typed order. */
   private inputTail: Promise<unknown> = Promise.resolve()
   /** Names this session sent that the host replaced with one it minted, with the binding epoch they were replaced in. */
@@ -327,6 +349,24 @@ export class TerminalSession {
       ...openBody(options.profile, options.cols, options.rows),
       ...(options.name ? { name: options.name } : {}),
       operation_id: operationId,
+    }
+    // A launch id names one launch: the same id for another program is refused, and the first is left as it was.
+    // The body's own text is the fingerprint, compared synchronously so the launch takes no extra turn before it is sent.
+    const launch = JSON.stringify(body)
+    const earlier = this.launches.get(operationId)
+    if (earlier !== undefined && earlier !== launch) {
+      this.current.phase = 'idle'
+      return this.answer({
+        outcome: 'refused',
+        code: 'idempotency_key_reused',
+        reason: `The launch id ${JSON.stringify(operationId)} was already used for a different launch; nothing was sent and the original is unchanged`,
+      })
+    }
+    if (earlier === undefined) {
+      this.launches.set(operationId, launch)
+      const oldest = this.launches.keys().next().value
+      if (this.launches.size > LEDGER_SIZE && oldest !== undefined)
+        this.launches.delete(oldest)
     }
     let reply
     try {
@@ -412,11 +452,12 @@ export class TerminalSession {
     options: {
       inputId?: string
       claim?: SuppliedClaim
+      target?: InputTarget
     } = {},
   ): Promise<
     Outcome<{ inputId: string; duplicate: boolean; discarded: boolean }>
   > {
-    return this.enter(options, kind, async () => ({ bytes }))
+    return this.enter(options, kind, `t\0${bytes}`, async () => ({ bytes }))
   }
 
   /**
@@ -431,11 +472,12 @@ export class TerminalSession {
     options: {
       inputId?: string
       claim?: SuppliedClaim
+      target?: InputTarget
     } = {},
   ): Promise<
     Outcome<{ inputId: string; duplicate: boolean; discarded: boolean }>
   > {
-    return this.enter(options, kind, async () => {
+    return this.enter(options, kind, `b\0${base64}`, async () => {
       if (await this.host.canInputBytes()) return { bytes_base64: base64 }
       try {
         return {
@@ -455,15 +497,38 @@ export class TerminalSession {
   }
 
   private async enter(
-    options: { inputId?: string; claim?: SuppliedClaim },
+    options: {
+      inputId?: string
+      claim?: SuppliedClaim
+      target?: InputTarget
+    },
     kind: InputKind,
+    what: string,
     body: () => Promise<InputBody | Failure>,
   ): Promise<
     Outcome<{ inputId: string; duplicate: boolean; discarded: boolean }>
   > {
     const inputId = options.inputId ?? crypto.randomUUID()
+    const moved = this.moved(options.target)
+    if (moved) return moved
     const known = this.ledger.get(inputId)
+    const fingerprint = JSON.stringify([kind, what])
+    const suppliedClaim = options.claim
+      ? JSON.stringify(options.claim)
+      : undefined
     if (known) {
+      // The same id for other input is not a retry: refused here, and the first input is left as it was.
+      // A repeat that names no claim is the same input: it resends the claim the first use carried.
+      if (
+        known.fingerprint !== fingerprint ||
+        (suppliedClaim !== undefined && suppliedClaim !== known.suppliedClaim)
+      ) {
+        return this.answer<never>({
+          outcome: 'refused',
+          code: 'idempotency_key_reused',
+          reason: `The input id ${JSON.stringify(inputId)} was already used for different input; nothing was sent and the original is unchanged`,
+        })
+      }
       if (!known.uncertain) {
         return this.answer<never>({
           outcome: 'uncertain',
@@ -492,6 +557,9 @@ export class TerminalSession {
       claim,
       uncertain: false,
       epoch: this.current.bindingEpoch,
+      fingerprint,
+      suppliedClaim,
+      ...(options.target ? { target: options.target } : {}),
     })
   }
 
@@ -675,6 +743,23 @@ export class TerminalSession {
     }
   }
 
+  /** The refusal when the chosen destination is no longer the bound one; nothing is sent. */
+  private moved(target: InputTarget | undefined): Outcome<never> | undefined {
+    if (!target) return undefined
+    const { terminalId, bindingEpoch } = this.current
+    if (
+      target.terminalId === terminalId &&
+      (target.bindingEpoch === undefined ||
+        target.bindingEpoch === bindingEpoch)
+    )
+      return undefined
+    return this.answer({
+      outcome: 'refused',
+      code: 'terminal_target_changed',
+      reason: `The input was meant for terminal ${quoted(target.terminalId)}${target.bindingEpoch === undefined ? '' : ` at binding epoch ${target.bindingEpoch}`}, but ${terminalId ? `terminal ${quoted(terminalId)} at epoch ${bindingEpoch ?? 'unknown'}` : 'no terminal'} is bound now; nothing was sent`,
+    })
+  }
+
   private async send(inputId: string, sent: Sent) {
     this.ledger.set(inputId, sent)
     const oldest = this.ledger.keys().next().value
@@ -683,8 +768,11 @@ export class TerminalSession {
     }
     sent.uncertain = true
     const receipt = { uncertain: false }
-    const turn = this.inputTail.then(() =>
-      this.write(async (id) => {
+    const turn = this.inputTail.then(() => {
+      // Its turn has come: the destination is checked again, after any wait behind earlier input.
+      const moved = this.moved(sent.target)
+      if (moved) return moved
+      return this.write(async (id) => {
         const reply = await this.host.input({
           session: id,
           ...sent.body,
@@ -700,10 +788,18 @@ export class TerminalSession {
           duplicate: reply.duplicate === true,
           discarded: reply.discarded === true,
         }
-      }),
-    )
+      })
+    })
     this.inputTail = turn.catch(() => undefined)
     const result = await turn
+    if (
+      result.outcome === 'refused' &&
+      result.code === 'terminal_target_changed'
+    ) {
+      // Never written: the id is free for the input's real destination.
+      this.ledger.delete(inputId)
+      return result
+    }
     if (receipt.uncertain && result.outcome === 'accepted') {
       sent.blocked =
         'The host cannot say whether these keystrokes reached the program (terminal_input_uncertain). They were not sent again; look at the screen and type them again only if they are missing'

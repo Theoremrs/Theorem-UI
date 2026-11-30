@@ -2,7 +2,7 @@
 
 import type { TheoremClient } from '@theoremharness/sdk'
 import type { Environment, HostClient } from '../environment/environment'
-import { refused } from '../environment/result'
+import { accepted, refused } from '../environment/result'
 import type { Completion } from '../environment/result'
 import { createAsk, num, raw, str } from '../ask'
 import type { ReadAt } from '../ask'
@@ -47,6 +47,28 @@ interface Request {
   requestId: string
 }
 
+/**
+ * What cancelling a slow run came to, as far as the host can say. A stop request is not a cancelled
+ * outcome (SPEC-THEOREM-APPLICATION-SDK-0.1 section 6), and work that already finished stays recorded.
+ */
+export interface CancelReport {
+  handle: string
+  /**
+   * `cancelled`: the stop was accepted and the host now says the run is no longer running.
+   * `requested`: the stop was accepted but the host still says it is running; the work is not known to have stopped.
+   * `ended_first`: the run had already ended when the stop was sent; nothing was stopped by it.
+   * `uncertain`: the stop's answer was lost, so it may or may not have been applied; it is not sent again.
+   */
+  status: 'cancelled' | 'requested' | 'ended_first' | 'uncertain'
+  /** The host's last word on the run, and how it ended when it did. */
+  state?: string
+  exitCode?: number
+  /** What the run had written when the stop was sent: the effects that completed before it. Absent when it could not be read. */
+  completed?: { stdout: string; stderr: string }
+  /** What is not known to have happened, in words a person can read. */
+  remaining: string
+}
+
 export interface Runner {
   readonly workspaceId: string
   configure: (
@@ -61,6 +83,14 @@ export interface Runner {
     request: Request & { handle: string },
   ) => Promise<Completion<{ handle: string }>>
   poll: (request: Request & { handle: string }) => Promise<Completion<RunState>>
+  /**
+   * Stops a run and reports what it came to: the output it had already written (recorded before the stop is
+   * sent), the host's state afterwards, and what is not known. A refused stop is the refusal itself. The stop is
+   * sent once; a lost answer is reported `uncertain` and the host is asked what it holds, never asked to stop again.
+   */
+  cancel: (
+    request: Request & { handle: string },
+  ) => Promise<Completion<CancelReport>>
   /**
    * The runs the host holds, so one started elsewhere can be followed. Read from the answer's `runs`;
    * an answer with no `runs` list (a host that lists only configurations) is `failed`, never an empty list.
@@ -80,7 +110,7 @@ export function createRunner(env: Environment<RunClient>): Runner {
   const needs = (requestId: string, code: string, reason: string) =>
     Promise.resolve(refused({ workspaceId, requestId }, code, reason))
 
-  return {
+  const runner: Runner = {
     workspaceId,
     dropped,
     dispose,
@@ -150,6 +180,59 @@ export function createRunner(env: Environment<RunClient>): Runner {
       )
     },
 
+    async cancel({ requestId, handle }) {
+      const answers = { workspaceId, requestId }
+      const before = await runner.poll({ requestId, handle })
+      const completed =
+        before.outcome === 'accepted'
+          ? { stdout: before.value.stdout, stderr: before.value.stderr }
+          : undefined
+      const ended = (state: string) => state !== 'running'
+      if (before.outcome === 'accepted' && ended(before.value.state)) {
+        return accepted(answers, {
+          handle,
+          status: 'ended_first',
+          state: before.value.state,
+          ...(before.value.exitCode !== undefined
+            ? { exitCode: before.value.exitCode }
+            : {}),
+          ...(completed ? { completed } : {}),
+          remaining: 'The run had already ended; the stop changed nothing.',
+        })
+      }
+      const stopped = await runner.stop({ requestId, handle })
+      if (stopped.outcome === 'refused' || stopped.outcome === 'failed')
+        return stopped
+      // The host's word after the stop, whichever way the stop was answered: a lost answer is reconciled here.
+      const after = await runner.poll({ requestId, handle })
+      const state = after.outcome === 'accepted' ? after.value : undefined
+      const finished = state !== undefined && ended(state.state)
+      const lost = stopped.outcome === 'uncertain'
+      const seen = {
+        ...(state ? { state: state.state } : {}),
+        ...(state?.exitCode !== undefined ? { exitCode: state.exitCode } : {}),
+        ...(completed ? { completed } : {}),
+      }
+      if (lost) {
+        return accepted(answers, {
+          handle,
+          status: 'uncertain',
+          ...seen,
+          remaining: finished
+            ? `The stop's answer was lost and the run is now ${state.state}; whether the stop or the run itself ended it is not known. The stop was not sent again.`
+            : `The stop's answer was lost and the host ${state ? 'still says the run is running' : 'could not be asked what it holds'}; it may or may not have been applied. The stop was not sent again.`,
+        })
+      }
+      return accepted(answers, {
+        handle,
+        status: finished ? 'cancelled' : 'requested',
+        ...seen,
+        remaining: finished
+          ? 'The host reports the run is no longer running; what it wrote before the stop is kept.'
+          : `The stop was accepted, but the host ${state ? 'still says the run is running' : 'could not be asked afterwards'}; the remaining work is not known to have stopped.`,
+      })
+    },
+
     async list({ requestId }) {
       const done = await ask(
         requestId,
@@ -217,4 +300,5 @@ export function createRunner(env: Environment<RunClient>): Runner {
       )
     },
   }
+  return runner
 }

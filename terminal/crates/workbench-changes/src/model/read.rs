@@ -627,6 +627,7 @@ impl Changes {
         if branch.trim().is_empty() {
             return self.refuse(ActionKind::Merge, Refusal::EmptyBranchName);
         }
+        self.no_drafts_under(ActionKind::Merge)?;
         let pending = Pending {
             action: ActionKind::Merge,
             generation: 0,

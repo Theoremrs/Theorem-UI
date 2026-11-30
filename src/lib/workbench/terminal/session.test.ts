@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test'
+import { DEFAULT_APPEARANCE, useAppearance } from '@/lib/appearance'
+import { tellAppearance } from '../appearance/appearance'
 import { terminalHost } from './host'
 import type { TerminalDeps } from './host'
 import { TerminalSession, watchAnnouncements } from './session'
@@ -424,6 +426,16 @@ describe('output and reconnect', () => {
     expect(r.session.state.offset).toBe(5)
   })
 
+  test('keys typed without waiting reach the host in typed order', async () => {
+    const r = rig()
+    await opened(r)
+    r.handlers.input = () => ({ accepted: true })
+    // No await between keys: each joins the send queue in the turn it was typed, with no hop before it.
+    const keys = ['l', 's', ' ', '-', 'a', '\n']
+    await Promise.all(keys.map((key) => r.session.input(key, 'human')))
+    expect(r.of('input').map((call) => call.bytes)).toEqual(keys)
+  })
+
   test('after a dropped connection it reattaches from the last applied offset and says so', async () => {
     const r = rig()
     await opened(r)
@@ -480,6 +492,28 @@ describe('output and reconnect', () => {
     })
     expect(r.events.filter((e) => e.type === 'output')).toHaveLength(1)
     expect(r.session.state.offset).toBe(9100)
+  })
+
+  test('a duplicate or overlapping delivery of live bytes is applied once, and the offset moves only by what was new (SDK-028)', async () => {
+    const r = rig()
+    await opened(r)
+    const send = (offset: number, data: string) =>
+      r.live('terminal.output', {
+        session: 'pty-1',
+        epoch: 1,
+        offset,
+        data: b64(data),
+      })
+    send(0, 'abc')
+    send(0, 'abc')
+    send(1, 'bcd')
+    await flush()
+    const heard = r.events
+      .filter((e) => e.type === 'output')
+      .map((e) => text((e as { bytes: Uint8Array }).bytes))
+    expect(heard).toEqual(['abc', 'd'])
+    expect(r.session.state.offset).toBe(4)
+    expect(r.of('attach')).toHaveLength(1)
   })
 
   test('a gap in the live bytes is closed by an attach from the applied offset', async () => {
@@ -700,7 +734,12 @@ describe('input', () => {
     const claim = { attachment: 'ta-9', epoch: 1 }
     await r.session.input('first', 'human', { inputId: 'panel-1', claim })
     r.handlers.input = () => ({ accepted: true })
-    await r.session.input('changed', 'human', { inputId: 'panel-1' })
+    // Other input under the same id is refused and sends nothing (SDK-004); the exact repeat resends the original.
+    expect(
+      await r.session.input('changed', 'human', { inputId: 'panel-1' }),
+    ).toMatchObject({ outcome: 'refused', code: 'idempotency_key_reused' })
+    expect(r.of('input')).toHaveLength(1)
+    await r.session.input('first', 'human', { inputId: 'panel-1' })
     const [a, b] = r.of('input')
     expect(a).toMatchObject({
       input_id: 'panel-1',
@@ -713,6 +752,188 @@ describe('input', () => {
       attachment: 'ta-9',
       epoch: 1,
     })
+  })
+
+  test('an input id reused for other bytes, kind or claim is refused, sends nothing and leaves the first input as it was (SDK-004)', async () => {
+    const r = rig()
+    await opened(r)
+    r.handlers.input = () => ({ accepted: true })
+    await r.session.input('ls\n', 'human', { inputId: 'k1' })
+    for (const [bytes, kind] of [
+      ['rm -rf /\n', 'human'],
+      ['ls\n', 'reply'],
+    ] as const)
+      expect(
+        await r.session.input(bytes, kind, { inputId: 'k1' }),
+      ).toMatchObject({ outcome: 'refused', code: 'idempotency_key_reused' })
+    expect(
+      await r.session.input('ls\n', 'human', {
+        inputId: 'k1',
+        claim: { attachment: 'other', epoch: 9 },
+      }),
+    ).toMatchObject({ outcome: 'refused', code: 'idempotency_key_reused' })
+    // Bytes under the id that carried text are another input too.
+    expect(
+      await r.session.inputBytes(btoa('ls\n'), 'human', { inputId: 'k1' }),
+    ).toMatchObject({ outcome: 'refused', code: 'idempotency_key_reused' })
+    expect(r.of('input')).toHaveLength(1)
+    expect(r.of('inputBytes')).toHaveLength(0)
+    // The first input is answered and stays so: its own repeat sends nothing and says so.
+    expect(
+      await r.session.input('ls\n', 'human', { inputId: 'k1' }),
+    ).toMatchObject({ outcome: 'uncertain' })
+    expect(r.of('input')).toHaveLength(1)
+  })
+
+  describe('the destination is checked again before text is committed (SDK-022)', () => {
+    const rebind = async (r: ReturnType<typeof rig>, terminalId: string) => {
+      r.handlers.attach = () => attachReply()
+      const done = await r.session.attach({ terminalId, fromOffset: 0 })
+      expect(done.outcome).toBe('accepted')
+    }
+
+    test('dictated text for a terminal the session is no longer bound to reaches no terminal', async () => {
+      const r = rig()
+      await opened(r)
+      r.handlers.input = () => ({ accepted: true })
+      const chosen = { terminalId: 'pty-1', bindingEpoch: 1 }
+      // The person moved to another terminal while the words were being recognised.
+      await rebind(r, 'pty-2')
+      const done = await r.session.input('git status', 'human', {
+        inputId: 'dictation-1',
+        target: chosen,
+      })
+      expect(done).toMatchObject({
+        outcome: 'refused',
+        code: 'terminal_target_changed',
+      })
+      expect(r.of('input')).toHaveLength(0)
+      // The same words, aimed at where the person is now, go there.
+      expect(
+        await r.session.input('git status', 'human', {
+          inputId: 'dictation-1',
+          target: { terminalId: 'pty-2' },
+        }),
+      ).toMatchObject({ outcome: 'accepted' })
+      expect(r.of('input')).toHaveLength(1)
+      expect(r.of('input')[0]).toMatchObject({ session: 'pty-2' })
+    })
+
+    test('a binding epoch that moved on refuses the text too, and a matching target is sent', async () => {
+      const r = rig()
+      await opened(r)
+      r.handlers.input = () => ({ accepted: true })
+      expect(
+        await r.session.input('x', 'human', {
+          target: { terminalId: 'pty-1', bindingEpoch: 7 },
+        }),
+      ).toMatchObject({ outcome: 'refused', code: 'terminal_target_changed' })
+      expect(r.of('input')).toHaveLength(0)
+      expect(
+        await r.session.input('x', 'human', {
+          target: { terminalId: 'pty-1', bindingEpoch: 1 },
+        }),
+      ).toMatchObject({ outcome: 'accepted' })
+    })
+
+    test('text waiting behind earlier input is checked when its turn comes, not when it was asked for', async () => {
+      const r = rig()
+      await opened(r)
+      let release: () => void = () => {}
+      const held = new Promise<void>((resolve) => (release = resolve))
+      let first = true
+      r.handlers.input = async () => {
+        if (first) {
+          first = false
+          await held
+        }
+        return { accepted: true }
+      }
+      const slow = r.session.input('first', 'human', { inputId: 'a' })
+      const waiting = r.session.input('dictated', 'human', {
+        inputId: 'b',
+        target: { terminalId: 'pty-1' },
+      })
+      // Both are asked for while pty-1 is bound; focus moves before the second one's turn.
+      await Promise.resolve()
+      await rebind(r, 'pty-2')
+      release()
+      expect((await slow).outcome).toBe('accepted')
+      expect(await waiting).toMatchObject({
+        outcome: 'refused',
+        code: 'terminal_target_changed',
+      })
+      expect(r.of('input').map((call) => call.input_id)).toEqual(['a'])
+    })
+  })
+
+  test('a theme, syntax or motion change while input is unanswered keeps the session, its ledger and the input as they were (SDK-024)', async () => {
+    useAppearance.getState().loadSelection(DEFAULT_APPEARANCE)
+    const r = rig()
+    await opened(r)
+    r.handlers.input = () => {
+      throw new HostError(undefined)
+    }
+    // Work in flight: an input whose answer was lost, so it is uncertain and held for the person.
+    expect(
+      (await r.session.input('make test\r', 'human', { inputId: 'w1' }))
+        .outcome,
+    ).toBe('uncertain')
+    const before = JSON.stringify(r.session.state)
+    const callsBefore = r.calls.length
+    const told: string[] = []
+    const stop = tellAppearance(useAppearance, (selection) =>
+      told.push(selection),
+    )
+    const store = useAppearance.getState()
+    store.selectPreset('expressive')
+    useAppearance.getState().setOverrides({ palette: 'github-sharp' })
+    // Syntax colours and motion live in the same selection, and change through the same setter.
+    useAppearance.getState().setOverrides({ motion: 'reduced' })
+    useAppearance
+      .getState()
+      .setOverrides({ terminal: { colors: { bg: '#101010' } } })
+    stop()
+    // The appearance was told, once per change, and nothing else was asked of the terminal.
+    expect(told.length).toBeGreaterThanOrEqual(4)
+    expect(r.calls).toHaveLength(callsBefore)
+    expect(JSON.stringify(r.session.state)).toBe(before)
+    // The unanswered input is still held: its exact repeat is the same input, not a new one.
+    r.handlers.input = () => ({ accepted: true })
+    expect(
+      await r.session.input('make test\r', 'human', { inputId: 'w1' }),
+    ).toMatchObject({ outcome: 'accepted' })
+    expect(r.of('input').map((call) => call.input_id)).toEqual(['w1', 'w1'])
+    useAppearance.getState().loadSelection(DEFAULT_APPEARANCE)
+  })
+
+  test('a launch id reused for another program is refused before anything is sent (SDK-004)', async () => {
+    const r = rig()
+    r.handlers.open = () => ({
+      session: 'pty-1',
+      cols: 80,
+      rows: 24,
+      binding: { epoch: 1, program: 1 },
+    })
+    r.handlers.attach = () => attachReply()
+    const first = await r.session.open({
+      profile: profileById('Herdr shell'),
+      cols: 80,
+      rows: 24,
+      idempotencyKey: 'launch-1',
+    })
+    expect(first.outcome).toBe('accepted')
+    const other = await r.session.open({
+      profile: profileById('Herdr shell'),
+      cols: 100,
+      rows: 30,
+      idempotencyKey: 'launch-1',
+    })
+    expect(other).toMatchObject({
+      outcome: 'refused',
+      code: 'idempotency_key_reused',
+    })
+    expect(r.of('open')).toHaveLength(1)
   })
 
   describe('bytes that are not text', () => {
@@ -754,6 +975,10 @@ describe('input', () => {
       r.handlers.inputBytes = () => ({ accepted: false, duplicate: true })
       expect(
         await r.session.inputBytes('AAAA', 'human', { inputId: 'panel-8' }),
+      ).toMatchObject({ outcome: 'refused', code: 'idempotency_key_reused' })
+      expect(r.of('inputBytes')).toHaveLength(1)
+      expect(
+        await r.session.inputBytes(raw, 'human', { inputId: 'panel-8' }),
       ).toMatchObject({ outcome: 'accepted', value: { duplicate: true } })
       const [first, second] = r.of('inputBytes')
       expect(second).toMatchObject({

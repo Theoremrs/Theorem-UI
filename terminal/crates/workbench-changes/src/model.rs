@@ -258,8 +258,9 @@ pub enum Mode {
 /// What a confirmation is about.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Confirm {
-    /// Discard these rows as they were when asked.
-    Discard(Vec<(RowKey, Change)>),
+    /// Discard these rows as they were when asked, and the paths among them whose editor
+    /// holds an unsaved draft (the draft is not part of the discard, and not saved).
+    Discard(Vec<(RowKey, Change)>, Vec<String>),
     /// Bring a discarded change back over edits made since.
     Restore { path: String, restore_id: String },
     /// Take one side of a conflicted file whole, losing the other side's lines.
@@ -275,7 +276,7 @@ impl Confirm {
     /// The title and cost, in the donor's words.
     pub fn text(&self) -> (String, String) {
         match self {
-            Self::Discard(items) => {
+            Self::Discard(items, drafts) => {
                 let title = match items.as_slice() {
                     [(key, _)] => format!("Discard {}?", shown(&key.path)),
                     many => format!("Discard {} files?", many.len()),
@@ -287,6 +288,18 @@ impl Confirm {
                     .into_iter()
                     .collect::<Vec<_>>()
                     .join(" ");
+                let cost = if drafts.is_empty() {
+                    cost
+                } else {
+                    let named = drafts
+                        .iter()
+                        .map(|p| shown(p))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    format!(
+                        "{cost} The editor's unsaved draft of {named} is not discarded or saved: the file changes on disk under it."
+                    )
+                };
                 (title, cost)
             }
             Self::Take { path, side, binary } => (
@@ -1001,6 +1014,26 @@ impl Changes {
         self.uncertain.first().map(|u| Refusal::Reconcile(u.action))
     }
 
+    /// The open documents with unsaved drafts, by path. A branch switch or a merge rewrites
+    /// files the host decides on, so every draft is named, not only ones known to differ.
+    pub(crate) fn drafts(&self) -> Vec<String> {
+        self.documents
+            .values()
+            .filter(|d| d.unsaved)
+            .map(|d| d.path.clone())
+            .collect()
+    }
+
+    /// Refuses a repository-wide rewrite of the working tree while the editor holds unsaved
+    /// drafts. The drafts are never saved or dropped for the person.
+    pub(crate) fn no_drafts_under(&mut self, action: ActionKind) -> Result<(), Refusal> {
+        let drafts = self.drafts();
+        if drafts.is_empty() {
+            return Ok(());
+        }
+        self.refuse(action, Refusal::UnsavedDrafts(drafts))
+    }
+
     /// A mutation waits for the one before it and for an unknown result to be read.
     fn may_mutate(&mut self, action: ActionKind) -> Result<(), Refusal> {
         match self.mutation_block() {
@@ -1260,7 +1293,12 @@ impl Changes {
         if items.is_empty() {
             return self.refuse(ActionKind::Discard, Refusal::Nothing("discarded"));
         }
-        self.confirm = Some(Confirm::Discard(items));
+        let drafts: Vec<String> = items
+            .iter()
+            .filter(|(key, _)| self.unsaved(&key.path).is_some())
+            .map(|(key, _)| key.path.clone())
+            .collect();
+        self.confirm = Some(Confirm::Discard(items, drafts));
         Ok(())
     }
 
@@ -1331,7 +1369,7 @@ impl Changes {
                     self.issue(IntentKind::Resolve { path, side }, pending),
                 ])
             }
-            Confirm::Discard(items) => {
+            Confirm::Discard(items, _) => {
                 let mut paths = Vec::new();
                 for (key, asked) in items {
                     let now = self
@@ -1441,6 +1479,7 @@ impl Changes {
         if name.trim().is_empty() {
             return self.refuse(ActionKind::SwitchBranch, Refusal::EmptyBranchName);
         }
+        self.no_drafts_under(ActionKind::SwitchBranch)?;
         let pending = Pending {
             action: ActionKind::SwitchBranch,
             generation: 0,
@@ -1914,6 +1953,11 @@ impl Changes {
                 self.queue.clear();
                 self.settle_receipt(id, None);
                 let problem = Problem::of(other).expect("not accepted");
+                // A commit refused because the index moved since it was reviewed: read it again.
+                let moved = matches!(
+                    other,
+                    Outcome::Refused { code, .. } if code == "index_changed"
+                );
                 if let Problem::Uncertain { reason } = &problem {
                     // The state is read again, and the log with it, when the user asks.
                     self.want_log = true;
@@ -1928,7 +1972,11 @@ impl Changes {
                     subject: pending.subject.clone(),
                     problem,
                 });
-                vec![]
+                if moved {
+                    vec![self.plain(IntentKind::Status)]
+                } else {
+                    vec![]
+                }
             }
         }
     }

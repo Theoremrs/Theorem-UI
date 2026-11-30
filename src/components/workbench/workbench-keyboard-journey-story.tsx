@@ -33,3 +33,20 @@ export function WorkbenchKeyboardJourneyStory() {
     />
   )
 }
+
+/**
+ * `workbench-studio-fractal`: the real wasm workbench at 1440x900 over the fixture host, for SIM-001 and SIM-002.
+ * Nothing is opened at rest; the scenario opens Studio by its chord and drives the Fractal Explorer with keys.
+ */
+export function WorkbenchStudioFractalStory() {
+  return (
+    <FixtureStory
+      id="workbench-studio-fractal"
+      width={1440}
+      height={900}
+      options={{ granted: EVERY_TOOL }}
+      script={[]}
+      wait={['Theo']}
+    />
+  )
+}

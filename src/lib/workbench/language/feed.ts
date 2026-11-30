@@ -35,6 +35,33 @@ export function positionAt(text: string, offset: number) {
 }
 
 /**
+ * The provider-generation guard for results that come back asynchronously (diagnostics here; a later
+ * completion or semantic-token feed reuses it). A result carries the session epoch of the provider that
+ * produced it and the order its request was made in: one from an older epoch than the newest applied, or
+ * answering an earlier request than the newest applied, is stale. A result without an epoch is judged on
+ * its request order alone.
+ */
+export function generationGuard() {
+  let epoch: number | undefined
+  let applied = 0
+  return {
+    /** True when the result may be applied; records it as the newest when so. */
+    accept(result: { sessionEpoch?: number }, order: number): boolean {
+      if (order < applied) return false
+      if (
+        result.sessionEpoch !== undefined &&
+        epoch !== undefined &&
+        result.sessionEpoch < epoch
+      )
+        return false
+      applied = order
+      if (result.sessionEpoch !== undefined) epoch = result.sessionEpoch
+      return true
+    },
+  }
+}
+
+/**
  * Sends `diagnosticsSet` for every document open here whenever its findings or accepted revision change,
  * and `diagnosticsCleared` when one closes. A set is for the document's current revision only: an answer
  * for another one is dropped, and the revision that replaced it asks again. A host that does not offer
@@ -54,7 +81,13 @@ export function startDiagnosticsFeed({
 }: DiagnosticsFeedOptions): () => void {
   const state = new Map<
     string,
-    { timer?: unknown; sent?: string; partial: number; asks: number }
+    {
+      timer?: unknown
+      sent?: string
+      partial: number
+      asks: number
+      guard: ReturnType<typeof generationGuard>
+    }
   >()
   const flags = { stopped: false, unsupported: false }
   const stopped = () => flags.stopped
@@ -62,7 +95,7 @@ export function startDiagnosticsFeed({
   const entry = (path: string) => {
     let known = state.get(path)
     if (!known) {
-      known = { partial: 0, asks: 0 }
+      known = { partial: 0, asks: 0, guard: generationGuard() }
       state.set(path, known)
     }
     return known
@@ -84,7 +117,8 @@ export function startDiagnosticsFeed({
     if (flags.stopped || flags.unsupported || !document) return
     if (document.revision.scheme !== 'seq') return
     const known = entry(path)
-    const requestId = `diagnostics:${path}:${(known.asks += 1)}`
+    const order = (known.asks += 1)
+    const requestId = `diagnostics:${path}:${order}`
     const done = await language.diagnostics({
       requestId,
       resourceId: path,
@@ -106,6 +140,8 @@ export function startDiagnosticsFeed({
       snapshot.revision !== now.revision.value
     )
       return
+    // An older provider generation, or an earlier request answering late, is not applied to newer findings.
+    if (!known.guard.accept(snapshot, order)) return
     const findings = snapshot.findings.flatMap((finding): FindingAt[] => {
       try {
         const start = utf8ToUtf16(now.text, finding.start)

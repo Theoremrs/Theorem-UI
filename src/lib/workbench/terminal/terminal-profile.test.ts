@@ -37,6 +37,24 @@ describe('terminal profiles', () => {
     })
   })
 
+  test('Nushell is Herdr-backed and sends its program, never a native open', () => {
+    const nu = profileById('Nushell')
+    expect(nu?.backend).toBe('herdr')
+    expect(openBody(nu, 80, 24)).toEqual({
+      cols: 80,
+      rows: 24,
+      backend: 'herdr',
+      argv: ['nu'],
+    })
+    // A native open ignores argv and would start the machine shell under a Nu label.
+    expect(
+      TERMINAL_PROFILES.filter(
+        (profile) => profile.backend === 'native' && profile.argv,
+      ),
+    ).toEqual([])
+    expect(DEFAULT_PROFILE_ID).toBe('Shell')
+  })
+
   test('the body does not share the profile table', () => {
     const body = openBody(profileById('Claude Code (Herdr)'), 80, 24)
     ;(body.argv as string[]).push('--danger')
@@ -70,6 +88,7 @@ describe('terminal profiles', () => {
       'Herdr shell',
       'Claude Code (Herdr)',
       'Codex (Herdr)',
+      'Nushell',
     ])
   })
 

@@ -1951,6 +1951,8 @@ const SCENARIOS = {
 Object.assign(SCENARIOS, (await import('./story-oracle-features.mjs')).scenarios({ pageText, has, sees, hasWrapped, wrappedIncludes, recordEffects, effectsSince, snap, layoutOf, markedAt, CHORD }))
 // The interactive-responses stories are the app thread, not a workbench grid; their scenarios read the whole document.
 Object.assign(SCENARIOS, (await import('./story-oracle-responses.mjs')).scenarios({ snap }))
+// SIM-001 and SIM-002: Studio's Fractal Explorer, in its own module.
+Object.assign(SCENARIOS, (await import('./story-oracle-studio.mjs')).scenarios({ pageText, has, sees, snap, CHORD }))
 
 async function interact(story) {
   const scenarios = SCENARIOS[story.id]

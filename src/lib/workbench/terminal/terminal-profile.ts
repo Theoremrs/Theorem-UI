@@ -33,6 +33,12 @@ export const TERMINAL_PROFILES: readonly TheoremTerminalProfile[] = [
   { id: 'Herdr shell', backend: 'herdr' },
   { id: 'Claude Code (Herdr)', backend: 'herdr', argv: ['claude'] },
   { id: 'Codex (Herdr)', backend: 'herdr', argv: ['codex'] },
+  // Optional and opt-in (IDE-039, SDK 4.1): `Shell` stays the default and no login shell changes.
+  // Herdr-backed on purpose: a native `terminal.open` ignores argv and starts the machine shell,
+  // which would run bash under a Nu label. The host does not advertise whether `nu` is installed,
+  // so availability means "Herdr can start a program", never "Nu is installed"; a missing binary
+  // surfaces as the host's own failure when the terminal opens.
+  { id: 'Nushell', backend: 'herdr', argv: ['nu'] },
 ]
 
 export const DEFAULT_PROFILE_ID = 'Shell'
@@ -48,6 +54,24 @@ export function herdrReady(capabilities: unknown): boolean {
     capabilities as { backends?: { herdr?: unknown } } | undefined
   )?.backends
   return herdrIdentity(backends?.herdr).supported
+}
+
+/**
+ * Whether the host can honour a profile now, and why not. A Herdr profile the host cannot start is
+ * unavailable and labelled; it is never opened as the native shell, which would run bash under its name.
+ * Whether `nu` is installed is not advertised, so "available" means only that Herdr can start a program.
+ */
+export function profileAvailability(
+  profile: TheoremTerminalProfile,
+  capabilities: unknown,
+): { available: true } | { available: false; label: string } {
+  if (profile.backend === 'native') return { available: true }
+  return herdrReady(capabilities)
+    ? { available: true }
+    : {
+        available: false,
+        label: `${profile.id} (unavailable: the host has no Herdr terminals)`,
+      }
 }
 
 /** Native profiles first, then the Herdr ones, which wait for the host to report Herdr ready. */

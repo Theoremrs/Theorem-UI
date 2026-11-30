@@ -830,7 +830,10 @@ export function createDocuments(
               once,
             ),
           // The operation id is the host's idempotency key.
-          { idempotencyKey: operationId },
+          {
+            idempotencyKey: operationId,
+            fingerprint: JSON.stringify([session.path, base, scalar]),
+          },
         )
         if (done.outcome === 'accepted') {
           const head = done.value as unknown as Head
