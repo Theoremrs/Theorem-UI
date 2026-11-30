@@ -243,14 +243,14 @@ function Row({
   const observedLastMessageAt = useRef(thread.lastMessageAtMs)
   useEffect(() => {
     if (
-      !seen ||
+      !checkUnread ||
       dataUpdatedAt === 0 ||
       observedLastMessageAt.current === thread.lastMessageAtMs
     )
       return
     observedLastMessageAt.current = thread.lastMessageAtMs
     void refetch()
-  }, [seen, dataUpdatedAt, thread.lastMessageAtMs, refetch])
+  }, [checkUnread, dataUpdatedAt, thread.lastMessageAtMs, refetch])
   const hasChildren = childThreads.length > 0
   const [expanded, setExpanded] = useState(true)
   const [renaming, setRenaming] = useState(false)
