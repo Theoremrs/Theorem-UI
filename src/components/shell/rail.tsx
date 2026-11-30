@@ -566,7 +566,7 @@ export function Rail({
       ref={railRef}
       data-appearance-part="rail"
       data-rail-presentation={labels ? 'labels' : 'icons'}
-      className="relative z-10 flex h-full w-rail shrink-0 flex-col items-center pt-(--sheet-inset) pb-3"
+      className="relative z-10 flex h-full w-(--spacing-rail) shrink-0 flex-col items-center pt-(--sheet-inset) pb-3"
     >
       {junction && <Junction {...junction} joins={joins} />}
       {labels && <Brand />}
