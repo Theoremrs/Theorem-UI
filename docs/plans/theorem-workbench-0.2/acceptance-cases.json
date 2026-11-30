@@ -2418,8 +2418,22 @@
       "id": "SIM-001",
       "area": "Simulation Studio",
       "specification": "SPEC-THEOREM-SIMULATION-STUDIO-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "3714eb3",
+          "verified_at": "3714eb3",
+          "runtime_profile": "cargo test (native), Rust 1.96.1; wasm32 build via check-layout-isolation; linux container",
+          "fixture": "terminal/crates/workbench-studio tests/studio.rs; browser attempt in docs/plans/evidence/studio-browser-attempt.json",
+          "commands": [
+            "cd terminal && cargo test -q --workspace",
+            "cd terminal && cargo clippy --all-targets -p theorem-workbench-studio -- -D warnings",
+            "CARGO_TARGET_DIR=<dir> node scripts/check-layout-isolation.mjs",
+            "sh terminal/build.sh && vite dev; Playwright open of /"
+          ],
+          "observed_result": "2343 Rust pass, 0 fail; clippy clean; isolation pass. Drawn area equals the panel rect; mounted viewport fills the dock body; registry gains one kind and no composer/title/tab strip/roster roles. Browser BLOCKED: page shows \"Theorem is unreachable. Set THEOREM_API_URL\"; /api/workbench/v1/health 503 theorem_unconfigured. design-feedback not applied (no renderable page)."
+        }
+      ],
       "exercise": "Open Studio in the approved workspace",
       "expected": "viewport fills its pane; no global composer, title, tab strip, or avatar roster is introduced.",
       "evidence_required": [
@@ -2433,8 +2447,22 @@
       "id": "SIM-002",
       "area": "Simulation Studio",
       "specification": "SPEC-THEOREM-SIMULATION-STUDIO-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "3714eb3",
+          "verified_at": "3714eb3",
+          "runtime_profile": "cargo test (native), Rust 1.96.1; wasm32 build via check-layout-isolation; linux container",
+          "fixture": "terminal/crates/workbench-studio tests/studio.rs; browser attempt in docs/plans/evidence/studio-browser-attempt.json",
+          "commands": [
+            "cd terminal && cargo test -q --workspace",
+            "cd terminal && cargo clippy --all-targets -p theorem-workbench-studio -- -D warnings",
+            "CARGO_TARGET_DIR=<dir> node scripts/check-layout-isolation.mjs",
+            "sh terminal/build.sh && vite dev; Playwright open of /"
+          ],
+          "observed_result": "2343 Rust pass, 0 fail; clippy clean; isolation pass. Each parameter change gives a different computed field; same parameters give pinned digests (Mandelbrot home 80x48 0x4ef4d1a7cb47cb15). Native only: no wasm or browser run of the kernel. Browser BLOCKED: page shows \"Theorem is unreachable. Set THEOREM_API_URL\"; /api/workbench/v1/health 503 theorem_unconfigured. design-feedback not applied (no renderable page)."
+        }
+      ],
       "exercise": "Open the Fractal Explorer in Ratzilla",
       "expected": "parameter changes produce real computed output through the supported browser runtime.",
       "evidence_required": [

@@ -67,6 +67,8 @@ open would therefore start bash under a Nu label, which SDK §4.1 and IDE-039 fo
   carries no cwd.
 - 2026-11-30: SDK guards (15fd4b4). SDK-004, 011, 022–024, 027, 028. No dictation-to-terminal path exists.
 - 2026-11-30: SDK-007 page refusal test.
+- 2026-11-30: Studio pane and Fractal Explorer (3714eb3). SIM-001, 002 native; browser blocked (no THEOREM_API_URL host).
+- Note: the 21 pre-existing tsc errors are the unbuilt `@/terminal-wasm` module; after `sh terminal/build.sh` tsc reports 0.
 - Verified at 61cd93f: 132 + 85 + 197 + 35 TS tests, 925 terminal Rust tests, 63 nushell tests, all passing.
   Baseline unchanged: 27 pre-existing `bun test` failures and 21 `tsc` errors at 215829c, same at HEAD.
 
@@ -88,7 +90,9 @@ Observed at e632e3c: 31 tests pass (18 bridge, 13 engine); 3 end-to-end tests pa
    `THEOREM_EXECUTION_CONTEXT` naming a host-owned file `{schema: "theorem-execution-context/1",
    host, workspace_id, token, epoch, expires_at_ms}`. Needs a backend change in theoremrs/theorem.
 2. **Backend repository not attachable** from this session, so (1) cannot be proposed as code.
-3. **No live workspace host or browser terminal** reachable: every live case stays `blocked`.
+3. **No live workspace host or browser terminal** reachable: every live case stays `blocked`. The dev
+   server builds and serves, but the page needs a Theorem host (`THEOREM_API_URL`); health answers 503
+   `theorem_unconfigured`.
 4. **No owner operations** for apps, agents or simulation on the workspace host route; the plugin's
    `apps list`, `agents list` and `simulation runs` report `no_owner_operation`.
 5. **Theme roles into Nu** (SDK-037): no palette channel into a PTY child.
