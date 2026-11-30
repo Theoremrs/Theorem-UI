@@ -116,8 +116,19 @@
       "id": "SDK-004",
       "area": "Application SDK",
       "specification": "SPEC-THEOREM-APPLICATION-SDK-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "15fd4b4",
+          "verified_at": "15fd4b4",
+          "runtime_profile": "bun test (in-process/jsdom), linux container",
+          "fixture": "environment/run.test.ts, documents, terminal/session, run/run, studio/run-view, semantic-overlay tests over the stub host and fake handle",
+          "commands": [
+            "bun test src/lib/workbench src/components/workbench"
+          ],
+          "observed_result": "1412 pass, 1 fail (R16, fails at base 215829c too); tsc 21 pre-existing. Key, operation id, input id and launch id reuse with changed arguments refused (idempotency_key_reused) before sending; original repeatable. Live host replay not exercised."
+        }
+      ],
       "exercise": "Reuse an invocation key with changed arguments.",
       "expected": "Refused; original operation remains unchanged.",
       "evidence_required": [
@@ -323,8 +334,19 @@
       "id": "SDK-011",
       "area": "Application SDK",
       "specification": "SPEC-THEOREM-APPLICATION-SDK-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "15fd4b4",
+          "verified_at": "15fd4b4",
+          "runtime_profile": "bun test (in-process/jsdom), linux container",
+          "fixture": "environment/run.test.ts, documents, terminal/session, run/run, studio/run-view, semantic-overlay tests over the stub host and fake handle",
+          "commands": [
+            "bun test src/lib/workbench src/components/workbench"
+          ],
+          "observed_result": "1412 pass, 1 fail (R16, fails at base 215829c too); tsc 21 pre-existing. 500 visibility/motion toggles while hidden: final state completed, receipt delivered once, one input and one subscribe. Real browser motion/visibility not exercised."
+        }
+      ],
       "exercise": "Trigger an effect then disable motion or hide the view.",
       "expected": "Correct final logical state, bounded resource use, no lost receipt/input.",
       "evidence_required": [
@@ -598,8 +620,19 @@
       "id": "SDK-022",
       "area": "Application SDK",
       "specification": "SPEC-THEOREM-APPLICATION-SDK-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "15fd4b4",
+          "verified_at": "15fd4b4",
+          "runtime_profile": "bun test (in-process/jsdom), linux container",
+          "fixture": "environment/run.test.ts, documents, terminal/session, run/run, studio/run-view, semantic-overlay tests over the stub host and fake handle",
+          "commands": [
+            "bun test src/lib/workbench src/components/workbench"
+          ],
+          "observed_result": "1412 pass, 1 fail (R16, fails at base 215829c too); tsc 21 pre-existing. Terminal input revalidated at its queued turn; moved target or stale epoch refused with terminal_target_changed and nothing written. No dictation-to-terminal path exists in the repo; dictation feeds only the chat composer."
+        }
+      ],
       "exercise": "Dictation target changes before text is committed.",
       "expected": "No text reaches the unintended terminal; destination is revalidated.",
       "evidence_required": [
@@ -613,8 +646,19 @@
       "id": "SDK-023",
       "area": "Application SDK",
       "specification": "SPEC-THEOREM-APPLICATION-SDK-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "15fd4b4",
+          "verified_at": "15fd4b4",
+          "runtime_profile": "bun test (in-process/jsdom), linux container",
+          "fixture": "environment/run.test.ts, documents, terminal/session, run/run, studio/run-view, semantic-overlay tests over the stub host and fake handle",
+          "commands": [
+            "bun test src/lib/workbench src/components/workbench"
+          ],
+          "observed_result": "1412 pass, 1 fail (R16, fails at base 215829c too); tsc 21 pre-existing. DOM semantic overlay and workbench.read give the same node ids, names, availability and bindings, over the fake handle. No screen-reader pass over the mounted core."
+        }
+      ],
       "exercise": "Check semantic tree with keyboard and assistive access and `workbench.read`.",
       "expected": "Same named targets, availability and resource bindings; critical controls reachable.",
       "evidence_required": [
@@ -628,8 +672,19 @@
       "id": "SDK-024",
       "area": "Application SDK",
       "specification": "SPEC-THEOREM-APPLICATION-SDK-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "15fd4b4",
+          "verified_at": "15fd4b4",
+          "runtime_profile": "bun test (in-process/jsdom), linux container",
+          "fixture": "environment/run.test.ts, documents, terminal/session, run/run, studio/run-view, semantic-overlay tests over the stub host and fake handle",
+          "commands": [
+            "bun test src/lib/workbench src/components/workbench"
+          ],
+          "observed_result": "1412 pass, 1 fail (R16, fails at base 215829c too); tsc 21 pre-existing. Preset, palette, reduced motion and colour override with input in flight leave the session state byte-identical and send nothing to the terminal host. Rendered core needs the wasm build and a browser."
+        }
+      ],
       "exercise": "Change theme, syntax roles and motion settings during active work.",
       "expected": "Shared widgets/presence consume updates; no draft, focus or run reset.",
       "evidence_required": [
@@ -685,8 +740,19 @@
       "id": "SDK-027",
       "area": "Application SDK",
       "specification": "SPEC-THEOREM-APPLICATION-SDK-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "15fd4b4",
+          "verified_at": "15fd4b4",
+          "runtime_profile": "bun test (in-process/jsdom), linux container",
+          "fixture": "environment/run.test.ts, documents, terminal/session, run/run, studio/run-view, semantic-overlay tests over the stub host and fake handle",
+          "commands": [
+            "bun test src/lib/workbench src/components/workbench"
+          ],
+          "observed_result": "1412 pass, 1 fail (R16, fails at base 215829c too); tsc 21 pre-existing. Runner.cancel records completed output, sends stop once, reports cancelled/requested/ended_first/uncertain; lost stop not resent. Needs a live host run."
+        }
+      ],
       "exercise": "Cancel a slow task after one atomic effect completed.",
       "expected": "Completed effect recorded; remaining work and uncertain outcomes reported accurately.",
       "evidence_required": [
@@ -700,8 +766,19 @@
       "id": "SDK-028",
       "area": "Application SDK",
       "specification": "SPEC-THEOREM-APPLICATION-SDK-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "15fd4b4",
+          "verified_at": "15fd4b4",
+          "runtime_profile": "bun test (in-process/jsdom), linux container",
+          "fixture": "environment/run.test.ts, documents, terminal/session, run/run, studio/run-view, semantic-overlay tests over the stub host and fake handle",
+          "commands": [
+            "bun test src/lib/workbench src/components/workbench"
+          ],
+          "observed_result": "1412 pass, 1 fail (R16, fails at base 215829c too); tsc 21 pre-existing. Duplicate live bytes applied once; GAP with unreadable head invents no revision. Live host cursor gap not exercised."
+        }
+      ],
       "exercise": "Deliver an event cursor gap or duplicate.",
       "expected": "Owner snapshot/resync or idempotent replay; no invented intermediate state.",
       "evidence_required": [

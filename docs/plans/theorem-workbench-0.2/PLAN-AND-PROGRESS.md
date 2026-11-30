@@ -65,6 +65,8 @@ open would therefore start bash under a Nu label, which SDK §4.1 and IDE-039 fo
 - 2026-11-30: Studio F (nushell/): `theorem simulation sweep`, `theorem snapshot`, `theorem refresh --resync`, release-gate check. SIM-046, 047, 049: source-implemented and locally tested against a scripted host and a 127.0.0.1 stub with a fake owner operation. No simulation owner exists, so none is passed.
 - 2026-11-30: run configurations and Nu editing (e49e641). IDE-039, 041, 042, 045. Host gap: run.configure
   carries no cwd.
+- 2026-11-30: SDK guards (15fd4b4). SDK-004, 011, 022–024, 027, 028. No dictation-to-terminal path exists.
+- 2026-11-30: SDK-007 page refusal test.
 - Verified at 61cd93f: 132 + 85 + 197 + 35 TS tests, 925 terminal Rust tests, 63 nushell tests, all passing.
   Baseline unchanged: 27 pre-existing `bun test` failures and 21 `tsc` errors at 215829c, same at HEAD.
 
