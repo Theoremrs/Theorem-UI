@@ -15,8 +15,26 @@
       "id": "SDK-001",
       "area": "Application SDK",
       "specification": "SPEC-THEOREM-APPLICATION-SDK-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "32d54e7",
+          "runtime_profile": "bun test (jsdom/in-process) and cargo test in terminal/ (native), linux container",
+          "fixture": "existing simulated-host fakes in the cited tests; no live workspace host",
+          "commands": [
+            "bun test src/components/artifacts/artifact-registry.test.tsx src/components/capabilities/capability-record.test.tsx src/lib/artifacts/contributions.test.ts src/lib/blocks/app-db.test.ts src/lib/blocks/artifact-runtime/runtime.test.ts src/lib/blocks/runtime.test.ts src/lib/blocks/session.test.ts src/lib/face/operations.test.ts src/lib/generative/operations.test.ts src/lib/kit/operations.test.ts src/lib/machine/operations.test.ts src/lib/python/operations.test.ts src/lib/theorem/runtime.test.ts src/lib/workbench/agent/operations.test.ts src/lib/workbench/conversation/port.test.ts src/lib/workbench/delegations/port.test.ts src/lib/workbench/documents/documents.test.ts src/lib/workbench/documents/local.test.ts src/lib/workbench/documents/port.test.ts src/lib/workbench/language/language.test.ts src/lib/workbench/language/port.test.ts src/lib/workbench/receipts.test.ts src/lib/workbench/saved-content.test.ts src/lib/workbench/scm/port.test.ts src/lib/workbench/terminal/core-loss.test.ts src/lib/workbench/terminal/session.test.ts src/lib/workbench/threads/port.test.ts src/server/desktop/session.test.ts",
+            "cd terminal && cargo test --workspace"
+          ],
+          "tests": [
+            "app-db.test.ts:304 two views of one App share records",
+            "documents.test.ts:162 two panes share one host session, closes once",
+            "session.test.ts:559 two views of a terminal; :799 detach never kills",
+            "runtime.test.ts:1302 detach does not cancel run"
+          ],
+          "observed_result": "All cited tests pass (TS 534 pass / 0 fail across 28 files; terminal workspace 2297 pass / 0 fail). They assert the expected behaviour at the simulated-host tier only.",
+          "date": "2026-11-30"
+        }
+      ],
       "exercise": "Mount two views of one application instance, then close one.",
       "expected": "Same state/instance identity; remaining view and owner-run continue.",
       "evidence_required": [
@@ -24,14 +42,32 @@
         "runtime_profile",
         "fixture",
         "observed_result"
-      ]
+      ],
+      "blocker": "Full acceptance needs: Browser check of two real views; live host for terminal/run owners."
     },
     {
       "id": "SDK-002",
       "area": "Application SDK",
       "specification": "SPEC-THEOREM-APPLICATION-SDK-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "32d54e7",
+          "runtime_profile": "bun test (jsdom/in-process) and cargo test in terminal/ (native), linux container",
+          "fixture": "existing simulated-host fakes in the cited tests; no live workspace host",
+          "commands": [
+            "bun test src/components/artifacts/artifact-registry.test.tsx src/components/capabilities/capability-record.test.tsx src/lib/artifacts/contributions.test.ts src/lib/blocks/app-db.test.ts src/lib/blocks/artifact-runtime/runtime.test.ts src/lib/blocks/runtime.test.ts src/lib/blocks/session.test.ts src/lib/face/operations.test.ts src/lib/generative/operations.test.ts src/lib/kit/operations.test.ts src/lib/machine/operations.test.ts src/lib/python/operations.test.ts src/lib/theorem/runtime.test.ts src/lib/workbench/agent/operations.test.ts src/lib/workbench/conversation/port.test.ts src/lib/workbench/delegations/port.test.ts src/lib/workbench/documents/documents.test.ts src/lib/workbench/documents/local.test.ts src/lib/workbench/documents/port.test.ts src/lib/workbench/language/language.test.ts src/lib/workbench/language/port.test.ts src/lib/workbench/receipts.test.ts src/lib/workbench/saved-content.test.ts src/lib/workbench/scm/port.test.ts src/lib/workbench/terminal/core-loss.test.ts src/lib/workbench/terminal/session.test.ts src/lib/workbench/threads/port.test.ts src/server/desktop/session.test.ts",
+            "cd terminal && cargo test --workspace"
+          ],
+          "tests": [
+            "discipline.rs:1753 person and agent take same update path, differ only in actor stamp",
+            "discipline.rs:1795,1805 refused requests emit nothing",
+            "workbench.rs:955 human-only refused for agent"
+          ],
+          "observed_result": "All cited tests pass (TS 534 pass / 0 fail across 28 files; terminal workspace 2297 pass / 0 fail). They assert the expected behaviour at the simulated-host tier only.",
+          "date": "2026-11-30"
+        }
+      ],
       "exercise": "Call one operation through UI and an admitted agent using equivalent input.",
       "expected": "Same validation, owner semantics and revision/receipt vocabulary.",
       "evidence_required": [
@@ -39,14 +75,33 @@
         "runtime_profile",
         "fixture",
         "observed_result"
-      ]
+      ],
+      "blocker": "Full acceptance needs: Live owner end-to-end comparison of human vs agent action."
     },
     {
       "id": "SDK-003",
       "area": "Application SDK",
       "specification": "SPEC-THEOREM-APPLICATION-SDK-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "32d54e7",
+          "runtime_profile": "bun test (jsdom/in-process) and cargo test in terminal/ (native), linux container",
+          "fixture": "existing simulated-host fakes in the cited tests; no live workspace host",
+          "commands": [
+            "bun test src/components/artifacts/artifact-registry.test.tsx src/components/capabilities/capability-record.test.tsx src/lib/artifacts/contributions.test.ts src/lib/blocks/app-db.test.ts src/lib/blocks/artifact-runtime/runtime.test.ts src/lib/blocks/runtime.test.ts src/lib/blocks/session.test.ts src/lib/face/operations.test.ts src/lib/generative/operations.test.ts src/lib/kit/operations.test.ts src/lib/machine/operations.test.ts src/lib/python/operations.test.ts src/lib/theorem/runtime.test.ts src/lib/workbench/agent/operations.test.ts src/lib/workbench/conversation/port.test.ts src/lib/workbench/delegations/port.test.ts src/lib/workbench/documents/documents.test.ts src/lib/workbench/documents/local.test.ts src/lib/workbench/documents/port.test.ts src/lib/workbench/language/language.test.ts src/lib/workbench/language/port.test.ts src/lib/workbench/receipts.test.ts src/lib/workbench/saved-content.test.ts src/lib/workbench/scm/port.test.ts src/lib/workbench/terminal/core-loss.test.ts src/lib/workbench/terminal/session.test.ts src/lib/workbench/threads/port.test.ts src/server/desktop/session.test.ts",
+            "cd terminal && cargo test --workspace"
+          ],
+          "tests": [
+            "operations.test.ts:559 receipt that fails to post is resent without acting again",
+            "session.test.ts:644 lost ack reuses id, host acks duplicate",
+            "receipts.test.ts:269,466,569 timeout uncertain, never resent",
+            "core-loss.test.ts:417 operation_id minted once"
+          ],
+          "observed_result": "All cited tests pass (TS 534 pass / 0 fail across 28 files; terminal workspace 2297 pass / 0 fail). They assert the expected behaviour at the simulated-host tier only.",
+          "date": "2026-11-30"
+        }
+      ],
       "exercise": "Retry a keyed mutation after a lost response.",
       "expected": "Same recorded outcome or explicit uncertain state; no duplicate dispatch.",
       "evidence_required": [
@@ -54,7 +109,8 @@
         "runtime_profile",
         "fixture",
         "observed_result"
-      ]
+      ],
+      "blocker": "Full acceptance needs: Live host duplicate handling."
     },
     {
       "id": "SDK-004",
@@ -75,8 +131,25 @@
       "id": "SDK-005",
       "area": "Application SDK",
       "specification": "SPEC-THEOREM-APPLICATION-SDK-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "32d54e7",
+          "runtime_profile": "bun test (jsdom/in-process) and cargo test in terminal/ (native), linux container",
+          "fixture": "existing simulated-host fakes in the cited tests; no live workspace host",
+          "commands": [
+            "bun test src/components/artifacts/artifact-registry.test.tsx src/components/capabilities/capability-record.test.tsx src/lib/artifacts/contributions.test.ts src/lib/blocks/app-db.test.ts src/lib/blocks/artifact-runtime/runtime.test.ts src/lib/blocks/runtime.test.ts src/lib/blocks/session.test.ts src/lib/face/operations.test.ts src/lib/generative/operations.test.ts src/lib/kit/operations.test.ts src/lib/machine/operations.test.ts src/lib/python/operations.test.ts src/lib/theorem/runtime.test.ts src/lib/workbench/agent/operations.test.ts src/lib/workbench/conversation/port.test.ts src/lib/workbench/delegations/port.test.ts src/lib/workbench/documents/documents.test.ts src/lib/workbench/documents/local.test.ts src/lib/workbench/documents/port.test.ts src/lib/workbench/language/language.test.ts src/lib/workbench/language/port.test.ts src/lib/workbench/receipts.test.ts src/lib/workbench/saved-content.test.ts src/lib/workbench/scm/port.test.ts src/lib/workbench/terminal/core-loss.test.ts src/lib/workbench/terminal/session.test.ts src/lib/workbench/threads/port.test.ts src/server/desktop/session.test.ts",
+            "cd terminal && cargo test --workspace"
+          ],
+          "tests": [
+            "documents.test.ts:283,338 CONFLICT keeps the edit",
+            "port.test.ts:306 stale base refused as conflict",
+            "capability-record.test.tsx:514,533 reload-and-retry, draft retained"
+          ],
+          "observed_result": "All cited tests pass (TS 534 pass / 0 fail across 28 files; terminal workspace 2297 pass / 0 fail). They assert the expected behaviour at the simulated-host tier only.",
+          "date": "2026-11-30"
+        }
+      ],
       "exercise": "Submit an edit against an obsolete resource revision.",
       "expected": "Conflict or documented owner merge, never silent overwrite.",
       "evidence_required": [
@@ -84,14 +157,32 @@
         "runtime_profile",
         "fixture",
         "observed_result"
-      ]
+      ],
+      "blocker": "Full acceptance needs: Live owner conflict."
     },
     {
       "id": "SDK-006",
       "area": "Application SDK",
       "specification": "SPEC-THEOREM-APPLICATION-SDK-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "32d54e7",
+          "runtime_profile": "bun test (jsdom/in-process) and cargo test in terminal/ (native), linux container",
+          "fixture": "existing simulated-host fakes in the cited tests; no live workspace host",
+          "commands": [
+            "bun test src/components/artifacts/artifact-registry.test.tsx src/components/capabilities/capability-record.test.tsx src/lib/artifacts/contributions.test.ts src/lib/blocks/app-db.test.ts src/lib/blocks/artifact-runtime/runtime.test.ts src/lib/blocks/runtime.test.ts src/lib/blocks/session.test.ts src/lib/face/operations.test.ts src/lib/generative/operations.test.ts src/lib/kit/operations.test.ts src/lib/machine/operations.test.ts src/lib/python/operations.test.ts src/lib/theorem/runtime.test.ts src/lib/workbench/agent/operations.test.ts src/lib/workbench/conversation/port.test.ts src/lib/workbench/delegations/port.test.ts src/lib/workbench/documents/documents.test.ts src/lib/workbench/documents/local.test.ts src/lib/workbench/documents/port.test.ts src/lib/workbench/language/language.test.ts src/lib/workbench/language/port.test.ts src/lib/workbench/receipts.test.ts src/lib/workbench/saved-content.test.ts src/lib/workbench/scm/port.test.ts src/lib/workbench/terminal/core-loss.test.ts src/lib/workbench/terminal/session.test.ts src/lib/workbench/threads/port.test.ts src/server/desktop/session.test.ts",
+            "cd terminal && cargo test --workspace"
+          ],
+          "tests": [
+            "stale.rs:325 late ack gen 7 cannot replace 8; :262 rebound pane CacheOnly",
+            "discipline.rs:849,916,975",
+            "workbench.rs:1090,2519"
+          ],
+          "observed_result": "All cited tests pass (TS 534 pass / 0 fail across 28 files; terminal workspace 2297 pass / 0 fail). They assert the expected behaviour at the simulated-host tier only.",
+          "date": "2026-11-30"
+        }
+      ],
       "exercise": "Receive an old completion after switching project/view generation.",
       "expected": "Original receipt retained; current view/draft unaffected.",
       "evidence_required": [
@@ -99,14 +190,32 @@
         "runtime_profile",
         "fixture",
         "observed_result"
-      ]
+      ],
+      "blocker": "Full acceptance needs: Live async races."
     },
     {
       "id": "SDK-007",
       "area": "Application SDK",
       "specification": "SPEC-THEOREM-APPLICATION-SDK-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "32d54e7",
+          "runtime_profile": "bun test (jsdom/in-process) and cargo test in terminal/ (native), linux container",
+          "fixture": "existing simulated-host fakes in the cited tests; no live workspace host",
+          "commands": [
+            "bun test src/components/artifacts/artifact-registry.test.tsx src/components/capabilities/capability-record.test.tsx src/lib/artifacts/contributions.test.ts src/lib/blocks/app-db.test.ts src/lib/blocks/artifact-runtime/runtime.test.ts src/lib/blocks/runtime.test.ts src/lib/blocks/session.test.ts src/lib/face/operations.test.ts src/lib/generative/operations.test.ts src/lib/kit/operations.test.ts src/lib/machine/operations.test.ts src/lib/python/operations.test.ts src/lib/theorem/runtime.test.ts src/lib/workbench/agent/operations.test.ts src/lib/workbench/conversation/port.test.ts src/lib/workbench/delegations/port.test.ts src/lib/workbench/documents/documents.test.ts src/lib/workbench/documents/local.test.ts src/lib/workbench/documents/port.test.ts src/lib/workbench/language/language.test.ts src/lib/workbench/language/port.test.ts src/lib/workbench/receipts.test.ts src/lib/workbench/saved-content.test.ts src/lib/workbench/scm/port.test.ts src/lib/workbench/terminal/core-loss.test.ts src/lib/workbench/terminal/session.test.ts src/lib/workbench/threads/port.test.ts src/server/desktop/session.test.ts",
+            "cd terminal && cargo test --workspace"
+          ],
+          "tests": [
+            "discipline.rs:1753,1805",
+            "workbench.rs:955",
+            "operations.test.ts:155,327 run id from message"
+          ],
+          "observed_result": "All cited tests pass (TS 534 pass / 0 fail across 28 files; terminal workspace 2297 pass / 0 fail). They assert the expected behaviour at the simulated-host tier only.",
+          "date": "2026-11-30"
+        }
+      ],
       "exercise": "Attempt an external mutation through a page-local presentation operation.",
       "expected": "Refused or explicitly routed through admitted domain owner; no authority expansion.",
       "evidence_required": [
@@ -114,14 +223,31 @@
         "runtime_profile",
         "fixture",
         "observed_result"
-      ]
+      ],
+      "blocker": "Full acceptance needs: Browser page operations."
     },
     {
       "id": "SDK-008",
       "area": "Application SDK",
       "specification": "SPEC-THEOREM-APPLICATION-SDK-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "32d54e7",
+          "runtime_profile": "bun test (jsdom/in-process) and cargo test in terminal/ (native), linux container",
+          "fixture": "existing simulated-host fakes in the cited tests; no live workspace host",
+          "commands": [
+            "bun test src/components/artifacts/artifact-registry.test.tsx src/components/capabilities/capability-record.test.tsx src/lib/artifacts/contributions.test.ts src/lib/blocks/app-db.test.ts src/lib/blocks/artifact-runtime/runtime.test.ts src/lib/blocks/runtime.test.ts src/lib/blocks/session.test.ts src/lib/face/operations.test.ts src/lib/generative/operations.test.ts src/lib/kit/operations.test.ts src/lib/machine/operations.test.ts src/lib/python/operations.test.ts src/lib/theorem/runtime.test.ts src/lib/workbench/agent/operations.test.ts src/lib/workbench/conversation/port.test.ts src/lib/workbench/delegations/port.test.ts src/lib/workbench/documents/documents.test.ts src/lib/workbench/documents/local.test.ts src/lib/workbench/documents/port.test.ts src/lib/workbench/language/language.test.ts src/lib/workbench/language/port.test.ts src/lib/workbench/receipts.test.ts src/lib/workbench/saved-content.test.ts src/lib/workbench/scm/port.test.ts src/lib/workbench/terminal/core-loss.test.ts src/lib/workbench/terminal/session.test.ts src/lib/workbench/threads/port.test.ts src/server/desktop/session.test.ts",
+            "cd terminal && cargo test --workspace"
+          ],
+          "tests": [
+            "contributions.test.ts:54 missing live host keeps preview with reason; :104 cost accounting",
+            "artifact-registry.test.tsx:59,86 inert preview"
+          ],
+          "observed_result": "All cited tests pass (TS 534 pass / 0 fail across 28 files; terminal workspace 2297 pass / 0 fail). They assert the expected behaviour at the simulated-host tier only.",
+          "date": "2026-11-30"
+        }
+      ],
       "exercise": "Open an artifact whose live renderer is unavailable but stored preview is valid.",
       "expected": "Available fallback appears with truthful availability; no new run starts.",
       "evidence_required": [
@@ -129,7 +255,8 @@
         "runtime_profile",
         "fixture",
         "observed_result"
-      ]
+      ],
+      "blocker": "Full acceptance needs: Browser rendering; live provider."
     },
     {
       "id": "SDK-009",
@@ -285,8 +412,23 @@
       "id": "SDK-019",
       "area": "Application SDK",
       "specification": "SPEC-THEOREM-APPLICATION-SDK-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "32d54e7",
+          "runtime_profile": "bun test (jsdom/in-process) and cargo test in terminal/ (native), linux container",
+          "fixture": "existing simulated-host fakes in the cited tests; no live workspace host",
+          "commands": [
+            "bun test src/components/artifacts/artifact-registry.test.tsx src/components/capabilities/capability-record.test.tsx src/lib/artifacts/contributions.test.ts src/lib/blocks/app-db.test.ts src/lib/blocks/artifact-runtime/runtime.test.ts src/lib/blocks/runtime.test.ts src/lib/blocks/session.test.ts src/lib/face/operations.test.ts src/lib/generative/operations.test.ts src/lib/kit/operations.test.ts src/lib/machine/operations.test.ts src/lib/python/operations.test.ts src/lib/theorem/runtime.test.ts src/lib/workbench/agent/operations.test.ts src/lib/workbench/conversation/port.test.ts src/lib/workbench/delegations/port.test.ts src/lib/workbench/documents/documents.test.ts src/lib/workbench/documents/local.test.ts src/lib/workbench/documents/port.test.ts src/lib/workbench/language/language.test.ts src/lib/workbench/language/port.test.ts src/lib/workbench/receipts.test.ts src/lib/workbench/saved-content.test.ts src/lib/workbench/scm/port.test.ts src/lib/workbench/terminal/core-loss.test.ts src/lib/workbench/terminal/session.test.ts src/lib/workbench/threads/port.test.ts src/server/desktop/session.test.ts",
+            "cd terminal && cargo test --workspace"
+          ],
+          "tests": [
+            "workbench.rs:6714,6749,6770 follow paused/foreign actor, caret and draft untouched"
+          ],
+          "observed_result": "All cited tests pass (TS 534 pass / 0 fail across 28 files; terminal workspace 2297 pass / 0 fail). They assert the expected behaviour at the simulated-host tier only.",
+          "date": "2026-11-30"
+        }
+      ],
       "exercise": "Agent changes attention with follow disabled.",
       "expected": "Focus, layout, draft and scroll remain under user control.",
       "evidence_required": [
@@ -294,7 +436,8 @@
         "runtime_profile",
         "fixture",
         "observed_result"
-      ]
+      ],
+      "blocker": "Full acceptance needs: Browser scroll feel."
     },
     {
       "id": "SDK-020",
@@ -609,8 +752,25 @@
       "id": "SDK-038",
       "area": "Application SDK",
       "specification": "SPEC-THEOREM-APPLICATION-SDK-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "32d54e7",
+          "runtime_profile": "bun test (jsdom/in-process) and cargo test in terminal/ (native), linux container",
+          "fixture": "existing simulated-host fakes in the cited tests; no live workspace host",
+          "commands": [
+            "bun test src/components/artifacts/artifact-registry.test.tsx src/components/capabilities/capability-record.test.tsx src/lib/artifacts/contributions.test.ts src/lib/blocks/app-db.test.ts src/lib/blocks/artifact-runtime/runtime.test.ts src/lib/blocks/runtime.test.ts src/lib/blocks/session.test.ts src/lib/face/operations.test.ts src/lib/generative/operations.test.ts src/lib/kit/operations.test.ts src/lib/machine/operations.test.ts src/lib/python/operations.test.ts src/lib/theorem/runtime.test.ts src/lib/workbench/agent/operations.test.ts src/lib/workbench/conversation/port.test.ts src/lib/workbench/delegations/port.test.ts src/lib/workbench/documents/documents.test.ts src/lib/workbench/documents/local.test.ts src/lib/workbench/documents/port.test.ts src/lib/workbench/language/language.test.ts src/lib/workbench/language/port.test.ts src/lib/workbench/receipts.test.ts src/lib/workbench/saved-content.test.ts src/lib/workbench/scm/port.test.ts src/lib/workbench/terminal/core-loss.test.ts src/lib/workbench/terminal/session.test.ts src/lib/workbench/threads/port.test.ts src/server/desktop/session.test.ts",
+            "cd terminal && cargo test --workspace"
+          ],
+          "tests": [
+            "runtime.test.ts:1302",
+            "process.rs:1055",
+            "app.rs stop once with csrf (ignored, needs THEOREM_TEST_NU)"
+          ],
+          "observed_result": "All cited tests pass (TS 534 pass / 0 fail across 28 files; terminal workspace 2297 pass / 0 fail). They assert the expected behaviour at the simulated-host tier only.",
+          "date": "2026-11-30"
+        }
+      ],
       "exercise": "Close the TUI's live observer, detach its browser pane, and separately stop an owner-backed run.",
       "expected": "Each action obeys its own lifecycle and confirmed shutdown timing; disposable observation can stop while the durable run continues; explicit Stop receives the real owner outcome.",
       "evidence_required": [
@@ -618,7 +778,8 @@
         "runtime_profile",
         "fixture",
         "observed_result"
-      ]
+      ],
+      "blocker": "Full acceptance needs: Live TUI observer and owner stop."
     },
     {
       "id": "SDK-039",
@@ -802,8 +963,26 @@
       "id": "IDE-005",
       "area": "IDE",
       "specification": "SPEC-THEOREM-IDE-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "32d54e7",
+          "runtime_profile": "bun test (jsdom/in-process) and cargo test in terminal/ (native), linux container",
+          "fixture": "existing simulated-host fakes in the cited tests; no live workspace host",
+          "commands": [
+            "bun test src/components/artifacts/artifact-registry.test.tsx src/components/capabilities/capability-record.test.tsx src/lib/artifacts/contributions.test.ts src/lib/blocks/app-db.test.ts src/lib/blocks/artifact-runtime/runtime.test.ts src/lib/blocks/runtime.test.ts src/lib/blocks/session.test.ts src/lib/face/operations.test.ts src/lib/generative/operations.test.ts src/lib/kit/operations.test.ts src/lib/machine/operations.test.ts src/lib/python/operations.test.ts src/lib/theorem/runtime.test.ts src/lib/workbench/agent/operations.test.ts src/lib/workbench/conversation/port.test.ts src/lib/workbench/delegations/port.test.ts src/lib/workbench/documents/documents.test.ts src/lib/workbench/documents/local.test.ts src/lib/workbench/documents/port.test.ts src/lib/workbench/language/language.test.ts src/lib/workbench/language/port.test.ts src/lib/workbench/receipts.test.ts src/lib/workbench/saved-content.test.ts src/lib/workbench/scm/port.test.ts src/lib/workbench/terminal/core-loss.test.ts src/lib/workbench/terminal/session.test.ts src/lib/workbench/threads/port.test.ts src/server/desktop/session.test.ts",
+            "cd terminal && cargo test --workspace"
+          ],
+          "tests": [
+            "documents.test.ts:283",
+            "documents.test.ts:338",
+            "refusal_keeps_the_text_and_marks_it_conflicting",
+            "a_rename_plan_for_an_older_revision_is_not_applied"
+          ],
+          "observed_result": "All cited tests pass (TS 534 pass / 0 fail across 28 files; terminal workspace 2297 pass / 0 fail). They assert the expected behaviour at the simulated-host tier only.",
+          "date": "2026-11-30"
+        }
+      ],
       "exercise": "Agent patch races a human edit",
       "expected": "Owner accepts a valid plan or reports conflict; newer text is not silently overwritten",
       "evidence_required": [
@@ -811,14 +990,33 @@
         "runtime_profile",
         "fixture",
         "observed_result"
-      ]
+      ],
+      "blocker": "Full acceptance needs: Live host and browser."
     },
     {
       "id": "IDE-006",
       "area": "IDE",
       "specification": "SPEC-THEOREM-IDE-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "32d54e7",
+          "runtime_profile": "bun test (jsdom/in-process) and cargo test in terminal/ (native), linux container",
+          "fixture": "existing simulated-host fakes in the cited tests; no live workspace host",
+          "commands": [
+            "bun test src/components/artifacts/artifact-registry.test.tsx src/components/capabilities/capability-record.test.tsx src/lib/artifacts/contributions.test.ts src/lib/blocks/app-db.test.ts src/lib/blocks/artifact-runtime/runtime.test.ts src/lib/blocks/runtime.test.ts src/lib/blocks/session.test.ts src/lib/face/operations.test.ts src/lib/generative/operations.test.ts src/lib/kit/operations.test.ts src/lib/machine/operations.test.ts src/lib/python/operations.test.ts src/lib/theorem/runtime.test.ts src/lib/workbench/agent/operations.test.ts src/lib/workbench/conversation/port.test.ts src/lib/workbench/delegations/port.test.ts src/lib/workbench/documents/documents.test.ts src/lib/workbench/documents/local.test.ts src/lib/workbench/documents/port.test.ts src/lib/workbench/language/language.test.ts src/lib/workbench/language/port.test.ts src/lib/workbench/receipts.test.ts src/lib/workbench/saved-content.test.ts src/lib/workbench/scm/port.test.ts src/lib/workbench/terminal/core-loss.test.ts src/lib/workbench/terminal/session.test.ts src/lib/workbench/threads/port.test.ts src/server/desktop/session.test.ts",
+            "cd terminal && cargo test --workspace"
+          ],
+          "tests": [
+            "documents.test.ts:371",
+            "documents.test.ts:410",
+            "requeue_resends_under_the_same_id",
+            "receipts.test.ts:239"
+          ],
+          "observed_result": "All cited tests pass (TS 534 pass / 0 fail across 28 files; terminal workspace 2297 pass / 0 fail). They assert the expected behaviour at the simulated-host tier only.",
+          "date": "2026-11-30"
+        }
+      ],
       "exercise": "Retry an edit after acknowledgment transport loss",
       "expected": "Stable operation identity prevents duplicate insertion; uncertain status reconciles with owner",
       "evidence_required": [
@@ -826,14 +1024,31 @@
         "runtime_profile",
         "fixture",
         "observed_result"
-      ]
+      ],
+      "blocker": "Full acceptance needs: Live host."
     },
     {
       "id": "IDE-007",
       "area": "IDE",
       "specification": "SPEC-THEOREM-IDE-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "32d54e7",
+          "runtime_profile": "bun test (jsdom/in-process) and cargo test in terminal/ (native), linux container",
+          "fixture": "existing simulated-host fakes in the cited tests; no live workspace host",
+          "commands": [
+            "bun test src/components/artifacts/artifact-registry.test.tsx src/components/capabilities/capability-record.test.tsx src/lib/artifacts/contributions.test.ts src/lib/blocks/app-db.test.ts src/lib/blocks/artifact-runtime/runtime.test.ts src/lib/blocks/runtime.test.ts src/lib/blocks/session.test.ts src/lib/face/operations.test.ts src/lib/generative/operations.test.ts src/lib/kit/operations.test.ts src/lib/machine/operations.test.ts src/lib/python/operations.test.ts src/lib/theorem/runtime.test.ts src/lib/workbench/agent/operations.test.ts src/lib/workbench/conversation/port.test.ts src/lib/workbench/delegations/port.test.ts src/lib/workbench/documents/documents.test.ts src/lib/workbench/documents/local.test.ts src/lib/workbench/documents/port.test.ts src/lib/workbench/language/language.test.ts src/lib/workbench/language/port.test.ts src/lib/workbench/receipts.test.ts src/lib/workbench/saved-content.test.ts src/lib/workbench/scm/port.test.ts src/lib/workbench/terminal/core-loss.test.ts src/lib/workbench/terminal/session.test.ts src/lib/workbench/threads/port.test.ts src/server/desktop/session.test.ts",
+            "cd terminal && cargo test --workspace"
+          ],
+          "tests": [
+            "local.test.ts",
+            "documents.test.ts:660"
+          ],
+          "observed_result": "All cited tests pass (TS 534 pass / 0 fail across 28 files; terminal workspace 2297 pass / 0 fail). They assert the expected behaviour at the simulated-host tier only.",
+          "date": "2026-11-30"
+        }
+      ],
       "exercise": "Disconnect with unaccepted edits, then reconnect",
       "expected": "Recoverable draft remains; UI distinguishes local checkpoint from accepted/saved state",
       "evidence_required": [
@@ -841,14 +1056,31 @@
         "runtime_profile",
         "fixture",
         "observed_result"
-      ]
+      ],
+      "blocker": "Full acceptance needs: Browser reload."
     },
     {
       "id": "IDE-008",
       "area": "IDE",
       "specification": "SPEC-THEOREM-IDE-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "32d54e7",
+          "runtime_profile": "bun test (jsdom/in-process) and cargo test in terminal/ (native), linux container",
+          "fixture": "existing simulated-host fakes in the cited tests; no live workspace host",
+          "commands": [
+            "bun test src/components/artifacts/artifact-registry.test.tsx src/components/capabilities/capability-record.test.tsx src/lib/artifacts/contributions.test.ts src/lib/blocks/app-db.test.ts src/lib/blocks/artifact-runtime/runtime.test.ts src/lib/blocks/runtime.test.ts src/lib/blocks/session.test.ts src/lib/face/operations.test.ts src/lib/generative/operations.test.ts src/lib/kit/operations.test.ts src/lib/machine/operations.test.ts src/lib/python/operations.test.ts src/lib/theorem/runtime.test.ts src/lib/workbench/agent/operations.test.ts src/lib/workbench/conversation/port.test.ts src/lib/workbench/delegations/port.test.ts src/lib/workbench/documents/documents.test.ts src/lib/workbench/documents/local.test.ts src/lib/workbench/documents/port.test.ts src/lib/workbench/language/language.test.ts src/lib/workbench/language/port.test.ts src/lib/workbench/receipts.test.ts src/lib/workbench/saved-content.test.ts src/lib/workbench/scm/port.test.ts src/lib/workbench/terminal/core-loss.test.ts src/lib/workbench/terminal/session.test.ts src/lib/workbench/threads/port.test.ts src/server/desktop/session.test.ts",
+            "cd terminal && cargo test --workspace"
+          ],
+          "tests": [
+            "a_remote_change_is_not_an_undo_step_and_undo_still_applies",
+            "undo_survives_a_remote_insert_inside_the_typed_text"
+          ],
+          "observed_result": "All cited tests pass (TS 534 pass / 0 fail across 28 files; terminal workspace 2297 pass / 0 fail). They assert the expected behaviour at the simulated-host tier only.",
+          "date": "2026-11-30"
+        }
+      ],
       "exercise": "Undo after an intervening agent edit",
       "expected": "Undo follows documented actor/history semantics and preserves unrelated accepted changes",
       "evidence_required": [
@@ -856,7 +1088,8 @@
         "runtime_profile",
         "fixture",
         "observed_result"
-      ]
+      ],
+      "blocker": "Full acceptance needs: Browser."
     },
     {
       "id": "IDE-009",
@@ -907,8 +1140,25 @@
       "id": "IDE-012",
       "area": "IDE",
       "specification": "SPEC-THEOREM-IDE-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "32d54e7",
+          "runtime_profile": "bun test (jsdom/in-process) and cargo test in terminal/ (native), linux container",
+          "fixture": "existing simulated-host fakes in the cited tests; no live workspace host",
+          "commands": [
+            "bun test src/components/artifacts/artifact-registry.test.tsx src/components/capabilities/capability-record.test.tsx src/lib/artifacts/contributions.test.ts src/lib/blocks/app-db.test.ts src/lib/blocks/artifact-runtime/runtime.test.ts src/lib/blocks/runtime.test.ts src/lib/blocks/session.test.ts src/lib/face/operations.test.ts src/lib/generative/operations.test.ts src/lib/kit/operations.test.ts src/lib/machine/operations.test.ts src/lib/python/operations.test.ts src/lib/theorem/runtime.test.ts src/lib/workbench/agent/operations.test.ts src/lib/workbench/conversation/port.test.ts src/lib/workbench/delegations/port.test.ts src/lib/workbench/documents/documents.test.ts src/lib/workbench/documents/local.test.ts src/lib/workbench/documents/port.test.ts src/lib/workbench/language/language.test.ts src/lib/workbench/language/port.test.ts src/lib/workbench/receipts.test.ts src/lib/workbench/saved-content.test.ts src/lib/workbench/scm/port.test.ts src/lib/workbench/terminal/core-loss.test.ts src/lib/workbench/terminal/session.test.ts src/lib/workbench/threads/port.test.ts src/server/desktop/session.test.ts",
+            "cd terminal && cargo test --workspace"
+          ],
+          "tests": [
+            "language.test.ts missing_capability",
+            "port.test.ts:161",
+            "language_actions_are_unavailable_without_the_capability_and_say_why"
+          ],
+          "observed_result": "All cited tests pass (TS 534 pass / 0 fail across 28 files; terminal workspace 2297 pass / 0 fail). They assert the expected behaviour at the simulated-host tier only.",
+          "date": "2026-11-30"
+        }
+      ],
       "exercise": "Open unsupported language and unavailable LSP",
       "expected": "Plain editing works; semantic capabilities accurately reflect availability",
       "evidence_required": [
@@ -916,7 +1166,8 @@
         "runtime_profile",
         "fixture",
         "observed_result"
-      ]
+      ],
+      "blocker": "Full acceptance needs: Live host."
     },
     {
       "id": "IDE-013",
@@ -1012,8 +1263,24 @@
       "id": "IDE-019",
       "area": "IDE",
       "specification": "SPEC-THEOREM-IDE-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "32d54e7",
+          "runtime_profile": "bun test (jsdom/in-process) and cargo test in terminal/ (native), linux container",
+          "fixture": "existing simulated-host fakes in the cited tests; no live workspace host",
+          "commands": [
+            "bun test src/components/artifacts/artifact-registry.test.tsx src/components/capabilities/capability-record.test.tsx src/lib/artifacts/contributions.test.ts src/lib/blocks/app-db.test.ts src/lib/blocks/artifact-runtime/runtime.test.ts src/lib/blocks/runtime.test.ts src/lib/blocks/session.test.ts src/lib/face/operations.test.ts src/lib/generative/operations.test.ts src/lib/kit/operations.test.ts src/lib/machine/operations.test.ts src/lib/python/operations.test.ts src/lib/theorem/runtime.test.ts src/lib/workbench/agent/operations.test.ts src/lib/workbench/conversation/port.test.ts src/lib/workbench/delegations/port.test.ts src/lib/workbench/documents/documents.test.ts src/lib/workbench/documents/local.test.ts src/lib/workbench/documents/port.test.ts src/lib/workbench/language/language.test.ts src/lib/workbench/language/port.test.ts src/lib/workbench/receipts.test.ts src/lib/workbench/saved-content.test.ts src/lib/workbench/scm/port.test.ts src/lib/workbench/terminal/core-loss.test.ts src/lib/workbench/terminal/session.test.ts src/lib/workbench/threads/port.test.ts src/server/desktop/session.test.ts",
+            "cd terminal && cargo test --workspace"
+          ],
+          "tests": [
+            "a_file_changed_on_both_sides_shows_both_diffs_under_one_header",
+            "scm port.test.ts:78"
+          ],
+          "observed_result": "All cited tests pass (TS 534 pass / 0 fail across 28 files; terminal workspace 2297 pass / 0 fail). They assert the expected behaviour at the simulated-host tier only.",
+          "date": "2026-11-30"
+        }
+      ],
       "exercise": "View a path with staged and unstaged changes",
       "expected": "Both states remain visible and each diff has the correct base",
       "evidence_required": [
@@ -1021,7 +1288,8 @@
         "runtime_profile",
         "fixture",
         "observed_result"
-      ]
+      ],
+      "blocker": "Full acceptance needs: Live git."
     },
     {
       "id": "IDE-020",
@@ -1042,8 +1310,25 @@
       "id": "IDE-021",
       "area": "IDE",
       "specification": "SPEC-THEOREM-IDE-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "32d54e7",
+          "runtime_profile": "bun test (jsdom/in-process) and cargo test in terminal/ (native), linux container",
+          "fixture": "existing simulated-host fakes in the cited tests; no live workspace host",
+          "commands": [
+            "bun test src/components/artifacts/artifact-registry.test.tsx src/components/capabilities/capability-record.test.tsx src/lib/artifacts/contributions.test.ts src/lib/blocks/app-db.test.ts src/lib/blocks/artifact-runtime/runtime.test.ts src/lib/blocks/runtime.test.ts src/lib/blocks/session.test.ts src/lib/face/operations.test.ts src/lib/generative/operations.test.ts src/lib/kit/operations.test.ts src/lib/machine/operations.test.ts src/lib/python/operations.test.ts src/lib/theorem/runtime.test.ts src/lib/workbench/agent/operations.test.ts src/lib/workbench/conversation/port.test.ts src/lib/workbench/delegations/port.test.ts src/lib/workbench/documents/documents.test.ts src/lib/workbench/documents/local.test.ts src/lib/workbench/documents/port.test.ts src/lib/workbench/language/language.test.ts src/lib/workbench/language/port.test.ts src/lib/workbench/receipts.test.ts src/lib/workbench/saved-content.test.ts src/lib/workbench/scm/port.test.ts src/lib/workbench/terminal/core-loss.test.ts src/lib/workbench/terminal/session.test.ts src/lib/workbench/threads/port.test.ts src/server/desktop/session.test.ts",
+            "cd terminal && cargo test --workspace"
+          ],
+          "tests": [
+            "saved-content.test.ts stage carries paths only",
+            "the_receipt_after_a_stage_names_the_file_the_saved_revision_and_the_index_it_made",
+            "a_refused_or_uncertain_stage_leaves_nothing_reading_as_staged_and_the_draft_marked"
+          ],
+          "observed_result": "All cited tests pass (TS 534 pass / 0 fail across 28 files; terminal workspace 2297 pass / 0 fail). They assert the expected behaviour at the simulated-host tier only.",
+          "date": "2026-11-30"
+        }
+      ],
       "exercise": "Stage with unsaved source edits",
       "expected": "Operation stages an explicit saved/worktree version; it does not silently save or stage editor draft",
       "evidence_required": [
@@ -1051,7 +1336,8 @@
         "runtime_profile",
         "fixture",
         "observed_result"
-      ]
+      ],
+      "blocker": "Full acceptance needs: Live git."
     },
     {
       "id": "IDE-022",
@@ -1102,8 +1388,25 @@
       "id": "IDE-025",
       "area": "IDE",
       "specification": "SPEC-THEOREM-IDE-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "32d54e7",
+          "runtime_profile": "bun test (jsdom/in-process) and cargo test in terminal/ (native), linux container",
+          "fixture": "existing simulated-host fakes in the cited tests; no live workspace host",
+          "commands": [
+            "bun test src/components/artifacts/artifact-registry.test.tsx src/components/capabilities/capability-record.test.tsx src/lib/artifacts/contributions.test.ts src/lib/blocks/app-db.test.ts src/lib/blocks/artifact-runtime/runtime.test.ts src/lib/blocks/runtime.test.ts src/lib/blocks/session.test.ts src/lib/face/operations.test.ts src/lib/generative/operations.test.ts src/lib/kit/operations.test.ts src/lib/machine/operations.test.ts src/lib/python/operations.test.ts src/lib/theorem/runtime.test.ts src/lib/workbench/agent/operations.test.ts src/lib/workbench/conversation/port.test.ts src/lib/workbench/delegations/port.test.ts src/lib/workbench/documents/documents.test.ts src/lib/workbench/documents/local.test.ts src/lib/workbench/documents/port.test.ts src/lib/workbench/language/language.test.ts src/lib/workbench/language/port.test.ts src/lib/workbench/receipts.test.ts src/lib/workbench/saved-content.test.ts src/lib/workbench/scm/port.test.ts src/lib/workbench/terminal/core-loss.test.ts src/lib/workbench/terminal/session.test.ts src/lib/workbench/threads/port.test.ts src/server/desktop/session.test.ts",
+            "cd terminal && cargo test --workspace"
+          ],
+          "tests": [
+            "closing_the_panel_does_not_stop_the_run",
+            "choosing_a_listed_run_shows_it_as_observed_and_reads_it_without_starting_anything",
+            "the_state_words_show_running_exited_with_code_failed_and_stopped"
+          ],
+          "observed_result": "All cited tests pass (TS 534 pass / 0 fail across 28 files; terminal workspace 2297 pass / 0 fail). They assert the expected behaviour at the simulated-host tier only.",
+          "date": "2026-11-30"
+        }
+      ],
       "exercise": "Run tests and close their output view",
       "expected": "Execution lifetime remains independent; reopening attaches to the same run and truthful outcomes",
       "evidence_required": [
@@ -1111,14 +1414,32 @@
         "runtime_profile",
         "fixture",
         "observed_result"
-      ]
+      ],
+      "blocker": "Full acceptance needs: Live host."
     },
     {
       "id": "IDE-026",
       "area": "IDE",
       "specification": "SPEC-THEOREM-IDE-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "32d54e7",
+          "runtime_profile": "bun test (jsdom/in-process) and cargo test in terminal/ (native), linux container",
+          "fixture": "existing simulated-host fakes in the cited tests; no live workspace host",
+          "commands": [
+            "bun test src/components/artifacts/artifact-registry.test.tsx src/components/capabilities/capability-record.test.tsx src/lib/artifacts/contributions.test.ts src/lib/blocks/app-db.test.ts src/lib/blocks/artifact-runtime/runtime.test.ts src/lib/blocks/runtime.test.ts src/lib/blocks/session.test.ts src/lib/face/operations.test.ts src/lib/generative/operations.test.ts src/lib/kit/operations.test.ts src/lib/machine/operations.test.ts src/lib/python/operations.test.ts src/lib/theorem/runtime.test.ts src/lib/workbench/agent/operations.test.ts src/lib/workbench/conversation/port.test.ts src/lib/workbench/delegations/port.test.ts src/lib/workbench/documents/documents.test.ts src/lib/workbench/documents/local.test.ts src/lib/workbench/documents/port.test.ts src/lib/workbench/language/language.test.ts src/lib/workbench/language/port.test.ts src/lib/workbench/receipts.test.ts src/lib/workbench/saved-content.test.ts src/lib/workbench/scm/port.test.ts src/lib/workbench/terminal/core-loss.test.ts src/lib/workbench/terminal/session.test.ts src/lib/workbench/threads/port.test.ts src/server/desktop/session.test.ts",
+            "cd terminal && cargo test --workspace"
+          ],
+          "tests": [
+            "the_preview_is_derived_from_the_local_draft_not_from_the_owner",
+            "images_with_odd_schemes_are_placeholders_and_never_their_target_content",
+            "split_below_its_minimum_width_falls_back_to_the_source_and_says_so"
+          ],
+          "observed_result": "All cited tests pass (TS 534 pass / 0 fail across 28 files; terminal workspace 2297 pass / 0 fail). They assert the expected behaviour at the simulated-host tier only.",
+          "date": "2026-11-30"
+        }
+      ],
       "exercise": "Edit Markdown with preview open",
       "expected": "Both views reflect one revision authority; unsupported graphics have an explicit fallback",
       "evidence_required": [
@@ -1126,7 +1447,8 @@
         "runtime_profile",
         "fixture",
         "observed_result"
-      ]
+      ],
+      "blocker": "Full acceptance needs: Browser render."
     },
     {
       "id": "IDE-027",
@@ -2010,8 +2332,25 @@
       "id": "SIM-037",
       "area": "Simulation Studio",
       "specification": "SPEC-THEOREM-SIMULATION-STUDIO-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "32d54e7",
+          "runtime_profile": "bun test (jsdom/in-process) and cargo test in terminal/ (native), linux container",
+          "fixture": "existing simulated-host fakes in the cited tests; no live workspace host",
+          "commands": [
+            "bun test src/components/artifacts/artifact-registry.test.tsx src/components/capabilities/capability-record.test.tsx src/lib/artifacts/contributions.test.ts src/lib/blocks/app-db.test.ts src/lib/blocks/artifact-runtime/runtime.test.ts src/lib/blocks/runtime.test.ts src/lib/blocks/session.test.ts src/lib/face/operations.test.ts src/lib/generative/operations.test.ts src/lib/kit/operations.test.ts src/lib/machine/operations.test.ts src/lib/python/operations.test.ts src/lib/theorem/runtime.test.ts src/lib/workbench/agent/operations.test.ts src/lib/workbench/conversation/port.test.ts src/lib/workbench/delegations/port.test.ts src/lib/workbench/documents/documents.test.ts src/lib/workbench/documents/local.test.ts src/lib/workbench/documents/port.test.ts src/lib/workbench/language/language.test.ts src/lib/workbench/language/port.test.ts src/lib/workbench/receipts.test.ts src/lib/workbench/saved-content.test.ts src/lib/workbench/scm/port.test.ts src/lib/workbench/terminal/core-loss.test.ts src/lib/workbench/terminal/session.test.ts src/lib/workbench/threads/port.test.ts src/server/desktop/session.test.ts",
+            "cd terminal && cargo test --workspace"
+          ],
+          "tests": [
+            "runtime.test.ts 'an evicted or unknown observation is unavailable, never the latest'",
+            "runtime.test.ts 'a captured binding does not follow later changes'",
+            "runtime.test.ts 'a moment is the same only in the same domain at the same time'"
+          ],
+          "observed_result": "All cited tests pass (TS 534 pass / 0 fail across 28 files; terminal workspace 2297 pass / 0 fail). They assert the expected behaviour at the simulated-host tier only.",
+          "date": "2026-11-30"
+        }
+      ],
       "exercise": "Resolve a missing historical moment",
       "expected": "the exact resolver reports unavailable without replacing it with current state.",
       "evidence_required": [
@@ -2019,7 +2358,8 @@
         "runtime_profile",
         "fixture",
         "observed_result"
-      ]
+      ],
+      "blocker": "Full acceptance needs: Durable-run missing-moment against the real store."
     },
     {
       "id": "SIM-038",
