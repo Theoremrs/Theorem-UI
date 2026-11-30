@@ -214,6 +214,19 @@
           ],
           "observed_result": "All cited tests pass (TS 534 pass / 0 fail across 28 files; terminal workspace 2297 pass / 0 fail). They assert the expected behaviour at the simulated-host tier only.",
           "date": "2026-11-30"
+        },
+        {
+          "implementation_revision": "2a68a47",
+          "verified_at": "2a68a47",
+          "runtime_profile": "bun test (in-process), linux container",
+          "fixture": "agent/operations.test.ts fake AgentHandle",
+          "commands": [
+            "bun test src/lib/workbench/agent/operations.test.ts"
+          ],
+          "tests": [
+            "an operation the page does not declare is refused and reaches no owner (SDK-007)"
+          ],
+          "observed_result": "36 pass, 0 fail. workbench.write, scm.commit and fs.delete are rejected with \"This page has no operation X.\" and the handle records no act. Browser page operations not run."
         }
       ],
       "exercise": "Attempt an external mutation through a page-local presentation operation.",
