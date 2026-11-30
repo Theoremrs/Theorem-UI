@@ -20,7 +20,13 @@ import { Menu } from '@base-ui/react/menu'
 import { Toolbar } from '@base-ui/react/toolbar'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useParams } from '@tanstack/react-router'
-import { ChevronRight, Folder, FolderPlus, ListPlus } from 'lucide-react'
+import {
+  ChevronRight,
+  Folder,
+  FolderPlus,
+  ListPlus,
+  Upload,
+} from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
 import { ThreadListSearch } from '@/components/assistant-ui/elements/thread-list.aui'
@@ -95,6 +101,8 @@ import type { ObjectClass } from '@/lib/objects/classes'
 import { orderedClasses, useClassPrefs } from '@/lib/objects/prefs'
 import { useClassRegistry } from '@/lib/objects/register'
 import { useOpenPeriodic } from './daily/use-periodic'
+import { EmptyTrashButton } from './history/confirm-removal'
+import { ImportDialog } from './io/import-dialog'
 import { useNotesWorkspace } from './notes-workspace-state'
 
 const row = navRow
@@ -334,66 +342,77 @@ function NewMenu({
   const classes = orderedClasses(registry, prefs.order).filter(
     (cls) => !prefs.hidden.includes(cls.id) && cls.native !== 'page',
   )
+  const [importing, setImporting] = useState(false)
   return (
-    <Menu.Root>
-      <Toolbar.Button
-        render={
-          <Menu.Trigger
-            render={
-              <button
-                type="button"
-                data-new-button=""
-                disabled={pending}
-                className={newButton}
-              />
-            }
-          />
-        }
-      >
-        <Icon.Add className="size-[15px]" />
-        New
-      </Toolbar.Button>
-      <Menu.Portal keepMounted>
-        <Menu.Positioner
-          side="bottom"
-          align="start"
-          sideOffset={4}
-          className="z-50"
+    <>
+      <Menu.Root>
+        <Toolbar.Button
+          render={
+            <Menu.Trigger
+              render={
+                <button
+                  type="button"
+                  data-new-button=""
+                  disabled={pending}
+                  className={newButton}
+                />
+              }
+            />
+          }
         >
-          <ChromeMenuPopup className="min-w-52">
-            <Menu.Item className={menuItem} onClick={onNote}>
-              <Icon.NewNote className="size-4" />
-              Note
-            </Menu.Item>
-            <Menu.Item className={menuItem} onClick={onFolder}>
-              <FolderPlus aria-hidden="true" className="size-4" />
-              Folder
-            </Menu.Item>
-            {classes.length > 0 && (
-              <>
-                <Menu.Separator className="my-1 h-px bg-separator" />
-                <Menu.Group>
-                  <Menu.GroupLabel className="px-2 py-1 text-xs text-ink-faint">
-                    Objects
-                  </Menu.GroupLabel>
-                  {classes.map((cls) => (
-                    <NewObjectItem key={cls.id} cls={cls} />
-                  ))}
-                </Menu.Group>
-              </>
-            )}
-            <Menu.Separator className="my-1 h-px bg-separator" />
-            <Menu.Item
-              className={menuItem}
-              onClick={() => openPane({ kind: 'class', key: 'new' })}
-            >
-              <Icon.Add className="size-4" />
-              Object class
-            </Menu.Item>
-          </ChromeMenuPopup>
-        </Menu.Positioner>
-      </Menu.Portal>
-    </Menu.Root>
+          <Icon.Add className="size-[15px]" />
+          New
+        </Toolbar.Button>
+        <Menu.Portal keepMounted>
+          <Menu.Positioner
+            side="bottom"
+            align="start"
+            sideOffset={4}
+            className="z-50"
+          >
+            <ChromeMenuPopup className="min-w-52">
+              <Menu.Item className={menuItem} onClick={onNote}>
+                <Icon.NewNote className="size-4" />
+                Note
+              </Menu.Item>
+              <Menu.Item className={menuItem} onClick={onFolder}>
+                <FolderPlus aria-hidden="true" className="size-4" />
+                Folder
+              </Menu.Item>
+              {classes.length > 0 && (
+                <>
+                  <Menu.Separator className="my-1 h-px bg-separator" />
+                  <Menu.Group>
+                    <Menu.GroupLabel className="px-2 py-1 text-xs text-ink-faint">
+                      Objects
+                    </Menu.GroupLabel>
+                    {classes.map((cls) => (
+                      <NewObjectItem key={cls.id} cls={cls} />
+                    ))}
+                  </Menu.Group>
+                </>
+              )}
+              <Menu.Separator className="my-1 h-px bg-separator" />
+              <Menu.Item
+                className={menuItem}
+                onClick={() => openPane({ kind: 'class', key: 'new' })}
+              >
+                <Icon.Add className="size-4" />
+                Object class
+              </Menu.Item>
+              <Menu.Item
+                className={menuItem}
+                onClick={() => setImporting(true)}
+              >
+                <Upload aria-hidden="true" className="size-4" />
+                Import
+              </Menu.Item>
+            </ChromeMenuPopup>
+          </Menu.Positioner>
+        </Menu.Portal>
+      </Menu.Root>
+      <ImportDialog open={importing} onOpenChange={setImporting} />
+    </>
   )
 }
 
@@ -1250,6 +1269,12 @@ function NoteList({
           <NoteRow key={entry.documentId} entry={entry} />
         ))}
       </ul>
+      {/* The confirmation names the count, so it shows only when the whole Trash is listed. */}
+      {shelf === 'trash' && !query.trim() && !library.hasNextPage && (
+        <div className="mt-2 px-1">
+          <EmptyTrashButton count={library.data.length} />
+        </div>
+      )}
       {library.hasNextPage && (
         <Button
           variant="ghost"
