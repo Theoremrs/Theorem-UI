@@ -39,6 +39,7 @@ import { useClassRegistry } from '@/lib/objects/register'
 import { operationsOf } from '@/lib/objects/operations'
 import { cn } from '@/lib/utils'
 import { useNoteFacts } from '@/components/notes/commands/note-stats'
+import { NoteHistory } from '@/components/notes/history/note-history'
 import { ClassIcon } from './class-icon'
 import { openPane, useOpenObject } from './object-actions'
 import { ObjectActions, OperationReceipts } from './object-operations'
@@ -664,19 +665,19 @@ function History({ entry }: { entry: ObjectEntry }) {
   const { recordId, changes, me } = useRecordHistory(entry)
   if (!recordId)
     return (
-      <dl className="flex flex-col">
-        <Prop label="Revision">
-          {entry.documentId ? 'Saved in Documents' : '-'}
-        </Prop>
-        {(entry.actors ?? []).map((actor, index) => (
-          <Prop
-            key={`${actor.actorId}:${index}`}
-            label={actorName(actor.actorId)}
-          >
-            {actor.originSurface}
-          </Prop>
-        ))}
-      </dl>
+      <>
+        {entry.documentId && <NoteHistory documentId={entry.documentId} />}
+        <dl className="flex flex-col">
+          {(entry.actors ?? []).map((actor, index) => (
+            <Prop
+              key={`${actor.actorId}:${index}`}
+              label={actorName(actor.actorId)}
+            >
+              {actor.originSurface}
+            </Prop>
+          ))}
+        </dl>
+      </>
     )
   if (changes.isPending)
     return <p className="px-2 text-sm text-ink-faint">Loading…</p>
