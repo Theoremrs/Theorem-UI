@@ -33,13 +33,21 @@ export async function recoverPendingSend(
   threadId: string,
   text?: string,
   abortSignal?: AbortSignal,
+  verifyOwner = false,
 ) {
   theorem()
   if (!sendRecovery?.has(threadId)) return undefined
+  const owner = sendRecovery.pendingOwner(threadId)
+  if (verifyOwner && !owner) {
+    throw new Error('The owner of this saved send could not be verified.')
+  }
   const session = await theorem().session.bootstrap(
     {},
     { abortSignal, timeoutInSeconds: 30, maxRetries: 0 },
   )
+  if (owner && (session.tenantId !== owner.tenantId || session.principalId !== owner.principalId)) {
+    throw new Error('The signed-in account for this saved send has changed.')
+  }
   return sendRecovery.resume(
     threadId,
     window.location.origin,
@@ -59,6 +67,16 @@ export function pendingSendKey(threadId: string) {
 export function pendingSendText(threadId: string) {
   theorem()
   return sendRecovery?.pendingText(threadId)
+}
+
+export function pendingSendHasOwner(threadId: string) {
+  theorem()
+  return sendRecovery?.pendingOwner(threadId) !== undefined
+}
+
+export function pendingSendResponseStyle(threadId: string) {
+  theorem()
+  return sendRecovery?.pendingResponseStyle(threadId)
 }
 
 /** Keeps a refused send's text under its thread until that chat can take it. */
@@ -253,7 +271,7 @@ export function describeError(
     } else if (body?.code === 'chat_run_start_pending') {
       message = modelCannotStart(body)
         ? 'Your message was saved, but its model could not start. Fix the model or pick another, then send it again.'
-        : 'Your message was saved, but its response could not start. Reload this conversation to resume it.'
+        : 'Your message was saved, but its response could not start.'
       if (detail) message += ` ${detail}`
     }
     if (!message) {

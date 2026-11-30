@@ -29,7 +29,7 @@ test('a partial send says the message was saved and preserves its cause', () => 
       }),
     ),
   ).toBe(
-    'Your message was saved, but its response could not start. Reload this conversation to resume it. The model service is unavailable.',
+    'Your message was saved, but its response could not start. The model service is unavailable.',
   )
 })
 

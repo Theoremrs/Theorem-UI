@@ -17,7 +17,14 @@ const MODEL_SETUP_FAILURES = new Set([
  * say nothing about the send itself.
  */
 const NO_VERDICT = new Set([401, 403, 408, 425, 429])
-type PendingSend = { body: string; key: string; revision: string }
+type SendOwner = { tenantId: string; principalId: string }
+type PendingSend = {
+  body: string
+  key: string
+  revision: string
+  originalBody?: string
+  owner?: SendOwner
+}
 type Answer = {
   code?: string
   detail?: string
@@ -110,6 +117,12 @@ export function modelCannotStart(
   )
 }
 
+/** A model problem that would recur if this turn were replayed unchanged. */
+export function isModelSetupFailure(problem: { code?: unknown; detail?: unknown } | undefined) {
+  return (typeof problem?.code === 'string' && MODEL_SETUP_FAILURES.has(problem.code)) ||
+    modelCannotStart(problem)
+}
+
 /**
  * Whether Theorem's answer settles a send, so it is not replayed. Unknown outcomes
  * stay replayable. A first send's refusal cannot have gone in; a replay's can only
@@ -121,8 +134,7 @@ function settles(
   replay: boolean,
 ) {
   if (response.ok) return typeof answer?.run?.runId === 'string'
-  if (MODEL_SETUP_FAILURES.has(answer?.code ?? '') || modelCannotStart(answer))
-    return true
+  if (isModelSetupFailure(answer)) return true
   if (response.status < 400 || response.status >= 500) return false
   if (answer?.code === 'chat_run_start_pending') return false
   return (
@@ -143,28 +155,62 @@ export function createSendRecovery(
     const value = storage.getItem(slot(threadId))
     return value ? (JSON.parse(value) as PendingSend) : undefined
   }
+  // Map a live CSRF token to the principal that obtained it. Only the owner,
+  // never the token, travels with a pending send in session storage.
+  const owners = new Map<string, SendOwner>()
+  const rememberOwner = async (response: Response) => {
+    if (!response.ok) return
+    const session = await response.clone().json().catch(() => undefined)
+    if (typeof session?.csrfToken !== 'string' || !session.csrfToken ||
+        typeof session.tenantId !== 'string' || !session.tenantId ||
+        typeof session.principalId !== 'string' || !session.principalId) return
+    owners.delete(session.csrfToken)
+    owners.set(session.csrfToken, { tenantId: session.tenantId, principalId: session.principalId })
+    const oldest = owners.keys().next().value
+    if (owners.size > 32 && oldest !== undefined) owners.delete(oldest)
+  }
   const trackedFetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(input, init)
     const path = new URL(request.url).pathname
+    if (request.method === 'GET' && path === '/api/chat/v1/bootstrap') {
+      const response = await transport(request)
+      await rememberOwner(response)
+      return response
+    }
     const match = /^\/api\/chat\/v1\/threads\/([^/]+)\/messages$/.exec(path)
     if (request.method !== 'POST' || !match?.[1]) return transport(request)
     const body = await request.clone().text()
     const payload = JSON.parse(body) as TurnPayload
     if ('role' in payload) return transport(request)
     const threadId = decodeURIComponent(match[1])
+    const owner = owners.get(request.headers.get('X-CSRF-Token') ?? '')
     const pending = {
       body,
       key: request.headers.get('Idempotency-Key') ?? '',
       revision: request.headers.get('If-Match') ?? '',
+      owner,
     }
     const existing = read(threadId)
-    if (existing && (existing.key !== pending.key || existing.body !== body)) {
+    if (existing?.owner && (
+      owner?.tenantId !== existing.owner.tenantId || owner.principalId !== existing.owner.principalId
+    )) {
+      throw new Error('The signed-in account for this saved send has changed.')
+    }
+    if (existing && (
+      existing.key !== pending.key ||
+      existing.revision !== pending.revision ||
+      (existing.body !== body && existing.originalBody !== body)
+    )) {
       throw new Error(
         'A previous message is awaiting recovery. Reload this conversation to resume it.',
       )
     }
-    storage.setItem(slot(threadId), JSON.stringify(pending))
-    let response = await transport(request)
+    storage.setItem(slot(threadId), JSON.stringify(existing ?? pending))
+    // The SDK can retry its original request after the compatibility rewrite.
+    // Keep the already-selected wire body paired with this idempotency key.
+    let response = await transport(
+      existing && existing.body !== body ? new Request(request, { body: existing.body }) : request,
+    )
     let answer = await turnAnswer(response)
     const retryBody =
       !existing && response.status === 422
@@ -175,7 +221,7 @@ export function createSendRecovery(
       // Persist the exact retry body before it can be accepted under this key.
       storage.setItem(
         slot(threadId),
-        JSON.stringify({ ...pending, body: retryBody }),
+        JSON.stringify({ ...pending, body: retryBody, originalBody: body }),
       )
       response = await transport(new Request(request, { body: retryBody }))
       answer = await turnAnswer(response)
@@ -205,7 +251,7 @@ export function createSendRecovery(
         {
           method: 'POST',
           signal: AbortSignal.any([
-            AbortSignal.timeout(600_000),
+            AbortSignal.timeout(30_000),
             ...(abortSignal ? [abortSignal] : []),
           ]),
           credentials: 'same-origin',
@@ -239,6 +285,15 @@ export function createSendRecovery(
     /** The idempotency key of the send saved for this thread. */
     pendingKey(threadId: string) {
       return read(threadId)?.key
+    },
+    pendingOwner(threadId: string) {
+      return read(threadId)?.owner
+    },
+    pendingResponseStyle(threadId: string) {
+      const pending = read(threadId)
+      if (!pending) return
+      const { responseStyle } = JSON.parse(pending.body) as { responseStyle?: unknown }
+      return typeof responseStyle === 'string' ? responseStyle : undefined
     },
     /** The text of the send saved for this thread, once that write has happened. */
     pendingText(threadId: string) {
