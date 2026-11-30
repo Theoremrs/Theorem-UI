@@ -25,6 +25,7 @@ import {
 import { useUpdateRecord } from '@/components/records/queries'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { FilledByMark } from '@/components/notes/ai/agent-fills'
 import { describeError } from '@/lib/theorem/client'
 import type { Note } from '@/lib/theorem/notes'
 import { useCollections } from '@/lib/objects/collections'
@@ -334,7 +335,7 @@ export function RecordProperties({
               <dt className="w-24 shrink-0 truncate text-ink-muted">
                 {field.label}
               </dt>
-              <dd className="min-w-0 flex-1">
+              <dd className="flex min-w-0 flex-1 items-center">
                 <button
                   type="button"
                   disabled={!editable}
@@ -352,6 +353,7 @@ export function RecordProperties({
                     onToggle={(value) => commit(field, value)}
                   />
                 </button>
+                <FilledByMark recordId={entry.record.id} field={field} />
                 {editing?.key === field.key && (
                   <FieldEditorPopover
                     anchor={editing.anchor}

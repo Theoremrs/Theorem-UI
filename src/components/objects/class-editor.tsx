@@ -40,6 +40,7 @@ import type { OperationBinding } from '@/lib/objects/operations'
 import { useClassRegistry } from '@/lib/objects/register'
 import { cn } from '@/lib/utils'
 import { CLASS_ICONS, ClassGlyph, ClassIcon, TONE_TILE } from './class-icon'
+import { AgentFillsControl } from '@/components/notes/ai/agent-fills'
 import { ClassMigration } from './class-migration'
 import { OperationsEditor } from './class-operations-editor'
 import { openPane } from './object-actions'
@@ -550,6 +551,16 @@ export function ClassEditor({
                               />
                               Hidden
                             </label>
+                            <AgentFillsControl
+                              field={f}
+                              onChange={(next) =>
+                                set({
+                                  fields: draft.fields.map((d) =>
+                                    d.key === f.key ? next : d,
+                                  ),
+                                })
+                              }
+                            />
                             <IconButton
                               label={`Move ${f.label} up`}
                               disabled={index === 0}
