@@ -56,29 +56,40 @@ import { noteHolding, noteShape, starterFor } from '@/lib/theorem/note-kinds'
 import { createNote, noteKey, primeNote } from '@/lib/theorem/notes'
 import type { Note } from '@/lib/theorem/notes'
 import {
+  connectOp,
+  createFrameOp,
+  disconnectOp,
+  labelEdgeOp,
+  moveCardOp,
+  moveFrameOp,
+  placeCardOp,
+  removeCardsOp,
+  removeFramesOp,
+  resizeFrameOp,
+  restyleEdgeOp,
+} from '@/lib/theorem/canvas-ops'
+import {
   createChildSpace,
   editSpace,
   isNotePlacement,
-  movePlacement,
-  moveGroup,
+  onMintedId,
   projectSeed,
-  removeConnections,
-  removeGroups,
-  removePlacements,
   renameSpace,
-  resizeGroup,
   setPlacementGroup,
   settleSpace,
   spaceKey,
-  upsertConnection,
-  upsertGroup,
-  upsertPlacement,
   useSpaceRecord,
   useSpaceStatus,
   userAuthorship,
 } from '@/lib/theorem/spaces'
 import type { SpaceSeed } from '@/lib/theorem/spaces'
+import { colorOf } from './canvas-colors'
 import { useCanvasView } from './canvas-view'
+import { EdgeEditor } from './edge-editor'
+import {
+  installJsonCanvasActions,
+  JsonCanvasButtons,
+} from './json-canvas-actions'
 import { ExportToFolder } from './export-to-folder'
 import { GroupNodeView } from './group-node'
 import type { GroupNode } from './group-node'
@@ -89,6 +100,9 @@ import type { NoteNode } from './note-node'
 import { FALLBACK_CANVAS_TITLE, SpaceNodeView } from './space-node'
 import type { SpaceNode } from './space-node'
 import { EDIT_ZOOM } from './zoom'
+
+// Board actions in the right-click menu, as Notes installs Export as Markdown.
+installJsonCanvasActions()
 
 type CanvasNode = NoteNode | SpaceNode | GroupNode
 type Point = { x: number; y: number }
@@ -168,14 +182,16 @@ function nodesFrom(space: Theorem.Space): CanvasNode[] {
   ]
 }
 
-const ARROW = {
+const arrow = (color: string | undefined) => ({
   type: MarkerType.ArrowClosed,
   width: 11,
   height: 11,
-  color: 'var(--ink-faint)',
-}
+  color: colorOf(color) ?? 'var(--ink-faint)',
+})
 
+// JSON Canvas draws an arrow at an edge's target unless it says otherwise.
 function toEdge(connection: Theorem.SpaceConnection): Edge {
+  const stroke = colorOf(connection.color)
   return {
     id: connection.id,
     source: connection.from,
@@ -183,8 +199,12 @@ function toEdge(connection: Theorem.SpaceConnection): Edge {
     sourceHandle: connection.from_side,
     targetHandle: connection.to_side,
     label: connection.label,
-    markerEnd: connection.to_end === 'arrow' ? ARROW : undefined,
-    markerStart: connection.from_end === 'arrow' ? ARROW : undefined,
+    style: stroke ? { stroke } : undefined,
+    labelStyle: stroke ? { fill: stroke } : undefined,
+    markerEnd:
+      connection.to_end !== 'none' ? arrow(connection.color) : undefined,
+    markerStart:
+      connection.from_end === 'arrow' ? arrow(connection.color) : undefined,
   }
 }
 
@@ -295,6 +315,12 @@ function Surface({ seed, rootTitle }: { seed: SpaceSeed; rootTitle: string }) {
   const arriving = useCanvasView((s) => s.arriving)
   const wrapper = useRef<HTMLDivElement>(null)
   const [problem, setProblem] = useState<string>()
+  const notice = useCanvasView((s) => s.notice)
+  useEffect(() => {
+    useCanvasView.setState({ spaceId, title: space?.title })
+    return () =>
+      useCanvasView.setState({ spaceId: undefined, title: undefined })
+  }, [spaceId, space?.title])
 
   const placements = useMemo(
     () => (space?.placements ?? []).filter(isNotePlacement),
@@ -304,6 +330,26 @@ function Surface({ seed, rootTitle }: { seed: SpaceSeed; rootTitle: string }) {
   const [selectedEdges, setSelectedEdges] = useState<ReadonlySet<string>>(
     () => new Set(),
   )
+  // The authority mints each new card's and edge's id; the ones this tab chose
+  // are kept, so a card keeps its selection and its caret across the swap.
+  const [minted] = useState(() => new Map<string, string>())
+  useEffect(
+    () =>
+      onMintedId((chosen, real) => {
+        minted.set(real, chosen)
+        const view = useCanvasView.getState()
+        useCanvasView.setState({
+          arriving: view.arriving === chosen ? real : view.arriving,
+          editing: view.editing === chosen ? real : view.editing,
+        })
+        setSelectedEdges((now) =>
+          now.has(chosen)
+            ? new Set([...now].map((e) => (e === chosen ? real : e)))
+            : now,
+        )
+      }),
+    [],
+  )
   const edges = useMemo(
     () =>
       (space?.connections ?? []).map((c) => ({
@@ -312,6 +358,11 @@ function Surface({ seed, rootTitle }: { seed: SpaceSeed; rootTitle: string }) {
       })),
     [space, selectedEdges],
   )
+
+  const selectedConnection =
+    selectedEdges.size === 1
+      ? space?.connections?.find((c) => selectedEdges.has(c.id))
+      : undefined
 
   // React Flow owns the nodes between Space edits: selection, drags, resizes.
   // A Space edit rebuilds them during render, keeping the selection and any
@@ -326,7 +377,8 @@ function Surface({ seed, rootTitle }: { seed: SpaceSeed; rootTitle: string }) {
       : undefined
     setNodes(
       nodesFrom(space).map((node): CanvasNode => {
-        const now = current.get(node.id)
+        const now =
+          current.get(node.id) ?? current.get(minted.get(node.id) ?? '')
         const selected = arrived ? node.id === arrived : !!now?.selected
         return now?.dragging || now?.resizing
           ? {
@@ -398,7 +450,7 @@ function Surface({ seed, rootTitle }: { seed: SpaceSeed; rootTitle: string }) {
     if (!width || !height) return
     if (node.type === 'frame') {
       const rect = { ...at, w: width, h: height }
-      edit(gesture === 'drag' ? moveGroup(id, rect) : resizeGroup(id, rect))
+      edit(gesture === 'drag' ? moveFrameOp(id, rect) : resizeFrameOp(id, rect))
       return
     }
     const frame = node.parentId
@@ -406,7 +458,7 @@ function Surface({ seed, rootTitle }: { seed: SpaceSeed; rootTitle: string }) {
       : undefined
     const x = at.x + (frame?.x ?? 0)
     const y = at.y + (frame?.y ?? 0)
-    edit(movePlacement(id, { x, y, w: width, h: height }))
+    edit(moveCardOp(id, { x, y, w: width, h: height }))
     if (gesture !== 'drag') return
     // Where a card's middle lands decides which group it is in.
     const into = flow
@@ -436,8 +488,8 @@ function Surface({ seed, rootTitle }: { seed: SpaceSeed; rootTitle: string }) {
         finishGesture(change.id, 'resize', undefined, change.dimensions)
     }
     // Deleting a card removes its placement; the note itself stays in Theorem.
-    if (removed.size) edit(removePlacements(removed))
-    if (removedGroups.size) edit(removeGroups(removedGroups))
+    if (removed.size) edit(removeCardsOp(removed))
+    if (removedGroups.size) edit(removeFramesOp(removedGroups))
   }
 
   const onEdgesChange = (changes: EdgeChange[]) => {
@@ -452,7 +504,7 @@ function Surface({ seed, rootTitle }: { seed: SpaceSeed; rootTitle: string }) {
     const removed = new Set(
       changes.flatMap((c) => (c.type === 'remove' ? [c.id] : [])),
     )
-    if (removed.size) edit(removeConnections(removed))
+    if (removed.size) edit(disconnectOp(removed))
   }
 
   const onConnect: OnConnect = ({
@@ -463,7 +515,7 @@ function Surface({ seed, rootTitle }: { seed: SpaceSeed; rootTitle: string }) {
   }) => {
     if (source === target) return
     edit(
-      upsertConnection({
+      connectOp({
         id: `c:${crypto.randomUUID()}`,
         from: source,
         to: target,
@@ -507,7 +559,7 @@ function Surface({ seed, rootTitle }: { seed: SpaceSeed; rootTitle: string }) {
     const id = `p:${crypto.randomUUID()}`
     useCanvasView.setState({ arriving: id, editing: type ? id : undefined })
     edit(
-      upsertPlacement({
+      placeCardOp({
         target: 'object',
         id,
         rect: { ...at, ...size },
@@ -558,7 +610,7 @@ function Surface({ seed, rootTitle }: { seed: SpaceSeed; rootTitle: string }) {
       const id = `p:${crypto.randomUUID()}`
       useCanvasView.setState({ arriving: id })
       edit(
-        upsertPlacement({
+        placeCardOp({
           target: 'space',
           id,
           rect: { ...openSpot(SIZES.canvas), ...SIZES.canvas },
@@ -578,7 +630,7 @@ function Surface({ seed, rootTitle }: { seed: SpaceSeed; rootTitle: string }) {
     const members = nodes.filter((n) => n.selected && n.type !== 'frame')
     if (!members.length) {
       edit(
-        upsertGroup({
+        createFrameOp({
           id,
           rect: { ...openSpot(SIZES.group), ...SIZES.group },
         }),
@@ -587,7 +639,7 @@ function Surface({ seed, rootTitle }: { seed: SpaceSeed; rootTitle: string }) {
     }
     const box = flow.getNodesBounds(members.map((n) => n.id))
     edit(
-      upsertGroup({
+      createFrameOp({
         id,
         rect: {
           x: box.x - GROUP_PADDING,
@@ -888,7 +940,24 @@ function Surface({ seed, rootTitle }: { seed: SpaceSeed; rootTitle: string }) {
             }}
           />
           <ExportToFolder title={space.title} space={space} />
+          <JsonCanvasButtons
+            spaceId={spaceId}
+            title={space.title}
+            onError={(message) => useCanvasView.setState({ notice: message })}
+          />
         </Panel>
+        {selectedConnection && (
+          <Panel position="top-left">
+            <EdgeEditor
+              connection={selectedConnection}
+              onStyle={(next) => edit(restyleEdgeOp(next))}
+              onLabel={(label) => edit(labelEdgeOp(selectedConnection, label))}
+              onDisconnect={() =>
+                edit(disconnectOp(new Set([selectedConnection.id])))
+              }
+            />
+          </Panel>
+        )}
         <Panel
           position="top-right"
           className="flex flex-col items-end gap-1 text-xs"
@@ -899,8 +968,10 @@ function Surface({ seed, rootTitle }: { seed: SpaceSeed; rootTitle: string }) {
               Uploading {pickers.uploading}…
             </span>
           )}
-          {(pickers.error ?? problem) && (
-            <span className="text-error-ink">{pickers.error ?? problem}</span>
+          {(pickers.error ?? problem ?? notice) && (
+            <span className="text-error-ink">
+              {pickers.error ?? problem ?? notice}
+            </span>
           )}
         </Panel>
         <Panel

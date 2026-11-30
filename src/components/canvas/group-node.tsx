@@ -7,7 +7,8 @@ import { Input } from '@/components/coss/input'
 import { Icon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import type { Theorem } from '@/lib/theorem/client'
-import { editSpace, removeGroups, upsertGroup } from '@/lib/theorem/spaces'
+import { editFrameOp, removeFramesOp } from '@/lib/theorem/canvas-ops'
+import { editSpace } from '@/lib/theorem/spaces'
 
 export type GroupNodeData = { spaceId: string; group: Theorem.SpaceGroup }
 export type GroupNode = Node<GroupNodeData, 'frame'>
@@ -26,7 +27,7 @@ export function GroupNodeView({ data, selected }: NodeProps<GroupNode>) {
       editSpace(
         queryClient,
         spaceId,
-        upsertGroup({ ...group, label: label || undefined }),
+        editFrameOp({ ...group, label: label || undefined }),
       )
   }
   return (
@@ -61,7 +62,7 @@ export function GroupNodeView({ data, selected }: NodeProps<GroupNode>) {
           title="Ungroup"
           className="nodrag opacity-0 transition-opacity hover:opacity-100 focus-visible:opacity-100 [.react-flow__node:hover_&]:opacity-100"
           onClick={() =>
-            editSpace(queryClient, spaceId, removeGroups(new Set([group.id])))
+            editSpace(queryClient, spaceId, removeFramesOp(new Set([group.id])))
           }
         >
           <Icon.Close className="size-3.5" />

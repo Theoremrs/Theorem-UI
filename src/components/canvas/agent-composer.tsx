@@ -31,11 +31,10 @@ import {
   editSpace,
   spaceIdFor,
   spaceKey,
-  upsertConnection,
-  upsertPlacement,
   userAuthorship,
 } from '@/lib/theorem/spaces'
-import type { SpaceEdit } from '@/lib/theorem/spaces'
+import type { Op } from '@/lib/theorem/spaces'
+import { connectOp, placeCardOp } from '@/lib/theorem/canvas-ops'
 import { useCanvasView } from './canvas-view'
 import { useComposer } from './composer-state'
 import type { ComposerRequest } from './composer-state'
@@ -273,8 +272,8 @@ function ComposerBody({
         spaceKey(spaceId),
       )
       const placementId = `p:${crypto.randomUUID()}`
-      const edits: SpaceEdit[] = [
-        upsertPlacement({
+      const edits: Op[] = [
+        placeCardOp({
           target: 'object',
           id: placementId,
           rect: resultRect(record?.space, request),
@@ -284,7 +283,7 @@ function ComposerBody({
         ...[...new Set(sources.map((s) => s.placementId))]
           .filter((id): id is string => !!id)
           .map((from) =>
-            upsertConnection({
+            connectOp({
               id: `c:${crypto.randomUUID()}`,
               from,
               to: placementId,
