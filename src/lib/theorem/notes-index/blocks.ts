@@ -1,33 +1,21 @@
-// SOURCING: @theoremharness/sdk's documents client (get with its snapshot blocks, transact for Loro updates under If-Match), theoremJson for the routes the vendored SDK has no client for (block and section reads, the several-document transaction, Files search with block hits), loro-crdt through lib/theorem/note-blocks and note-canonical for the block edits, @tanstack/react-query for the note cache the editors share (lib/theorem/notes). Hand-rolled: nothing upstream models writing one slice of a document through its own transaction.
+// SOURCING: @theoremharness/sdk's documents client (get with its snapshot blocks), theoremJson for the routes the vendored SDK has no client for yet (block and section reads, the several-document transaction, Files search with block hits), lib/theorem/note-blocks (splitBlocks, the Markdown a note's blocks are written in) and lib/theorem/notes (saveNote, the Files write every note body is saved through), @tanstack/react-query for the note cache the editors share. Hand-rolled: nothing upstream models writing one slice of a Markdown document.
 //
 // What the block features ask of Theorem, one typed function per route (the
 // contract's "Block reads and block-scoped writes"), and the writes that
-// change a note's blocks without a whole-note save: marking a block as
+// change a note's blocks without a whole-note editor: marking a block as
 // referenced, editing a slice from an embed, and moving blocks between notes.
-import type { QueryClient } from '@tanstack/react-query'
-import { LoroDoc } from 'loro-crdt/base64'
-import { hasStatus, mutate, theorem } from '../client'
+// Theorem owns the block tree; each of these writes Markdown.
+import { QueryClient } from '@tanstack/react-query'
+import { theorem } from '../client'
 import type { Theorem } from '../client'
-import {
-  convertNote,
-  contentDigest,
-  encodeNote,
-  isBlockNote,
-} from '../note-canonical'
-import {
-  joinPieces,
-  markReferenced,
-  projectBlocks,
-  readBlocks,
-  reviseBlocks,
-  splitBlocks,
-} from '../note-blocks'
-import type { Block, Piece } from '../note-blocks'
+import { joinPieces, mintBlockId, splitBlocks } from '../note-blocks'
+import type { Piece } from '../note-blocks'
 import {
   fetchNote,
+  hashOf,
   noteKey,
   noteLibraryKey,
-  revise,
+  saveNote,
   settleNote,
   titleOf,
 } from '../notes'
@@ -38,8 +26,6 @@ const SCHEMA = 'theorem-document/2'
 const FILES_SCHEMA = 'theorem-files/1'
 const DOCS = '/api/documents/v2'
 
-const toBase64 = (bytes: Uint8Array) =>
-  btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(''))
 const asRaw = (value: unknown): Record<string, unknown> =>
   typeof value === 'object' && value !== null
     ? (value as Record<string, unknown>)
@@ -196,78 +182,12 @@ export async function searchBlocks(
   })
 }
 
-// ---- The note cache ----------------------------------------------------------------
-
-/** Puts a revision this client just wrote into the shared note, unless text is waiting to be saved. */
-function adopt(
-  queryClient: QueryClient | undefined,
-  documentId: string,
-  next: {
-    canonical: Uint8Array
-    revision: Theorem.DocumentRevision
-    markdown: string
-    title?: string
-  },
-) {
-  queryClient?.setQueryData<Note>(noteKey(documentId), (current) => {
-    if (!current) return current
-    const dirty = current.markdown !== current.savedMarkdown
-    return {
-      ...current,
-      canonical: next.canonical,
-      revision: next.revision,
-      title: next.title ?? current.title,
-      savedMarkdown: dirty ? current.savedMarkdown : next.markdown,
-      markdown: dirty ? current.markdown : next.markdown,
-    }
-  })
-  void queryClient?.invalidateQueries({ queryKey: noteLibraryKey })
-}
-
-// ---- NP-MODEL-01: the first open ---------------------------------------------------
-
-/**
- * A legacy note, opened for the first time, becomes blocks: an ordinary
- * revise, refused by If-Match when another tab got there first, in which
- * case that tab's blocks are read. The note's text is not touched.
- */
-export async function convertOnOpen(queryClient: QueryClient, note: Note) {
-  if (!note.editable || !note.canonical || isBlockNote(note.canonical)) return
-  if (note.markdown !== note.savedMarkdown) return
-  const blocks = convertNote(note.canonical)
-  if (!blocks) return
-  try {
-    const summary = await revise(
-      note.documentId,
-      note.revision,
-      blocks,
-      note.markdown,
-    )
-    adopt(queryClient, note.documentId, {
-      canonical: blocks,
-      revision: summary.revision,
-      markdown: note.markdown,
-    })
-  } catch (error) {
-    if (!hasStatus(error, 409, 412)) throw error
-    const remote = await fetchNote(note.documentId)
-    queryClient.setQueryData(noteKey(note.documentId), remote)
-  }
-}
-
-/** The note as blocks: a legacy note is converted first, so a Loro update made against its blocks applies to what the server holds. */
-async function asBlockNote(queryClient: QueryClient, note: Note) {
-  if (!note.canonical || isBlockNote(note.canonical)) return note
-  await convertOnOpen(queryClient, note)
-  return fetchNote(note.documentId)
-}
-
 // ---- NP-BLOCK-01: a block that is linked to --------------------------------------
 
 /** How to find a block in the note it is in: its id when known, else its text. */
 export type BlockMatch = { id?: string; text: string }
 
-function findBlock(blocks: readonly Block[], match: BlockMatch) {
+function findBlock(blocks: readonly Piece[], match: BlockMatch) {
   const wanted = match.text.trim()
   return (
     (match.id ? blocks.find((block) => block.id === match.id) : undefined) ??
@@ -276,48 +196,36 @@ function findBlock(blocks: readonly Block[], match: BlockMatch) {
   )
 }
 
+/** Blocks whose last line cannot take a trailing `^id`: code, an embed, front matter. */
+const NO_ID = new Set(['code', 'embed', 'html'])
+
 /**
- * Gives a block the `^id` a link to it names: the note is converted if it is
- * not blocks yet, and only that block gains `ref`, through a revision of the
- * note. Returns the id.
+ * Gives a block the `^id` a link to it names, as Obsidian does: ` ^id` goes
+ * at the end of the block's last line through an ordinary save of the note.
+ * A block that already ends with one gives it back, so the note is written
+ * once. Returns the id.
  */
 export async function referenceBlock(
   queryClient: QueryClient | undefined,
   documentId: string,
   match: BlockMatch,
 ): Promise<string> {
-  if (queryClient) await settleNote(queryClient, documentId)
-  for (let attempt = 0; ; attempt++) {
-    const note = await fetchNote(documentId)
-    if (!note.editable || !note.canonical)
-      throw new Error('That note cannot take a block link.')
-    const canonical = isBlockNote(note.canonical)
-      ? note.canonical
-      : convertNote(note.canonical)!
-    const doc = LoroDoc.fromSnapshot(canonical)
-    const block = findBlock(readBlocks(doc), match)
+  let id: string | undefined
+  await saveNote(queryClient ?? new QueryClient(), documentId, (markdown) => {
+    const blocks = splitBlocks(markdown)
+    const block = findBlock(blocks, match)
     if (!block) throw new Error('That block is no longer in the note.')
-    if (block.ref && canonical === note.canonical) return block.id
-    markReferenced(doc, block.id)
-    doc.commit()
-    const next = doc.export({ mode: 'snapshot' })
-    try {
-      const summary = await revise(
-        documentId,
-        note.revision,
-        next,
-        projectBlocks(doc),
-      )
-      adopt(queryClient, documentId, {
-        canonical: next,
-        revision: summary.revision,
-        markdown: projectBlocks(doc),
-      })
-      return block.id
-    } catch (error) {
-      if (!hasStatus(error, 409, 412) || attempt > 1) throw error
+    if (block.id) {
+      id = block.id
+      return markdown
     }
-  }
+    if (NO_ID.has(block.kind))
+      throw new Error('That block cannot take a block link.')
+    id = mintBlockId(new Set(blocks.flatMap((b) => (b.id ? [b.id] : []))))
+    const at = block.start! + block.md.length
+    return `${markdown.slice(0, at)} ^${id}${markdown.slice(at)}`
+  })
+  return id!
 }
 
 // ---- NP-BLOCK-02: editing a slice in place -----------------------------------------
@@ -328,70 +236,47 @@ const edits = new Map<
 >()
 const SLICE_DELAY_MS = 600
 
-/**
- * Writes the text an embed's editor holds for `blocks` into their note, as
- * Loro updates through `transact` under the note's own revision. A stale
- * revision is read again and the same blocks are edited on the newer one.
- */
+/** The blocks an embed shows: each with the id Theorem gave it and the text it read. */
 export type Scope = ReadonlyArray<{ id: string; text: string }>
 
-/** The ids of this document's own blocks that the embed's blocks are: by id, else by their text. */
-function scopeIds(doc: LoroDoc, scope: Scope) {
-  const own = readBlocks(doc)
-  return scope.flatMap(({ id, text: wanted }) => {
-    const found =
-      own.find((block) => block.id === id) ??
-      own.find((block) => block.md.trim() === wanted.trim())
-    return found ? [found.id] : []
-  })
+/**
+ * The note's Markdown with the embed's blocks replaced by `slice`. A block of
+ * this note is the embed's block by its `^id`, else by its text. Undefined
+ * when none is found.
+ */
+function replaceSlice(markdown: string, scope: Scope, slice: string) {
+  const found = splitBlocks(markdown).filter((block) =>
+    scope.some(
+      (own) =>
+        block.id === own.id ||
+        block.md.trim() === own.text.trim() ||
+        (block.id && `${block.md} ^${block.id}` === own.text.trim()),
+    ),
+  )
+  const first = found[0]
+  const last = found.at(-1)
+  return first && last
+    ? `${markdown.slice(0, first.start)}${slice.trim()}${markdown.slice(last.end)}`
+    : undefined
 }
 
+/**
+ * Writes the text an embed's editor holds for `scope` into its note: the
+ * note's whole Markdown with only that slice changed, saved through Files
+ * under the note's own base hash, so Theorem's merge keeps edits made
+ * elsewhere in the note.
+ */
 async function writeSlice(
   queryClient: QueryClient,
   documentId: string,
   scope: Scope,
   markdown: string,
 ) {
-  await settleNote(queryClient, documentId)
-  for (let attempt = 0; ; attempt++) {
-    const note =
-      attempt === 0
-        ? (queryClient.getQueryData<Note>(noteKey(documentId)) ??
-          (await fetchNote(documentId)))
-        : await fetchNote(documentId)
-    if (!note.canonical || !note.editable) return
-    const base = isBlockNote(note.canonical)
-      ? note.canonical
-      : (convertNote(note.canonical) ?? note.canonical)
-    const doc = LoroDoc.fromSnapshot(base)
-    const before = doc.version()
-    reviseBlocks(doc, markdown, scopeIds(doc, scope))
-    doc.commit()
-    const updates = doc.export({ mode: 'update', from: before })
-    try {
-      const receipt = await mutate((headers) =>
-        theorem().documents.transact({
-          ...headers,
-          'If-Match': String(note.revision.position),
-          documentIdPath: documentId,
-          documentId,
-          schema: SCHEMA,
-          idempotencyKey: headers['Idempotency-Key'],
-          expectedRevision: note.revision,
-          updatesBase64: [toBase64(updates)],
-        }),
-      )
-      adopt(queryClient, documentId, {
-        canonical: doc.export({ mode: 'snapshot' }),
-        revision: receipt.document.revision,
-        markdown: projectBlocks(doc),
-        title: receipt.document.title,
-      })
-      return
-    } catch (error) {
-      if (!hasStatus(error, 409, 412) || attempt > 1) throw error
-    }
-  }
+  await saveNote(queryClient, documentId, (current) => {
+    const next = replaceSlice(current, scope, markdown)
+    if (next === undefined) throw new Error('Those blocks are no longer here.')
+    return next
+  })
 }
 
 /**
@@ -421,17 +306,14 @@ export function editSlice(
 
 // ---- NP-BLOCK-05: Turn into Page, and move blocks -----------------------------------
 
+/** One document of a several-document write, in Documents v2's casing. */
 type TransactionWrite =
-  | { create: Theorem.DocumentWriteBody }
-  | {
-      documentId: string
-      expectedRevision: Theorem.DocumentRevision
-      updatesBase64: string[]
-    }
+  | { create: { markdown: string; folder?: string } }
+  | { documentId: string; baseHash: string; markdown: string }
 
 /**
  * `POST /api/documents/v2/transactions`: several documents written in one
- * commit, created or revised by Loro updates, or none of them.
+ * commit, each as a Files write would be, or none of them.
  */
 async function transactMany(writes: TransactionWrite[]) {
   const key = crypto.randomUUID()
@@ -443,36 +325,6 @@ async function transactMany(writes: TransactionWrite[]) {
       body: { schema: SCHEMA, idempotencyKey: key, documents: writes },
     },
   )
-}
-
-async function createBody(markdown: string, canonical: Uint8Array) {
-  return {
-    title: titleOf(markdown),
-    documentKind: 'authored',
-    canonical: {
-      placement: 'inline' as const,
-      bytesBase64: toBase64(canonical),
-      size: canonical.length,
-      digest: await contentDigest(canonical),
-    },
-    markdownProjection: markdown,
-  }
-}
-
-/** Changes `note` to `markdown` as Loro updates against its current blocks. */
-function updatesFor(note: Note, markdown: string) {
-  const base = isBlockNote(note.canonical!)
-    ? note.canonical!
-    : (convertNote(note.canonical!) ?? note.canonical!)
-  const doc = LoroDoc.fromSnapshot(base)
-  const before = doc.version()
-  reviseBlocks(doc, markdown)
-  doc.commit()
-  return {
-    updates: doc.export({ mode: 'update', from: before }),
-    canonical: doc.export({ mode: 'snapshot' }),
-    markdown: projectBlocks(doc),
-  }
 }
 
 /**
@@ -526,49 +378,44 @@ export async function moveBlocks(
   },
 ): Promise<{ documentId?: string; title: string }> {
   await settleNote(queryClient, source)
-  const from = await asBlockNote(
-    queryClient,
-    queryClient.getQueryData<Note>(noteKey(source)) ??
-      (await fetchNote(source)),
-  )
-  if (!from.canonical || !from.editable)
-    throw new Error('This note cannot give up its blocks.')
+  const from =
+    queryClient.getQueryData<Note>(noteKey(source)) ?? (await fetchNote(source))
+  if (!from.editable) throw new Error('This note cannot give up its blocks.')
   const writes: TransactionWrite[] = []
   let title: string
   if (into) {
-    const target = await asBlockNote(queryClient, await fetchNote(into))
-    if (!target.canonical || !target.editable)
-      throw new Error('That note cannot take blocks.')
+    const target = await fetchNote(into)
+    if (!target.editable) throw new Error('That note cannot take blocks.')
     title = target.title
-    const change = updatesFor(
-      target,
-      `${target.markdown.trimEnd()}\n\n${moved.trim()}\n`,
-    )
     writes.push({
       documentId: into,
-      expectedRevision: target.revision,
-      updatesBase64: [toBase64(change.updates)],
+      baseHash: await hashOf(target.savedMarkdown),
+      markdown: `${target.markdown.trimEnd()}\n\n${moved.trim()}\n`,
     })
   } else {
     const page = pageFromBlocks(moved)
     title = page.title
-    writes.push({
-      create: await createBody(page.markdown, encodeNote(page.markdown)),
-    })
+    writes.push({ create: { markdown: page.markdown } })
   }
-  const sourceChange = updatesFor(from, rest(title))
+  const remaining = rest(title)
   writes.push({
     documentId: source,
-    expectedRevision: from.revision,
-    updatesBase64: [toBase64(sourceChange.updates)],
+    baseHash: await hashOf(from.savedMarkdown),
+    markdown: remaining,
   })
   const { documents } = await transactMany(writes)
   const written = documents.find((doc) => doc.documentId === source)
   if (written)
-    adopt(queryClient, source, {
-      canonical: sourceChange.canonical,
-      revision: written.revision,
-      markdown: sourceChange.markdown,
+    queryClient.setQueryData<Note>(noteKey(source), (current) => {
+      if (!current) return current
+      const dirty = current.markdown !== current.savedMarkdown
+      return {
+        ...current,
+        revision: written.revision,
+        title: written.title,
+        savedMarkdown: remaining,
+        markdown: dirty ? current.markdown : remaining,
+      }
     })
   void queryClient.invalidateQueries({ queryKey: noteLibraryKey })
   if (into) void queryClient.invalidateQueries({ queryKey: noteKey(into) })

@@ -49,7 +49,6 @@ import { nodeViewFactoryCtx } from '@/components/handlers/markdown/syntax'
 import { useActiveProject } from '@/components/shell/projects'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import type { AgentBlockEdit } from '@/lib/theorem/notes-index/ai'
-import { convertOnOpen } from '@/lib/theorem/notes-index/blocks'
 import { editNote, onLeavePage } from '@/lib/theorem/notes'
 import type { Note } from '@/lib/theorem/notes'
 import {
@@ -674,14 +673,6 @@ export function NoteEditor({
   margin?: { shown: boolean }
 }) {
   const queryClient = useQueryClient()
-  // A note written before blocks has its blocks made when it is first opened.
-  const opened = useRef(note)
-  useEffect(() => {
-    opened.current = note
-  })
-  useEffect(() => {
-    void convertOnOpen(queryClient, opened.current).catch(() => undefined)
-  }, [queryClient, note.documentId])
   // A query block in the note runs for the object it sits in: the object
   // whose page holds the note, else the note itself.
   const host = useContext(HostObjectContext) ?? noteItem(note.documentId)

@@ -1,11 +1,10 @@
-// SOURCING: bun:test over happy-dom with the repo's render helpers (test/blocks/render), Crepe with Notes' syntax and the suggest plugins as note-editor.tsx loads them (the harness note-suggest.test.tsx uses), and the Documents v2 fake (fake-vault) behind the real SDK client, so the links, ids and counts are the ones the app writes.
+// SOURCING: bun:test over happy-dom with the repo's render helpers (test/blocks/render), Crepe with Notes' syntax and the suggest plugins as note-editor.tsx loads them (the harness note-suggest.test.tsx uses), and the Files and Documents v2 fake (fake-vault) behind the real SDK client, so the links, ids and counts are the ones the app writes.
 import { afterEach, beforeAll, expect, test } from 'bun:test'
 import { Crepe } from '@milkdown/crepe'
 import { editorViewCtx } from '@milkdown/kit/core'
 import { Selection } from '@milkdown/kit/prose/state'
 import { Milkdown, MilkdownProvider, useEditor } from '@milkdown/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { LoroDoc } from 'loro-crdt/base64'
 import { act } from 'react'
 import { obsidianMarkdownStyle } from '@/components/handlers/markdown/syntax'
 import {
@@ -13,13 +12,7 @@ import {
   createWikiSuggestStore,
   wikiSuggest,
 } from '@/components/handlers/markdown/wiki-suggest'
-import { readBlocks } from '@/lib/theorem/note-blocks'
-import { fetchNote } from '@/lib/theorem/notes'
-import {
-  convertOnOpen,
-  fetchOutline,
-  searchBlocks,
-} from '@/lib/theorem/notes-index/blocks'
+import { fetchOutline, searchBlocks } from '@/lib/theorem/notes-index/blocks'
 import type { NoteLink as Backlink } from '@/lib/theorem/notes-index/links'
 import { cleanup, click, render, waitFor } from '../../../../test/blocks/render'
 import { useAnchors } from '../commands/anchors'
@@ -141,7 +134,6 @@ test('NP-LINK-07: [[Note# lists the headings of that note and [[Note#^ its block
   const vault = fakeVault({ b: B })
   vault.install()
   const queryClient = new QueryClient()
-  await convertOnOpen(queryClient, await fetchNote('b'))
   const entries = await fetchOutline('b')
   const api = vaultApi()
   const headings = fragmentItems({
@@ -296,13 +288,11 @@ test('NP-BLOCK-01: ((setup st lists the block, and choosing it writes [[B#^id]] 
   })
   await waitFor(() => /\[\[B#\^[a-z0-9]+\]\]/.test(crepe!.getMarkdown()))
   const id = /\[\[B#\^([a-z0-9]+)\]\]/.exec(crepe!.getMarkdown())![1]!
-  const marked = readBlocks(
-    LoroDoc.fromSnapshot(vault.notes.get('b')!.bytes),
-  ).filter((block) => block.ref)
-  expect(marked.map((block) => block.id)).toEqual([id])
-  expect(marked[0]!.md).toBe('Setup steps are short.')
-  expect(vault.markdown('b')).toContain(`Setup steps are short. ^${id}`)
-  expect(vault.markdown('b')).toContain('Run the thing.\n')
+  // Only that block gained its id, at the end of its last line, through a Files save.
+  expect(vault.markdown('b')).toBe(
+    B.replace('Setup steps are short.', `Setup steps are short. ^${id}`),
+  )
+  expect(vault.log.filter((entry) => entry.kind === 'write')).toHaveLength(1)
 })
 
 test('NP-BLOCK-03: a referenced block shows how many notes link to it, and pressing it lists them', async () => {

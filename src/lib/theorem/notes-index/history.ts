@@ -1,9 +1,8 @@
-// SOURCING: theoremJson (the SDK passthrough, for the revisions routes the vendored SDK has no client for yet), notes.ts revise (the one Documents v2 revise call, with If-Match), note-canonical reviseNote (the old text as a new canonical snapshot), @tanstack/react-query. Contract: "Documents v2 additions" in docs/plans/notes-port/contracts.md.
+// SOURCING: theoremJson (the SDK passthrough, for the revisions routes the vendored SDK has no client for yet), notes.ts saveNote (the one Files write a note body is saved through), @tanstack/react-query. Contract: "Documents v2 additions" in docs/plans/notes-port/contracts.md.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { mutate } from '../client'
-import { reviseNote } from '../note-canonical'
 import { refreshLibrary } from '../note-library'
-import { fetchNote, noteKey, revise } from '../notes'
+import { noteKey, saveNote } from '../notes'
 import { theoremJson } from '../passthrough'
 
 const BASE = '/api/documents/v2'
@@ -59,26 +58,13 @@ export const useRevisionContent = (documentId: string, revision?: number) =>
     enabled: revision !== undefined,
   })
 
-/**
- * Write an old revision's text as a new revision of the note, at the revision
- * the note is at now (If-Match), so history only grows.
- */
-export async function restoreRevision(documentId: string, markdown: string) {
-  const current = await fetchNote(documentId)
-  if (!current.canonical || !current.editable)
-    throw new Error('This note cannot be revised as Markdown')
-  return revise(
-    documentId,
-    current.revision,
-    reviseNote(current.canonical, markdown),
-    markdown,
-  )
-}
-
 export function useRestoreRevision(documentId: string) {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: (markdown: string) => restoreRevision(documentId, markdown),
+    // An old revision's text becomes the note's body through its own save, so
+    // Theorem merges it onto the head and history only grows.
+    mutationFn: (markdown: string) =>
+      saveNote(queryClient, documentId, markdown),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: noteKey(documentId) })
       void queryClient.invalidateQueries({ queryKey: historyKey(documentId) })

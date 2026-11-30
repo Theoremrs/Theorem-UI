@@ -1,4 +1,4 @@
-// SOURCING: bun:test over happy-dom with the workspace render harness (test/workspace: a QueryClient and the act-wrapped root, as note-toolbox.test.tsx renders NoteEditor), the Documents v2 fake (fake-vault) behind the real SDK client, loro-crdt to read what was stored, and the editor's own plugin list (noteEditorPlugins) to reach the editors' views.
+// SOURCING: bun:test over happy-dom with the workspace render harness (test/workspace: a QueryClient and the act-wrapped root, as note-toolbox.test.tsx renders NoteEditor), the Files and Documents v2 fake (fake-vault) behind the real SDK client, and the editor's own plugin list (noteEditorPlugins) to reach the editors' views.
 import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test'
 import { $prose } from '@milkdown/kit/utils'
 import { Plugin } from '@milkdown/kit/prose/state'
@@ -6,14 +6,12 @@ import type { EditorView } from '@milkdown/kit/prose/view'
 import { ReactFlowProvider } from '@xyflow/react'
 import type { NodeProps } from '@xyflow/react'
 import type { NoteNode } from '@/components/canvas/note-node'
-import { LoroDoc } from 'loro-crdt/base64'
 import { act } from 'react'
 import type { ReactNode } from 'react'
 import { NoteNodeView } from '@/components/canvas/note-node'
 import { useCanvasView } from '@/components/canvas/canvas-view'
 import { withNotesExtension } from '@/lib/objects/classes'
 import type { ObjectClass } from '@/lib/objects/classes'
-import { isBlockDoc, readBlocks } from '@/lib/theorem/note-blocks'
 import { fetchNote, noteKey } from '@/lib/theorem/notes'
 import { cleanup, render, waitFor } from '../../../../test/workspace'
 import { NoteLinksContext, theoremLinkApi } from '../editor/link-api'
@@ -91,37 +89,20 @@ const typeAtEndOf = async (view: EditorView, text: string) => {
 
 // ---- NP-MODEL-01 UI -----------------------------------------------------
 
-test('NP-MODEL-01 UI: opening a legacy note writes its blocks once and leaves its text alone', async () => {
+test('NP-MODEL-01 UI: opening a note writes nothing and leaves its text alone', async () => {
   const vault = fakeVault({ b: B })
   vault.install()
   const note = await fetchNote('b')
-  const pane = await render(within(<NoteEditor note={note} />, 'b'))
-  await waitFor(() => vault.log.some((entry) => entry.kind === 'revise'))
-  const doc = LoroDoc.fromSnapshot(vault.notes.get('b')!.bytes)
-  expect(isBlockDoc(doc)).toBe(true)
-  expect(vault.markdown('b')).toBe(B)
-  const ids = readBlocks(doc).map((block) => block.id)
-  expect(new Set(ids).size).toBe(ids.length)
-  // Opening the same note again changes nothing.
-  await act(async () => pane.root.unmount())
-  const again = await fetchNote('b')
-  await render(within(<NoteEditor note={again} />, 'b'))
+  await render(within(<NoteEditor note={note} />, 'b'))
   await act(() => new Promise((resolve) => setTimeout(resolve, 100)))
-  expect(vault.log.filter((entry) => entry.kind === 'revise')).toHaveLength(1)
-  expect(
-    readBlocks(LoroDoc.fromSnapshot(vault.notes.get('b')!.bytes)).map(
-      (b) => b.id,
-    ),
-  ).toEqual(ids)
+  expect(vault.log).toHaveLength(0)
+  expect(vault.markdown('b')).toBe(B)
 })
 
 // ---- NP-BLOCK-02 ----------------------------------------------------------
 
 test("NP-BLOCK-02: B's Setup block embedded in A is edited in place, and B shows the edit after a reload", async () => {
-  const vault = fakeVault(
-    { a: '# A\n\n![[B#Setup]]\n', b: B },
-    { blocks: ['a', 'b'] },
-  )
+  const vault = fakeVault({ a: '# A\n\n![[B#Setup]]\n', b: B })
   vault.install()
   const note = await fetchNote('a')
   const pane = await render(within(<NoteEditor note={note} />))
@@ -130,16 +111,14 @@ test("NP-BLOCK-02: B's Setup block embedded in A is edited in place, and B shows
   )
   await waitFor(() => embedded.textContent.includes('Setup steps are short.'))
   const nested = views.find((view) => view.dom === embedded)!
-  const revision = vault.notes.get('b')!.position
   await typeAtEndOf(nested, ' Edited here.')
-  await waitFor(() => vault.log.some((entry) => entry.kind === 'transact'), {
+  await waitFor(() => vault.log.some((entry) => entry.kind === 'write'), {
     timeout: 4000,
   })
-  const wrote = vault.log.filter((entry) => entry.kind === 'transact')
+  // One Files write of B alone, under the hash of the text B was opened at.
+  const wrote = vault.log.filter((entry) => entry.kind === 'write')
   expect(wrote.map((entry) => entry.documents)).toEqual([['b']])
-  expect(wrote[0]!.ifMatch).toContain(String(revision))
-  // Neither note was saved over the other.
-  expect(vault.log.filter((entry) => entry.kind === 'revise')).toHaveLength(0)
+  expect(wrote[0]!.ifMatch).toMatch(/^[0-9a-f]{64}$/)
   const reloaded = await fetchNote('b')
   expect(reloaded.markdown).toContain('Setup steps are short. Edited here.')
   expect(reloaded.markdown).toContain('Run the thing.')
@@ -147,7 +126,7 @@ test("NP-BLOCK-02: B's Setup block embedded in A is edited in place, and B shows
 })
 
 test('NP-BLOCK-02: a note that holds itself shows the fallback, not itself', async () => {
-  const vault = fakeVault({ b: B }, { blocks: ['b'] })
+  const vault = fakeVault({ b: B })
   vault.install()
   const pane = await render(
     within(
@@ -171,7 +150,7 @@ const ref = (view?: string) => ({
 })
 
 test('NP-BLOCK-04: the view buttons write settings.view, and a stored view is what is drawn', async () => {
-  const vault = fakeVault({ b: B }, { blocks: ['b'] })
+  const vault = fakeVault({ b: B })
   vault.install()
   const written: unknown[] = []
   const pane = await render(
@@ -299,7 +278,7 @@ const canvasCard = (documentId: string) => (
 )
 
 test('NP-CANVAS-02: a subpath card shows only that heading of the note, titled by it', async () => {
-  const vault = fakeVault({ b: B }, { blocks: ['b'] })
+  const vault = fakeVault({ b: B })
   vault.install()
   const pane = await render(within(canvasCard('b#Setup'), 'canvas'))
   await waitFor(() =>
@@ -319,7 +298,7 @@ test('NP-CANVAS-02: a subpath card shows only that heading of the note, titled b
 })
 
 test('NP-CANVAS-02: a card being edited is the live note, so its edit lands in the note itself', async () => {
-  const vault = fakeVault({ b: B }, { blocks: ['b'] })
+  const vault = fakeVault({ b: B })
   vault.install()
   useCanvasView.setState({ editing: 'card-1' })
   try {
@@ -330,7 +309,7 @@ test('NP-CANVAS-02: a card being edited is the live note, so its edit lands in t
     await waitFor(() => embedded.textContent.includes('Setup steps are short.'))
     const nested = views.find((view) => view.dom === embedded)!
     await typeAtEndOf(nested, ' Live.')
-    await waitFor(() => vault.log.some((entry) => entry.kind === 'transact'), {
+    await waitFor(() => vault.log.some((entry) => entry.kind === 'write'), {
       timeout: 4000,
     })
     expect((await fetchNote('b')).markdown).toContain(

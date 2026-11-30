@@ -1,12 +1,9 @@
-// SOURCING: bun:test with the Documents v2 fake (components/notes/blocks/fake-vault) behind the real SDK client, and loro-crdt to read what was written.
+// SOURCING: bun:test with the Files and Documents v2 fake (components/notes/blocks/fake-vault) behind the real SDK client.
 import { QueryClient } from '@tanstack/react-query'
 import { beforeAll, expect, test } from 'bun:test'
-import { LoroDoc } from 'loro-crdt/base64'
 import { fakeVault } from '@/components/notes/blocks/fake-vault'
-import { isBlockDoc, readBlocks } from '@/lib/theorem/note-blocks'
 import { fetchNote, noteKey } from '@/lib/theorem/notes'
 import {
-  convertOnOpen,
   editSlice,
   moveBlocks,
   pageFromBlocks,
@@ -25,69 +22,51 @@ const loaded = async (_vault: ReturnType<typeof fakeVault>, id: string) => {
   queryClient.setQueryData(noteKey(id), await fetchNote(id))
   return queryClient
 }
-const blocksOf = (vault: ReturnType<typeof fakeVault>, id: string) =>
-  readBlocks(LoroDoc.fromSnapshot(vault.notes.get(id)!.bytes))
+const writes = (vault: ReturnType<typeof fakeVault>) =>
+  vault.log.filter((entry) => entry.kind === 'write')
 
 const B = '# B\n\n## Setup\n\nInstall the thing.\n\n## Use\n\nRun the thing.\n'
 
-test('NP-MODEL-01 UI: a legacy note becomes a block note on open, and its blocks keep their ids through edits', async () => {
-  const vault = fakeVault({ b: B })
-  vault.install()
-  const queryClient = await loaded(vault, 'b')
-  const before = vault.markdown('b')
-  expect(isBlockDoc(LoroDoc.fromSnapshot(vault.notes.get('b')!.bytes))).toBe(
-    false,
-  )
-
-  await convertOnOpen(queryClient, await fetchNote('b'))
-  expect(isBlockDoc(LoroDoc.fromSnapshot(vault.notes.get('b')!.bytes))).toBe(
-    true,
-  )
-  expect(vault.markdown('b')).toBe(before)
-  const ids = blocksOf(vault, 'b').map((block) => block.id)
-  expect(new Set(ids).size).toBe(ids.length)
-
-  // An edit to one block leaves every other block's id alone.
-  const note = await fetchNote('b')
-  const edited = note.markdown.replace(
-    'Install the thing.',
-    'Install the thing twice.',
-  )
-  await editSlice(
-    queryClient,
-    'b',
-    blocksOf(vault, 'b').map((b) => ({ id: b.id, text: b.md })),
-    edited,
-    0,
-  )
-  const after = blocksOf(vault, 'b')
-  expect(after.map((block) => block.id)).toEqual(ids)
-  expect(vault.markdown('b')).toContain('Install the thing twice.')
-})
-
-test('NP-BLOCK-01: referencing a block marks only that block with its id', async () => {
+test('NP-BLOCK-01: referencing a block appends its ^id to the end of its last line, once', async () => {
   const vault = fakeVault({ b: B })
   vault.install()
   const queryClient = await loaded(vault, 'b')
   const id = await referenceBlock(queryClient, 'b', {
     text: 'Install the thing.',
   })
-  expect(id).toMatch(/^[a-z0-9]{4,}$/)
-  const marked = blocksOf(vault, 'b').filter((block) => block.ref)
-  expect(marked.map((block) => block.id)).toEqual([id])
-  expect(vault.markdown('b')).toContain(`Install the thing. ^${id}`)
+  expect(id).toMatch(/^[a-z0-9]{6}$/)
+  expect(vault.markdown('b')).toBe(
+    B.replace('Install the thing.', `Install the thing. ^${id}`),
+  )
   expect(vault.markdown('b').match(/ \^[a-z0-9]+/g)).toHaveLength(1)
-  // Asking again for the same block gives the same id.
+  // The open note shows it, and the write was an ordinary Files save of the note.
+  expect(
+    queryClient.getQueryData<Awaited<ReturnType<typeof fetchNote>>>(
+      noteKey('b'),
+    )!.markdown,
+  ).toContain(`^${id}`)
+  expect(writes(vault)).toHaveLength(1)
+  // Asking again for the same block gives the same id and writes nothing.
   expect(
     await referenceBlock(queryClient, 'b', { text: 'Install the thing.' }),
   ).toBe(id)
+  expect(writes(vault)).toHaveLength(1)
 })
 
-test('NP-BLOCK-02: a slice is read from its source and an edit lands in the source under its own revision', async () => {
+test('NP-BLOCK-01: a block that already ends with an id gives that id', async () => {
+  const vault = fakeVault({ b: '# B\n\nKept. ^keep01\n' })
+  vault.install()
+  const queryClient = await loaded(vault, 'b')
+  expect(await referenceBlock(queryClient, 'b', { text: 'Kept.' })).toBe(
+    'keep01',
+  )
+  expect(writes(vault)).toHaveLength(0)
+})
+
+test('NP-BLOCK-02: a slice is read from its source and an edit writes the whole note with only that slice changed', async () => {
   const vault = fakeVault({ a: '# A\n\nSee below.\n', b: B })
   vault.install()
   const queryClient = await loaded(vault, 'b')
-  await convertOnOpen(queryClient, await fetchNote('b'))
   const slice = await readSlice('b', { heading: 'Setup' })
   expect(slice.map((block) => block.markdown).join('\n')).toContain(
     'Install the thing.',
@@ -96,7 +75,6 @@ test('NP-BLOCK-02: a slice is read from its source and an edit lands in the sour
     id: block.blockId,
     text: block.markdown,
   }))
-  const revision = vault.notes.get('b')!.position
 
   await editSlice(
     queryClient,
@@ -105,18 +83,40 @@ test('NP-BLOCK-02: a slice is read from its source and an edit lands in the sour
     '## Setup\n\nInstall it carefully.\n',
     0,
   )
-  const wrote = vault.log.filter((entry) => entry.kind === 'transact')
-  expect(wrote.at(-1)!.documents).toEqual(['b'])
-  expect(wrote.at(-1)!.ifMatch).toContain(String(revision))
-  expect(
-    vault.log.filter(
-      (entry) => entry.kind === 'revise' && entry.documents[0] === 'a',
-    ),
-  ).toHaveLength(0)
-  // After a reload B shows the edit, and the part outside the slice is untouched.
+  expect(vault.markdown('b')).toBe(
+    B.replace('Install the thing.', 'Install it carefully.'),
+  )
+  const wrote = writes(vault)
+  expect(wrote).toHaveLength(1)
+  expect(wrote[0]!.documents).toEqual(['b'])
+  // Under the hash of the Markdown the note was opened with.
+  expect(wrote[0]!.ifMatch).toMatch(/^[0-9a-f]{64}$/)
+  expect(wrote.filter((entry) => entry.documents[0] === 'a')).toHaveLength(0)
   const reloaded = await fetchNote('b')
   expect(reloaded.markdown).toContain('Install it carefully.')
   expect(reloaded.markdown).toContain('Run the thing.')
+})
+
+test('NP-BLOCK-02: an embed edit keeps what was typed elsewhere in the note meanwhile', async () => {
+  const vault = fakeVault({ b: B })
+  vault.install()
+  const queryClient = await loaded(vault, 'b')
+  const slice = await readSlice('b', { block: 'node-2' })
+  // Another tab changed the title after this client read the note.
+  vault.write('b', B.replace('# B', '# B renamed'))
+  await editSlice(
+    queryClient,
+    'b',
+    slice.map((block) => ({ id: block.blockId, text: block.markdown })),
+    'Install it carefully.\n',
+    0,
+  )
+  expect(vault.markdown('b')).toBe(
+    B.replace('# B', '# B renamed').replace(
+      'Install the thing.',
+      'Install it carefully.',
+    ),
+  )
 })
 
 test('NP-BLOCK-05: moving blocks writes the new page and the source in one transaction', async () => {

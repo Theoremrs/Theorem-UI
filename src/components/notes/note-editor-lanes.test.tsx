@@ -74,7 +74,7 @@ const sent: Array<{ query?: string; variables?: Record<string, unknown> }> = []
  * which the fake leaves alone) answering the Data door's saved queries.
  */
 function serve(notes: Record<string, string>) {
-  fakeVault(notes, { blocks: Object.keys(notes) }).install()
+  fakeVault(notes).install()
   const inner = window.fetch
   window.fetch = Object.assign(
     async (input: RequestInfo | URL, init?: RequestInit) => {

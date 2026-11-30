@@ -1,18 +1,15 @@
 // SOURCING: loro-crdt (LoroDoc, LoroTree, LoroText.update), the canonical state Theorem Documents v2 stores
 //
-// A note's canonical body is a full Loro snapshot in the layout Theorem's own
-// promote path writes (one_paragraph_session in theorem-doc-store): a "blocks"
-// tree with a root and one child whose attrs say kind=paragraph and whose
-// "text:<id>" holds the whole Markdown. Revisions import the previous snapshot
-// and update that text, so the document keeps its Loro history.
+// A new note's canonical body is a full Loro snapshot in the layout Theorem's
+// own promote path writes (one_paragraph_session in theorem-doc-store): a
+// "blocks" tree with a root and one child whose attrs say kind=paragraph and
+// whose "text:<id>" holds the whole Markdown. Theorem reconciles it into
+// blocks on the note's first Files save; the UI never writes a note's blocks
+// itself. A saved artifact (theorem/apps.ts) keeps this one-paragraph layout
+// and revises it here. `mergeText` is the three-way text merge a note's save
+// uses (theorem-files `merge_text`).
 import { LoroDoc } from 'loro-crdt/base64'
 import type { TreeID } from 'loro-crdt/base64'
-import {
-  isBlockDoc,
-  projectBlocks,
-  reviseBlocks,
-  writeBlocks,
-} from './note-blocks'
 
 const BLOCKS = 'blocks'
 const textKey = (block: TreeID) => `text:${block}`
@@ -49,33 +46,9 @@ export function encodeNote(markdown: string): Uint8Array {
   return doc.export({ mode: 'snapshot' })
 }
 
-/** Whether a canonical snapshot is a note this editor can revise without losing structure. */
+/** Whether a canonical snapshot is the one-paragraph layout an artifact is revised in. */
 export function isEditableNote(canonical: Uint8Array): boolean {
-  const doc = LoroDoc.fromSnapshot(canonical)
-  return isBlockDoc(doc) || noteBlock(doc) !== undefined
-}
-
-/**
- * The same note as blocks (NP-MODEL-01): one tree node per top-level block,
- * each with an id. Undefined when the note already is, or is not a note.
- * Committing it is an ordinary revise, so a second tab that converts at the
- * same time is refused by If-Match and reads the first one's blocks.
- */
-export function convertNote(canonical: Uint8Array): Uint8Array | undefined {
-  const doc = LoroDoc.fromSnapshot(canonical)
-  const block = noteBlock(doc)
-  const root = doc.getTree(BLOCKS).roots()[0]
-  if (!block || !root || isBlockDoc(doc)) return undefined
-  const markdown = doc.getText(textKey(block)).toString()
-  doc.getTree(BLOCKS).delete(block)
-  writeBlocks(doc, root, markdown)
-  doc.commit()
-  return doc.export({ mode: 'snapshot' })
-}
-
-/** Whether a note is held as blocks. */
-export function isBlockNote(canonical: Uint8Array): boolean {
-  return isBlockDoc(LoroDoc.fromSnapshot(canonical))
+  return noteBlock(LoroDoc.fromSnapshot(canonical)) !== undefined
 }
 
 /** The next canonical snapshot: the previous one with its Markdown replaced by a minimal diff. */
@@ -84,11 +57,6 @@ export function reviseNote(
   markdown: string,
 ): Uint8Array {
   const doc = LoroDoc.fromSnapshot(canonical)
-  if (isBlockDoc(doc)) {
-    reviseBlocks(doc, markdown)
-    doc.commit()
-    return doc.export({ mode: 'snapshot' })
-  }
   const block = noteBlock(doc)
   if (!block) throw new Error('This document is not a one-paragraph note')
   doc.getText(textKey(block)).update(markdown)
@@ -97,52 +65,45 @@ export function reviseNote(
 }
 
 /**
- * Three-way merge after a stale save: local edits made on `base` and the
- * newer `remote` revision both descend from `base`, so Loro merges them
- * instead of one overwriting the other. Undefined when remote is not a note.
+ * Three-way text merge, as the server does it: `ours` and `theirs` are both
+ * edits of `base`, each made by a different peer, and Loro merges them
+ * instead of one overwriting the other. Undefined when Loro refuses.
  */
-export function mergeNote(
-  base: Uint8Array,
-  markdown: string,
-  remote: Uint8Array,
-): { canonical: Uint8Array; markdown: string } | undefined {
-  const doc = LoroDoc.fromSnapshot(base)
-  if (isBlockDoc(doc)) {
-    reviseBlocks(doc, markdown)
+export function mergeText(
+  base: string,
+  ours: string,
+  theirs: string,
+): string | undefined {
+  const origin = new LoroDoc()
+  origin.setPeerId(1)
+  origin.getText('text').insert(0, base)
+  origin.commit()
+  const snapshot = origin.export({ mode: 'snapshot' })
+  const fork = (peer: number, text: string) => {
+    const doc = new LoroDoc()
+    doc.import(snapshot)
+    doc.setPeerId(peer)
+    const target = doc.getText('text')
+    try {
+      target.update(text, { timeoutMs: 2000, useRefinedDiff: true })
+    } catch {
+      target.updateByLine(text)
+    }
     doc.commit()
-    doc.import(remote)
-    return {
-      canonical: doc.export({ mode: 'snapshot' }),
-      markdown: projectBlocks(doc),
-    }
+    return doc
   }
-  const block = noteBlock(doc)
-  if (!block) return undefined
-  doc.getText(textKey(block)).update(markdown)
-  doc.commit()
-  // Another tab converted the note first: the text typed here goes onto its blocks.
-  const converted = LoroDoc.fromSnapshot(remote)
-  if (isBlockDoc(converted)) {
-    reviseBlocks(converted, markdown)
-    converted.commit()
-    return {
-      canonical: converted.export({ mode: 'snapshot' }),
-      markdown: projectBlocks(converted),
-    }
-  }
-  doc.import(remote)
-  const merged = noteBlock(doc)
-  if (!merged) return undefined
-  return {
-    canonical: doc.export({ mode: 'snapshot' }),
-    markdown: doc.getText(textKey(merged)).toString(),
+  try {
+    const head = fork(2, ours)
+    head.import(fork(3, theirs).export({ mode: 'snapshot' }))
+    return head.getText('text').toString()
+  } catch {
+    return undefined
   }
 }
 
 /** The Markdown a note snapshot holds. */
 export function noteMarkdown(canonical: Uint8Array): string | undefined {
   const doc = LoroDoc.fromSnapshot(canonical)
-  if (isBlockDoc(doc)) return projectBlocks(doc)
   const block = noteBlock(doc)
   return block && doc.getText(textKey(block)).toString()
 }

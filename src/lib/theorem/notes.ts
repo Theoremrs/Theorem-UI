@@ -1,6 +1,9 @@
-// SOURCING: @theoremharness/sdk documents client (Theorem Documents v2), @tanstack/react-query (note server state), zustand (save status)
+// SOURCING: @theoremharness/sdk documents client (Theorem Documents v2, to read and create a note) and files client (the Files write and read a note's body is saved through), @tanstack/react-query (note server state), zustand (save status), loro-crdt through note-canonical's mergeText (the same three-way text merge Theorem's Files write runs)
 //
-// Notes are Theorem documents whose Markdown projection is the note. Every
+// Notes are Theorem documents whose Markdown projection is the note. Theorem
+// owns the canonical block tree: a note's body is saved as Markdown through
+// the Files write at the note's vault path, under the hash of the Markdown the
+// editor started from, and Theorem merges and reconciles it into blocks. Every
 // editor of a document (a canvas card, the focused panel) writes through the
 // one query-cache entry and the one save queue here, so two views of a note
 // never race each other.
@@ -9,16 +12,12 @@ import type { QueryClient } from '@tanstack/react-query'
 import { create } from 'zustand'
 import { hasStatus, mutate, theorem } from './client'
 import type { Theorem } from './client'
-import {
-  contentDigest,
-  encodeNote,
-  isEditableNote,
-  mergeNote,
-  reviseNote,
-} from './note-canonical'
+import { contentDigest, encodeNote, mergeText } from './note-canonical'
 import { noteLabel } from './note-kinds'
+import { refreshEntries, vaultPathOf } from './notes-index/resolve'
 
 const SCHEMA = 'theorem-document/2'
+const FILES_SCHEMA = 'theorem-files/1'
 const KIND = 'authored'
 /** A saved artifact (theorem/apps.ts): opened as its form, never edited as Markdown. */
 export const APP_KIND = 'theorem.app'
@@ -39,8 +38,8 @@ export type Note = {
   /** The document's kind, as Theorem stores it. */
   documentKind: string
   /**
-   * False for read-only and retired documents, for saved artifacts, and for
-   * block layouts other than one Markdown paragraph.
+   * False for read-only and retired documents, for saved artifacts and for
+   * agent-encoded notes: the rule Files applies to a write.
    */
   editable: boolean
   /** Written by a person, or encoded by an agent (and perhaps already made editable). */
@@ -84,15 +83,14 @@ function toNote(snapshot: Theorem.DocumentSnapshot): Note {
     documentKind: snapshot.summary.documentKind,
     origin: snapshot.summary.origin,
     retired: isRetired(snapshot.summary),
-    // Theorem refuses revisions to a retired document until it is restored.
-    // A saved artifact's one paragraph is its source, which a note save would
+    // Theorem refuses writes to a retired document until it is restored. A
+    // saved artifact's one paragraph is its source, which a note save would
     // file as an authored note.
     editable:
       !isRetired(snapshot.summary) &&
       !snapshot.summary.readOnly &&
       snapshot.summary.documentKind !== APP_KIND &&
-      canonical !== undefined &&
-      isEditableNote(canonical),
+      snapshot.summary.origin.kind !== 'agent_encoded',
   }
 }
 
@@ -142,28 +140,6 @@ export async function createNote(markdown: string): Promise<Note> {
   }
 }
 
-export async function revise(
-  documentId: string,
-  revision: Theorem.DocumentRevision,
-  canonical: Uint8Array,
-  markdown: string,
-): Promise<Theorem.DocumentSummary> {
-  const body = await writeBody(canonical, markdown)
-  const { document } = await mutate((headers) =>
-    theorem().documents.revise({
-      ...headers,
-      'If-Match': String(revision.position),
-      documentIdPath: documentId,
-      documentId,
-      schema: SCHEMA,
-      idempotencyKey: headers['Idempotency-Key'],
-      expectedRevision: revision,
-      body,
-    }),
-  )
-  return document
-}
-
 export type SaveStatus = 'saved' | 'pending' | 'saving' | 'conflict' | 'error'
 
 export const useNoteStatus = create<{
@@ -178,46 +154,91 @@ export const useNoteStatus = create<{
 const setStatus = (documentId: string, status: SaveStatus) =>
   useNoteStatus.getState().set(documentId, status)
 
+/** The hash Files reports as a text's `contentHash`: sha256 over its UTF-8 bytes, bare hex. */
+export const hashOf = async (markdown: string) =>
+  (await contentDigest(new TextEncoder().encode(markdown))).replace(
+    'sha256:',
+    '',
+  )
+
+/** The note's vault path; Files addresses a body by path. One refresh covers a note made since the entries were read. */
+async function pathOf(documentId: string) {
+  let path = await vaultPathOf(documentId)
+  if (!path) {
+    refreshEntries()
+    path = await vaultPathOf(documentId)
+  }
+  if (!path) throw new Error('That note is not in the vault yet.')
+  return path
+}
+
 /**
- * Save the cached note's latest Markdown. A stale revision fetches the newer
- * one and merges through Loro, up to MERGE_ATTEMPTS times; the merged text
- * goes back into the cache, so every open editor shows it.
+ * `PUT /api/files/v1/content` for a note, under `baseHash` (If-Match). The
+ * receipt's entry carries the document's new revision; when Theorem merged
+ * the write onto a newer head, the head's Markdown is read back.
+ */
+async function putBody(path: string, markdown: string, baseHash: string) {
+  const receipt = await mutate((headers) =>
+    theorem().files.write({
+      ...headers,
+      'If-Match': baseHash,
+      schema: FILES_SCHEMA,
+      path,
+      data: markdown,
+      encoding: 'utf8',
+    }),
+  )
+  if (receipt.entry.path !== path) refreshEntries()
+  return {
+    revision: receipt.entry.document?.revision,
+    markdown: receipt.merged
+      ? (await readBody(receipt.entry.path)).markdown
+      : markdown,
+  }
+}
+
+async function readBody(path: string) {
+  const content = await theorem().files.read({ schema: FILES_SCHEMA, path })
+  return { markdown: content.data, hash: content.contentHash }
+}
+
+/**
+ * Save the cached note's latest Markdown through Files. A 412 reads the head
+ * and merges the unsaved text onto it, up to MERGE_ATTEMPTS times; text typed
+ * during a save merges onto what the save returned. The result goes back into
+ * the cache, so every open editor shows it.
  */
 async function save(queryClient: QueryClient, documentId: string) {
   const key = noteKey(documentId)
   const note = queryClient.getQueryData<Note>(key)
-  if (!note?.canonical || !note.editable) return
+  if (!note?.editable) return
   if (note.markdown === note.savedMarkdown)
     return setStatus(documentId, 'saved')
   setStatus(documentId, 'saving')
   const typed = note.markdown
-  // The local revision. Merges start from it, so its operations are the ones
-  // the server keeps, and text typed during this save can merge onto the result.
-  const local = reviseNote(note.canonical, typed)
-  let { revision } = note
+  // What `typed` was edited from, and the hash of the text the write is
+  // made against: the head's, once a 412 has read it.
+  const origin = note.savedMarkdown
+  let baseHash = await hashOf(origin)
   let markdown = typed
-  let canonical = local
   for (let attempt = 0; ; attempt++) {
     try {
-      const summary = await revise(documentId, revision, canonical, markdown)
       const sent = markdown
-      const saved = canonical
+      const written = await putBody(await pathOf(documentId), sent, baseHash)
+      const head = written.markdown
       queryClient.setQueryData<Note>(key, (current) =>
         current
           ? {
               ...current,
-              title: summary.title,
-              revision: summary.revision,
-              canonical: saved,
-              savedMarkdown: sent,
-              // Text typed during the save stays; its own save is queued.
+              title: titleOf(head),
+              revision: written.revision ?? current.revision,
+              savedMarkdown: head,
+              // Text typed during the save merges onto the head; its own save is queued.
               markdown:
-                current.markdown === typed
-                  ? sent
-                  : sent === typed
-                    ? current.markdown
-                    : (mergeNote(local, current.markdown, saved)?.markdown ??
-                      current.markdown),
+                current.markdown === typed || current.markdown === sent
+                  ? head
+                  : (mergeText(sent, head, current.markdown) ??
+                    current.markdown),
             }
           : current,
       )
@@ -235,25 +256,21 @@ async function save(queryClient: QueryClient, documentId: string) {
         setStatus(documentId, hasStatus(error, 409, 412) ? 'conflict' : 'error')
         throw error
       }
-      const remote = await fetchNote(documentId)
-      // A newer revision that is no longer a note, such as one saved as an
-      // artifact, is not merged into.
-      const merged =
-        remote.editable &&
-        remote.canonical &&
-        mergeNote(local, typed, remote.canonical)
-      if (!merged) {
+      const head = await readBody(await pathOf(documentId))
+      const merged = mergeText(origin, head.markdown, typed)
+      if (merged === undefined) {
         setStatus(documentId, 'conflict')
         return
       }
-      revision = remote.revision
-      canonical = merged.canonical
-      markdown = merged.markdown
+      baseHash = head.hash
+      markdown = merged
     }
   }
 }
 
 type SaveQueue = {
+  /** The client whose cache the note's saves read and write. */
+  queryClient: QueryClient
   timer?: ReturnType<typeof setTimeout>
   chain: Promise<void>
   /** Starts the note's save now instead of after SAVE_DELAY_MS. */
@@ -261,6 +278,27 @@ type SaveQueue = {
 }
 
 const queues = new Map<string, SaveQueue>()
+
+function queueOf(queryClient: QueryClient, documentId: string): SaveQueue {
+  let queue = queues.get(documentId)
+  if (!queue) {
+    const created: SaveQueue = {
+      queryClient,
+      chain: Promise.resolve(),
+      start: () => {
+        clearTimeout(created.timer)
+        created.timer = undefined
+        created.chain = created.chain
+          .then(() => save(created.queryClient, documentId))
+          .catch(() => undefined)
+      },
+    }
+    queue = created
+    queues.set(documentId, queue)
+  }
+  queue.queryClient = queryClient
+  return queue
+}
 
 /** Record an edit in the shared cache and schedule its save. */
 export function editNote(
@@ -274,24 +312,39 @@ export function editNote(
   queryClient.setQueryData<Note>(key, { ...note, markdown })
   setStatus(documentId, 'pending')
   watchLeaving()
-  let queue = queues.get(documentId)
-  if (!queue) {
-    const created: SaveQueue = {
-      chain: Promise.resolve(),
-      start: () => {
-        clearTimeout(created.timer)
-        created.timer = undefined
-        created.chain = created.chain
-          .then(() => save(queryClient, documentId))
-          .catch(() => undefined)
-      },
-    }
-    queue = created
-    queues.set(documentId, queue)
-  }
+  const queue = queueOf(queryClient, documentId)
   clearTimeout(queue.timer)
   if (document.visibilityState === 'hidden') queue.start()
   else queue.timer = setTimeout(queue.start, SAVE_DELAY_MS)
+}
+
+/**
+ * Writes a new body for the note now, through the same cache and queue as
+ * typing. The open editors' text is settled first, and `change` makes the new
+ * body from the note's latest text (or it is the new body itself). Throws
+ * when the text could not be saved.
+ */
+export async function saveNote(
+  queryClient: QueryClient,
+  documentId: string,
+  change: string | ((markdown: string) => string),
+) {
+  if (!queryClient.getQueryData<Note>(noteKey(documentId)))
+    primeNote(queryClient, await fetchNote(documentId))
+  await settleNote(queryClient, documentId)
+  const note = queryClient.getQueryData<Note>(noteKey(documentId))
+  if (!note?.editable) throw new Error('That note cannot be edited.')
+  editNote(
+    queryClient,
+    documentId,
+    typeof change === 'string' ? change : change(note.markdown),
+  )
+  const queue = queueOf(queryClient, documentId)
+  queue.start()
+  await queue.chain
+  const status = useNoteStatus.getState().status[documentId]
+  if (status === 'conflict' || status === 'error')
+    throw new Error('The text could not be saved.')
 }
 
 /** Open editors' text not yet reported through editNote. */

@@ -3,7 +3,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act } from 'react'
 import { cleanup, render } from '../../../../test/blocks/render'
 import { installFakeTheorem } from '@/stories/fake-theorem'
-import { encodeNote, noteMarkdown } from '@/lib/theorem/note-canonical'
+import { encodeNote } from '@/lib/theorem/note-canonical'
+import { refreshEntries } from '@/lib/theorem/notes-index/resolve'
 import { NoteHistory } from './note-history'
 
 const page = (
@@ -36,12 +37,10 @@ const snapshot = (markdown: string, position: number) => ({
 })
 const settle = () => act(async () => new Promise((r) => setTimeout(r, 50)))
 
-test('restoring revision 2 of five writes a new revision with revision 2 content', async () => {
-  const writes: Array<{
-    ifMatch: string | null
-    markdown: string
-    canonical: string | undefined
-  }> = []
+test('restoring revision 2 of five saves revision 2 content as the note body through Files', async () => {
+  const writes: Array<{ ifMatch: string | null; path: string; data: string }> =
+    []
+  refreshEntries()
   const restore = installFakeTheorem({
     'GET /api/chat/v1/bootstrap': () => ({ csrfToken: 'csrf', tenantId: 't' }),
     'GET /api/documents/v2/documents/:id/revisions': () => ({
@@ -59,19 +58,35 @@ test('restoring revision 2 of five writes a new revision with revision 2 content
       markdown: TEXTS[Number(p.n) - 1],
     }),
     'GET /api/documents/v2/documents/:id': () => snapshot('five', 5),
-    'PUT /api/documents/v2/documents/:id': async (_p, request) => {
-      const body = (await request.json()) as {
-        body: {
-          markdownProjection: string
-          canonical: { bytesBase64: string }
-        }
-      }
+    'GET /api/files/v1/entries': () => ({
+      schema: 'theorem-files/1',
+      entries: [
+        {
+          entryId: 'doc:doc:1',
+          path: 'Notes/five.md',
+          kind: 'file',
+          document: { documentId: 'doc:1' },
+        },
+      ],
+    }),
+    'PUT /api/files/v1/content': async (_p, request) => {
+      const body = (await request.json()) as { path: string; data: string }
       writes.push({
         ifMatch: request.headers.get('If-Match'),
-        markdown: body.body.markdownProjection,
-        canonical: body.body.canonical.bytesBase64,
+        path: body.path,
+        data: body.data,
       })
-      return { document: snapshot('two', 6).summary }
+      return {
+        schema: 'theorem-files/1',
+        entry: {
+          entryId: 'doc:doc:1',
+          path: body.path,
+          kind: 'file',
+          document: { documentId: 'doc:1', revision: { position: 6 } },
+        },
+        contentHash: 'h',
+        merged: false,
+      }
     },
   })
   try {
@@ -93,12 +108,10 @@ test('restoring revision 2 of five writes a new revision with revision 2 content
     await act(async () => restoreButton.click())
     await settle()
     expect(writes).toHaveLength(1)
-    expect(writes[0]?.ifMatch).toBe('5')
-    expect(writes[0]?.markdown).toBe('two')
-    const bytes = Uint8Array.from(atob(writes[0]?.canonical ?? ''), (c) =>
-      c.charCodeAt(0),
-    )
-    expect(noteMarkdown(bytes)).toBe('two')
+    // Under the hash of the text the note was at, to the note's own path.
+    expect(writes[0]?.ifMatch).toMatch(/^[0-9a-f]{64}$/)
+    expect(writes[0]?.path).toBe('Notes/five.md')
+    expect(writes[0]?.data).toBe('two')
   } finally {
     restore()
   }

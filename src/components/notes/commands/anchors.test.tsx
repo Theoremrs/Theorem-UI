@@ -64,7 +64,7 @@ const cursorBlock = (editor: Element) =>
     : undefined
 
 test('NP-MODEL-03: a note opened at #^block scrolls to that block and puts the cursor in it', async () => {
-  fakeVault({ a: NOTE }, { blocks: ['a'] }).install()
+  fakeVault({ a: NOTE }).install()
   const note = await fetchNote('a')
   // The route's `#^k3x9`, as notes-workspace hands it on before the note shows.
   useAnchors.getState().request('a', '^k3x9')
@@ -78,7 +78,7 @@ test('NP-MODEL-03: a note opened at #^block scrolls to that block and puts the c
 })
 
 test('NP-MODEL-03: a note opened at #heading puts the cursor in that heading', async () => {
-  fakeVault({ a: NOTE }, { blocks: ['a'] }).install()
+  fakeVault({ a: NOTE }).install()
   const note = await fetchNote('a')
   useAnchors.getState().request('a', 'Setup')
   const pane = await render(<Pane note={note} />)

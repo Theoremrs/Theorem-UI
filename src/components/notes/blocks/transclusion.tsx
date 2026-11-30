@@ -1,13 +1,12 @@
 // SOURCING: the note editor itself (MarkdownBlocks) for the text of what is embedded, @tanstack/react-query for the reads, lib/theorem/notes-index/blocks (the block and section routes, and the transaction a slice is written through) and lib/theorem/notes (the shared note: its revision and whether it can be edited).
 //
 // A note, a heading's section or one block shown inside another note, as the
-// source's own text: editing it edits the source. The write is a Loro update
-// of just those blocks, sent through `documents.transact` under the source's
-// own If-Match, so neither note is saved over the other.
+// source's own text: editing it edits the source. The write is the source's
+// whole Markdown with just those blocks replaced, saved through Files under
+// the source's own base hash, so neither note is saved over the other.
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { createContext, use, useEffect, useMemo, useRef, useState } from 'react'
+import { createContext, use, useMemo, useState } from 'react'
 import {
-  convertOnOpen,
   editSlice,
   readSlice,
   sliceMarkdown,
@@ -97,15 +96,6 @@ function SliceBody({
   const queryClient = useQueryClient()
   const { api } = useNoteLinks()
   const { note, blocks } = useSliceBlocks(documentId, slice)
-  // A note read by block ids is a block note.
-  const converted = useRef(false)
-  useEffect(() => {
-    if (note.data && !converted.current) {
-      converted.current = true
-      void convertOnOpen(queryClient, note.data).catch(() => undefined)
-    }
-  }, [note.data, queryClient])
-
   const text = blocks.data ? sliceMarkdown(blocks.data) : undefined
   const scope = useMemo(
     () =>

@@ -2,7 +2,7 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { QueryClient } from '@tanstack/react-query'
 import { installFakeTheorem } from '@/stories/fake-theorem'
-import { encodeNote, mergeNote, reviseNote } from '../note-canonical'
+import { encodeNote, mergeText } from '../note-canonical'
 import { noteKey } from '../notes'
 import type { Note } from '../notes'
 import {
@@ -65,11 +65,13 @@ test('NP-PROP-02: a property edit rewrites only the head of the cached note, and
   expect(edited.markdown.endsWith('\n\nalpha\n\nomega\n')).toBe(true)
 
   // The save path: another device changed the body on the same base revision.
-  const base = encodeNote(start)
-  const remote = reviseNote(base, start.replace('alpha', 'alpha remote'))
-  const merged = mergeNote(base, edited.markdown, remote)
-  expect(merged?.markdown).toContain('due: 2026-12-09')
-  expect(merged?.markdown).toContain('alpha remote')
+  const merged = mergeText(
+    start,
+    start.replace('alpha', 'alpha remote'),
+    edited.markdown,
+  )
+  expect(merged).toContain('due: 2026-12-09')
+  expect(merged).toContain('alpha remote')
 })
 
 test('NP-PROP-02: a note that cannot be edited refuses the property edit', () => {
