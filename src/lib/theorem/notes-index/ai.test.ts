@@ -1,11 +1,11 @@
 // SOURCING: bun:test with the fake Theorem client (stories/fake-theorem) answering the document, revision and backlink routes, and window.fetch spied for the GraphQL record changes. NP-AI-01 (provenance to edits with their before text), NP-AI-03 (the field setting and who filled a value), NP-AI-04 (conversation rows of /backlinks).
 import { afterAll, afterEach, beforeAll, expect, spyOn, test } from 'bun:test'
+import { fetchBacklinks } from './links'
 import { installFakeTheorem } from '@/stories/fake-theorem'
 import type { FieldSpec } from '@/components/records/contract'
 import {
   agentFillsOf,
   fetchAgentEdits,
-  fetchConversations,
   fetchFilledBy,
   isAgentActor,
   withAgentFills,
@@ -162,10 +162,16 @@ test('NP-AI-04: backlinks rows of kind conversation become threads, once each', 
       ],
     }),
   })
+  const links = await fetchBacklinks('Notes/A.md')
   expect(
-    (await fetchConversations('Notes/A.md')).map((c) => [c.threadId, c.title]),
+    links
+      .flatMap((l) => (l.conversation ? [l.conversation] : []))
+      .map((c) => [c.threadId, c.title]),
   ).toEqual([
     ['t1', 'Plan the launch'],
     ['t2', 'Tighten the intro'],
+  ])
+  expect(links.filter((l) => !l.conversation).map((l) => l.from)).toEqual([
+    'Notes/Log.md',
   ])
 })

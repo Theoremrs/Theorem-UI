@@ -1,13 +1,7 @@
 // SOURCING: the Explore pane's own frame (notes-explore: a scrolling column) around one of its lists (./link-lists), so Backlinks, Outgoing and Unlinked mentions are panes of their own in the tools group and sections of Explore, drawn by the same components, following the focused note as every tool does (notes-tool-defaults passes each pane the subject in focus).
 import type { ReactNode } from 'react'
 import type { ToolSubject } from '../notes-tools'
-import { ConversationBacklinks } from '../ai/conversation-backlinks'
-import {
-  BacklinksList,
-  MentionsList,
-  OutgoingList,
-  useSubjectPath,
-} from './link-lists'
+import { BacklinksList, MentionsList, OutgoingList } from './link-lists'
 
 function Pane({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -20,20 +14,9 @@ function Pane({ title, children }: { title: string; children: ReactNode }) {
   )
 }
 
-/** Who links here, then the conversations that used the note: Explore's Backlinks and the Backlinks pane both draw this. */
-export function BacklinksView({ subject }: { subject: ToolSubject }) {
-  const { path } = useSubjectPath(subject)
-  return (
-    <>
-      <BacklinksList subject={subject} />
-      <ConversationBacklinks path={path} />
-    </>
-  )
-}
-
 export const BacklinksPane = ({ subject }: { subject: ToolSubject }) => (
   <Pane title="Backlinks">
-    <BacklinksView subject={subject} />
+    <BacklinksList subject={subject} />
   </Pane>
 )
 
