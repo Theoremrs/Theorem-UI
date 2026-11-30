@@ -9,6 +9,7 @@
 //! - [`freshness`]: whether an earlier result is still current, stale, or needs a reload.
 //! - [`outcome`]: the seven logical outcomes and how a host reply maps onto them.
 //! - [`context`]: the admitted execution context a shell process needs, or why there is none.
+//! - [`sweep`]: a bounded sweep's request, pinned per iteration, never run by the bridge.
 //! - [`transport`]: the one seam a real client or a test double implements.
 
 pub mod catalog;
@@ -16,4 +17,5 @@ pub mod context;
 pub mod exact;
 pub mod freshness;
 pub mod outcome;
+pub mod sweep;
 pub mod transport;

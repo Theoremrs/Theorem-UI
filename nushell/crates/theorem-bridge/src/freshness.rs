@@ -78,6 +78,64 @@ impl std::fmt::Display for Stale {
     }
 }
 
+/// What a saved analysis value says about the read it came from.
+///
+/// A saved value is a snapshot of one read, never a live view. It names when it was read, which
+/// host answered, the host generation (epoch) and cursor, and the digest of the rows as read, so
+/// a value edited since (or filtered in a pipeline) is told apart from the one the host gave.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Snapshot {
+    /// When the host was read, in Unix milliseconds.
+    pub read_at_ms: u64,
+    /// The host that answered.
+    pub host: String,
+    /// The workspace, host generation and cursor it was read under.
+    pub stamp: Stamp,
+    /// `sha256:` digest of the rows' canonical JSON.
+    pub digest: String,
+}
+
+impl Snapshot {
+    /// Whether `digest`, computed now from the rows in hand, is the one sealed at read time.
+    #[must_use]
+    pub fn is_intact(&self, digest: &str) -> bool {
+        self.digest == digest
+    }
+}
+
+/// How the bridge may recover when a held snapshot cannot be extended. Every way is a fresh read
+/// of the owner's authoritative state; none replays, splices or reruns anything.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Resolution {
+    /// The host generation changed: start over under the new generation.
+    Restart,
+    /// The cursor moved or the output was rewritten: take a new owner snapshot.
+    Resnapshot,
+}
+
+impl Resolution {
+    /// The stable word a table shows and a script matches.
+    #[must_use]
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Restart => "restart",
+            Self::Resnapshot => "resnapshot",
+        }
+    }
+}
+
+impl Stale {
+    /// The way out, or `None` when only a smaller request helps (output past the resident bound).
+    #[must_use]
+    pub const fn resolution(&self) -> Option<Resolution> {
+        match self {
+            Self::EpochChanged { .. } => Some(Resolution::Restart),
+            Self::CursorGap { .. } | Self::OutputRewound => Some(Resolution::Resnapshot),
+            Self::Overflow { .. } => None,
+        }
+    }
+}
+
 /// A stamp from another workspace: not stale, simply not this shell's result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ForeignWorkspace {
@@ -171,6 +229,43 @@ mod tests {
     fn a_moved_cursor_is_a_gap_not_something_to_splice() {
         let stale = compare(&stamp("1", "c1"), &stamp("1", "c2")).expect("same workspace");
         assert_eq!(stale.map(|s| s.word()), Some("cursor_gap"));
+    }
+
+    #[test]
+    fn a_gap_resolves_by_a_new_snapshot_and_a_new_epoch_by_a_restart() {
+        let word = |s: Stale| s.resolution().map(Resolution::word);
+        assert_eq!(
+            word(Stale::CursorGap {
+                was: "a".into(),
+                now: "b".into()
+            }),
+            Some("resnapshot")
+        );
+        assert_eq!(
+            word(Stale::EpochChanged {
+                was: "1".into(),
+                now: "2".into()
+            }),
+            Some("restart")
+        );
+        assert_eq!(word(Stale::OutputRewound), Some("resnapshot"));
+        assert_eq!(
+            word(Stale::Overflow { limit: 1 }),
+            None,
+            "nothing partial is kept"
+        );
+    }
+
+    #[test]
+    fn a_snapshot_is_intact_only_for_the_digest_sealed_at_read() {
+        let snapshot = Snapshot {
+            read_at_ms: 1,
+            host: "h".into(),
+            stamp: stamp("1", "c"),
+            digest: "sha256:aa".into(),
+        };
+        assert!(snapshot.is_intact("sha256:aa"));
+        assert!(!snapshot.is_intact("sha256:bb"));
     }
 
     #[test]

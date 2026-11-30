@@ -11,6 +11,9 @@ use serde::Deserialize;
 /// The schema word this bridge reads. Another word is refused, not guessed at.
 pub const CAPABILITIES_SCHEMA: &str = "theorem-workspace-capabilities/1";
 
+/// The proposed owner operation that admits a bounded sweep. No host lists it yet.
+pub const SWEEP_OPERATION: &str = "simulation.sweep.submit";
+
 /// One row of the host's listing (`WorkspaceOperationCapability`).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct OperationEntry {
@@ -123,7 +126,11 @@ impl Capabilities {
     #[must_use]
     pub fn family(&self, family: Family) -> Availability {
         let needs = family.operations();
-        if needs.is_empty() {
+        // A proposed owner operation that the host does not list at all is "no owner", not a
+        // listing fault: nothing on this route serves the family yet.
+        if needs.is_empty()
+            || (family.owner_proposed() && needs.iter().all(|op| self.entry(op).is_none()))
+        {
             return Availability::Unavailable {
                 cause: Cause::NoOwnerOperation,
                 reason: format!(
@@ -210,11 +217,13 @@ pub enum Family {
     AgentsList,
     /// `theorem simulation runs`
     SimulationRuns,
+    /// `theorem simulation sweep`
+    SimulationSweep,
 }
 
 impl Family {
     /// Every family, in the order `theorem status` shows them.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::RunsList,
         Self::RunsStart,
         Self::RunsStop,
@@ -223,6 +232,7 @@ impl Family {
         Self::AppsList,
         Self::AgentsList,
         Self::SimulationRuns,
+        Self::SimulationSweep,
     ];
 
     /// The Nu command that serves the family.
@@ -237,7 +247,15 @@ impl Family {
             Self::AppsList => "theorem apps list",
             Self::AgentsList => "theorem agents list",
             Self::SimulationRuns => "theorem simulation runs",
+            Self::SimulationSweep => "theorem simulation sweep",
         }
+    }
+
+    /// True when the operation this family sends is this repository's proposal: no host lists it
+    /// today, so an absent listing means there is no owner, and the bridge never stands in for one.
+    #[must_use]
+    pub const fn owner_proposed(self) -> bool {
+        matches!(self, Self::SimulationSweep)
     }
 
     /// The host operations the family sends. Empty means the workspace host has none (apps,
@@ -252,6 +270,8 @@ impl Family {
             Self::RunsShow => &["run.subscribe"],
             Self::IdeDiagnostics => &["diagnostics.subscribe"],
             Self::AppsList | Self::AgentsList | Self::SimulationRuns => &[],
+            // Proposed, not registered by any owner: it is offered only if a host lists it.
+            Self::SimulationSweep => &[SWEEP_OPERATION],
         }
     }
 }
@@ -313,6 +333,25 @@ mod tests {
             };
             assert_eq!(cause, Cause::NoOwnerOperation);
         }
+    }
+
+    #[test]
+    fn a_sweep_is_no_owner_until_the_host_lists_its_operation() {
+        let none = caps(json!([row("run.list")]));
+        let Availability::Unavailable { cause, .. } = none.family(Family::SimulationSweep) else {
+            panic!("no host lists the sweep operation");
+        };
+        assert_eq!(cause, Cause::NoOwnerOperation);
+        let listed = caps(json!([row(SWEEP_OPERATION)]));
+        assert!(listed.family(Family::SimulationSweep).is_available());
+        let unready = caps(json!([
+            {"operation": SWEEP_OPERATION, "implemented": true, "ready": false, "granted": true}
+        ]));
+        let Availability::Unavailable { cause, .. } = unready.family(Family::SimulationSweep)
+        else {
+            panic!("listed but not ready");
+        };
+        assert_eq!(cause, Cause::NotReady);
     }
 
     #[test]

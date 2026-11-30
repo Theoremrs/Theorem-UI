@@ -62,6 +62,7 @@ open would therefore start bash under a Nu label, which SDK §4.1 and IDE-039 fo
 - 2026-11-30: presence and agent parity (d569505). IDE-031, 035–038, SDK-015, 020, SIM-038, 039. Not yet
   wired into the rendered presence component.
 - Baseline note: `one owner per account across tabs (R16)` in layout/local-store.test.ts fails at 215829c too.
+- 2026-11-30: Studio F (nushell/): `theorem simulation sweep`, `theorem snapshot`, `theorem refresh --resync`, release-gate check. SIM-046, 047, 049: source-implemented and locally tested against a scripted host and a 127.0.0.1 stub with a fake owner operation. No simulation owner exists, so none is passed.
 - Verified at 61cd93f: 132 + 85 + 197 + 35 TS tests, 925 terminal Rust tests, 63 nushell tests, all passing.
   Baseline unchanged: 27 pre-existing `bun test` failures and 21 `tsc` errors at 215829c, same at HEAD.
 
@@ -93,3 +94,25 @@ Observed at e632e3c: 31 tests pass (18 bridge, 13 engine); 3 end-to-end tests pa
    branch/merge needs files-affected. Until then the guard is a re-read with a window.
 8. **Nu application package schema** `theorem.nu-application/0` is proposed, not registered by any
    owner.
+
+## Release gate (SIM-049)
+
+M0a (structured inspection from native Nu) and M0b (one owner-backed bounded operation, plus the
+saved run inspector and its local TUI) do not satisfy the Studio release gate. They prove that a
+supervised native or remote Nu process can read and call real owners through the bridge. They do
+not prove, and nothing in `nushell/` claims:
+
+- **Browser Ratzilla computation (SIM-002).** Nu output, `tui` rendering in a terminal pane, and a
+  Nu pipeline graph are not a Ratzilla computation in the browser, and Nu is not running in
+  WASM. SIM-002 still needs its own browser evidence.
+- **Headless operation (SIM-003).** The run inspector's headless entry reads an owner from a Nu
+  process. That is not the Studio headless host path; SIM-003 still needs its own evidence.
+- **Canonical graph validation.** A Nu pipeline shown as a graph is source-linked inspection only.
+  Scripts, closures and loops do not become a validated Rataflow execution graph.
+
+The check is `cargo test --test release_gate` in `nushell/`. It fails if the run-inspector manifest,
+its Nu sources, or the plugin's command text and source name browser, Ratzilla, WASM or Studio
+computation outside a statement of what is not proven, and it requires the manifest's
+`release_gate.does_not_prove` list and this section to exist. It passes by absence of a claim; it is
+not evidence for SIM-002, SIM-003 or graph validation, which stay `not_run` until their own
+fixtures run.

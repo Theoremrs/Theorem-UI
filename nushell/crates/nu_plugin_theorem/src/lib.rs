@@ -10,17 +10,19 @@
 mod http;
 mod values;
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use nu_plugin::{EngineInterface, EvaluatedCall, Plugin, PluginCommand, SimplePluginCommand};
 use nu_protocol::{Category, LabeledError, Record, Signature, Span, SyntaxShape, Type, Value};
 use serde_json::json;
-use theorem_bridge::catalog::{Availability, Capabilities, Family};
+use theorem_bridge::catalog::{Availability, Capabilities, Family, SWEEP_OPERATION};
 use theorem_bridge::context::{CONTEXT_VARIABLE, Context, ContextError};
 use theorem_bridge::exact::Exact;
-use theorem_bridge::freshness::{self, Stamp};
+use theorem_bridge::freshness::{self, Snapshot, Stamp};
 use theorem_bridge::outcome::{Effect, Outcome, accepted_if_running, interpret};
+use theorem_bridge::sweep;
 use theorem_bridge::transport::Transport;
 
 pub use http::HttpTransport;
@@ -38,14 +40,19 @@ enum Connector {
 /// The plugin.
 pub struct TheoremPlugin {
     connector: Connector,
+    /// Which request each sweep idempotency key was first used with, for as long as this plugin
+    /// process lives. It catches a reused key before anything is sent; the owner, which sees the
+    /// request digest, is the authority across processes.
+    sweep_keys: Mutex<HashMap<String, String>>,
 }
 
 impl TheoremPlugin {
     /// The plugin as `plugin add` runs it: each call reads the shell's admitted context.
     #[must_use]
-    pub const fn from_environment() -> Self {
+    pub fn from_environment() -> Self {
         Self {
             connector: Connector::Environment,
+            sweep_keys: Mutex::new(HashMap::new()),
         }
     }
 
@@ -54,6 +61,7 @@ impl TheoremPlugin {
     pub fn with_transport(transport: SharedTransport) -> Self {
         Self {
             connector: Connector::Fixed(transport),
+            sweep_keys: Mutex::new(HashMap::new()),
         }
     }
 
@@ -107,12 +115,14 @@ enum Kind {
     AppsList,
     AgentsList,
     SimulationRuns,
+    SimulationSweep,
     Open,
+    Snapshot,
     Refresh,
 }
 
 impl Kind {
-    const ALL: [Self; 12] = [
+    const ALL: [Self; 14] = [
         Self::Status,
         Self::CapabilitySearch,
         Self::RunsList,
@@ -123,7 +133,9 @@ impl Kind {
         Self::AppsList,
         Self::AgentsList,
         Self::SimulationRuns,
+        Self::SimulationSweep,
         Self::Open,
+        Self::Snapshot,
         Self::Refresh,
     ];
 
@@ -137,7 +149,10 @@ impl Kind {
             Self::AppsList => Some(Family::AppsList),
             Self::AgentsList => Some(Family::AgentsList),
             Self::SimulationRuns => Some(Family::SimulationRuns),
-            Self::Status | Self::CapabilitySearch | Self::Open | Self::Refresh => None,
+            Self::SimulationSweep => Some(Family::SimulationSweep),
+            Self::Status | Self::CapabilitySearch | Self::Open | Self::Snapshot | Self::Refresh => {
+                None
+            }
         }
     }
 
@@ -148,6 +163,7 @@ impl Kind {
                 Self::Status => "theorem status",
                 Self::CapabilitySearch => "theorem capability search",
                 Self::Refresh => "theorem refresh",
+                Self::Snapshot => "theorem snapshot",
                 _ => "theorem open",
             },
         }
@@ -179,11 +195,17 @@ impl Kind {
                 "Agents, sessions and tasks (no workspace-host operation serves this yet)"
             }
             Self::SimulationRuns => "Simulation runs (no workspace-host operation serves this yet)",
+            Self::SimulationSweep => {
+                "Submit a bounded sweep to the simulation owner: pinned per-iteration identity out, the owner's run references back (the owner enforces the bounds; nothing here runs an iteration)"
+            }
             Self::Open => {
                 "Re-read the item a row's `ref` names; refuses a ref the owner no longer holds"
             }
+            Self::Snapshot => {
+                "Seal piped run rows as a snapshot: when they were read, from which host and generation, and their digest"
+            }
             Self::Refresh => {
-                "Re-read piped run rows by identity and say whether they are current or stale (a re-read, not a live subscription)"
+                "Re-read piped run rows or a saved snapshot by identity and say whether they are current or stale (a re-read, not a live subscription; it never reruns anything)"
             }
         }
     }
@@ -251,11 +273,40 @@ impl Kind {
                     "The document revision the diagnostics are for",
                 )
                 .input_output_type(Type::Nothing, Type::table()),
+            Self::SimulationSweep => request_id(
+                base.required(
+                    "plan",
+                    SyntaxShape::Any,
+                    "Pins (definition, source, dependency, input), `parameters` (one record per iteration), `bounds`, `effects`",
+                )
+                .named(
+                    "rerun-of",
+                    SyntaxShape::String,
+                    "The earlier sweep this deliberately executes again as a new execution",
+                    None,
+                )
+                .switch(
+                    "confirm",
+                    "Confirm the new execution that --rerun-of asks for",
+                    None,
+                ),
+            )
+            .input_output_type(Type::Nothing, Type::record()),
             Self::Open => base.input_output_types(vec![(Type::record(), Type::record())]),
-            Self::Refresh => base.input_output_types(vec![
+            Self::Snapshot => base.input_output_types(vec![
                 (Type::record(), Type::record()),
                 (Type::table(), Type::record()),
             ]),
+            Self::Refresh => base
+                .switch(
+                    "resync",
+                    "When the rows cannot be extended (cursor gap, new epoch), take a new owner snapshot instead of asking for a reload",
+                    None,
+                )
+                .input_output_types(vec![
+                    (Type::record(), Type::record()),
+                    (Type::table(), Type::record()),
+                ]),
         }
     }
 }
@@ -301,7 +352,8 @@ impl SimplePluginCommand for Command {
                 Ok(session.capability_search(call.opt::<String>(0)?.as_deref()))
             }
             Kind::Open => session.reopen(input),
-            Kind::Refresh => session.refresh(input),
+            Kind::Snapshot => session.snapshot(input),
+            Kind::Refresh => session.refresh(input, call.has_flag("resync")?),
             kind => {
                 let family = kind.family().expect("every other command is a family");
                 let configures =
@@ -316,6 +368,7 @@ impl SimplePluginCommand for Command {
                     Kind::RunsStart => session.runs_start(call),
                     Kind::RunsStop => session.runs_stop(call, input),
                     Kind::IdeDiagnostics => session.diagnostics(call),
+                    Kind::SimulationSweep => session.sweep(call, &plugin.sweep_keys),
                     _ => unreachable!("families with no host operation are refused by `require`"),
                 }
             }
@@ -339,9 +392,22 @@ struct Identity {
 }
 
 /// What a row says about the read it came from.
+#[derive(Debug, PartialEq)]
 struct RowQuery {
     operation: String,
     stamp: Stamp,
+    /// The host that answered, when the row says (rows read before it was recorded do not).
+    host: Option<String>,
+    /// When it was read, in Unix milliseconds, when the row says.
+    read_at_ms: Option<u64>,
+    /// How many rows the host read answered with, when the row says.
+    rows_read: Option<usize>,
+}
+
+/// A saved snapshot whose digest, host and rows have been proven.
+struct Held {
+    snapshot: Snapshot,
+    rows: Vec<Value>,
 }
 
 /// The most cumulative run output a refresh will hold (1 MiB); more is `output_overflow`, never a
@@ -351,6 +417,7 @@ const MAX_RESIDENT_OUTPUT: usize = 1024 * 1024;
 /// One command's view of the host: the listing it read and when.
 struct Session {
     transport: SharedTransport,
+    host: String,
     capabilities: Capabilities,
     read_at_ms: u64,
     span: Span,
@@ -368,6 +435,7 @@ impl Session {
         let capabilities = Capabilities::from_json(&body)
             .map_err(|e| refusal("capabilities_unreadable", &e.to_string(), span))?;
         Ok(Self {
+            host: transport.host(),
             transport,
             capabilities,
             read_at_ms,
@@ -413,6 +481,7 @@ impl Session {
         q.push("operation", Value::string(operation, s));
         q.push("coverage", Value::string(coverage, s));
         q.push("read_at_ms", int(self.read_at_ms, s));
+        q.push("host", Value::string(&self.host, s));
         q.push("workspace", Value::string(&c.workspace_id, s));
         q.push("epoch", Value::string(&c.epoch, s));
         q.push("cursor", Value::string(&c.cursor, s));
@@ -788,6 +857,18 @@ impl Session {
                         epoch,
                         cursor,
                     },
+                    host: q
+                        .get("host")
+                        .and_then(|v| v.as_str().ok())
+                        .map(str::to_owned),
+                    read_at_ms: q
+                        .get("read_at_ms")
+                        .and_then(|v| v.as_int().ok())
+                        .and_then(|n| u64::try_from(n).ok()),
+                    rows_read: q
+                        .get("rows_read")
+                        .and_then(|v| v.as_int().ok())
+                        .and_then(|n| usize::try_from(n).ok()),
                 })
             }
         };
@@ -872,21 +953,37 @@ impl Session {
         self.runs_show(&handle)
     }
 
-    /// Re-reads piped run rows by identity and says whether they still describe the host.
+    /// Re-reads piped run rows, or a saved snapshot, by identity and says whether they still
+    /// describe the host.
     ///
     /// This is a re-read, not a subscription: the host route has no cursor feed for runs, so an
     /// epoch change or a cursor that moved since the rows were read marks them stale and asks for
     /// a reload, and cumulative output that is no longer an extension of what the row held (or no
     /// longer fits the resident bound) does the same. Nothing is ever spliced onto the old rows.
-    fn refresh(&self, input: &Value) -> Result<Value, LabeledError> {
+    /// With `resync` a gap is answered by a new owner snapshot instead (`restart` under a new
+    /// epoch, `resnapshot` otherwise), reported as such and never as an extension of the old one.
+    /// Only reads are sent: a refresh never reruns the experiment.
+    fn refresh(&self, input: &Value, resync: bool) -> Result<Value, LabeledError> {
         let s = self.span;
-        let rows: Vec<&Value> = match input {
-            Value::List { vals, .. } => vals.iter().collect(),
-            Value::Record { .. } => vec![input],
+        if let Value::Record { val, .. } = input
+            && val.contains("outcome")
+            && val.contains("stage")
+        {
+            return Err(refusal(
+                "effectful_not_refreshable",
+                "That is a write's outcome. Refreshing re-reads state and never repeats a write; execute it again only as a new, explicitly confirmed invocation",
+                s,
+            ));
+        }
+        let held = self.unseal(input)?;
+        let rows: Vec<&Value> = match (&held, input) {
+            (Some(held), _) => held.rows.iter().collect(),
+            (None, Value::List { vals, .. }) => vals.iter().collect(),
+            (None, Value::Record { .. }) => vec![input],
             _ => {
                 return Err(refusal(
                     "invalid_args",
-                    "Pipe run rows with their `ref` and `query` into theorem refresh",
+                    "Pipe run rows or a saved snapshot, with their `ref` and `query`, into theorem refresh",
                     s,
                 ));
             }
@@ -905,6 +1002,13 @@ impl Session {
             let query = identity
                 .query
                 .ok_or_else(|| refusal("incomplete_query", "The row has no stamped query", s))?;
+            if query.host.as_ref().is_some_and(|h| *h != self.host) {
+                return Err(refusal(
+                    "other_host",
+                    "The row was read from another host than this shell's",
+                    s,
+                ));
+            }
             handles.push(identity.handle);
             queries.push(query);
         }
@@ -917,33 +1021,60 @@ impl Session {
             ));
         }
         let now = self.stamp();
+        let mut gap = None;
         for q in &queries {
-            let verdict = freshness::compare(&q.stamp, &now)
+            gap = freshness::compare(&q.stamp, &now)
                 .map_err(|e| refusal("other_workspace", &e.to_string(), s))?;
-            if let Some(stale) = verdict {
-                return Ok(self.stale(&stale));
+            if gap.is_some() {
+                break;
             }
         }
-        match operation.as_str() {
+        let current = match gap {
+            Some(stale) => Err(stale),
+            None => self.refresh_current(&operation, &handles, &rows)?,
+        };
+        let held_digest = held.as_ref().map(|h| h.snapshot.digest.as_str());
+        match current {
+            Ok(value) => Ok(match &held {
+                Some(held) => self.holding(value, &held.snapshot),
+                None => value,
+            }),
+            Err(stale) => match stale.resolution() {
+                Some(resolution) if resync => {
+                    self.resynced(&operation, &handles, &stale, resolution, held_digest)
+                }
+                _ => Ok(self.stale(&stale)),
+            },
+        }
+    }
+
+    /// The rows re-read and checked to extend what was held, or why they do not.
+    fn refresh_current(
+        &self,
+        operation: &str,
+        handles: &[String],
+        rows: &[&Value],
+    ) -> Result<Result<Value, freshness::Stale>, LabeledError> {
+        match operation {
             "run.list" => {
                 self.require(Family::RunsList, false)?;
-                self.refresh_list(&handles)
+                self.refresh_list(handles).map(Ok)
             }
             "run.subscribe" => {
                 self.require(Family::RunsShow, false)?;
-                match (rows.as_slice(), handles.as_slice()) {
+                match (rows, handles) {
                     ([Value::Record { val, .. }], [handle]) => self.refresh_show(val, handle),
                     _ => Err(refusal(
                         "several_rows",
                         "A run's output is refreshed one run at a time",
-                        s,
+                        self.span,
                     )),
                 }
             }
             other => Err(refusal(
                 "unsupported_query",
                 &format!("Rows read by {other} cannot be refreshed"),
-                s,
+                self.span,
             )),
         }
     }
@@ -958,6 +1089,13 @@ impl Session {
                 ("needs_reload", Value::bool(true, s)),
                 ("reason", Value::string(stale.word(), s)),
                 ("detail", Value::string(stale.to_string(), s)),
+                (
+                    "resolution",
+                    stale
+                        .resolution()
+                        .map_or_else(|| Value::nothing(s), |r| Value::string(r.word(), s)),
+                ),
+                ("experiment_rerun", Value::bool(false, s)),
                 ("rows", Value::list(vec![], s)),
                 (
                     "query",
@@ -965,6 +1103,73 @@ impl Session {
                 ),
             ],
         )
+    }
+
+    /// A gap answered by a fresh owner read, sealed as a new snapshot that supersedes the held one.
+    fn resynced(
+        &self,
+        operation: &str,
+        handles: &[String],
+        stale: &freshness::Stale,
+        resolution: freshness::Resolution,
+        superseded: Option<&str>,
+    ) -> Result<Value, LabeledError> {
+        let s = self.span;
+        let fresh = match (operation, handles) {
+            ("run.list", _) => {
+                self.require(Family::RunsList, false)?;
+                self.refresh_list(handles)?
+            }
+            ("run.subscribe", [handle]) => {
+                self.require(Family::RunsShow, false)?;
+                let id = request_id();
+                let answer = self.read("run.subscribe", &json!({ "handle": handle }), &id)?;
+                let query = self.query(&id, "run.subscribe", "snapshot");
+                let row = self.show_row(handle, &answer, &query);
+                record(
+                    s,
+                    [
+                        ("coverage", Value::string("snapshot", s)),
+                        ("rows", Value::list(vec![row], s)),
+                        ("query", query),
+                    ],
+                )
+            }
+            _ => {
+                return Err(refusal(
+                    "unsupported_query",
+                    &format!("Rows read by {operation} cannot be refreshed"),
+                    s,
+                ));
+            }
+        };
+        let mut fresh = fresh
+            .into_record()
+            .map_err(|e| refusal("unexpected", &e.to_string(), s))?;
+        let rows = match fresh.get("rows") {
+            Some(Value::List { vals, .. }) => vals.to_vec(),
+            _ => Vec::new(),
+        };
+        let sealed = self.sealed(
+            operation,
+            self.read_at_ms,
+            &self.host,
+            &self.stamp(),
+            rows,
+            None,
+        )?;
+        fresh.insert("freshness", Value::string("resynced", s));
+        fresh.insert("needs_reload", Value::bool(false, s));
+        fresh.insert("reason", Value::string(stale.word(), s));
+        fresh.insert("detail", Value::string(stale.to_string(), s));
+        fresh.insert("resolution", Value::string(resolution.word(), s));
+        fresh.insert("experiment_rerun", Value::bool(false, s));
+        fresh.insert(
+            "supersedes",
+            superseded.map_or_else(|| Value::nothing(s), |d| Value::string(d, s)),
+        );
+        fresh.insert("snapshot", sealed);
+        Ok(Value::record(fresh, s))
     }
 
     fn refresh_list(&self, handles: &[String]) -> Result<Value, LabeledError> {
@@ -997,6 +1202,7 @@ impl Session {
                 ("freshness", Value::string("current", s)),
                 ("needs_reload", Value::bool(false, s)),
                 ("reason", Value::nothing(s)),
+                ("experiment_rerun", Value::bool(false, s)),
                 ("coverage", Value::string("resident", s)),
                 // Only the rows that were piped in are re-read: complete means they were all of it.
                 ("complete", Value::bool(outside == 0, s)),
@@ -1010,7 +1216,11 @@ impl Session {
         ))
     }
 
-    fn refresh_show(&self, held: &Record, handle: &str) -> Result<Value, LabeledError> {
+    fn refresh_show(
+        &self,
+        held: &Record,
+        handle: &str,
+    ) -> Result<Result<Value, freshness::Stale>, LabeledError> {
         let s = self.span;
         let id = request_id();
         let answer = self.read("run.subscribe", &json!({ "handle": handle }), &id)?;
@@ -1030,23 +1240,327 @@ impl Session {
             };
             match freshness::output_continuity(before, now, MAX_RESIDENT_OUTPUT) {
                 Ok(n) => appended.push(key, int_of(n, s)),
-                Err(stale) => return Ok(self.stale(&stale)),
+                Err(stale) => return Ok(Err(stale)),
             }
         }
         let query = self.query(&id, "run.subscribe", "snapshot");
         let row = self.show_row(handle, &answer, &query);
-        Ok(record(
+        Ok(Ok(record(
             s,
             [
                 ("freshness", Value::string("current", s)),
                 ("needs_reload", Value::bool(false, s)),
                 ("reason", Value::nothing(s)),
+                ("experiment_rerun", Value::bool(false, s)),
                 ("coverage", Value::string("snapshot", s)),
                 ("appended", Value::record(appended, s)),
                 ("rows", Value::list(vec![row], s)),
                 ("query", query),
             ],
-        ))
+        )))
+    }
+
+    /// Seals piped rows as a snapshot of the read they came from.
+    fn snapshot(&self, input: &Value) -> Result<Value, LabeledError> {
+        let s = self.span;
+        let rows: Vec<Value> = match input {
+            Value::List { vals, .. } => vals.to_vec(),
+            Value::Record { .. } => vec![input.clone()],
+            _ => {
+                return Err(refusal(
+                    "invalid_args",
+                    "Pipe run rows with their `ref` and `query` into theorem snapshot",
+                    s,
+                ));
+            }
+        };
+        if rows.is_empty() {
+            return Err(refusal(
+                "empty_page",
+                "An empty table names no read to seal; reload it with the command that made it",
+                s,
+            ));
+        }
+        let mut seen: Option<RowQuery> = None;
+        for row in &rows {
+            let query = self
+                .identity(row, Needs::Stamped)?
+                .query
+                .ok_or_else(|| refusal("incomplete_query", "The row has no stamped query", s))?;
+            if query.host.is_none() || query.read_at_ms.is_none() {
+                return Err(refusal(
+                    "incomplete_query",
+                    "The row's query lacks `host` or `read_at_ms`; read it again with the command that made it",
+                    s,
+                ));
+            }
+            match &seen {
+                Some(first) if *first != query => {
+                    return Err(refusal(
+                        "mixed_queries",
+                        "The rows come from different reads; seal one read's rows at a time",
+                        s,
+                    ));
+                }
+                _ => seen = Some(query),
+            }
+        }
+        let Some(RowQuery {
+            operation,
+            stamp,
+            host: Some(host),
+            read_at_ms: Some(read_at_ms),
+            rows_read,
+        }) = seen
+        else {
+            return Err(refusal(
+                "incomplete_query",
+                "The rows carry no stamped query to seal",
+                s,
+            ));
+        };
+        self.sealed(&operation, read_at_ms, &host, &stamp, rows, rows_read)
+    }
+
+    /// Rows and what they were read under, with the digest that identifies them. Saving this value
+    /// keeps it a snapshot: a later reader can tell when, where and under which generation it was
+    /// read, and whether its rows are still the ones the host gave.
+    fn sealed(
+        &self,
+        operation: &str,
+        read_at_ms: u64,
+        host: &str,
+        stamp: &Stamp,
+        rows: Vec<Value>,
+        rows_read: Option<usize>,
+    ) -> Result<Value, LabeledError> {
+        let s = self.span;
+        let digest = self.rows_digest(&rows)?;
+        let count = rows.len();
+        let mut r = Record::new();
+        r.push("kind", Value::string("snapshot", s));
+        r.push("coverage", Value::string("snapshot", s));
+        r.push("operation", Value::string(operation, s));
+        r.push("read_at_ms", int(read_at_ms, s));
+        r.push("host", Value::string(host, s));
+        r.push("workspace", Value::string(&stamp.workspace, s));
+        r.push("generation", Value::string(&stamp.epoch, s));
+        r.push("cursor", Value::string(&stamp.cursor, s));
+        r.push("digest", Value::string(digest, s));
+        r.push("row_count", int_of(count, s));
+        if let Some(read) = rows_read {
+            r.push("rows_read", int_of(read, s));
+            r.push("complete", Value::bool(read == count, s));
+        }
+        r.push("rows", Value::list(rows, s));
+        Ok(Value::record(r, s))
+    }
+
+    fn rows_digest(&self, rows: &[Value]) -> Result<String, LabeledError> {
+        let exact = rows
+            .iter()
+            .map(values::to_exact)
+            .collect::<Result<Vec<_>, _>>()?;
+        Exact::List(exact).digest().map_err(|e| {
+            refusal(
+                "snapshot_inexact",
+                &format!("the rows have no canonical form to digest: {e}"),
+                self.span,
+            )
+        })
+    }
+
+    /// A saved snapshot's rows, once its digest, host and shape are proven; `None` for bare rows.
+    fn unseal(&self, input: &Value) -> Result<Option<Held>, LabeledError> {
+        let s = self.span;
+        let Value::Record { val, .. } = input else {
+            return Ok(None);
+        };
+        if val.get("kind").and_then(|k| k.as_str().ok()) != Some("snapshot") {
+            return Ok(None);
+        }
+        let [host, workspace, generation, cursor, digest] = self.texts(
+            val,
+            ["host", "workspace", "generation", "cursor", "digest"],
+            "incomplete_snapshot",
+            "The snapshot",
+        )?;
+        let read_at_ms = val
+            .get("read_at_ms")
+            .and_then(|v| v.as_int().ok())
+            .and_then(|n| u64::try_from(n).ok())
+            .ok_or_else(|| refusal("incomplete_snapshot", "The snapshot lacks `read_at_ms`", s))?;
+        let Some(Value::List { vals, .. }) = val.get("rows") else {
+            return Err(refusal(
+                "incomplete_snapshot",
+                "The snapshot lacks its `rows`",
+                s,
+            ));
+        };
+        let snapshot = Snapshot {
+            read_at_ms,
+            host,
+            stamp: Stamp {
+                workspace,
+                epoch: generation,
+                cursor,
+            },
+            digest,
+        };
+        if !snapshot.is_intact(&self.rows_digest(vals)?) {
+            return Err(refusal(
+                "snapshot_altered",
+                "The rows are no longer the ones sealed at read time (edited or filtered since). Refresh the bare rows, or seal them again",
+                s,
+            ));
+        }
+        if snapshot.host != self.host {
+            return Err(refusal(
+                "other_host",
+                "The snapshot was read from another host than this shell's",
+                s,
+            ));
+        }
+        Ok(Some(Held {
+            snapshot,
+            rows: vals.to_vec(),
+        }))
+    }
+
+    /// A current refresh that names the saved snapshot it was made from.
+    fn holding(&self, value: Value, held: &Snapshot) -> Value {
+        let s = self.span;
+        // A refresh result is always a record; were it not, it is returned as it is.
+        let Ok(mut r) = value.clone().into_record() else {
+            return value;
+        };
+        r.insert(
+            "held",
+            record(
+                s,
+                [
+                    ("kind", Value::string("snapshot", s)),
+                    ("read_at_ms", int(held.read_at_ms, s)),
+                    ("host", Value::string(&held.host, s)),
+                    ("generation", Value::string(&held.stamp.epoch, s)),
+                    ("cursor", Value::string(&held.stamp.cursor, s)),
+                    ("digest", Value::string(&held.digest, s)),
+                ],
+            ),
+        );
+        Value::record(r, s)
+    }
+
+    /// Submits a bounded sweep once, under one idempotency key bound to one request.
+    ///
+    /// The plugin sends the declared bounds and the pinned iterations and nothing else: no
+    /// iteration is started here, and no retry is sent. A lost answer is `uncertain`; resend it
+    /// with the same `--request-id` and the same plan.
+    fn sweep(
+        &self,
+        call: &EvaluatedCall,
+        keys: &Mutex<HashMap<String, String>>,
+    ) -> Result<Value, LabeledError> {
+        let id = call
+            .get_flag::<String>("request-id")?
+            .unwrap_or_else(request_id);
+        let rerun_of = call.get_flag::<String>("rerun-of")?;
+        let refused =
+            |code: &str, reason: String| self.outcome(&Outcome::refused(code, reason), &id, "plan");
+        if let Some(earlier) = &rerun_of {
+            if earlier.is_empty() {
+                return Ok(refused("invalid_args", "--rerun-of names no sweep".into()));
+            }
+            if !call.has_flag("confirm")? {
+                return Ok(refused(
+                    "confirmation_required",
+                    format!(
+                        "Executing sweep {earlier} again is a new execution with new effects. Confirm it with --confirm, under a new --request-id"
+                    ),
+                ));
+            }
+        }
+        let plan = values::to_exact(&call.req::<Value>(0)?)?;
+        let prepared = match sweep::prepare(&plan, rerun_of.as_deref()) {
+            Ok(prepared) => prepared,
+            Err(e) => return Ok(refused(e.code, e.reason)),
+        };
+        {
+            let mut keys = keys
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            match keys.get(&id) {
+                Some(digest) if *digest != prepared.request_digest => {
+                    return Ok(refused(
+                        "idempotency_key_reused",
+                        format!(
+                            "--request-id {id} was first used with a different request; a changed plan needs a new key"
+                        ),
+                    ));
+                }
+                Some(_) => {}
+                None => {
+                    keys.insert(id.clone(), prepared.request_digest.clone());
+                }
+            }
+        }
+        let answered = accepted_if_running(self.write(SWEEP_OPERATION, &prepared.body, &id));
+        let s = self.span;
+        let outcome = match answered {
+            Outcome::Accepted { handle, value } => {
+                match sweep::reference(&prepared.iterations, &value) {
+                    Ok(referenced) => {
+                        let iterations = referenced
+                            .iter()
+                            .map(|r| {
+                                record(
+                                    s,
+                                    [
+                                        ("index", Value::string(&r.index, s)),
+                                        ("digest", Value::string(&r.digest, s)),
+                                        ("ref", self.run_ref(&r.run)),
+                                    ],
+                                )
+                            })
+                            .collect();
+                        let mut row = Record::new();
+                        row.push("outcome", Value::string("accepted", s));
+                        row.push("stage", Value::string("sweep", s));
+                        row.push("request_id", Value::string(&id, s));
+                        row.push("request_digest", Value::string(&prepared.request_digest, s));
+                        row.push("handle", Value::string(&handle, s));
+                        row.push(
+                            "ref",
+                            record(
+                                s,
+                                [
+                                    ("kind", Value::string("sweep", s)),
+                                    (
+                                        "workspace",
+                                        Value::string(&self.capabilities.workspace_id, s),
+                                    ),
+                                    ("handle", Value::string(&handle, s)),
+                                ],
+                            ),
+                        );
+                        row.push("iterations", Value::list(iterations, s));
+                        return Ok(Value::record(row, s));
+                    }
+                    Err(why) => Outcome::Uncertain {
+                        reason: format!(
+                            "The owner accepted sweep {handle} but {why}; nothing is filled in. Look the sweep up by that handle, and resend only with --request-id {id}"
+                        ),
+                    },
+                }
+            }
+            other => other,
+        };
+        let shown = self.outcome(&outcome, &id, "sweep");
+        let Ok(mut row) = shown.clone().into_record() else {
+            return Ok(shown);
+        };
+        row.push("request_digest", Value::string(&prepared.request_digest, s));
+        Ok(Value::record(row, s))
     }
 
     fn outcome(&self, outcome: &Outcome, request_id: &str, stage: &str) -> Value {

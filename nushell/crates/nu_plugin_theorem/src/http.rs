@@ -99,6 +99,10 @@ fn reply(result: Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> Reply
 }
 
 impl Transport for HttpTransport {
+    fn host(&self) -> String {
+        self.context.host.trim_end_matches('/').to_owned()
+    }
+
     fn capabilities(&self) -> Reply {
         let url = self.url(&format!("{}/capabilities", self.workspace()));
         reply(

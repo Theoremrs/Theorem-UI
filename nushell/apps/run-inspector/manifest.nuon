@@ -14,6 +14,14 @@
   parameters: {
     headless: [{name: "handle", type: "string", optional: true}]
   }
+  # What this app establishes, and what it cannot (SIM-049). M0a/M0b are native Nu output and a local
+  # TUI in a supervised terminal; neither substitutes for the browser and headless Studio gates.
+  # tests/release_gate.rs in nu_plugin_theorem fails if any claim surface says otherwise.
+  release_gate: {
+    case: "SIM-049"
+    establishes: ["structured inspection of owner records from native Nu" "local TUI rendering in a supervised terminal"]
+    does_not_prove: ["SIM-002: browser Ratzilla computation" "SIM-003: headless operation" "canonical graph validation"]
+  }
   # Every effect goes through its owner; the app holds no state of its own.
   effects: [
     {command: "theorem runs list", operation: "run.list", effect: "read"}

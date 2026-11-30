@@ -7,6 +7,9 @@ use crate::outcome::Reply;
 
 /// Sends requests to one workspace host.
 pub trait Transport {
+    /// The host this transport sends to, as a snapshot names it.
+    fn host(&self) -> String;
+
     /// `GET /api/environment/v1/workspaces/:id/capabilities`.
     fn capabilities(&self) -> Reply;
 
@@ -32,6 +35,9 @@ pub struct Sent {
     /// The idempotency key sent.
     pub idempotency_key: Option<String>,
 }
+
+/// The host name a [`Scripted`] double reports.
+pub const SCRIPTED_HOST: &str = "scripted-host";
 
 /// A host double that answers from a script and records what was sent. Used by the plugin tests;
 /// it is not a fixture standing in for a live host in any evidence.
@@ -70,6 +76,10 @@ impl Scripted {
 }
 
 impl Transport for Scripted {
+    fn host(&self) -> String {
+        SCRIPTED_HOST.to_owned()
+    }
+
     fn capabilities(&self) -> Reply {
         self.sent.lock().expect("lock poisoned").push(Sent {
             operation: "capabilities".into(),
