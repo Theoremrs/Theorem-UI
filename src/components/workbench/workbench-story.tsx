@@ -3,6 +3,11 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { terminalTheme, workspaceOf } from '@/components/terminal/terminal-theme'
 import { terminalRoles } from '@/components/terminal/terminal-roles'
 import { useTerminalTheme } from '@/components/terminal/live-terminal-theme'
+import {
+  AssistantRuntimeProvider,
+  useExternalStoreRuntime,
+} from '@assistant-ui/react'
+import type { ThreadMessageLike } from '@assistant-ui/react'
 import { FaceStage } from '@/components/face/face-stage'
 import { createFixtureHost } from './fixture-host'
 import type { FixtureHost, FixtureOptions } from './fixture-host'
@@ -141,6 +146,21 @@ function seen(feed: SemanticsFeed, text: string) {
  * pending until the script is done and the semantic tree names every text in `wait`.
  * `data-last-effect` names the kind of the last effect the core asked the host for.
  */
+/** Theo's one face, as the shell mounts it: FaceStage declares its operations to the thread's runtime, so a story gives it an empty one. */
+function StoryFace() {
+  const runtime = useExternalStoreRuntime({
+    messages: [] as ThreadMessageLike[],
+    isRunning: false,
+    onNew: async () => {},
+    convertMessage: (message: ThreadMessageLike) => message,
+  })
+  return (
+    <AssistantRuntimeProvider runtime={runtime}>
+      <FaceStage />
+    </AssistantRuntimeProvider>
+  )
+}
+
 export function FixtureStory({
   id,
   width,
@@ -413,6 +433,7 @@ export function WorkbenchImmersiveStory() {
         { see: 'resized to fit' },
       ]}
       wait={['resized to fit', 'pane controls']}
+      extra={<StoryFace />}
     />
   )
 }
@@ -737,7 +758,7 @@ export function WorkbenchFaceStory() {
       options={{ granted: FILES_ONLY, transcript: true }}
       script={[]}
       wait={['README.md', 'Allow']}
-      extra={<FaceStage />}
+      extra={<StoryFace />}
     />
   )
 }
@@ -755,7 +776,7 @@ export function WorkbenchFaceCustomStory() {
       extra={
         <>
           <WarmPalette />
-          <FaceStage />
+          <StoryFace />
         </>
       }
     />

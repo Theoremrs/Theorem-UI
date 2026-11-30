@@ -38,6 +38,8 @@ export type LayoutGeometry = {
   marginCols: number
   panes: PaneGeometry[]
   splitters: SplitterGeometry[]
+  /** The caret's cell while a panel owns text input: where a person is typing. */
+  caret?: Cells | null
 }
 
 export type CellSize = { width: number; height: number }

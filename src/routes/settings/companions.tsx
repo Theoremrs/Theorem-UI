@@ -1,4 +1,4 @@
-// SOURCING: lib/figures (Theo and Kit), lib/speech/narrate (narrating replies as they stream), lib/speech/dictation (server dictation status), coss ui Switch, Badge and SegmentedControl (through the appearance page's Choice), the settings frame
+// SOURCING: lib/figures (Theo and Kit), lib/workbench/presence-preference (how Theo moves in the immersive workspace), lib/speech/narrate (narrating replies as they stream), lib/speech/dictation (server dictation status), coss ui Switch, Badge and SegmentedControl (through the appearance page's Choice), the settings frame
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import { Badge } from '@/components/coss/badge'
@@ -13,6 +13,11 @@ import {
   SettingsSection,
 } from '@/components/settings/settings-frame'
 import { VISORS, useFigures } from '@/lib/figures'
+import type { PresenceMode } from '@/lib/workbench/presence'
+import {
+  presenceModeOf,
+  usePresencePreference,
+} from '@/lib/workbench/presence-preference'
 import { useNarration } from '@/lib/speech/narrate'
 import { Choice } from './appearance'
 
@@ -69,6 +74,7 @@ function CompanionsSettings() {
               ))}
             </SegmentedControl>
           </SettingsRow>
+          <WorkspacePresence />
         </SettingsBox>
       </SettingsSection>
       <DictationVoice />
@@ -88,6 +94,39 @@ function CompanionsSettings() {
         </SettingsBox>
       </SettingsSection>
     </SettingsPage>
+  )
+}
+
+const PRESENCE_CHOICES: ReadonlyArray<{ value: PresenceMode; label: string }> =
+  [
+    { value: 'free', label: 'Moves' },
+    { value: 'still', label: 'Still' },
+    { value: 'hidden', label: 'Hidden' },
+  ]
+
+/** How Theo is in the full-screen workspace (SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0 §6.3). */
+function WorkspacePresence() {
+  const mode = usePresencePreference((state) =>
+    presenceModeOf(state.modes, 'theo'),
+  )
+  const setMode = usePresencePreference((state) => state.setMode)
+  return (
+    <SettingsRow
+      Mark={FaceMark}
+      title="In the workspace"
+      description="Over the full-screen workspace Theo keeps near the pane it works in and moves out of the way of your pointer, the text you are typing and the tabs. Clicks always go to the terminal under it. Still keeps it in one corner; reduced motion does the same."
+    >
+      <SegmentedControl size="sm" aria-label="Theo in the workspace">
+        {PRESENCE_CHOICES.map(({ value, label }) => (
+          <Choice
+            key={value}
+            label={label}
+            pressed={mode === value}
+            onPress={() => setMode('theo', value)}
+          />
+        ))}
+      </SegmentedControl>
+    </SettingsRow>
   )
 }
 

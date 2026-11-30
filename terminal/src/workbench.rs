@@ -601,6 +601,39 @@ struct Core {
     /// The layout geometry last handed to the page and its epoch, so a page
     /// layer polling each frame is told only when the panes moved.
     geometry: (u64, String),
+    /// Which cells of the last frame hold something to read, kept only while a
+    /// presence layer asks (`set_presence`): the layer prefers empty cells.
+    occupancy: Option<Occupancy>,
+}
+
+/// The non-blank cells of one drawn frame, row by row.
+#[derive(Default)]
+struct Occupancy {
+    area: ratatui::layout::Rect,
+    cells: Vec<bool>,
+}
+
+impl Occupancy {
+    fn record(&mut self, buf: &ratatui::buffer::Buffer) {
+        self.area = buf.area;
+        self.cells.clear();
+        self.cells
+            .extend(buf.content.iter().map(|cell| !cell.symbol().trim().is_empty()));
+    }
+
+    /// How many cells of `rect` held something in the last frame.
+    fn count(&self, rect: ratatui::layout::Rect) -> u32 {
+        let rect = rect.intersection(self.area);
+        let width = usize::from(self.area.width);
+        let mut n = 0;
+        for y in rect.top()..rect.bottom() {
+            let row = usize::from(y - self.area.y) * width;
+            for x in rect.left()..rect.right() {
+                n += u32::from(self.cells.get(row + usize::from(x - self.area.x)) == Some(&true));
+            }
+        }
+        n
+    }
 }
 
 impl Core {
@@ -656,6 +689,7 @@ impl Core {
             cabinet,
             typed_at: 0.0,
             geometry: (0, String::new()),
+            occupancy: None,
         }
     }
 
@@ -896,6 +930,9 @@ impl Core {
     fn draw(&mut self, frame: &mut Frame) {
         let area = frame.area();
         self.icons = view(&self.model, area, frame.buffer_mut(), &self.theme);
+        if let Some(occupancy) = &mut self.occupancy {
+            occupancy.record(frame.buffer_mut());
+        }
     }
 
     /// The icons of the last frame as JSON (`PlacedIcon[]`).
@@ -1207,6 +1244,30 @@ impl WorkbenchHandle {
         }
         let (epoch, json) = &core.geometry;
         (*epoch as f64 != since).then(|| format!("{{\"epoch\":{epoch},\"geometry\":{json}}}"))
+    }
+
+    /// Whether a presence layer is over the grid: while it is, each frame
+    /// notes which cells hold something to read, for `occupied`.
+    pub fn set_presence(&self, on: bool) {
+        let mut core = self.core.borrow_mut();
+        match (on, core.occupancy.is_some()) {
+            (true, false) => {
+                core.occupancy = Some(Occupancy::default());
+                core.repaint = true;
+            }
+            (false, true) => core.occupancy = None,
+            _ => {}
+        }
+    }
+
+    /// How many cells of the rectangle (in cells) held something to read in
+    /// the last frame; 0 while no presence layer asked (`set_presence`).
+    pub fn occupied(&self, x: u16, y: u16, width: u16, height: u16) -> u32 {
+        self.core
+            .borrow()
+            .occupancy
+            .as_ref()
+            .map_or(0, |o| o.count(ratatui::layout::Rect::new(x, y, width, height)))
     }
 
     /// The person's reduced-motion preference, from

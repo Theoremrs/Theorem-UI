@@ -24,6 +24,9 @@ pub struct LayoutGeometry {
     pub gutter_cols: u16,
     /// The columns kept at either side of the dock, outside `area`.
     pub margin_cols: u16,
+    /// The text caret's cell while a panel owns text input: where a person is
+    /// typing, which nothing drawn over the grid may cover.
+    pub caret: Option<Cells>,
     pub panes: Vec<PaneGeometry>,
     pub splitters: Vec<SplitterGeometry>,
 }
@@ -156,6 +159,12 @@ pub fn layout_geometry(model: &Model) -> Option<LayoutGeometry> {
         } else {
             0
         },
+        caret: model.caret().map(|c| Cells {
+            x: c.x,
+            y: c.y,
+            width: 1,
+            height: 1,
+        }),
         panes,
         splitters,
     })

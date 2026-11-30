@@ -66,6 +66,7 @@ import { isMac, isPasteChord } from './paste-chord'
 import { WorkbenchCabinet } from '@/components/cabinet/workbench-cabinet'
 import { WorkbenchFace } from './workbench-face'
 import { IconLayer } from './icon-layer'
+import { WorkbenchPresence } from './workbench-presence'
 import { WorkbenchSeams } from './workbench-seams'
 import { createIconStore } from './icon-layer/store'
 import { SemanticOverlay } from './semantic-overlay'
@@ -467,6 +468,10 @@ export function WorkbenchSurface({
           />
         ) : null}
         {mountedHandle ? <WorkbenchFace host={mountedHandle} /> : null}
+        {/* Theo loose in the immersive workspace; the layer reads the core's frame and renders nothing elsewhere. */}
+        {mountedHandle && immersive ? (
+          <WorkbenchPresence host={mountedHandle} />
+        ) : null}
         {children?.(feed, {
           handle: mountedHandle,
           root,

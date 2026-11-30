@@ -261,6 +261,11 @@ fn geometry_names_the_panes_and_seams_the_view_drew() {
         assert!(matches!(s.axis, "columns" | "rows"));
     }
     assert_eq!(parse_path("01x"), None);
+    // The geometry names the caret exactly as the model reports it.
+    assert_eq!(
+        g.caret.map(|c| (c.x, c.y)),
+        m.caret().map(|c| (c.x, c.y))
+    );
 }
 
 #[test]

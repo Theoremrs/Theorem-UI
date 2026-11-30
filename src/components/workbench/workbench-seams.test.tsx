@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { act } from 'react'
 import { cleanup, render } from '../../../test/blocks/render'
-import type { LayoutGeometry } from './layout-geometry'
+import type { Box, LayoutGeometry } from './layout-geometry'
 import { SEAM, WorkbenchSeams, handleBox, paneBox } from './workbench-seams'
 
 afterEach(cleanup)
@@ -65,7 +65,7 @@ describe('the seams between immersive panes', () => {
   test('every seam is SEAM wide, whichever way the panes meet', () => {
     const [left, top, bottom] = geometry.panes.map((pane) =>
       paneBox(pane, geometry, cell),
-    )
+    ) as [Box, Box, Box]
     // Side by side, across the two-column gutter.
     expect(top.left - left.right).toBeCloseTo(SEAM)
     expect(bottom.left - left.right).toBeCloseTo(SEAM)
@@ -81,16 +81,16 @@ describe('the seams between immersive panes', () => {
   test('a pane frame leaves room inside it before the first column of text', () => {
     const [left, top] = geometry.panes.map((pane) =>
       paneBox(pane, geometry, cell),
-    )
+    ) as [Box, Box]
     expect(top.left).toBeLessThan(51 * cell.width - cell.width / 2)
     expect(left.right).toBeGreaterThan(49 * cell.width + cell.width / 2)
   })
 
   test('a handle spans its split and is centred on the seam', () => {
-    const columns = handleBox(geometry.splitters[0], cell)
+    const columns = handleBox(geometry.splitters[0]!, cell)
     expect((columns.left + columns.right) / 2).toBeCloseTo(50 * cell.width)
     expect([columns.top, columns.bottom]).toEqual([0, 40 * cell.height])
-    const rows = handleBox(geometry.splitters[1], cell)
+    const rows = handleBox(geometry.splitters[1]!, cell)
     expect((rows.top + rows.bottom) / 2).toBeCloseTo(20 * cell.height)
     expect([rows.left, rows.right]).toEqual([51 * cell.width, 99 * cell.width])
   })
