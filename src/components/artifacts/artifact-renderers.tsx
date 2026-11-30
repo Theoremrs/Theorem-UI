@@ -31,7 +31,7 @@ import type { TheoremArtifact } from './artifact-model'
 import { AppPreview } from './app-revision-frame'
 import { DocumentCard } from './document-card'
 import { AppRevision } from './app-history'
-import { NotebookArtifact } from './notebook-artifact'
+import { NotebookArtifact, NotebookRuntime } from './notebook-artifact'
 import { OpenUIArtifact } from './openui/renderer'
 import {
   SceneFromElsewhere,
@@ -50,6 +50,7 @@ import type { RuntimeRecord } from './artifact-runtime'
 import {
   HostedArtifact,
   mountRuntimes,
+  runtimeElsewhere,
   useRuntimeHostPresent,
   versionName,
 } from './artifact-runtime-host'
@@ -230,8 +231,7 @@ const AppRuntime: FC<{
   }, [id, conversation, onScreen, found])
   // A runtime with a known chat is elsewhere in any other chat, unsaved ones
   // included; one without is elsewhere wherever the chat on screen lacks it.
-  const elsewhere =
-    conversation !== undefined ? onScreen !== conversation : !found
+  const elsewhere = runtimeElsewhere(runtime, onScreen, found)
   return (
     <DocumentAppView
       app={app}
@@ -250,7 +250,13 @@ const AppRuntime: FC<{
   )
 }
 
-mountRuntimes({ 'theorem-app': { Runtime: AppRuntime } })
+// A notebook's cells are its runtime too (D7): one frame per saved notebook,
+// which the answer, a panel and the workspace each show in their own slot.
+mountRuntimes({
+  'theorem-app': { Runtime: AppRuntime },
+  'theorem-observable': { Runtime: NotebookRuntime },
+  'theorem-marimo': { Runtime: NotebookRuntime },
+})
 
 const AppPreviewArtifact: FC<RendererProps> = ({ artifact, latest }) => (
   <AppPreview artifact={artifact} latest={latest} />

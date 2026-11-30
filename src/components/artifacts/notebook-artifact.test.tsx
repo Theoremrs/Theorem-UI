@@ -7,9 +7,10 @@ import type { ReactNode } from 'react'
 import * as bundles from '@/lib/blocks/export'
 import { BLOCK_SANDBOX } from '@/lib/blocks/executor'
 import * as hosted from '@/lib/blocks/hosted-app'
+import { inlineFillHeight } from '@/lib/blocks/presentation'
 import { fromBase64 } from '@/lib/blocks/state'
-import { call } from '@/lib/blocks/sandbox/protocol'
-import type { PageMethods } from '@/lib/blocks/sandbox/protocol'
+import { call, serve as serveCall } from '@/lib/blocks/sandbox/protocol'
+import type { PageMethods, Presentation, SandboxMethods } from '@/lib/blocks/sandbox/protocol'
 import { documentViewKey, useViewInstances } from '@/lib/generative/view-instances'
 import type { NotebookForm, RetainedOutputs } from '@/lib/notebooks/forms'
 import { BROWSER_RUN_HOSTS } from '@/lib/notebooks/marimo'
@@ -51,6 +52,10 @@ import {
 } from './artifact-registry'
 import { ArtifactView } from './artifact-renderers'
 import { NotePanel } from '../notes/note-panel'
+import { useArtifactRuntimes } from './artifact-runtime'
+import type { RuntimeSurface } from './artifact-runtime'
+import { ArtifactRuntimeHost, RuntimeSurfaceContext } from './artifact-runtime-host'
+import { WorkspaceSurface } from '@/components/shell/workspace-surface'
 
 const MARIMO_SOURCE = `import marimo
 
@@ -205,7 +210,10 @@ function captureDocuments() {
   }
 }
 
-afterEach(cleanup)
+afterEach(async () => {
+  await cleanup()
+  useArtifactRuntimes.getState().reset()
+})
 
 const status = (container: HTMLElement) =>
   container.querySelector('[role="status"]')!.textContent
@@ -482,6 +490,175 @@ test('an Observable notebook runs in an App frame with no policy of the host\'s'
     capture.restore()
   }
 }, 20_000)
+
+/**
+ * The shell around a notebook: the runtime host the shell mounts once, the
+ * workspace column a focused artifact takes, and the notebook drawn on each
+ * `surface` a view of it is on.
+ */
+function shellOf(
+  artifact: TheoremArtifact,
+  client: QueryClient,
+  ...surfaces: Array<RuntimeSurface>
+) {
+  return (
+    <QueryClientProvider client={client}>
+      <ArtifactRuntimeHost />
+      <div data-workspace-area="">
+        <WorkspaceSurface />
+        {surfaces.map((surface, index) => (
+          <RuntimeSurfaceContext key={index} value={surface}>
+            <ArtifactView artifact={artifact} distance="thing" latest />
+          </RuntimeSurfaceContext>
+        ))}
+      </div>
+    </QueryClientProvider>
+  )
+}
+
+const runtimeElementOf = (frame: Element) =>
+  frame.closest<HTMLElement>('[data-slot="artifact-runtime"]')!
+
+/** Opens the runtime the views hold as the shell's focused workspace. */
+async function openWorkspace() {
+  const state = useArtifactRuntimes.getState()
+  const holder = Object.values(state.runtimes)[0]?.holder
+  await act(() => useArtifactRuntimes.getState().expand(holder!))
+  return waitFor(() =>
+    document.querySelector('[data-slot="artifact-runtime-focused"]'),
+  )
+}
+
+test('a notebook keeps one frame, and one run of its cells, across the answer, a panel and the workspace (AP-03)', async () => {
+  const head = await savedHead('rents-hosted', RENTS_HEAD)
+  serve({ documents: [head] })
+  const capture = captureDocuments()
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const notebook = rents('rents-hosted')
+  let close = () => {}
+  try {
+    const { rerender } = await mount(shellOf(notebook, client, 'inline'))
+    const iframe = await waitFor(() => document.querySelector('iframe'), 10_000)
+    const element = runtimeElementOf(iframe)
+    const runtimeId = element.dataset.runtimeId
+    const frame = await connectAppFrame(document.body)
+    close = frame.close
+    // The head's page, built once: the cells run in this frame.
+    await waitFor(() => capture.documents.length === 1, 10_000)
+    expect(capture.documents[0]).toContain('rent * 12')
+
+    // The panel takes the runtime: the answer's frame is what shows there.
+    await rerender(shellOf(notebook, client, 'inline', 'docked'))
+    const passive = await waitFor(() =>
+      document.querySelector('[data-slot="artifact-runtime-passive"]'),
+    )
+    await click(buttonNamed(passive, 'Move here')!)
+    await waitFor(
+      () =>
+        document.querySelector<HTMLElement>(
+          '[data-slot="artifact-runtime-view"][data-interactive]',
+        )?.dataset.viewId?.startsWith('docked:'),
+    )
+
+    // The workspace takes it, and gives it back to the panel.
+    await openWorkspace()
+    await click(buttonNamed(document.body, 'Show conversation')!)
+
+    // Back in the answer, the same frame draws the same notebook.
+    await rerender(shellOf(notebook, client, 'inline'))
+    await waitFor(() =>
+      document.querySelector<HTMLElement>(
+        '[data-slot="artifact-runtime-view"][data-interactive]',
+      ),
+    )
+    expect(runtimeElementOf(iframe)).toBe(element)
+    expect(element.dataset.runtimeId).toBe(runtimeId)
+    expect(document.querySelector('iframe')).toBe(iframe)
+    // Nothing built a second page: no cell ran twice, and no second runtime
+    // started where the first one was moved.
+    expect(capture.documents).toHaveLength(1)
+  } finally {
+    close()
+    capture.restore()
+  }
+}, 40_000)
+
+test('a hosted notebook\'s frame is told where its holder shows it (AP-04, D1)', async () => {
+  const head = await savedHead('rents-presented', RENTS_HEAD)
+  serve({ documents: [head] })
+  const capture = captureDocuments()
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const notebook = rents('rents-presented')
+  const told: Array<Presentation> = []
+  let close = () => {}
+  // A page with a size: happy-dom lays nothing out, and the host places a
+  // runtime only where its slot has a rectangle.
+  const rects = spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+    .mockImplementation(function (this: HTMLElement) {
+      return this.dataset.runtimeExclusion !== undefined
+        ? new DOMRect(8, 8, 120, 36)
+        : new DOMRect(0, 0, 600, 400)
+    })
+  const sized = (
+    ['clientWidth', 'clientHeight', 'offsetWidth', 'offsetHeight'] as const
+  ).map((name) =>
+    Object.defineProperty(HTMLElement.prototype, name, {
+      configurable: true,
+      get: () => (/Width$/.test(name) ? 600 : 400),
+    }),
+  )
+  try {
+    const { rerender } = await mount(shellOf(notebook, client, 'inline'))
+    const iframe = await waitFor(() => document.querySelector('iframe'), 10_000)
+    const frame = await connectAppFrame(document.body)
+    close = frame.close
+    serveCall<SandboxMethods, 'presentation.changed'>(
+      frame.rpc,
+      'presentation.changed',
+      (presentation: Presentation) => {
+        told.push(presentation)
+        return null
+      },
+    )
+    const toldOnScreen = (mode: Presentation['mode']) =>
+      told.find((one) => one.mode === mode && one.visible)
+
+    // The panel takes the runtime, and the frame hears it, on the same frame:
+    // the mode its holder's surface has, and the room the notebook's document
+    // gets below its own line.
+    await rerender(shellOf(notebook, client, 'inline', 'docked'))
+    const passive = await waitFor(() =>
+      document.querySelector('[data-slot="artifact-runtime-passive"]'),
+    )
+    await click(buttonNamed(passive, 'Move here')!)
+    const panel = await waitFor(() => toldOnScreen('panel'), 10_000)
+    expect(panel.height).toBe(400)
+    expect(panel.dpr).toBeGreaterThan(0)
+
+    // The workspace is the expanded surface, and the host's own control stands
+    // over the frame: the environment carries it as an exclusion (D5).
+    await openWorkspace()
+    const expanded = await waitFor(() => toldOnScreen('expanded'), 10_000)
+    expect(expanded.height).toBe(400)
+    expect(expanded.exclusions).toEqual([
+      { x: 8, y: 8, width: 120, height: 36 },
+    ])
+
+    // Back in the answer, the same frame is told it is inline again, and takes
+    // the height an answer's frame has (D2).
+    await click(buttonNamed(document.body, 'Show conversation')!)
+    await rerender(shellOf(notebook, client, 'inline'))
+    const inline = await waitFor(() => toldOnScreen('inline'), 10_000)
+    expect(inline.height).toBe(inlineFillHeight())
+    expect(document.querySelector('iframe')).toBe(iframe)
+    expect(capture.documents).toHaveLength(1)
+  } finally {
+    close()
+    capture.restore()
+    rects.mockRestore()
+    for (const restore of sized) void restore
+  }
+}, 40_000)
 
 test('a selection belongs to the revision it was made in', async () => {
   const capture = captureDocuments()

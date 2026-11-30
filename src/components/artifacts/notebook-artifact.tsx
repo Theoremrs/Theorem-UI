@@ -16,6 +16,12 @@
 // notebook shows its recorded outputs with code hidden; it runs in the browser
 // only when the person starts it, and never claims a run it did not make.
 //
+// With a runtime host mounted, a saved notebook's newest revision is a runtime
+// the host owns (artifact-runtime-host, D7): one frame, one run of its cells,
+// whichever view shows it — the answer, a panel or the focused workspace — and
+// the holder tells it where it is shown (`presentation.changed`). A notebook
+// with no document, and an older revision, keep the frame they draw in place.
+//
 // Which revision runs, and with what, follows the HTML App. The newest
 // revision of a saved notebook is its document's head: its cells reach the
 // document's state collections, its runs are kept against the revision
@@ -36,6 +42,7 @@ import {
 import type { ReactNode } from 'react'
 import { CodeFile } from '@/components/assistant-ui/elements/code-file'
 import { BlockFrame } from '@/components/blocks/block-frame'
+import type { FrameRoom } from '@/components/blocks/block-frame'
 import { BlockMessage } from '@/components/blocks/block-status'
 import { askAbout } from '@/components/chat/composer-references'
 import { Icon } from '@/components/icons'
@@ -87,11 +94,20 @@ import {
   useViewInstances,
 } from '@/lib/generative/view-instances'
 import { describeError } from '@/lib/theorem/client'
+import { cn } from '@/lib/utils'
 import { useOpenLatest } from './app-history'
 import { useSeed } from './app-revision-frame'
 import type { TheoremArtifact } from './artifact-model'
 import type { RendererProps } from './artifact-registry'
-import { ArtifactOpener } from './artifact-view'
+import { useArtifactRuntimes } from './artifact-runtime'
+import type { RuntimeRecord } from './artifact-runtime'
+import {
+  HostedArtifact,
+  useRuntimeElsewhere,
+  useRuntimeHostPresent,
+} from './artifact-runtime-host'
+import type { RuntimePresentation } from './artifact-runtime-host'
+import { ArtifactElsewhere, ArtifactOpener } from './artifact-view'
 import { useSavedArtifact } from './saved-artifact'
 import type { SavedHead } from './saved-artifact'
 
@@ -205,6 +221,7 @@ export function NotebookFrame({
   onStage,
   documentId,
   onBuilt,
+  presentation,
 }: {
   build: (theme: ThemeState) => Promise<string>
   buildKey: unknown
@@ -219,6 +236,11 @@ export function NotebookFrame({
   onBuildError?: (message: string) => void
   onStage?: (stage: 'compiled' | 'mounted') => void
   onBuilt?: (key: unknown) => void
+  /**
+   * Where a runtime host shows this frame: the holder's mode and slot (D1).
+   * Absent, the page around the frame decides, as a reply's does.
+   */
+  presentation?: FrameRoom
 }) {
   const page = usePage(build, buildKey)
   const built = Boolean(page.src || page.error)
@@ -250,6 +272,18 @@ export function NotebookFrame({
     },
     [onStage, documentId, title],
   )
+  // A holder fills the stage: the notebook's own line stands at the top of the
+  // runtime's rectangle, and the frame takes the rest of it, so the document
+  // scrolls inside one owner and no message from it can enlarge the frame (D2).
+  const fills = presentation !== undefined && presentation.mode !== 'inline'
+  const [box, setBox] = useState<HTMLDivElement | null>(null)
+  const room = useMemo(
+    () =>
+      presentation === undefined || presentation.mode === 'inline'
+        ? presentation
+        : { mode: presentation.mode, room: box },
+    [presentation, box],
+  )
   if (page.error) return <BlockMessage tone="error">{page.error}</BlockMessage>
   if (!page.src)
     return (
@@ -258,12 +292,20 @@ export function NotebookFrame({
       </p>
     )
   return (
-    <BlockFrame
-      src={page.src}
-      host={host}
-      title={title}
-      onConnection={onConnection}
-    />
+    <div
+      ref={setBox}
+      data-slot="notebook-frame"
+      className={cn(fills && 'min-h-0 flex-1')}
+    >
+      <BlockFrame
+        src={page.src}
+        host={host}
+        title={title}
+        onConnection={onConnection}
+        presentation={room}
+        className={fills ? 'h-full' : undefined}
+      />
+    </div>
   )
 }
 
@@ -491,12 +533,29 @@ type Pinned = { position: string; openLatest: () => void }
  * notebook is its document's head (saved-artifact.ts), run with its document;
  * an older revision is the one its message pinned; a notebook with no
  * document runs with nothing lent.
+ *
+ * With a runtime host mounted the head is a runtime the host owns (D7), so one
+ * frame and one run of its cells follow the notebook from the answer to a panel
+ * to the workspace. A part with no document has no identity a second view could
+ * attach to, and an older revision is a still copy of what its message pinned:
+ * both keep drawing their frame in place, as an App's pinned revision does.
  */
 export function NotebookArtifact({
   artifact,
   latest,
   form,
 }: RendererProps & { form: 'observable' | 'marimo' }) {
+  const hosted = useRuntimeHostPresent()
+  const elsewhere = useContext(ArtifactElsewhere)
+  if (hosted && latest && artifact.documentId && artifact.notebook)
+    return (
+      <HostedArtifact
+        artifact={artifact}
+        documentId={artifact.documentId}
+        renderer={form === 'observable' ? 'theorem-observable' : 'theorem-marimo'}
+        conversation={elsewhere}
+      />
+    )
   if (!artifact.documentId)
     return <NotebookOf artifact={artifact} form={form} run={NO_DOCUMENT} />
   return latest ? (
@@ -506,12 +565,59 @@ export function NotebookArtifact({
   )
 }
 
+/**
+ * A notebook's runtime, as the host runs it (D7): the head its document holds,
+ * drawn with where its holder shows it. It reads nothing of the conversation
+ * the runtime was started in, so a view in another chat runs what its own
+ * answer carried.
+ */
+export function NotebookRuntime({
+  runtime,
+  presentation,
+}: {
+  runtime: RuntimeRecord
+  presentation?: RuntimePresentation
+}) {
+  const elsewhere = useRuntimeElsewhere(runtime)
+  const expanded = useArtifactRuntimes((s) => s.expanded === runtime.id)
+  const holder = runtime.holder
+  // The notebook's own way into the workspace, where a reply's Open would have
+  // gone: the runtime is what the host shows, so it asks the host (D3).
+  const expand =
+    !expanded && holder
+      ? () => useArtifactRuntimes.getState().expand(holder)
+      : undefined
+  const room = useMemo(
+    () =>
+      presentation && {
+        mode: presentation.mode,
+        room: presentation.room,
+      },
+    [presentation],
+  )
+  return (
+    <HeadNotebook
+      artifact={runtime.artifact}
+      form={runtime.renderer === 'theorem-marimo' ? 'marimo' : 'observable'}
+      presentation={room}
+      elsewhere={elsewhere}
+      expand={expand}
+    />
+  )
+}
+
 function HeadNotebook({
   artifact,
   form,
+  presentation,
+  elsewhere,
+  expand,
 }: {
   artifact: TheoremArtifact
   form: 'observable' | 'marimo'
+  presentation?: FrameRoom
+  elsewhere?: boolean
+  expand?: () => void
 }) {
   const saved = useSavedArtifact(artifact, true)
   // A head this build cannot read is not run with: the message's revision is shown alone.
@@ -530,6 +636,9 @@ function HeadNotebook({
       artifact={saved.artifact}
       form={form}
       run={saved.error ? { ...run, error: saved.error } : run}
+      presentation={presentation}
+      elsewhere={elsewhere}
+      expand={expand}
     />
   )
 }
@@ -558,11 +667,20 @@ function NotebookOf({
   form,
   run,
   pinned,
+  presentation,
+  elsewhere,
+  expand,
 }: {
   artifact: TheoremArtifact
   form: 'observable' | 'marimo'
   run: NotebookRun
   pinned?: Pinned
+  /** Where a runtime host shows this notebook; absent, it draws in place. */
+  presentation?: FrameRoom
+  /** Its conversation is not the one on screen: it asks nothing of that one. */
+  elsewhere?: boolean
+  /** The host's own way into the workspace, where a view has one. */
+  expand?: () => void
 }) {
   const { notebook } = artifact
   if (form === 'observable' && notebook?.form === 'observable')
@@ -572,6 +690,9 @@ function NotebookOf({
         notebook={notebook}
         run={run}
         pinned={pinned}
+        presentation={presentation}
+        elsewhere={elsewhere}
+        expand={expand}
       />
     )
   if (form === 'marimo' && notebook?.form === 'marimo')
@@ -581,6 +702,9 @@ function NotebookOf({
         notebook={notebook}
         run={run}
         pinned={pinned}
+        presentation={presentation}
+        elsewhere={elsewhere}
+        expand={expand}
       />
     )
   return <UnreadableNotebook artifact={artifact} />
@@ -599,6 +723,9 @@ function NotebookSurface({
   status,
   actions,
   pinned,
+  fill = false,
+  ask = true,
+  expand,
   children,
 }: {
   artifact: TheoremArtifact
@@ -609,6 +736,12 @@ function NotebookSurface({
   status?: ReactNode
   actions?: ReactNode
   pinned?: Pinned
+  /** A runtime host fills the rectangle: the frame takes the room the line leaves. */
+  fill?: boolean
+  /** The notebook belongs to the chat on screen: it may ask about itself here. */
+  ask?: boolean
+  /** The host's own way into the workspace, which a hosted view has. */
+  expand?: () => void
   children: ReactNode
 }) {
   const { documentId, documentPosition } = artifact
@@ -618,7 +751,10 @@ function NotebookSurface({
       aria-label={artifact.title}
       data-slot="notebook"
       data-form={form}
-      className="notebook-surface flex flex-col gap-2"
+      className={cn(
+        'notebook-surface flex flex-col gap-2',
+        fill && 'h-full min-h-0',
+      )}
     >
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-muted">
         <span role="status" className="min-w-0 flex-1">
@@ -627,7 +763,7 @@ function NotebookSurface({
           {status}
         </span>
         {actions}
-        {documentId && documentPosition !== undefined && (
+        {ask && documentId && documentPosition !== undefined && (
           <Button
             size="xs"
             variant="ghost"
@@ -653,17 +789,30 @@ function NotebookSurface({
             Open latest
           </Button>
         )}
-        {open && (
+        {expand ? (
           <Button
             variant="ghost"
             size="icon"
             aria-label="Open in larger view"
             {...OPENS_WHOLE}
             className="group/open size-7 p-1.5"
-            onClick={open}
+            onClick={expand}
           >
             <Icon.Open className="size-4" />
           </Button>
+        ) : (
+          open && (
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Open in larger view"
+              {...OPENS_WHOLE}
+              className="group/open size-7 p-1.5"
+              onClick={open}
+            >
+              <Icon.Open className="size-4" />
+            </Button>
+          )
         )}
       </div>
       {children}
@@ -697,11 +846,17 @@ export function ObservableNotebookView({
   notebook,
   run,
   pinned,
+  presentation,
+  elsewhere,
+  expand,
 }: {
   artifact: TheoremArtifact
   notebook: ObservableNotebook
   run: NotebookRun
   pinned?: Pinned
+  presentation?: FrameRoom
+  elsewhere?: boolean
+  expand?: () => void
 }) {
   const [selection, setSelection] = usePageSelection(notebook)
   const { keep, saved } = run
@@ -727,6 +882,9 @@ export function ObservableNotebookView({
       selection={selection}
       status={run.error}
       pinned={pinned}
+      fill={fillsRoom(presentation)}
+      ask={!elsewhere}
+      expand={expand}
     >
       {run.ready ? (
         <NotebookFrame
@@ -737,6 +895,7 @@ export function ObservableNotebookView({
           loading="Starting the notebook…"
           onSelection={onSelection}
           {...(!pinned && artifact.documentId && { documentId: artifact.documentId })}
+          presentation={presentation}
           {...report}
         />
       ) : (
@@ -745,6 +904,10 @@ export function ObservableNotebookView({
     </NotebookSurface>
   )
 }
+
+/** Whether a holder fills the rectangle this notebook is drawn in (D2). */
+const fillsRoom = (presentation?: FrameRoom) =>
+  presentation !== undefined && presentation.mode !== 'inline'
 
 const recordedAt = (ms: number) =>
   new Date(ms).toLocaleDateString(undefined, {
@@ -798,11 +961,17 @@ export function MarimoNotebookView({
   notebook,
   run: lent,
   pinned,
+  presentation,
+  elsewhere,
+  expand,
 }: {
   artifact: TheoremArtifact
   notebook: MarimoNotebook
   run: NotebookRun
   pinned?: Pinned
+  presentation?: FrameRoom
+  elsewhere?: boolean
+  expand?: () => void
 }) {
   const [running, setRunning] = useState(false)
   const [source, setSource] = useState(false)
@@ -866,6 +1035,9 @@ export function MarimoNotebookView({
       selection={selection}
       status={[status, lent.error].filter(Boolean).join(' ')}
       pinned={pinned}
+      fill={fillsRoom(presentation)}
+      ask={!elsewhere}
+      expand={expand}
       actions={
         <>
           {runnable && (
@@ -904,6 +1076,7 @@ export function MarimoNotebookView({
           title={notebook.title}
           loading="Preparing the browser run…"
           onSelection={setSelection}
+          presentation={presentation}
         />
       ) : recorded ? (
         <NotebookFrame
@@ -914,6 +1087,7 @@ export function MarimoNotebookView({
           title={notebook.title}
           loading="Opening the recorded outputs…"
           onSelection={setSelection}
+          presentation={presentation}
         />
       ) : null}
       {source && (

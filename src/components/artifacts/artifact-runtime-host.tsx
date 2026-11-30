@@ -86,6 +86,31 @@ export function mountRuntimes(table: Record<string, HostedRenderer>) {
 export const isHostedRenderer = (renderer: string | undefined) =>
   renderer !== undefined && renderers.has(renderer)
 
+/**
+ * Whether a runtime belongs to a conversation other than the one on screen
+ * (AR-09): its own chat is known and is not this one, or the chat on screen
+ * does not hold the artifact it runs.
+ */
+export function runtimeElsewhere(
+  runtime: RuntimeRecord,
+  onScreen: string | undefined,
+  held: boolean,
+): boolean {
+  return runtime.conversation !== undefined
+    ? onScreen !== runtime.conversation
+    : !held
+}
+
+/**
+ * The same question for a renderer the host draws, which has no conversation
+ * context around it: what the runtime recorded when its view attached is what
+ * it has, and the chat on screen is read from the view store.
+ */
+export function useRuntimeElsewhere(runtime: RuntimeRecord): boolean {
+  const onScreen = useArtifactView((s) => s.threadId)
+  return runtime.conversation !== undefined && onScreen !== runtime.conversation
+}
+
 /** Whether a runtime host is mounted, so live views attach instead of running in place. */
 export function useRuntimeHostPresent(): boolean {
   return useArtifactRuntimes((s) => s.hosts > 0)
