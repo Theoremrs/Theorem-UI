@@ -143,7 +143,7 @@ function decorate(state: EditorState, host: TaskLiveHost) {
 /**
  * Keeps a note's to-dos live: each one converted to a Task shows the task's
  * status, priority, date and deadline after it, drawn from the record, so a
- * change anywhere shows here. Mod-Alt-t converts the to-do at the cursor.
+ * change anywhere shows here. Mod-Alt-Enter converts the to-do at the cursor.
  */
 export function taskLivePlugin(host: TaskLiveHost) {
   return new Plugin<number>({
@@ -156,7 +156,7 @@ export function taskLivePlugin(host: TaskLiveHost) {
       decorations: (state) => decorate(state, host),
       handleKeyDown(view, event) {
         if (!(event.metaKey || event.ctrlKey) || !event.altKey) return false
-        if (event.code !== 'KeyT') return false
+        if (event.code !== 'Enter') return false
         const done = convertTodoCommand(host)(view.state, view.dispatch)
         if (done) event.preventDefault()
         return done

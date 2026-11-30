@@ -25,6 +25,8 @@ export function NotesHotkeys() {
             {
               hotkey: key as RegisterableHotkey,
               callback: (event: KeyboardEvent) => {
+                // The editor's own binding for these keys was handled first.
+                if (event.defaultPrevented) return
                 if (command.run({ queryClient }) !== false)
                   event.preventDefault()
               },
@@ -37,7 +39,15 @@ export function NotesHotkeys() {
   return <ShortcutsDialog />
 }
 
-function Rebind({ id, current }: { id: string; current: string | null }) {
+function Rebind({
+  id,
+  label,
+  current,
+}: {
+  id: string
+  label: string
+  current: string | null
+}) {
   const bound = useBoundCommands()
   const { rebind, resetBinding } = useNotesPrefs.getState()
   const recorder = useHotkeyRecorder({
@@ -54,7 +64,7 @@ function Rebind({ id, current }: { id: string; current: string | null }) {
       <Button
         variant="outline"
         size="xs"
-        aria-label={`Shortcut for ${id}`}
+        aria-label={`Shortcut for ${label}`}
         onClick={recorder.startRecording}
       >
         {recorder.isRecording ? 'Press keys' : (displayKey(current) ?? 'None')}
@@ -119,7 +129,7 @@ function ShortcutsDialog() {
               className="flex items-center justify-between gap-3"
             >
               <span className="min-w-0 truncate">{command.label}</span>
-              <Rebind id={command.id} current={key} />
+              <Rebind id={command.id} label={command.label} current={key} />
             </li>
           ))}
         </ul>

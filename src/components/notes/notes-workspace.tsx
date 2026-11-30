@@ -33,7 +33,6 @@ import { useNotesEvents } from '@/lib/theorem/notes-events'
 import { APP_KIND, useNote } from '@/lib/theorem/notes'
 import { setWorkspaceRole } from '@/lib/workspace-role'
 import { useAnchors, useAnchorScroll } from './commands/anchors'
-import { NotesHotkeys } from './commands/notes-hotkeys'
 import { installDefaultNotesCommands } from './commands/defaults'
 import { useFoldMemory } from './commands/pane-view-state'
 import { restoreScroll } from './commands/pane-scroll'
@@ -465,7 +464,6 @@ export function NotesWorkspace({ actions }: { actions?: ReactNode }) {
   return (
     <ShellActions.Provider value={actions}>
       <ToolSubjectContext.Provider value={subject}>
-        <NotesHotkeys />
         <PeekLayer />
         <div
           data-notes-workspace=""
