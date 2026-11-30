@@ -46,6 +46,10 @@ import { OccurrenceLog, RecurrenceEditor } from './recurrence-editor'
 import { buildRule, describeRule, parseRule } from './recurrence'
 import { ReminderControl } from './reminders'
 import { ContextTasks, DayTasks } from './task-list'
+import { useNotesCommands } from '../commands/registry'
+import { trackViews } from '../editor-plugins/editor-views'
+import { useNotesWorkspace } from '../notes-workspace-state'
+import { installTaskCommands } from './task-commands'
 import { convertTodoCommand, taskLivePlugin } from './task-live-plugin'
 import type { TaskLiveHost } from './task-live-plugin'
 import { useTaskLive } from './use-task-live'
@@ -374,6 +378,46 @@ test('NP-TASK-02: converting a to-do gives its block an id and makes a Task whos
     source: 'doc:doc:note1#^k3x9ab',
   })
   await waitFor(() => live!.host.taskFor('k3x9ab'))
+})
+
+test("NP-TASK-02: Convert to task is a Notes command that converts the to-do at the cursor of the active pane's editor", async () => {
+  const { TextSelection } = await import('@milkdown/kit/prose/state')
+  const converted: Array<{ text: string; blockId: string }> = []
+  const host: TaskLiveHost = {
+    taskFor: () => undefined,
+    subscribe: () => () => undefined,
+    toggle: () => undefined,
+    open: () => undefined,
+    convert: (t) => converted.push(t),
+  }
+  const pane = document.createElement('div')
+  pane.dataset.notePane = 'note:doc1'
+  document.body.append(pane)
+  const view: EditorView = new EditorView(pane, {
+    state: EditorState.create({
+      doc: schema.node('doc', null, [
+        schema.node('bullet_list', null, [todo('call Rosa')]),
+      ]),
+      plugins: [taskLivePlugin(host), trackViews()],
+    }),
+    dispatchTransaction: (tr) => view.updateState(view.state.apply(tr)),
+  })
+  view.dispatch(
+    view.state.tr.setSelection(TextSelection.create(view.state.doc, 4)),
+  )
+  useNotesWorkspace.setState({ active: 'note:doc1' })
+  installTaskCommands()
+  const command = useNotesCommands.getState().commands.get('notes.convert-todo')
+  expect(command?.label).toBe('Convert to task')
+  expect(command!.run({ queryClient: new QueryClient() })).toBe(true)
+  expect(converted).toHaveLength(1)
+  expect(converted[0]!.text).toBe('call Rosa')
+  expect(view.state.doc.textContent).toBe(`call Rosa ^${converted[0]!.blockId}`)
+  // With no active editor the command does nothing.
+  useNotesWorkspace.setState({ active: undefined })
+  expect(command!.run({ queryClient: new QueryClient() })).toBe(false)
+  view.destroy()
+  pane.remove()
 })
 
 // --------------------------------------------------------------- NP-TASK-05

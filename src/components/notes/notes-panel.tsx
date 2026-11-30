@@ -122,8 +122,10 @@ import { useMarkdownExport } from '@/lib/theorem/notes-index/io'
 import { useNotePaths, useNotesVault } from '@/lib/theorem/notes-index/paths'
 import { ImportDialog } from './io/import-dialog'
 import { useNotesWorkspace } from './notes-workspace-state'
+import { installTaskCommands } from './tasks/task-commands'
 
 installBookmarks()
+installTaskCommands()
 installTypeChange()
 installProperties()
 

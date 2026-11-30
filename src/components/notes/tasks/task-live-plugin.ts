@@ -19,6 +19,15 @@ export type TaskLiveHost = {
 
 export const taskLiveKey = new PluginKey<number>('task-live')
 
+/** The host each live editor was given, so a command can act on an editor by its view. */
+const hosts = new WeakMap<EditorView, TaskLiveHost>()
+
+/** Converts the to-do at the cursor of `view`, as Mod-Alt-Enter does; false when there is none or the editor is not task-aware. */
+export function convertTodoIn(view: EditorView) {
+  const host = hosts.get(view)
+  return !!host && convertTodoCommand(host)(view.state, view.dispatch)
+}
+
 /** A block id at the end of a line: `call Rosa ^k3x9`. */
 export const BLOCK_ID = /\s\^([a-z0-9]{4,12})\s*$/i
 
@@ -163,10 +172,16 @@ export function taskLivePlugin(host: TaskLiveHost) {
       },
     },
     view: (view) => {
+      hosts.set(view, host)
       const stop = host.subscribe(() =>
         view.dispatch(view.state.tr.setMeta(taskLiveKey, true)),
       )
-      return { destroy: stop }
+      return {
+        destroy: () => {
+          hosts.delete(view)
+          stop()
+        },
+      }
     },
   })
 }

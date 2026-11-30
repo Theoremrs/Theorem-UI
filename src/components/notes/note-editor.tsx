@@ -371,7 +371,7 @@ function CrepeEditor({
       crepe.editor
         // Blocks the agent changed carry Review and Undo.
         .use(agentEdits((edit) => callbacks.current.onReview?.(edit)))
-        // A to-do made a Task shows the task's state; Mod-Alt-t makes one.
+        // A to-do made a Task shows the task's state; Mod-Alt-Enter makes one.
         .use($prose(() => taskLivePlugin(tasks)))
         // Every editor, margins or not: anchors, folding and find follow it.
         .use(navigationPlugins)

@@ -73,7 +73,8 @@ export function openBookmark(bookmark: Bookmark) {
   if (fragment) useAnchors.getState().request(documentId, `#${fragment}`)
 }
 
-const here = () => {
+/** The active pane's note and editor. */
+export const here = () => {
   const pane = useNotesWorkspace.getState().active
   return {
     documentId: pane ? documentOfPane(pane) : undefined,
