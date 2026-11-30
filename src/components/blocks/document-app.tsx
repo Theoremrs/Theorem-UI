@@ -604,7 +604,10 @@ function AppToolbar({
   // the stage, so nothing standing in the view is a control row.
   if (hosted && !needsPerson)
     return (
-      <div data-slot="app-actions" className="relative z-2 flex justify-end">
+      <div
+        data-slot="app-actions"
+        className="absolute top-2 right-2 z-2 flex justify-end"
+      >
         <AppActions
           running={running}
           toggle={toggle}
