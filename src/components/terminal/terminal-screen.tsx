@@ -26,7 +26,6 @@ import type { TerminalHandle } from '@/terminal-wasm/theorem_terminal'
 import { leftoversOf, snapshotOf } from './terminal-transcript'
 import type { Approval, Outgoing } from './terminal-transcript'
 import type * as TerminalWasm from '@/terminal-wasm/theorem_terminal'
-import type { TerminalRoles } from './terminal-roles'
 import './cell-grid.css'
 
 /** The terminal runs agent work: coding execution, not the front conversation. */
@@ -430,6 +429,7 @@ let wasmModule: Promise<typeof TerminalWasm> | undefined
 function terminalFontFamily() {
   const style = getComputedStyle(document.documentElement)
   return (
+    style.getPropertyValue('--terminal-font').trim() ||
     style.getPropertyValue('--appearance-font-mono').trim() ||
     style.getPropertyValue('--font-mono').trim()
   )
@@ -499,27 +499,51 @@ export const loadWasm = () =>
     import('@/terminal-wasm/theorem_terminal'),
     import('./live-terminal-theme'),
     import('./terminal-ladder'),
-  ]).then(async ([wasm, { useTerminalTheme }, { ladderPalette }]) => {
-    await Promise.all([wasm.default(), loadTerminalFonts()])
-    // A face of the terminal's stack that arrives later (an appearance font
-    // downloading) remeasures every grid, resized or not.
-    const unquoted = (family: string) =>
-      family.trim().replace(/^['"]|['"]$/g, '')
-    document.fonts.addEventListener('loadingdone', (event) => {
-      const families = terminalFontFamily().split(',').map(unquoted)
-      if (
-        event.fontfaces.some((face) => families.includes(unquoted(face.family)))
-      )
-        remeasure()
-    })
-    // One role contract for every terminal and the cabinet (terminal-roles.ts),
-    // with the surface ladder and registers derived from it (terminal-ladder.ts).
-    const paint = ({ roles }: { roles: TerminalRoles }) =>
-      wasm.set_palette(JSON.stringify(ladderPalette(roles)))
-    paint(useTerminalTheme.getState())
-    useTerminalTheme.subscribe(paint)
-    return wasm
-  }))
+    import('@/lib/appearance'),
+    import('@/lib/workbench/terminal-appearance'),
+  ]).then(
+    async ([
+      wasm,
+      { useTerminalTheme },
+      { ladderPalette },
+      { useAppearance },
+      { resolvePalette },
+    ]) => {
+      await Promise.all([wasm.default(), loadTerminalFonts()])
+      // A face of the terminal's stack that arrives later (an appearance font
+      // downloading) remeasures every grid, resized or not.
+      const unquoted = (family: string) =>
+        family.trim().replace(/^['"]|['"]$/g, '')
+      document.fonts.addEventListener('loadingdone', (event) => {
+        const families = terminalFontFamily().split(',').map(unquoted)
+        if (
+          event.fontfaces.some((face) =>
+            families.includes(unquoted(face.family)),
+          )
+        )
+          remeasure()
+      })
+      // One role contract for every terminal and the cabinet (terminal-roles.ts),
+      // with the surface ladder and registers derived from it (terminal-ladder.ts).
+      // The person's own terminal colours for the application go over it; a
+      // workspace's and a pane's go over those (WorkbenchAppearance).
+      const paint = () =>
+        wasm.set_palette(
+          JSON.stringify(
+            resolvePalette(
+              ladderPalette(useTerminalTheme.getState().roles),
+              useAppearance.getState().appearance.terminal,
+            ),
+          ),
+        )
+      paint()
+      useTerminalTheme.subscribe(paint)
+      useAppearance.subscribe((now, then) => {
+        if (now.appearance.terminal !== then.appearance.terminal) paint()
+      })
+      return wasm
+    },
+  ))
 
 /** One Ratzilla mount per host element; its frames stop when the element leaves the page. */
 const mounts = new WeakMap<HTMLElement, Promise<TerminalHandle>>()
@@ -597,11 +621,13 @@ export function TerminalScreen({
       if (disposed) return
       handle.current = mounted
     })
-    const unsubscribe = readOnly ? undefined : useTerminalSessions.subscribe((s, prev) => {
-      for (const [id, session] of Object.entries(s))
-        if (session && session.snapshot !== prev[id]?.snapshot)
-          handle.current?.set_state(id, session.snapshot)
-    })
+    const unsubscribe = readOnly
+      ? undefined
+      : useTerminalSessions.subscribe((s, prev) => {
+          for (const [id, session] of Object.entries(s))
+            if (session && session.snapshot !== prev[id]?.snapshot)
+              handle.current?.set_state(id, session.snapshot)
+        })
     return () => {
       disposed = true
       unsubscribe?.()

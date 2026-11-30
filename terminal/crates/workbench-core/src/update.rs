@@ -296,6 +296,22 @@ impl Model {
     }
 
     /// Another live view bound to `resource`, other than `id`.
+    /// The panel a press on a pane's tab strip is about: the tab pressed, or
+    /// the pane's active tab for the strip's free cells.
+    fn strip_panel(&self, hit: &Hit) -> Option<PanelInstanceId> {
+        let panel = match hit {
+            Hit::Tab { panel, .. } | Hit::TabClose { panel, .. } => Some(panel.clone()),
+            Hit::TabStrip { group } => self
+                .dock
+                .group(*group)
+                .and_then(|g| g.active())
+                .map(|t| t.panel.clone()),
+            _ => None,
+        }?;
+        let id = PanelInstanceId::new(panel.0);
+        (!self.is_picker_panel(&id)).then_some(id)
+    }
+
     fn shown_elsewhere(
         &self,
         id: &PanelInstanceId,
@@ -1987,6 +2003,18 @@ impl Model {
                 return self.presentation_action(id, on);
             }
             ("panel", "rename") => return self.name_tab(on),
+            ("panel", "appearance") => {
+                let panel =
+                    on.or_else(|| self.focus_owner().filter(|id| !self.is_picker_panel(id)));
+                let Some(panel) = panel else {
+                    return self.refuse("Focus a pane to restyle it first.");
+                };
+                self.appearance_request =
+                    Some(crate::model::AppearanceRequest { panel: Some(panel) });
+            }
+            ("appearance", _) => {
+                self.appearance_request = Some(crate::model::AppearanceRequest { panel: None });
+            }
             ("follow", "pause") => self.set_following(false),
             ("follow", "resume") => self.set_following(true),
             ("layouts", _) => {
@@ -2353,6 +2381,20 @@ impl Model {
         };
         match p.kind {
             PointerKind::Down(Button::Left) => self.pointer_down(p, hit),
+            // A secondary press on a pane's tabs asks to restyle that pane;
+            // one in its body is the panel's (a terminal program may want it).
+            PointerKind::Down(Button::Right) if self.strip_panel(&hit).is_some() => {
+                let panel = self.strip_panel(&hit);
+                // The tab comes forward, so the pane shows what is being restyled.
+                if let Some(id) = &panel {
+                    self.rest_picker_for_focus(id);
+                    let r = self.dock.focus_panel(&Self::dock_id(id));
+                    self.dock_result(r);
+                }
+                self.appearance_request = Some(crate::model::AppearanceRequest { panel });
+                self.dirty = true;
+                vec![]
+            }
             PointerKind::Down(_) => self.pointer_body(p, &hit, true),
             PointerKind::Move => {
                 if let Some(drag) = self.drag.clone() {

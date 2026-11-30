@@ -45,6 +45,11 @@ pub struct Tab {
     /// panel or its kind gives. Saved with the layout; absent until named.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// How this pane's terminal looks where it differs from the workspace's:
+    /// the host's own record, which the dock stores and saves as given and
+    /// never reads. It travels with the tab when the tab moves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub appearance: Option<serde_json::Value>,
     #[serde(default)]
     pub view_state: serde_json::Value,
     /// Set on restore when the caller does not know `kind`. Never saved: the
@@ -60,6 +65,7 @@ impl Tab {
             kind,
             title: title.to_owned(),
             name: None,
+            appearance: None,
             view_state: serde_json::Value::Null,
             unavailable: false,
         }

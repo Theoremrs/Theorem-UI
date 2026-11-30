@@ -305,6 +305,13 @@ pub(crate) struct TabDrag {
     pub(crate) drop: Option<TabDrop>,
 }
 
+/// What the person asked to restyle: one pane's terminal, or the whole
+/// workspace's (`panel` is `None`).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct AppearanceRequest {
+    pub panel: Option<PanelInstanceId>,
+}
+
 /// Where a carried tab lands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TabDrop {
@@ -398,6 +405,16 @@ pub struct Model {
     pub(crate) naming_tab: Option<PanelInstanceId>,
     pub(crate) drag: Option<Drag>,
     pub(crate) tab_drag: Option<TabDrag>,
+    /// How the workspace's terminals look where they differ from the
+    /// application's theme: the host's own record, saved with the layout and
+    /// with each saved arrangement, never read here (SPEC-THEOREM-IMMERSIVE-
+    /// AGENT-WORKSPACE-1.0 §5.4, §8).
+    pub(crate) workspace_appearance: Option<Value>,
+    /// The theme a pane is drawn in where the host resolved one of its own
+    /// (application, then workspace, then the pane's record), by panel.
+    pub(crate) pane_themes: std::collections::HashMap<PanelInstanceId, crate::theme::Theme>,
+    /// A pane whose appearance the person asked to edit, for the host to take.
+    pub(crate) appearance_request: Option<AppearanceRequest>,
     /// The panel that had the keyboard when the drawer opened: where Esc
     /// returns it.
     pub(crate) before_drawer: Option<PanelInstanceId>,
@@ -489,6 +506,9 @@ impl Model {
             before_picker: None,
             presentation_target: None,
             naming_tab: None,
+            workspace_appearance: None,
+            pane_themes: Default::default(),
+            appearance_request: None,
             drag: None,
             tab_drag: None,
             before_drawer: None,
@@ -652,6 +672,65 @@ impl Model {
 
     /// Where a carried tab would land, and the cells that would take it: the
     /// pane's body, or the half of it a new pane would fill.
+    /// The workspace's appearance record, as the host last set it.
+    pub fn workspace_appearance(&self) -> Option<&Value> {
+        self.workspace_appearance.as_ref()
+    }
+
+    /// Keep the workspace's appearance record (`None`, or JSON null, removes
+    /// it). It is saved with the layout. False when nothing changes.
+    pub fn set_workspace_appearance(&mut self, appearance: Option<Value>) -> bool {
+        let appearance = appearance.filter(|a| !a.is_null());
+        if self.workspace_appearance == appearance {
+            return false;
+        }
+        self.workspace_appearance = appearance;
+        true
+    }
+
+    /// Keep `appearance` on `panel`'s tab, which saves it with the layout and
+    /// carries it wherever the tab goes. False when there is no such tab or
+    /// nothing changes.
+    pub fn set_pane_appearance(
+        &mut self,
+        panel: &PanelInstanceId,
+        appearance: Option<Value>,
+    ) -> bool {
+        self.dock
+            .set_tab_appearance(&Self::dock_id(panel), appearance)
+    }
+
+    /// Draw `panel`'s pane in `theme` (strip and body), or in the workspace's
+    /// again with `None`.
+    pub fn set_pane_theme(&mut self, panel: PanelInstanceId, theme: Option<crate::theme::Theme>) {
+        let changed = match theme {
+            Some(theme) => self.pane_themes.insert(panel, theme.clone()) != Some(theme),
+            None => self.pane_themes.remove(&panel).is_some(),
+        };
+        if changed {
+            self.dirty = true;
+        }
+    }
+
+    /// Whether the pane `group` shows is drawn in a theme of its own.
+    pub(crate) fn pane_theme_is_set(&self, group: &theorem_workbench_dock::GroupFrame) -> bool {
+        group.active.as_ref().is_some_and(|p| {
+            self.pane_themes
+                .contains_key(&PanelInstanceId::new(p.0.clone()))
+        })
+    }
+
+    /// The theme `panel`'s pane is drawn in, where it has one of its own.
+    pub fn pane_theme(&self, panel: &PanelInstanceId) -> Option<&crate::theme::Theme> {
+        self.pane_themes.get(panel)
+    }
+
+    /// The pane whose appearance the person asked to edit, once: the host
+    /// opens its editor for it.
+    pub fn take_appearance_request(&mut self) -> Option<AppearanceRequest> {
+        self.appearance_request.take()
+    }
+
     pub fn tab_drop(&self) -> Option<(TabDrop, Rect)> {
         let drop = self.tab_drag.as_ref().filter(|d| d.moving)?.drop?;
         let group = match drop {
@@ -986,6 +1065,7 @@ impl Model {
             "version": DOCUMENT_VERSION,
             "dock": serde_json::to_value(dock).expect("a dock document is plain data"),
             "pinned": self.pinned.iter().map(PanelKind::as_str).collect::<Vec<_>>(),
+            "appearance": self.workspace_appearance.clone().unwrap_or(Value::Null),
         })
     }
 
@@ -1042,6 +1122,12 @@ impl Model {
             }
         }
         let has_picker = panels.values().any(|e| e.kind.as_str() == PICKER_KIND);
+
+        // The workspace's appearance rides in the document too; one saved
+        // before it existed has none and leaves the current one.
+        if let Some(saved) = value.get("appearance") {
+            self.workspace_appearance = Some(saved.clone()).filter(|a| !a.is_null());
+        }
 
         // Pins ride in the document. One saved before pins existed has none
         // and leaves the pins as they are.

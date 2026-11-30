@@ -129,10 +129,19 @@ fn process_styles() -> theorem_workbench_process::ProcessStyles {
     })
 }
 
-/// The sixteen ANSI colours from the palette's roles: black the deep surface, red the error
-/// colour and so on, the bright eight repeating them with muted for bright black.
+/// The sixteen ANSI colours: each one the person set (the page sends them), the rest from the
+/// palette's roles: black the
+/// deep surface, red the error colour and so on, white the text. The bright eight are distinct
+/// colours of the same hues, each carried a third of the way toward the bright text, with muted
+/// for bright black and the bright text for bright white, so a program that tells a bright colour
+/// from its normal one keeps the difference (SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0 §5.2).
 pub(crate) fn ansi_of(p: &Palette) -> [Color; 16] {
-    [
+    let derived = derived_ansi(p);
+    std::array::from_fn(|i| p.ansi[i].unwrap_or(derived[i]))
+}
+
+fn derived_ansi(p: &Palette) -> [Color; 16] {
+    let normal = [
         p.deep,
         p.error,
         p.success,
@@ -141,15 +150,41 @@ pub(crate) fn ansi_of(p: &Palette) -> [Color; 16] {
         p.syntax_keyword,
         p.accent,
         p.ink,
+    ];
+    let lift = |c: Color| mix(c, p.bright, BRIGHT_LIFT);
+    [
+        normal[0],
+        normal[1],
+        normal[2],
+        normal[3],
+        normal[4],
+        normal[5],
+        normal[6],
+        normal[7],
         p.muted,
-        p.error,
-        p.success,
-        p.warning,
-        p.link,
-        p.syntax_keyword,
-        p.accent,
+        lift(normal[1]),
+        lift(normal[2]),
+        lift(normal[3]),
+        lift(normal[4]),
+        lift(normal[5]),
+        lift(normal[6]),
         p.bright,
     ]
+}
+
+/// How far a bright ANSI colour is carried from its normal one toward the bright text.
+const BRIGHT_LIFT: f32 = 1.0 / 3.0;
+
+/// `from` carried `t` of the way to `to`, channel by channel; a colour that is not RGB stays.
+fn mix(from: Color, to: Color, t: f32) -> Color {
+    match (from, to) {
+        (Color::Rgb(r, g, b), Color::Rgb(r2, g2, b2)) => {
+            let at =
+                |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * t).round() as u8;
+            Color::Rgb(at(r, r2), at(g, g2), at(b, b2))
+        }
+        _ => from,
+    }
 }
 
 /// Different on every page load, so input ids and attachment names never repeat
@@ -604,6 +639,14 @@ struct Core {
     /// Which cells of the last frame hold something to read, kept only while a
     /// presence layer asks (`set_presence`): the layer prefers empty cells.
     occupancy: Option<Occupancy>,
+    /// The workspace's palette where the page resolved one of its own over the
+    /// application's (SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0 §5.4).
+    workspace_palette: Option<Palette>,
+    /// A pane's palette where it has one of its own, by panel: its theme is in
+    /// the model; the palette is kept for its caret's colour.
+    pane_palettes: std::collections::HashMap<String, Palette>,
+    /// How the person wants the caret drawn.
+    cursor: CursorLook,
 }
 
 /// The non-blank cells of one drawn frame, row by row.
@@ -637,6 +680,22 @@ impl Occupancy {
 }
 
 impl Core {
+    /// The workspace's palette: its own where the page resolved one, else the page's.
+    fn workspace_palette(&self) -> Palette {
+        self.workspace_palette.unwrap_or_else(palette)
+    }
+
+    /// The palette the caret is drawn in: its pane's where that has one.
+    fn caret_palette(&self) -> Palette {
+        self.model
+            .focus()
+            .panel
+            .as_ref()
+            .and_then(|p| self.pane_palettes.get(p.as_str()))
+            .copied()
+            .unwrap_or_else(|| self.workspace_palette())
+    }
+
     /// The key table for this platform from the person's overrides (JSON, the
     /// core's own `Overrides`), handed to the model; the picker's shortcut
     /// hints are drawn from it. The issues are bindings the table refused.
@@ -690,6 +749,9 @@ impl Core {
             typed_at: 0.0,
             geometry: (0, String::new()),
             occupancy: None,
+            workspace_palette: None,
+            pane_palettes: Default::default(),
+            cursor: CursorLook::default(),
         }
     }
 
@@ -972,6 +1034,36 @@ fn deliver(
     }
 }
 
+/// The caret shape a person chose, or the panel's own (`Panel`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum CursorShape {
+    #[default]
+    Panel,
+    Block,
+    Bar,
+    Underline,
+}
+
+/// How the person wants the caret drawn: its shape, and whether it may blink
+/// (`None` lets the panel decide; reduced motion is steady whatever this says).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct CursorLook {
+    pub(crate) shape: CursorShape,
+    pub(crate) blink: Option<bool>,
+}
+
+impl CursorLook {
+    fn parse(shape: &str, blink: Option<bool>) -> Self {
+        let shape = match shape {
+            "block" => CursorShape::Block,
+            "bar" => CursorShape::Bar,
+            "underline" => CursorShape::Underline,
+            _ => CursorShape::Panel,
+        };
+        Self { shape, blink }
+    }
+}
+
 /// How the page draws the model's caret: an absolutely positioned element over the grid (never a
 /// character or a cell style in it), blinking only when the panel asked and the person has not
 /// asked for reduced motion (the model answers that as `Steady`), and the hidden input field
@@ -982,6 +1074,7 @@ fn caret_style(
     typed_at: f64,
     now: f64,
     color: &str,
+    look: CursorLook,
 ) -> CaretStyle {
     let (width, height) = cell;
     let hidden = CaretStyle {
@@ -994,11 +1087,30 @@ fn caret_style(
     let lit = match caret.phase {
         CaretPhase::Hidden => return hidden,
         CaretPhase::Steady => true,
+        // A person who turned blinking off keeps a steady caret.
+        CaretPhase::Blinking if look.blink == Some(false) => true,
         CaretPhase::Blinking => (((now - typed_at) / BLINK_MS) as u64).is_multiple_of(2),
     };
     let (left, top) = (f32::from(caret.x) * width, f32::from(caret.y) * height);
     let ink = if lit { color } else { "transparent" };
-    let look = match caret.shape {
+    // The person's shape replaces a focused caret's; the outlined one, which
+    // says the panel does not hold the keyboard, stays as it is.
+    let shape = match (caret.shape, look.shape) {
+        (CaretShape::HollowBlock, _) | (_, CursorShape::Panel) => caret.shape,
+        (_, CursorShape::Block) => CaretShape::FilledBlock,
+        (_, CursorShape::Bar) => CaretShape::Bar,
+        (_, CursorShape::Underline) => {
+            return CaretStyle {
+                overlay: format!(
+                    "position:absolute;pointer-events:none;box-sizing:border-box;\
+                     border-bottom:2px solid {ink};width:{width}px;\
+                     left:{left}px;top:{top}px;height:{height}px"
+                ),
+                field: format!("left:{left}px;top:{top}px;width:{width}px;height:{height}px"),
+            };
+        }
+    };
+    let look = match shape {
         CaretShape::HollowBlock => format!("border:1px solid {ink};width:{width}px"),
         CaretShape::FilledBlock => format!("background:{ink};width:{width}px"),
         CaretShape::Bar => format!("background:{ink};width:2px"),
@@ -1031,22 +1143,24 @@ impl Drawn for Mounted {
 
     fn text_caret(&self, now: f64) -> Option<CaretStyle> {
         let core = self.core.borrow();
-        let color = palette().sage.to_string();
+        let color = core.caret_palette().cursor().to_string();
         Some(caret_style(
             core.model.caret(),
             self.cell,
             core.typed_at,
             now,
             &color,
+            core.cursor,
         ))
     }
 
     fn wants_frame(&mut self, area: Rect) -> bool {
         let metrics = CellMetrics::new(self.cell.0, self.cell.1);
+        let workspace = self.core.borrow().workspace_palette();
         let step = self
             .core
             .borrow_mut()
-            .step(area, metrics, theme_of(&palette()));
+            .step(area, metrics, theme_of(&workspace));
         deliver(
             &self.on_effect,
             &self.on_semantics,
@@ -1268,6 +1382,101 @@ impl WorkbenchHandle {
             .occupancy
             .as_ref()
             .map_or(0, |o| o.count(ratatui::layout::Rect::new(x, y, width, height)))
+    }
+
+    /// The workspace's terminal palette, resolved by the page over the
+    /// application's (the same JSON as `set_palette`), or `None` to draw in the
+    /// application's again. Live: sessions are not restarted.
+    pub fn set_workspace_palette(&self, json: Option<String>) -> Result<(), JsValue> {
+        let palette = json
+            .map(|json| serde_json::from_str::<Palette>(&json))
+            .transpose()
+            .map_err(|e| JsValue::from_str(&e.to_string()))?;
+        let mut core = self.core.borrow_mut();
+        if core.workspace_palette != palette {
+            core.workspace_palette = palette;
+            core.repaint = true;
+        }
+        Ok(())
+    }
+
+    /// One pane's terminal palette, resolved by the page over the workspace's,
+    /// or `None` to draw it in the workspace's again.
+    pub fn set_pane_palette(&self, panel: &str, json: Option<String>) -> Result<(), JsValue> {
+        let palette = json
+            .map(|json| serde_json::from_str::<Palette>(&json))
+            .transpose()
+            .map_err(|e| JsValue::from_str(&e.to_string()))?;
+        let mut core = self.core.borrow_mut();
+        let id = theorem_workbench_core::ids::PanelInstanceId::new(panel);
+        match palette {
+            Some(p) => {
+                core.pane_palettes.insert(panel.to_owned(), p);
+                core.model.set_pane_theme(id, Some(theme_of(&p)));
+            }
+            None => {
+                core.pane_palettes.remove(panel);
+                core.model.set_pane_theme(id, None);
+            }
+        }
+        Ok(())
+    }
+
+    /// How the caret is drawn: `block`, `bar`, `underline`, or anything else
+    /// for each panel's own; and whether it may blink (`undefined`: the panel's choice).
+    pub fn set_cursor(&self, shape: &str, blink: Option<bool>) {
+        self.core.borrow_mut().cursor = CursorLook::parse(shape, blink);
+    }
+
+    /// The appearance records the layout keeps, as JSON
+    /// `{"workspace": value|null, "panes": {panel: value}}`: the page resolves
+    /// them over the application's theme and sends back the palettes.
+    pub fn appearance_overrides(&self) -> String {
+        let core = self.core.borrow();
+        let panes: serde_json::Map<String, Value> = core
+            .model
+            .dock()
+            .tab_appearances()
+            .map(|(id, value)| (id.0.clone(), value.clone()))
+            .collect();
+        serde_json::json!({
+            "workspace": core.model.workspace_appearance(),
+            "panes": panes,
+        })
+        .to_string()
+    }
+
+    /// Keep the workspace's appearance record (JSON), or remove it with
+    /// `None`. It is saved with the layout. True when it changed.
+    pub fn set_workspace_appearance(&self, json: Option<String>) -> Result<bool, JsValue> {
+        let value = json
+            .map(|json| serde_json::from_str::<Value>(&json))
+            .transpose()
+            .map_err(|e| JsValue::from_str(&e.to_string()))?;
+        Ok(self.core.borrow_mut().model.set_workspace_appearance(value))
+    }
+
+    /// Keep a pane's appearance record (JSON) on its tab, or remove it with
+    /// `None`. True when it changed.
+    pub fn set_pane_appearance(&self, panel: &str, json: Option<String>) -> Result<bool, JsValue> {
+        let value = json
+            .map(|json| serde_json::from_str::<Value>(&json))
+            .transpose()
+            .map_err(|e| JsValue::from_str(&e.to_string()))?;
+        Ok(self.core.borrow_mut().model.set_pane_appearance(
+            &theorem_workbench_core::ids::PanelInstanceId::new(panel),
+            value,
+        ))
+    }
+
+    /// The pane whose appearance the person asked to edit, once, as JSON
+    /// `{"panel": id|null}` (null: the whole workspace).
+    pub fn take_appearance_request(&self) -> Option<String> {
+        self.core
+            .borrow_mut()
+            .model
+            .take_appearance_request()
+            .map(|request| serde_json::to_string(&request).unwrap_or_default())
     }
 
     /// The person's reduced-motion preference, from
@@ -2915,7 +3124,14 @@ mod tests {
             .caret()
             .expect("the stand-in's caret is reported");
         let cell = (8.0, 16.0);
-        let style = caret_style(Some(caret), cell, 0.0, 10_000.0, "#abc");
+        let style = caret_style(
+            Some(caret),
+            cell,
+            0.0,
+            10_000.0,
+            "#abc",
+            CursorLook::default(),
+        );
         // The cell it names, in pixels: one outline, no character in the grid.
         let (left, top) = (f32::from(caret.x) * 8.0, f32::from(caret.y) * 16.0);
         assert!(
@@ -2950,8 +3166,22 @@ mod tests {
             core.model.caret()
         };
         let blinking = at(CaretPhase::Blinking);
-        let lit = caret_style(blinking, (8.0, 16.0), 0.0, 100.0, "red");
-        let dark = caret_style(blinking, (8.0, 16.0), 0.0, BLINK_MS + 100.0, "red");
+        let lit = caret_style(
+            blinking,
+            (8.0, 16.0),
+            0.0,
+            100.0,
+            "red",
+            CursorLook::default(),
+        );
+        let dark = caret_style(
+            blinking,
+            (8.0, 16.0),
+            0.0,
+            BLINK_MS + 100.0,
+            "red",
+            CursorLook::default(),
+        );
         assert!(lit.overlay.contains("background:red"), "{}", lit.overlay);
         assert!(
             dark.overlay.contains("background:transparent"),
@@ -2965,6 +3195,7 @@ mod tests {
             BLINK_MS + 50.0,
             BLINK_MS + 100.0,
             "red",
+            CursorLook::default(),
         );
         assert!(typed.overlay.contains("background:red"));
         // Steady never goes dark; Hidden and no caret show nothing.
@@ -2974,14 +3205,106 @@ mod tests {
             0.0,
             BLINK_MS + 100.0,
             "red",
+            CursorLook::default(),
         );
         assert!(steady.overlay.contains("background:red"));
         for none in [at(CaretPhase::Hidden), None] {
             assert_eq!(
-                caret_style(none, (8.0, 16.0), 0.0, 0.0, "red").overlay,
+                caret_style(none, (8.0, 16.0), 0.0, 0.0, "red", CursorLook::default()).overlay,
                 "display:none"
             );
         }
+    }
+
+    #[test]
+    fn the_persons_cursor_shape_replaces_a_focused_carets_and_blinking_can_be_turned_off() {
+        let at = |shape, phase| {
+            Some(Caret {
+                x: 2,
+                y: 1,
+                shape,
+                phase,
+            })
+        };
+        let look = |shape: &str, blink| CursorLook::parse(shape, blink);
+        let draw = |caret, look| caret_style(caret, (8.0, 16.0), 0.0, 100.0, "red", look).overlay;
+        let filled = at(CaretShape::FilledBlock, CaretPhase::Steady);
+        assert!(draw(filled, look("bar", None)).contains("width:2px"));
+        assert!(draw(filled, look("underline", None)).contains("border-bottom:2px solid red"));
+        assert!(
+            draw(at(CaretShape::Bar, CaretPhase::Steady), look("block", None))
+                .contains("background:red;width:8px")
+        );
+        // The panel's own shape when the person chose none.
+        assert!(draw(filled, look("", None)).contains("background:red;width:8px"));
+        // The outlined caret says the panel does not hold the keyboard: it stays.
+        assert!(
+            draw(
+                at(CaretShape::HollowBlock, CaretPhase::Steady),
+                look("bar", None)
+            )
+            .contains("border:1px solid red")
+        );
+        // In its dark half a blinking caret is transparent, unless blinking is off.
+        let blinking = at(CaretShape::FilledBlock, CaretPhase::Blinking);
+        let dark = caret_style(
+            blinking,
+            (8.0, 16.0),
+            0.0,
+            BLINK_MS + 100.0,
+            "red",
+            look("", None),
+        );
+        assert!(dark.overlay.contains("transparent"));
+        let steady = caret_style(
+            blinking,
+            (8.0, 16.0),
+            0.0,
+            BLINK_MS + 100.0,
+            "red",
+            look("", Some(false)),
+        );
+        assert!(steady.overlay.contains("background:red"));
+    }
+
+    #[test]
+    fn the_bright_ansi_colours_differ_from_the_normal_ones_and_the_pages_own_win() {
+        let p = Palette::default();
+        let ansi = ansi_of(&p);
+        for i in 0..8 {
+            assert_ne!(ansi[i], ansi[i + 8], "colour {i} and its bright one");
+        }
+        assert_eq!(ansi[8], p.muted);
+        assert_eq!(ansi[15], p.bright);
+        let sent: Palette = serde_json::from_str(&format!(
+            "{{\"ansi\": [{}], \"cursor\": \"#123456\"}}",
+            (0..16)
+                .map(|i| format!("\"#0000{i:02x}\""))
+                .collect::<Vec<_>>()
+                .join(",")
+        ))
+        .unwrap();
+        assert_eq!(ansi_of(&sent)[5], Color::Rgb(0, 0, 5));
+        // One left out is derived; terminal-appearance.ts derives the same for its editor.
+        let sparse: Palette = serde_json::from_str(
+            r##"{"ansi": [null, "#ff0000", null, null, null, null, null, null, null, null, null, null, null, null, null, null]}"##,
+        )
+        .unwrap();
+        let mixed = ansi_of(&sparse);
+        assert_eq!(mixed[1], Color::Rgb(0xff, 0, 0));
+        assert_eq!(mixed[2], ansi[2]);
+        let hex = |c: Color| match c {
+            Color::Rgb(r, g, b) => format!("#{r:02x}{g:02x}{b:02x}"),
+            other => format!("{other:?}"),
+        };
+        assert_eq!(
+            ansi.map(hex).join(" "),
+            "#121924 #e08a8f #7ee787 #d6bc8a #58a6ff #ff7b72 #8aa8a0 #c8d0d8 \
+             #8f98a0 #e1aaaf #a0e8a9 #dbcbab #87bdf9 #f6a09b #a8beba #e4eaee"
+        );
+        assert_eq!(sent.cursor(), Color::Rgb(0x12, 0x34, 0x56));
+        assert!(serde_json::from_str::<Palette>(r##"{"ansi": ["#000000"]}"##).is_err());
+        assert_eq!(Palette::default().cursor(), p.sage);
     }
 
     #[test]

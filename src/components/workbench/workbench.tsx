@@ -58,13 +58,20 @@ import {
 import { createScm } from '@/lib/workbench/scm/scm'
 import { createScmPort } from '@/lib/workbench/scm/port'
 import { TerminalSession } from '@/lib/workbench/terminal'
-import type { ArrangementMsg, Effect, Inbound, TerminalBackend } from '@/lib/workbench/wire'
+import type {
+  ArrangementMsg,
+  Effect,
+  Inbound,
+  TerminalBackend,
+} from '@/lib/workbench/wire'
 import type { WorkbenchHandle } from '@/terminal-wasm/theorem_terminal'
 import { createArtifactsPort, createClipboardPort } from './ports'
 import { pointerJson } from './pointer-json'
 import { isMac, isPasteChord } from './paste-chord'
 import { WorkbenchCabinet } from '@/components/cabinet/workbench-cabinet'
 import { WorkbenchFace } from './workbench-face'
+import { WorkbenchAppearance } from './workbench-appearance'
+import type { TerminalPalette } from '@/lib/workbench/terminal-appearance'
 import { IconLayer } from './icon-layer'
 import { WorkbenchPresence } from './workbench-presence'
 import { WorkbenchSeams } from './workbench-seams'
@@ -231,6 +238,7 @@ export function WorkbenchSurface({
   // The same handle as state, for the page parts that are drawn over the grid once it is up.
   const [mountedHandle, setMountedHandle] = useState<WorkbenchHandle>()
   const [root, setRoot] = useState<HTMLDivElement | null>(null)
+  const [workspacePalette, setWorkspacePalette] = useState<TerminalPalette>()
   const arranging = useRef(loadArrangements)
   const latest = useRef(connect)
   const drawn = useRef(onDrawn)
@@ -281,7 +289,8 @@ export function WorkbenchSurface({
           revealTerminal: (workspace, session, backend) =>
             !disposed && mounted.reveal_terminal(workspace, session, backend),
           revealSideChat: (project, conversation, reopen) =>
-            !disposed && mounted.reveal_side_chat(project, conversation, reopen),
+            !disposed &&
+            mounted.reveal_side_chat(project, conversation, reopen),
           setKeys: (json) => {
             if (!disposed) mounted.set_keys(json)
           },
@@ -458,7 +467,9 @@ export function WorkbenchSurface({
         {/* Over the grid, under whatever the page draws over it (the cabinet, the face). */}
         <IconLayer store={icons} handle={mountedHandle} />
         {/* The seams, under the icons' layer in order but never over a cell the core drew. */}
-        {mountedHandle ? <WorkbenchSeams host={mountedHandle} /> : null}
+        {mountedHandle ? (
+          <WorkbenchSeams host={mountedHandle} palette={workspacePalette} />
+        ) : null}
         {mountedHandle && project ? (
           <WorkbenchCabinet
             host={mountedHandle}
@@ -468,6 +479,14 @@ export function WorkbenchSurface({
           />
         ) : null}
         {mountedHandle ? <WorkbenchFace host={mountedHandle} /> : null}
+        {/* The look the layout records for the workspace and each pane, and its editor. */}
+        {mountedHandle ? (
+          <WorkbenchAppearance
+            host={mountedHandle}
+            root={root}
+            onWorkspacePalette={setWorkspacePalette}
+          />
+        ) : null}
         {/* Theo loose in the immersive workspace; the layer reads the core's frame and renders nothing elsewhere. */}
         {mountedHandle && immersive ? (
           <WorkbenchPresence host={mountedHandle} />
@@ -663,17 +682,17 @@ export function Workbench({
               : false
           },
           revealSideChat: async (resource) => {
-            const chat = conversation.sideChats().find(
-              (row) => (row.threadId ?? row.conversationId) === resource,
-            )
+            const chat = conversation
+              .sideChats()
+              .find((row) => (row.threadId ?? row.conversationId) === resource)
             return Boolean(
               chat &&
-                (!chat.detached || chat.threadId) &&
-                surface.revealSideChat(
-                  projectId,
-                  chat.conversationId,
-                  chat.detached ? chat.threadId : undefined,
-                ),
+              (!chat.detached || chat.threadId) &&
+              surface.revealSideChat(
+                projectId,
+                chat.conversationId,
+                chat.detached ? chat.threadId : undefined,
+              ),
             )
           },
           sideChats: () =>

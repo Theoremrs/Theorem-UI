@@ -37,11 +37,18 @@
   opacity: 1 !important;
   font-weight: 300;
 }
+/* The type a person may set for terminals (lib/workbench/terminal-appearance):
+   the application's on the root, a workspace's on its workbench. */
 [data-terminal-type] {
-  font-family: var(--appearance-font-mono, var(--font-mono));
-  font-size: calc(12.5px * var(--appearance-scale-code, 1));
-  font-weight: 450;
-  line-height: 1.4;
+  font-family: var(
+    --terminal-font,
+    var(--appearance-font-mono, var(--font-mono))
+  );
+  font-size: calc(
+    12.5px * var(--appearance-scale-code, 1) * var(--terminal-font-scale, 1)
+  );
+  font-weight: var(--terminal-font-weight, 450);
+  line-height: var(--terminal-line-height, 1.4);
   letter-spacing: 0;
   word-spacing: 0;
   font-kerning: none;

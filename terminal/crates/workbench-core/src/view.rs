@@ -124,6 +124,16 @@ fn draw_group(
     picker: Option<&crate::panel::PickerView>,
     window: bool,
 ) {
+    // A pane with an appearance of its own is drawn in it, strip and body;
+    // the gutters around it take their ground from the cells it drew.
+    let theme = group
+        .active
+        .as_ref()
+        .and_then(|p| model.pane_theme(&PanelInstanceId::new(p.0.clone())))
+        .unwrap_or(theme);
+    if model.pane_theme_is_set(group) {
+        buf.set_style(group.tab_strip.union(group.body), theme.bg);
+    }
     let tabs = model
         .dock()
         .group(group.id)

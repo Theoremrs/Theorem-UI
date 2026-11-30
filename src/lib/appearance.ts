@@ -13,6 +13,11 @@ import {
 } from './appearance-policy'
 import type { Material, SurfaceRole } from './appearance-policy'
 import { paletteTokens } from '../../scripts/palettes'
+import {
+  lookProperties,
+  resolveLook,
+  terminalOverrideSchema,
+} from './workbench/terminal-appearance'
 
 export const APPEARANCE_STORAGE_KEY = 'theorem-ui:appearance'
 export const APPEARANCE_VERSION = 1
@@ -281,6 +286,9 @@ const appearanceOptionsSchema = z
     motion,
     preview: previewPreferenceSchema,
     css: customCssSchema,
+    // How every terminal looks before a workspace or a pane says otherwise
+    // (lib/workbench/terminal-appearance).
+    terminal: terminalOverrideSchema,
     scales: z
       .strictObject({ content: scale, ui: scale, code: scale })
       .partial(),
@@ -375,6 +383,7 @@ export function resolveAppearance({ preset, overrides }: AppearanceSelection) {
     layout: overrides.layout ?? 'conversation',
     motion: overrides.motion ?? 'system',
     css: overrides.css ?? '',
+    terminal: overrides.terminal,
     scales: { content: 1, ui: 1, code: 1, ...overrides.scales },
     materials: {
       ...defaults.materials,
@@ -610,7 +619,11 @@ function applyAppearance(appearance: ResolvedAppearance) {
     '--appearance-measure-comfortable': font && `${font.comfortableMeasure}em`,
     '--appearance-measure-wide': font && `${font.wideMeasure}em`,
   }
-  for (const [name, value] of Object.entries(properties)) {
+  for (const [name, value] of Object.entries({
+    ...properties,
+    // The application's terminal type; a workspace's sits on its own root.
+    ...lookProperties(resolveLook(appearance.terminal)),
+  })) {
     if (value) root.style.setProperty(name, value)
     else root.style.removeProperty(name)
   }

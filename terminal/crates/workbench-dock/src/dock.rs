@@ -292,6 +292,46 @@ impl Dock {
         true
     }
 
+    /// The appearance record the host keeps on a tab, if any.
+    pub fn tab_appearance(&self, panel: &PanelId) -> Option<&serde_json::Value> {
+        self.groups
+            .values()
+            .flat_map(|g| g.tabs.iter())
+            .find(|t| &t.panel == panel)
+            .and_then(|t| t.appearance.as_ref())
+    }
+
+    /// Every tab's appearance record, by panel.
+    pub fn tab_appearances(&self) -> impl Iterator<Item = (&PanelId, &serde_json::Value)> {
+        self.groups
+            .values()
+            .flat_map(|g| g.tabs.iter())
+            .filter_map(|t| t.appearance.as_ref().map(|a| (&t.panel, a)))
+    }
+
+    /// Keep `appearance` on the tab (`None`, or JSON null, removes it). False
+    /// when there is no such tab or nothing changes.
+    pub fn set_tab_appearance(
+        &mut self,
+        panel: &PanelId,
+        appearance: Option<serde_json::Value>,
+    ) -> bool {
+        let appearance = appearance.filter(|a| !a.is_null());
+        let Some(tab) = self
+            .groups
+            .values_mut()
+            .flat_map(|g| g.tabs.iter_mut())
+            .find(|t| &t.panel == panel)
+        else {
+            return false;
+        };
+        if tab.appearance == appearance {
+            return false;
+        }
+        tab.appearance = appearance;
+        true
+    }
+
     pub fn set_tab_title(&mut self, panel: &PanelId, title: &str) -> bool {
         let Some(tab) = self
             .groups

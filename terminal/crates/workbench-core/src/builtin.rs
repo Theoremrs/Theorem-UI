@@ -516,6 +516,15 @@ pub fn registry() -> Registry {
             // The person's own name for a tab, kept with the layout.
             // No chord: every free one is a key some terminal program wants.
             ActionDescriptor::new("panel.rename", "Rename this tab", Focus),
+            // How a terminal looks, where it differs from the application's
+            // theme: this pane's, or every pane's in the workspace (§5.4). The
+            // host opens the editor; a secondary press on a tab does the same.
+            ActionDescriptor::new("panel.appearance", "Restyle this pane's terminal", Focus),
+            ActionDescriptor::new(
+                "workbench.appearance",
+                "Restyle the workspace's terminals",
+                Focus,
+            ),
             ActionDescriptor::new("workbench.maximize", "Maximise or restore the group", Focus)
                 .key("Mod+Alt+M", KeyScope::Global),
             // Compose the workspace: an empty pane beside or under the focused

@@ -3,6 +3,7 @@ import { useRef } from 'react'
 import type { PointerEvent as ReactPointerEvent } from 'react'
 import { useTerminalTheme } from '@/components/terminal/live-terminal-theme'
 import type { WorkbenchHandle } from '@/terminal-wasm/theorem_terminal'
+import type { TerminalPalette } from '@/lib/workbench/terminal-appearance'
 import { pointerJson } from './pointer-json'
 import { toBox, useLayoutGeometry } from './layout-geometry'
 import type {
@@ -50,7 +51,10 @@ export function paneBox(
 
 /** A rounded rectangle as a closed SVG subpath. */
 function rounded({ left, top, right, bottom }: Box, r: number): string {
-  const radius = Math.max(0, Math.min(r, (right - left) / 2, (bottom - top) / 2))
+  const radius = Math.max(
+    0,
+    Math.min(r, (right - left) / 2, (bottom - top) / 2),
+  )
   return [
     `M${left + radius},${top}`,
     `H${right - radius}`,
@@ -71,14 +75,20 @@ function rounded({ left, top, right, bottom }: Box, r: number): string {
  */
 export function WorkbenchSeams({
   host,
+  palette,
 }: {
   host: Pick<
     WorkbenchHandle,
     'layout_geometry' | 'cell_size' | 'grab_splitter' | 'pointer'
   >
+  /** The workspace's own terminal palette, when the person restyled it (WorkbenchAppearance). */
+  palette?: Pick<TerminalPalette, 'deep' | 'line' | 'focus'>
 }) {
   const { geometry, cell } = useLayoutGeometry(host)
-  const chrome = useTerminalTheme((state) => state.roles.chrome)
+  const roles = useTerminalTheme((state) => state.roles.chrome)
+  const chrome = palette
+    ? { deep: palette.deep, line: palette.line, focus: palette.focus }
+    : roles
   if (!geometry?.immersive || !cell) return null
   const tiled = geometry.panes.filter((pane) => !pane.overlay)
   const boxes = tiled.map((pane) => ({

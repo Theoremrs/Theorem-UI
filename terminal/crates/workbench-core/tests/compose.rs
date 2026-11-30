@@ -222,3 +222,133 @@ fn naming_a_tab_by_its_action_and_an_empty_name_gives_its_own_title_back() {
     let doc = m.document().to_string();
     assert!(!doc.contains("\"name\":\"mine\""), "{doc}");
 }
+
+// ---- §5.4, §8: a pane's and the workspace's terminal appearance ----------
+
+use ratatui::buffer::Buffer;
+use ratatui::style::{Color, Style};
+use serde_json::json;
+use theorem_workbench_core::AppearanceRequest;
+use theorem_workbench_core::theme::Theme;
+use theorem_workbench_core::view::view;
+
+fn grounded(r: u8) -> Theme {
+    let paint = |v: u8| {
+        Style::default()
+            .bg(Color::Rgb(r, v, v))
+            .fg(Color::Rgb(200, 200, 200))
+    };
+    Theme::chrome(
+        paint(10),
+        paint(20),
+        paint(30),
+        paint(40),
+        paint(50),
+        paint(60),
+    )
+}
+
+#[test]
+fn a_pane_with_a_theme_of_its_own_is_drawn_in_it_and_its_neighbours_are_not() {
+    let (mut m, main, tools) = composed();
+    // Gamma is tools' only tab, so the tools pane shows it.
+    m.set_pane_theme(PanelInstanceId::new("c"), Some(grounded(90)));
+    let full = m.viewport().unwrap().area;
+    let mut buf = Buffer::empty(full);
+    view(&m, full, &mut buf, &grounded(1));
+    let mid = |r: Rect| {
+        buf.cell((r.x + r.width / 2, r.y + r.height / 2))
+            .unwrap()
+            .bg
+    };
+    assert_eq!(mid(body(&m, tools)), Color::Rgb(90, 10, 10));
+    assert_eq!(mid(body(&m, main)), Color::Rgb(1, 10, 10));
+    // Back to the workspace's.
+    m.set_pane_theme(PanelInstanceId::new("c"), None);
+    let mut buf = Buffer::empty(full);
+    view(&m, full, &mut buf, &grounded(1));
+    let r = body(&m, tools);
+    assert_eq!(
+        buf.cell((r.x + r.width / 2, r.y + r.height / 2))
+            .unwrap()
+            .bg,
+        Color::Rgb(1, 10, 10)
+    );
+}
+
+#[test]
+fn appearances_are_kept_with_the_layout_and_a_pane_keeps_its_own_when_carried() {
+    let (mut m, _, tools) = composed();
+    assert!(m.set_workspace_appearance(Some(json!({"cursorShape": "bar"}))));
+    assert!(m.set_pane_appearance(
+        &PanelInstanceId::new("a"),
+        Some(json!({"colors": {"bg": "#101820"}}))
+    ));
+    // Unchanged: nothing to keep.
+    assert!(!m.set_workspace_appearance(Some(json!({"cursorShape": "bar"}))));
+    let strip = m.frame().unwrap().group(tools).unwrap().tab_strip;
+    carry(&mut m, "a", (strip.x + strip.width - 2, strip.y));
+    assert_eq!(group_of(&m, "a"), tools);
+    assert_eq!(
+        m.dock().tab_appearance(&PanelId::from("a")),
+        Some(&json!({"colors": {"bg": "#101820"}}))
+    );
+    let doc = m.document();
+    let (mut again, _, _) = composed();
+    again.restore(doc.clone()).expect("restores");
+    assert_eq!(
+        again.workspace_appearance(),
+        Some(&json!({"cursorShape": "bar"}))
+    );
+    assert_eq!(
+        again.dock().tab_appearance(&PanelId::from("a")),
+        Some(&json!({"colors": {"bg": "#101820"}}))
+    );
+    // Removing them takes them out of the document.
+    assert!(again.set_workspace_appearance(None));
+    assert!(again.set_pane_appearance(&PanelInstanceId::new("a"), None));
+    let doc = again.document();
+    assert_eq!(doc["appearance"], serde_json::Value::Null);
+    assert!(!doc.to_string().contains("#101820"));
+}
+
+#[test]
+fn a_secondary_press_on_a_tab_or_the_action_asks_to_restyle_that_pane() {
+    let (mut m, _, _) = composed();
+    let at = tab_at(&m, "c");
+    pointer(&mut m, PointerKind::Down(Button::Right), at, 1);
+    assert_eq!(
+        m.take_appearance_request(),
+        Some(AppearanceRequest {
+            panel: Some(PanelInstanceId::new("c"))
+        })
+    );
+    assert_eq!(m.take_appearance_request(), None, "taken once");
+    // The tab came forward, so its pane shows what is being restyled.
+    let focused = m.focus().panel.expect("a focused tab");
+    assert_eq!(focused, PanelInstanceId::new("c"));
+    update(
+        &mut m,
+        Msg::Action {
+            id: ActionId::new("panel.appearance"),
+            actor: Actor::Human,
+        },
+    );
+    assert_eq!(
+        m.take_appearance_request(),
+        Some(AppearanceRequest {
+            panel: Some(focused)
+        })
+    );
+    update(
+        &mut m,
+        Msg::Action {
+            id: ActionId::new("workbench.appearance"),
+            actor: Actor::Human,
+        },
+    );
+    assert_eq!(
+        m.take_appearance_request(),
+        Some(AppearanceRequest { panel: None })
+    );
+}

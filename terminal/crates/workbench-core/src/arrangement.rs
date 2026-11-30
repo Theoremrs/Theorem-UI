@@ -821,6 +821,11 @@ impl Model {
                         return false;
                     }
                 };
+                // A saved arrangement brings the workspace's appearance with it
+                // (one saved before it existed keeps the current one).
+                if let Some(appearance) = document.get("appearance") {
+                    self.workspace_appearance = Some(appearance.clone()).filter(|a| !a.is_null());
+                }
                 // A kind this build has no registration for is left out, and
                 // named. (One it registers but cannot serve stays as a
                 // placeholder that keeps its state, and so does one that kept

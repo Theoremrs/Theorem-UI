@@ -171,6 +171,14 @@ struct Palette {
     diff_added_mark: Option<Color>,
     #[serde(deserialize_with = "optional_colour")]
     diff_removed_mark: Option<Color>,
+    /// The caret's colour; the accent when the page sends none.
+    #[serde(deserialize_with = "optional_colour")]
+    cursor: Option<Color>,
+    /// The sixteen ANSI colours, normal then bright, where the person set them;
+    /// each one left out (null, or no list) is derived from the roles
+    /// (`workbench::ansi_of`).
+    #[serde(deserialize_with = "optional_ansi")]
+    ansi: [Option<Color>; 16],
 }
 
 impl Palette {
@@ -189,6 +197,9 @@ impl Palette {
     }
     fn diff_removed_mark(&self) -> Color {
         self.diff_removed_mark.unwrap_or(self.syntax_keyword)
+    }
+    fn cursor(&self) -> Color {
+        self.cursor.unwrap_or(self.sage)
     }
 }
 
@@ -253,6 +264,8 @@ const SLATE: Palette = Palette {
     text_disabled: None,
     diff_added_mark: None,
     diff_removed_mark: None,
+    cursor: None,
+    ansi: [None; 16],
 };
 
 impl Default for Palette {
@@ -280,6 +293,28 @@ fn optional_colour<'de, D: serde::Deserializer<'de>>(
     Option::<String>::deserialize(deserializer)?
         .map(|text| text.parse().map_err(serde::de::Error::custom))
         .transpose()
+}
+
+/// Sixteen entries, each a `#rrggbb` string or null, or no list at all.
+fn optional_ansi<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<[Option<Color>; 16], D::Error> {
+    let Some(texts) = Option::<Vec<Option<String>>>::deserialize(deserializer)? else {
+        return Ok([None; 16]);
+    };
+    if texts.len() != 16 {
+        return Err(serde::de::Error::custom(format!(
+            "sixteen ANSI colours, not {}",
+            texts.len()
+        )));
+    }
+    let mut out = [None; 16];
+    for (slot, text) in out.iter_mut().zip(texts) {
+        *slot = text
+            .map(|t| t.parse().map_err(serde::de::Error::custom))
+            .transpose()?;
+    }
+    Ok(out)
 }
 
 /// The colours to draw in.
