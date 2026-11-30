@@ -89,6 +89,52 @@ test('an import shows its plan, applies, and undoes by its import id', async () 
   }
 })
 
+test('the Capacities source sends its own preset to the plan route', async () => {
+  calls.length = 0
+  const restore = installFakeTheorem({
+    ...base,
+    'POST /api/files/v1/imports/foreign/plans': async (_p, request) => {
+      const form = await request.formData()
+      calls.push(`plan ${form.get('preset')}`)
+      return {
+        plan_id: 'plan-2',
+        summary: {
+          notes: 12,
+          folders: 0,
+          attachments: 1,
+          canvases: 0,
+          bases: 0,
+          properties: 3,
+          unresolved_links: 0,
+        },
+        warnings: [],
+      }
+    },
+  })
+  try {
+    await render(wrap(<ImportDialog open onOpenChange={() => {}} />))
+    const capacities = [...document.querySelectorAll('[role=radio]')].find(
+      (el) => el.textContent === 'Capacities export',
+    )
+    await click(capacities)
+    expect(capacities?.getAttribute('aria-checked')).toBe('true')
+    const input = document.querySelector('input[type=file]') as HTMLInputElement
+    const archive = new File(['zip'], 'capacities.zip', {
+      type: 'application/zip',
+    })
+    Object.defineProperty(input, 'files', { value: [archive] })
+    await act(async () =>
+      input.dispatchEvent(new Event('change', { bubbles: true })),
+    )
+    await settle()
+    expect(calls).toEqual(['plan capacities'])
+    const plan = document.querySelector('[aria-label="Import plan"]')!
+    expect(plan.textContent).toContain('Notes12')
+  } finally {
+    restore()
+  }
+})
+
 test('export as Markdown downloads the zip from the exports route', async () => {
   let query = ''
   const restore = installFakeTheorem({
