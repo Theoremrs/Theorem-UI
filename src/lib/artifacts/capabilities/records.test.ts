@@ -21,7 +21,10 @@ const isNode = (value: unknown): value is Node =>
 function nodesOf(tree: unknown): Array<Node> {
   if (Array.isArray(tree)) return tree.flatMap(nodesOf)
   if (!isNode(tree)) return []
-  return [...(typeof tree._type === 'string' ? [tree] : []), ...nodesOf(tree.children)]
+  return [
+    ...(typeof tree._type === 'string' ? [tree] : []),
+    ...nodesOf(tree.children),
+  ]
 }
 
 const examples = INTERFACE_RECORDS.flatMap((record) =>
@@ -34,9 +37,15 @@ describe('interface capability records', () => {
   })
 
   test('name only records that exist', () => {
-    const ids = new Set([...INTERFACE_RECORDS.map((record) => record.id), ...DISPLAYED_CAPABILITIES])
+    const ids = new Set([
+      ...INTERFACE_RECORDS.map((record) => record.id),
+      ...DISPLAYED_CAPABILITIES,
+    ])
     const dangling = INTERFACE_RECORDS.flatMap((record) =>
-      [...(record.related ?? []), ...('formats' in record ? record.formats : [])]
+      [
+        ...(record.related ?? []),
+        ...('formats' in record ? record.formats : []),
+      ]
         .filter((id) => !ids.has(id))
         .map((id) => `${record.id} -> ${id}`),
     )
@@ -45,45 +54,65 @@ describe('interface capability records', () => {
 
   test('hold one record per vocabulary component, with its real schema', () => {
     for (const name of Object.keys(styledGenerativeUILibrary)) {
-      const record = INTERFACE_RECORDS.find((entry) => entry.id === `component:${name}`)
+      const record = INTERFACE_RECORDS.find(
+        (entry) => entry.id === `component:${name}`,
+      )
       expect(record?.kind).toBe('component')
-      if (record?.kind === 'component') expect(record.props).toMatchObject({ type: 'object' })
+      if (record?.kind === 'component')
+        expect(record.props).toMatchObject({ type: 'object' })
     }
   })
 
   test('pin the renderer version that is installed', () => {
     const installed = JSON.parse(
-      readFileSync('node_modules/@assistant-ui/generative-ui/package.json', 'utf8'),
+      readFileSync(
+        'node_modules/@assistant-ui/generative-ui/package.json',
+        'utf8',
+      ),
     ) as { version: string }
     expect(RENDERER_VERSION).toBe(installed.version)
   })
 
   test('every Observable example compiles and will run as written', () => {
-    const views = examples.flatMap((example) => nodesOf(example.arguments).filter((node) => node._type === 'View'))
+    const views = examples.flatMap((example) =>
+      nodesOf(example.arguments).filter((node) => node._type === 'View'),
+    )
     expect(views.length).toBeGreaterThan(4)
     for (const view of views) {
       const cells = view.cells as Array<string>
-      cells.forEach((cell, index) => expect(() => transpileCell(cell, index)).not.toThrow())
+      cells.forEach((cell, index) =>
+        expect(() => transpileCell(cell, index)).not.toThrow(),
+      )
       expect(cellProblems(cells)).toEqual([])
     }
   })
 
   test('every composed example validates against the vocabulary', () => {
-    const trees = [...Object.values(VOCABULARY_EXAMPLES), PRESENT_EXAMPLES.decision]
+    const trees = [
+      ...Object.values(VOCABULARY_EXAMPLES),
+      PRESENT_EXAMPLES.decision,
+    ]
     for (const tree of trees)
       for (const node of nodesOf(tree)) {
         const definition = styledGenerativeUILibrary[node._type as string]
         expect(definition).toBeDefined()
         const { _type, _action, _key, children, ...props } = node
         const parsed = definition!.properties.safeParse(props)
-        if (!parsed.success) throw new Error(`${String(_type)}: ${parsed.error.message}`)
+        if (!parsed.success)
+          throw new Error(`${String(_type)}: ${parsed.error.message}`)
       }
   })
 
   test('every present example paints with no warnings', () => {
-    for (const example of examples.filter((entry) => entry.operation === 'ui.present')) {
+    for (const example of examples.filter(
+      (entry) => entry.operation === 'ui.present',
+    )) {
       const painted = presentation(example.arguments as Node, inVocabulary)
-      expect({ id: example.record, painted: painted.painted.length > 0, warnings: painted.warnings }).toEqual({
+      expect({
+        id: example.record,
+        painted: painted.painted.length > 0,
+        warnings: painted.warnings,
+      }).toEqual({
         id: example.record,
         painted: true,
         warnings: [],
@@ -94,18 +123,37 @@ describe('interface capability records', () => {
   test('A2UI names marked undrawn are drawn from their properties, and mapped ones are not', () => {
     const surface = (component: string) => ({
       a2ui: [
-        { version: 'v0.9', createSurface: { surfaceId: 's', catalogId: 'basic' } },
-        { version: 'v0.9', updateComponents: { surfaceId: 's', components: [{ id: 'root', component, text: 'x', label: 'x' }] } },
+        {
+          version: 'v0.9',
+          createSurface: { surfaceId: 's', catalogId: 'basic' },
+        },
+        {
+          version: 'v0.9',
+          updateComponents: {
+            surfaceId: 's',
+            components: [{ id: 'root', component, text: 'x', label: 'x' }],
+          },
+        },
       ],
     })
-    const undrawn = INTERFACE_RECORDS.filter((record) => record.kind === 'component' && !record.implemented)
-    expect(undrawn.map((record) => record.id)).toEqual(['component:a2ui.Video', 'component:a2ui.AudioPlayer', 'component:a2ui.Modal'])
+    const undrawn = INTERFACE_RECORDS.filter(
+      (record) => record.kind === 'component' && !record.implemented,
+    )
+    expect(undrawn.map((record) => record.id)).toEqual([
+      'component:a2ui.Video',
+      'component:a2ui.AudioPlayer',
+      'component:a2ui.Modal',
+    ])
     for (const record of undrawn) {
       const name = record.id.slice('component:a2ui.'.length)
-      expect(presentation(surface(name), inVocabulary).warnings.join(' ')).toContain(`"${name}" is not in the vocabulary`)
+      expect(
+        presentation(surface(name), inVocabulary).warnings.join(' '),
+      ).toContain(`"${name}" is not in the vocabulary`)
     }
     for (const name of ['Text', 'Column', 'Card', 'Divider', 'Slider', 'Tabs'])
-      expect(presentation(surface(name), inVocabulary).warnings.join(' ')).not.toContain('is not in the vocabulary')
+      expect(
+        presentation(surface(name), inVocabulary).warnings.join(' '),
+      ).not.toContain('is not in the vocabulary')
   })
 
   test('the page displays its formats and components, not its libraries', () => {
