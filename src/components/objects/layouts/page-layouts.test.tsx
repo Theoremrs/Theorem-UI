@@ -172,4 +172,24 @@ describe('the class editor', () => {
     }
     expect(input.extensions['theorem.notes']?.pageLayout).toBe('encyclopedia')
   })
+
+  test('each layout is its own button, and the caption over them presses none', async () => {
+    const view = await mountAt('/', () => (
+      <ClassEditor classKey={FIXTURE_TYPE.person} />
+    ))
+    const group = await waitFor(() =>
+      view.container.querySelector('[aria-label="Page layout"]'),
+    )
+    // Inside a <label>, the first option would take the caption as its name.
+    for (const option of group!.querySelectorAll('button'))
+      expect(option.closest('label')).toBeNull()
+    await click(buttonNamed(group!, 'Encyclopedia')!)
+    const caption = [...view.container.querySelectorAll('span')].find(
+      (span) => span.textContent === 'Page layout',
+    )!
+    await click(caption)
+    expect(
+      buttonNamed(group!, 'Encyclopedia')!.getAttribute('aria-pressed'),
+    ).toBe('true')
+  })
 })

@@ -11,7 +11,12 @@ import type {
   ObjectType,
   ObjectTypeInput,
 } from '@/components/records/contract'
-import { FieldDialog, Segmented } from '@/components/records/field-form'
+import {
+  FieldDialog,
+  Labeled,
+  LabeledGroup,
+  Segmented,
+} from '@/components/records/field-form'
 import { FieldTypeIcon, KIND } from '@/components/records/fields'
 import { useDeclareObjectType } from '@/components/records/queries'
 import { displayHint, withDisplayHint } from '@/components/records/model'
@@ -649,7 +654,7 @@ export function ClassEditor({
             </Group>
 
             <Group title="Advanced">
-              <Labeled label="When an object does not match">
+              <LabeledGroup label="When an object does not match">
                 <Segmented
                   label="Enforcement"
                   value={draft.enforcement}
@@ -660,9 +665,9 @@ export function ClassEditor({
                     { value: 'reject', label: 'Refuse it' },
                   ]}
                 />
-              </Labeled>
+              </LabeledGroup>
               {(!type || contextPolicy(type).state !== 'unreadable') && (
-                <Labeled label="When Theorem answers">
+                <LabeledGroup label="When Theorem answers">
                   <Segmented
                     label="When Theorem answers"
                     value={draft.assistance}
@@ -672,9 +677,9 @@ export function ClassEditor({
                       { value: 'excluded', label: 'Leave them out' },
                     ]}
                   />
-                </Labeled>
+                </LabeledGroup>
               )}
-              <Labeled label="Empty properties">
+              <LabeledGroup label="Empty properties">
                 <Segmented
                   label="Empty properties"
                   value={draft.hideEmpty ? 'hide' : 'show'}
@@ -684,8 +689,8 @@ export function ClassEditor({
                     { value: 'hide', label: 'Hide when empty' },
                   ]}
                 />
-              </Labeled>
-              <Labeled label="Links to its objects">
+              </LabeledGroup>
+              <LabeledGroup label="Links to its objects">
                 <Segmented
                   label="Links to its objects"
                   value={draft.linkView}
@@ -697,8 +702,8 @@ export function ClassEditor({
                     { value: 'embed', label: 'Embed' },
                   ]}
                 />
-              </Labeled>
-              <Labeled label="Page width">
+              </LabeledGroup>
+              <LabeledGroup label="Page width">
                 <Segmented
                   label="Page width"
                   value={draft.layout}
@@ -708,16 +713,16 @@ export function ClassEditor({
                     { value: 'wide', label: 'Full width' },
                   ]}
                 />
-              </Labeled>
-              <Labeled label="Page layout">
+              </LabeledGroup>
+              <LabeledGroup label="Page layout">
                 <Segmented
                   label="Page layout"
                   value={draft.pageLayout}
                   onChange={(pageLayout) => set({ pageLayout })}
                   options={PAGE_LAYOUT_OPTIONS}
                 />
-              </Labeled>
-              <Labeled label="Covers">
+              </LabeledGroup>
+              <LabeledGroup label="Covers">
                 <Segmented
                   label="Covers"
                   value={draft.coverFit}
@@ -727,7 +732,7 @@ export function ClassEditor({
                     { value: 'full', label: 'Show whole image' },
                   ]}
                 />
-              </Labeled>
+              </LabeledGroup>
               {input && (
                 <details className="text-sm">
                   <summary className="cursor-default text-ink-muted">
@@ -952,19 +957,6 @@ function BoardSetting({
     </div>
   )
 }
-
-const Labeled = ({
-  label,
-  children,
-}: {
-  label: string
-  children: ReactNode
-}) => (
-  <label className="flex flex-col gap-1.5">
-    <span className="text-xs font-medium text-ink-muted">{label}</span>
-    {children}
-  </label>
-)
 
 const IconButton = ({
   label,

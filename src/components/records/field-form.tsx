@@ -75,7 +75,7 @@ export function Segmented<T extends string>({
   )
 }
 
-function Labeled({
+export function Labeled({
   label,
   children,
   hint,
@@ -90,6 +90,26 @@ function Labeled({
       {children}
       {hint && <span className="text-xs text-ink-faint">{hint}</span>}
     </label>
+  )
+}
+
+/**
+ * A caption over a group of controls. A <label> around buttons names and
+ * presses only the first of them, so a group names itself (a Segmented's
+ * aria-label) under a caption that is only text.
+ */
+export function LabeledGroup({
+  label,
+  children,
+}: {
+  label: string
+  children: ReactNode
+}) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <span className="text-xs font-medium text-ink-muted">{label}</span>
+      {children}
+    </div>
   )
 }
 
@@ -485,17 +505,17 @@ export function FieldDialog({
             </Labeled>
 
             {(type.kind === 'enum' || type.kind === 'enum_many') && (
-              <Labeled label="Values">
+              <LabeledGroup label="Values">
                 <OptionsEditor
                   variants={type.variants}
                   onChange={(variants) => setType({ ...type, variants })}
                 />
-              </Labeled>
+              </LabeledGroup>
             )}
 
             {type.kind === 'relation' && (
               <div className="grid gap-3 sm:grid-cols-2">
-                <Labeled label="Relation type">
+                <LabeledGroup label="Relation type">
                   <Segmented<Cardinality>
                     label="Relation type"
                     value={type.cardinality}
@@ -507,7 +527,7 @@ export function FieldDialog({
                       { value: 'one', label: 'Belongs to one' },
                     ]}
                   />
-                </Labeled>
+                </LabeledGroup>
                 <Labeled label="Object destination">
                   <Menu>
                     <MenuTrigger
@@ -594,14 +614,14 @@ export function FieldDialog({
             {(type.kind === 'text' ||
               type.kind === 'number' ||
               type.kind === 'integer') && (
-              <Labeled label="Shown as">
+              <LabeledGroup label="Shown as">
                 <Segmented
                   label="Shown as"
                   value={hint?.display ?? 'plain'}
                   onChange={(name) => setHint(hintFor(name, hint))}
                   options={type.kind === 'text' ? TEXT_HINTS : NUMBER_HINTS}
                 />
-              </Labeled>
+              </LabeledGroup>
             )}
             {hint?.display === 'currency' && (
               <Labeled label="Currency">
