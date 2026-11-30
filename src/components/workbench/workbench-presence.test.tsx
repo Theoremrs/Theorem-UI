@@ -5,6 +5,7 @@ import { cleanup, render } from '../../../test/blocks/render'
 import { useFaceStage } from '@/lib/face/store'
 import { boxAt, restingPoint } from '@/lib/workbench/presence'
 import { usePresencePreference } from '@/lib/workbench/presence-preference'
+import { useChosenAgent } from '@/lib/theorem/organization-agents'
 import type { LayoutGeometry } from './layout-geometry'
 import { toBox } from './layout-geometry'
 import {
@@ -184,5 +185,92 @@ describe('WorkbenchPresence', () => {
     const second = await render(<WorkbenchPresence host={flat.host} />)
     await frames(3)
     expect(second.container.querySelector('[data-workbench-presence]')).toBeNull()
+  })
+})
+
+describe('the other agents', () => {
+  const agents = [
+    { agentId: 'a-theo', name: 'Theo', primary: true, representation: { kind: 'theo' as const } },
+    { agentId: 'a-ada', name: 'Ada', primary: false, representation: { kind: 'mark' as const } },
+    { agentId: 'a-ops', name: 'Ops', primary: false, representation: { kind: 'terminal' as const } },
+  ]
+  const conversation = (group: number, x: number, thread: string) => ({
+    ...pane(group, x, 'side-chat'),
+    panel: {
+      id: `p${group}`,
+      kind: 'side-chat',
+      title: 'Side chat',
+      resource: { type: 'conversation', project: 'p', thread },
+    },
+  })
+  /** Theo's panel, and two side chats the person addressed to Ada and Ops. */
+  const many: LayoutGeometry = {
+    ...geometry,
+    area: { x: 1, y: 0, width: 148, height: 40 },
+    panes: [pane(1, 1, 'theo', true), conversation(2, 51, 't-ada'), conversation(3, 101, 't-ops')],
+  }
+  const marks = (container: HTMLElement) => [
+    ...container.querySelectorAll<HTMLElement>('[data-workbench-mark]'),
+  ]
+
+  beforeEach(() => {
+    useChosenAgent.setState({
+      recipients: {
+        't-ada': { agentId: 'a-ada', organizationId: null },
+        't-ops': { agentId: 'a-ops', organizationId: null },
+      },
+    })
+  })
+  afterEach(() => useChosenAgent.setState({ recipients: {} }))
+
+  test('each agent a pane’s conversation addresses has a mark near that pane, apart from the face', async () => {
+    const { host } = stubHost(many)
+    const { container } = await render(<WorkbenchPresence host={host} agents={agents} />)
+    await frames(3)
+    const [ada, ops] = marks(container)
+    expect([ada!.getAttribute('aria-label'), ops!.getAttribute('aria-label')]).toEqual(['Ada', 'Ops'])
+    expect([ada!.dataset.workbenchMark, ops!.dataset.workbenchMark]).toEqual(['mark', 'terminal'])
+    expect(ada!.textContent).toBe('A')
+    expect(ops!.textContent).toBe('>_')
+    // Near its own pane: Ada's side chat spans columns 51..99.
+    const left = parseFloat(ada!.style.left)
+    expect(left).toBeGreaterThan(51 * cell.width - 64)
+    expect(left).toBeLessThan(99 * cell.width)
+    // The face is still the one perch.
+    expect(container.querySelectorAll('[data-face-perch]').length).toBe(1)
+  })
+
+  test('a state shows only as its owner reports it, in words as well as a glyph', async () => {
+    const { host } = stubHost(many)
+    const { container } = await render(
+      <WorkbenchPresence
+        host={host}
+        agents={agents}
+        executionOf={(thread) => (thread === 't-ada' ? 'waiting' : undefined)}
+      />,
+    )
+    await frames(3)
+    const [ada, ops] = marks(container)
+    expect(ada!.getAttribute('aria-label')).toBe('Ada, waiting on you')
+    expect(ada!.dataset.execution).toBe('waiting')
+    expect(ops!.getAttribute('aria-label')).toBe('Ops')
+    expect(ops!.dataset.execution).toBeUndefined()
+  })
+
+  test('each keeps its own mode, and marks stay while the face is off', async () => {
+    usePresencePreference.getState().setMode('a-ops', 'hidden')
+    useFaceStage.setState({ mounted: false })
+    const { host } = stubHost(many)
+    const { container } = await render(<WorkbenchPresence host={host} agents={agents} />)
+    await frames(3)
+    expect(marks(container).map((m) => m.getAttribute('aria-label'))).toEqual(['Ada'])
+    expect(perch(container)).toBeNull()
+  })
+
+  test('a shell pane brings nobody, whatever it prints', async () => {
+    const { host } = stubHost({ ...many, panes: [pane(1, 1, 'shell', true)] })
+    const { container } = await render(<WorkbenchPresence host={host} agents={agents} />)
+    await frames(3)
+    expect(marks(container)).toEqual([])
   })
 })

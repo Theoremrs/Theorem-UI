@@ -7,7 +7,7 @@
 use ratatui::layout::{Direction, Rect};
 use serde::Serialize;
 
-use crate::ids::PanelInstanceId;
+use crate::ids::{PanelInstanceId, ResourceRef};
 use crate::model::Model;
 
 /// The frame as the page layers read it.
@@ -71,6 +71,11 @@ pub struct PaneView {
     pub id: String,
     pub kind: String,
     pub title: String,
+    /// What the view is bound to (a conversation, a terminal session, a
+    /// document), so the page can relate a pane to the work and the agent it
+    /// belongs to without reading its title. None for a view bound to nothing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resource: Option<ResourceRef>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -111,12 +116,14 @@ pub fn layout_geometry(model: &Model) -> Option<LayoutGeometry> {
                     .and_then(|grp| grp.tabs().iter().find(|t| &t.panel == active))
                     .map_or("", |t| t.title.as_str());
                 let id = PanelInstanceId::new(active.0.clone());
+                let entry = model.panels.get(&id);
                 PaneView {
-                    kind: model
-                        .panels
-                        .get(&id)
+                    kind: entry
                         .map(|e| e.kind.as_str().to_owned())
                         .unwrap_or_default(),
+                    resource: entry
+                        .map(|e| e.binding().resource)
+                        .filter(|r| *r != ResourceRef::None),
                     title: model.tab_label(&id, registered).title,
                     id: active.0.clone(),
                 }

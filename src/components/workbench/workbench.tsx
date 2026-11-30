@@ -73,7 +73,7 @@ import { WorkbenchFace } from './workbench-face'
 import { WorkbenchAppearance } from './workbench-appearance'
 import type { TerminalPalette } from '@/lib/workbench/terminal-appearance'
 import { IconLayer } from './icon-layer'
-import { WorkbenchPresence } from './workbench-presence'
+import { WorkspacePresence } from './workbench-presence'
 import { WorkbenchSeams } from './workbench-seams'
 import { createIconStore } from './icon-layer/store'
 import { SemanticOverlay } from './semantic-overlay'
@@ -489,7 +489,7 @@ export function WorkbenchSurface({
         ) : null}
         {/* Theo loose in the immersive workspace; the layer reads the core's frame and renders nothing elsewhere. */}
         {mountedHandle && immersive ? (
-          <WorkbenchPresence host={mountedHandle} />
+          <WorkspacePresence host={mountedHandle} />
         ) : null}
         {children?.(feed, {
           handle: mountedHandle,

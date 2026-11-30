@@ -2888,6 +2888,36 @@ mod tests {
         );
     }
 
+    #[test]
+    fn the_geometry_names_the_conversation_a_side_chat_pane_is_bound_to() {
+        use theorem_workbench_core::ids::ResourceRef;
+        let mut core = ide_core();
+        granted(
+            &mut core,
+            &["environment", "conversation", "conversation.side"],
+        );
+        assert!(core.model.reveal_side_chat("p".into(), "view-1".into(), None));
+        core.update(Msg::Tick);
+        let geometry =
+            theorem_workbench_core::geometry::layout_geometry(&core.model).expect("measured");
+        let side = geometry
+            .panes
+            .iter()
+            .filter_map(|pane| pane.panel.as_ref())
+            .find(|panel| panel.kind == "side-chat")
+            .expect("the side chat is shown");
+        assert!(
+            matches!(&side.resource, Some(ResourceRef::Conversation { thread, .. }) if thread == "view-1"),
+            "{:?}",
+            side.resource
+        );
+        // A pane bound to nothing names no resource.
+        let json = serde_json::to_value(&geometry).unwrap();
+        assert!(json["panes"].as_array().unwrap().iter().all(|pane| {
+            pane["panel"].is_null() || pane["panel"].get("resource") != Some(&serde_json::Value::Null)
+        }));
+    }
+
     /// Gives focus back to the open panel of `kind`, as a click on it would.
     fn focus_panel(core: &mut Core, kind: &str) {
         let id = core

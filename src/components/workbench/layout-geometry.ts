@@ -14,8 +14,20 @@ export type PaneGeometry = {
   focused: boolean
   /** A drawer drawn over the others. */
   overlay: boolean
-  panel: { id: string; kind: string; title: string } | null
+  panel: {
+    id: string
+    kind: string
+    title: string
+    /** What the view is bound to (the core's ResourceRef): a conversation, a terminal session, a document. */
+    resource?: PaneResource
+  } | null
 }
+
+/** The resources presence relates panes by; the core sends others too, read as `{ type }` alone. */
+export type PaneResource =
+  | { type: 'conversation'; project: string; thread: string }
+  | { type: 'terminal'; workspace: string; session: string }
+  | { type: string }
 
 export type SplitterGeometry = {
   /** `0`/`1` digits: the id `grab_splitter` takes and the tree's `split:<path>`. */
