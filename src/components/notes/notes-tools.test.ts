@@ -58,7 +58,7 @@ test('a later install of the same id replaces a tool, and an old uninstall leave
   expect(useNotesTools.getState().tools.get('graph')).toBe(second)
 })
 
-test('the defaults are Insert, Format, Style, Info, Graph, Backlinks, Outgoing, Calendar, Tags and Explore on a page and on an object page; a saved artifact has no page to write in', () => {
+test('the defaults are Insert, Format, Style, Info, Graph, Backlinks, Outgoing, Mentions, Calendar, Tags and Explore on a page and on an object page; a saved artifact has no page to write in', () => {
   const tools = new Map(DEFAULT_NOTES_TOOLS.map((t) => [t.id, t]))
   expect(toolsFor(tools, page).map((t) => t.label)).toEqual([
     'Insert',
@@ -68,6 +68,7 @@ test('the defaults are Insert, Format, Style, Info, Graph, Backlinks, Outgoing, 
     'Graph',
     'Backlinks',
     'Outgoing',
+    'Mentions',
     'Calendar',
     'Tags',
     'Explore',
@@ -93,6 +94,7 @@ test('the defaults are Insert, Format, Style, Info, Graph, Backlinks, Outgoing, 
     'Graph',
     'Backlinks',
     'Outgoing',
+    'Mentions',
     'Calendar',
     'Tags',
     'Explore',
