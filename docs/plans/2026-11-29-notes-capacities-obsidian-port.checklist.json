@@ -1,0 +1,953 @@
+{
+  "plan": "docs/plans/2026-11-29-notes-capacities-obsidian-port.md",
+  "date": "2026-11-29",
+  "plan_owner": "unreachable: 127.0.0.1:8390 ECONNREFUSED on 2026-11-29; this file and the plan doc are the plan of record",
+  "status_values": [
+    "not_started",
+    "partial",
+    "done"
+  ],
+  "counts": {
+    "total": 112,
+    "not_started": 109,
+    "partial": 3,
+    "done": 0
+  },
+  "items": [
+    {
+      "id": "NP-BASE-01",
+      "phase": 0,
+      "phase_name": "Backend base",
+      "status": "not_started",
+      "decisions": [],
+      "check": "On a server built from main, layouts/notes answers 200, the Trash lists a retired note, and the Trash and sections steps of scripts/e2e/notes.mjs pass"
+    },
+    {
+      "id": "NP-BASE-02",
+      "phase": 0,
+      "phase_name": "Backend base",
+      "status": "not_started",
+      "decisions": [
+        "D9"
+      ],
+      "check": "On main, dataModel lists Page, App, Notebook and Collection; the Notes graph pane draws a local graph; sidebar search finds a word that occurs only in a note body"
+    },
+    {
+      "id": "NP-BASE-03",
+      "phase": 0,
+      "phase_name": "Backend base",
+      "status": "not_started",
+      "decisions": [],
+      "check": "No theoremJson call remains under src/lib/theorem for a route that has an SDK method"
+    },
+    {
+      "id": "NP-BASE-04",
+      "phase": 0,
+      "phase_name": "Backend base",
+      "status": "not_started",
+      "decisions": [],
+      "check": "An item body written as a blob through /rest/objects reads back after a server restart"
+    },
+    {
+      "id": "NP-BASE-05",
+      "phase": 0,
+      "phase_name": "Backend base",
+      "status": "not_started",
+      "decisions": [
+        "D1"
+      ],
+      "check": "A note in two collections and one folder shows both collections in Info and appears exactly once in the Files tree, under its folder"
+    },
+    {
+      "id": "NP-BASE-06",
+      "phase": 0,
+      "phase_name": "Backend base",
+      "status": "not_started",
+      "decisions": [
+        "D4",
+        "D5"
+      ],
+      "check": "A property set in a note's YAML shows up as a declared field in dataModel, and a view saved in Notes shows up in dataViews"
+    },
+    {
+      "id": "NP-MODEL-01",
+      "phase": 1,
+      "phase_name": "Note model",
+      "status": "not_started",
+      "decisions": [
+        "D2"
+      ],
+      "check": "Type three paragraphs, reload, and drag the third to the top: the snapshot's block ids are unchanged, a #^id link to the moved block still resolves through /api/files/v1/resolve, and editing that block in two tabs merges without either tab turning read-only"
+    },
+    {
+      "id": "NP-MODEL-02",
+      "phase": 1,
+      "phase_name": "Note model",
+      "status": "not_started",
+      "decisions": [
+        "D3"
+      ],
+      "check": "A Person record's body accepts a wikilink, merges a concurrent edit from a second tab, and its link appears in the target's /api/files/v1/backlinks"
+    },
+    {
+      "id": "NP-MODEL-03",
+      "phase": 1,
+      "phase_name": "Note model",
+      "status": "not_started",
+      "decisions": [],
+      "check": "Copy a block link, open it in a new window: that block is scrolled into view and focused"
+    },
+    {
+      "id": "NP-NAV-05",
+      "phase": 1,
+      "phase_name": "Note model",
+      "status": "not_started",
+      "decisions": [],
+      "check": "Arrange three panes on one machine, then open another: the same panes and page styles load. Save the arrangement as \"Writing\" and switch back to it"
+    },
+    {
+      "id": "NP-LINK-01",
+      "phase": 2,
+      "phase_name": "Links and index",
+      "status": "not_started",
+      "decisions": [],
+      "check": "Type [[Pro and pick \"Project Alpha\": the saved Markdown holds [[Project Alpha]] unescaped, it renders as a link after reload, and the W02 round trip passes with the new fixture"
+    },
+    {
+      "id": "NP-LINK-02",
+      "phase": 2,
+      "phase_name": "Links and index",
+      "status": "not_started",
+      "decisions": [],
+      "check": "With two notes named \"Plan\" in different folders, [[Plan]] shows as ambiguous and offers both, and [[Work/Plan]] opens the right one"
+    },
+    {
+      "id": "NP-LINK-03",
+      "phase": 2,
+      "phase_name": "Links and index",
+      "status": "not_started",
+      "decisions": [],
+      "check": "Note A links [[B]]: B's Backlinks lists A with the line around the link, on a second device, after a reload"
+    },
+    {
+      "id": "NP-LINK-04",
+      "phase": 2,
+      "phase_name": "Links and index",
+      "status": "not_started",
+      "decisions": [],
+      "check": "[[Nonexistent]] renders as unresolved; clicking creates \"Nonexistent\", and the link resolves without the source being edited"
+    },
+    {
+      "id": "NP-LINK-05",
+      "phase": 2,
+      "phase_name": "Links and index",
+      "status": "not_started",
+      "decisions": [
+        "D6"
+      ],
+      "check": "With alias \"Bob\" on note \"Robert Smith\", [[Bob]] resolves to it and appears in its backlinks, and the [[ suggestion shows \"Bob → Robert Smith\""
+    },
+    {
+      "id": "NP-LINK-06",
+      "phase": 2,
+      "phase_name": "Links and index",
+      "status": "not_started",
+      "decisions": [],
+      "check": "Note C says \"Project Alpha\" in plain text: Alpha's Unlinked mentions lists C, and \"Link\" turns the text into [[Project Alpha]] and moves C to Backlinks"
+    },
+    {
+      "id": "NP-LINK-08",
+      "phase": 2,
+      "phase_name": "Links and index",
+      "status": "not_started",
+      "decisions": [],
+      "check": "Rename \"A\" to \"B\": note C's [[A]] reads [[B]] after reload, and C's History shows the rewrite as its own revision"
+    },
+    {
+      "id": "NP-LINK-09",
+      "phase": 2,
+      "phase_name": "Links and index",
+      "status": "not_started",
+      "decisions": [],
+      "check": "@Ro lists objects; picking one inserts the same link [[ would; \"Create Rosa as Person\" makes a Person record and links it"
+    },
+    {
+      "id": "NP-LINK-10",
+      "phase": 2,
+      "phase_name": "Links and index",
+      "status": "not_started",
+      "decisions": [],
+      "check": "A note with project: \"[[Alpha]]\" appears in Alpha's backlinks under \"project\""
+    },
+    {
+      "id": "NP-LINK-12",
+      "phase": 2,
+      "phase_name": "Links and index",
+      "status": "not_started",
+      "decisions": [],
+      "check": "The global graph shows a wikilink edge and a relation edge labelled with its property; right-clicking a node offers Open, Open beside and Copy reference; \"Tags\" adds tag nodes"
+    },
+    {
+      "id": "NP-SYNC-01",
+      "phase": 2,
+      "phase_name": "Links and index",
+      "status": "not_started",
+      "decisions": [],
+      "check": "Create a note in tab A: tab B's sidebar, and the backlinks of any note it links to, show it without a reload"
+    },
+    {
+      "id": "NP-LINK-07",
+      "phase": 3,
+      "phase_name": "Blocks and transclusion",
+      "status": "not_started",
+      "decisions": [],
+      "check": "[[B#Setup]] opens B at \"Setup\"; after the heading is renamed, Outgoing marks the link as broken"
+    },
+    {
+      "id": "NP-BLOCK-01",
+      "phase": 3,
+      "phase_name": "Blocks and transclusion",
+      "status": "not_started",
+      "decisions": [],
+      "check": "((setup st lists the block, and inserting it writes [[B#^k3x9]]; only that block of B gains ^k3x9"
+    },
+    {
+      "id": "NP-BLOCK-02",
+      "phase": 3,
+      "phase_name": "Blocks and transclusion",
+      "status": "not_started",
+      "decisions": [],
+      "check": "Embed B's \"Setup\" block in A and edit it there: B shows the edit after reload"
+    },
+    {
+      "id": "NP-BLOCK-03",
+      "phase": 3,
+      "phase_name": "Blocks and transclusion",
+      "status": "not_started",
+      "decisions": [],
+      "check": "Two notes reference a block: the source shows \"2\", and pressing it lists both"
+    },
+    {
+      "id": "NP-BLOCK-04",
+      "phase": 3,
+      "phase_name": "Blocks and transclusion",
+      "status": "not_started",
+      "decisions": [],
+      "check": "Switch a link block from card to embed and reload: it is still an embed. A new link to a class whose default is wide card renders wide"
+    },
+    {
+      "id": "NP-BLOCK-05",
+      "phase": 3,
+      "phase_name": "Blocks and transclusion",
+      "status": "not_started",
+      "decisions": [],
+      "check": "Select three blocks and choose \"Turn into Page\": the new page holds them, the source holds a link in their place, and both writes land together"
+    },
+    {
+      "id": "NP-BLOCK-06",
+      "phase": 3,
+      "phase_name": "Blocks and transclusion",
+      "status": "not_started",
+      "decisions": [],
+      "check": "A note with two footnotes and a callout round-trips byte for byte, and Info lists the footnotes"
+    },
+    {
+      "id": "NP-BLOCK-07",
+      "phase": 3,
+      "phase_name": "Blocks and transclusion",
+      "status": "not_started",
+      "decisions": [],
+      "check": "A note with H1, H2 and H3 shows the tree; clicking jumps; the pane follows focus to another note"
+    },
+    {
+      "id": "NP-BLOCK-08",
+      "phase": 3,
+      "phase_name": "Blocks and transclusion",
+      "status": "not_started",
+      "decisions": [],
+      "check": "Fold an H2 and reload: it is still folded in that pane"
+    },
+    {
+      "id": "NP-BLOCK-09",
+      "phase": 3,
+      "phase_name": "Blocks and transclusion",
+      "status": "not_started",
+      "decisions": [],
+      "check": "Info's word count updates as you type, and the created and edited dates match the server"
+    },
+    {
+      "id": "NP-BLOCK-10",
+      "phase": 3,
+      "phase_name": "Blocks and transclusion",
+      "status": "not_started",
+      "decisions": [],
+      "check": "![[paper.pdf#page=3]] opens at page 3, and resizing an image writes \\|<width>"
+    },
+    {
+      "id": "NP-LINK-11",
+      "phase": 4,
+      "phase_name": "Properties, types, tags",
+      "status": "not_started",
+      "decisions": [],
+      "check": "Set Project.members to Rosa: Rosa.projects lists the project with no second write, and removing it on either side removes both"
+    },
+    {
+      "id": "NP-PROP-01",
+      "phase": 4,
+      "phase_name": "Properties, types, tags",
+      "status": "not_started",
+      "decisions": [
+        "D7"
+      ],
+      "check": "Add due: 2026-12-01: the row shows a date picker, changing it rewrites the YAML, and /properties reports the type as date"
+    },
+    {
+      "id": "NP-PROP-02",
+      "phase": 4,
+      "phase_name": "Properties, types, tags",
+      "status": "not_started",
+      "decisions": [],
+      "check": "Change a property in tab 1 while typing in tab 2: both changes survive"
+    },
+    {
+      "id": "NP-PROP-03",
+      "phase": 4,
+      "phase_name": "Properties, types, tags",
+      "status": "not_started",
+      "decisions": [],
+      "check": "Rename status to state across 12 notes from a preview; Undo restores all 12"
+    },
+    {
+      "id": "NP-PROP-04",
+      "phase": 4,
+      "phase_name": "Properties, types, tags",
+      "status": "not_started",
+      "decisions": [],
+      "check": "With \"hide when empty\" on a field, empty values disappear from every record of that class"
+    },
+    {
+      "id": "NP-TYPE-01",
+      "phase": 4,
+      "phase_name": "Properties, types, tags",
+      "status": "not_started",
+      "decisions": [],
+      "check": "Change a Page into a Book, mapping \"author\": the id and backlinks stay, and the unmapped values show under Previous fields"
+    },
+    {
+      "id": "NP-TYPE-02",
+      "phase": 4,
+      "phase_name": "Properties, types, tags",
+      "status": "not_started",
+      "decisions": [],
+      "check": "Merge \"Bob\" into \"Robert\": notes that linked Bob now link Robert, and Bob is in the Trash"
+    },
+    {
+      "id": "NP-TYPE-03",
+      "phase": 4,
+      "phase_name": "Properties, types, tags",
+      "status": "not_started",
+      "decisions": [],
+      "check": "\"Duplicate\" makes \"X copy\" with the same body and properties and a new id, and links to X are untouched"
+    },
+    {
+      "id": "NP-TYPE-04",
+      "phase": 4,
+      "phase_name": "Properties, types, tags",
+      "status": "not_started",
+      "decisions": [],
+      "check": "Pin a view to Book: opening Book shows All and that tab"
+    },
+    {
+      "id": "NP-TYPE-05",
+      "phase": 4,
+      "phase_name": "Properties, types, tags",
+      "status": "not_started",
+      "decisions": [
+        "D19"
+      ],
+      "check": "Each layout the owner accepted renders a seeded record of that class in light and dark"
+    },
+    {
+      "id": "NP-TYPE-06",
+      "phase": 4,
+      "phase_name": "Properties, types, tags",
+      "status": "not_started",
+      "decisions": [],
+      "check": "Select five records and add tag \"q4\": all five show it, and one Undo removes it from all five"
+    },
+    {
+      "id": "NP-TAG-01",
+      "phase": 4,
+      "phase_name": "Properties, types, tags",
+      "status": "not_started",
+      "decisions": [],
+      "check": "Type #research/ml: the Markdown keeps it, and tag:#research finds the note through the nested tag"
+    },
+    {
+      "id": "NP-TAG-02",
+      "phase": 4,
+      "phase_name": "Properties, types, tags",
+      "status": "not_started",
+      "decisions": [
+        "D8"
+      ],
+      "check": "Open #research: it lists the notes and the tagged blocks with context, and its body accepts text"
+    },
+    {
+      "id": "NP-TAG-03",
+      "phase": 4,
+      "phase_name": "Properties, types, tags",
+      "status": "not_started",
+      "decisions": [],
+      "check": "Renaming #ml to #machine-learning rewrites all 20 notes; merging #ai into #ml unions them; deleting a tag strips it"
+    },
+    {
+      "id": "NP-QUERY-01",
+      "phase": 5,
+      "phase_name": "Queries and views",
+      "status": "not_started",
+      "decisions": [],
+      "check": "Filter Books to rating ≥ 4 and status \"reading\": only those rows show, and the filter is saved with the view"
+    },
+    {
+      "id": "NP-QUERY-02",
+      "phase": 5,
+      "phase_name": "Queries and views",
+      "status": "not_started",
+      "decisions": [],
+      "check": "Group Meetings by week, then add one inside \"this week\": it gets a date in this week"
+    },
+    {
+      "id": "NP-QUERY-03",
+      "phase": 5,
+      "phase_name": "Queries and views",
+      "status": "not_started",
+      "decisions": [
+        "D5"
+      ],
+      "check": "Save \"Reading now\" and embed it in a note: marking a book done drops it from the embed without a reload"
+    },
+    {
+      "id": "NP-QUERY-04",
+      "phase": 5,
+      "phase_name": "Queries and views",
+      "status": "not_started",
+      "decisions": [],
+      "check": "\"Tagged #idea, any type\" returns a Page, a Book and a tagged block"
+    },
+    {
+      "id": "NP-QUERY-05",
+      "phase": 5,
+      "phase_name": "Queries and views",
+      "status": "not_started",
+      "decisions": [],
+      "check": "\"Notes linking to Project Alpha\" returns exactly Alpha's backlinks"
+    },
+    {
+      "id": "NP-QUERY-06",
+      "phase": 5,
+      "phase_name": "Queries and views",
+      "status": "not_started",
+      "decisions": [],
+      "check": "A Project template embeds \"Tasks where context is this\": each new project shows only its own tasks"
+    },
+    {
+      "id": "NP-QUERY-07",
+      "phase": 5,
+      "phase_name": "Queries and views",
+      "status": "not_started",
+      "decisions": [],
+      "check": "With a pinned test clock, \"Edited in the last 7 days\" changes membership as the clock moves"
+    },
+    {
+      "id": "NP-QUERY-08",
+      "phase": 5,
+      "phase_name": "Queries and views",
+      "status": "not_started",
+      "decisions": [
+        "D18"
+      ],
+      "check": "The footer sums \"pages\", and a formula column pages / 30 updates when \"pages\" changes"
+    },
+    {
+      "id": "NP-QUERY-09",
+      "phase": 5,
+      "phase_name": "Queries and views",
+      "status": "not_started",
+      "decisions": [],
+      "check": "Switch a view to Calendar on \"due\" and drag an item to another day: its date changes"
+    },
+    {
+      "id": "NP-QUERY-10",
+      "phase": 5,
+      "phase_name": "Queries and views",
+      "status": "not_started",
+      "decisions": [],
+      "check": "New in \"status = Reading\" creates a Book whose status is Reading"
+    },
+    {
+      "id": "NP-QUERY-11",
+      "phase": 5,
+      "phase_name": "Queries and views",
+      "status": "not_started",
+      "decisions": [],
+      "check": "\"Books I rated 5 this year\" produces a saved view whose filters can be read and edited"
+    },
+    {
+      "id": "NP-SEARCH-01",
+      "phase": 6,
+      "phase_name": "Search and navigation",
+      "status": "not_started",
+      "decisions": [],
+      "check": "On a tenant with 10,000 notes, a body search returns block hits, and the server log shows an incremental update, not a rebuild per query"
+    },
+    {
+      "id": "NP-SEARCH-02",
+      "phase": 6,
+      "phase_name": "Search and navigation",
+      "status": "not_started",
+      "decisions": [],
+      "check": "[status:reading] tag:#book \"chapter 3\" returns the fixture's expected set, and each operator has an acceptance test in theorem-files"
+    },
+    {
+      "id": "NP-SEARCH-03",
+      "phase": 6,
+      "phase_name": "Search and navigation",
+      "status": "not_started",
+      "decisions": [],
+      "check": "Cmd+K, type \"alph\", Enter: Project Alpha opens. Mod+Enter opens it beside. An unknown name offers Create"
+    },
+    {
+      "id": "NP-SEARCH-04",
+      "phase": 6,
+      "phase_name": "Search and navigation",
+      "status": "not_started",
+      "decisions": [],
+      "check": "Mod+F highlights matches, and Replace all writes one revision"
+    },
+    {
+      "id": "NP-SEARCH-05",
+      "phase": 6,
+      "phase_name": "Search and navigation",
+      "status": "not_started",
+      "decisions": [],
+      "check": "A word that appears only on page 4 of a PDF finds the PDF and opens it at page 4"
+    },
+    {
+      "id": "NP-NAV-01",
+      "phase": 6,
+      "phase_name": "Search and navigation",
+      "status": "not_started",
+      "decisions": [],
+      "check": "Each modifier opens the note in its stated place (a unit test on the mapping plus an e2e step)"
+    },
+    {
+      "id": "NP-NAV-02",
+      "phase": 6,
+      "phase_name": "Search and navigation",
+      "status": "not_started",
+      "decisions": [],
+      "check": "Follow two links and go back twice: you land on the first note at its scroll position"
+    },
+    {
+      "id": "NP-NAV-03",
+      "phase": 6,
+      "phase_name": "Search and navigation",
+      "status": "not_started",
+      "decisions": [
+        "D10"
+      ],
+      "check": "Focus a link and press the peek key: the note opens in a modal and can be edited; Esc returns focus to the link"
+    },
+    {
+      "id": "NP-NAV-04",
+      "phase": 6,
+      "phase_name": "Search and navigation",
+      "status": "not_started",
+      "decisions": [],
+      "check": "Pin a tab and click a link in it: a new tab opens, and the pinned tab keeps its note"
+    },
+    {
+      "id": "NP-NAV-06",
+      "phase": 6,
+      "phase_name": "Search and navigation",
+      "status": "not_started",
+      "decisions": [],
+      "check": "Recent shows the last ten items opened on any device, and a bookmarked heading opens at that heading"
+    },
+    {
+      "id": "NP-NAV-07",
+      "phase": 6,
+      "phase_name": "Search and navigation",
+      "status": "partial",
+      "decisions": [],
+      "check": "Moving focus between two notes updates Outline, Backlinks and Graph"
+    },
+    {
+      "id": "NP-NAV-08",
+      "phase": 6,
+      "phase_name": "Search and navigation",
+      "status": "not_started",
+      "decisions": [],
+      "check": "Every Notes command appears in the palette with its shortcut, and \"New note\" rebound to Mod+Shift+N still works after a reload"
+    },
+    {
+      "id": "NP-NAV-09",
+      "phase": 6,
+      "phase_name": "Search and navigation",
+      "status": "not_started",
+      "decisions": [],
+      "check": "Press the capture shortcut in another mode, type, press Enter: the text is the last block of today's note"
+    },
+    {
+      "id": "NP-DAILY-01",
+      "phase": 7,
+      "phase_name": "Daily notes and templates",
+      "status": "not_started",
+      "decisions": [],
+      "check": "Open Today on two devices at once: one note exists for the date, and opening it again opens that note"
+    },
+    {
+      "id": "NP-DAILY-02",
+      "phase": 7,
+      "phase_name": "Daily notes and templates",
+      "status": "not_started",
+      "decisions": [],
+      "check": "Days with notes are marked, and clicking 2026-11-12 opens that day's note, creating it if needed"
+    },
+    {
+      "id": "NP-DAILY-03",
+      "phase": 7,
+      "phase_name": "Daily notes and templates",
+      "status": "not_started",
+      "decisions": [],
+      "check": "Write \"@next friday\": that day's view lists the note under References"
+    },
+    {
+      "id": "NP-DAILY-04",
+      "phase": 7,
+      "phase_name": "Daily notes and templates",
+      "status": "not_started",
+      "decisions": [],
+      "check": "\"in 3 days at 5pm\" gives the right ISO date and time in the person's time zone"
+    },
+    {
+      "id": "NP-DAILY-05",
+      "phase": 7,
+      "phase_name": "Daily notes and templates",
+      "status": "not_started",
+      "decisions": [],
+      "check": "From 2026-11-29, Previous opens 2026-11-28, and pressing \"Week\" twice gives one Week note"
+    },
+    {
+      "id": "NP-TMPL-01",
+      "phase": 7,
+      "phase_name": "Daily notes and templates",
+      "status": "not_started",
+      "decisions": [],
+      "check": "Make a default \"Meeting\" template: a new Meeting starts with its blocks and properties, and editing the template later changes no existing meeting"
+    },
+    {
+      "id": "NP-TMPL-02",
+      "phase": 7,
+      "phase_name": "Daily notes and templates",
+      "status": "not_started",
+      "decisions": [],
+      "check": "A daily template titled {{date:YYYY-MM-DD}} gives \"2026-11-29\", and a date property set to {{date}} gets today"
+    },
+    {
+      "id": "NP-TMPL-03",
+      "phase": 7,
+      "phase_name": "Daily notes and templates",
+      "status": "not_started",
+      "decisions": [],
+      "check": "\"Save as template\" on a Project adds a template under Project"
+    },
+    {
+      "id": "NP-TASK-01",
+      "phase": 8,
+      "phase_name": "Tasks",
+      "status": "not_started",
+      "decisions": [],
+      "check": "- [ ] call Rosa appears in \"Open tasks\", and ticking it there updates the note"
+    },
+    {
+      "id": "NP-TASK-02",
+      "phase": 8,
+      "phase_name": "Tasks",
+      "status": "not_started",
+      "decisions": [
+        "D11"
+      ],
+      "check": "Convert a to-do: a Task record exists, the note shows it as a live task, and its context object's Tasks tab lists it"
+    },
+    {
+      "id": "NP-TASK-03",
+      "phase": 8,
+      "phase_name": "Tasks",
+      "status": "not_started",
+      "decisions": [],
+      "check": "An undated task with no status is in Inbox; an overdue task is in Today; a task done today stays in Today until tomorrow"
+    },
+    {
+      "id": "NP-TASK-04",
+      "phase": 8,
+      "phase_name": "Tasks",
+      "status": "not_started",
+      "decisions": [],
+      "check": "A task dated today shows in today's note"
+    },
+    {
+      "id": "NP-TASK-05",
+      "phase": 8,
+      "phase_name": "Tasks",
+      "status": "not_started",
+      "decisions": [],
+      "check": "Complete a weekly task on Monday: it moves to next Monday, and the log shows one completed occurrence"
+    },
+    {
+      "id": "NP-TASK-06",
+      "phase": 8,
+      "phase_name": "Tasks",
+      "status": "not_started",
+      "decisions": [
+        "D12"
+      ],
+      "check": "A reminder set one minute ahead arrives on the chosen channel, and completing the task first cancels it"
+    },
+    {
+      "id": "NP-MEDIA-01",
+      "phase": 9,
+      "phase_name": "Media and highlights",
+      "status": "not_started",
+      "decisions": [],
+      "check": "Drop a PDF into two notes: one PDF object lists both in its backlinks, and its body takes notes"
+    },
+    {
+      "id": "NP-MEDIA-02",
+      "phase": 9,
+      "phase_name": "Media and highlights",
+      "status": "not_started",
+      "decisions": [],
+      "check": "Highlight a sentence on page 2: a highlight block appears; pressing it jumps to page 2; deleting the block removes the highlight"
+    },
+    {
+      "id": "NP-MEDIA-03",
+      "phase": 9,
+      "phase_name": "Media and highlights",
+      "status": "not_started",
+      "decisions": [],
+      "check": "Paste a URL and choose Weblink: an object with a title, description and image appears, and its reader tab shows the article"
+    },
+    {
+      "id": "NP-MEDIA-04",
+      "phase": 9,
+      "phase_name": "Media and highlights",
+      "status": "not_started",
+      "decisions": [],
+      "check": "A highlight in the reader appears as a highlight block in the weblink's body"
+    },
+    {
+      "id": "NP-MEDIA-05",
+      "phase": 9,
+      "phase_name": "Media and highlights",
+      "status": "not_started",
+      "decisions": [],
+      "check": "Record 20 seconds: the Audio object plays back, and a transcript appears in its body"
+    },
+    {
+      "id": "NP-CANVAS-01",
+      "phase": 10,
+      "phase_name": "Canvas",
+      "status": "not_started",
+      "decisions": [],
+      "check": "Move one card while the agent moves another: both moves survive, and when both move the same card, the person's move wins over the agent's newer one"
+    },
+    {
+      "id": "NP-CANVAS-02",
+      "phase": 10,
+      "phase_name": "Canvas",
+      "status": "not_started",
+      "decisions": [],
+      "check": "Edit a note's card on the board: the note shows the edit"
+    },
+    {
+      "id": "NP-CANVAS-03",
+      "phase": 10,
+      "phase_name": "Canvas",
+      "status": "not_started",
+      "decisions": [],
+      "check": "Connect two cards with a labelled red arrow and reload: it is still there, and the JSON Canvas export carries its sides, ends, colour and label"
+    },
+    {
+      "id": "NP-CANVAS-04",
+      "phase": 10,
+      "phase_name": "Canvas",
+      "status": "not_started",
+      "decisions": [],
+      "check": "Dragging a frame moves its cards, and the outline lists the frames"
+    },
+    {
+      "id": "NP-CANVAS-05",
+      "phase": 10,
+      "phase_name": "Canvas",
+      "status": "not_started",
+      "decisions": [],
+      "check": "Import an Obsidian .canvas and export it again: node order, ids and unknown keys come back unchanged, apart from normalisation"
+    },
+    {
+      "id": "NP-CANVAS-06",
+      "phase": 10,
+      "phase_name": "Canvas",
+      "status": "not_started",
+      "decisions": [
+        "D17"
+      ],
+      "check": "A note with three H2 sections presents as three slides; the arrow keys move between them; Esc returns to the same section"
+    },
+    {
+      "id": "NP-IO-01",
+      "phase": 11,
+      "phase_name": "Import, export, history",
+      "status": "not_started",
+      "decisions": [],
+      "check": "Import a fixture vault (50 notes with aliases, embeds, one canvas and one base): every link that resolved in Obsidian resolves, and Undo retires everything imported"
+    },
+    {
+      "id": "NP-IO-02",
+      "phase": 11,
+      "phase_name": "Import, export, history",
+      "status": "not_started",
+      "decisions": [],
+      "check": "A Capacities export fixture imports with its types, collections and links intact"
+    },
+    {
+      "id": "NP-IO-03",
+      "phase": 11,
+      "phase_name": "Import, export, history",
+      "status": "not_started",
+      "decisions": [],
+      "check": "Open the exported zip in Obsidian: links, embeds and properties work. Importing it with NP-IO-01 into a new workspace gives the same graph"
+    },
+    {
+      "id": "NP-IO-04",
+      "phase": 11,
+      "phase_name": "Import, export, history",
+      "status": "not_started",
+      "decisions": [],
+      "check": "The CSV of a saved view has one row per result and one column per visible property"
+    },
+    {
+      "id": "NP-IO-05",
+      "phase": 11,
+      "phase_name": "Import, export, history",
+      "status": "not_started",
+      "decisions": [],
+      "check": "Dropping three .md files creates three notes, each with its frontmatter as properties"
+    },
+    {
+      "id": "NP-HIST-01",
+      "phase": 11,
+      "phase_name": "Import, export, history",
+      "status": "not_started",
+      "decisions": [
+        "D15"
+      ],
+      "check": "Delete forever takes the note out of the Trash and out of search, and links to it become unresolved"
+    },
+    {
+      "id": "NP-HIST-02",
+      "phase": 11,
+      "phase_name": "Import, export, history",
+      "status": "not_started",
+      "decisions": [],
+      "check": "Edit a note five times, open revision 2 and restore it: the note reads as revision 2 under a new revision number"
+    },
+    {
+      "id": "NP-SYNC-02",
+      "phase": 11,
+      "phase_name": "Import, export, history",
+      "status": "partial",
+      "decisions": [],
+      "check": "Accepted through the NP-MODEL-02 and NP-PROP-02 checks"
+    },
+    {
+      "id": "NP-SYNC-03",
+      "phase": 11,
+      "phase_name": "Import, export, history",
+      "status": "not_started",
+      "decisions": [
+        "D14"
+      ],
+      "check": "As D14 decides"
+    },
+    {
+      "id": "NP-AI-01",
+      "phase": 12,
+      "phase_name": "Agent and AI",
+      "status": "not_started",
+      "decisions": [
+        "D20"
+      ],
+      "check": "Ask \"tighten paragraph 2\": the paragraph changes, and Undo restores that block alone"
+    },
+    {
+      "id": "NP-AI-02",
+      "phase": 12,
+      "phase_name": "Agent and AI",
+      "status": "partial",
+      "decisions": [],
+      "check": "Ask with @Project Alpha attached: the thread's context lists Alpha"
+    },
+    {
+      "id": "NP-AI-03",
+      "phase": 12,
+      "phase_name": "Agent and AI",
+      "status": "not_started",
+      "decisions": [],
+      "check": "With \"summary: agent fills\" set, a new Book gets a summary from the agent, and the receipt is in its History"
+    },
+    {
+      "id": "NP-AI-04",
+      "phase": 12,
+      "phase_name": "Agent and AI",
+      "status": "not_started",
+      "decisions": [],
+      "check": "A chat that used note A appears in A's backlinks as a Conversation"
+    },
+    {
+      "id": "NP-AI-05",
+      "phase": 12,
+      "phase_name": "Agent and AI",
+      "status": "not_started",
+      "decisions": [],
+      "check": "Related lists a similar note; Accept writes a link to it; Reject hides it through /suggestions/:id/decisions"
+    },
+    {
+      "id": "NP-AI-06",
+      "phase": 12,
+      "phase_name": "Agent and AI",
+      "status": "not_started",
+      "decisions": [],
+      "check": "An uploaded receipt image gains OCR text, which NP-SEARCH-05 finds"
+    },
+    {
+      "id": "NP-API-01",
+      "phase": 12,
+      "phase_name": "Agent and AI",
+      "status": "not_started",
+      "decisions": [],
+      "check": "In chat, \"append these bullets to today's note and link Project Alpha\" makes the edit and leaves a receipt"
+    },
+    {
+      "id": "NP-SHARE-01",
+      "phase": 13,
+      "phase_name": "Sharing",
+      "status": "not_started",
+      "decisions": [
+        "D13"
+      ],
+      "check": "Share A, which links B: the dialog lists B; a signed-out browser sees A and B but not C; revoking A hides B unless B is shared some other way"
+    }
+  ]
+}
