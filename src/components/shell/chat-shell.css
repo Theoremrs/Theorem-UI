@@ -121,8 +121,13 @@
   font: var(--recipe-nav-label);
   letter-spacing: normal;
 }
+/* The open row takes the selected recipe; resting rows carry
+   data-active="false", so only a true value or aria-current counts. */
 [data-nav-panel]
-  :is([data-sidebar='menu-button'], [data-sidebar='menu-sub-button'])[data-active] {
+  :is([data-sidebar='menu-button'], [data-sidebar='menu-sub-button']):is(
+    [data-active]:not([data-active='false']),
+    [aria-current]:not([aria-current='false'])
+  ) {
   font: var(--recipe-nav-selected);
 }
 [data-nav-panel]
@@ -166,6 +171,11 @@
   padding-inline: var(--nav-row-pad);
   font: var(--recipe-nav-section);
   color: var(--ink-muted);
+}
+/* Every row a module marks as a stop keeps the rows' own tracking, whether
+   or not it is a sidebar button. */
+[data-nav-panel] [data-nav-walk] {
+  letter-spacing: normal;
 }
 [data-nav-panel] [data-nav-meta] {
   font: var(--recipe-nav-meta);
