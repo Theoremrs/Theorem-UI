@@ -333,3 +333,53 @@ test('NP-CANVAS-02: a card being edited is the live note, so its edit lands in t
     useCanvasView.setState({ editing: undefined })
   }
 })
+
+// ---- NP-MEDIA-01: a media object embedded in a note ----------------------------
+
+test('NP-MEDIA-01: ![[path]] of a media object is drawn by the media viewer, and a plain file is not', async () => {
+  const { installFakeTheorem } = await import('@/stories/fake-theorem')
+  const { EmbedBody } = await import('../editor/note-embed')
+  const client = {
+    workspace: { id: 'vault' },
+    subscribe: () => () => undefined,
+    read: async () => ({ bytes: new Uint8Array([1, 2, 3]) }),
+  }
+  const embedApi = {
+    useVault: () => client,
+    vaultPathOf: async () => undefined,
+    resolve: async (target: string) => ({
+      path: `Files/${target}`,
+      entryId: `file:${target}`,
+      candidates: [],
+    }),
+  } as unknown as LinkApi
+  for (const [target, properties, found] of [
+    ['song.mp3', { class: 'Audio' }, 'audio'],
+    ['plain.txt', {}, undefined],
+  ] as const) {
+    const restore = installFakeTheorem({
+      'GET /api/chat/v1/bootstrap': () => ({
+        csrfToken: 'csrf',
+        tenantId: 't',
+      }),
+      'GET /api/files/v1/properties': () => ({
+        schema: 'theorem-files/1',
+        properties,
+      }),
+    })
+    try {
+      const pane = await render(
+        <NoteLinksContext value={{ documentId: 'a', api: embedApi }}>
+          <EmbedBody value={target} alias={null} onResize={() => undefined} />
+        </NoteLinksContext>,
+      )
+      if (found) await waitFor(() => pane.container.querySelector(found))
+      else {
+        await act(() => new Promise((resolve) => setTimeout(resolve, 200)))
+        expect(pane.container.querySelector('audio')).toBeNull()
+      }
+    } finally {
+      restore()
+    }
+  }
+})

@@ -370,7 +370,7 @@ test('NP-LINK-07: a link to a heading or block the note no longer has is unresol
     const mounted = await render(
       <QueryClientProvider client={new QueryClient()}>
         <NoteLinksContext
-          value={{ documentId: 'a', api: gone(kind, value) as never }}
+          value={{ documentId: 'a', api: gone(kind, value) }}
         >
           <NoteLink value={value} alias={null} />
         </NoteLinksContext>

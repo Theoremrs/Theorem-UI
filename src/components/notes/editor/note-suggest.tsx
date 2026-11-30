@@ -368,17 +368,20 @@ export function LinkSuggest({ store }: { store: WikiSuggestStore }) {
       fragment?.kind === 'all-blocks',
     staleTime: 10_000,
   })
-  const fragments: Fragments | undefined =
-    mode === 'block'
-      ? {
-          query: { kind: 'all-blocks', search: text.trim() },
-          found: found.data,
-        }
-      : fragment && {
-          query: fragment,
-          outline: outline.data,
-          found: found.data,
-        }
+  const fragments = useMemo<Fragments | undefined>(
+    () =>
+      mode === 'block'
+        ? {
+            query: { kind: 'all-blocks', search: text.trim() },
+            found: found.data,
+          }
+        : fragment && {
+            query: fragment,
+            outline: outline.data,
+            found: found.data,
+          },
+    [mode, text, fragment, outline.data, found.data],
+  )
 
   const hits = useQuery({
     queryKey: ['theorem', 'note-suggest', 'search', search],

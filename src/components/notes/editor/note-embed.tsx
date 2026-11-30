@@ -8,7 +8,9 @@ import { useRef } from 'react'
 import { PdfAtPage } from '@/components/handlers/pdf/pdf-handler'
 import { useFileBytes, useObjectUrl } from '@/lib/handlers/file-sync'
 import type { WorkspaceClient } from '@/lib/workspace/types'
+import { useMediaRecord } from '@/lib/theorem/notes-index/media'
 import { Transclusion, sliceOf } from '../blocks/transclusion'
+import { MediaViewer } from '../media/media-viewer'
 import { embedSettings } from './embed-settings'
 import { lookUp } from './follow-link'
 import { useNoteLinks } from './link-api'
@@ -111,6 +113,15 @@ export function EmbedBody({
     staleTime: 30_000,
   })
   const path = file.data?.path
+  // A file that is a media object (a PDF, image or audio class) shows as that object.
+  const media = useMediaRecord(settings.kind === 'note' ? undefined : path)
+  const record = media.data?.class ? media.data : undefined
+  const asObject =
+    record &&
+    client &&
+    // A page or a width the embed names is still drawn by the page and image views.
+    !(settings.kind === 'pdf' && settings.page) &&
+    !(settings.kind === 'image' && settings.width)
   // A note shows as its own text; a heading or block, as just that.
   const note = useQuery({
     queryKey: ['theorem', 'note-transclusion', source ?? '', settings.target],
@@ -143,7 +154,8 @@ export function EmbedBody({
       data-note-embed={value}
       data-selected={selected || undefined}
     >
-      {settings.kind === 'image' && path && client && (
+      {asObject && <MediaViewer record={record} client={client} />}
+      {!asObject && settings.kind === 'image' && path && client && (
         <VaultImage
           client={client}
           path={path}
@@ -152,7 +164,7 @@ export function EmbedBody({
           onResize={onResize}
         />
       )}
-      {settings.kind === 'pdf' && path && client && (
+      {!asObject && settings.kind === 'pdf' && path && client && (
         <span
           className="block h-96 overflow-hidden"
           data-pdf-page={settings.page ?? 1}

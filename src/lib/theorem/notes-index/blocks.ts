@@ -338,10 +338,10 @@ export type Scope = ReadonlyArray<{ id: string; text: string }>
 /** The ids of this document's own blocks that the embed's blocks are: by id, else by their text. */
 function scopeIds(doc: LoroDoc, scope: Scope) {
   const own = readBlocks(doc)
-  return scope.flatMap(({ id, text }) => {
+  return scope.flatMap(({ id, text: wanted }) => {
     const found =
       own.find((block) => block.id === id) ??
-      own.find((block) => block.md.trim() === text.trim())
+      own.find((block) => block.md.trim() === wanted.trim())
     return found ? [found.id] : []
   })
 }
