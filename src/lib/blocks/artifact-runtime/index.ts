@@ -170,3 +170,21 @@ export type {
   ViewBinding,
   ViewRebinder,
 } from './perception'
+export {
+  RESOLUTION_OPERATIONS,
+  SCOPE_AXES,
+  hydrateResult,
+  hydrateSource,
+  hydrateUnderScope,
+  readResolvedUnder,
+  recheckScope,
+} from './context'
+export type {
+  Hydration,
+  ResolutionOperation,
+  ResolutionScope,
+  ResolvedUnder,
+  ScopeAxis,
+  ScopeInForce,
+  ScopeRecheck,
+} from './context'
