@@ -1,7 +1,9 @@
 // SOURCING: the Files API's link routes (/links, /backlinks, /mentions) through theoremJson, one typed function per route because the vendored SDK predates the contract's link fields (kind property, fragment_exists, context); the vault's WorkspaceClient (shared with Vault) for the suggestion and decision calls and for the read-and-write-with-If-Match that turns a mention into a link; @tanstack/react-query for the reads, as lib/theorem/notes does. Notes keeps no link index of its own: Theorem's resolver owns what a link points at.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { QueryClient } from '@tanstack/react-query'
+import { refreshOpenNote } from '@/lib/theorem/notes-events'
 import { theoremJson } from '@/lib/theorem/passthrough'
+import { documentIdOfEntryId } from './paths'
 import { WorkspaceConflictError } from '@/lib/workspace/types'
 import type { LinkSuggestions, WorkspaceClient } from '@/lib/workspace/types'
 
@@ -341,7 +343,13 @@ export function useLinkMention(client: WorkspaceClient | undefined) {
       targetPath: string
     }) => linkMention(client!, mention, targetPath),
     // The write is this client's own, so the event loop skips it: the lists it
-    // changes are refreshed here.
-    onSettled: () => invalidateNotesIndex(queries),
+    // changes and the note if it is open are refreshed here.
+    onSettled: async (_result, _error, { mention }) => {
+      const documentId = documentIdOfEntryId(mention.entryId)
+      await Promise.all([
+        invalidateNotesIndex(queries),
+        documentId && refreshOpenNote(queries, documentId),
+      ])
+    },
   })
 }

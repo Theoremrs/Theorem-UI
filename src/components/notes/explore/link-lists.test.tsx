@@ -15,6 +15,7 @@ import {
   settle,
   waitFor,
 } from '../../../../test/workspace'
+import * as notesEvents from '@/lib/theorem/notes-events'
 import { NotesVaultContext } from '@/lib/theorem/notes-index/paths'
 import type { WorkspaceClient } from '@/lib/workspace/types'
 import {
@@ -216,8 +217,14 @@ test('Link rewrites the mention through a write with If-Match, and the list asks
     container.querySelector('button[aria-label^="Link Engine"]'),
   )
   const before = calls.filter((c) => c.includes('/mentions')).length
+  const refresh = spyOn(notesEvents, 'refreshOpenNote').mockResolvedValue(
+    undefined,
+  )
   await act(async () => (button as HTMLButtonElement).click())
   await settle(8)
+  // The note that was rewritten is read again if it is open.
+  expect(refresh.mock.calls.map(([, id]) => id)).toEqual(['log'])
+  refresh.mockRestore()
   expect(ws.text('Notes/Log.md')).toBe('x\nMet [[Engine]] today')
   expect(ws.writes.at(-1)?.expectedHash).toMatch(/^[0-9a-f]{64}$/)
   expect(calls.filter((c) => c.includes('/mentions')).length).toBeGreaterThan(
