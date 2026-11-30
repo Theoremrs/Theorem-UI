@@ -18,6 +18,7 @@ import { CSS } from '@dnd-kit/utilities'
 import { ContextMenu } from '@base-ui/react/context-menu'
 import { Menu } from '@base-ui/react/menu'
 import { Toolbar } from '@base-ui/react/toolbar'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useParams } from '@tanstack/react-router'
 import { ChevronRight, Folder, FolderPlus, ListPlus } from 'lucide-react'
 import { useEffect, useState } from 'react'
@@ -51,6 +52,7 @@ import {
 import type { NoteFolder } from '@/lib/theorem/note-folders'
 import {
   noteMark,
+  refreshLibrary,
   useNewNote,
   useNoteLibrary,
 } from '@/lib/theorem/note-library'
@@ -77,11 +79,14 @@ import {
   after,
   collide,
   dragNames,
+  dragsFiles,
   dropSteps,
+  importMarkdownFiles,
+  markdownFilesOf,
   stepKeys,
 } from './note-drop'
 import type { DropStep } from './note-drop'
-import { useNoteStatus } from '@/lib/theorem/notes'
+import { createNote, primeNote, useNoteStatus } from '@/lib/theorem/notes'
 import { cn } from '@/lib/utils'
 import { ClassIcon } from '@/components/objects/class-icon'
 import { openPane, useNewObject } from '@/components/objects/object-actions'
@@ -89,6 +94,7 @@ import { navHeading, navRow, ObjectNav } from '@/components/objects/object-nav'
 import type { ObjectClass } from '@/lib/objects/classes'
 import { orderedClasses, useClassPrefs } from '@/lib/objects/prefs'
 import { useClassRegistry } from '@/lib/objects/register'
+import { useOpenPeriodic } from './daily/use-periodic'
 import { useNotesWorkspace } from './notes-workspace-state'
 
 const row = navRow
@@ -125,6 +131,22 @@ export function NotesPanel({ switcher }: { switcher?: ReactNode }) {
   const order = useShell((state) => state.noteOrder)
   const { layout, edit } = useNotesLayout()
   const create = useNewNote()
+  const openToday = useOpenPeriodic()
+  const queryClient = useQueryClient()
+  // Markdown files dropped on the notes make a note each.
+  const dropFiles = useMutation({
+    mutationFn: (files: File[]) => importMarkdownFiles(files, createNote),
+    onSuccess: (notes) => {
+      for (const note of notes) primeNote(queryClient, note)
+      void refreshLibrary(queryClient)
+      const last = notes.at(-1)
+      if (last)
+        void navigate({
+          to: '/notes/$documentId',
+          params: { documentId: last.documentId },
+        })
+    },
+  })
   const newNote = (into: SectionId | null = null) =>
     create.mutate(undefined, {
       onSuccess: (note) => {
@@ -180,13 +202,37 @@ export function NotesPanel({ switcher }: { switcher?: ReactNode }) {
         </div>
         <SortMenu order={order} />
       </Toolbar.Root>
-      {(create.error ?? removeFolder.error) && (
+      {(create.error ?? removeFolder.error ?? dropFiles.error) && (
         <p role="alert" className="px-4 pb-2 text-xs text-error-ink">
-          {describeError(create.error ?? removeFolder.error, 'document')}
+          {describeError(
+            create.error ?? removeFolder.error ?? dropFiles.error,
+            'document',
+          )}
         </p>
       )}
       {shelf === 'notes' ? (
-        <div className={navClass}>
+        <div
+          className={navClass}
+          onDragOver={(event) => {
+            if (dragsFiles(event.dataTransfer)) event.preventDefault()
+          }}
+          onDrop={(event) => {
+            const files = markdownFilesOf(event.dataTransfer)
+            if (!files.length) return
+            event.preventDefault()
+            dropFiles.mutate(files)
+          }}
+        >
+          <nav aria-label="Daily">
+            <button
+              type="button"
+              className={row}
+              onClick={() => void openToday('day', new Date())}
+            >
+              <Icon.Calendar className="size-4 shrink-0 text-ink-faint" />
+              <span className="min-w-0 flex-1 truncate">Today</span>
+            </button>
+          </nav>
           <nav aria-label="Objects">
             <ObjectNav />
           </nav>
