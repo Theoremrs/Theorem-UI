@@ -14,7 +14,6 @@ import {
   waitFor,
 } from '../../../../test/workspace'
 import { NotesVaultContext } from '@/lib/theorem/notes-index/paths'
-import type { WorkspaceClient } from '@/lib/workspace/types'
 import { NoteTagsPane } from './note-tags-pane'
 
 const { happyDOM } = globalThis as unknown as {
