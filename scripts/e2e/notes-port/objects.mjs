@@ -8,13 +8,33 @@ import { MARK, MOD, define, field, sleep, textField, until } from './kit.mjs'
 const yes = (promise) => promise.then(() => true, () => false)
 const iso = (offsetDays = 0) => new Date(Date.now() + offsetDays * 86_400_000).toISOString().slice(0, 10)
 
-/** Open a note or record by its title through the sidebar search. */
-async function openByTitle(t, title) {
+const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/**
+ * Open a note or record by its title. Notes come from the sidebar search; a
+ * record comes from its class's library when the class is named, otherwise
+ * from the command palette's matching entry. Never the palette's "Create"
+ * entry, which would make a new page and test the wrong object.
+ */
+async function openByTitle(t, title, className) {
   await t.ui.go('/notes')
+  if (className) {
+    await t.page.getByRole('navigation', { name: 'Objects' }).getByRole('button', { name: new RegExp(escape(className)) }).first().click()
+    await t.page.getByText(title, { exact: true }).last().click({ timeout: 30_000 }).catch(() => undefined)
+    await t.page.waitForTimeout(1500)
+    return
+  }
   await t.ui.search(title)
-  const row = t.ui.notesNav().getByRole('button', { name: new RegExp(title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) }).first()
+  const row = t.ui.notesNav().getByRole('button', { name: new RegExp(escape(title)) }).first()
   if (await yes(row.waitFor({ timeout: 20_000 }))) await row.click()
-  else await t.ui.quickSwitch(title)
+  else {
+    await t.page.keyboard.press(`${MOD}+K`)
+    const palette = t.page.getByLabel('Command palette')
+    await palette.getByRole('combobox').fill(title)
+    const entry = palette.getByRole('option', { name: new RegExp(escape(title)) }).filter({ hasNotText: /^Create / }).first()
+    if (await yes(entry.waitFor({ timeout: 20_000 }))) await entry.click()
+    else await t.page.keyboard.press('Escape')
+  }
   await t.page.waitForTimeout(1500)
 }
 
@@ -87,9 +107,9 @@ export default function objects() {
     const a = await t.verb(cls.object_type_id, 'create_one', { name: `Empty ${MARK}` })
     const b = await t.verb(cls.object_type_id, 'create_one', { name: `Filled ${MARK}`, note: `aside ${MARK}` })
     t.expect('two records exist', Boolean(a?.id) && Boolean(b?.id))
-    await openByTitle(t, `Empty ${MARK}`)
+    await openByTitle(t, `Empty ${MARK}`, `Hide${MARK}`)
     t.expect('an empty value is hidden on the first record', (await t.page.locator('[data-property="note"], [aria-label="Aside"]').count()) === 0)
-    await openByTitle(t, `Filled ${MARK}`)
+    await openByTitle(t, `Filled ${MARK}`, `Hide${MARK}`)
     t.expect('a filled value shows on the second', await yes(t.page.getByText(`aside ${MARK}`).first().waitFor(READ)))
     t.expect('and no empty value shows for the Name-only fields', (await t.page.locator('[data-empty="true"]').count()) === 0)
   })
@@ -179,23 +199,24 @@ export default function objects() {
         replace: true,
         extensions: { 'theorem.notes': { icon: 'user', tone: 'teal', ...(layout === 'standard' ? {} : { pageLayout: layout }) } },
       })
-      // Set through the class editor, the way the owner would.
+      // Set through the class editor, the way the owner would: Manage object types, then the class.
       await t.ui.go('/notes')
-      await t.page.getByRole('navigation', { name: 'Objects' }).getByRole('button', { name: new RegExp(name) }).first().click()
-      await t.page.getByLabel(new RegExp(`Edit ${name}`)).first().click().catch(() => undefined)
-      const group = t.page.getByRole('group', { name: 'Page layout' }).or(t.page.getByLabel('Page layout'))
-      const label = { standard: /standard/i, 'index-card': /index card/i, profile: /profile/i, encyclopedia: /encyclop/i }[layout]
-      const offered = await group.getByRole('radio', { name: label }).or(group.getByRole('button', { name: label })).first()
+      await t.page.getByRole('button', { name: 'Manage object types' }).click()
+      await t.page.getByRole('list', { name: 'Object types' }).getByRole('button', { name: new RegExp(`^${name}`) }).first().click()
+      const group = t.page.getByLabel('Page layout', { exact: true })
+      const label = { standard: /^standard$/i, 'index-card': /^index card$/i, profile: /^profile$/i, encyclopedia: /^encyclopedia$/i }[layout]
+      const offered = group.getByRole('button', { name: label }).first()
       t.expect(`the class editor offers the ${layout} layout`, await yes(offered.waitFor({ timeout: 20_000 })))
       await offered.click().catch(() => undefined)
-      await t.page.keyboard.press('Escape')
+      const save = t.page.getByRole('button', { name: 'Save object type' })
+      if (await save.isEnabled().catch(() => false)) await save.click()
       const rec = await t.verb(cls.object_type_id, 'create_one', {
         name: `Ada Lovelace ${layout} ${MARK}`,
         about: 'Mathematician and writer. She wrote the first published program for the Analytical Engine.',
         born: '1815-12-10',
       })
       t.expect(`a ${layout} record exists`, Boolean(rec?.id))
-      await openByTitle(t, `Ada Lovelace ${layout} ${MARK}`)
+      await openByTitle(t, `Ada Lovelace ${layout} ${MARK}`, name)
       const marked = await yes(t.page.locator(`[data-page-layout="${layout}"]`).first().waitFor({ timeout: 30_000 }))
       t.expect(`the record page uses data-page-layout=${layout}`, marked)
       for (const scheme of ['light', 'dark']) {
@@ -485,7 +506,7 @@ export default function objects() {
   define('NP-TMPL-03', '"Save as template" on a Project adds a template under Project', async (t) => {
     const cls = await t.declareClass(`Tpl${MARK}`, [textField('name', 'Name'), textField('goal', 'Goal')])
     const rec = await t.verb(cls.object_type_id, 'create_one', { name: `Proj to save ${MARK}`, goal: 'ship' })
-    await openByTitle(t, `Proj to save ${MARK}`)
+    await openByTitle(t, `Proj to save ${MARK}`, `Tpl${MARK}`)
     await t.page.keyboard.press(`${MOD}+Shift+P`)
     await t.page.getByRole('textbox').or(t.page.getByRole('combobox')).last().fill('Save as template')
     await t.page.keyboard.press('Enter')
