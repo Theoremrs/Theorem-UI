@@ -144,9 +144,8 @@ export function PublicBody({
         click.button !== 0
       )
         return
-      const anchor = (event.target as Element).closest?.(
-        'a[data-published-link]',
-      )
+      // A mouse event's target is an element (of the frame's realm).
+      const anchor = (event.target as Element).closest('a[data-published-link]')
       if (!anchor) return
       event.preventDefault()
       onOpenRef.current(anchor.getAttribute('href') ?? '')

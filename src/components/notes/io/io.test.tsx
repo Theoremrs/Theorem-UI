@@ -266,10 +266,10 @@ test('applying an import refreshes the library and the notes index, so imported 
   const client = new QueryClient()
   const invalidated: string[] = []
   const invalidate = spyOn(client, 'invalidateQueries').mockImplementation(
-    ((filters?: { queryKey?: readonly unknown[] }) => {
+    (filters?: { queryKey?: readonly unknown[] }) => {
       invalidated.push(String(filters?.queryKey?.join('/')))
       return Promise.resolve()
-    }) as never,
+    },
   )
   const restore = installFakeTheorem({
     ...base,

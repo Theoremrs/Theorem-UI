@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from 'bun:test'
+import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { act } from 'react'
 import { cleanup, render } from '../../../../test/workspace'
 import { DEFAULT_NOTES_COMMANDS } from '../commands/defaults'
@@ -6,9 +6,12 @@ import { NotesHotkeys } from '../commands/notes-hotkeys'
 import { useNotesPrefs } from '../commands/notes-prefs'
 import { bindingOf, useNotesCommands } from '../commands/registry'
 import type { NotesCommand } from '../commands/registry'
+import { useShortcutsDialog } from '../commands/shortcuts-state'
 import { useCapture } from '../capture/capture-state'
 import { useDailyCommands } from './daily-host'
 
+// Another file in the run may have installed the default commands.
+beforeEach(() => useNotesCommands.setState({ commands: new Map() }))
 afterEach(() => {
   cleanup()
   useNotesCommands.setState({ commands: new Map() })
@@ -74,11 +77,8 @@ test('a shortcut the editor already handled is left alone, and the shortcut list
   await press(false)
   expect(ran).toBeGreaterThan(0)
 
-  await act(async () => useShortcutsOpen())
+  await act(async () => useShortcutsDialog.setState({ open: true }))
   expect(
     document.body.querySelector('[aria-label="Shortcut for Go somewhere"]'),
   ).not.toBeNull()
 })
-
-import { useShortcutsDialog } from '../commands/shortcuts-state'
-const useShortcutsOpen = () => useShortcutsDialog.setState({ open: true })
