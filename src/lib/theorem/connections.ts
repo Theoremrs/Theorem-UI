@@ -1,9 +1,9 @@
-// SOURCING: @tanstack/react-query (server state, optimistic switches) over lib/theorem/passthrough and client.mutate (the CSRF and idempotency headers every Theorem mutation carries); the wire types are copied from the Work items and Connections contract, section B
+// SOURCING: @tanstack/react-query (server state, optimistic switches) over the @theoremharness/sdk connections client (through lib/theorem/client) with client.mutate (the CSRF and idempotency headers every Theorem mutation carries); the wire types are copied from the Work items and Connections contract, section B
 //
-// The typed SDK has no Connections client yet, so every request goes through
-// `connectionsApi` below, which calls the SDK's passthrough. When the SDK is
-// regenerated with these routes, replace the bodies of the `connectionsApi`
-// methods with the SDK methods; the hooks and every caller stay as they are.
+// Every request goes through `connectionsApi` below, which calls the SDK's
+// Connections client; the hooks and every caller read the contract types here.
+// Only the chat connectors' completion route still goes through the SDK's
+// passthrough, until the SDK has a client for it.
 //
 // These are typed routes on Theorem's own API. Theorem speaks MCP to an
 // external server on the person's behalf and holds its credentials, so the
@@ -16,7 +16,7 @@ import {
   useQueryClient,
 } from '@tanstack/react-query'
 import type { QueryClient, QueryKey } from '@tanstack/react-query'
-import { mutate } from './client'
+import { mutate, theorem } from './client'
 import { theoremJson } from './passthrough'
 import { catalogKey } from './catalog'
 import { installationKeys } from './skill-installations'
@@ -183,57 +183,78 @@ export type ToolGroup = {
 
 export type DeliveryPage = { deliveries: GithubDelivery[]; nextCursor?: string }
 
-const root = '/api/connections/v1'
-
-const withQuery = (
-  path: string,
-  params: Record<string, string | undefined>,
-) => {
-  const query = new URLSearchParams()
-  for (const [name, value] of Object.entries(params))
-    if (value) query.set(name, value)
-  const text = query.toString()
-  return text ? `${path}?${text}` : path
-}
-
-const send = <T>(path: string, method: string, body?: unknown) =>
-  mutate((headers) => theoremJson<T>(path, { method, headers, body }))
-
-const mcpPath = (id: string) => `${root}/mcp/${encodeURIComponent(id)}`
+/**
+ * The SDK answers with the server's JSON as sent, so a field its types lag
+ * behind on still arrives: `installUrl` on the GitHub connection and `skills`
+ * on an MCP server are in the contract and not yet in the SDK's types. The
+ * contract types above stay the shape callers read; this is the one cast.
+ */
+const wire = <T>(response: unknown) => response as T
 
 /** Every Connections request, one method per route in section B of the contract. */
 export const connectionsApi = {
-  list: () => theoremJson<ConnectionList>(root),
-  github: () => theoremJson<GithubConnection>(`${root}/github`),
+  list: async () => wire<ConnectionList>(await theorem().connections.list()),
+  github: async () =>
+    wire<GithubConnection>(await theorem().connections.github.get()),
   connectGithub: (returnTo: string) =>
-    send<{ authorizationUrl: string }>(`${root}/github/connect`, 'POST', {
-      returnTo,
-    }),
-  disconnectGithub: () => send<void>(`${root}/github`, 'DELETE'),
-  setGithubEnabled: (enabled: boolean) =>
-    send<GithubConnection>(`${root}/github`, 'PATCH', { enabled }),
-  saveRepositories: (tracked: string[]) =>
-    send<GithubConnection>(`${root}/github/repositories`, 'PUT', { tracked }),
-  deliveries: (params: { state?: DeliveryState; cursor?: string } = {}) =>
-    theoremJson<DeliveryPage>(withQuery(`${root}/github/deliveries`, params)),
-  retryDelivery: (id: string) =>
-    send<GithubDelivery>(
-      `${root}/github/deliveries/${encodeURIComponent(id)}/retry`,
-      'POST',
+    mutate((headers) =>
+      theorem().connections.github.connect({ ...headers, returnTo }),
     ),
-  mcpServers: () => theoremJson<{ servers: McpServer[] }>(`${root}/mcp`),
-  mcpServer: (id: string) => theoremJson<McpServer>(mcpPath(id)),
+  disconnectGithub: () =>
+    mutate((headers) => theorem().connections.github.disconnect(headers)),
+  setGithubEnabled: (enabled: boolean) =>
+    mutate(async (headers) =>
+      wire<GithubConnection>(
+        await theorem().connections.github.update({ ...headers, enabled }),
+      ),
+    ),
+  saveRepositories: (tracked: string[]) =>
+    mutate(async (headers) =>
+      wire<GithubConnection>(
+        await theorem().connections.github.track({ ...headers, tracked }),
+      ),
+    ),
+  deliveries: async (params: { state?: DeliveryState; cursor?: string } = {}) =>
+    wire<DeliveryPage>(
+      await theorem().connections.github.deliveries({
+        state: params.state || undefined,
+        cursor: params.cursor || undefined,
+      }),
+    ),
+  retryDelivery: (id: string) =>
+    mutate(async (headers) =>
+      wire<GithubDelivery>(
+        await theorem().connections.github.retryDelivery({ ...headers, id }),
+      ),
+    ),
+  mcpServers: async () =>
+    wire<{ servers: McpServer[] }>(await theorem().connections.mcp.list()),
+  mcpServer: async (id: string) =>
+    wire<McpServer>(await theorem().connections.mcp.get({ id })),
   addMcpServer: (server: NewMcpServer) =>
-    send<McpServer>(`${root}/mcp`, 'POST', server),
+    mutate(async (headers) =>
+      wire<McpServer>(
+        await theorem().connections.mcp.create({ ...headers, ...server }),
+      ),
+    ),
   updateMcpServer: (id: string, patch: McpServerPatch) =>
-    send<McpServer>(mcpPath(id), 'PATCH', patch),
-  removeMcpServer: (id: string) => send<void>(mcpPath(id), 'DELETE'),
+    mutate(async (headers) =>
+      wire<McpServer>(
+        await theorem().connections.mcp.update({ ...headers, id, ...patch }),
+      ),
+    ),
+  removeMcpServer: (id: string) =>
+    mutate((headers) => theorem().connections.mcp.delete({ ...headers, id })),
   testMcpServer: (id: string) =>
-    send<McpTestResult>(`${mcpPath(id)}/test`, 'POST'),
+    mutate(async (headers) =>
+      wire<McpTestResult>(
+        await theorem().connections.mcp.test({ ...headers, id }),
+      ),
+    ),
   connectMcpServer: (id: string, returnTo: string) =>
-    send<{ authorizationUrl: string }>(`${mcpPath(id)}/connect`, 'POST', {
-      returnTo,
-    }),
+    mutate((headers) =>
+      theorem().connections.mcp.connect({ ...headers, id, returnTo }),
+    ),
   /**
    * Finishes a sign-in from the signed-in app. Theorem trades the provider's
    * answer for access only here, where it can see who is asking; the token is
@@ -243,18 +264,22 @@ export const connectionsApi = {
    */
   completeSignIn: async (connector: string, completion: string) => {
     if (connector.startsWith('mcp:'))
-      return send<{ connector: string }>(`${root}/oauth/complete`, 'POST', {
-        completion,
-      })
-    await send<unknown>(
-      `/api/chat/v1/connectors/${encodeURIComponent(connector)}/complete`,
-      'POST',
-      { completion },
+      return mutate((headers) =>
+        theorem().connections.mcp.oauthComplete({ ...headers, completion }),
+      )
+    // The chat connectors' completion route has no SDK client yet.
+    await mutate((headers) =>
+      theoremJson<unknown>(
+        `/api/chat/v1/connectors/${encodeURIComponent(connector)}/complete`,
+        { method: 'POST', headers, body: { completion } },
+      ),
     )
     return { connector }
   },
-  tools: (q?: string) =>
-    theoremJson<{ groups: ToolGroup[] }>(withQuery(`${root}/tools`, { q })),
+  tools: async (q?: string) =>
+    wire<{ groups: ToolGroup[] }>(
+      await theorem().connections.tools({ q: q || undefined }),
+    ),
 }
 
 const base = ['theorem', 'connections'] as const

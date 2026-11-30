@@ -1,11 +1,10 @@
-// SOURCING: theoremJson (the Files tags, tag rewrite and search routes through the same decoder as the contract's block hits, which the vendored SDK's FilesSearchHit predates), the SDK's files().graph (each note's tags, for related tags) and @tanstack/react-query. A `/` in a tag nests it (D8). Contract: "Search" and "Tags" in docs/plans/notes-port/contracts.md.
+// SOURCING: the SDK's files().tags and files().search (the search hits read through the contract's block-hit shape, which the vendored SDK's FilesSearchHit predates), theoremJson (the tag rewrite route, which the SDK has no client for yet), the SDK's files().graph (each note's tags, for related tags) and @tanstack/react-query. A `/` in a tag nests it (D8). Contract: "Search" and "Tags" in docs/plans/notes-port/contracts.md.
 import { useQuery } from '@tanstack/react-query'
 import { mutate, theorem } from '../client'
 import { theoremJson } from '../passthrough'
 
 const BASE = '/api/files/v1'
 const SCHEMA = 'theorem-files/1'
-const enc = encodeURIComponent
 
 /** A tag without its `#`. */
 export const bareTag = (tag: string) => tag.replace(/^#/, '')
@@ -62,9 +61,7 @@ export function tagTree(counts: readonly TagCount[]): TagNode[] {
 export const tagsKey = ['theorem', 'notes-index', 'tags'] as const
 
 export async function fetchTags(): Promise<TagCount[]> {
-  const wire = await theoremJson<{
-    tags: { tag: string; count: number | string }[]
-  }>(`${BASE}/tags?schema=${enc(SCHEMA)}`)
+  const wire = await theorem().files.tags({ schema: SCHEMA })
   return wire.tags.map((t) => ({ tag: bareTag(t.tag), count: Number(t.count) }))
 }
 
@@ -101,10 +98,14 @@ type WireHit = {
 
 /** Every note that carries `tag` (nested tags included, as `tag:` searches them) and the blocks that do. */
 export async function fetchTagged(tag: string): Promise<TaggedNote[]> {
-  const wire = await theoremJson<{ hits: WireHit[] }>(
-    `${BASE}/search?schema=${enc(SCHEMA)}&limit=200&query=${enc(`tag:#${bareTag(tag)}`)}`,
-  )
-  return wire.hits.map((hit) => ({
+  const wire = await theorem().files.search({
+    schema: SCHEMA,
+    limit: 200,
+    query: `tag:#${bareTag(tag)}`,
+  })
+  // The SDK's FilesSearchHit lacks entry_id and blocks, which the contract's
+  // block hits carry; the server sends them regardless of the type.
+  return (wire.hits as WireHit[]).map((hit) => ({
     path: hit.path,
     title: hit.title,
     entryId: hit.entry_id ?? hit.entryId,

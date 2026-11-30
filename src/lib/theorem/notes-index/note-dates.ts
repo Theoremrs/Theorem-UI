@@ -1,6 +1,6 @@
-// SOURCING: lib/theorem/passthrough theoremJson (the route Documents v2 summaries carry `created_at` and `updated_at` on, until the SDK is regenerated: notes-port contracts, NP-BLOCK-09) and @tanstack/react-query
+// SOURCING: the SDK's documents().get (the route Documents v2 summaries carry `created_at` and `updated_at` on, until the SDK is regenerated: notes-port contracts, NP-BLOCK-09) and @tanstack/react-query
 import { useQuery } from '@tanstack/react-query'
-import { theoremJson } from '../passthrough'
+import { theorem } from '../client'
 
 export type NoteDates = { createdAt?: Date; updatedAt?: Date }
 
@@ -14,9 +14,11 @@ const toDate = (value: string | number | undefined) => {
 }
 
 export async function fetchNoteDates(documentId: string): Promise<NoteDates> {
-  const { summary } = await theoremJson<{ summary: Summary }>(
-    `/api/documents/v2/documents/${encodeURIComponent(documentId)}?schema=${encodeURIComponent('theorem-document/2')}`,
-  )
+  // The SDK's DocumentSummary lacks created_at and updated_at; the server sends them.
+  const { summary } = (await theorem().documents.get({
+    documentId,
+    schema: 'theorem-document/2',
+  })) as unknown as { summary: Summary }
   return {
     createdAt: toDate(summary.created_at),
     updatedAt: toDate(summary.updated_at),

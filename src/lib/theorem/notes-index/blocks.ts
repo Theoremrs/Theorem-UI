@@ -1,4 +1,4 @@
-// SOURCING: @theoremharness/sdk's documents client (get with its snapshot blocks), theoremJson for the routes the vendored SDK has no client for yet (block and section reads, the several-document transaction, Files search with block hits), lib/theorem/note-blocks (splitBlocks, the Markdown a note's blocks are written in) and lib/theorem/notes (saveNote, the Files write every note body is saved through), @tanstack/react-query for the note cache the editors share. Hand-rolled: nothing upstream models writing one slice of a Markdown document.
+// SOURCING: @theoremharness/sdk's documents client (get with its snapshot blocks) and files client (search, whose block hits are decoded by asRaw), theoremJson for the routes the vendored SDK has no client for yet (block and section reads, the several-document transaction), lib/theorem/note-blocks (splitBlocks, the Markdown a note's blocks are written in) and lib/theorem/notes (saveNote, the Files write every note body is saved through), @tanstack/react-query for the note cache the editors share. Hand-rolled: nothing upstream models writing one slice of a Markdown document.
 //
 // What the block features ask of Theorem, one typed function per route (the
 // contract's "Block reads and block-scoped writes"), and the writes that
@@ -161,12 +161,13 @@ export async function searchBlocks(
   limit = 20,
 ): Promise<BlockHit[]> {
   const operator = mode === 'block' ? 'block' : 'section'
-  const params = new URLSearchParams({
-    schema: FILES_SCHEMA,
-    query: `${operator}:(${query})`,
-    limit: String(limit),
-  })
-  const body = asRaw(await theoremJson(`/api/files/v1/search?${params}`))
+  const body = asRaw(
+    await theorem().files.search({
+      schema: FILES_SCHEMA,
+      query: `${operator}:(${query})`,
+      limit,
+    }),
+  )
   const hits = Array.isArray(body.hits) ? body.hits : []
   return hits.flatMap((raw) => {
     const hit = asRaw(raw)

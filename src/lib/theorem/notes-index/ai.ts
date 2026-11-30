@@ -1,8 +1,9 @@
-// SOURCING: theoremJson (the SDK passthrough, for the document, revision and backlink reads whose contract fields the vendored SDK predates), the history lib's listRevisions (the one revisions read), crm/api readRecordChanges (a record's saved changes with who made each, as the record page reads them), @tanstack/react-query. Contract: "Block reads and block-scoped writes", "Schema register additions" and "Conversations in backlinks" in docs/plans/notes-port/contracts.md. Nothing here reads or filters what the agent wrote: spans say which blocks it touched and who, and the person's Undo is their own write.
+// SOURCING: the SDK's documents().get (decoded by decodeBlockRead, for the contract fields the vendored SDK's types predate) and theoremJson (the SDK passthrough, for the revision and backlink reads), the history lib's listRevisions (the one revisions read), crm/api readRecordChanges (a record's saved changes with who made each, as the record page reads them), @tanstack/react-query. Contract: "Block reads and block-scoped writes", "Schema register additions" and "Conversations in backlinks" in docs/plans/notes-port/contracts.md. Nothing here reads or filters what the agent wrote: spans say which blocks it touched and who, and the person's Undo is their own write.
 import { useQuery } from '@tanstack/react-query'
 import { readRecordChanges } from '@/components/crm/api'
 import type { FieldSpec } from '@/components/records/contract'
 import { listRevisions } from './history'
+import { theorem } from '../client'
 import { theoremJson } from '../passthrough'
 
 const DOCS = '/api/documents/v2'
@@ -76,9 +77,7 @@ export function decodeBlockRead(body: unknown): BlockRead {
 
 const readDocument = async (documentId: string) =>
   decodeBlockRead(
-    await theoremJson<unknown>(
-      `${DOCS}/documents/${enc(documentId)}?schema=${enc(DOCUMENT_SCHEMA)}`,
-    ),
+    await theorem().documents.get({ documentId, schema: DOCUMENT_SCHEMA }),
   )
 
 const readRevisionBlocks = async (documentId: string, revision: number) =>

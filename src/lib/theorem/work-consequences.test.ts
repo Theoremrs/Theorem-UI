@@ -85,17 +85,20 @@ test('a consequence the server did not list is added rather than lost', () => {
   ])
 })
 
-test('the switch writes the whole document back with the revision it was read at', async () => {
+test('the switch writes the document back, less what the SDK carries beside the body, with the revision it was read at', async () => {
   const written = await writeConsequence('push_refreshes_context', false)
   expect(puts).toHaveLength(1)
   expect(puts[0]!.ifMatch).toBe('r1')
   // Everything but the one switch is what the server sent, including fields this page does not own.
-  expect(puts[0]!.body).toEqual(
-    withConsequence(document('r1'), 'push_refreshes_context', false),
+  // The revision travels in If-Match and the sync state is the server's, so neither is in the body.
+  const { revision: _revision, sync: _sync, ...body } = withConsequence(
+    document('r1'),
+    'push_refreshes_context',
+    false,
   )
+  expect(puts[0]!.body).toEqual(body)
   expect(puts[0]!.body.enabled).toBe(true)
   expect(puts[0]!.body.github).toEqual({ enabled: true, repos: ['acme/api'] })
-  expect(puts[0]!.body.sync).toEqual(document('r1').sync)
   expect(written.revision).toBe('r-next')
 })
 
