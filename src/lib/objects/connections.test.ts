@@ -1,8 +1,9 @@
-// SOURCING: bun:test over the pure connection readings (connections.ts): the kind a graph link reads as, and the mentions found in a page's text.
+// SOURCING: bun:test over the pure connection readings (connections.ts): the kind a graph link reads as, and the Files links read as connections.
 import { expect, test } from 'bun:test'
 import type { ClassRegistry, ObjectClass } from './classes'
 import {
   connectionsOf,
+  filesConnections,
   graphConnections,
   linkKind,
   linkLabel,
@@ -106,19 +107,41 @@ const entry = (
 })
 const registry = {} as ClassRegistry
 
-test('a page does not mention the object that shares its title, and does mention the others it names', () => {
+test('a name in a page is not a connection until it is linked', () => {
   const page = entry('note:p', 'Leverage points', 'p')
-  const memory = entry('memory:p', 'Leverage points')
   const other = entry('note:q', 'Systems thinking', 'q')
   const connections = connectionsOf({
-    entries: [page, memory, other],
+    entries: [page, other],
     registry,
     collections: [],
     markdown: new Map([
       ['p', '# Leverage points\n\nSee Systems thinking for the loop.'],
     ]),
   })
-  expect(connections.map((c) => [c.from, c.to, c.label, c.kind])).toEqual([
-    ['note:p', 'note:q', 'Mentions', 'inferred'],
+  expect(connections).toEqual([])
+})
+
+test('Files links are connections, a property link labelled by its property', () => {
+  const refs: Record<string, string> = {
+    'A.md': 'note:a',
+    'B.md': 'note:b',
+    'C.md': 'note:c',
+  }
+  const got = filesConnections(
+    [
+      { from: 'A.md', to: 'B.md', kind: 'wikilink' },
+      { from: 'A.md', to: 'B.md', kind: 'markdown' },
+      { from: 'A.md', to: 'C.md', kind: 'property', property: 'project' },
+      { from: 'B.md', to: 'C.md', kind: 'embed' },
+      { from: 'B.md', to: null, kind: 'wikilink' },
+      { from: 'B.md', to: 'img.png', kind: 'embed' },
+      { from: 'B.md', to: 'B.md', kind: 'wikilink' },
+    ],
+    (path) => refs[path],
+  )
+  expect(got.map((c) => [c.from, c.to, c.label, c.kind])).toEqual([
+    ['note:a', 'note:b', 'Links to', 'explicit'],
+    ['note:a', 'note:c', 'project', 'explicit'],
+    ['note:b', 'note:c', 'Embeds', 'explicit'],
   ])
 })
