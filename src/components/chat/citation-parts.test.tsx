@@ -126,11 +126,11 @@ for (const url of ['javascript:alert(1)', undefined]) {
     await act(async () => {
       trigger.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     })
-    await waitFor(() => document.querySelector('[data-slot="source-entry"]'))
-    expect(document.body.textContent).toContain('Browser comparison')
-    // Nothing leads anywhere. The composer's Crepe keeps its link tooltip's
-    // empty preview anchor in the body; it is not a source.
-    expect(document.querySelector('a[href]:not([href=""])')).toBeNull()
+    const entry = await waitFor(() =>
+      document.querySelector('[data-slot="source-entry"]'),
+    )
+    expect(entry.textContent).toContain('Browser comparison')
+    expect(entry.querySelectorAll('a[href]')).toHaveLength(0)
   })
 }
 

@@ -285,6 +285,32 @@ test('a confirmed undelivered input becomes a normal next turn after settlement'
   expect(h.host.append).toHaveBeenCalledWith('Use the smaller design')
 })
 
+test('undelivered input never becomes a new turn for a different recipient', async () => {
+  const h = harness()
+  let recipient = 'agent:ada'
+  h.host.recipient = () => recipient
+  h.host.receipts = mock(async () => [receipt('not_delivered', 'run_ended')])
+  h.queue.submit('Use the smaller design')
+  await settle()
+  recipient = 'agent:bo'
+  h.local.isRunning = false
+  h.local.runId = undefined
+  h.durable.active = false
+  h.queue.observe()
+  await settle()
+  expect(h.host.append).not.toHaveBeenCalled()
+  const kept = h.queue.getSnapshot()[0]!
+  expect(kept).toMatchObject({ state: 'failed', text: 'Use the smaller design', recipient: 'agent:ada' })
+  h.queue.retry(kept.id)
+  await settle()
+  expect(h.host.append).not.toHaveBeenCalled()
+  recipient = 'agent:ada'
+  h.queue.retry(kept.id)
+  await settle()
+  expect(h.host.append).toHaveBeenCalledTimes(1)
+  expect(h.host.append).toHaveBeenCalledWith('Use the smaller design')
+})
+
 test('missing receipts and failed authoritative reads cannot authorize another send', async () => {
   const h = harness()
   h.host.receipts = mock(async () => [])

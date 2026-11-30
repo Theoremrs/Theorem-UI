@@ -217,6 +217,8 @@ pub struct PtyQueues {
     total_bytes: usize,
     /// In the order each session first queued something.
     sessions: Vec<(ResourceRef, BoundedQueue<PtyFrame>)>,
+    /// The session `pop_fair` serves next, by index into `sessions`.
+    turn: usize,
 }
 
 impl PtyQueues {
@@ -226,6 +228,7 @@ impl PtyQueues {
             max_bytes: per_session_bytes,
             total_bytes,
             sessions: Vec::new(),
+            turn: 0,
         }
     }
 
@@ -301,9 +304,35 @@ impl PtyQueues {
         let popped = self.sessions[i].1.pop()?;
         let resource = self.sessions[i].0.clone();
         if self.sessions[i].1.is_empty() {
-            self.sessions.remove(i);
+            self.remove(i);
         }
         Some((resource, popped))
+    }
+
+    /// Like `pop`, but one item from each session in turn, so that a frame's
+    /// budget is shared: a session that floods cannot hold back the others.
+    /// Order within a session is kept.
+    pub fn pop_fair(&mut self) -> Option<(ResourceRef, Popped<PtyFrame>)> {
+        let n = self.sessions.len();
+        let start = if self.turn < n { self.turn } else { 0 };
+        let i = (0..n)
+            .map(|k| (start + k) % n)
+            .find(|&i| !self.sessions[i].1.is_empty())?;
+        let popped = self.sessions[i].1.pop()?;
+        let resource = self.sessions[i].0.clone();
+        // The next session is served next; removing this one slides it here.
+        self.turn = i + 1;
+        if self.sessions[i].1.is_empty() {
+            self.remove(i);
+        }
+        Some((resource, popped))
+    }
+
+    fn remove(&mut self, i: usize) {
+        self.sessions.remove(i);
+        if self.turn > i {
+            self.turn -= 1;
+        }
     }
 }
 
@@ -617,5 +646,28 @@ mod tests {
             Push::Queued
         );
         assert!(queues.pty.weight() <= 8);
+    }
+
+    #[test]
+    fn a_fair_pop_takes_one_from_each_session_in_turn_and_keeps_each_sessions_order() {
+        let mut q = PtyQueues::new(100, 100, 1000);
+        for i in 0..3 {
+            q.push(frame_of("a", i * 4, 4));
+        }
+        q.push(frame_of("b", 0, 4));
+        q.push(frame_of("c", 0, 4));
+        q.push(frame_of("c", 4, 4));
+        let mut order = vec![];
+        while let Some((resource, popped)) = q.pop_fair() {
+            let ResourceRef::Terminal { session, .. } = resource else {
+                panic!("a terminal frame");
+            };
+            let Popped::Item(frame) = popped else {
+                panic!("no gap was made");
+            };
+            order.push(format!("{session}{}", frame.offset));
+        }
+        assert_eq!(order, ["a0", "b0", "c0", "a4", "c4", "a8"]);
+        assert!(q.is_empty());
     }
 }

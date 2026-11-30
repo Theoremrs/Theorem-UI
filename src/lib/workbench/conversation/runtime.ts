@@ -6,7 +6,7 @@ import {
 } from '@/components/chat/composer-references'
 import { useShell } from '@/components/shell/shell-state'
 import { sendApprovalDecision } from '@/lib/theorem/approval'
-import { theorem, TERMINAL_RUN_EVENTS } from '@/lib/theorem/client'
+import { mutate, theorem, TERMINAL_RUN_EVENTS } from '@/lib/theorem/client'
 import { inputReceipt, runInputReceipt } from '@/lib/theorem/run-input'
 import type { InputReceipt } from '@/lib/theorem/run-input'
 import {
@@ -18,6 +18,9 @@ import {
 } from '@/lib/theorem/generation'
 import { parseModelList, usePickedModels } from '@/lib/theorem/models'
 import { theoremJson } from '@/lib/theorem/passthrough'
+import {
+  agentName, chosenAgentId, recipientAvailable, recipientDraftKey, useChosenAgent,
+} from '@/lib/theorem/organization-agents'
 import { sendRunInput } from '@/lib/theorem/run-input-runtime'
 import { loadThreadTree, selectBranch } from '@/lib/theorem/thread-origin'
 import type {
@@ -37,6 +40,21 @@ export function conversationRuntimeOf(
   aui: AssistantClient,
 ): ConversationRuntime {
   return {
+    recipient: (conversation) => {
+      const item = aui.threads().item('main').getState()
+      const state = useChosenAgent.getState()
+      const key = state.recipients[conversation] ? conversation : item.id
+      const agent = chosenAgentId(state, key)
+      const entry = state.roster?.served
+        ? state.roster.agents.find((candidate) => agent ? candidate.agent_id === agent : candidate.primary)
+        : undefined
+      return {
+        name: entry ? agentName(entry) : agent ?? 'primary agent',
+        draftKey: recipientDraftKey(item.remoteId ?? item.id, agent),
+        ...(item.remoteId && { previousDraftKey: recipientDraftKey(item.id, agent) }),
+        available: recipientAvailable(state, key),
+      }
+    },
     thread: {
       getState: () => aui.thread().getState(),
       subscribe: (listener) => aui.subscribe(listener),
@@ -46,7 +64,11 @@ export function conversationRuntimeOf(
     },
     threads: {
       getState: () => aui.threads().getState(),
-      subscribe: (listener) => aui.subscribe(listener),
+      subscribe: (listener) => {
+        const offAui = aui.subscribe(listener)
+        const offRecipient = useChosenAgent.subscribe(listener)
+        return () => { offAui(); offRecipient() }
+      },
       mainItem: { getState: () => aui.threads().item('main').getState() },
       switchToThread: async (threadId) => {
         await aui.threads().switchToThread(threadId)
@@ -204,6 +226,28 @@ async function readRunInputReceipts(
 
 /** What the conversation sends to Theorem that the runtime does not carry. */
 export const conversationServices: ConversationServices = {
+  stopRun: async (runId) => {
+    // Leave the observation attached so the server's terminal event settles
+    // the conversation. Aborting the assistant-ui runtime would send a
+    // second cancel through the adapter.
+    const scope = 'run_and_delegated_children'
+    const { receipt, cancellation } = await mutate((headers) =>
+      theorem().chat.runs.cancel(
+        { runId, ...headers, reason: 'Stopped from Theorem UI' },
+        { additionalBodyParameters: { scope } },
+      ),
+    )
+    const affected = cancellation.affectedRunIds
+    if (
+      receipt.runId !== runId ||
+      cancellation.scope !== scope ||
+      !Array.isArray(affected) ||
+      !affected.includes(runId) ||
+      affected.some((id) => typeof id !== 'string')
+    ) {
+      throw new Error('The Stop receipt did not confirm the requested run and scope')
+    }
+  },
   answerApproval: async ({ runId, approvalId, toolCallId, choice }) => {
     await sendApprovalDecision(runId, { approvalId, toolCallId }, choice)
   },

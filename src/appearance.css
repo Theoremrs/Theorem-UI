@@ -405,7 +405,16 @@
 .appearance-thread-viewport {
   scrollbar-gutter: stable both-edges;
 }
+/* Resolve the shell limit against the thread viewport before descendants
+   use the conversation as their size container. */
+@property --appearance-composer-limit {
+  syntax: '<length>';
+  inherits: true;
+  initial-value: 0px;
+}
 .appearance-conversation-track {
+  container-type: inline-size;
+  --appearance-composer-limit: calc(100cqi - 2 * var(--appearance-page-padding));
   --appearance-avatar-width: 2.25rem;
   --appearance-composer-inset: calc(
     var(--appearance-composer-padding) + var(--appearance-border)
@@ -464,8 +473,15 @@
             (var(--appearance-track-side) - var(--appearance-composer-inset))
         )
     ),
-    calc(100cqi - 2 * var(--appearance-page-padding))
+    var(--appearance-composer-limit)
   );
+}
+/* Keep the wider composer shell, and center its text on the prose measure. */
+.appearance-composer-track
+  [data-composer-layout='conversation']
+  .appearance-composer-editor {
+  inline-size: min(100%, 100cqi - 2 * var(--appearance-track-side));
+  justify-self: center;
 }
 .appearance-composer-track .appearance-composer-box {
   gap: calc(var(--appearance-editor-toolbar-gap) * var(--composer-scale));
@@ -1080,7 +1096,8 @@
 .appearance-conversation-track :focus-visible,
 [data-appearance-part='navigation'] :focus-visible,
 [data-appearance-part='popover'] :focus-visible,
-[data-appearance-part='drawer'] :focus-visible {
+[data-appearance-part='drawer'] :focus-visible,
+[data-appearance-part='runtime-stage'] :focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
@@ -1163,7 +1180,8 @@
   .appearance-composer-box :focus-visible,
   .appearance-conversation-track :focus-visible,
   [data-appearance-part='navigation'] :focus-visible,
-  [data-appearance-part='popover'] :focus-visible {
+  [data-appearance-part='popover'] :focus-visible,
+  [data-appearance-part='runtime-stage'] :focus-visible {
     outline-color: Highlight;
   }
 }

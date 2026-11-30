@@ -37,9 +37,11 @@ import { useShell } from '@/components/shell/shell-state'
 function Harness({
   messages,
   artifactId = 'app-draft-result',
+  secondViewId,
 }: {
   messages: ThreadMessageLike[]
   artifactId?: string
+  secondViewId?: string
 }) {
   const runtime = useExternalStoreRuntime({
     messages,
@@ -51,6 +53,13 @@ function Harness({
     <AssistantRuntimeProvider runtime={runtime}>
       <div data-testid="dock">
         <ArtifactPanel artifactId={artifactId} onClose={() => {}} />
+        {secondViewId && (
+          <ArtifactPanel
+            artifactId={artifactId}
+            viewId={secondViewId}
+            onClose={() => {}}
+          />
+        )}
       </div>
     </AssistantRuntimeProvider>
   )
@@ -118,7 +127,10 @@ function message(
   }
 }
 
-function documentMessage(revision: number): ThreadMessageLike {
+function documentMessage(
+  revision: number,
+  content = '# Document',
+): ThreadMessageLike {
   return {
     id: `document-${revision}`,
     role: 'assistant',
@@ -135,7 +147,7 @@ function documentMessage(revision: number): ThreadMessageLike {
           lifecycle: 'ready',
           payload: {
             title: 'Field notes',
-            content: '# Document',
+            content,
             language: 'markdown',
           },
         },
@@ -166,6 +178,81 @@ afterEach(async () => {
   await cleanup()
   compile?.mockRestore()
   useArtifactView.getState().reset()
+})
+
+test('revision steps and comparison stay fixed until following is requested', async () => {
+  const id = 'doc-draft-result'
+  const first = documentMessage(1, '# First')
+  const second = documentMessage(2, '# Second')
+  const { container, rerender } = await render(
+    <Harness artifactId={id} messages={[first, second]} />,
+  )
+  const dock = dockOf(container)
+  await click(dock.querySelector('[aria-label="Previous version"]')!)
+  await click(dock.querySelector('[aria-label="Next version"]')!)
+  expect(useArtifactView.getState().views[id]).toMatchObject({
+    follow: false,
+    revision: '2',
+  })
+  await click(buttonNamed(dock, 'Compare revisions')!)
+  const comparison = () =>
+    dock.querySelector('[aria-label="Revision comparison"]')
+  expect(comparison()?.textContent).toContain('1 line added, 1 line removed.')
+  expect(comparison()?.querySelector('select')?.value).toBe('1')
+
+  await rerender(
+    <Harness
+      artifactId={id}
+      messages={[first, second, documentMessage(3, '# Third')]}
+    />,
+  )
+  expect(dock.textContent).toContain('v2 of 3')
+  expect(comparison()?.querySelector('select')?.value).toBe('1')
+  expect(
+    [...comparison()!.querySelectorAll('option')].map((option) => option.value),
+  ).toEqual(['1', '3'])
+  await click(buttonNamed(dock, 'Follow current work')!)
+  expect(comparison()).toBeNull()
+  expect(useArtifactView.getState().views[id]?.follow).toBe(true)
+  expect(dock.textContent).toContain('v3 of 3')
+})
+
+test('revision navigation in a second viewer leaves the first viewer fixed', async () => {
+  const id = 'doc-draft-result'
+  const other = 'second-document-view'
+  useArtifactView.getState().select(id, '1')
+  const { container } = await render(
+    <Harness
+      artifactId={id}
+      secondViewId={other}
+      messages={[documentMessage(1, '# First'), documentMessage(2, '# Second')]}
+    />,
+  )
+  const first = container.querySelector<HTMLElement>(
+    `[data-artifact-panel-view="${id}"]`,
+  )!
+  const second = container.querySelector<HTMLElement>(
+    `[data-artifact-panel-view="${other}"]`,
+  )!
+  expect(first.textContent).toContain('v1 of 2')
+  expect(second.textContent).toContain('v2 of 2')
+
+  await click(buttonNamed(second, 'View this revision')!)
+  expect(useArtifactView.getState().views[other]?.revision).toBe('2')
+  await click(buttonNamed(second, 'Follow current work')!)
+  expect(useArtifactView.getState().views[id]?.revision).toBe('1')
+  expect(first.textContent).toContain('v1 of 2')
+})
+
+test('fixing the newest App revision shows its saved source', async () => {
+  const { container } = await render(
+    <Harness messages={[message(1, '<p>Immutable source</p>')]} />,
+  )
+  const dock = dockOf(container)
+  await click(buttonNamed(dock, 'View this revision')!)
+  const saved = dock.querySelector('[data-slot="app-revision"]')
+  expect(saved?.querySelector('pre')?.textContent).toBe('<p>Immutable source</p>')
+  expect(saved?.querySelector('iframe')).toBeNull()
 })
 
 test('a published revision refreshes the App in its answer, a stale editor save is refused, and the dock look back never discards the draft', async () => {
@@ -256,7 +343,7 @@ test('a published revision refreshes the App in its answer, a stale editor save 
   }
 }, 30_000)
 
-test('an older revision opens its pinned source, labeled, while the answer keeps the one live runtime', async () => {
+test('an older revision opens as source and runs only on request while the answer keeps its runtime', async () => {
   const originalUrl = window.location.href
   window.location.href = 'https://theorem.test/'
   const store = await appDocumentFixture()
@@ -283,6 +370,14 @@ test('an older revision opens its pinned source, labeled, while the answer keeps
       dock.querySelector<HTMLElement>('[data-slot="app-revision"]'),
     )
     expect(revision.textContent).toContain('Saved revision 1')
+    expect(revision.querySelector('pre')?.textContent).toBe(
+      '<p>Original revision</p>',
+    )
+    expect(revision.querySelector('iframe')).toBeNull()
+    expect(compile?.mock.calls.map((call) => call[0])).not.toContain(
+      '<p>Original revision</p>',
+    )
+    await click(buttonNamed(revision, 'Run this revision')!)
     expect(revision.textContent).toContain('not saved')
     const frame = await waitFor(() => revision.querySelector('iframe'), 10_000)
     expect(frame.getAttribute('sandbox')).toBe(BLOCK_SANDBOX)
@@ -338,6 +433,7 @@ test("an older revision's frame keeps the page's look as it changes", async () =
     const revision = await waitFor(() =>
       dock.querySelector('[data-slot="app-revision"]'),
     )
+    await click(buttonNamed(revision, 'Run this revision')!)
     const frame = await waitFor(() => revision.querySelector('iframe'), 10_000)
     expect(followed).toContain(frame)
   } finally {

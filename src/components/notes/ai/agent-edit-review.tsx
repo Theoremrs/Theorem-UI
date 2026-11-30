@@ -1,8 +1,8 @@
-// SOURCING: settings/styles/text-diff (TextDiff: the project's text diff, as History uses it), ui/button, the agent-edits plugin's pushAgentEdits (the one way the blocks reach the editor), and lib/theorem/notes-index/ai (the provenance reads). The review is the person's look at one agent edit; nothing here screens what the agent wrote.
+// SOURCING: ui/text-diff (TextDiff: the project's text diff, as History uses it), ui/button, the agent-edits plugin's pushAgentEdits (the one way the blocks reach the editor), and lib/theorem/notes-index/ai (the provenance reads). The review is the person's look at one agent edit; nothing here screens what the agent wrote.
 import { useEffect } from 'react'
 import type { EditorView } from '@milkdown/kit/prose/view'
 import { pushAgentEdits } from '../editor-plugins/agent-edits'
-import { TextDiff } from '@/components/settings/styles/text-diff'
+import { TextDiff } from '@/components/ui/text-diff'
 import { Button } from '@/components/ui/button'
 import { isAgentActor, useAgentEdits } from '@/lib/theorem/notes-index/ai'
 import type { AgentBlockEdit } from '@/lib/theorem/notes-index/ai'

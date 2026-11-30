@@ -94,7 +94,7 @@ impl Model {
             .collect()
     }
 
-    fn refuse(&mut self, reason: impl Into<String>) -> Vec<Effect> {
+    pub(crate) fn refuse(&mut self, reason: impl Into<String>) -> Vec<Effect> {
         self.notify(Notice::Refused(Refusal::Unavailable {
             reason: reason.into(),
         }));
@@ -103,7 +103,7 @@ impl Model {
 
     /// The panel a presentation action is for: the one named, else the one
     /// holding the keyboard.
-    fn presentation_target_of(&mut self, on: Option<PanelInstanceId>) -> Option<PanelInstanceId> {
+    pub(crate) fn presentation_target_of(&mut self, on: Option<PanelInstanceId>) -> Option<PanelInstanceId> {
         on.or_else(|| self.presentation_target.clone())
             .or_else(|| {
                 self.focus_owner()

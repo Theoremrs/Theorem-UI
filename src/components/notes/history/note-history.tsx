@@ -1,7 +1,7 @@
-// SOURCING: settings/styles/text-diff (TextDiff: @pierre/diffs unified diff over diff's diffLines, already the project's text diff), ui/button, the revisions routes and restore in lib/theorem/notes-index/history, useNote for the current text
+// SOURCING: ui/text-diff (TextDiff: @pierre/diffs unified diff over diff's diffLines, already the project's text diff), ui/button, the revisions routes and restore in lib/theorem/notes-index/history, useNote for the current text
 import { Undo2 } from 'lucide-react'
 import { useState } from 'react'
-import { TextDiff } from '@/components/settings/styles/text-diff'
+import { TextDiff } from '@/components/ui/text-diff'
 import { Button } from '@/components/ui/button'
 import { describeError } from '@/lib/theorem/client'
 import {

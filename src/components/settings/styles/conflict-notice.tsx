@@ -1,7 +1,7 @@
 // SOURCING: coss ui Alert, ui/button; the 412 `response_style_changed` answer of SPEC-THEOREM-RESPONSE-STYLES-1.0 section 7 (a save carried a revision someone else has since replaced)
 import { Alert, AlertDescription, AlertTitle } from '@/components/coss/alert'
 import { Button } from '@/components/ui/button'
-import { TextDiff } from './text-diff'
+import { TextDiff } from '@/components/ui/text-diff'
 
 /**
  * A save met a newer revision. Nothing was lost: the person's text is still in

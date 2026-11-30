@@ -225,6 +225,28 @@ pub(crate) struct Arrangements {
     pub(crate) account_switched: bool,
     /// What to tell when the save now out is accepted.
     pub(crate) told_on_save: Option<ArrangementNotice>,
+    /// The record has been read, so the layout on screen is the account's
+    /// and may be kept as it changes (§9: the workspace comes back as it was
+    /// left). Nothing is kept before, or the default would overwrite it.
+    pub(crate) loaded: bool,
+    /// Ticks since the layout was last looked at for a change.
+    pub(crate) quiet_ticks: u32,
+    /// A digest of the layout last sent, and of the one seen at the last look:
+    /// a layout is kept once it has held still for a whole look.
+    pub(crate) kept: Option<u64>,
+    pub(crate) seen: Option<u64>,
+}
+
+/// How many ticks pass between looks at the layout. The host ticks with its
+/// frames, so this is a couple of seconds; a layout still moving (a seam being
+/// dragged, a tab being carried) is kept once it settles.
+pub const LAYOUT_LOOK_TICKS: u32 = 120;
+
+fn digest(text: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut h);
+    h.finish()
 }
 
 impl Arrangements {
@@ -488,6 +510,30 @@ impl Model {
         Ok(name.to_owned())
     }
 
+    /// Keep the layout as the person leaves it: at each look, a layout that
+    /// differs from the one last sent and has held still since the look before
+    /// is saved. Only after the record has been read, and never from a device
+    /// copy, whose revision is not the account's.
+    pub(crate) fn keep_layout(&mut self) -> Vec<Effect> {
+        let a = &mut self.arrangements;
+        if !a.loaded || a.device {
+            return vec![];
+        }
+        a.quiet_ticks += 1;
+        if a.quiet_ticks < LAYOUT_LOOK_TICKS {
+            return vec![];
+        }
+        a.quiet_ticks = 0;
+        let now = digest(&self.document().to_string());
+        let a = &mut self.arrangements;
+        let settled = a.seen == Some(now);
+        a.seen = Some(now);
+        if !settled || a.kept == Some(now) {
+            return vec![];
+        }
+        self.save_arrangements()
+    }
+
     /// Send the arrangements and the layout as it is. One save is out at a
     /// time; a change made meanwhile goes out when it is answered.
     fn save_arrangements(&mut self) -> Vec<Effect> {
@@ -495,8 +541,10 @@ impl Model {
             self.arrangements.save_again = true;
             return vec![];
         }
+        let current = self.document().to_string();
+        self.arrangements.kept = Some(digest(&current));
         let body = EffectBody::LayoutSave(LayoutSave {
-            current: self.document().to_string(),
+            current,
             named_layouts: self.arrangements.to_text(),
         });
         let revision = self.arrangements.revision.clone();
@@ -588,6 +636,13 @@ impl Model {
                     }
                     self.start_like_a_fresh_workbench();
                 }
+                // What is on screen now is the account's; it is kept from here.
+                let shown = digest(&self.document().to_string());
+                let a = &mut self.arrangements;
+                a.loaded = true;
+                a.kept = Some(shown);
+                a.seen = Some(shown);
+                a.quiet_ticks = 0;
             }
             (LayoutOp::Save, Outcome::Accepted, payload) => {
                 self.arrangements.saving = false;
@@ -766,6 +821,11 @@ impl Model {
                         return false;
                     }
                 };
+                // A saved arrangement brings the workspace's appearance with it
+                // (one saved before it existed keeps the current one).
+                if let Some(appearance) = document.get("appearance") {
+                    self.workspace_appearance = Some(appearance.clone()).filter(|a| !a.is_null());
+                }
                 // A kind this build has no registration for is left out, and
                 // named. (One it registers but cannot serve stays as a
                 // placeholder that keeps its state, and so does one that kept

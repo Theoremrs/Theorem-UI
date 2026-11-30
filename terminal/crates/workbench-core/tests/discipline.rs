@@ -758,6 +758,7 @@ fn cases() -> Vec<Case> {
             kind: "chat",
             body: EffectBody::ConversationSend(ConversationSend {
                 client_message_id: "m1".into(),
+                draft_key: None,
                 text: "hi".into(),
                 attachments: vec![],
                 references: vec![],

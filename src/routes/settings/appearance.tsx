@@ -52,6 +52,7 @@ import type {
 } from '@/lib/appearance'
 import { LATIN_PROSE_V1_PARAGRAPHS } from '@/lib/appearance-corpus.mjs'
 import { PaletteColors } from '@/components/settings/palette-colors'
+import { TerminalAppearanceSettings } from '@/components/settings/terminal-appearance-settings'
 
 export const Route = createFileRoute('/settings/appearance')({
   component: AppearanceSettings,
@@ -297,6 +298,7 @@ export function AppearanceSettings() {
         </SettingsBox>
       </SettingsSection>
       <PaletteColors />
+      <TerminalAppearanceSettings />
       <WorkspaceSection />
       <SettingsSection
         title="Background"

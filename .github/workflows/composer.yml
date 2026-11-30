@@ -13,6 +13,8 @@ on:
       - 'test/**'
       - 'patches/**'
       - 'vendor/theoremharness-sdk-*.tgz'
+      - 'src/components/activity/**'
+      - 'src/lib/workbench/activity/**'
       - 'src/components/chat/**'
       - 'src/components/assistant-ui/**'
       - 'src/components/notes/**'
@@ -112,7 +114,7 @@ jobs:
       - name: Install the browser for composer interactions
         id: browser
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: node node_modules/playwright-core/cli.js install --with-deps chromium
+        run: node node_modules/playwright-core/cli.js install --with-deps chromium firefox
       - name: Check native composer interactions
         if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         run: bun run e2e:composer --built
@@ -133,6 +135,12 @@ jobs:
           trap 'kill "$appearance_server" 2>/dev/null || true' EXIT
           curl --retry 60 --retry-all-errors --retry-delay 1 --retry-max-time 90 \
             --max-time 20 -fsS http://127.0.0.1:3117/@vite/client > /dev/null
+          for story in agent-activity-compact agent-activity-drawer agent-activity-right-all agent-activity-workspace; do
+            STORY_ORIGIN=http://127.0.0.1:3117 ORACLE_RENDER_DIR="$ORACLE_REVIEW_OUT/activity" node scripts/story-oracle.mjs shot "$story"
+          done
+          for browser in chromium firefox; do
+            ORACLE_BROWSER="$browser" STORY_ORIGIN=http://127.0.0.1:3117 ORACLE_RENDER_DIR="$ORACLE_REVIEW_OUT/runtime-$browser" node scripts/story-oracle.mjs interact agent-artifact-runtime
+          done
           bun run oracle:interactions
           bun run oracle:continuity
           bun run oracle:navigation-export
@@ -151,8 +159,8 @@ jobs:
         if: ${{ failure() }}
         run: |
           if [ -f "${{ runner.temp }}/appearance-review/vite.log" ]; then tail -n 100 "${{ runner.temp }}/appearance-review/vite.log"; fi
-      - name: Upload appearance review evidence on failure
-        if: ${{ failure() && steps.browser.outcome == 'success' }}
+      - name: Upload browser review evidence
+        if: ${{ !cancelled() && steps.browser.outcome == 'success' }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: appearance-review

@@ -21,6 +21,7 @@ const CONTENT_KEYS: &[&str] = &[
     "text",
     "query",
     "bytes",
+    "controlId",
     "data",
     "patch",
     "header",
@@ -108,7 +109,7 @@ use crate::draft::SourceReference;
 use crate::effect::{
     ClipboardWrite, ConversationEdit, ConversationInput, ConversationSend, DocumentCreate,
     DocumentKeep, DocumentOpen, FilesSearch, KeptEdit, ScmAmend, ScmCommit, ScmResolve,
-    SearchQuery, TerminalInput, TerminalInputBytes, TextChange,
+    SearchQuery, TerminalAgentInput, TerminalInput, TerminalInputBytes, TextChange,
 };
 use crate::host::{HostMessage, ProgramStatus};
 use crate::msg::Msg;
@@ -129,6 +130,9 @@ withhold!(
     SearchQuery,
     TerminalInput,
     TerminalInputBytes,
+    TerminalAgentInput,
+    crate::completion::TerminalAgentGrant,
+    crate::effect::TerminalControlAction,
     ConversationSend,
     ConversationInput,
     ConversationEdit,
@@ -235,6 +239,7 @@ impl fmt::Debug for PickerMsg {
             Self::Presentations => f.write_str("Presentations"),
             Self::SaveAs => f.write_str("SaveAs"),
             Self::RenameSelected => f.write_str("RenameSelected"),
+            Self::NameTab(text) => f.debug_tuple("NameTab").field(&Size(text.len())).finish(),
             Self::DeleteSelected => f.write_str("DeleteSelected"),
             Self::TogglePin => f.write_str("TogglePin"),
             Self::TogglePinAt(n) => f.debug_tuple("TogglePinAt").field(n).finish(),
@@ -269,6 +274,7 @@ impl fmt::Debug for Msg {
             Self::Focus(on) => f.debug_tuple("Focus").field(on).finish(),
             Self::ReducedMotion(on) => f.debug_tuple("ReducedMotion").field(on).finish(),
             Self::Companion(on) => f.debug_tuple("Companion").field(on).finish(),
+            Self::Immersive(on) => f.debug_tuple("Immersive").field(on).finish(),
             Self::Host(m) => f.debug_tuple("Host").field(m).finish(),
             Self::Completion(c) => f.debug_tuple("Completion").field(c).finish(),
             Self::Action { id, actor } => f

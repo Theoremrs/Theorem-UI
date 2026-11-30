@@ -161,6 +161,15 @@ impl Dock {
         &self.cfg
     }
 
+    /// Change the device-local chrome: gutter thickness on each axis and
+    /// whether strips carry pane controls. The arrangement is untouched, so
+    /// the next solve lays the same tree out with the new seams.
+    pub fn set_chrome(&mut self, gutter_cols: u16, gutter_rows: u16, pane_controls: bool) {
+        self.cfg.gutter_cols = gutter_cols;
+        self.cfg.gutter_rows = gutter_rows;
+        self.cfg.pane_controls = pane_controls;
+    }
+
     pub fn group(&self, id: GroupId) -> Option<&Group> {
         self.groups.get(&id)
     }
@@ -242,6 +251,87 @@ impl Dock {
     /// solve lays this one out at the new width and the tabs after it move
     /// with it; whatever no longer fits overflows as it always does. Returns
     /// whether the title changed (false for an unknown panel or the same title).
+    /// The title the dock holds for `panel`'s tab.
+    pub fn tab_title(&self, panel: &PanelId) -> Option<&str> {
+        self.groups
+            .values()
+            .flat_map(|g| g.tabs.iter())
+            .find(|t| &t.panel == panel)
+            .map(|t| t.title.as_str())
+    }
+
+    /// The name the person gave `panel`'s tab, if any.
+    pub fn tab_name(&self, panel: &PanelId) -> Option<&str> {
+        self.groups
+            .values()
+            .flat_map(|g| g.tabs.iter())
+            .find(|t| &t.panel == panel)
+            .and_then(|t| t.name.as_deref())
+    }
+
+    /// Name `panel`'s tab, or with `None` (or a blank name) give it back the
+    /// title its panel or kind gives. False when there is no such tab or the
+    /// name is unchanged.
+    pub fn set_tab_name(&mut self, panel: &PanelId, name: Option<&str>) -> bool {
+        let name = name
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .map(str::to_owned);
+        let Some(tab) = self
+            .groups
+            .values_mut()
+            .flat_map(|g| g.tabs.iter_mut())
+            .find(|t| &t.panel == panel)
+        else {
+            return false;
+        };
+        if tab.name == name {
+            return false;
+        }
+        tab.name = name;
+        true
+    }
+
+    /// The appearance record the host keeps on a tab, if any.
+    pub fn tab_appearance(&self, panel: &PanelId) -> Option<&serde_json::Value> {
+        self.groups
+            .values()
+            .flat_map(|g| g.tabs.iter())
+            .find(|t| &t.panel == panel)
+            .and_then(|t| t.appearance.as_ref())
+    }
+
+    /// Every tab's appearance record, by panel.
+    pub fn tab_appearances(&self) -> impl Iterator<Item = (&PanelId, &serde_json::Value)> {
+        self.groups
+            .values()
+            .flat_map(|g| g.tabs.iter())
+            .filter_map(|t| t.appearance.as_ref().map(|a| (&t.panel, a)))
+    }
+
+    /// Keep `appearance` on the tab (`None`, or JSON null, removes it). False
+    /// when there is no such tab or nothing changes.
+    pub fn set_tab_appearance(
+        &mut self,
+        panel: &PanelId,
+        appearance: Option<serde_json::Value>,
+    ) -> bool {
+        let appearance = appearance.filter(|a| !a.is_null());
+        let Some(tab) = self
+            .groups
+            .values_mut()
+            .flat_map(|g| g.tabs.iter_mut())
+            .find(|t| &t.panel == panel)
+        else {
+            return false;
+        };
+        if tab.appearance == appearance {
+            return false;
+        }
+        tab.appearance = appearance;
+        true
+    }
+
     pub fn set_tab_title(&mut self, panel: &PanelId, title: &str) -> bool {
         let Some(tab) = self
             .groups

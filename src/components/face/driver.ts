@@ -332,12 +332,20 @@ export class FaceDriver {
    */
   private terminalPerch() {
     if (this.place !== 'home' || this.free) return undefined
-    const element = document.querySelector<HTMLElement>(
-      '[data-face-perch="terminal"]',
-    )
+    // The immersive workspace's presence layer, when it is up, is where Theo
+    // lives in the workspace; a Theo panel's reserved cells otherwise.
+    const element =
+      document.querySelector<HTMLElement>('[data-face-perch="workspace"]') ??
+      document.querySelector<HTMLElement>('[data-face-perch="terminal"]')
     if (!element) return undefined
     const rect = element.getBoundingClientRect()
-    const { faceSurface: surface, faceInk: ink } = element.dataset
+    const {
+      faceSurface: surface,
+      faceInk: ink,
+      facePass: pass,
+      faceCap: cap,
+      faceHide: hide,
+    } = element.dataset
     if ((rect.width === 0 && rect.height === 0) || !surface || !ink)
       return undefined
     // Read several times a frame: the colours are worked out once for a surface.
@@ -352,7 +360,16 @@ export class FaceDriver {
         return undefined
       }
     }
-    return { rect, appearance: this.dressed.appearance }
+    return {
+      rect,
+      appearance: this.dressed.appearance,
+      // A perch that says so lets every press through to what is under it:
+      // over the workspace the face never takes input or focus (§6.3).
+      pass: pass !== undefined || hide !== undefined,
+      // The person hid it from the workspace: it is not drawn there at all.
+      hide: hide !== undefined,
+      cap: Number(cap) > 0 ? Number(cap) : 1,
+    }
   }
 
   /** The live message's gutter slot, when it is on screen below the thread's header. */
@@ -522,6 +539,23 @@ export class FaceDriver {
     }
   }
 
+  private passing = false
+  private hiding = false
+
+  /** Over a pass-through perch the face takes no pointer and no focus, and on a hiding one it is not drawn; elsewhere it is pressed, carried and focused as ever. */
+  private passThrough(pass: boolean, hide: boolean) {
+    if (hide !== this.hiding) {
+      this.hiding = hide
+      this.holder.style.visibility = hide ? 'hidden' : ''
+      for (const wave of this.waves) wave.style.visibility = hide ? 'hidden' : ''
+    }
+    if (pass === this.passing) return
+    this.passing = pass
+    this.holder.style.pointerEvents = pass ? 'none' : ''
+    this.holder.tabIndex = pass ? -1 : 0
+    if (pass && document.activeElement === this.holder) this.holder.blur()
+  }
+
   /** How big it wants to be. In the terminal's cells it is as big as they hold and no bigger: a performance changes the matter, not the size, so no row grows or is covered. */
   private wantedSize() {
     const terminal = this.terminalPerch()
@@ -529,7 +563,7 @@ export class FaceDriver {
     const height =
       REST_PX * (this.face.identity.height / this.face.identity.width)
     return Math.min(
-      1,
+      terminal.cap,
       terminal.rect.width / REST_PX,
       terminal.rect.height / height,
     )
@@ -894,7 +928,9 @@ export class FaceDriver {
 
     const grains = face.frame(now)
     // With a plate, an orb is the face's light on a ball of its dark: the plate draws in round it, and what is left outside is ink on a light page.
-    const inverse = this.terminalPerch()?.appearance
+    const perched = this.terminalPerch()
+    this.passThrough(perched?.pass ?? false, perched?.hide ?? false)
+    const inverse = perched?.appearance
     this.dress(inverse)
     const look = inverse?.look ?? this.look
     const flat = inverse?.flat ?? false

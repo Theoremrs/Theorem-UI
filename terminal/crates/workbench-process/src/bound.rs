@@ -8,15 +8,15 @@ use std::collections::BTreeMap;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use ratatui::layout::Rect;
-use theorem_workbench_core::completion::{Outcome, TerminalOpened};
+use theorem_workbench_core::completion::{CompletionPayload, Outcome, TerminalOpened};
 use theorem_workbench_core::effect::{
     Effect, EffectBody, InputKind, TerminalAttach, TerminalBackend, TerminalClaim, TerminalInput,
-    TerminalInputBytes, TerminalResize,
+    TerminalInputBytes, TerminalResize, TerminalAgentControl, TerminalAgentInput, TerminalControlAction,
 };
 use theorem_workbench_core::host::{
     ConnectivityState, HostMessage, ProgramReport, TerminalAdoption, TerminalModes,
 };
-use theorem_workbench_core::ids::{EffectId, Generation, ResourceRef};
+use theorem_workbench_core::ids::{Actor, EffectId, Generation, ResourceRef};
 use theorem_workbench_core::{Ctx, EmitError};
 use theorem_workbench_vt::Screen;
 
@@ -143,6 +143,7 @@ pub(crate) enum Delivery {
 #[derive(Clone, Debug)]
 pub(crate) struct Sent {
     pub body: Wire,
+    pub actor: Actor,
     pub delivery: Delivery,
 }
 
@@ -152,6 +153,7 @@ pub(crate) struct Sent {
 pub(crate) enum Wire {
     Text(TerminalInput),
     Bytes(TerminalInputBytes),
+    Agent(TerminalAgentInput),
 }
 
 impl Wire {
@@ -159,6 +161,7 @@ impl Wire {
         match self {
             Self::Text(t) => EffectBody::TerminalInput(t.clone()),
             Self::Bytes(b) => EffectBody::TerminalInputBytes(b.clone()),
+            Self::Agent(input) => EffectBody::TerminalAgentInput(input.clone()),
         }
     }
 }
@@ -229,6 +232,9 @@ pub(crate) struct Bound {
     /// `Uncertain`.
     pub initial: Option<Option<String>>,
     pub inputs: BTreeMap<EffectId, Sent>,
+    /// A receipt from the host, scoped to its binding epoch.
+    pub agent_grant: Option<(String, u64, String)>,
+    control_requests: BTreeMap<EffectId, (Actor, TerminalControlAction, u64)> ,
     /// What the body asks of the program's grid, as (cols, rows).
     pub want: (u16, u16),
     requested: Option<(u16, u16)>,
@@ -283,6 +289,8 @@ impl Bound {
             attaches: BTreeMap::new(),
             initial: Some(None),
             inputs: BTreeMap::new(),
+            agent_grant: None,
+            control_requests: BTreeMap::new(),
             want: (cols, rows),
             requested: None,
             resize: None,
@@ -441,6 +449,49 @@ impl Bound {
         cx.emit(|id| Effect::new(id, resource, body).with_generation(generation))
     }
 
+    fn emit_as(&self, cx: &mut Ctx, actor: Actor, body: EffectBody) -> Result<EffectId, EmitError> {
+        let resource = self.resource();
+        let generation = Generation(self.epoch);
+        cx.emit_as(actor, |id| Effect::new(id, resource, body).with_generation(generation))
+    }
+
+    pub(crate) fn request_control(
+        &mut self, cx: &mut Ctx, actor: Actor, action: TerminalControlAction,
+    ) -> Result<(), Block> {
+        self.gate()?;
+        let epoch = self.epoch;
+        let body = EffectBody::TerminalAgentControl(TerminalAgentControl { epoch, action: action.clone() });
+        let effect = self.emit_as(cx, actor.clone(), body).map_err(|_| Block::Full)?;
+        self.control_requests.insert(effect, (actor, action, epoch));
+        Ok(())
+    }
+
+    pub(crate) fn control_complete(
+        &mut self, effect: EffectId, outcome: &Outcome, payload: Option<&CompletionPayload>,
+    ) -> bool {
+        let Some((actor, action, epoch)) = self.control_requests.remove(&effect) else { return false; };
+        if epoch != self.epoch { return true; }
+        match outcome {
+            Outcome::Accepted => match (actor, action, payload) {
+                (Actor::Agent { run_id }, TerminalControlAction::Claim,
+                    Some(CompletionPayload::TerminalAgentGrant(grant))) => {
+                    self.agent_grant = Some((run_id, epoch, grant.control_id.clone()));
+                    self.notice = Some(Note::new(Tone::Muted, "The host granted this run terminal input."));
+                }
+                (_, TerminalControlAction::Release { control_id }, _) => {
+                    if self.agent_grant.as_ref().is_some_and(|(_, _, held)| *held == control_id) {
+                        self.agent_grant = None;
+                    }
+                }
+                _ => {}
+            },
+            Outcome::Refused { reason, .. } | Outcome::Failed { reason } | Outcome::Uncertain { reason } => {
+                self.notice = Some(Note::new(Tone::Warning, format!("Terminal control: {reason}")));
+            }
+        }
+        true
+    }
+
     pub(crate) fn running(&self) -> bool {
         self.status == Status::Running
     }
@@ -539,12 +590,27 @@ impl Bound {
                 claim,
             }),
         };
-        match self.emit(cx, body.effect_body()) {
+        self.send_wire(cx, body, Actor::Human)
+    }
+
+    pub(crate) fn agent_input(
+        &mut self, cx: &mut Ctx, bytes: String, control_id: String,
+    ) -> Result<(), Block> {
+        self.gate()?;
+        let body = Wire::Agent(TerminalAgentInput {
+            bytes, control_id, epoch: self.epoch, input_id: self.mint(),
+        });
+        self.send_wire(cx, body, cx.actor().clone())
+    }
+
+    fn send_wire(&mut self, cx: &mut Ctx, body: Wire, actor: Actor) -> Result<(), Block> {
+        match self.emit_as(cx, actor.clone(), body.effect_body()) {
             Ok(effect) => {
                 self.inputs.insert(
                     effect,
                     Sent {
                         body,
+                        actor,
                         delivery: Delivery::Pending,
                     },
                 );
@@ -568,12 +634,13 @@ impl Bound {
             let Some(sent) = self.inputs.remove(&old) else {
                 continue;
             };
-            match self.emit(cx, sent.body.effect_body()) {
+            match self.emit_as(cx, sent.actor.clone(), sent.body.effect_body()) {
                 Ok(effect) => {
                     self.inputs.insert(
                         effect,
                         Sent {
                             body: sent.body,
+                            actor: sent.actor,
                             delivery: Delivery::Pending,
                         },
                     );

@@ -5,6 +5,9 @@ import type {
   TheoremClient,
   WorkspaceLive,
 } from '@theoremharness/sdk'
+import { theoremJson } from '@/lib/theorem/passthrough'
+import { accepted, failure, refused } from '../environment/result'
+import type { Completion } from '../environment/result'
 import { herdrIdentity } from './protocol'
 import type { HerdrIdentity } from './protocol'
 import { parseProgramReport } from './program-report'
@@ -63,6 +66,8 @@ export type ListedTerminals = Omit<
   'sessions' | 'unadmitted'
 > & {
   sessions: (TerminalListReply['sessions'][number] & {
+    /** The current controller kind as reported by the host. */
+    agent_input?: string
     programReport?: ProgramReport
     /** What the row says about reaching the terminal's core; absent when it says nothing (an older host). */
     connectivity?: Connectivity
@@ -89,6 +94,11 @@ export type InputBody = { bytes: string } | { bytes_base64: string }
 
 /** What the session talks to: one method per host operation, bodies as the contract defines them. */
 export interface TerminalHost {
+  agentOperation?: (
+    operation: 'terminal.control' | 'terminal.input',
+    body: Record<string, unknown>,
+    requestId: string,
+  ) => Promise<Completion<{ control_id?: string; accepted?: boolean }>>
   /** `body` carries the launch's `operation_id`; the host returns the first reply for a repeat of it. */
   open: (
     body: TerminalOpenRequest & { operation_id?: string },
@@ -144,6 +154,33 @@ export function terminalHost(deps: TerminalDeps): TerminalHost {
   const offers = (operation: string) =>
     deps.offers ? deps.offers(operation) : Promise.resolve(false)
   return {
+    async agentOperation(operation, body, requestId) {
+      const answers = { workspaceId: deps.workspaceId, requestId }
+      if (!(await offers('terminal.control'))) {
+        return refused(
+          answers,
+          'terminal_control_unavailable',
+          'The host does not offer agent input claims.',
+        )
+      }
+      try {
+        const path = `/api/environment/v1/workspaces/${encodeURIComponent(deps.workspaceId)}/operations/${operation}`
+        const result = await theoremJson<{
+          control_id?: string
+          accepted?: boolean
+        }>(path, {
+          method: 'POST',
+          body,
+          headers: {
+            'X-CSRF-Token': await deps.csrfToken(),
+            'Idempotency-Key': requestId,
+          },
+        })
+        return accepted(answers, result)
+      } catch (error) {
+        return failure(answers, error, true)
+      }
+    },
     // The generated `open`, `resize`, `paste`, `close`, `kill` and `list` take the body as a free
     // record; `input`, `inputBytes`, `attach` and `admit` are flat and typed.
     async open(body, key) {

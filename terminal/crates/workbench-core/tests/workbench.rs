@@ -938,10 +938,17 @@ fn a_local_action_with_no_panel_of_its_kind_is_refused_with_a_reason() {
         Msg::ActionOn {
             id: ActionId::new("note.find"),
             actor: Actor::Human,
-            panel: term,
+            panel: term.clone(),
         },
     );
-    assert!(matches!(m.take_notice(), Some(Notice::Refused(_))));
+    // The named panel is said to be the wrong kind, not that one should be focused.
+    let Some(Notice::Refused(Refusal::Unavailable { reason })) = m.take_notice() else {
+        panic!("not refused with a reason");
+    };
+    assert!(
+        reason.contains(term.as_str()) && reason.contains("not an available"),
+        "{reason}"
+    );
 }
 
 #[test]
@@ -1792,6 +1799,31 @@ fn a_busy_stream_is_bounded_and_the_gap_reaches_the_pane_as_a_reset_request() {
 }
 
 #[test]
+fn a_tick_hands_over_a_bounded_amount_and_the_rest_follows_in_order_on_the_next() {
+    let (mut m, log) = term_model(1);
+    // Three 200 KiB frames: more than one tick hands over, less than the queue holds.
+    let chunk = vec![b'y'; 200 * 1024];
+    for i in 0..3u64 {
+        send(&mut m, output("s1", 1, i * chunk.len() as u64, &chunk));
+    }
+    let offsets = |log: &Shared| -> Vec<u64> {
+        term_msgs(log)
+            .into_iter()
+            .map(|m| match m {
+                PanelMsg::TerminalOutput { offset, .. } => offset,
+                other => panic!("only output, not {other:?}"),
+            })
+            .collect()
+    };
+    send(&mut m, Msg::Tick);
+    // A frame that starts within the budget goes whole; the third waits.
+    assert_eq!(offsets(&log), [0, 200 * 1024]);
+    send(&mut m, Msg::Tick);
+    assert_eq!(offsets(&log), [0, 200 * 1024, 400 * 1024]);
+    assert_eq!(m.counters().dropped, 0);
+}
+
+#[test]
 fn a_frame_larger_than_the_queue_asks_for_a_reset_at_once() {
     let (mut m, log) = term_model(1);
     let big = vec![b'z'; 1024 * 1024 + 1];
@@ -2291,6 +2323,7 @@ fn a_terminal_panel_mounted_later_is_told_the_latest_sessions_of_its_workspace()
                 host: None,
                 program: None,
                 state: Default::default(),
+                agent_input: None,
                 reason: None,
                 next_step: None,
                 modes: None,
@@ -4586,6 +4619,7 @@ fn adoption_and_modes_reach_a_late_terminal_panel_and_are_dropped_on_a_change() 
                 host: None,
                 program: None,
                 state: Default::default(),
+                agent_input: None,
                 reason: None,
                 next_step: None,
                 modes: Some(modes),
@@ -6126,6 +6160,7 @@ fn sessions_message(reports: &[(&str, ProgramReport)]) -> Msg {
                 host: None,
                 program: Some(1),
                 state: Default::default(),
+                agent_input: None,
                 reason: None,
                 next_step: None,
                 modes: None,
@@ -7590,4 +7625,60 @@ fn a_notice_naming_a_hostile_id_is_spelled_out_on_the_row_and_in_the_tree() {
     );
     assert_frame_is_clean(&draw(&m, 200, 50));
     assert_tree_is_clean(&m);
+}
+
+// ---- SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0 §9: the layout is kept as left ----
+
+fn ticks(m: &mut Model, n: u32) -> Vec<Effect> {
+    (0..n).flat_map(|_| send(m, Msg::Tick)).collect()
+}
+
+fn layout_saves(effects: &[Effect]) -> Vec<&Effect> {
+    effects
+        .iter()
+        .filter(|e| e.kind() == EffectKind::LayoutSave)
+        .collect()
+}
+
+#[test]
+fn a_changed_layout_is_kept_once_it_settles_and_only_after_the_record_is_read() {
+    use theorem_workbench_core::arrangement::LAYOUT_LOOK_TICKS;
+    let (mut m, _) = new_model();
+    // Before the record is read, nothing is kept: the default would overwrite it.
+    action(&mut m, "note.open");
+    assert!(layout_saves(&ticks(&mut m, LAYOUT_LOOK_TICKS * 3)).is_empty());
+
+    let load = arrange(&mut m, ArrangementMsg::Load);
+    send(&mut m, loaded(load[0].id, 3, "", ""));
+    // What the load left on screen is not sent back.
+    assert!(layout_saves(&ticks(&mut m, LAYOUT_LOOK_TICKS * 3)).is_empty());
+
+    // The person changes the layout; one look sees it, the next keeps it.
+    action(&mut m, "note.open");
+    let fx = ticks(&mut m, LAYOUT_LOOK_TICKS * 3);
+    let saves = layout_saves(&fx);
+    assert_eq!(saves.len(), 1, "kept once");
+    assert_eq!(saves[0].revision, Some(Revision::Seq(3)));
+    let (current, _) = save_text(&[saves[0].clone()]);
+    assert_eq!(
+        serde_json::from_str::<Value>(&current).unwrap(),
+        m.document()
+    );
+    let id = saves[0].id;
+    send(&mut m, saved(id, 4));
+    // Unchanged since: nothing more goes out.
+    assert!(layout_saves(&ticks(&mut m, LAYOUT_LOOK_TICKS * 3)).is_empty());
+}
+
+#[test]
+fn a_device_copy_is_never_kept_over_the_account() {
+    use theorem_workbench_core::arrangement::LAYOUT_LOOK_TICKS;
+    let (mut m, _) = new_model();
+    let load = arrange(&mut m, ArrangementMsg::Load);
+    send(
+        &mut m,
+        loaded_from(load[0].id, LayoutSource::Device, 1, "", ""),
+    );
+    action(&mut m, "note.open");
+    assert!(layout_saves(&ticks(&mut m, LAYOUT_LOOK_TICKS * 3)).is_empty());
 }

@@ -11,14 +11,19 @@ import {
   test,
 } from 'bun:test'
 import { defaultDirectiveFormatter, useAui, useAuiState } from '@assistant-ui/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { ConversationRecipientProvider, useConversationRecipient } from './conversation-recipient'
+import { organizationAgentsKey, reconcileChosenAgent, useChosenAgent } from './organization-agents'
 import { toastManager } from '@/components/coss/toast'
 import { TheoremError } from '@theoremharness/sdk'
 import type { ChatModelRunOptions, ChatModelRunResult } from '@assistant-ui/react'
 import { act, createElement, useEffect, useState } from 'react'
 import { cleanup, render, waitFor } from '../../../test/workspace'
+import { ComposerSavedSend } from '@/components/chat/composer-saved-send'
 import { usePlanning, useWebSearch } from '@/components/chat/composer-tools'
 import { usePendingStyle } from './response-styles'
 import {
+  bootstrap,
   mutateThread,
   pendingSendKey,
   takeRefusedText,
@@ -30,6 +35,7 @@ import {
   createHistoryAdapter,
   createThreadListAdapter,
   runTurn,
+  retrySavedSend,
   tailRun,
   draftedPlan,
 } from './runtime'
@@ -37,6 +43,7 @@ import {
 type Send = {
   key: string
   text: string
+  agent?: string
   capabilityScope?: string[]
   webResearch?: boolean
   planning?: boolean
@@ -53,6 +60,16 @@ type Send = {
 }
 
 let sends: Send[] = []
+let bootstrapFailures = 0
+let bootstrapRequests = 0
+let bootstrapTokens: string[] = []
+let bootstrapPrincipal = 'person'
+let threadRefusals: Response[] = []
+let storedPendingText: string | undefined
+let pendingTextOnSend: string | undefined
+let liveRunOnSend: string | undefined
+let threadOperations: string[] = []
+let wireSends: Array<{ csrf: string | null; key: string | null; revision: string | null; body: string }> = []
 /** Sends whose reply is lost after Theorem received them. */
 let lostReplies = 0
 /** How the next sends are answered, in place of a run. */
@@ -63,8 +80,8 @@ const titleThreads = new Map<string, { title: string; revision: number; text: st
 const inaccessibleTitles = new Set<string>()
 let titleEvents: string[] = []
 let concurrentTitle: string | undefined
-let titleReadGate: (() => Promise<void>) | undefined
 let titleReads: string[] = []
+let foregroundCreateId: string | undefined
 /** The event streams the next runs answer with; a run past them answers with `closedRun`. */
 let runEvents: string[] = []
 /** Optional custom responses for `/events` (for open streams, errors, or partial drops). */
@@ -196,8 +213,14 @@ async function theoremApi(input: RequestInfo | URL, init?: RequestInit) {
   const request = new Request(input, init)
   const url = new URL(request.url)
   const path = url.pathname
-  if (path.endsWith('/bootstrap'))
-    return Response.json({ csrfToken: 'csrf', tenantId: 't' })
+  if (path.endsWith('/bootstrap')) {
+    bootstrapRequests++
+    if (bootstrapFailures > 0) {
+      bootstrapFailures--
+      return Response.json({ code: 'store_not_ready' }, { status: 503 })
+    }
+    return Response.json({ csrfToken: bootstrapTokens.shift() ?? 'csrf', tenantId: 't', principalId: bootstrapPrincipal })
+  }
   if (path.endsWith('/events')) {
     const match = /\/runs\/([^/]+)\/events$/.exec(path)
     eventRequests.push({
@@ -223,12 +246,21 @@ async function theoremApi(input: RequestInfo | URL, init?: RequestInit) {
   if (path.endsWith('/projects/project/uploads') && request.method === 'POST')
     return Response.json({ record: { uploadId: 'upload-1' } }, { status: 201 })
   if (path.endsWith('/messages') && request.method === 'POST') {
+    threadOperations.push('send')
     titleEvents.push(`send:${request.headers.get('If-Match')}`)
-    const { text, capabilityScope, webResearch, planning, toolSelection, skills, model, executionMode, ...limits } =
-      (await request.json()) as Omit<Send, 'key'>
+    const body = await request.text()
+    wireSends.push({
+      csrf: request.headers.get('x-csrf-token'),
+      key: request.headers.get('idempotency-key'),
+      revision: request.headers.get('if-match'),
+      body,
+    })
+    const { text, agent, capabilityScope, webResearch, planning, toolSelection, skills, model, executionMode, ...limits } =
+      JSON.parse(body) as Omit<Send, 'key'>
     sends.push({
       key: request.headers.get('Idempotency-Key') ?? '',
       text,
+      ...(agent ? { agent } : {}),
       ...(capabilityScope ? { capabilityScope } : {}),
       ...(webResearch !== undefined ? { webResearch } : {}),
       ...(planning !== undefined ? { planning } : {}),
@@ -242,6 +274,14 @@ async function theoremApi(input: RequestInfo | URL, init?: RequestInit) {
         ),
       ),
     })
+    if (pendingTextOnSend) {
+      storedPendingText = pendingTextOnSend
+      pendingTextOnSend = undefined
+    }
+    if (liveRunOnSend) {
+      liveRunId = liveRunOnSend
+      liveRunOnSend = undefined
+    }
     if (lostReplies > 0) {
       lostReplies -= 1
       throw new TypeError('Network disconnected')
@@ -255,8 +295,17 @@ async function theoremApi(input: RequestInfo | URL, init?: RequestInit) {
     )
   }
   if (path.endsWith('/projects')) return Response.json({ items: [] })
+  if (foregroundCreateId && path.endsWith('/threads') && request.method === 'POST') {
+    threadOperations.push('create')
+    return Response.json({ record: { threadId: foregroundCreateId } }, { status: 201 })
+  }
   if (path.endsWith('/threads')) return Response.json({ items: [...titleThreads.keys()].map((id) => titleSnapshot(id).thread) })
   const threadId = path.split('/').pop()!
+  if (request.method === 'GET') {
+    threadOperations.push('read')
+    const failure = threadRefusals.shift()
+    if (failure) return failure
+  }
   if (inaccessibleTitles.has(threadId)) return Response.json({ code: 'forbidden' }, { status: 403 })
   if (titleThreads.has(threadId)) {
     if (request.method === 'PATCH') {
@@ -274,7 +323,6 @@ async function theoremApi(input: RequestInfo | URL, init?: RequestInit) {
       return Response.json({ record: titleSnapshot(threadId).thread })
     }
     titleReads.push(threadId)
-    await titleReadGate?.()
     return Response.json(titleSnapshot(threadId))
   }
   return Response.json({
@@ -283,9 +331,15 @@ async function theoremApi(input: RequestInfo | URL, init?: RequestInit) {
       projectId: 'project',
       status: 'regular',
       selectedBranchId: 'branch-1',
-      revision: 1,
+      revision: storedPendingText ? 2 : 1,
+      ...(storedPendingText ? { pendingTurn: {
+        messageId: 'saved-user-turn', branchId: 'branch-1', receiptId: 'saved-receipt', createdAtMs: 1000,
+      } } : {}),
     },
-    messages: [],
+    messages: storedPendingText ? [{
+      messageId: 'saved-user-turn', role: 'user', createdAtMs: 1000,
+      parts: [{ partId: 'saved-text', type: 'text', payload: { text: storedPendingText } }],
+    }] : [],
     ...(liveRunId ? { liveRun: { runId: liveRunId } } : {}),
   })
 }
@@ -306,6 +360,16 @@ afterAll(() => {
 })
 beforeEach(() => {
   sends = []
+  bootstrapFailures = 0
+  bootstrapRequests = 0
+  bootstrapTokens = []
+  bootstrapPrincipal = 'person'
+  threadRefusals = []
+  storedPendingText = undefined
+  pendingTextOnSend = undefined
+  liveRunOnSend = undefined
+  threadOperations = []
+  wireSends = []
   lostReplies = 0
   answers = []
   liveRunId = undefined
@@ -313,8 +377,8 @@ beforeEach(() => {
   inaccessibleTitles.clear()
   titleEvents = []
   concurrentTitle = undefined
-  titleReadGate = undefined
   titleReads = []
+  foregroundCreateId = undefined
   runEvents = []
   runEventHandlers = []
   runSnapshotHandlers = []
@@ -330,6 +394,7 @@ afterEach(cleanup)
 /** A thread with a send saved for recovery, because its reply was lost. */
 async function threadWithLostSend(text = 'Hello') {
   const threadId = `thread-${crypto.randomUUID()}`
+  await bootstrap(true)
   lostReplies = 1
   await mutateThread(threadId, (headers) =>
     theorem().chat.messages.send({
@@ -365,40 +430,31 @@ async function drain(steps: AsyncIterable<unknown>) {
 
 /** Loads on one adapter and resumes on another, as assistant-ui may. */
 async function loaded(threadId: string) {
-  const restored: string[] = []
-  const repository = await createHistoryAdapter(
-    () => threadId,
-    () => {
-      const text = takeRefusedText(threadId)
-      if (text) restored.push(text)
-    },
-  ).load()
+  const repository = await createHistoryAdapter(() => threadId).load()
   const resume = createHistoryAdapter(() => threadId).resume?.(options(''))
-  return { repository, restored, resume: resume ?? (async function* () {})() }
+  return { repository, resume: resume ?? (async function* () {})() }
 }
 
-test('a reload whose saved send is refused says why and gives the text back', async () => {
+test('a passive reload keeps a saved request for an explicit retry', async () => {
   const threadId = await threadWithLostSend()
   answers = [revisionConflict()]
 
-  const { repository, restored, resume } = await loaded(threadId)
+  const { repository, resume } = await loaded(threadId)
+  expect(repository.unstable_resume).toBeUndefined()
+  await drain(resume)
+  expect(sends).toHaveLength(1)
+  expect(takeRefusedText(threadId)).toBeUndefined()
 
-  expect(repository.unstable_resume).toBe(true)
-  await expect(drain(resume)).rejects.toThrow(
-    'Your message was not sent. The chat changed before this mutation was committed',
-  )
-  expect(restored).toEqual(['Hello'])
+  await expect(retrySavedSend(threadId)).rejects.toMatchObject({ statusCode: 409 })
+  expect(takeRefusedText(threadId)).toBe('Hello')
   expect(pendingSendKey(threadId)).toBeUndefined()
 })
 
-test('a reload whose saved send has no verdict keeps it and gives nothing back', async () => {
+test('an explicit retry with no verdict retains its journal', async () => {
   const threadId = await threadWithLostSend()
   answers = [Response.json({ code: 'rate_limited' }, { status: 429 })]
-
-  const { restored, resume } = await loaded(threadId)
-
-  await expect(drain(resume)).rejects.toThrow()
-  expect(restored).toEqual([])
+  await expect(retrySavedSend(threadId)).rejects.toThrow()
+  expect(takeRefusedText(threadId)).toBeUndefined()
   expect(pendingSendKey(threadId)).toBeDefined()
 })
 
@@ -500,16 +556,13 @@ test('tailRun names the durable assistant message only once the run persists it'
   expect(last.content?.some((part) => part.type === 'data')).toBe(true)
 })
 
-test('a send after a refused replay goes out as the new turn', async () => {
+test('a send after a refused explicit retry goes out as the new turn', async () => {
   const threadId = await threadWithLostSend()
   answers = [revisionConflict()]
+  await expect(retrySavedSend(threadId)).rejects.toThrow()
 
   let accepted = 0
-  await drain(
-    runTurn(threadId, options('Hello'), undefined, () => {
-      accepted += 1
-    }),
-  )
+  await drain(runTurn(threadId, options('Hello'), undefined, () => { accepted++ }))
   expect(accepted).toBe(1)
 
   const [lost, replay, fresh] = sends
@@ -519,37 +572,22 @@ test('a send after a refused replay goes out as the new turn', async () => {
   expect(pendingSendKey(threadId)).toBeUndefined()
 })
 
-test('replaying a saved send does not consume the new composer context', async () => {
+test('replaying a saved send requires its own action even with identical draft text', async () => {
   const threadId = await threadWithLostSend()
-  let accepted = 0
-  await drain(
-    runTurn(threadId, options('Hello'), undefined, () => {
-      accepted += 1
-    }),
-  )
-  expect(accepted).toBe(0)
-  expect(sends.map((send) => send.text)).toEqual(['Hello', 'Hello'])
+  await expect(drain(runTurn(threadId, options('Hello')))).rejects.toThrow('Retry saved send')
+  await expect(drain(runTurn(threadId, options('Different')))).rejects.toThrow('Retry saved send')
+  expect(sends).toHaveLength(1)
+
+  const recovered = await retrySavedSend(threadId)
+  expect(recovered?.runId).toBe('run-1')
+  expect(sends.map((send) => send.key)).toEqual([sends[0]!.key, sends[0]!.key])
   expect(pendingSendKey(threadId)).toBeUndefined()
 })
 
-test('a send stays refused while the saved one has no verdict', async () => {
-  const threadId = await threadWithLostSend()
-  answers = [Response.json({ code: 'rate_limited' }, { status: 429 })]
-
-  await expect(drain(runTurn(threadId, options('Hello')))).rejects.toThrow()
-  await expect(drain(runTurn(threadId, options('Different')))).rejects.toThrow(
-    'previous message',
-  )
-
-  expect(sends.map((send) => send.text)).toEqual(['Hello', 'Hello'])
-  expect(pendingSendKey(threadId)).toBeDefined()
-})
-
-test('with no composer to take it, a refused text stays held for its thread', async () => {
+test('with no composer to take it, a definitively refused retry stays held for its thread', async () => {
   const threadId = await threadWithLostSend()
   answers = [revisionConflict()]
-
-  await createHistoryAdapter(() => threadId).load()
+  await expect(retrySavedSend(threadId)).rejects.toThrow()
 
   expect(takeRefusedText(threadId)).toBe('Hello')
   expect(takeRefusedText(threadId)).toBeUndefined()
@@ -561,7 +599,10 @@ async function openChat(threadId: string) {
   function Composer() {
     const text = useAuiState((s) => s.composer.text)
     const open = useAuiState((s) => s.threadListItem.remoteId)
-    return createElement('output', { 'data-open': open }, text)
+    return createElement('div', {},
+      createElement('output', { 'data-open': open }, text),
+      createElement(ComposerSavedSend),
+    )
   }
   function Chat() {
     const [open, setOpen] = useState(threadId)
@@ -577,6 +618,12 @@ async function openChat(threadId: string) {
   const composer = () => container.querySelector('output')
   return {
     composer,
+    async retry() {
+      await waitFor(() => container.querySelector('button')?.textContent === 'Retry saved send')
+      await act(async () => container.querySelector('button')?.click())
+    },
+    pendingLabel: () => container.querySelector('[role="status"]')?.textContent,
+    retryAvailable: () => container.querySelector('button')?.textContent === 'Retry saved send',
     async switchChat(to: string) {
       await act(async () => switchTo(to))
       await waitFor(() => composer()?.dataset.open === to)
@@ -584,11 +631,79 @@ async function openChat(threadId: string) {
   }
 }
 
+test('the mounted composer keeps independent addressed drafts and sends to the visible recipient', async () => {
+  const threadA = `thread-${crypto.randomUUID()}`
+  const threadB = `thread-${crypto.randomUUID()}`
+  const roster = {
+    served: true, organizationId: 'test-organization', multipleAgents: true, revision: 1,
+    agents: [{
+      agent_id: 'agent:ada', primary: false, profile: null, lineage: [], knowledge: {},
+      knowledge_resolution: { state: 'resolved', provider: 'theorem.lexical', source: 'explicit' },
+    }],
+  } as const
+  const agents = { ...roster, agents: [...roster.agents].map((agent) => ({ ...agent, lineage: [] })) }
+  const queryClient = new QueryClient()
+  queryClient.setQueryData(organizationAgentsKey, agents)
+  reconcileChosenAgent(agents)
+  let switchTo = (_: string) => {}
+  let aui: ReturnType<typeof useAui>
+  let recipient: ReturnType<typeof useConversationRecipient>
+
+  function ComposerBinding() {
+    aui = useAui()
+    recipient = useConversationRecipient()
+    const open = useAuiState((s) => s.threadListItem.remoteId)
+    const text = useAuiState((s) => s.composer.text)
+    return createElement('output', { 'data-open': open }, text)
+  }
+  function Chat() {
+    const [open, setOpen] = useState(threadA)
+    switchTo = setOpen
+    return createElement(QueryClientProvider, { client: queryClient },
+      createElement(TheoremRuntimeProvider, {
+        projectId: 'project', threadId: open, onThreadIdChange: () => {},
+        children: createElement(ConversationRecipientProvider, {
+          children: createElement(ComposerBinding),
+        }),
+      }),
+    )
+  }
+  const { container } = await render(createElement(Chat))
+  const current = () => container.querySelector('output')
+  await waitFor(() => current()?.dataset.open === threadA)
+  await act(async () => {
+    aui.composer.setText('Primary draft in A')
+    expect(recipient?.choose('agent:ada')).toBe(true)
+    aui.composer.setText('Ada draft in A')
+  })
+  await act(async () => switchTo(threadB))
+  await waitFor(() => current()?.dataset.open === threadB)
+  expect(current()?.textContent).toBe('')
+  expect(recipient!.selected).toBeNull()
+  await act(async () => aui.composer.setText('Primary draft in B'))
+  await act(async () => switchTo(threadA))
+  await waitFor(() => current()?.dataset.open === threadA)
+  expect(current()?.textContent).toBe('Ada draft in A')
+  expect(recipient!.selected).toBe('agent:ada')
+  await act(async () => aui.composer.send())
+  await waitFor(() => sends.length === 1)
+  expect(sends[0]).toMatchObject({ text: 'Ada draft in A', agent: 'agent:ada' })
+  await waitFor(() => !!recipient?.canChoose)
+  await act(async () => { expect(recipient?.choose(null)).toBe(true) })
+  expect(current()?.textContent).toBe('Primary draft in A')
+  await act(async () => switchTo(threadB))
+  await waitFor(() => current()?.dataset.open === threadB)
+  expect(current()?.textContent).toBe('Primary draft in B')
+  queryClient.clear()
+  useChosenAgent.setState({ recipients: {}, roster: undefined })
+})
+
 test('a send refused in the open chat goes back in its composer', async () => {
   const threadId = await threadWithLostSend()
   answers = [revisionConflict()]
 
-  const { composer } = await openChat(threadId)
+  const { composer, retry } = await openChat(threadId)
+  await retry()
 
   await waitFor(() => composer()?.textContent === 'Hello')
   expect(takeRefusedText(threadId)).toBeUndefined()
@@ -604,7 +719,8 @@ test('a send refused after its chat was left waits for that chat', async () => {
     }),
   ]
 
-  const { composer, switchChat } = await openChat(left)
+  const { composer, retry, switchChat } = await openChat(left)
+  await retry()
   await waitFor(() => sends.length === 2)
   await switchChat(other)
   refuse()
@@ -825,11 +941,12 @@ test.each([
     if (lost) lostReplies = 1
     if (refused) answers = [revisionConflict()]
 
-    const first = await chat.send('Explain B-trees', lost ? 2 : 1)
+    const first = await chat.send('Explain B-trees')
     expect(first.responseStyle).toBe(style)
     expect(first.uploadIds).toEqual(attachment ? ['upload-1'] : undefined)
     expect(usePendingStyle.getState().drafts).toEqual({})
     if (lost) {
+      await retrySavedSend(created)
       expect(sends.map(({ key, responseStyle }) => ({ key, responseStyle }))).toEqual([
         { key: first.key, responseStyle: style },
         { key: first.key, responseStyle: style },
@@ -963,42 +1080,41 @@ test('a concurrent custom rename wins over automatic naming', async () => {
   expect(titleEvents).toEqual(['title:1', 'send:2'])
 })
 
-test('metadata returns before the bounded background title reads finish', async () => {
-  for (let index = 0; index < 9; index += 1) {
-    titleThreads.set(`title-bound-${index}`, {
-      title: 'New Chat',
-      revision: 1,
-      text: `Question ${index}`,
-    })
-  }
-  let active = 0
-  let peak = 0
-  const releases: Array<() => void> = []
-  titleReadGate = async () => {
-    active += 1
-    peak = Math.max(peak, active)
-    await new Promise<void>((resolve) => releases.push(resolve))
-    active -= 1
+test('sidebar listing leaves unopened thread histories unread', async () => {
+  const ids = Array.from({ length: 30 }, (_, index) => `sidebar-title-${index}`)
+  const selected = ids[0]!
+  const another = ids[29]!
+  for (const [index, threadId] of ids.entries()) {
+    titleThreads.set(threadId, { title: 'New Chat', revision: 1, text: `Question ${index}` })
   }
   const adapter = createThreadListAdapter(() => 'project')
-  const firstPage = await adapter.list()
-  expect(firstPage.threads).toHaveLength(9)
-  expect(firstPage.threads.every((thread) => thread.title === 'New Chat')).toBe(true)
+  const page = await adapter.list()
+  expect(page.threads).toHaveLength(30)
+  expect(page.threads.every((thread) => thread.title === 'New Chat')).toBe(true)
+  await new Promise((resolve) => setTimeout(resolve, 50))
   expect(titleReads).toEqual([])
-  await waitFor(() => titleReads.length === 4)
-  expect(active).toBe(4)
-  releases.splice(0).forEach((release) => release())
-  await waitFor(() => titleReads.length === 8)
-  releases.splice(0).forEach((release) => release())
-  await waitFor(() => titleReads.length === 9)
-  releases.splice(0).forEach((release) => release())
-  await waitFor(() => active === 0)
+
+  await loaded(selected)
+  expect(titleReads).toEqual([selected])
   const reloaded = await adapter.list()
-  expect(reloaded.threads.map((thread) => thread.title)).toEqual(
-    Array.from({ length: 9 }, (_, index) => `Question ${index}`),
-  )
-  expect(peak).toBe(4)
+  expect(reloaded.threads[0]?.title).toBe('Question 0')
+  expect(reloaded.threads.slice(1).every((thread) => thread.title === 'New Chat')).toBe(true)
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  expect(titleReads).toEqual([selected])
   expect(titleEvents).toEqual([])
+
+  await loaded(another)
+  expect(titleReads).toEqual([selected, another])
+  expect((await adapter.list()).threads.find((thread) => thread.remoteId === another)?.title).toBe('Question 29')
+
+  foregroundCreateId = 'foreground-created-thread'
+  const { remoteId } = await adapter.initialize('foreground-draft')
+  let accepted = 0
+  await drain(runTurn(remoteId, options('Send the foreground draft'), undefined, () => accepted++))
+  expect(threadOperations.filter((operation) => operation === 'create')).toHaveLength(1)
+  expect(sends.map(({ text }) => text)).toEqual(['Send the foreground draft'])
+  expect(accepted).toBe(1)
+  expect(titleReads).toEqual([selected, another])
 })
 
 test('only a finished draft_plan call turns Plan off', () => {
@@ -1593,4 +1709,199 @@ test('tailRun exhausts its time budget on continuous 503 store_not_ready and fai
     ),
   ).rejects.toThrow()
   expect(authWaits).toEqual([])
+})
+
+test('a failed first stream resumes the accepted run without submitting again', async () => {
+  runEventHandlers.push(() =>
+    Response.json({ code: 'store_not_ready' }, { status: 503 }),
+  )
+  let admissions = 0
+  const steps: ChatModelRunResult[] = []
+  for await (const step of runTurn(
+    'first-stream-recovery',
+    options('Recover this reply'),
+    undefined,
+    () => admissions++,
+  )) steps.push(step)
+
+  expect(admissions).toBe(1)
+  expect(sends).toHaveLength(1)
+  expect(eventRequests.map((request) => request.runId)).toEqual(['run-1', 'run-1'])
+  expect(steps.some((step) => step.metadata?.custom?.theoremReconnecting)).toBe(true)
+  expect(steps.at(-1)?.status?.type).toBe('complete')
+})
+
+test('a healthy first send succeeds following a transient bootstrap read failure', async () => {
+  bootstrapFailures = 1
+  await drain(runTurn('bootstrap-recovery', options('Send this once')))
+  expect(bootstrapRequests).toBe(2)
+  expect(sends).toHaveLength(1)
+  expect(eventRequests.map((request) => request.runId)).toEqual(['run-1'])
+})
+
+test('a definitive stale CSRF refusal refreshes the same send on a healthy relay', async () => {
+  bootstrapTokens = ['before-restart', 'after-restart']
+  answers = [Response.json({ code: 'csrf_token_refused' }, {
+    status: 403,
+    headers: { 'Content-Type': 'application/problem+json' },
+  })]
+  const thread = 'restart-csrf-recovery'
+  let accepted = 0
+  await drain(runTurn(thread, options('Deliver this once'), undefined, () => accepted++))
+
+  expect(accepted).toBe(1)
+  expect(bootstrapRequests).toBe(2)
+  expect(wireSends.map(({ csrf }) => csrf)).toEqual(['before-restart', 'after-restart'])
+  const { csrf: _originalCsrf, ...original } = wireSends[0]!
+  expect(wireSends.map(({ csrf: _csrf, ...wire }) => wire)).toEqual([original, original])
+  expect(pendingSendKey(thread)).toBeUndefined()
+  expect(eventRequests.map(({ runId }) => runId)).toEqual(['run-1'])
+})
+
+test('a 502 with a committed pending message stays saved on reload until explicitly retried', async () => {
+  const thread = 'committed-pending'
+  pendingTextOnSend = 'This is the durable user message'
+  answers = [new Response('Bad Gateway', { status: 502 })]
+
+  await expect(drain(runTurn(thread, options('Deliver once')))).rejects.toThrow(
+    'A message was saved and is waiting to start',
+  )
+  expect(wireSends).toHaveLength(1)
+
+  const { repository } = await loaded(thread)
+  expect(repository.messages.map(({ message }) => message.id)).toEqual(['saved-user-turn'])
+  const view = await openChat(thread)
+  await waitFor(() => view.pendingLabel() === 'A message was saved and is waiting to start.')
+  expect(wireSends).toHaveLength(1)
+
+  threadOperations = []
+  await view.retry()
+  await waitFor(() => wireSends.length === 2)
+  const { csrf: _firstCsrf, ...first } = wireSends[0]!
+  const { csrf: _secondCsrf, ...second } = wireSends[1]!
+  expect(second).toEqual(first)
+  expect(threadOperations.slice(0, 2)).toEqual(['read', 'send'])
+  expect(pendingSendKey(thread)).toBeUndefined()
+})
+
+test('a fresh tab shows the durable pending user message without inventing a retry', async () => {
+  const thread = 'fresh-tab-pending'
+  storedPendingText = 'Already saved in the store'
+  const view = await openChat(thread)
+  await waitFor(() => view.pendingLabel() === 'A message was saved and is waiting to start.')
+  expect(view.retryAvailable()).toBe(false)
+  expect(wireSends).toHaveLength(0)
+  expect(pendingSendKey(thread)).toBeUndefined()
+})
+
+test('an explicit retry cannot send another principal’s saved request', async () => {
+  const thread = await threadWithLostSend()
+  const savedKey = pendingSendKey(thread)
+  bootstrapPrincipal = 'different-person'
+  bootstrapTokens = ['different-session-csrf']
+  await expect(retrySavedSend(thread)).rejects.toThrow('signed-in account')
+  expect(wireSends).toHaveLength(1)
+  expect(pendingSendKey(thread)).toBe(savedKey)
+})
+
+test('an explicit retry waits for a readable thread and retains the same journal on failure', async () => {
+  const thread = await threadWithLostSend()
+  const key = pendingSendKey(thread)
+  threadRefusals = [Response.json({ code: 'store_not_ready' }, { status: 503 })]
+  await expect(retrySavedSend(thread)).rejects.toThrow()
+  expect(wireSends).toHaveLength(1)
+  expect(pendingSendKey(thread)).toBe(key)
+
+  threadOperations = []
+  await retrySavedSend(thread)
+  expect(threadOperations.slice(0, 2)).toEqual(['read', 'send'])
+  expect(wireSends.map(({ key }) => key)).toEqual([key ?? null, key ?? null])
+  expect(pendingSendKey(thread)).toBeUndefined()
+})
+
+test('an uncertain admission follows the existing run with reads only', async () => {
+  const thread = 'already-admitted'
+  answers = [new Response('Bad Gateway', { status: 502 })]
+  liveRunOnSend = 'existing-run'
+  await drain(runTurn(thread, options('Follow the existing run')))
+  expect(wireSends).toHaveLength(1)
+  expect(eventRequests.map(({ runId }) => runId)).toEqual(['existing-run'])
+  expect(pendingSendKey(thread)).toBe(wireSends[0]?.key ?? undefined)
+})
+
+test('the default stream recovery budget spans an eight-minute outage', async () => {
+  let now = 0
+  const unavailable = () => Response.json({ code: 'store_not_ready' }, { status: 503 })
+  runEventHandlers = Array.from({ length: 110 }, () => () =>
+    now < 8 * 60_000
+      ? unavailable()
+      : new Response(closedRun, { headers: { 'content-type': 'text/event-stream' } }),
+  )
+  runSnapshotHandlers = Array.from({ length: 110 }, () => unavailable)
+  const steps: ChatModelRunResult[] = []
+  for await (const step of tailRun('long-outage', new AbortController().signal, {
+    now: () => now,
+    sleep: async (ms) => { now += ms },
+  })) steps.push(step)
+  expect(now).toBeGreaterThanOrEqual(8 * 60_000)
+  expect(steps.at(-1)?.status?.type).toBe('complete')
+  expect(eventRequests.every(({ runId }) => runId === 'long-outage')).toBe(true)
+  expect(sends).toHaveLength(0)
+})
+
+test('a mounted conversation reconnects after an accepted send and renders its reply', async () => {
+  const threadId = `thread-recover-view-${crypto.randomUUID()}`
+  const reply = Promise.withResolvers<Response>()
+  runEventHandlers = [
+    () => Response.json({ code: 'store_not_ready' }, { status: 503 }),
+    () => reply.promise,
+  ]
+
+  function Chat() {
+    const aui = useAui()
+    const assistant = useAuiState((state) =>
+      state.thread.messages.findLast((message) => message.role === 'assistant'),
+    )
+    return createElement('div', {},
+      createElement('button', {
+        onClick: () => {
+          aui.composer.setText('Answer after reconnecting')
+          aui.composer.send()
+        },
+      }, 'Send'),
+      createElement('output', {
+        'data-run': assistant?.metadata.custom.theoremRunId,
+        'data-recovering': assistant?.metadata.custom.theoremReconnecting,
+      }, assistant?.content.map((part) => part.type === 'text' ? part.text : '').join('')),
+    )
+  }
+
+  const { container } = await render(
+    createElement(TheoremRuntimeProvider, {
+      projectId: 'project',
+      threadId,
+      onThreadIdChange: () => {},
+      children: createElement(Chat),
+    }),
+  )
+  const output = () => container.querySelector('output')!
+  try {
+    await act(async () => container.querySelector('button')!.click())
+    await waitFor(() => output().dataset.recovering === 'true')
+    expect(output().dataset.run).toBe('run-1')
+  } finally {
+    reply.resolve(new Response(closedRun, { headers: { 'content-type': 'text/event-stream' } }))
+  }
+  await waitFor(() => output().textContent === 'Answered')
+  expect(output().dataset.recovering).toBe('false')
+  expect(sends).toHaveLength(1)
+  expect(eventRequests.map((request) => request.runId)).toEqual(['run-1', 'run-1'])
+  expect(cancels).toEqual([])
+})
+
+test('a model setup error is definitive even when reported as 503', async () => {
+  answers = [Response.json({ code: 'chat_model_credential_missing' }, { status: 503 })]
+  await expect(drain(runTurn('missing-model-credential', options('Explain this')))).rejects.toThrow()
+  expect(sends).toHaveLength(1)
+  expect(eventRequests).toEqual([])
 })

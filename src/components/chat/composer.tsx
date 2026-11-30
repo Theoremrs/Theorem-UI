@@ -42,11 +42,15 @@ import {
 } from '@/components/review/review-target'
 import type { ComposerReview } from '@/components/review/review-target'
 import { Button } from '@/components/ui/button'
+import { useOrganizationAgentsDialog } from '@/components/agent/agents-dialog-store'
+import { useConversationRecipient } from '@/lib/theorem/conversation-recipient'
 import { useAppearance } from '@/lib/appearance'
 import { appearancePair } from '@/lib/appearance-policy'
 import { attendKit } from '@/lib/kit/store'
 import { kick, recordLaunch } from '@/lib/motion'
 import { useComposerSurface } from '@/lib/surfaces'
+import { useSavedSendStatus } from '@/lib/theorem/runtime'
+import { ComposerSavedSend } from './composer-saved-send'
 import type { ComposerSurface } from '@/lib/surfaces'
 import { cn } from '@/lib/utils'
 
@@ -84,6 +88,7 @@ export const Composer: FC<{
   slots?: ComposerSlots | undefined
 }> = ({ autoFocus, layout, slots }) => {
   const aui = useAui()
+  const recovery = useSavedSendStatus()
   // While the mic listens the editor stays mounted (its draft, undo history,
   // and the .theorem-composer target the Skills menu writes to all survive)
   // but is hidden; the waveform takes the editor track instead.
@@ -91,6 +96,9 @@ export const Composer: FC<{
   // While the composer answers a review, sending submits the review and the
   // chat's own send is left out.
   const review = useComposerReview()
+  const boundRecipient = useConversationRecipient()
+  const recipient = layout === 'sidecar' ? null : boundRecipient
+  const openAgents = useOrganizationAgentsDialog((state) => state.setOpen)
   const shellRef = useRef<HTMLDivElement>(null)
   const surface = useComposerSurface()
   const preferredLayout = useAppearance((state) => state.appearance.layout)
@@ -137,7 +145,17 @@ export const Composer: FC<{
             if (review.canSend) review.send()
             return
           }
-          if (!busyInput.onSubmit(event)) recordLaunches()
+          if (recipient && !recipient.available) {
+            event.preventDefault()
+            toastManager.add({ type: 'error', title: 'Choose a recipient before sending' })
+            return
+          }
+          if (busyInput.onSubmit(event)) return
+          if (recovery) {
+            event.preventDefault()
+            return
+          }
+          recordLaunches()
         }}
         onKeyDown={busyInput.onKeyDown}
         className="aui-composer-root relative flex w-full min-w-0 flex-col"
@@ -157,6 +175,7 @@ export const Composer: FC<{
           />
         )}
         <AttachmentRefusals />
+        <ComposerSavedSend />
         <ComposerPrimitive.AttachmentDropzone
           render={
             <div
@@ -176,6 +195,16 @@ export const Composer: FC<{
             />
           }
         >
+          {recipient && !review && (
+            <button
+              type="button"
+              onClick={() => openAgents(true)}
+              className="self-start px-1 text-start text-xs text-ink-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
+            >
+              To {recipient.name ?? 'primary agent'}
+              {!recipient.available && ' (unavailable)'}
+            </button>
+          )}
           <div className="appearance-composer-context appearance-reading-plane">
             <Context review={review} />
           </div>
@@ -184,6 +213,7 @@ export const Composer: FC<{
             data-appearance-part="editor-track"
           >
             <ComposerEditor
+              key={recipient?.draftKey}
               label="Message input"
               placeholder="Write a message…"
               className={cn('aui-composer-input w-full', dictating && 'hidden')}
@@ -293,9 +323,10 @@ export const ComposerPrimaryActions: FC<{
   review: ComposerReview | undefined
 }> = ({ review }) => {
   const chatDisabled = useRunInputSendDisabled()
-  // A choice can be sent with nothing written.
-  const sendDisabled = review ? !review.canSend : chatDisabled
+  const recovery = useSavedSendStatus()
   const running = useAuiState((s) => s.thread.isRunning)
+  // A choice can be sent with nothing written.
+  const sendDisabled = review ? !review.canSend : chatDisabled || (!running && recovery !== undefined)
   // The stop control only cancels the send while no run it could stop is going.
   const isSending = useAuiState(
     (s) =>
@@ -346,7 +377,7 @@ export const ComposerPrimaryActions: FC<{
           </Button>
         </Magnet>
       </AuiIf>
-      <AuiIf condition={shouldShowComposerResume}>
+      <AuiIf condition={(s) => !recovery && shouldShowComposerResume(s)}>
         <Magnet>
           <ComposerPrimitive.Resume
             render={

@@ -2,9 +2,8 @@
 // PinnedAppFrame (the existing HTML App sandbox). No library models an App's
 // saved revision view.
 //
-// An older revision of an App, as its message pinned it. It runs, so the
-// person can see how it behaved, but it is never a write path: edits stay in
-// the frame, and asking about it references that revision.
+// A saved revision opens as source. Running it explicitly mounts an isolated
+// frame for that revision. Edits stay in the frame, and Ask references the pin.
 import { createContext, useContext, useState } from 'react'
 import { askAbout } from '@/components/chat/composer-references'
 import { Button } from '@/components/ui/button'
@@ -33,8 +32,12 @@ export function useOpenLatest(artifactId: string): () => void {
 
 export function AppRevision({ artifact }: { artifact: TheoremArtifact }) {
   const [selection, setSelection] = useState<AppSelection>()
+  const [runningRevision, setRunningRevision] = useState<string>()
   const openLatest = useOpenLatest(artifact.artifactId)
   const position = String(artifact.documentPosition ?? artifact.revision)
+  const revisionKey = JSON.stringify([artifact.artifactId, artifact.revision])
+  const running = runningRevision === revisionKey
+  const activeSelection = running ? selection : undefined
   return (
     <section
       aria-label={`${artifact.title}, revision ${position}`}
@@ -47,7 +50,8 @@ export function AppRevision({ artifact }: { artifact: TheoremArtifact }) {
         className="flex flex-wrap items-center gap-2 rounded-lg border border-separator bg-raised px-3 py-2 text-sm"
       >
         <span className="min-w-0 flex-1 text-ink-muted">
-          Saved revision {position}. Changes you make here are not saved.
+          Saved revision {position}.
+          {running && ' Changes you make here are not saved.'}
         </span>
         {artifact.documentId && artifact.content && (
           <Button
@@ -61,14 +65,26 @@ export function AppRevision({ artifact }: { artifact: TheoremArtifact }) {
                     title: artifact.title,
                     position,
                   },
-                  selection,
+                  activeSelection,
                 ),
               )
             }
           >
-            {selection?.entityLabel || selection?.text
+            {activeSelection?.entityLabel || activeSelection?.text
               ? 'Ask about selection'
               : 'Ask about this revision'}
+          </Button>
+        )}
+        {artifact.content && (
+          <Button
+            size="xs"
+            variant="outline"
+            onClick={() => {
+              setSelection(undefined)
+              setRunningRevision(running ? undefined : revisionKey)
+            }}
+          >
+            {running ? 'Show source' : 'Run this revision'}
           </Button>
         )}
         <Button size="xs" variant="secondary" onClick={openLatest}>
@@ -76,11 +92,22 @@ export function AppRevision({ artifact }: { artifact: TheoremArtifact }) {
         </Button>
       </div>
       {artifact.content ? (
-        <PinnedAppFrame
-          artifact={artifact}
-          interactive
-          onSelection={setSelection}
-        />
+        running ? (
+          <PinnedAppFrame
+            key={revisionKey}
+            artifact={artifact}
+            interactive
+            onSelection={setSelection}
+          />
+        ) : (
+          <pre
+            aria-label={`HTML source for revision ${position}`}
+            tabIndex={0}
+            className="max-h-[60dvh] overflow-auto rounded-lg border border-separator bg-raised p-3 text-xs text-ink focus-visible:outline-2 focus-visible:outline-focus"
+          >
+            <code>{artifact.content}</code>
+          </pre>
+        )
       ) : (
         <p className="text-sm text-ink-muted">
           This revision's source isn't part of the conversation. Open the latest

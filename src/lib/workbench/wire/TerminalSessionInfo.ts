@@ -52,4 +52,4 @@ cwd?: string,
  * after `terminalAdmit`, which the host performs where it grants
  * `terminal.admit`.
  */
-admitted?: boolean, };
+admitted?: boolean, agentInput?: string, };
