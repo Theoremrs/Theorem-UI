@@ -1,8 +1,10 @@
-// SOURCING: coss ui Popover (the card, anchored to the link element and left unfocused), ui/dialog (the modal, whose Esc and focus handling Base UI owns), NoteExcerpt (the target's first blocks as the Notes page reads them), OpenNote (the editable note in the modal) and useNote
+// SOURCING: coss ui Popover (the card, anchored to the link element and left unfocused), ui/dialog (the modal, whose Esc and focus handling Base UI owns), NoteExcerpt (the target's first blocks as the Notes page reads them), OpenNote (the editable note in the modal) and useNote, with the anchor request a followed link makes (commands/anchors) for the heading or block a peeked link names
+import { useEffect } from 'react'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { Popover, PopoverPopup } from '@/components/coss/popover'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useNote } from '@/lib/theorem/notes'
+import { useAnchors, useAnchorScroll } from '../commands/anchors'
 import { NoteExcerpt } from '../note-excerpt'
 import { OpenNote } from '../open-note'
 import { firstBlocks } from './link-target'
@@ -50,10 +52,23 @@ function PeekCard() {
   )
 }
 
+/** The pane id the modal's editor is found by, as a workspace pane's is. */
+const MODAL_PANE = 'peek-modal'
+
+/** Scrolls the modal's note to the heading or block the link named, once its document holds it. */
+export function useModalAnchor(documentId: string, fragment: string | undefined) {
+  useEffect(() => {
+    if (fragment) useAnchors.getState().request(documentId, fragment)
+    return () => useAnchors.getState().settle(documentId)
+  }, [documentId, fragment])
+  useAnchorScroll(documentId, MODAL_PANE)
+}
+
 /** The editable note in a modal; Esc closes it and focus returns to the link. */
 function PeekModal() {
   const modal = usePeek((s) => s.modal)!
   const note = useNote(modal.documentId)
+  useModalAnchor(modal.documentId, modal.fragment)
   return (
     <Dialog
       open
@@ -63,9 +78,11 @@ function PeekModal() {
         <DialogTitle className="sr-only">
           {note.data?.title ?? 'Note'}
         </DialogTitle>
-        <NoteLinks>
-          <OpenNote documentId={modal.documentId} chrome="header" />
-        </NoteLinks>
+        <div data-note-pane={MODAL_PANE} className="h-full">
+          <NoteLinks>
+            <OpenNote documentId={modal.documentId} chrome="header" />
+          </NoteLinks>
+        </div>
       </DialogContent>
     </Dialog>
   )

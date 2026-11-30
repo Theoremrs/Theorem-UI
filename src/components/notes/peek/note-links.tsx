@@ -1,5 +1,5 @@
 // SOURCING: the contract's link DOM (`a.note-link`, `a[href^="/notes/"]`) read with event delegation on the pane's wrapper, so the editor lane's files stay theirs; useNotesWorkspace.openFrom for where a modifier opens a note, usePeek for the hover card and the modal, and the person's peek settings (commands/notes-prefs)
-import { useRef } from 'react'
+import { useEffect, useRef } from 'react'
 import type { ReactNode } from 'react'
 import { useAnchors } from '../commands/anchors'
 import { useNotesPrefs } from '../commands/notes-prefs'
@@ -35,6 +35,15 @@ export function NoteLinks({
     y: number
     fired: boolean
   }>(undefined)
+
+  // A pending hover or long press ends with the pane.
+  useEffect(
+    () => () => {
+      clearTimeout(hoverTimer.current)
+      clearTimeout(press.current?.timer)
+    },
+    [],
+  )
 
   const stopHover = () => {
     clearTimeout(hoverTimer.current)
