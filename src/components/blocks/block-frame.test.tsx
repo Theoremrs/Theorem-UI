@@ -126,3 +126,25 @@ test('a frame drawn in place still finds the room it is drawn in (D1)', async ()
   expect(iframeOf(container).style.height).toBe(`${inlineFillHeight()}px`)
   frame.close()
 })
+
+test('a holder that publishes after the frame has loaded still decides its rectangle (D1)', async () => {
+  const bridge = host()
+  const held = room(520)
+  const { container, rerender } = await render(
+    <BlockFrame src="https://blocks.test/app.html" host={bridge} title="App" />,
+  )
+  await waitFor(() => iframeOf(container))
+  const frame = await resized(container, { height: 300 })
+  // Drawn in place, with no holder: its own content is its height.
+  expect(iframeOf(container).style.height).toBe('300px')
+  await rerender(
+    <BlockFrame
+      src="https://blocks.test/app.html"
+      host={bridge}
+      title="App"
+      presentation={{ mode: 'panel', room: held }}
+    />,
+  )
+  await waitFor(() => iframeOf(container).style.height === '520px')
+  frame.close()
+})

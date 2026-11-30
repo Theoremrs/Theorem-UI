@@ -98,10 +98,13 @@ export function BlockFrame({
   useEffect(() => {
     connect.current = onConnection
   })
-  const mode = presentation?.mode ?? useContext(FramePresentation)
+  const contextual = useContext(FramePresentation)
+  const mode = presentation?.mode ?? contextual
   const held = presentation?.room ?? null
   const modeNow = useRef(mode)
   const heldNow = useRef(held)
+  // Whether a holder decides this frame's rectangle, not the page around it.
+  const byHolder = useRef(presentation !== undefined)
   const presenting = useRef<ReturnType<typeof followPresentation>>(undefined)
   // The holder decides how much height the frame gets, so a new mode or a new
   // slot is both a new measurement and a new rectangle.
@@ -109,9 +112,10 @@ export function BlockFrame({
   useEffect(() => {
     modeNow.current = mode
     heldNow.current = held
+    byHolder.current = presentation !== undefined
     presenting.current?.update()
     resize.current()
-  }, [mode, held])
+  }, [mode, held, presentation])
 
   useLayoutEffect(() => {
     const parent = container.current
@@ -123,9 +127,16 @@ export function BlockFrame({
     let undo: (() => void) | undefined
     // What the frame's own content asked for, while the room does not decide.
     let content = { height: 0, fills: false }
-    /** The element whose rectangle the frame follows, if its holder gives it one. */
+    /**
+     * The element whose rectangle this frame follows (D1): the holder's slot
+     * when a holder shows it, and otherwise the room it is drawn in. Read each
+     * time, so a holder that publishes after the frame has loaded still decides
+     * it, and a frame drawn in place keeps its own room.
+     */
     const room = () =>
-      presentationRoom(parent, presentation ? () => heldNow.current : undefined)
+      byHolder.current
+        ? presentationRoom(parent, () => heldNow.current)
+        : presentationRoom(parent)
     /**
      * One sizing rule (D2): inline keeps the height the frame has always had,
      * and a frame a holder fills takes the holder's own rectangle, so a page
@@ -173,7 +184,7 @@ export function BlockFrame({
       parent,
       () => modeNow.current,
       {
-        room: heldNow.current ? () => heldNow.current : undefined,
+        room,
         visible: () => frameVisible(parent),
       },
     )
