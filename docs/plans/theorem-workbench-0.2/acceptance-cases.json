@@ -2334,8 +2334,19 @@
       "id": "SIM-014",
       "area": "Simulation Studio",
       "specification": "SPEC-THEOREM-SIMULATION-STUDIO-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "1af2fcc",
+          "verified_at": "merge of 1af2fcc into claude/theorem-workbench-0.2",
+          "runtime_profile": "bun test (in-process), linux container",
+          "fixture": "studio/graph*.ts, build-pin.ts, goal-graph.ts; SIM-014/025 transactions through the real documents owner over environment/test-host fake host",
+          "commands": [
+            "bun test src/lib/workbench/studio src/lib/blocks/artifact-runtime src/lib/graph-layout.test.ts src/lib/workbench/documents"
+          ],
+          "observed_result": "285 pass, 0 fail. Model only: no Rataflow adapter, graph store, build owner, provider descriptors or per-element run events; 64-bit FNV graph digest is a stand-in for an owner content digest."
+        }
+      ],
       "exercise": "Edit a graph edge with a stale revision",
       "expected": "the owner returns a conflict and preserves the acknowledged graph.",
       "evidence_required": [
@@ -2349,8 +2360,19 @@
       "id": "SIM-015",
       "area": "Simulation Studio",
       "specification": "SPEC-THEOREM-SIMULATION-STUDIO-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "1af2fcc",
+          "verified_at": "merge of 1af2fcc into claude/theorem-workbench-0.2",
+          "runtime_profile": "bun test (in-process), linux container",
+          "fixture": "studio/graph*.ts, build-pin.ts, goal-graph.ts; SIM-014/025 transactions through the real documents owner over environment/test-host fake host",
+          "commands": [
+            "bun test src/lib/workbench/studio src/lib/blocks/artifact-runtime src/lib/graph-layout.test.ts src/lib/workbench/documents"
+          ],
+          "observed_result": "285 pass, 0 fail. Model only: no Rataflow adapter, graph store, build owner, provider descriptors or per-element run events; 64-bit FNV graph digest is a stand-in for an owner content digest."
+        }
+      ],
       "exercise": "Connect incompatible ports or introduce a cycle in the DAG profile",
       "expected": "validation identifies the elements and prevents execution of the invalid revision.",
       "evidence_required": [
@@ -2364,8 +2386,19 @@
       "id": "SIM-016",
       "area": "Simulation Studio",
       "specification": "SPEC-THEOREM-SIMULATION-STUDIO-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "1af2fcc",
+          "verified_at": "merge of 1af2fcc into claude/theorem-workbench-0.2",
+          "runtime_profile": "bun test (in-process), linux container",
+          "fixture": "studio/graph*.ts, build-pin.ts, goal-graph.ts; SIM-014/025 transactions through the real documents owner over environment/test-host fake host",
+          "commands": [
+            "bun test src/lib/workbench/studio src/lib/blocks/artifact-runtime src/lib/graph-layout.test.ts src/lib/workbench/documents"
+          ],
+          "observed_result": "285 pass, 0 fail. Model only: no Rataflow adapter, graph store, build owner, provider descriptors or per-element run events; 64-bit FNV graph digest is a stand-in for an owner content digest."
+        }
+      ],
       "exercise": "Move graph nodes or pan the graph",
       "expected": "computation semantics and the active run manifest remain unchanged.",
       "evidence_required": [
@@ -2379,8 +2412,19 @@
       "id": "SIM-017",
       "area": "Simulation Studio",
       "specification": "SPEC-THEOREM-SIMULATION-STUDIO-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "1af2fcc",
+          "verified_at": "merge of 1af2fcc into claude/theorem-workbench-0.2",
+          "runtime_profile": "bun test (in-process), linux container",
+          "fixture": "studio/graph*.ts, build-pin.ts, goal-graph.ts; SIM-014/025 transactions through the real documents owner over environment/test-host fake host",
+          "commands": [
+            "bun test src/lib/workbench/studio src/lib/blocks/artifact-runtime src/lib/graph-layout.test.ts src/lib/workbench/documents"
+          ],
+          "observed_result": "285 pass, 0 fail. Model only: no Rataflow adapter, graph store, build owner, provider descriptors or per-element run events; 64-bit FNV graph digest is a stand-in for an owner content digest."
+        }
+      ],
       "exercise": "Use only keyboard/semantic controls",
       "expected": "select nodes, inspect ports, connect a valid edge, and navigate a graph diagnostic.",
       "evidence_required": [
@@ -2394,8 +2438,19 @@
       "id": "SIM-018",
       "area": "Simulation Studio",
       "specification": "SPEC-THEOREM-SIMULATION-STUDIO-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "1af2fcc",
+          "verified_at": "merge of 1af2fcc into claude/theorem-workbench-0.2",
+          "runtime_profile": "bun test (in-process), linux container",
+          "fixture": "studio/graph*.ts, build-pin.ts, goal-graph.ts; SIM-014/025 transactions through the real documents owner over environment/test-host fake host",
+          "commands": [
+            "bun test src/lib/workbench/studio src/lib/blocks/artifact-runtime src/lib/graph-layout.test.ts src/lib/workbench/documents"
+          ],
+          "observed_result": "285 pass, 0 fail. Model only: no Rataflow adapter, graph store, build owner, provider descriptors or per-element run events; 64-bit FNV graph digest is a stand-in for an owner content digest."
+        }
+      ],
       "exercise": "Observe execution overlays",
       "expected": "every semantic pulse is tied to an observed run event; reduced motion conveys the same state without pulses.",
       "evidence_required": [
@@ -2469,8 +2524,19 @@
       "id": "SIM-023",
       "area": "Simulation Studio",
       "specification": "SPEC-THEOREM-SIMULATION-STUDIO-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "1af2fcc",
+          "verified_at": "merge of 1af2fcc into claude/theorem-workbench-0.2",
+          "runtime_profile": "bun test (in-process), linux container",
+          "fixture": "studio/graph*.ts, build-pin.ts, goal-graph.ts; SIM-014/025 transactions through the real documents owner over environment/test-host fake host",
+          "commands": [
+            "bun test src/lib/workbench/studio src/lib/blocks/artifact-runtime src/lib/graph-layout.test.ts src/lib/workbench/documents"
+          ],
+          "observed_result": "285 pass, 0 fail. Model only: no Rataflow adapter, graph store, build owner, provider descriptors or per-element run events; 64-bit FNV graph digest is a stand-in for an owner content digest."
+        }
+      ],
       "exercise": "Edit source in the IDE and rebuild",
       "expected": "Studio runs a pinned acknowledged version; an unsuccessful build preserves the previous run.",
       "evidence_required": [
@@ -2484,8 +2550,19 @@
       "id": "SIM-024",
       "area": "Simulation Studio",
       "specification": "SPEC-THEOREM-SIMULATION-STUDIO-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "1af2fcc",
+          "verified_at": "merge of 1af2fcc into claude/theorem-workbench-0.2",
+          "runtime_profile": "bun test (in-process), linux container",
+          "fixture": "studio/graph*.ts, build-pin.ts, goal-graph.ts; SIM-014/025 transactions through the real documents owner over environment/test-host fake host",
+          "commands": [
+            "bun test src/lib/workbench/studio src/lib/blocks/artifact-runtime src/lib/graph-layout.test.ts src/lib/workbench/documents"
+          ],
+          "observed_result": "285 pass, 0 fail. Model only: no Rataflow adapter, graph store, build owner, provider descriptors or per-element run events; 64-bit FNV graph digest is a stand-in for an owner content digest."
+        }
+      ],
       "exercise": "Request unsupported hot replacement",
       "expected": "Studio offers the provider-supported new-run/checkpoint path instead of pretending state migrated.",
       "evidence_required": [
@@ -2499,8 +2576,19 @@
       "id": "SIM-025",
       "area": "Simulation Studio",
       "specification": "SPEC-THEOREM-SIMULATION-STUDIO-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "1af2fcc",
+          "verified_at": "merge of 1af2fcc into claude/theorem-workbench-0.2",
+          "runtime_profile": "bun test (in-process), linux container",
+          "fixture": "studio/graph*.ts, build-pin.ts, goal-graph.ts; SIM-014/025 transactions through the real documents owner over environment/test-host fake host",
+          "commands": [
+            "bun test src/lib/workbench/studio src/lib/blocks/artifact-runtime src/lib/graph-layout.test.ts src/lib/workbench/documents"
+          ],
+          "observed_result": "285 pass, 0 fail. Model only: no Rataflow adapter, graph store, build owner, provider descriptors or per-element run events; 64-bit FNV graph digest is a stand-in for an owner content digest."
+        }
+      ],
       "exercise": "Human and agent edit the same definition",
       "expected": "revision checking prevents silent overwrite and returns an actionable conflict.",
       "evidence_required": [
@@ -2850,8 +2938,19 @@
       "id": "SIM-042",
       "area": "Simulation Studio",
       "specification": "SPEC-THEOREM-SIMULATION-STUDIO-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "1af2fcc",
+          "verified_at": "merge of 1af2fcc into claude/theorem-workbench-0.2",
+          "runtime_profile": "bun test (in-process), linux container",
+          "fixture": "studio/graph*.ts, build-pin.ts, goal-graph.ts; SIM-014/025 transactions through the real documents owner over environment/test-host fake host",
+          "commands": [
+            "bun test src/lib/workbench/studio src/lib/blocks/artifact-runtime src/lib/graph-layout.test.ts src/lib/workbench/documents"
+          ],
+          "observed_result": "285 pass, 0 fail. Model only: no Rataflow adapter, graph store, build owner, provider descriptors or per-element run events; 64-bit FNV graph digest is a stand-in for an owner content digest."
+        }
+      ],
       "exercise": "Open a goal graph",
       "expected": "every displayed edge has a real relationship source; pane co-location creates no relationship.",
       "evidence_required": [
