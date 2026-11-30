@@ -485,7 +485,7 @@ const ui: CapabilityRecord = {
       body: [
         '`<Stage aspect="16 / 9" narrowAspect="1">` is the picture: full width, its height from its aspect, so a resize never changes what it is drawing. A canvas, video or image inside it fills it.',
         '',
-        'Inline that aspect is the height. In `panel` or `expanded` the host allocates the rectangle and the Stage fills it: the room is `--theorem-available-width` and `--theorem-available-height`, no aspect, so the picture takes the room it is given and an App never picks a height of its own.',
+        'Inline that aspect is the height. In `panel` or `expanded` the host allocates the rectangle and the frame fills it, so size the picture from `--theorem-available-width` and `--theorem-available-height` rather than choosing a height of your own.',
         '',
         '`<Dock panel={...}>` floats over the Stage: its children are the few controls that are always there (a primary action first), and Parameters opens `panel`. `DockRow` spans the panel for presets or secondary actions. It keeps itself and its panel clear of anything the host lays over the frame, and of the notes an annotation layer places.',
         '',
