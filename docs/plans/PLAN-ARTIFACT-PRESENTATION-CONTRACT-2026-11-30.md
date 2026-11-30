@@ -265,6 +265,7 @@ Proves: G7 (UI half), contract §9.
 | WP4 | Notebook hosted renderer + stage output | D7 | notebook-artifact.tsx, notebook runtime/frame adapters, artifact-renderers.tsx (+tests) | WP1, WP2 |
 | WP5 | Gradient-descent exemplar + real-host browser checks | contract §10 | new fixture + e2e script under scripts/e2e/, tests/fixtures | WP1–WP3 |
 | WP6 | Capability records + docs | D8 | lib/artifacts/capabilities/records.ts, docs | — |
+| WP7 | Backend records + bridge/source references (Theorem worktree) | D8, G7 | agent crate: conversation_app/source.md, bridge.md, conversation_app.rs, artifact_capabilities.rs | — |
 
 WP1 first (foundation). Then WP2, WP3, WP6 in parallel (disjoint files). Then
 WP4, WP5 in parallel. Review + browser verification last.
@@ -358,3 +359,74 @@ this work:
    .agents/ without the lock entry. Removed stray data/ dirs created by probes.
 9. Retrieved dialog+menu guides; folded rulings into review checklist; sent
    WP1 the menu/focus + non-modal guidance mid-flight.
+10. WP6 complete: 5 commits (records + bridge docs + accuracy fixes); 15
+    capability tests pass, 826 pass in broader scope; no new typecheck errors.
+    Backend follow-ups recorded (Theorem repo not attached).
+11. Committed plan doc (bc125790). Baseline `bun run typecheck`: 21 pre-existing
+    errors in 16 files (17× missing generated @/terminal-wasm/theorem_terminal,
+    4× implicit any in workbench-presence.test.tsx:73); none in artifacts/blocks.
+    Acceptance for workers: zero NEW typecheck errors vs this baseline.
+12. Travis attached the Theorem worktree (backend, 43d2b00b71 — the contract's
+    pinned revision). Dispatched WP7 (DeepSeek) for the backend half of G7/D8:
+    bridge.md/source.md presentation environment, server-held record search
+    terms, index field verification. WP1 landed fa3c78c4 (holder environment
+    publication); chrome work in progress.
+13. WP1 COMPLETE (7 commits, through efc413ad): wire dpr/exclusions/visible;
+    holder-derived mode/room store + useRuntimePresentation; one sizing rule
+    (inline clamp helper vs room px); healthy hosted chrome = one Base UI menu,
+    RuntimeStatus quiet-gated; shared saved-receipts. 57 tests pass (10 files);
+    typecheck at 21-error baseline, none new. Verified WP1's full-suite claim:
+    the 5 flagged files are byte-identical to base; run alone 109 pass / 3 fail
+    (responses-section QueryClient harness, pre-existing); other 18 full-suite
+    failures pass in isolation = cross-suite flakiness. No regression.
+14. Dispatched WP2 (focused workspace + composer, D3) and WP3 (Stage/Dock fill +
+    exclusions, D6) in parallel, disjoint files, both with Modern Web Guidance
+    workflow. WP7 BLOCKED: cargo slot volume full; escalated to Travis with
+    recommendation `reclaim-cargo-targets.sh --apply --cap 100GB` (sanctioned,
+    protects in-use builds); WP7 authoring docs/tests meanwhile.
+15. WP7 COMPLETE (3 commits in Theorem, 1884a0fc2b..0c5e2d3852, ahead 3, clean):
+    bridge.md presentation environment, source.md fill-vs-intrinsic rewrite,
+    format:html-app search terms + related links, agent CRATE.md updated.
+    Unblocked itself (slot-1 freed enough): cargo check --locked -p agent clean
+    (6m08s), conversation_app 13 pass + artifact_capabilities 7 pass, TDD
+    red→green verified. Index already covers title/kind/summary/affordances
+    (no change needed). Volume still ~888MiB free; reclaim recommendation
+    stands for headroom but no longer blocking.
+    FINDINGS for WP4: (a) records.ts gives format:observable a presentation
+    affordance/section, but the notebook bridge does not serve
+    presentation.changed today — WP4's hosted notebook renderer MUST deliver
+    presentation to its frame to make that true (or trim the record).
+    (b) server-held format:marimo/openui records live in
+    rustyred-thg-server/src/theorem_agent_stream/artifact_capabilities.rs and
+    deliberately lack presentation terms until their surfaces read the
+    environment; marimo gains them after WP4. (c) WP7's worktree was reset
+    mid-task by a VFS hiccup and recovered; review via terminal git status.
+16. WP3 COMPLETE (4 commits 76925de9..c7bda929): Stage fill (inline aspect vs
+    host rectangle), StageCanvas dpr/uniform paint + pause-when-hidden,
+    useStageSize; Dock measured-exclusion placement (stable corner, sheet
+    fallback, wraps not shrinks); AnnotationLayer consumes host exclusions;
+    KeepClear frame-wide. 428 pass in lib/blocks; typecheck baseline; eslint
+    clean on its files. Applied its suggested @theorem/ui record wording
+    (790e8dc2): 15 capability tests pass, prettier clean.
+    FOLLOW-UPS noted: (a) kit ui/presentation.ts restates the wire
+    FramePresentation type (library resolution is ./name only) — a compile-time
+    assignability conformance test would catch drift; (b) a fill stage cannot
+    remove another document's body padding — exemplar must reset margins;
+    (c) observable record presentation claim awaits WP4's notebook bridge.
+17. WP2 COMPLETE (3 commits c6530496..7db6c669): shell WorkspaceSurface publishes
+    the workspace column + --composer-band; hostExclusions() converts
+    [data-runtime-exclusion] rects to frame CSS px (composer + App menu marked);
+    focused artifact IS the workspace (non-modal, full-bleed, no title/status),
+    floating "Show conversation", Ask keeps scene, Escape host policy, covered
+    transcript inert (Thread concealed), new main-answer App opens under existing
+    Follow preference. 50 tests pass touched; broad sweep 1063 pass / 2 fail
+    (both reproduce at 790e8dc2 = pre-existing); typecheck baseline.
+    FORK accepted: scene fills workspace UP TO composer top (composer lives in
+    thread scroll/stacking context; hoisting it out would make it unusable).
+    Composer rect still published as exclusion; contract's extend-behind is
+    optional. WP5 screenshots to confirm full-bleed read.
+    Minor follow-up: HostedArtifact panel surface still renders attention
+    RuntimeStatus in flow above slot (quiet renders nothing, so AP-02 holds).
+18. Dispatched WP4 (host notebook runtimes + stage output + make observable
+    presentation claim true, D7/AP-11) and WP5 (gradient-descent exemplar +
+    real-host e2e AP-01..AP-15, §10) in parallel. WP5 adds AP-11 after WP4 lands.
