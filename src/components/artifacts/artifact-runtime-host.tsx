@@ -62,6 +62,8 @@ export type HostedRenderer = {
    */
   Runtime: FC<{
     runtime: RuntimeRecord
+    /** The revision the runtime runs, as the view that started it showed it. */
+    artifact: TheoremArtifact
     presentation?: RuntimePresentation
   }>
   /**
@@ -704,7 +706,13 @@ function RuntimeEntry({
   runtime: RuntimeRecord
 }) {
   const presentation = useRuntimePresentation(runtime.id)
-  return <entry.Runtime runtime={runtime} presentation={presentation} />
+  return (
+    <entry.Runtime
+      runtime={runtime}
+      artifact={runtime.artifact}
+      presentation={presentation}
+    />
+  )
 }
 
 function FocusedWorkspace({ runtime }: { runtime: RuntimeRecord }) {
@@ -1009,6 +1017,7 @@ export function HostedArtifact({
       surface,
       artifactId,
       documentId,
+      artifact,
       renderer,
       title,
       shared: Boolean(entry?.shared),
@@ -1020,6 +1029,7 @@ export function HostedArtifact({
     surface,
     artifactId,
     documentId,
+    artifact,
     renderer,
     title,
     entry,

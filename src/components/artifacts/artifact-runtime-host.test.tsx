@@ -32,14 +32,19 @@ let startups = 0
 let stops = 0
 /** What each runtime's renderer was last told about where it is shown. */
 const seen = new Map<string, RuntimePresentation | undefined>()
+/** What each runtime's renderer was last told it runs. */
+const ran = new Map<string, TheoremArtifact>()
 function CounterRuntime({
   runtime,
+  artifact,
   presentation,
 }: {
   runtime: RuntimeRecord
+  artifact: TheoremArtifact
   presentation?: RuntimePresentation
 }) {
   seen.set(runtime.id, presentation)
+  ran.set(runtime.id, artifact)
   const [count, setCount] = useState(0)
   useEffect(() => {
     startups++
@@ -166,6 +171,7 @@ afterEach(async () => {
   startups = 0
   stops = 0
   seen.clear()
+  ran.clear()
 })
 
 const frame = () =>
@@ -596,6 +602,31 @@ test('a new main answer takes the workspace only while the person follows the ag
   // It opened once: a scene the person closed stays closed.
   await act(async () => useArtifactRuntimes.getState().restore())
   expect(useArtifactRuntimes.getState().expanded).toBeUndefined()
+})
+
+test('a runtime is told the revision its view attached, and follows the newest one (AP-03)', async () => {
+  const { rerender } = await render(
+    <Shell>
+      <View surface="inline" part={{ partId: 'part-4', documentPosition: 4 }} />
+    </Shell>,
+  )
+  const iframe = await waitFor(frame)
+  const id = iframe.closest<HTMLElement>('[data-slot="artifact-runtime"]')!
+    .dataset.runtimeId!
+  // The renderer draws what it was given: the part's own identity, not the
+  // document's newest revision resolved a second time.
+  await waitFor(() => ran.get(id)?.partId === 'part-4')
+  expect(ran.get(id)?.documentPosition).toBe(4)
+  // A newer revision of the same document keeps the one runtime and tells it
+  // what runs now.
+  await rerender(
+    <Shell>
+      <View surface="inline" part={{ partId: 'part-5', documentPosition: 5 }} />
+    </Shell>,
+  )
+  await waitFor(() => ran.get(id)?.partId === 'part-5')
+  expect(iframe.closest('[data-slot="artifact-runtime"]')?.getAttribute('data-runtime-id')).toBe(id)
+  expect(startups).toBe(1)
 })
 
 test('each surface a view is drawn on has one wire mode (D1)', () => {
