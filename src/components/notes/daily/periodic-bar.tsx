@@ -1,5 +1,6 @@
 // SOURCING: ui/button (the app's buttons), the periodic client (lib/theorem/notes-index/periodic) for which period a title names and the step between periods
 import { Button } from '@/components/ui/button'
+import { DayTasks, OpenTasks } from '../tasks/task-list'
 import { periodOfTitle, stepPeriod } from '@/lib/theorem/notes-index/periodic'
 import type { Period } from '@/lib/theorem/notes-index/periodic'
 
@@ -18,44 +19,54 @@ export function PeriodicBar({
   const here = periodOfTitle(title)
   if (!here) return null
   return (
-    <nav
-      aria-label="Periods"
-      className="mx-[clamp(20px,8cqi,72px)] flex items-center gap-1 pt-2"
-    >
-      <Button
-        variant="ghost"
-        size="xs"
-        onClick={() =>
-          open(here.period, stepPeriod(here.period, here.date, -1))
-        }
+    <>
+      <nav
+        aria-label="Periods"
+        className="mx-[clamp(20px,8cqi,72px)] flex items-center gap-1 pt-2"
       >
-        Previous
-      </Button>
-      <Button
-        variant="ghost"
-        size="xs"
-        onClick={() => open(here.period, stepPeriod(here.period, here.date, 1))}
-      >
-        Next
-      </Button>
+        <Button
+          variant="ghost"
+          size="xs"
+          onClick={() =>
+            open(here.period, stepPeriod(here.period, here.date, -1))
+          }
+        >
+          Previous
+        </Button>
+        <Button
+          variant="ghost"
+          size="xs"
+          onClick={() =>
+            open(here.period, stepPeriod(here.period, here.date, 1))
+          }
+        >
+          Next
+        </Button>
+        {here.period === 'day' && (
+          <>
+            <Button
+              variant="ghost"
+              size="xs"
+              onClick={() => open('week', here.date)}
+            >
+              Week
+            </Button>
+            <Button
+              variant="ghost"
+              size="xs"
+              onClick={() => open('month', here.date)}
+            >
+              Month
+            </Button>
+          </>
+        )}
+      </nav>
       {here.period === 'day' && (
-        <>
-          <Button
-            variant="ghost"
-            size="xs"
-            onClick={() => open('week', here.date)}
-          >
-            Week
-          </Button>
-          <Button
-            variant="ghost"
-            size="xs"
-            onClick={() => open('month', here.date)}
-          >
-            Month
-          </Button>
-        </>
+        <div className="mx-[clamp(20px,8cqi,72px)] pt-2">
+          <DayTasks date={here.date} />
+          <OpenTasks />
+        </div>
       )}
-    </nav>
+    </>
   )
 }

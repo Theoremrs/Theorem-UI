@@ -6,6 +6,11 @@ import { recordItemId } from '@/components/records/model'
 import type { ObjectType } from '@/components/records/contract'
 import { useAskTheorem } from '@/components/index/navigation'
 import { useNewNote } from '@/lib/theorem/note-library'
+import {
+  defaultTemplateOf,
+  openedRef,
+  useApplyTemplate,
+} from '@/lib/theorem/notes-index/templates'
 import type { ObjectClass } from '@/lib/objects/classes'
 import type { ObjectEntry, ObjectRef } from '@/lib/objects/library'
 import { useNotesWorkspace } from '@/components/notes/notes-workspace-state'
@@ -55,9 +60,22 @@ export function useNewObject(cls: ObjectClass | undefined) {
   const create = useCreateRecord(cls?.type ?? PLACEHOLDER)
   const open = useOpenObject()
   const ask = useAskTheorem()
+  const template = useApplyTemplate()
   const make = useCallback(
     (name?: string, values?: Record<string, unknown>) => {
       if (!cls) return
+      // A class with a default template starts every new object from it.
+      const preset = defaultTemplateOf(cls.type)
+      if (preset)
+        return template.mutate(
+          {
+            templateId: preset,
+            className: cls.type.name_singular,
+            title: name || `Untitled ${cls.label.toLowerCase()}`,
+            values,
+          },
+          { onSuccess: (made) => open(openedRef(cls.type, made)) },
+        )
       if (cls.native === 'page')
         return newNote.mutate(undefined, {
           onSuccess: (note) => open(note.documentId),
@@ -78,11 +96,11 @@ export function useNewObject(cls: ObjectClass | undefined) {
         },
       )
     },
-    [cls, newNote, create, open, ask],
+    [cls, newNote, create, open, ask, template],
   )
   return {
     make,
-    isPending: newNote.isPending || create.isPending,
-    error: newNote.error ?? create.error,
+    isPending: newNote.isPending || create.isPending || template.isPending,
+    error: newNote.error ?? create.error ?? template.error,
   }
 }

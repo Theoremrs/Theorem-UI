@@ -1,4 +1,4 @@
-// SOURCING: the notes shelf's Style (notes/page-style) for the page's width and text size; after Craft web's document page (Mobbin fe902442-73f0-4633-bbd6-84b521fe9b9d, f19df619-ca6e-4757-8866-fabe606c16a3: a centred page card on the canvas, a large title, the body under it) drawn from the record's class: the register's field specs decide every row, so one page serves any class, a person's own included; RecordProperties (object-inspector) for the field rows, useRecord and useUpdateRecord (records/queries) for the record itself; MarkdownBlocks (Milkdown Crepe, as a note's page writes) for the page body, with @tanstack/react-pacer's useDebouncer for its saves (as the repo debounces elsewhere), held in the type's body field (the theorem.notes presentation names it), declared through useDeclareObjectType on the first words when the type has none
+// SOURCING: NoteEditor over useNote for a record's `document` field (the page body of a note, merged as a note is), the tasks lane's TaskDetails, ReminderControl and ContextTasks; the notes shelf's Style (notes/page-style) for the page's width and text size; after Craft web's document page (Mobbin fe902442-73f0-4633-bbd6-84b521fe9b9d, f19df619-ca6e-4757-8866-fabe606c16a3: a centred page card on the canvas, a large title, the body under it) drawn from the record's class: the register's field specs decide every row, so one page serves any class, a person's own included; RecordProperties (object-inspector) for the field rows, useRecord and useUpdateRecord (records/queries) for the record itself; MarkdownBlocks (Milkdown Crepe, as a note's page writes) for the page body, with @tanstack/react-pacer's useDebouncer for its saves (as the repo debounces elsewhere), held in the type's body field (the theorem.notes presentation names it), declared through useDeclareObjectType on the first words when the type has none
 import { useDebouncer } from '@tanstack/react-pacer'
 import { lazy, Suspense, useRef, useState } from 'react'
 import type { FieldSpec, ObjectType } from '@/components/records/contract'
@@ -20,7 +20,12 @@ import {
 import { fieldKeyFor, withField } from '@/components/records/schema-edit'
 import { usePageStyle, usePageStyles } from '@/components/notes/page-style'
 import { Textarea } from '@/components/ui/textarea'
+import { ContextTasks } from '@/components/notes/tasks/task-list'
+import { TaskDetails } from '@/components/notes/tasks/task-details'
+import { ReminderControl, remindable } from '@/components/notes/tasks/reminders'
 import { describeError } from '@/lib/theorem/client'
+import { useNote } from '@/lib/theorem/notes'
+import { isTaskType } from '@/lib/theorem/notes-index/tasks'
 import {
   objectClass,
   notesExtension,
@@ -35,6 +40,7 @@ import { openPane } from './object-actions'
 import { ObjectActions } from './object-operations'
 import { operationsOf } from '@/lib/objects/operations'
 import {
+  isDocumentField,
   ObjectInspector,
   RecordProperties,
   useInspector,
@@ -44,6 +50,14 @@ import {
 const MarkdownBlocks = lazy(() =>
   import('@/components/notes/note-editor').then((m) => ({
     default: m.MarkdownBlocks,
+  })),
+)
+
+// Record bodies are documents (NP-MODEL-02): a field of kind `document` holds
+// a Documents v2 document id, and the page edits that document as a note.
+const NoteEditor = lazy(() =>
+  import('@/components/notes/note-editor').then((m) => ({
+    default: m.NoteEditor,
   })),
 )
 
@@ -107,6 +121,11 @@ export function ObjectPage({
   const width =
     chosenWidth ?? (notesExtension(type).layout === 'wide' ? 'wide' : 'prose')
   const page = pageFieldOf(type)
+  const documentField = type.fields.find(isDocumentField)
+  const documentId = documentField
+    ? String(entry.record.values[documentField.key] ?? '')
+    : ''
+  const reminders = remindable(type.fields, entry.record)
 
   return (
     <div className="flex h-full min-h-0">
@@ -153,7 +172,7 @@ export function ObjectPage({
           )}
           <PropertiesSection
             type={type}
-            fields={fields.filter((f) => !isBody(f))}
+            fields={fields.filter((f) => !isBody(f) && !isDocumentField(f))}
             values={entry.record.values}
           >
             {(shown) => (
@@ -164,6 +183,20 @@ export function ObjectPage({
               />
             )}
           </PropertiesSection>
+          {isTaskType(type) && <TaskDetails type={type} row={entry.record} />}
+          {reminders.length > 0 && (
+            <section aria-label="Reminders" className="flex flex-col gap-1.5">
+              {reminders.map((f) => (
+                <ReminderControl
+                  key={f.key}
+                  objectId={entry.record.id}
+                  field={f.key}
+                  label={f.label}
+                  value={entry.record.values[f.key]}
+                />
+              ))}
+            </section>
+          )}
           {operationsOf(type).length > 0 && (
             <section className="flex flex-col gap-1.5">
               <h2 className="text-sm font-medium text-ink-muted">Actions</h2>
@@ -171,13 +204,24 @@ export function ObjectPage({
             </section>
           )}
           {type.name_singular === 'query' && <QueryPanel entry={entry} />}
-          <PageBody
-            key={page?.key ?? 'page'}
-            entry={entry}
-            type={type}
-            field={page}
-            toolsKey={toolsKey}
-          />
+          {documentId ? (
+            <DocumentBody
+              key={documentId}
+              documentId={documentId}
+              toolsKey={toolsKey}
+            />
+          ) : (
+            <PageBody
+              key={page?.key ?? 'page'}
+              entry={entry}
+              type={type}
+              field={page}
+              toolsKey={toolsKey}
+            />
+          )}
+          {!isTaskType(type) && !type.system && (
+            <ContextTasks recordId={entry.record.id} />
+          )}
           {fields
             .filter((f) => isBody(f) && f !== page)
             .map((field) => (
@@ -361,6 +405,35 @@ function PageBody({
           {describeError(error)}
         </p>
       )}
+    </section>
+  )
+}
+
+/** A record's body: its document, edited with the editor a note's page uses. */
+function DocumentBody({
+  documentId,
+  toolsKey,
+}: {
+  documentId: string
+  toolsKey?: string
+}) {
+  const note = useNote(documentId)
+  if (note.isPending) return <div className="min-h-40" aria-busy="true" />
+  if (note.isError)
+    return (
+      <p role="alert" className="text-sm wrap-anywhere text-error-ink">
+        {describeError(note.error, 'document')}
+      </p>
+    )
+  return (
+    <section aria-label="Page" className="flex flex-col">
+      <Suspense fallback={<div className="min-h-40" />}>
+        <NoteEditor
+          note={note.data}
+          toolsKey={toolsKey}
+          className="note-page record-page"
+        />
+      </Suspense>
     </section>
   )
 }
