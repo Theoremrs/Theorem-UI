@@ -262,8 +262,14 @@
       "id": "SDK-009",
       "area": "Application SDK",
       "specification": "SPEC-THEOREM-APPLICATION-SDK-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "blocked",
+      "evidence": [
+        {
+          "implementation_revision": "none",
+          "blocker": "Rataflow absent from Cargo/package manifests; graph domain owner lives in unattachable backend repo.",
+          "observed_result": "Not run. No local substitute was built, because it would invent a second owner or fake a host."
+        }
+      ],
       "exercise": "Delete/connect through Rataflow while a concurrent domain edit changes the revision.",
       "expected": "Domain owner decides; widget projection reconciles without losing unrelated view state.",
       "evidence_required": [
@@ -319,8 +325,14 @@
       "id": "SDK-012",
       "area": "Application SDK",
       "specification": "SPEC-THEOREM-APPLICATION-SDK-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "blocked",
+      "evidence": [
+        {
+          "implementation_revision": "none",
+          "blocker": "Effect libraries not in repo; adding them would invent a second effect catalog.",
+          "observed_result": "Not run. No local substitute was built, because it would invent a second owner or fake a host."
+        }
+      ],
       "exercise": "Import a native-only effect/library into the browser profile.",
       "expected": "Declared supported fallback when available; otherwise explicit unavailability with editable source and stored results preserved. No unsupported feature claim.",
       "evidence_required": [
@@ -552,8 +564,14 @@
       "id": "SDK-021",
       "area": "Application SDK",
       "specification": "SPEC-THEOREM-APPLICATION-SDK-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "blocked",
+      "evidence": [
+        {
+          "implementation_revision": "none",
+          "blocker": "Compatible behavior host not present in repo.",
+          "observed_result": "Not run. No local substitute was built, because it would invent a second owner or fake a host."
+        }
+      ],
       "exercise": "Author and retain a new expressive form using the compatible behavior host.",
       "expected": "Loaded through existing versioned path; no added product emotion enum.",
       "evidence_required": [
@@ -612,8 +630,14 @@
       "id": "SDK-025",
       "area": "Application SDK",
       "specification": "SPEC-THEOREM-APPLICATION-SDK-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "blocked",
+      "evidence": [
+        {
+          "implementation_revision": "none",
+          "blocker": "Needs host export owner; backend unavailable.",
+          "observed_result": "Not run. No local substitute was built, because it would invent a second owner or fake a host."
+        }
+      ],
       "exercise": "Export/import to a clean compatible host.",
       "expected": "Exact permitted source/state/result references preserved; missing bindings reported; no secrets bundled.",
       "evidence_required": [
@@ -627,8 +651,14 @@
       "id": "SDK-026",
       "area": "Application SDK",
       "specification": "SPEC-THEOREM-APPLICATION-SDK-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "blocked",
+      "evidence": [
+        {
+          "implementation_revision": "none",
+          "blocker": "Storage profiles live in backend.",
+          "observed_result": "Not run. No local substitute was built, because it would invent a second owner or fake a host."
+        }
+      ],
       "exercise": "Switch a storage profile missing compare-and-set or snapshot support.",
       "expected": "Explicit migration/compatibility decision; semantics never silently weakened.",
       "evidence_required": [
@@ -672,8 +702,14 @@
       "id": "SDK-029",
       "area": "Application SDK",
       "specification": "SPEC-THEOREM-APPLICATION-SDK-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "blocked",
+      "evidence": [
+        {
+          "implementation_revision": "none",
+          "blocker": "Application build owner absent.",
+          "observed_result": "Not run. No local substitute was built, because it would invent a second owner or fake a host."
+        }
+      ],
       "exercise": "Reload a failed application build.",
       "expected": "Last good build labeled correctly; source editable; no duplicate job or submitted input.",
       "evidence_required": [
@@ -687,8 +723,14 @@
       "id": "SDK-030",
       "area": "Application SDK",
       "specification": "SPEC-THEOREM-APPLICATION-SDK-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "blocked",
+      "evidence": [
+        {
+          "implementation_revision": "none",
+          "blocker": "Measurements require browser/live host; can only add gate placeholders.",
+          "observed_result": "Not run. No local substitute was built, because it would invent a second owner or fake a host."
+        }
+      ],
       "exercise": "Run input, graph, search and idle-load fixtures.",
       "expected": "Recorded measurements meet the chosen budgets or produce an explicit unresolved gate.",
       "evidence_required": [
@@ -702,8 +744,14 @@
       "id": "SDK-031",
       "area": "Application SDK",
       "specification": "SPEC-THEOREM-APPLICATION-SDK-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "blocked",
+      "evidence": [
+        {
+          "implementation_revision": "none",
+          "blocker": "No live host or browser terminal.",
+          "observed_result": "Not run. No local substitute was built, because it would invent a second owner or fake a host."
+        }
+      ],
       "exercise": "Open the Nu profile in the browser terminal, then use a Bash profile and reconnect both sessions.",
       "expected": "Existing process/session owners preserve interpreter, input, resize and lifetime; host login configuration is unchanged; no browser-WASM claim.",
       "evidence_required": [
@@ -901,8 +949,14 @@
       "id": "SDK-039",
       "area": "Application SDK",
       "specification": "SPEC-THEOREM-APPLICATION-SDK-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "blocked",
+      "evidence": [
+        {
+          "implementation_revision": "none",
+          "blocker": "no_execution_context; schema theorem.nu-application/0 unregistered.",
+          "observed_result": "Not run. No local substitute was built, because it would invent a second owner or fake a host."
+        }
+      ],
       "exercise": "Run identical pinned Nu source under a managed profile while changing ambient user startup files and aliases.",
       "expected": "Managed imports, resolution, cwd and configuration remain declared and reproducible; interactive user customization is unaffected.",
       "evidence_required": [
@@ -917,8 +971,14 @@
       "id": "SDK-040",
       "area": "Application SDK",
       "specification": "SPEC-THEOREM-APPLICATION-SDK-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "blocked",
+      "evidence": [
+        {
+          "implementation_revision": "none",
+          "blocker": "no_execution_context.",
+          "observed_result": "Not run. No local substitute was built, because it would invent a second owner or fake a host."
+        }
+      ],
       "exercise": "Mix typed results, raw external stdout/stderr, logs and serialization failure in managed Nu execution.",
       "expected": "Machine results use the declared protocol; logs are separate; external text is parsed only explicitly; size/conversion errors stay visible.",
       "evidence_required": [
@@ -933,8 +993,14 @@
       "id": "SDK-041",
       "area": "Application SDK",
       "specification": "SPEC-THEOREM-APPLICATION-SDK-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "blocked",
+      "evidence": [
+        {
+          "implementation_revision": "none",
+          "blocker": "no_execution_context.",
+          "observed_result": "Not run. No local substitute was built, because it would invent a second owner or fake a host."
+        }
+      ],
       "exercise": "Fail commands at the beginning, middle and end of a pipeline after one owner mutation, then cancel or retry.",
       "expected": "Pinned-version exit behavior is recorded; partial effects retain receipts; no rollback claim or blind whole-script redispatch after uncertainty.",
       "evidence_required": [
@@ -949,8 +1015,14 @@
       "id": "SDK-042",
       "area": "Application SDK",
       "specification": "SPEC-THEOREM-APPLICATION-SDK-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "blocked",
+      "evidence": [
+        {
+          "implementation_revision": "none",
+          "blocker": "no_execution_context.",
+          "observed_result": "Not run. No local substitute was built, because it would invent a second owner or fake a host."
+        }
+      ],
       "exercise": "Exceed advertised runtime/output/child-process limits and attempt filesystem/network access outside the managed profile.",
       "expected": "Existing execution owner enforces the actual boundary or the profile is unavailable; a normal shell is never labeled capability-only.",
       "evidence_required": [
@@ -2702,8 +2774,14 @@
       "id": "SIM-019",
       "area": "Simulation Studio",
       "specification": "SPEC-THEOREM-SIMULATION-STUDIO-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "blocked",
+      "evidence": [
+        {
+          "implementation_revision": "none",
+          "blocker": "The procedural engine's result schema (parameter evidence, confidence, prior contributions, conflicts, fidelity ladder) lives in the procedural-engine handoff/backend and is not in either repo here. Inventing the schema in the frontend would create a parallel provenance model, which the spec forbids (s2).",
+          "observed_result": "Not run. No local substitute was built, because it would invent a second owner or fake a host."
+        }
+      ],
       "exercise": "Open a procedural result",
       "expected": "parameter evidence, confidence, prior contributions, conflicts, and fidelity obligations remain inspectable.",
       "evidence_required": [
@@ -3245,8 +3323,14 @@
       "id": "SIM-040",
       "area": "Simulation Studio",
       "specification": "SPEC-THEOREM-SIMULATION-STUDIO-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "blocked",
+      "evidence": [
+        {
+          "implementation_revision": "none",
+          "blocker": "Needs the SDK interaction/arbitration policy and an owner that fences writes by controlled branch; neither exists in this repo (grep finds no input-arbitration module) and a Studio-local fence would be a second policy. A pure fence model can be added only after the SDK policy is available.",
+          "observed_result": "Not run. No local substitute was built, because it would invent a second owner or fake a host."
+        }
+      ],
       "exercise": "The user interrupts the same controlled branch",
       "expected": "subsequent conflicting writes are fenced; unrelated agents/runs continue, and committed effects remain truthfully represented.",
       "evidence_required": [
