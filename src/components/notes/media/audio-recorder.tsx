@@ -5,8 +5,19 @@ import { createMediaObject } from '@/lib/theorem/notes-index/media'
 import type { MediaObject } from '@/lib/theorem/notes-index/media'
 import { invalidateNotesIndex } from '@/lib/theorem/notes-index/links'
 
-/** The containers MediaRecorder writes, in the order this app would rather have them. */
-const TYPES = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg']
+/**
+ * The containers MediaRecorder writes, in the order this app would rather have
+ * them: the ones a catalog model can transcribe first (AAC in MP4 in Chrome and
+ * Safari, Ogg Opus in Firefox); WebM, which the chat API does not take, last.
+ */
+const TYPES = [
+  'audio/mp4;codecs=mp4a.40.2',
+  'audio/mp4',
+  'audio/ogg;codecs=opus',
+  'audio/ogg',
+  'audio/webm;codecs=opus',
+  'audio/webm',
+]
 
 const recordingName = (type: string, at: Date) =>
   `Recording ${at.toISOString().slice(0, 16).replace('T', ' ').replace(':', '.')}.${type.includes('mp4') ? 'm4a' : type.includes('ogg') ? 'ogg' : 'webm'}`

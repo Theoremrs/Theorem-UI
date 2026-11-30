@@ -19,15 +19,20 @@ let restore = () => {}
 beforeAll(() => {
   page.setURL('http://localhost:3000/')
   window.fetch = fixtureFetch(createFixtureServer())
+  // Chrome's recorder: AAC in MP4 and WebM Opus, no Ogg.
   class FakeRecorder {
-    mimeType = 'audio/webm'
+    mimeType: string
     stream = { getTracks: () => [{ stop() {} }] }
     ondataavailable?: (event: { data: Blob }) => void
     onstop?: () => void
-    static isTypeSupported = () => true
+    static isTypeSupported = (type: string) =>
+      type.startsWith('audio/mp4') || type.startsWith('audio/webm')
+    constructor(_stream: unknown, options: { mimeType?: string } = {}) {
+      this.mimeType = options.mimeType ?? 'audio/webm'
+    }
     start() {}
     stop() {
-      this.ondataavailable?.({ data: new Blob(['x'], { type: 'audio/webm' }) })
+      this.ondataavailable?.({ data: new Blob(['x'], { type: this.mimeType }) })
       this.onstop?.()
     }
   }
@@ -50,15 +55,16 @@ afterEach(async () => {
 })
 
 test('NP-MEDIA-05: Record audio is a Notes command whose dialog records and uploads an Audio object', async () => {
-  const uploads: string[] = []
+  const uploads: Array<{ name: string; type: string }> = []
   restore = installFakeTheorem({
     'GET /api/chat/v1/bootstrap': () => ({ csrfToken: 'csrf', tenantId: 't' }),
     'POST /api/media/v1/objects': async (_, request) => {
-      uploads.push(((await request.formData()).get('file') as File).name)
+      const file = (await request.formData()).get('file') as File
+      uploads.push({ name: file.name, type: file.type })
       return {
         object_id: 'aud_1',
-        class: 'Audio',
-        embed: '![[Audio/Recording.webm]]',
+        class: 'audio',
+        embed: '![[Audio/Recording.m4a]]',
       }
     },
   })
@@ -80,7 +86,9 @@ test('NP-MEDIA-05: Record audio is a Notes command whose dialog records and uplo
     ),
   )
   await waitFor(() => uploads.length === 1)
-  expect(uploads[0]).toMatch(/^Recording .*\.webm$/)
+  // The container a catalog model can transcribe, not WebM.
+  expect(uploads[0]!.name).toMatch(/^Recording .*\.m4a$/)
+  expect(uploads[0]!.type).toBe('audio/mp4;codecs=mp4a.40.2')
   // The dialog closes once the object is made.
   await waitFor(() => !useRecordAudio.getState().open)
 }, 30_000)
