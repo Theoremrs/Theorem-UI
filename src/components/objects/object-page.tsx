@@ -28,6 +28,7 @@ import {
 } from '@/lib/objects/classes'
 import type { ObjectEntry } from '@/lib/objects/library'
 import { cn } from '@/lib/utils'
+import { QueryPanel } from '@/components/notes/queries/query-page'
 import { ClassIcon } from './class-icon'
 import { PropertiesSection } from './views/page-properties'
 import { openPane } from './object-actions'
@@ -169,6 +170,7 @@ export function ObjectPage({
               <ObjectActions entry={entry} className="-mx-2 max-w-md" />
             </section>
           )}
+          {type.name_singular === 'query' && <QueryPanel entry={entry} />}
           <PageBody
             key={page?.key ?? 'page'}
             entry={entry}
