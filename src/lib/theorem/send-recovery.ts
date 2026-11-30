@@ -13,6 +13,18 @@ const MODEL_SETUP_FAILURES = new Set([
   'chat_model_unknown',
 ])
 /**
+ * Answers that say a call's effect may have happened and its owner has not said
+ * whether it did. Such a send is neither refused nor done: only the owner's
+ * reconciliation, asked under the original key, can settle it, and a replacement
+ * under a new key would apply the effect a second time.
+ */
+const OUTCOME_UNRESOLVED = new Set([
+  'invocation_effect_unknown',
+  'invocation_outcome_unknown',
+  'invocation_owner_changed',
+  'gateway_invocation_outcome_unknown',
+])
+/**
  * Answered before Theorem looks at the send, or a request to try later: these
  * say nothing about the send itself.
  */
@@ -117,6 +129,16 @@ export function modelCannotStart(
   )
 }
 
+/**
+ * Whether the answer leaves the send's effect unresolved. Theorem words a run's
+ * failure as `cause: detail`, so the cause may arrive as the detail's prefix.
+ */
+function outcomeUnresolved(answer: Answer | undefined) {
+  return [answer?.code, answer?.detail?.split(':', 1)[0]].some(
+    (name) => name !== undefined && OUTCOME_UNRESOLVED.has(name),
+  )
+}
+
 /** A model problem that would recur if this turn were replayed unchanged. */
 export function isModelSetupFailure(problem: { code?: unknown; detail?: unknown } | undefined) {
   return (typeof problem?.code === 'string' && MODEL_SETUP_FAILURES.has(problem.code)) ||
@@ -125,8 +147,9 @@ export function isModelSetupFailure(problem: { code?: unknown; detail?: unknown 
 
 /**
  * Whether Theorem's answer settles a send, so it is not replayed. Unknown outcomes
- * stay replayable. A first send's refusal cannot have gone in; a replay's can only
- * be taken from Theorem itself, as a proxy's 404 knows nothing of the send.
+ * stay replayable, under the key they were first sent with. A first send's refusal
+ * cannot have gone in; a replay's can only be taken from Theorem itself, as a
+ * proxy's 404 knows nothing of the send.
  */
 function settles(
   response: Response,
@@ -134,6 +157,7 @@ function settles(
   replay: boolean,
 ) {
   if (response.ok) return typeof answer?.run?.runId === 'string'
+  if (outcomeUnresolved(answer)) return false
   if (isModelSetupFailure(answer)) return true
   if (response.status < 400 || response.status >= 500) return false
   if (answer?.code === 'chat_run_start_pending') return false
@@ -182,11 +206,15 @@ export function createSendRecovery(
     const body = await request.clone().text()
     const payload = JSON.parse(body) as TurnPayload
     if ('role' in payload) return transport(request)
+    // A send with no key has no identity to replay under, and a replay would be a
+    // new invocation: leave it unsaved rather than let recovery invent one.
+    const key = request.headers.get('Idempotency-Key')
+    if (!key) return transport(request)
     const threadId = decodeURIComponent(match[1])
     const owner = owners.get(request.headers.get('X-CSRF-Token') ?? '')
     const pending = {
       body,
-      key: request.headers.get('Idempotency-Key') ?? '',
+      key,
       revision: request.headers.get('If-Match') ?? '',
       owner,
     }

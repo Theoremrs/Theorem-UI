@@ -547,3 +547,175 @@ test('two refused texts held for one thread are both kept', () => {
 
   expect(recovery.takeRefused('thread-1')).toBe('First\n\nSecond')
 })
+
+const TURNS = 'https://example.test/api/chat/v1/threads/thread-1/messages'
+
+const turn = (headers: Record<string, string>, text = 'Hello') => ({
+  method: 'POST',
+  headers,
+  body: JSON.stringify({ text, branchId: 'branch-1' }),
+})
+
+/**
+ * A stand-in for Theorem's keyed chat endpoint, named as one. The first request under
+ * a key commits and answers with a run; every later request under that key answers
+ * with that same run and commits nothing. `loseNextResponse` kills an answer after its
+ * commit, as a connection that dies mid-response does.
+ */
+function fixtureKeyedChat() {
+  const runs = new Map<string, string>()
+  const seen: Request[] = []
+  let lose = false
+  const transport = Object.assign(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init)
+      seen.push(request.clone())
+      const key = request.headers.get('Idempotency-Key') ?? ''
+      if (!runs.has(key)) runs.set(key, `run-${runs.size + 1}`)
+      if (lose) {
+        lose = false
+        throw new TypeError('Network connection lost')
+      }
+      return Response.json({ run: { runId: runs.get(key) } }, { status: 201 })
+    },
+    { preconnect: fetch.preconnect },
+  )
+  return {
+    transport,
+    seen,
+    runs,
+    loseNextResponse: () => {
+      lose = true
+    },
+  }
+}
+
+test('a response lost after the commit is replayed under its original key and commits once', async () => {
+  const storage = storageFixture()
+  const server = fixtureKeyedChat()
+  const recovery = createSendRecovery(storage, server.transport)
+  server.loseNextResponse()
+
+  await expect(sendHello(recovery)).rejects.toThrow('Network connection lost')
+  expect(server.runs.size).toBe(1)
+  expect(recovery.pendingKey('thread-1')).toBe('stable-key')
+
+  // Reconnect: a fresh recovery over the same storage, in a session with a new CSRF
+  // token. The saved key, body and precondition are all that carries over.
+  const reconnected = createSendRecovery(storage, server.transport)
+  expect(reconnected.pendingKey('thread-1')).toBe('stable-key')
+  expect(
+    await reconnected.resume('thread-1', 'https://example.test', 'fresh-csrf'),
+  ).toBe('run-1')
+  expect(server.runs.size).toBe(1)
+  expect(server.seen.map((r) => r.headers.get('Idempotency-Key'))).toEqual([
+    'stable-key',
+    'stable-key',
+  ])
+  expect(await server.seen[1]!.text()).toBe(await server.seen[0]!.text())
+  expect(server.seen[1]!.headers.get('If-Match')).toBe('1')
+  expect(server.seen[1]!.headers.get('X-CSRF-Token')).toBe('fresh-csrf')
+  expect(reconnected.has('thread-1')).toBe(false)
+
+  // Positive control: the fixture does count commits. A send under another key is a
+  // second one.
+  await reconnected.fetch(
+    TURNS,
+    turn({ 'Idempotency-Key': 'next-key', 'If-Match': '2' }, 'Again'),
+  )
+  expect(server.runs.size).toBe(2)
+})
+
+test('a send under a new key is refused while the first send is unresolved', async () => {
+  const server = fixtureKeyedChat()
+  const recovery = createSendRecovery(storageFixture(), server.transport)
+  server.loseNextResponse()
+  await expect(sendHello(recovery)).rejects.toThrow('Network connection lost')
+  const sendUnder = (key: string) =>
+    recovery.fetch(TURNS, turn({ 'Idempotency-Key': key, 'If-Match': '1' }))
+
+  await expect(sendUnder('replacement-key')).rejects.toThrow(
+    'awaiting recovery',
+  )
+  expect(server.seen).toHaveLength(1)
+  expect(recovery.pendingKey('thread-1')).toBe('stable-key')
+
+  // Positive control: the same send under the same key is let through, and the
+  // endpoint answers it with the run it already holds.
+  expect((await sendUnder('stable-key')).status).toBe(201)
+  expect(server.seen).toHaveLength(2)
+  expect(server.runs.size).toBe(1)
+})
+
+test('a send without an idempotency key is not saved, so no replay can invent one', async () => {
+  const storage = storageFixture()
+  const server = fixtureKeyedChat()
+  const recovery = createSendRecovery(storage, server.transport)
+  server.loseNextResponse()
+
+  await expect(
+    recovery.fetch(TURNS, turn({ 'If-Match': '1' })),
+  ).rejects.toThrow('Network connection lost')
+  expect(recovery.has('thread-1')).toBe(false)
+  expect(storage.values.size).toBe(0)
+  expect(
+    await recovery.resume('thread-1', 'https://example.test', 'csrf'),
+  ).toBeUndefined()
+
+  // Positive control: the same loss, with a key, is saved.
+  server.loseNextResponse()
+  await expect(sendHello(recovery)).rejects.toThrow('Network connection lost')
+  expect(recovery.pendingKey('thread-1')).toBe('stable-key')
+})
+
+/** Answers that say a call's effect may have happened and its owner has not said. */
+const unresolved: Array<[number, string]> = [
+  [409, 'invocation_effect_unknown'],
+  [422, 'invocation_outcome_unknown'],
+  [409, 'gateway_invocation_outcome_unknown'],
+  [409, 'invocation_owner_changed'],
+]
+
+test.each(unresolved)(
+  'a replay answered %i %s keeps its key until the owner says',
+  async (status, code) => {
+    const recovery = await savedSend(() => Response.json({ code }, { status }))
+
+    const error = await replayed(recovery)
+
+    expect(error).toBeInstanceOf(TheoremError)
+    expect(error).not.toBeInstanceOf(RefusedSend)
+    expect(recovery.pendingKey('thread-1')).toBe('stable-key')
+  },
+)
+
+test.each(unresolved)(
+  'a first send answered %i %s stays saved under its key',
+  async (status, code) => {
+    const recovery = createSendRecovery(
+      storageFixture(),
+      Object.assign(async () => Response.json({ code }, { status }), {
+        preconnect: fetch.preconnect,
+      }),
+    )
+
+    await sendHello(recovery)
+
+    expect(recovery.pendingKey('thread-1')).toBe('stable-key')
+  },
+)
+
+test('a first send refused for a settled reason leaves nothing saved', async () => {
+  const recovery = createSendRecovery(
+    storageFixture(),
+    Object.assign(
+      async () =>
+        Response.json({ code: 'chat_revision_conflict' }, { status: 409 }),
+      { preconnect: fetch.preconnect },
+    ),
+  )
+
+  await sendHello(recovery)
+
+  expect(recovery.has('thread-1')).toBe(false)
+})
