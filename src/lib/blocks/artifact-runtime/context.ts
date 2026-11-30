@@ -10,13 +10,17 @@ import { canonicalJson, digestOf, isDigest } from './digest'
 import {
   ambiguous,
   bridged,
+  isPinnedLocation,
   locationSource,
   nothingElse,
   readObservationRef,
   readReferenceLocation,
+  readReferenceResource,
   readSourceRef,
+  resourceIdentity,
   revisionMetadataAgrees,
   revisionOf,
+  revisionsAgree,
   sameObservation,
   sourceLocation,
   unrepresentable,
@@ -37,6 +41,7 @@ import type {
   IntegerText,
   ObservationRef,
   ReferenceLocation,
+  ReferenceResource,
   Reproducibility,
   ResultSemantics,
   RunRef,
@@ -112,6 +117,16 @@ export interface ResultRef {
    * it had before this member existed.
    */
   semantics?: ResultSemantics
+  /**
+   * Everything the result's meaning rests on, by category: sources, schemas,
+   * mappings, rules, algebras, annotation projections, operations, model or
+   * preprocessing choices, native engines and numerical conventions, and
+   * whether that list is complete (IMP-COR-016). Held in canonical order and
+   * part of what the id digests, so a result cannot drop a dependency, or
+   * claim to have recorded all of them, under its old id. A result without
+   * this member recorded nothing: a correction to anything expands to it.
+   */
+  dependencies?: SemanticDependencySet
 }
 
 /** What a question, feedback or evaluation is about. */
@@ -202,6 +217,8 @@ export async function resultRef(
     schema: ARTIFACT_RUNTIME_SCHEMA,
     reproducibility,
   }) satisfies Omit<ResultRef, 'id'>
+  if (body.dependencies !== undefined)
+    body.dependencies = await canonicalDependencies(body.dependencies)
   return { ...body, id: await digestOf(body) }
 }
 
@@ -425,6 +442,8 @@ export function readResultRef(value: unknown): ResultRef | undefined {
   if (provenance.kind === 'captured' && ref.reproducibility !== 'unknown')
     return undefined
   if (ref.semantics !== undefined && !readResultSemantics(ref.semantics))
+    return undefined
+  if (ref.dependencies !== undefined && dependencyProblem(ref.dependencies) !== undefined)
     return undefined
   return ref as unknown as ResultRef
 }
@@ -679,3 +698,443 @@ export function locationSubject(location: ReferenceLocation): Bridged<SubjectPoi
     return unrepresentable(family, 'the location carries a member a moment cannot hold')
   return bridged({ kind: 'moment', observation })
 }
+
+// ── What a derived result rests on (IMP-COR-016) ────────────────────────────
+//
+// The browser's half of the dependency ledger in the Rust crate
+// theorem-resource-references (`dependency_identity`). The same wire form is
+// pinned by one shared vector in both test suites. The ledger names what a
+// correction reached; this half keeps what a result rests on, reads the
+// ledger's records, and says what they claim.
+
+/** What a derived thing's meaning can rest on, in the order the ledger sorts categories. */
+export const DEPENDENCY_CATEGORIES = [
+  'source',
+  'schema',
+  'mapping',
+  'rule',
+  'algebra',
+  'annotation_projection',
+  'operation',
+  'model_preprocessing',
+  'native_engine',
+  'convention',
+] as const
+export type DependencyCategory = (typeof DEPENDENCY_CATEGORIES)[number]
+
+/** The set member that lists each category's references. A convention is a name and a value instead. */
+const DEPENDENCY_LISTS = {
+  source: 'sourceRefs',
+  schema: 'schemaRefs',
+  mapping: 'mappingRefs',
+  rule: 'ruleRefs',
+  algebra: 'algebraRefs',
+  annotation_projection: 'annotationProjectionRefs',
+  operation: 'operationRefs',
+  model_preprocessing: 'modelPreprocessingRefs',
+  native_engine: 'nativeEngineRefs',
+} as const satisfies Record<Exclude<DependencyCategory, 'convention'>, string>
+type DependencyList = (typeof DEPENDENCY_LISTS)[keyof typeof DEPENDENCY_LISTS]
+const LIST_MEMBERS = Object.values(DEPENDENCY_LISTS)
+
+const isCategory = (value: unknown): value is DependencyCategory =>
+  (DEPENDENCY_CATEGORIES as ReadonlyArray<unknown>).includes(value)
+
+/** Whether a set recorded everything it rests on. */
+export type DependencyCompleteness =
+  | { kind: 'complete' }
+  /** The listed categories may be missing entries: nothing in them can be claimed unaffected. */
+  | { kind: 'conservative'; unrecorded: Array<DependencyCategory> }
+
+/**
+ * What one derived thing rests on, as the ledger writes it. Every list is
+ * present; `conventions` maps a runtime or numerical convention (float
+ * width, rounding mode, unit system) to the value in force.
+ */
+export interface SemanticDependencySet extends Record<DependencyList, Array<ReferenceLocation>> {
+  conventions: Record<string, string>
+  completeness: DependencyCompleteness
+}
+
+/** Where a convention is corrected: a resource like any other, pinned at the value in force. */
+export const conventionLocation = (name: string, value: string): ReferenceLocation => ({
+  resource: { kind: 'extension', namespace: 'theorem.convention', resourceType: 'convention', id: name },
+  revision: value,
+})
+
+const unrecordedEverything = (): DependencyCompleteness => ({
+  kind: 'conservative',
+  unrecorded: [...DEPENDENCY_CATEGORIES],
+})
+
+function parseCompleteness(value: unknown): DependencyCompleteness | string {
+  // A set that does not say is conservative about every category.
+  if (value === undefined) return unrecordedEverything()
+  const ref = record(value)
+  if (ref?.kind === 'complete' && Object.keys(ref).length === 1) return { kind: 'complete' }
+  if (ref?.kind !== 'conservative' || Object.keys(ref).length !== 2 || !Array.isArray(ref.unrecorded))
+    return 'completeness is neither complete nor conservative'
+  const unrecorded: Array<unknown> = ref.unrecorded
+  if (unrecorded.length === 0)
+    return 'a conservative set names the categories it did not record; none named is a complete set'
+  return unrecorded.every(isCategory)
+    ? { kind: 'conservative', unrecorded }
+    : 'completeness names a category the ledger does not know'
+}
+
+/**
+ * A set read from JSON, or what is wrong with it. Strict like the ledger: a
+ * member that is not a category is refused rather than ignored, a list that
+ * names something unreadable is refused, and a set that does not say whether
+ * it is complete is conservative about every category.
+ */
+function parseDependencySet(value: unknown): SemanticDependencySet | string {
+  const ref = record(value)
+  if (!ref) return 'a dependency set is not an object'
+  const allowed = new Set<string>([...LIST_MEMBERS, 'conventions', 'completeness'])
+  const stray = Object.keys(ref).find((key) => !allowed.has(key))
+  if (stray !== undefined) return `${stray} is not a dependency category`
+  const lists = {} as Record<DependencyList, Array<ReferenceLocation>>
+  for (const member of LIST_MEMBERS) {
+    const items = ref[member] === undefined ? [] : ref[member]
+    if (!Array.isArray(items)) return `${member} is not a list`
+    const read = items.map(readReferenceLocation)
+    if (!read.every((location) => location !== undefined))
+      return `${member} names something that is not a location, or one that contradicts itself`
+    lists[member] = read
+  }
+  const settings = ref.conventions === undefined ? {} : record(ref.conventions)
+  if (!settings) return 'conventions is not an object'
+  const conventions: Record<string, string> = {}
+  for (const [name, setting] of Object.entries(settings)) {
+    if (
+      typeof setting !== 'string' ||
+      blank(setting) ||
+      !readReferenceLocation(conventionLocation(name, setting))
+    )
+      return `the convention ${JSON.stringify(name)} names no value`
+    conventions[name] = setting
+  }
+  const completeness = parseCompleteness(ref.completeness)
+  if (typeof completeness === 'string') return completeness
+  return { ...lists, conventions, completeness }
+}
+
+/** What is wrong with a dependency set, or undefined. */
+export const dependencyProblem = (value: unknown): string | undefined => {
+  const parsed = parseDependencySet(value)
+  return typeof parsed === 'string' ? parsed : undefined
+}
+
+/** A dependency set read from JSON with its defaults filled in, or undefined. */
+export function readSemanticDependencySet(value: unknown): SemanticDependencySet | undefined {
+  const parsed = parseDependencySet(value)
+  return typeof parsed === 'string' ? undefined : parsed
+}
+
+/**
+ * The same knowledge in one order, so equal sets have equal digests: each
+ * list sorted by the digest of its entries and de-duplicated, the unrecorded
+ * categories in category order, every member present. The ledger sorts the
+ * same way, which is why the order is by digest and not by the entry's text.
+ */
+export async function canonicalDependencySet(
+  set: SemanticDependencySet,
+): Promise<SemanticDependencySet> {
+  const lists = {} as Record<DependencyList, Array<ReferenceLocation>>
+  for (const member of LIST_MEMBERS) {
+    const keyed = await Promise.all(
+      set[member].map(async (location) => [await digestOf(location), location] as const),
+    )
+    keyed.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    lists[member] = keyed
+      .filter(([digest], index) => index === 0 || keyed[index - 1]![0] !== digest)
+      .map(([, location]) => location)
+  }
+  const { completeness } = set
+  return {
+    ...lists,
+    conventions: { ...set.conventions },
+    completeness:
+      completeness.kind === 'complete'
+        ? completeness
+        : {
+            kind: 'conservative',
+            unrecorded: DEPENDENCY_CATEGORIES.filter((category) =>
+              completeness.unrecorded.includes(category),
+            ),
+          },
+  }
+}
+
+/** `sha256:<hex>` of the canonical set's canonical JSON: the ledger's `SemanticDependencySet::digest`. */
+export const dependencySetDigest = async (set: SemanticDependencySet): Promise<Digest> =>
+  digestOf(await canonicalDependencySet(set))
+
+async function canonicalDependencies(value: unknown): Promise<SemanticDependencySet> {
+  const parsed = parseDependencySet(value)
+  if (typeof parsed === 'string') throw new Error(`The result's dependencies are refused: ${parsed}`)
+  return canonicalDependencySet(parsed)
+}
+
+// ── A correction, and what the ledger says it reached ───────────────────────
+
+/** A correction to something results may rest on. */
+export interface DependencyCorrection {
+  /** The category the corrected thing is in: what a set that did not record that category is expanded by. */
+  category: DependencyCategory
+  resource: ReferenceResource
+  /** The revision that was wrong. Absent when the corrector cannot say which: nothing is then precise. */
+  superseded?: number | string
+  /** The revision that is right. A set already pinned to it is unaffected. */
+  replacement?: number | string
+  reason: string
+}
+
+/**
+ * How much a retraction claims. `precise`: the justification pins exactly the
+ * superseded revision. `expanded_revision`: it names the corrected resource
+ * without a fixed revision, or at one that is neither the superseded nor the
+ * replacement. `expanded_unrecorded`: it did not record that category, so it
+ * may rest on the corrected thing without saying so.
+ */
+export type InvalidationScope =
+  | { kind: 'precise' }
+  | { kind: 'expanded_revision' }
+  | { kind: 'expanded_unrecorded'; category: DependencyCategory }
+
+const pinnedTo = (location: ReferenceLocation, revision: number | string | undefined) =>
+  location.revision !== undefined &&
+  revision !== undefined &&
+  isPinnedLocation(location) &&
+  revisionsAgree(location.revision, revision)
+
+/**
+ * Whether and how far a correction reaches what a result rests on, as the
+ * ledger decides it. Undefined is the only answer that claims the result is
+ * unaffected: the set is complete and never names the corrected resource, or
+ * names it at the replacement revision. A result without a recorded set is
+ * conservative about everything, so a correction expands to it.
+ */
+export function classifyCorrection(
+  dependencies: SemanticDependencySet | undefined,
+  correction: DependencyCorrection,
+): InvalidationScope | undefined {
+  // Nothing recorded names nothing and leaves out every category.
+  if (dependencies === undefined)
+    return { kind: 'expanded_unrecorded', category: correction.category }
+  const set = dependencies
+  const identity = resourceIdentity(correction.resource)
+  const named = [
+    ...LIST_MEMBERS.flatMap((member) => set[member]),
+    ...Object.entries(set.conventions).map(([name, value]) => conventionLocation(name, value)),
+  ].filter(
+    (location) =>
+      resourceIdentity(location.resource) === identity && !pinnedTo(location, correction.replacement),
+  )
+  if (named.some((location) => pinnedTo(location, correction.superseded))) return { kind: 'precise' }
+  if (named.length > 0) return { kind: 'expanded_revision' }
+  return set.completeness.kind === 'conservative' &&
+    set.completeness.unrecorded.includes(correction.category)
+    ? { kind: 'expanded_unrecorded', category: correction.category }
+    : undefined
+}
+
+export type DerivedKind = 'result' | 'view' | 'plan' | 'procedure'
+/** `valid`: a justification is untouched. `stale`: every one was retracted. `superseded`: a recompute replaced it. */
+export type DependencyStanding = 'valid' | 'stale' | 'superseded'
+
+/** One way a record's subject is justified, with what that justification rests on. */
+export interface DependencyJustification {
+  id: string
+  dependencies: SemanticDependencySet
+}
+
+/** What a derived subject, at one revision, rests on. Immutable once registered. */
+export interface DependencyRecord {
+  subject: ReferenceResource
+  revision: number | string
+  kind: DerivedKind
+  justifications: Array<DependencyJustification>
+  /** The record this one recomputes. */
+  replaces?: string
+}
+
+/** One justification retracted, why, and by what: a correction, or `record:<id>` of a stale record it rested on. */
+export interface DependencyRetraction {
+  justification: string
+  cause: string
+  reason: string
+  scope: InvalidationScope
+}
+
+/** A record as the ledger reports it: the declaration unchanged, and what became of it. */
+export interface DependencyRecordView {
+  id: string
+  /** The inputs the record had known, whatever happened to it since. */
+  record: DependencyRecord
+  standing: DependencyStanding
+  retractions: Array<DependencyRetraction>
+  liveJustifications: Array<string>
+  replacedBy?: string
+}
+
+const exactly = (ref: Record<string, unknown>, required: Array<string>, optional: Array<string> = []) =>
+  required.every((key) => key in ref) &&
+  Object.keys(ref).every((key) => required.includes(key) || optional.includes(key))
+
+function readScope(value: unknown): InvalidationScope | undefined {
+  const ref = record(value)
+  if ((ref?.kind === 'precise' || ref?.kind === 'expanded_revision') && exactly(ref, ['kind']))
+    return { kind: ref.kind }
+  return ref?.kind === 'expanded_unrecorded' && exactly(ref, ['kind', 'category']) && isCategory(ref.category)
+    ? { kind: 'expanded_unrecorded', category: ref.category }
+    : undefined
+}
+
+const isRevision = (value: unknown): value is number | string =>
+  (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) ||
+  (typeof value === 'string' && !blank(value))
+
+const named = (value: unknown): value is string => typeof value === 'string' && !blank(value)
+
+function readDependencyRecord(value: unknown): DependencyRecord | undefined {
+  const ref = record(value)
+  const subject = readReferenceResource(ref?.subject)
+  if (
+    !ref ||
+    !subject ||
+    !exactly(ref, ['subject', 'revision', 'kind', 'justifications'], ['replaces']) ||
+    !isRevision(ref.revision) ||
+    !(['result', 'view', 'plan', 'procedure'] as Array<unknown>).includes(ref.kind) ||
+    !Array.isArray(ref.justifications) ||
+    ref.justifications.length === 0 ||
+    (ref.replaces !== undefined && !named(ref.replaces))
+  )
+    return undefined
+  const justifications: Array<DependencyJustification> = []
+  for (const item of ref.justifications) {
+    const justification = record(item)
+    const dependencies = readSemanticDependencySet(justification?.dependencies)
+    if (
+      !justification ||
+      !exactly(justification, ['id', 'dependencies']) ||
+      !named(justification.id) ||
+      !dependencies ||
+      justifications.some((read) => read.id === justification.id)
+    )
+      return undefined
+    justifications.push({ id: justification.id, dependencies })
+  }
+  return {
+    subject,
+    revision: ref.revision,
+    kind: ref.kind as DerivedKind,
+    justifications,
+    ...(ref.replaces !== undefined && { replaces: ref.replaces }),
+  }
+}
+
+function readRetraction(value: unknown): DependencyRetraction | undefined {
+  const ref = record(value)
+  const scope = readScope(ref?.scope)
+  return ref &&
+    scope &&
+    exactly(ref, ['justification', 'cause', 'reason', 'scope']) &&
+    named(ref.justification) &&
+    named(ref.cause) &&
+    named(ref.reason)
+    ? { justification: ref.justification, cause: ref.cause, reason: ref.reason, scope }
+    : undefined
+}
+
+/**
+ * A ledger record read from JSON, or undefined: every member of the shape the
+ * ledger writes, and a standing that is what its retractions and lineage
+ * make it. A view that calls a record valid while every justification is
+ * retracted, or stale while one stands, is refused rather than shown.
+ */
+export function readDependencyRecordView(value: unknown): DependencyRecordView | undefined {
+  const ref = record(value)
+  const declared = readDependencyRecord(ref?.record)
+  if (
+    !ref ||
+    !declared ||
+    !exactly(ref, ['id', 'record', 'standing', 'retractions', 'liveJustifications'], ['replacedBy']) ||
+    !named(ref.id) ||
+    !Array.isArray(ref.retractions) ||
+    !Array.isArray(ref.liveJustifications) ||
+    (ref.replacedBy !== undefined && !named(ref.replacedBy))
+  )
+    return undefined
+  const retractions = ref.retractions.map(readRetraction)
+  if (!retractions.every((retraction) => retraction !== undefined)) return undefined
+  const ids = declared.justifications.map((justification) => justification.id)
+  const retracted = new Set(retractions.map((retraction) => retraction.justification))
+  const live = ids.filter((id) => !retracted.has(id))
+  const listed: Array<unknown> = ref.liveJustifications
+  const standing: DependencyStanding =
+    ref.replacedBy !== undefined ? 'superseded' : live.length === 0 ? 'stale' : 'valid'
+  return [...retracted].every((id) => ids.includes(id)) &&
+    listed.length === live.length &&
+    live.every((id, index) => listed[index] === id) &&
+    ref.standing === standing
+    ? {
+        id: ref.id,
+        record: declared,
+        standing,
+        retractions,
+        liveJustifications: live,
+        ...(ref.replacedBy !== undefined && { replacedBy: ref.replacedBy }),
+      }
+    : undefined
+}
+
+/** What a record's standing claims, for a surface that shows it. */
+export interface DependencyDisclosure {
+  standing: DependencyStanding
+  /**
+   * What the retractions claim. `untouched`: nothing was retracted.
+   * `precise`: every retraction names the corrected revision exactly.
+   * `conservative`: at least one is an expansion, so the record is stale or
+   * narrowed because the ledger could not rule the correction out, not
+   * because it proved the correction reached it.
+   */
+  claim: 'untouched' | 'precise' | 'conservative'
+  /** The categories whose missing record caused an expansion: what to record so the next correction can be precise. */
+  unrecorded: Array<DependencyCategory>
+  /** Justifications that still stand; a record with any is valid on them. */
+  live: Array<string>
+  /** The record that replaced this one, when it was recomputed. */
+  replacedBy?: string
+}
+
+export function dependencyDisclosure(view: DependencyRecordView): DependencyDisclosure {
+  const unrecorded = DEPENDENCY_CATEGORIES.filter((category) =>
+    view.retractions.some(
+      (retraction) =>
+        retraction.scope.kind === 'expanded_unrecorded' && retraction.scope.category === category,
+    ),
+  )
+  return {
+    standing: view.standing,
+    claim:
+      view.retractions.length === 0
+        ? 'untouched'
+        : view.retractions.every((retraction) => retraction.scope.kind === 'precise')
+          ? 'precise'
+          : 'conservative',
+    unrecorded,
+    live: view.liveJustifications,
+    ...(view.replacedBy !== undefined && { replacedBy: view.replacedBy }),
+  }
+}
+
+/**
+ * The record a surface should show for one subject, from its history
+ * (oldest first, as the ledger lists it): the one nothing has replaced. The
+ * earlier records stay as history with the inputs they had known.
+ */
+export const currentDependencyView = (
+  history: ReadonlyArray<DependencyRecordView>,
+): DependencyRecordView | undefined => history.find((view) => view.replacedBy === undefined)
