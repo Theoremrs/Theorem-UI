@@ -28,6 +28,7 @@ import {
   toAssistantMessages,
 } from '@theoremharness/sdk/assistant-ui'
 import type { TheoremChatAdapterOptions } from '@theoremharness/sdk/assistant-ui'
+import { TheoremError } from '@theoremharness/sdk'
 import type { TheoremContextReference } from '@theoremharness/sdk'
 import { QueryClientContext } from '@tanstack/react-query'
 import { createAssistantStream } from 'assistant-stream'
@@ -60,6 +61,8 @@ import {
   mutate,
   mutateThread,
   pendingSendKey,
+  pendingSendHasOwner,
+  pendingSendResponseStyle,
   recoverPendingSend,
   takeRefusedText,
   TERMINAL_RUN_EVENTS,
@@ -67,7 +70,7 @@ import {
 } from './client'
 import type { Theorem } from './client'
 import { chatAttachments, turnUploads } from './chat-attachments'
-import { RefusedSend } from './send-recovery'
+import { isModelSetupFailure, RefusedSend } from './send-recovery'
 import { generationTurnOptions, requestedEffort, useGenerationOverrides } from './generation'
 import { saveThreadGeneration, takeThreadGeneration } from './thread-generation'
 import { modelTurnOptions } from './models'
@@ -115,10 +118,11 @@ function toMetadata(
 async function titleUntitledThread(
   threadId: string,
   messages: ChatModelRunOptions['messages'],
+  abortSignal: AbortSignal,
 ) {
   const client = theorem()
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    const snapshot = await client.chat.threads.get({ threadId })
+    const snapshot = await client.chat.threads.get({ threadId }, admissionReadOptions(abortSignal))
     const title = threadTitle(snapshot, messages)
     if (!isUntitledTitle(snapshot.thread.title) || isUntitledTitle(title))
       return
@@ -129,7 +133,7 @@ async function titleUntitledThread(
           title,
           ...headers,
           'If-Match': String(snapshot.thread.revision),
-        }),
+        }, admissionReadOptions(abortSignal)),
       )
       return
     } catch (error) {
@@ -167,6 +171,9 @@ function chatAdapterFor(
     adapter = createTheoremChatAdapter({
       client: theorem(),
       threadId,
+      emitAdmission: true,
+      retryAdmission: recoverAdmission,
+      retryAmbiguousWrites: false,
       onEvent(event) {
         if (event.sourceEventType === 'RUN.FAILED') {
           runFailures.set(threadId, describeRunFailure(event.payload))
@@ -192,13 +199,14 @@ function chatAdapterFor(
 async function alignWithDurableBranch(
   threadId: string,
   messages: ChatModelRunOptions['messages'],
+  abortSignal: AbortSignal,
 ): Promise<{
   messages: ChatModelRunOptions['messages']
   uploadIds: string[]
 }> {
   const user = messages.at(-1)
   if (!user || user.role !== 'user') return { messages, uploadIds: [] }
-  const { messages: durable } = await theorem().chat.threads.get({ threadId })
+  const { messages: durable } = await theorem().chat.threads.get({ threadId }, admissionReadOptions(abortSignal))
   const slot = durable[messages.length - 1]
   const id = durable.some((message) => message.messageId === user.id)
     ? user.id
@@ -247,115 +255,410 @@ function contentOf(parts: Map<string, Theorem.StoredPart>) {
   return (message?.content ?? []) as ThreadAssistantMessagePart[]
 }
 
-/** Reopen attempts for a run-event stream that died before a terminal event. */
-const RESUME_ATTEMPTS = 8
-const RESUME_BACKOFF_MS = 250
+/**
+ * Whether an abort only detached the view (thread switch, panel close, unmount).
+ * assistant-ui aborts with `{ detach: true }` when a thread runtime detaches
+ * and `{ detach: false }` when the person explicitly stops the run.
+ */
+export function isDetachedAbort(signal: AbortSignal): boolean {
+  const reason: unknown = signal.reason
+  return (
+    typeof reason === 'object' &&
+    reason !== null &&
+    (reason as { detach?: unknown }).detach === true
+  )
+}
+
+/**
+ * Continuous disconnect budget before a live tail gives up. Resets whenever
+ * durable events arrive again, so brief drops across a long run do not
+ * accumulate against one lifetime counter.
+ */
+const RECONNECT_BUDGET_MS = 10 * 60_000
+const RECONNECT_BASE_DELAY_MS = 250
+const RECONNECT_MAX_DELAY_MS = 5_000
+const RECONCILE_TIMEOUT_SECS = 15
+const RECONCILE_MAX_PAGES = 20
 
 type RunStatus = NonNullable<ChatModelRunResult['status']>
 
-function resumeBackoff(attempt: number): Promise<void> {
-  const ms = Math.min(RESUME_BACKOFF_MS * 2 ** attempt, 2000)
-  return new Promise((resolve) => setTimeout(resolve, ms))
+export type TailRunOptions = {
+  /** Continuous disconnect duration before giving up. */
+  budgetMs?: number
+  /** Initial backoff delay between reconnect attempts. */
+  baseDelayMs?: number
+  /** Ceiling on exponential backoff between reconnect attempts. */
+  maxDelayMs?: number
+  /** Starting durable sequence cursor; 0 replays from the start of the run. */
+  afterSeq?: number
+  /** The client is resuming a stream that failed before it could settle. */
+  recovering?: boolean
+  /** Clock override for deterministic tests. */
+  now?: () => number
+  /** Sleep override for deterministic tests. */
+  sleep?: (ms: number, signal: AbortSignal) => Promise<void>
+}
+
+function sleepWithAbort(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted || ms <= 0) return Promise.resolve()
+  return new Promise((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer)
+      resolve()
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+function reconnectDelayMs(
+  failureCount: number,
+  baseDelayMs: number,
+  maxDelayMs: number,
+  error?: unknown,
+): number {
+  const exponential = Math.min(
+    baseDelayMs * 2 ** Math.min(failureCount, 10),
+    maxDelayMs,
+  )
+  const retryAfter = retryAfterMs(error)
+  if (retryAfter !== undefined) {
+    return Math.min(Math.max(exponential, retryAfter), maxDelayMs)
+  }
+  return exponential
+}
+
+function retryAfterMs(error: unknown): number | undefined {
+  if (!(error instanceof TheoremError)) return undefined
+  const raw = (
+    error as {
+      rawResponse?: {
+        headers?:
+          | { get?: (name: string) => string | null }
+          | Record<string, string | undefined>
+      }
+    }
+  ).rawResponse
+  const headers = raw?.headers
+  if (!headers) return undefined
+  const value =
+    typeof (headers as { get?: unknown }).get === 'function'
+      ? (headers as { get: (name: string) => string | null }).get('retry-after')
+      : Object.entries(headers as Record<string, string | undefined>).find(
+          ([key]) => key.toLowerCase() === 'retry-after',
+        )?.[1]
+  if (!value) return undefined
+  const seconds = Number(value.trim())
+  return Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : undefined
+}
+
+function isRetryableTailError(error: unknown): boolean {
+  if (!(error instanceof TheoremError) || error.statusCode === undefined) {
+    return true
+  }
+  const status = error.statusCode
+  return (
+    status === 408 ||
+    status === 425 ||
+    status === 429 ||
+    status >= 500
+  )
+}
+
+function admissionMayBeCommitted(error: unknown): boolean {
+  if (!(error instanceof TheoremError)) return error instanceof TypeError
+  const problem = error.body as { code?: unknown; detail?: unknown } | undefined
+  return !isModelSetupFailure(problem) && (
+    error.statusCode === undefined || error.statusCode >= 500 ||
+    problem?.code === 'chat_run_start_pending'
+  )
+}
+
+function admissionReadOptions(abortSignal: AbortSignal) {
+  return { abortSignal, timeoutInSeconds: RECONCILE_TIMEOUT_SECS, maxRetries: 0 }
+}
+
+/** Bound continuous unavailability while replaying an exact write or retrying a read. */
+async function recoverAdmission<T>(operation: () => Promise<T>, signal: AbortSignal): Promise<T> {
+  const deadline = Date.now() + RECONNECT_BUDGET_MS
+  for (let failures = 0; ; failures++) {
+    signal.throwIfAborted()
+    try {
+      return await operation()
+    } catch (error) {
+      signal.throwIfAborted()
+      const problem = error instanceof TheoremError
+        ? error.body as { code?: unknown; detail?: unknown } | undefined
+        : undefined
+      if (isModelSetupFailure(problem)) throw error
+      const pending = problem?.code === 'chat_run_start_pending'
+      const remaining = deadline - Date.now()
+      const transient = error instanceof TheoremError
+        ? isRetryableTailError(error) && error.statusCode !== 429
+        : (error instanceof DOMException && error.name === 'TimeoutError') ||
+          error instanceof TypeError
+      if (remaining <= 0 || (!pending && !transient)) throw error
+      await sleepWithAbort(
+        Math.min(remaining, reconnectDelayMs(failures, RECONNECT_BASE_DELAY_MS, RECONNECT_MAX_DELAY_MS, error)),
+        signal,
+      )
+    }
+  }
+}
+
+function statusFromSnapshot(
+  snapshotStatus: string,
+  interrupted: boolean,
+): RunStatus {
+  const normalized = snapshotStatus.trim().toLowerCase()
+  if (normalized === 'cancelled' || normalized === 'canceled') {
+    return { type: 'incomplete', reason: 'cancelled' }
+  }
+  if (
+    normalized === 'failed' ||
+    normalized === 'interrupted' ||
+    normalized === 'error' ||
+    interrupted
+  ) {
+    return {
+      type: 'incomplete',
+      reason: 'error',
+      error: describeRunFailure({}),
+    }
+  }
+  return { type: 'complete', reason: 'stop' }
 }
 
 /**
  * Tail a run's durable events to a terminal event, rebuilding message parts as
  * they arrive. A stream that ends or fails before a terminal event is a
- * disconnect, not a completion: the contract resumes it from the last durable
- * sequence, so this reopens the tail as a bounded replay from sequence zero
- * and continues, up to RESUME_ATTEMPTS times. An abort ends silently; the
- * caller settles the run.
+ * disconnect, not a completion: this preserves the partial reply, reconciles
+ * against the server's run snapshot, and reopens from the last applied
+ * sequence with backoff for up to `budgetMs` of continuous disconnection. Any
+ * new durable event resets the disconnect budget. An abort ends silently; the
+ * caller decides whether it was a view detach or an explicit stop.
  */
 export async function* tailRun(
   runId: string,
   abortSignal: AbortSignal,
+  options: TailRunOptions = {},
 ): AsyncGenerator<ChatModelRunResult, void> {
+  const budgetMs = options.budgetMs ?? RECONNECT_BUDGET_MS
+  const baseDelayMs = options.baseDelayMs ?? RECONNECT_BASE_DELAY_MS
+  const maxDelayMs = options.maxDelayMs ?? RECONNECT_MAX_DELAY_MS
+  const now = options.now ?? Date.now
+  const sleep = options.sleep ?? sleepWithAbort
+
   const parts = new Map<string, Theorem.StoredPart>()
   // The saved assistant message's durable id, from the run's own PERSISTED
   // event. Before it arrives the reply has no savable message name: the
   // assistant-ui local id is synthetic, and the retained-passage opener
   // must not be aimed at it.
   let assistantMessageId: string | undefined
-  for (let attempt = 0; ; attempt++) {
-    let interrupted = false
+  let lastSeq = options.afterSeq ?? 0
+  let interrupted = false
+  let reconnecting = options.recovering ?? false
+  let disconnectedSince: number | undefined
+  let consecutiveFailures = 0
+
+  const stepMetadata = (isReconnecting: boolean) => ({
+    custom: {
+      theoremRunId: runId,
+      theoremCursor: lastSeq,
+      theoremReconnecting: isReconnecting,
+      ...(assistantMessageId ? { theoremMessageId: assistantMessageId } : {}),
+    },
+  })
+
+  const applyEvent = (
+    event: Theorem.RunEvent,
+  ): { yieldStep?: ChatModelRunResult; terminalStatus?: RunStatus } => {
+    if (typeof event.seq === 'number' && event.seq > lastSeq) {
+      lastSeq = event.seq
+    }
+    const wasReconnecting = reconnecting
+    reconnecting = false
+    disconnectedSince = undefined
+    consecutiveFailures = 0
+
+    let yieldStep: ChatModelRunResult | undefined
+    if (event.sourceEventType === 'CHAT.MESSAGE.PART') {
+      const part = event.payload.part as Record<string, unknown> | undefined
+      if (
+        typeof part?.partId === 'string' &&
+        typeof part.type === 'string'
+      ) {
+        parts.set(part.partId, {
+          partId: part.partId,
+          type: part.type,
+          payload: part,
+        })
+        yieldStep = {
+          content: contentOf(parts),
+          metadata: stepMetadata(false),
+        }
+      }
+    }
+    if (event.sourceEventType === 'CHAT.MESSAGE.PERSISTED') {
+      const saved = event.payload as { messageId?: unknown; role?: unknown }
+      if (saved.role === 'assistant' && typeof saved.messageId === 'string') {
+        assistantMessageId = saved.messageId
+        // A metadata step: assistant-ui merges it into the running
+        // message without touching the parts, so the reply gains its
+        // durable name without reflow.
+        yieldStep = {
+          content: contentOf(parts),
+          metadata: stepMetadata(false),
+        }
+      }
+    }
+    if (
+      event.sourceEventType === 'OUTCOME.RECORDED' &&
+      event.payload.interrupted != null
+    ) {
+      interrupted = true
+    }
+    if (TERMINAL_RUN_EVENTS.has(event.sourceEventType)) {
+      const terminalStatus: RunStatus =
+        event.sourceEventType === 'RUN.CANCELLED'
+          ? { type: 'incomplete', reason: 'cancelled' }
+          : event.sourceEventType === 'RUN.FAILED' || interrupted
+            ? {
+                type: 'incomplete',
+                reason: 'error',
+                error: describeRunFailure(event.payload),
+              }
+            : { type: 'complete', reason: 'stop' }
+      return { yieldStep, terminalStatus }
+    }
+    if (!yieldStep && wasReconnecting) {
+      yieldStep = {
+        content: contentOf(parts),
+        metadata: stepMetadata(false),
+      }
+    }
+    return { yieldStep }
+  }
+
+  if (reconnecting) yield { metadata: stepMetadata(true) }
+
+  for (;;) {
+    if (abortSignal.aborted) return
     let status: RunStatus | undefined
+    let lastError: unknown
+    let hintedDelayMs: number | undefined
     try {
       const stream = await theorem().chat.runs.events(
-        { runId, after_seq: 0 },
-        { abortSignal },
+        { runId, after_seq: lastSeq },
+        admissionReadOptions(abortSignal),
       )
       for await (const event of stream) {
-        if (event.sourceEventType === 'CHAT.MESSAGE.PART') {
-          const part = event.payload.part as Record<string, unknown> | undefined
-          if (
-            typeof part?.partId === 'string' &&
-            typeof part.type === 'string'
-          ) {
-            parts.set(part.partId, {
-              partId: part.partId,
-              type: part.type,
-              payload: part,
-            })
-            yield {
-              content: contentOf(parts),
-              metadata: {
-                custom: {
-                  theoremRunId: runId,
-                  theoremCursor: event.seq,
-                  ...(assistantMessageId ? { theoremMessageId: assistantMessageId } : {}),
-                },
-              },
-            }
-          }
-        }
-        if (event.sourceEventType === 'CHAT.MESSAGE.PERSISTED') {
-          const saved = event.payload as { messageId?: unknown; role?: unknown }
-          if (saved.role === 'assistant' && typeof saved.messageId === 'string') {
-            assistantMessageId = saved.messageId
-            // A metadata step: assistant-ui merges it into the running
-            // message without touching the parts, so the reply gains its
-            // durable name without reflow.
-            yield {
-              content: contentOf(parts),
-              metadata: {
-                custom: { theoremRunId: runId, theoremMessageId: assistantMessageId },
-              },
-            }
-          }
-        }
-        if (
-          event.sourceEventType === 'OUTCOME.RECORDED' &&
-          event.payload.interrupted != null
-        )
-          interrupted = true
-        if (TERMINAL_RUN_EVENTS.has(event.sourceEventType)) {
-          status =
-            event.sourceEventType === 'RUN.CANCELLED'
-              ? { type: 'incomplete', reason: 'cancelled' }
-              : event.sourceEventType === 'RUN.FAILED' || interrupted
-                ? {
-                    type: 'incomplete',
-                    reason: 'error',
-                    error: describeRunFailure(event.payload),
-                  }
-                : { type: 'complete', reason: 'stop' }
-        }
+        const applied = applyEvent(event)
+        if (applied.yieldStep) yield applied.yieldStep
+        if (applied.terminalStatus) status = applied.terminalStatus
       }
     } catch (error) {
       if (abortSignal.aborted) return
-      if (attempt + 1 >= RESUME_ATTEMPTS) throw error
+      if (!isRetryableTailError(error)) throw error
+      lastError = error
+      const hinted = retryAfterMs(error)
+      if (hinted !== undefined) hintedDelayMs = Math.max(hintedDelayMs ?? 0, hinted)
     }
     if (abortSignal.aborted) return
     if (status) {
-      yield { content: contentOf(parts), status }
+      yield {
+        content: contentOf(parts),
+        metadata: stepMetadata(false),
+        status,
+      }
       return
     }
-    if (attempt + 1 >= RESUME_ATTEMPTS) {
+
+    // Reconcile against the server's durable run snapshot before waiting to
+    // reopen the event stream: if the run settled right before or during the
+    // drop (or after a server restart), settle it cleanly here.
+    try {
+      for (let page = 0; page < RECONCILE_MAX_PAGES; page++) {
+        const snapshot = await theorem().chat.runs.get(
+          { runId, after_seq: lastSeq, limit: 200 },
+          { abortSignal, timeoutInSeconds: RECONCILE_TIMEOUT_SECS, maxRetries: 0 },
+        )
+        if (abortSignal.aborted) return
+        if (
+          !snapshot ||
+          typeof snapshot.terminal !== 'boolean' ||
+          !Array.isArray(snapshot.events)
+        ) {
+          break
+        }
+        const beforeSeq = lastSeq
+        for (const event of snapshot.events) {
+          const applied = applyEvent(event)
+          if (applied.yieldStep) yield applied.yieldStep
+          if (applied.terminalStatus) status = applied.terminalStatus
+        }
+        if (status) {
+          yield {
+            content: contentOf(parts),
+            metadata: stepMetadata(false),
+            status,
+          }
+          return
+        }
+        if (snapshot.terminal && !snapshot.hasMore) {
+          yield {
+            content: contentOf(parts),
+            metadata: stepMetadata(false),
+            status: statusFromSnapshot(snapshot.status, interrupted),
+          }
+          return
+        }
+        if (!snapshot.hasMore || lastSeq <= beforeSeq) break
+      }
+    } catch (error) {
+      if (abortSignal.aborted) return
+      if (!isRetryableTailError(error)) throw error
+      lastError = error
+      const hinted = retryAfterMs(error)
+      if (hinted !== undefined) hintedDelayMs = Math.max(hintedDelayMs ?? 0, hinted)
+    }
+    if (abortSignal.aborted) return
+
+    const timestamp = now()
+    disconnectedSince ??= timestamp
+    const elapsedMs = timestamp - disconnectedSince
+    if (elapsedMs >= budgetMs) {
+      if (lastError !== undefined) throw lastError
       throw new Error(
         `Theorem run ${runId} disconnected before a terminal event`,
       )
     }
-    await resumeBackoff(attempt)
+
+    if (!reconnecting) {
+      reconnecting = true
+      yield {
+        content: contentOf(parts),
+        metadata: stepMetadata(true),
+      }
+    }
+
+    const backoff = reconnectDelayMs(
+      consecutiveFailures,
+      baseDelayMs,
+      maxDelayMs,
+      lastError,
+    )
+    const bounded =
+      hintedDelayMs !== undefined
+        ? Math.min(Math.max(backoff, hintedDelayMs), maxDelayMs)
+        : backoff
+    const waitMs = Math.min(bounded, Math.max(0, budgetMs - elapsedMs))
+    consecutiveFailures += 1
+    await sleep(waitMs, abortSignal)
+    if (abortSignal.aborted) return
   }
 }
 
@@ -364,17 +667,18 @@ async function* resumeLiveRun(
   runId: string,
   abortSignal: AbortSignal,
   threadId: string,
+  recovering = false,
 ): AsyncGenerator<ChatModelRunResult, void> {
   let settled = false
   noteLiveRun(threadId, runId)
   try {
-    for await (const result of tailRun(runId, abortSignal)) {
+    for await (const result of tailRun(runId, abortSignal, { recovering })) {
       if (result.status) settled = true
       yield result
     }
   } finally {
     noteLiveRun(threadId, undefined)
-    if (!settled && abortSignal.aborted) {
+    if (!settled && abortSignal.aborted && !isDetachedAbort(abortSignal)) {
       await mutate((headers) =>
         theorem().chat.runs.cancel({
           runId,
@@ -390,18 +694,18 @@ async function* resumeLiveRun(
  * What a thread's last history load left for resume. assistant-ui resumes on
  * whichever adapter is current by then, which may not be the one that loaded.
  */
-const loadedForResume = new Map<
-  string,
-  { runId?: string; recoveryError?: unknown }
->()
+const loadedForResume = new Map<string, string>()
 
 /**
  * The selected branch as Theorem has it, and the run to tail for what it does
  * not hold yet: a live one, or a failed one that left its turn with no reply,
  * whose failure is only in its events.
  */
-async function durableHistory(threadId: string) {
-  const snapshot = await theorem().chat.threads.get({ threadId })
+async function durableHistory(threadId: string, signal?: AbortSignal) {
+  const snapshot = await theorem().chat.threads.get(
+    { threadId },
+    signal ? admissionReadOptions(signal) : undefined,
+  )
   takeThreadGeneration(snapshot.thread)
   const { lastRun, pendingTurn } = snapshot.thread
   const unanswered = snapshot.messages.at(-1)?.role === 'user' && !pendingTurn
@@ -422,6 +726,104 @@ async function durableHistory(threadId: string) {
     ),
     runId,
     more: Boolean(snapshot.liveRun ?? pendingTurn),
+  }
+}
+
+type SavedSendState =
+  | 'checking'
+  | 'saved'
+  | 'saved-readonly'
+  | 'unconfirmed'
+  | 'unconfirmed-readonly'
+  | 'retrying'
+
+const useSavedSends = create<Partial<Record<string, SavedSendState>>>(() => ({}))
+const retryingSends = new Set<string>()
+
+function noteSavedSend(threadId: string, state: SavedSendState | undefined) {
+  useSavedSends.setState({ [threadId]: state })
+}
+
+export function useSavedSendStatus() {
+  const threadId = useAuiState((state) => state.threadListItem.remoteId)
+  return useSavedSends((state) => threadId ? state[threadId] : undefined)
+}
+
+type DurableHistory = Awaited<ReturnType<typeof durableHistory>>
+
+function reportSavedSend(threadId: string, history?: DurableHistory, recorded = false) {
+  const canRetry = pendingSendHasOwner(threadId)
+  if (recorded || history?.snapshot.thread.pendingTurn) {
+    noteSavedSend(threadId, canRetry ? 'saved' : 'saved-readonly')
+  } else if (pendingSendKey(threadId)) {
+    noteSavedSend(threadId, canRetry ? 'unconfirmed' : 'unconfirmed-readonly')
+  } else {
+    noteSavedSend(threadId, undefined)
+  }
+}
+
+/** Retry a saved wire request once, only after an explicit action and a durable read. */
+export async function retrySavedSend(threadId: string, signal = new AbortController().signal) {
+  if (!pendingSendKey(threadId) || retryingSends.has(threadId)) return
+  retryingSends.add(threadId)
+  noteSavedSend(threadId, 'retrying')
+  let history: DurableHistory | undefined
+  let accepted = false
+  try {
+    history = await durableHistory(threadId, signal)
+    // This snapshot can name a live run without proving which local request
+    // created it. Follow it read-only and retain the local journal.
+    if (history.snapshot.liveRun) {
+      reportSavedSend(threadId, history)
+      return { repository: history.repository, runId: history.snapshot.liveRun.runId }
+    }
+
+    const responseStyle = pendingSendResponseStyle(threadId)
+    const runId = await recoverPendingSend(threadId, undefined, signal, true)
+    if (!runId) return
+    accepted = true
+    consumePendingStyle(threadId, responseStyle)
+    const latest = await durableHistory(threadId, signal).catch(() => undefined)
+    const alreadySaved = latest?.snapshot.messages.some(
+      (message) => message.role === 'assistant' && message.runId === runId,
+    ) && latest.snapshot.thread.lastRun?.runId === runId
+    return {
+      repository: latest?.repository ?? history.repository,
+      runId: alreadySaved ? undefined : runId,
+    }
+  } catch (error) {
+    if (error instanceof RefusedSend) holdRefusedText(threadId, error.text, error.agent)
+    throw error
+  } finally {
+    retryingSends.delete(threadId)
+    if (accepted) noteSavedSend(threadId, undefined)
+    else reportSavedSend(threadId, history)
+  }
+}
+
+export function useRetrySavedSend() {
+  const aui = useAui()
+  return async () => {
+    const { remoteId, id } = aui.threadListItem.getState()
+    if (!remoteId || aui.thread().getState().isRunning) return
+    try {
+      const recovered = await retrySavedSend(remoteId)
+      if (!recovered || aui.threads.getState().mainThreadId !== id ||
+          aui.thread().getState().isRunning) return
+      aui.thread().import(recovered.repository)
+      const head = recovered.repository.messages.at(-1)?.message.id ?? null
+      const { runId } = recovered
+      if (runId) {
+        await aui.thread().resumeRun({
+          parentId: head,
+          sourceId: head,
+          stream: ({ abortSignal }) => resumeLiveRun(runId, abortSignal, remoteId),
+        })
+      }
+    } catch (error) {
+      giveBackRefusedText(aui)
+      toastManager.add({ type: 'error', title: 'Could not retry saved send', description: describeError(error) })
+    }
   }
 }
 
@@ -481,38 +883,38 @@ export function useFollowThread() {
  */
 export function createHistoryAdapter(
   threadId: () => string | undefined,
-  /** A refused send's text was held under its thread, as history lacks it. */
-  onRefused?: () => void,
 ): ThreadHistoryAdapter {
   return {
     async load() {
       const remoteId = threadId()
       if (!remoteId) return { messages: [] }
-      let recoveryError: unknown
+      const signal = new AbortController().signal
+      const saved = pendingSendKey(remoteId) !== undefined
+      if (saved) noteSavedSend(remoteId, 'checking')
+      // Opening a conversation is read-only, even if this tab holds its
+      // previous request. Keep it available for an intentional retry.
+      let history: DurableHistory
       try {
-        await recoverPendingSend(remoteId)
+        history = saved
+          ? await recoverAdmission(() => durableHistory(remoteId, signal), signal)
+          : await durableHistory(remoteId)
       } catch (error) {
-        recoveryError = error
-        if (error instanceof RefusedSend) {
-          holdRefusedText(remoteId, error.text, error.agent)
-          onRefused?.()
-        }
+        reportSavedSend(remoteId)
+        throw error
       }
-      const { snapshot, repository, runId } = await durableHistory(remoteId)
-      // The agent's manner lives on its identity, not the thread; the owner's
-      // snapshot carries it so the figure opens as the agent last chose.
+      reportSavedSend(remoteId, history)
+      const { snapshot, repository, runId } = history
       settleKitExpression(snapshot.figureExpression)
-      if (!runId && !recoveryError) return repository
-      loadedForResume.set(remoteId, { runId, recoveryError })
+      if (!runId) return repository
+      loadedForResume.set(remoteId, runId)
       return { ...repository, unstable_resume: true }
     },
     async *resume({ abortSignal }) {
       const remoteId = threadId()
-      const { runId, recoveryError } =
-        (remoteId && loadedForResume.get(remoteId)) || {}
-      if (remoteId) loadedForResume.delete(remoteId)
-      if (runId && remoteId) yield* resumeLiveRun(runId, abortSignal, remoteId)
-      else if (recoveryError) throw new Error(describeError(recoveryError), { cause: recoveryError })
+      if (!remoteId) return
+      const runId = loadedForResume.get(remoteId)
+      loadedForResume.delete(remoteId)
+      if (runId) yield* resumeLiveRun(runId, abortSignal, remoteId)
     },
     // Theorem persists every turn itself; nothing to write from the client.
     async append() {},
@@ -547,10 +949,7 @@ function useThreadAdapters() {
   }, [aui, open, recipient])
   const history = useMemo(
     () =>
-      createHistoryAdapter(
-        () => aui.threadListItem.getState().remoteId,
-        () => giveBackRefusedText(aui),
-      ),
+      createHistoryAdapter(() => aui.threadListItem.getState().remoteId),
     [aui],
   )
   const attachments = useMemo(
@@ -577,22 +976,17 @@ export async function* runTurn(
   turnOptions?: TurnOptions,
   accepted?: () => void,
 ): AsyncGenerator<ChatModelRunResult, void> {
-  const text = options.messages.at(-1)?.content
-    .map((part) => part.type === 'text' ? part.text : '').join('\n')
-  const recovered = await recoverPendingSend(threadId, text, options.abortSignal).catch((error: unknown) => {
-    // Refused for good: that one is over, so this send is the turn.
-    if (pendingSendKey(threadId)) throw error
-    return undefined
-  })
-  if (recovered) {
-    yield* resumeLiveRun(recovered, options.abortSignal, threadId)
-    return
+  const signal = options.abortSignal
+  if (pendingSendKey(threadId)) {
+    const history = await durableHistory(threadId, signal).catch(() => undefined)
+    reportSavedSend(threadId, history)
+    throw new Error('Use Retry saved send to finish the previous message.')
   }
   runFailures.delete(threadId)
-  await titleUntitledThread(threadId, options.messages)
-  const { messages, uploadIds } = await alignWithDurableBranch(
-    threadId,
-    options.messages,
+  await recoverAdmission(() => titleUntitledThread(threadId, options.messages, signal), signal)
+  const { messages, uploadIds } = await recoverAdmission(
+    () => alignWithDurableBranch(threadId, options.messages, signal),
+    signal,
   )
   // The adapter retains SDK message identity across runs; model and surface
   // options belong to this invocation, even when another surface opened it.
@@ -623,10 +1017,14 @@ export async function* runTurn(
   let didAccept = false
   try {
     for await (const step of result) {
-      if (!didAccept) { accepted?.(); didAccept = true }
       const custom = step.metadata?.custom as
         { theoremRunId?: string } | undefined
       runId = custom?.theoremRunId ?? runId
+      if (!didAccept && runId) {
+        noteLiveRun(threadId, runId)
+        accepted?.()
+        didAccept = true
+      }
       if (step.status?.type === 'incomplete' && step.status.reason === 'error') {
         yield { ...step, status: { ...step.status, error: runFailures.get(threadId) ?? describeRunFailure({}) } }
         runFailures.delete(threadId)
@@ -635,26 +1033,36 @@ export async function* runTurn(
       }
     }
   } catch (error) {
-    // The SDK adapter throws when its event stream dies before a terminal
-    // event; that is a disconnect the contract resumes from the durable log,
-    // so finish the turn from there instead of surfacing the banner. The run
-    // id comes from streamed metadata, or from the SDK's disconnect message
-    // when nothing streamed yet.
-    if (options.abortSignal.aborted) throw error
-    const known =
-      runId ??
-      /^Theorem run (\S+) disconnected before a terminal event/.exec(
-        error instanceof Error ? error.message : '',
-      )?.[1]
-    if (!known) {
-      const resumed = await recoverPendingSend(threadId, text, options.abortSignal)
-      if (!resumed) throw error
-      if (!didAccept) accepted?.()
-      yield* resumeLiveRun(resumed, options.abortSignal, threadId)
+    // The SDK publishes admission before it opens the first event stream.
+    // An accepted run can always be tailed without sending its message again.
+    if (signal.aborted) throw error
+    if (runId) {
+      yield* resumeLiveRun(runId, signal, threadId, true)
       return
     }
-    if (!didAccept) accepted?.()
-    yield* resumeLiveRun(known, options.abortSignal, threadId)
+    const hasJournal = pendingSendKey(threadId) !== undefined
+    if (!hasJournal && !admissionMayBeCommitted(error)) throw error
+    if (hasJournal) noteSavedSend(threadId, 'checking')
+    const history = await recoverAdmission(() => durableHistory(threadId, signal), signal)
+      .catch(() => undefined)
+    const recorded = error instanceof TheoremError &&
+      (error.body as { code?: unknown } | undefined)?.code === 'chat_run_start_pending'
+    reportSavedSend(threadId, history, recorded)
+    if (signal.aborted) return
+    if (history?.snapshot.liveRun) {
+      yield* resumeLiveRun(history.snapshot.liveRun.runId, signal, threadId, true)
+      return
+    }
+    const message = recorded
+      ? describeError(error)
+      : history?.snapshot.thread.pendingTurn
+        ? 'A message was saved and is waiting to start.'
+        : 'The connection dropped before Theorem confirmed the send.'
+    throw new Error(pendingSendHasOwner(threadId)
+      ? `${message} Use Retry saved send to continue.`
+      : message,
+      { cause: error },
+    )
   } finally {
     // A stop ends the stream without a terminal event.
     noteLiveRun(threadId, undefined)
