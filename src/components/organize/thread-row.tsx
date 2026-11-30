@@ -364,7 +364,7 @@ function Row({
                   current ? 'selected' : 'navigation',
                 )}
                 className={cn(
-                  'h-auto min-h-(--nav-row) w-full translate-x-0 pe-1 data-[nav-row=also]:bg-hover sm:h-auto',
+                  'h-auto min-h-(--nav-row) w-full translate-x-0 [--nav-pad-end:0.25rem] data-[nav-row=also]:bg-hover sm:h-auto',
                   'relative z-[1] hover:bg-hover',
                   isDragging && 'opacity-40',
                 )}

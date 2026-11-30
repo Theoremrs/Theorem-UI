@@ -344,7 +344,7 @@ function ProjectNode({
                     data-nav-row={current ? 'primary' : undefined}
                     data-nav-walk=""
                     aria-current={current ? 'page' : undefined}
-                    className="relative z-[1] ps-8 pe-8 hover:bg-hover"
+                    className="relative z-[1] [--nav-pad-end:2rem] [--nav-pad-start:2rem] hover:bg-hover"
                     render={
                       <Link
                         draggable={false}
@@ -475,7 +475,7 @@ function ProjectOutputs({ project }: { project: ProjectEntry }) {
             data-appearance-recipe="ui.label"
             aria-expanded={open}
             aria-controls={list}
-            className="w-full translate-x-0 gap-1.5 ps-1 hover:bg-hover"
+            className="w-full translate-x-0 gap-1.5 [--nav-pad-start:0.25rem] hover:bg-hover"
             render={<button type="button" onClick={() => setOpen(!open)} />}
           >
             <FilesystemMarks
@@ -714,8 +714,8 @@ function PinnedRow({
               data-nav-row={current ? 'also' : undefined}
               aria-current={current ? 'page' : undefined}
               className={cn(
-                'relative z-[1] pe-8 hover:bg-hover data-[nav-row=also]:bg-hover',
-                folder && 'ps-8',
+                'relative z-[1] [--nav-pad-end:2rem] hover:bg-hover data-[nav-row=also]:bg-hover',
+                folder && '[--nav-pad-start:2rem]',
               )}
               render={link}
             />

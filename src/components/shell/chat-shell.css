@@ -113,7 +113,10 @@
   :is([data-sidebar='menu-button'], [data-sidebar='menu-sub-button']) {
   gap: var(--nav-gap);
   min-height: var(--nav-row);
-  padding-inline: var(--nav-row-pad);
+  /* A row that keeps room for a mark or an action beside it widens its own
+     side through these, since this rule outranks the utility classes. */
+  padding-inline-start: var(--nav-pad-start, var(--nav-row-pad));
+  padding-inline-end: var(--nav-pad-end, var(--nav-row-pad));
   border-radius: var(--nav-radius);
   font: var(--recipe-nav-label);
   letter-spacing: normal;
