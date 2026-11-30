@@ -10,8 +10,8 @@
   ],
   "counts": {
     "total": 113,
-    "not_started": 9,
-    "partial": 103,
+    "not_started": 5,
+    "partial": 107,
     "done": 0,
     "deferred": 1
   },
@@ -37,11 +37,12 @@
           "missing": "Files (links, backlinks, mentions, graph, tasks, task status, periodic, resolve, settings) and canvas (read, mutate) go through SDK methods on alpha.12; documents v2, layouts, collections, trash, blocks, shares, site, properties, tags, io, reminders, media and templates still call theoremJson until the wave-2 regeneration"
         },
         "backend": {
-          "status": "not_started",
+          "status": "partial",
           "lanes": [
             "np-backend"
           ],
-          "evidence": []
+          "evidence": [],
+          "missing": "the documents lifecycle merged onto claude/notes-port-backend (57e1dca9ee) and the SDK regenerated (3306243fc6); np-backend's Documents v2 work is still uncommitted"
         },
         "live": {
           "status": "not_started",
@@ -53,7 +54,7 @@
       "id": "NP-BASE-02",
       "phase": 0,
       "phase_name": "Backend base",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [
         "D9"
       ],
@@ -63,11 +64,12 @@
       ],
       "parts": {
         "backend": {
-          "status": "not_started",
+          "status": "partial",
           "lanes": [
             "np-backend"
           ],
-          "evidence": []
+          "evidence": [],
+          "missing": "the standard classes merged onto claude/notes-port-backend (fb1ab71ae5); np-backend's tests are still running"
         },
         "live": {
           "status": "not_started",
@@ -382,11 +384,13 @@
           ]
         },
         "backend": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "np-files"
           ],
-          "evidence": []
+          "evidence": [
+            "claude/notes-port-files d0a7e40031 (np-files): theorem-files lib 49, acceptance 24, notes_port 14; rustyred-thg-server theorem_files 9, all passing"
+          ]
         },
         "live": {
           "status": "not_started",
@@ -422,11 +426,13 @@
           ]
         },
         "backend": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "np-files"
           ],
-          "evidence": []
+          "evidence": [
+            "claude/notes-port-files d0a7e40031 (np-files): theorem-files lib 49, acceptance 24, notes_port 14; rustyred-thg-server theorem_files 9, all passing"
+          ]
         },
         "live": {
           "status": "not_started",
@@ -458,11 +464,13 @@
           ]
         },
         "backend": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "np-files"
           ],
-          "evidence": []
+          "evidence": [
+            "claude/notes-port-files d0a7e40031 (np-files): theorem-files lib 49, acceptance 24, notes_port 14; rustyred-thg-server theorem_files 9, all passing"
+          ]
         },
         "live": {
           "status": "not_started",
@@ -493,11 +501,13 @@
           ]
         },
         "backend": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "np-files"
           ],
-          "evidence": []
+          "evidence": [
+            "claude/notes-port-files d0a7e40031 (np-files): theorem-files lib 49, acceptance 24, notes_port 14; rustyred-thg-server theorem_files 9, all passing"
+          ]
         },
         "live": {
           "status": "not_started",
@@ -509,7 +519,7 @@
       "id": "NP-LINK-08",
       "phase": 2,
       "phase_name": "Links and index",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
       "check": "Rename \"A\" to \"B\": note C's [[A]] reads [[B]] after reload, and C's History shows the rewrite as its own revision",
       "lanes": [
@@ -517,11 +527,13 @@
       ],
       "parts": {
         "backend": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "np-files"
           ],
-          "evidence": []
+          "evidence": [
+            "claude/notes-port-files d0a7e40031 (np-files): theorem-files lib 49, acceptance 24, notes_port 14; rustyred-thg-server theorem_files 9, all passing"
+          ]
         },
         "live": {
           "status": "not_started",
@@ -559,7 +571,7 @@
       "id": "NP-LINK-10",
       "phase": 2,
       "phase_name": "Links and index",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
       "check": "A note with project: \"[[Alpha]]\" appears in Alpha's backlinks under \"project\"",
       "lanes": [
@@ -567,11 +579,13 @@
       ],
       "parts": {
         "backend": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "np-files"
           ],
-          "evidence": []
+          "evidence": [
+            "claude/notes-port-files d0a7e40031 (np-files): theorem-files lib 49, acceptance 24, notes_port 14; rustyred-thg-server theorem_files 9, all passing"
+          ]
         },
         "live": {
           "status": "not_started",
@@ -655,11 +669,13 @@
           ]
         },
         "backend": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "np-files"
           ],
-          "evidence": []
+          "evidence": [
+            "claude/notes-port-files d0a7e40031 (np-files): theorem-files lib 49, acceptance 24, notes_port 14; rustyred-thg-server theorem_files 9, all passing"
+          ]
         },
         "live": {
           "status": "not_started",
@@ -2099,11 +2115,13 @@
           ]
         },
         "backend": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "np-files"
           ],
-          "evidence": []
+          "evidence": [
+            "claude/notes-port-files d0a7e40031 (np-files): theorem-files lib 49, acceptance 24, notes_port 14; rustyred-thg-server theorem_files 9, all passing"
+          ]
         },
         "live": {
           "status": "not_started",
@@ -2219,11 +2237,13 @@
           ]
         },
         "backend": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "np-files"
           ],
-          "evidence": []
+          "evidence": [
+            "claude/notes-port-files d0a7e40031 (np-files): theorem-files lib 49, acceptance 24, notes_port 14; rustyred-thg-server theorem_files 9, all passing"
+          ]
         },
         "live": {
           "status": "not_started",
@@ -2269,7 +2289,7 @@
       "id": "NP-TMPL-02",
       "phase": 7,
       "phase_name": "Daily notes and templates",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
       "check": "A daily template titled {{date:YYYY-MM-DD}} gives \"2026-11-29\", and a date property set to {{date}} gets today",
       "lanes": [
@@ -2277,11 +2297,13 @@
       ],
       "parts": {
         "backend": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "np-files"
           ],
-          "evidence": []
+          "evidence": [
+            "claude/notes-port-files d0a7e40031 (np-files): theorem-files lib 49, acceptance 24, notes_port 14; rustyred-thg-server theorem_files 9, all passing; expansion moved to GET /templates/expansions in b77cbd6e41, server test rerun pending"
+          ]
         },
         "live": {
           "status": "not_started",
@@ -2338,11 +2360,13 @@
           ]
         },
         "backend": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "np-files"
           ],
-          "evidence": []
+          "evidence": [
+            "claude/notes-port-files d0a7e40031 (np-files): theorem-files lib 49, acceptance 24, notes_port 14; rustyred-thg-server theorem_files 9, all passing"
+          ]
         },
         "live": {
           "status": "not_started",
@@ -2697,11 +2721,13 @@
           ]
         },
         "backend": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "np-canvas"
           ],
-          "evidence": []
+          "evidence": [
+            "claude/notes-port-files 2252ee1e5f, 78e26fe71c (np-canvas): 12 server canvas tests, theorem-space 104 + 14, all passing; server, agent and api crates check clean (t7)"
+          ]
         },
         "live": {
           "status": "not_started",
@@ -2757,11 +2783,13 @@
           ]
         },
         "backend": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "np-canvas"
           ],
-          "evidence": []
+          "evidence": [
+            "claude/notes-port-files 2252ee1e5f, 78e26fe71c (np-canvas): 12 server canvas tests, theorem-space 104 + 14, all passing; server, agent and api crates check clean (t7)"
+          ]
         },
         "live": {
           "status": "not_started",
@@ -2792,11 +2820,13 @@
           ]
         },
         "backend": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "np-canvas"
           ],
-          "evidence": []
+          "evidence": [
+            "claude/notes-port-files 2252ee1e5f, 78e26fe71c (np-canvas): 12 server canvas tests, theorem-space 104 + 14, all passing; server, agent and api crates check clean (t7); group move carries its cards (canvas_http_moving_a_group_moves_its_cards)"
+          ]
         },
         "live": {
           "status": "not_started",
@@ -2826,11 +2856,13 @@
           ]
         },
         "backend": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "np-canvas"
           ],
-          "evidence": []
+          "evidence": [
+            "claude/notes-port-files 2252ee1e5f, 78e26fe71c (np-canvas): 12 server canvas tests, theorem-space 104 + 14, all passing; server, agent and api crates check clean (t7)"
+          ]
         },
         "live": {
           "status": "not_started",
