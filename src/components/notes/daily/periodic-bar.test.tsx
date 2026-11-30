@@ -1,17 +1,31 @@
-// SOURCING: none — bun:test over happy-dom with the repo's render helpers
-import { afterEach, expect, test } from 'bun:test'
+// SOURCING: none — bun:test over happy-dom with the repo's render helpers; the bar shows the day's tasks, so it renders under a QueryClient with installFakeTheorem behind fetch
+import { afterEach, beforeEach, expect, test } from 'bun:test'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act } from 'react'
+import { installFakeTheorem } from '@/stories/fake-theorem'
 import { cleanup, render } from '../../../../test/blocks/render'
 import { dayKey, periodKey } from '@/lib/theorem/notes-index/periodic'
 import type { Period } from '@/lib/theorem/notes-index/periodic'
 import { PeriodicBar } from './periodic-bar'
 
-afterEach(cleanup)
+let restore: () => void
+beforeEach(() => {
+  restore = installFakeTheorem({})
+})
+afterEach(async () => {
+  await cleanup()
+  restore()
+})
 
 async function bar(title: string) {
   const opened: Array<[Period, Date]> = []
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
   const view = await render(
-    <PeriodicBar title={title} open={(p, d) => opened.push([p, d])} />,
+    <QueryClientProvider client={client}>
+      <PeriodicBar title={title} open={(p, d) => opened.push([p, d])} />
+    </QueryClientProvider>,
   )
   const press = (name: string) =>
     act(async () =>
