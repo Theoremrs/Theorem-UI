@@ -268,6 +268,184 @@ describe('feedback judged before and after', () => {
   })
 })
 
+describe('what an evaluation keeps so it can be compared later (IMP-COR-019)', () => {
+  const cold = (input: Parameters<typeof solveRod>[0]) =>
+    solveRod(input).map(({ x, t }) => ({ x, t: x === 0 ? t : t - 2 }))
+
+  /** A before and an after on one criterion, one evaluator and one set of inputs. */
+  async function pair() {
+    const against = await rodCriterion()
+    const before = await evaluate(against, candidate, evaluator, at(cold))
+    const after = await evaluate(
+      against,
+      { kind: 'source', source: revision(2) },
+      evaluator,
+      at(solveRod),
+    )
+    return { against, before, after }
+  }
+
+  test('a receipt names the criterion version, the evaluator version and the inputs it ran on', async () => {
+    const against = await rodCriterion()
+    const receipt = await evaluate(against, candidate, evaluator, at(solveRod))
+    expect(receipt.criterionVersion).toBe('1')
+    expect(receipt.evaluator).toMatchObject({
+      name: 'rod-analytic',
+      schema: 'theorem.evaluator',
+      version: '1',
+    })
+    expect(receipt.inputs).toBe(
+      await digestOf(against.cases.map(({ name, input }) => ({ name, input }))),
+    )
+    // Inputs are only what the candidate is given: a different expected value is not a different input.
+    const looser = await criterion({
+      ...against,
+      cases: against.cases.map((item) => ({ ...item, expected: 0 })),
+    })
+    expect(
+      (await evaluate(looser, candidate, evaluator, at(solveRod))).inputs,
+    ).toBe(receipt.inputs)
+    // Other inputs are other digests.
+    const hotter = await criterion({
+      ...against,
+      cases: against.cases.map((item) => ({
+        ...item,
+        input: { ...(item.input as object), left: 150 },
+      })),
+    })
+    expect(
+      (await evaluate(hotter, candidate, evaluator, at(solveRod))).inputs,
+    ).not.toBe(receipt.inputs)
+  })
+
+  test('a receipt keeps the version of the criterion it was judged against, and a bumped version is another criterion', async () => {
+    const against = await rodCriterion()
+    const bumped = await criterion({ ...against, version: '2' })
+    const second = await evaluate(bumped, candidate, evaluator, at(solveRod))
+    expect(second.criterionVersion).toBe('2')
+    expect(bumped.id).not.toBe(against.id)
+    const first = await evaluate(against, candidate, evaluator, at(solveRod))
+    expect(compareEvaluations(first, second)).toEqual({
+      comparable: false,
+      reason: 'criterion-changed',
+    })
+    expect(compareEvaluations(first, second, bumped)).toEqual({
+      comparable: false,
+      reason: 'criterion-changed',
+    })
+  })
+
+  test('receipts are compared when criterion, version, evaluator and inputs agree, and not otherwise', async () => {
+    const { before, after } = await pair()
+    // The control: every record agrees. Where the evaluator is written is not part of what names it.
+    const moved = {
+      ...after,
+      evaluator: { ...after.evaluator, source: revision(9) },
+    }
+    for (const second of [after, moved])
+      expect(compareEvaluations(before, second)).toMatchObject({
+        comparable: true,
+        improved: true,
+        broken: [],
+      })
+  })
+
+  test('another evaluator version is not comparable, and the comparison names both', async () => {
+    const { before, after } = await pair()
+    const newer = { ...after, evaluator: { ...after.evaluator, version: '2' } }
+    expect(compareEvaluations(before, newer)).toEqual({
+      comparable: false,
+      reason: 'evaluator-changed',
+      before: {
+        name: 'rod-analytic',
+        schema: 'theorem.evaluator',
+        version: '1',
+      },
+      after: {
+        name: 'rod-analytic',
+        schema: 'theorem.evaluator',
+        version: '2',
+      },
+    })
+    // Neither is another evaluator name, nor another build of the same version.
+    const renamed = {
+      ...after,
+      evaluator: { ...after.evaluator, name: 'someone-else' },
+    }
+    expect(compareEvaluations(before, renamed)).toMatchObject({
+      comparable: false,
+      reason: 'evaluator-changed',
+    })
+    const built = {
+      ...after,
+      evaluator: { ...after.evaluator, build: await digestOf('build-2') },
+    }
+    expect(compareEvaluations(before, built)).toMatchObject({
+      comparable: false,
+      reason: 'evaluator-changed',
+    })
+  })
+
+  test('receipts that name different inputs or a different criterion version are not comparable', async () => {
+    const { before, after } = await pair()
+    // A receipt that says it ran on other inputs, whatever criterion id it carries.
+    const other = { ...after, inputs: await digestOf('other inputs') }
+    expect(compareEvaluations(before, other)).toEqual({
+      comparable: false,
+      reason: 'inputs-changed',
+    })
+    const versioned = { ...after, criterionVersion: '2' }
+    expect(compareEvaluations(before, versioned)).toEqual({
+      comparable: false,
+      reason: 'criterion-version-changed',
+      before: '1',
+      after: '2',
+    })
+    // The criterion's identity is judged first, so a changed criterion is never reported as its inputs.
+    expect(
+      compareEvaluations(before, { ...other, criterion: await digestOf('x') }),
+    ).toEqual({ comparable: false, reason: 'criterion-changed' })
+  })
+
+  test('a receipt kept before these records existed is compared with nothing, and says which', async () => {
+    const { before, after } = await pair()
+    const { criterionVersion: _version, inputs: _inputs, ...legacy } = after
+    expect(compareEvaluations(before, legacy)).toEqual({
+      comparable: false,
+      reason: 'evidence-missing',
+      missing: ['after'],
+    })
+    const { criterionVersion: _v, inputs: _i, ...older } = before
+    expect(compareEvaluations(older, legacy)).toEqual({
+      comparable: false,
+      reason: 'evidence-missing',
+      missing: ['before', 'after'],
+    })
+    // The control: the same two receipts with their records compare.
+    expect(compareEvaluations(before, after)).toMatchObject({
+      comparable: true,
+    })
+  })
+
+  test('a receipt kept as a result carries the versions and the inputs in its bytes', async () => {
+    const receipt = await evaluate(
+      await rodCriterion(),
+      candidate,
+      evaluator,
+      at(solveRod),
+    )
+    const { bytes } = await evaluationResult(receipt)
+    const saved = JSON.parse(new TextDecoder().decode(bytes)) as {
+      criterionVersion: string
+      inputs: string
+      evaluator: Evaluator
+    }
+    expect(saved.criterionVersion).toBe('1')
+    expect(saved.inputs).toBe(receipt.inputs)
+    expect(saved.evaluator.version).toBe('1')
+  })
+})
+
 describe('matching values', () => {
   test('numbers within tolerance, structures by shape, the rest exactly', () => {
     expect(matches(1.0000001, 1, { absolute: 1e-6 })).toBe(true)

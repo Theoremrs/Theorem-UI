@@ -5,7 +5,11 @@
 // binds the three, so feedback can be applied and the candidate judged
 // against the same criterion as the original, and an improvement is counted
 // only against an unchanged criterion. A changed goal is a criterion
-// revision that names the criterion it revises.
+// revision that names the criterion it revises. A receipt also keeps the
+// criterion's version, the evaluator's version and a digest of the inputs the
+// candidate was run on, and two receipts are compared only when all of them
+// agree (IMP-COR-019: an evaluation is evidence only beside the evidence it
+// can be compared with).
 import { resultRef } from './context'
 import type { ResultRef, SubjectRef, Versioned } from './context'
 import { canonicalJson, digestOf } from './digest'
@@ -66,18 +70,43 @@ export interface CaseOutcome {
  * One evaluation of one candidate against one criterion by one evaluator.
  * `establishes` is the criterion's only when every case passed; whatever the
  * criterion does not establish is carried in `notEstablished` either way.
+ *
+ * Three things are kept so the evaluation can be compared later without the
+ * criterion in hand: the `evaluator`'s version (on the evaluator), the
+ * criterion's version, and a digest of the inputs the candidate was run on.
  */
 export interface EvaluationReceipt {
   schema: typeof ARTIFACT_RUNTIME_SCHEMA
   id: Digest
   candidate: SubjectRef
   criterion: Digest
+  /** The version of the criterion that was run. Its id fixes the version too; the receipt names it so a reader sees which version was judged. */
+  criterionVersion: string
+  /** The digest of what the candidate was run on: every case's name and input, in order. Receipts with the same digest ran on inputs that can be compared. */
+  inputs: Digest
   evaluator: Evaluator
   cases: Array<CaseOutcome>
   passed: number
   failed: number
   establishes: Array<string>
   notEstablished: Array<string>
+}
+
+/**
+ * A receipt kept before versions and inputs were recorded on it. It stays a
+ * valid receipt and can be read, but it is compared with nothing: what it was
+ * run on and by which version is unknown, and is not guessed.
+ */
+export type LegacyEvaluationReceipt = Omit<
+  EvaluationReceipt,
+  'criterionVersion' | 'inputs'
+> &
+  Partial<Pick<EvaluationReceipt, 'criterionVersion' | 'inputs'>>
+
+/** What names an evaluator when receipts are compared: its name, the schema and version it declares and the build it ran from. Where it is written is not part of it; a new version is the declared change. */
+export interface EvaluatorIdentity extends Versioned {
+  name: string
+  build?: BuildRef['id']
 }
 
 /** What a receipt is stored as, when it is kept as a result. */
@@ -203,6 +232,10 @@ export async function evaluate(
     schema: ARTIFACT_RUNTIME_SCHEMA,
     candidate,
     criterion: against.id,
+    criterionVersion: against.version,
+    inputs: await digestOf(
+      against.cases.map(({ name, input }) => ({ name, input })),
+    ),
     evaluator,
     cases,
     passed,
@@ -214,9 +247,13 @@ export async function evaluate(
 
 /**
  * What changed between an evaluation before feedback and one after. Two
- * receipts are compared only against the same criterion: a candidate judged
- * against a criterion with other expected values has not improved against
- * the original, and an explicit revision is reported as a revision.
+ * receipts are compared only when they were judged against the same
+ * criterion at the same version, by the same evaluator version, on the same
+ * inputs: a candidate judged against a criterion with other expected values
+ * has not improved against the original, an explicit revision is reported as
+ * a revision, and a result from another evaluator version or other inputs
+ * says nothing about the first. A receipt that predates these records is
+ * reported as missing them rather than assumed to agree.
  */
 export type Comparison =
   | {
@@ -228,10 +265,41 @@ export type Comparison =
     }
   | { comparable: false; reason: 'criterion-changed' }
   | { comparable: false; reason: 'criterion-revised'; why: string }
+  | {
+      comparable: false
+      reason: 'criterion-version-changed'
+      before: string
+      after: string
+    }
+  | {
+      comparable: false
+      reason: 'evaluator-changed'
+      before: EvaluatorIdentity
+      after: EvaluatorIdentity
+    }
+  | { comparable: false; reason: 'inputs-changed' }
+  | {
+      comparable: false
+      reason: 'evidence-missing'
+      /** Which receipts carry no criterion version or inputs. */
+      missing: Array<'before' | 'after'>
+    }
+
+const evaluatorIdentity = (given: Evaluator): EvaluatorIdentity => ({
+  name: given.name,
+  schema: given.schema,
+  version: given.version,
+  ...(given.build && { build: given.build }),
+})
+
+const recordedOf = (receipt: LegacyEvaluationReceipt) =>
+  receipt.criterionVersion !== undefined && receipt.inputs !== undefined
+    ? { criterionVersion: receipt.criterionVersion, inputs: receipt.inputs }
+    : undefined
 
 export function compareEvaluations(
-  before: EvaluationReceipt,
-  after: EvaluationReceipt,
+  before: LegacyEvaluationReceipt,
+  after: LegacyEvaluationReceipt,
   revision?: Criterion,
 ): Comparison {
   if (before.criterion !== after.criterion) {
@@ -246,14 +314,40 @@ export function compareEvaluations(
       }
     return { comparable: false, reason: 'criterion-changed' }
   }
+  const earlier = recordedOf(before)
+  const later = recordedOf(after)
+  if (!earlier || !later) {
+    const missing: Array<'before' | 'after'> = []
+    if (!earlier) missing.push('before')
+    if (!later) missing.push('after')
+    return { comparable: false, reason: 'evidence-missing', missing }
+  }
+  if (earlier.criterionVersion !== later.criterionVersion)
+    return {
+      comparable: false,
+      reason: 'criterion-version-changed',
+      before: earlier.criterionVersion,
+      after: later.criterionVersion,
+    }
+  const evaluatorBefore = evaluatorIdentity(before.evaluator)
+  const evaluatorAfter = evaluatorIdentity(after.evaluator)
+  if (canonicalJson(evaluatorBefore) !== canonicalJson(evaluatorAfter))
+    return {
+      comparable: false,
+      reason: 'evaluator-changed',
+      before: evaluatorBefore,
+      after: evaluatorAfter,
+    }
+  if (earlier.inputs !== later.inputs)
+    return { comparable: false, reason: 'inputs-changed' }
   const was = new Map(before.cases.map((item) => [item.name, item.status]))
   const fixed: Array<string> = []
   const broken: Array<string> = []
   const unchanged: Array<string> = []
   for (const item of after.cases) {
-    const earlier = was.get(item.name)
-    if (earlier !== 'pass' && item.status === 'pass') fixed.push(item.name)
-    else if (earlier === 'pass' && item.status !== 'pass')
+    const previous = was.get(item.name)
+    if (previous !== 'pass' && item.status === 'pass') fixed.push(item.name)
+    else if (previous === 'pass' && item.status !== 'pass')
       broken.push(item.name)
     else unchanged.push(item.name)
   }
