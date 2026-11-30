@@ -1971,8 +1971,20 @@
       "id": "IDE-028",
       "area": "IDE",
       "specification": "SPEC-THEOREM-IDE-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "9af464d",
+          "verified_at": "9af464d",
+          "runtime_profile": "cargo test (native, release for perf), bun test, Playwright Chromium for the keyboard journey; linux container",
+          "fixture": "see cited evidence files under docs/plans/evidence/",
+          "commands": [
+            "cd terminal && cargo test -q --test ide_keyboard",
+            "node scripts/story-oracle.mjs interact workbench-keyboard-journey"
+          ],
+          "observed_result": "ide_keyboard 5 pass. Browser keyboard journey (real wasm workbench over a fixture host, Chromium): 114 checks, 110 true, 4 false. The 4 false are drawn focus-mark colour after moving a panel and back (step 12); semantic focus true. Unfixed finding. /ide route not mounted (503 theorem_unconfigured). No screen reader run. See docs/plans/evidence/ide-accessibility.md."
+        }
+      ],
       "exercise": "Use pointer, keyboard-only, and screen reader flows",
       "expected": "Core edit/search/Git/run operations are reachable with coherent focus and semantic information",
       "evidence_required": [
@@ -2067,8 +2079,19 @@
       "id": "IDE-032",
       "area": "IDE",
       "specification": "SPEC-THEOREM-IDE-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "9af464d",
+          "verified_at": "9af464d",
+          "runtime_profile": "cargo test (native, release for perf), bun test, Playwright Chromium for the keyboard journey; linux container",
+          "fixture": "see cited evidence files under docs/plans/evidence/",
+          "commands": [
+            "node scripts/ide-perf-fixtures.mjs"
+          ],
+          "observed_result": "Rust core only, release, 4-core Xeon 2.1 GHz. Over the 50 ms p95 budget: type char 161 ms, move down 191 ms, page down 275 ms, undo 164 ms, jump to end 3380 ms, files filter over 100,000 entries 133 ms. Within: search move, 1,000 diagnostics, 500 changes, picker filter, layout solve. Browser input-to-paint, first indexed search, scroll under load, live latency and three agent terminals recorded unavailable. See docs/plans/evidence/ide-performance.json."
+        }
+      ],
       "exercise": "Exercise declared performance fixtures",
       "expected": "Budgets are measured and recorded; unavailable targets are reported rather than asserted passed",
       "evidence_required": [
@@ -2082,8 +2105,19 @@
       "id": "IDE-033",
       "area": "IDE",
       "specification": "SPEC-THEOREM-IDE-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "9af464d",
+          "verified_at": "9af464d",
+          "runtime_profile": "cargo test (native, release for perf), bun test, Playwright Chromium for the keyboard journey; linux container",
+          "fixture": "see cited evidence files under docs/plans/evidence/",
+          "commands": [
+            "node scripts/ide-third-party-modules.mjs"
+          ],
+          "observed_result": "Recorded licence, compatibility, owner sync and transitive cost for ratzilla, ratatui, tui-markdown, ansi-to-tui, pulldown-cmark, ropey and npm codemirror/milkdown. Not adopted: ratatui-code-editor (wasm32 check failed on a missing sysroot here, not proven incompatible), ratatui-markdown (LicenseRef-sysl-1.0). Some licences not recorded. See docs/plans/evidence/ide-third-party-modules.md."
+        }
+      ],
       "exercise": "Evaluate third-party editor/Markdown module",
       "expected": "Browser/native compatibility, owner sync, notices, and dependency costs are recorded before adoption",
       "evidence_required": [
@@ -2097,8 +2131,19 @@
       "id": "IDE-034",
       "area": "IDE",
       "specification": "SPEC-THEOREM-IDE-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "9af464d",
+          "verified_at": "9af464d",
+          "runtime_profile": "cargo test (native, release for perf), bun test, Playwright Chromium for the keyboard journey; linux container",
+          "fixture": "see cited evidence files under docs/plans/evidence/",
+          "commands": [
+            "bun test src/lib/workbench/ide-retirement-matrix.test.ts"
+          ],
+          "observed_result": "6 pass. 20 Theia workflows: 3 replaced, 10 partial, 5 still supported elsewhere (call hierarchy, grammars, VS Code extensions/Markdown preview, debugging, providers). No workflow retired; entry points untouched. The test checks cited files exist, not that their tests pass."
+        }
+      ],
       "exercise": "Attempt retirement of an old IDE workflow",
       "expected": "Workflow replacement matrix passes; missing provider/debug/extension behavior remains explicitly supported elsewhere",
       "evidence_required": [

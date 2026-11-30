@@ -69,6 +69,8 @@ open would therefore start bash under a Nu label, which SDK §4.1 and IDE-039 fo
 - 2026-11-30: SDK-007 page refusal test.
 - 2026-11-30: Studio pane and Fractal Explorer (3714eb3). SIM-001, 002 native; browser blocked (no THEOREM_API_URL host).
 - Note: the 21 pre-existing tsc errors are the unbuilt `@/terminal-wasm` module; after `sh terminal/build.sh` tsc reports 0.
+- 2026-11-30: IDE qualification evidence (9af464d). IDE-028, 032–034. Findings: editor input over budget on a
+  10,000-line file; drawn focus mark wrong after a panel move (semantic focus right).
 - Verified at 61cd93f: 132 + 85 + 197 + 35 TS tests, 925 terminal Rust tests, 63 nushell tests, all passing.
   Baseline unchanged: 27 pre-existing `bun test` failures and 21 `tsc` errors at 215829c, same at HEAD.
 
