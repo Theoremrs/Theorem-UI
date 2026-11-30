@@ -1707,6 +1707,13 @@ describe('host events', () => {
         },
         { id: 'Claude Code (Herdr)', argv: ['claude'], available: false },
         { id: 'Codex (Herdr)', argv: ['codex'], available: false },
+        {
+          id: 'Nushell',
+          backend: 'herdr',
+          argv: ['nu'],
+          available: false,
+          unavailableReason: expect.any(String),
+        },
       ],
     })
 
@@ -1841,6 +1848,7 @@ describe('host events', () => {
           { ...row('hc-1', 'herdr'), command: 'claude' },
           { ...row('hc-2', 'herdr'), command: '/usr/local/bin/codex' },
           { ...row('hc-3', 'herdr'), command: 'zsh' },
+          { ...row('hc-4', 'herdr'), command: '/usr/bin/nu' },
         ],
         adoption: { state: 'settled' },
       }
@@ -1862,6 +1870,7 @@ describe('host events', () => {
         ['hc-1', 'Claude Code (Herdr)'],
         ['hc-2', 'Codex (Herdr)'],
         ['hc-3', 'Herdr shell'],
+        ['hc-4', 'Nushell'],
       ])
 
       answer = {
@@ -2296,7 +2305,7 @@ describe('host events', () => {
           .at(-1)!
           .profiles.filter((p) => p.backend === 'herdr')
           .map((p) => p.available),
-      ).toEqual([true, true, true])
+      ).toEqual([true, true, true, true])
 
       answer = {
         sessions: [row('pty-1', 'native')],
@@ -2318,6 +2327,11 @@ describe('host events', () => {
       const last = sessionLists(t).at(-1)!
       expect(last.sessions.map((s) => s.session)).toEqual(['hc-1', 'pty-1'])
       expect(last.profiles.filter((p) => p.backend === 'herdr')).toEqual([
+        expect.objectContaining({
+          available: false,
+          unavailableReason:
+            'Herdr terminals cannot be reached: the core closed the connection. Retry to reconnect.',
+        }),
         expect.objectContaining({
           available: false,
           unavailableReason:
