@@ -220,7 +220,9 @@ export default function objects() {
       const group = t.page.getByLabel('Page layout', { exact: true })
       const label = { standard: /^standard$/i, 'index-card': /^index card$/i, profile: /^profile$/i, encyclopedia: /^encyclopedia$/i }[layout]
       const offered = group.getByRole('button', { name: label }).first()
-      t.expect(`the class editor offers the ${layout} layout`, await yes(offered.waitFor({ timeout: 20_000 })))
+      const offers = await yes(offered.waitFor({ timeout: 20_000 }))
+      if (!offers) await t.page.screenshot({ path: join(SHOTS, `notes-port-layout-${layout}-editor-missing.png`) })
+      t.expect(`the class editor offers the ${layout} layout`, offers)
       await offered.click().catch(() => undefined)
       const save = t.page.getByRole('button', { name: 'Save object type' })
       if (await save.isEnabled().catch(() => false)) await save.click()
@@ -231,8 +233,24 @@ export default function objects() {
       })
       t.expect(`a ${layout} record exists`, Boolean(rec?.id))
       await openByTitle(t, `Ada Lovelace ${layout} ${MARK}`, name)
+      // The record alone in the workspace, so each layout renders at a page's width for the owner's pick.
+      const title = `Ada Lovelace ${layout} ${MARK}`
+      for (let left = 30; left > 0; left--) {
+        const other = t.page.locator(`[data-tab-close]:not([aria-label="Close ${title}"])`).first()
+        if (!(await other.count())) break
+        // A tab that is not showing hides its close until pointed at; press it as a keyboard user would.
+        await other.evaluate((button) => button.click()).catch(() => undefined)
+        await sleep(150)
+      }
       const marked = await yes(t.page.locator(`[data-page-layout="${layout}"]`).first().waitFor({ timeout: 30_000 }))
-      t.expect(`the record page uses data-page-layout=${layout}`, marked)
+      const seen = marked
+        ? ''
+        : JSON.stringify({
+            layouts: await t.page.locator('[data-page-layout]').evaluateAll((els) => els.map((el) => el.getAttribute('data-page-layout'))),
+            tabs: await t.page.locator('[data-tab-close]').evaluateAll((els) => els.map((el) => el.getAttribute('aria-label'))),
+            extensions: (await t.classNamed(name))?.extensions,
+          })
+      t.expect(`the record page uses data-page-layout=${layout}`, marked, seen)
       for (const scheme of ['light', 'dark']) {
         await t.page.emulateMedia({ colorScheme: scheme })
         await sleep(900)
