@@ -7601,3 +7601,59 @@ fn a_notice_naming_a_hostile_id_is_spelled_out_on_the_row_and_in_the_tree() {
     assert_frame_is_clean(&draw(&m, 200, 50));
     assert_tree_is_clean(&m);
 }
+
+// ---- SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0 §9: the layout is kept as left ----
+
+fn ticks(m: &mut Model, n: u32) -> Vec<Effect> {
+    (0..n).flat_map(|_| send(m, Msg::Tick)).collect()
+}
+
+fn layout_saves(effects: &[Effect]) -> Vec<&Effect> {
+    effects
+        .iter()
+        .filter(|e| e.kind() == EffectKind::LayoutSave)
+        .collect()
+}
+
+#[test]
+fn a_changed_layout_is_kept_once_it_settles_and_only_after_the_record_is_read() {
+    use theorem_workbench_core::arrangement::LAYOUT_LOOK_TICKS;
+    let (mut m, _) = new_model();
+    // Before the record is read, nothing is kept: the default would overwrite it.
+    action(&mut m, "note.open");
+    assert!(layout_saves(&ticks(&mut m, LAYOUT_LOOK_TICKS * 3)).is_empty());
+
+    let load = arrange(&mut m, ArrangementMsg::Load);
+    send(&mut m, loaded(load[0].id, 3, "", ""));
+    // What the load left on screen is not sent back.
+    assert!(layout_saves(&ticks(&mut m, LAYOUT_LOOK_TICKS * 3)).is_empty());
+
+    // The person changes the layout; one look sees it, the next keeps it.
+    action(&mut m, "note.open");
+    let fx = ticks(&mut m, LAYOUT_LOOK_TICKS * 3);
+    let saves = layout_saves(&fx);
+    assert_eq!(saves.len(), 1, "kept once");
+    assert_eq!(saves[0].revision, Some(Revision::Seq(3)));
+    let (current, _) = save_text(&[saves[0].clone()]);
+    assert_eq!(
+        serde_json::from_str::<Value>(&current).unwrap(),
+        m.document()
+    );
+    let id = saves[0].id;
+    send(&mut m, saved(id, 4));
+    // Unchanged since: nothing more goes out.
+    assert!(layout_saves(&ticks(&mut m, LAYOUT_LOOK_TICKS * 3)).is_empty());
+}
+
+#[test]
+fn a_device_copy_is_never_kept_over_the_account() {
+    use theorem_workbench_core::arrangement::LAYOUT_LOOK_TICKS;
+    let (mut m, _) = new_model();
+    let load = arrange(&mut m, ArrangementMsg::Load);
+    send(
+        &mut m,
+        loaded_from(load[0].id, LayoutSource::Device, 1, "", ""),
+    );
+    action(&mut m, "note.open");
+    assert!(layout_saves(&ticks(&mut m, LAYOUT_LOOK_TICKS * 3)).is_empty());
+}

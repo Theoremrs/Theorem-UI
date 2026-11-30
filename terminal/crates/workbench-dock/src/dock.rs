@@ -251,6 +251,47 @@ impl Dock {
     /// solve lays this one out at the new width and the tabs after it move
     /// with it; whatever no longer fits overflows as it always does. Returns
     /// whether the title changed (false for an unknown panel or the same title).
+    /// The title the dock holds for `panel`'s tab.
+    pub fn tab_title(&self, panel: &PanelId) -> Option<&str> {
+        self.groups
+            .values()
+            .flat_map(|g| g.tabs.iter())
+            .find(|t| &t.panel == panel)
+            .map(|t| t.title.as_str())
+    }
+
+    /// The name the person gave `panel`'s tab, if any.
+    pub fn tab_name(&self, panel: &PanelId) -> Option<&str> {
+        self.groups
+            .values()
+            .flat_map(|g| g.tabs.iter())
+            .find(|t| &t.panel == panel)
+            .and_then(|t| t.name.as_deref())
+    }
+
+    /// Name `panel`'s tab, or with `None` (or a blank name) give it back the
+    /// title its panel or kind gives. False when there is no such tab or the
+    /// name is unchanged.
+    pub fn set_tab_name(&mut self, panel: &PanelId, name: Option<&str>) -> bool {
+        let name = name
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .map(str::to_owned);
+        let Some(tab) = self
+            .groups
+            .values_mut()
+            .flat_map(|g| g.tabs.iter_mut())
+            .find(|t| &t.panel == panel)
+        else {
+            return false;
+        };
+        if tab.name == name {
+            return false;
+        }
+        tab.name = name;
+        true
+    }
+
     pub fn set_tab_title(&mut self, panel: &PanelId, title: &str) -> bool {
         let Some(tab) = self
             .groups

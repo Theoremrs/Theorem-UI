@@ -292,6 +292,28 @@ pub(crate) struct Drag {
     pub(crate) start: Box<Dock>,
 }
 
+/// A tab held by the pointer: pressed, and once it has travelled, carried to
+/// a pane (into its tabs, or to one of its sides as a new pane).
+#[derive(Clone, Debug)]
+pub(crate) struct TabDrag {
+    pub(crate) panel: PanelId,
+    pub(crate) x: u16,
+    pub(crate) y: u16,
+    /// It has travelled far enough to be a drag rather than a press.
+    pub(crate) moving: bool,
+    /// Where letting go would put it.
+    pub(crate) drop: Option<TabDrop>,
+}
+
+/// Where a carried tab lands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TabDrop {
+    /// Among the tabs of that pane.
+    Into(GroupId),
+    /// A new pane on that side of that pane.
+    Split(GroupId, theorem_workbench_dock::NavDirection),
+}
+
 /// Follow the agent: whether the views go where an agent run edits, and which
 /// runs count. On until the person pauses it (their own navigation, or the
 /// action), as the page's `useFollow` starts.
@@ -372,7 +394,10 @@ pub struct Model {
     pub(crate) before_picker: Option<PanelInstanceId>,
     /// The panel the presentation chooser was opened for.
     pub(crate) presentation_target: Option<PanelInstanceId>,
+    /// The panel whose tab the name entry is naming.
+    pub(crate) naming_tab: Option<PanelInstanceId>,
     pub(crate) drag: Option<Drag>,
+    pub(crate) tab_drag: Option<TabDrag>,
     /// The panel that had the keyboard when the drawer opened: where Esc
     /// returns it.
     pub(crate) before_drawer: Option<PanelInstanceId>,
@@ -463,7 +488,9 @@ impl Model {
             announced_focus: None,
             before_picker: None,
             presentation_target: None,
+            naming_tab: None,
             drag: None,
+            tab_drag: None,
             before_drawer: None,
             settled_focus: None,
             companion: false,
@@ -511,6 +538,10 @@ impl Model {
                 title: registered.to_owned(),
                 modified: false,
             });
+        // The person's own name for the tab comes first; the modified mark stays the panel's.
+        if let Some(name) = self.dock.tab_name(&Self::dock_id(panel)) {
+            name.clone_into(&mut label.title);
+        }
         // A title is a file name or a host's word: it is shown, never typed.
         label.title = visible(&label.title);
         label
@@ -617,6 +648,39 @@ impl Model {
             on: self.follow.on,
             runs: self.follow.runs.len(),
         }
+    }
+
+    /// Where a carried tab would land, and the cells that would take it: the
+    /// pane's body, or the half of it a new pane would fill.
+    pub fn tab_drop(&self) -> Option<(TabDrop, Rect)> {
+        let drop = self.tab_drag.as_ref().filter(|d| d.moving)?.drop?;
+        let group = match drop {
+            TabDrop::Into(g) | TabDrop::Split(g, _) => g,
+        };
+        let rect = self.frame.as_ref()?.group(group)?.rect;
+        let half = |n: u16| n / 2;
+        let rect = match drop {
+            TabDrop::Into(_) => rect,
+            TabDrop::Split(_, theorem_workbench_dock::NavDirection::Left) => Rect {
+                width: half(rect.width),
+                ..rect
+            },
+            TabDrop::Split(_, theorem_workbench_dock::NavDirection::Right) => Rect {
+                x: rect.x + half(rect.width),
+                width: rect.width - half(rect.width),
+                ..rect
+            },
+            TabDrop::Split(_, theorem_workbench_dock::NavDirection::Up) => Rect {
+                height: half(rect.height),
+                ..rect
+            },
+            TabDrop::Split(_, theorem_workbench_dock::NavDirection::Down) => Rect {
+                y: rect.y + half(rect.height),
+                height: rect.height - half(rect.height),
+                ..rect
+            },
+        };
+        Some((drop, rect))
     }
 
     pub fn focus(&self) -> Focus {

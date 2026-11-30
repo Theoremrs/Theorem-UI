@@ -278,8 +278,33 @@ impl Model {
         }
         if out.close && !silent {
             effects.extend(self.close_panel(id, destroying));
+        } else if !silent
+            && !destroying
+            && bound_after != bound_before
+            && matches!(bound_after, ResourceRef::Terminal { .. })
+            && let Some(shown) = self.shown_elsewhere(id, &bound_after)
+        {
+            // Reopening a terminal another pane already shows focuses that pane
+            // instead of opening a duplicate view (SPEC-THEOREM-IMMERSIVE-AGENT-
+            // WORKSPACE-1.0 §5.2): this one detaches, the session runs on.
+            effects.extend(self.close_panel(id, false));
+            let r = self.dock.focus_panel(&Self::dock_id(&shown));
+            self.dock_result(r);
+            self.dirty = true;
         }
         effects
+    }
+
+    /// Another live view bound to `resource`, other than `id`.
+    fn shown_elsewhere(
+        &self,
+        id: &PanelInstanceId,
+        resource: &ResourceRef,
+    ) -> Option<PanelInstanceId> {
+        self.panels
+            .iter()
+            .find(|(other, e)| *other != id && e.available && e.binding().resource == *resource)
+            .map(|(other, _)| other.clone())
     }
 
     /// A reference a panel collected goes to the draft of the conversation panel
@@ -885,6 +910,7 @@ impl Model {
         let mut effects = self.drain_pty();
         let ids: Vec<PanelInstanceId> = self.panels.keys().cloned().collect();
         effects.extend(ids.iter().flat_map(|id| self.send(id, PanelMsg::Tick)));
+        effects.extend(self.keep_layout());
         effects
     }
 
@@ -1576,6 +1602,14 @@ impl Model {
                 vec![]
             }
             PickerOutcome::Layout(choice) => self.on_layout_choice(choice),
+            PickerOutcome::TabName(name) => {
+                self.leave_picker();
+                if let Some(id) = self.naming_tab.take() {
+                    let named = self.dock.set_tab_name(&Self::dock_id(&id), Some(&name));
+                    self.dirty |= named;
+                }
+                vec![]
+            }
             PickerOutcome::Presentation(kind) => {
                 // The keyboard goes back to the panel before the swap, so the
                 // panel that is swapped is the one that has it.
@@ -1592,6 +1626,33 @@ impl Model {
                 effects
             }
         }
+    }
+
+    /// `panel.rename`: the name entry for the focused panel's tab (or `on`'s),
+    /// starting from what the tab shows.
+    fn name_tab(&mut self, on: Option<PanelInstanceId>) -> Vec<Effect> {
+        // Any tab the dock holds may be named, a placeholder's too; the
+        // picker's own tab is not one a person keeps.
+        let target = on
+            .or_else(|| {
+                self.focus_owner()
+                    .filter(|id| !self.is_picker_panel(id))
+                    .or_else(|| self.before_picker.clone())
+            })
+            .filter(|id| !self.is_picker_panel(id))
+            .filter(|id| self.dock.tab_title(&Self::dock_id(id)).is_some());
+        let Some(id) = target else {
+            return self.refuse("Focus a tab to name it first.");
+        };
+        let registered = self
+            .dock
+            .tab_title(&Self::dock_id(&id))
+            .unwrap_or_default()
+            .to_owned();
+        let shown = self.tab_label(&id, &registered).title;
+        self.naming_tab = Some(id);
+        let _ = self.picker_msg(PickerMsg::Open);
+        self.picker_msg(PickerMsg::NameTab(shown))
     }
 
     /// A layout row or the name entry was confirmed in the picker.
@@ -1925,6 +1986,7 @@ impl Model {
             ("panel", "presentation" | "presentation.next") => {
                 return self.presentation_action(id, on);
             }
+            ("panel", "rename") => return self.name_tab(on),
             ("follow", "pause") => self.set_following(false),
             ("follow", "resume") => self.set_following(true),
             ("layouts", _) => {
@@ -2296,6 +2358,9 @@ impl Model {
                 if let Some(drag) = self.drag.clone() {
                     self.drag_to(&drag, p);
                     vec![]
+                } else if self.tab_drag.is_some() {
+                    self.carry_tab(p, &hit);
+                    vec![]
                 } else if let Some(id) = self.capture.clone() {
                     self.pointer_to(&id, p)
                 } else {
@@ -2304,6 +2369,10 @@ impl Model {
             }
             PointerKind::Up(_) => {
                 self.drag = None;
+                if let Some(carried) = self.tab_drag.take() {
+                    self.drop_tab(carried);
+                    return vec![];
+                }
                 match self.capture.take() {
                     Some(id) => self.pointer_to(&id, p),
                     None => vec![],
@@ -2317,9 +2386,22 @@ impl Model {
         match hit {
             Hit::TabClose { panel, .. } => self.close_panel(&PanelInstanceId::new(panel.0), false),
             Hit::Tab { panel, .. } => {
-                self.rest_picker_for_focus(&PanelInstanceId::new(panel.0.clone()));
+                let id = PanelInstanceId::new(panel.0.clone());
+                self.rest_picker_for_focus(&id);
                 let r = self.dock.focus_panel(&panel);
                 self.dock_result(r);
+                // A double press names the tab; a press may become a drag.
+                if p.clicks >= 2 {
+                    self.tab_drag = None;
+                    return self.name_tab(Some(id));
+                }
+                self.tab_drag = Some(crate::model::TabDrag {
+                    panel,
+                    x: p.x,
+                    y: p.y,
+                    moving: false,
+                    drop: None,
+                });
                 vec![]
             }
             Hit::TabStrip { group } => {
@@ -2346,6 +2428,78 @@ impl Model {
             Hit::Control { group, control } => self.pane_control(group, control),
             Hit::Outside => vec![],
         }
+    }
+
+    /// A held tab follows the pointer: past a cell it is being carried, and
+    /// the pane under it says where it would land. Over a pane's tabs it joins
+    /// them; over a body, its outer quarter on a side makes a new pane there
+    /// and its middle joins the pane's tabs.
+    fn carry_tab(&mut self, p: Pointer, hit: &Hit) {
+        let Some(drag) = self.tab_drag.as_mut() else {
+            return;
+        };
+        if !drag.moving && (p.x.abs_diff(drag.x) + p.y.abs_diff(drag.y)) < 2 {
+            return;
+        }
+        drag.moving = true;
+        let drop = match hit {
+            Hit::Tab { group, .. } | Hit::TabStrip { group } | Hit::TabClose { group, .. } => {
+                Some(crate::model::TabDrop::Into(*group))
+            }
+            Hit::Body { group } => self.frame.as_ref().and_then(|f| f.group(*group)).map(|g| {
+                use dock::NavDirection::{Down, Left, Right, Up};
+                let r = g.rect;
+                let (dx, dy) = (p.x.saturating_sub(r.x), p.y.saturating_sub(r.y));
+                let (qw, qh) = ((r.width / 4).max(1), (r.height / 4).max(1));
+                let side = if dx < qw {
+                    Some(Left)
+                } else if dx >= r.width.saturating_sub(qw) {
+                    Some(Right)
+                } else if dy < qh {
+                    Some(Up)
+                } else if dy >= r.height.saturating_sub(qh) {
+                    Some(Down)
+                } else {
+                    None
+                };
+                match side {
+                    Some(side) => crate::model::TabDrop::Split(*group, side),
+                    None => crate::model::TabDrop::Into(*group),
+                }
+            }),
+            _ => None,
+        };
+        let drag = self.tab_drag.as_mut().expect("held above");
+        if drag.drop != drop {
+            drag.drop = drop;
+            self.dirty = true;
+        }
+    }
+
+    /// Let go of a carried tab where it was going. A press that never
+    /// travelled is only the focus it already gave.
+    fn drop_tab(&mut self, carried: crate::model::TabDrag) {
+        self.dirty |= carried.moving;
+        let Some(drop) = carried.drop.filter(|_| carried.moving) else {
+            return;
+        };
+        match drop {
+            crate::model::TabDrop::Into(group) => {
+                let r = self.dock.move_tab(&carried.panel, group, None);
+                self.dock_result(r);
+            }
+            crate::model::TabDrop::Split(group, side) => {
+                if self.dock.maximized().is_some() {
+                    self.dock.unmaximize();
+                }
+                match self.dock.move_tab_to_split(&carried.panel, group, side) {
+                    Ok(_) => {}
+                    Err(e) => self.notify(Notice::Dock(e)),
+                }
+            }
+        }
+        let r = self.dock.focus_panel(&carried.panel);
+        self.dock_result(r);
     }
 
     /// Take hold of the splitter at `path`. `at` is the press that took it,

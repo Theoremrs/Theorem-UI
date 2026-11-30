@@ -240,12 +240,6 @@ function runSessionAction(action: TerminalAction): boolean {
   }
 }
 
-/** Stops a session's run, if one is going. */
-export function stopSession(key: string) {
-  const runtime = useTerminalSessions.getState()[key]?.runtime
-  if (runtime?.thread.getState().isRunning) runtime.thread.cancelRun()
-}
-
 /**
  * A session's thread lives on its right-drawer tab, or without a tab id is
  * the bottom drawer's one per project.

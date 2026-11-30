@@ -4443,3 +4443,40 @@ fn an_agent_open_the_person_leaves_grants_no_claim_on_their_next_open() {
     assert!(fx.is_empty(), "{fx:?}");
     refused_with(&outcome, "holds no input claim");
 }
+
+// ---- reopening without duplicates ---------------------------------------------
+
+#[test]
+fn choosing_a_session_another_pane_shows_focuses_that_pane_instead_of_a_second_view() {
+    let mut r = rig();
+    r.live();
+    let first = r.id.clone();
+    // A second, empty pane offering the same existing session.
+    update(
+        &mut r.m,
+        Msg::Action {
+            id: ActionId::new("shell.choose"),
+            actor: Actor::Human,
+        },
+    );
+    let shells = |m: &Model| {
+        m.panel_ids()
+            .filter(|(_, k)| k.as_str() == "shell")
+            .map(|(id, _)| id.clone())
+            .collect::<Vec<_>>()
+    };
+    let second = shells(&r.m)
+        .into_iter()
+        .find(|id| *id != first)
+        .expect("a second shell pane opened");
+    update(&mut r.m, Msg::Dock(DockMsg::FocusPanel(second.clone())));
+    update(&mut r.m, data());
+    let fx = r.key(Key::Enter);
+    // The duplicate view lets go at once; the session itself is never ended.
+    assert!(
+        !fx.iter().any(|e| matches!(e.body, EffectBody::TerminalEnd)),
+        "{fx:?}"
+    );
+    assert_eq!(shells(&r.m), vec![first.clone()]);
+    assert_eq!(r.m.focus().panel, Some(first));
+}

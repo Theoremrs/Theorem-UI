@@ -55,6 +55,7 @@ fn draw_frame(model: &Model, area: Rect, buf: &mut Buffer, theme: &Theme) {
         }
     }
     draw_gutters(model, frame, buf, theme);
+    draw_tab_drop(model, buf, theme);
     draw_notice(model, area, buf, theme);
     strip_unsafe(buf);
 }
@@ -78,6 +79,21 @@ fn strip_unsafe(buf: &mut Buffer) {
                 .collect();
             cell.set_symbol(if kept.is_empty() { " " } else { &kept });
         }
+    }
+}
+
+/// Where a carried tab would land: the cells it would take, tinted with the
+/// selection's ground so the text under them stays readable.
+fn draw_tab_drop(model: &Model, buf: &mut Buffer, theme: &Theme) {
+    let Some((_, rect)) = model.tab_drop() else {
+        return;
+    };
+    let ground = theme.selection.bg.or(theme.focus.bg).or(theme.focus.fg);
+    if let Some(bg) = ground {
+        buf.set_style(
+            rect.intersection(buf.area),
+            ratatui::style::Style::default().bg(bg),
+        );
     }
 }
 

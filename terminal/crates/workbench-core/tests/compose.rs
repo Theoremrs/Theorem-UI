@@ -1,0 +1,224 @@
+//! Composing the workspace by pointer and by name (SPEC-THEOREM-IMMERSIVE-
+//! AGENT-WORKSPACE-1.0 §5.1): a tab carried into another pane or to one of
+//! its sides, and a tab given the person's own name, which the layout keeps.
+
+use keybinds::{Key, KeyInput, Mods};
+use ratatui::layout::Rect;
+use theorem_workbench_core::ids::{ActionId, Actor, PanelInstanceId};
+use theorem_workbench_core::keys::{KeyTable, Overrides, Platform};
+use theorem_workbench_core::registry::Capabilities;
+use theorem_workbench_core::{
+    Button, Model, Msg, PanelFactories, Pointer, PointerKind, TabDrop, builtin, update,
+};
+use theorem_workbench_dock::{
+    CellMetrics, Dock, DockConfig, GroupId, NavDirection, OpenAt, PanelId, PanelKind, Preset, Tab,
+};
+
+/// Main holds two tabs, tools one.
+fn composed() -> (Model, GroupId, GroupId) {
+    let registry = builtin::registry();
+    let (keys, issues) = KeyTable::build(&registry, Platform::Other, &Overrides::default());
+    assert!(issues.is_empty(), "{issues:?}");
+    let (mut dock, _) = Dock::from_preset(DockConfig::default(), Preset::AgentCentered);
+    let main = dock.focused();
+    let kind = PanelKind::new("notes", 1);
+    dock.open_panel(Tab::new("a", kind.clone(), "Alpha"), OpenAt::Group(main))
+        .unwrap();
+    dock.open_panel(Tab::new("b", kind.clone(), "Beta"), OpenAt::Group(main))
+        .unwrap();
+    let tools = dock
+        .group_ids()
+        .into_iter()
+        .find(|g| *g != main && !dock.group(*g).unwrap().is_hidden())
+        .expect("a tools pane");
+    dock.open_panel(Tab::new("c", kind, "Gamma"), OpenAt::Group(tools))
+        .unwrap();
+    let mut m = Model::new(
+        registry,
+        PanelFactories::new(),
+        keys,
+        Capabilities::of([]),
+        dock,
+    );
+    update(
+        &mut m,
+        Msg::Resize {
+            area: Rect::new(0, 0, 200, 50),
+            metrics: CellMetrics::new(8.0, 16.0),
+        },
+    );
+    (m, main, tools)
+}
+
+fn pointer(m: &mut Model, kind: PointerKind, (x, y): (u16, u16), clicks: u8) {
+    update(
+        m,
+        Msg::Pointer(Pointer {
+            kind,
+            x,
+            y,
+            mods: Mods::NONE,
+            clicks,
+        }),
+    );
+}
+
+fn tab_at(m: &Model, panel: &str) -> (u16, u16) {
+    let frame = m.frame().expect("solved");
+    let tab = frame
+        .groups
+        .iter()
+        .flat_map(|g| g.tabs.iter())
+        .find(|t| t.panel.0 == panel)
+        .expect("the tab is drawn");
+    (tab.rect.x + 1, tab.rect.y)
+}
+
+fn body(m: &Model, group: GroupId) -> Rect {
+    m.frame().unwrap().group(group).unwrap().rect
+}
+
+/// Press `panel`'s tab, travel to `to` (past the first cell), let go there.
+fn carry(m: &mut Model, panel: &str, to: (u16, u16)) {
+    let from = tab_at(m, panel);
+    pointer(m, PointerKind::Down(Button::Left), from, 1);
+    pointer(m, PointerKind::Move, (from.0 + 3, from.1 + 1), 1);
+    pointer(m, PointerKind::Move, to, 1);
+    pointer(m, PointerKind::Up(Button::Left), to, 1);
+}
+
+fn group_of(m: &Model, panel: &str) -> GroupId {
+    m.dock()
+        .find_panel(&PanelId::from(panel))
+        .expect("the tab is open")
+}
+
+#[test]
+fn a_tab_carried_onto_another_panes_tabs_joins_them() {
+    let (mut m, _, tools) = composed();
+    let strip = m.frame().unwrap().group(tools).unwrap().tab_strip;
+    carry(&mut m, "a", (strip.x + strip.width - 2, strip.y));
+    assert_eq!(group_of(&m, "a"), tools);
+    assert_eq!(m.focus().panel, Some(PanelInstanceId::new("a")));
+}
+
+#[test]
+fn a_tab_carried_to_a_panes_side_becomes_a_new_pane_there() {
+    let (mut m, main, tools) = composed();
+    let before = m.dock().group_ids().len();
+    let r = body(&m, tools);
+    // The outer quarter of the tools pane's bottom.
+    let to = (r.x + r.width / 2, r.y + r.height - 2);
+    let from = tab_at(&m, "b");
+    pointer(&mut m, PointerKind::Down(Button::Left), from, 1);
+    pointer(&mut m, PointerKind::Move, to, 1);
+    // While carried, the core says where it would land and which cells it takes.
+    let (drop, cells) = m.tab_drop().expect("a drop target while carried");
+    assert_eq!(drop, TabDrop::Split(tools, NavDirection::Down));
+    assert_eq!(cells.y, r.y + r.height / 2);
+    pointer(&mut m, PointerKind::Up(Button::Left), to, 1);
+    assert!(m.tab_drop().is_none());
+    let landed = group_of(&m, "b");
+    assert_ne!(landed, main);
+    assert_ne!(landed, tools);
+    assert_eq!(m.dock().group_ids().len(), before + 1);
+    // Below the tools pane, the same width.
+    let new = body(&m, landed);
+    let tools_now = body(&m, tools);
+    assert!(
+        new.y > tools_now.y && new.x == tools_now.x,
+        "{new:?} {tools_now:?}"
+    );
+}
+
+#[test]
+fn a_press_that_never_travels_moves_nothing() {
+    let (mut m, main, _) = composed();
+    let at = tab_at(&m, "a");
+    pointer(&mut m, PointerKind::Down(Button::Left), at, 1);
+    pointer(&mut m, PointerKind::Up(Button::Left), at, 1);
+    assert_eq!(group_of(&m, "a"), main);
+    assert!(m.tab_drop().is_none());
+}
+
+fn label(m: &Model, panel: &str) -> String {
+    let registered = m
+        .dock()
+        .tab_title(&PanelId::from(panel))
+        .unwrap()
+        .to_owned();
+    m.tab_label(&PanelInstanceId::new(panel), &registered).title
+}
+
+fn type_text(m: &mut Model, text: &str) {
+    for c in text.chars() {
+        update(m, Msg::Key(KeyInput::new(Key::Char(c), Mods::NONE)));
+    }
+}
+
+fn key(m: &mut Model, k: Key) {
+    update(m, Msg::Key(KeyInput::new(k, Mods::NONE)));
+}
+
+fn clear_entry(m: &mut Model) {
+    for _ in 0..40 {
+        key(m, Key::Backspace);
+    }
+}
+
+#[test]
+fn a_double_press_on_a_tab_names_it_and_the_layout_keeps_the_name() {
+    let (mut m, _, _) = composed();
+    let at = tab_at(&m, "c");
+    pointer(&mut m, PointerKind::Down(Button::Left), at, 1);
+    pointer(&mut m, PointerKind::Up(Button::Left), at, 1);
+    pointer(&mut m, PointerKind::Down(Button::Left), at, 2);
+    pointer(&mut m, PointerKind::Up(Button::Left), at, 2);
+    // The entry starts from what the tab shows.
+    assert_eq!(m.picker().filter(), "Gamma");
+    clear_entry(&mut m);
+    type_text(&mut m, "build watch");
+    key(&mut m, Key::Enter);
+    assert_eq!(label(&m, "c"), "build watch");
+    // Saved with the layout, and restored from it.
+    let doc = m.document();
+    assert!(
+        doc.to_string().contains("\"name\":\"build watch\""),
+        "{doc}"
+    );
+    let (mut again, _, _) = composed();
+    again.restore(doc).expect("restores");
+    assert_eq!(label(&again, "c"), "build watch");
+}
+
+#[test]
+fn naming_a_tab_by_its_action_and_an_empty_name_gives_its_own_title_back() {
+    let (mut m, _, _) = composed();
+    // The tab focused before the picker takes the keys.
+    let focused = m.focus().panel.expect("a focused tab");
+    let own = label(&m, focused.as_str());
+    update(
+        &mut m,
+        Msg::Action {
+            id: ActionId::new("panel.rename"),
+            actor: Actor::Human,
+        },
+    );
+    assert_eq!(m.picker().filter(), own);
+    clear_entry(&mut m);
+    type_text(&mut m, "mine");
+    key(&mut m, Key::Enter);
+    assert_eq!(label(&m, focused.as_str()), "mine");
+    update(
+        &mut m,
+        Msg::Action {
+            id: ActionId::new("panel.rename"),
+            actor: Actor::Human,
+        },
+    );
+    clear_entry(&mut m);
+    key(&mut m, Key::Enter);
+    assert_eq!(label(&m, focused.as_str()), own);
+    let doc = m.document().to_string();
+    assert!(!doc.contains("\"name\":\"mine\""), "{doc}");
+}

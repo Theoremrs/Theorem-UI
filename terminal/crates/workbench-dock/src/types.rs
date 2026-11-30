@@ -41,6 +41,10 @@ pub struct Tab {
     pub panel: PanelId,
     pub kind: PanelKind,
     pub title: String,
+    /// The name the person gave this tab, shown in place of any title the
+    /// panel or its kind gives. Saved with the layout; absent until named.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     #[serde(default)]
     pub view_state: serde_json::Value,
     /// Set on restore when the caller does not know `kind`. Never saved: the
@@ -55,6 +59,7 @@ impl Tab {
             panel: panel.into(),
             kind,
             title: title.to_owned(),
+            name: None,
             view_state: serde_json::Value::Null,
             unavailable: false,
         }

@@ -513,6 +513,9 @@ pub fn registry() -> Registry {
                 "Show this document the next way",
                 Focus,
             ),
+            // The person's own name for a tab, kept with the layout.
+            // No chord: every free one is a key some terminal program wants.
+            ActionDescriptor::new("panel.rename", "Rename this tab", Focus),
             ActionDescriptor::new("workbench.maximize", "Maximise or restore the group", Focus)
                 .key("Mod+Alt+M", KeyScope::Global),
             // Compose the workspace: an empty pane beside or under the focused

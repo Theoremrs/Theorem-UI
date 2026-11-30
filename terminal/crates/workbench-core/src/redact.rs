@@ -239,6 +239,7 @@ impl fmt::Debug for PickerMsg {
             Self::Presentations => f.write_str("Presentations"),
             Self::SaveAs => f.write_str("SaveAs"),
             Self::RenameSelected => f.write_str("RenameSelected"),
+            Self::NameTab(text) => f.debug_tuple("NameTab").field(&Size(text.len())).finish(),
             Self::DeleteSelected => f.write_str("DeleteSelected"),
             Self::TogglePin => f.write_str("TogglePin"),
             Self::TogglePinAt(n) => f.debug_tuple("TogglePinAt").field(n).finish(),
