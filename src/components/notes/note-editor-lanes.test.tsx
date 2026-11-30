@@ -13,7 +13,12 @@ import { theoremLinkApi } from './editor/link-api'
 import { highlightBlockPlugin } from './media/highlight-blocks'
 import { mediaPastePlugin } from './media/media-paste'
 import { NoteEditor, noteEditorPlugins } from './note-editor'
-import { queryBlockMarkdown, registerQueryBlock } from './queries/query-block'
+import { useBlockRegistry } from './blocks/registry'
+import {
+  QUERY_BLOCK,
+  queryBlockMarkdown,
+  registerQueryBlock,
+} from './queries/query-block'
 import { taskLiveKey } from './tasks/task-live-plugin'
 
 const original = { ...theoremLinkApi }
@@ -32,7 +37,9 @@ beforeAll(() => {
     outline: async () => [],
     open: () => undefined,
   })
-  uninstallQuery = registerQueryBlock()
+  // The app installs it at start; a run that has not loaded the app installs it here.
+  if (!useBlockRegistry.getState().blocks.has(QUERY_BLOCK.id))
+    uninstallQuery = registerQueryBlock()
 })
 afterAll(() => {
   Object.assign(theoremLinkApi, original)
