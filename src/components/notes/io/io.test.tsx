@@ -1,0 +1,174 @@
+import { afterAll, afterEach, beforeAll, expect, spyOn, test } from 'bun:test'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act } from 'react'
+import type { ReactNode } from 'react'
+import { cleanup, render } from '../../../../test/blocks/render'
+import { installFakeTheorem } from '@/stories/fake-theorem'
+import type { FakeRoutes } from '@/stories/fake-theorem'
+import { ImportDialog } from './import-dialog'
+import { downloadMarkdownExport } from '@/lib/theorem/notes-index/io'
+import {
+  DeleteForeverButton,
+  EmptyTrashButton,
+} from '../history/confirm-removal'
+
+const page = (
+  window as unknown as { happyDOM: { setURL: (url: string) => void } }
+).happyDOM
+beforeAll(() => page.setURL('http://localhost:3000/'))
+afterAll(() => page.setURL('about:blank'))
+afterEach(cleanup)
+
+const calls: string[] = []
+const base: FakeRoutes = {
+  'GET /api/chat/v1/bootstrap': () => ({ csrfToken: 'csrf', tenantId: 't' }),
+}
+const wrap = (node: ReactNode) => (
+  <QueryClientProvider client={new QueryClient()}>{node}</QueryClientProvider>
+)
+const buttons = (text: string) =>
+  [...document.querySelectorAll('button')].filter((b) => b.textContent === text)
+const click = async (el: Element | null | undefined) => {
+  expect(el).toBeTruthy()
+  await act(async () => (el as HTMLElement).click())
+}
+const settle = () => act(async () => new Promise((r) => setTimeout(r, 30)))
+
+test('an import shows its plan, applies, and undoes by its import id', async () => {
+  calls.length = 0
+  const restore = installFakeTheorem({
+    ...base,
+    'POST /api/files/v1/imports/foreign/plans': async (_p, request) => {
+      const form = await request.formData()
+      calls.push(`plan ${form.get('preset')}`)
+      return {
+        plan_id: 'plan-1',
+        summary: {
+          notes: 50,
+          folders: 4,
+          attachments: 3,
+          canvases: 1,
+          bases: 1,
+          properties: 7,
+          unresolved_links: 2,
+        },
+        warnings: ['Plugin data skipped'],
+      }
+    },
+    'POST /api/files/v1/imports/foreign/:id/applications': (p) => {
+      calls.push(`apply ${p.id}`)
+      return { import_id: 'imp-1', tag: 'import/2026-11-29-a' }
+    },
+    'POST /api/files/v1/imports/foreign/:id/undo': (p) => {
+      calls.push(`undo ${p.id}`)
+      return {}
+    },
+  })
+  try {
+    await render(wrap(<ImportDialog open onOpenChange={() => {}} />))
+    const input = document.querySelector('input[type=file]') as HTMLInputElement
+    const archive = new File(['zip'], 'vault.zip', { type: 'application/zip' })
+    Object.defineProperty(input, 'files', { value: [archive] })
+    await act(async () =>
+      input.dispatchEvent(new Event('change', { bubbles: true })),
+    )
+    await settle()
+    const plan = document.querySelector('[aria-label="Import plan"]')!
+    expect(plan.textContent).toContain('Notes50')
+    expect(plan.textContent).toContain('Unresolved links2')
+    expect(document.body.textContent).toContain('Plugin data skipped')
+    await click(buttons('Import')[0])
+    await settle()
+    expect(document.body.textContent).toContain('import/2026-11-29-a')
+    await click(buttons('Undo')[0])
+    await settle()
+    expect(calls).toEqual(['plan obsidian', 'apply plan-1', 'undo imp-1'])
+    expect(document.body.textContent).toContain('Import undone.')
+  } finally {
+    restore()
+  }
+})
+
+test('export as Markdown downloads the zip from the exports route', async () => {
+  let query = ''
+  const restore = installFakeTheorem({
+    ...base,
+    'GET /api/files/v1/exports/markdown': (_p, request) => {
+      query = new URL(request.url).search
+      return new Response('zipbytes', {
+        headers: { 'content-type': 'application/zip' },
+      })
+    },
+  })
+  const created = spyOn(URL, 'createObjectURL').mockReturnValue('blob:x')
+  const revoked = spyOn(URL, 'revokeObjectURL').mockReturnValue(undefined)
+  const clicked: string[] = []
+  const anchor = spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(
+    function (this: HTMLAnchorElement) {
+      clicked.push(this.download)
+    },
+  )
+  try {
+    await downloadMarkdownExport({ paths: ['a.md', 'b/c.md'] }, 'notes.zip')
+    expect(new URLSearchParams(query).get('paths')).toBe('a.md,b/c.md')
+    expect(clicked).toEqual(['notes.zip'])
+    await downloadMarkdownExport({ all: true })
+    expect(new URLSearchParams(query).get('scope')).toBe('all')
+  } finally {
+    created.mockRestore()
+    revoked.mockRestore()
+    anchor.mockRestore()
+    restore()
+  }
+})
+
+test('Delete forever asks first, then removes the note for good', async () => {
+  calls.length = 0
+  const restore = installFakeTheorem({
+    ...base,
+    'DELETE /api/documents/v2/documents/:id': (p, request) => {
+      calls.push(
+        `delete ${decodeURIComponent(p.id)} ${new URL(request.url).searchParams.get('permanent')}`,
+      )
+      return {}
+    },
+  })
+  try {
+    await render(
+      wrap(<DeleteForeverButton documentId="doc:1" title="Groceries" />),
+    )
+    await click(buttons('Delete forever')[0])
+    expect(document.body.textContent).toContain(
+      '"Groceries" will be removed for good',
+    )
+    expect(calls).toEqual([])
+    await click(buttons('Delete forever').at(-1))
+    await settle()
+    expect(calls).toEqual(['delete doc:1 true'])
+    expect(document.body.textContent).not.toContain('will be removed for good')
+  } finally {
+    restore()
+  }
+})
+
+test('Empty Trash names the count and posts only after confirming', async () => {
+  calls.length = 0
+  const restore = installFakeTheorem({
+    ...base,
+    'POST /api/documents/v2/trash/emptying': () => {
+      calls.push('empty')
+      return {}
+    },
+  })
+  try {
+    await render(wrap(<EmptyTrashButton count={3} />))
+    await click(buttons('Empty Trash')[0])
+    expect(document.body.textContent).toContain('3 notes in the Trash')
+    expect(calls).toEqual([])
+    await click(buttons('Empty Trash').at(-1))
+    await settle()
+    expect(calls).toEqual(['empty'])
+  } finally {
+    restore()
+  }
+})
