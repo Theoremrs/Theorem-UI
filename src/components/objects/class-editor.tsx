@@ -496,7 +496,7 @@ export function ClassEditor({
                     return (
                       <li
                         key={f.key}
-                        className="group flex h-9 items-center gap-2 rounded-md px-2 hover:bg-hover"
+                        className="group flex min-h-9 flex-wrap items-center gap-x-2 gap-y-1 rounded-md px-2 py-1 hover:bg-hover"
                       >
                         <FieldTypeIcon kind={f.field_type.kind} />
                         <button
@@ -507,7 +507,7 @@ export function ClassEditor({
                               base ? f : toSelf([f], SELF, workingId)[0]!,
                             )
                           }
-                          className="min-w-0 flex-1 truncate text-start text-sm outline-none focus-visible:underline"
+                          className="min-w-32 flex-1 truncate text-start text-sm outline-none focus-visible:underline"
                         >
                           {f.label}
                           <span className="ms-2 text-xs text-ink-faint">
