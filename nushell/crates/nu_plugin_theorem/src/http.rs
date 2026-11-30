@@ -9,7 +9,15 @@ use std::time::Duration;
 
 use theorem_bridge::context::Context;
 use theorem_bridge::outcome::Reply;
-use theorem_bridge::transport::Transport;
+use theorem_bridge::transport::{Admission, Transport};
+
+/// The header names and placeholders this transport sets, in the order it sets them. A value is
+/// never named: the bearer goes out on the wire and nowhere else.
+const SENDS: [&str; 3] = [
+    "Authorization: Bearer <withheld>",
+    "X-CSRF-Token: <withheld>",
+    "Idempotency-Key: <per request>",
+];
 
 /// Sends to the host the context names. One request per call; no retries.
 pub struct HttpTransport {
@@ -101,6 +109,16 @@ fn reply(result: Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> Reply
 impl Transport for HttpTransport {
     fn host(&self) -> String {
         self.context.host.trim_end_matches('/').to_owned()
+    }
+
+    fn admission(&self) -> Admission {
+        Admission::Admitted {
+            context: self.context.view(),
+        }
+    }
+
+    fn sends(&self) -> Vec<String> {
+        SENDS.iter().map(|s| (*s).to_owned()).collect()
     }
 
     fn capabilities(&self) -> Reply {

@@ -3,12 +3,51 @@
 //! A transport sends exactly what it is given, once. It does not retry, so a lost write reaches
 //! [`crate::outcome::interpret`] as [`Reply::Lost`] and becomes `uncertain`.
 
+use crate::context::ContextView;
 use crate::outcome::Reply;
+
+/// What a transport can say about the authority it sends.
+///
+/// No variant can hold a credential: [`ContextView`] has no bearer field, and [`Transport::sends`]
+/// names headers rather than carrying values.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Admission {
+    /// The transport sends an admitted execution context.
+    Admitted {
+        /// The redacted face of that context.
+        context: ContextView,
+    },
+    /// The transport has no context of its own to describe: a test double, or a transport chosen
+    /// by an embedder that authenticates some other way.
+    NoContext {
+        /// The transport's own words for why there is nothing to describe.
+        why: String,
+    },
+}
+
+impl Admission {
+    /// The workspace this admission binds, when it binds one. A transport that names no workspace
+    /// cannot vouch for the listing it fetches, so the listing decides on its own terms.
+    #[must_use]
+    pub fn workspace(&self) -> Option<&str> {
+        match self {
+            Self::Admitted { context } => Some(context.workspace_id.as_str()),
+            Self::NoContext { .. } => None,
+        }
+    }
+}
 
 /// Sends requests to one workspace host.
 pub trait Transport {
     /// The host this transport sends to, as a snapshot names it.
     fn host(&self) -> String;
+
+    /// The authority this transport sends, redacted to what a shell may be told.
+    fn admission(&self) -> Admission;
+
+    /// The headers this transport sets on an operation request, as names and placeholders. Values
+    /// are never named here; a bearer cannot reach a table or an error through this method.
+    fn sends(&self) -> Vec<String>;
 
     /// `GET /api/environment/v1/workspaces/:id/capabilities`.
     fn capabilities(&self) -> Reply;
@@ -44,6 +83,7 @@ pub const SCRIPTED_HOST: &str = "scripted-host";
 #[derive(Debug, Default)]
 pub struct Scripted {
     capabilities: Option<serde_json::Value>,
+    admission: Option<Admission>,
     answers: std::sync::Mutex<std::collections::VecDeque<(String, Reply)>>,
     sent: std::sync::Mutex<Vec<Sent>>,
 }
@@ -55,6 +95,16 @@ impl Scripted {
         Self {
             capabilities: Some(capabilities),
             ..Self::default()
+        }
+    }
+
+    /// The same host, admitting `admission` as its authority. A test uses this to prove the bridge
+    /// checks a listing against the context it was read under, and nothing more.
+    #[must_use]
+    pub fn admitting(self, admission: Admission) -> Self {
+        Self {
+            admission: Some(admission),
+            ..self
         }
     }
 
@@ -78,6 +128,26 @@ impl Scripted {
 impl Transport for Scripted {
     fn host(&self) -> String {
         SCRIPTED_HOST.to_owned()
+    }
+
+    fn admission(&self) -> Admission {
+        self.admission
+            .clone()
+            .unwrap_or_else(|| Admission::NoContext {
+                why: "the scripted host double sends no execution context".into(),
+            })
+    }
+
+    fn sends(&self) -> Vec<String> {
+        // What a transport names here follows from what it sends: an admitted double reports the
+        // bearer header, one with no context does not. Values are never named.
+        match self.admission() {
+            Admission::Admitted { .. } => vec![
+                "Authorization: Bearer <withheld>".to_owned(),
+                "Idempotency-Key: <per request>".to_owned(),
+            ],
+            Admission::NoContext { .. } => vec!["Idempotency-Key: <per request>".to_owned()],
+        }
     }
 
     fn capabilities(&self) -> Reply {

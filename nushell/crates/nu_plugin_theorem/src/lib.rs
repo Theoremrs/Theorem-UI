@@ -23,7 +23,7 @@ use theorem_bridge::exact::Exact;
 use theorem_bridge::freshness::{self, Snapshot, Stamp};
 use theorem_bridge::outcome::{Effect, Outcome, accepted_if_running, interpret};
 use theorem_bridge::sweep;
-use theorem_bridge::transport::Transport;
+use theorem_bridge::transport::{Admission, Transport};
 
 pub use http::HttpTransport;
 
@@ -221,7 +221,13 @@ impl Kind {
             )
         };
         match self {
-            Self::Status => base.input_output_type(Type::Nothing, Type::record()),
+            Self::Status => base
+                .switch(
+                    "explain",
+                    "Also say what authority this shell sends: the admitted context's redacted face, and the headers it sets",
+                    None,
+                )
+                .input_output_type(Type::Nothing, Type::record()),
             Self::CapabilitySearch => base
                 .optional(
                     "term",
@@ -342,12 +348,14 @@ impl SimplePluginCommand for Command {
         let span = call.head;
         let transport = match plugin.connect(engine) {
             Ok(t) => t,
-            Err(e) if self.0 == Kind::Status => return Ok(status_without_context(&e, span)),
+            Err(e) if self.0 == Kind::Status => {
+                return Ok(status_without_context(&e, span, call.has_flag("explain")?));
+            }
             Err(e) => return Err(refusal(e.code(), &e.to_string(), span)),
         };
         let session = Session::connect(transport, span)?;
         match self.0 {
-            Kind::Status => Ok(session.status()),
+            Kind::Status => Ok(session.status(call.has_flag("explain")?)),
             Kind::CapabilitySearch => {
                 Ok(session.capability_search(call.opt::<String>(0)?.as_deref()))
             }
@@ -418,6 +426,7 @@ const MAX_RESIDENT_OUTPUT: usize = 1024 * 1024;
 struct Session {
     transport: SharedTransport,
     host: String,
+    admission: Admission,
     capabilities: Capabilities,
     read_at_ms: u64,
     span: Span,
@@ -426,6 +435,7 @@ struct Session {
 impl Session {
     fn connect(transport: SharedTransport, span: Span) -> Result<Self, LabeledError> {
         let read_at_ms = now_ms();
+        let admission = transport.admission();
         let body = match interpret(transport.capabilities(), Effect::Read) {
             Outcome::Completed(value) => value
                 .to_json()
@@ -434,8 +444,24 @@ impl Session {
         };
         let capabilities = Capabilities::from_json(&body)
             .map_err(|e| refusal("capabilities_unreadable", &e.to_string(), span))?;
+        // The context, not the listing, decides which workspace this shell may act in. A host that
+        // answers for another workspace than the one it admitted is refused before anything else is
+        // read, so no row, ref or receipt is ever built from someone else's workspace.
+        if let Some(admitted) = admission.workspace()
+            && admitted != capabilities.workspace_id
+        {
+            return Err(refusal(
+                "context_workspace_mismatch",
+                &format!(
+                    "The admitted context binds workspace {admitted}, but the listing it fetched describes workspace {}; nothing was sent beyond the listing",
+                    capabilities.workspace_id
+                ),
+                span,
+            ));
+        }
         Ok(Self {
             host: transport.host(),
+            admission,
             transport,
             capabilities,
             read_at_ms,
@@ -521,7 +547,7 @@ impl Session {
         )
     }
 
-    fn status(&self) -> Value {
+    fn status(&self, explain: bool) -> Value {
         let s = self.span;
         let families = Family::ALL
             .iter()
@@ -555,19 +581,59 @@ impl Session {
                 )
             })
             .collect();
-        record(
-            s,
-            [
-                ("context", Value::string("admitted", s)),
-                ("reason", Value::nothing(s)),
-                ("host_version", Value::string(&self.capabilities.version, s)),
-                (
-                    "query",
-                    self.query(&request_id(), "capabilities", "snapshot"),
-                ),
-                ("families", Value::list(families, s)),
-            ],
-        )
+        let mut row = Record::new();
+        row.push("context", Value::string("admitted", s));
+        row.push("reason", Value::nothing(s));
+        row.push("host_version", Value::string(&self.capabilities.version, s));
+        row.push(
+            "query",
+            self.query(&request_id(), "capabilities", "snapshot"),
+        );
+        row.push("families", Value::list(families, s));
+        if explain {
+            row.push("admission", self.admission_record(s));
+        }
+        Value::record(row, s)
+    }
+
+    /// What this shell sends as authority, with nothing a credential can sit in. The bearer is
+    /// named as withheld; [`Transport::sends`] supplies header names and placeholders only.
+    fn admission_record(&self, s: Span) -> Value {
+        match &self.admission {
+            Admission::Admitted { context } => record(
+                s,
+                [
+                    ("admitted", Value::bool(true, s)),
+                    ("why", Value::nothing(s)),
+                    ("schema", Value::string(&context.schema, s)),
+                    ("host", Value::string(&context.host, s)),
+                    ("workspace", Value::string(&context.workspace_id, s)),
+                    ("epoch", Value::string(&context.epoch, s)),
+                    ("expires_at_ms", int(context.expires_at_ms, s)),
+                    (
+                        "remaining_ms",
+                        int(context.expires_at_ms.saturating_sub(self.read_at_ms), s),
+                    ),
+                    ("bearer", Value::string("<withheld>", s)),
+                    ("sends", strings(&self.transport.sends(), s)),
+                ],
+            ),
+            Admission::NoContext { why } => record(
+                s,
+                [
+                    ("admitted", Value::bool(false, s)),
+                    ("why", Value::string(why, s)),
+                    ("schema", Value::nothing(s)),
+                    ("host", Value::string(self.transport.host(), s)),
+                    ("workspace", Value::nothing(s)),
+                    ("epoch", Value::nothing(s)),
+                    ("expires_at_ms", Value::nothing(s)),
+                    ("remaining_ms", Value::nothing(s)),
+                    ("bearer", Value::string("<none>", s)),
+                    ("sends", strings(&self.transport.sends(), s)),
+                ],
+            ),
+        }
     }
 
     fn capability_search(&self, term: Option<&str>) -> Value {
@@ -1589,7 +1655,7 @@ impl Session {
     }
 }
 
-fn status_without_context(error: &ContextError, s: Span) -> Value {
+fn status_without_context(error: &ContextError, s: Span, explain: bool) -> Value {
     let families = Family::ALL
         .iter()
         .map(|f| {
@@ -1614,16 +1680,39 @@ fn status_without_context(error: &ContextError, s: Span) -> Value {
             )
         })
         .collect();
-    record(
-        s,
-        [
-            ("context", Value::string(error.code(), s)),
-            ("reason", Value::string(error.to_string(), s)),
-            ("host_version", Value::nothing(s)),
-            ("query", Value::nothing(s)),
-            ("families", Value::list(families, s)),
-        ],
-    )
+    let mut row = Record::new();
+    row.push("context", Value::string(error.code(), s));
+    row.push("reason", Value::string(error.to_string(), s));
+    row.push("host_version", Value::nothing(s));
+    row.push("query", Value::nothing(s));
+    row.push("families", Value::list(families, s));
+    if explain {
+        // There is no context to describe, so there is nothing a token could be printed from.
+        // The reason is the context's own words, which name fields and never values.
+        row.push(
+            "admission",
+            record(
+                s,
+                [
+                    ("admitted", Value::bool(false, s)),
+                    ("why", Value::string(error.to_string(), s)),
+                    ("schema", Value::nothing(s)),
+                    ("host", Value::nothing(s)),
+                    ("workspace", Value::nothing(s)),
+                    ("epoch", Value::nothing(s)),
+                    ("expires_at_ms", Value::nothing(s)),
+                    ("remaining_ms", Value::nothing(s)),
+                    ("bearer", Value::string("<none>", s)),
+                    ("sends", Value::list(vec![], s)),
+                ],
+            ),
+        );
+    }
+    Value::record(row, s)
+}
+
+fn strings(values: &[String], s: Span) -> Value {
+    Value::list(values.iter().map(|v| Value::string(v, s)).collect(), s)
 }
 
 fn outcome_error(outcome: &Outcome, what: &str, span: Span) -> LabeledError {
