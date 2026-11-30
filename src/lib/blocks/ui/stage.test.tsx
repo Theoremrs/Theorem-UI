@@ -5,7 +5,7 @@
 // it, because a unit test has no layout.
 import { afterEach, describe, expect, test, spyOn } from 'bun:test'
 import { act } from 'react'
-import { cleanup, render } from '../../../../test/blocks/render'
+import { cleanup, click, render } from '../../../../test/blocks/render'
 import { StageCanvas, fitPicture } from './canvas'
 import { placeDock } from './dock'
 import { keepClear } from './obstacles'
@@ -227,6 +227,23 @@ describe('a dock', () => {
     await act(async () => {})
     expect(slot(container, 'dock')!.dataset.corner).toBe('bottom-end')
     legend.remove()
+  })
+
+  test('opens its panel from one button that says what it does', async () => {
+    frame({ mode: 'panel', width: 900, height: 620 })
+    place(stageAt(900, 620))
+    const { container } = await render(dock('Parameters'))
+    const panel = () => slot(container, 'dock-panel')
+    expect(panel()).toBeNull()
+    // A real button, in the tab order, saying whether the panel is open and
+    // which element it opens: the disclosure pattern, not a hover.
+    const toggle = container.querySelector<HTMLButtonElement>(
+      '[aria-label="Parameters"]',
+    )!
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    await click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(toggle.getAttribute('aria-controls')).toBe(panel()!.id)
   })
 
   test('opens its panel as a sheet where the stage is too short for one', async () => {
