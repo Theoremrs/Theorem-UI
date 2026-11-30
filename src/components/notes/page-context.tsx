@@ -2,6 +2,7 @@
 import { useOpenObject } from '@/components/objects/object-actions'
 import { useNoteFolders } from '@/lib/theorem/note-folders'
 import type { NoteFolders } from '@/lib/theorem/note-folders'
+import { useNoteFacts } from './commands/note-stats'
 import { connectedEntries, useLocalGraph } from './notes-explore'
 
 /** The names of the folders a document is filed in, outermost first. */
@@ -30,11 +31,14 @@ export function PageMeta({ documentId }: { documentId: string }) {
   const folders = useNoteFolders()
   const path = folderPath(folders.data, documentId)
   const cls = one.entry?.cls
-  if (!cls && !path.length) return null
+  const { created, edited } = useNoteFacts(documentId)
+  if (!cls && !path.length && !edited) return null
   return (
     <div data-page-meta="" className="notes-page-aside notes-page-meta">
       {cls && <span className="notes-page-chip">{cls.label}</span>}
       {path.length > 0 && <span>{path.join(' / ')}</span>}
+      {created && <span>Created {created}</span>}
+      {edited && <span>Edited {edited}</span>}
     </div>
   )
 }

@@ -13,6 +13,15 @@ import {
 } from 'lucide-react'
 import { useComposer } from '@/components/canvas/composer-state'
 import { MenuRadioGroup, MenuRadioItem } from '@/components/coss/menu'
+import {
+  blockReferenceAt,
+  copyText,
+  referenceAt,
+} from '@/components/notes/commands/references'
+import {
+  useEditorViews,
+  viewOfPane,
+} from '@/components/notes/editor-plugins/editor-views'
 import { useNoteTools } from '@/components/notes/note-tools'
 import type { NoteMark } from '@/components/notes/note-tools'
 import { useNoteView } from '@/components/notes/note-view'
@@ -41,6 +50,10 @@ function compose({ target, anchor }: ContextActionEnv, start?: string) {
     start,
   })
 }
+
+/** The editor of the pane a page action was opened in. */
+const pageView = (t: ContextTarget) =>
+  viewOfPane(useEditorViews.getState().views, t.toolsKey)
 
 const mark = (
   id: NoteMark,
@@ -163,8 +176,28 @@ export const DEFAULT_CONTEXT_ACTIONS: readonly ContextAction[] = [
     label: 'Copy reference',
     icon: Link2,
     order: 40,
-    applies: (t) => !!t.entry,
-    run: ({ target }) => void navigator.clipboard.writeText(target.entry!.ref),
+    applies: (t) =>
+      !!t.entry || (t.origin === 'page' && t.sources.length === 1),
+    // A note's reference is its anchored URL: the heading the cursor is under.
+    run: ({ target }) => {
+      const documentId =
+        target.entry?.documentId ?? target.sources[0]?.documentId
+      if (!documentId) return void copyText(target.entry!.ref)
+      void copyText(referenceAt(documentId, pageView(target)))
+    },
+  },
+  {
+    id: 'connect.copy-block-link',
+    group: 'connect',
+    label: 'Copy block link',
+    icon: Link2,
+    order: 45,
+    applies: (t) =>
+      t.origin === 'page' && !!pageView(t) && t.sources.length === 1,
+    run: ({ target }) =>
+      void copyText(
+        blockReferenceAt(target.sources[0]!.documentId, pageView(target)!),
+      ),
   },
   {
     id: 'theorem.ask',
