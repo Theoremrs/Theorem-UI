@@ -6,6 +6,7 @@ import { Milkdown, MilkdownProvider } from '@milkdown/react'
 import { act, useEffect } from 'react'
 import { cleanup, render, waitFor } from '../../../test/blocks/render'
 import { useCrepeMarkdown } from './crepe-markdown'
+import { noteSyntax } from './editor/note-syntax'
 
 afterEach(cleanup)
 
@@ -47,6 +48,8 @@ function Note({ markdown, saved }: { markdown: string; saved: string[] }) {
           },
         },
       })
+      // Notes' grammar: wikilinks, embeds, callouts and tags.
+      if (markdown.includes('[[')) crepe.editor.use(noteSyntax)
       return crepe
     },
   })
@@ -104,4 +107,30 @@ test('CRLF frontmatter and body stay CRLF through an edit', async () => {
   append('First paragraph', ' More.')
   act(() => flush())
   expect(saved.at(-1)).toBe(crlf.replace('__strong__.', '__strong__. More.'))
+})
+
+const LINKED = [
+  'Plan in [[Project Alpha]] and [[Work/Plan|the plan]], tagged #research/ml.',
+  '',
+  '![[img.png|300]]',
+  '',
+  '![[paper.pdf#page=3]]',
+  '',
+  'Last paragraph.',
+  '',
+].join('\n')
+
+test('wikilinks, embeds and tags load as nodes and save as they were written', async () => {
+  const { container, saved } = await open(LINKED)
+  const page = container.querySelector('.ProseMirror')!
+  expect(page.querySelectorAll('[data-wikilink]')).toHaveLength(2)
+  expect(page.querySelectorAll('[data-wiki-embed]')).toHaveLength(2)
+  expect(page.querySelectorAll('[data-note-tag]')).toHaveLength(1)
+  act(() => flush())
+  expect(saved).toEqual([])
+  act(() => append('Last paragraph', ' More.'))
+  act(() => flush())
+  expect(saved.at(-1)).toBe(
+    LINKED.replace('Last paragraph.', 'Last paragraph. More.'),
+  )
 })

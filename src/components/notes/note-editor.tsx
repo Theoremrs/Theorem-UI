@@ -12,8 +12,13 @@ import {
   useNodeViewFactory,
 } from '@prosemirror-adapter/react'
 import { useQueryClient } from '@tanstack/react-query'
+import {
+  createWikiSuggestStore,
+  wikiSuggest,
+} from '@/components/handlers/markdown/wiki-suggest'
+import type { WikiSuggestStore } from '@/components/handlers/markdown/wiki-suggest'
 import { MessageSquarePlus, Sparkles } from 'lucide-react'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ComponentType } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { shallowRef } from 'vue'
@@ -42,6 +47,10 @@ import {
 import { uploadFile } from '@/lib/theorem/imports'
 import { cn } from '@/lib/utils'
 import { useCrepeMarkdown } from './crepe-markdown'
+import { NoteLinksContext, theoremLinkApi } from './editor/link-api'
+import { LinkSuggest, NOTE_TRIGGERS } from './editor/note-suggest'
+import { noteSyntax } from './editor/note-syntax'
+import { noteViews } from './editor/note-views'
 import { remarkTheoremBlocks, theoremBlockNode } from './kinds/block-syntax'
 import { theoremBlockView } from './kinds/block-view'
 import { DataTable } from './kinds/embed-block'
@@ -145,6 +154,7 @@ function CrepeEditor({
   onImage,
   host,
   onParserReady,
+  suggest,
 }: {
   markdown: string
   editable: boolean
@@ -159,6 +169,8 @@ function CrepeEditor({
   host?: MarkupHost
   /** Hands over the editor's Markdown parser, which an ask checks its passage with. */
   onParserReady?: (parse: (markdown: string) => ProseNode) => void
+  /** The store behind the `[[`, `@` and `#` list. */
+  suggest: WikiSuggestStore
 }) {
   const nodeViewFactory = useNodeViewFactory()
   const crepeRef = useRef<Crepe>(undefined)
@@ -187,6 +199,7 @@ function CrepeEditor({
     build: (root, editor) => {
       // Made once the editor is; the menu and drops reach it when they run.
       const made: { tools?: NoteTools } = {}
+      const noteSuggest = wikiSuggest(suggest, NOTE_TRIGGERS)
       const crepe = new Crepe({
         root,
         defaultValue: editor.markdown,
@@ -278,6 +291,11 @@ function CrepeEditor({
       crepe.editor
         .config((ctx) => ctx.set(nodeViewFactoryCtx.key, nodeViewFactory))
         .use(nodeViewFactoryCtx)
+        // Links, embeds, callouts and tags, then the list that writes them.
+        .use(noteSyntax)
+        .use(noteViews)
+        .config(noteSuggest.config)
+        .use(noteSuggest.plugins)
         .use(remarkTheoremBlocks)
         .use(theoremBlockNode)
         .use(theoremBlockView)
@@ -361,6 +379,7 @@ export function MarkdownBlocks({
   onChange,
   onAsk,
   exclude,
+  documentId,
   toolsFor,
   className,
   margin,
@@ -371,6 +390,8 @@ export function MarkdownBlocks({
   onChange: (markdown: string) => void
   onAsk?: () => void
   exclude?: string
+  /** The note being edited: where its links are resolved from. */
+  documentId?: string
   toolsFor?: string
   className?: string
   /** Gives the page its marginalia (Paper reference, artboard 01). */
@@ -387,6 +408,11 @@ export function MarkdownBlocks({
   useEffect(() => {
     if (toolsFor && tools && editable) return registerNoteTools(toolsFor, tools)
   }, [toolsFor, tools, editable])
+  const [suggest] = useState(createWikiSuggestStore)
+  const links = useMemo(
+    () => ({ documentId, api: theoremLinkApi }),
+    [documentId],
+  )
   const insertRef = useRef<(markdown: string) => void>(undefined)
   const flushRef = useRef<() => void>(() => undefined)
   const parseOf = useRef<(markdown: string) => ProseNode>(undefined)
@@ -421,6 +447,7 @@ export function MarkdownBlocks({
       onImage={setImage}
       host={host}
       onParserReady={(parse) => (parseOf.current = parse)}
+      suggest={suggest}
     />
   )
 
@@ -439,41 +466,44 @@ export function MarkdownBlocks({
       onBlurCapture={() => flushRef.current()}
       onClick={(event) => {
         const embed = (event.target as Element).closest(`[${EMBED_ATTR}]`)
-        const documentId = embed?.getAttribute(EMBED_ATTR)
-        if (documentId) useNoteView.getState().open(documentId)
+        const embedded = embed?.getAttribute(EMBED_ATTR)
+        if (embedded) useNoteView.getState().open(embedded)
       }}
     >
-      <MilkdownProvider>
-        <ProsemirrorAdapterProvider>
-          {host && margin ? (
-            <DocumentMarkup
-              host={host}
-              variant="notes"
-              hidden={!margin.shown}
-              readOnly={!editable}
-              file={{
-                key: pageNotesKey(margin.documentId),
-                projectId: project?.projectId,
-                workspaceId: '',
-                path: margin.title,
-                title: margin.title,
-                captureDocument: () => {
-                  const view = host.store.getState().view!
-                  return {
-                    documentId: margin.documentId,
-                    doc: view.state.doc,
-                    parse: parseOf.current!,
-                  }
-                },
-              }}
-            >
-              {crepe}
-            </DocumentMarkup>
-          ) : (
-            crepe
-          )}
-        </ProsemirrorAdapterProvider>
-      </MilkdownProvider>
+      <NoteLinksContext value={links}>
+        <MilkdownProvider>
+          <ProsemirrorAdapterProvider>
+            {host && margin ? (
+              <DocumentMarkup
+                host={host}
+                variant="notes"
+                hidden={!margin.shown}
+                readOnly={!editable}
+                file={{
+                  key: pageNotesKey(margin.documentId),
+                  projectId: project?.projectId,
+                  workspaceId: '',
+                  path: margin.title,
+                  title: margin.title,
+                  captureDocument: () => {
+                    const view = host.store.getState().view!
+                    return {
+                      documentId: margin.documentId,
+                      doc: view.state.doc,
+                      parse: parseOf.current!,
+                    }
+                  },
+                }}
+              >
+                {crepe}
+              </DocumentMarkup>
+            ) : (
+              crepe
+            )}
+            <LinkSuggest store={suggest} />
+          </ProsemirrorAdapterProvider>
+        </MilkdownProvider>
+      </NoteLinksContext>
       {(pickers.uploading ?? image.uploading) && (
         <p className="px-3 py-1 text-xs text-ink-muted">
           Uploading {pickers.uploading ?? image.uploading}…
@@ -516,6 +546,7 @@ export function NoteEditor({
       onChange={(markdown) => editNote(queryClient, note.documentId, markdown)}
       onAsk={onAsk}
       exclude={note.documentId}
+      documentId={note.documentId}
       toolsFor={toolsKey}
       className={className}
       margin={
