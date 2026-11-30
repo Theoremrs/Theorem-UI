@@ -19,30 +19,51 @@ export {
 } from './values'
 export { CANONICAL_JSON, canonicalJson, digestBytes, digestOf, isDigest } from './digest'
 export {
+  COMMIT_SOURCE_NAMESPACE,
+  COMMIT_SOURCE_TYPE,
+  DOCUMENT_OBJECT_TYPE,
+  PATH_ANCHOR,
   SessionObservations,
+  isPinnedLocation,
+  locationSource,
   readObservationRef,
+  readReferenceLocation,
+  readReferenceResource,
   readSourceRef,
+  resourceIdentity,
+  revisionsAgree,
+  sameLocation,
   sameObservation,
   sameSource,
+  sourceLocation,
 } from './session'
-export type { Resolved } from './session'
+export type { Bridged, Resolved } from './session'
 export {
   ContextSession,
   ENTITY_SELECTOR,
+  isPlainSuccess,
+  locationResult,
+  locationSubject,
   readContextBinding,
   readResultRef,
+  readResultSemantics,
   readSelectionRef,
   readSubjectRef,
   resultIdHolds,
+  resultLocation,
   resultRef,
   sameSubject,
+  semanticsProblem,
   subjectLabel,
+  subjectLocation,
 } from './context'
 export type {
   ContextBinding,
+  ResultPointer,
   ResultProvenance,
   ResultRef,
   SelectionRef,
+  SubjectPointer,
   SubjectRef,
   Versioned,
 } from './context'

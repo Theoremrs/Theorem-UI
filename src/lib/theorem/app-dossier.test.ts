@@ -30,6 +30,8 @@ test('a question names the App revision, the part the App says is selected, and 
   expect(reference.location).toEqual({
     resource: { kind: 'graph-object', objectId: snapshot.documentId, objectType: 'theorem.app' },
     revision: String(snapshot.revision.position),
+    revisionKind: 'native_document',
+    contentDigest: snapshot.revision.contentDigest,
   })
   expect(reference.label).toContain('ALU')
   expect(JSON.parse(reference.excerpt!)).toEqual({

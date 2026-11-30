@@ -255,3 +255,168 @@ export interface ObservedFact {
   value: SignalValue
   observation: ObservationRef
 }
+
+// ── Reference locations (IMP-COR-002) ───────────────────────────────────────
+//
+// The workspace's `TheoremLocation` as the Rust owner of the resource
+// references writes it, with the siblings that let a reference survive a trip
+// between reference families: what its revision means, what an alias
+// resolved to, an owner-domain selector, and the digest of the content. The
+// vendored `@theoremharness/sdk` predates them, so they are written out here;
+// every one is optional and a location without them is unchanged.
+
+/**
+ * What a location's `revision` means. A native document counter, a graph
+ * commit id, a content digest, a name that moves and a store durability root
+ * can be spelled alike; the kind keeps them apart. A sibling of `revision`,
+ * never a tag on it.
+ */
+export type ReferenceRevisionKind =
+  | 'native_document'
+  | 'graph_commit'
+  | 'content_digest'
+  | 'mutable_alias'
+  | 'durability_root'
+
+export const REFERENCE_REVISION_KINDS: ReadonlyArray<ReferenceRevisionKind> = [
+  'native_document',
+  'graph_commit',
+  'content_digest',
+  'mutable_alias',
+  'durability_root',
+]
+
+/**
+ * What a caller-named alias resolved to, recorded when the owner resolved it.
+ * Replaying a saved reference uses `resolvedRevision`; where the alias points
+ * now never changes a historical resolution.
+ */
+export interface AliasResolution {
+  alias: string
+  resolvedRevision: number | string
+  resolvedKind: Exclude<ReferenceRevisionKind, 'mutable_alias'>
+  /** An RFC 3339 instant with its offset. */
+  resolvedAt: string
+}
+
+/** Something a surface can show, follow or cite, named by its owner's identity. */
+export type ReferenceResource =
+  | { kind: 'file'; workspaceId: string; path: string }
+  | { kind: 'artifact'; artifactId: string; revision?: string }
+  | { kind: 'message'; threadId: string; messageId: string }
+  | { kind: 'run'; runId: string }
+  | { kind: 'graph-object'; objectId: string; objectType?: string }
+  | { kind: 'record'; objectType: string; objectId: string }
+  | { kind: 'work-item'; itemId: string }
+  | { kind: 'work-project'; projectId: string }
+  | { kind: 'conversation'; threadId: string }
+  | { kind: 'extension'; namespace: string; resourceType: string; id: string }
+
+/** The largest selector a location carries, in bytes of canonical JSON. */
+export const MAX_SELECTOR_BYTES = 4096
+
+/** A place in a resource, optionally pinned to the revision it was read at. */
+export interface ReferenceLocation {
+  resource: ReferenceResource
+  range?: {
+    start: { line: number; character: number }
+    end: { line: number; character: number }
+    unit: 'utf16' | 'scalar' | 'utf8'
+  }
+  /** A document revision (number) or an owner revision id (string). */
+  revision?: number | string
+  /** An owner-defined place a range cannot name: `{ kind: 'path', id: 'src' }`. */
+  anchor?: { kind: string; id: string }
+  /** What `revision` means. Absent on a location that predates kinds. */
+  revisionKind?: ReferenceRevisionKind
+  /** Set when the caller named an alias and the owner resolved it. */
+  alias?: AliasResolution
+  /** An owner-domain selector, carried and never interpreted here. */
+  selector?: unknown
+  /** The digest of the content at `revision`, when the owner states one. */
+  contentDigest?: string
+}
+
+// ── What a result says about itself (IMP-COR-004) ───────────────────────────
+//
+// Four independent facts, so four independent fields: what became of the
+// call, how much of the requested domain the values cover, how exact they are
+// inside it, and why the computation stopped. No one of them implies another,
+// and none is a success flag or a confidence number. The wire is the Rust
+// owner's (`theorem-surface-contracts` `result_semantics`): a unit-only enum
+// is a bare snake_case string; an enum with data variants is an object tagged
+// by `kind`; fields are camelCase; absent members are left out.
+
+/** What became of the call and its effect. */
+export type Lifecycle =
+  | 'completed'
+  | 'refused'
+  | 'failed_before_effect'
+  | 'awaiting'
+  | 'cancelled_before_effect'
+  | 'partially_completed'
+  | 'effect_unknown'
+
+export const LIFECYCLES: ReadonlyArray<Lifecycle> = [
+  'completed',
+  'refused',
+  'failed_before_effect',
+  'awaiting',
+  'cancelled_before_effect',
+  'partially_completed',
+  'effect_unknown',
+]
+
+/** How much of the requested domain the values cover. */
+export type Coverage =
+  | { kind: 'complete_for_snapshot'; snapshot: string }
+  | { kind: 'partial'; scope: string; reason: string }
+  | { kind: 'unknown'; reason: string }
+
+/** How the values relate to the true answer inside the covered domain. */
+export type Exactness =
+  | { kind: 'exact_in_domain'; domain: string }
+  | { kind: 'approximate'; method: string }
+  | { kind: 'saturated'; bound: string }
+  | { kind: 'qualified'; qualifier: string }
+
+/** Why the computation stopped, independent of the lifecycle. */
+export type ComputationTermination =
+  | { kind: 'completed' }
+  | { kind: 'converged_under_contract'; criterion: string }
+  | { kind: 'bounded_complete'; bound: string }
+  | { kind: 'suspended' }
+  | { kind: 'cancelled' }
+  | { kind: 'budget_exceeded'; budget: string }
+  | { kind: 'diverged'; reason: string }
+  | { kind: 'typed_fault'; code: string; detail: string }
+
+/** What a numeric value means: a probability is not a ranking score is not a model score. */
+export type ValueMeaning =
+  | {
+      kind:
+        | 'probability'
+        | 'ranking_score'
+        | 'model_score'
+        | 'interval'
+        | 'measurement'
+        | 'count'
+    }
+  | { kind: 'other'; label: string }
+
+/** The independent facts about one result. */
+export interface ResultSemantics {
+  lifecycle: Lifecycle
+  coverage: Coverage
+  exactness: Exactness
+  termination?: ComputationTermination
+  /** What validation actually proved: `unit_model`, `contract`, `integration`, `substrate`, … */
+  evidenceClass: string
+  units?: string
+  valueMeaning?: ValueMeaning
+  assumptions?: Array<string>
+  /** One per candidate of a multi-objective result: the witness that attains it. */
+  witnessRefs?: Array<ReferenceLocation>
+  dependencyRefs?: Array<ReferenceLocation>
+  stopReason?: string
+}

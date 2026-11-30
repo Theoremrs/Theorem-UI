@@ -10,16 +10,29 @@ import {
   ContextSession,
   Operations,
   digestOf,
+  isPlainSuccess,
   readContextBinding,
   readResultRef,
+  readResultSemantics,
   readSelectionRef,
   readSubjectRef,
   resultIdHolds,
   resultRef,
   sameSubject,
+  semanticsProblem,
   subjectLabel,
 } from './index'
-import type { ArtifactSourceRef, ContextBinding, ObservationRef, ResultRef, SelectionRef } from './index'
+import type {
+  ArtifactSourceRef,
+  ComputationTermination,
+  ContextBinding,
+  Coverage,
+  Exactness,
+  ObservationRef,
+  ResultRef,
+  ResultSemantics,
+  SelectionRef,
+} from './index'
 
 const source: ArtifactSourceRef = {
   kind: 'document',
@@ -330,10 +343,247 @@ describe('result ids agree with the backend', () => {
   const vectors: Array<string> = [
     '{"content":"sha256:bea8f6999cd96735393bea651df44e9278fe9f34029905e1e2e7bc49dd1419c9","bytes":"33","mediaType":"text/csv","provenance":{"kind":"captured","capturedAt":"2026-11-18T19:21:00Z","producer":{"instrument":"thermocouple array"},"unknowns":["instrument-calibration","producer-build"]},"schema":"theorem.artifact-runtime/1","reproducibility":"unknown","id":"sha256:cfa7e5db3bcc1e4760a4ca77c89dcfaa52007304bce57d9ad86875c639d65ac4"}',
     '{"content":"sha256:d9b500d4b745d280a587743703cdd3484fa11c40dd3b29e395f5e21238a93ed5","bytes":"44","mediaType":"application/json","representation":{"schema":"heat.field-1d","version":"1"},"provenance":{"kind":"computed","source":{"kind":"document","documentId":"heat","position":"7","contentDigest":"c7"},"operation":{"name":"solve","version":"2","schema":"theorem.operation"},"inputs":{"boundary":"sha256:cab56572037d1b686fe53ee4666547d769611a794f203fb683bcb76e623c1add"}},"reproducibility":"deterministic","schema":"theorem.artifact-runtime/1","id":"sha256:c7381695a7b5a2e83d25eb36eb491f26c9d78439308a4aa94ef91a52f627a5f5"}',
+    // With `semantics`: written by theorem-apps' ResultRef too (the same record and id).
+    '{"bytes":"44","content":"sha256:d9b500d4b745d280a587743703cdd3484fa11c40dd3b29e395f5e21238a93ed5","id":"sha256:1a8f148f703c162711c0e32c63f419fb3d9ec665d59c818f4f3b27aeda6f0f75","mediaType":"application/json","provenance":{"inputs":{"boundary":"sha256:cab56572037d1b686fe53ee4666547d769611a794f203fb683bcb76e623c1add"},"kind":"computed","operation":{"name":"solve","schema":"theorem.operation","version":"2"},"source":{"contentDigest":"c7","documentId":"heat","kind":"document","position":"7"}},"representation":{"schema":"heat.field-1d","version":"1"},"reproducibility":"deterministic","schema":"theorem.artifact-runtime/1","semantics":{"assumptions":["steady state"],"coverage":{"kind":"partial","reason":"row cap","scope":"first 100 of 4210 rows"},"dependencyRefs":[{"contentDigest":"c7","resource":{"kind":"graph-object","objectId":"heat","objectType":"document"},"revision":7,"revisionKind":"native_document"}],"evidenceClass":"integration","exactness":{"domain":"returned rows","kind":"exact_in_domain"},"lifecycle":"completed","termination":{"budget":"10000 iterations","kind":"budget_exceeded"},"units":"degC","valueMeaning":{"kind":"measurement"}}}',
   ]
   test.each(vectors)('%#', async (text) => {
     const result = readResultRef(JSON.parse(text))
     expect(result).toBeDefined()
     expect(await resultIdHolds(result as ResultRef)).toBe(true)
+  })
+})
+
+// ── What a result says about itself (IMP-COR-004) ───────────────────────────
+
+const SEMANTICS_ID = 'sha256:1a8f148f703c162711c0e32c63f419fb3d9ec665d59c818f4f3b27aeda6f0f75'
+const WITHOUT_SEMANTICS_ID = 'sha256:c7381695a7b5a2e83d25eb36eb491f26c9d78439308a4aa94ef91a52f627a5f5'
+
+const heat = {
+  content: 'sha256:d9b500d4b745d280a587743703cdd3484fa11c40dd3b29e395f5e21238a93ed5' as const,
+  bytes: '44',
+  mediaType: 'application/json',
+  representation: { schema: 'heat.field-1d', version: '1' },
+  provenance: {
+    kind: 'computed' as const,
+    source,
+    operation: { name: 'solve', version: '2', schema: 'theorem.operation' },
+    inputs: {
+      boundary:
+        'sha256:cab56572037d1b686fe53ee4666547d769611a794f203fb683bcb76e623c1add' as const,
+    },
+  },
+  reproducibility: 'deterministic' as const,
+}
+
+const cappedSemantics: ResultSemantics = {
+  lifecycle: 'completed',
+  coverage: { kind: 'partial', scope: 'first 100 of 4210 rows', reason: 'row cap' },
+  exactness: { kind: 'exact_in_domain', domain: 'returned rows' },
+  termination: { kind: 'budget_exceeded', budget: '10000 iterations' },
+  evidenceClass: 'integration',
+  units: 'degC',
+  valueMeaning: { kind: 'measurement' },
+  assumptions: ['steady state'],
+  dependencyRefs: [
+    {
+      resource: { kind: 'graph-object', objectId: 'heat', objectType: 'document' },
+      revision: 7,
+      revisionKind: 'native_document',
+      contentDigest: 'c7',
+    },
+  ],
+}
+
+const completeSemantics = (
+  overrides: Partial<ResultSemantics> = {},
+): ResultSemantics => ({
+  lifecycle: 'completed',
+  coverage: { kind: 'complete_for_snapshot', snapshot: 'orders@2026-11-30' },
+  exactness: { kind: 'exact_in_domain', domain: 'all rows' },
+  evidenceClass: 'unit_model',
+  ...overrides,
+})
+
+describe('a result carries its semantics', () => {
+  test('the id the owner computes for a result with semantics, and the id it had without them', async () => {
+    const withSemantics = await resultRef({ ...heat, semantics: cappedSemantics })
+    expect(withSemantics.id).toBe(SEMANTICS_ID)
+    expect(await resultIdHolds(withSemantics)).toBe(true)
+    // An absent member is left out of the record, so a record that states
+    // none keeps the id it had before the member existed.
+    const without = await resultRef(heat)
+    expect(without.id).toBe(WITHOUT_SEMANTICS_ID)
+    expect('semantics' in without).toBe(false)
+    const explicitlyAbsent = await resultRef({ ...heat, semantics: undefined })
+    expect(explicitlyAbsent.id).toBe(WITHOUT_SEMANTICS_ID)
+  })
+
+  test('semantics are part of what the id digests, so a result cannot be upgraded under its old id', async () => {
+    const result = await resultRef({ ...heat, semantics: cappedSemantics })
+    const upgraded = {
+      ...result,
+      semantics: {
+        ...cappedSemantics,
+        coverage: { kind: 'complete_for_snapshot', snapshot: 'orders@2026-11-30' },
+      },
+    }
+    expect(await resultIdHolds(upgraded as ResultRef)).toBe(false)
+    expect(readResultRef(JSON.parse(JSON.stringify(result)))).toEqual(result)
+  })
+
+  test('a single success flag, a confidence number or an unknown member is refused', () => {
+    const wire = JSON.parse(JSON.stringify(cappedSemantics)) as Record<string, unknown>
+    expect(readResultSemantics(wire)).toEqual(cappedSemantics)
+    for (const extra of [{ confidence: 0.9 }, { success: true }, { witnesses: [] }])
+      expect(readResultSemantics({ ...wire, ...extra })).toBeUndefined()
+    // Each axis keeps its own shape: a bare string where an object is meant, a
+    // missing member of a variant, a member another variant owns.
+    expect(readResultSemantics({ ...wire, coverage: 'partial' })).toBeUndefined()
+    expect(readResultSemantics({ ...wire, coverage: { kind: 'partial', scope: 'x' } })).toBeUndefined()
+    expect(
+      readResultSemantics({ ...wire, exactness: { kind: 'approximate', domain: 'x' } }),
+    ).toBeUndefined()
+    expect(readResultSemantics({ ...wire, lifecycle: 'finished' })).toBeUndefined()
+    expect(readResultSemantics({ ...wire, termination: null })).toBeUndefined()
+    // The owner leaves an empty list out, so a record that wrote one would not have its id.
+    expect(readResultSemantics({ ...wire, assumptions: [] })).toBeUndefined()
+    expect(semanticsProblem({ ...cappedSemantics, evidenceClass: ' ' })).toBe(
+      'the evidence class is empty',
+    )
+    expect(
+      semanticsProblem({
+        ...cappedSemantics,
+        exactness: { kind: 'approximate', method: '' },
+      }),
+    ).toBe('the approximation method is empty')
+  })
+
+  test('creating a result with refused semantics says why', async () => {
+    await expect(
+      resultRef({ ...heat, semantics: { ...cappedSemantics, evidenceClass: '' } }),
+    ).rejects.toThrow('the evidence class is empty')
+    const result = await resultRef({ ...heat, semantics: cappedSemantics })
+    expect(
+      readResultRef({ ...result, semantics: { ...cappedSemantics, extra: 1 } }),
+    ).toBeUndefined()
+  })
+
+  test('a witness listed twice, or a reference that names nothing, is refused', () => {
+    const witness = {
+      resource: { kind: 'graph-object' as const, objectId: 'candidate-1' },
+      revision: 3,
+      revisionKind: 'native_document' as const,
+    }
+    expect(semanticsProblem({ ...cappedSemantics, witnessRefs: [witness, witness] })).toBe(
+      'a witness is listed twice',
+    )
+    expect(
+      semanticsProblem({
+        ...cappedSemantics,
+        witnessRefs: [{ resource: { kind: 'graph-object', objectId: ' ' } }],
+      }),
+    ).toBe('a reference names nothing or contradicts itself')
+    expect(
+      semanticsProblem({
+        ...cappedSemantics,
+        witnessRefs: [{ ...witness, revisionKind: 'native_document', revision: 'v3' }],
+      }),
+    ).toBe('a reference names nothing or contradicts itself')
+  })
+})
+
+// AT-COR-004-01, as the UI reads a stored result.
+describe('coverage and exactness are two facts', () => {
+  test('a capped search stays partial and exact in its domain; an approximate complete result stays complete and approximate', async () => {
+    const capped = await resultRef({
+      ...heat,
+      semantics: completeSemantics({
+        coverage: { kind: 'partial', scope: 'first 100 of 4210 rows', reason: 'row cap' },
+        exactness: { kind: 'exact_in_domain', domain: 'returned rows' },
+      }),
+    })
+    const sampled = await resultRef({
+      ...heat,
+      semantics: completeSemantics({
+        exactness: { kind: 'approximate', method: 'hyperloglog p=14' },
+      }),
+    })
+    const read = (result: ResultRef) => readResultRef(JSON.parse(JSON.stringify(result)))?.semantics
+    expect(read(capped)?.coverage.kind).toBe('partial')
+    expect(read(capped)?.exactness.kind).toBe('exact_in_domain')
+    expect(read(sampled)?.coverage.kind).toBe('complete_for_snapshot')
+    expect(read(sampled)?.exactness.kind).toBe('approximate')
+    expect(capped.id).not.toBe(sampled.id)
+    expect(isPlainSuccess(read(capped)!)).toBe(false)
+    expect(isPlainSuccess(read(sampled)!)).toBe(false)
+  })
+})
+
+// AT-COR-004-03, the UI's share: every termination beside every coverage and
+// exactness, through the stored record, with none but a finished, complete,
+// exact computation reading as plain success.
+describe('every termination survives beside independent coverage and exactness', () => {
+  const terminations: Array<ComputationTermination> = [
+    { kind: 'completed' },
+    { kind: 'converged_under_contract', criterion: 'residual < 1e-6' },
+    { kind: 'bounded_complete', bound: 'depth 6' },
+    { kind: 'suspended' },
+    { kind: 'cancelled' },
+    { kind: 'budget_exceeded', budget: '10000 iterations' },
+    { kind: 'diverged', reason: 'residual grew' },
+    { kind: 'typed_fault', code: 'singular', detail: 'rank 3 of 4' },
+  ]
+  const coverages: Array<Coverage> = [
+    { kind: 'complete_for_snapshot', snapshot: 's' },
+    { kind: 'partial', scope: 'x', reason: 'y' },
+    { kind: 'unknown', reason: 'z' },
+  ]
+  const exactnesses: Array<Exactness> = [
+    { kind: 'exact_in_domain', domain: 'd' },
+    { kind: 'approximate', method: 'm' },
+    { kind: 'saturated', bound: 'b' },
+    { kind: 'qualified', qualifier: 'q' },
+  ]
+
+  test('all 96 combinations keep every tag and have their own id', async () => {
+    const ids = new Set<string>()
+    let plain = 0
+    for (const termination of terminations)
+      for (const coverage of coverages)
+        for (const exactness of exactnesses) {
+          const result = await resultRef({
+            ...heat,
+            semantics: completeSemantics({ termination, coverage, exactness }),
+          })
+          const read = readResultRef(JSON.parse(JSON.stringify(result)))
+          expect(read).toEqual(result)
+          expect(await resultIdHolds(read!)).toBe(true)
+          expect(read!.semantics!.termination).toEqual(termination)
+          expect(read!.semantics!.coverage).toEqual(coverage)
+          expect(read!.semantics!.exactness).toEqual(exactness)
+          ids.add(result.id)
+          if (isPlainSuccess(read!.semantics!)) {
+            plain += 1
+            expect(termination.kind).toBe('completed')
+          }
+        }
+    expect(ids.size).toBe(8 * 3 * 4)
+    expect(plain).toBe(1)
+  })
+
+  test('only a complete, exact, finished computation is plain success', () => {
+    expect(isPlainSuccess(completeSemantics())).toBe(true)
+    expect(isPlainSuccess(completeSemantics({ termination: { kind: 'completed' } }))).toBe(true)
+    for (const termination of terminations.slice(1))
+      expect(isPlainSuccess(completeSemantics({ termination }))).toBe(false)
+    for (const lifecycle of [
+      'refused',
+      'failed_before_effect',
+      'awaiting',
+      'cancelled_before_effect',
+      'partially_completed',
+      'effect_unknown',
+    ] as const)
+      expect(isPlainSuccess(completeSemantics({ lifecycle }))).toBe(false)
   })
 })

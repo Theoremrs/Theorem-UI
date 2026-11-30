@@ -1,7 +1,21 @@
 import type { TheoremContextReference } from '@theoremharness/sdk'
 import type { AppProblem } from '../blocks/app-source'
+import type { ReferenceLocation } from '../blocks/artifact-runtime'
 import type { AppSelection } from '../blocks/sandbox/protocol'
 import type { AppSnapshot } from './apps'
+
+/**
+ * A context reference to an App revision. Its location says what the
+ * revision is (`revisionKind`: the document store's own counter) and, when
+ * the App knows it, the digest of that revision's content, so the reference
+ * names the revision exactly and survives a trip through another reference
+ * family. The vendored SDK's `TheoremLocation` predates those two members,
+ * so they are typed here.
+ */
+export type AppContextReference = Omit<TheoremContextReference, 'location'> & {
+  location: TheoremContextReference['location'] &
+    Pick<ReferenceLocation, 'revisionKind' | 'contentDigest'>
+}
 
 export const APP_PENDING_CONTEXT_MESSAGE =
   'Save the App changes before asking about them. If saving failed, choose Retry save, then select the content again.'
@@ -49,13 +63,19 @@ const says = (selection: AppSelection) =>
  */
 type NotebookCellLocator = { kind: 'notebook_cell'; cellId: string }
 
-/** The reference to one App revision, with the selection made in it. */
+/**
+ * The reference to one App revision, with the selection made in it. The
+ * revision stays the decimal text of its position, which the owner reads as
+ * the same revision as the number (`1` and `"1"`), and the location says it
+ * is the document store's counter. The digest is kept when the caller has it.
+ */
 function revisionReference(
   app: { documentId: string; title: string },
   position: number | string | bigint,
   selection: (AppSelection & { locator?: NotebookCellLocator }) | undefined,
   label: string,
-): TheoremContextReference {
+  contentDigest?: string,
+): AppContextReference {
   const named =
     selection?.entityLabel ||
     selection?.text.slice(0, 60) ||
@@ -71,6 +91,8 @@ function revisionReference(
         objectType: 'theorem.app',
       },
       revision: String(position),
+      revisionKind: 'native_document',
+      ...(contentDigest !== undefined && { contentDigest }),
     },
     excerpt: selection ? JSON.stringify({ selection }) : undefined,
   }
@@ -86,28 +108,33 @@ export function pinnedAppReference(
     documentId: string
     title: string
     position: number | string | bigint
+    /** The revision's content digest, when the caller has it. */
+    contentDigest?: string
   },
   selection?: AppSelection,
-): TheoremContextReference {
+): AppContextReference {
   return revisionReference(
     app,
     app.position,
     selection && says(selection) ? selection : undefined,
     `${app.title} (revision ${String(app.position)})`,
+    app.contentDigest,
   )
 }
 
 export function appContextReference(
   snapshot: AppSnapshot,
   selected?: AppSelectionContext,
-): TheoremContextReference {
+): AppContextReference {
   if (snapshot.pendingState) throw new Error(APP_PENDING_CONTEXT_MESSAGE)
   const context = selectionForSource(snapshot, selected)
+  const revision = context?.revision ?? snapshot.revision
   return revisionReference(
     snapshot,
-    (context?.revision ?? snapshot.revision).position,
+    revision.position,
     context?.selection,
     snapshot.title,
+    revision.contentDigest,
   )
 }
 
@@ -126,9 +153,11 @@ export function notebookReference(
     position: number | string | bigint
     title: string
     cellIds: ReadonlyArray<string>
+    /** The revision's content digest, when the caller has it. */
+    contentDigest?: string
   },
   selection?: AppSelection,
-): TheoremContextReference {
+): AppContextReference {
   const selected = selection && says(selection) ? selection : undefined
   const cell =
     selected?.cellId &&
@@ -144,6 +173,7 @@ export function notebookReference(
       ? { ...selected!, locator: { kind: 'notebook_cell', cellId: cell } }
       : selected,
     notebook.title,
+    notebook.contentDigest,
   )
 }
 
@@ -159,7 +189,7 @@ const MAX_PROBLEM_MESSAGE = 400
 export function appRepairReference(
   snapshot: AppSnapshot,
   problems: ReadonlyArray<AppProblem>,
-): TheoremContextReference {
+): AppContextReference {
   if (snapshot.pendingState) throw new Error(APP_PENDING_CONTEXT_MESSAGE)
   const sent: Array<AppProblem> = []
   let bytes = 0
@@ -182,6 +212,8 @@ export function appRepairReference(
         objectType: 'theorem.app',
       },
       revision: String(snapshot.revision.position),
+      revisionKind: 'native_document',
+      contentDigest: snapshot.revision.contentDigest,
     },
     excerpt: JSON.stringify({
       repair: { problems: sent, ...(omitted > 0 && { omitted }) },
