@@ -96,7 +96,8 @@ describe('status', () => {
       ],
     }))
     const done = await perform('scmStatus')
-    expect(calls.map((call) => call.name)).toEqual(['status'])
+    // The staged row also has its diff read, so a later commit has something reviewed to be held to.
+    expect(calls.map((call) => call.name)).toEqual(['status', 'diff'])
     expect(done).toEqual({
       outcome: 'accepted',
       value: {
@@ -252,19 +253,23 @@ describe('writes', () => {
     expect(await perform('scmUnstage', { paths: ['a'] })).toEqual({
       outcome: 'accepted',
     })
-    await perform('scmRestore', { restoreId: 'rid' })
+    // Staging made its own status read: the commit is held to what is staged now.
     await perform('scmCommit', { message: 'feat: x' })
+    await perform('scmRestore', { restoreId: 'rid' })
     await perform('scmFetch', {})
     await perform('scmPush', { remote: 'up', reference: 'main' })
     expect(calls.map((call) => call.name)).toEqual([
       'stage',
+      'status',
       'unstage',
-      'restore',
+      'status',
+      'status',
       'commit',
+      'restore',
       'fetch',
       'push',
     ])
-    expect(calls[5]?.request).toMatchObject({
+    expect(calls[8]?.request).toMatchObject({
       body: { remote: 'up', ref: 'main' },
     })
   })
@@ -360,18 +365,22 @@ describe('writes', () => {
 describe('revision reads and the new scm kinds', () => {
   test('amend is a commit with amend, answered as the repository state, and refused when the host does not advertise it', async () => {
     const refusedHost = await setup()
+    await refusedHost.perform('scmStatus')
+    refusedHost.calls.length = 0
     expect(
       await refusedHost.perform('scmAmend', { message: 'fix' }),
     ).toMatchObject({ outcome: 'refused', code: 'missing_capability' })
-    expect(refusedHost.calls).toEqual([])
+    expect(refusedHost.calls.map((call) => call.name)).toEqual([])
 
     const { perform, on, calls } = await setup(['scm.commit.amend'])
     on('commit', () => ({ head: 'h2' }))
+    await perform('scmStatus')
+    calls.length = 0
     expect(await perform('scmAmend', { message: 'fix' })).toEqual({
       outcome: 'accepted',
       value: { type: 'scmState', head: 'h2' },
     })
-    expect(calls[0]?.request).toMatchObject({
+    expect(calls.at(-1)?.request).toMatchObject({
       body: { message: 'fix', amend: true },
     })
   })

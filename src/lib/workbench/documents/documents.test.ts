@@ -10,6 +10,7 @@ import {
 import type { Revision } from '../wire/Revision'
 import { createDocuments } from './documents'
 import type { DocumentEvent } from './documents'
+import type { Draft, DraftStore } from './local'
 
 const ALL = [
   op('documents.open'),
@@ -732,5 +733,113 @@ describe('remote changes', () => {
       record(2, [{ start: 0, end: 0, insert: '>', removed: '' }]),
     )
     expect(events).toEqual([])
+  })
+})
+
+describe('IDE-022: the disk changes under an unsaved draft (a branch switch or a discard)', () => {
+  /** A device store held in memory, so the test can see what is kept. */
+  function memoryDrafts() {
+    const held = new Map<string, Draft>()
+    const store: DraftStore = {
+      read: async (path) => ({ outcome: 'accepted', value: held.get(path) }),
+      write: async (path, draft) => {
+        held.set(path, { path, savedAtMs: 1, ...draft })
+        return { outcome: 'accepted', value: { savedAtMs: 1 } }
+      },
+      clear: async (path) => {
+        held.delete(path)
+        return { outcome: 'accepted', value: undefined }
+      },
+    }
+    return { held, store }
+  }
+
+  test('the draft stays recoverable and an edit made on the old text is refused, not applied over the new disk text', async () => {
+    const { environment, live, record, on, state } = await setup()
+    const { held, store } = memoryDrafts()
+    const documents = createDocuments(environment, { drafts: store })
+    const opened = await documents.open({ requestId: 'o', path: 'a.txt' })
+    if (opened.outcome !== 'accepted') throw new Error('open')
+    const doc = opened.value
+    const events: DocumentEvent[] = []
+    doc.on((event) => events.push(event))
+    // The person typed; the host never answered, so the draft is held and checkpointed.
+    on('edit', () => {
+      throw new Error('socket closed')
+    })
+    await doc.edit({
+      requestId: 'e',
+      operationId: 'typed',
+      baseRevision: seq(1),
+      edits: [{ start: 0, end: 0, insert: 'draft ' }],
+    })
+    await doc.flushLocal()
+    expect(held.get('a.txt')?.pending.map((p) => p.operationId)).toEqual([
+      'typed',
+    ])
+
+    // The branch switch rewrites the file: the owner sees the disk diverge and another writer's change.
+    state.disk = false
+    live.emit('document.conflict', {
+      document_id: 'd1',
+      resource_id: 'a.txt',
+      revision: 1,
+      content_hash: 'c',
+      disk_hash: 'other',
+      disk_deleted: false,
+      resolve_with: 'documents.reconcile',
+    })
+    live.emit(
+      'document.changed',
+      record(2, [
+        { start: 0, end: 5, insert: 'other branch', removed: 'hello' },
+      ]),
+    )
+    expect(events.map((event) => event.kind)).toContain('conflict')
+    expect(doc.state.text).toBe('other branch')
+    expect(doc.state.dirty).toBe(true)
+    expect(doc.state.pending).toEqual([
+      expect.objectContaining({
+        operationId: 'typed',
+        edits: [{ start: 0, end: 0, insert: 'draft ' }],
+      }),
+    ])
+    expect(held.get('a.txt')?.pending).toHaveLength(1)
+
+    // An edit against the old revision is a conflict; its text is not applied to the new file.
+    const again = await doc.edit({
+      requestId: 'again',
+      operationId: 'typed-2',
+      baseRevision: seq(1),
+      edits: [{ start: 0, end: 0, insert: 'draft ' }],
+    })
+    expect(again).toMatchObject({ outcome: 'refused', code: 'conflict' })
+    expect(doc.state.text).toBe('other branch')
+    expect(doc.state.pending.map((p) => p.operationId)).toContain('typed-2')
+  })
+
+  test('only a revert the person asks for drops the edits', async () => {
+    const { open, live, record, on, state } = await setup()
+    const doc = await open()
+    on('edit', () => {
+      throw new Error('socket closed')
+    })
+    await doc.edit({
+      requestId: 'e',
+      operationId: 'typed',
+      baseRevision: seq(1),
+      edits: [{ start: 0, end: 0, insert: 'draft ' }],
+    })
+    live.emit(
+      'document.changed',
+      record(2, [{ start: 0, end: 5, insert: 'other', removed: 'hello' }]),
+    )
+    expect(doc.state.pending).toHaveLength(1)
+    on('reconcile', () => {
+      state.revision = 3
+      return {}
+    })
+    await doc.revert({ requestId: 'v' })
+    expect(doc.state.pending).toEqual([])
   })
 })

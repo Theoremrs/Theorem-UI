@@ -155,6 +155,8 @@ describe('stage and commit act on what the host has saved', () => {
   test('a commit request carries the message only, and the owner never saves or edits a document to make one', async () => {
     const r = await rig()
     const editsBefore = r.docCalls.filter((c) => c === 'edit').length
+    // A commit is held to a status the person has seen.
+    await r.port.perform(r.effect('scmStatus') as never, 'req-1')
     const answer = await r.port.perform(
       r.effect('scmCommit', {
         message: 'save it',

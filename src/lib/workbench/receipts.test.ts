@@ -424,6 +424,9 @@ describe('a Git effect that carries a secret', () => {
 
   test('accepted commit with a secret in the message: the host is sent the message once, and it appears in no outcome or log', async () => {
     const r = await scmRig()
+    // A commit is held to a status the person has seen; that read is not what these tests count.
+    await r.perform('scmStatus')
+    r.calls.length = 0
     r.on('commit', () => ({
       repository: 'repo',
       message: CONTENT,
@@ -438,12 +441,17 @@ describe('a Git effect that carries a secret', () => {
       outcome: 'accepted',
       value: { type: 'scmState', head: 'abc1234' },
     })
-    expect(r.calls[0]!.request).toMatchObject({ body: { message: CONTENT } })
+    expect(r.calls.find((c) => c.name === 'commit')!.request).toMatchObject({
+      body: { message: CONTENT },
+    })
     expectNoLeak(completion)
   })
 
   test('refused commit: the host code and a readable reason, nothing of the echoed diff or message', async () => {
     const r = await scmRig()
+    // A commit is held to a status the person has seen; that read is not what these tests count.
+    await r.perform('scmStatus')
+    r.calls.length = 0
     r.on('commit', () => {
       throw echoing(409, 'nothing_to_commit')
     })
@@ -465,6 +473,9 @@ describe('a Git effect that carries a secret', () => {
 
   test('uncertain commit: a timeout is uncertain, not failed and not accepted, and the commit is not sent twice', async () => {
     const r = await scmRig()
+    // A commit is held to a status the person has seen; that read is not what these tests count.
+    await r.perform('scmStatus')
+    r.calls.length = 0
     r.on('commit', () => {
       throw new TheoremTimeoutError(
         'Timeout exceeded when calling POST /scm/commit',
@@ -477,7 +488,9 @@ describe('a Git effect that carries a secret', () => {
     expect(completion.outcome.status).toBe('uncertain')
     expect(completion).not.toHaveProperty('payload')
     expect(r.count('commit')).toBe(1)
-    expect(r.calls[0]!.options).toEqual({ maxRetries: 0 })
+    expect(r.calls.find((c) => c.name === 'commit')!.options).toEqual({
+      maxRetries: 0,
+    })
     expectNoLeak(answer, completion)
   })
 
