@@ -3339,8 +3339,20 @@
       "id": "SIM-046",
       "area": "Simulation Studio",
       "specification": "SPEC-THEOREM-SIMULATION-STUDIO-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "b647f4b",
+          "verified_at": "b647f4b",
+          "runtime_profile": "cargo test (native), Rust 1.96.1, nu 0.116.1; linux container",
+          "fixture": "scripted transport (tests/studio.rs, tests/release_gate.rs) and a 127.0.0.1 stub host with a fake owner operation in its listing only",
+          "commands": [
+            "cd nushell && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test",
+            "cd nushell && THEOREM_TEST_NU=<nu 0.116.1> cargo test --test app -- --ignored"
+          ],
+          "observed_result": "93 pass, 0 fail, 6 ignored; 6 e2e pass. Sweep submits pinned iterations once; key reuse with changed plan refused; no owner operation reports no_owner_operation. Proposed operation simulation.sweep.submit is not registered by any host owner."
+        }
+      ],
       "exercise": "Submit a bounded sweep from Nu",
       "expected": "each iteration has pinned definition/source/dependency/input/parameter identity and an authoritative run reference; the owner enforces concurrency and budgets, and a retry cannot silently create duplicate effects outside its declared idempotency guarantee.",
       "evidence_required": [
@@ -3354,8 +3366,20 @@
       "id": "SIM-047",
       "area": "Simulation Studio",
       "specification": "SPEC-THEOREM-SIMULATION-STUDIO-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "b647f4b",
+          "verified_at": "b647f4b",
+          "runtime_profile": "cargo test (native), Rust 1.96.1, nu 0.116.1; linux container",
+          "fixture": "scripted transport (tests/studio.rs, tests/release_gate.rs) and a 127.0.0.1 stub host with a fake owner operation in its listing only",
+          "commands": [
+            "cd nushell && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test",
+            "cd nushell && THEOREM_TEST_NU=<nu 0.116.1> cargo test --test app -- --ignored"
+          ],
+          "observed_result": "93 pass, 0 fail, 6 ignored; 6 e2e pass. Snapshot keeps read-at/host/generation/digest; refresh only reads; gap resnapshots on --resync; altered or other-host snapshots refused. Host has no run event cursor, so refresh is a re-read."
+        }
+      ],
       "exercise": "Reopen saved Nu analysis",
       "expected": "a snapshot remains identified as a snapshot; explicit refresh/subscription reports currentness and handles cursor gaps without rerunning the experiment. Re-executing effectful source creates a new execution with the correct reproducibility claim.",
       "evidence_required": [
@@ -3396,8 +3420,20 @@
       "id": "SIM-049",
       "area": "Simulation Studio",
       "specification": "SPEC-THEOREM-SIMULATION-STUDIO-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "b647f4b",
+          "verified_at": "b647f4b",
+          "runtime_profile": "cargo test (native), Rust 1.96.1, nu 0.116.1; linux container",
+          "fixture": "scripted transport (tests/studio.rs, tests/release_gate.rs) and a 127.0.0.1 stub host with a fake owner operation in its listing only",
+          "commands": [
+            "cd nushell && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test",
+            "cd nushell && THEOREM_TEST_NU=<nu 0.116.1> cargo test --test app -- --ignored"
+          ],
+          "observed_result": "93 pass, 0 fail, 6 ignored; 6 e2e pass. Release-gate tests pass by absence of any browser/Ratzilla/WASM/Studio computation claim; not evidence for SIM-002 or SIM-003."
+        }
+      ],
       "exercise": "Complete M0a/M0b and assess the Studio release",
       "expected": "browser Ratzilla computation and headless operation still require SIM-002/SIM-003 evidence; native Nu output, local TUI rendering, and a Nu pipeline graph cannot substitute for those gates or canonical graph validation.",
       "evidence_required": [
