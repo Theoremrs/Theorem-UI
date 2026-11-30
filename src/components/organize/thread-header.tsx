@@ -19,6 +19,7 @@ import {
   useOrganizedViews,
   useThreadEdits,
 } from '@/lib/theorem/organization'
+import { threadDisplayTitle, useThreadDisplayTitle } from '@/lib/theorem/thread-title'
 import { useStartThreadFrom } from '@/lib/theorem/thread-tree'
 import { ProjectGlyph } from './glyphs'
 import { ThreadMenuItems } from './thread-menu'
@@ -30,7 +31,7 @@ const headerButton =
 export function ThreadHeader({ actions }: { actions?: ReactNode }) {
   // On a project's home there is no open thread: the header names the project.
   const { threadId, projectId: home } = useParams({ strict: false })
-  const title = useAuiState((s) => s.threadListItem.title)
+  const title = useThreadDisplayTitle()
   const running = useAuiState((s) => s.thread.isRunning)
   const { data: organization } = useOrganization()
   const views = useOrganizedViews()
@@ -49,7 +50,7 @@ export function ThreadHeader({ actions }: { actions?: ReactNode }) {
   const served = organization?.served ?? false
   const shownTitle = homeProject
     ? homeProject.title
-    : thread?.title || title || 'New chat'
+    : threadDisplayTitle(thread?.title, title) || 'New chat'
 
   return (
     // No rule under it: the breadcrumb sits in the conversation's own space,

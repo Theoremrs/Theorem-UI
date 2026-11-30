@@ -222,12 +222,16 @@ function Row({
 
   const ref = useRef<HTMLLIElement>(null)
   const seen = useSeen(ref)
+  const lastVisit = useSeenThreads((state) => state.at[thread.threadId])
+  // An unread badge is only possible after a visit and newer activity.
+  const checkUnread =
+    seen && !isOpen && lastVisit !== undefined &&
+    (thread.lastMessageAtMs === undefined || thread.lastMessageAtMs > lastVisit)
   const {
     data: tree,
     dataUpdatedAt,
     refetch,
-  } = useThreadTree(thread.threadId, seen)
-  const lastVisit = useSeenThreads((state) => state.at[thread.threadId])
+  } = useThreadTree(thread.threadId, checkUnread)
   const unread =
     !isOpen &&
     lastVisit !== undefined &&
@@ -239,14 +243,14 @@ function Row({
   const observedLastMessageAt = useRef(thread.lastMessageAtMs)
   useEffect(() => {
     if (
-      !seen ||
+      !checkUnread ||
       dataUpdatedAt === 0 ||
       observedLastMessageAt.current === thread.lastMessageAtMs
     )
       return
     observedLastMessageAt.current = thread.lastMessageAtMs
     void refetch()
-  }, [seen, dataUpdatedAt, thread.lastMessageAtMs, refetch])
+  }, [checkUnread, dataUpdatedAt, thread.lastMessageAtMs, refetch])
   const hasChildren = childThreads.length > 0
   const [expanded, setExpanded] = useState(true)
   const [renaming, setRenaming] = useState(false)
