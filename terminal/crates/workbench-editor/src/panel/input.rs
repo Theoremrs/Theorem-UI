@@ -3,7 +3,7 @@
 use keybinds::{Key, KeyInput, Mods};
 use ratatui::layout::Rect;
 use theorem_workbench_core::effect::ReconcileKeep;
-use theorem_workbench_core::{Button, Ctx, PanelPointer, PointerKind};
+use theorem_workbench_core::{Button, Ctx, OpenTarget, PanelPointer, PointerKind};
 use theorem_workbench_text::{EditError, EditSession, LocalEdit, Resolution};
 
 use super::language::LIST_ROWS;
@@ -558,6 +558,10 @@ impl EditorPanel {
                     }
                 }
             }
+            Choice::OpenView => cx.open(OpenTarget::FileView {
+                workspace: self.workspace.clone(),
+                path: self.path.clone(),
+            }),
             Choice::Retry | Choice::Close | Choice::Create => {}
         }
     }

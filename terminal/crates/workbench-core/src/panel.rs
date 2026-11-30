@@ -71,6 +71,11 @@ pub struct PanelPointer {
 pub enum OpenTarget {
     /// A file of a workspace, as a document.
     File { workspace: String, path: String },
+    /// Another view of a file a panel already shows: the same document, so
+    /// the owner's one document session, in a second panel (a split beside
+    /// the first). Closing either view detaches only that view. It is never
+    /// focused in place of opening: that is what `File` does.
+    FileView { workspace: String, path: String },
     /// A file at a line and column (a transcript's file reference, a
     /// diagnostic), both counted from 1, the column in UTF-16 code units. It is the same document as `File`, so
     /// a panel already showing the file is focused.
@@ -121,10 +126,12 @@ pub enum OpenTarget {
 
 impl OpenTarget {
     /// The resource a panel showing this target is bound to. A panel already
-    /// bound to it is focused instead of opening a second one.
+    /// bound to it is focused instead of opening a second one, except for a
+    /// target that asks for another view ([`opens_another_view`](Self::opens_another_view)).
     pub fn resource(&self) -> ResourceRef {
         match self {
             Self::File { workspace, path }
+            | Self::FileView { workspace, path }
             | Self::FileAt {
                 workspace, path, ..
             } => ResourceRef::Document {
@@ -181,6 +188,12 @@ impl OpenTarget {
         }
     }
 
+    /// Whether the target asks for a new panel even when one already shows the
+    /// resource: a second view of one document.
+    pub fn opens_another_view(&self) -> bool {
+        matches!(self, Self::FileView { .. })
+    }
+
     /// Where the target opens when it is not the kind's own place: a terminal
     /// session is read beside the conversation, not in the tools group.
     pub fn main_region(&self) -> bool {
@@ -193,6 +206,7 @@ impl OpenTarget {
     pub fn fallback_kind(&self) -> &'static str {
         match self {
             Self::File { .. }
+            | Self::FileView { .. }
             | Self::FileAt { .. }
             | Self::Revision { .. }
             | Self::Untitled { .. } => "document",
@@ -206,7 +220,7 @@ impl OpenTarget {
     /// The view state a constructor of a serving kind is built from.
     pub fn state(&self) -> Value {
         match self {
-            Self::File { workspace, path } => {
+            Self::File { workspace, path } | Self::FileView { workspace, path } => {
                 serde_json::json!({ "workspace": workspace, "path": path })
             }
             Self::FileAt {
@@ -278,7 +292,9 @@ impl OpenTarget {
     /// A tab title: the last part of the path.
     pub fn title(&self) -> String {
         match self {
-            Self::File { path, .. } | Self::FileAt { path, .. } => last_part(path),
+            Self::File { path, .. } | Self::FileView { path, .. } | Self::FileAt { path, .. } => {
+                last_part(path)
+            }
             Self::Commit { commit, .. } => short(commit),
             Self::Revision { commit, path, .. } => {
                 format!("{} @ {}", last_part(path), short(commit))
@@ -294,6 +310,7 @@ impl OpenTarget {
     pub fn describe(&self) -> String {
         match self {
             Self::File { path, .. } => format!("the file \"{path}\""),
+            Self::FileView { path, .. } => format!("another view of the file \"{path}\""),
             Self::FileAt {
                 path, line, column, ..
             } => format!("the file \"{path}\" at {line}:{column}"),

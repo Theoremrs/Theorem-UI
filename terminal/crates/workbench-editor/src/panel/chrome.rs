@@ -244,6 +244,7 @@ impl EditorPanel {
         let Some(d) = self.doc() else {
             return match choice {
                 Choice::Close => None,
+                Choice::OpenView => Some("There is no document to show.".to_owned()),
                 Choice::Retry => match &self.phase {
                     Phase::Failed(p) if p.can_retry => None,
                     Phase::Failed(p) if p.unknown => Some(
@@ -392,7 +393,7 @@ impl EditorPanel {
                 || d.plan.is_some()))
             .then(|| "There is nothing to dismiss.".to_owned()),
             Choice::Retry => Some("Nothing failed.".to_owned()),
-            Choice::Close => None,
+            Choice::OpenView | Choice::Close => None,
         }
     }
 

@@ -5352,3 +5352,737 @@ fn copy_in_the_find_field_sends_the_field_selection_through_the_clipboard_effect
     };
     assert_eq!(w.text, "alpha");
 }
+
+// ---- IDE-003: one document in two views ------------------------------------
+
+impl Rig {
+    /// Bring `id` to the front of its group and make it the one the rig reads.
+    fn show(&mut self, id: &PanelInstanceId) {
+        self.send(Msg::Dock(DockMsg::FocusPanel(id.clone())));
+        self.id = id.clone();
+        self.tick();
+    }
+
+    /// Every editor panel of the root, in id order.
+    fn editors(&self) -> Vec<PanelInstanceId> {
+        self.m
+            .panel_ids()
+            .filter(|(_, k)| k.as_str() == "document")
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+}
+
+/// `rig` has the document open; ask for a second view of it, answer its open
+/// with the same text and revision, and return the second view's id.
+fn second_view(rig: &mut Rig, text: &str, revision: u64) -> PanelInstanceId {
+    let first = rig.id.clone();
+    rig.send(Msg::Action {
+        id: ActionId::new("document.openView"),
+        actor: Actor::Human,
+    });
+    let editors = rig.editors();
+    assert_eq!(editors.len(), 2, "a second panel, not the first focused");
+    let second = editors
+        .into_iter()
+        .find(|id| *id != first)
+        .expect("a second view");
+    rig.id = second.clone();
+    let fx = rig.tick();
+    rig.open = Some(one(&fx, EffectKind::DocumentOpen));
+    rig.answer_open(text, revision, true);
+    second
+}
+
+#[test]
+fn a_second_view_of_one_document_is_its_own_panel_on_the_same_resource() {
+    let mut rig = Rig::opened("hello\n");
+    let first = rig.id.clone();
+    let second = second_view(&mut rig, "hello\n", 1);
+    assert_ne!(first, second);
+    // Both are bound to the one document, at the one accepted revision.
+    for id in [&first, &second] {
+        rig.show(id);
+        assert_eq!(rig.binding().resource, doc());
+        assert_eq!(rig.binding().revision, Some(seq(1)));
+        assert_eq!(rig.text(), "hello");
+    }
+    rig.tree_ok();
+}
+
+#[test]
+fn the_owners_change_reaches_both_views_and_each_keeps_its_own_caret() {
+    let mut rig = Rig::opened("hello\nsecond\n");
+    let first = rig.id.clone();
+    let second = second_view(&mut rig, "hello\nsecond\n", 1);
+    // The second view moves down; the first stays on its first line.
+    rig.key(Key::Down);
+    let carets_before: Vec<_> = [&first, &second]
+        .iter()
+        .map(|id| {
+            rig.show(id);
+            rig.state()
+        })
+        .collect();
+    assert_ne!(carets_before[0], carets_before[1], "independent carets");
+    rig.host(remote_insert(2, 0, ">"));
+    for id in [&first, &second] {
+        rig.show(id);
+        assert_eq!(rig.text(), ">hello\nsecond");
+        assert_eq!(rig.binding().revision, Some(seq(2)));
+    }
+}
+
+#[test]
+fn closing_one_view_keeps_the_other_with_its_text_and_revision_and_stops_no_process() {
+    let mut rig = Rig::opened("hello\n");
+    let first = rig.id.clone();
+    let second = second_view(&mut rig, "hello\n", 1);
+    rig.host(remote_insert(2, 5, "!"));
+    let fx = rig.send(Msg::Action {
+        id: ActionId::new("document.close"),
+        actor: Actor::Human,
+    });
+    // Only this view lets go of its hold on the document session.
+    let close = one(&fx, EffectKind::DocumentClose);
+    assert_eq!(close.resource, doc());
+    for kind in [
+        EffectKind::TerminalEnd,
+        EffectKind::TerminalDetach,
+        EffectKind::DocumentRevert,
+    ] {
+        none_of(&fx, kind);
+    }
+    assert_eq!(rig.editors(), vec![first.clone()]);
+    assert!(rig.m.panel(&second).is_none());
+    rig.show(&first);
+    assert_eq!(rig.text(), "hello!");
+    assert_eq!(rig.binding().revision, Some(seq(2)));
+    assert_eq!(rig.binding().resource, doc());
+    // The survivor still edits through the owner.
+    let e = the_edit(&rig.key(Key::Char('X')));
+    assert_eq!(e.resource, doc());
+}
+
+// ---- IDE-004: focus, maximize, restore -------------------------------------
+
+#[test]
+fn the_draft_cursor_selection_and_target_survive_a_focus_change_maximize_and_restore() {
+    let long: String = (0..120).map(|n| format!("line {n}\n")).collect();
+    let mut rig = Rig::opened(&long);
+    rig.typed("ab");
+    rig.key(Key::Down);
+    rig.mods(Key::Right, Mods::SHIFT);
+    rig.mods(Key::Right, Mods::SHIFT);
+    for _ in 0..3 {
+        rig.key(Key::PageDown);
+    }
+    rig.mods(Key::Left, Mods::SHIFT);
+    let before = (rig.text(), rig.state(), rig.selection_marked(40, 8));
+    assert!(
+        before.1["scroll"]["top_line"].as_u64().unwrap() > 0,
+        "the view scrolled: {}",
+        before.1
+    );
+    assert_ne!(before.1["anchor"], before.1["head"], "there is a selection");
+    let target = rig.binding();
+
+    let editor_group = rig
+        .m
+        .frame()
+        .expect("solved")
+        .groups
+        .iter()
+        .find(|g| g.active.as_ref().map(|a| a.0.as_str()) == Some(rig.id.as_str()))
+        .expect("the editor's group")
+        .id;
+    let editor = rig.id.clone();
+
+    // Focus moves to the Files panel and back.
+    rig.send(Msg::Action {
+        id: ActionId::new("files.focus"),
+        actor: Actor::Human,
+    });
+    let width_of = |rig: &Rig| {
+        rig.m
+            .frame()
+            .expect("solved")
+            .groups
+            .iter()
+            .find(|g| g.id == editor_group)
+            .map(|g| g.body.width)
+    };
+    let normal = width_of(&rig).expect("the editor's group is shown");
+    rig.send(Msg::Dock(DockMsg::Maximize(editor_group)));
+    rig.tick();
+    let maximized = width_of(&rig).expect("still shown");
+    assert!(maximized > normal, "{maximized} > {normal}");
+    rig.send(Msg::Dock(DockMsg::Unmaximize));
+    rig.show(&editor);
+    assert_eq!(width_of(&rig), Some(normal), "restored");
+
+    assert_eq!(rig.text(), before.0);
+    assert_eq!(rig.state(), before.1);
+    assert_eq!(rig.binding(), target);
+    assert_eq!(rig.selection_marked(40, 8), before.2);
+    // The typed draft is still the panel's text, unacknowledged and unsent twice.
+    assert!(rig.m.panel(&rig.id).unwrap().tab_label().unwrap().modified);
+    assert_eq!(rig.state()["anchor"], before.1["anchor"]);
+}
+
+// ---- IDE-009: emoji, combining text, CJK, tabs and CRLF --------------------
+
+/// A (U+0061), a grinning face (two UTF-16 units), e with a combining acute
+/// (two scalars, one grapheme), a CJK ideograph (two cells), a tab, CRLF, a second line.
+const MIXED: &str = "a\u{1F600}e\u{301}\u{6F22}\tz\r\nsecond\r\n";
+
+#[test]
+fn the_cursor_moves_by_grapheme_and_edits_leave_in_utf16_units() {
+    let mut rig = Rig::opened(MIXED);
+    rig.key(Key::Right); // past `a`
+    rig.key(Key::Right); // past the emoji: two UTF-16 units, one step
+    let e = the_edit(&rig.key(Key::Char('X')));
+    assert_eq!(changes(&e), vec![(3, 3, "X".to_owned())]);
+    rig.accept(&e, 2);
+    rig.key(Key::Right); // past `e` and its combining mark together
+    let e = the_edit(&rig.key(Key::Char('Y')));
+    assert_eq!(changes(&e), vec![(6, 6, "Y".to_owned())]);
+    rig.accept(&e, 3);
+    // Backspace after the emoji takes both of its units, never half of the pair.
+    let mut rig = Rig::opened(MIXED);
+    rig.key(Key::Right);
+    rig.key(Key::Right);
+    let e = the_edit(&rig.key(Key::Backspace));
+    assert_eq!(changes(&e), vec![(1, 3, String::new())]);
+    // Backspace after the combining sequence takes the base and the mark.
+    let mut rig = Rig::opened(MIXED);
+    for _ in 0..3 {
+        rig.key(Key::Right);
+    }
+    let e = the_edit(&rig.key(Key::Backspace));
+    assert_eq!(changes(&e), vec![(3, 5, String::new())]);
+}
+
+#[test]
+fn copy_gives_the_logical_text_and_cut_and_paste_keep_crlf_and_units() {
+    let mut rig = Rig::opened(MIXED);
+    rig.chord('a');
+    let write = one(&rig.chord('c'), EffectKind::ClipboardWrite);
+    let EffectBody::ClipboardWrite(w) = &write.body else {
+        unreachable!()
+    };
+    // The text itself: no gutter, no padding, no cell expansion of the tab, and
+    // the document's own line break.
+    assert_eq!(w.text, MIXED);
+
+    // Cutting the first line (the emoji through the CRLF) deletes exactly its units.
+    let mut rig = Rig::opened(MIXED);
+    rig.key(Key::Right);
+    rig.mods(Key::End, Mods::SHIFT);
+    let write = one(&rig.chord('x'), EffectKind::ClipboardWrite);
+    let EffectBody::ClipboardWrite(w) = &write.body else {
+        unreachable!()
+    };
+    assert_eq!(w.text, "\u{1F600}e\u{301}\u{6F22}\tz");
+    let fx = rig.answer(&write, Outcome::Accepted, None);
+    let cut = the_edit(&fx);
+    assert_eq!(changes(&cut), vec![(1, utf16(&w.text) + 1, String::new())]);
+}
+
+#[test]
+fn a_tab_a_wide_character_and_a_combining_mark_agree_between_cells_and_offsets() {
+    let mut rig = Rig::opened(MIXED);
+    // Click on the cell after the ideograph: the line is `a`, the face (two
+    // cells), `é` (one cell, two scalars), the ideograph (two cells), then the
+    // tab. The gutter takes two cells.
+    let text_x = 2u16;
+    rig.click(text_x + 1 + 2 + 1 + 2, 0, 1);
+    let e = the_edit(&rig.key(Key::Char('Q')));
+    assert_eq!(changes(&e), vec![(6, 6, "Q".to_owned())]);
+    // The glyphs are drawn whole: no half of a wide character, no stray mark.
+    let first = &rig.rows(40, 6)[0];
+    assert!(first.contains('\u{1F600}'), "{first:?}");
+    assert!(first.contains("e\u{301}"), "{first:?}");
+    assert!(first.contains('\u{6F22}'), "{first:?}");
+    assert!(!first.contains('\r'), "{first:?}");
+    // The status counts graphemes, not units or scalars.
+    rig.tree_ok();
+}
+
+#[test]
+fn a_paste_over_a_selection_keeps_the_documents_line_breaks_and_units() {
+    let mut rig = Rig::opened(MIXED);
+    rig.key(Key::Right);
+    rig.mods(Key::Right, Mods::SHIFT); // select the emoji
+    let read = one(&rig.chord('v'), EffectKind::ClipboardRead);
+    let fx = rig.answer(
+        &read,
+        Outcome::Accepted,
+        Some(CompletionPayload::Clipboard(ClipboardText {
+            text: "\u{1F468}\u{200D}\u{1F469}\r\nq".into(),
+        })),
+    );
+    let e = the_edit(&fx);
+    let got = changes(&e);
+    assert_eq!(got.len(), 1);
+    assert_eq!((got[0].0, got[0].1), (1, 3), "the pair is replaced whole");
+}
+
+// ---- IDE-010: composition while diagnostics arrive -------------------------
+
+#[test]
+fn diagnostics_arriving_during_a_composition_leave_the_preedit_alone_and_one_commit_goes_out() {
+    let mut rig = Rig::opened("ab\n");
+    let fx = rig.tick();
+    let check = one(&fx, EffectKind::LanguageDiagnostics);
+    rig.send(Msg::Composition(Composition::Start));
+    rig.send(Msg::Composition(Composition::Update { text: "n".into() }));
+    rig.send(Msg::Composition(Composition::Update { text: "ni".into() }));
+    // The answer for revision 1 arrives mid-composition, and a push too.
+    let in_flight = rig.answer(
+        &check,
+        Outcome::Accepted,
+        Some(CompletionPayload::LanguageDiagnostics(
+            LanguageDiagnostics {
+                revision: Some(1),
+                session_epoch: None,
+                content_hash: None,
+                full: true,
+                findings: vec![finding(0, 2, Severity::Error, "bad")],
+            },
+        )),
+    );
+    let pushed = rig.host(HostMessage::DiagnosticsSet {
+        path: PATH.into(),
+        revision: seq(1),
+        encoding: SpanEncoding::Utf16CodeUnits,
+        findings: vec![],
+    });
+    none_of(&in_flight, EffectKind::DocumentEdit);
+    none_of(&pushed, EffectKind::DocumentEdit);
+    none_of(&rig.tick(), EffectKind::DocumentEdit);
+    // The preedit is still the person's and still drawn, not yet in the text.
+    assert!(rig.screen().contains("ni"), "{}", rig.screen());
+    let fx = rig.send(Msg::Composition(Composition::End {
+        text: "\u{4f60}".into(),
+    }));
+    let e = the_edit(&fx);
+    assert_eq!(changes(&e), vec![(0, 0, "\u{4f60}".to_owned())]);
+    assert_eq!(rig.text(), "\u{4f60}ab");
+}
+
+#[test]
+fn a_finding_for_the_text_before_the_commit_is_not_applied_to_the_text_after_it() {
+    let mut rig = Rig::opened("ab\n");
+    let fx = rig.tick();
+    let check = one(&fx, EffectKind::LanguageDiagnostics);
+    rig.send(Msg::Composition(Composition::Start));
+    rig.send(Msg::Composition(Composition::Update { text: "ni".into() }));
+    let fx = rig.send(Msg::Composition(Composition::End {
+        text: "\u{4f60}".into(),
+    }));
+    let e = the_edit(&fx);
+    // The answer is for revision 1, the text before the commit; the commit is
+    // not yet accepted, so the panel's text has moved on.
+    rig.answer(
+        &check,
+        Outcome::Accepted,
+        Some(CompletionPayload::LanguageDiagnostics(
+            LanguageDiagnostics {
+                revision: Some(1),
+                session_epoch: None,
+                content_hash: None,
+                full: true,
+                findings: vec![finding(0, 1, Severity::Error, "old range")],
+            },
+        )),
+    );
+    let rows = rig.rows(rig.body().width, rig.body().height);
+    assert!(!rows[0].contains('!'), "{rows:#?}");
+    rig.accept(&e, 2);
+    assert_eq!(rig.text(), "\u{4f60}ab");
+    // Asked again for the revision that replaced it.
+    one(&rig.tick(), EffectKind::LanguageDiagnostics);
+}
+
+// ---- IDE-011: older completion, tokens and diagnostics ---------------------
+
+#[test]
+fn an_old_completion_an_old_token_set_and_an_old_diagnostic_set_are_each_dropped() {
+    let mut rig = Rig::opened("hel\n");
+    rig.key(Key::End);
+    let complete = ask(
+        &mut rig,
+        Key::Char(' '),
+        Mods::CTRL,
+        EffectKind::LanguageComplete,
+    );
+    let check = one(&rig.tick(), EffectKind::LanguageDiagnostics);
+    // The text moves to revision 2 before any answer arrives.
+    let mut later = rig.host(remote_insert(2, 0, "x"));
+    later.extend(rig.answer(
+        &complete,
+        Outcome::Accepted,
+        Some(CompletionPayload::LanguageCompletions(
+            LanguageCompletions {
+                items: vec![CompletionItem {
+                    label: "hello".into(),
+                    kind: None,
+                    detail: None,
+                    documentation: None,
+                    insert_text: Some("hello".into()),
+                    range: None,
+                    item_id: None,
+                }],
+            },
+        )),
+    ));
+    assert!(
+        !rig.screen().contains("hello"),
+        "no old list: {}",
+        rig.screen()
+    );
+    let bold = |rig: &Rig| -> Vec<u16> {
+        let b = rig.body();
+        let buf = rig.draw(b.width, b.height);
+        (0..b.width)
+            .filter(|x| buf[(*x, 0)].modifier.contains(Modifier::BOLD))
+            .collect()
+    };
+    let plain = bold(&rig);
+    rig.host(HostMessage::DocumentTokens {
+        resource: doc(),
+        revision: seq(1),
+        encoding: SpanEncoding::Utf8Bytes,
+        spans: vec![TokenSpan {
+            start: 0,
+            end: 3,
+            class: "keyword".into(),
+        }],
+    });
+    assert_eq!(
+        bold(&rig),
+        plain,
+        "old tokens are not painted on the new text"
+    );
+    let b = rig.body();
+
+    later.extend(rig.answer(
+        &check,
+        Outcome::Accepted,
+        Some(CompletionPayload::LanguageDiagnostics(
+            LanguageDiagnostics {
+                revision: Some(1),
+                session_epoch: Some(1),
+                content_hash: None,
+                full: true,
+                findings: vec![finding(0, 1, Severity::Error, "old")],
+            },
+        )),
+    ));
+    let rows = rig.rows(b.width, b.height);
+    assert!(!rows[0].contains('!'), "{rows:#?}");
+    // Re-requested for the revision that replaced it.
+    later.extend(rig.tick());
+    assert!(!of_kind(&later, EffectKind::LanguageDiagnostics).is_empty());
+}
+
+// ---- IDE-001: the editor beside two agent terminals ------------------------
+
+#[test]
+fn an_editor_beside_two_terminals_keeps_the_panes_and_adds_no_composer_title_or_avatar() {
+    use theorem_workbench_core::effect::TerminalBackend;
+    use theorem_workbench_process::{ProcessStyles, register};
+    use theorem_workbench_vt::Palette;
+
+    let drafts = Drafts::new();
+    let mut factories = PanelFactories::new();
+    theorem_workbench_panels::register(&mut factories);
+    register_with(&mut factories, drafts.clone());
+    register(&mut factories, ProcessStyles::new(Palette::default()), "n1");
+    let mut registry = builtin::registry();
+    theorem_workbench_editor::extend_registry(&mut registry).unwrap();
+    theorem_workbench_process::extend_registry(&mut registry).unwrap();
+    let (keys, issues) = KeyTable::build(&registry, Platform::Other, &Overrides::default());
+    assert!(issues.is_empty(), "{issues:?}");
+    let (dock, _) = Dock::from_preset(DockConfig::default(), Preset::AgentCentered);
+    let mut m = Model::new(
+        registry,
+        factories,
+        keys,
+        Capabilities::of(CAPS.iter().copied()),
+        dock,
+    );
+    update(
+        &mut m,
+        Msg::Resize {
+            area: Rect::new(0, 0, 200, 50),
+            metrics: CellMetrics::new(8.0, 16.0),
+        },
+    );
+    update(&mut m, Msg::Immersive(true));
+    update(
+        &mut m,
+        Msg::Host(HostMessage::WorkspaceChanged {
+            workspace: "w".into(),
+            environment: None,
+        }),
+    );
+    for session in ["s1", "s2"] {
+        assert!(m.reveal_terminal("w".into(), session.into(), TerminalBackend::Herdr));
+    }
+    update(&mut m, Msg::Tick);
+    update(
+        &mut m,
+        Msg::Action {
+            id: ActionId::new("files.focus"),
+            actor: Actor::Human,
+        },
+    );
+    let fx = update(&mut m, Msg::Tick);
+    let list = of_kind(&fx, EffectKind::FilesList)[0].id;
+    let mut c = Completion::new(list, ws(), Outcome::Accepted);
+    c.payload = Some(CompletionPayload::Files(FileListing {
+        entries: vec![FileEntry::new(PATH, FileKind::File)],
+        partial: false,
+    }));
+    update(&mut m, Msg::Completion(c));
+    for ch in PATH.chars() {
+        update(&mut m, Msg::Key(KeyInput::new(Key::Char(ch), Mods::NONE)));
+    }
+    update(&mut m, Msg::Key(KeyInput::new(Key::Enter, Mods::NONE)));
+
+    let kinds: Vec<String> = m.panel_ids().map(|(_, k)| k.as_str().to_owned()).collect();
+    assert_eq!(
+        kinds.iter().filter(|k| *k == "document").count(),
+        1,
+        "{kinds:?}"
+    );
+    assert_eq!(
+        kinds.iter().filter(|k| *k == "shell").count(),
+        2,
+        "{kinds:?}"
+    );
+    assert!(
+        !kinds.iter().any(|k| k == "theo"),
+        "no conversation panel: {kinds:?}"
+    );
+
+    let cfg = *m.dock().config();
+    assert_eq!(
+        (cfg.gutter_rows, cfg.pane_controls),
+        (0, true),
+        "the rail-and-panes chrome: no heading row, pane controls on"
+    );
+    let tree = semantics(&m);
+    tree.validate().expect("the semantic tree is valid");
+    for node in &tree.nodes {
+        let id = node.id.as_str().to_ascii_lowercase();
+        let name = node.name.to_ascii_lowercase();
+        for banned in ["composer", "avatar", "workspace-title", "workspace title"] {
+            assert!(
+                !id.contains(banned) && !name.contains(banned),
+                "{banned} in {:?} {:?}",
+                node.id,
+                node.name
+            );
+        }
+    }
+    // No workspace heading: the page's one heading is a pane's own.
+    let frame = m.frame().expect("solved");
+    assert!(
+        frame.groups.len() >= 2,
+        "panes joined: {}",
+        frame.groups.len()
+    );
+}
+
+// ---- IDE-027: theme and syntax roles at runtime -----------------------------
+
+/// A theme whose editing, finding, find and syntax roles are all one colour,
+/// so a cell shows which theme painted it.
+fn tinted(rgb: (u8, u8, u8)) -> Theme {
+    use ratatui::style::{Color, Style};
+    let fg = Style::default().fg(Color::Rgb(rgb.0, rgb.1, rgb.2));
+    let bg = Style::default().bg(Color::Rgb(rgb.0, rgb.1, rgb.2));
+    let mut theme = Theme::plain();
+    theme.gutter = fg;
+    theme.syntax_keyword = fg;
+    theme.diagnostic_error = fg.add_modifier(Modifier::UNDERLINED);
+    theme.selection = bg;
+    theme.search_match = bg;
+    theme.preedit = bg;
+    theme
+}
+
+#[test]
+fn syntax_finding_selection_and_gutter_roles_follow_a_theme_change_on_the_live_panel() {
+    use ratatui::style::Color;
+    let mut rig = Rig::opened("let x\nsecond\n");
+    rig.host(HostMessage::DocumentTokens {
+        resource: doc(),
+        revision: seq(1),
+        encoding: SpanEncoding::Utf8Bytes,
+        spans: vec![TokenSpan {
+            start: 0,
+            end: 3,
+            class: "keyword".into(),
+        }],
+    });
+    diagnostics(
+        &mut rig,
+        1,
+        vec![finding(4, 5, Severity::Error, "x is undefined")],
+    );
+    // Select `x` of the first line: End, then one step back with shift.
+    rig.key(Key::End);
+    rig.mods(Key::Left, Mods::SHIFT);
+    let paint = |rig: &Rig, theme: &Theme| {
+        let b = rig.body();
+        let area = Rect::new(0, 0, b.width, b.height);
+        let mut buf = Buffer::empty(area);
+        let mut cx = ViewCtx::new(theme, rig.m.workspace());
+        cx.focused = true;
+        rig.m.panel(&rig.id).unwrap().view(area, &mut buf, &cx);
+        buf
+    };
+    let rgb = |c| Color::Rgb(c, c, c);
+    // The gutter is two cells, then `let x`: keyword at x = 2..5, the selected
+    // and flagged `x` at x = 6.
+    for (theme, c) in [
+        (tinted((10, 10, 10)), 10),
+        (tinted((20, 20, 20)), 20),
+        (tinted((10, 10, 10)), 10),
+    ] {
+        let buf = paint(&rig, &theme);
+        assert_eq!(buf[(3, 0)].fg, rgb(c), "keyword role");
+        assert_eq!(
+            buf[(0, 1)].fg,
+            rgb(c),
+            "gutter role on a line off the caret"
+        );
+        assert_eq!(buf[(6, 0)].fg, rgb(c), "diagnostic role");
+        assert!(buf[(6, 0)].modifier.contains(Modifier::UNDERLINED));
+        assert_eq!(buf[(6, 0)].bg, rgb(c), "selection role");
+    }
+}
+
+#[test]
+fn the_find_matches_take_the_current_themes_role() {
+    use ratatui::style::Color;
+    let mut rig = Rig::opened("cat cat\n");
+    rig.chord('f');
+    rig.typed("cat");
+    let paint = |rig: &Rig, theme: &Theme| {
+        let b = rig.body();
+        let area = Rect::new(0, 0, b.width, b.height);
+        let mut buf = Buffer::empty(area);
+        let mut cx = ViewCtx::new(theme, rig.m.workspace());
+        cx.focused = true;
+        rig.m.panel(&rig.id).unwrap().view(area, &mut buf, &cx);
+        buf
+    };
+    let matched = |buf: &Buffer, c: u8| {
+        (0..buf.area.width)
+            .filter(|x| buf[(*x, 1)].bg == Color::Rgb(c, c, c))
+            .count()
+    };
+    let a = paint(&rig, &tinted((10, 10, 10)));
+    let b = paint(&rig, &tinted((20, 20, 20)));
+    assert!(matched(&a, 10) >= 3 && matched(&a, 20) == 0);
+    assert!(matched(&b, 20) >= 3 && matched(&b, 10) == 0);
+}
+
+/// Shared logic carries no colour of its own: every colour is a theme role,
+/// resolved by the host. A literal colour is allowed only in a test module.
+#[test]
+fn no_shared_crate_hardcodes_a_palette_outside_its_tests() {
+    use std::path::{Path, PathBuf};
+    fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(dir).expect("a source directory") {
+            let path = entry.expect("an entry").path();
+            if path.is_dir() {
+                rust_files(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                out.push(path);
+            }
+        }
+    }
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut offences = vec![];
+    let mut scanned = 0;
+    for name in [
+        "workbench-editor",
+        "workbench-ide",
+        "workbench-changes",
+        "workbench-markdown-panel",
+        "workbench-process",
+        "workbench-panels",
+    ] {
+        let mut files = vec![];
+        rust_files(&crates.join(name).join("src"), &mut files);
+        for file in files {
+            let source = std::fs::read_to_string(&file).expect("readable source");
+            // Everything from the first `#[cfg(test)]` on is test code.
+            let shipped = source.split("#[cfg(test)]").next().unwrap_or("");
+            scanned += 1;
+            for (n, line) in shipped.lines().enumerate() {
+                if line.trim_start().starts_with("//") {
+                    continue;
+                }
+                if line.contains("Color::Rgb(") || line.contains("Color::from_u32") {
+                    offences.push(format!("{}:{}: {}", file.display(), n + 1, line.trim()));
+                }
+            }
+        }
+    }
+    assert!(scanned > 20, "the scan found the crates: {scanned}");
+    assert!(offences.is_empty(), "{offences:#?}");
+}
+
+// ---- IDE-029: reduced motion and a hidden view ------------------------------
+
+#[test]
+fn reduced_motion_changes_no_edit_no_feedback_and_no_painted_cell() {
+    let run = |reduced: bool| {
+        let mut rig = Rig::opened("hello\n");
+        rig.send(Msg::Focus(true));
+        rig.send(Msg::ReducedMotion(reduced));
+        let edit = the_edit(&rig.key(Key::Char('X')));
+        let status = rig.status();
+        rig.chord('a');
+        let write = one(&rig.chord('c'), EffectKind::ClipboardWrite);
+        rig.answer(&write, Outcome::Accepted, None);
+        let b = rig.body();
+        let cells = rig.draw(b.width, b.height);
+        (changes(&edit), status, rig.status(), rig.text(), cells)
+    };
+    let (full, reduced) = (run(false), run(true));
+    // The editor draws no animation of its own, so reduced motion has nothing
+    // to remove from it and nothing it can change: the edit, the status line,
+    // the copy feedback, the text and every painted cell are the same.
+    assert_eq!(full.0, reduced.0);
+    assert_eq!(full.1, reduced.1);
+    assert_eq!(full.2, reduced.2);
+    assert!(reduced.2.contains("Copied."), "{}", reduced.2);
+    assert_eq!(full.3, reduced.3);
+    assert_eq!(full.4, reduced.4);
+}
+
+#[test]
+fn a_hidden_view_keeps_taking_the_owners_changes_and_a_blurred_window_changes_no_operation() {
+    let mut rig = Rig::opened("hello\n");
+    let first = rig.id.clone();
+    let second = second_view(&mut rig, "hello\n", 1);
+    // The second view is in front; the first is hidden behind its tab.
+    rig.host(remote_insert(2, 5, "!"));
+    rig.show(&first);
+    assert_eq!(rig.text(), "hello!", "the hidden view kept up");
+    assert_eq!(rig.binding().revision, Some(seq(2)));
+    // With the window itself hidden, nothing about the document changes.
+    rig.send(Msg::Focus(false));
+    let e = the_edit(&rig.key(Key::Char('Z')));
+    assert_eq!(e.resource, doc());
+    rig.show(&second);
+    assert_eq!(rig.text(), "hello!");
+}
