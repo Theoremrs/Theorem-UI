@@ -7,16 +7,40 @@
 // artifact's to say: the host carries it with its schema and version and
 // never branches on it.
 import { canonicalJson, digestOf, isDigest } from './digest'
-import { readObservationRef, readSourceRef, sameObservation } from './session'
-import { ARTIFACT_RUNTIME_SCHEMA } from './types'
+import {
+  ambiguous,
+  bridged,
+  locationSource,
+  nothingElse,
+  readObservationRef,
+  readReferenceLocation,
+  readSourceRef,
+  revisionMetadataAgrees,
+  revisionOf,
+  sameObservation,
+  sourceLocation,
+  unrepresentable,
+} from './session'
+import type { Bridged } from './session'
+import {
+  ARTIFACT_RUNTIME_SCHEMA,
+  LIFECYCLES,
+  MAX_SELECTOR_BYTES,
+} from './types'
 import type {
   ArtifactSourceRef,
   BuildRef,
+  ComputationTermination,
+  Coverage,
   Digest,
+  Exactness,
   IntegerText,
   ObservationRef,
+  ReferenceLocation,
   Reproducibility,
+  ResultSemantics,
   RunRef,
+  ValueMeaning,
 } from './types'
 import { isIntegerText } from './values'
 
@@ -80,6 +104,14 @@ export interface ResultRef {
   provenance: ResultProvenance
   /** `unknown` for a capture: nothing is claimed about reproducing it. */
   reproducibility: Reproducibility | 'unknown'
+  /**
+   * What the result says about itself: lifecycle, coverage, exactness and
+   * why the computation stopped, as four independent facts. Part of what the
+   * id digests, so a result cannot be upgraded to complete or exact under
+   * its old id. Left out of a record that states none, which keeps the id
+   * it had before this member existed.
+   */
+  semantics?: ResultSemantics
 }
 
 /** What a question, feedback or evaluation is about. */
@@ -159,6 +191,10 @@ export async function resultRef(
     result.provenance.kind === 'captured'
       ? 'unknown'
       : (result.reproducibility ?? 'recorded')
+  if (result.semantics !== undefined) {
+    const problem = semanticsProblem(result.semantics)
+    if (problem) throw new Error(`The result's semantics are refused: ${problem}`)
+  }
   // An owned copy, taken before the wait: what the caller changes later is
   // neither hashed nor returned.
   const body = structuredClone({
@@ -173,6 +209,188 @@ export async function resultRef(
 export async function resultIdHolds(result: ResultRef): Promise<boolean> {
   return (await digestOf(identified(result))) === result.id
 }
+
+// ── What a result says about itself (IMP-COR-004) ───────────────────────────
+
+/** The members of each tagged variant, besides `kind`; every one is text. */
+const VARIANTS = {
+  coverage: {
+    complete_for_snapshot: ['snapshot'],
+    partial: ['scope', 'reason'],
+    unknown: ['reason'],
+  },
+  exactness: {
+    exact_in_domain: ['domain'],
+    approximate: ['method'],
+    saturated: ['bound'],
+    qualified: ['qualifier'],
+  },
+  termination: {
+    completed: [],
+    converged_under_contract: ['criterion'],
+    bounded_complete: ['bound'],
+    suspended: [],
+    cancelled: [],
+    budget_exceeded: ['budget'],
+    diverged: ['reason'],
+    typed_fault: ['code', 'detail'],
+  },
+  valueMeaning: {
+    probability: [],
+    ranking_score: [],
+    model_score: [],
+    interval: [],
+    measurement: [],
+    count: [],
+    other: ['label'],
+  },
+} as const satisfies Record<string, Record<string, ReadonlyArray<string>>>
+
+/** A tagged variant read exactly: a known `kind`, its members as text, nothing else. */
+function readTagged<T>(
+  value: unknown,
+  variants: Record<string, ReadonlyArray<string>>,
+): T | undefined {
+  const ref = record(value)
+  const fields =
+    typeof ref?.kind === 'string' && Object.hasOwn(variants, ref.kind)
+      ? variants[ref.kind]
+      : undefined
+  if (!ref || !fields) return undefined
+  if (Object.keys(ref).length !== fields.length + 1) return undefined
+  return fields.every((field) => typeof ref[field] === 'string')
+    ? (ref as T)
+    : undefined
+}
+
+const SEMANTICS_KEYS = new Set([
+  'lifecycle',
+  'coverage',
+  'exactness',
+  'termination',
+  'evidenceClass',
+  'units',
+  'valueMeaning',
+  'assumptions',
+  'witnessRefs',
+  'dependencyRefs',
+  'stopReason',
+])
+
+const blank = (value: string) => !value.trim()
+
+/**
+ * What is wrong with a semantics record, or undefined. It refuses empty
+ * statements and references that name nothing; it does not relate the four
+ * axes to one another, because they vary independently. An empty list is a
+ * problem too: the owner leaves one out, so a record that wrote one would
+ * not have the id the owner computes.
+ */
+export function semanticsProblem(semantics: ResultSemantics): string | undefined {
+  const empty = (what: string, statement: string | undefined) =>
+    statement !== undefined && blank(statement) ? `${what} is empty` : undefined
+  const { coverage, exactness, termination, valueMeaning } = semantics
+  const named =
+    coverage.kind === 'complete_for_snapshot'
+      ? [empty('the coverage snapshot', coverage.snapshot)]
+      : coverage.kind === 'partial'
+        ? [empty('the coverage scope', coverage.scope), empty('the coverage reason', coverage.reason)]
+        : [empty('the coverage reason', coverage.reason)]
+  const exact =
+    exactness.kind === 'exact_in_domain'
+      ? empty('the exactness domain', exactness.domain)
+      : exactness.kind === 'approximate'
+        ? empty('the approximation method', exactness.method)
+        : exactness.kind === 'saturated'
+          ? empty('the saturation bound', exactness.bound)
+          : empty('the exactness qualifier', exactness.qualifier)
+  const stopped =
+    termination?.kind === 'converged_under_contract'
+      ? empty('the convergence criterion', termination.criterion)
+      : termination?.kind === 'bounded_complete'
+        ? empty('the completeness bound', termination.bound)
+        : termination?.kind === 'budget_exceeded'
+          ? empty('the budget', termination.budget)
+          : termination?.kind === 'diverged'
+            ? empty('the divergence reason', termination.reason)
+            : termination?.kind === 'typed_fault'
+              ? empty('the fault code', termination.code)
+              : undefined
+  const problem = [
+    ...named,
+    exact,
+    stopped,
+    empty('the evidence class', semantics.evidenceClass),
+    empty('the units', semantics.units),
+    valueMeaning?.kind === 'other' ? empty('the value meaning', valueMeaning.label) : undefined,
+    empty('the stop reason', semantics.stopReason),
+    ...(semantics.assumptions ?? []).map((assumption) => empty('an assumption', assumption)),
+  ].find((found) => found !== undefined)
+  if (problem) return problem
+  for (const list of ['assumptions', 'witnessRefs', 'dependencyRefs'] as const)
+    if (semantics[list]?.length === 0)
+      return `${list} is empty; leave it out instead of writing an empty list`
+  for (const location of [
+    ...(semantics.witnessRefs ?? []),
+    ...(semantics.dependencyRefs ?? []),
+  ])
+    if (!readReferenceLocation(location)) return 'a reference names nothing or contradicts itself'
+  const witnesses = (semantics.witnessRefs ?? []).map((location) => canonicalJson(location))
+  return new Set(witnesses).size === witnesses.length ? undefined : 'a witness is listed twice'
+}
+
+/**
+ * A semantics record read from JSON, or undefined: every member of the shape
+ * the owner writes and no other, text where text is meant, and nothing the
+ * owner would refuse. A confidence number, a success flag or any member this
+ * record does not define makes it undefined.
+ */
+export function readResultSemantics(value: unknown): ResultSemantics | undefined {
+  const ref = record(value)
+  if (!ref || Object.keys(ref).some((key) => !SEMANTICS_KEYS.has(key))) return undefined
+  if (!LIFECYCLES.includes(ref.lifecycle as ResultSemantics['lifecycle'])) return undefined
+  if (!readTagged<Coverage>(ref.coverage, VARIANTS.coverage)) return undefined
+  if (!readTagged<Exactness>(ref.exactness, VARIANTS.exactness)) return undefined
+  if (
+    ref.termination !== undefined &&
+    !readTagged<ComputationTermination>(ref.termination, VARIANTS.termination)
+  )
+    return undefined
+  if (
+    ref.valueMeaning !== undefined &&
+    !readTagged<ValueMeaning>(ref.valueMeaning, VARIANTS.valueMeaning)
+  )
+    return undefined
+  if (typeof ref.evidenceClass !== 'string') return undefined
+  for (const key of ['units', 'stopReason'])
+    if (ref[key] !== undefined && typeof ref[key] !== 'string') return undefined
+  if (
+    ref.assumptions !== undefined &&
+    !(Array.isArray(ref.assumptions) && ref.assumptions.every((item) => typeof item === 'string'))
+  )
+    return undefined
+  for (const key of ['witnessRefs', 'dependencyRefs'])
+    if (
+      ref[key] !== undefined &&
+      !(Array.isArray(ref[key]) && (ref[key] as Array<unknown>).every((item) => readReferenceLocation(item)))
+    )
+      return undefined
+  const semantics = ref as unknown as ResultSemantics
+  return semanticsProblem(semantics) === undefined ? semantics : undefined
+}
+
+/**
+ * Whether every axis says the call finished, covered the whole of its
+ * snapshot, exactly, and the computation ran to completion (or did not say
+ * how it stopped). Nothing less is plain success: not a partial cover, an
+ * approximation, a computation that converged under a contract or ran out of
+ * budget, or a lifecycle that is not `completed`.
+ */
+export const isPlainSuccess = (semantics: ResultSemantics): boolean =>
+  semantics.lifecycle === 'completed' &&
+  semantics.coverage.kind === 'complete_for_snapshot' &&
+  semantics.exactness.kind === 'exact_in_domain' &&
+  (semantics.termination === undefined || semantics.termination.kind === 'completed')
 
 function readProvenance(value: unknown): ResultProvenance | undefined {
   const ref = record(value)
@@ -205,6 +423,8 @@ export function readResultRef(value: unknown): ResultRef | undefined {
   const reproducible = ['deterministic', 'recorded', 'nondeterministic', 'unknown']
   if (!reproducible.includes(String(ref.reproducibility))) return undefined
   if (provenance.kind === 'captured' && ref.reproducibility !== 'unknown')
+    return undefined
+  if (ref.semantics !== undefined && !readResultSemantics(ref.semantics))
     return undefined
   return ref as unknown as ResultRef
 }
@@ -346,4 +566,116 @@ export class ContextSession {
     this.listeners.add(listener)
     return () => void this.listeners.delete(listener)
   }
+}
+
+// ── Results and subjects as references (IMP-COR-002) ────────────────────────
+
+/** A result named by reference: its id, and the content digest the reference was pinned to, when it was. */
+export interface ResultPointer {
+  id: Digest
+  content?: Digest
+}
+
+/** A subject named by reference rather than carried whole. */
+export type SubjectPointer =
+  | { kind: 'source'; source: ArtifactSourceRef }
+  | { kind: 'result'; result: ResultPointer }
+  | { kind: 'moment'; observation: ObservationRef }
+
+/**
+ * The result, pinned to the digest of its bytes. The pin is on the location,
+ * not inside the artifact reference, so a result keeps one identity however
+ * it is pinned.
+ */
+export const resultLocation = (result: Pick<ResultRef, 'id' | 'content'>): ReferenceLocation => ({
+  resource: { kind: 'artifact', artifactId: result.id },
+  revision: result.content,
+  revisionKind: 'content_digest',
+})
+
+/**
+ * What a subject points at. Total except for a moment whose observation does
+ * not fit a selector. A moment's embedded run is the resolution of the run it
+ * names, not part of the reference, and is not carried.
+ */
+export function subjectLocation(subject: SubjectRef): Bridged<ReferenceLocation> {
+  if (subject.kind === 'source') return bridged(sourceLocation(subject.source))
+  if (subject.kind === 'result') return bridged(resultLocation(subject.result))
+  const { observation } = subject
+  const bytes = new TextEncoder().encode(canonicalJson(observation)).length
+  return bytes > MAX_SELECTOR_BYTES
+    ? unrepresentable(
+        'moment',
+        `the observation is ${bytes} bytes; a selector holds at most ${MAX_SELECTOR_BYTES}`,
+      )
+    : bridged({
+        resource: { kind: 'run', runId: observation.runId },
+        revision: observation.stateDigest,
+        revisionKind: 'content_digest',
+        selector: observation,
+      })
+}
+
+/** The result a location names, and the content digest it was pinned to. */
+export function locationResult(location: ReferenceLocation): Bridged<ResultPointer> {
+  const family = 'result'
+  const { resource } = location
+  if (resource.kind !== 'artifact')
+    return unrepresentable(family, `a ${resource.kind} is not an artifact`)
+  if (!isDigest(resource.artifactId))
+    return ambiguous(
+      family,
+      'an artifact whose id is not a sha256 digest is an artifact, and not necessarily a result',
+    )
+  if (resource.revision !== undefined)
+    return unrepresentable(
+      family,
+      "an artifact revision is not a result's content digest; pin the location instead",
+    )
+  const clean = nothingElse(family, location, { anchor: false, digest: false })
+  if (clean.status !== 'ok') return clean
+  if (location.revision === undefined) return bridged({ id: resource.artifactId })
+  const revision = revisionOf(family, location, 'content_digest')
+  if (revision.status !== 'ok') return revision
+  return typeof revision.value === 'string' && isDigest(revision.value)
+    ? bridged({ id: resource.artifactId, content: revision.value })
+    : unrepresentable(family, `${JSON.stringify(revision.value)} is not a content digest`)
+}
+
+/** The subject a location names, by reference. */
+export function locationSubject(location: ReferenceLocation): Bridged<SubjectPointer> {
+  const family = 'subject'
+  const { resource } = location
+  if (resource.kind === 'graph-object' || resource.kind === 'extension') {
+    const source = locationSource(location)
+    return source.status === 'ok' ? bridged({ kind: 'source', source: source.value }) : source
+  }
+  if (resource.kind === 'artifact') {
+    const result = locationResult(location)
+    return result.status === 'ok' ? bridged({ kind: 'result', result: result.value }) : result
+  }
+  if (resource.kind !== 'run')
+    return unrepresentable(family, `a ${resource.kind} is not a subject`)
+  if (!revisionMetadataAgrees(location))
+    return unrepresentable(family, "the location's revision metadata contradicts itself")
+  if (location.selector === undefined)
+    return unrepresentable(family, 'a run without a selector names the run, not a moment of it')
+  const observation = readObservationRef(location.selector)
+  if (!observation)
+    return unrepresentable(family, "the selector is not an observation of a run")
+  const pinned = revisionOf(family, location, 'content_digest')
+  if (pinned.status !== 'ok') return pinned
+  if (observation.runId !== resource.runId || observation.stateDigest !== String(pinned.value))
+    return unrepresentable(
+      family,
+      "the selector's observation is not the run and state the location names",
+    )
+  if (
+    location.range !== undefined ||
+    location.anchor !== undefined ||
+    location.alias !== undefined ||
+    location.contentDigest !== undefined
+  )
+    return unrepresentable(family, 'the location carries a member a moment cannot hold')
+  return bridged({ kind: 'moment', observation })
 }
