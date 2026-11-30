@@ -90,7 +90,7 @@ export function useArtifactForms(summaries: Theorem.DocumentSummary[]) {
   })
 }
 
-/** A time the owner states, as ms: a number, or an ISO string (Documents v2 summaries gain `created_at` and `updated_at`). */
+/** A time the owner states, as ms: a number, or an ISO string (Documents v2 summaries gain `createdAt` and `updatedAt`, in milliseconds). */
 export function stamp(value: unknown): number | undefined {
   const ms =
     typeof value === 'number'

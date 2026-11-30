@@ -1,4 +1,4 @@
-// SOURCING: useNote (the note's latest local Markdown, which moves as it is typed), countText, and useNoteDates (the summary's created_at and updated_at); Info's own Prop rows draw them
+// SOURCING: useNote (the note's latest local Markdown, which moves as it is typed), countText, and useNoteDates (the summary's createdAt and updatedAt); Info's own Prop rows draw them
 import { useNote } from '@/lib/theorem/notes'
 import { useNoteDates } from '@/lib/theorem/notes-index/note-dates'
 import { countText } from './text-stats'
