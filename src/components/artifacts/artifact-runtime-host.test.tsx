@@ -12,9 +12,10 @@ import {
   askAbout,
   useComposerReferences,
 } from '@/components/chat/composer-references'
+import { WorkspaceSurface } from '@/components/shell/workspace-surface'
 import { pinnedAppReference } from '@/lib/theorem/app-references'
 import type { TheoremArtifact } from './artifact-model'
-import { useArtifactRuntimes } from './artifact-runtime'
+import { useArtifactRuntimes, takeWorkspaceOnArrival } from './artifact-runtime'
 import type { RuntimeRecord, RuntimeSurface } from './artifact-runtime'
 import {
   ArtifactRuntimeHost,
@@ -132,6 +133,30 @@ function Shell({ children }: { children: ReactNode }) {
       {children}
     </>
   )
+}
+
+/**
+ * The shell's workspace column (chat-shell): the region a focused artifact owns,
+ * where the answer and the composer are drawn.
+ */
+function Workspace({ children }: { children?: ReactNode }) {
+  return (
+    <div data-workspace-area="">
+      <WorkspaceSurface />
+      {children}
+    </div>
+  )
+}
+
+const focusedView = () =>
+  document.querySelector<HTMLElement>('[data-slot="artifact-runtime-focused"]')
+
+/** Opens the runtime its view holds as the focused workspace. */
+const openWorkspace = async (viewId?: string) => {
+  const state = useArtifactRuntimes.getState()
+  const holder = viewId ?? Object.values(state.runtimes)[0]?.holder
+  await act(() => useArtifactRuntimes.getState().expand(holder!))
+  return waitFor(focusedView)
 }
 
 afterEach(async () => {
@@ -323,27 +348,254 @@ test('what covers the scrolling content clips the runtime under it', () => {
   }
 })
 
-test('asking about the expanded App returns it to its view before the composer takes focus', async () => {
+test('a focused App is the workspace itself, not a card over the stage (D3, AP-02)', async () => {
+  const sizing = spyOn(
+    HTMLElement.prototype,
+    'getBoundingClientRect',
+  ).mockImplementation(function (this: HTMLElement) {
+    // The column the composer leaves: the scene is 1000 wide and ends at 560,
+    // where the composer's card stands.
+    if (this.hasAttribute('data-workspace-surface'))
+      return new DOMRect(0, 0, 1000, 560)
+    if (this.closest('[data-appearance-part="composer"]'))
+      return new DOMRect(300, 560, 400, 140)
+    if (this.dataset.slot === 'artifact-runtime-slot')
+      return new DOMRect(0, 0, 1000, 560)
+    return new DOMRect(0, 0, 0, 0)
+  })
+  try {
+    await render(
+      <Shell>
+        <Workspace>
+          <View surface="docked" />
+          <div data-appearance-part="composer" />
+        </Workspace>
+      </Shell>,
+    )
+    const element = await waitFor(() =>
+      document.querySelector<HTMLElement>(
+        '[data-slot="artifact-runtime"][data-visible="true"]',
+      ),
+    )
+    const focused = await openWorkspace()
+    const surface = document.querySelector<HTMLElement>(
+      '[data-workspace-surface]',
+    )!
+    // The scene is drawn where the workspace is, not in the stage's own card.
+    expect(focused.parentElement).toBe(surface)
+    expect(
+      document.querySelector('dialog[data-runtime-stage]')!.contains(focused),
+    ).toBe(false)
+    // No title bar, and no status row at rest: the App has the rectangle.
+    expect(focused.querySelector('h2')).toBeNull()
+    expect(
+      focused.querySelector('[data-slot="artifact-runtime-status"]'),
+    ).toBeNull()
+    // The frame fills it edge to edge, down to where the composer stands.
+    await waitFor(() => element.style.height === '560px')
+    expect(element.style.transform).toBe('translate(0px, 0px)')
+    expect(element.style.width).toBe('1000px')
+    // Emptying the room hides the runtime instead of stopping it.
+    expect(element.dataset.visible).toBe('true')
+    expect(startups).toBe(1)
+  } finally {
+    sizing.mockRestore()
+  }
+})
+
+test('asking about the focused App asks without leaving the workspace (D3, AP-09)', async () => {
   await render(
     <Shell>
-      <View surface="inline" />
+      <Workspace>
+        <View surface="inline" />
+      </Workspace>
     </Shell>,
   )
   await waitFor(frame)
-  await act(() => useArtifactRuntimes.getState().expand('inline:part-1'))
-  const stage = document.querySelector<HTMLDialogElement>(
-    'dialog[data-runtime-stage]',
-  )!
-  await waitFor(() =>
-    stage.querySelector('[data-slot="artifact-runtime-expanded"]'),
+  const id = await waitFor(
+    () => Object.values(useArtifactRuntimes.getState().runtimes)[0]?.id,
   )
+  await openWorkspace()
   await click(buttonNamed(document.body, 'Ask')!)
+  // The question is recorded, and the scene the person is working in stays.
+  expect(useComposerReferences.getState().references).toHaveLength(1)
+  expect(useArtifactRuntimes.getState().expanded).toBe(id)
+  expect(useArtifactRuntimes.getState().runtimes[id]!.holder).toBe(
+    `expanded:${id}`,
+  )
+  expect(focusedView()).not.toBeNull()
+  expect(startups).toBe(1)
+})
+
+test('Escape closes a panel of the scene first, and the workspace after it (D3, AP-12)', async () => {
+  await render(
+    <Shell>
+      <Workspace>
+        <View surface="inline" />
+      </Workspace>
+    </Shell>,
+  )
+  await waitFor(frame)
+  await openWorkspace()
+  const escape = (on: EventTarget) =>
+    act(async () => {
+      on.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Escape',
+          bubbles: true,
+          cancelable: true,
+        }),
+      )
+    })
+  // A menu or panel the scene opened handles Escape itself, as the menu
+  // primitive does: the workspace is not what closes.
+  const panel = document.createElement('div')
+  panel.tabIndex = 0
+  panel.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return
+    event.preventDefault()
+    panel.dataset.closed = 'true'
+  })
+  document.querySelector('[data-runtime-stage]')!.append(panel)
+  await escape(panel)
+  expect(panel.dataset.closed).toBe('true')
+  expect(useArtifactRuntimes.getState().expanded).toBeDefined()
+  panel.remove()
+  // Nothing local consumed it: the workspace goes, as the shell's own policy
+  // says, not by a modal dialog's default.
+  await escape(document.body)
   expect(useArtifactRuntimes.getState().expanded).toBeUndefined()
+  expect(focusedView()).toBeNull()
+  // And with no workspace open, Escape is not the host's to spend.
+  await escape(document.body)
+  expect(useArtifactRuntimes.getState().runtimes).not.toEqual({})
+})
+
+test('showing the conversation returns to the view and the control it covered (D3, AP-12)', async () => {
+  const { container } = await render(
+    <Shell>
+      <Workspace>
+        <View surface="inline" />
+        <button type="button">Article</button>
+      </Workspace>
+    </Shell>,
+  )
+  await waitFor(frame)
+  const article = buttonNamed(container, 'Article')!
+  await act(async () => article.focus())
+  await openWorkspace()
+  const show = await waitFor(() =>
+    buttonNamed(document.body, 'Show conversation'),
+  )
+  // Focus was on what the scene covered, so it moves to the scene's own visible
+  // control (WCAG 2.4.11), and the covered answer is still mounted.
+  expect(document.activeElement).toBe(show)
+  expect(buttonNamed(container, 'Article')).toBe(article)
+  await click(show)
+  expect(useArtifactRuntimes.getState().expanded).toBeUndefined()
+  await waitFor(() => document.activeElement === article)
   expect(
     Object.values(useArtifactRuntimes.getState().runtimes)[0]?.holder,
   ).toBe('inline:part-1')
-  expect(useComposerReferences.getState().references).toHaveLength(1)
   expect(startups).toBe(1)
+})
+
+test('a workspace opening under the person leaves the composer where they type (D3, WCAG 2.4.11)', async () => {
+  const { container } = await render(
+    <Shell>
+      <Workspace>
+        <View surface="inline" />
+        <div data-appearance-part="composer" data-runtime-exclusion="">
+          <textarea aria-label="Message input" />
+        </div>
+      </Workspace>
+    </Shell>,
+  )
+  await waitFor(frame)
+  const input = container.querySelector('textarea')!
+  await act(async () => input.focus())
+  await openWorkspace()
+  // The composer is not the scene's to take: an answer arriving, or the person
+  // asking for the workspace, does not move them out of what they are writing.
+  expect(document.activeElement).toBe(input)
+})
+
+test('the same runtime, frame and state survive inline → panel → focused → inline (AP-03)', async () => {
+  const { rerender } = await render(
+    <Shell>
+      <Workspace>
+        <View surface="inline" />
+      </Workspace>
+    </Shell>,
+  )
+  const iframe = await waitFor(frame)
+  const element = iframe.closest<HTMLElement>('[data-slot="artifact-runtime"]')!
+  const parent = element.parentNode
+  const id = element.dataset.runtimeId
+  // Execution is paused mid-way (a counted tap): the surface moves, the state
+  // does not restart.
+  await click(buttonNamed(document.body, 'Count 0')!)
+  await rerender(
+    <Shell>
+      <Workspace>
+        <View surface="inline" />
+        <View surface="docked" />
+      </Workspace>
+    </Shell>,
+  )
+  const passive = await waitFor(() =>
+    document.querySelector('[data-slot="artifact-runtime-passive"]'),
+  )
+  await click(buttonNamed(passive, 'Move here')!)
+  const docked = await waitFor(() =>
+    document.querySelector<HTMLElement>(
+      '[data-slot="artifact-runtime-view"][data-interactive]',
+    ),
+  )
+  await openWorkspace(docked.dataset.viewId)
+  await click(buttonNamed(document.body, 'Show conversation')!)
+  await rerender(
+    <Shell>
+      <Workspace>
+        <View surface="inline" />
+      </Workspace>
+    </Shell>,
+  )
+  await waitFor(() =>
+    document.querySelector<HTMLElement>(
+      '[data-slot="artifact-runtime-view"][data-interactive]',
+    ),
+  )
+  expect(startups).toBe(1)
+  expect(stops).toBe(0)
+  expect(frame()).toBe(iframe)
+  expect(element.parentNode).toBe(parent)
+  expect(element.dataset.runtimeId).toBe(id)
+  expect(buttonNamed(document.body, 'Count 1')).toBeDefined()
+})
+
+test('a new main answer takes the workspace only while the person follows the agent (D3)', async () => {
+  await render(
+    <Shell>
+      <Workspace>
+        <View surface="inline" />
+      </Workspace>
+    </Shell>,
+  )
+  await waitFor(frame)
+  const id = await waitFor(
+    () => Object.values(useArtifactRuntimes.getState().runtimes)[0]?.id,
+  )
+  // Follow paused: an answer that arrives stays where it is, so nothing takes
+  // the workspace from what the person is doing.
+  await act(async () => takeWorkspaceOnArrival('inline:part-1', false))
+  expect(useArtifactRuntimes.getState().expanded).toBeUndefined()
+  // Follow on: the answer's App is what they asked for, and it opens.
+  await act(async () => takeWorkspaceOnArrival('inline:part-1', true))
+  expect(useArtifactRuntimes.getState().expanded).toBe(id)
+  // It opened once: a scene the person closed stays closed.
+  await act(async () => useArtifactRuntimes.getState().restore())
+  expect(useArtifactRuntimes.getState().expanded).toBeUndefined()
 })
 
 test('each surface a view is drawn on has one wire mode (D1)', () => {
@@ -357,7 +609,9 @@ test('each surface a view is drawn on has one wire mode (D1)', () => {
 test('a hosted runtime is told where its holder shows it: the mode and the holder’s slot (AP-04, D1)', async () => {
   const { rerender } = await render(
     <Shell>
-      <View surface="inline" />
+      <Workspace>
+        <View surface="inline" />
+      </Workspace>
     </Shell>,
   )
   const iframe = await waitFor(frame)
@@ -373,8 +627,10 @@ test('a hosted runtime is told where its holder shows it: the mode and the holde
   // it is in a panel.
   await rerender(
     <Shell>
-      <View surface="inline" />
-      <View surface="docked" />
+      <Workspace>
+        <View surface="inline" />
+        <View surface="docked" />
+      </Workspace>
     </Shell>,
   )
   const passive = await waitFor(() =>
@@ -392,14 +648,9 @@ test('a hosted runtime is told where its holder shows it: the mode and the holde
     fill: true,
   })
 
-  // Expanded over the page: the host's own view holds it, as the expanded mode.
+  // The focused workspace: the host's own view holds it, as the expanded mode.
   const holder = useArtifactRuntimes.getState().runtimes[id]!.holder!
-  await act(() => useArtifactRuntimes.getState().expand(holder))
-  const expanded = await waitFor(() =>
-    document.querySelector<HTMLElement>(
-      '[data-slot="artifact-runtime-expanded"]',
-    ),
-  )
+  const expanded = await openWorkspace(holder)
   await waitFor(() => seen.get(id)?.room === slot(expanded))
   expect(seen.get(id)).toEqual({
     mode: 'expanded',

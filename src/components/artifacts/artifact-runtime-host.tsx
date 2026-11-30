@@ -31,9 +31,9 @@ import {
 } from 'react'
 import type { FC, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { useComposerReferences } from '@/components/chat/composer-references'
 import { Icon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { useWorkspaceSurface } from '@/components/shell/workspace-surface'
 import type { PresentationMode } from '@/lib/blocks/sandbox/protocol'
 import { cn } from '@/lib/utils'
 import type { TheoremArtifact } from './artifact-model'
@@ -441,8 +441,7 @@ function neighbour(
   slot: HTMLElement,
   forward: boolean,
 ): HTMLElement | undefined {
-  const scope = slot.closest('dialog[data-runtime-stage]') ?? document
-  const all = tabbables(scope).filter(
+  const all = tabbables(document).filter(
     (one) => one !== slot && !slot.contains(one),
   )
   const after = all.filter(
@@ -453,9 +452,6 @@ function neighbour(
     (one) =>
       slot.compareDocumentPosition(one) & Node.DOCUMENT_POSITION_PRECEDING,
   )
-  // In the expanded view the order wraps within it, as a modal's does.
-  if (scope !== document)
-    return forward ? (after[0] ?? before[0]) : (before.at(-1) ?? after.at(-1))
   return forward ? after[0] : before.at(-1)
 }
 
@@ -526,10 +522,13 @@ export function ArtifactRuntimeHost() {
   const expanded = useArtifactRuntimes((s) => s.expanded)
   const stage = useRef<HTMLDialogElement>(null)
   const layer = useRef<HTMLDivElement>(null)
-  const modal = useRef(false)
-  const opener = useRef<HTMLElement | null>(null)
+  const chrome = useRef<HTMLDivElement>(null)
   const restoreButton = useRef<HTMLButtonElement>(null)
-  const switching = useRef(false)
+  /** What the open workspace took focus from, to give it back. */
+  const opener = useRef<HTMLElement | null>(null)
+  const tookFocus = useRef(false)
+  /** The workspace the shell keeps for a focused artifact (D3). */
+  const workspace = useWorkspaceSurface()
 
   // Each runtime's element joins the stage once, and leaves only when the
   // runtime ends. React never places it, so a re-render never moves it.
@@ -565,87 +564,77 @@ export function ArtifactRuntimeHost() {
 
   usePlacement(stage)
 
+  // The stage is a non-modal overlay for as long as the host is mounted: what a
+  // view shows is laid over the page, and the page — its composer with it —
+  // keeps working (dialog guide, Rule 2). Nothing here takes the top layer or
+  // makes the page inert.
   useLayoutEffect(() => {
     const node = stage.current
-    if (!node) return
-    if (!node.open && !modal.current) node.setAttribute('open', '')
-    const wantModal = expanded !== undefined
-    if (wantModal === modal.current) return
-    switching.current = true
-    try {
-      if (wantModal) {
-        opener.current =
-          document.activeElement instanceof HTMLElement
-            ? document.activeElement
-            : null
-        if (node.open) node.close()
-        node.showModal()
-        modal.current = true
-        restoreButton.current?.focus()
-      } else {
-        if (node.open) node.close()
-        node.setAttribute('open', '')
-        modal.current = false
-        const back = opener.current
-        opener.current = null
-        if (back?.isConnected) back.focus()
-      }
-    } finally {
-      switching.current = false
-    }
-  }, [expanded])
-
-  useEffect(() => {
-    const node = stage.current
-    if (!node) return
-    const cancel = (event: Event) => {
-      event.preventDefault()
-      useArtifactRuntimes.getState().restore()
-    }
-    const close = () => {
-      if (switching.current || node.open) return
-      // Closed by the browser: the stage itself must stay open to keep showing runtimes.
-      node.setAttribute('open', '')
-      modal.current = false
-      useArtifactRuntimes.getState().restore()
-    }
-    node.addEventListener('cancel', cancel)
-    node.addEventListener('close', close)
-    return () => {
-      node.removeEventListener('cancel', cancel)
-      node.removeEventListener('close', close)
-    }
+    if (node && !node.open) node.setAttribute('open', '')
   }, [])
 
-  // Asking about the expanded App collapses it first, so the composer it
-  // focuses is not behind the modal view (as inline-artifact does).
-  useEffect(
-    () =>
-      useComposerReferences.subscribe((next, previous) => {
-        if (
-          useArtifactRuntimes.getState().expanded === undefined ||
-          !next.references.some((ref) => !previous.references.includes(ref))
-        )
-          return
-        // The composer is focused as soon as this returns, before React
-        // commits the collapse, so the stage leaves modal mode here and the
-        // layout effect neither re-traps focus nor sends it to the opener.
-        const node = stage.current
-        if (node && modal.current) {
-          switching.current = true
-          try {
-            node.close()
-            node.setAttribute('open', '')
-          } finally {
-            switching.current = false
-          }
-          modal.current = false
-        }
-        opener.current = null
-        useArtifactRuntimes.getState().restore()
-      }),
-    [],
-  )
+  // Opening the workspace takes focus only from what it covers (WCAG 2.4.11):
+  // the answer it was opened from, never the composer, which stands clear of
+  // the scene and keeps the person where they are writing.
+  useLayoutEffect(() => {
+    if (expanded === undefined || !workspace) return
+    const covered =
+      workspace.closest<HTMLElement>('[data-workspace-area]') ?? workspace
+    const active = document.activeElement
+    if (!(active instanceof HTMLElement) || active === document.body) return
+    if (!covered.contains(active)) return
+    if (active.closest('[data-runtime-exclusion]')) return
+    opener.current = active
+    tookFocus.current = true
+    restoreButton.current?.focus()
+  }, [expanded, workspace])
+
+  // Showing the conversation again puts the person back where they were.
+  useLayoutEffect(() => {
+    if (expanded !== undefined || !tookFocus.current) return
+    tookFocus.current = false
+    const back = opener.current
+    opener.current = null
+    if (back?.isConnected && !back.closest('[inert]'))
+      back.focus({ preventScroll: true })
+  }, [expanded])
+
+  // The workspace's own control floats at its top corner, over the runtime's
+  // element, so the scene keeps its whole rectangle and the frame is told to
+  // keep clear of the control instead (D3).
+  useLayoutEffect(() => {
+    const node = chrome.current
+    if (!node || !workspace) return
+    const place = () => {
+      const rect = workspace.getBoundingClientRect()
+      node.style.transform = `translate(${rect.left}px, ${rect.top}px)`
+    }
+    place()
+    const observer =
+      typeof ResizeObserver === 'undefined'
+        ? undefined
+        : new ResizeObserver(place)
+    observer?.observe(workspace)
+    window.addEventListener('resize', place)
+    return () => {
+      observer?.disconnect()
+      window.removeEventListener('resize', place)
+    }
+  }, [expanded, workspace])
+
+  // Escape is the host's policy, not a modal dialog's default (D3): a panel or
+  // a menu the scene opened closes first, and marks the event handled; with
+  // nothing of its own open, Escape leaves the workspace. Read on the window,
+  // so every panel's own handler has already run.
+  useEffect(() => {
+    if (expanded === undefined) return
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      useArtifactRuntimes.getState().restore()
+    }
+    window.addEventListener('keydown', escape)
+    return () => window.removeEventListener('keydown', escape)
+  }, [expanded])
 
   const shownExpanded = expanded ? runtimes[expanded] : undefined
   return createPortal(
@@ -654,15 +643,38 @@ export function ArtifactRuntimeHost() {
       data-runtime-stage=""
       data-appearance-part="runtime-stage"
       aria-label="Running artifacts"
-      className={cn(
-        'pointer-events-none fixed inset-0 z-30 m-0 block size-full max-h-none max-w-none border-0 bg-transparent p-0 text-ink',
-        'backdrop:bg-black/40 supports-backdrop-filter:backdrop:backdrop-blur-xs',
-      )}
+      className="pointer-events-none fixed inset-0 z-30 m-0 block size-full max-h-none max-w-none border-0 bg-transparent p-0 text-ink"
     >
-      {shownExpanded && (
-        <ExpandedView runtime={shownExpanded} restoreRef={restoreButton} />
-      )}
       <div ref={layer} data-slot="artifact-runtime-layer" />
+      {/* The focused workspace's one standing control: over the scene, so the
+          stage is edge to edge, and marked as an overlay so the frame keeps
+          what it draws out of it. */}
+      {shownExpanded && (
+        <div
+          ref={chrome}
+          data-slot="artifact-runtime-chrome"
+          className="pointer-events-none absolute top-0 left-0 flex p-2"
+        >
+          <div data-runtime-exclusion="" className="pointer-events-auto">
+            <Button
+              ref={restoreButton}
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() =>
+                useArtifactRuntimes.getState().restore(shownExpanded.id)
+              }
+              className="text-ink-muted hover:text-ink pointer-coarse:h-11"
+            >
+              <Icon.ChevronLeft aria-hidden className="size-4" />
+              Show conversation
+            </Button>
+          </div>
+        </div>
+      )}
+      {shownExpanded &&
+        workspace &&
+        createPortal(<FocusedWorkspace runtime={shownExpanded} />, workspace)}
       {Object.values(runtimes).map((record) => {
         const entry = renderers.get(record.renderer)
         if (!entry) return null
@@ -695,37 +707,16 @@ function RuntimeEntry({
   return <entry.Runtime runtime={runtime} presentation={presentation} />
 }
 
-function ExpandedView({
-  runtime,
-  restoreRef,
-}: {
-  runtime: RuntimeRecord
-  restoreRef: React.RefObject<HTMLButtonElement | null>
-}) {
+function FocusedWorkspace({ runtime }: { runtime: RuntimeRecord }) {
   const viewId = expandedViewId(runtime.id)
   return (
     <section
       aria-label={runtime.title}
-      data-slot="artifact-runtime-expanded"
-      className="pointer-events-auto absolute inset-2 flex flex-col gap-2 rounded-artifact bg-artifact p-3 sm:inset-6"
+      data-slot="artifact-runtime-focused"
+      className="pointer-events-auto absolute inset-0 flex min-h-0 flex-col bg-artifact"
     >
-      <div className="flex shrink-0 items-center gap-2">
-        <h2 className="min-w-0 flex-1 truncate font-heading text-sm font-semibold">
-          {runtime.title}
-        </h2>
-        <Button
-          ref={restoreRef}
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Restore"
-          onClick={() => useArtifactRuntimes.getState().restore(runtime.id)}
-          className="text-ink-muted hover:text-ink pointer-coarse:size-11"
-        >
-          <Icon.Close aria-hidden />
-        </Button>
-      </div>
-      <RuntimeStatus runtime={runtime} surface="expanded" />
+      {/* No title bar and no status row: the App's own chrome says what needs
+          saying, over the scene, and a quiet runtime says nothing (D3, D4). */}
       <RuntimeSlot runtime={runtime} viewId={viewId} fill />
     </section>
   )
@@ -1061,10 +1052,7 @@ export function HostedArtifact({
           data-view-id={viewId}
           data-runtime-id={runtime.id}
           data-interactive={interactive || undefined}
-          className={cn(
-            'flex w-full flex-col gap-2',
-            fill && 'min-h-0 flex-1 p-3',
-          )}
+          className={cn('flex w-full flex-col gap-2', fill && 'min-h-0 flex-1')}
         >
           <RuntimeStatus runtime={runtime} surface={surface} />
           {interactive && runtime.shared && entry?.shared ? (

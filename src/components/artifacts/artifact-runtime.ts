@@ -507,6 +507,20 @@ export const useArtifactRuntimes = create<RuntimeState & RuntimeActions>()(
   }),
 )
 
+/**
+ * A new main answer's App takes the workspace (D3), if the person follows the
+ * agent: an answer that arrives while Follow is paused stays in the
+ * conversation, and an output that is not this answer's never opens over what
+ * the person is doing. Opening does not move their focus; the host does that
+ * only when what had focus is covered.
+ */
+export function takeWorkspaceOnArrival(viewId: string, following: boolean) {
+  const state = useArtifactRuntimes.getState()
+  const id = state.views[viewId]
+  if (!following || !id || state.expanded === id) return
+  state.expand(viewId)
+}
+
 /** The runtime a view is attached to. */
 export function runtimeOfView(viewId: string): RuntimeRecord | undefined {
   const state = useArtifactRuntimes.getState()

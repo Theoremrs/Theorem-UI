@@ -1,6 +1,6 @@
 // UAE-AC-14 (AR-08 to AR-12) and the part of UAE-AC-16 that does not need a
-// browser: a real App, through the answer, the dock's panel and the expanded
-// view, with the runtime host mounted as the signed-in shell mounts it.
+// browser: a real App, through the answer, the dock's panel and the focused
+// workspace, with the runtime host mounted as the signed-in shell mounts it.
 import { afterEach, expect, spyOn, test } from 'bun:test'
 import * as esbuild from 'esbuild-wasm'
 import { act } from 'react'
@@ -12,6 +12,7 @@ import {
 } from '@assistant-ui/react'
 import type { ThreadMessageLike } from '@assistant-ui/react'
 import { TheoremPartRenderers } from '@/components/chat/theorem-parts'
+import { WorkspaceSurface } from '@/components/shell/workspace-surface'
 import * as hosted from '@/lib/blocks/hosted-app'
 import { appDocumentFixture } from '../../../test/blocks/app-documents'
 import {
@@ -81,12 +82,16 @@ function Harness({ parts, docked }: { parts: Array<Part>; docked: boolean }) {
     <AssistantRuntimeProvider runtime={runtime}>
       <TheoremPartRenderers />
       <ArtifactRuntimeHost />
-      <ThreadPrimitive.Messages components={{ Message }} />
-      {docked && (
-        <div data-testid="dock">
-          <ArtifactPanel artifactId="planner" onClose={() => {}} />
-        </div>
-      )}
+      {/* The shell's workspace, which a focused artifact takes (D3). */}
+      <div data-workspace-area="">
+        <WorkspaceSurface />
+        <ThreadPrimitive.Messages components={{ Message }} />
+        {docked && (
+          <div data-testid="dock">
+            <ArtifactPanel artifactId="planner" onClose={() => {}} />
+          </div>
+        )}
+      </div>
     </AssistantRuntimeProvider>
   )
 }
@@ -193,30 +198,38 @@ test('AC-14: inline, docked, expanded, restored, closed and reopened, the App st
     expect(primary().holder).toStartWith('docked:')
     expect(inlineDialog().textContent).toContain('Running in a panel')
 
-    // Expanded from the answer: the host's own view takes it, in the top layer.
+    // Focused from the answer: the scene fills the workspace the shell keeps
+    // for it, and the App's control stays where the person can see it.
     const expand = [...inlineDialog().querySelectorAll('button')].find(
       (button) => button.textContent.trim() === 'Expand',
     )!
     await click(expand)
-    const stage = document.querySelector<HTMLDialogElement>(
-      'dialog[data-runtime-stage]',
+    const workspace = document.querySelector<HTMLElement>(
+      '[data-workspace-surface]',
     )!
     await waitFor(() =>
-      stage.querySelector(
-        '[data-slot="artifact-runtime-expanded"] [data-slot="artifact-runtime-slot"]',
+      workspace.querySelector(
+        '[data-slot="artifact-runtime-focused"] [data-slot="artifact-runtime-slot"]',
       ),
     )
     expect(primary().holder).toBe(expandedViewId(runtimeId))
     expect(expand.getAttribute('aria-expanded')).toBe('true')
 
-    // Restored with Escape: back to the answer that opened it.
-    await act(() => {
-      stage.dispatchEvent(new Event('cancel', { cancelable: true }))
+    // Escape with nothing of the scene's own open: back to the answer that
+    // opened it, and the workspace is not drawn any more.
+    await act(async () => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Escape',
+          bubbles: true,
+          cancelable: true,
+        }),
+      )
     })
     expect(useArtifactRuntimes.getState().expanded).toBeUndefined()
     expect(primary().holder).toBe(`inline:part-1`)
     expect(
-      stage.querySelector('[data-slot="artifact-runtime-expanded"]'),
+      workspace.querySelector('[data-slot="artifact-runtime-focused"]'),
     ).toBeNull()
 
     // Close the panel: no Stop, the answer keeps it. Reopen and move it back.

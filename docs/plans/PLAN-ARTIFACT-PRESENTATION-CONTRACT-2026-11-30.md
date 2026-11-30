@@ -86,6 +86,44 @@ Proves: G5, AP-01, AP-05.
 
 Proves: G6, AP-02 (geometry side), AP-08, AP-09, AP-12 (focus/keyboard).
 
+As built (WP2), and the one fork taken:
+
+- The shell owns the rectangle: `components/shell/workspace-surface.tsx`
+  publishes the column a focused artifact takes (the dock's column, marked
+  `data-workspace-area`) and measures how far the composer stands above its
+  foot into `--composer-band`. The host portals the scene there; the scene is
+  edge to edge and ends where the composer stands.
+- **Fork: the scene ends at the composer's top edge rather than continuing
+  behind it.** The composer is inside the conversation's scroll container, i.e.
+  under the sheet's stacking context, while every runtime's element lives in the
+  stage over the whole page: a scene that extended behind the composer could not
+  be painted *under* it without hoisting the composer out of the thread (a
+  re-parenting of the live editor, and a shell-wide change), so the composer
+  would be covered and unusable — the thing D3 exists to fix. The measured
+  composer rect is still published as an exclusion (with the App's own actions
+  menu and the host's control), from the frame's top-left, so a scene that does
+  extend under an overlay keeps clear of it; here the rect sits at or below the
+  frame's foot and nothing is dropped for being outside it.
+- Chrome floats: "Show conversation", the host's one standing control, is drawn
+  in the stage after the runtime layer, over the scene's top corner, and marked
+  as an exclusion. No title bar, no status row at rest; the App's own menu still
+  speaks (D4).
+- Focus: opening the workspace moves focus to that control only when what had
+  focus is covered by the scene (WCAG 2.4.11), and restoring returns it to the
+  opener. Typing in the composer keeps focus. The covered transcript is marked
+  `inert` by the Thread's `concealed` prop, read from the runtime store in
+  `ModeView`.
+- Escape: the stage is never modal, so the browser has no closing policy to
+  apply. The host reads Escape on the window (after every panel's own handler)
+  and restores only if nothing else consumed it — Base UI's dismiss calls
+  `preventDefault`, so a menu closes first.
+- Preference (requirement 5): **reused `useFollow` ("Follow the Agent")** rather
+  than adding one. `takeWorkspaceOnArrival` opens a new main answer's live App
+  focused while Follow is on; Follow paused, a non-live answer, or any output
+  that is not the arriving answer opens nothing, and the open moves no focus.
+  The non-hosted inline fallback keeps its own modal collapse on Ask (it is a
+  modal, and its view is the whole page while open).
+
 ### D4. Chrome policy lives at the runtime owner
 
 - `AppToolbar` (document-app.tsx): in hosted views a healthy toolbar collapses to

@@ -2,6 +2,7 @@
 import { RailMark } from './rail-marks'
 import { LifeBackdrop } from '@/components/life/life-backdrop'
 import { Thread } from '@/components/assistant-ui/elements/thread.aui'
+import { useArtifactRuntimes } from '@/components/artifacts/artifact-runtime'
 import { Suspense, lazy, useCallback } from 'react'
 import type React from 'react'
 import { useNavigate, useParams } from '@tanstack/react-router'
@@ -127,6 +128,9 @@ export function ModeView({
   actions?: React.ReactNode
 }) {
   const mode = useShellMode()
+  // A focused artifact owns the workspace: the conversation stays laid out
+  // under the scene, and what cannot be seen takes no focus (D3).
+  const concealed = useArtifactRuntimes((s) => s.expanded !== undefined)
   // A project's home stands in for the conversation, which stays mounted behind it.
   const { projectId } = useParams({ strict: false })
   const projectHome = mode === 'chat' && projectId !== undefined
@@ -137,7 +141,7 @@ export function ModeView({
       {projectHome && <ProjectHome key={projectId} projectId={projectId} />}
       <div hidden={!showThread} className="h-full">
         <LifeBackdrop>
-          <Thread covered={mode !== 'chat'} />
+          <Thread covered={mode !== 'chat'} concealed={concealed} />
         </LifeBackdrop>
       </div>
       <Suspense

@@ -15,7 +15,7 @@ import { useAuiState } from '@assistant-ui/react'
 import { useCallback, useContext, useEffect, useRef } from 'react'
 import { Icon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
-import { followArtifact } from '@/components/ide/follow'
+import { followArtifact, useFollow } from '@/components/ide/follow'
 import { useOpenMode } from '@/components/shell/modes'
 import { recordLaunch } from '@/lib/motion'
 import { cn } from '@/lib/utils'
@@ -33,7 +33,7 @@ import {
   useArtifactView,
 } from './artifact-view'
 import { OPENS_WHOLE, thingProps } from '@/lib/face/things'
-import { useArtifactRuntimes } from './artifact-runtime'
+import { takeWorkspaceOnArrival, useArtifactRuntimes } from './artifact-runtime'
 import {
   inlineViewId,
   isHostedRenderer,
@@ -78,6 +78,7 @@ export function ArtifactMessage({ artifact }: { artifact: TheoremArtifact }) {
     const id = s.views[viewId]
     return id !== undefined && s.expanded === id
   })
+  useWorkspaceOnArrival(hosted, viewId, artifact)
   const show = () => {
     launch()
     open(artifact.artifactId, latest ? undefined : artifact.revision)
@@ -260,6 +261,31 @@ function ArtifactMessageCard({
       {children && <div className="border-t border-separator">{children}</div>}
     </div>
   )
+}
+
+/**
+ * A new main answer's live App takes the workspace, under Follow (D3): the same
+ * preference that opens an artifact the working turn writes in its panel. An
+ * answer the person is waiting for is what opens a scene; nothing here moves
+ * focus out of the composer they are writing in, and an output that is not this
+ * answer's never opens over what they are doing.
+ */
+function useWorkspaceOnArrival(
+  hosted: boolean,
+  viewId: string,
+  artifact: TheoremArtifact,
+) {
+  const following = useFollow((s) => s.following)
+  const arriving = useAuiState((s) => s.message.status?.type === 'running')
+  const opened = useRef<string | undefined>(undefined)
+  const { partId, revision } = artifact
+  useEffect(() => {
+    if (!hosted || !arriving || !following) return
+    const key = `${partId}:${revision}`
+    if (opened.current === key) return
+    opened.current = key
+    takeWorkspaceOnArrival(viewId, following)
+  }, [hosted, arriving, following, viewId, partId, revision])
 }
 
 /** `follows`: an artifact the working turn writes opens in its panel as it does. */

@@ -62,7 +62,7 @@ test('expansion, streamed rerenders, and Escape preserve the authored component 
   expect(container.querySelector('iframe')).toBe(frame)
 })
 
-test('Ask from an expanded artifact collapses before focusing the composer', async () => {
+test('Ask from a modal artifact collapses it before focusing the composer', async () => {
   const composer = document.createElement('div')
   composer.className = 'aui-composer-input'
   const input = document.createElement('div')
@@ -83,11 +83,51 @@ test('Ask from an expanded artifact collapses before focusing the composer', asy
     expect(buttonNamed(container, 'Expand')?.hasAttribute('data-face-opens')).toBe(true)
     await click(buttonNamed(container, 'Value 0')!)
     await click(buttonNamed(container, 'Expand')!)
+    // This fallback is a modal dialog: while it is open it is the whole page,
+    // so asking has to put it back before the composer it hides takes focus
+    // (D3). A hosted App expands into the runtime host's workspace instead,
+    // which stays open — see the test below.
     await click(buttonNamed(container, 'Ask')!)
     expect(dialog.dataset.layout).toBe('inline')
     expect(dialog.open).toBe(true)
     expect(buttonNamed(container, 'Value 1')).toBeDefined()
     expect(useComposerReferences.getState().references).toHaveLength(1)
+    expect(document.activeElement).toBe(input)
+  } finally {
+    composer.remove()
+  }
+})
+
+test('Ask keeps a hosted artifact’s workspace open while the composer takes focus (D3, AP-09)', async () => {
+  const composer = document.createElement('div')
+  composer.className = 'aui-composer-input'
+  const input = document.createElement('div')
+  input.className = 'ProseMirror'
+  input.tabIndex = 0
+  Object.defineProperty(input, 'checkVisibility', { value: () => true })
+  composer.append(input)
+  document.body.append(composer)
+  try {
+    // A hosted runtime owns the larger view, not this dialog: the answer stays
+    // in the conversation, and the toggle asks the host.
+    const { container } = await render(
+      <InlineArtifact
+        title="Custom control"
+        artifactId="custom"
+        partId="part-1"
+        current
+        expand={{ expanded: true, toggle: () => {} }}
+      >
+        <Counter />
+        <button onClick={() => askAbout(pinnedAppReference({ documentId: 'custom', title: 'Custom control', position: '1' }))}>Ask</button>
+      </InlineArtifact>,
+    )
+    await click(buttonNamed(container, 'Value 0')!)
+    await click(buttonNamed(container, 'Ask')!)
+    expect(useComposerReferences.getState().references).toHaveLength(1)
+    // The person is asking about the scene they are looking at, and it stays.
+    expect(container.querySelector('dialog')!.dataset.layout).toBe('inline')
+    expect(buttonNamed(container, 'Expand')).toBeUndefined()
     expect(document.activeElement).toBe(input)
   } finally {
     composer.remove()

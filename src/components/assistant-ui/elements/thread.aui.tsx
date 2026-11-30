@@ -197,6 +197,13 @@ export type ThreadProps = {
   composerDocked?: boolean | undefined
   /** Another view lies over the thread while it stays laid out, as Theia and the Vault do on the desktop. */
   covered?: boolean | undefined
+  /**
+   * The transcript is behind something opaque, as a focused artifact's
+   * workspace is: it stays mounted, and takes no focus and no reading, so a
+   * person tabbing through the page never lands on text they cannot see. The
+   * composer below it is not part of this: it keeps working.
+   */
+  concealed?: boolean | undefined
   /** Context tools move above the shared editor when space is dedicated to another view. */
   composerLayout?: ComposerLayout
 }
@@ -245,6 +252,7 @@ export const Thread: FC<ThreadProps> = ({
   composerDocked = false,
   composerSlots,
   covered = false,
+  concealed = false,
   composerLayout = composerDocked ? 'sidecar' : undefined,
 }) => {
   const isEmpty = useAuiState(isNewChatView)
@@ -255,6 +263,7 @@ export const Thread: FC<ThreadProps> = ({
         isEmpty={isEmpty && !composerDocked}
         autoFocus={autoFocus}
         covered={covered}
+        concealed={concealed}
         composerLayout={composerLayout}
         composerSlots={composerSlots}
       />
@@ -267,9 +276,17 @@ const ThreadRoot: FC<{
   isEmpty: boolean
   autoFocus: boolean
   covered: boolean
+  concealed: boolean
   composerLayout?: ComposerLayout | undefined
   composerSlots?: ComposerSlots | undefined
-}> = ({ isEmpty, autoFocus, covered, composerLayout, composerSlots }) => {
+}> = ({
+  isEmpty,
+  autoFocus,
+  covered,
+  concealed,
+  composerLayout,
+  composerSlots,
+}) => {
   const footerRef = useRef<HTMLDivElement>(null)
   const unseen = useUnseenFrom(covered)
   const viewportRef = useRef<HTMLDivElement>(null)
@@ -296,7 +313,11 @@ const ThreadRoot: FC<{
       >
         {/* A direct child of the viewport, so the rail sits in the gutter
             beside the centred track; hidden where there is no gutter. */}
-        {!isEmpty && <ConversationMapAui className="@max-4xl:hidden" />}
+        {!isEmpty && (
+          <div className="contents" inert={concealed}>
+            <ConversationMapAui className="@max-4xl:hidden" />
+          </div>
+        )}
         <div
           data-appearance-part="conversation-track"
           className={cn(
@@ -304,28 +325,32 @@ const ThreadRoot: FC<{
             isEmpty && 'justify-center',
           )}
         >
-          <AuiIf condition={isHistoryLoadingView}>
-            <ThreadHistorySkeleton />
-          </AuiIf>
+          {/* What a view over the conversation covers: laid out, and not
+              reachable by keyboard or a reader while it cannot be seen. */}
+          <div className="contents" inert={concealed}>
+            <AuiIf condition={isHistoryLoadingView}>
+              <ThreadHistorySkeleton />
+            </AuiIf>
 
-          <ProjectContextChip />
+            <ProjectContextChip />
 
-          <ThreadLoadEarlier />
+            <ThreadLoadEarlier />
 
-          {!isEmpty && <SavedPassageSearch />}
+            {!isEmpty && <SavedPassageSearch />}
 
-          <div
-            data-slot="aui_message-group"
-            className="mb-14 flex flex-col gap-y-6 empty:hidden"
-          >
-            <UnseenFromProvider value={unseen.anchor}>
-              <ThreadPrimitive.Messages>
-                {() => <ThreadMessage />}
-              </ThreadPrimitive.Messages>
-            </UnseenFromProvider>
+            <div
+              data-slot="aui_message-group"
+              className="mb-14 flex flex-col gap-y-6 empty:hidden"
+            >
+              <UnseenFromProvider value={unseen.anchor}>
+                <ThreadPrimitive.Messages>
+                  {() => <ThreadMessage />}
+                </ThreadPrimitive.Messages>
+              </UnseenFromProvider>
+            </div>
+
+            <ThreadReviewCards />
           </div>
-
-          <ThreadReviewCards />
 
           <ThreadPrimitive.ViewportFooter
             ref={footerRef}
