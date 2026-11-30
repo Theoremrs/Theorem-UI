@@ -121,7 +121,7 @@ import {
   WorkbenchDefaultArrangementStory,
 } from '@/components/workbench/workbench-feature-stories'
 import { WorkbenchResizeStory } from '@/components/workbench/workbench-resize-story'
-import { WorkbenchKeyboardJourneyStory } from '@/components/workbench/workbench-keyboard-journey-story'
+import { WorkbenchKeyboardJourneyStory, WorkbenchStudioFractalStory } from '@/components/workbench/workbench-keyboard-journey-story'
 import { PALETTE_MATRIX_REGISTRY } from '@/components/workbench/workbench-palette-stories'
 import { FaceFeel } from '@/components/face/face-feel'
 import { useNote } from '@/lib/theorem/notes'
@@ -1724,6 +1724,7 @@ export const REGISTRY: Readonly<Record<string, ComponentType>> = {
   'workbench-replace': WorkbenchReplaceStory,
   'workbench-resize': WorkbenchResizeStory,
   'workbench-keyboard-journey': WorkbenchKeyboardJourneyStory,
+  'workbench-studio-fractal': WorkbenchStudioFractalStory,
   'workbench-appearance': WorkbenchAppearanceStory,
   'workbench-markdown-visual': WorkbenchMarkdownVisualStory,
   'workbench-markdown-source': WorkbenchMarkdownSourceStory,

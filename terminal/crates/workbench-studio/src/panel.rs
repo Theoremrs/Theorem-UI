@@ -115,6 +115,28 @@ impl StudioPanel {
     }
 }
 
+/// The readout cut to `width` cells on a whole key hint: a hint that does not fit is dropped
+/// rather than drawn half ("f f"), so the parameters and `fp` are never followed by a
+/// fragment. The parameters themselves are truncated only when the pane is narrower than they.
+fn fit_readout(full: &str, width: usize) -> &str {
+    // The readout is ASCII; anything else is left to the buffer's own clipping.
+    if full.len() <= width || !full.is_ascii() {
+        return full;
+    }
+    let Some(bar) = full.find(" | ") else {
+        return &full[..width];
+    };
+    if width <= bar {
+        return &full[..width];
+    }
+    // Hint segments are separated by two spaces; keep the whole ones that fit.
+    let head = &full[..width];
+    match head.rfind("  ") {
+        Some(end) if end > bar => &full[..end],
+        _ => &full[..bar],
+    }
+}
+
 impl Panel for StudioPanel {
     fn update(&mut self, msg: PanelMsg, cx: &mut Ctx) {
         let changed = match msg {
@@ -170,7 +192,7 @@ impl Panel for StudioPanel {
         buf.set_stringn(
             area.x,
             row,
-            self.readout(area.width, area.height),
+            fit_readout(&self.readout(area.width, area.height), width),
             width,
             style,
         );
@@ -208,5 +230,27 @@ impl Panel for StudioPanel {
             revision: None,
             generation: None,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fit_readout;
+
+    const FULL: &str = " Julia c=0,0i rev 7 fp 1e5ce2a5 | arrows pan  +/- zoom  f family";
+
+    #[test]
+    fn a_hint_is_kept_whole_or_dropped() {
+        assert_eq!(fit_readout(FULL, FULL.len()), FULL);
+        assert_eq!(
+            fit_readout(FULL, 60),
+            " Julia c=0,0i rev 7 fp 1e5ce2a5 | arrows pan  +/- zoom"
+        );
+        assert_eq!(
+            fit_readout(FULL, 50),
+            " Julia c=0,0i rev 7 fp 1e5ce2a5 | arrows pan"
+        );
+        assert_eq!(fit_readout(FULL, 40), " Julia c=0,0i rev 7 fp 1e5ce2a5");
+        assert_eq!(fit_readout(FULL, 20), " Julia c=0,0i rev 7 ");
     }
 }

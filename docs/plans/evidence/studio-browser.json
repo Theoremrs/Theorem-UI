@@ -1,0 +1,239 @@
+{
+  "case": [
+    "SIM-001",
+    "SIM-002"
+  ],
+  "result": "observed in a real browser; all scripted checks true",
+  "note": "Real wasm workbench over the story fixture host (src/stories, createFixtureHost), driven by real key presses in Chromium. Not the /ide route, which needs THEOREM_API_URL. A person has not sealed this.",
+  "browser": {
+    "engine": "chromium",
+    "version": "158.0.8127.36",
+    "deviceScaleFactor": 1,
+    "viewport": "1440x900",
+    "colorScheme": "dark"
+  },
+  "story": "workbench-studio-fractal",
+  "pane": {
+    "rect_cells": {
+      "x": 31,
+      "y": 1,
+      "width": 115,
+      "height": 50
+    },
+    "dock_tab_strip_rect_cells": {
+      "x": 31,
+      "y": 0,
+      "width": 115,
+      "height": 1
+    },
+    "drawn": {
+      "gridRows": 51,
+      "gridCols": 190,
+      "bodyRows": 49,
+      "halfBlocks": 5635,
+      "bodyCells": 5635
+    },
+    "nodes_added_by_opening_studio": [
+      "tab:tab:p4",
+      "region:p4/studio",
+      "status:p4/studio/status",
+      "tabPanel:body:p4"
+    ]
+  },
+  "fp_note": "The readout prints the top 32 bits of the field digest for the pane size (panel.rs: digest >> 32). The pane is 115x50 cells, not the pinned 80x48-sample field, so the pinned 0x4ef4d1a7cb47cb15 is not directly comparable; the native digests for 115x50 (computed with theorem-workbench-studio compute, home Mandelbrot e7cca58c44d4df32, home Julia 1e5ce2a5b52b10b2) match the browser fp. The same function at an 80x24 pane gives the pinned 4ef4d1a7cb47cb15 / 3bd4fd5f21dcc2c5.",
+  "readouts": [
+    {
+      "step": "home",
+      "key": null,
+      "text": "Mandelbrot c=-0.500000,0.000000i zoom 0 iter 128 palette 0 rev 0 fp e7cca58c | arrows pan  +/- zoom  [ ] iter  f family  p palette  r reset",
+      "family": "Mandelbrot",
+      "re": "-0.500000",
+      "im": "0.000000",
+      "zoom": 0,
+      "iter": 128,
+      "palette": 0,
+      "rev": 0,
+      "fp": "e7cca58c"
+    },
+    {
+      "step": "zoom in",
+      "key": "+",
+      "text": "Mandelbrot c=-0.500000,0.000000i zoom 1 iter 128 palette 0 rev 1 fp 0a35831a | arrows pan  +/- zoom  [ ] iter  f family  p palette  r reset",
+      "family": "Mandelbrot",
+      "re": "-0.500000",
+      "im": "0.000000",
+      "zoom": 1,
+      "iter": 128,
+      "palette": 0,
+      "rev": 1,
+      "fp": "0a35831a"
+    },
+    {
+      "step": "pan right",
+      "key": "ArrowRight",
+      "text": "Mandelbrot c=-0.312500,0.000000i zoom 1 iter 128 palette 0 rev 2 fp 1b41a021 | arrows pan  +/- zoom  [ ] iter  f family  p palette  r reset",
+      "family": "Mandelbrot",
+      "re": "-0.312500",
+      "im": "0.000000",
+      "zoom": 1,
+      "iter": 128,
+      "palette": 0,
+      "rev": 2,
+      "fp": "1b41a021"
+    },
+    {
+      "step": "pan up",
+      "key": "ArrowUp",
+      "text": "Mandelbrot c=-0.312500,-0.187500i zoom 1 iter 128 palette 0 rev 3 fp ce0d17c5 | arrows pan  +/- zoom  [ ] iter  f family  p palette  r reset",
+      "family": "Mandelbrot",
+      "re": "-0.312500",
+      "im": "-0.187500",
+      "zoom": 1,
+      "iter": 128,
+      "palette": 0,
+      "rev": 3,
+      "fp": "ce0d17c5"
+    },
+    {
+      "step": "more iterations",
+      "key": "]",
+      "text": "Mandelbrot c=-0.312500,-0.187500i zoom 1 iter 256 palette 0 rev 4 fp 70056265 | arrows pan  +/- zoom  [ ] iter  f family  p palette  r reset",
+      "family": "Mandelbrot",
+      "re": "-0.312500",
+      "im": "-0.187500",
+      "zoom": 1,
+      "iter": 256,
+      "palette": 0,
+      "rev": 4,
+      "fp": "70056265"
+    },
+    {
+      "step": "fewer iterations",
+      "key": "[",
+      "text": "Mandelbrot c=-0.312500,-0.187500i zoom 1 iter 128 palette 0 rev 5 fp ce0d17c5 | arrows pan  +/- zoom  [ ] iter  f family  p palette  r reset",
+      "family": "Mandelbrot",
+      "re": "-0.312500",
+      "im": "-0.187500",
+      "zoom": 1,
+      "iter": 128,
+      "palette": 0,
+      "rev": 5,
+      "fp": "ce0d17c5"
+    },
+    {
+      "step": "zoom out",
+      "key": "-",
+      "text": "Mandelbrot c=-0.312500,-0.187500i zoom 0 iter 128 palette 0 rev 6 fp a676e32c | arrows pan  +/- zoom  [ ] iter  f family  p palette  r reset",
+      "family": "Mandelbrot",
+      "re": "-0.312500",
+      "im": "-0.187500",
+      "zoom": 0,
+      "iter": 128,
+      "palette": 0,
+      "rev": 6,
+      "fp": "a676e32c"
+    },
+    {
+      "step": "family",
+      "key": "f",
+      "text": "Julia c=0.000000,0.000000i zoom 0 iter 128 palette 0 rev 7 fp 1e5ce2a5 | arrows pan  +/- zoom  [ ] iter  f family  p palette  r reset",
+      "family": "Julia",
+      "re": "0.000000",
+      "im": "0.000000",
+      "zoom": 0,
+      "iter": 128,
+      "palette": 0,
+      "rev": 7,
+      "fp": "1e5ce2a5"
+    },
+    {
+      "step": "pan left (Julia)",
+      "key": "ArrowLeft",
+      "text": "Julia c=-0.375000,0.000000i zoom 0 iter 128 palette 0 rev 8 fp 43105a78 | arrows pan  +/- zoom  [ ] iter  f family  p palette  r reset",
+      "family": "Julia",
+      "re": "-0.375000",
+      "im": "0.000000",
+      "zoom": 0,
+      "iter": 128,
+      "palette": 0,
+      "rev": 8,
+      "fp": "43105a78"
+    },
+    {
+      "step": "reset",
+      "key": "r",
+      "text": "Julia c=0.000000,0.000000i zoom 0 iter 128 palette 0 rev 9 fp 1e5ce2a5 | arrows pan  +/- zoom  [ ] iter  f family  p palette  r reset",
+      "family": "Julia",
+      "re": "0.000000",
+      "im": "0.000000",
+      "zoom": 0,
+      "iter": 128,
+      "palette": 0,
+      "rev": 9,
+      "fp": "1e5ce2a5"
+    },
+    {
+      "step": "family back",
+      "key": "f",
+      "text": "Mandelbrot c=-0.500000,0.000000i zoom 0 iter 128 palette 0 rev 10 fp e7cca58c | arrows pan  +/- zoom  [ ] iter  f family  p palette  r reset",
+      "family": "Mandelbrot",
+      "re": "-0.500000",
+      "im": "0.000000",
+      "zoom": 0,
+      "iter": 128,
+      "palette": 0,
+      "rev": 10,
+      "fp": "e7cca58c"
+    }
+  ],
+  "checks": {
+    "before: no Studio region, tab or readout is on the page": true,
+    "Mod+Alt+U opens Studio: the Fractal Explorer region and its readout exist": true,
+    "SIM-001 the Studio tab is in the dock’s own tab strip, below which the region starts": true,
+    "SIM-001 the region spans the strip’s full width (the pane’s width)": true,
+    "SIM-001 the region reaches the bottom row of the grid (the pane’s height)": true,
+    "SIM-001 every cell above the readout row is a drawn fractal cell (nothing blank, no chrome inside the pane)": true,
+    "SIM-001 the dock gained exactly one tab (Studio) and no further tab strip": true,
+    "SIM-001 no text box was added (no composer), and none lies inside the Studio pane": true,
+    "SIM-001 the pane owns only its region and status node (no title, roster, list or avatar roles)": true,
+    "SIM-001 the only nodes Studio adds are the dock’s own tab and tab body, and its region and status (no title, roster, list, image or text box)": true,
+    "home: Mandelbrot at zoom 0, 128 iterations, rev 0": true,
+    "home fp e7cca58c equals the native digest for this 115x50 pane (computed natively)": true,
+    "+ zooms in: zoom 1, rev increments, fp changes": true,
+    "ArrowRight pans: the centre moves, rev increments, fp changes": true,
+    "ArrowUp pans: the imaginary centre moves, rev increments, fp changes": true,
+    "] raises iterations, rev increments, fp changes": true,
+    "[ lowers iterations back, rev increments, and the fp returns to the earlier value (same parameters, same field)": true,
+    "- zooms out, rev increments, fp changes": true,
+    "f switches family, rev increments, fp changes": true,
+    "the Julia fp 1e5ce2a5 equals the native digest of the Julia home view for this 115x50 pane": true,
+    "ArrowLeft pans the Julia view: rev increments, fp changes": true,
+    "r resets to the family’s home: rev increments and the fp is the Julia home fp again (reset at home is a no-op and moves nothing)": true,
+    "f again returns to Mandelbrot, whose home fp equals the first reading": true,
+    "every step’s readout was read from the page after a real key press (rev strictly increases)": true,
+    "the fp values over the changed parameter sets are not all one value (real computed output)": true
+  },
+  "screenshots": [
+    "docs/plans/evidence/studio-browser/00-before-open.png",
+    "docs/plans/evidence/studio-browser/01-after-open-home.png",
+    "docs/plans/evidence/studio-browser/02-zoom-in.png",
+    "docs/plans/evidence/studio-browser/03-pan-right.png",
+    "docs/plans/evidence/studio-browser/04-more-iterations.png",
+    "docs/plans/evidence/studio-browser/05-julia-family.png",
+    "docs/plans/evidence/studio-browser/06-reset.png"
+  ],
+  "design_feedback": {
+    "note": "The design-feedback CLI captures a URL and cannot press keys, so it cannot reach the opened-Studio state; the measurements below were taken with Playwright on the same story after Mod+Alt+U (computed styles of the readout row cells).",
+    "contrast": "Readout row is theme text on the theme background, a solid fill (not over the fractal): dark scheme fg rgb(213,218,223) on rgb(26,31,38) = 11.8:1 (first sample while the theme was still settling: 7.1:1). Both pass 4.5:1.",
+    "truncation": "Before the fix, at the 115-cell pane the key hint was clipped mid-word (\"...[ ] iter  f f\"), dropping \"p palette  r reset\". Fixed in panel.rs (fit_readout): the hint is kept whole or dropped; a pane narrower than the parameters still truncates them. The story grid is fixed at 1440x900 so a narrower pane could not be produced by viewport; the narrow cases are covered by the unit test panel::tests::a_hint_is_kept_whole_or_dropped.",
+    "clipping": "The picture fills the pane edge to edge (5635 of 5635 body cells are half blocks); the readout row sits over the last row only."
+  },
+  "commands": [
+    "git reset --hard claude/theorem-workbench-0.2",
+    "ln -s /opt/pw-browsers/chromium_headless_shell-1243 /opt/pw-browsers/chromium_headless_shell-1248   (environment shim; harness unchanged for it)",
+    "bun install --frozen-lockfile",
+    "sh terminal/build.sh   (wasm-bindgen 0.2.127)",
+    "node node_modules/vite/bin/vite.js dev --port 3102",
+    "node scripts/story-oracle.mjs interact workbench-studio-fractal"
+  ]
+}

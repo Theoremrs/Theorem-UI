@@ -2489,6 +2489,24 @@
             "sh terminal/build.sh && vite dev; Playwright open of /"
           ],
           "observed_result": "2343 Rust pass, 0 fail; clippy clean; isolation pass. Drawn area equals the panel rect; mounted viewport fills the dock body; registry gains one kind and no composer/title/tab strip/roster roles. Browser BLOCKED: page shows \"Theorem is unreachable. Set THEOREM_API_URL\"; /api/workbench/v1/health 503 theorem_unconfigured. design-feedback not applied (no renderable page)."
+        },
+        {
+          "implementation_revision": "2883aef (integrated on claude/theorem-workbench-0.2)",
+          "verified_at": "2026-11-30",
+          "runtime_profile": "Chromium 158.0.8127.36 headless, 1440x900, deviceScaleFactor 1, dark; real wasm workbench (Ratzilla 0.3.1) built by sh terminal/build.sh, served by vite on localhost:3102",
+          "fixture": "story workbench-studio-fractal (src/stories) over the fixture host src/stories/fake-theorem.ts; no Theorem workspace host",
+          "commands": [
+            "sh terminal/build.sh",
+            "node node_modules/vite/bin/vite.js dev --port 3102",
+            "node scripts/story-oracle.mjs interact workbench-studio-fractal",
+            "cargo test -p theorem-workbench-studio"
+          ],
+          "artifacts": [
+            "docs/plans/evidence/studio-browser.json",
+            "docs/plans/evidence/studio-browser/00-before-open.png .. 06-reset.png"
+          ],
+          "tier": "browser-verified on a fixture story; not on a live approved workspace",
+          "observed_result": "Mod+Alt+U opened Studio. Its region starts directly below the dock's own tab strip, spans its full width (115 cells) and reaches the grid's bottom row; 5635 of 5635 cells above the readout are drawn fractal cells. Studio added exactly its dock tab, tab body, region and status node: no tab strip, text box, title, roster, list or avatar. All 10 SIM-001 checks true; reproduced by a second run of the same command (25 of 25 true). Not passed: the case names the approved workspace, and this is a fixture story without a host."
         }
       ],
       "exercise": "Open Studio in the approved workspace",
@@ -2518,6 +2536,24 @@
             "sh terminal/build.sh && vite dev; Playwright open of /"
           ],
           "observed_result": "2343 Rust pass, 0 fail; clippy clean; isolation pass. Each parameter change gives a different computed field; same parameters give pinned digests (Mandelbrot home 80x48 0x4ef4d1a7cb47cb15). Native only: no wasm or browser run of the kernel. Browser BLOCKED: page shows \"Theorem is unreachable. Set THEOREM_API_URL\"; /api/workbench/v1/health 503 theorem_unconfigured. design-feedback not applied (no renderable page)."
+        },
+        {
+          "implementation_revision": "2883aef (integrated on claude/theorem-workbench-0.2)",
+          "verified_at": "2026-11-30",
+          "runtime_profile": "Chromium 158.0.8127.36 headless, 1440x900, deviceScaleFactor 1, dark; real wasm workbench (Ratzilla 0.3.1) built by sh terminal/build.sh, served by vite on localhost:3102",
+          "fixture": "story workbench-studio-fractal (src/stories) over the fixture host src/stories/fake-theorem.ts; no Theorem workspace host",
+          "commands": [
+            "sh terminal/build.sh",
+            "node node_modules/vite/bin/vite.js dev --port 3102",
+            "node scripts/story-oracle.mjs interact workbench-studio-fractal",
+            "cargo test -p theorem-workbench-studio"
+          ],
+          "artifacts": [
+            "docs/plans/evidence/studio-browser.json",
+            "docs/plans/evidence/studio-browser/00-before-open.png .. 06-reset.png"
+          ],
+          "tier": "browser-verified on a fixture story; not on a live approved workspace",
+          "observed_result": "Every key press (+, -, arrows, [, ], f, r) raised rev and changed fp; returning to earlier parameters returned the earlier fp ([ after ], f back to Mandelbrot); home fp e7cca58c and Julia fp 1e5ce2a5 equal the top 32 bits of the native digests for the observed 115x50 pane (e7cca58c44d4df32, 1e5ce2a5b52b10b2). All checks true, reproduced by a second run (25 of 25). The 80x48 pinned digest 0x4ef4d1a7cb47cb15 is for another pane size and was matched natively only. Chromium only; no sign-off yet."
         }
       ],
       "exercise": "Open the Fractal Explorer in Ratzilla",

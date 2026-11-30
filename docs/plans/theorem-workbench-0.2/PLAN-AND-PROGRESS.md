@@ -71,6 +71,12 @@ open would therefore start bash under a Nu label, which SDK §4.1 and IDE-039 fo
 - Note: the 21 pre-existing tsc errors are the unbuilt `@/terminal-wasm` module; after `sh terminal/build.sh` tsc reports 0.
 - 2026-11-30: IDE qualification evidence (9af464d). IDE-028, 032–034. Findings: editor input over budget on a
   10,000-line file; drawn focus mark wrong after a panel move (semantic focus right).
+- 2026-11-30: Studio in a real browser (2883aef). SIM-001, 002 browser-verified on the fixture story
+  `workbench-studio-fractal` in Chromium: 25 of 25 checks true, twice. Readout key hints now kept whole or dropped.
+- 2026-11-30: two regressions from this branch fixed (c542bfe): Studio wire types regenerated; terminal launch no
+  longer waits on an async digest before sending.
+- Verified at c542bfe: full `bun test` failures equal the 215829c baseline (26; R16 among them), 2349 terminal Rust
+  tests and 93 nushell tests pass, tsc 21 (unbuilt wasm) or 0 after the build.
 - Verified at 61cd93f: 132 + 85 + 197 + 35 TS tests, 925 terminal Rust tests, 63 nushell tests, all passing.
   Baseline unchanged: 27 pre-existing `bun test` failures and 21 `tsc` errors at 215829c, same at HEAD.
 
@@ -92,7 +98,8 @@ Observed at e632e3c: 31 tests pass (18 bridge, 13 engine); 3 end-to-end tests pa
    `THEOREM_EXECUTION_CONTEXT` naming a host-owned file `{schema: "theorem-execution-context/1",
    host, workspace_id, token, epoch, expires_at_ms}`. Needs a backend change in theoremrs/theorem.
 2. **Backend repository not attachable** from this session, so (1) cannot be proposed as code.
-3. **No live workspace host or browser terminal** reachable: every live case stays `blocked`. The dev
+3. **No live workspace host or browser terminal** reachable: every live case stays `blocked`. Only the
+   fixture story harness (`scripts/story-oracle.mjs`) runs the real wasm workbench in a browser here. The dev
    server builds and serves, but the page needs a Theorem host (`THEOREM_API_URL`); health answers 503
    `theorem_unconfigured`.
 4. **No owner operations** for apps, agents or simulation on the workspace host route; the plugin's
