@@ -1,4 +1,4 @@
-// SOURCING: @tanstack/react-router (a note is /notes/$documentId), the Pages panel's row and heading grammar, the owner's Capacities sidebar captures (the workspace switcher with the hide control on top, a labelled + New beside search, flat rows), the IDE sessions panel's switcher slot and hide-the-sidebar control (organize/sessions-panel), Base UI Toolbar (the panel's tools, with arrow keys between them) and Menu (+ New and the sort menu), ThreadListSearch (the search that springs open, as in the Index and the threads), useNewObject and the class register and prefs (a record of any class from + New), ui/filesystem-item (the file tree's folder row, for the folders and Agent notes), lucide Folder and FolderPlus, @dnd-kit/core (a note dragged onto a folder, with the pointer or the keyboard; already used by the data table), the note library and folders (Theorem Documents v2 and its collections, through note-library.ts and note-folders.ts)
+// SOURCING: @tanstack/react-router (a note is /notes/$documentId), the Pages panel's row and heading grammar, the owner's Capacities sidebar captures (the workspace switcher with the hide control on top, a labelled + New beside search, flat rows), the IDE sessions panel's switcher slot and hide-the-sidebar control (organize/sessions-panel), Base UI Toolbar (the panel's tools, with arrow keys between them) and Menu (+ New and the sort menu), ThreadListSearch (the search that springs open, as in the Index and the threads), useNewObject and the class register and prefs (a record of any class from + New), ui/filesystem-item (the file tree's folder row, for the folders and Agent notes), lucide Folder and FolderPlus, @dnd-kit/core (a note dragged onto a folder, with the pointer or the keyboard; already used by the data table), the note library and folders (Theorem Documents v2 and its collections, through note-library.ts and note-folders.ts), the Markdown export route (notes-index/io) with the vault's path index for Export as Markdown
 import {
   DndContext,
   KeyboardSensor,
@@ -24,6 +24,7 @@ import {
   ChevronRight,
   Folder,
   FolderPlus,
+  Download,
   ListPlus,
   Upload,
 } from 'lucide-react'
@@ -116,6 +117,9 @@ import { BookmarksList, RecentList } from './bookmarks/sidebar-lists'
 import { installProperties } from './properties/install'
 import { useOpenPeriodic } from './daily/use-periodic'
 import { EmptyTrashButton } from './history/confirm-removal'
+import { ExportMarkdownButton, notePath } from './io/export-actions'
+import { useMarkdownExport } from '@/lib/theorem/notes-index/io'
+import { useNotePaths, useNotesVault } from '@/lib/theorem/notes-index/paths'
 import { ImportDialog } from './io/import-dialog'
 import { useNotesWorkspace } from './notes-workspace-state'
 
@@ -157,6 +161,7 @@ export function NotesPanel({ switcher }: { switcher?: ReactNode }) {
   const order = useShell((state) => state.noteOrder)
   const { layout, edit } = useNotesLayout()
   const create = useNewNote()
+  const exporting = useMarkdownExport()
   const openToday = useOpenPeriodic()
   const queryClient = useQueryClient()
   // Markdown files dropped on the notes make a note each.
@@ -209,6 +214,10 @@ export function NotesPanel({ switcher }: { switcher?: ReactNode }) {
           pending={create.isPending}
           onNote={() => newNote()}
           onFolder={() => newFolder(null)}
+          exporting={exporting.isPending}
+          onExport={() =>
+            exporting.mutate({ scope: { all: true }, filename: 'notes.zip' })
+          }
         />
         <div data-notes-search="" className="min-w-0">
           <Toolbar.Input
@@ -244,10 +253,16 @@ export function NotesPanel({ switcher }: { switcher?: ReactNode }) {
           </button>
         )}
       </Toolbar.Root>
-      {(create.error ?? removeFolder.error ?? dropFiles.error) && (
+      {(create.error ??
+        removeFolder.error ??
+        dropFiles.error ??
+        exporting.error) && (
         <p role="alert" className="px-4 pb-2 text-xs text-error-ink">
           {describeError(
-            create.error ?? removeFolder.error ?? dropFiles.error,
+            create.error ??
+              removeFolder.error ??
+              dropFiles.error ??
+              exporting.error,
             'document',
           )}
         </p>
@@ -362,6 +377,8 @@ function SidebarSelection({ order }: { order: NoteOrder }) {
   const library = useNoteLibrary('', 'notes', order)
   const collections = useCollections(registry)
   const marked = useSelection((s) => s.refs.size > 0)
+  const refs = useSelection((s) => s.refs)
+  const paths = useNotePaths(useNotesVault())
   const entries = useMemo(
     () =>
       registry.native.page
@@ -375,6 +392,12 @@ function SidebarSelection({ order }: { order: NoteOrder }) {
         : [],
     [library.data, registry],
   )
+  // The marked notes, each under its Files path so the export keeps its folders.
+  const exported = (library.data ?? [])
+    .filter((note) => refs.has(note.opens))
+    .map(
+      (note) => paths.byDocument.get(note.opens)?.path ?? notePath(note.title),
+    )
   if (!marked) return null
   return (
     <div className="shrink-0 px-2 pb-2">
@@ -383,7 +406,15 @@ function SidebarSelection({ order }: { order: NoteOrder }) {
         classes={registry.workspace}
         collections={collections.collections}
         collectionClass={registry.collection}
-      />
+      >
+        {exported.length > 0 && (
+          <ExportMarkdownButton
+            label="Export"
+            filename="notes.zip"
+            scope={{ paths: exported }}
+          />
+        )}
+      </SelectionBar>
     </div>
   )
 }
@@ -409,10 +440,15 @@ function NewMenu({
   pending,
   onNote,
   onFolder,
+  exporting,
+  onExport,
 }: {
   pending: boolean
   onNote: () => void
   onFolder: () => void
+  exporting: boolean
+  /** Every note, as Markdown files in their folders. */
+  onExport: () => void
 }) {
   const { registry } = useClassRegistry()
   const prefs = useClassPrefs()
@@ -484,6 +520,14 @@ function NewMenu({
               >
                 <Upload aria-hidden="true" className="size-4" />
                 Import
+              </Menu.Item>
+              <Menu.Item
+                className={menuItem}
+                disabled={exporting}
+                onClick={onExport}
+              >
+                <Download aria-hidden="true" className="size-4" />
+                Export as Markdown
               </Menu.Item>
             </ChromeMenuPopup>
           </Menu.Positioner>

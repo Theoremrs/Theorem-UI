@@ -1,4 +1,4 @@
-// SOURCING: bun:test mounting the Notes sidebar in the CRM's router harness (components/crm/test-harness) over the in-memory register fixture (components/crm/fixture), with installFakeTheorem answering the Documents list; the selection store and SelectionBar are np-views'. NP-TYPE-06
+// SOURCING: bun:test mounting the Notes sidebar in the CRM's router harness (components/crm/test-harness) over the in-memory register fixture (components/crm/fixture), with installFakeTheorem answering the Documents list; the selection store and SelectionBar are np-views'. NP-TYPE-06, NP-IO-03
 import {
   afterAll,
   afterEach,
@@ -20,6 +20,10 @@ const page = (
 ).happyDOM
 const realFetch = window.fetch
 let restore = () => {}
+/** The export requests' queries, and the files the page handed the browser. */
+const exported: URLSearchParams[] = []
+const downloads: string[] = []
+const anchorClick = HTMLAnchorElement.prototype.click
 const SIZES = {
   clientWidth: 1024,
   clientHeight: 900,
@@ -39,8 +43,14 @@ beforeAll(() => {
       get: () => value,
     })
   window.ResizeObserver = StillObserver
+  HTMLAnchorElement.prototype.click = function (this: HTMLAnchorElement) {
+    downloads.push(this.download)
+  }
 })
-afterAll(() => page.setURL('about:blank'))
+afterAll(() => {
+  page.setURL('about:blank')
+  HTMLAnchorElement.prototype.click = anchorClick
+})
 
 const summary = (n: number) => ({
   actors: [],
@@ -65,7 +75,13 @@ beforeEach(() => {
     'GET /api/documents/v2/documents': () => ({
       documents: [summary(3), summary(2), summary(1)],
     }),
+    'GET /api/files/v1/exports/markdown': (_, request) => {
+      exported.push(new URL(request.url).searchParams)
+      return new Response(new Blob(['zip']))
+    },
   })
+  exported.length = 0
+  downloads.length = 0
 })
 afterEach(async () => {
   restore()
@@ -106,4 +122,56 @@ test('NP-TYPE-06: Shift-click in the sidebar marks a range and the selection bar
   // With some marked, a plain click unmarks instead of opening.
   await act(async () => (await row(2)).click())
   expect(useSelection.getState().refs.has('doc:2')).toBe(false)
+})
+
+const shiftClick = (element: HTMLElement) =>
+  act(async () =>
+    element.dispatchEvent(
+      new MouseEvent('click', { bubbles: true, shiftKey: true }),
+    ),
+  )
+
+test('NP-IO-03: Export in the selection bar downloads the marked notes as Markdown', async () => {
+  await mountAt('/', () => <NotesPanel />)
+  const row = (n: number) =>
+    waitFor(() =>
+      document.querySelector<HTMLElement>(
+        `[data-notes-nav] [data-note-id="doc:${n}"] button`,
+      ),
+    )
+  await shiftClick(await row(3))
+  await shiftClick(await row(2))
+  const bar = await waitFor(() =>
+    document.querySelector('[role="toolbar"][aria-label="Selection"]'),
+  )
+  const button = await waitFor(() =>
+    [...bar.querySelectorAll('button')].find((b) => b.textContent === 'Export'),
+  )
+  await act(async () => button.click())
+  await waitFor(() => downloads.length > 0)
+  // No vault tree in this fixture, so each note goes under its title.
+  expect(exported[0]!.getAll('paths').sort()).toEqual([
+    'Note 2.md',
+    'Note 3.md',
+  ])
+  expect(exported[0]!.get('scope')).toBeNull()
+  expect(downloads).toEqual(['notes.zip'])
+})
+
+test('NP-IO-03: New, Export as Markdown downloads every note', async () => {
+  await mountAt('/', () => <NotesPanel />)
+  const trigger = await waitFor(() =>
+    document.querySelector<HTMLButtonElement>('[data-new-button]'),
+  )
+  await act(async () => trigger.click())
+  const item = await waitFor(() =>
+    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+      (i) => i.textContent === 'Export as Markdown',
+    ),
+  )
+  await act(async () => item.click())
+  await waitFor(() => downloads.length > 0)
+  expect(exported[0]!.get('scope')).toBe('all')
+  expect(exported[0]!.getAll('paths')).toEqual([])
+  expect(downloads).toEqual(['notes.zip'])
 })

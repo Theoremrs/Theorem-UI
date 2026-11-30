@@ -1,5 +1,6 @@
 // SOURCING: ui/button and ui/input for the bar's controls, the selection store (views/selection) and useBulk (views/bulk) for one batched request and one Undo; the platform <select> through views/controls for the pickers. NP-TYPE-06
 import { useMemo, useState } from 'react'
+import type { ReactNode } from 'react'
 import { Icon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -79,6 +80,7 @@ export function SelectionBar({
   classes,
   collections,
   collectionClass,
+  children,
 }: {
   /** Every object the library knows, for resolving the marked refs. */
   entries: readonly ObjectEntry[]
@@ -86,6 +88,8 @@ export function SelectionBar({
   classes: readonly ObjectClass[]
   collections: readonly CollectionEntry[]
   collectionClass: ObjectClass | undefined
+  /** More actions on the marked objects, after the bar's own. */
+  children?: ReactNode
 }) {
   const refs = useSelection((s) => s.refs)
   const clear = useSelection((s) => s.clear)
@@ -148,6 +152,7 @@ export function SelectionBar({
           {action('collection', 'Add to collection', !collections.length)}
           {action('type', 'Change type', !targets.length)}
           {action('delete', 'Delete', !records.length)}
+          {children}
           <Button
             size="icon-sm"
             variant="ghost"
