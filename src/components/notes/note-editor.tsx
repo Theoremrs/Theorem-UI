@@ -41,6 +41,7 @@ import {
 } from '@/lib/theorem/uploads'
 import { uploadFile } from '@/lib/theorem/imports'
 import { cn } from '@/lib/utils'
+import { navigationPlugins } from './editor-plugins'
 import { useCrepeMarkdown } from './crepe-markdown'
 import { remarkTheoremBlocks, theoremBlockNode } from './kinds/block-syntax'
 import { theoremBlockView } from './kinds/block-view'
@@ -301,6 +302,7 @@ function CrepeEditor({
             }),
           )
           .use($prose(() => askKeymap(host)))
+          .use(navigationPlugins)
       crepeRef.current = crepe
       if (autoFocus)
         crepe.on((listener) =>

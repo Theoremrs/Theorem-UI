@@ -1,6 +1,7 @@
 // SOURCING: dockview-react (the panes: splits, tabs, drag to rearrange, serialization; the shell's dock uses it too), @tanstack/react-router (the focused pane is the route's documentId), OpenNote (each pane's note, set as a page), NoteMenu (a pane's chevron menu), NoteStatus, the workspace's store (notes-workspace-state.ts), the tools registry (notes-tools: Insert, Format, Style, Info, Graph, Explore as a second Dockview group of tabs that follows the focused document, Paper reference 2026-11-28 artboards 02 to 04), useNewNote for a tab row's add button, lib/workspace-role (design amendment 1.2 §1: writing or library, from the focused pane)
-import { useNavigate, useParams } from '@tanstack/react-router'
+import { useLocation, useNavigate, useParams } from '@tanstack/react-router'
 import { DockviewReact } from 'dockview-react'
+import { Pin } from 'lucide-react'
 import type {
   DockviewApi,
   DockviewReadyEvent,
@@ -29,6 +30,15 @@ import {
 } from '@/components/objects/object-panes'
 import { APP_KIND, useNote } from '@/lib/theorem/notes'
 import { setWorkspaceRole } from '@/lib/workspace-role'
+import { useAnchors, useAnchorScroll } from './commands/anchors'
+import { NotesHotkeys } from './commands/notes-hotkeys'
+import { installDefaultNotesCommands } from './commands/defaults'
+import { useFoldMemory } from './commands/pane-view-state'
+import { restoreScroll } from './commands/pane-scroll'
+import { FindBar } from './editor-plugins/find-bar'
+import { installOutlineTool } from './outline/outline-tool'
+import { NoteLinks } from './peek/note-links'
+import { PeekLayer } from './peek/peek-layer'
 import { NoteMenu } from './note-actions'
 import { NoteStatus } from './note-panel'
 import { installDefaultNotesTools } from './notes-tool-defaults'
@@ -47,11 +57,14 @@ import {
   LAYOUT_KEY,
   openInFocus,
   openWithin,
+  saveLayout,
   specOfPane,
   useNotesWorkspace,
 } from './notes-workspace-state'
 
 installDefaultNotesTools()
+installOutlineTool()
+installDefaultNotesCommands()
 
 /** The panes stand apart as cards, a gap of the sheet between them. */
 const theme: DockviewTheme = {
@@ -68,14 +81,6 @@ const readLayout = () => {
       : undefined
   } catch {
     return undefined
-  }
-}
-
-const saveLayout = (api: DockviewApi) => {
-  try {
-    localStorage.setItem(LAYOUT_KEY, JSON.stringify(api.toJSON()))
-  } catch {
-    // A private window or a full store keeps the layout for this visit only.
   }
 }
 
@@ -135,8 +140,21 @@ function NotePane({
   useEffect(() => {
     if (title) api.setTitle(title)
   }, [api, title])
+  // Back and Forward bring a pane back to where it was scrolled to.
+  useEffect(() => {
+    restoreScroll(api.id)
+  }, [api.id])
+  useFoldMemory(api.id)
+  useAnchorScroll(params.documentId, api.id)
   return (
-    <OpenNote documentId={params.documentId} chrome="page" toolsKey={api.id} />
+    <NoteLinks paneId={api.id}>
+      <OpenNote
+        documentId={params.documentId}
+        chrome="page"
+        toolsKey={api.id}
+      />
+      <FindBar paneId={api.id} />
+    </NoteLinks>
   )
 }
 
@@ -148,13 +166,16 @@ function NotePane({
 function NoteTab({
   api,
   params,
-}: IDockviewPanelHeaderProps<{ documentId: string }>) {
+  containerApi,
+}: IDockviewPanelHeaderProps<{ documentId: string; pinned?: boolean }>) {
   const note = useNote(params.documentId).data
   const title = note?.title || 'Note'
+  const pinned = params.pinned === true
   return (
     <div
       data-tab=""
-      className="flex h-full min-w-0 items-center gap-1 ps-3 pe-2.5"
+      data-pinned={pinned || undefined}
+      className="group flex h-full min-w-0 items-center gap-1 ps-3 pe-2.5"
     >
       <span className="max-w-[16rem] min-w-0 truncate">{title}</span>
       {note && (
@@ -164,7 +185,21 @@ function NoteTab({
           onTrashed={() => api.close()}
         />
       )}
-      <TabClose label={`Close ${title}`} onClose={() => api.close()} />
+      <button
+        type="button"
+        aria-label={pinned ? `Unpin ${title}` : `Pin ${title}`}
+        aria-pressed={pinned}
+        onClick={() => {
+          api.updateParameters({ pinned: !pinned })
+          saveLayout(containerApi)
+        }}
+        className={`flex size-4 shrink-0 items-center justify-center rounded-sm text-(--notes-muted) outline-hidden hover:text-(--notes-ink) focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-focus ${pinned ? '' : 'opacity-0 group-hover:opacity-100'}`}
+      >
+        <Pin className="size-3" />
+      </button>
+      {!pinned && (
+        <TabClose label={`Close ${title}`} onClose={() => api.close()} />
+      )}
     </div>
   )
 }
@@ -306,6 +341,7 @@ export function NotesWorkspace({ actions }: { actions?: ReactNode }) {
   const installed = useNotesTools((s) => s.tools)
   const closed = useClosedTools((s) => s.closed)
   const reveal = useClosedTools((s) => s.reveal)
+  const hash = useLocation({ select: (location) => location.hash })
   const routed = useRef(documentId)
   useEffect(() => {
     routed.current = documentId
@@ -340,6 +376,11 @@ export function NotesWorkspace({ actions }: { actions?: ReactNode }) {
   useEffect(() => {
     if (api && documentId) openInFocus(api, documentId)
   }, [api, documentId])
+
+  // `#heading` and `#^block` on the route: scroll to and focus the target once the note shows.
+  useEffect(() => {
+    if (documentId && hash) useAnchors.getState().request(documentId, hash)
+  }, [documentId, hash])
 
   // What was opened while the workspace was still loading (or on a phone,
   // before the window widened) opens once it is here, after the route's note.
@@ -420,6 +461,8 @@ export function NotesWorkspace({ actions }: { actions?: ReactNode }) {
   return (
     <ShellActions.Provider value={actions}>
       <ToolSubjectContext.Provider value={subject}>
+        <NotesHotkeys />
+        <PeekLayer />
         <div
           data-notes-workspace=""
           data-groups={groups > 1 ? 'many' : 'one'}
