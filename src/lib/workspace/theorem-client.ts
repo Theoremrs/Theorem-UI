@@ -94,7 +94,10 @@ function toEntry(entry: Theorem.FilesEntry): WorkspaceEntry {
   }
 }
 
-function toEvent(event: Theorem.FilesEvent): WorkspaceEvent {
+function toEvent(event: Theorem.FilesEvent): WorkspaceEvent | undefined {
+  // A reminder coming due rides the same feed but changes no entry; the
+  // reminders view follows it (notes-index/tasks followReminders).
+  if (event.type === 'reminder.due') return undefined
   const origin: ChangeOrigin =
     event.clientId === ownClientId() ? 'app' : 'external'
   switch (event.type) {
@@ -230,7 +233,10 @@ export function createTheoremWorkspaceClient(
         position = Number(page.position)
         if (page.resync) dispatch({ type: 'resync' })
         else if (page.events.length) {
-          for (const event of page.events) dispatch(toEvent(event))
+          for (const event of page.events) {
+            const change = toEvent(event)
+            if (change) dispatch(change)
+          }
           // Theorem indexes a change before it logs it.
           dispatch({ type: 'indexed' })
         }
