@@ -1,5 +1,12 @@
 // SOURCING: bun:test over the workspace state's own save, switch and restore, a minimal stand-in for dockview's DockviewApi, and installFakeTheorem answering the layouts/workspace route as one revisioned document that two devices share. NP-NAV-05
-import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'bun:test'
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  expect,
+  test,
+} from 'bun:test'
 import { DockviewComponent } from 'dockview-core'
 import type { DockviewApi } from 'dockview-react'
 import { installFakeTheorem } from '@/stories/fake-theorem'
