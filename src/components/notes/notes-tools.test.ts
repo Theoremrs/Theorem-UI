@@ -58,7 +58,7 @@ test('a later install of the same id replaces a tool, and an old uninstall leave
   expect(useNotesTools.getState().tools.get('graph')).toBe(second)
 })
 
-test('the defaults are Insert, Format, Style, Info, Graph and Explore on a page and on an object page; a saved artifact has no page to write in', () => {
+test('the defaults are Insert, Format, Style, Info, Graph, Backlinks, Outgoing and Explore on a page and on an object page; a saved artifact has no page to write in', () => {
   const tools = new Map(DEFAULT_NOTES_TOOLS.map((t) => [t.id, t]))
   expect(toolsFor(tools, page).map((t) => t.label)).toEqual([
     'Insert',
@@ -66,6 +66,8 @@ test('the defaults are Insert, Format, Style, Info, Graph and Explore on a page 
     'Style',
     'Info',
     'Graph',
+    'Backlinks',
+    'Outgoing',
     'Explore',
   ])
   const record: ToolSubject = {
@@ -83,7 +85,7 @@ test('the defaults are Insert, Format, Style, Info, Graph and Explore on a page 
   ])
   expect(
     toolsFor(tools, { ...page, documentKind: APP_KIND }).map((t) => t.label),
-  ).toEqual(['Info', 'Graph', 'Explore'])
+  ).toEqual(['Info', 'Graph', 'Backlinks', 'Outgoing', 'Explore'])
 })
 
 test('Explore bringing a closed tool forward opens it again and asks for it to be shown', () => {
