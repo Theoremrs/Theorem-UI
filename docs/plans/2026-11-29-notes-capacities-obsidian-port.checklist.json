@@ -5,13 +5,15 @@
   "status_values": [
     "not_started",
     "partial",
-    "done"
+    "done",
+    "deferred"
   ],
   "counts": {
     "total": 113,
-    "not_started": 110,
-    "partial": 3,
-    "done": 0
+    "not_started": 62,
+    "partial": 50,
+    "done": 0,
+    "deferred": 1
   },
   "items": [
     {
@@ -20,7 +22,31 @@
       "phase_name": "Backend base",
       "status": "not_started",
       "decisions": [],
-      "check": "On a server built from main, layouts/notes answers 200, the Trash lists a retired note, and the Trash and sections steps of scripts/e2e/notes.mjs pass"
+      "check": "On a server built from main, layouts/notes answers 200, the Trash lists a retired note, and the Trash and sections steps of scripts/e2e/notes.mjs pass",
+      "lanes": [
+        "integration (after NP-BASE-03 Fern regeneration)",
+        "np-backend"
+      ],
+      "parts": {
+        "ui": {
+          "status": "not_started",
+          "lanes": [
+            "integration (after NP-BASE-03 Fern regeneration)"
+          ],
+          "evidence": []
+        },
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "np-backend"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-BASE-02",
@@ -30,7 +56,23 @@
       "decisions": [
         "D9"
       ],
-      "check": "On main, dataModel lists Page, App, Notebook and Collection; the Notes graph pane draws a local graph; sidebar search finds a word that occurs only in a note body"
+      "check": "On main, dataModel lists Page, App, Notebook and Collection; the Notes graph pane draws a local graph; sidebar search finds a word that occurs only in a note body",
+      "lanes": [
+        "np-backend"
+      ],
+      "parts": {
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "np-backend"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-BASE-03",
@@ -38,7 +80,21 @@
       "phase_name": "Backend base",
       "status": "not_started",
       "decisions": [],
-      "check": "No theoremJson call remains under src/lib/theorem for a route that has an SDK method"
+      "check": "No theoremJson call remains under src/lib/theorem for a route that has an SDK method",
+      "lanes": [],
+      "parts": {
+        "integration": {
+          "status": "not_started",
+          "lanes": [
+            "integration"
+          ],
+          "note": "fern generate --runner podman after the backend merges"
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-BASE-04",
@@ -46,7 +102,23 @@
       "phase_name": "Backend base",
       "status": "not_started",
       "decisions": [],
-      "check": "An item body written as a blob through /rest/objects reads back after a server restart"
+      "check": "An item body written as a blob through /rest/objects reads back after a server restart",
+      "lanes": [
+        "np-backend"
+      ],
+      "parts": {
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "np-backend"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-BASE-05",
@@ -56,7 +128,23 @@
       "decisions": [
         "D1"
       ],
-      "check": "A note in two collections and one folder shows both collections in Info and appears exactly once in the Files tree, under its folder"
+      "check": "A note in two collections and one folder shows both collections in Info and appears exactly once in the Files tree, under its folder",
+      "lanes": [
+        "np-backend"
+      ],
+      "parts": {
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "np-backend"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-BASE-06",
@@ -67,7 +155,23 @@
         "D4",
         "D5"
       ],
-      "check": "A property set in a note's YAML shows up as a declared field in dataModel, and a view saved in Notes shows up in dataViews"
+      "check": "A property set in a note's YAML shows up as a declared field in dataModel, and a view saved in Notes shows up in dataViews",
+      "lanes": [
+        "np-backend"
+      ],
+      "parts": {
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "np-backend"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-MODEL-01",
@@ -77,7 +181,31 @@
       "decisions": [
         "D2"
       ],
-      "check": "Type three paragraphs, reload, and drag the third to the top: the snapshot's block ids are unchanged, a #^id link to the moved block still resolves through /api/files/v1/resolve, and editing that block in two tabs merges without either tab turning read-only"
+      "check": "Type three paragraphs, reload, and drag the third to the top: the snapshot's block ids are unchanged, a #^id link to the moved block still resolves through /api/files/v1/resolve, and editing that block in two tabs merges without either tab turning read-only",
+      "lanes": [
+        "ui-blocks",
+        "be-model"
+      ],
+      "parts": {
+        "ui": {
+          "status": "not_started",
+          "lanes": [
+            "ui-blocks"
+          ],
+          "evidence": []
+        },
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "be-model"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-MODEL-02",
@@ -87,15 +215,58 @@
       "decisions": [
         "D3"
       ],
-      "check": "A Person record's body accepts a wikilink, merges a concurrent edit from a second tab, and its link appears in the target's /api/files/v1/backlinks"
+      "check": "A Person record's body accepts a wikilink, merges a concurrent edit from a second tab, and its link appears in the target's /api/files/v1/backlinks",
+      "lanes": [
+        "ui-tasks",
+        "be-model"
+      ],
+      "parts": {
+        "ui": {
+          "status": "not_started",
+          "lanes": [
+            "ui-tasks"
+          ],
+          "evidence": []
+        },
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "be-model"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-MODEL-03",
       "phase": 1,
       "phase_name": "Note model",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
-      "check": "Copy a block link, open it in a new window: that block is scrolled into view and focused"
+      "check": "Copy a block link, open it in a new window: that block is scrolled into view and focused",
+      "lanes": [
+        "np-nav"
+      ],
+      "parts": {
+        "ui": {
+          "status": "partial",
+          "lanes": [
+            "np-nav"
+          ],
+          "evidence": [
+            "np-nav merge 78554f10"
+          ],
+          "missing": "no test that opening an anchored URL scrolls to and focuses the block"
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-NAV-05",
@@ -103,39 +274,157 @@
       "phase_name": "Note model",
       "status": "not_started",
       "decisions": [],
-      "check": "Arrange three panes on one machine, then open another: the same panes and page styles load. Save the arrangement as \"Writing\" and switch back to it"
+      "check": "Arrange three panes on one machine, then open another: the same panes and page styles load. Save the arrangement as \"Writing\" and switch back to it",
+      "lanes": [
+        "ui-props",
+        "np-backend"
+      ],
+      "parts": {
+        "ui": {
+          "status": "not_started",
+          "lanes": [
+            "ui-props"
+          ],
+          "evidence": []
+        },
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "np-backend"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-LINK-01",
       "phase": 2,
       "phase_name": "Links and index",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
-      "check": "Type [[Pro and pick \"Project Alpha\": the saved Markdown holds [[Project Alpha]] unescaped, it renders as a link after reload, and the W02 round trip passes with the new fixture"
+      "check": "Type [[Pro and pick \"Project Alpha\": the saved Markdown holds [[Project Alpha]] unescaped, it renders as a link after reload, and the W02 round trip passes with the new fixture",
+      "lanes": [
+        "np-editor"
+      ],
+      "parts": {
+        "ui": {
+          "status": "done",
+          "lanes": [
+            "np-editor"
+          ],
+          "evidence": [
+            "np-editor merge 13e56b84"
+          ]
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-LINK-02",
       "phase": 2,
       "phase_name": "Links and index",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
-      "check": "With two notes named \"Plan\" in different folders, [[Plan]] shows as ambiguous and offers both, and [[Work/Plan]] opens the right one"
+      "check": "With two notes named \"Plan\" in different folders, [[Plan]] shows as ambiguous and offers both, and [[Work/Plan]] opens the right one",
+      "lanes": [
+        "np-editor"
+      ],
+      "parts": {
+        "ui": {
+          "status": "done",
+          "lanes": [
+            "np-editor"
+          ],
+          "evidence": [
+            "np-editor merge 13e56b84"
+          ]
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-LINK-03",
       "phase": 2,
       "phase_name": "Links and index",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
-      "check": "Note A links [[B]]: B's Backlinks lists A with the line around the link, on a second device, after a reload"
+      "check": "Note A links [[B]]: B's Backlinks lists A with the line around the link, on a second device, after a reload",
+      "lanes": [
+        "np-explore",
+        "np-files"
+      ],
+      "parts": {
+        "ui": {
+          "status": "done",
+          "lanes": [
+            "np-explore"
+          ],
+          "evidence": [
+            "np-explore merge 9d07ca98"
+          ]
+        },
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "np-files"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-LINK-04",
       "phase": 2,
       "phase_name": "Links and index",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
-      "check": "[[Nonexistent]] renders as unresolved; clicking creates \"Nonexistent\", and the link resolves without the source being edited"
+      "check": "[[Nonexistent]] renders as unresolved; clicking creates \"Nonexistent\", and the link resolves without the source being edited",
+      "lanes": [
+        "np-editor",
+        "np-explore",
+        "ui-blocks",
+        "np-files"
+      ],
+      "parts": {
+        "ui": {
+          "status": "partial",
+          "lanes": [
+            "np-editor",
+            "np-explore",
+            "ui-blocks"
+          ],
+          "evidence": [
+            "np-editor merge 13e56b84",
+            "np-explore merge 9d07ca98"
+          ],
+          "missing": "Outgoing list and unresolved rendering done; create-on-click with ui-blocks"
+        },
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "np-files"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-LINK-05",
@@ -145,15 +434,65 @@
       "decisions": [
         "D6"
       ],
-      "check": "With alias \"Bob\" on note \"Robert Smith\", [[Bob]] resolves to it and appears in its backlinks, and the [[ suggestion shows \"Bob → Robert Smith\""
+      "check": "With alias \"Bob\" on note \"Robert Smith\", [[Bob]] resolves to it and appears in its backlinks, and the [[ suggestion shows \"Bob → Robert Smith\"",
+      "lanes": [
+        "ui-props",
+        "np-files"
+      ],
+      "parts": {
+        "ui": {
+          "status": "not_started",
+          "lanes": [
+            "ui-props"
+          ],
+          "evidence": []
+        },
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "np-files"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-LINK-06",
       "phase": 2,
       "phase_name": "Links and index",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
-      "check": "Note C says \"Project Alpha\" in plain text: Alpha's Unlinked mentions lists C, and \"Link\" turns the text into [[Project Alpha]] and moves C to Backlinks"
+      "check": "Note C says \"Project Alpha\" in plain text: Alpha's Unlinked mentions lists C, and \"Link\" turns the text into [[Project Alpha]] and moves C to Backlinks",
+      "lanes": [
+        "np-explore",
+        "np-files"
+      ],
+      "parts": {
+        "ui": {
+          "status": "done",
+          "lanes": [
+            "np-explore"
+          ],
+          "evidence": [
+            "np-explore merge 9d07ca98"
+          ]
+        },
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "np-files"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-LINK-08",
@@ -161,15 +500,49 @@
       "phase_name": "Links and index",
       "status": "not_started",
       "decisions": [],
-      "check": "Rename \"A\" to \"B\": note C's [[A]] reads [[B]] after reload, and C's History shows the rewrite as its own revision"
+      "check": "Rename \"A\" to \"B\": note C's [[A]] reads [[B]] after reload, and C's History shows the rewrite as its own revision",
+      "lanes": [
+        "np-files"
+      ],
+      "parts": {
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "np-files"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-LINK-09",
       "phase": 2,
       "phase_name": "Links and index",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
-      "check": "@Ro lists objects; picking one inserts the same link [[ would; \"Create Rosa as Person\" makes a Person record and links it"
+      "check": "@Ro lists objects; picking one inserts the same link [[ would; \"Create Rosa as Person\" makes a Person record and links it",
+      "lanes": [
+        "np-editor"
+      ],
+      "parts": {
+        "ui": {
+          "status": "done",
+          "lanes": [
+            "np-editor"
+          ],
+          "evidence": [
+            "np-editor merge 13e56b84"
+          ]
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-LINK-10",
@@ -177,23 +550,76 @@
       "phase_name": "Links and index",
       "status": "not_started",
       "decisions": [],
-      "check": "A note with project: \"[[Alpha]]\" appears in Alpha's backlinks under \"project\""
+      "check": "A note with project: \"[[Alpha]]\" appears in Alpha's backlinks under \"project\"",
+      "lanes": [
+        "np-files"
+      ],
+      "parts": {
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "np-files"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-LINK-12",
       "phase": 2,
       "phase_name": "Links and index",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
-      "check": "The global graph shows a wikilink edge and a relation edge labelled with its property; right-clicking a node offers Open, Open beside and Copy reference; \"Tags\" adds tag nodes"
+      "check": "The global graph shows a wikilink edge and a relation edge labelled with its property; right-clicking a node offers Open, Open beside and Copy reference; \"Tags\" adds tag nodes",
+      "lanes": [
+        "np-explore"
+      ],
+      "parts": {
+        "ui": {
+          "status": "partial",
+          "lanes": [
+            "np-explore"
+          ],
+          "evidence": [
+            "np-explore merge 9d07ca98"
+          ],
+          "missing": "edges, toggles and context menu done; cosmos.gl for large graphs and PNG export untested"
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-SYNC-01",
       "phase": 2,
       "phase_name": "Links and index",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
-      "check": "Create a note in tab A: tab B's sidebar, and the backlinks of any note it links to, show it without a reload"
+      "check": "Create a note in tab A: tab B's sidebar, and the backlinks of any note it links to, show it without a reload",
+      "lanes": [
+        "np-explore"
+      ],
+      "parts": {
+        "ui": {
+          "status": "done",
+          "lanes": [
+            "np-explore"
+          ],
+          "evidence": [
+            "np-explore merge 9d07ca98"
+          ]
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-LINK-07",
@@ -201,7 +627,31 @@
       "phase_name": "Blocks and transclusion",
       "status": "not_started",
       "decisions": [],
-      "check": "[[B#Setup]] opens B at \"Setup\"; after the heading is renamed, Outgoing marks the link as broken"
+      "check": "[[B#Setup]] opens B at \"Setup\"; after the heading is renamed, Outgoing marks the link as broken",
+      "lanes": [
+        "ui-blocks",
+        "np-files"
+      ],
+      "parts": {
+        "ui": {
+          "status": "not_started",
+          "lanes": [
+            "ui-blocks"
+          ],
+          "evidence": []
+        },
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "np-files"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-BLOCK-01",
@@ -209,7 +659,23 @@
       "phase_name": "Blocks and transclusion",
       "status": "not_started",
       "decisions": [],
-      "check": "((setup st lists the block, and inserting it writes [[B#^k3x9]]; only that block of B gains ^k3x9"
+      "check": "((setup st lists the block, and inserting it writes [[B#^k3x9]]; only that block of B gains ^k3x9",
+      "lanes": [
+        "ui-blocks"
+      ],
+      "parts": {
+        "ui": {
+          "status": "not_started",
+          "lanes": [
+            "ui-blocks"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-BLOCK-02",
@@ -217,7 +683,31 @@
       "phase_name": "Blocks and transclusion",
       "status": "not_started",
       "decisions": [],
-      "check": "Embed B's \"Setup\" block in A and edit it there: B shows the edit after reload"
+      "check": "Embed B's \"Setup\" block in A and edit it there: B shows the edit after reload",
+      "lanes": [
+        "ui-blocks",
+        "be-model"
+      ],
+      "parts": {
+        "ui": {
+          "status": "not_started",
+          "lanes": [
+            "ui-blocks"
+          ],
+          "evidence": []
+        },
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "be-model"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-BLOCK-03",
@@ -225,7 +715,23 @@
       "phase_name": "Blocks and transclusion",
       "status": "not_started",
       "decisions": [],
-      "check": "Two notes reference a block: the source shows \"2\", and pressing it lists both"
+      "check": "Two notes reference a block: the source shows \"2\", and pressing it lists both",
+      "lanes": [
+        "ui-blocks"
+      ],
+      "parts": {
+        "ui": {
+          "status": "not_started",
+          "lanes": [
+            "ui-blocks"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-BLOCK-04",
@@ -233,7 +739,23 @@
       "phase_name": "Blocks and transclusion",
       "status": "not_started",
       "decisions": [],
-      "check": "Switch a link block from card to embed and reload: it is still an embed. A new link to a class whose default is wide card renders wide"
+      "check": "Switch a link block from card to embed and reload: it is still an embed. A new link to a class whose default is wide card renders wide",
+      "lanes": [
+        "ui-blocks"
+      ],
+      "parts": {
+        "ui": {
+          "status": "not_started",
+          "lanes": [
+            "ui-blocks"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-BLOCK-05",
@@ -241,47 +763,169 @@
       "phase_name": "Blocks and transclusion",
       "status": "not_started",
       "decisions": [],
-      "check": "Select three blocks and choose \"Turn into Page\": the new page holds them, the source holds a link in their place, and both writes land together"
+      "check": "Select three blocks and choose \"Turn into Page\": the new page holds them, the source holds a link in their place, and both writes land together",
+      "lanes": [
+        "ui-blocks",
+        "be-model"
+      ],
+      "parts": {
+        "ui": {
+          "status": "not_started",
+          "lanes": [
+            "ui-blocks"
+          ],
+          "evidence": []
+        },
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "be-model"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-BLOCK-06",
       "phase": 3,
       "phase_name": "Blocks and transclusion",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
-      "check": "A note with two footnotes and a callout round-trips byte for byte, and Info lists the footnotes"
+      "check": "A note with two footnotes and a callout round-trips byte for byte, and Info lists the footnotes",
+      "lanes": [
+        "np-editor"
+      ],
+      "parts": {
+        "ui": {
+          "status": "done",
+          "lanes": [
+            "np-editor"
+          ],
+          "evidence": [
+            "np-editor merge 13e56b84"
+          ]
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-BLOCK-07",
       "phase": 3,
       "phase_name": "Blocks and transclusion",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
-      "check": "A note with H1, H2 and H3 shows the tree; clicking jumps; the pane follows focus to another note"
+      "check": "A note with H1, H2 and H3 shows the tree; clicking jumps; the pane follows focus to another note",
+      "lanes": [
+        "np-nav"
+      ],
+      "parts": {
+        "ui": {
+          "status": "done",
+          "lanes": [
+            "np-nav"
+          ],
+          "evidence": [
+            "np-nav merge 78554f10"
+          ]
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-BLOCK-08",
       "phase": 3,
       "phase_name": "Blocks and transclusion",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
-      "check": "Fold an H2 and reload: it is still folded in that pane"
+      "check": "Fold an H2 and reload: it is still folded in that pane",
+      "lanes": [
+        "np-nav"
+      ],
+      "parts": {
+        "ui": {
+          "status": "done",
+          "lanes": [
+            "np-nav"
+          ],
+          "evidence": [
+            "np-nav merge 78554f10"
+          ]
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-BLOCK-09",
       "phase": 3,
       "phase_name": "Blocks and transclusion",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
-      "check": "Info's word count updates as you type, and the created and edited dates match the server"
+      "check": "Info's word count updates as you type, and the created and edited dates match the server",
+      "lanes": [
+        "np-nav",
+        "np-backend"
+      ],
+      "parts": {
+        "ui": {
+          "status": "done",
+          "lanes": [
+            "np-nav"
+          ],
+          "evidence": [
+            "np-nav merge 78554f10"
+          ]
+        },
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "np-backend"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-BLOCK-10",
       "phase": 3,
       "phase_name": "Blocks and transclusion",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
-      "check": "![[paper.pdf#page=3]] opens at page 3, and resizing an image writes \\|<width>"
+      "check": "![[paper.pdf#page=3]] opens at page 3, and resizing an image writes \\|<width>",
+      "lanes": [
+        "np-editor"
+      ],
+      "parts": {
+        "ui": {
+          "status": "done",
+          "lanes": [
+            "np-editor"
+          ],
+          "evidence": [
+            "np-editor merge 13e56b84"
+          ]
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-LINK-11",
@@ -289,7 +933,31 @@
       "phase_name": "Properties, types, tags",
       "status": "not_started",
       "decisions": [],
-      "check": "Set Project.members to Rosa: Rosa.projects lists the project with no second write, and removing it on either side removes both"
+      "check": "Set Project.members to Rosa: Rosa.projects lists the project with no second write, and removing it on either side removes both",
+      "lanes": [
+        "ui-props",
+        "be-classes"
+      ],
+      "parts": {
+        "ui": {
+          "status": "not_started",
+          "lanes": [
+            "ui-props"
+          ],
+          "evidence": []
+        },
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "be-classes"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-PROP-01",
@@ -299,7 +967,31 @@
       "decisions": [
         "D7"
       ],
-      "check": "Add due: 2026-12-01: the row shows a date picker, changing it rewrites the YAML, and /properties reports the type as date"
+      "check": "Add due: 2026-12-01: the row shows a date picker, changing it rewrites the YAML, and /properties reports the type as date",
+      "lanes": [
+        "ui-props",
+        "be-index"
+      ],
+      "parts": {
+        "ui": {
+          "status": "not_started",
+          "lanes": [
+            "ui-props"
+          ],
+          "evidence": []
+        },
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "be-index"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-PROP-02",
@@ -307,7 +999,23 @@
       "phase_name": "Properties, types, tags",
       "status": "not_started",
       "decisions": [],
-      "check": "Change a property in tab 1 while typing in tab 2: both changes survive"
+      "check": "Change a property in tab 1 while typing in tab 2: both changes survive",
+      "lanes": [
+        "ui-props"
+      ],
+      "parts": {
+        "ui": {
+          "status": "not_started",
+          "lanes": [
+            "ui-props"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-PROP-03",
@@ -315,15 +1023,57 @@
       "phase_name": "Properties, types, tags",
       "status": "not_started",
       "decisions": [],
-      "check": "Rename status to state across 12 notes from a preview; Undo restores all 12"
+      "check": "Rename status to state across 12 notes from a preview; Undo restores all 12",
+      "lanes": [
+        "ui-props",
+        "be-index"
+      ],
+      "parts": {
+        "ui": {
+          "status": "not_started",
+          "lanes": [
+            "ui-props"
+          ],
+          "evidence": []
+        },
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "be-index"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-PROP-04",
       "phase": 4,
       "phase_name": "Properties, types, tags",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
-      "check": "With \"hide when empty\" on a field, empty values disappear from every record of that class"
+      "check": "With \"hide when empty\" on a field, empty values disappear from every record of that class",
+      "lanes": [
+        "np-views"
+      ],
+      "parts": {
+        "ui": {
+          "status": "done",
+          "lanes": [
+            "np-views"
+          ],
+          "evidence": [
+            "np-views merge 99ee19cc"
+          ]
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-TYPE-01",
@@ -331,7 +1081,31 @@
       "phase_name": "Properties, types, tags",
       "status": "not_started",
       "decisions": [],
-      "check": "Change a Page into a Book, mapping \"author\": the id and backlinks stay, and the unmapped values show under Previous fields"
+      "check": "Change a Page into a Book, mapping \"author\": the id and backlinks stay, and the unmapped values show under Previous fields",
+      "lanes": [
+        "ui-props",
+        "be-classes"
+      ],
+      "parts": {
+        "ui": {
+          "status": "not_started",
+          "lanes": [
+            "ui-props"
+          ],
+          "evidence": []
+        },
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "be-classes"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-TYPE-02",
@@ -339,23 +1113,83 @@
       "phase_name": "Properties, types, tags",
       "status": "not_started",
       "decisions": [],
-      "check": "Merge \"Bob\" into \"Robert\": notes that linked Bob now link Robert, and Bob is in the Trash"
+      "check": "Merge \"Bob\" into \"Robert\": notes that linked Bob now link Robert, and Bob is in the Trash",
+      "lanes": [
+        "ui-props",
+        "be-classes"
+      ],
+      "parts": {
+        "ui": {
+          "status": "not_started",
+          "lanes": [
+            "ui-props"
+          ],
+          "evidence": []
+        },
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "be-classes"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-TYPE-03",
       "phase": 4,
       "phase_name": "Properties, types, tags",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
-      "check": "\"Duplicate\" makes \"X copy\" with the same body and properties and a new id, and links to X are untouched"
+      "check": "\"Duplicate\" makes \"X copy\" with the same body and properties and a new id, and links to X are untouched",
+      "lanes": [
+        "np-views"
+      ],
+      "parts": {
+        "ui": {
+          "status": "done",
+          "lanes": [
+            "np-views"
+          ],
+          "evidence": [
+            "np-views merge 99ee19cc"
+          ]
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-TYPE-04",
       "phase": 4,
       "phase_name": "Properties, types, tags",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
-      "check": "Pin a view to Book: opening Book shows All and that tab"
+      "check": "Pin a view to Book: opening Book shows All and that tab",
+      "lanes": [
+        "np-views"
+      ],
+      "parts": {
+        "ui": {
+          "status": "done",
+          "lanes": [
+            "np-views"
+          ],
+          "evidence": [
+            "np-views merge 99ee19cc"
+          ]
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-TYPE-05",
@@ -365,23 +1199,89 @@
       "decisions": [
         "D19"
       ],
-      "check": "Each layout the owner accepted renders a seeded record of that class in light and dark"
+      "check": "Each layout the owner accepted renders a seeded record of that class in light and dark",
+      "lanes": [
+        "owner-render"
+      ],
+      "parts": {
+        "ui": {
+          "status": "not_started",
+          "lanes": [
+            "owner-render"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-TYPE-06",
       "phase": 4,
       "phase_name": "Properties, types, tags",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
-      "check": "Select five records and add tag \"q4\": all five show it, and one Undo removes it from all five"
+      "check": "Select five records and add tag \"q4\": all five show it, and one Undo removes it from all five",
+      "lanes": [
+        "np-views",
+        "ui-props",
+        "ui-queries"
+      ],
+      "parts": {
+        "ui": {
+          "status": "partial",
+          "lanes": [
+            "np-views",
+            "ui-props",
+            "ui-queries"
+          ],
+          "evidence": [
+            "np-views merge 99ee19cc"
+          ],
+          "missing": "add tag, add to collection and change type untested; sidebar multi-select not wired (ui-queries, ui-props)"
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-TAG-01",
       "phase": 4,
       "phase_name": "Properties, types, tags",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
-      "check": "Type #research/ml: the Markdown keeps it, and tag:#research finds the note through the nested tag"
+      "check": "Type #research/ml: the Markdown keeps it, and tag:#research finds the note through the nested tag",
+      "lanes": [
+        "np-editor",
+        "be-classes (tags system field on every class)"
+      ],
+      "parts": {
+        "ui": {
+          "status": "partial",
+          "lanes": [
+            "np-editor"
+          ],
+          "evidence": [
+            "np-editor merge 13e56b84"
+          ],
+          "missing": "editor tag syntax and # suggestions done; tags system field on every class not started"
+        },
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "be-classes (tags system field on every class)"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-TAG-02",
@@ -391,7 +1291,23 @@
       "decisions": [
         "D8"
       ],
-      "check": "Open #research: it lists the notes and the tagged blocks with context, and its body accepts text"
+      "check": "Open #research: it lists the notes and the tagged blocks with context, and its body accepts text",
+      "lanes": [
+        "ui-props"
+      ],
+      "parts": {
+        "ui": {
+          "status": "not_started",
+          "lanes": [
+            "ui-props"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-TAG-03",
@@ -399,23 +1315,83 @@
       "phase_name": "Properties, types, tags",
       "status": "not_started",
       "decisions": [],
-      "check": "Renaming #ml to #machine-learning rewrites all 20 notes; merging #ai into #ml unions them; deleting a tag strips it"
+      "check": "Renaming #ml to #machine-learning rewrites all 20 notes; merging #ai into #ml unions them; deleting a tag strips it",
+      "lanes": [
+        "ui-props",
+        "be-index"
+      ],
+      "parts": {
+        "ui": {
+          "status": "not_started",
+          "lanes": [
+            "ui-props"
+          ],
+          "evidence": []
+        },
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "be-index"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-QUERY-01",
       "phase": 5,
       "phase_name": "Queries and views",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
-      "check": "Filter Books to rating ≥ 4 and status \"reading\": only those rows show, and the filter is saved with the view"
+      "check": "Filter Books to rating ≥ 4 and status \"reading\": only those rows show, and the filter is saved with the view",
+      "lanes": [
+        "np-views"
+      ],
+      "parts": {
+        "ui": {
+          "status": "done",
+          "lanes": [
+            "np-views"
+          ],
+          "evidence": [
+            "np-views merge 99ee19cc"
+          ]
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-QUERY-02",
       "phase": 5,
       "phase_name": "Queries and views",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
-      "check": "Group Meetings by week, then add one inside \"this week\": it gets a date in this week"
+      "check": "Group Meetings by week, then add one inside \"this week\": it gets a date in this week",
+      "lanes": [
+        "np-views"
+      ],
+      "parts": {
+        "ui": {
+          "status": "done",
+          "lanes": [
+            "np-views"
+          ],
+          "evidence": [
+            "np-views merge 99ee19cc"
+          ]
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-QUERY-03",
@@ -425,7 +1401,31 @@
       "decisions": [
         "D5"
       ],
-      "check": "Save \"Reading now\" and embed it in a note: marking a book done drops it from the embed without a reload"
+      "check": "Save \"Reading now\" and embed it in a note: marking a book done drops it from the embed without a reload",
+      "lanes": [
+        "ui-queries",
+        "be-classes"
+      ],
+      "parts": {
+        "ui": {
+          "status": "not_started",
+          "lanes": [
+            "ui-queries"
+          ],
+          "evidence": []
+        },
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "be-classes"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-QUERY-04",
@@ -433,7 +1433,31 @@
       "phase_name": "Queries and views",
       "status": "not_started",
       "decisions": [],
-      "check": "\"Tagged #idea, any type\" returns a Page, a Book and a tagged block"
+      "check": "\"Tagged #idea, any type\" returns a Page, a Book and a tagged block",
+      "lanes": [
+        "ui-queries",
+        "be-classes"
+      ],
+      "parts": {
+        "ui": {
+          "status": "not_started",
+          "lanes": [
+            "ui-queries"
+          ],
+          "evidence": []
+        },
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "be-classes"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-QUERY-05",
@@ -441,7 +1465,31 @@
       "phase_name": "Queries and views",
       "status": "not_started",
       "decisions": [],
-      "check": "\"Notes linking to Project Alpha\" returns exactly Alpha's backlinks"
+      "check": "\"Notes linking to Project Alpha\" returns exactly Alpha's backlinks",
+      "lanes": [
+        "ui-queries",
+        "be-classes"
+      ],
+      "parts": {
+        "ui": {
+          "status": "not_started",
+          "lanes": [
+            "ui-queries"
+          ],
+          "evidence": []
+        },
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "be-classes"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-QUERY-06",
@@ -449,15 +1497,57 @@
       "phase_name": "Queries and views",
       "status": "not_started",
       "decisions": [],
-      "check": "A Project template embeds \"Tasks where context is this\": each new project shows only its own tasks"
+      "check": "A Project template embeds \"Tasks where context is this\": each new project shows only its own tasks",
+      "lanes": [
+        "ui-queries",
+        "be-classes"
+      ],
+      "parts": {
+        "ui": {
+          "status": "not_started",
+          "lanes": [
+            "ui-queries"
+          ],
+          "evidence": []
+        },
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "be-classes"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-QUERY-07",
       "phase": 5,
       "phase_name": "Queries and views",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
-      "check": "With a pinned test clock, \"Edited in the last 7 days\" changes membership as the clock moves"
+      "check": "With a pinned test clock, \"Edited in the last 7 days\" changes membership as the clock moves",
+      "lanes": [
+        "np-views"
+      ],
+      "parts": {
+        "ui": {
+          "status": "done",
+          "lanes": [
+            "np-views"
+          ],
+          "evidence": [
+            "np-views merge 99ee19cc"
+          ]
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-QUERY-08",
@@ -467,23 +1557,86 @@
       "decisions": [
         "D18"
       ],
-      "check": "The footer sums \"pages\", and a formula column pages / 30 updates when \"pages\" changes"
+      "check": "The footer sums \"pages\", and a formula column pages / 30 updates when \"pages\" changes",
+      "lanes": [
+        "ui-queries",
+        "be-classes"
+      ],
+      "parts": {
+        "ui": {
+          "status": "not_started",
+          "lanes": [
+            "ui-queries"
+          ],
+          "evidence": []
+        },
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "be-classes"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-QUERY-09",
       "phase": 5,
       "phase_name": "Queries and views",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
-      "check": "Switch a view to Calendar on \"due\" and drag an item to another day: its date changes"
+      "check": "Switch a view to Calendar on \"due\" and drag an item to another day: its date changes",
+      "lanes": [
+        "np-views",
+        "ui-queries"
+      ],
+      "parts": {
+        "ui": {
+          "status": "partial",
+          "lanes": [
+            "np-views",
+            "ui-queries"
+          ],
+          "evidence": [
+            "np-views merge 99ee19cc"
+          ],
+          "missing": "manual order is unit-tested only; pointer drag untested (ui-queries)"
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-QUERY-10",
       "phase": 5,
       "phase_name": "Queries and views",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
-      "check": "New in \"status = Reading\" creates a Book whose status is Reading"
+      "check": "New in \"status = Reading\" creates a Book whose status is Reading",
+      "lanes": [
+        "np-views"
+      ],
+      "parts": {
+        "ui": {
+          "status": "done",
+          "lanes": [
+            "np-views"
+          ],
+          "evidence": [
+            "np-views merge 99ee19cc"
+          ]
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-QUERY-11",
@@ -491,7 +1644,23 @@
       "phase_name": "Queries and views",
       "status": "not_started",
       "decisions": [],
-      "check": "\"Books I rated 5 this year\" produces a saved view whose filters can be read and edited"
+      "check": "\"Books I rated 5 this year\" produces a saved view whose filters can be read and edited",
+      "lanes": [
+        "ui-queries"
+      ],
+      "parts": {
+        "ui": {
+          "status": "not_started",
+          "lanes": [
+            "ui-queries"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-SEARCH-01",
@@ -499,7 +1668,23 @@
       "phase_name": "Search and navigation",
       "status": "not_started",
       "decisions": [],
-      "check": "On a tenant with 10,000 notes, a body search returns block hits, and the server log shows an incremental update, not a rebuild per query"
+      "check": "On a tenant with 10,000 notes, a body search returns block hits, and the server log shows an incremental update, not a rebuild per query",
+      "lanes": [
+        "be-index"
+      ],
+      "parts": {
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "be-index"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-SEARCH-02",
@@ -507,23 +1692,83 @@
       "phase_name": "Search and navigation",
       "status": "not_started",
       "decisions": [],
-      "check": "[status:reading] tag:#book \"chapter 3\" returns the fixture's expected set, and each operator has an acceptance test in theorem-files"
+      "check": "[status:reading] tag:#book \"chapter 3\" returns the fixture's expected set, and each operator has an acceptance test in theorem-files",
+      "lanes": [
+        "ui-media",
+        "be-index"
+      ],
+      "parts": {
+        "ui": {
+          "status": "not_started",
+          "lanes": [
+            "ui-media"
+          ],
+          "evidence": []
+        },
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "be-index"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-SEARCH-03",
       "phase": 6,
       "phase_name": "Search and navigation",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
-      "check": "Cmd+K, type \"alph\", Enter: Project Alpha opens. Mod+Enter opens it beside. An unknown name offers Create"
+      "check": "Cmd+K, type \"alph\", Enter: Project Alpha opens. Mod+Enter opens it beside. An unknown name offers Create",
+      "lanes": [
+        "np-nav"
+      ],
+      "parts": {
+        "ui": {
+          "status": "done",
+          "lanes": [
+            "np-nav"
+          ],
+          "evidence": [
+            "np-nav merge 78554f10"
+          ]
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-SEARCH-04",
       "phase": 6,
       "phase_name": "Search and navigation",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
-      "check": "Mod+F highlights matches, and Replace all writes one revision"
+      "check": "Mod+F highlights matches, and Replace all writes one revision",
+      "lanes": [
+        "np-nav"
+      ],
+      "parts": {
+        "ui": {
+          "status": "done",
+          "lanes": [
+            "np-nav"
+          ],
+          "evidence": [
+            "np-nav merge 78554f10"
+          ]
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-SEARCH-05",
@@ -531,41 +1776,137 @@
       "phase_name": "Search and navigation",
       "status": "not_started",
       "decisions": [],
-      "check": "A word that appears only on page 4 of a PDF finds the PDF and opens it at page 4"
+      "check": "A word that appears only on page 4 of a PDF finds the PDF and opens it at page 4",
+      "lanes": [
+        "ui-media",
+        "be-index"
+      ],
+      "parts": {
+        "ui": {
+          "status": "not_started",
+          "lanes": [
+            "ui-media"
+          ],
+          "evidence": []
+        },
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "be-index"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-NAV-01",
       "phase": 6,
       "phase_name": "Search and navigation",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
-      "check": "Each modifier opens the note in its stated place (a unit test on the mapping plus an e2e step)"
+      "check": "Each modifier opens the note in its stated place (a unit test on the mapping plus an e2e step)",
+      "lanes": [
+        "np-nav"
+      ],
+      "parts": {
+        "ui": {
+          "status": "done",
+          "lanes": [
+            "np-nav"
+          ],
+          "evidence": [
+            "np-nav merge 78554f10"
+          ]
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-NAV-02",
       "phase": 6,
       "phase_name": "Search and navigation",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
-      "check": "Follow two links and go back twice: you land on the first note at its scroll position"
+      "check": "Follow two links and go back twice: you land on the first note at its scroll position",
+      "lanes": [
+        "np-nav"
+      ],
+      "parts": {
+        "ui": {
+          "status": "done",
+          "lanes": [
+            "np-nav"
+          ],
+          "evidence": [
+            "np-nav merge 78554f10"
+          ]
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-NAV-03",
       "phase": 6,
       "phase_name": "Search and navigation",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [
         "D10"
       ],
-      "check": "Hover a link: the peek card shows the target's first blocks. Press it: the note opens in a modal and can be edited; Esc returns focus to the link. Turning hover peek off in settings stops the card"
+      "check": "Hover a link: the peek card shows the target's first blocks. Press it: the note opens in a modal and can be edited; Esc returns focus to the link. Turning hover peek off in settings stops the card",
+      "lanes": [
+        "np-nav"
+      ],
+      "parts": {
+        "ui": {
+          "status": "done",
+          "lanes": [
+            "np-nav"
+          ],
+          "evidence": [
+            "np-nav merge 78554f10"
+          ]
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-NAV-04",
       "phase": 6,
       "phase_name": "Search and navigation",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
-      "check": "Pin a tab and click a link in it: a new tab opens, and the pinned tab keeps its note"
+      "check": "Pin a tab and click a link in it: a new tab opens, and the pinned tab keeps its note",
+      "lanes": [
+        "np-nav"
+      ],
+      "parts": {
+        "ui": {
+          "status": "done",
+          "lanes": [
+            "np-nav"
+          ],
+          "evidence": [
+            "np-nav merge 78554f10"
+          ]
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-NAV-06",
@@ -573,7 +1914,23 @@
       "phase_name": "Search and navigation",
       "status": "not_started",
       "decisions": [],
-      "check": "Recent shows the last ten items opened on any device, and a bookmarked heading opens at that heading"
+      "check": "Recent shows the last ten items opened on any device, and a bookmarked heading opens at that heading",
+      "lanes": [
+        "ui-props"
+      ],
+      "parts": {
+        "ui": {
+          "status": "not_started",
+          "lanes": [
+            "ui-props"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-NAV-07",
@@ -581,63 +1938,231 @@
       "phase_name": "Search and navigation",
       "status": "partial",
       "decisions": [],
-      "check": "Moving focus between two notes updates Outline, Backlinks and Graph"
+      "check": "Moving focus between two notes updates Outline, Backlinks and Graph",
+      "lanes": [
+        "np-explore"
+      ],
+      "parts": {
+        "ui": {
+          "status": "done",
+          "lanes": [
+            "np-explore"
+          ],
+          "evidence": [
+            "np-explore merge 9d07ca98"
+          ]
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-NAV-08",
       "phase": 6,
       "phase_name": "Search and navigation",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
-      "check": "Every Notes command appears in the palette with its shortcut, and \"New note\" rebound to Mod+Shift+N still works after a reload"
+      "check": "Every Notes command appears in the palette with its shortcut, and \"New note\" rebound to Mod+Shift+N still works after a reload",
+      "lanes": [
+        "np-nav"
+      ],
+      "parts": {
+        "ui": {
+          "status": "done",
+          "lanes": [
+            "np-nav"
+          ],
+          "evidence": [
+            "np-nav merge 78554f10"
+          ]
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-NAV-09",
       "phase": 6,
       "phase_name": "Search and navigation",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
-      "check": "Press the capture shortcut in another mode, type, press Enter: the text is the last block of today's note"
+      "check": "Press the capture shortcut in another mode, type, press Enter: the text is the last block of today's note",
+      "lanes": [
+        "np-daily"
+      ],
+      "parts": {
+        "ui": {
+          "status": "done",
+          "lanes": [
+            "np-daily"
+          ],
+          "evidence": [
+            "np-daily merge 3df3cd23, 05e47ac5"
+          ]
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-DAILY-01",
       "phase": 7,
       "phase_name": "Daily notes and templates",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
-      "check": "Open Today on two devices at once: one note exists for the date, and opening it again opens that note"
+      "check": "Open Today on two devices at once: one note exists for the date, and opening it again opens that note",
+      "lanes": [
+        "np-daily",
+        "np-files"
+      ],
+      "parts": {
+        "ui": {
+          "status": "done",
+          "lanes": [
+            "np-daily"
+          ],
+          "evidence": [
+            "np-daily merge 3df3cd23, 05e47ac5"
+          ]
+        },
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "np-files"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-DAILY-02",
       "phase": 7,
       "phase_name": "Daily notes and templates",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
-      "check": "Days with notes are marked, and clicking 2026-11-12 opens that day's note, creating it if needed"
+      "check": "Days with notes are marked, and clicking 2026-11-12 opens that day's note, creating it if needed",
+      "lanes": [
+        "np-daily"
+      ],
+      "parts": {
+        "ui": {
+          "status": "done",
+          "lanes": [
+            "np-daily"
+          ],
+          "evidence": [
+            "np-daily merge 3df3cd23, 05e47ac5"
+          ]
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-DAILY-03",
       "phase": 7,
       "phase_name": "Daily notes and templates",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
-      "check": "Write \"@next friday\": that day's view lists the note under References"
+      "check": "Write \"@next friday\": that day's view lists the note under References",
+      "lanes": [
+        "np-editor",
+        "be-index (date-property values indexed against the day)"
+      ],
+      "parts": {
+        "ui": {
+          "status": "done",
+          "lanes": [
+            "np-editor"
+          ],
+          "evidence": [
+            "np-editor merge 13e56b84"
+          ]
+        },
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "be-index (date-property values indexed against the day)"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-DAILY-04",
       "phase": 7,
       "phase_name": "Daily notes and templates",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
-      "check": "\"in 3 days at 5pm\" gives the right ISO date and time in the person's time zone"
+      "check": "\"in 3 days at 5pm\" gives the right ISO date and time in the person's time zone",
+      "lanes": [
+        "np-editor"
+      ],
+      "parts": {
+        "ui": {
+          "status": "done",
+          "lanes": [
+            "np-editor"
+          ],
+          "evidence": [
+            "np-editor merge 13e56b84"
+          ]
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-DAILY-05",
       "phase": 7,
       "phase_name": "Daily notes and templates",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
-      "check": "From 2026-11-29, Previous opens 2026-11-28, and pressing \"Week\" twice gives one Week note"
+      "check": "From 2026-11-29, Previous opens 2026-11-28, and pressing \"Week\" twice gives one Week note",
+      "lanes": [
+        "np-daily",
+        "np-files"
+      ],
+      "parts": {
+        "ui": {
+          "status": "done",
+          "lanes": [
+            "np-daily"
+          ],
+          "evidence": [
+            "np-daily merge 3df3cd23, 05e47ac5"
+          ]
+        },
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "np-files"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-TMPL-01",
@@ -645,7 +2170,31 @@
       "phase_name": "Daily notes and templates",
       "status": "not_started",
       "decisions": [],
-      "check": "Make a default \"Meeting\" template: a new Meeting starts with its blocks and properties, and editing the template later changes no existing meeting"
+      "check": "Make a default \"Meeting\" template: a new Meeting starts with its blocks and properties, and editing the template later changes no existing meeting",
+      "lanes": [
+        "ui-tasks",
+        "be-classes"
+      ],
+      "parts": {
+        "ui": {
+          "status": "not_started",
+          "lanes": [
+            "ui-tasks"
+          ],
+          "evidence": []
+        },
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "be-classes"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-TMPL-02",
@@ -653,7 +2202,23 @@
       "phase_name": "Daily notes and templates",
       "status": "not_started",
       "decisions": [],
-      "check": "A daily template titled {{date:YYYY-MM-DD}} gives \"2026-11-29\", and a date property set to {{date}} gets today"
+      "check": "A daily template titled {{date:YYYY-MM-DD}} gives \"2026-11-29\", and a date property set to {{date}} gets today",
+      "lanes": [
+        "np-files"
+      ],
+      "parts": {
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "np-files"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-TMPL-03",
@@ -661,7 +2226,23 @@
       "phase_name": "Daily notes and templates",
       "status": "not_started",
       "decisions": [],
-      "check": "\"Save as template\" on a Project adds a template under Project"
+      "check": "\"Save as template\" on a Project adds a template under Project",
+      "lanes": [
+        "ui-tasks"
+      ],
+      "parts": {
+        "ui": {
+          "status": "not_started",
+          "lanes": [
+            "ui-tasks"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-TASK-01",
@@ -669,7 +2250,31 @@
       "phase_name": "Tasks",
       "status": "not_started",
       "decisions": [],
-      "check": "- [ ] call Rosa appears in \"Open tasks\", and ticking it there updates the note"
+      "check": "- [ ] call Rosa appears in \"Open tasks\", and ticking it there updates the note",
+      "lanes": [
+        "ui-tasks",
+        "np-files"
+      ],
+      "parts": {
+        "ui": {
+          "status": "not_started",
+          "lanes": [
+            "ui-tasks"
+          ],
+          "evidence": []
+        },
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "np-files"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-TASK-02",
@@ -679,7 +2284,31 @@
       "decisions": [
         "D11"
       ],
-      "check": "Convert a to-do: a Task record exists, the note shows it as a live task, and its context object's Tasks tab lists it"
+      "check": "Convert a to-do: a Task record exists, the note shows it as a live task, and its context object's Tasks tab lists it",
+      "lanes": [
+        "ui-tasks",
+        "be-classes"
+      ],
+      "parts": {
+        "ui": {
+          "status": "not_started",
+          "lanes": [
+            "ui-tasks"
+          ],
+          "evidence": []
+        },
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "be-classes"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-TASK-03",
@@ -687,7 +2316,31 @@
       "phase_name": "Tasks",
       "status": "not_started",
       "decisions": [],
-      "check": "An undated task with no status is in Inbox; an overdue task is in Today; a task done today stays in Today until tomorrow"
+      "check": "An undated task with no status is in Inbox; an overdue task is in Today; a task done today stays in Today until tomorrow",
+      "lanes": [
+        "ui-tasks",
+        "be-classes"
+      ],
+      "parts": {
+        "ui": {
+          "status": "not_started",
+          "lanes": [
+            "ui-tasks"
+          ],
+          "evidence": []
+        },
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "be-classes"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-TASK-04",
@@ -695,7 +2348,23 @@
       "phase_name": "Tasks",
       "status": "not_started",
       "decisions": [],
-      "check": "A task dated today shows in today's note"
+      "check": "A task dated today shows in today's note",
+      "lanes": [
+        "ui-tasks"
+      ],
+      "parts": {
+        "ui": {
+          "status": "not_started",
+          "lanes": [
+            "ui-tasks"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-TASK-05",
@@ -703,7 +2372,31 @@
       "phase_name": "Tasks",
       "status": "not_started",
       "decisions": [],
-      "check": "Complete a weekly task on Monday: it moves to next Monday, and the log shows one completed occurrence"
+      "check": "Complete a weekly task on Monday: it moves to next Monday, and the log shows one completed occurrence",
+      "lanes": [
+        "ui-tasks",
+        "be-classes"
+      ],
+      "parts": {
+        "ui": {
+          "status": "not_started",
+          "lanes": [
+            "ui-tasks"
+          ],
+          "evidence": []
+        },
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "be-classes"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-TASK-06",
@@ -713,7 +2406,31 @@
       "decisions": [
         "D12"
       ],
-      "check": "A reminder set one minute ahead arrives on the chosen channel, and completing the task first cancels it"
+      "check": "A reminder set one minute ahead arrives on the chosen channel, and completing the task first cancels it",
+      "lanes": [
+        "ui-tasks",
+        "be-classes"
+      ],
+      "parts": {
+        "ui": {
+          "status": "not_started",
+          "lanes": [
+            "ui-tasks"
+          ],
+          "evidence": []
+        },
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "be-classes"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-MEDIA-01",
@@ -721,7 +2438,31 @@
       "phase_name": "Media and highlights",
       "status": "not_started",
       "decisions": [],
-      "check": "Drop a PDF into two notes: one PDF object lists both in its backlinks, and its body takes notes"
+      "check": "Drop a PDF into two notes: one PDF object lists both in its backlinks, and its body takes notes",
+      "lanes": [
+        "ui-media",
+        "be-classes"
+      ],
+      "parts": {
+        "ui": {
+          "status": "not_started",
+          "lanes": [
+            "ui-media"
+          ],
+          "evidence": []
+        },
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "be-classes"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-MEDIA-02",
@@ -729,7 +2470,23 @@
       "phase_name": "Media and highlights",
       "status": "not_started",
       "decisions": [],
-      "check": "Highlight a sentence on page 2: a highlight block appears; pressing it jumps to page 2; deleting the block removes the highlight"
+      "check": "Highlight a sentence on page 2: a highlight block appears; pressing it jumps to page 2; deleting the block removes the highlight",
+      "lanes": [
+        "ui-media"
+      ],
+      "parts": {
+        "ui": {
+          "status": "not_started",
+          "lanes": [
+            "ui-media"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-MEDIA-03",
@@ -737,7 +2494,31 @@
       "phase_name": "Media and highlights",
       "status": "not_started",
       "decisions": [],
-      "check": "Paste a URL and choose Weblink: an object with a title, description and image appears, and its reader tab shows the article"
+      "check": "Paste a URL and choose Weblink: an object with a title, description and image appears, and its reader tab shows the article",
+      "lanes": [
+        "ui-media",
+        "be-classes"
+      ],
+      "parts": {
+        "ui": {
+          "status": "not_started",
+          "lanes": [
+            "ui-media"
+          ],
+          "evidence": []
+        },
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "be-classes"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-MEDIA-04",
@@ -745,7 +2526,23 @@
       "phase_name": "Media and highlights",
       "status": "not_started",
       "decisions": [],
-      "check": "A highlight in the reader appears as a highlight block in the weblink's body"
+      "check": "A highlight in the reader appears as a highlight block in the weblink's body",
+      "lanes": [
+        "ui-media"
+      ],
+      "parts": {
+        "ui": {
+          "status": "not_started",
+          "lanes": [
+            "ui-media"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-MEDIA-05",
@@ -753,7 +2550,31 @@
       "phase_name": "Media and highlights",
       "status": "not_started",
       "decisions": [],
-      "check": "Record 20 seconds: the Audio object plays back, and a transcript appears in its body"
+      "check": "Record 20 seconds: the Audio object plays back, and a transcript appears in its body",
+      "lanes": [
+        "ui-media",
+        "be-classes"
+      ],
+      "parts": {
+        "ui": {
+          "status": "not_started",
+          "lanes": [
+            "ui-media"
+          ],
+          "evidence": []
+        },
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "be-classes"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-CANVAS-01",
@@ -761,7 +2582,31 @@
       "phase_name": "Canvas",
       "status": "not_started",
       "decisions": [],
-      "check": "Move one card while the agent moves another: both moves survive, and when both move the same card, the person's move wins over the agent's newer one"
+      "check": "Move one card while the agent moves another: both moves survive, and when both move the same card, the person's move wins over the agent's newer one",
+      "lanes": [
+        "ui-canvas",
+        "np-canvas"
+      ],
+      "parts": {
+        "ui": {
+          "status": "not_started",
+          "lanes": [
+            "ui-canvas"
+          ],
+          "evidence": []
+        },
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "np-canvas"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-CANVAS-02",
@@ -769,7 +2614,23 @@
       "phase_name": "Canvas",
       "status": "not_started",
       "decisions": [],
-      "check": "Edit a note's card on the board: the note shows the edit"
+      "check": "Edit a note's card on the board: the note shows the edit",
+      "lanes": [
+        "ui-blocks"
+      ],
+      "parts": {
+        "ui": {
+          "status": "not_started",
+          "lanes": [
+            "ui-blocks"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-CANVAS-03",
@@ -777,7 +2638,31 @@
       "phase_name": "Canvas",
       "status": "not_started",
       "decisions": [],
-      "check": "Connect two cards with a labelled red arrow and reload: it is still there, and the JSON Canvas export carries its sides, ends, colour and label"
+      "check": "Connect two cards with a labelled red arrow and reload: it is still there, and the JSON Canvas export carries its sides, ends, colour and label",
+      "lanes": [
+        "ui-canvas",
+        "np-canvas"
+      ],
+      "parts": {
+        "ui": {
+          "status": "not_started",
+          "lanes": [
+            "ui-canvas"
+          ],
+          "evidence": []
+        },
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "np-canvas"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-CANVAS-04",
@@ -785,7 +2670,31 @@
       "phase_name": "Canvas",
       "status": "not_started",
       "decisions": [],
-      "check": "Dragging a frame moves its cards, and the outline lists the frames"
+      "check": "Dragging a frame moves its cards, and the outline lists the frames",
+      "lanes": [
+        "ui-canvas",
+        "np-canvas"
+      ],
+      "parts": {
+        "ui": {
+          "status": "not_started",
+          "lanes": [
+            "ui-canvas"
+          ],
+          "evidence": []
+        },
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "np-canvas"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-CANVAS-05",
@@ -793,93 +2702,322 @@
       "phase_name": "Canvas",
       "status": "not_started",
       "decisions": [],
-      "check": "Import an Obsidian .canvas and export it again: node order, ids and unknown keys come back unchanged, apart from normalisation"
+      "check": "Import an Obsidian .canvas and export it again: node order, ids and unknown keys come back unchanged, apart from normalisation",
+      "lanes": [
+        "ui-canvas",
+        "np-canvas"
+      ],
+      "parts": {
+        "ui": {
+          "status": "not_started",
+          "lanes": [
+            "ui-canvas"
+          ],
+          "evidence": []
+        },
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "np-canvas"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-CANVAS-06",
       "phase": 10,
       "phase_name": "Canvas",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [
         "D17"
       ],
-      "check": "A note with three H2 sections presents as three slides; the arrow keys move between them; Esc returns to the same section. With the editing setting on, an edit made on a slide shows in the note"
+      "check": "A note with three H2 sections presents as three slides; the arrow keys move between them; Esc returns to the same section. With the editing setting on, an edit made on a slide shows in the note",
+      "lanes": [
+        "np-daily"
+      ],
+      "parts": {
+        "ui": {
+          "status": "done",
+          "lanes": [
+            "np-daily"
+          ],
+          "evidence": [
+            "np-daily merge 3df3cd23, 05e47ac5"
+          ]
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-IO-01",
       "phase": 11,
       "phase_name": "Import, export, history",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
-      "check": "Import a fixture vault (50 notes with aliases, embeds, one canvas and one base): every link that resolved in Obsidian resolves, and Undo retires everything imported"
+      "check": "Import a fixture vault (50 notes with aliases, embeds, one canvas and one base): every link that resolved in Obsidian resolves, and Undo retires everything imported",
+      "lanes": [
+        "np-io",
+        "be-index"
+      ],
+      "parts": {
+        "ui": {
+          "status": "done",
+          "lanes": [
+            "np-io"
+          ],
+          "evidence": [
+            "np-io merge d3443971, e420a6e7"
+          ]
+        },
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "be-index"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-IO-02",
       "phase": 11,
       "phase_name": "Import, export, history",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
-      "check": "A Capacities export fixture imports with its types, collections and links intact"
+      "check": "A Capacities export fixture imports with its types, collections and links intact",
+      "lanes": [
+        "np-io",
+        "be-index"
+      ],
+      "parts": {
+        "ui": {
+          "status": "done",
+          "lanes": [
+            "np-io"
+          ],
+          "evidence": [
+            "np-io merge d3443971, e420a6e7"
+          ]
+        },
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "be-index"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-IO-03",
       "phase": 11,
       "phase_name": "Import, export, history",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
-      "check": "Open the exported zip in Obsidian: links, embeds and properties work. Importing it with NP-IO-01 into a new workspace gives the same graph"
+      "check": "Open the exported zip in Obsidian: links, embeds and properties work. Importing it with NP-IO-01 into a new workspace gives the same graph",
+      "lanes": [
+        "np-io",
+        "be-index"
+      ],
+      "parts": {
+        "ui": {
+          "status": "done",
+          "lanes": [
+            "np-io"
+          ],
+          "evidence": [
+            "np-io merge d3443971, e420a6e7",
+            "Files-path export 0b56fe7e"
+          ]
+        },
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "be-index"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-IO-04",
       "phase": 11,
       "phase_name": "Import, export, history",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
-      "check": "The CSV of a saved view has one row per result and one column per visible property"
+      "check": "The CSV of a saved view has one row per result and one column per visible property",
+      "lanes": [
+        "np-views"
+      ],
+      "parts": {
+        "ui": {
+          "status": "done",
+          "lanes": [
+            "np-views"
+          ],
+          "evidence": [
+            "np-views merge 99ee19cc"
+          ]
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-IO-05",
       "phase": 11,
       "phase_name": "Import, export, history",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
-      "check": "Dropping three .md files creates three notes, each with its frontmatter as properties"
+      "check": "Dropping three .md files creates three notes, each with its frontmatter as properties",
+      "lanes": [
+        "np-daily"
+      ],
+      "parts": {
+        "ui": {
+          "status": "done",
+          "lanes": [
+            "np-daily"
+          ],
+          "evidence": [
+            "np-daily merge 3df3cd23, 05e47ac5"
+          ]
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-HIST-01",
       "phase": 11,
       "phase_name": "Import, export, history",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [
         "D15"
       ],
-      "check": "Delete forever takes the note out of the Trash and out of search, and links to it become unresolved"
+      "check": "Delete forever takes the note out of the Trash and out of search, and links to it become unresolved",
+      "lanes": [
+        "np-io",
+        "np-backend"
+      ],
+      "parts": {
+        "ui": {
+          "status": "done",
+          "lanes": [
+            "np-io"
+          ],
+          "evidence": [
+            "np-io merge d3443971, e420a6e7",
+            "History tab hook 3c9567d1"
+          ]
+        },
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "np-backend"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-HIST-02",
       "phase": 11,
       "phase_name": "Import, export, history",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
-      "check": "Edit a note five times, open revision 2 and restore it: the note reads as revision 2 under a new revision number"
+      "check": "Edit a note five times, open revision 2 and restore it: the note reads as revision 2 under a new revision number",
+      "lanes": [
+        "np-io",
+        "np-backend"
+      ],
+      "parts": {
+        "ui": {
+          "status": "done",
+          "lanes": [
+            "np-io"
+          ],
+          "evidence": [
+            "np-io merge d3443971, e420a6e7"
+          ]
+        },
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "np-backend"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-SYNC-02",
       "phase": 11,
       "phase_name": "Import, export, history",
-      "status": "partial",
+      "status": "not_started",
       "decisions": [],
-      "check": "Accepted through the NP-MODEL-02 and NP-PROP-02 checks"
+      "check": "Accepted through the NP-MODEL-02 and NP-PROP-02 checks",
+      "lanes": [
+        "be-model"
+      ],
+      "parts": {
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "be-model"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-SYNC-03",
       "phase": 11,
       "phase_name": "Import, export, history",
-      "status": "not_started",
+      "status": "deferred",
       "decisions": [
         "D14"
       ],
-      "check": "As D14 decides"
+      "check": "As D14 decides",
+      "lanes": [],
+      "parts": {},
+      "note": "D14 accepted as recommended: not now; stay online with merging; Loro snapshots leave offline open"
     },
     {
       "id": "NP-AI-01",
@@ -889,7 +3027,31 @@
       "decisions": [
         "D20"
       ],
-      "check": "Ask \"tighten paragraph 2\": the paragraph changes, and Undo restores that block alone"
+      "check": "Ask \"tighten paragraph 2\": the paragraph changes, and Undo restores that block alone",
+      "lanes": [
+        "ui-ai",
+        "be-model"
+      ],
+      "parts": {
+        "ui": {
+          "status": "not_started",
+          "lanes": [
+            "ui-ai"
+          ],
+          "evidence": []
+        },
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "be-model"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-AI-02",
@@ -897,7 +3059,26 @@
       "phase_name": "Agent and AI",
       "status": "partial",
       "decisions": [],
-      "check": "Ask with @Project Alpha attached: the thread's context lists Alpha"
+      "check": "Ask with @Project Alpha attached: the thread's context lists Alpha",
+      "lanes": [
+        "np-editor"
+      ],
+      "parts": {
+        "ui": {
+          "status": "partial",
+          "lanes": [
+            "np-editor"
+          ],
+          "evidence": [
+            "np-editor merge 13e56b84"
+          ],
+          "missing": "the Ask popover's @ list has no test; chips untested in a browser (ui-ai to add the test)"
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-AI-03",
@@ -905,7 +3086,31 @@
       "phase_name": "Agent and AI",
       "status": "not_started",
       "decisions": [],
-      "check": "With \"summary: agent fills\" set, a new Book gets a summary from the agent, and the receipt is in its History"
+      "check": "With \"summary: agent fills\" set, a new Book gets a summary from the agent, and the receipt is in its History",
+      "lanes": [
+        "ui-ai",
+        "be-classes"
+      ],
+      "parts": {
+        "ui": {
+          "status": "not_started",
+          "lanes": [
+            "ui-ai"
+          ],
+          "evidence": []
+        },
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "be-classes"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-AI-04",
@@ -913,15 +3118,57 @@
       "phase_name": "Agent and AI",
       "status": "not_started",
       "decisions": [],
-      "check": "A chat that used note A appears in A's backlinks as a Conversation"
+      "check": "A chat that used note A appears in A's backlinks as a Conversation",
+      "lanes": [
+        "ui-ai",
+        "be-model"
+      ],
+      "parts": {
+        "ui": {
+          "status": "not_started",
+          "lanes": [
+            "ui-ai"
+          ],
+          "evidence": []
+        },
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "be-model"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-AI-05",
       "phase": 12,
       "phase_name": "Agent and AI",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
-      "check": "Related lists a similar note; Accept writes a link to it; Reject hides it through /suggestions/:id/decisions"
+      "check": "Related lists a similar note; Accept writes a link to it; Reject hides it through /suggestions/:id/decisions",
+      "lanes": [
+        "np-explore"
+      ],
+      "parts": {
+        "ui": {
+          "status": "done",
+          "lanes": [
+            "np-explore"
+          ],
+          "evidence": [
+            "np-explore merge 9d07ca98"
+          ]
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-AI-06",
@@ -929,7 +3176,31 @@
       "phase_name": "Agent and AI",
       "status": "not_started",
       "decisions": [],
-      "check": "An uploaded receipt image gains OCR text, which NP-SEARCH-05 finds"
+      "check": "An uploaded receipt image gains OCR text, which NP-SEARCH-05 finds",
+      "lanes": [
+        "ui-media",
+        "be-classes"
+      ],
+      "parts": {
+        "ui": {
+          "status": "not_started",
+          "lanes": [
+            "ui-media"
+          ],
+          "evidence": []
+        },
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "be-classes"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-API-01",
@@ -937,25 +3208,110 @@
       "phase_name": "Agent and AI",
       "status": "not_started",
       "decisions": [],
-      "check": "In chat, \"append these bullets to today's note and link Project Alpha\" makes the edit and leaves a receipt"
+      "check": "In chat, \"append these bullets to today's note and link Project Alpha\" makes the edit and leaves a receipt",
+      "lanes": [
+        "ui-ai",
+        "be-model"
+      ],
+      "parts": {
+        "ui": {
+          "status": "not_started",
+          "lanes": [
+            "ui-ai"
+          ],
+          "evidence": []
+        },
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "be-model"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-SHARE-01",
       "phase": 13,
       "phase_name": "Sharing and publishing",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
-      "check": "Share A, which links B: the dialog lists B; a signed-out browser sees A and B but not C; revoking A hides B unless B is shared some other way"
+      "check": "Share A, which links B: the dialog lists B; a signed-out browser sees A and B but not C; revoking A hides B unless B is shared some other way",
+      "lanes": [
+        "np-share",
+        "be-publish"
+      ],
+      "parts": {
+        "ui": {
+          "status": "done",
+          "lanes": [
+            "np-share"
+          ],
+          "evidence": [
+            "np-share merge 83e7fd9c, 5aa7ba44",
+            "app-wide install 6a126db4"
+          ]
+        },
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "be-publish"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     },
     {
       "id": "NP-SHARE-02",
       "phase": 13,
       "phase_name": "Sharing and publishing",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [
         "D13"
       ],
-      "check": "Publish a folder of three linked notes: a signed-out browser opens the site, follows links between the three, and an unpublished note's link reads as plain text. Editing a note changes nothing on the site until Publish lists it and it is published"
+      "check": "Publish a folder of three linked notes: a signed-out browser opens the site, follows links between the three, and an unpublished note's link reads as plain text. Editing a note changes nothing on the site until Publish lists it and it is published",
+      "lanes": [
+        "np-share",
+        "be-publish"
+      ],
+      "parts": {
+        "ui": {
+          "status": "done",
+          "lanes": [
+            "np-share"
+          ],
+          "evidence": [
+            "np-share merge 83e7fd9c, 5aa7ba44",
+            "app-wide install 6a126db4"
+          ]
+        },
+        "backend": {
+          "status": "not_started",
+          "lanes": [
+            "be-publish"
+          ],
+          "evidence": []
+        },
+        "live": {
+          "status": "not_started",
+          "note": "the row's check in the real signed-in app on the local e2e stack"
+        }
+      }
     }
+  ],
+  "status_rule": "An ID is done only when every part is done: its UI half, its backend half, and its check in the real signed-in app. A UI half proved by component tests alone leaves the ID partial.",
+  "drift_2026_11_29": [
+    "UI halves of rows given only to backend lanes were unowned: BASE-01 (SDK calls, integration after BASE-03), LINK-05 and TAG-03 (ui-props), TASK-01 (ui-tasks), SEARCH-02 (ui-media), CANVAS-01/03/04/05 (new lane ui-canvas).",
+    "Backend halves of rows given only to UI lanes were unowned: DAILY-03 date-property index (be-index), TAG-01 tags system field on every class (be-classes).",
+    "NP-TMPL-02: expansion is server-side at creation; ui-tasks told not to expand in the UI.",
+    "NP-SYNC-03 had no lane: deferred by D14."
   ]
 }
