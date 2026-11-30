@@ -6,6 +6,13 @@
 //! the first reason it cannot run. A family with no host operation at all stays unavailable rather
 //! than being served from a second, bridge-owned catalog.
 
+//! A row may also carry a `declaration`: the canonical descriptor's kind, effects, idempotency
+//! and input schema, as the host admits them ([`Declaration`]). Effects are read only from there,
+//! never from an operation's name, and a row that declares nothing is classified as a write
+//! ([`Capabilities::effect_class`]) — the environment contract's own rule that a descriptor without
+//! effects reads as a write. Reading a declaration is additive: a host that sends none, or one the
+//! bridge cannot parse, changes admission not at all.
+
 use serde::Deserialize;
 
 /// The schema word this bridge reads. Another word is refused, not guessed at.
@@ -17,7 +24,7 @@ pub const SWEEP_OPERATION: &str = "simulation.sweep.submit";
 /// One row of the host's listing (`WorkspaceOperationCapability`).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct OperationEntry {
-    /// The host's operation word, such as `run.start`.
+    /// The host's operation word, such as `run.list`.
     pub operation: String,
     /// Whether this host build implements it.
     pub implemented: bool,
@@ -28,6 +35,91 @@ pub struct OperationEntry {
     /// The host's own words for why it cannot serve, when it gives any.
     #[serde(default)]
     pub reason: Option<String>,
+    /// What the host declares the operation does, projected from its canonical descriptor
+    /// (SDK §6.1). Held raw so one unreadable declaration cannot invalidate the host's whole
+    /// listing; read it through [`Capabilities::declaration`] or [`Capabilities::effect_source`].
+    /// A host that declares nothing sends no `declaration`, and the bridge then refuses to guess:
+    /// see [`Capabilities::effect_class`].
+    #[serde(default)]
+    pub declaration: Option<serde_json::Value>,
+}
+
+/// The part of a canonical `CapabilityDescriptor` a workspace host can admit alongside an
+/// operation row: its declared kind, effects, idempotency behavior, required scopes and input
+/// schema.
+///
+/// Every field is optional and every word is the registry's own (`OperationKind`, `EffectClass`,
+/// `Idempotency`, `AccessContract`). This is not a second catalog: it is what the host says
+/// about an operation it already lists, read exactly when the host says it.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+pub struct Declaration {
+    /// `query`, `mutation`, `subscription`, `ambient` or `composite`.
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// The declared effects, in the registry's words: `read`, `compute`, `modify_properties`,
+    /// `write`, `destructive`.
+    #[serde(default)]
+    pub effects: Vec<String>,
+    /// Whether the operation's own route changes owner state. A computation that is
+    /// mathematically pure still counts when its journaled invocation writes a record
+    /// (SDK §6.1), so an absent answer is treated as mutating.
+    #[serde(default)]
+    pub mutates_state: Option<bool>,
+    /// `idempotent`, `idempotent_with_key` or `non_idempotent`.
+    #[serde(default)]
+    pub idempotency: Option<String>,
+    /// The scopes the canonical descriptor requires of the caller. Admission is the host's;
+    /// these are its words, carried for a person or an agent to read before sending.
+    #[serde(default)]
+    pub required_principal_scopes: Vec<String>,
+    /// The descriptor's input schema, resolved by the host. A registry `input_schema_ref`
+    /// alone names a type and cannot produce a typed flag, so only an inline schema is used
+    /// for generated signatures; the reference is carried for the help text.
+    #[serde(default)]
+    pub input_schema: Option<serde_json::Value>,
+    /// The descriptor's `input_schema_ref`, when the host names one.
+    #[serde(default)]
+    pub input_schema_ref: Option<String>,
+    /// The descriptor's `output_schema_ref`, when the host names one.
+    #[serde(default)]
+    pub output_schema_ref: Option<String>,
+}
+
+/// The effect words the canonical registry defines, strongest last.
+const EFFECT_ORDER: [&str; 5] = [
+    "read",
+    "compute",
+    "modify_properties",
+    "write",
+    "destructive",
+];
+
+impl Declaration {
+    /// Reads a row's raw declaration. `None` for a row that sent none, and for one this bridge
+    /// cannot read; [`Capabilities::effect_source`] tells those two cases apart.
+    fn parse(raw: Option<&serde_json::Value>) -> Option<Self> {
+        raw.and_then(|r| serde_json::from_value::<Self>(r.clone()).ok())
+    }
+
+    /// The declared effects, in the words the host used.
+    #[must_use]
+    pub fn effects(&self) -> &[String] {
+        &self.effects
+    }
+
+    /// The strongest declared effect, as the registry ranks them.
+    fn strongest(&self) -> Option<usize> {
+        self.effects
+            .iter()
+            .filter_map(|e| EFFECT_ORDER.iter().position(|w| w == e))
+            .max()
+    }
+
+    /// Whether the declaration says its own route writes nothing. Absent is not "no": a
+    /// declaration that does not say is treated as mutating.
+    fn states_no_write(&self) -> bool {
+        self.mutates_state == Some(false)
+    }
 }
 
 /// The host's capabilities reply (`WorkspaceCapabilities`).
@@ -93,6 +185,66 @@ impl Capabilities {
     #[must_use]
     pub fn entry(&self, operation: &str) -> Option<&OperationEntry> {
         self.operations.iter().find(|e| e.operation == operation)
+    }
+
+    /// What the host declares `operation` does, when this bridge can read the declaration.
+    ///
+    /// `None` means either silence or an unreadable declaration — never a guess, and never filled
+    /// in from the operation's name. [`Capabilities::effect_source`] says which one it was.
+    #[must_use]
+    pub fn declaration(&self, operation: &str) -> Option<Declaration> {
+        Declaration::parse(self.entry(operation)?.declaration.as_ref())
+    }
+
+    /// Whether `operation`'s dispatch may change owner state, and the words for where that came
+    /// from.
+    ///
+    /// One rule, and it never looks at the operation's name:
+    ///
+    /// - `Read` only when the host declared effects whose strongest is `read` or `compute` *and*
+    ///   did not say the route mutates state. A journaled query that writes its record mutates.
+    /// - `Mutation` for anything else: a stronger declared effect, a mutation route, an unknown
+    ///   effect word, no declaration at all, or an unlisted operation.
+    ///
+    /// The conservative default is the environment contract's own: a descriptor without effects
+    /// reads as a write. The source string names which case applied, so a shell can show it
+    /// instead of implying the classification was certain.
+    #[must_use]
+    pub fn effect_class(&self, operation: &str) -> EffectClass {
+        match self.declaration(operation) {
+            Some(d) if d.strongest().is_some_and(|i| i <= 1) && d.states_no_write() => {
+                EffectClass::Read
+            }
+            _ => EffectClass::Mutation,
+        }
+    }
+
+    /// Where [`Capabilities::effect_class`] got its answer.
+    #[must_use]
+    pub fn effect_source(&self, operation: &str) -> &'static str {
+        let Some(entry) = self.entry(operation) else {
+            return "unlisted";
+        };
+        let Some(raw) = &entry.declaration else {
+            return "undeclared";
+        };
+        let Some(d) = Declaration::parse(Some(raw)) else {
+            return "declaration_unreadable";
+        };
+        match d.strongest() {
+            Some(0) if d.states_no_write() => "declared:read",
+            Some(1) if d.states_no_write() => "declared:compute",
+            // A computation that is mathematically pure is still a write when its journaled
+            // invocation route states no bound on writing (SDK §6.1).
+            Some(0) | Some(1) => "declared:write(journaled route)",
+            Some(2) => "declared:modify_properties",
+            Some(3) => "declared:write",
+            Some(_) => "declared:destructive",
+            // No recognized effect word was declared: either the list is empty, or it names a
+            // word this bridge does not read. Both are refused as a guess, not filled in.
+            None if d.effects.is_empty() => "undeclared",
+            None => "unknown_effect",
+        }
     }
 
     /// Whether `operation` can be sent now, and if not, why.
@@ -198,6 +350,30 @@ impl Availability {
     }
 }
 
+/// Whether a dispatch may change owner state, as the host's declaration says.
+///
+/// This is the catalog's word, distinct from [`crate::outcome::Effect`], which is what the outcome
+/// mapper needs: the mapping asks only "read or write?", this asks "what did the host declare, and
+/// can it be trusted to be a read?".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EffectClass {
+    /// The host declared a read or a computation whose route states no write.
+    Read,
+    /// The host declared a write, a mutation route, an unknown effect, or nothing at all.
+    Mutation,
+}
+
+impl EffectClass {
+    /// The word a shell branches on.
+    #[must_use]
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Read => "read",
+            Self::Mutation => "write",
+        }
+    }
+}
+
 /// The command families the bridge offers. Each names the host operations it needs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Family {
@@ -291,6 +467,140 @@ mod tests {
 
     fn row(op: &str) -> serde_json::Value {
         json!({"operation": op, "implemented": true, "ready": true, "granted": true})
+    }
+
+    // ---- SDK §6.1: what the host declares an operation does ----------------------------------
+
+    #[test]
+    fn a_row_that_declares_nothing_declares_nothing() {
+        // Every host listing today is of this shape: the workspace capabilities schema carries
+        // admission flags only. Absence is reported as absence, never filled in from the name.
+        let c = caps(json!([row("run.inspect")]));
+        assert_eq!(c.declaration("run.inspect"), None);
+        assert_eq!(c.declaration("absent.op"), None);
+    }
+
+    #[test]
+    fn declared_effects_are_read_in_the_canonical_words() {
+        let c = caps(json!([
+            {"operation": "scm.push", "implemented": true, "ready": true, "granted": true,
+             "declaration": {"kind": "mutation", "effects": ["write"], "mutates_state": true,
+                              "idempotency": "idempotent_with_key",
+                              "required_principal_scopes": ["tenant:write"],
+                              "input_schema_ref": "scm.push.args.v1",
+                              "input_schema": {"type": "object", "properties": {
+                                  "remote": {"type": "string"},
+                                  "expected_head": {"type": "string"}}}}},
+        ]));
+        let d = c.declaration("scm.push").expect("declared");
+        assert_eq!(d.effects(), &["write"]);
+        assert_eq!(d.kind.as_deref(), Some("mutation"));
+        assert_eq!(d.idempotency.as_deref(), Some("idempotent_with_key"));
+        assert_eq!(d.mutates_state, Some(true));
+        assert_eq!(d.required_principal_scopes, ["tenant:write".to_owned()]);
+        assert_eq!(
+            d.input_schema
+                .as_ref()
+                .and_then(|s| s.get("properties"))
+                .and_then(serde_json::Value::as_object)
+                .map(|p| p.keys().cloned().collect::<Vec<_>>()),
+            Some(vec!["remote".to_owned(), "expected_head".to_owned()])
+        );
+    }
+
+    #[test]
+    fn effect_classification_comes_from_the_declaration_never_the_name() {
+        // `run.inspect` sounds like a read and declares a mutation: it is a mutation. `scm.destroy`
+        // sounds like a write and declares a read: it is a read. One rule decides both.
+        let c = caps(json!([
+            {"operation": "run.inspect", "implemented": true, "ready": true, "granted": true,
+             "declaration": {"effects": ["write"], "mutates_state": true}},
+            {"operation": "scm.destroy", "implemented": true, "ready": true, "granted": true,
+             "declaration": {"kind": "query", "effects": ["read"], "mutates_state": false}},
+            {"operation": "graph.rank", "implemented": true, "ready": true, "granted": true,
+             "declaration": {"kind": "query", "effects": ["compute"], "mutates_state": false}},
+            // A pure computation whose journaled route still writes stays a write (§6.1).
+            {"operation": "apps.invoke", "implemented": true, "ready": true, "granted": true,
+             "declaration": {"kind": "composite", "effects": ["read"], "mutates_state": true}},
+            {"operation": "undeclared.op", "implemented": true, "ready": true, "granted": true},
+        ]));
+        let classified = |op: &str| (c.effect_class(op), c.effect_source(op));
+        assert_eq!(
+            classified("run.inspect"),
+            (EffectClass::Mutation, "declared:write")
+        );
+        assert_eq!(
+            classified("scm.destroy"),
+            (EffectClass::Read, "declared:read")
+        );
+        assert_eq!(
+            classified("graph.rank"),
+            (EffectClass::Read, "declared:compute")
+        );
+        assert_eq!(
+            classified("apps.invoke"),
+            (EffectClass::Mutation, "declared:write(journaled route)")
+        );
+        assert_eq!(
+            classified("undeclared.op"),
+            (EffectClass::Mutation, "undeclared")
+        );
+        // An operation the host does not list at all is not classified: there is nothing to send.
+        assert_eq!(classified("absent.op"), (EffectClass::Mutation, "unlisted"));
+    }
+
+    #[test]
+    fn a_declaration_naming_an_unknown_effect_word_is_a_write_and_says_so() {
+        let c = caps(json!([
+            {"operation": "a.b", "implemented": true, "ready": true, "granted": true,
+             "declaration": {"effects": ["teleport"]}},
+            {"operation": "c.d", "implemented": true, "ready": true, "granted": true,
+             "declaration": {"effects": ["read", "destructive"]}},
+            {"operation": "e.f", "implemented": true, "ready": true, "granted": true,
+             "declaration": {"effects": []}},
+        ]));
+        assert_eq!(c.effect_source("a.b"), "unknown_effect");
+        // The strongest declared effect decides; a read alongside a destructive write is a write.
+        assert_eq!(c.effect_source("c.d"), "declared:destructive");
+        // A declaration with no effects at all says nothing about effects: conservative, and the
+        // environment contract's own rule ("a descriptor without effects reads as a write").
+        assert_eq!(c.effect_source("e.f"), "undeclared");
+    }
+
+    #[test]
+    fn a_declaration_this_bridge_cannot_read_does_not_invalidate_the_listing() {
+        // `effects` is not a list of words here. The row still admits its operation, and the
+        // listing as a whole still reads: one bad declaration is the host's to fix, not a reason
+        // to lose every other command. The bridge classifies as a write and says why.
+        let c = caps(json!([
+            {"operation": "a.b", "implemented": true, "ready": true, "granted": true,
+             "declaration": {"effects": "write"}},
+            row("run.list"),
+        ]));
+        assert!(c.availability("a.b").is_available(), "still admitted");
+        assert_eq!(c.declaration("a.b"), None);
+        assert_eq!(c.effect_class("a.b"), EffectClass::Mutation);
+        assert_eq!(c.effect_source("a.b"), "declaration_unreadable");
+        // An unreadable declaration on one row says nothing about another row's.
+        assert_eq!(c.effect_source("run.list"), "undeclared");
+    }
+
+    #[test]
+    fn an_unadmitted_operation_is_still_classified_by_what_it_declares() {
+        // `availability` is the admission gate generic invocation uses; a declared effect never
+        // makes an unimplemented, ungranted or unready operation sendable. Declaration and
+        // admission stay separate questions.
+        let c = caps(json!([
+            {"operation": "a.b", "implemented": false, "ready": true, "granted": true,
+             "declaration": {"effects": ["read"], "mutates_state": false}},
+        ]));
+        let Availability::Unavailable { cause, .. } = c.availability("a.b") else {
+            panic!("not implemented");
+        };
+        assert_eq!(cause, Cause::NotImplemented);
+        assert_eq!(c.effect_source("a.b"), "declared:read");
+        // Being classified does not make it sendable: `effect_class` never answers admission.
+        assert!(!c.availability("a.b").is_available());
     }
 
     #[test]
