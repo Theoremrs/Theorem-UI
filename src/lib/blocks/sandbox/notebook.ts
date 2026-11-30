@@ -221,7 +221,13 @@ const widthOf = (root: Element) => () =>
 /** Defines the notebook's cells into `root`, in order. */
 export function start(
   cells: Array<NotebookCell>,
-  options: { data?: unknown; saved?: SavedView; root?: HTMLElement },
+  options: {
+    data?: unknown
+    saved?: SavedView
+    root?: HTMLElement
+    /** The cell whose output the page draws as its stage, when a host fills it. */
+    stage?: string
+  },
   modules: Modules,
 ) {
   Object.assign(window, {
@@ -256,6 +262,9 @@ export function start(
       element.className = 'cell'
       element.dataset.cellId = cell.id
       element.dataset.kind = cell.kind
+      // The cell the notebook nominates fills the surface a host gives it; the
+      // page's own stylesheet decides how, from the presentation it is sent.
+      if (cell.id === options.stage) element.dataset.stage = ''
       root.append(element)
       entry = { element, parts: [] }
       elements.set(cell.id, entry)

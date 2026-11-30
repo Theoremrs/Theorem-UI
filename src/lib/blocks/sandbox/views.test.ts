@@ -1,0 +1,89 @@
+import { afterEach, expect, test } from 'bun:test'
+import { actOnControl, listControls } from './controls'
+import { createViews } from './views'
+
+type D3 = Parameters<typeof createViews>[0]
+type Plot = Parameters<typeof createViews>[1]
+
+/** The views a reply's cells reach, with the notebook's own d3 and Plot (which `param` does not use). */
+const views = () => createViews({} as unknown as D3, {} as unknown as Plot)
+
+afterEach(async () => {
+  // Every view leaves the page, as a cell that ran again leaves it, so one
+  // test's controls are not the next one's.
+  document.body.innerHTML = ''
+  await new Promise((resolve) => setTimeout(resolve, 0))
+})
+
+const range = (value = '5') => {
+  const input = document.createElement('input')
+  input.type = 'range'
+  input.min = '0'
+  input.max = '10'
+  input.step = '1'
+  input.value = value
+  return input
+}
+
+test('a view input is a control the agent drives through the person’s own setter (contract §7)', async () => {
+  const input = range()
+  document.body.append(views().param(input, 'rate'))
+  expect(listControls()).toEqual([
+    {
+      name: 'rate',
+      label: 'rate',
+      kind: 'number',
+      value: '5',
+      min: 0,
+      max: 10,
+      step: 1,
+    },
+  ])
+  // The agent sets it as the slider's own input event would: the element
+  // moves, and the cell that reads it hears the change.
+  const heard: Array<string> = []
+  input.addEventListener('input', () => heard.push(input.value))
+  const moved = await actOnControl({ name: 'rate', action: 'set', value: 8 })
+  expect(moved.value).toBe('8')
+  expect(heard).toEqual(['8'])
+})
+
+test('a choice input is a control with its options (contract §7)', async () => {
+  const select = document.createElement('select')
+  for (const name of ['a', 'b']) {
+    const option = document.createElement('option')
+    option.value = name
+    option.textContent = name
+    select.append(option)
+  }
+  document.body.append(views().param(select, 'pick'))
+  expect(listControls()).toEqual([
+    {
+      name: 'pick',
+      label: 'pick',
+      kind: 'choice',
+      value: 'a',
+      options: ['a', 'b'],
+    },
+  ])
+  expect(
+    (await actOnControl({ name: 'pick', action: 'set', value: 'b' })).value,
+  ).toBe('b')
+  // A value the control cannot take is refused, not silently applied.
+  await expect(
+    actOnControl({ name: 'pick', action: 'set', value: 'c' }),
+  ).rejects.toThrow('pick takes one of')
+})
+
+test('a cell that runs again takes its control with it (AP-15)', async () => {
+  const input = range()
+  const wrap = views().param(input, 'rate')
+  document.body.append(wrap)
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  expect(listControls()).toHaveLength(1)
+  // The cell reruns and replaces its output: the element the control belonged
+  // to is gone, and no registration is left behind.
+  wrap.remove()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  expect(listControls()).toEqual([])
+})

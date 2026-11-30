@@ -197,6 +197,8 @@ const observableSections: Array<DocSection> = [
       '',
       '- One cell defines each name. To change a value from another cell, declare it `mutable x = ...` and assign `mutable x = ...` where it changes.',
       '- An input is read by value with `view(Inputs.range(...))` or `viewof k = Inputs.range(...)`. Without either, cells that read it get the element.',
+      "- An input wrapped in `views.param(...)` is also a named control: `app.control` sets it through the setter the person's pointer calls, so the agent's change and the person's change are one change, and a cell that runs again takes its control with it.",
+      "- A cell whose first line is `// theorem.stage` (`<!-- theorem.stage -->` in a Markdown cell) is the notebook's stage: where a host fills the surface a saved notebook is shown on, that cell's output takes the room and every other cell stays below it, in the same scroll.",
       '- `display(value)` shows more than one value from a cell; `width` is the frame width; `invalidation` is a promise that resolves when the cell reruns or the view closes, so release timers, observers and WebGL contexts there.',
       '- `md`, `html`, `svg` and `tex` are tagged templates for text, markup and math.',
       "- `theme` is the page's colours: `{mode, ink, inkMuted, inkFaint, line, surface, series, states: {positive, warning, negative}, font}`. A cell that reads it runs again when the person changes theme; Plot's axes and default marks already draw in the page's ink.",
@@ -310,7 +312,7 @@ const observable: CapabilityRecord = {
   sections: [
     ...observableSections,
     presentationSection(
-      'The frame a view runs in is told where it is shown and the room it has; `width` is that room, and a cell that reads it runs again when the room changes.',
+      'A saved notebook is one runtime the host owns: the answer, a panel and the focused workspace each show its one frame, and the view that holds it tells it where it is shown, so its cells, their values and their inputs move with it and nothing reloads. `width` is the room the frame was given, and a cell that reads it runs again when the room changes. A cell that nominates itself for the stage takes the room when the host fills the surface, and the rest of the notebook stays below it.',
     ),
   ],
   examples: [

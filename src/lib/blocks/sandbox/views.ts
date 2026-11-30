@@ -14,6 +14,7 @@
 // its width or the page's theme changes, and stops its work while offscreen.
 import type * as D3 from 'd3'
 import type * as PlotLib from '@observablehq/plot'
+import { registerControl } from './controls'
 import { THEME_EVENT, chartTheme, readTheme } from './theme'
 import type { ChartTheme } from './theme'
 
@@ -67,6 +68,80 @@ const STYLE = `
 const value = (row: Row, accessor: Accessor, index: number) =>
   typeof accessor === 'function' ? accessor(row, index) : row[accessor]
 
+/**
+ * Calls `dispose` once `root` has left the page: a cell that runs again
+ * replaces the element it drew, and what that element owned goes with it. An
+ * element the page never showed owns nothing yet; its control is replaced by
+ * name when the cell runs again.
+ */
+function whenGone(root: HTMLElement, dispose: () => void) {
+  let shown = root.isConnected
+  const gone = new MutationObserver(() => {
+    if (root.isConnected) {
+      shown = true
+      return
+    }
+    if (!shown) return
+    gone.disconnect()
+    dispose()
+  })
+  queueMicrotask(() => {
+    // Shown before this watch began counts too: the page may have taken it
+    // between the call and the microtask.
+    shown = shown || root.isConnected
+    gone.observe(document.body, { childList: true, subtree: true })
+  })
+}
+
+/**
+ * The control an input is, as `controls.ts` names it: the kind, and what its
+ * value may be. An `Inputs.range` is a number with its bounds; a checkbox is
+ * true or false; a select or a radio group is one of its options.
+ */
+function controlOf(
+  input: HTMLElement & { value: unknown },
+  name: string,
+): { name: string; label: string; kind: 'number' | 'boolean' | 'choice' | 'text'; min?: number; max?: number; step?: number; options?: Array<string> } {
+  const owner = input.matches('input, select, textarea')
+    ? input
+    : input.querySelector<HTMLInputElement | HTMLSelectElement>(`input, select`)
+  const type =
+    owner instanceof HTMLSelectElement ? 'select' : ((owner as HTMLInputElement | null)?.type ?? 'text')
+  if (type === 'range' || type === 'number') {
+    const number = owner as HTMLInputElement
+    return {
+      name,
+      label: name,
+      kind: 'number',
+      ...(number.min !== '' && { min: Number(number.min) }),
+      ...(number.max !== '' && { max: Number(number.max) }),
+      ...(number.step !== '' && { step: Number(number.step) }),
+    }
+  }
+  if (type === 'checkbox') return { name, label: name, kind: 'boolean' }
+  if (type === 'select')
+    return {
+      name,
+      label: name,
+      kind: 'choice',
+      options: [...(owner as HTMLSelectElement).options].map(
+        (option) => option.value,
+      ),
+    }
+  if (type === 'radio') {
+    const group = owner?.name ?? ''
+    const radios = [
+      ...document.querySelectorAll<HTMLInputElement>('input[type=radio]'),
+    ].filter((each) => each.name === group)
+    return {
+      name,
+      label: name,
+      kind: 'choice',
+      options: radios.map((each) => each.value),
+    }
+  }
+  return { name, label: name, kind: 'text' }
+}
 const text = (input: unknown) =>
   input instanceof Date ? input.toISOString().slice(0, 10) : String(input ?? '')
 
@@ -721,6 +796,10 @@ export function createViews(
    * An input the prose was written for, such as `Inputs.range(...)`. When
    * the person moves it off the value the reply assumed, the view says so,
    * and its value travels with the selection as a parameter named `name`.
+   *
+   * It is also a control, named `name`, so the agent's `app.control` and the
+   * person's pointer reach it through the one setter (contract §7). A cell
+   * that runs again replaces the element, and the control goes with it.
    */
   function param<T extends HTMLElement & { value: unknown }>(input: T, name?: string) {
     const label = name ?? input.querySelector('label')?.textContent.trim() ?? 'value'
@@ -750,6 +829,18 @@ export function createViews(
       set: (next: unknown) => (input.value = next),
     })
     wrap.append(input, moved)
+    // The agent's path to this input: the setter a person's pointer calls.
+    // Disposed when the wrap leaves the page; the handle is only there after.
+    const owned: { stop?: () => void } = {}
+    whenGone(wrap, () => owned.stop?.())
+    owned.stop = registerControl({
+      ...controlOf(input, label),
+      read: () => input.value,
+      set: (next) => {
+        input.value = next
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      },
+    })
     return wrap
   }
 
