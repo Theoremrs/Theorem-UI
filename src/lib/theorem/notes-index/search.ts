@@ -10,10 +10,30 @@ export type NoteHit = {
   path: string
   /** How the query matched: a title, an alias or the body, when Theorem says. */
   matched?: string
+  /** The blocks the query matched, when Theorem says; a hit opens at the first. */
+  blocks?: NoteHitBlock[]
+}
+
+export type NoteHitBlock = {
+  blockId?: string
+  line: number
+  heading?: string
+  text: string
 }
 
 /** A files-search hit; Theorem may also say which entry it is and how it matched. */
-type Hit = { path: string; title: string; entryId?: string; matched?: string }
+type Hit = {
+  path: string
+  title: string
+  entryId?: string
+  matched?: string
+  blocks?: Array<{
+    block_id?: string
+    line: number
+    heading?: string
+    text: string
+  }>
+}
 
 /** The document each vault path is, read from the vault's entries and kept briefly. */
 let entries: { at: number; byPath: Promise<Map<string, string>> } | undefined
@@ -60,6 +80,12 @@ export async function searchNotes(
             title: hit.title,
             path: hit.path,
             matched: hit.matched,
+            blocks: hit.blocks?.map((block) => ({
+              blockId: block.block_id,
+              line: block.line,
+              heading: block.heading,
+              text: block.text,
+            })),
           },
         ]
       : []
