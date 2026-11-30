@@ -87,7 +87,9 @@ pub fn register_with(factories: &mut PanelFactories, drafts: Drafts) {
     // Specific: the editor claims every file, and this claims Markdown ahead of
     // it whichever of the two registered first.
     factories.register_opener_with(KIND, OPENER_SPECIFIC, |target| match target {
-        OpenTarget::File { path, .. } | OpenTarget::FileAt { path, .. } => is_markdown(path),
+        OpenTarget::File { path, .. }
+        | OpenTarget::FileView { path, .. }
+        | OpenTarget::FileAt { path, .. } => is_markdown(path),
         _ => false,
     });
 }

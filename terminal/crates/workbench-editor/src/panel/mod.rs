@@ -103,7 +103,10 @@ pub fn register_with(factories: &mut PanelFactories, drafts: Drafts) {
     });
     // A file at a place is a file: the root opens it, then sends the reveal.
     factories.register_opener(KIND, |target| {
-        matches!(target, OpenTarget::File { .. } | OpenTarget::FileAt { .. })
+        matches!(
+            target,
+            OpenTarget::File { .. } | OpenTarget::FileView { .. } | OpenTarget::FileAt { .. }
+        )
     });
 }
 

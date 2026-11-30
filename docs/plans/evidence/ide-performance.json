@@ -1,0 +1,576 @@
+{
+  "case": "IDE-032",
+  "generatedAt": "2026-11-30T05:42:02.690Z",
+  "implementationRevision": "c3c2598986de+worktree",
+  "command": "cargo test --offline --release --test ide_perf -- --ignored --nocapture",
+  "runner": "node scripts/ide-perf-fixtures.mjs",
+  "machine": {
+    "os": "Linux 6.18.44-fc-v880 x64",
+    "cpuModel": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "logicalCores": 4,
+    "memoryGiB": 15.7,
+    "rustc": "rustc 1.96.1 (31fca3adb 2026-06-26)",
+    "cargo": "cargo 1.96.1 (356927216 2026-06-26)",
+    "profile": "release (cargo test --release), one thread per test, no other load deliberately applied",
+    "note": "a shared VM; timings are indicative of this machine only"
+  },
+  "declaredFixtures": {
+    "source": "SPEC-THEOREM-IDE-0.1.md 12.1",
+    "editorLines": 10000,
+    "searchRows": 100000,
+    "searchPageRows": 1000,
+    "fileListingEntries": 100000,
+    "diagnostics": 1000,
+    "changedPaths": 500,
+    "repetitionsPerInput": 200
+  },
+  "budgets": {
+    "inputToPaintP95Ms": 50,
+    "firstIndexedSearchResultsMs": 150,
+    "scroll": "continuously responsive during background updates",
+    "source": "SPEC-THEOREM-IDE-0.1.md 12.1"
+  },
+  "assessments": [
+    {
+      "id": "editor-type-char-mid-file",
+      "measures": "typing one character in the middle of the large document",
+      "budget": "p95 < 50 ms (SPEC-THEOREM-IDE-0.1.md 12.1, local input to paint)",
+      "scope": "model level: update + full-frame view into a Buffer; not browser input-to-paint",
+      "measured": {
+        "maxMs": 196.547,
+        "meanMs": 126.966,
+        "p50Ms": 126.807,
+        "p95Ms": 161.079,
+        "p99Ms": 196.547,
+        "plannedSamples": 200,
+        "samples": 60,
+        "stoppedAtTimeCap": true
+      },
+      "status": "over_budget",
+      "caveat": "sampling stopped at the per-phase time cap with 60 of 200 samples"
+    },
+    {
+      "id": "editor-move-down",
+      "measures": "cursor down one line in the large document",
+      "budget": "p95 < 50 ms (SPEC-THEOREM-IDE-0.1.md 12.1, local input to paint)",
+      "scope": "model level: update + full-frame view into a Buffer; not browser input-to-paint",
+      "measured": {
+        "maxMs": 207.824,
+        "meanMs": 130.584,
+        "p50Ms": 127.759,
+        "p95Ms": 190.996,
+        "p99Ms": 207.824,
+        "plannedSamples": 200,
+        "samples": 99,
+        "stoppedAtTimeCap": true
+      },
+      "status": "over_budget",
+      "caveat": "sampling stopped at the per-phase time cap with 99 of 200 samples"
+    },
+    {
+      "id": "editor-page-down",
+      "measures": "page down in the large document",
+      "budget": "p95 < 50 ms (SPEC-THEOREM-IDE-0.1.md 12.1, local input to paint)",
+      "scope": "model level: update + full-frame view into a Buffer; not browser input-to-paint",
+      "measured": {
+        "maxMs": 331.94,
+        "meanMs": 194.522,
+        "p50Ms": 179.382,
+        "p95Ms": 275.194,
+        "p99Ms": 331.94,
+        "plannedSamples": 101,
+        "samples": 67,
+        "stoppedAtTimeCap": true
+      },
+      "status": "over_budget",
+      "caveat": "sampling stopped at the per-phase time cap with 67 of 101 samples"
+    },
+    {
+      "id": "editor-jump-ends",
+      "measures": "jump to document end and start",
+      "budget": "p95 < 50 ms (SPEC-THEOREM-IDE-0.1.md 12.1, local input to paint)",
+      "scope": "model level: update + full-frame view into a Buffer; not browser input-to-paint",
+      "measured": {
+        "maxMs": 3379.992,
+        "meanMs": 1606.799,
+        "p50Ms": 2662.788,
+        "p95Ms": 3379.992,
+        "p99Ms": 3379.992,
+        "plannedSamples": 51,
+        "samples": 9,
+        "stoppedAtTimeCap": true
+      },
+      "status": "over_budget",
+      "caveat": "sampling stopped at the per-phase time cap with 9 of 51 samples"
+    },
+    {
+      "id": "editor-undo",
+      "measures": "undo in the large document",
+      "budget": "p95 < 50 ms (SPEC-THEOREM-IDE-0.1.md 12.1, local input to paint)",
+      "scope": "model level: update + full-frame view into a Buffer; not browser input-to-paint",
+      "measured": {
+        "maxMs": 230.182,
+        "meanMs": 128.139,
+        "p50Ms": 126.211,
+        "p95Ms": 163.835,
+        "p99Ms": 182.743,
+        "plannedSamples": 101,
+        "samples": 101,
+        "stoppedAtTimeCap": false
+      },
+      "status": "over_budget"
+    },
+    {
+      "id": "search-move-down",
+      "measures": "cursor down in a search result list after all pages arrived",
+      "budget": "p95 < 50 ms (SPEC-THEOREM-IDE-0.1.md 12.1, local input to paint)",
+      "scope": "model level: update + full-frame view into a Buffer; not browser input-to-paint",
+      "measured": {
+        "maxMs": 0.753,
+        "meanMs": 0.501,
+        "p50Ms": 0.491,
+        "p95Ms": 0.583,
+        "p99Ms": 0.688,
+        "samples": 200
+      },
+      "status": "within_budget"
+    },
+    {
+      "id": "files-type-to-filter",
+      "measures": "a filter key over the file listing",
+      "budget": "p95 < 50 ms (SPEC-THEOREM-IDE-0.1.md 12.1, local input to paint)",
+      "scope": "model level: update + full-frame view into a Buffer; not browser input-to-paint",
+      "measured": {
+        "maxMs": 133.063,
+        "meanMs": 99.297,
+        "p50Ms": 98.483,
+        "p95Ms": 133.063,
+        "p99Ms": 133.063,
+        "samples": 11
+      },
+      "status": "over_budget"
+    },
+    {
+      "id": "diagnostics-move-down",
+      "measures": "cursor down over the diagnostics",
+      "budget": "p95 < 50 ms (SPEC-THEOREM-IDE-0.1.md 12.1, local input to paint)",
+      "scope": "model level: update + full-frame view into a Buffer; not browser input-to-paint",
+      "measured": {
+        "maxMs": 1.216,
+        "meanMs": 0.577,
+        "p50Ms": 0.564,
+        "p95Ms": 0.62,
+        "p99Ms": 0.931,
+        "samples": 200
+      },
+      "status": "within_budget"
+    },
+    {
+      "id": "changes-move-down",
+      "measures": "cursor down over the changed paths",
+      "budget": "p95 < 50 ms (SPEC-THEOREM-IDE-0.1.md 12.1, local input to paint)",
+      "scope": "model level: update + full-frame view into a Buffer; not browser input-to-paint",
+      "measured": {
+        "maxMs": 3.717,
+        "meanMs": 2.161,
+        "p50Ms": 2.148,
+        "p95Ms": 2.534,
+        "p99Ms": 3.026,
+        "samples": 200
+      },
+      "status": "within_budget"
+    },
+    {
+      "id": "picker-filter-key",
+      "measures": "a filter key in the command picker",
+      "budget": "p95 < 50 ms (SPEC-THEOREM-IDE-0.1.md 12.1, local input to paint)",
+      "scope": "model level: update + full-frame view into a Buffer; not browser input-to-paint",
+      "measured": {
+        "maxMs": 0.234,
+        "meanMs": 0.21,
+        "p50Ms": 0.201,
+        "p95Ms": 0.234,
+        "p99Ms": 0.234,
+        "samples": 6
+      },
+      "status": "within_budget"
+    },
+    {
+      "id": "layout-resize-solve",
+      "measures": "the dock solving a resize with panels mounted (update only)",
+      "budget": "p95 < 50 ms (SPEC-THEOREM-IDE-0.1.md 12.1, local input to paint)",
+      "scope": "model level: update + full-frame view into a Buffer; not browser input-to-paint",
+      "measured": {
+        "maxMs": 0.033,
+        "meanMs": 0.01,
+        "p50Ms": 0.009,
+        "p95Ms": 0.014,
+        "p99Ms": 0.016,
+        "samples": 200
+      },
+      "status": "within_budget"
+    }
+  ],
+  "noBudgetMeasurements": [
+    {
+      "id": "editor-open-first-frame",
+      "value": 6.058657999999999,
+      "unit": "ms",
+      "note": "opening the large document and drawing one frame; the spec states no budget for open"
+    },
+    {
+      "id": "search-page-ingest",
+      "value": {
+        "maxMs": 7.082,
+        "meanMs": 0.715,
+        "p50Ms": 0.52,
+        "p95Ms": 0.867,
+        "p99Ms": 5.603,
+        "samples": 100
+      },
+      "note": "one host page of rows applied and one frame drawn; no budget stated for ingest"
+    },
+    {
+      "id": "search-status-after-all-pages",
+      "value": "5000 matches in 5000 files. Only the first 5000 rows are kept (partial).",
+      "note": "the panel status text after all pages, which says whether results were cut"
+    },
+    {
+      "id": "files-listing-ingest",
+      "value": 149.489217,
+      "unit": "ms",
+      "note": "one listing applied and one frame drawn"
+    },
+    {
+      "id": "diagnostics-set-ingest",
+      "value": 0.87105,
+      "unit": "ms",
+      "note": "all findings applied and one frame drawn"
+    },
+    {
+      "id": "changes-status-ingest",
+      "value": 5.79322,
+      "unit": "ms",
+      "note": "status applied and one frame drawn"
+    },
+    {
+      "id": "semantic-tree",
+      "value": {
+        "editorAfterEdit": {
+          "maxMs": 304.126,
+          "meanMs": 169.134,
+          "p50Ms": 167.182,
+          "p95Ms": 220.784,
+          "p99Ms": 304.126,
+          "plannedSamples": 200,
+          "samples": 60,
+          "stoppedAtTimeCap": true
+        },
+        "searchScrolling": {
+          "maxMs": 0.195,
+          "meanMs": 0.114,
+          "p50Ms": 0.109,
+          "p95Ms": 0.154,
+          "p99Ms": 0.176,
+          "samples": 200
+        },
+        "filesFiltering": {
+          "maxMs": 24.901,
+          "meanMs": 23.814,
+          "p50Ms": 23.849,
+          "p95Ms": 24.901,
+          "p99Ms": 24.901,
+          "samples": 11
+        }
+      },
+      "note": "building the semantic tree; the browser overlay then renders it as DOM, which is not measured here"
+    },
+    {
+      "id": "full-frame-draw",
+      "value": {
+        "maxMs": 0.232,
+        "meanMs": 0.123,
+        "p50Ms": 0.111,
+        "p95Ms": 0.221,
+        "p99Ms": 0.227,
+        "samples": 200
+      },
+      "note": "layout fixture, draw only"
+    }
+  ],
+  "unavailable": [
+    {
+      "target": "Browser input-to-paint p95 below 50 ms",
+      "reason": "No DOM write, browser layout, paint or compositing is measured. The runner times the Rust core only; a browser run needs the page mounted against a host, which this environment lacks (the /ide route answers 503, THEOREM_API_URL unset)."
+    },
+    {
+      "target": "First local indexed search results within 150 ms",
+      "reason": "There is no local index in this repository to query: results arrive as host pages (SearchPage). Only the panel's ingestion of rows is timed, which is not the target."
+    },
+    {
+      "target": "Responsive scroll during background updates",
+      "reason": "No concurrent background update source exists in the fixture, and frame pacing needs a browser event loop."
+    },
+    {
+      "target": "Input latency while analysis runs",
+      "reason": "No language service or analysis runs in the fixture, so \"while analysis runs\" is not exercised."
+    },
+    {
+      "target": "Live host latency (documents, search, scm, run)",
+      "reason": "No Theorem host or backend is reachable; every owner answer in the fixture is synthetic and instantaneous."
+    },
+    {
+      "target": "Three adjacent active agent terminals",
+      "reason": "Needs a PTY host and the terminal owner running; the fixture does not start terminals."
+    },
+    {
+      "target": "Bounded-feature mode for large files",
+      "reason": "The editor shows no bounded-feature mode to measure; whether one exists was not established. The 10,000-line fixture was run as an ordinary document."
+    }
+  ],
+  "notes": [
+    "SearchPanel keeps at most 5,000 rows (crates/workbench-ide/src/search.rs MAX_ROWS); the fixture delivers 100,000 rows and the panel status text after all pages is recorded under search-status-after-all-pages. The spec fixture of a 100,000-file catalog with virtualized results is therefore exercised as streamed pages into a capped panel, not as 100,000 retained rows.",
+    "Each phase stops sampling after 30 s (and the move to mid-file after 60 s); a phase that stopped early says so in stoppedAtTimeCap and shows its sample count against plannedSamples.",
+    "The editor fixture reached line 2928 of the planned 5000 before sampling began (the move itself hit its time cap), so \"mid file\" means that line of 10000. The document is 2154668 bytes.",
+    "Editor figures are all over the 50 ms budget at the declared 10,000-line size on this machine; whether the cost is the view, the update or the semantic tree is split out in the raw measurements (UpdateOnly versus ToFrame versus the semantic tree rows). This runner measures and does not change the editor.",
+    "The files fixture filters a 100,000-entry directory listing; its 11 samples are the 11 characters of the target name, so its p95 is the maximum.",
+    "The picker holds the registry rows only (6 at the time of measurement), so it is not a scaled fixture.",
+    "Timings include the key or answer, then a full 300x50 frame; they exclude the coherence checks the keyboard tests run.",
+    "Nothing here is marked passed: an entry is within_budget or over_budget for the model-level quantity named in its scope, or unavailable."
+  ],
+  "rawMeasurements": {
+    "changes": {
+      "fixture": {
+        "changedPaths": 500
+      },
+      "moveDownToFrame": {
+        "maxMs": 3.717,
+        "meanMs": 2.161,
+        "p50Ms": 2.148,
+        "p95Ms": 2.534,
+        "p99Ms": 3.026,
+        "samples": 200
+      },
+      "semanticNodes": 1062,
+      "semanticTreeWhileScrolling": {
+        "maxMs": 3.457,
+        "meanMs": 2.338,
+        "p50Ms": 2.336,
+        "p95Ms": 2.855,
+        "p99Ms": 3.076,
+        "samples": 200
+      },
+      "statusIngestAndFrameMs": 5.79322
+    },
+    "diagnostics": {
+      "fixture": {
+        "files": 1,
+        "findings": 1000
+      },
+      "moveDownToFrame": {
+        "maxMs": 1.216,
+        "meanMs": 0.577,
+        "p50Ms": 0.564,
+        "p95Ms": 0.62,
+        "p99Ms": 0.931,
+        "samples": 200
+      },
+      "semanticNodes": 65,
+      "semanticTreeWhileScrolling": {
+        "maxMs": 0.165,
+        "meanMs": 0.1,
+        "p50Ms": 0.097,
+        "p95Ms": 0.115,
+        "p99Ms": 0.153,
+        "samples": 200
+      },
+      "setIngestAndFrameMs": 0.87105
+    },
+    "editor": {
+      "fixture": {
+        "bytes": 2154668,
+        "kinds": "long ASCII, CJK, combining marks, ZWJ emoji, flags, tabs",
+        "lines": 10000
+      },
+      "jumpDocumentEndAndStartToFrame": {
+        "maxMs": 3379.992,
+        "meanMs": 1606.799,
+        "p50Ms": 2662.788,
+        "p95Ms": 3379.992,
+        "p99Ms": 3379.992,
+        "plannedSamples": 51,
+        "samples": 9,
+        "stoppedAtTimeCap": true
+      },
+      "linesMovedBeforeSampling": {
+        "planned": 5000,
+        "reached": 2928,
+        "wallSeconds": 60.030790666
+      },
+      "moveDownToFrame": {
+        "maxMs": 207.824,
+        "meanMs": 130.584,
+        "p50Ms": 127.759,
+        "p95Ms": 190.996,
+        "p99Ms": 207.824,
+        "plannedSamples": 200,
+        "samples": 99,
+        "stoppedAtTimeCap": true
+      },
+      "openAndFirstFrameMs": 6.058657999999999,
+      "pageDownToFrame": {
+        "maxMs": 331.94,
+        "meanMs": 194.522,
+        "p50Ms": 179.382,
+        "p95Ms": 275.194,
+        "p99Ms": 331.94,
+        "plannedSamples": 101,
+        "samples": 67,
+        "stoppedAtTimeCap": true
+      },
+      "semanticTreeAfterEdit": {
+        "maxMs": 304.126,
+        "meanMs": 169.134,
+        "p50Ms": 167.182,
+        "p95Ms": 220.784,
+        "p99Ms": 304.126,
+        "plannedSamples": 200,
+        "samples": 60,
+        "stoppedAtTimeCap": true
+      },
+      "typeCharMidFileToFrame": {
+        "maxMs": 196.547,
+        "meanMs": 126.966,
+        "p50Ms": 126.807,
+        "p95Ms": 161.079,
+        "p99Ms": 196.547,
+        "plannedSamples": 200,
+        "samples": 60,
+        "stoppedAtTimeCap": true
+      },
+      "typeCharMidFileUpdateOnly": {
+        "maxMs": 70.715,
+        "meanMs": 42.4,
+        "p50Ms": 42.248,
+        "p95Ms": 60.714,
+        "p99Ms": 70.715,
+        "plannedSamples": 200,
+        "samples": 60,
+        "stoppedAtTimeCap": true
+      },
+      "undoToFrame": {
+        "maxMs": 230.182,
+        "meanMs": 128.139,
+        "p50Ms": 126.211,
+        "p95Ms": 163.835,
+        "p99Ms": 182.743,
+        "plannedSamples": 101,
+        "samples": 101,
+        "stoppedAtTimeCap": false
+      }
+    },
+    "files": {
+      "fixture": {
+        "entriesInOneDirectory": 100000
+      },
+      "listingIngestAndFrameMs": 149.489217,
+      "semanticNodesAfterListing": 62,
+      "semanticTreeWhileFiltering": {
+        "maxMs": 24.901,
+        "meanMs": 23.814,
+        "p50Ms": 23.849,
+        "p95Ms": 24.901,
+        "p99Ms": 24.901,
+        "samples": 11
+      },
+      "typeToFilterKeyToFrame": {
+        "maxMs": 133.063,
+        "meanMs": 99.297,
+        "p50Ms": 98.483,
+        "p95Ms": 133.063,
+        "p99Ms": 133.063,
+        "samples": 11
+      },
+      "typeToFilterUpdateOnly": {
+        "maxMs": 90.436,
+        "meanMs": 66.302,
+        "p50Ms": 63.744,
+        "p95Ms": 90.436,
+        "p99Ms": 90.436,
+        "samples": 11
+      }
+    },
+    "pickerAndLayout": {
+      "layout": {
+        "fullFrameDraw": {
+          "maxMs": 0.232,
+          "meanMs": 0.123,
+          "p50Ms": 0.111,
+          "p95Ms": 0.221,
+          "p99Ms": 0.227,
+          "samples": 200
+        },
+        "panelsMounted": 5,
+        "resizeSolveUpdate": {
+          "maxMs": 0.033,
+          "meanMs": 0.01,
+          "p50Ms": 0.009,
+          "p95Ms": 0.014,
+          "p99Ms": 0.016,
+          "samples": 200
+        }
+      },
+      "pickerFilterKeyToFrame": {
+        "maxMs": 0.234,
+        "meanMs": 0.21,
+        "p50Ms": 0.201,
+        "p95Ms": 0.234,
+        "p99Ms": 0.234,
+        "samples": 6
+      },
+      "pickerRows": 6
+    },
+    "search": {
+      "firstPageIngestAndFrameMs": 1.333265,
+      "fixture": {
+        "note": "rows are streamed to the panel as host pages; the host's own index is not part of this fixture",
+        "pageRows": 1000,
+        "rowsDelivered": 100000
+      },
+      "moveDownToFrame": {
+        "maxMs": 0.753,
+        "meanMs": 0.501,
+        "p50Ms": 0.491,
+        "p95Ms": 0.583,
+        "p99Ms": 0.688,
+        "samples": 200
+      },
+      "pageDownToFrame": {
+        "maxMs": 0.874,
+        "meanMs": 0.665,
+        "p50Ms": 0.71,
+        "p95Ms": 0.815,
+        "p99Ms": 0.865,
+        "samples": 101
+      },
+      "pageIngestAndFrame": {
+        "maxMs": 7.082,
+        "meanMs": 0.715,
+        "p50Ms": 0.52,
+        "p95Ms": 0.867,
+        "p99Ms": 5.603,
+        "samples": 100
+      },
+      "semanticNodesAfterAllPages": 66,
+      "semanticTreeWhileScrolling": {
+        "maxMs": 0.195,
+        "meanMs": 0.114,
+        "p50Ms": 0.109,
+        "p95Ms": 0.154,
+        "p99Ms": 0.176,
+        "samples": 200
+      },
+      "statusAfterAllPages": "5000 matches in 5000 files. Only the first 5000 rows are kept (partial)."
+    }
+  }
+}

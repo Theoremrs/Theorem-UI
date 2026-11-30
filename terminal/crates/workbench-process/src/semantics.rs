@@ -79,7 +79,9 @@ pub(crate) fn nodes(p: &ProcessPanel, area: Rect, cx: &ViewCtx) -> Vec<Node> {
         }
         Stage::Bound(b) => {
             let listing = p.catalog.snapshot(&b.workspace);
-            let control = match listing.sessions.iter()
+            let control = match listing
+                .sessions
+                .iter()
                 .find(|session| session.session == b.session)
                 .and_then(|session| session.agent_input.as_deref())
             {
@@ -272,6 +274,19 @@ fn live(b: &Bound, area: Rect, cx: &ViewCtx, control: &str) -> Vec<Node> {
     if b.screen.bracketed_paste() {
         notes.push("Bracketed paste on.".into());
     }
+    // The agent's observation of who holds the keyboard: the revision it must
+    // quote back after a person has typed here.
+    if b.control.fenced {
+        notes.push(format!(
+            "A person is typing here (control revision {}); agent input is fenced until they hand the terminal back.",
+            b.control.revision
+        ));
+    } else if b.control.revision > 0 {
+        notes.push(format!(
+            "A person typed here earlier; control revision {}. Agent input needs option \"{}\".",
+            b.control.revision, b.control.revision
+        ));
+    }
     term.state.description = Some(notes.join(" "));
 
     let mut out = vec![status, term];
@@ -339,8 +354,20 @@ fn live(b: &Bound, area: Rect, cx: &ViewCtx, control: &str) -> Vec<Node> {
             Some("No unconfirmed input, or this view cannot send.".into()),
         )
     }];
+    let mut handback = Node::new("handback", Aria::Button, "Hand back to the agent", g.footer);
+    handback.state.description =
+        Some("Lets an agent type here again after you typed. A person's own action.".into());
+    handback.actions = vec![if b.control.fenced {
+        action(crate::ACTION_SHELL_HAND_BACK, true, None)
+    } else {
+        action(
+            crate::ACTION_SHELL_HAND_BACK,
+            false,
+            Some("Nothing was typed here that needs handing back.".into()),
+        )
+    }];
     let mut toolbar = Node::new("actions", Aria::Toolbar, "Shell actions", area);
-    let buttons = vec![end, resend];
+    let buttons = vec![end, resend, handback];
     toolbar.children = ids(&buttons);
     out.push(toolbar);
     out.extend(buttons);

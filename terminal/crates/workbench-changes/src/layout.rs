@@ -13,6 +13,7 @@
 use ratatui::layout::Rect;
 use theorem_workbench_core::completion::{BranchInfo, ConflictSides};
 
+use crate::ActionKind;
 use crate::diff::{DiffLine, Hunk, pair_places};
 use crate::model::{
     BranchList, Changes, DiffLayout, DiffState, LogState, Mode, PanelState, Problem, ReadBody,
@@ -501,10 +502,13 @@ pub(crate) fn banners(model: &Changes) -> Vec<(Tone, String)> {
     for notice in &model.notices {
         out.push((problem_tone(&notice.problem), notice.text()));
         if matches!(notice.problem, Problem::Uncertain { .. }) {
-            out.push((
-                Tone::Muted,
-                "Refresh and check before trying again.".to_owned(),
-            ));
+            // A push that lost its answer may have reached the remote: the person checks there.
+            let hint = if notice.action == ActionKind::Push {
+                "The remote may already have the update. Refresh, then check the remote before pushing again."
+            } else {
+                "Refresh and check before trying again."
+            };
+            out.push((Tone::Muted, hint.to_owned()));
         }
     }
     for receipt in model.receipts() {

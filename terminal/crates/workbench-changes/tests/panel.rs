@@ -688,7 +688,7 @@ fn discard_asks_first_and_sends_nothing_until_confirmed() {
     model.select(&key(Section::Unstaged, "README.md"), false);
     model.request_discard().unwrap();
     let pending = model.confirm_pending().cloned();
-    assert!(matches!(pending, Some(Confirm::Discard(ref items)) if items.len() == 1));
+    assert!(matches!(pending, Some(Confirm::Discard(ref items, _)) if items.len() == 1));
     assert!(
         !model.is_busy(ActionKind::Discard),
         "nothing is sent by asking"
@@ -1621,4 +1621,107 @@ fn a_cursor_whose_section_emptied_takes_the_row_now_where_it_was() {
     let read = model.refresh();
     accept(&mut model, &read, status(2, vec![change("a.rs", "M", " ")]));
     assert_eq!(model.cursor(), Some(&key(Section::Staged, "a.rs")));
+}
+
+// ---- Git safety: IDE-020, IDE-022, IDE-024 ---------------------------------------------
+
+fn draft(path: &str, unsaved: bool) -> OpenDocument {
+    OpenDocument {
+        path: path.into(),
+        saved_revision: Some(3),
+        unsaved,
+    }
+}
+
+#[test]
+fn a_branch_switch_or_merge_is_refused_while_the_editor_holds_an_unsaved_draft() {
+    let mut model = mixed();
+    model.set_documents([draft("README.md", true), draft("src/main.rs", false)]);
+    let refusal = model.switch_branch("topic").unwrap_err();
+    assert_eq!(
+        refusal,
+        Refusal::UnsavedDrafts(vec!["README.md".into()]),
+        "only the draft is named"
+    );
+    assert_eq!(refusal.code(), "unsaved_drafts");
+    assert!(refusal.reason().contains("README.md"));
+    assert!(matches!(
+        model.merge("topic"),
+        Err(Refusal::UnsavedDrafts(_))
+    ));
+    assert!(!model.is_busy(ActionKind::SwitchBranch), "nothing was sent");
+    assert!(
+        render(&model, 100, 16)
+            .join("\n")
+            .contains("unsaved drafts of README.md")
+    );
+    // Creating a branch leaves every file alone, so it is not held back.
+    assert!(model.create_branch("topic").is_ok());
+}
+
+#[test]
+fn a_branch_switch_goes_ahead_once_the_draft_is_saved() {
+    let mut model = mixed();
+    model.set_documents([draft("README.md", true)]);
+    assert!(model.switch_branch("topic").is_err());
+    model.set_documents([draft("README.md", false)]);
+    assert!(model.switch_branch("topic").is_ok());
+}
+
+#[test]
+fn a_discard_names_the_unsaved_draft_it_leaves_alone() {
+    let mut model = mixed();
+    model.set_documents([draft("README.md", true)]);
+    model.select(&key(Section::Unstaged, "README.md"), false);
+    model.request_discard().unwrap();
+    let (_, cost) = model.confirm_pending().unwrap().text();
+    assert!(cost.contains("unsaved draft of README.md"), "{cost}");
+    assert!(cost.contains("not discarded or saved"), "{cost}");
+    model.cancel_confirm();
+    model.select(&key(Section::Unstaged, "notes.txt"), false);
+    model.request_discard().unwrap();
+    let (_, plain) = model.confirm_pending().unwrap().text();
+    assert!(!plain.contains("draft"), "{plain}");
+}
+
+#[test]
+fn an_uncertain_push_tells_the_person_to_check_the_remote_and_is_not_retried() {
+    let mut model = mixed();
+    let push = model.push().unwrap();
+    let next = fail(
+        &mut model,
+        &push,
+        Outcome::Uncertain {
+            reason: "the connection dropped".into(),
+        },
+    );
+    assert!(next.is_empty());
+    assert_eq!(model.unreconciled(), vec![ActionKind::Push]);
+    let screen = render(&model, 110, 24).join("\n");
+    assert!(screen.contains("unknown result"), "{screen}");
+    assert!(
+        screen.contains("The remote may already have the update"),
+        "{screen}"
+    );
+    assert_eq!(
+        model.push().unwrap_err(),
+        Refusal::Reconcile(ActionKind::Push)
+    );
+}
+
+#[test]
+fn a_commit_refused_because_the_index_moved_reads_the_state_again_and_keeps_the_message() {
+    let mut model = commit_ready();
+    let commit = model.commit().unwrap();
+    let next = fail(
+        &mut model,
+        &commit,
+        Outcome::Refused {
+            code: "index_changed".into(),
+            reason: "the index changed".into(),
+        },
+    );
+    assert_eq!(kinds(&next), vec![&IntentKind::Status]);
+    assert_eq!(model.subject(), "fix the thing");
+    assert!(model.unreconciled().is_empty(), "a refusal sent nothing");
 }

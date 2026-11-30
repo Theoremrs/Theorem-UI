@@ -231,6 +231,7 @@ export const STORIES: readonly StoryMeta[] = [
   { id: 'workbench-replace', title: 'Workbench: Replace across the workspace from Search, asked with a preview, confirmed, run file by file, with a dirty file skipped, stopped between files and summarised', lane: 'original', viewport: { width: 1280, height: 640 } },
   { id: 'workbench-resize', title: 'Workbench: the window resized through three sizes, then the text enlarged, without clipping', lane: 'original', viewport: { width: 1440, height: 900 } },
   { id: 'workbench-keyboard-journey', title: 'Workbench: the keyboard-only journey (tools, a document, changes, a pane, an approval, a terminal) and paste and copy on each surface', lane: 'original', viewport: { width: 1440, height: 900 } },
+  { id: 'workbench-studio-fractal', title: 'Workbench: Studio opened by its chord, the Fractal Explorer driven by keys (SIM-001, SIM-002)', lane: 'original', viewport: { width: 1440, height: 900 } },
   { id: 'workbench-changes', title: 'Workbench: Changes with a diff open and a commit draft', lane: 'original', viewport: { width: 1280, height: 640 } },
   { id: 'workbench-semantic-overlay', title: 'Workbench: the accessible overlay over the grid, read through the browser accessibility tree', lane: 'original', viewport: { width: 1280, height: 640 } },
   {

@@ -1,8 +1,15 @@
 // SOURCING: none — thin mapping from the wire's scm effects to ./scm (the owner): one owner call per effect, the owner's answer reshaped to the wire's payload and nothing else
-import { reply } from '../port'
+import { refusal, reply } from '../port'
 import type { Of, OwnerPort } from '../port'
 import type { CompletionPayload, ScmChange } from '../wire'
-import type { ChangeEntry, Scm, ScmStatusResult, Stated } from './scm'
+import type {
+  ChangeEntry,
+  ConflictSides,
+  IndexReview,
+  Scm,
+  ScmStatusResult,
+  Stated,
+} from './scm'
 
 /** `{type:'scmState'}` when the host reported the repository's state, else nothing to carry. */
 const stateOnly = (value: Stated) =>
@@ -34,12 +41,51 @@ function changesOf(status: ScmStatusResult): ScmChange[] {
   return [...rows.values()]
 }
 
+/**
+ * The wire's commit and resolve effects carry no expected state, and the host takes none, so this
+ * port keeps what it last showed: the staged side from the latest status read, and each conflict's
+ * sides from the latest conflict read. A commit or resolve is sent only against that (the owner
+ * reads again and refuses when it moved); with nothing shown it is refused, not sent blind.
+ */
 export function createScmPort(scm: Scm): OwnerPort<Of<'scm'>> {
+  let reviewed: IndexReview | undefined
+  const seen = new Map<string, ConflictSides>()
+
+  /** The staged side as it stands now, after a change this port just made. */
+  async function review(
+    requestId: string,
+    status?: ScmStatusResult,
+  ): Promise<IndexReview | undefined> {
+    const done = await scm.review({ requestId: `${requestId}.index`, status })
+    return done.outcome === 'accepted' ? done.value : undefined
+  }
+
+  /** After an own write: the index may have moved, so what was reviewed no longer stands. */
+  async function afterWrite(
+    requestId: string,
+    outcome: string,
+    restage = false,
+  ): Promise<void> {
+    reviewed = undefined
+    if (restage && outcome === 'accepted') {
+      // The person asked for this staging; what is staged now is what they will commit.
+      const read = await scm.status({ requestId: `${requestId}.status` })
+      if (read.outcome === 'accepted') {
+        reviewed = await review(requestId, read.value)
+      }
+    }
+  }
+
   return {
     async perform(effect, requestId) {
       switch (effect.kind) {
-        case 'scmStatus':
-          return reply(await scm.status({ requestId }), (status) => ({
+        case 'scmStatus': {
+          const done = await scm.status({ requestId })
+          reviewed =
+            done.outcome === 'accepted'
+              ? await review(requestId, done.value)
+              : undefined
+          return reply(done, (status) => ({
             value: {
               type: 'scm',
               branch: status.branch,
@@ -48,6 +94,7 @@ export function createScmPort(scm: Scm): OwnerPort<Of<'scm'>> {
               ...(status.state ? { state: status.state } : {}),
             },
           }))
+        }
         case 'scmDiff':
           return reply(
             await scm.diff({ requestId, ...effect.payload }),
@@ -58,50 +105,63 @@ export function createScmPort(scm: Scm): OwnerPort<Of<'scm'>> {
             await scm.show({ requestId, ...effect.payload }),
             (shown) => ({ value: { type: 'scmShow', ...shown } }),
           )
-        case 'scmStage':
-          return reply(
-            await scm.stage({ requestId, paths: effect.payload.paths }),
-            stateOnly,
-          )
-        case 'scmUnstage':
-          return reply(
-            await scm.unstage({ requestId, paths: effect.payload.paths }),
-            stateOnly,
-          )
-        case 'scmDiscard':
-          return reply(
-            await scm.discard({ requestId, path: effect.payload.path }),
-            ({ path, restoreId, state }) => ({
-              value: {
-                type: 'scmDiscarded',
-                path,
-                restoreId,
-                ...(state ? { state } : {}),
-              },
-            }),
-          )
-        case 'scmRestore':
-          return reply(
-            await scm.restore({
-              requestId,
-              restoreId: effect.payload.restoreId,
-            }),
-            stateOnly,
-          )
+        case 'scmStage': {
+          const done = await scm.stage({
+            requestId,
+            paths: effect.payload.paths,
+          })
+          await afterWrite(requestId, done.outcome, true)
+          return reply(done, stateOnly)
+        }
+        case 'scmUnstage': {
+          const done = await scm.unstage({
+            requestId,
+            paths: effect.payload.paths,
+          })
+          await afterWrite(requestId, done.outcome, true)
+          return reply(done, stateOnly)
+        }
+        case 'scmDiscard': {
+          const done = await scm.discard({
+            requestId,
+            path: effect.payload.path,
+          })
+          await afterWrite(requestId, done.outcome)
+          return reply(done, ({ path, restoreId, state }) => ({
+            value: {
+              type: 'scmDiscarded',
+              path,
+              restoreId,
+              ...(state ? { state } : {}),
+            },
+          }))
+        }
+        case 'scmRestore': {
+          const done = await scm.restore({
+            requestId,
+            restoreId: effect.payload.restoreId,
+          })
+          await afterWrite(requestId, done.outcome)
+          return reply(done, stateOnly)
+        }
         case 'scmCommit':
-          return reply(
-            await scm.commit({ requestId, message: effect.payload.message }),
-            stateOnly,
-          )
-        case 'scmAmend':
-          return reply(
-            await scm.commit({
-              requestId,
-              message: effect.payload.message,
-              amend: true,
-            }),
-            stateOnly,
-          )
+        case 'scmAmend': {
+          if (!reviewed && effect.payload.message.trim() !== '') {
+            return refusal(
+              'not_reviewed',
+              'The staged changes have not been read since the last change. Nothing was committed: refresh, review them, then commit',
+            )
+          }
+          const done = await scm.commit({
+            requestId,
+            message: effect.payload.message,
+            reviewed,
+            ...(effect.kind === 'scmAmend' ? { amend: true } : {}),
+          })
+          // Accepted, uncertain or refused as moved: the review no longer stands.
+          await afterWrite(requestId, done.outcome)
+          return reply(done, stateOnly)
+        }
         case 'scmBranches':
           return reply(await scm.branches({ requestId }), (branches) => ({
             value: {
@@ -128,13 +188,12 @@ export function createScmPort(scm: Scm): OwnerPort<Of<'scm'>> {
           )
         case 'scmBranch': {
           const { name, create } = effect.payload
-          return reply(
-            await (create ? scm.createBranch : scm.switchBranch)({
-              requestId,
-              name,
-            }),
-            stateOnly,
-          )
+          const done = await (create ? scm.createBranch : scm.switchBranch)({
+            requestId,
+            name,
+          })
+          await afterWrite(requestId, done.outcome)
+          return reply(done, stateOnly)
         }
         case 'scmFetch':
           return reply(
@@ -142,22 +201,27 @@ export function createScmPort(scm: Scm): OwnerPort<Of<'scm'>> {
             stateOnly,
           )
         case 'scmPush':
+          // Sent once. A transport error after dispatch comes back `uncertain`: the remote may have
+          // taken the update, so nothing here resends it.
           return reply(
             await scm.push({ requestId, ...effect.payload }),
             stateOnly,
           )
-        case 'scmMerge':
-          return reply(
-            await scm.merge({ requestId, branch: effect.payload.branch }),
-            ({ merged, conflicts, state }) => ({
-              value: {
-                type: 'scmMerged',
-                merged,
-                ...(conflicts.length > 0 ? { conflicts } : {}),
-                ...(state ? { state } : {}),
-              },
-            }),
-          )
+        case 'scmMerge': {
+          const done = await scm.merge({
+            requestId,
+            branch: effect.payload.branch,
+          })
+          await afterWrite(requestId, done.outcome)
+          return reply(done, ({ merged, conflicts, state }) => ({
+            value: {
+              type: 'scmMerged',
+              merged,
+              ...(conflicts.length > 0 ? { conflicts } : {}),
+              ...(state ? { state } : {}),
+            },
+          }))
+        }
         case 'scmBlame':
           return reply(
             await scm.blame({ requestId, path: effect.payload.path }),
@@ -177,19 +241,41 @@ export function createScmPort(scm: Scm): OwnerPort<Of<'scm'>> {
               },
             }),
           )
-        case 'scmConflict':
-          return reply(
-            await scm.conflict({ requestId, path: effect.payload.path }),
-            ({ state, ...sides }) => {
-              void state
-              return { value: { type: 'scmConflict', ...sides } as const }
-            },
-          )
-        case 'scmResolve':
-          return reply(
-            await scm.resolve({ requestId, ...effect.payload }),
-            stateOnly,
-          )
+        case 'scmConflict': {
+          const done = await scm.conflict({
+            requestId,
+            path: effect.payload.path,
+          })
+          if (done.outcome === 'accepted') {
+            const { state, ...sides } = done.value
+            void state
+            if (sides.conflict) seen.set(sides.path, sides)
+            else seen.delete(sides.path)
+          }
+          return reply(done, ({ state, ...sides }) => {
+            void state
+            return { value: { type: 'scmConflict', ...sides } as const }
+          })
+        }
+        case 'scmResolve': {
+          const { path } = effect.payload
+          const sidesShown = seen.get(path)
+          if (!sidesShown) {
+            return refusal(
+              'conflict_not_shown',
+              `The sides of ${path} have not been read. Nothing was resolved: open the conflict first`,
+            )
+          }
+          const done = await scm.resolve({
+            requestId,
+            ...effect.payload,
+            shown: sidesShown,
+          })
+          // What was shown is spent: after any answer the next resolve needs a fresh read of the sides.
+          seen.delete(path)
+          await afterWrite(requestId, done.outcome)
+          return reply(done, stateOnly)
+        }
         case 'scmLog':
           return reply(
             await scm.log({ requestId, ...effect.payload }),

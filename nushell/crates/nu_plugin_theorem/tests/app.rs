@@ -1,0 +1,498 @@
+//! End to end: the real `nu` 0.116.1 binary, this plugin over its real HTTP transport, and the saved
+//! run-inspector app, against a local stub host on 127.0.0.1. The stub stands in for the workspace
+//! host's wire shapes; it is not evidence of a live host.
+//!
+//! Needs a Nushell 0.116.1 binary: `THEOREM_TEST_NU=/path/to/nu cargo test -- --ignored`.
+
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+use serde_json::{Value, json};
+
+#[derive(Debug, Clone)]
+struct Seen {
+    path: String,
+    authorization: Option<String>,
+    csrf: Option<String>,
+    idempotency: Option<String>,
+    body: Value,
+}
+
+struct Stub {
+    origin: String,
+    seen: Arc<Mutex<Vec<Seen>>>,
+    /// The host cursor the listing reports; a test moves it to make a gap.
+    cursor: Arc<AtomicUsize>,
+    /// How many distinct sweeps the fake owner admitted (a replayed key is not another one).
+    sweeps: Arc<AtomicUsize>,
+}
+
+/// The fake simulation owner's concurrency limit. It lives in the stub, not in the plugin.
+const OWNER_CONCURRENCY_LIMIT: u64 = 2;
+
+fn op(name: &str) -> Value {
+    json!({"operation": name, "implemented": true, "ready": true, "granted": true})
+}
+
+/// A host that lists the run owner's operations, holds one running run, and stops it once.
+fn stub() -> Stub {
+    stub_with(false)
+}
+
+/// The same host, optionally with a FAKE simulation owner operation added to its listing only.
+/// The real host lists none; this exists to exercise the plugin's sweep path and is no evidence
+/// that an owner exists. The fake enforces the concurrency limit and idempotency itself.
+fn stub_with(owner: bool) -> Stub {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let origin = format!("http://{}", listener.local_addr().expect("addr"));
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&seen);
+    let cursor = Arc::new(AtomicUsize::new(1));
+    let cursor_now = Arc::clone(&cursor);
+    let sweeps = Arc::new(AtomicUsize::new(0));
+    let admitted = Arc::clone(&sweeps);
+    std::thread::spawn(move || {
+        let mut stopped = false;
+        let mut keys: HashMap<String, (String, Value)> = HashMap::new();
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut reader = BufReader::new(stream.try_clone().expect("clone"));
+            let mut line = String::new();
+            if reader.read_line(&mut line).is_err() {
+                continue;
+            }
+            let path = line.split_whitespace().nth(1).unwrap_or("").to_owned();
+            let (mut length, mut authorization, mut csrf, mut idempotency) = (0, None, None, None);
+            loop {
+                let mut header = String::new();
+                if reader.read_line(&mut header).is_err() || header.trim().is_empty() {
+                    break;
+                }
+                let (name, value) = header.split_once(':').unwrap_or((&header, ""));
+                let value = value.trim().to_owned();
+                match name.to_ascii_lowercase().as_str() {
+                    "content-length" => length = value.parse().unwrap_or(0),
+                    "authorization" => authorization = Some(value),
+                    "x-csrf-token" => csrf = Some(value),
+                    "idempotency-key" => idempotency = Some(value),
+                    _ => {}
+                }
+            }
+            let mut raw = vec![0; length];
+            let _ = reader.read_exact(&mut raw);
+            let body = serde_json::from_slice(&raw).unwrap_or(Value::Null);
+            let idempotency_key = idempotency.clone();
+            let body_seen = body.clone();
+            log.lock().expect("lock").push(Seen {
+                path: path.clone(),
+                authorization,
+                csrf,
+                idempotency,
+                body,
+            });
+            let mut operations = vec![op("run.list"), op("run.subscribe"), op("run.stop")];
+            if owner {
+                operations.push(op("simulation.sweep.submit"));
+            }
+            let state = if stopped { "stopped" } else { "running" };
+            let (status, answer) = match path.rsplit('/').next().unwrap_or("") {
+                "bootstrap" => (200, json!({"csrfToken": "csrf-1"})),
+                "capabilities" => (
+                    200,
+                    json!({
+                        "schema": "theorem-workspace-capabilities/1", "workspace_id": "w1", "version": "stub",
+                        "epoch": "3", "cursor": format!("c{}", cursor_now.load(Ordering::SeqCst)),
+                        "granted_by": "stub", "operations": operations,
+                    }),
+                ),
+                "run.list" => (
+                    200,
+                    json!({"configurations": [], "runs": [
+                        {"handle": "r1", "configuration": "lint", "kind": "shell", "argv": ["nu", "lint.nu"],
+                         "state": state, "exit_code": null, "started_at_ms": 1_764_460_800_000_i64},
+                    ]}),
+                ),
+                "run.subscribe" => (
+                    200,
+                    json!({"state": state, "stdout": "checked 3 files\n", "stderr": ""}),
+                ),
+                "run.stop" => {
+                    stopped = true;
+                    (200, json!({}))
+                }
+                "simulation.sweep.submit" if owner => {
+                    let key = idempotency_key.clone().unwrap_or_default();
+                    let request_digest = body_seen["request_digest"]
+                        .as_str()
+                        .unwrap_or("")
+                        .to_owned();
+                    let concurrency: u64 = body_seen["bounds"]["concurrency"]
+                        .as_str()
+                        .and_then(|c| c.parse().ok())
+                        .unwrap_or(u64::MAX);
+                    match keys.get(&key) {
+                        Some((first, _)) if *first != request_digest => (
+                            409,
+                            json!({"code": "idempotency_key_reused", "detail": "different request"}),
+                        ),
+                        Some((_, answer)) => (200, answer.clone()),
+                        None if concurrency > OWNER_CONCURRENCY_LIMIT => (
+                            422,
+                            json!({"code": "concurrency_exceeds_owner_limit",
+                                   "detail": format!("limit is {OWNER_CONCURRENCY_LIMIT}")}),
+                        ),
+                        None => {
+                            let n = admitted.fetch_add(1, Ordering::SeqCst) + 1;
+                            let iterations: Vec<Value> = body_seen["iterations"]
+                                .as_array()
+                                .map(Vec::as_slice)
+                                .unwrap_or_default()
+                                .iter()
+                                .enumerate()
+                                .map(|(i, it)| {
+                                    json!({"index": it["index"], "digest": it["digest"],
+                                           "run": {"handle": format!("sweep{n}-run{i}")}})
+                                })
+                                .collect();
+                            let answer =
+                                json!({"handle": format!("sweep{n}"), "iterations": iterations});
+                            keys.insert(key, (request_digest, answer.clone()));
+                            (200, answer)
+                        }
+                    }
+                }
+                _ => (404, json!({"code": "not_found"})),
+            };
+            let text = answer.to_string();
+            let _ = write!(
+                stream,
+                "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}",
+                text.len()
+            );
+        }
+    });
+    Stub {
+        origin,
+        seen,
+        cursor,
+        sweeps,
+    }
+}
+
+struct Shell {
+    nu: PathBuf,
+    empty: PathBuf,
+    plugins: PathBuf,
+    context: PathBuf,
+    app: PathBuf,
+}
+
+impl Shell {
+    fn new(origin: &str, scratch: &Path) -> Self {
+        let nu = PathBuf::from(
+            std::env::var_os("THEOREM_TEST_NU").expect("THEOREM_TEST_NU names a nu 0.116.1 binary"),
+        );
+        std::fs::create_dir_all(scratch).expect("scratch");
+        let plugins = scratch.join("plugins.msgpackz");
+        // Empty configs keep the user's own out of the test; `--no-config-file` would also drop the plugin registry.
+        let empty = scratch.join("empty.nu");
+        std::fs::write(&empty, "").expect("empty config");
+        let context = scratch.join("context.json");
+        std::fs::write(
+            &context,
+            json!({"schema": "theorem-execution-context/1", "host": origin, "workspace_id": "w1",
+                   "token": "tok-1", "epoch": "3", "expires_at_ms": 4_102_444_800_000_u64})
+            .to_string(),
+        )
+        .expect("context");
+        let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/run-inspector");
+        let shell = Self {
+            nu,
+            empty,
+            plugins,
+            context,
+            app,
+        };
+        let version = shell.nu(&["--version"]);
+        assert_eq!(version.trim(), "0.116.1", "the qualified pin");
+        let plugin = env!("CARGO_BIN_EXE_nu_plugin_theorem");
+        shell.nu(&[
+            "--plugin-config",
+            shell.plugins.to_str().expect("utf-8"),
+            "-c",
+            &format!("plugin add {plugin}"),
+        ]);
+        shell
+    }
+
+    fn nu(&self, args: &[&str]) -> String {
+        let out = Command::new(&self.nu)
+            .args([
+                "--config",
+                self.empty.to_str().expect("utf-8"),
+                "--env-config",
+                self.empty.to_str().expect("utf-8"),
+            ])
+            .args(args)
+            .current_dir(&self.app)
+            .env("THEOREM_EXECUTION_CONTEXT", &self.context)
+            .output()
+            .expect("nu runs");
+        assert!(
+            out.status.success(),
+            "nu {args:?} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).expect("utf-8")
+    }
+
+    fn eval(&self, source: &str) -> Value {
+        let plugins = self.plugins.to_str().expect("utf-8");
+        let text = self.nu(&[
+            "--plugin-config",
+            plugins,
+            "-c",
+            &format!("plugin use theorem; {source} | to json -r"),
+        ]);
+        serde_json::from_str(&text).unwrap_or_else(|e| panic!("{e}: {text}"))
+    }
+}
+
+fn scratch(name: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("nu-plugin-theorem-{name}-{}", std::process::id()))
+}
+
+#[test]
+#[ignore = "needs THEOREM_TEST_NU pointing at a Nushell 0.116.1 binary"]
+fn headless_entry_reads_the_run_owner_over_http() {
+    let host = stub();
+    let shell = Shell::new(&host.origin, &scratch("headless"));
+    let out = shell.eval("source main.nu; main headless");
+    assert_eq!(out["coverage"], "snapshot");
+    assert_eq!(out["runs"][0]["handle"], "r1");
+    assert_eq!(
+        out["runs"][0]["started_at_ms"], 1_764_460_800_000_i64,
+        "exact integer"
+    );
+    assert_eq!(
+        out["runs"][0]["ref"],
+        json!({"kind": "run", "workspace": "w1", "handle": "r1"})
+    );
+    assert_eq!(out["runs"][0]["query"]["epoch"], "3");
+    let seen = host.seen.lock().expect("lock").clone();
+    assert!(
+        seen.iter()
+            .all(|s| s.authorization.as_deref() == Some("Bearer tok-1"))
+    );
+    assert!(
+        seen.iter()
+            .any(|s| s.path == "/api/environment/v1/workspaces/w1/operations/run.list")
+    );
+    assert!(
+        seen.iter().all(|s| !s.path.ends_with("run.stop")),
+        "a read sends no write"
+    );
+}
+
+#[test]
+#[ignore = "needs THEOREM_TEST_NU pointing at a Nushell 0.116.1 binary"]
+fn the_interactive_view_renders_headlessly_and_only_proposes_a_stop() {
+    let host = stub();
+    let shell = Shell::new(&host.origin, &scratch("view"));
+    let out = shell.eval(
+        "use inspector.nu; inspector view (inspector runs) | tui debug --size [100 14] --keys [x] | reject widgets",
+    );
+    assert_eq!(out["action"], "submit");
+    assert_eq!(out["selected"], json!({"intent": "stop", "handle": "r1"}));
+    let screen = out["screen"].as_str().expect("screen");
+    assert!(screen.contains("snapshot read at"), "{screen}");
+    assert!(
+        screen.contains("checked 3 files"),
+        "the preview shows the owner's output: {screen}"
+    );
+    let seen = host.seen.lock().expect("lock").clone();
+    assert!(
+        seen.iter().all(|s| !s.path.ends_with("run.stop")),
+        "the view sent nothing"
+    );
+}
+
+#[test]
+#[ignore = "needs THEOREM_TEST_NU pointing at a Nushell 0.116.1 binary"]
+fn stop_goes_to_the_run_owner_once_with_csrf_and_the_request_id() {
+    let host = stub();
+    let shell = Shell::new(&host.origin, &scratch("stop"));
+    let out = shell.eval("use inspector.nu; inspector stop r1 --request-id stop-1");
+    assert_eq!(out["outcome"], "completed");
+    assert_eq!(out["request_id"], "stop-1");
+    let after = shell.eval("source main.nu; main headless --handle r1");
+    assert_eq!(after["run"]["state"], "stopped");
+    let seen = host.seen.lock().expect("lock").clone();
+    let stops: Vec<_> = seen
+        .iter()
+        .filter(|s| s.path.ends_with("run.stop"))
+        .collect();
+    assert_eq!(stops.len(), 1);
+    assert_eq!(stops[0].idempotency.as_deref(), Some("stop-1"));
+    assert_eq!(stops[0].csrf.as_deref(), Some("csrf-1"));
+    assert_eq!(stops[0].body, json!({"handle": "r1"}));
+}
+
+// ---- Studio F: a sweep against a FAKE owner operation, and a saved snapshot reopened ----------
+
+const SWEEP_PLAN: &str = r#"{
+    definition: {id: "exp-1", revision: "r4"}
+    source: {build: "b9"}
+    dependency: {lock: "l1"}
+    input: {dataset: "d1"}
+    parameters: [{lr: "1"}, {lr: "2"}, {lr: "3"}]
+    bounds: {concurrency: 2, output_bytes: 1048576, time_ms: 60000}
+    effects: []
+}"#;
+
+fn sweep_paths(host: &Stub) -> Vec<Seen> {
+    host.seen
+        .lock()
+        .expect("lock")
+        .iter()
+        .filter(|s| s.path.ends_with("simulation.sweep.submit"))
+        .cloned()
+        .collect()
+}
+
+#[test]
+#[ignore = "needs THEOREM_TEST_NU pointing at a Nushell 0.116.1 binary"]
+fn a_sweep_reports_no_owner_operation_when_the_host_lists_none() {
+    let host = stub();
+    let shell = Shell::new(&host.origin, &scratch("sweep-none"));
+    let out = shell.eval(
+        "theorem status | get families | where command == 'theorem simulation sweep' | first | select available cause",
+    );
+    assert_eq!(
+        out,
+        json!({"available": false, "cause": "no_owner_operation"})
+    );
+    assert!(sweep_paths(&host).is_empty());
+}
+
+#[test]
+#[ignore = "needs THEOREM_TEST_NU pointing at a Nushell 0.116.1 binary"]
+fn a_sweep_reaches_the_owner_once_and_a_retry_reuses_its_key_and_cannot_change() {
+    let host = stub_with(true);
+    let shell = Shell::new(&host.origin, &scratch("sweep"));
+    let source = format!(
+        r#"let plan = {SWEEP_PLAN}
+let first = (theorem simulation sweep $plan --request-id e1)
+let retry = (theorem simulation sweep $plan --request-id e1)
+let changed = (theorem simulation sweep ($plan | update parameters [{{lr: "9"}}]) --request-id e1)
+let over = (theorem simulation sweep ($plan | update bounds.concurrency 5) --request-id e2)
+{{first: $first, retry: $retry, changed: $changed, over: $over}}"#
+    );
+    let out = shell.eval(&source);
+    assert_eq!(out["first"]["outcome"], "accepted");
+    assert_eq!(out["first"]["handle"], "sweep1");
+    let runs: Vec<_> = out["first"]["iterations"]
+        .as_array()
+        .expect("iterations")
+        .iter()
+        .map(|i| i["ref"]["handle"].as_str().expect("run").to_owned())
+        .collect();
+    assert_eq!(
+        runs,
+        ["sweep1-run0", "sweep1-run1", "sweep1-run2"],
+        "the owner's references"
+    );
+    assert_eq!(
+        out["retry"]["handle"], "sweep1",
+        "the owner replays the same sweep"
+    );
+    assert_eq!(out["changed"]["code"], "idempotency_key_reused");
+    assert_eq!(out["over"]["outcome"], "rejected");
+    assert_eq!(
+        out["over"]["code"], "concurrency_exceeds_owner_limit",
+        "the owner enforces it"
+    );
+
+    assert_eq!(
+        host.sweeps.load(Ordering::SeqCst),
+        1,
+        "one sweep admitted, not three"
+    );
+    let sends = sweep_paths(&host);
+    let keys: Vec<_> = sends.iter().map(|s| s.idempotency.as_deref()).collect();
+    assert_eq!(
+        keys,
+        [Some("e1"), Some("e1"), Some("e2")],
+        "the changed request never left the plugin"
+    );
+    assert_eq!(
+        sends[0].body, sends[1].body,
+        "the retry is the same request"
+    );
+    assert_eq!(
+        sends[0].body["iterations"].as_array().map(Vec::len),
+        Some(3)
+    );
+    assert_eq!(sends[0].csrf.as_deref(), Some("csrf-1"));
+    let seen = host.seen.lock().expect("lock").clone();
+    assert!(
+        seen.iter()
+            .all(|s| !s.path.ends_with("run.start") && !s.path.ends_with("run.stop")),
+        "the plugin started and stopped no run itself"
+    );
+}
+
+#[test]
+#[ignore = "needs THEOREM_TEST_NU pointing at a Nushell 0.116.1 binary"]
+fn a_saved_snapshot_reopens_as_a_snapshot_and_a_gap_is_resynced_without_a_rerun() {
+    let host = stub_with(true);
+    let scratch = scratch("snapshot");
+    let shell = Shell::new(&host.origin, &scratch);
+    let saved = scratch.join("analysis.nuon");
+    let saved = saved.to_str().expect("utf-8");
+    shell.eval(&format!(
+        "theorem runs list | theorem snapshot | save --force '{saved}'; 'saved'"
+    ));
+    let now = shell.eval(&format!(
+        "open '{saved}' | theorem refresh | reject rows query"
+    ));
+    assert_eq!(now["freshness"], "current");
+    assert_eq!(now["held"]["host"], host.origin.as_str());
+    assert_eq!(now["held"]["generation"], "3");
+    assert_eq!(now["experiment_rerun"], false);
+    let digest = now["held"]["digest"].as_str().expect("digest").to_owned();
+    assert!(digest.starts_with("sha256:"));
+
+    host.cursor.store(7, Ordering::SeqCst);
+    let gap = shell.eval(&format!(
+        "open '{saved}' | theorem refresh | reject rows query"
+    ));
+    assert_eq!(gap["freshness"], "stale");
+    assert_eq!(gap["reason"], "cursor_gap");
+    assert_eq!(gap["resolution"], "resnapshot");
+    let resynced = shell.eval(&format!(
+        "open '{saved}' | theorem refresh --resync | reject rows query"
+    ));
+    assert_eq!(resynced["freshness"], "resynced");
+    assert_eq!(resynced["supersedes"], digest.as_str());
+    assert_eq!(resynced["snapshot"]["cursor"], "c7");
+
+    let seen = host.seen.lock().expect("lock").clone();
+    let operations: Vec<_> = seen
+        .iter()
+        .filter_map(|s| s.path.rsplit('/').next())
+        .filter(|p| p.contains('.'))
+        .collect();
+    assert!(
+        operations
+            .iter()
+            .all(|p| matches!(*p, "run.list" | "run.subscribe")),
+        "only reads reached the owner: {operations:?}"
+    );
+    assert_eq!(host.sweeps.load(Ordering::SeqCst), 0);
+}

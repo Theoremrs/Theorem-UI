@@ -1,0 +1,16 @@
+[package]
+name = "theorem-workbench-studio"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "The Simulation Studio panel of the Theo Web terminal workbench: the Fractal Explorer, an integer escape-time computation drawn to cells"
+
+[dependencies]
+theorem-workbench-core = { path = "../workbench-core" }
+ratatui = { version = "0.30.1", default-features = false }
+serde_json = "1"
+# KeyInput, Key and Mods in PanelMsg::Key.
+keybinds = "0.2"
+
+[dev-dependencies]
+theorem-workbench-dock = { path = "../workbench-dock" }

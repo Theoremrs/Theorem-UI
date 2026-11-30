@@ -468,8 +468,8 @@ export function createAdapter(options: AdapterOptions): AccountAdapter {
     TERMINAL_PROFILES.find((profile) => profile.backend === backend)?.id ??
     backend
 
-  /** The coding profile a foreground program names, if the catalog offers one for it. */
-  const codingProfileOf = (command: string): string | undefined => {
+  /** The profile a foreground program names, if the catalog offers one for it (coding agents, Nushell). Whether a profile is a coding agent is decided by the terminal panel's own list, not here. */
+  const programProfileOf = (command: string): string | undefined => {
     const program = command.trim().split('/').pop()
     return TERMINAL_PROFILES.find((profile) => profile.argv?.[0] === program)
       ?.id
@@ -482,7 +482,7 @@ export function createAdapter(options: AdapterOptions): AccountAdapter {
     held?: string,
   ) =>
     row.command?.trim()
-      ? (codingProfileOf(row.command) ?? profileLabel(backend))
+      ? (programProfileOf(row.command) ?? profileLabel(backend))
       : (held ?? profileLabel(backend))
 
   function profiles(): TerminalProfileInfo[] {
@@ -495,6 +495,8 @@ export function createAdapter(options: AdapterOptions): AccountAdapter {
     const unreachable = adoption?.state === 'unavailable' ? adoption : undefined
     return TERMINAL_PROFILES.map((profile) => {
       const herdrProfile = profile.backend === 'herdr'
+      // The host does not report which programs are installed: for a program profile, "available"
+      // means Herdr can start it, not that the program exists.
       const reason = !herdrProfile
         ? undefined
         : !herdr
@@ -1119,6 +1121,8 @@ export function createAdapter(options: AdapterOptions): AccountAdapter {
           await bound.port.input(effect.payload.bytes, effect.payload.kind, {
             inputId: effect.payload.inputId,
             claim: effect.payload.claim,
+            // The terminal the effect names, checked again against what the port is bound to when it writes.
+            target: { terminalId: session },
           }),
         )
       case 'terminalInputBytes':
@@ -1135,6 +1139,7 @@ export function createAdapter(options: AdapterOptions): AccountAdapter {
             {
               inputId: effect.payload.inputId,
               claim: effect.payload.claim,
+              target: { terminalId: session },
             },
           ),
         )

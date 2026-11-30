@@ -175,6 +175,10 @@ export type Refusal =
   | { code: 'terminal_reply_mismatch'; reason: string }
   /** A write named an attachment this session no longer holds and it could not be shown to be the current one; nothing was sent. */
   | { code: 'terminal_attachment_superseded'; reason: string }
+  /** An input or launch id was used again for different arguments; nothing was sent and the first use is unchanged. */
+  | { code: 'idempotency_key_reused'; reason: string }
+  /** The terminal this input was meant for is no longer the one bound here (another terminal, or another binding epoch); nothing was sent. */
+  | { code: 'terminal_target_changed'; reason: string }
 
 /** Which terminal and binding epoch an outcome answers. */
 export interface Answers {

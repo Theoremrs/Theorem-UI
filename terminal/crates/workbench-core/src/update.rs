@@ -1394,6 +1394,8 @@ impl Model {
         let bound = self
             .panels
             .iter()
+            // A target that asks for another view never matches a bound panel.
+            .filter(|_| !target.opens_another_view())
             .find(|(_, e)| {
                 // Only a panel that opens files shows the target: one that
                 // reads the same document for another reason (a list of its
@@ -2794,6 +2796,7 @@ impl Model {
                             | ResourceRef::Commit { .. }
                             | ResourceRef::Revision { .. }
                             | ResourceRef::Delegation { .. }
+                            | ResourceRef::Studio { .. }
                     )
                 })
                 .map(|(id, _)| id.clone())

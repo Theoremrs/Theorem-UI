@@ -369,6 +369,19 @@ describe('workbench.act', () => {
     })
   }
 
+  test('an operation the page does not declare is refused and reaches no owner (SDK-007)', async () => {
+    const { handle, acts } = fakeHandle()
+    for (const operation of ['workbench.write', 'scm.commit', 'fs.delete']) {
+      const answer = await answerWorkbenchRequest(
+        request(operation, { action: 'shell.start', panel: 'term' }),
+        { handle },
+      )
+      expect(answer.outcome).toBe('rejected')
+      expect(answer.reason).toBe(`This page has no operation ${operation}.`)
+    }
+    expect(acts).toEqual([])
+  })
+
   test('a coding task’s input and option reach the core as one JSON argument', async () => {
     const { handle, acts } = fakeHandle()
     await answerWorkbenchRequest(

@@ -79,6 +79,7 @@ fn factories_with(
     theorem_workbench_process::register(&mut factories, process_styles(), load_nonce());
     theorem_workbench_changes::register(&mut factories);
     theorem_workbench_ide::register(&mut factories);
+    theorem_workbench_studio::register(&mut factories);
     if editor_first {
         theorem_workbench_editor::register(&mut factories);
         theorem_workbench_markdown_panel::register(&mut factories);
@@ -101,6 +102,8 @@ fn registry() -> theorem_workbench_core::registry::Registry {
         .expect("the IDE actions extend the search, diagnostics and run-output kinds once");
     theorem_workbench_markdown_panel::extend_registry(&mut registry)
         .expect("the Markdown actions extend the markdown kind once");
+    theorem_workbench_studio::extend_registry(&mut registry)
+        .expect("the Studio kind registers once");
     theorem_workbench_editor::extend_registry(&mut registry)
         .expect("the editor actions extend the document kind once");
     // Two presentations of a document (R48, AC-59): the editor shows every

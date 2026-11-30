@@ -61,7 +61,7 @@ export const WORKBENCH_OPERATIONS = [
   {
     name: WORKBENCH_ACT,
     description:
-      'Runs one workbench action as you, for this run, as if the person pressed its key: `action` (an id from `workbench.read`) and, for one panel, `panel` (a node id). `workbench.open` shows the workbench beside the conversation (`placement` side or bottom) or full screen (full); any other action opens it first if it is closed. To hand off coding: `code.start` with `option` (theorem, claude or codex) and `input` (the task), and no `panel`: it opens its own; `code.send` with `input` gives a running session feedback and `code.stop` stops it, both with its `panel`. Actions marked human-only (approvals) are refused. "accepted" means dispatched, not finished: follow it with `workbench.read`. A coding session you started or sent words to tells you when it stops working (finished, waiting for a person, stopped, failed or ended), in a message that begins "Workbench:".',
+      'Runs one workbench action as you, for this run, as if the person pressed its key: `action` (an id from `workbench.read`) and, for one panel, `panel` (a node id). `workbench.open` shows the workbench beside the conversation (`placement` side or bottom) or full screen (full); any other action opens it first if it is closed. To hand off coding: `code.start` with `option` (theorem, claude or codex) and `input` (the task), and no `panel`: it opens its own; `code.send` with `input` gives a running session feedback and `code.stop` stops it, both with its `panel`; once a person types there they are refused until handback; then `code.claim` again, re-read and pass `option` = its control revision. Actions marked human-only (approvals) are refused. "accepted" means dispatched, not finished: follow it with `workbench.read`. A coding session you started or sent words to tells you when it stops working (finished, waiting for a person, stopped, failed or ended), in a message that begins "Workbench:".',
     effect: 'presentation',
     inputSchema: {
       type: 'object',
@@ -92,7 +92,7 @@ export const WORKBENCH_OPERATIONS = [
           minLength: 1,
           maxLength: 200,
           description:
-            'The choice the action takes: the agent for code.start (theorem, claude or codex).',
+            'The choice the action takes: the agent for code.start (theorem, claude or codex); for code.send and code.stop, the terminal\'s control revision from `workbench.read` once a person has typed there.',
         },
         placement: {
           type: 'string',

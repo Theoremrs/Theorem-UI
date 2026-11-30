@@ -454,8 +454,7 @@ fn live(p: &ProcessPanel, b: &Bound, area: Rect, buf: &mut Buffer, cx: &ViewCtx)
         rows.min(g.term.height),
     );
     if shown.width > 0 && shown.height > 0 {
-        let view = TerminalView::new(&b.screen, pal)
-            .show_cursor(cx.focused && b.running());
+        let view = TerminalView::new(&b.screen, pal).show_cursor(cx.focused && b.running());
         ratatui::widgets::Widget::render(view, shown, buf);
     }
 

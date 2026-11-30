@@ -2,7 +2,7 @@
 import { describe, expect, test } from 'bun:test'
 import type { OpenDocument, OpenDocumentChange } from '../documents/port'
 import type { HostMessage } from '../wire'
-import { startDiagnosticsFeed, positionAt } from './feed'
+import { startDiagnosticsFeed, positionAt, generationGuard } from './feed'
 import type { DiagnosticsResult } from './language'
 
 const wait = () => new Promise((resolve) => setTimeout(resolve, 0))
@@ -257,5 +257,36 @@ describe('diagnostics feed', () => {
     expect(t.asked).toEqual([])
     t.change({ kind: 'opened', path: 'a.ts' })
     expect(t.pending()).toBe(0)
+  })
+})
+
+describe('provider generation guard (IDE-011)', () => {
+  test('a result from an older provider epoch is dropped, a newer one applied', async () => {
+    let epoch = 2
+    const t = setup([{ path: 'a.ts', text: 'xy', revision: seq(1) }], () => ({
+      revision: 1,
+      sessionEpoch: epoch,
+      full: true,
+      findings: [finding(0, 1, { message: `epoch ${epoch}` })],
+    }))
+    await t.fire()
+    expect(t.sent).toHaveLength(1)
+    epoch = 1
+    t.change({ kind: 'revised', path: 'a.ts' })
+    await t.fire()
+    expect(t.asked).toHaveLength(2)
+    expect(t.sent).toHaveLength(1)
+    epoch = 3
+    t.change({ kind: 'revised', path: 'a.ts' })
+    await t.fire()
+    expect(t.sent).toHaveLength(2)
+  })
+
+  test('an earlier request answering after a later one is not applied', () => {
+    const guard = generationGuard()
+    expect(guard.accept({ sessionEpoch: 1 }, 2)).toBe(true)
+    expect(guard.accept({ sessionEpoch: 1 }, 1)).toBe(false)
+    expect(guard.accept({}, 3)).toBe(true)
+    expect(guard.accept({ sessionEpoch: 0 }, 4)).toBe(false)
   })
 })
