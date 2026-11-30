@@ -439,7 +439,7 @@ const ui: CapabilityRecord = {
   version: ASTRYX,
   title: 'Theorem UI',
   summary:
-    "Astryx's controls in Theorem's theme for an App or a notebook cell: slider, number, switch, checkbox, toggle, button, segmented control, selector and text input, plus a Stage for the picture and a Dock of floating controls over it. A control given `control` can be read and moved by the agent while the App runs, and the kit reads `theorem.presentation` so the same Stage and Dock fill a reply, the panel or the focused workspace.",
+    "Astryx's controls in Theorem's theme for an App or a notebook cell: slider, number, switch, checkbox, toggle, button, segmented control, selector and text input, plus a Stage for the picture and a Dock of floating controls over it. A control given `control` can be read and moved by the agent while the App runs. The frame is told where it is shown and the room it has (`theorem.presentation`: inline, panel or the expanded workspace), so size the picture from that room.",
   affordances: [
     'slider',
     'number input',
@@ -487,7 +487,7 @@ const ui: CapabilityRecord = {
         '',
         'Inline that aspect is the height. In `panel` or `expanded` the host allocates the rectangle and the frame fills it, so size the picture from `--theorem-available-width` and `--theorem-available-height` rather than choosing a height of your own.',
         '',
-        '`<Dock panel={...}>` floats over the Stage: its children are the few controls that are always there (a primary action first), and Parameters opens `panel`. `DockRow` spans the panel for presets or secondary actions. It keeps itself and its panel clear of anything the host lays over the frame, and of the notes an annotation layer places.',
+        "`<Dock panel={...}>` floats over the Stage: its children are the few controls that are always there (a primary action first), and Parameters opens `panel`. `DockRow` spans the panel for presets or secondary actions. An annotation layer's `KeepClear` (`@theorem/annotate`) wrapped round it keeps notes off it.",
         '',
         '```tsx',
         "import { Button, Dock, Slider, Stage, mount } from '@theorem/ui'",
