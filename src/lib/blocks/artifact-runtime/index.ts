@@ -124,5 +124,7 @@ export type {
   CriterionCase,
   EvaluationReceipt,
   Evaluator,
+  EvaluatorIdentity,
+  LegacyEvaluationReceipt,
   Tolerance,
 } from './evaluation'
