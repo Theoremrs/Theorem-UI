@@ -231,7 +231,7 @@ export function correctionRequest(
 
 export const noteFoldersKey = ['theorem', 'notes', 'folders'] as const
 
-const listCollections = () =>
+export const listCollections = () =>
   theoremJson<CollectionPage>(`${COLLECTIONS}?schema=${SCHEMA}`)
 
 const createCollection = (
@@ -329,7 +329,7 @@ async function homeCollection(): Promise<string> {
   )
 }
 
-async function moveNote(documentId: string, to: string | null) {
+export async function moveNote(documentId: string, to: string | null) {
   const destination = to ?? (await homeCollection())
   const { summary } = await theorem().documents.get({
     documentId,

@@ -194,10 +194,7 @@ function WikiEmbedView() {
       ].join(' › ')
     : value
   return (
-    <span
-      className="theorem-wiki-embed"
-      data-selected={selected || undefined}
-    >
+    <span className="theorem-wiki-embed" data-selected={selected || undefined}>
       <button
         type="button"
         className="theorem-wiki-embed-title"
@@ -341,6 +338,14 @@ const factory = (ctx: Parameters<Parameters<typeof $view>[1]>[0]) => {
   return create
 }
 
+/** Obsidian callouts, in any editor that loads the callout syntax. */
+export const calloutView = $view(calloutNode, (ctx) =>
+  factory(ctx)({
+    component: CalloutView,
+    stopEvent: inControls('.theorem-callout-title'),
+  }),
+)
+
 export const markdownViews = [
   $view(wikiLinkNode, (ctx) =>
     factory(ctx)({ component: WikiLinkView, as: 'span' }),
@@ -349,13 +354,10 @@ export const markdownViews = [
     factory(ctx)({
       component: WikiEmbedView,
       as: 'span',
-      stopEvent: inControls('.theorem-wiki-embed-body, .theorem-wiki-embed-title'),
+      stopEvent: inControls(
+        '.theorem-wiki-embed-body, .theorem-wiki-embed-title',
+      ),
     }),
   ),
-  $view(calloutNode, (ctx) =>
-    factory(ctx)({
-      component: CalloutView,
-      stopEvent: inControls('.theorem-callout-title'),
-    }),
-  ),
+  calloutView,
 ]

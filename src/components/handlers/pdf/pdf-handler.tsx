@@ -4,7 +4,7 @@
 // set as react-pdf's README says, in this module. react-pdf copies the bytes
 // before pdf.js takes them over, so the query cache's copy stays whole.
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Document, Page, pdfjs } from 'react-pdf'
 import 'react-pdf/dist/Page/AnnotationLayer.css'
 import 'react-pdf/dist/Page/TextLayer.css'
@@ -36,7 +36,7 @@ const GAP = 16
 /** A US Letter page, until a page is drawn and measured. */
 const PAGE_RATIO = 11 / 8.5
 
-function Pages({ count }: { count: number }) {
+function Pages({ count, page }: { count: number; page?: number }) {
   const scroller = useRef<HTMLDivElement>(null)
   const virtualizer = useVirtualizer({
     count,
@@ -49,6 +49,13 @@ function Pages({ count }: { count: number }) {
     paddingEnd: GAP,
   })
   const width = (virtualizer.scrollRect?.width ?? 0) - 2 * GAP
+  // Opens at the page a link names, once the pages have a width.
+  const measured = width > 0
+  const { scrollToIndex } = virtualizer
+  useEffect(() => {
+    if (page && measured)
+      scrollToIndex(Math.min(page, count) - 1, { align: 'start' })
+  }, [page, count, measured, scrollToIndex])
   return (
     <div ref={scroller} className="h-full overflow-auto bg-frame">
       <div className="relative" style={{ height: virtualizer.getTotalSize() }}>
@@ -84,7 +91,28 @@ export const PdfAttachment = ({ file }: { file: Blob }) => (
   <PdfDocument source={file} />
 )
 
-function PdfDocument({ source }: { source: { data: Uint8Array } | Blob }) {
+/** A PDF opened at one page, as `![[paper.pdf#page=3]]` asks. */
+export function PdfAtPage({
+  client,
+  path,
+  page,
+}: {
+  client: FileViewProps['client']
+  path: string
+  page: number
+}) {
+  const pdf = usePdf({ client, path })
+  if (!pdf.source) return <FileMessage>{pdf.message}</FileMessage>
+  return <PdfDocument source={pdf.source} page={page} />
+}
+
+function PdfDocument({
+  source,
+  page,
+}: {
+  source: { data: Uint8Array } | Blob
+  page?: number
+}) {
   const [count, setCount] = useState<number>()
   return (
     <Document
@@ -101,7 +129,7 @@ function PdfDocument({ source }: { source: { data: Uint8Array } | Blob }) {
             {count} {count === 1 ? 'page' : 'pages'}
           </div>
           <div className="min-h-0 flex-1">
-            <Pages count={count} />
+            <Pages count={count} page={page} />
           </div>
         </>
       )}

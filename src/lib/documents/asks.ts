@@ -235,6 +235,7 @@ async function run(
   question: string,
   excerpt: Excerpt,
   signal: AbortSignal,
+  mentions: ReadonlyArray<object>,
 ) {
   try {
     // A retry's lost send is its own, so its replay's run is the whole turn.
@@ -256,6 +257,7 @@ async function run(
           note,
           excerpt,
           document,
+          mentions,
         ) as Theorem.ChatContextReference[],
         model: pickedModel(),
       })
@@ -278,6 +280,8 @@ export function askAbout(
   excerpt: Excerpt,
   passage: Quote,
   sendKey?: string,
+  /** Objects `@`-named in the question: context for its turn. */
+  mentions: ReadonlyArray<object> = [],
 ): string {
   const id = crypto.randomUUID()
   store().add(note.key, {
@@ -294,7 +298,7 @@ export function askAbout(
   const stop = new AbortController()
   stops.set(id, stop)
   enqueue(note.key, () =>
-    run(note, id, question, excerpt, stop.signal).finally(() =>
+    run(note, id, question, excerpt, stop.signal, mentions).finally(() =>
       stops.delete(id),
     ),
   )

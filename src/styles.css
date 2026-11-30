@@ -2939,6 +2939,20 @@
   text-decoration-style: dashed;
 }
 
+.theorem-note .milkdown .note-tag {
+  color: var(--link);
+}
+
+.theorem-note .milkdown .note-tag[data-selected] {
+  border-radius: 3px;
+  background: var(--crepe-color-selected);
+}
+
+.theorem-note .milkdown .note-embed-body {
+  display: inline-block;
+  max-width: 100%;
+}
+
 .theorem-note .milkdown .theorem-wikilink[data-selected] {
   border-radius: 3px;
   background: var(--crepe-color-selected);

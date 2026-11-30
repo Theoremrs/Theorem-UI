@@ -20,6 +20,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { askAbout, writeNote } from '@/lib/documents/asks'
+import { entryReference } from '@/lib/documents/mentions'
 import type { ObjectEntry } from '@/lib/objects/library'
 import { useClassRegistry } from '@/lib/objects/register'
 import { useEveryObject } from '@/lib/objects/scoped'
@@ -43,7 +44,13 @@ const QUICK = [
 type Range = { from: number; to: number }
 
 /** Asks about `range` of the host's note; the new ask's id, or undefined. */
-function ask(host: MarkupHost, file: NoteRef, range: Range, question: string) {
+function ask(
+  host: MarkupHost,
+  file: NoteRef,
+  range: Range,
+  question: string,
+  mentions: ReadonlyArray<ObjectEntry> = [],
+) {
   const view = host.store.getState().view
   if (!view || !file.projectId) return undefined
   const { doc } = view.state
@@ -59,26 +66,119 @@ function ask(host: MarkupHost, file: NoteRef, range: Range, question: string) {
     question,
     excerpt,
     quoteAt(doc, range.from, range.to),
+    undefined,
+    mentions.map(entryReference),
   )
 }
 
-function AskForm({ onSend }: { onSend: (question: string) => void }) {
+/** The `@` being typed at the end of the question, and what follows it. */
+const OPEN_MENTION = /(^|\s)@([^\s@]*)$/
+
+const MENTIONS_SHOWN = 5
+
+/**
+ * A one-line question. `@` offers the workspace's objects, the same search the
+ * note's own `@` uses; each one picked is context for the question.
+ */
+function AskForm({
+  onSend,
+}: {
+  onSend: (question: string, mentions: ObjectEntry[]) => void
+}) {
   const [question, setQuestion] = useState('')
+  const [mentions, setMentions] = useState<ObjectEntry[]>([])
+  const [active, setActive] = useState(0)
+  const typing = OPEN_MENTION.exec(question)
+  const { registry } = useClassRegistry()
+  const found = useEveryObject(
+    registry,
+    useDeferredValue(typing?.[2] ?? ''),
+    'updated',
+    !!typing,
+  )
+  const offered = typing
+    ? found.entries
+        .filter((entry) => !mentions.some((m) => m.ref === entry.ref))
+        .slice(0, MENTIONS_SHOWN)
+    : []
+  const pick = (entry: ObjectEntry) => {
+    setMentions((known) => [...known, entry])
+    setQuestion((text) => text.replace(OPEN_MENTION, '$1'))
+    setActive(0)
+  }
   return (
     <>
       <form
         onSubmit={(event) => {
           event.preventDefault()
-          if (question.trim()) onSend(question.trim())
+          if (question.trim()) onSend(question.trim(), mentions)
         }}
       >
+        {!!mentions.length && (
+          <ul aria-label="Context" className="mb-1.5 flex flex-wrap gap-1">
+            {mentions.map((entry) => (
+              <li key={entry.ref}>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  aria-label={`Remove ${entry.title}`}
+                  onClick={() =>
+                    setMentions((known) =>
+                      known.filter((m) => m.ref !== entry.ref),
+                    )
+                  }
+                >
+                  @{entry.title}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
         <Input
           autoFocus
           aria-label="Ask Theorem about this passage"
           placeholder="Ask about this passage"
           value={question}
-          onChange={(event) => setQuestion(event.target.value)}
+          onChange={(event) => {
+            setQuestion(event.target.value)
+            setActive(0)
+          }}
+          onKeyDown={(event) => {
+            const entry = offered[active]
+            if (!offered.length) return
+            if (event.key === 'Enter' && entry) {
+              event.preventDefault()
+              pick(entry)
+            } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+              event.preventDefault()
+              const step = event.key === 'ArrowDown' ? 1 : -1
+              setActive((active + step + offered.length) % offered.length)
+            }
+          }}
         />
+        {!!offered.length && (
+          <div role="listbox" aria-label="Mention" className="mt-1">
+            {offered.map((entry, index) => (
+              <div
+                key={entry.ref}
+                role="option"
+                aria-selected={index === active}
+                data-highlighted={index === active || undefined}
+                className={menuItem}
+                onMouseDown={(event) => {
+                  event.preventDefault()
+                  pick(entry)
+                }}
+              >
+                <span className="min-w-0 flex-1 truncate">{entry.title}</span>
+                <span className="shrink-0 text-xs text-ink-faint">
+                  {entry.cls.label}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
       </form>
       <div className="mt-1.5 flex gap-1">
         {QUICK.map((quick) => (
@@ -86,7 +186,7 @@ function AskForm({ onSend }: { onSend: (question: string) => void }) {
             key={quick.label}
             size="xs"
             variant="ghost"
-            onClick={() => onSend(quick.question)}
+            onClick={() => onSend(quick.question, mentions)}
           >
             {quick.label}
           </Button>
@@ -222,9 +322,9 @@ export function AskPopover({
   onAsked: (id: string) => void
 }) {
   const asking = useStore(host.store, (s) => s.asking)
-  const send = (question: string) => {
+  const send = (question: string, mentions: ObjectEntry[]) => {
     if (!asking) return
-    const id = ask(host, file, asking, question)
+    const id = ask(host, file, asking, question, mentions)
     host.close()
     host.store.getState().view?.focus()
     if (id) onAsked(id)

@@ -11,7 +11,9 @@ import {
 } from 'bun:test'
 import { waitFor } from '../../../test/workspace'
 import { useDocumentAsks } from './ask-store'
+import type { ObjectEntry } from '@/lib/objects/library'
 import { askAbout, resumeAsks, stopAsk, writeNote } from './asks'
+import { entryReference } from './mentions'
 import type { AskedNote } from './asks'
 import { Schema } from '@milkdown/kit/prose/model'
 import { encodeNote } from '@/lib/theorem/note-canonical'
@@ -613,4 +615,33 @@ test('opening a note stops an ask that never reached Theorem', async () => {
 
   expect(stored(note, id)?.status).toBe('stopped')
   expect(sends).toHaveLength(0)
+})
+
+test('objects @-named in the question travel with it as context', async () => {
+  const note = aNote()
+  const alpha = {
+    ref: 'record:project/p-1',
+    title: 'Alpha',
+    cls: { id: 'project', type: { name_singular: 'project' } },
+    record: { id: 'p-1', values: {}, relations: {} },
+  } as unknown as ObjectEntry
+  const id = askAbout(
+    note,
+    'How is @Alpha going?',
+    { part: 'selected text', text: 'The whole', at: 0 },
+    { exact: 'The whole' },
+    undefined,
+    [entryReference(alpha)],
+  )
+  await settled(note, id, 'done')
+  expect(sends[0]?.contextReferences).toMatchObject([
+    { label: 'Note · selected text' },
+    { label: 'Note' },
+    {
+      location: {
+        resource: { kind: 'record', objectType: 'project', objectId: 'p-1' },
+      },
+      label: 'Alpha',
+    },
+  ])
 })

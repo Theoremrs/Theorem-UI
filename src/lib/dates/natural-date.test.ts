@@ -1,10 +1,6 @@
 // SOURCING: bun:test over chrono-node and date-fns through lib/dates/natural-date.
 import { expect, test } from 'bun:test'
-import {
-  dateFnsFormat,
-  dayTitle,
-  parseNaturalDate,
-} from './natural-date'
+import { dateFnsFormat, dayTitle, parseNaturalDate } from './natural-date'
 
 // Sunday 2026-11-29, 20:00 in New York (01:00 UTC on the 30th).
 const NOW = new Date('2026-11-30T01:00:00Z')
