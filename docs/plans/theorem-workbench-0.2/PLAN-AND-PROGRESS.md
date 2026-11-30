@@ -30,12 +30,44 @@ open would therefore start bash under a Nu label, which SDK §4.1 and IDE-039 fo
 
 | Step | Slice | Deliverable | State |
 | --- | --- | --- | --- |
-| 1 | M0a | Nushell profile in the existing profile owner, available only where the host can honour it | in progress |
-| 2 | M0a | `nu_plugin_theorem`: commands projected from the host's own operation listing, sent through the same operation route; loss-aware value conversion | in progress |
-| 3 | M0b | Saved `.nu` run/result inspector (interactive `tui` entry and headless entry) | pending |
-| 4 | M0b | One bounded owner-backed operation: `run.start` / `run.stop` through the host run owner | pending |
+| 1 | M0a | Nushell profile in the existing profile owner, available only where the host can honour it | in progress (TS side) |
+| 2 | M0a | `nu_plugin_theorem`: commands projected from the host's own operation listing, sent through the same operation route; loss-aware value conversion | source-implemented, locally tested (a259721) |
+| 3 | M0b | Saved `.nu` run/result inspector (interactive `tui` entry and headless entry) | source-implemented, tested against a local stub (e632e3c) |
+| 4 | M0b | One bounded owner-backed operation: `run.start` / `run.stop` through the host run owner | source-implemented; stop exercised against the stub only |
 | 5 | A–F | Broader IDE and Studio work | not started; blocked on M0a/M0b gates and the backend |
 
 ## Progress log
 
 - 2026-11-30: specs read; owners mapped; branch created; Nu 0.116.1 build started.
+- 2026-11-30: `nushell/` workspace landed: `theorem-bridge` (catalog from the host listing, exact
+  values, seven-outcome mapping, execution context) and `nu_plugin_theorem` (11 commands). Commit
+  a259721.
+- 2026-11-30: `nushell/apps/run-inspector` (manifest, headless and interactive entries, confirmed
+  stop). Commit e632e3c. PR #196.
+- 2026-11-30: acceptance-cases.json updated for the Nu-touched cases: `partial` or `blocked` only.
+
+## Evidence commands
+
+```
+cd nushell && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
+cd nushell && THEOREM_TEST_NU=<path to nu 0.116.1> cargo test --test app -- --ignored
+```
+
+Observed at e632e3c: 31 tests pass (18 bridge, 13 engine); 3 end-to-end tests pass against a
+127.0.0.1 stub host; clippy and fmt clean. The real nu 0.116.1 registers all 11 commands and
+`theorem status` reports `no_execution_context`.
+
+## Blockers (exact)
+
+1. **Execution context into terminal children.** No host passes a credential or execution context
+   to a PTY child; `terminal.open` has no env or token field. Proposed contract:
+   `THEOREM_EXECUTION_CONTEXT` naming a host-owned file `{schema: "theorem-execution-context/1",
+   host, workspace_id, token, epoch, expires_at_ms}`. Needs a backend change in theoremrs/theorem.
+2. **Backend repository not attachable** from this session, so (1) cannot be proposed as code.
+3. **No live workspace host or browser terminal** reachable: every live case stays `blocked`.
+4. **No owner operations** for apps, agents or simulation on the workspace host route; the plugin's
+   `apps list`, `agents list` and `simulation runs` report `no_owner_operation`.
+5. **Theme roles into Nu** (SDK-037): no palette channel into a PTY child.
+6. **IDE diagnostics recipe** needs an open document revision from the document owner.
+7. **Nu application package schema** `theorem.nu-application/0` is proposed, not registered by any
+   owner.

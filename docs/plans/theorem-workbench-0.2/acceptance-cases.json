@@ -480,8 +480,19 @@
       "id": "SDK-032",
       "area": "Application SDK",
       "specification": "SPEC-THEOREM-APPLICATION-SDK-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "e632e3c",
+          "runtime_profile": "nu 0.116.1 built from crates.io (cargo install nu --version 0.116.1 --locked), Rust 1.96.1, linux x86_64 container",
+          "fixture": "none",
+          "commands": [
+            "nu -c \"help commands | where name =~ ^tui\""
+          ],
+          "observed_result": "The pinned 0.116.1 has the tui family including tui debug. Incompatible Nu/plugin pairs and absent tui were not exercised; plugin version negotiation is nu-plugin's own and untested here.",
+          "date": "2026-11-30"
+        }
+      ],
       "exercise": "Start with an incompatible Nu/plugin pair or without the optional `tui` command family.",
       "expected": "Version/feature mismatch is explicit; supported shell and query functions remain available where compatible; no silent protocol fallback or automatic unsafe update.",
       "evidence_required": [
@@ -489,14 +500,27 @@
         "runtime_profile",
         "fixture",
         "observed_result"
-      ]
+      ],
+      "blocker": "Mismatch behaviour not exercised."
     },
     {
       "id": "SDK-033",
       "area": "Application SDK",
       "specification": "SPEC-THEOREM-APPLICATION-SDK-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "blocked",
+      "evidence": [
+        {
+          "implementation_revision": "e632e3c",
+          "runtime_profile": "nu 0.116.1 built from crates.io (cargo install nu --version 0.116.1 --locked), Rust 1.96.1, linux x86_64 container",
+          "fixture": "theorem_bridge::transport::Scripted (in-process scripted host); nu-plugin-test-support engine",
+          "commands": [
+            "cd nushell && cargo test",
+            "cd nushell && cargo clippy --all-targets -- -D warnings"
+          ],
+          "observed_result": "Plugin families are derived only from the host WorkspaceCapabilities listing (no bridge-owned catalog); same outcome mapping as src/lib/workbench/environment/result.ts. Not compared against the normal SDK route on a live host.",
+          "date": "2026-11-30"
+        }
+      ],
       "exercise": "Invoke the same admitted query/operation through a Nu binding and the normal SDK route.",
       "expected": "Same canonical target, caller scope, revisions, result and receipt semantics; no independently maintained authorization catalog.",
       "evidence_required": [
@@ -504,7 +528,8 @@
         "runtime_profile",
         "fixture",
         "observed_result"
-      ]
+      ],
+      "blocker": "No workspace host, signed-in environment or browser terminal is reachable from this session; the backend repository (theoremrs/theorem) could not be attached. No host admits an execution context to terminal children (terminal.open has no env/token field); the plugin therefore reports no_execution_context in every real terminal. Needs a backend change."
     },
     {
       "id": "SDK-034",
@@ -525,8 +550,20 @@
       "id": "SDK-035",
       "area": "Application SDK",
       "specification": "SPEC-THEOREM-APPLICATION-SDK-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "blocked",
+      "evidence": [
+        {
+          "implementation_revision": "e632e3c",
+          "runtime_profile": "nu 0.116.1 built from crates.io (cargo install nu --version 0.116.1 --locked), Rust 1.96.1, linux x86_64 container",
+          "fixture": "theorem_bridge::transport::Scripted (in-process scripted host); nu-plugin-test-support engine",
+          "commands": [
+            "cd nushell && cargo test",
+            "cd nushell && cargo clippy --all-targets -- -D warnings"
+          ],
+          "observed_result": "Locally: an unlisted/ungranted/not-ready operation is refused before sending; forged context schema or expired context is refused. Owner-side caller binding and revocation need a live host.",
+          "date": "2026-11-30"
+        }
+      ],
       "exercise": "Forge actor/context fields or revoke a scope while a shell stays open.",
       "expected": "Owner binds the actual caller and rejects unavailable authority; cached signatures or Nu variables cannot grant access.",
       "evidence_required": [
@@ -534,7 +571,8 @@
         "runtime_profile",
         "fixture",
         "observed_result"
-      ]
+      ],
+      "blocker": "No workspace host, signed-in environment or browser terminal is reachable from this session; the backend repository (theoremrs/theorem) could not be attached. No host admits an execution context to terminal children (terminal.open has no env/token field); the plugin therefore reports no_execution_context in every real terminal. Needs a backend change."
     },
     {
       "id": "SDK-036",
@@ -555,7 +593,7 @@
       "id": "SDK-037",
       "area": "Application SDK",
       "specification": "SPEC-THEOREM-APPLICATION-SDK-0.1.md",
-      "status": "not_run",
+      "status": "blocked",
       "evidence": [],
       "exercise": "Open a saved Nu TUI, adjust its internal split and change the Theorem theme.",
       "expected": "Layout remains inside its pane; supported theme roles update without replacing user configuration, workspace layout or input target.",
@@ -564,7 +602,8 @@
         "runtime_profile",
         "fixture",
         "observed_result"
-      ]
+      ],
+      "blocker": "Theme-role mapping into Nu color_config is not implemented; the page palette hand-off (resolveWorkbench) has no channel into a PTY child. Needs the live terminal and a palette-to-Nu adapter."
     },
     {
       "id": "SDK-038",
@@ -649,8 +688,19 @@
       "id": "SDK-043",
       "area": "Application SDK",
       "specification": "SPEC-THEOREM-APPLICATION-SDK-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "e632e3c",
+          "runtime_profile": "nu 0.116.1 built from crates.io (cargo install nu --version 0.116.1 --locked), Rust 1.96.1, linux x86_64 container",
+          "fixture": "local HTTP stub host on 127.0.0.1 (nushell/crates/nu_plugin_theorem/tests/app.rs); not a workspace host",
+          "commands": [
+            "cd nushell && THEOREM_TEST_NU=<nu 0.116.1> cargo test --test app -- --ignored"
+          ],
+          "observed_result": "tui debug rendered the inspector view headlessly with replayed key x; the result was a proposed stop {intent: stop, handle: r1}; the stub saw no run.stop request. Hooks ran against the stub host only; host policy admission of hook execution not exercised.",
+          "date": "2026-11-30"
+        }
+      ],
       "exercise": "Headlessly inspect a Nu TUI with hooks and replayed keys, including a proposed mutating action.",
       "expected": "Execution uses declared fixtures/authority and bounded streams; mere preview cannot bypass admission; snapshot geometry is not published as a current live target.",
       "evidence_required": [
@@ -658,14 +708,26 @@
         "runtime_profile",
         "fixture",
         "observed_result"
-      ]
+      ],
+      "blocker": "Host admission of hook execution needs a live host."
     },
     {
       "id": "SDK-044",
       "area": "Application SDK",
       "specification": "SPEC-THEOREM-APPLICATION-SDK-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "e632e3c",
+          "runtime_profile": "nu 0.116.1 built from crates.io (cargo install nu --version 0.116.1 --locked), Rust 1.96.1, linux x86_64 container",
+          "fixture": "local HTTP stub host on 127.0.0.1 (nushell/crates/nu_plugin_theorem/tests/app.rs); not a workspace host",
+          "commands": [
+            "cd nushell && THEOREM_TEST_NU=<nu 0.116.1> cargo test --test app -- --ignored"
+          ],
+          "observed_result": "nushell/apps/run-inspector: manifest declares runtime pin, modules, interactive and headless entries, parameters and effects; headless entry returned records over HTTP from the stub. Save/export/reopen through a Theorem document or application owner not done: no owner registers theorem.nu-application/0.",
+          "date": "2026-11-30"
+        }
+      ],
       "exercise": "Save/export/reopen a Nu application with separate interactive and headless entry points.",
       "expected": "Exact source/modules/runtime requirements and permitted resource bindings survive; missing dependencies are explicit; no inferred graph, credentials or automatic job restart.",
       "evidence_required": [
@@ -673,7 +735,8 @@
         "runtime_profile",
         "fixture",
         "observed_result"
-      ]
+      ],
+      "blocker": "No application owner for Nu packages on this route."
     },
     {
       "id": "IDE-001",
@@ -1264,8 +1327,20 @@
       "id": "IDE-040",
       "area": "IDE",
       "specification": "SPEC-THEOREM-IDE-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "blocked",
+      "evidence": [
+        {
+          "implementation_revision": "e632e3c",
+          "runtime_profile": "nu 0.116.1 built from crates.io (cargo install nu --version 0.116.1 --locked), Rust 1.96.1, linux x86_64 container",
+          "fixture": "theorem_bridge::transport::Scripted (in-process scripted host); nu-plugin-test-support engine",
+          "commands": [
+            "cd nushell && cargo test",
+            "cd nushell && cargo clippy --all-targets -- -D warnings"
+          ],
+          "observed_result": "theorem ide diagnostics sends diagnostics.subscribe {resource_id, revision}; rows carry ref {resource, revision, id} and query {coverage: revision, epoch}. Revocation and revision change need a live host.",
+          "date": "2026-11-30"
+        }
+      ],
       "exercise": "Request IDE diagnostics through the Nu bridge, then revoke a capability or change the source revision",
       "expected": "Results retain scope, identity, revision, and provenance; revocation and stale-target rules apply through the same owners, with no private command registry or fabricated operation receipt",
       "evidence_required": [
@@ -1273,7 +1348,8 @@
         "runtime_profile",
         "fixture",
         "observed_result"
-      ]
+      ],
+      "blocker": "No workspace host, signed-in environment or browser terminal is reachable from this session; the backend repository (theoremrs/theorem) could not be attached. No host admits an execution context to terminal children (terminal.open has no env/token field); the plugin therefore reports no_execution_context in every real terminal. Needs a backend change."
     },
     {
       "id": "IDE-041",
@@ -1309,8 +1385,19 @@
       "id": "IDE-043",
       "area": "IDE",
       "specification": "SPEC-THEOREM-IDE-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "blocked",
+      "evidence": [
+        {
+          "implementation_revision": "e632e3c",
+          "runtime_profile": "nu 0.116.1 built from crates.io (cargo install nu --version 0.116.1 --locked), Rust 1.96.1, linux x86_64 container",
+          "fixture": "local HTTP stub host on 127.0.0.1 (nushell/crates/nu_plugin_theorem/tests/app.rs); not a workspace host",
+          "commands": [
+            "cd nushell && THEOREM_TEST_NU=<nu 0.116.1> cargo test --test app -- --ignored"
+          ],
+          "observed_result": "Layout of split/table/preview verified only in tui debug at 100x14.",
+          "date": "2026-11-30"
+        }
+      ],
       "exercise": "Open a Nu utility containing a split, input field, and preview, then leave it",
       "expected": "Layout stays inside its pane; active input/human takeover remains correct; alternate-screen restoration returns to the shell without introducing global chrome or stopping unrelated work",
       "evidence_required": [
@@ -1318,14 +1405,26 @@
         "runtime_profile",
         "fixture",
         "observed_result"
-      ]
+      ],
+      "blocker": "Alternate-screen restoration and pane containment need the browser terminal with a Herdr-started nu."
     },
     {
       "id": "IDE-044",
       "area": "IDE",
       "specification": "SPEC-THEOREM-IDE-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "e632e3c",
+          "runtime_profile": "nu 0.116.1 built from crates.io (cargo install nu --version 0.116.1 --locked), Rust 1.96.1, linux x86_64 container",
+          "fixture": "local HTTP stub host on 127.0.0.1 (nushell/crates/nu_plugin_theorem/tests/app.rs); not a workspace host",
+          "commands": [
+            "cd nushell && THEOREM_TEST_NU=<nu 0.116.1> cargo test --test app -- --ignored"
+          ],
+          "observed_result": "Inspector labels its data \"snapshot read at <ms>\" and every row carries query.coverage=snapshot. No refresh source implemented, so the refresh half is not run.",
+          "date": "2026-11-30"
+        }
+      ],
       "exercise": "Inspect a Nu utility once with snapshot data and once with a supported refresh source",
       "expected": "Snapshot is never labeled live; refresh has explicit generation, cancellation, budget and freshness behavior, with no duplicate effect dispatch",
       "evidence_required": [
@@ -1333,7 +1432,8 @@
         "runtime_profile",
         "fixture",
         "observed_result"
-      ]
+      ],
+      "blocker": "Refresh source not implemented."
     },
     {
       "id": "IDE-045",
@@ -1354,7 +1454,7 @@
       "id": "IDE-046",
       "area": "IDE",
       "specification": "SPEC-THEOREM-IDE-0.1.md",
-      "status": "not_run",
+      "status": "blocked",
       "evidence": [],
       "exercise": "Use a Nu utility's headless widget fixture and then resize its live view during an agent interaction",
       "expected": "Headless geometry remains test evidence; live presence requires current semantic targets, resource revision and geometry, and withdraws stale highlights while preserving protected input regions",
@@ -1363,7 +1463,8 @@
         "runtime_profile",
         "fixture",
         "observed_result"
-      ]
+      ],
+      "blocker": "No semantic-target adapter for Nu utilities; headless geometry exists only as tui debug output."
     },
     {
       "id": "SIM-001",
@@ -1999,7 +2100,7 @@
       "id": "SIM-043",
       "area": "Simulation Studio",
       "specification": "SPEC-THEOREM-SIMULATION-STUDIO-0.1.md",
-      "status": "not_run",
+      "status": "blocked",
       "evidence": [],
       "exercise": "Open the first Nu result workflow in a browser terminal backed by a native/remote shell",
       "expected": "a real authorized query returns existing records and opens the selected exact result; the runtime is identified truthfully and is not advertised as in-browser Nu/WASM.",
@@ -2008,14 +2109,27 @@
         "runtime_profile",
         "fixture",
         "observed_result"
-      ]
+      ],
+      "blocker": "No workspace host, signed-in environment or browser terminal is reachable from this session; the backend repository (theoremrs/theorem) could not be attached. No host admits an execution context to terminal children (terminal.open has no env/token field); the plugin therefore reports no_execution_context in every real terminal. Needs a backend change."
     },
     {
       "id": "SIM-044",
       "area": "Simulation Studio",
       "specification": "SPEC-THEOREM-SIMULATION-STUDIO-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "e632e3c",
+          "runtime_profile": "nu 0.116.1 built from crates.io (cargo install nu --version 0.116.1 --locked), Rust 1.96.1, linux x86_64 container",
+          "fixture": "theorem_bridge::transport::Scripted (in-process scripted host); nu-plugin-test-support engine",
+          "commands": [
+            "cd nushell && cargo test",
+            "cd nushell && cargo clippy --all-targets -- -D warnings"
+          ],
+          "observed_result": "Integers beyond i64 are refused rather than rounded; IntegerText stays text through round trip; null vs missing preserved (theorem_bridge::exact tests). No Studio result set or export exercised.",
+          "date": "2026-11-30"
+        }
+      ],
       "exercise": "Filter and export a Nu result set containing large `IntegerText` counters, revisions, missing metrics, and mixed units",
       "expected": "exact values and resource references survive, and comparison inclusion/unit rules remain explicit.",
       "evidence_required": [
@@ -2023,14 +2137,26 @@
         "runtime_profile",
         "fixture",
         "observed_result"
-      ]
+      ],
+      "blocker": "No Studio result owner reachable."
     },
     {
       "id": "SIM-045",
       "area": "Simulation Studio",
       "specification": "SPEC-THEOREM-SIMULATION-STUDIO-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "e632e3c",
+          "runtime_profile": "nu 0.116.1 built from crates.io (cargo install nu --version 0.116.1 --locked), Rust 1.96.1, linux x86_64 container",
+          "fixture": "local HTTP stub host on 127.0.0.1 (nushell/crates/nu_plugin_theorem/tests/app.rs); not a workspace host",
+          "commands": [
+            "cd nushell && THEOREM_TEST_NU=<nu 0.116.1> cargo test --test app -- --ignored"
+          ],
+          "observed_result": "Observation is a run.subscribe snapshot; closing the TUI stops nothing; stop is a separate explicit run.stop sent once with its request id (stub saw exactly one). Actual cancellation outcome from a real run owner not observed.",
+          "date": "2026-11-30"
+        }
+      ],
       "exercise": "Observe a run through a Nu pipeline or local TUI, then interrupt/close that observation",
       "expected": "the producer stops under its declared contract, the independently admitted run remains owned by its backend, and a later explicit Stop receives the actual cancellation outcome.",
       "evidence_required": [
@@ -2038,7 +2164,8 @@
         "runtime_profile",
         "fixture",
         "observed_result"
-      ]
+      ],
+      "blocker": "No workspace host, signed-in environment or browser terminal is reachable from this session; the backend repository (theoremrs/theorem) could not be attached."
     },
     {
       "id": "SIM-046",
@@ -2074,8 +2201,19 @@
       "id": "SIM-048",
       "area": "Simulation Studio",
       "specification": "SPEC-THEOREM-SIMULATION-STUDIO-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "e632e3c",
+          "runtime_profile": "nu 0.116.1 built from crates.io (cargo install nu --version 0.116.1 --locked), Rust 1.96.1, linux x86_64 container",
+          "fixture": "local HTTP stub host on 127.0.0.1 (nushell/crates/nu_plugin_theorem/tests/app.rs); not a workspace host",
+          "commands": [
+            "cd nushell && THEOREM_TEST_NU=<nu 0.116.1> cargo test --test app -- --ignored"
+          ],
+          "observed_result": "Headless tui debug ran the preview hook against the stub; the proposed stop was not sent. No host policy or semantic adapter involved; presence target would be terminal-level only.",
+          "date": "2026-11-30"
+        }
+      ],
       "exercise": "Inspect a Nu TUI headlessly with recorded data and an effectful hook fixture",
       "expected": "the hook is treated as executable work and denied or admitted by the actual host policy; geometry is bound to real semantic targets only through a qualified adapter, and absence of that adapter yields an honest terminal-level presence target.",
       "evidence_required": [
@@ -2083,7 +2221,8 @@
         "runtime_profile",
         "fixture",
         "observed_result"
-      ]
+      ],
+      "blocker": "No workspace host, signed-in environment or browser terminal is reachable from this session; the backend repository (theoremrs/theorem) could not be attached."
     },
     {
       "id": "SIM-049",
@@ -2101,5 +2240,11 @@
       ]
     }
   ],
-  "revision_summary": "Nushell is the first integration: supported shell and canonical structured bridge, then a saved local TUI and bounded owner operation. Managed Nu Code Mode is separately qualified. Original 110 cases preserved; 29 appended."
+  "revision_summary": "Nushell is the first integration: supported shell and canonical structured bridge, then a saved local TUI and bounded owner operation. Managed Nu Code Mode is separately qualified. Original 110 cases preserved; 29 appended.",
+  "progress": {
+    "2026-11-30": {
+      "revision": "e632e3c",
+      "note": "Statuses other than not_run are partial (local evidence only, never product acceptance) or blocked (named blocker). No case is passed."
+    }
+  }
 }
