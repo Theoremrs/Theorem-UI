@@ -8,7 +8,9 @@ import { useRef } from 'react'
 import { PdfAtPage } from '@/components/handlers/pdf/pdf-handler'
 import { useFileBytes, useObjectUrl } from '@/lib/handlers/file-sync'
 import type { WorkspaceClient } from '@/lib/workspace/types'
+import { Transclusion, sliceOf } from '../blocks/transclusion'
 import { embedSettings } from './embed-settings'
+import { lookUp } from './follow-link'
 import { useNoteLinks } from './link-api'
 
 /** An image at `width`, with a handle on its right edge that reports the width it is dragged to. */
@@ -109,6 +111,32 @@ export function EmbedBody({
     staleTime: 30_000,
   })
   const path = file.data?.path
+  // A note shows as its own text; a heading or block, as just that.
+  const note = useQuery({
+    queryKey: ['theorem', 'note-transclusion', source ?? '', settings.target],
+    queryFn: () => lookUp(api, source, settings.target),
+    enabled: !!settings.target && settings.kind === 'note',
+    staleTime: 30_000,
+  })
+  const link = (
+    <span className="theorem-wikilink note-link" data-note-link={value}>
+      {value}
+    </span>
+  )
+  if (settings.kind === 'note' && note.data?.documentId)
+    return (
+      <span
+        className="note-embed note-embed-body"
+        data-note-embed={value}
+        data-selected={selected || undefined}
+      >
+        <Transclusion
+          documentId={note.data.documentId}
+          slice={sliceOf(settings)}
+          fallback={link}
+        />
+      </span>
+    )
   return (
     <span
       className="note-embed note-embed-body"
@@ -132,11 +160,7 @@ export function EmbedBody({
           <PdfAtPage client={client} path={path} page={settings.page ?? 1} />
         </span>
       )}
-      {(settings.kind === 'note' || !path) && (
-        <span className="theorem-wikilink note-link" data-note-link={value}>
-          {value}
-        </span>
-      )}
+      {(settings.kind === 'note' || !path) && link}
     </span>
   )
 }

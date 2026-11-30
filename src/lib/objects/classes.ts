@@ -51,6 +51,8 @@ export type NotesExtension = {
    * beside the gallery and list, never needed to read or edit an object.
    */
   board?: { field: string; enabled: boolean }
+  /** How a new link to one of its objects shows: a line, a card, a wide card or the page itself (NP-BLOCK-04). */
+  linkView?: 'inline' | 'card' | 'wide' | 'embed'
   /** Leave a property off a page until it holds a value (a control brings them back). */
   hideEmpty?: boolean
   /** Properties a page never shows; the editor still lists them. */

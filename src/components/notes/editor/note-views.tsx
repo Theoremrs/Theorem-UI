@@ -20,6 +20,8 @@ import type { WikiAttrs } from '@/components/handlers/markdown/syntax'
 import { menuItem, useChromeMenuGlass } from '@/components/shell/chrome-menu'
 import { linkState } from '@/lib/theorem/notes-index/resolve'
 import type { LinkCandidate } from '@/lib/theorem/notes-index/resolve'
+import { ViewSwitch, inlineToBlock } from '../blocks/link-view'
+import type { LinkTarget, LinkView } from '../blocks/link-view'
 import { followLink, lookUp, openCandidate } from './follow-link'
 import { useNoteLinks } from './link-api'
 import { noteTagNode } from './note-syntax'
@@ -77,10 +79,13 @@ export function NoteLink({
   value,
   alias,
   selected,
+  onView,
 }: {
   value: string
   alias: string | null
   selected?: boolean
+  /** Shows this link as a card, a wide card or the note instead of a line. */
+  onView?: (view: LinkView, target: LinkTarget) => void
 }) {
   const { documentId: source, api } = useNoteLinks()
   const queryClient = useQueryClient()
@@ -95,8 +100,12 @@ export function NoteLink({
     candidates: LinkCandidate[]
     anchor: DOMRect
   }>()
+  // A link to a heading or block the note no longer has is as unresolved as a missing note.
+  const state = found.data && linkState(found.data.resolution)
   const resolved = target
-    ? found.data && linkState(found.data.resolution)
+    ? state === 'true' && found.data?.resolution.fragment?.exists === false
+      ? 'false'
+      : state
     : 'true'
   const documentId = target ? found.data?.documentId : source
   const fragment = block ? `^${block}` : heading
@@ -140,6 +149,14 @@ export function NoteLink({
       >
         {alias ?? value}
       </a>
+      {selected && onView && documentId && (
+        <ViewSwitch
+          value="inline"
+          onChange={(view) =>
+            onView(view, { documentId, title: target, heading, block })
+          }
+        />
+      )}
       {picking && (
         <CandidatePicker
           candidates={picking.candidates}
@@ -156,9 +173,23 @@ export function NoteLink({
 }
 
 function WikiLinkView() {
-  const { node, selected } = useNodeViewContext()
+  const { node, selected, view, getPos } = useNodeViewContext()
   const { value, alias } = node.attrs as WikiAttrs
-  return <NoteLink value={value} alias={alias} selected={selected} />
+  return (
+    <NoteLink
+      value={value}
+      alias={alias}
+      selected={selected}
+      onView={
+        view.editable
+          ? (next, target) => {
+              const pos = getPos()
+              if (pos !== undefined) inlineToBlock(view, pos, target, next)
+            }
+          : undefined
+      }
+    />
+  )
 }
 
 function WikiEmbedView() {

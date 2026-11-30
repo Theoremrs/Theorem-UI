@@ -3581,3 +3581,89 @@
 .face-mark-eye[data-ink] {
   fill: color-mix(in srgb, var(--face-eye) 20%, black);
 }
+
+/* Blocks other notes link to, and how a link to a note shows (NP-BLOCK-03,
+   NP-BLOCK-04). Crepe's reset outranks utilities inside the editor. */
+.theorem-note .milkdown .note-block-id {
+  color: var(--ink-faint);
+  font-size: 0.85em;
+}
+
+.theorem-note .milkdown .note-block-count {
+  margin-inline-start: 6px;
+  padding: 0 6px;
+  border: 1px solid var(--line-separator);
+  border-radius: 999px;
+  background: var(--surface-raised);
+  color: var(--ink-muted);
+  font: inherit;
+  font-size: 11px;
+  line-height: 16px;
+  cursor: pointer;
+}
+
+.theorem-note .milkdown .note-block-count:hover {
+  background: var(--surface-hover);
+}
+
+.theorem-note .milkdown .note-link-block {
+  position: relative;
+}
+
+.theorem-note .milkdown .note-link-block[data-view='card'] > [data-theorem-embed] {
+  max-width: 24rem;
+}
+
+.theorem-note .milkdown .note-link-block[data-view='wide'] > [data-theorem-embed] {
+  width: 100%;
+  padding-block: 20px;
+}
+
+.theorem-note .milkdown .note-link-views {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line-separator);
+  border-radius: calc(var(--radius) + 2px);
+  background: var(--surface-raised);
+}
+
+.theorem-note .milkdown .note-link-block > .note-link-views {
+  position: absolute;
+  inset-block-start: 6px;
+  inset-inline-end: 6px;
+  z-index: 1;
+  opacity: 0;
+}
+
+.theorem-note .milkdown .note-link-block:hover > .note-link-views,
+.theorem-note .milkdown .note-link-block:focus-within > .note-link-views {
+  opacity: 1;
+}
+
+.theorem-note .milkdown .note-link-views button {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+
+.theorem-note .milkdown .note-link-views button[aria-pressed='true'] {
+  background: var(--surface-hover);
+  color: var(--ink);
+}
+
+.theorem-note .milkdown .note-transclusion {
+  display: block;
+  padding-inline-start: 12px;
+  border-inline-start: 2px solid var(--line-separator);
+}
+
+.theorem-note .milkdown .note-transclusion-source {
+  color: var(--ink-faint);
+  font-size: 12px;
+  cursor: pointer;
+}

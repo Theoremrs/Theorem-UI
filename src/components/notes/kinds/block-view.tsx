@@ -5,27 +5,13 @@ import { useEffect, useRef } from 'react'
 import { nodeViewFactoryCtx } from '@/components/handlers/markdown/syntax'
 import { parseEmbed } from '@/lib/theorem/embeds'
 import type { EmbedRef } from '@/lib/theorem/embeds'
-import { useNote } from '@/lib/theorem/notes'
+import { LinkBlock, blockToInline } from '../blocks/link-view'
 import { useBlockRegistry } from '../blocks/registry'
-import { EmbedCard } from '../note-excerpt'
 import { theoremBlockNode } from './block-syntax'
 import { BLOCK_CONTROLS, EmbedBlock } from './embed-block'
 
-function NoteBlock({ embed }: { embed: EmbedRef }) {
-  const note = useNote(embed.id)
-  return (
-    <div className="theorem-embed">
-      <EmbedCard
-        documentId={embed.id}
-        title={note.data?.title ?? embed.title ?? 'Note'}
-        markdown={note.data?.markdown}
-      />
-    </div>
-  )
-}
-
 function BlockView() {
-  const { node, selected, setAttrs, view } = useNodeViewContext()
+  const { node, selected, setAttrs, view, getPos } = useNodeViewContext()
   const raw = String(node.attrs.ref)
   const embed = parseEmbed(raw)
   const Render = useBlockRegistry((state) => {
@@ -61,7 +47,15 @@ function BlockView() {
       className="theorem-block my-2 rounded-lg [.ProseMirror-focused_&]:data-[selected=true]:outline-2 [.ProseMirror-focused_&]:data-[selected=true]:outline-focus"
     >
       {embed.kind === 'document' ? (
-        <NoteBlock embed={embed} />
+        <LinkBlock
+          embed={embed}
+          update={update}
+          toInline={() => {
+            const pos = getPos()
+            if (pos !== undefined)
+              blockToInline(view, pos, embed.title ?? embed.id)
+          }}
+        />
       ) : Render ? (
         // eslint-disable-next-line react-hooks/static-components -- the registry returns each installed block's module-level renderer.
         <Render embed={embed} update={update} />
