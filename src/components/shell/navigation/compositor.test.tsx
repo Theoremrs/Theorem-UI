@@ -69,8 +69,8 @@ test('a contribution shows, goes away with its provider by name, and comes back 
   await act(async () => {
     remove = registerNavModule(greeting)
   })
-  await waitFor(() =>
-    container.querySelector('[data-testid="greeting"]') ?? undefined,
+  await waitFor(
+    () => container.querySelector('[data-testid="greeting"]') ?? undefined,
   )
   expect(container.querySelector('[data-nav-status]')).toBeNull()
   removals.push(remove)
@@ -105,9 +105,7 @@ test('hiding a module from the customize menu persists, and restore brings the d
   install()
   removals.push(registerNavModule(greeting))
   const { container } = await render(panel)
-  await click(
-    container.querySelector('[aria-label="Customize Test sidebar"]')!,
-  )
+  await click(container.querySelector('[aria-label="Customize Test sidebar"]')!)
   const toggle = await waitFor(() =>
     document.querySelector<HTMLElement>('[aria-label="Show Greeting"]'),
   )
@@ -116,14 +114,93 @@ test('hiding a module from the customize menu persists, and restore brings the d
     container.querySelector('[data-testid="greeting"]') ? undefined : true,
   )
   expect(useShell.getState().navigation.test).toEqual([
-    { id: 'greeting', module: 'acme.greeting', label: 'Greeting', hidden: true },
+    {
+      id: 'greeting',
+      module: 'acme.greeting',
+      label: 'Greeting',
+      hidden: true,
+    },
   ])
   const restore = [...document.querySelectorAll('button')].find(
     (button) => button.textContent === 'Restore defaults',
   )!
   await click(restore)
-  await waitFor(() =>
-    container.querySelector('[data-testid="greeting"]') ?? undefined,
+  await waitFor(
+    () => container.querySelector('[data-testid="greeting"]') ?? undefined,
   )
   expect(useShell.getState().navigation.test).toBeUndefined()
+})
+
+function Placed({ placement }: { placement: string }) {
+  return <p data-testid="placed">{placement}</p>
+}
+
+test('a module the person moves to the header draws there, beside the search', async () => {
+  removals.push(registerNavProvider({ id: 'acme', label: 'Acme' }))
+  removals.push(
+    registerComposition({
+      id: 'test',
+      label: 'Test',
+      search: {
+        label: 'Search test',
+        Component: () => <input aria-label="Search test" />,
+      },
+      modules: [{ id: 'greeting', module: 'acme.greeting', label: 'Greeting' }],
+    }),
+  )
+  removals.push(
+    registerNavModule({
+      ...greeting,
+      Component: Placed,
+      placements: ['header'],
+    }),
+  )
+  const { container } = await render(panel)
+  expect(
+    container.querySelector('[data-nav-list] [data-testid="placed"]')
+      ?.textContent,
+  ).toBe('body')
+
+  await click(container.querySelector('[aria-label="Customize Test sidebar"]')!)
+  const header = await waitFor(() =>
+    [
+      ...document.querySelectorAll<HTMLElement>(
+        '[aria-label="Greeting: Place"] button',
+      ),
+    ].find((button) => button.textContent === 'Header'),
+  )
+  await click(header)
+  const moved = await waitFor(() =>
+    container.querySelector('[data-nav-header] [data-testid="placed"]'),
+  )
+  expect(moved.textContent).toBe('header')
+  expect(useShell.getState().navigation.test?.[0]?.placement).toBe('header')
+})
+
+test('search shown as a button opens its field, and the choice is kept until restore', async () => {
+  removals.push(registerNavProvider({ id: 'acme', label: 'Acme' }))
+  removals.push(
+    registerComposition({
+      id: 'test',
+      label: 'Test',
+      search: {
+        label: 'Search test',
+        Component: () => <input data-testid="field" aria-label="Search test" />,
+      },
+      modules: [{ id: 'greeting', module: 'acme.greeting', label: 'Greeting' }],
+    }),
+  )
+  removals.push(registerNavModule(greeting))
+  const { container } = await render(panel)
+  expect(container.querySelector('[data-testid="field"]')).not.toBeNull()
+
+  await act(async () =>
+    useShell.getState().setNavigationSearch('test', 'button'),
+  )
+  expect(container.querySelector('[data-testid="field"]')).toBeNull()
+  await click(container.querySelector('button[aria-label="Search test"]')!)
+  await waitFor(() => container.querySelector('[data-testid="field"]'))
+
+  await act(async () => useShell.getState().restoreNavigation('test'))
+  expect(useShell.getState().navigationSearch.test).toBeUndefined()
 })

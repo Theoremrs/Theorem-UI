@@ -7,7 +7,10 @@ import type {
   Companion,
   PlacementChoice,
 } from '@/components/workbench/placement'
-import type { ModuleInstance } from '@/lib/navigation/registry'
+import type {
+  ModuleInstance,
+  NavSearchPresentation,
+} from '@/lib/navigation/registry'
 import type { NoteOrder } from '@/lib/theorem/note-order'
 import type { ShellMode } from './modes'
 
@@ -86,6 +89,8 @@ type ShellState = {
    * Entries refer to modules and never copy what they show.
    */
   navigation: Readonly<Record<string, readonly ModuleInstance[]>>
+  /** How each composition's search shows when the person chose: a standing field, or a button that opens one. */
+  navigationSearch: Readonly<Record<string, NavSearchPresentation>>
   /** The rail the person chose: marks alone, or marks and names. Width may show it narrower. */
   railPresentation: RailPresentation
   /** The IDE panel's Files height in px, set by dragging the line above it. Unset, Files takes half. */
@@ -157,6 +162,10 @@ type ShellState = {
   setIdeFilesHeight: (height: number) => void
   setNavigation: (composition: string, placed: readonly ModuleInstance[]) => void
   restoreNavigation: (composition: string) => void
+  setNavigationSearch: (
+    composition: string,
+    presentation: NavSearchPresentation,
+  ) => void
   setRailPresentation: (presentation: RailPresentation) => void
   setProjectOrder: (order: readonly string[]) => void
   /** Puts the workbench somewhere, or closes it; a docked placement becomes the one a toggle reopens. */
@@ -204,6 +213,7 @@ export const useShell = create<ShellState>()(
       ideFilesOpen: true,
       organizeOpen: {},
       navigation: {},
+      navigationSearch: {},
       railPresentation: 'icons',
       projectOrder: [],
       workbench: undefined,
@@ -248,8 +258,13 @@ export const useShell = create<ShellState>()(
       restoreNavigation: (composition) =>
         set((s) => {
           const { [composition]: _, ...rest } = s.navigation
-          return { navigation: rest }
+          const { [composition]: __, ...search } = s.navigationSearch
+          return { navigation: rest, navigationSearch: search }
         }),
+      setNavigationSearch: (composition, presentation) =>
+        set((s) => ({
+          navigationSearch: { ...s.navigationSearch, [composition]: presentation },
+        })),
       setRailPresentation: (railPresentation) => set({ railPresentation }),
       setProjectOrder: (projectOrder) => set({ projectOrder }),
       setWorkbench: (workbench) =>
@@ -369,6 +384,7 @@ export const useShell = create<ShellState>()(
         ideFilesOpen,
         organizeOpen,
         navigation,
+        navigationSearch,
         railPresentation,
         ideFilesHeight,
         projectOrder,
@@ -392,6 +408,7 @@ export const useShell = create<ShellState>()(
         ideFilesOpen,
         organizeOpen,
         navigation,
+        navigationSearch,
         railPresentation,
         ideFilesHeight,
         projectOrder,

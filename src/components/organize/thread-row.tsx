@@ -186,6 +186,12 @@ type ThreadRowProps = {
   hint?: 'reason' | 'later'
   /** Shown beneath the session it was forked from, so its origin needs no mark. */
   nested?: boolean
+  /**
+   * A second listing of the same place (a pinned project's threads): its drag
+   * is told apart from the project's own rows, and it tints instead of taking
+   * the pill.
+   */
+  lane?: string
 }
 
 /**
@@ -207,6 +213,7 @@ function Row({
   childrenOf,
   hint,
   nested = false,
+  lane,
   scoped,
 }: ThreadRowProps & { scoped: boolean }) {
   const { projects, views, served } = useTree()
@@ -259,7 +266,7 @@ function Row({
     listeners: dragListeners,
     isDragging,
   } = useDraggable({
-    id: `${place}|${thread.threadId}`,
+    id: `${lane ?? place}|${thread.threadId}`,
     data: { thread, from: place } satisfies RowDrag,
     disabled: renaming,
   })
@@ -277,7 +284,7 @@ function Row({
   // The row is the session, whichever of its conversation versions is selected.
   // A row in the primary project takes the gliding pill, the rest tint.
   const current = isOpen
-  const primary = place === primaryProjectId(thread)
+  const primary = !lane && place === primaryProjectId(thread)
   const hintText = !hint
     ? undefined
     : hint === 'later' && thread.later
@@ -449,6 +456,7 @@ function Row({
                     childThreads={childrenOf?.get(child.threadId)}
                     childrenOf={childrenOf}
                     nested
+                    lane={lane}
                   />
                 </ul>
               </div>

@@ -40,7 +40,12 @@ function ActiveWorkModule({ composition, config }: NavModuleProps) {
   const beside = composition === 'ide'
   return (
     <SidebarGroup className="p-0">
-      <SidebarGroupLabel className="px-2">In progress</SidebarGroupLabel>
+      <SidebarGroupLabel className="gap-(--nav-gap) px-2">
+        <span className="min-w-0 flex-1 truncate">In progress</span>
+        <span data-nav-meta="" className="tabular-nums">
+          {threads.length}
+        </span>
+      </SidebarGroupLabel>
       <SidebarMenu aria-label="In progress">
         {shown.map((thread) => {
           const title = thread.title || 'New chat'

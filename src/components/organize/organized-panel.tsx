@@ -124,7 +124,11 @@ function useSectionOpen(key: string, fallback: boolean) {
 /** Threads a project lists before "Show more", so one busy project does not push the others away. */
 const THREADS_SHOWN = 4
 /** Chats outside every project list more: that is where a chat goes until it is filed. */
-const CHATS_SHOWN = 8
+/** A limit option's value as a count: a number, or every one. */
+const limitOf = (value: unknown) =>
+  typeof value === 'string' && /^\d+$/.test(value)
+    ? Number(value)
+    : Number.POSITIVE_INFINITY
 
 /** Where a dragged thread can land: a project, or out of every project (null). */
 type DropTarget = { projectId: string | null }
@@ -220,11 +224,14 @@ function ThreadRows({
   threads,
   place,
   first = THREADS_SHOWN,
+  lane,
 }: {
   threads: readonly ThreadEntry[]
   place: string
   /** How many show before "Show more". */
   first?: number
+  /** A second listing of the place, as ThreadRow's lane. */
+  lane?: string
 }) {
   const { roots, children } = useMemo(() => nestByOrigin(threads), [threads])
   const { threadId: openThreadId } = useParams({ strict: false })
@@ -247,6 +254,7 @@ function ThreadRows({
           place={place}
           childThreads={children.get(thread.threadId)}
           childrenOf={children}
+          lane={lane}
         />
       ))}
       {hidden > 0 && (
@@ -334,6 +342,7 @@ function ProjectNode({
                     {...listeners}
                     data-appearance-recipe="ui.label"
                     data-nav-row={current ? 'primary' : undefined}
+                    data-nav-walk=""
                     aria-current={current ? 'page' : undefined}
                     className="relative z-[1] ps-8 pe-8 hover:bg-hover"
                     render={
@@ -661,14 +670,20 @@ function PinnedRow({
   index,
   count,
   current,
+  threads,
 }: {
   pin: Pin
   title: string
   index: number
   count: number
   current: boolean
+  /** A pinned project's threads, which open under it as they do under Projects. */
+  threads?: readonly ThreadEntry[]
 }) {
   const togglePin = useSidebarPrefs((s) => s.togglePin)
+  const [open, setOpen] = useSectionOpen(`pinned:${pin.id}`, false)
+  const folder = pin.kind === 'project' && threads !== undefined
+  const subtree = `pinned-tree-${pin.id}`
   const link =
     pin.kind === 'project' ? (
       <Link
@@ -698,12 +713,15 @@ function PinnedRow({
               data-nav-walk=""
               data-nav-row={current ? 'also' : undefined}
               aria-current={current ? 'page' : undefined}
-              className="relative z-[1] pe-8 hover:bg-hover data-[nav-row=also]:bg-hover"
+              className={cn(
+                'relative z-[1] pe-8 hover:bg-hover data-[nav-row=also]:bg-hover',
+                folder && 'ps-8',
+              )}
               render={link}
             />
           }
         >
-          {pin.kind === 'project' ? (
+          {folder ? null : pin.kind === 'project' ? (
             <ProjectGlyph aria-hidden className="text-ink-muted" />
           ) : (
             <SessionGlyph threadId={pin.id} className="text-ink-muted" />
@@ -726,6 +744,29 @@ function PinnedRow({
           {items}
         </MenuPopup>
       </Menu>
+      {folder && (
+        <>
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls={subtree}
+            aria-label={`${open ? 'Hide' : 'Show'} sessions in ${title}`}
+            onClick={() => setOpen(!open)}
+            className="absolute start-1.5 top-[calc((var(--nav-row)-1.5rem)/2)] z-[2] flex size-6 items-center justify-center rounded-md outline-none hover:bg-selected focus-visible:outline-2 focus-visible:outline-focus"
+          >
+            <FilesystemMarks folder open={open} chevron={false} />
+          </button>
+          {open && (
+            <SidebarMenuSub id={subtree} className="me-0 gap-px border-l-0 pe-0">
+              <ThreadRows
+                threads={threads}
+                place={pin.id}
+                lane={`pinned:${pin.id}`}
+              />
+            </SidebarMenuSub>
+          )}
+        </>
+      )}
     </SidebarMenuItem>
   )
 }
@@ -746,11 +787,26 @@ function PinnedModule({ config }: NavModuleProps) {
   })
   // Each pin with what it stands for, in the person's order; a pin whose
   // project or session is gone is left out.
-  const shelf = pins.flatMap((pin) => {
+  type Shelved = {
+    pin: Pin
+    title: string
+    current: boolean
+    threads: readonly ThreadEntry[] | undefined
+  }
+  const shelf = pins.flatMap((pin): Shelved[] => {
     if (pin.kind === 'project') {
       const project = projects.find((p) => p.projectId === pin.id)
       return project
-        ? [{ pin, title: project.title, current: openProjectId === pin.id }]
+        ? [
+            {
+              pin,
+              title: project.title,
+              current: openProjectId === pin.id,
+              threads:
+                views.projects.find((p) => p.project.projectId === pin.id)
+                  ?.threads ?? [],
+            },
+          ]
         : []
     }
     const thread = views.byId.get(pin.id)
@@ -760,6 +816,7 @@ function PinnedModule({ config }: NavModuleProps) {
             pin,
             title: thread.title || 'New chat',
             current: openThreadId === pin.id,
+            threads: undefined,
           },
         ]
       : []
@@ -800,12 +857,13 @@ function PinnedModule({ config }: NavModuleProps) {
             </ul>
           ) : (
             <SidebarMenu aria-label="Pinned">
-              {shelf.map(({ pin, title, current }) => (
+              {shelf.map(({ pin, title, current, threads }) => (
                 <PinnedRow
                   key={`${pin.kind}:${pin.id}`}
                   pin={pin}
                   title={title}
                   current={current}
+                  threads={threads}
                   index={pins.indexOf(pin)}
                   count={pins.length}
                 />
@@ -819,8 +877,20 @@ function PinnedModule({ config }: NavModuleProps) {
 }
 
 /** Starts a thread in the inbox, the composer ready to type in. */
-function NewThreadModule() {
+function NewThreadModule({ placement }: NavModuleProps) {
   const { newThread } = useOrganize()
+  if (placement === 'header')
+    return (
+      <button
+        type="button"
+        data-nav-action=""
+        onClick={() => newThread()}
+        className="flex h-(--nav-row) shrink-0 items-center gap-1.5 rounded-(--nav-radius) bg-selected px-2.5 whitespace-nowrap text-ink outline-none [font:var(--recipe-nav-label)] hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus"
+      >
+        <Icon.Add aria-hidden className="size-3.5" />
+        New thread
+      </button>
+    )
   return (
     <SidebarMenu>
       <SidebarMenuItem>
@@ -837,7 +907,7 @@ function NewThreadModule() {
 }
 
 /** The project tree: each project with its threads, dragged into the person's order. */
-function ProjectsModule() {
+function ProjectsModule({ config }: NavModuleProps) {
   const {
     data,
     error,
@@ -855,6 +925,20 @@ function ProjectsModule() {
     newThread,
     startingIn,
   } = useOrganize()
+  const projectLimit = limitOf(config.limit)
+  const [allProjects, setAllProjects] = useState(false)
+  const { threadId: openThreadId } = useParams({ strict: false })
+  const openProjectId = openThreadId
+    ? views.projects.find(({ threads }) =>
+        threads.some((thread) => thread.threadId === openThreadId),
+      )?.project.projectId
+    : undefined
+  const hiddenProjects = allProjects
+    ? 0
+    : views.projects.filter(
+        ({ project }, index) =>
+          index >= projectLimit && project.projectId !== openProjectId,
+      ).length
   const failure = error ?? mover.error ?? create.error
   const failed = error
     ? data
@@ -893,7 +977,10 @@ function ProjectsModule() {
           items={projectIds.map(projectItem)}
           strategy={verticalListSortingStrategy}
         >
-          {views.projects.map(({ project, threads }, index) => (
+          {views.projects.map(({ project, threads }, index) =>
+            index >= projectLimit &&
+            !allProjects &&
+            project.projectId !== openProjectId ? null : (
             <ProjectNode
               key={project.projectId}
               project={project}
@@ -911,6 +998,17 @@ function ProjectsModule() {
             />
           ))}
         </SortableContext>
+        {hiddenProjects > 0 && (
+          <SidebarMenuItem>
+            <SidebarMenuButton
+              className="text-ink-muted hover:bg-hover hover:text-ink"
+              onClick={() => setAllProjects(true)}
+            >
+              Show {hiddenProjects} more{' '}
+              {hiddenProjects === 1 ? 'project' : 'projects'}
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+        )}
       </SidebarMenu>
     </SidebarGroup>
   )
@@ -921,7 +1019,7 @@ function ProjectsModule() {
  * chat started with no project is listed here, and a thread dragged here
  * leaves its projects.
  */
-function RecentModule() {
+function RecentModule({ config }: NavModuleProps) {
   const { views, startingUnsorted, newThread } = useOrganize()
   const { setNodeRef, isOver, active } = useDroppable({
     id: 'unsorted',
@@ -946,7 +1044,11 @@ function RecentModule() {
       {/* The rows a project nests, here at the top level: no guide line, no ticks. */}
       <SidebarMenuSub className="mx-0 translate-x-0 gap-px border-l-0 px-0 *:before:hidden">
         {startingUnsorted && <StartingRow />}
-        <ThreadRows threads={views.unsorted} place="unsorted" first={CHATS_SHOWN} />
+        <ThreadRows
+          threads={views.unsorted}
+          place="unsorted"
+          first={limitOf(config.limit)}
+        />
       </SidebarMenuSub>
     </SidebarGroup>
   )

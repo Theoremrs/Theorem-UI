@@ -55,7 +55,9 @@ import { Button } from '@/components/ui/button'
 import type { NavModuleProps } from '@/lib/navigation/registry'
 import { NavStatus } from '@/components/shell/navigation/nav-status'
 import {
+  lastMoved,
   organizationKey,
+  primaryProjectId,
   sessionLists,
   useOrganization,
   useOrganizedViews,
@@ -105,7 +107,16 @@ const useSessions = () => {
 }
 
 /** One session where it is listed. A click opens it beside the IDE. */
-function SessionRow({ thread, place }: { thread: ThreadEntry; place: string }) {
+function SessionRow({
+  thread,
+  place,
+  project,
+}: {
+  thread: ThreadEntry
+  place: string
+  /** The project named beside its status, where the list does not group by project. */
+  project?: string
+}) {
   const { projects, running: runningThreads, served, home } = useSessions()
   const openId = useShell((s) => s.chatThreadId)
   const isOpen = openId === thread.threadId
@@ -146,7 +157,9 @@ function SessionRow({ thread, place }: { thread: ThreadEntry; place: string }) {
 
   // A session in two sections shows in both; the pill takes its home, the other tints.
   const mark = isOpen
-    ? place === 'review' || home.get(thread.threadId) === place
+    ? place === 'review' ||
+      place === 'flat' ||
+      home.get(thread.threadId) === place
       ? 'primary'
       : 'also'
     : undefined
@@ -190,6 +203,7 @@ function SessionRow({ thread, place }: { thread: ThreadEntry; place: string }) {
                 </span>
                 <span data-nav-meta="" className="truncate">
                   <SessionStatus thread={thread} running={running} />
+                  {project && ` · ${project}`}
                 </span>
               </span>
             </button>
@@ -229,10 +243,12 @@ function SessionList({
   threads,
   place,
   shown,
+  projectOf,
 }: {
   threads: readonly ThreadEntry[]
   place: string
   shown: number
+  projectOf?: (thread: ThreadEntry) => string | undefined
 }) {
   const openId = useShell((s) => s.chatThreadId)
   const [showAll, setShowAll] = useState(false)
@@ -245,7 +261,12 @@ function SessionList({
   return (
     <ul className="flex flex-col gap-0.5">
       {visible.map((thread) => (
-        <SessionRow key={thread.threadId} thread={thread} place={place} />
+        <SessionRow
+          key={thread.threadId}
+          thread={thread}
+          place={place}
+          project={projectOf?.(thread)}
+        />
       ))}
       {hidden > 0 && (
         <li>
@@ -282,6 +303,8 @@ function Section({
   shown,
   onNew,
   edits,
+  place = id,
+  projectOf,
 }: {
   id: string
   title: string
@@ -290,6 +313,9 @@ function Section({
   shown: number
   onNew?: () => void
   edits?: SectionEdits
+  /** The listing its rows belong to, when not the section's own id. */
+  place?: string
+  projectOf?: (thread: ThreadEntry) => string | undefined
 }) {
   const [open, setOpen] = useSectionOpen(`ide:${id}`, true)
   const [renaming, setRenaming] = useState(false)
@@ -365,7 +391,12 @@ function Section({
         heading
       )}
       <CollapsiblePanel className={panelMotion}>
-        <SessionList threads={threads} place={id} shown={shown} />
+        <SessionList
+          threads={threads}
+          place={place}
+          shown={shown}
+          projectOf={projectOf}
+        />
       </CollapsiblePanel>
     </Collapsible>
   )
@@ -868,7 +899,24 @@ function SessionsModule({ config }: NavModuleProps) {
     }))
     .filter(({ threads }) => !query || threads.length > 0)
   const recent = lists.recent.filter(matches)
-  const nothingFound = query && recent.length === 0 && sections.length === 0
+  const flat = config.grouping === 'recent'
+  // One list, newest first, each session once with its project beside its status.
+  const everything = useMemo(() => {
+    if (!flat) return []
+    const seen = new Map<string, ThreadEntry>()
+    for (const { threads } of sections)
+      for (const thread of threads) seen.set(thread.threadId, thread)
+    for (const thread of recent) seen.set(thread.threadId, thread)
+    return [...seen.values()].sort((a, b) => lastMoved(b) - lastMoved(a))
+  }, [flat, sections, recent])
+  const projectTitles = new Map(
+    context.projects.map((project) => [project.projectId, project.title]),
+  )
+  const nothingFound =
+    query &&
+    (flat
+      ? everything.length === 0
+      : recent.length === 0 && sections.length === 0)
 
   const list = (
     <div
@@ -913,6 +961,26 @@ function SessionsModule({ config }: NavModuleProps) {
               </p>
             )
           )
+        ) : flat ? (
+          <>
+            {everything.length > 0 && (
+              <Section
+                id="flat"
+                title="Recent sessions"
+                threads={everything}
+                shown={query ? everything.length : RECENT_SHOWN}
+                place="flat"
+                projectOf={(thread) =>
+                  projectTitles.get(primaryProjectId(thread))
+                }
+              />
+            )}
+            {nothingFound && (
+              <p data-nav-meta="" className="px-(--nav-row-pad) py-1">
+                No session matches “{filter.trim()}”.
+              </p>
+            )}
+          </>
         ) : (
           <>
             {sections.map(({ project, threads }) => (

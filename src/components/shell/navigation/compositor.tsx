@@ -1,13 +1,29 @@
 // SOURCING: the navigation catalog and its resolver (lib/navigation), the shell's persisted arrangements (useShell), coss sidebar (the scrolling list and its group rhythm), useGlideHighlight from components/motion (the one selection pill every module's rows share), lib/theorem/row-neighbour (the arrow-key walk), and the customize popover (./customize). It renders any application's composition the same way: it holds no branch on an application.
-import { Component, useContext, useMemo, useRef, useState } from 'react'
+import {
+  Children,
+  Component,
+  useContext,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import type { ErrorInfo, KeyboardEvent, ReactNode } from 'react'
 import { SidebarContent } from '@/components/coss/sidebar'
 import { Icon } from '@/components/icons'
 import { useGlideHighlight } from '@/components/motion'
 import { neighbour } from '@/lib/theorem/row-neighbour'
 import { useNavigationCatalog } from '@/lib/navigation/registry'
-import type { NavComposition, NavProvider } from '@/lib/navigation/registry'
-import { configOf, edit, resolveComposition } from '@/lib/navigation/resolve'
+import type {
+  NavComposition,
+  NavPlacement,
+  NavProvider,
+} from '@/lib/navigation/registry'
+import {
+  configOf,
+  edit,
+  placementOf,
+  resolveComposition,
+} from '@/lib/navigation/resolve'
 import type { ResolvedInstance } from '@/lib/navigation/resolve'
 import { cn } from '@/lib/utils'
 import { useShell } from '../shell-state'
@@ -50,9 +66,11 @@ class ModuleBoundary extends Component<
 function ModuleFrame({
   instance,
   composition,
+  placement,
 }: {
   instance: ResolvedInstance
   composition: string
+  placement: NavPlacement
 }) {
   const { placed, change } = usePlaced()
   const definition = instance.definition
@@ -61,7 +79,12 @@ function ModuleFrame({
     <div
       data-nav-module={instance.module}
       data-nav-instance={instance.id}
-      className={cn('flex min-w-0 flex-col', definition?.grow && 'flex-1')}
+      className={cn(
+        placement === 'header'
+          ? 'flex shrink-0 items-center'
+          : 'flex min-w-0 flex-col',
+        placement === 'body' && definition?.grow && 'flex-1',
+      )}
     >
       {definition ? (
         <ModuleBoundary label={label}>
@@ -69,6 +92,7 @@ function ModuleFrame({
             instance={instance}
             composition={composition}
             config={configOf(definition, instance)}
+            placement={placement}
           />
         </ModuleBoundary>
       ) : (
@@ -120,16 +144,27 @@ function NavHeader({
   label,
   query,
   onQueryChange,
+  modules,
 }: {
   composition: NavComposition | undefined
   label: string
   query: string
   onQueryChange: (query: string) => void
+  /** Modules the person placed in the header, drawn beside the search. */
+  modules: ReactNode
 }) {
   const Title = composition?.Title
   const Actions = composition?.Actions
   const search = composition?.search
   const searching = query.trim() !== ''
+  const chosen = useShell((s) =>
+    composition ? s.navigationSearch[composition.id] : undefined,
+  )
+  const presentation = chosen ?? search?.presentation ?? 'field'
+  const [opened, setOpened] = useState(false)
+  const fieldShown =
+    search !== undefined && (presentation === 'field' || opened || searching)
+  const hasModules = Children.count(modules) > 0
   return (
     <div
       data-nav-header=""
@@ -149,14 +184,50 @@ function NavHeader({
           )}
         </div>
         {Actions && <Actions />}
+        {search && presentation === 'button' && (
+          <button
+            type="button"
+            data-nav-action=""
+            aria-label={search.label}
+            aria-expanded={fieldShown}
+            onClick={() => {
+              if (fieldShown) onQueryChange('')
+              setOpened(!fieldShown)
+            }}
+            className={NAV_ICON_BUTTON}
+          >
+            <Icon.Search className="size-[18px]" />
+          </button>
+        )}
         <NavHeaderControls />
       </div>
-      {search && (
-        <search.Component
-          query={query}
-          onQueryChange={onQueryChange}
-          onDone={() => onQueryChange('')}
-        />
+      {(fieldShown || hasModules) && (
+        <div
+          className={cn(
+            'flex items-start gap-(--nav-gap-inside)',
+            searching && 'min-h-0 flex-1',
+          )}
+        >
+          {search && fieldShown && (
+            <div
+              className={cn('flex min-w-0 flex-1', searching && 'min-h-0 self-stretch')}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape' && presentation === 'button')
+                  setOpened(false)
+              }}
+            >
+              <search.Component
+                query={query}
+                onQueryChange={onQueryChange}
+                onDone={() => {
+                  onQueryChange('')
+                  setOpened(false)
+                }}
+              />
+            </div>
+          )}
+          {modules}
+        </div>
       )}
     </div>
   )
@@ -227,6 +298,7 @@ export function NavigationPanel({
   const override = useShell((s) => s.navigation[id])
   const setNavigation = useShell((s) => s.setNavigation)
   const restoreNavigation = useShell((s) => s.restoreNavigation)
+  const searchChosen = useShell((s) => s.navigationSearch[id] !== undefined)
   const resolved = useMemo(
     () => resolveComposition(id, compositions, modules, override),
     [id, compositions, modules, override],
@@ -238,18 +310,30 @@ export function NavigationPanel({
       id,
       label,
       placed: override ?? composition?.modules ?? [],
-      customized: resolved.customized,
+      customized: resolved.customized || searchChosen,
       change: (next) => setNavigation(id, next),
       restore: () => restoreNavigation(id),
     }),
-    [id, label, override, composition, resolved.customized, setNavigation, restoreNavigation],
+    [
+      id,
+      label,
+      override,
+      composition,
+      resolved.customized,
+      searchChosen,
+      setNavigation,
+      restoreNavigation,
+    ],
   )
 
   const shown = resolved.instances.filter((instance) => !instance.hidden)
-  const footer = shown.filter(
-    (instance) => instance.definition?.placement === 'footer',
-  )
-  const body = shown.filter((instance) => !footer.includes(instance))
+  const at = (placement: NavPlacement) =>
+    shown.filter(
+      (instance) => placementOf(instance.definition, instance) === placement,
+    )
+  const header = at('header')
+  const footer = at('footer')
+  const body = at('body')
   const scoped = new Set([
     ...(composition?.providers ?? []),
     ...shown.flatMap((instance) =>
@@ -264,9 +348,17 @@ export function NavigationPanel({
   const pillRef = useRef<HTMLDivElement>(null)
   useGlideHighlight(listRef, pillRef, '[data-nav-row="primary"]', 'data-nav-row')
 
-  const frames = (instances: readonly ResolvedInstance[]) =>
+  const frames = (
+    instances: readonly ResolvedInstance[],
+    placement: NavPlacement,
+  ) =>
     instances.map((instance) => (
-      <ModuleFrame key={instance.id} instance={instance} composition={id} />
+      <ModuleFrame
+        key={instance.id}
+        instance={instance}
+        composition={id}
+        placement={placement}
+      />
     ))
 
   return (
@@ -279,7 +371,9 @@ export function NavigationPanel({
       >
         <Scopes providers={scopes} composition={id}>
           {composition?.ownHeader ? (
-            <div className="flex min-h-0 flex-1 flex-col">{frames(body)}</div>
+            <div className="flex min-h-0 flex-1 flex-col">
+              {frames([...header, ...body], 'body')}
+            </div>
           ) : (
             <>
               <NavHeader
@@ -287,6 +381,7 @@ export function NavigationPanel({
                 label={label}
                 query={query}
                 onQueryChange={setQuery}
+                modules={frames(header, 'header')}
               />
               <SidebarContent
                 hidden={searching}
@@ -307,12 +402,12 @@ export function NavigationPanel({
                   onKeyDown={(event) => walk(listRef.current, event)}
                   className="flex flex-1 flex-col pt-1"
                 >
-                  {frames(body)}
+                  {frames(body, 'body')}
                 </div>
               </SidebarContent>
             </>
           )}
-          {frames(footer)}
+          {frames(footer, 'footer')}
         </Scopes>
       </div>
     </PlacedContext.Provider>

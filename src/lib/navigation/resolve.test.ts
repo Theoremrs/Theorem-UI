@@ -6,7 +6,13 @@ import {
   useNavigationCatalog,
 } from './registry'
 import type { NavComposition, NavModule } from './registry'
-import { addable, configOf, edit, resolveComposition } from './resolve'
+import {
+  addable,
+  configOf,
+  edit,
+  placementOf,
+  resolveComposition,
+} from './resolve'
 
 const View = () => null
 const mod = (id: string, scopes: NavModule['scopes'] = '*'): NavModule => ({
@@ -29,7 +35,11 @@ const chat: NavComposition = {
 const modules = [mod('pinned'), mod('recent'), mod('sessions', ['ide'])]
 
 afterEach(() =>
-  useNavigationCatalog.setState({ providers: [], modules: [], compositions: [] }),
+  useNavigationCatalog.setState({
+    providers: [],
+    modules: [],
+    compositions: [],
+  }),
 )
 
 test('the default composition shows until the person changes it', () => {
@@ -105,6 +115,27 @@ test('options fall back to their defaults', () => {
       config: { presentation: 'tiles' },
     }),
   ).toEqual({ presentation: 'tiles' })
+})
+
+test('a module moves only to a place it offers', () => {
+  const create: NavModule = {
+    ...mod('create'),
+    placements: ['header'],
+  }
+  const footer: NavModule = { ...mod('librarian'), placement: 'footer' }
+  const placed = edit.place(
+    [{ id: 'create', module: 'create' }],
+    'create',
+    'header',
+  )
+  expect(placementOf(create, placed[0]!)).toBe('header')
+  expect(placementOf(create, { id: 'create', module: 'create' })).toBe('body')
+  expect(
+    placementOf(footer, { id: 'l', module: 'librarian', placement: 'header' }),
+  ).toBe('footer')
+  expect(
+    placementOf(undefined, { id: 'gone', module: 'gone', placement: 'header' }),
+  ).toBe('body')
 })
 
 test('edits move, hide, configure, add and remove by instance', () => {

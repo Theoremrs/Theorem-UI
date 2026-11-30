@@ -25,6 +25,7 @@ import { Icon } from '@/components/icons'
 import { useLiquidGlass } from '@/components/glass/liquid-glass/use-liquid-glass'
 import type { LiquidEdges } from '@/components/glass/liquid-glass/use-liquid-glass'
 import { Button } from '@/components/ui/button'
+import { useTheme } from 'next-themes'
 import { ThemeToggle } from '@/components/settings/theme-toggle'
 import { KitPerch } from '@/components/kit/kit-stage'
 import { useSurfaceMaterial } from '@/lib/appearance'
@@ -53,6 +54,9 @@ const railButton =
   'group/rail relative flex size-(--nav-rail-tile) items-center justify-center rounded-[10px] text-ink-faint transition-colors duration-100 outline-none hover:bg-ink/8 hover:text-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus'
 /** A destination's height: its tile and the rhythm between destinations. */
 const destinationHeight = 'h-[calc(var(--nav-rail-tile)+0.5rem)]'
+/** An initial in the accent's outline: the tenant on its account, Theorem on its brand. */
+const initialTile =
+  'flex size-8 shrink-0 items-center justify-center rounded-[9px] border-[1.5px] border-redwood pt-px font-heading text-[18px] font-semibold leading-none text-redwood'
 /** In the labelled rail a destination is a row across it: its mark, then its name. */
 const labelledRow =
   'w-full justify-start gap-(--nav-gap) px-[calc((var(--nav-rail-tile)-1.25rem)/2)] [font:var(--recipe-nav-label)] aria-[current=page]:[font:var(--recipe-nav-selected)]'
@@ -86,7 +90,7 @@ export function useRailPresentation() {
 }
 
 /** Shows and hides the destinations' names beside their marks. */
-function LabelsToggle() {
+function LabelsToggle({ labels = false }: { labels?: boolean }) {
   const desired = useShell((s) => s.railPresentation)
   return (
     <button
@@ -98,27 +102,40 @@ function LabelsToggle() {
           .getState()
           .setRailPresentation(desired === 'labels' ? 'icons' : 'labels')
       }
-      className={`${railButton} mb-1 aria-pressed:text-ink`}
+      className={`${railButton} aria-pressed:text-ink ${labels ? labelledRow : 'mb-1'}`}
     >
-      <Icon.Layout className="size-5" />
+      <Icon.Layout className="size-5 shrink-0" />
+      {labels && <span className="min-w-0 truncate">Rail labels</span>}
     </button>
   )
 }
 
 /** The signed-in tenant as an initial outlined in the accent, with account actions behind it. */
-function AccountMenu() {
+function AccountMenu({ labels = false }: { labels?: boolean }) {
   const tenant = useTenant()
   const railLabels = useShell((s) => s.railPresentation === 'labels')
   const signIn = useSignInConfigured()
 
   return (
     <Menu.Root>
-      <Menu.Trigger
-        aria-label={tenant ? `Account, ${tenant}` : 'Account'}
-        className="flex size-8 items-center justify-center rounded-[9px] border-[1.5px] border-redwood pt-px font-heading text-[18px] font-semibold leading-none text-redwood transition-colors duration-100 outline-none hover:bg-redwood/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus data-popup-open:bg-redwood/15"
-      >
-        {tenant?.charAt(0).toUpperCase()}
-      </Menu.Trigger>
+      {labels ? (
+        <Menu.Trigger
+          aria-label={tenant ? `Account, ${tenant}` : 'Account'}
+          className={`${railButton} ${labelledRow} h-11 text-ink data-popup-open:bg-ink/8`}
+        >
+          <span aria-hidden className={initialTile}>
+            {tenant?.charAt(0).toUpperCase()}
+          </span>
+          <span className="min-w-0 truncate">{tenant ?? 'Account'}</span>
+        </Menu.Trigger>
+      ) : (
+        <Menu.Trigger
+          aria-label={tenant ? `Account, ${tenant}` : 'Account'}
+          className={`${initialTile} transition-colors duration-100 outline-none hover:bg-redwood/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus data-popup-open:bg-redwood/15`}
+        >
+          {tenant?.charAt(0).toUpperCase()}
+        </Menu.Trigger>
+      )}
       <Menu.Portal>
         <Menu.Positioner
           side="right"
@@ -181,7 +198,7 @@ function AccountMenu() {
 }
 
 /** Opens the workbench beside the conversation (where it was last docked), and closes it. */
-function TerminalToggle() {
+function TerminalToggle({ labels = false }: { labels?: boolean }) {
   const { requestedPlacement, toggle } = useWorkbenchPlacement()
   const open = requestedPlacement !== undefined
   return (
@@ -191,10 +208,57 @@ function TerminalToggle() {
       aria-label={WORKBENCH_LABEL}
       aria-pressed={open}
       onClick={() => toggle()}
-      className={`${railButton} mb-2 aria-pressed:text-ink`}
+      className={`${railButton} aria-pressed:text-ink ${labels ? labelledRow : 'mb-2'}`}
     >
-      <Icon.Terminal className="size-5" strokeWidth={1.75} />
+      <Icon.Terminal className="size-5 shrink-0" strokeWidth={1.75} />
+      {labels && <span className="min-w-0 truncate">Terminal</span>}
     </Button>
+  )
+}
+
+/** The labelled rail's theme row: the light or dark switch with its name. */
+function ThemeRow() {
+  const { resolvedTheme, setTheme } = useTheme()
+  const dark = resolvedTheme === 'dark'
+  return (
+    <button
+      type="button"
+      aria-label={`Theme, switch to ${dark ? 'light' : 'dark'} mode`}
+      onClick={() => setTheme(dark ? 'light' : 'dark')}
+      className={`${railButton} ${labelledRow}`}
+    >
+      {dark ? (
+        <Icon.Sun className="size-5 shrink-0" />
+      ) : (
+        <Icon.Moon className="size-5 shrink-0" />
+      )}
+      <span className="min-w-0 truncate">Theme</span>
+    </button>
+  )
+}
+
+/** The labelled rail's head: Theorem, and whose workspace this is. */
+function Brand() {
+  const tenant = useTenant()
+  return (
+    <div
+      data-rail-brand=""
+      className="mb-2 flex min-h-12 items-center gap-(--nav-gap) self-stretch px-[calc(var(--nav-rail-inset)+(var(--nav-rail-tile)-2rem)/2)]"
+    >
+      <span aria-hidden className={initialTile}>
+        T
+      </span>
+      <span className="flex min-w-0 flex-col">
+        <span className="truncate text-ink [font:var(--recipe-nav-title)]">
+          Theorem
+        </span>
+        {tenant && (
+          <span data-nav-meta="" className="truncate">
+            {tenant}
+          </span>
+        )}
+      </span>
+    </div>
   )
 }
 
@@ -433,7 +497,8 @@ export function Rail({
     !workspaceFull && (!collapsible || (panelOpen && !covered))
       ? 'navigation'
       : 'sheet'
-  const flush = modes[0]?.mode === mode
+  // The labelled rail's brand stands above the first destination, so no tab meets the sheet's top.
+  const flush = !labels && modes[0]?.mode === mode
   useLayoutEffect(() => {
     const rail = railRef.current
     const active = destinations.current.get(mode)
@@ -504,6 +569,7 @@ export function Rail({
       className="relative z-10 flex h-full w-rail shrink-0 flex-col items-center pt-(--sheet-inset) pb-3"
     >
       {junction && <Junction {...junction} joins={joins} />}
+      {labels && <Brand />}
       <LiveRegion id="rail-modes-moved" announcement={announcement} />
       <DndContext
         id="rail-modes"
@@ -573,10 +639,25 @@ export function Rail({
       </div>
       <div className="flex-1" />
       <KitPerch name="rail" className="mb-1" />
-      {collapsible && <LabelsToggle />}
-      <TerminalToggle />
-      <ThemeToggle />
-      <AccountMenu />
+      {labels ? (
+        <div className="flex flex-col gap-0.5 self-stretch px-(--nav-rail-inset)">
+          {collapsible && <LabelsToggle labels />}
+          <TerminalToggle labels />
+          <ThemeRow />
+          <Link to="/settings" className={`${railButton} ${labelledRow}`}>
+            <Icon.Settings className="size-5 shrink-0" />
+            <span className="min-w-0 truncate">Settings</span>
+          </Link>
+          <AccountMenu labels />
+        </div>
+      ) : (
+        <>
+          {collapsible && <LabelsToggle />}
+          <TerminalToggle />
+          <ThemeToggle />
+          <AccountMenu />
+        </>
+      )}
     </div>
   )
 }

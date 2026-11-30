@@ -2,7 +2,12 @@
 // (SPEC-THEOREM-ADAPTIVE-SIDEBAR-1.0 D5): the person's explicit placement,
 // then the application's default, then the shipped fallback.
 import { placeable } from './registry'
-import type { ModuleInstance, NavComposition, NavModule } from './registry'
+import type {
+  ModuleInstance,
+  NavComposition,
+  NavModule,
+  NavPlacement,
+} from './registry'
 
 /** Why a placed module cannot show, kept so the placement can be restored. */
 export type Unavailable = 'missing' | 'out-of-scope'
@@ -66,6 +71,18 @@ export function configOf(
   return { ...defaults, ...instance.config }
 }
 
+/** Where an instance is drawn: the person's choice when the module offers it, else the module's own place. */
+export function placementOf(
+  definition: NavModule | undefined,
+  instance: ModuleInstance,
+): NavPlacement {
+  const own = definition?.placement ?? 'body'
+  const chosen = instance.placement
+  return chosen && (chosen === own || definition?.placements?.includes(chosen))
+    ? chosen
+    : own
+}
+
 /** Edits to a composition, each returning the new explicit placement. */
 export const edit = {
   move(
@@ -104,6 +121,15 @@ export const edit = {
       instance.id === instanceId
         ? { ...instance, config: { ...instance.config, [key]: value } }
         : instance,
+    )
+  },
+  place(
+    placed: readonly ModuleInstance[],
+    instanceId: string,
+    placement: NavPlacement,
+  ): readonly ModuleInstance[] {
+    return placed.map((instance) =>
+      instance.id === instanceId ? { ...instance, placement } : instance,
     )
   },
   add(

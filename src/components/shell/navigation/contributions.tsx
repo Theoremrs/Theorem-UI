@@ -100,7 +100,10 @@ export function installNavigation() {
       Component,
       ...extra,
     })
-  chat('new-thread', 'New thread', organize.NewThread, { role: 'create' })
+  chat('new-thread', 'New thread', organize.NewThread, {
+    role: 'create',
+    placements: ['header'],
+  })
   chat('pinned', 'Pinned', organize.Pinned, {
     options: [
       {
@@ -114,8 +117,36 @@ export function installNavigation() {
       },
     ],
   })
-  chat('projects', 'Projects', organize.Projects)
-  chat('recent', 'Recent', organize.Recent, { role: 'history', grow: true })
+  chat('projects', 'Projects', organize.Projects, {
+    options: [
+      {
+        key: 'limit',
+        label: 'Show',
+        choices: [
+          { value: '5', label: '5' },
+          { value: '10', label: '10' },
+          { value: 'all', label: 'All' },
+        ],
+        default: 'all',
+      },
+    ],
+  })
+  chat('recent', 'Recent', organize.Recent, {
+    role: 'history',
+    grow: true,
+    options: [
+      {
+        key: 'limit',
+        label: 'Show',
+        choices: [
+          { value: '3', label: '3' },
+          { value: '8', label: '8' },
+          { value: 'all', label: 'All' },
+        ],
+        default: '8',
+      },
+    ],
+  })
   chat('librarian', 'Librarian', organize.Librarian, {
     role: 'activity',
     placement: 'footer',
@@ -145,6 +176,15 @@ export function installNavigation() {
           { value: 'hidden', label: 'Hidden' },
         ],
         default: 'shown',
+      },
+      {
+        key: 'grouping',
+        label: 'Group',
+        choices: [
+          { value: 'sections', label: 'Sections' },
+          { value: 'recent', label: 'Most recent' },
+        ],
+        default: 'sections',
       },
     ],
     Component: workbench.Sessions,

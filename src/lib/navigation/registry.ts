@@ -28,8 +28,13 @@ export type ModuleInstance = {
    */
   label?: string
   hidden?: boolean
+  /** Where the person moved it; the module's own place when unset. */
+  placement?: NavPlacement
   config?: Readonly<Record<string, unknown>>
 }
+
+/** Where in the panel a module sits: beside the header's search, in the scrolling body, or under it. */
+export type NavPlacement = 'header' | 'body' | 'footer'
 
 /** What a module's view receives from the compositor. */
 export type NavModuleProps = {
@@ -37,6 +42,8 @@ export type NavModuleProps = {
   /** The composition it is placed in (an application, or the files view). */
   composition: string
   config: Readonly<Record<string, unknown>>
+  /** Where it is drawn; a header module draws as a compact control. */
+  placement: NavPlacement
 }
 
 /** A setting the module offers in the customize menu. */
@@ -57,8 +64,10 @@ export type NavModule = {
   scopes: readonly string[] | '*'
   /** Takes the height the other modules leave (a long list). */
   grow?: boolean
-  /** Sits under the scrolling body, as the Librarian does. */
-  placement?: 'body' | 'footer'
+  /** Where it sits unless the person moves it; the body when unset. */
+  placement?: NavPlacement
+  /** The other places the person may move it to in the customize menu. */
+  placements?: readonly NavPlacement[]
   options?: readonly NavModuleOption[]
   Component: ComponentType<NavModuleProps>
 }
@@ -74,9 +83,14 @@ export type NavProvider = {
   Scope?: ComponentType<{ composition: string; children: ReactNode }>
 }
 
+/** A standing search field, or a button in the header that opens one. */
+export type NavSearchPresentation = 'field' | 'button'
+
 /** What the header's search offers: its scope is in its label. */
 export type NavSearch = {
   label: string
+  /** How it shows until the person chooses; a field when unset. */
+  presentation?: NavSearchPresentation
   Component: ComponentType<{
     query: string
     onQueryChange: (query: string) => void
