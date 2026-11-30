@@ -40,6 +40,7 @@ import { useSelection } from './selection'
 import { dayOf, valueOf } from './query'
 import type { ViewField } from './query'
 import type { ObjectGroup } from './grouping'
+import type { SummaryValue } from '@/lib/theorem/notes-index/queries'
 
 const ALL_ROWS = { pageIndex: 0, pageSize: Number.MAX_SAFE_INTEGER }
 const helper = createAppColumnHelper<ObjectEntry>()
@@ -47,6 +48,25 @@ const TITLE_WIDTH = 280
 const DEFAULT_WIDTH = 160
 
 type Model = Parameters<typeof FieldDisplay>[0]['model']
+
+/** A computed column's key in a view's columns: `formula:<name>`. */
+export const FORMULA = 'formula:'
+
+const display = (value: unknown) =>
+  value === undefined || value === null ? '' : String(value)
+
+const SUMMARY_LABEL: Record<SummaryValue['fn'], string> = {
+  sum: 'Sum',
+  avg: 'Average',
+  min: 'Min',
+  max: 'Max',
+  count: 'Count',
+  count_empty: 'Empty',
+}
+
+/** A summary names a computed column by its name, a property by its key. */
+const columnName = (key: string) =>
+  key.startsWith(FORMULA) ? key.slice(FORMULA.length) : key
 
 /** A cell for a property the class does not declare: the times, the type. */
 const plain = (entry: ObjectEntry, key: string) => {
@@ -91,9 +111,12 @@ function Row({
   widthOf,
   manual,
   order,
+  computed,
   onOpen,
 }: {
   entry: ObjectEntry
+  /** NP-QUERY-08: this row's computed columns, as Theorem returned them. */
+  computed?: Record<string, unknown>
   fieldKeys: readonly string[]
   fields: ReadonlyMap<string, FieldSpec>
   cls: ObjectEntry['cls'] | undefined
@@ -161,7 +184,9 @@ function Row({
             style={{ width: widthOf(key) }}
             className="truncate border-b border-separator px-2 py-2"
           >
-            {key === 'class' ? (
+            {key.startsWith(FORMULA) ? (
+              display(computed?.[key.slice(FORMULA.length)])
+            ) : key === 'class' ? (
               entry.cls.label
             ) : key === 'origin' ? (
               ORIGIN_SHORT[entry.origin]
@@ -198,8 +223,14 @@ export function ViewTable({
   model,
   onOpen,
   renderGroup,
+  computed,
+  summaries,
 }: {
   entries: ObjectEntry[]
+  /** NP-QUERY-08: computed columns by object, from Theorem. */
+  computed?: ReadonlyMap<string, Record<string, unknown>>
+  /** NP-QUERY-08: footer figures, from Theorem. */
+  summaries?: readonly SummaryValue[]
   /** The same rows in groups, each drawn under its header by `renderGroup`. */
   groups?: readonly ObjectGroup[]
   cls: ObjectEntry['cls'] | undefined
@@ -321,15 +352,36 @@ export function ViewTable({
           widthOf={widthOf}
           manual={manual}
           order={refs}
+          computed={computed?.get(entry.ref)}
           onOpen={onOpen}
         />
       ))}
     </tbody>
   )
-  const frame = (rows: readonly ObjectEntry[]) => (
+  const foot = summaries?.length ? (
+    <tfoot>
+      <tr className="text-xs text-ink-muted">
+        <td className="w-8" />
+        {['title', ...fieldKeys].map((key) => (
+          <td key={key} data-summary={key} className="truncate px-2 py-1.5">
+            {summaries
+              .filter((s) =>
+                key === 'title'
+                  ? s.column === 'title'
+                  : s.column === columnName(key),
+              )
+              .map((s) => `${SUMMARY_LABEL[s.fn]} ${display(s.value)}`)
+              .join(' · ')}
+          </td>
+        ))}
+      </tr>
+    </tfoot>
+  ) : null
+  const frame = (rows: readonly ObjectEntry[], last = true) => (
     <table className="w-full table-fixed border-separate border-spacing-0 text-sm">
       {head}
       {body(rows)}
+      {last && !groups ? foot : null}
     </table>
   )
   return (

@@ -34,7 +34,32 @@ export type LibraryQuery = {
   pinnedTo?: string[]
   /** NP-QUERY-07: the first day of a week: 1 is Monday, 0 is Sunday. */
   weekStart?: 0 | 1
+  /** NP-QUERY-04: where rows come from, as the contract names them; absent means the scope. */
+  sources?: QuerySource[]
+  /** NP-QUERY-08: computed columns, evaluated by Theorem. */
+  formulas?: FormulaColumn[]
+  /** NP-QUERY-08: footer figures, evaluated by Theorem. */
+  summaries?: Summary[]
 }
+
+/** NP-QUERY-04: one source of a query: a class's records, or document blocks. */
+export type QuerySource = { class: string } | { blocks: true }
+
+/** NP-QUERY-08: `{ "formula": "pages / 30", "name": "weeks" }`. */
+export type FormulaColumn = { name: string; formula: string }
+
+export const SUMMARY_FUNCTIONS = [
+  'sum',
+  'avg',
+  'min',
+  'max',
+  'count',
+  'count_empty',
+] as const
+export type SummaryFn = (typeof SUMMARY_FUNCTIONS)[number]
+
+/** NP-QUERY-08: a footer figure over one column. */
+export type Summary = { column: string; fn: SummaryFn }
 
 /** NP-QUERY-01: how a property is compared. */
 export type FilterOperator =
@@ -52,6 +77,10 @@ export type FilterOperator =
   | 'not_empty'
   | 'is_true'
   | 'is_false'
+  /** NP-QUERY-05: evaluated by Theorem over the link projection and relations. */
+  | 'links_to'
+  | 'linked_from'
+  | 'has_tag'
 
 /**
  * One comparison. A date's `value` is a day (`2026-12-01`) or a relative
@@ -62,8 +91,23 @@ export type FilterCondition = {
   kind: 'condition'
   field: string
   op: FilterOperator
+  /** NP-QUERY-06: `{ $this: true }` is the object the query is embedded in. */
   value?: unknown
 }
+
+/** NP-QUERY-06: the value that names the embedding object. */
+export const THIS_OBJECT = { $this: true } as const
+export const isThisObject = (value: unknown): boolean =>
+  typeof value === 'object' &&
+  value !== null &&
+  (value as Record<string, unknown>).$this === true
+
+/** Operators only Theorem can evaluate: they need the link projection. */
+export const THEOREM_OPERATORS: ReadonlySet<FilterOperator> = new Set([
+  'links_to',
+  'linked_from',
+  'has_tag',
+])
 
 export type FilterGroup = {
   kind: 'group'
@@ -120,6 +164,155 @@ export function rememberLibraryShape(query: LibraryQuery) {
   }
 }
 
+const text = (value: unknown) => (typeof value === 'string' ? value : undefined)
+
+// ------------------------------------------------------------------ spec
+
+/** The `dataView` spec Theorem runs: the contract's own names. */
+export type DataViewSpec = {
+  sources?: QuerySource[]
+  filter?: FilterGroup
+  sort?: { field: string; direction: 'asc' | 'desc' }
+  limit?: number
+  /** Property keys, and `{ formula, name }` for a computed column. */
+  columns?: (string | FormulaColumn)[]
+  summaries?: Summary[]
+}
+
+/**
+ * The spec of a library query, as Theorem's Data door reads it. `sources`
+ * names where rows come from; a query that names none leaves it to the
+ * `fallback` the caller knows (the class a library page is of).
+ */
+export function dataViewSpec(
+  query: LibraryQuery,
+  fallback?: QuerySource[],
+): DataViewSpec {
+  const sources = query.sources?.length ? query.sources : fallback
+  const columns = [...(query.visible ?? []), ...(query.formulas ?? [])]
+  return {
+    ...(sources?.length ? { sources } : {}),
+    ...(query.filter?.items.length ? { filter: query.filter } : {}),
+    ...(query.sort === 'property' && query.orderBy
+      ? { sort: query.orderBy }
+      : {}),
+    ...(query.limit ? { limit: query.limit } : {}),
+    ...(columns.length ? { columns } : {}),
+    ...(query.summaries?.length ? { summaries: query.summaries } : {}),
+  }
+}
+
+const OPERATORS = new Set<string>([
+  'is',
+  'is_not',
+  'contains',
+  'not_contains',
+  'starts_with',
+  'gt',
+  'gte',
+  'lt',
+  'lte',
+  'in',
+  'empty',
+  'not_empty',
+  'is_true',
+  'is_false',
+  'links_to',
+  'linked_from',
+  'has_tag',
+])
+
+/** A filter as an agent or another surface wrote it, in the library's tree. */
+function readFilter(raw: unknown): FilterGroup | FilterCondition | undefined {
+  if (!isObject(raw)) return undefined
+  const items = raw.items ?? raw.and ?? raw.or
+  if (Array.isArray(items)) {
+    const op = raw.op === 'or' || 'or' in raw ? 'or' : 'and'
+    return {
+      kind: 'group',
+      op,
+      items: items.flatMap((item) => {
+        const read = readFilter(item)
+        return read ? [read] : []
+      }),
+    }
+  }
+  const field = text(raw.field) ?? text(raw.field_key)
+  const op = text(raw.op) ?? text(raw.operator)
+  if (!field || !op || !OPERATORS.has(op)) return undefined
+  return {
+    kind: 'condition',
+    field,
+    op: op as FilterOperator,
+    ...(raw.value !== undefined ? { value: raw.value } : {}),
+  }
+}
+
+export const SUMMARY_SET = new Set<string>(SUMMARY_FUNCTIONS)
+
+/**
+ * A saved dataView spec as a library query, so a view an agent wrote through
+ * its class tools opens, reads and edits like one made here (NP-QUERY-11).
+ * Undefined when the object is not a spec this reads.
+ */
+export function queryFromSpec(raw: unknown): LibraryQuery | undefined {
+  if (!isObject(raw)) return undefined
+  const sources = Array.isArray(raw.sources)
+    ? raw.sources.flatMap((source): QuerySource[] =>
+        isObject(source) && typeof source.class === 'string'
+          ? [{ class: source.class }]
+          : isObject(source) && source.blocks === true
+            ? [{ blocks: true }]
+            : [],
+      )
+    : []
+  const filter = readFilter(raw.filter ?? raw.filters)
+  if (!sources.length && !filter) return undefined
+  const columns = Array.isArray(raw.columns) ? raw.columns : []
+  const formulas = columns.flatMap((column): FormulaColumn[] =>
+    isObject(column) && text(column.formula) && text(column.name)
+      ? [{ name: column.name as string, formula: column.formula as string }]
+      : [],
+  )
+  const visible = columns.filter((c): c is string => typeof c === 'string')
+  const summaries = Array.isArray(raw.summaries)
+    ? raw.summaries.flatMap((s): Summary[] =>
+        isObject(s) && text(s.column) && SUMMARY_SET.has(String(s.fn))
+          ? [{ column: s.column as string, fn: s.fn as SummaryFn }]
+          : [],
+      )
+    : []
+  const sort = isObject(raw.sort) ? raw.sort : undefined
+  return {
+    scope: 'all',
+    classes: [],
+    search: '',
+    sort: sort ? 'property' : 'updated',
+    layout: 'table',
+    ...(sources.length ? { sources } : {}),
+    ...(filter
+      ? {
+          filter:
+            filter.kind === 'group'
+              ? filter
+              : { kind: 'group', op: 'and', items: [filter] },
+        }
+      : {}),
+    ...(sort && text(sort.field)
+      ? {
+          orderBy: {
+            field: sort.field as string,
+            direction: sort.direction === 'desc' ? 'desc' : 'asc',
+          },
+        }
+      : {}),
+    ...(typeof raw.limit === 'number' ? { limit: raw.limit } : {}),
+    ...(visible.length ? { visible } : {}),
+    ...(formulas.length ? { formulas } : {}),
+    ...(summaries.length ? { summaries } : {}),
+  }
+}
+
 /** The key a Notes view keeps its query under, beside anything else a view holds. */
 const NOTES_QUERY = 'theorem.notes.library'
 
@@ -141,7 +334,10 @@ function decodeView(raw: unknown): SavedView | undefined {
     : isObject(raw.properties)
       ? raw.properties
       : {}
-  const query = isObject(values.query) ? values.query[NOTES_QUERY] : undefined
+  const kept = isObject(values.query) ? values.query[NOTES_QUERY] : undefined
+  // A dataView an agent wrote through its class tools holds the contract's
+  // spec and no Notes key; it opens as the same kind of view (NP-QUERY-11).
+  const query = isObject(kept) ? kept : queryFromSpec(values.query)
   if (!isObject(query) || typeof query.scope !== 'string') return undefined
   const id =
     typeof values.view_id === 'string' ? values.view_id : String(raw.id)
@@ -200,10 +396,13 @@ export function useSaveView() {
       id,
       title,
       query,
+      sources,
     }: {
       id?: string
       title: string
       query: LibraryQuery
+      /** Where rows come from when the query names none (the class a page is of). */
+      sources?: QuerySource[]
     }) =>
       mutate((headers) =>
         graphql(
@@ -215,7 +414,8 @@ export function useSaveView() {
           {
             id: id ?? `notes-${slug(title)}-${Date.now().toString(36)}`,
             title,
-            query: { [NOTES_QUERY]: query },
+            // The spec Theorem runs, beside the shape this app reads back.
+            query: { ...dataViewSpec(query, sources), [NOTES_QUERY]: query },
           },
           headers,
         ),

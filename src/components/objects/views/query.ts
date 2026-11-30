@@ -8,6 +8,7 @@ import type {
   GroupStep,
   LibraryQuery,
 } from '@/lib/objects/views'
+import { THEOREM_OPERATORS, isThisObject } from '@/lib/objects/views'
 import type { ObjectClass } from '@/lib/objects/classes'
 import type { ObjectEntry } from '@/lib/objects/library'
 
@@ -15,7 +16,17 @@ import type { ObjectEntry } from '@/lib/objects/library'
 
 /** How a property is compared, shown and grouped. */
 export type FieldKind =
-  'text' | 'number' | 'date' | 'boolean' | 'choice' | 'multi' | 'relation'
+  | 'text'
+  | 'number'
+  | 'date'
+  | 'boolean'
+  | 'choice'
+  | 'multi'
+  | 'relation'
+  /** NP-QUERY-05: the object's links, which only Theorem can read. */
+  | 'link'
+  /** NP-QUERY-05: the object's tags, nested tags included. */
+  | 'tag'
 
 export type ViewField = {
   key: string
@@ -24,6 +35,8 @@ export type ViewField = {
   options?: string[]
   /** A property no class declares: the title, the class, the times. */
   virtual?: boolean
+  /** NP-QUERY-08: a computed column, whose values Theorem returns. */
+  formula?: boolean
 }
 
 const KIND: Record<string, FieldKind> = {
@@ -54,6 +67,12 @@ const VIRTUAL: ViewField[] = [
   { key: 'created', label: 'Created', kind: 'date', virtual: true },
 ]
 
+/** NP-QUERY-05: filters on what an object links to and is tagged with. */
+const LINKS: ViewField[] = [
+  { key: 'links', label: 'Links', kind: 'link', virtual: true },
+  { key: 'tag', label: 'Tags', kind: 'tag', virtual: true },
+]
+
 /**
  * The properties a view can filter, group and sort by: the title and the
  * times of every object, the class's own declared fields when the view is of
@@ -76,6 +95,7 @@ export function viewFields(cls: ObjectClass | undefined): ViewField[] {
         ]),
     ...own,
     ...VIRTUAL.slice(1),
+    ...LINKS,
   ]
 }
 
@@ -288,6 +308,11 @@ export const OPERATORS: Record<
     { op: 'empty', label: 'is empty', takesValue: false },
     { op: 'not_empty', label: 'is not empty', takesValue: false },
   ],
+  link: [
+    { op: 'links_to', label: 'links to', takesValue: true },
+    { op: 'linked_from', label: 'is linked from', takesValue: true },
+  ],
+  tag: [{ op: 'has_tag', label: 'has tag', takesValue: true }],
   relation: [
     { op: 'contains', label: 'includes', takesValue: true },
     { op: 'not_contains', label: 'does not include', takesValue: true },
@@ -322,6 +347,9 @@ export function matchesCondition(
 ): boolean {
   const stored = valueOf(entry, condition.field)
   const { op, value } = condition
+  // The link projection and the host object are Theorem's: it returns the
+  // objects that pass, and the library keeps only those (remote-view).
+  if (THEOREM_OPERATORS.has(op) || isThisObject(value)) return true
   if (op === 'empty') return isEmpty(stored)
   if (op === 'not_empty') return !isEmpty(stored)
   if (op === 'is_true') return stored === true
@@ -396,6 +424,24 @@ export function matchesFilter(
 
 export const hasFilter = (group: FilterGroup | undefined): boolean =>
   !!group?.items.length
+
+const needsRemote = (item: FilterCondition | FilterGroup): boolean =>
+  item.kind === 'group'
+    ? item.items.some(needsRemote)
+    : THEOREM_OPERATORS.has(item.op) || isThisObject(item.value)
+
+/**
+ * Whether Theorem must run the view: a filter on links, tags or the host
+ * object, a computed column or a footer figure (NP-QUERY-04..06, 08). The
+ * browser never computes these.
+ */
+export const usesTheorem = (
+  query: Pick<LibraryQuery, 'filter' | 'formulas' | 'summaries' | 'sources'>,
+): boolean =>
+  !!query.formulas?.length ||
+  !!query.summaries?.length ||
+  !!query.sources?.length ||
+  (!!query.filter && needsRemote(query.filter))
 
 // -------------------------------------------------------------- grouping
 

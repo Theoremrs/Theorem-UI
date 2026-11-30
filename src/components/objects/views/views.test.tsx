@@ -86,6 +86,8 @@ let server: ReturnType<typeof createFixtureServer>
 let batches = 0
 let sent: Body[] = []
 let savedViews: unknown[] = []
+/** What Theorem answers a query it is asked to run (dataQuery). */
+let queryAnswer: unknown = { records: [] }
 const realFetch = window.fetch
 
 /** The fixture, with a batch mutation answered by running each of its verbs. */
@@ -102,6 +104,8 @@ const wrapped = (inner: typeof fetch): typeof fetch =>
         : String(init?.body ?? '{}')
     const body = JSON.parse(raw) as Body
     sent.push(body)
+    if (body.query?.includes('dataQuery('))
+      return Response.json({ data: { dataQuery: queryAnswer } })
     if (body.query?.includes('dataViews('))
       return Response.json({ data: { dataViews: { records: savedViews } } })
     if (body.query?.startsWith('mutation Batch(')) {
@@ -111,14 +115,14 @@ const wrapped = (inner: typeof fetch): typeof fetch =>
       for (let i = 0; v[`t${i}`] !== undefined; i++) {
         // The CRM fixture names the revision it read; the records path does
         // not send one, so the wrapper supplies the node's current version.
-        const input = v[`i${i}`] as Record<string, unknown>
-        const node = server.state.nodes.find((n) => n.id === input.id)
+        const args = v[`i${i}`] as Record<string, unknown>
+        const node = server.state.nodes.find((n) => n.id === args.id)
         const answer = server.handle({
           query: 'mutation($objectTypeId: String!) { invokeRecordVerb }',
           variables: {
             objectTypeId: v[`t${i}`],
             verb: v[`v${i}`],
-            input: node ? { ...input, expected_revision: node.version } : input,
+            input: node ? { ...args, expected_revision: node.version } : args,
           },
         })
         if ('errors' in answer) return Response.json(answer)
@@ -146,6 +150,7 @@ beforeEach(() => {
   batches = 0
   sent = []
   savedViews = []
+  queryAnswer = { records: [] }
   useSelection.getState().clear()
   window.localStorage.clear()
   window.sessionStorage.clear()
@@ -329,6 +334,159 @@ describe('NP-QUERY-09 and NP-IO-04: the table and its CSV', () => {
   })
 })
 
+describe('NP-QUERY-09: manual order', () => {
+  test('rows get drag handles, and a row moved by keyboard is kept in the view', async () => {
+    const view = await mountAt('/', () => <ObjectLibrary scope={COMMITMENTS} />)
+    await ready(view)
+    await click(await waitFor(() => named('Table')))
+    await click(await waitFor(() => control('View options')))
+    await select('Order', 'manual')
+    const rows = () =>
+      [...view.container.querySelectorAll('tbody tr[data-object-ref]')].map(
+        (r) => r.textContent.trim().slice(0, 12),
+      )
+    const handle = await waitFor(() => control('Drag Pay the kiln deposit'))
+    // Rows sit one under another, so the keyboard has somewhere to move to.
+    const fixed = HTMLElement.prototype.getBoundingClientRect
+    HTMLElement.prototype.getBoundingClientRect = function () {
+      const at = [
+        ...(this.closest('tbody')?.querySelectorAll('tr') ?? []),
+      ].indexOf(this.closest('tr') as HTMLTableRowElement)
+      const top = Math.max(at, 0) * 40
+      return {
+        x: 0,
+        y: top,
+        top,
+        left: 0,
+        right: 1024,
+        bottom: top + 40,
+        width: 1024,
+        height: 40,
+      } as DOMRect
+    }
+    try {
+      const before = rows()
+      handle.focus()
+      for (const code of ['Space', 'ArrowDown', 'Space'])
+        await act(async () => {
+          handle.dispatchEvent(
+            new KeyboardEvent('keydown', { code, bubbles: true }),
+          )
+        })
+      await waitFor(() => rows().join() !== before.join())
+      expect(rows().indexOf('Pay the kiln')).toBeGreaterThan(
+        before.indexOf('Pay the kiln'),
+      )
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = fixed
+    }
+  })
+})
+
+const idOf = (title: string) =>
+  server.state.nodes.find((n) => n.properties?.title === title)?.id as string
+const asked = () =>
+  sent
+    .filter((b) => b.query?.includes('dataQuery('))
+    .map((b) => b.variables!.input as Record<string, unknown>)
+
+describe('NP-QUERY-05 and NP-QUERY-06: links, tags and this object', () => {
+  test('a filter on what an object links to takes a typed object or this object, and Theorem decides what passes', async () => {
+    queryAnswer = { records: [{ id: idOf('Call Noor back') }] }
+    const view = await mountAt('/', () => (
+      <ObjectLibrary scope={COMMITMENTS} hostRef="record:note/host-1" />
+    ))
+    await ready(view)
+    await click(control('Filter')!)
+    await click(await waitFor(() => named('Add filter')))
+    await select('Property', 'links')
+    await select('Operator', 'links_to')
+    await select('Object', 'this')
+    // Only what Theorem returned stays.
+    await waitFor(() => !text(view).includes('Pay the kiln deposit'))
+    expect(text(view)).toContain('Call Noor back')
+    expect(text(view)).not.toContain('Book the glaze order')
+    const spec = asked().at(-1)!
+    expect(spec.filter).toMatchObject({
+      items: [{ field: 'links', op: 'links_to', value: { $this: true } }],
+    })
+    // The host the embedding block passes, which `$this` names.
+    expect(spec.this).toBe('record:note/host-1')
+  })
+
+  test('has tag takes a tag, nested tags included, and is evaluated by Theorem', async () => {
+    queryAnswer = { records: [{ id: idOf('Book the glaze order') }] }
+    const view = await mountAt('/', () => <ObjectLibrary scope={COMMITMENTS} />)
+    await ready(view)
+    await click(control('Filter')!)
+    await click(await waitFor(() => named('Add filter')))
+    await select('Property', 'tag')
+    await select('Operator', 'has_tag')
+    await typeInto(
+      await waitFor(() =>
+        body().querySelector<HTMLInputElement>('input[aria-label="Value"]'),
+      ),
+      'reading/novel',
+    )
+    await waitFor(() => !text(view).includes('Call Noor back'))
+    expect(text(view)).toContain('Book the glaze order')
+    expect(asked().at(-1)!.filter).toMatchObject({
+      items: [{ field: 'tag', op: 'has_tag', value: 'reading/novel' }],
+    })
+  })
+})
+
+describe('NP-QUERY-08: formula columns and footer summaries', () => {
+  test('are asked of Theorem and drawn as returned, never computed in the browser', async () => {
+    queryAnswer = {
+      records: [
+        { id: idOf('Pay the kiln deposit'), computed: { weeks: 4 } },
+        { id: idOf('Book the glaze order'), computed: { weeks: 8 } },
+        { id: idOf('Call Noor back'), computed: { weeks: 1 } },
+      ],
+      summaries: [{ column: 'weeks', fn: 'sum', value: 13 }],
+    }
+    const view = await mountAt('/', () => <ObjectLibrary scope={COMMITMENTS} />)
+    await ready(view)
+    await click(await waitFor(() => named('Table')))
+    await click(await waitFor(() => control('View options')))
+    await typeInto(
+      await waitFor(() =>
+        body().querySelector<HTMLInputElement>(
+          'input[aria-label="Formula name"]',
+        ),
+      ),
+      'weeks',
+    )
+    await typeInto(control('Formula') as HTMLInputElement, 'pages / 30')
+    await click(await waitFor(() => named('Add formula')))
+    await select('Summary of', 'weeks')
+    await select('Summary', 'sum')
+    await click(await waitFor(() => named('Add summary')))
+
+    await waitFor(() =>
+      view.container.querySelector('tfoot [data-summary="formula:weeks"]'),
+    )
+    const cell = (title: string) =>
+      view.container
+        .querySelector(`tr[data-object-ref$="${idOf(title)}"]`)
+        ?.querySelector('[data-column="formula:weeks"]')?.textContent
+    expect(cell('Pay the kiln deposit')).toBe('4')
+    expect(cell('Book the glaze order')).toBe('8')
+    expect(
+      view.container.querySelector('tfoot [data-summary="formula:weeks"]')!
+        .textContent,
+    ).toBe('Sum 13')
+    // The spec Theorem was sent: the contract's own shapes.
+    const spec = asked().at(-1)!
+    expect(spec.columns).toContainEqual({
+      formula: 'pages / 30',
+      name: 'weeks',
+    })
+    expect(spec.summaries).toEqual([{ column: 'weeks', fn: 'sum' }])
+  })
+})
+
 describe('NP-TYPE-06: bulk actions', () => {
   test('set property on a selection is one request with one Undo', async () => {
     const view = await mountAt('/', () => <ObjectLibrary scope={COMMITMENTS} />)
@@ -425,7 +583,7 @@ describe('NP-TYPE-03: duplicate', () => {
 })
 
 describe('NP-TYPE-04: a class page with its pinned views', () => {
-  const view = (id: string, title: string, pinnedTo?: string[]) => ({
+  const pinnedView = (id: string, title: string, pinnedTo?: string[]) => ({
     id,
     title,
     query: {
@@ -443,15 +601,14 @@ describe('NP-TYPE-04: a class page with its pinned views', () => {
       <ClassTabs
         classId={FIXTURE_TYPE.commitment}
         views={[
-          view('a', 'Open ones', [FIXTURE_TYPE.commitment]),
-          view('b', 'Elsewhere', ['other']),
+          pinnedView('a', 'Open ones', [FIXTURE_TYPE.commitment]),
+          pinnedView('b', 'Elsewhere', ['other']),
         ]}
         active={undefined}
         onAll={() => picked.push('all')}
         onView={(v) => picked.push(v.id)}
       />,
     )
-    console.log('TABS', mounted.container.innerHTML.slice(0, 800))
     const tabs = [...mounted.container.querySelectorAll('[role="tab"]')]
     expect(tabs.map((t) => t.textContent)).toEqual(['All', 'Open ones'])
     expect(tabs[0]!.getAttribute('aria-selected')).toBe('true')
@@ -491,8 +648,6 @@ describe('NP-TYPE-04: a class page with its pinned views', () => {
       },
     ]
     const view = await mountAt('/', () => <ObjectLibrary scope={COMMITMENTS} />)
-    await new Promise((r) => setTimeout(r, 1500))
-    console.log('LIB', view.container.innerHTML.slice(0, 1500))
     await ready(view)
     const tabs = await waitFor(() =>
       view.container.querySelector('[role="tablist"]'),

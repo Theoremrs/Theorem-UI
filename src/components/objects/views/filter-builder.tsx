@@ -1,12 +1,16 @@
 // SOURCING: the owner's filter model in lib/objects/views (FilterGroup) built with the platform's controls (./controls) inside coss Popover; the operators by field type and the relative date values come from ./query, so what is built here is what runs there and what the view saves. NP-QUERY-01, NP-QUERY-07
-import { useState } from 'react'
+import { useDeferredValue, useState } from 'react'
 import {
   Popover,
   PopoverPopup,
   PopoverTrigger,
 } from '@/components/coss/popover'
 import { Icon } from '@/components/icons'
+import { ItemSearch } from '@/components/notes/note-picker'
 import { Button } from '@/components/ui/button'
+import { useClassRegistry } from '@/lib/objects/register'
+import { useEveryObject } from '@/lib/objects/scoped'
+import { THIS_OBJECT, isThisObject } from '@/lib/objects/views'
 import type {
   FilterCondition,
   FilterGroup,
@@ -61,6 +65,89 @@ function DateValue({
   )
 }
 
+/** The id a link filter holds for an object: its note, record or reference. */
+const objectId = (entry: {
+  documentId?: string
+  record?: { id: string }
+  ref: string
+}) => entry.documentId ?? entry.record?.id ?? entry.ref
+
+/** An object picked by name, kept by its id (NP-QUERY-05). */
+function ObjectChoice({
+  value,
+  onChange,
+}: {
+  value: string
+  onChange: (id: string) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const [search, setSearch] = useState('')
+  const { registry } = useClassRegistry()
+  const objects = useEveryObject(
+    registry,
+    useDeferredValue(search),
+    'title',
+    true,
+  )
+  const named = objects.entries.find((e) => objectId(e) === value)
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger
+        render={
+          <Button size="sm" variant="outline" aria-label="Linked object" />
+        }
+      >
+        {named?.title ?? (value || 'Choose')}
+      </PopoverTrigger>
+      <PopoverPopup align="start" className="w-72">
+        <ItemSearch
+          placeholder="Find an object"
+          items={objects.entries}
+          itemKey={(entry) => entry.ref}
+          itemLabel={(entry) => entry.title}
+          ItemIcon={Icon.Link}
+          empty={objects.isPending ? 'Searching…' : 'No objects match.'}
+          query={search}
+          onQueryChange={setSearch}
+          onPick={(entry) => {
+            onChange(objectId(entry))
+            setOpen(false)
+          }}
+        />
+      </PopoverPopup>
+    </Popover>
+  )
+}
+
+/** NP-QUERY-05, 06: an object picked, or the object the query is embedded in. */
+function ObjectValue({
+  value,
+  onChange,
+}: {
+  value: unknown
+  onChange: (value: unknown) => void
+}) {
+  const host = isThisObject(value)
+  return (
+    <span className="flex items-center gap-1">
+      <Pick
+        label="Object"
+        value={host ? 'this' : 'pick'}
+        onChange={(v) => onChange(v === 'this' ? THIS_OBJECT : '')}
+      >
+        <option value="pick">An object</option>
+        <option value="this">This object</option>
+      </Pick>
+      {!host && (
+        <ObjectChoice
+          value={typeof value === 'string' ? value : ''}
+          onChange={onChange}
+        />
+      )}
+    </span>
+  )
+}
+
 function Value({
   field,
   condition,
@@ -74,6 +161,8 @@ function Value({
     (o) => o.op === condition.op,
   )?.takesValue
   if (!takes) return null
+  if (field.kind === 'link' || field.kind === 'relation')
+    return <ObjectValue value={condition.value} onChange={onChange} />
   if (field.kind === 'date')
     return <DateValue value={condition.value} onChange={onChange} />
   if (field.options)

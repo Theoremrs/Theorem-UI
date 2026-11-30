@@ -32,6 +32,7 @@ import { SnapshotFrame } from '@/components/blocks/block-frame'
 import { useDocumentArtifact } from '@/components/artifacts/saved-artifact'
 import { Icon } from '@/components/icons'
 import { NoteExcerpt } from '@/components/notes/note-excerpt'
+import { useRemoteView } from '@/components/notes/queries/remote-view'
 import { FieldDisplay } from '@/components/records/fields'
 import { Segmented } from '@/components/records/field-form'
 import { displayHint, isEmptyValue } from '@/components/records/model'
@@ -75,7 +76,7 @@ import {
   withDay,
 } from './views/query'
 import type { ViewField } from './views/query'
-import { SelectBox, ViewTable } from './views/view-table'
+import { FORMULA, SelectBox, ViewTable } from './views/view-table'
 import { ViewOptions } from './views/view-options'
 import { ClassTabs } from './views/view-tabs'
 
@@ -122,7 +123,17 @@ export function cardFields(
  * The scope is the pane's key; the filter, sort and layout can be saved as
  * a view and opened again from the Views menu.
  */
-export function ObjectLibrary({ scope: initialScope }: { scope: string }) {
+export function ObjectLibrary({
+  scope: initialScope,
+  hostRef,
+  viewId,
+}: {
+  scope: string
+  /** A saved view to open on, as a Query object's page edits its filters. */
+  viewId?: string
+  /** The object this library is shown in, which a `$this` filter names. */
+  hostRef?: string
+}) {
   const views = useSavedViews()
   const save = useSaveView()
   const remove = useRemoveView()
@@ -138,6 +149,13 @@ export function ObjectLibrary({ scope: initialScope }: { scope: string }) {
     setQuery(view.query)
   }
   useEffect(() => rememberLibraryShape(query), [query])
+  const wanted = views.data?.find((v) => v.id === viewId)
+  useEffect(() => {
+    if (wanted) {
+      setActiveView(wanted)
+      setQuery(wanted.query)
+    }
+  }, [wanted])
   const open = useOpenObject()
 
   // Each scope asks its owner, a page at a time.
@@ -166,6 +184,13 @@ export function ObjectLibrary({ scope: initialScope }: { scope: string }) {
       : undefined)
   const make = useNewObject(only ?? registry.native.page)
   const fields = useMemo(() => viewFields(only), [only])
+  // NP-QUERY-04..06, 08: what only Theorem can evaluate (links, tags, the
+  // host object, computed columns, footer figures) is asked of it.
+  const sources = useMemo(
+    () => (only ? [{ class: only.type.name_singular }] : undefined),
+    [only],
+  )
+  const remote = useRemoteView(query, { fallback: sources, host: hostRef })
   const today = dayOfDate(new Date())
   const clock = useMemo(
     () => ({ now: new Date(), weekStart: query.weekStart }),
@@ -203,6 +228,7 @@ export function ObjectLibrary({ scope: initialScope }: { scope: string }) {
       )
       .filter((entry) => !needle || entry.title.toLowerCase().includes(needle))
       .filter((entry) => matchesFilter(entry, query.filter, fields, clock))
+      .filter(remote.keeps)
       .sort(
         ordered || (collection && query.sort === 'updated')
           ? () => 0
@@ -210,17 +236,28 @@ export function ObjectLibrary({ scope: initialScope }: { scope: string }) {
       )
     const arranged = sortEntries(found, query, fields)
     return query.limit ? arranged.slice(0, query.limit) : arranged
-  }, [scoped, query, collection, cls, fields, clock])
+  }, [scoped, query, collection, cls, fields, clock, remote.keeps])
   const groups = useGroups(shown, query.groupBy, fields, clock)
   // The properties shown on cards and rows: the view's own, else the class's.
   const columns = useMemo<ViewField[]>(
-    () =>
-      (
+    () => [
+      ...(
         query.visible ??
         (only && !only.native ? cardFields(only).map((f) => f.key) : [])
       ).flatMap((key) => fields.find((f) => f.key === key) ?? []),
-    [query.visible, only, fields],
+      // NP-QUERY-08: a computed column is a column like the others.
+      ...(query.formulas ?? []).map((f): ViewField => ({
+        key: `${FORMULA}${f.name}`,
+        label: f.name,
+        kind: 'text',
+        formula: true,
+      })),
+    ],
+    [query.visible, query.formulas, only, fields],
   )
+  const { computed: computedFor } = remote
+  const computed = useMemo(() => computedFor(shown), [computedFor, shown])
+  const properties = useMemo(() => columns.filter((c) => !c.formula), [columns])
   const order = useMemo(() => shown.map((e) => e.ref), [shown])
   const newIn = (key?: string) =>
     make.make(undefined, newObjectValues(query, fields, clock, key))
@@ -291,12 +328,16 @@ export function ObjectLibrary({ scope: initialScope }: { scope: string }) {
               onApply={apply}
               onSave={(name) =>
                 save.mutate(
-                  { title: name, query: { ...query, pinnedTo: undefined } },
+                  {
+                    title: name,
+                    query: { ...query, pinnedTo: undefined },
+                    sources,
+                  },
                   { onSuccess: () => undefined },
                 )
               }
               onUpdate={(view) =>
-                save.mutate({ id: view.id, title: view.title, query })
+                save.mutate({ id: view.id, title: view.title, query, sources })
               }
               onPin={(view, pinned) =>
                 save.mutate({
@@ -317,9 +358,9 @@ export function ObjectLibrary({ scope: initialScope }: { scope: string }) {
             <ViewOptions
               fields={fields}
               query={query}
-              visible={columns.map((c) => c.key)}
+              visible={properties.map((c) => c.key)}
               onChange={set}
-              onExport={() => downloadCsv(title, viewCsv(shown, columns))}
+              onExport={() => downloadCsv(title, viewCsv(shown, properties))}
             />
             <Segmented
               label="Layout"
@@ -405,7 +446,7 @@ export function ObjectLibrary({ scope: initialScope }: { scope: string }) {
           <p role="alert" className="text-sm wrap-anywhere text-error-ink">
             {describeError(source.error, 'document')}
           </p>
-        ) : source.isPending && !shown.length ? (
+        ) : (source.isPending || remote.pending) && !shown.length ? (
           <p role="status" className="text-sm text-ink-faint">
             Loading…
           </p>
@@ -465,6 +506,8 @@ export function ObjectLibrary({ scope: initialScope }: { scope: string }) {
                     columns={columns}
                     widths={query.widths}
                     onWidths={(widths) => set({ widths })}
+                    computed={computed}
+                    summaries={remote.summaries}
                     manual={query.sort === 'manual'}
                     onReorder={(next) => set({ order: next })}
                     model={model.data}
