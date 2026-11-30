@@ -24,6 +24,7 @@ import { PeriodicBar } from './daily/periodic-bar'
 import { useOpenPeriodic } from './daily/use-periodic'
 import { NoteEditor } from './note-editor'
 import { PageMeta, PageRelated } from './page-context'
+import { NoteProperties } from './properties/note-properties'
 import { usePageStyle } from './page-style'
 
 const STATUS_LABEL = {
@@ -324,6 +325,7 @@ export function NotePanel({
               />
             )}
             {page && <PageMeta documentId={documentId} />}
+            {page && <NoteProperties documentId={documentId} />}
             <NoteEditor
               note={note.data}
               onAsk={() => ask(caretPoint())}

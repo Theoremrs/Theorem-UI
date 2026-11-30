@@ -13,6 +13,7 @@ import {
   SegmentedControlItem,
 } from '@/components/coss/segmented-control'
 import { Icon } from '@/components/icons'
+import { Pick } from '@/components/objects/views/controls'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -543,6 +544,33 @@ export function FieldDialog({
                       </MenuRadioGroup>
                     </MenuPopup>
                   </Menu>
+                </Labeled>
+                <Labeled label="Inverse">
+                  <Pick
+                    label="Inverse"
+                    value={type.inverse ?? ''}
+                    onChange={(inverse) =>
+                      setType({ ...type, inverse: inverse || undefined })
+                    }
+                  >
+                    <option value="">None</option>
+                    {(
+                      (type.target_object_type_id === objectType.object_type_id
+                        ? objectType
+                        : resolveObjectType(model, type.target_object_type_id)
+                      )?.fields ?? []
+                    )
+                      .filter(
+                        (f) =>
+                          f.field_type.kind === 'relation' &&
+                          f.key !== effectiveKey,
+                      )
+                      .map((f) => (
+                        <option key={f.key} value={f.key}>
+                          {f.label}
+                        </option>
+                      ))}
+                  </Pick>
                 </Labeled>
               </div>
             )}

@@ -1,4 +1,4 @@
-// SOURCING: the register's record verbs (components/records/api invokeRecordVerb: update_one, delete_one, and change_class from the schema register) sent as aliased fields of ONE GraphQL mutation through lib/theorem/graphql and lib/theorem/client's mutate (CSRF and an idempotency key), and @tanstack/react-query for the cache; the register has no many-at-once verb, so the batch is the request, not the verb. NP-TYPE-06
+// SOURCING: the register's record verbs (components/records/api invokeRecordVerb: update_one, delete_one, change_class and merge_records from the schema register) sent as aliased fields of ONE GraphQL mutation through lib/theorem/graphql and lib/theorem/client's mutate (CSRF and an idempotency key), and @tanstack/react-query for the cache; the register has no many-at-once verb, so the batch is the request, not the verb. NP-TYPE-06
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useState } from 'react'
 import { recordKeys } from '@/components/records/queries'
@@ -12,7 +12,7 @@ export type BatchCall = {
   typeId: string
   /** The graph label of the class, whose cached rows the call makes stale. */
   label: string
-  verb: 'update_one' | 'delete_one' | 'change_class'
+  verb: 'update_one' | 'delete_one' | 'change_class' | 'merge_records'
   input: Record<string, unknown>
 }
 
@@ -97,7 +97,7 @@ export function planBulk(
       // The id stays; a property the target also declares keeps its value.
       calls: records.map((e) =>
         call(e, 'change_class', {
-          to_object_type_id: op.to.typeId,
+          to_class: op.to.typeId,
           field_map: Object.fromEntries(
             Object.keys(e.record!.values)
               .filter((key) => op.to.fields.includes(key))
@@ -108,7 +108,7 @@ export function planBulk(
       // The record now belongs to the target, so the way back is asked of it.
       inverse: records.map((e) => ({
         ...call(e, 'change_class', {
-          to_object_type_id: e.cls.id,
+          to_class: e.cls.id,
           field_map: Object.fromEntries(
             Object.keys(e.record!.values)
               .filter((key) => op.to.fields.includes(key))

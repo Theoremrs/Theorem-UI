@@ -27,7 +27,7 @@ import {
   ListPlus,
   Upload,
 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
 import { ThreadListSearch } from '@/components/assistant-ui/elements/thread-list.aui'
 import { Icon } from '@/components/icons'
@@ -100,10 +100,28 @@ import { navHeading, navRow, ObjectNav } from '@/components/objects/object-nav'
 import type { ObjectClass } from '@/lib/objects/classes'
 import { orderedClasses, useClassPrefs } from '@/lib/objects/prefs'
 import { useClassRegistry } from '@/lib/objects/register'
+import { useCollections } from '@/lib/objects/collections'
+import { SelectionBar } from '@/components/objects/views/bulk-bar'
+import { useSelection } from '@/components/objects/views/selection'
+import {
+  TypeChangeDialogs,
+  installTypeChange,
+} from '@/components/objects/type-change/type-change'
+import {
+  addBookmark,
+  installBookmarks,
+  useSidebarSearch,
+} from './bookmarks/bookmarks'
+import { BookmarksList, RecentList } from './bookmarks/sidebar-lists'
+import { installProperties } from './properties/install'
 import { useOpenPeriodic } from './daily/use-periodic'
 import { EmptyTrashButton } from './history/confirm-removal'
 import { ImportDialog } from './io/import-dialog'
 import { useNotesWorkspace } from './notes-workspace-state'
+
+installBookmarks()
+installTypeChange()
+installProperties()
 
 const row = navRow
 
@@ -122,7 +140,7 @@ const Hint = ({ children }: { children: ReactNode }) => (
  */
 export function NotesPanel({ switcher }: { switcher?: ReactNode }) {
   const navigate = useNavigate()
-  const [query, setQuery] = useState('')
+  const { query, setQuery } = useSidebarSearch()
   const [shelf, setShelf] = useState<'notes' | 'trash'>('notes')
   // The section a new folder is being named in, and the one being renamed.
   const [naming, setNaming] = useState<SectionId | null>(null)
@@ -209,6 +227,22 @@ export function NotesPanel({ switcher }: { switcher?: ReactNode }) {
           />
         </div>
         <SortMenu order={order} />
+        {query.trim() && shelf === 'notes' && (
+          <button
+            type="button"
+            aria-label="Bookmark this search"
+            className={iconButton}
+            onClick={() =>
+              void addBookmark({
+                kind: 'search',
+                query: query.trim(),
+                title: query.trim(),
+              })
+            }
+          >
+            <Icon.Star className="size-4" />
+          </button>
+        )}
       </Toolbar.Root>
       {(create.error ?? removeFolder.error ?? dropFiles.error) && (
         <p role="alert" className="px-4 pb-2 text-xs text-error-ink">
@@ -241,6 +275,8 @@ export function NotesPanel({ switcher }: { switcher?: ReactNode }) {
               <span className="min-w-0 flex-1 truncate">Today</span>
             </button>
           </nav>
+          <RecentList />
+          <BookmarksList />
           <nav aria-label="Objects">
             <ObjectNav />
           </nav>
@@ -294,6 +330,8 @@ export function NotesPanel({ switcher }: { switcher?: ReactNode }) {
           <NoteList query={query} shelf="trash" order={order} />
         </nav>
       )}
+      <SidebarSelection order={order} />
+      <TypeChangeDialogs />
       <div className="shrink-0 border-t border-separator px-2 py-2">
         <button
           type="button"
@@ -317,6 +355,46 @@ export function NotesPanel({ switcher }: { switcher?: ReactNode }) {
 }
 
 const navClass = 'min-h-0 flex-1 overflow-y-auto px-3 pb-3'
+
+/** The notes marked in the list (Shift-click, or any click while some are marked), and what can be done to them. */
+function SidebarSelection({ order }: { order: NoteOrder }) {
+  const { registry } = useClassRegistry()
+  const library = useNoteLibrary('', 'notes', order)
+  const collections = useCollections(registry)
+  const marked = useSelection((s) => s.refs.size > 0)
+  const entries = useMemo(
+    () =>
+      registry.native.page
+        ? (library.data ?? []).map((note) => ({
+            ref: note.opens,
+            cls: registry.native.page!,
+            title: note.title,
+            documentId: note.opens,
+            origin: note.source,
+          }))
+        : [],
+    [library.data, registry],
+  )
+  if (!marked) return null
+  return (
+    <div className="shrink-0 px-2 pb-2">
+      <SelectionBar
+        entries={entries}
+        classes={registry.workspace}
+        collections={collections.collections}
+        collectionClass={registry.collection}
+      />
+    </div>
+  )
+}
+
+/** The notes as they are listed, top to bottom: where a Shift-click range runs. */
+const listedNotes = () =>
+  [
+    ...document.querySelectorAll<HTMLElement>(
+      '[data-notes-nav] [data-note-id]',
+    ),
+  ].flatMap((el) => (el.dataset.noteId ? [el.dataset.noteId] : []))
 
 /** + New as Paper draws it: a slip of paper on the ground, beside search. */
 const newButton =
@@ -1322,15 +1400,21 @@ function NoteRow({
   const navigate = useNavigate()
   const { documentId } = useParams({ strict: false })
   const active = documentId === entry.opens
+  const marked = useSelection((s) => s.refs.has(entry.opens))
   return (
     <li ref={drag?.ref} style={drag?.style} data-note-id={entry.opens}>
       <button
         type="button"
         {...drag?.props}
         className={cn(row, 'gap-1 ps-1')}
-        data-active={active || undefined}
+        data-active={active || marked || undefined}
         aria-current={active ? 'page' : undefined}
+        data-marked={marked || undefined}
         onClick={(event) => {
+          // Shift marks a range, and while any are marked a click marks or unmarks one.
+          const selection = useSelection.getState()
+          if (event.shiftKey) return selection.range(entry.opens, listedNotes())
+          if (selection.refs.size > 0) return selection.toggle(entry.opens)
           // Ctrl or Cmd opens it in a new pane beside the focused one.
           if (
             (event.metaKey || event.ctrlKey) &&
