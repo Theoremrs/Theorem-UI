@@ -514,10 +514,10 @@ export function MarkdownBlocks({
   // The slash menu is built once; it reads the latest callbacks when it runs.
   useLayoutEffect(() => {
     callbacks.current = {
+      ...callbacks.current,
       onAsk,
       onRequest: pickers.request,
       projectId: project?.projectId,
-      onReview: setReviewing,
     }
   })
   const failure =
