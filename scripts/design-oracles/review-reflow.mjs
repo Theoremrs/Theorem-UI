@@ -212,31 +212,36 @@ try {
   await settle()
   const rtl = await page.evaluate(() => {
     const p = document.querySelector('[data-appearance-part=prose-track]'),
-      e = document.querySelector('[data-appearance-part=editor-track]')
+      e = document.querySelector('[data-appearance-part=editor-track]'),
+      s = e.closest('.appearance-composer-box')
     return {
       direction: getComputedStyle(p).direction,
       prose: p.getBoundingClientRect().toJSON(),
       editor: e.getBoundingClientRect().toJSON(),
+      shell: s.getBoundingClientRect().toJSON(),
       text: p.textContent,
       viewportWidth: innerWidth,
       pageWidth: document.documentElement.scrollWidth,
     }
   })
-  // The centered composer is wider than the reply track in both directions.
+  // The centered composer shell is wider than the reply track in both
+  // directions, and the text written in it sits on the reply's measure.
   const proseCenter = (rtl.prose.left + rtl.prose.right) / 2
-  const editorCenter = (rtl.editor.left + rtl.editor.right) / 2
+  const shellCenter = (rtl.shell.left + rtl.shell.right) / 2
   check(
     'RTL and CJK content reflows with centered, viewport-bounded tracks',
     rtl.direction === 'rtl' &&
       rtl.viewportWidth === 320 &&
       rtl.pageWidth <= rtl.viewportWidth &&
-      [rtl.prose, rtl.editor].every(
+      [rtl.prose, rtl.editor, rtl.shell].every(
         (track) => track.left >= 0 && track.right <= rtl.viewportWidth,
       ) &&
-      Math.abs(proseCenter - editorCenter) <= 1 &&
-      rtl.editor.width > rtl.prose.width &&
-      rtl.editor.left <= rtl.prose.left &&
-      rtl.editor.right >= rtl.prose.right &&
+      Math.abs(proseCenter - shellCenter) <= 1 &&
+      rtl.shell.width > rtl.prose.width &&
+      rtl.shell.left <= rtl.prose.left &&
+      rtl.shell.right >= rtl.prose.right &&
+      Math.abs(rtl.editor.left - rtl.prose.left) <= 1 &&
+      Math.abs(rtl.editor.right - rtl.prose.right) <= 1 &&
       /مرحبا/.test(rtl.text) &&
       /日本語/.test(rtl.text),
     rtl,

@@ -191,9 +191,12 @@ test('the cabinet opens a saved App revision pinned and read-only by default', a
   const revision = await waitFor(() =>
     dialog.querySelector<HTMLElement>('[data-slot="app-revision"]'),
   )
-  // The default view runs the pinned historical revision — a legitimate
+  // The default view holds the pinned historical revision — a legitimate
   // reference the review preserves, not a second live session, and not referred
-  // away.
+  // away. A saved revision shows its source and runs only when asked.
+  expect(revision.textContent).toContain('Saved revision')
+  expect(revision.querySelector('iframe')).toBeNull()
+  await click(buttonNamed(revision, 'Run this revision')!)
   expect(revision.textContent).toContain('not saved')
   expect(buttonNamed(dialog, 'Open latest')).toBeDefined()
   expect(dialog.querySelector('[data-slot="artifact-referrer"]')).toBeNull()

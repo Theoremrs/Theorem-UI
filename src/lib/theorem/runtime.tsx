@@ -707,6 +707,11 @@ async function durableHistory(threadId: string, signal?: AbortSignal) {
     signal ? admissionReadOptions(signal) : undefined,
   )
   takeThreadGeneration(snapshot.thread)
+  if (isUntitledTitle(snapshot.thread.title) && !recoveredTitle(snapshot.thread)) {
+    // Restore legacy titles from history already loaded for this conversation.
+    const title = threadTitle(snapshot)
+    if (!isUntitledTitle(title)) rememberTitle(snapshot.thread, title)
+  }
   const { lastRun, pendingTurn } = snapshot.thread
   const unanswered = snapshot.messages.at(-1)?.role === 'user' && !pendingTurn
   const runId =
@@ -1214,35 +1219,6 @@ export function createThreadListAdapter(
   activeProject: () => string,
 ): RemoteThreadListAdapter {
   const client = theorem()
-  const queued = new Map<string, Theorem.Thread>()
-  const pending = new Set<string>()
-  let workers = 0
-  const recoverTitles = () => {
-    const work = async () => {
-      workers += 1
-      try {
-        for (const [id] of queued) {
-          queued.delete(id)
-          pending.add(id)
-          try {
-            const snapshot = await client.chat.threads.get(
-              { threadId: id },
-              { timeoutInSeconds: 10, maxRetries: 0 },
-            )
-            rememberTitle(snapshot.thread, threadTitle(snapshot))
-          } catch {
-            // Leave authoritative list metadata visible if history is inaccessible.
-          } finally {
-            pending.delete(id)
-          }
-        }
-      } finally {
-        workers -= 1
-      }
-    }
-    const start = Math.min(4 - workers, queued.size)
-    for (let worker = 0; worker < start; worker++) void work()
-  }
   return {
     async list(params) {
       // The cursor names each project that has more, with its own cursor.
@@ -1300,12 +1276,8 @@ export function createThreadListAdapter(
           rememberTitle(thread, thread.title)
           return toMetadata(thread)
         }
-        const recovered = recoveredTitle(thread)
-        if (!recovered && (thread.lastMessageAtMs !== undefined || thread.revision > 1) && !pending.has(thread.threadId))
-          queued.set(thread.threadId, thread)
-        return toMetadata(thread, recovered ?? thread.title)
+        return toMetadata(thread, recoveredTitle(thread) ?? thread.title)
       })
-      if (queued.size) setTimeout(recoverTitles, 0)
       return {
         threads,
         nextCursor: page.nextCursor,
