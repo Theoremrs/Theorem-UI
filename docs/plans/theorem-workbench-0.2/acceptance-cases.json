@@ -277,8 +277,20 @@
       "id": "SDK-010",
       "area": "Application SDK",
       "specification": "SPEC-THEOREM-APPLICATION-SDK-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "c543589",
+          "verified_at": "61cd93f",
+          "runtime_profile": "bun test (in-process), linux container; cargo test (native), linux container, Rust 1.96.1",
+          "fixture": "search/everywhere.ts providers and query-generation guard; language/structure.ts; picker.rs RowPreview",
+          "commands": [
+            "bun test src/lib/workbench/search src/lib/workbench/language",
+            "cd terminal && cargo test -q -p theorem-workbench-core"
+          ],
+          "observed_result": "85 TS pass; core tests pass. Not done: wiring symbols to a live language server, the Rust Structure panel, picker UI wiring."
+        }
+      ],
       "exercise": "Query data, change filter, then receive the older page.",
       "expected": "Older result cannot replace the current query.",
       "evidence_required": [
@@ -322,8 +334,20 @@
       "id": "SDK-013",
       "area": "Application SDK",
       "specification": "SPEC-THEOREM-APPLICATION-SDK-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "c543589",
+          "verified_at": "61cd93f",
+          "runtime_profile": "bun test (in-process), linux container; cargo test (native), linux container, Rust 1.96.1",
+          "fixture": "search/everywhere.ts providers and query-generation guard; language/structure.ts; picker.rs RowPreview",
+          "commands": [
+            "bun test src/lib/workbench/search src/lib/workbench/language",
+            "cd terminal && cargo test -q -p theorem-workbench-core"
+          ],
+          "observed_result": "85 TS pass; core tests pass. Not done: wiring symbols to a live language server, the Rust Structure panel, picker UI wiring."
+        }
+      ],
       "exercise": "Discover/search a mutating command and preview it.",
       "expected": "Nothing executes until explicit invocation.",
       "evidence_required": [
@@ -337,8 +361,20 @@
       "id": "SDK-014",
       "area": "Application SDK",
       "specification": "SPEC-THEOREM-APPLICATION-SDK-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "c543589",
+          "verified_at": "61cd93f",
+          "runtime_profile": "bun test (in-process), linux container; cargo test (native), linux container, Rust 1.96.1",
+          "fixture": "search/everywhere.ts providers and query-generation guard; language/structure.ts; picker.rs RowPreview",
+          "commands": [
+            "bun test src/lib/workbench/search src/lib/workbench/language",
+            "cd terminal && cargo test -q -p theorem-workbench-core"
+          ],
+          "observed_result": "85 TS pass; core tests pass. Not done: wiring symbols to a live language server, the Rust Structure panel, picker UI wiring."
+        }
+      ],
       "exercise": "Change Search Everywhere query with several providers in flight.",
       "expected": "Stale results discarded; useful partial results and focus remain stable.",
       "evidence_required": [
@@ -367,8 +403,20 @@
       "id": "SDK-016",
       "area": "Application SDK",
       "specification": "SPEC-THEOREM-APPLICATION-SDK-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "0cc5e06",
+          "verified_at": "61cd93f",
+          "runtime_profile": "bun test (in-process), linux container; cargo test (native), linux container, Rust 1.96.1",
+          "fixture": "workbench-process bound/panel fence over the existing code.claim / shell.hand_back claim system",
+          "commands": [
+            "cd terminal && cargo test -q -p theorem-workbench-process",
+            "bun test src/lib/workbench/agent/operations.test.ts"
+          ],
+          "observed_result": "Rust tests pass (925 across process/changes/core); operations.test 35 pass. No browser terminal or live agent exercised."
+        }
+      ],
       "exercise": "User types into a target with queued agent input.",
       "expected": "Further conflicting input fenced; no global pause or artificial human lease.",
       "evidence_required": [
@@ -382,8 +430,20 @@
       "id": "SDK-017",
       "area": "Application SDK",
       "specification": "SPEC-THEOREM-APPLICATION-SDK-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "0cc5e06",
+          "verified_at": "61cd93f",
+          "runtime_profile": "bun test (in-process), linux container; cargo test (native), linux container, Rust 1.96.1",
+          "fixture": "workbench-process bound/panel fence over the existing code.claim / shell.hand_back claim system",
+          "commands": [
+            "cd terminal && cargo test -q -p theorem-workbench-process",
+            "bun test src/lib/workbench/agent/operations.test.ts"
+          ],
+          "observed_result": "Rust tests pass (925 across process/changes/core); operations.test 35 pass. No browser terminal or live agent exercised."
+        }
+      ],
       "exercise": "User selects/copies text while another authorized task runs.",
       "expected": "Selection does not imply cancellation or handback.",
       "evidence_required": [
@@ -397,8 +457,20 @@
       "id": "SDK-018",
       "area": "Application SDK",
       "specification": "SPEC-THEOREM-APPLICATION-SDK-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "0cc5e06",
+          "verified_at": "61cd93f",
+          "runtime_profile": "bun test (in-process), linux container; cargo test (native), linux container, Rust 1.96.1",
+          "fixture": "workbench-process bound/panel fence over the existing code.claim / shell.hand_back claim system",
+          "commands": [
+            "cd terminal && cargo test -q -p theorem-workbench-process",
+            "bun test src/lib/workbench/agent/operations.test.ts"
+          ],
+          "observed_result": "Rust tests pass (925 across process/changes/core); operations.test 35 pass. No browser terminal or live agent exercised."
+        }
+      ],
       "exercise": "Resume after human intervention changed target state.",
       "expected": "Fresh observation and revision checks precede further action.",
       "evidence_required": [
@@ -678,8 +750,19 @@
       "id": "SDK-034",
       "area": "Application SDK",
       "specification": "SPEC-THEOREM-APPLICATION-SDK-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "ebdd93a",
+          "verified_at": "61cd93f",
+          "runtime_profile": "cargo test (native), linux container, Rust 1.96.1",
+          "fixture": "theorem-bridge exact.rs/freshness.rs against in-process fixtures",
+          "commands": [
+            "cd nushell && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test"
+          ],
+          "observed_result": "63 pass, fmt and clippy clean. Streaming and live host blocked (no execution context in terminal children)."
+        }
+      ],
       "exercise": "Round-trip exact counters, null/missing, bytes and references, then remove required identity fields in a pipeline.",
       "expected": "Values retain the canonical representation; incomplete operation inputs reject or explicitly resolve fresh identity without guessing from labels.",
       "evidence_required": [
@@ -721,8 +804,19 @@
       "id": "SDK-036",
       "area": "Application SDK",
       "specification": "SPEC-THEOREM-APPLICATION-SDK-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "ebdd93a",
+          "verified_at": "61cd93f",
+          "runtime_profile": "cargo test (native), linux container, Rust 1.96.1",
+          "fixture": "theorem-bridge exact.rs/freshness.rs against in-process fixtures",
+          "commands": [
+            "cd nushell && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test"
+          ],
+          "observed_result": "63 pass, fmt and clippy clean. Streaming and live host blocked (no execution context in terminal children)."
+        }
+      ],
       "exercise": "Filter one query page, then switch to a refresh/subscription with overflow or an event gap.",
       "expected": "Query coverage/freshness stays explicit; bounded stream handling and owner resync apply; local page filtering is not reported as a complete result.",
       "evidence_required": [
@@ -1173,8 +1267,20 @@
       "id": "IDE-013",
       "area": "IDE",
       "specification": "SPEC-THEOREM-IDE-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "c543589",
+          "verified_at": "61cd93f",
+          "runtime_profile": "bun test (in-process), linux container; cargo test (native), linux container, Rust 1.96.1",
+          "fixture": "search/everywhere.ts providers and query-generation guard; language/structure.ts; picker.rs RowPreview",
+          "commands": [
+            "bun test src/lib/workbench/search src/lib/workbench/language",
+            "cd terminal && cargo test -q -p theorem-workbench-core"
+          ],
+          "observed_result": "85 TS pass; core tests pass. Not done: wiring symbols to a live language server, the Rust Structure panel, picker UI wiring."
+        }
+      ],
       "exercise": "Inspect Rust and TypeScript structure fixtures",
       "expected": "General Structure view displays correct provider data; Rust-only analysis is labeled and scoped",
       "evidence_required": [
@@ -1188,8 +1294,20 @@
       "id": "IDE-014",
       "area": "IDE",
       "specification": "SPEC-THEOREM-IDE-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "c543589",
+          "verified_at": "61cd93f",
+          "runtime_profile": "bun test (in-process), linux container; cargo test (native), linux container, Rust 1.96.1",
+          "fixture": "search/everywhere.ts providers and query-generation guard; language/structure.ts; picker.rs RowPreview",
+          "commands": [
+            "bun test src/lib/workbench/search src/lib/workbench/language",
+            "cd terminal && cargo test -q -p theorem-workbench-core"
+          ],
+          "observed_result": "85 TS pass; core tests pass. Not done: wiring symbols to a live language server, the Rust Structure panel, picker UI wiring."
+        }
+      ],
       "exercise": "Type three search queries rapidly",
       "expected": "Only current-generation results remain; old providers are cancelled or ignored",
       "evidence_required": [
@@ -1203,8 +1321,20 @@
       "id": "IDE-015",
       "area": "IDE",
       "specification": "SPEC-THEOREM-IDE-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "c543589",
+          "verified_at": "61cd93f",
+          "runtime_profile": "bun test (in-process), linux container; cargo test (native), linux container, Rust 1.96.1",
+          "fixture": "search/everywhere.ts providers and query-generation guard; language/structure.ts; picker.rs RowPreview",
+          "commands": [
+            "bun test src/lib/workbench/search src/lib/workbench/language",
+            "cd terminal && cargo test -q -p theorem-workbench-core"
+          ],
+          "observed_result": "85 TS pass; core tests pass. Not done: wiring symbols to a live language server, the Rust Structure panel, picker UI wiring."
+        }
+      ],
       "exercise": "One Search Everywhere provider fails",
       "expected": "Other provider results remain usable; failure is local and inspectable",
       "evidence_required": [
@@ -1218,8 +1348,20 @@
       "id": "IDE-016",
       "area": "IDE",
       "specification": "SPEC-THEOREM-IDE-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "c543589",
+          "verified_at": "61cd93f",
+          "runtime_profile": "bun test (in-process), linux container; cargo test (native), linux container, Rust 1.96.1",
+          "fixture": "search/everywhere.ts providers and query-generation guard; language/structure.ts; picker.rs RowPreview",
+          "commands": [
+            "bun test src/lib/workbench/search src/lib/workbench/language",
+            "cd terminal && cargo test -q -p theorem-workbench-core"
+          ],
+          "observed_result": "85 TS pass; core tests pass. Not done: wiring symbols to a live language server, the Rust Structure panel, picker UI wiring."
+        }
+      ],
       "exercise": "Highlight an operation search result",
       "expected": "No operation executes until explicit invocation and required arguments/authorization",
       "evidence_required": [
@@ -1233,8 +1375,20 @@
       "id": "IDE-017",
       "area": "IDE",
       "specification": "SPEC-THEOREM-IDE-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "c543589",
+          "verified_at": "61cd93f",
+          "runtime_profile": "bun test (in-process), linux container; cargo test (native), linux container, Rust 1.96.1",
+          "fixture": "search/everywhere.ts providers and query-generation guard; language/structure.ts; picker.rs RowPreview",
+          "commands": [
+            "bun test src/lib/workbench/search src/lib/workbench/language",
+            "cd terminal && cargo test -q -p theorem-workbench-core"
+          ],
+          "observed_result": "85 TS pass; core tests pass. Not done: wiring symbols to a live language server, the Rust Structure panel, picker UI wiring."
+        }
+      ],
       "exercise": "Search an inaccessible resource",
       "expected": "Neither result nor preview leaks across the caller’s scope",
       "evidence_required": [
@@ -1248,8 +1402,20 @@
       "id": "IDE-018",
       "area": "IDE",
       "specification": "SPEC-THEOREM-IDE-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "c543589",
+          "verified_at": "61cd93f",
+          "runtime_profile": "bun test (in-process), linux container; cargo test (native), linux container, Rust 1.96.1",
+          "fixture": "search/everywhere.ts providers and query-generation guard; language/structure.ts; picker.rs RowPreview",
+          "commands": [
+            "bun test src/lib/workbench/search src/lib/workbench/language",
+            "cd terminal && cargo test -q -p theorem-workbench-core"
+          ],
+          "observed_result": "85 TS pass; core tests pass. Not done: wiring symbols to a live language server, the Rust Structure panel, picker UI wiring."
+        }
+      ],
       "exercise": "Open a moved or stale source result",
       "expected": "Resource resolution or explicit stale-location behavior prevents false navigation",
       "evidence_required": [
@@ -1295,8 +1461,20 @@
       "id": "IDE-020",
       "area": "IDE",
       "specification": "SPEC-THEOREM-IDE-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "61cd93f",
+          "verified_at": "61cd93f",
+          "runtime_profile": "bun test (in-process), linux container; cargo test (native), linux container, Rust 1.96.1",
+          "fixture": "scm port fakes (git-safety.test.ts); workbench-changes model",
+          "commands": [
+            "bun test src/lib/workbench/scm src/lib/workbench/documents src/lib/workbench/receipts.test.ts src/lib/workbench/saved-content.test.ts",
+            "cd terminal && cargo test -q -p theorem-workbench-changes"
+          ],
+          "observed_result": "197 TS pass; Rust pass. Re-read window remains: host needs expected_head/expected_index_tree on scm.commit, conflict stage ids, a remote ref read, files-affected for branch/merge."
+        }
+      ],
       "exercise": "Commit after another actor changes the index",
       "expected": "Expected state is checked; commit uses reviewed content or requires refreshed preparation",
       "evidence_required": [
@@ -1343,8 +1521,20 @@
       "id": "IDE-022",
       "area": "IDE",
       "specification": "SPEC-THEOREM-IDE-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "61cd93f",
+          "verified_at": "61cd93f",
+          "runtime_profile": "bun test (in-process), linux container; cargo test (native), linux container, Rust 1.96.1",
+          "fixture": "scm port fakes (git-safety.test.ts); workbench-changes model",
+          "commands": [
+            "bun test src/lib/workbench/scm src/lib/workbench/documents src/lib/workbench/receipts.test.ts src/lib/workbench/saved-content.test.ts",
+            "cd terminal && cargo test -q -p theorem-workbench-changes"
+          ],
+          "observed_result": "197 TS pass; Rust pass. Re-read window remains: host needs expected_head/expected_index_tree on scm.commit, conflict stage ids, a remote ref read, files-affected for branch/merge."
+        }
+      ],
       "exercise": "Switch branch or discard with local draft",
       "expected": "Owner preconditions apply; draft remains recoverable; no silent text loss",
       "evidence_required": [
@@ -1358,8 +1548,20 @@
       "id": "IDE-023",
       "area": "IDE",
       "specification": "SPEC-THEOREM-IDE-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "61cd93f",
+          "verified_at": "61cd93f",
+          "runtime_profile": "bun test (in-process), linux container; cargo test (native), linux container, Rust 1.96.1",
+          "fixture": "scm port fakes (git-safety.test.ts); workbench-changes model",
+          "commands": [
+            "bun test src/lib/workbench/scm src/lib/workbench/documents src/lib/workbench/receipts.test.ts src/lib/workbench/saved-content.test.ts",
+            "cd terminal && cargo test -q -p theorem-workbench-changes"
+          ],
+          "observed_result": "197 TS pass; Rust pass. Re-read window remains: host needs expected_head/expected_index_tree on scm.commit, conflict stage ids, a remote ref read, files-affected for branch/merge."
+        }
+      ],
       "exercise": "Resolve a real merge conflict",
       "expected": "Base/ours/theirs/result identities are correct; stale conflict state is rejected; index reflects accepted resolution",
       "evidence_required": [
@@ -1373,8 +1575,20 @@
       "id": "IDE-024",
       "area": "IDE",
       "specification": "SPEC-THEOREM-IDE-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "61cd93f",
+          "verified_at": "61cd93f",
+          "runtime_profile": "bun test (in-process), linux container; cargo test (native), linux container, Rust 1.96.1",
+          "fixture": "scm port fakes (git-safety.test.ts); workbench-changes model",
+          "commands": [
+            "bun test src/lib/workbench/scm src/lib/workbench/documents src/lib/workbench/receipts.test.ts src/lib/workbench/saved-content.test.ts",
+            "cd terminal && cargo test -q -p theorem-workbench-changes"
+          ],
+          "observed_result": "197 TS pass; Rust pass. Re-read window remains: host needs expected_head/expected_index_tree on scm.commit, conflict stage ids, a remote ref read, files-affected for branch/merge."
+        }
+      ],
       "exercise": "Push returns a transport error after dispatch",
       "expected": "UI represents uncertainty and reconciles before retrying; it does not assert failure or success prematurely",
       "evidence_required": [
@@ -1499,8 +1713,20 @@
       "id": "IDE-030",
       "area": "IDE",
       "specification": "SPEC-THEOREM-IDE-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "0cc5e06",
+          "verified_at": "61cd93f",
+          "runtime_profile": "bun test (in-process), linux container; cargo test (native), linux container, Rust 1.96.1",
+          "fixture": "workbench-process bound/panel fence over the existing code.claim / shell.hand_back claim system",
+          "commands": [
+            "cd terminal && cargo test -q -p theorem-workbench-process",
+            "bun test src/lib/workbench/agent/operations.test.ts"
+          ],
+          "observed_result": "Rust tests pass (925 across process/changes/core); operations.test 35 pass. No browser terminal or live agent exercised."
+        }
+      ],
       "exercise": "Human types or pastes into an agent terminal",
       "expected": "Agent PTY writes are fenced until explicit handback; copy/selection alone does not interrupt",
       "evidence_required": [
@@ -1822,8 +2048,19 @@
       "id": "SIM-003",
       "area": "Simulation Studio",
       "specification": "SPEC-THEOREM-SIMULATION-STUDIO-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "7d685c4",
+          "verified_at": "61cd93f",
+          "runtime_profile": "bun test (in-process), linux container",
+          "fixture": "studio/{provider,reproducibility,manifest,fork,playback,publish,fixture-provider}.ts over theorem.artifact-runtime/1 records",
+          "commands": [
+            "bun test src/lib/workbench/studio src/lib/blocks/artifact-runtime"
+          ],
+          "observed_result": "132 pass, 0 fail. Contracts and validators only; no host-backed provider or publish owner."
+        }
+      ],
       "exercise": "Open the same experiment headlessly",
       "expected": "a typed operation produces a real result artifact without UI automation.",
       "evidence_required": [
@@ -1837,8 +2074,19 @@
       "id": "SIM-004",
       "area": "Simulation Studio",
       "specification": "SPEC-THEOREM-SIMULATION-STUDIO-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "24f0e13",
+          "verified_at": "61cd93f",
+          "runtime_profile": "bun test (in-process), linux container",
+          "fixture": "studio/run-view.ts read-model over activity/projection.ts and run/run.ts; fixture-stepper.ts integer kernel",
+          "commands": [
+            "bun test src/lib/workbench/studio src/lib/blocks/artifact-runtime"
+          ],
+          "observed_result": "Studio tests pass (132 with artifact-runtime). Read-model only: no rendered Studio surface, no live run owner."
+        }
+      ],
       "exercise": "Change a parameter rapidly",
       "expected": "pending values are distinguishable, accepted inputs retain ordered history, and every frame is associated with its producing revision.",
       "evidence_required": [
@@ -1852,8 +2100,19 @@
       "id": "SIM-005",
       "area": "Simulation Studio",
       "specification": "SPEC-THEOREM-SIMULATION-STUDIO-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "24f0e13",
+          "verified_at": "61cd93f",
+          "runtime_profile": "bun test (in-process), linux container",
+          "fixture": "studio/run-view.ts read-model over activity/projection.ts and run/run.ts; fixture-stepper.ts integer kernel",
+          "commands": [
+            "bun test src/lib/workbench/studio src/lib/blocks/artifact-runtime"
+          ],
+          "observed_result": "Studio tests pass (132 with artifact-runtime). Read-model only: no rendered Studio surface, no live run owner."
+        }
+      ],
       "exercise": "Run one experiment with two views",
       "expected": "closing either view leaves the authoritative run and remaining view intact.",
       "evidence_required": [
@@ -1867,8 +2126,19 @@
       "id": "SIM-006",
       "area": "Simulation Studio",
       "specification": "SPEC-THEOREM-SIMULATION-STUDIO-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "24f0e13",
+          "verified_at": "61cd93f",
+          "runtime_profile": "bun test (in-process), linux container",
+          "fixture": "studio/run-view.ts read-model over activity/projection.ts and run/run.ts; fixture-stepper.ts integer kernel",
+          "commands": [
+            "bun test src/lib/workbench/studio src/lib/blocks/artifact-runtime"
+          ],
+          "observed_result": "Studio tests pass (132 with artifact-runtime). Read-model only: no rendered Studio surface, no live run owner."
+        }
+      ],
       "exercise": "Hide a view or disable animation",
       "expected": "deterministic simulation outputs and step count are unchanged.",
       "evidence_required": [
@@ -1882,8 +2152,19 @@
       "id": "SIM-007",
       "area": "Simulation Studio",
       "specification": "SPEC-THEOREM-SIMULATION-STUDIO-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "24f0e13",
+          "verified_at": "61cd93f",
+          "runtime_profile": "bun test (in-process), linux container",
+          "fixture": "studio/run-view.ts read-model over activity/projection.ts and run/run.ts; fixture-stepper.ts integer kernel",
+          "commands": [
+            "bun test src/lib/workbench/studio src/lib/blocks/artifact-runtime"
+          ],
+          "observed_result": "Studio tests pass (132 with artifact-runtime). Read-model only: no rendered Studio surface, no live run owner."
+        }
+      ],
       "exercise": "Pause a stepped provider",
       "expected": "state changes to paused only after the declared safe boundary is acknowledged; step advances exactly the requested bounded amount.",
       "evidence_required": [
@@ -1897,8 +2178,19 @@
       "id": "SIM-008",
       "area": "Simulation Studio",
       "specification": "SPEC-THEOREM-SIMULATION-STUDIO-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "24f0e13",
+          "verified_at": "61cd93f",
+          "runtime_profile": "bun test (in-process), linux container",
+          "fixture": "studio/run-view.ts read-model over activity/projection.ts and run/run.ts; fixture-stepper.ts integer kernel",
+          "commands": [
+            "bun test src/lib/workbench/studio src/lib/blocks/artifact-runtime"
+          ],
+          "observed_result": "Studio tests pass (132 with artifact-runtime). Read-model only: no rendered Studio surface, no live run owner."
+        }
+      ],
       "exercise": "Cancel a remote job",
       "expected": "pending cancellation, confirmed cancellation, and uncertain outcome remain distinguishable.",
       "evidence_required": [
@@ -1912,8 +2204,19 @@
       "id": "SIM-009",
       "area": "Simulation Studio",
       "specification": "SPEC-THEOREM-SIMULATION-STUDIO-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "24f0e13",
+          "verified_at": "61cd93f",
+          "runtime_profile": "bun test (in-process), linux container",
+          "fixture": "studio/run-view.ts read-model over activity/projection.ts and run/run.ts; fixture-stepper.ts integer kernel",
+          "commands": [
+            "bun test src/lib/workbench/studio src/lib/blocks/artifact-runtime"
+          ],
+          "observed_result": "Studio tests pass (132 with artifact-runtime). Read-model only: no rendered Studio surface, no live run owner."
+        }
+      ],
       "exercise": "Disconnect and reconnect",
       "expected": "a snapshot plus event cursor restores authoritative state; a gap triggers resynchronization.",
       "evidence_required": [
@@ -1927,8 +2230,19 @@
       "id": "SIM-010",
       "area": "Simulation Studio",
       "specification": "SPEC-THEOREM-SIMULATION-STUDIO-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "7d685c4",
+          "verified_at": "61cd93f",
+          "runtime_profile": "bun test (in-process), linux container",
+          "fixture": "studio/{provider,reproducibility,manifest,fork,playback,publish,fixture-provider}.ts over theorem.artifact-runtime/1 records",
+          "commands": [
+            "bun test src/lib/workbench/studio src/lib/blocks/artifact-runtime"
+          ],
+          "observed_result": "132 pass, 0 fail. Contracts and validators only; no host-backed provider or publish owner."
+        }
+      ],
       "exercise": "Recompute a deterministic fixture under its declared profile",
       "expected": "canonical state/artifact comparison passes. Change an unqualified profile and the UI withdraws the equivalence claim.",
       "evidence_required": [
@@ -1942,8 +2256,19 @@
       "id": "SIM-011",
       "area": "Simulation Studio",
       "specification": "SPEC-THEOREM-SIMULATION-STUDIO-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "7d685c4",
+          "verified_at": "61cd93f",
+          "runtime_profile": "bun test (in-process), linux container",
+          "fixture": "studio/{provider,reproducibility,manifest,fork,playback,publish,fixture-provider}.ts over theorem.artifact-runtime/1 records",
+          "commands": [
+            "bun test src/lib/workbench/studio src/lib/blocks/artifact-runtime"
+          ],
+          "observed_result": "132 pass, 0 fail. Contracts and validators only; no host-backed provider or publish owner."
+        }
+      ],
       "exercise": "Replay a recording containing external actions",
       "expected": "no live external action executes during playback.",
       "evidence_required": [
@@ -1957,8 +2282,19 @@
       "id": "SIM-012",
       "area": "Simulation Studio",
       "specification": "SPEC-THEOREM-SIMULATION-STUDIO-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "7d685c4",
+          "verified_at": "61cd93f",
+          "runtime_profile": "bun test (in-process), linux container",
+          "fixture": "studio/{provider,reproducibility,manifest,fork,playback,publish,fixture-provider}.ts over theorem.artifact-runtime/1 records",
+          "commands": [
+            "bun test src/lib/workbench/studio src/lib/blocks/artifact-runtime"
+          ],
+          "observed_result": "132 pass, 0 fail. Contracts and validators only; no host-backed provider or publish owner."
+        }
+      ],
       "exercise": "Fork a supported checkpoint",
       "expected": "a new run references its parent and modifications; the parent history remains immutable.",
       "evidence_required": [
@@ -1972,8 +2308,19 @@
       "id": "SIM-013",
       "area": "Simulation Studio",
       "specification": "SPEC-THEOREM-SIMULATION-STUDIO-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "7d685c4",
+          "verified_at": "61cd93f",
+          "runtime_profile": "bun test (in-process), linux container",
+          "fixture": "studio/{provider,reproducibility,manifest,fork,playback,publish,fixture-provider}.ts over theorem.artifact-runtime/1 records",
+          "commands": [
+            "bun test src/lib/workbench/studio src/lib/blocks/artifact-runtime"
+          ],
+          "observed_result": "132 pass, 0 fail. Contracts and validators only; no host-backed provider or publish owner."
+        }
+      ],
       "exercise": "Load an incompatible checkpoint",
       "expected": "the provider returns a specific compatibility diagnostic without attempting a silent resume.",
       "evidence_required": [
@@ -2167,8 +2514,19 @@
       "id": "SIM-026",
       "area": "Simulation Studio",
       "specification": "SPEC-THEOREM-SIMULATION-STUDIO-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "7d685c4",
+          "verified_at": "61cd93f",
+          "runtime_profile": "bun test (in-process), linux container",
+          "fixture": "studio/{provider,reproducibility,manifest,fork,playback,publish,fixture-provider}.ts over theorem.artifact-runtime/1 records",
+          "commands": [
+            "bun test src/lib/workbench/studio src/lib/blocks/artifact-runtime"
+          ],
+          "observed_result": "132 pass, 0 fail. Contracts and validators only; no host-backed provider or publish owner."
+        }
+      ],
       "exercise": "Execute a simulated external action",
       "expected": "the run explicitly identifies the mock/recorded provider and causes no live side effect.",
       "evidence_required": [
@@ -2197,8 +2555,19 @@
       "id": "SIM-028",
       "area": "Simulation Studio",
       "specification": "SPEC-THEOREM-SIMULATION-STUDIO-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "7d685c4",
+          "verified_at": "61cd93f",
+          "runtime_profile": "bun test (in-process), linux container",
+          "fixture": "studio/{provider,reproducibility,manifest,fork,playback,publish,fixture-provider}.ts over theorem.artifact-runtime/1 records",
+          "commands": [
+            "bun test src/lib/workbench/studio src/lib/blocks/artifact-runtime"
+          ],
+          "observed_result": "132 pass, 0 fail. Contracts and validators only; no host-backed provider or publish owner."
+        }
+      ],
       "exercise": "Switch a storage profile for an evaluation",
       "expected": "the new run records the profile and dataset snapshot; an active run is not silently migrated.",
       "evidence_required": [
@@ -2227,8 +2596,19 @@
       "id": "SIM-030",
       "area": "Simulation Studio",
       "specification": "SPEC-THEOREM-SIMULATION-STUDIO-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "24f0e13",
+          "verified_at": "61cd93f",
+          "runtime_profile": "bun test (in-process), linux container",
+          "fixture": "studio/run-view.ts read-model over activity/projection.ts and run/run.ts; fixture-stepper.ts integer kernel",
+          "commands": [
+            "bun test src/lib/workbench/studio src/lib/blocks/artifact-runtime"
+          ],
+          "observed_result": "Studio tests pass (132 with artifact-runtime). Read-model only: no rendered Studio surface, no live run owner."
+        }
+      ],
       "exercise": "Producer outpaces renderer",
       "expected": "presentation updates coalesce within bounds; accepted inputs and terminal outcomes are not lost.",
       "evidence_required": [
@@ -2242,8 +2622,19 @@
       "id": "SIM-031",
       "area": "Simulation Studio",
       "specification": "SPEC-THEOREM-SIMULATION-STUDIO-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "24f0e13",
+          "verified_at": "61cd93f",
+          "runtime_profile": "bun test (in-process), linux container",
+          "fixture": "studio/run-view.ts read-model over activity/projection.ts and run/run.ts; fixture-stepper.ts integer kernel",
+          "commands": [
+            "bun test src/lib/workbench/studio src/lib/blocks/artifact-runtime"
+          ],
+          "observed_result": "Studio tests pass (132 with artifact-runtime). Read-model only: no rendered Studio surface, no live run owner."
+        }
+      ],
       "exercise": "Exceed a declared resource budget",
       "expected": "host enforcement terminates or suspends as specified, retains truthful outcome, and keeps useful artifacts available.",
       "evidence_required": [
@@ -2287,8 +2678,19 @@
       "id": "SIM-034",
       "area": "Simulation Studio",
       "specification": "SPEC-THEOREM-SIMULATION-STUDIO-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "7d685c4",
+          "verified_at": "61cd93f",
+          "runtime_profile": "bun test (in-process), linux container",
+          "fixture": "studio/{provider,reproducibility,manifest,fork,playback,publish,fixture-provider}.ts over theorem.artifact-runtime/1 records",
+          "commands": [
+            "bun test src/lib/workbench/studio src/lib/blocks/artifact-runtime"
+          ],
+          "observed_result": "132 pass, 0 fail. Contracts and validators only; no host-backed provider or publish owner."
+        }
+      ],
       "exercise": "Reopen a saved experiment with missing external references",
       "expected": "the missing dependencies are identified; execution does not silently use replacements.",
       "evidence_required": [
@@ -2302,8 +2704,20 @@
       "id": "SIM-035",
       "area": "Simulation Studio",
       "specification": "SPEC-THEOREM-SIMULATION-STUDIO-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "ebdd93a",
+          "verified_at": "61cd93f",
+          "runtime_profile": "bun test (in-process), linux container; cargo test (native), linux container, Rust 1.96.1",
+          "fixture": "docs/plans/theorem-workbench-0.2/vectors/exact-integers.json shared by digest.ts and theorem-bridge exact.rs",
+          "commands": [
+            "bun test src/lib/workbench/studio/vectors.test.ts",
+            "cd nushell && cargo test"
+          ],
+          "observed_result": "TS and Rust reproduce the same canonical text and digests from one vector file (nushell 63 pass). No live run carried the values."
+        }
+      ],
       "exercise": "Round-trip a counter above JavaScript's exact integer range",
       "expected": "`IntegerText` and the shared canonical digest vectors remain identical across Rust/TypeScript.",
       "evidence_required": [
@@ -2317,8 +2731,19 @@
       "id": "SIM-036",
       "area": "Simulation Studio",
       "specification": "SPEC-THEOREM-SIMULATION-STUDIO-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "7d685c4",
+          "verified_at": "61cd93f",
+          "runtime_profile": "bun test (in-process), linux container",
+          "fixture": "studio/{provider,reproducibility,manifest,fork,playback,publish,fixture-provider}.ts over theorem.artifact-runtime/1 records",
+          "commands": [
+            "bun test src/lib/workbench/studio src/lib/blocks/artifact-runtime"
+          ],
+          "observed_result": "132 pass, 0 fail. Contracts and validators only; no host-backed provider or publish owner."
+        }
+      ],
       "exercise": "Publish an oversized result/checkpoint",
       "expected": "the existing blob boundary is respected; a qualified large-artifact path or explicit unsupported result appears.",
       "evidence_required": [
@@ -2583,7 +3008,7 @@
   "revision_summary": "Nushell is the first integration: supported shell and canonical structured bridge, then a saved local TUI and bounded owner operation. Managed Nu Code Mode is separately qualified. Original 110 cases preserved; 29 appended.",
   "progress": {
     "2026-11-30": {
-      "revision": "e632e3c",
+      "revision": "61cd93f",
       "note": "Statuses other than not_run are partial (local evidence only, never product acceptance) or blocked (named blocker). No case is passed."
     }
   }

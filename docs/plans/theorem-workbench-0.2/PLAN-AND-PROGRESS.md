@@ -34,7 +34,7 @@ open would therefore start bash under a Nu label, which SDK §4.1 and IDE-039 fo
 | 2 | M0a | `nu_plugin_theorem`: commands projected from the host's own operation listing, sent through the same operation route; loss-aware value conversion | source-implemented, locally tested (a259721) |
 | 3 | M0b | Saved `.nu` run/result inspector (interactive `tui` entry and headless entry) | source-implemented, tested against a local stub (e632e3c) |
 | 4 | M0b | One bounded owner-backed operation: `run.start` / `run.stop` through the host run owner | source-implemented; stop exercised against the stub only |
-| 5 | A–F | Broader IDE and Studio work | not started; blocked on M0a/M0b gates and the backend |
+| 5 | A–F | Broader IDE and Studio work | in progress: slices below are source-implemented and locally tested; live, integrated and browser tiers blocked |
 
 ## Progress log
 
@@ -45,6 +45,16 @@ open would therefore start bash under a Nu label, which SDK §4.1 and IDE-039 fo
 - 2026-11-30: `nushell/apps/run-inspector` (manifest, headless and interactive entries, confirmed
   stop). Commit e632e3c. PR #196.
 - 2026-11-30: acceptance-cases.json updated for the Nu-touched cases: `partial` or `blocked` only.
+- 2026-11-30: Nushell profile (32d54e7): Herdr-backed `argv:['nu']`, so a native open never starts bash under a Nu label.
+- 2026-11-30: Studio A (24f0e13): run-view read-model and integer fixture stepper. SIM-004–009, 030, 031.
+- 2026-11-30: input fence (0cc5e06) on the existing claim system. SDK-016–018, IDE-030.
+- 2026-11-30: exact integers and freshness in the bridge (ebdd93a), shared vector file. SDK-034, 036, SIM-035.
+- 2026-11-30: Studio B (7d685c4): provider, reproducibility, manifest, fork, playback, publish over
+  `theorem.artifact-runtime/1`. SIM-003, 010–013, 026, 028, 034, 036.
+- 2026-11-30: Search Everywhere and Structure model (c543589). IDE-013–018, SDK-010, 013, 014.
+- 2026-11-30: git safety (61cd93f). IDE-020, 022–024.
+- Verified at 61cd93f: 132 + 85 + 197 + 35 TS tests, 925 terminal Rust tests, 63 nushell tests, all passing.
+  Baseline unchanged: 27 pre-existing `bun test` failures and 21 `tsc` errors at 215829c, same at HEAD.
 
 ## Evidence commands
 
@@ -69,5 +79,8 @@ Observed at e632e3c: 31 tests pass (18 bridge, 13 engine); 3 end-to-end tests pa
    `apps list`, `agents list` and `simulation runs` report `no_owner_operation`.
 5. **Theme roles into Nu** (SDK-037): no palette channel into a PTY child.
 6. **IDE diagnostics recipe** needs an open document revision from the document owner.
-7. **Nu application package schema** `theorem.nu-application/0` is proposed, not registered by any
+7. **Git preconditions** (IDE-020/022/023/024): `scm.commit` needs `expected_head` and
+   `expected_index_tree`, resolve needs conflict stage ids, push reconcile needs a remote ref read,
+   branch/merge needs files-affected. Until then the guard is a re-read with a window.
+8. **Nu application package schema** `theorem.nu-application/0` is proposed, not registered by any
    owner.
