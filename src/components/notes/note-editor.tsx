@@ -2,6 +2,7 @@
 import { Crepe } from '@milkdown/crepe'
 import '@milkdown/crepe/theme/common/style.css'
 import { commandsCtx, editorViewCtx, parserCtx } from '@milkdown/kit/core'
+import type { MilkdownPlugin } from '@milkdown/kit/ctx'
 import { clearTextInCurrentBlockCommand } from '@milkdown/kit/preset/commonmark'
 import type { Node as ProseNode } from '@milkdown/kit/prose/model'
 import { Selection } from '@milkdown/kit/prose/state'
@@ -12,6 +13,7 @@ import {
   useNodeViewFactory,
 } from '@prosemirror-adapter/react'
 import { useQueryClient } from '@tanstack/react-query'
+import type { QueryClient } from '@tanstack/react-query'
 import {
   createWikiSuggestStore,
   wikiSuggest,
@@ -36,6 +38,7 @@ import {
 import type { MarkupHost } from '@/components/handlers/markdown/markup-host'
 import { nodeViewFactoryCtx } from '@/components/handlers/markdown/syntax'
 import { useActiveProject } from '@/components/shell/projects'
+import { convertOnOpen } from '@/lib/theorem/notes-index/blocks'
 import { editNote, onLeavePage } from '@/lib/theorem/notes'
 import type { Note } from '@/lib/theorem/notes'
 import {
@@ -58,7 +61,15 @@ import { DataTable } from './kinds/embed-block'
 import { useBlockPickers } from './kinds/pickers'
 import type { BlockRequest } from './kinds/pickers'
 import { EMBED_ATTR } from './note-excerpt'
+import { blockActions } from './blocks/block-actions'
 import { blockDrop } from './blocks/block-drop'
+import {
+  BlockRefsList,
+  blockRefs,
+  createBlockRefsStore,
+  useBlockRefs,
+} from './blocks/block-refs'
+import type { BlockRefsStore } from './blocks/block-refs'
 import { installDefaultBlocks } from './blocks/defaults'
 import { blocksFor, insertBlock, useBlockRegistry } from './blocks/registry'
 import { createNoteTools, registerNoteTools } from './note-tools'
@@ -74,6 +85,17 @@ const installed = shallowRef(useBlockRegistry.getState().blocks)
 useBlockRegistry.subscribe((state) => {
   installed.value = state.blocks
 })
+
+/**
+ * What the note editor loads beyond Crepe and its own grammar and views. The
+ * integration step adds the other lanes' plugins and block views to this one
+ * list; the editor loads each, in order, as it is built.
+ */
+export const noteEditorPlugins: Array<MilkdownPlugin | MilkdownPlugin[]> = [
+  remarkTheoremBlocks,
+  theoremBlockNode,
+  theoremBlockView,
+]
 
 type Callbacks = {
   /** "Ask Theorem" from the slash menu. */
@@ -156,6 +178,8 @@ function CrepeEditor({
   host,
   onParserReady,
   suggest,
+  refs,
+  queryClient,
 }: {
   markdown: string
   editable: boolean
@@ -172,6 +196,10 @@ function CrepeEditor({
   onParserReady?: (parse: (markdown: string) => ProseNode) => void
   /** The store behind the `[[`, `@` and `#` list. */
   suggest: WikiSuggestStore
+  /** The notes that link to this note's blocks. */
+  refs: BlockRefsStore
+  /** What blocks moved out of the note are saved through. */
+  queryClient: QueryClient
 }) {
   const nodeViewFactory = useNodeViewFactory()
   const crepeRef = useRef<Crepe>(undefined)
@@ -297,14 +325,14 @@ function CrepeEditor({
         .use(noteViews)
         .config(noteSuggest.config)
         .use(noteSuggest.plugins)
-        .use(remarkTheoremBlocks)
-        .use(theoremBlockNode)
-        .use(theoremBlockView)
+        .use(blockRefs(refs))
+        .use(blockActions(queryClient))
         .use(
           blockDrop((id, coords) => {
             if (made.tools?.placeAt(coords)) insertBlock('', id, made.tools)
           }),
         )
+      for (const plugin of noteEditorPlugins) crepe.editor.use(plugin)
       if (host)
         crepe.editor
           .use(
@@ -411,10 +439,14 @@ export function MarkdownBlocks({
     if (toolsFor && tools && editable) return registerNoteTools(toolsFor, tools)
   }, [toolsFor, tools, editable])
   const [suggest] = useState(createWikiSuggestStore)
+  const [refs] = useState(createBlockRefsStore)
+  const queryClient = useQueryClient()
   const links = useMemo(
     () => ({ documentId, api: theoremLinkApi }),
     [documentId],
   )
+  // Blocks other notes link to show how many do.
+  useBlockRefs(refs, documentId, links.api)
   const insertRef = useRef<(markdown: string) => void>(undefined)
   const flushRef = useRef<() => void>(() => undefined)
   const parseOf = useRef<(markdown: string) => ProseNode>(undefined)
@@ -450,6 +482,8 @@ export function MarkdownBlocks({
       host={host}
       onParserReady={(parse) => (parseOf.current = parse)}
       suggest={suggest}
+      refs={refs}
+      queryClient={queryClient}
     />
   )
 
@@ -503,6 +537,7 @@ export function MarkdownBlocks({
               crepe
             )}
             <LinkSuggest store={suggest} />
+            <BlockRefsList store={refs} />
           </ProsemirrorAdapterProvider>
         </MilkdownProvider>
       </NoteLinksContext>
@@ -540,6 +575,14 @@ export function NoteEditor({
   margin?: { shown: boolean }
 }) {
   const queryClient = useQueryClient()
+  // A note written before blocks has its blocks made when it is first opened.
+  const opened = useRef(note)
+  useEffect(() => {
+    opened.current = note
+  })
+  useEffect(() => {
+    void convertOnOpen(queryClient, opened.current).catch(() => undefined)
+  }, [queryClient, note.documentId])
   return (
     <MarkdownBlocks
       markdown={note.markdown}

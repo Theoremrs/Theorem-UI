@@ -2,6 +2,7 @@
 import { Frame } from 'lucide-react'
 import { useMemo } from 'react'
 import { Icon } from '@/components/icons'
+import { cardTarget, cardTitle } from '@/components/notes/blocks/card-target'
 import { useNoteView } from '@/components/notes/note-view'
 import type { Theorem } from '@/lib/theorem/client'
 import { useNote } from '@/lib/theorem/notes'
@@ -16,10 +17,11 @@ import { useCanvasView } from './canvas-view'
 const open = (documentId: string) => useNoteView.getState().open(documentId)
 
 function NoteRow({ placement }: { placement: NotePlacement }) {
-  const documentId = placement.object.id
+  const { documentId, slice } = cardTarget(placement.object.id)
   const note = useNote(documentId)
   const title =
-    note.data?.title ?? (note.isError ? 'Unavailable note' : 'Loading…')
+    cardTitle(note.data?.title, slice) ??
+    (note.isError ? 'Unavailable note' : 'Loading…')
 
   return (
     <li className="group relative flex h-7 items-center gap-1 rounded-md ps-2 pe-1 text-sm transition-colors duration-100 has-focus-visible:bg-hover hover:bg-hover">

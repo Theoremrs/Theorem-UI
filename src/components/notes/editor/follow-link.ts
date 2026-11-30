@@ -7,6 +7,7 @@ import type {
   LinkCandidate,
   LinkResolution,
 } from '@/lib/theorem/notes-index/resolve'
+import { useAnchors } from '../commands/anchors'
 import type { LinkApi } from './link-api'
 
 export type Followed =
@@ -45,11 +46,14 @@ export async function followLink(
   source: string | undefined,
   value: string,
 ): Promise<Followed> {
-  const { target } = parseWikiTarget(value)
+  const { target, heading, block } = parseWikiTarget(value)
   const found = await lookUp(api, source, value)
   if (!found) return { kind: 'none' }
   const { resolution, documentId } = found
   if (documentId) {
+    // `[[Note#Heading]]` opens the note at that heading, `[[Note#^id]]` at that block.
+    const fragment = block ? `^${block}` : heading
+    if (fragment) useAnchors.getState().request(documentId, fragment)
     api.open(documentId)
     return { kind: 'opened', documentId }
   }

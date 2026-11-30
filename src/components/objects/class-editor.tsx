@@ -60,6 +60,8 @@ type Draft = {
   layout: NonNullable<NotesExtension['layout']>
   pageLayout: PageLayout
   coverFit: CoverFit
+  /** How a new link to one of its objects shows. */
+  linkView: NonNullable<NotesExtension['linkView']>
   enforcement: ObjectType['enforcement']
   /** Every property, in order; one left out is removed. */
   fields: FieldSpec[]
@@ -95,6 +97,7 @@ const draftOf = (type: ObjectType | undefined): Draft => {
     layout: ext.layout ?? 'prose',
     pageLayout: ext.pageLayout ?? 'standard',
     coverFit: ext.coverFit ?? 'fill',
+    linkView: ext.linkView ?? 'card',
     // A new class holds its objects to its fields from the start, for every
     // caller; a person can loosen it.
     enforcement: type?.enforcement ?? 'reject',
@@ -197,6 +200,7 @@ function inputOf(
         pageLayout:
           draft.pageLayout === 'standard' ? undefined : draft.pageLayout,
         coverFit: draft.coverFit === 'fill' ? undefined : draft.coverFit,
+        linkView: draft.linkView === 'card' ? undefined : draft.linkView,
         cardFields: draft.cardFields,
         board: draft.board,
         hideEmpty: draft.hideEmpty || undefined,
@@ -678,6 +682,19 @@ export function ClassEditor({
                   options={[
                     { value: 'show', label: 'Show' },
                     { value: 'hide', label: 'Hide when empty' },
+                  ]}
+                />
+              </Labeled>
+              <Labeled label="Links to its objects">
+                <Segmented
+                  label="Links to its objects"
+                  value={draft.linkView}
+                  onChange={(linkView) => set({ linkView })}
+                  options={[
+                    { value: 'inline', label: 'Inline' },
+                    { value: 'card', label: 'Card' },
+                    { value: 'wide', label: 'Wide card' },
+                    { value: 'embed', label: 'Embed' },
                   ]}
                 />
               </Labeled>

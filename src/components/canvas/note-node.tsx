@@ -9,6 +9,9 @@ import { useMemo } from 'react'
 import { MermaidDiagram } from '@/components/assistant-ui/elements/mermaid-diagram'
 import { Icon } from '@/components/icons'
 import { EmbedBlock, NoteImage } from '@/components/notes/kinds/embed-block'
+import { cardTarget, cardTitle } from '@/components/notes/blocks/card-target'
+import { Transclusion, useSliceBlocks } from '@/components/notes/blocks/transclusion'
+import { useAnchors } from '@/components/notes/commands/anchors'
 import { NoteEditor } from '@/components/notes/note-editor'
 import { NoteExcerpt } from '@/components/notes/note-excerpt'
 import {
@@ -18,6 +21,7 @@ import {
 } from '@/components/notes/note-panel'
 import { useNoteView } from '@/components/notes/note-view'
 import { noteShape } from '@/lib/theorem/note-kinds'
+import { sliceMarkdown } from '@/lib/theorem/notes-index/blocks'
 import { useNote } from '@/lib/theorem/notes'
 import { cn } from '@/lib/utils'
 import { useCanvasView } from './canvas-view'
@@ -25,11 +29,29 @@ import { useComposer } from './composer-state'
 import { NODE_BOX, NodeChrome } from './node-chrome'
 import { EDIT_ZOOM } from './zoom'
 
+/** The note a card shows: `documentId`, or `documentId#Heading` and `documentId#^id` for part of it. */
 export type NoteNodeData = { documentId: string }
 export type NoteNode = Node<NoteNodeData, 'note'>
 
+/** A card of one heading's section or one block: the note's own text, drawn at rest. */
+function SliceExcerpt({
+  documentId,
+  slice,
+}: {
+  documentId: string
+  slice: NonNullable<ReturnType<typeof cardTarget>['slice']>
+}) {
+  const { blocks } = useSliceBlocks(documentId, slice)
+  return blocks.data ? (
+    <NoteExcerpt live markdown={sliceMarkdown(blocks.data)} className="p-3" />
+  ) : (
+    <Message>Loading…</Message>
+  )
+}
+
 export function NoteNodeView({ id, data, selected }: NodeProps<NoteNode>) {
-  const note = useNote(data.documentId)
+  const { documentId, slice } = cardTarget(data.documentId)
+  const note = useNote(documentId)
   const editing = useCanvasView((s) => s.editing === id)
   const openComposer = useComposer((s) => s.open)
   const zoomedOut = useStore((s) => s.transform[2] < EDIT_ZOOM)
@@ -42,6 +64,32 @@ export function NoteNodeView({ id, data, selected }: NodeProps<NoteNode>) {
   const body = () => {
     if (note.isPending) return <Message>Loading…</Message>
     if (note.isError || !shape) return <Message>This note is unavailable.</Message>
+    // Part of a note is the note's own text, edited where it is.
+    if (slice)
+      return editing ? (
+        <div
+          className={cn(
+            NODE_BOX,
+            'nodrag nowheel nopan nokey cursor-text overflow-y-auto',
+          )}
+        >
+          <Transclusion
+            documentId={documentId}
+            slice={slice}
+            header={false}
+            fallback={null}
+          />
+        </div>
+      ) : (
+        <div
+          className={cn(
+            NODE_BOX,
+            selected ? 'nowheel overflow-y-auto' : 'pointer-events-none',
+          )}
+        >
+          <SliceExcerpt documentId={documentId} slice={slice} />
+        </div>
+      )
     if (editing)
       return (
         // These classes hand pointer, wheel, pan and key gestures to the editor.
@@ -112,15 +160,21 @@ export function NoteNodeView({ id, data, selected }: NodeProps<NoteNode>) {
     <NodeChrome
       id={id}
       selected={selected}
-      title={shape?.title}
+      title={cardTitle(shape?.title, slice)}
       actions={
         <>
-          <NoteStatus documentId={data.documentId} />
+          <NoteStatus documentId={documentId} />
           <button
             type="button"
             aria-label="Open note"
             title="Open note"
-            onClick={() => useNoteView.getState().open(data.documentId)}
+            onClick={() => {
+              const fragment = slice?.block
+                ? `^${slice.block}`
+                : slice?.heading
+              if (fragment) useAnchors.getState().request(documentId, fragment)
+              useNoteView.getState().open(documentId)
+            }}
             className="nodrag rounded-sm p-0.5 text-ink-faint hover:bg-hover hover:text-ink"
           >
             <Icon.Expand className="size-3.5" />

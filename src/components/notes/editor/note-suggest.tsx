@@ -4,7 +4,8 @@
 // Files index, a day from natural language, a class to narrow to with
 // `@Person/`, and the vault's tags. Choosing writes the same link node `[[`
 // writes, or a tag node.
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import type { QueryClient } from '@tanstack/react-query'
 import { useDeferredValue, useMemo } from 'react'
 import type { Trigger } from 'prosemirror-autocomplete'
 import { useStore } from 'zustand'
@@ -12,15 +13,18 @@ import {
   SuggestList,
   WIKILINK_TRIGGERS,
   insertLink,
+  parseQuery,
 } from '@/components/handlers/markdown/wiki-suggest'
 import type {
   Query,
   WikiSuggestStore,
   WikiSuggestion,
 } from '@/components/handlers/markdown/wiki-suggest'
+import { notesExtension } from '@/lib/objects/classes'
 import type { ObjectClass } from '@/lib/objects/classes'
 import type { ObjectEntry } from '@/lib/objects/library'
 import { useClassRegistry } from '@/lib/objects/register'
+import { fetchNote, noteKey } from '@/lib/theorem/notes'
 import { useEveryObject } from '@/lib/objects/scoped'
 import {
   dayTitle,
@@ -31,21 +35,33 @@ import type {
   LinkTarget,
   NoteSettings,
 } from '@/lib/theorem/notes-index/resolve'
+import type { BlockHit, OutlineEntry } from '@/lib/theorem/notes-index/blocks'
+import { linkQuery } from '../blocks/link-query'
+import type { LinkQuery } from '../blocks/link-query'
+import { classLinkView, insertLinkAs } from '../blocks/link-view'
+import { lookUp } from './follow-link'
 import { useNoteLinks } from './link-api'
 import type { LinkApi } from './link-api'
 import { noteTagNode } from './note-syntax'
 
-/** `[[` as Vault has it, `@` after a space or the line's start, `#` once a letter follows it. */
+/** `[[` as Vault has it, `((` for a block, `@` after a space or the line's start, `#` once a letter follows it. */
 export const NOTE_TRIGGERS: Array<Trigger> = [
   ...WIKILINK_TRIGGERS,
+  { name: 'block', trigger: '((' },
   { name: 'mention', trigger: '@' },
   { name: 'tag', trigger: /(?:^|[^\p{L}\p{N}_/#&])(#[\p{L}_])$/u },
 ]
 
-export type SuggestMode = 'link' | 'mention' | 'tag'
+export type SuggestMode = 'link' | 'mention' | 'tag' | 'block'
 
 export const modeOf = (trigger: string): SuggestMode =>
-  trigger.startsWith('@') ? 'mention' : trigger.startsWith('#') ? 'tag' : 'link'
+  trigger.startsWith('@')
+    ? 'mention'
+    : trigger.startsWith('#')
+      ? 'tag'
+      : trigger.startsWith('((')
+        ? 'block'
+        : 'link'
 
 /** What was typed, without the trigger. A tag's trigger carries its first letter. */
 export const typedText = (query: Pick<Query, 'trigger' | 'text'>) =>
@@ -77,7 +93,99 @@ type Inputs = {
   narrowed?: { cls: ObjectClass; rest: string }
   now?: Date
   timeZone?: string
-  api: Pick<LinkApi, 'createObject'>
+  /** What `[[Note#`, `[[##`, `[[^^` and `((` found. */
+  fragments?: Fragments
+  queryClient?: QueryClient
+  api: Pick<LinkApi, 'createObject'> &
+    Partial<Pick<LinkApi, 'referenceBlock' | 'documentIdOf'>>
+}
+
+/** The headings and blocks one typed text asks for. */
+export type Fragments = {
+  query: LinkQuery
+  /** The note `[[Note#` is in: its document and what it holds. */
+  outline?: { documentId?: string; entries: OutlineEntry[] }
+  /** Headings or blocks found anywhere. */
+  found?: BlockHit[]
+}
+
+const clip = (text: string) =>
+  text.length > 72 ? `${text.slice(0, 71).trimEnd()}…` : text
+
+/**
+ * The headings and blocks to offer. A heading is linked by its text, a block
+ * by the id it is given when it is chosen: choosing writes `^id` into the
+ * block, then the link.
+ */
+export function fragmentItems({
+  fragments,
+  queryClient,
+  api,
+}: Pick<Inputs, 'fragments' | 'queryClient'> & {
+  api: Pick<LinkApi, 'referenceBlock' | 'documentIdOf'>
+}): WikiSuggestion[] {
+  if (!fragments) return []
+  const { query, outline, found = [] } = fragments
+  const wants = query.search.toLowerCase()
+  const matches = (candidate: string) => candidate.toLowerCase().includes(wants)
+  const reference = (
+    documentId: string | undefined,
+    note: string,
+    entry: { id?: string; text: string },
+  ) =>
+    documentId
+      ? (at: Query) =>
+          void api
+            .referenceBlock(queryClient, documentId, entry)
+            .then((id) => insertLink(at, `${note}#^${id}`, null))
+      : undefined
+  switch (query.kind) {
+    case 'heading':
+      return (outline?.entries ?? [])
+        .filter((e) => e.level && matches(e.text))
+        .map((entry) => ({
+          key: `heading:${entry.blockId}`,
+          label: entry.text,
+          detail: `H${entry.level}`,
+          value: `${query.note}#${entry.text}`,
+        }))
+    case 'block':
+      return (outline?.entries ?? [])
+        .filter((e) => !e.level && e.text.trim() && matches(e.text))
+        .map((entry) => ({
+          key: `block:${entry.blockId}`,
+          label: clip(entry.text),
+          detail: `^${entry.blockId}`,
+          value: `${query.note}#^${entry.blockId}`,
+          run: reference(outline?.documentId, query.note, {
+            id: entry.blockId,
+            text: entry.text,
+          }),
+        }))
+    case 'all-headings':
+      return found.map((hit, index) => ({
+        key: `all-heading:${hit.path}:${hit.line}:${index}`,
+        label: hit.heading || clip(hit.text),
+        detail: hit.title,
+        value: `${hit.title}#${hit.heading || hit.text}`,
+      }))
+    default:
+      return found.map((hit, index) => ({
+        key: `all-block:${hit.path}:${hit.line}:${index}`,
+        label: clip(hit.text),
+        detail: hit.title,
+        value: `${hit.title}#^${hit.blockId ?? ''}`,
+        run: (at: Query) =>
+          void api
+            .documentIdOf({ path: hit.path, entryId: hit.entryId })
+            .then((documentId) =>
+              reference(documentId, hit.title, {
+                id: hit.blockId,
+                text: hit.text,
+              })?.(at),
+            ),
+      }))
+  }
 }
 
 function insertTag(query: Query, value: string) {
@@ -102,7 +210,19 @@ export function suggestionItems({
   now,
   timeZone,
   api,
+  fragments,
+  queryClient,
 }: Inputs): WikiSuggestion[] {
+  if (mode === 'block' || (fragments && fragments.query.kind !== 'note')) {
+    const { referenceBlock, documentIdOf } = api
+    return referenceBlock && documentIdOf
+      ? fragmentItems({
+          fragments,
+          queryClient,
+          api: { referenceBlock, documentIdOf },
+        })
+      : []
+  }
   if (mode === 'tag') {
     const typed = text.trim()
     const found = tags
@@ -190,9 +310,35 @@ export function suggestionItems({
   return out
 }
 
+/**
+ * Writes the note a person chose in the view its class starts its links in:
+ * a line when the class says so, or the class names none.
+ */
+async function startLink(
+  item: WikiSuggestion,
+  at: Query,
+  classes: readonly ObjectClass[],
+  queryClient: QueryClient,
+  api: LinkApi,
+  source: string | undefined,
+) {
+  const { alias } = parseQuery(at.text)
+  const found = await lookUp(api, source, item.value)
+  const documentId = found?.documentId
+  if (!documentId) return insertLink(at, item.value, alias)
+  const note = await queryClient.ensureQueryData({
+    queryKey: noteKey(documentId),
+    queryFn: () => fetchNote(documentId),
+  })
+  const view = classLinkView(classes, note.markdown) ?? 'inline'
+  if (view === 'inline') return insertLink(at, item.value, alias)
+  insertLinkAs(at, item.value, { documentId, title: note.title }, view)
+}
+
 /** The open `[[`, `@` or `#` list of one note's editor. */
 export function LinkSuggest({ store }: { store: WikiSuggestStore }) {
-  const { api } = useNoteLinks()
+  const { api, documentId: source } = useNoteLinks()
+  const queryClient = useQueryClient()
   const query = useStore(store, (s) => s.query)
   const mode = query ? modeOf(query.trigger) : undefined
   const text = useDeferredValue(query ? typedText(query) : '')
@@ -202,11 +348,62 @@ export function LinkSuggest({ store }: { store: WikiSuggestStore }) {
     [mode, registry, text],
   )
   const search = narrowed ? narrowed.rest : text.trim()
+  const asked = useMemo(
+    () => (mode === 'link' ? linkQuery(text) : undefined),
+    [mode, text],
+  )
+  const fragment = asked && asked.kind !== 'note' ? asked : undefined
+
+  // The headings and blocks of the note a `[[Note#` names, or of this one.
+  const outline = useQuery({
+    queryKey: ['theorem', 'note-suggest', 'outline', source, fragment],
+    queryFn: async () => {
+      if (fragment?.kind !== 'heading' && fragment?.kind !== 'block') return
+      const documentId = fragment.note
+        ? (await lookUp(api, source, fragment.note))?.documentId
+        : source
+      return {
+        documentId,
+        entries: documentId ? await api.outline(documentId) : [],
+      }
+    },
+    enabled: fragment?.kind === 'heading' || fragment?.kind === 'block',
+    staleTime: 10_000,
+  })
+  // Headings and blocks of every note: `[[##`, `[[^^` and `((`.
+  const everywhere = mode === 'block' ? 'block' : fragment?.kind
+  const found = useQuery({
+    queryKey: ['theorem', 'note-suggest', 'everywhere', everywhere, search],
+    queryFn: () =>
+      api.searchBlocks(
+        mode === 'block' ? text.trim() : (fragment?.search ?? ''),
+        everywhere === 'all-headings' ? 'heading' : 'block',
+      ),
+    enabled:
+      mode === 'block' ||
+      fragment?.kind === 'all-headings' ||
+      fragment?.kind === 'all-blocks',
+    staleTime: 10_000,
+  })
+  const fragments = useMemo<Fragments | undefined>(
+    () =>
+      mode === 'block'
+        ? {
+            query: { kind: 'all-blocks', search: text.trim() },
+            found: found.data,
+          }
+        : fragment && {
+            query: fragment,
+            outline: outline.data,
+            found: found.data,
+          },
+    [mode, text, fragment, outline.data, found.data],
+  )
 
   const hits = useQuery({
     queryKey: ['theorem', 'note-suggest', 'search', search],
     queryFn: () => api.search(search),
-    enabled: !!mode && mode !== 'tag' && !narrowed,
+    enabled: (mode === 'link' || mode === 'mention') && !narrowed && !fragment,
     staleTime: 10_000,
   })
   const objects = useEveryObject(
@@ -240,6 +437,8 @@ export function LinkSuggest({ store }: { store: WikiSuggestStore }) {
             settings: settings.data,
             narrowed,
             api,
+            fragments,
+            queryClient,
           })
         : [],
     [
@@ -251,20 +450,55 @@ export function LinkSuggest({ store }: { store: WikiSuggestStore }) {
       settings.data,
       narrowed,
       api,
+      fragments,
+      queryClient,
     ],
+  )
+  // A class can start its links as cards; only then is a chosen note looked up first.
+  const startsAsBlock = useMemo(
+    () =>
+      registry.workspace.some((c) => {
+        const view = notesExtension(c.type).linkView
+        return !!view && view !== 'inline'
+      }),
+    [registry],
+  )
+  const listed = useMemo(
+    () =>
+      mode === 'link' && !fragment && startsAsBlock
+        ? items.map((item): WikiSuggestion => ({
+            ...item,
+            run:
+              item.run ??
+              ((at) =>
+                void startLink(
+                  item,
+                  at,
+                  registry.workspace,
+                  queryClient,
+                  api,
+                  source,
+                )),
+          }))
+        : items,
+    [mode, fragment, startsAsBlock, items, registry, queryClient, api, source],
   )
   if (!query || !mode) return null
   return (
     <SuggestList
       store={store}
-      items={items}
+      items={listed}
       empty=""
       label={
         mode === 'tag'
           ? 'Tags'
           : mode === 'mention'
             ? 'Mention'
-            : 'Link to a note'
+            : mode === 'block'
+              ? 'Link to a block'
+              : fragment
+                ? 'Link to a heading or block'
+                : 'Link to a note'
       }
     />
   )
