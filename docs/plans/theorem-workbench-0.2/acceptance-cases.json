@@ -301,7 +301,8 @@
         "runtime_profile",
         "fixture",
         "observed_result"
-      ]
+      ],
+      "blocker": "Rataflow absent from Cargo/package manifests; graph domain owner lives in unattachable backend repo."
     },
     {
       "id": "SDK-010",
@@ -375,7 +376,8 @@
         "runtime_profile",
         "fixture",
         "observed_result"
-      ]
+      ],
+      "blocker": "Effect libraries not in repo; adding them would invent a second effect catalog."
     },
     {
       "id": "SDK-013",
@@ -614,7 +616,8 @@
         "runtime_profile",
         "fixture",
         "observed_result"
-      ]
+      ],
+      "blocker": "Compatible behavior host not present in repo."
     },
     {
       "id": "SDK-022",
@@ -713,7 +716,8 @@
         "runtime_profile",
         "fixture",
         "observed_result"
-      ]
+      ],
+      "blocker": "Needs host export owner; backend unavailable."
     },
     {
       "id": "SDK-026",
@@ -734,7 +738,8 @@
         "runtime_profile",
         "fixture",
         "observed_result"
-      ]
+      ],
+      "blocker": "Storage profiles live in backend."
     },
     {
       "id": "SDK-027",
@@ -807,7 +812,8 @@
         "runtime_profile",
         "fixture",
         "observed_result"
-      ]
+      ],
+      "blocker": "Application build owner absent."
     },
     {
       "id": "SDK-030",
@@ -828,7 +834,8 @@
         "runtime_profile",
         "fixture",
         "observed_result"
-      ]
+      ],
+      "blocker": "Measurements require browser/live host; can only add gate placeholders."
     },
     {
       "id": "SDK-031",
@@ -849,7 +856,8 @@
         "runtime_profile",
         "fixture",
         "observed_result"
-      ]
+      ],
+      "blocker": "No live host or browser terminal."
     },
     {
       "id": "SDK-032",
@@ -1055,7 +1063,8 @@
         "fixture",
         "observed_result"
       ],
-      "applicability": "Managed Nushell Code Mode profile F when advertised; not an M0a/M0b shell-release gate."
+      "applicability": "Managed Nushell Code Mode profile F when advertised; not an M0a/M0b shell-release gate.",
+      "blocker": "no_execution_context; schema theorem.nu-application/0 unregistered."
     },
     {
       "id": "SDK-040",
@@ -1077,7 +1086,8 @@
         "fixture",
         "observed_result"
       ],
-      "applicability": "Managed Nushell Code Mode profile F when advertised; not an M0a/M0b shell-release gate."
+      "applicability": "Managed Nushell Code Mode profile F when advertised; not an M0a/M0b shell-release gate.",
+      "blocker": "no_execution_context."
     },
     {
       "id": "SDK-041",
@@ -1099,7 +1109,8 @@
         "fixture",
         "observed_result"
       ],
-      "applicability": "Managed Nushell Code Mode profile F when advertised; not an M0a/M0b shell-release gate."
+      "applicability": "Managed Nushell Code Mode profile F when advertised; not an M0a/M0b shell-release gate.",
+      "blocker": "no_execution_context."
     },
     {
       "id": "SDK-042",
@@ -1121,7 +1132,8 @@
         "fixture",
         "observed_result"
       ],
-      "applicability": "Managed Nushell Code Mode profile F when advertised; not an M0a/M0b shell-release gate."
+      "applicability": "Managed Nushell Code Mode profile F when advertised; not an M0a/M0b shell-release gate.",
+      "blocker": "no_execution_context."
     },
     {
       "id": "SDK-043",
@@ -2952,7 +2964,8 @@
         "runtime_profile",
         "fixture",
         "observed_result"
-      ]
+      ],
+      "blocker": "The procedural engine's result schema (parameter evidence, confidence, prior contributions, conflicts, fidelity ladder) lives in the procedural-engine handoff/backend and is not in either repo here. Inventing the schema in the frontend would create a parallel provenance model, which the spec forbids (s2)."
     },
     {
       "id": "SIM-020",
@@ -3501,7 +3514,8 @@
         "runtime_profile",
         "fixture",
         "observed_result"
-      ]
+      ],
+      "blocker": "Needs the SDK interaction/arbitration policy and an owner that fences writes by controlled branch; neither exists in this repo (grep finds no input-arbitration module) and a Studio-local fence would be a second policy. A pure fence model can be added only after the SDK policy is available."
     },
     {
       "id": "SIM-041",
