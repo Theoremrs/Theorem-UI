@@ -66,8 +66,10 @@ const list = async () => {
 }
 
 async function withPage(story, run, { reducedMotion = 'reduce', deviceScaleFactor = 1 } = {}) {
-  // Firefox is the stock one installed here, over WebDriver BiDi, as scripts/e2e/lib.mjs launches it.
-  const browser = await ENGINE.launch(ENGINE === firefox ? { channel: 'moz-firefox' } : {})
+  // Local Firefox uses the installed browser. CI installs the lockfile's Playwright build.
+  const browser = await ENGINE.launch(
+    ENGINE === firefox && !process.env.CI ? { channel: 'moz-firefox' } : {},
+  )
   engineVersion = browser.version()
   try {
     const context = await browser.newContext({

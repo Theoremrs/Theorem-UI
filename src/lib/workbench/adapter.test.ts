@@ -139,6 +139,13 @@ const SAMPLES: { [TKind in EffectKind]: PayloadOf<TKind> } = {
     inputId: 'ib',
     claim: { attachment: 'a', epoch: 1 },
   },
+  terminalAgentControl: { action: { kind: 'claim' }, epoch: 1 },
+  terminalAgentInput: {
+    bytes: 'test\r',
+    inputId: 'agent-input',
+    controlId: 'fence',
+    epoch: 1,
+  },
   terminalAbandonOpen: { open: 0 },
   terminalAdmit: { session: 'hc-9' },
   terminalResize: {
@@ -256,7 +263,9 @@ const TERMINAL = { type: 'terminal', workspace: 'w1', session: 't1' } as const
 function effectOf(
   id: number,
   kind: EffectKind,
-  extra: Partial<Pick<Effect, 'resource' | 'revision' | 'generation'>> = {},
+  extra: Partial<
+    Pick<Effect, 'resource' | 'revision' | 'generation' | 'actor'>
+  > = {},
 ): Effect {
   const payload = SAMPLES[kind]
   return {
@@ -372,7 +381,9 @@ async function setup(
     'threads',
   ],
   fileOverrides: Record<string, unknown> = {},
-  terminalList: Partial<Pick<TerminalHost, 'canList' | 'list'>> & {
+  terminalList: Partial<
+    Pick<TerminalHost, 'canList' | 'list' | 'agentOperation'>
+  > & {
     herdr?: boolean | Record<string, unknown>
   } = {},
 ) {
@@ -531,7 +542,11 @@ describe('routing', () => {
     // Abandoning an open unbinds the terminal, so it has its own tests among the terminals.
     // An admission needs the terminal host's own call, so it has its own tests among the terminals.
     const kinds = KINDS.filter(
-      (kind) => kind !== 'terminalAbandonOpen' && kind !== 'terminalAdmit',
+      (kind) =>
+        kind !== 'terminalAbandonOpen' &&
+        kind !== 'terminalAdmit' &&
+        kind !== 'terminalAgentControl' &&
+        kind !== 'terminalAgentInput',
     )
     await performAll(t, kinds, (kind, index) =>
       effectOf(
@@ -554,6 +569,58 @@ describe('routing', () => {
         calls: 1,
       })
     }
+  })
+
+  test('agent input and control reach the host under the bound terminal and run', async () => {
+    const operations: [string, Record<string, unknown>][] = []
+    const t = await setup(
+      {},
+      undefined,
+      {},
+      {
+        async agentOperation(op, body, requestId) {
+          operations.push([op, body])
+          return {
+            outcome: 'accepted',
+            workspaceId: 'w1',
+            requestId,
+            value:
+              op === 'terminal.control'
+                ? { control_id: 'fence' }
+                : { accepted: true },
+          }
+        },
+      },
+    )
+    t.adapter.perform(effectOf(1, 'terminalOpen'))
+    await t.settle()
+    const actor = { type: 'agent' as const, runId: 'run-exact' }
+    t.adapter.perform(effectOf(2, 'terminalAgentControl', { actor }))
+    await t.settle()
+    t.adapter.perform(effectOf(3, 'terminalAgentInput', { actor }))
+    await t.settle()
+    expect(operations).toEqual([
+      [
+        'terminal.control',
+        { action: 'claim', session: 't1', epoch: 1, run_id: 'run-exact' },
+      ],
+      [
+        'terminal.input',
+        {
+          kind: 'agent',
+          session: 't1',
+          epoch: 1,
+          bytes: 'test\r',
+          run_id: 'run-exact',
+          input_id: 'agent-input',
+          control_id: 'fence',
+        },
+      ],
+    ])
+    expect(t.completions().find((c) => c.effect === 2)?.payload).toEqual({
+      type: 'terminalAgentGrant',
+      controlId: 'fence',
+    })
   })
 
   test('a document keep goes to the documents owner with its kept edits, and only there', async () => {
@@ -3040,9 +3107,23 @@ describe('telling the agent its terminal stopped working', () => {
 
   test('sending to a human-started session already working tells the run when it finishes', async () => {
     const told: SessionNotice[] = []
-    const t = await setup({
-      sessions: createSessionWatch((notice) => told.push(notice)),
-    })
+    const t = await setup(
+      {
+        sessions: createSessionWatch((notice) => told.push(notice)),
+      },
+      undefined,
+      {},
+      {
+        async agentOperation(_op, _body, requestId) {
+          return {
+            outcome: 'accepted',
+            workspaceId: 'w1',
+            requestId,
+            value: { accepted: true },
+          }
+        },
+      },
+    )
     t.adapter.perform(effectOf(909, 'terminalAttach'))
     await t.settle()
     t.port.state.profile = { id: 'Claude Code (Herdr)', backend: 'native' }
@@ -3051,7 +3132,7 @@ describe('telling the agent its terminal stopped working', () => {
       status: { state: 'working' },
     }
     t.adapter.perform({
-      ...effectOf(910, 'terminalInput'),
+      ...effectOf(910, 'terminalAgentInput'),
       actor: agent,
     })
     await t.settle()

@@ -64,7 +64,12 @@ pub enum Page {
 pub enum NameFor {
     Save,
     Rename(String),
+    /// A name for the focused panel's tab; blank gives it back its own title.
+    Tab,
 }
+
+/// The longest name a tab takes.
+pub const TAB_NAME_CHARS: usize = 40;
 
 /// What the Layouts page asks the root to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -111,6 +116,8 @@ pub enum PickerMsg {
     SaveAs,
     /// Ask for a new name for the highlighted saved arrangement.
     RenameSelected,
+    /// Ask for a name for the focused panel's tab, starting from what it shows.
+    NameTab(String),
     /// Ask once, then delete the highlighted saved arrangement.
     DeleteSelected,
     /// Pin the selected More tools entry to the main rows, or unpin it.
@@ -143,6 +150,9 @@ pub enum PickerOutcome {
     /// A presentation row was chosen. The picker has closed; the root swaps
     /// the panel the chooser was opened for.
     Presentation(PanelKind),
+    /// The tab name entry was confirmed. The picker has closed; blank means
+    /// the tab goes back to its own title.
+    TabName(String),
 }
 
 #[derive(Clone, Debug)]
@@ -381,6 +391,10 @@ impl Picker {
     /// entry row; `None` when it can.
     fn name_problem(&self, name: &str) -> Option<String> {
         let name = name.trim();
+        if self.naming == Some(NameFor::Tab) {
+            return (name.chars().count() > TAB_NAME_CHARS)
+                .then(|| format!("A tab name is at most {TAB_NAME_CHARS} characters."));
+        }
         if name.is_empty() {
             return Some("A name is needed.".into());
         }
@@ -423,6 +437,7 @@ impl Picker {
             filter: self.filter.clone(),
             more: self.page != Page::Main,
             heading: match self.page {
+                Page::Name if self.naming == Some(NameFor::Tab) => None,
                 Page::Layouts | Page::Name => Some(HEADING_LAYOUTS.to_owned()),
                 Page::Presentations => Some(HEADING_PRESENTATIONS.to_owned()),
                 Page::Main | Page::More => None,
@@ -430,6 +445,7 @@ impl Picker {
             entry: self.naming.as_ref().map(|n| match n {
                 NameFor::Save => "Save layout as".to_owned(),
                 NameFor::Rename(from) => visible(&format!("Rename \"{from}\" to")),
+                NameFor::Tab => "Name this tab (empty: its own title)".to_owned(),
             }),
             reason: self.reason.as_deref().map(visible),
             pin_shortcut: self.pin_shortcut.clone(),
@@ -623,6 +639,10 @@ impl Picker {
                 self.reason = None;
                 PickerOutcome::Nothing
             }
+            PickerMsg::NameTab(shown) if self.open => {
+                self.start_name(NameFor::Tab, shown);
+                PickerOutcome::Nothing
+            }
             PickerMsg::SaveAs if self.open => {
                 self.start_name(NameFor::Save, String::new());
                 PickerOutcome::Nothing
@@ -668,6 +688,10 @@ impl Picker {
                 }
                 let name = self.filter.trim().to_owned();
                 match self.naming.take() {
+                    Some(NameFor::Tab) => {
+                        self.reset();
+                        PickerOutcome::TabName(name)
+                    }
                     Some(NameFor::Rename(from)) => {
                         self.page = Page::Layouts;
                         self.filter.clear();
@@ -753,6 +777,7 @@ impl Picker {
             | PickerMsg::Layouts
             | PickerMsg::Presentations
             | PickerMsg::SaveAs
+            | PickerMsg::NameTab(_)
             | PickerMsg::RenameSelected
             | PickerMsg::DeleteSelected
             | PickerMsg::TogglePin

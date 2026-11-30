@@ -37,6 +37,7 @@ export function runInputReceipt(event: { payload: Record<string, unknown>; idemp
 export type PendingRunInput = {
   id: string
   text: string
+  recipient?: string | null
   runId?: string
   inputId?: string
   state: 'waiting' | 'sending' | 'queued' | 'next' | 'failed'
@@ -60,6 +61,7 @@ type RunInputSnapshot = {
 }
 
 export type RunInputHost = {
+  recipient?: () => string | null
   snapshot: () => RunInputSnapshot
   refresh: () => Promise<{
     active: boolean
@@ -122,6 +124,7 @@ function restoreItems(saved: string): PendingRunInput[] {
     return [{
       id: id ?? crypto.randomUUID(),
       text: row.text,
+      ...(typeof row.recipient === 'string' || row.recipient === null ? { recipient: row.recipient } : {}),
       ...(runId ? { runId } : {}),
       ...(typeof row.inputId === 'string' ? { inputId: row.inputId } : {}),
       state: !missingIdentity && validState ? row.state as PendingRunInput['state'] : 'failed',
@@ -157,6 +160,9 @@ export function createRunInputQueue(host: RunInputHost) {
   let refreshing = false
   let disposed = false
   const inFlight = new Set<string>()
+  const matchesRecipient = (item: PendingRunInput) =>
+    !host.recipient || (item.recipient ?? null) === host.recipient()
+  const recipientChanged = 'Choose the original recipient before retrying this message.'
   const attemptId = host.attemptId ?? crypto.randomUUID()
   const activeId = () => {
     const threadId = host.snapshot().threadId
@@ -343,7 +349,7 @@ export function createRunInputQueue(host: RunInputHost) {
       if (snapshot.active) {
         if (snapshot.runId) {
           for (const item of items) {
-            if (item.state === 'waiting') void send(item, snapshot.runId)
+            if (item.state === 'waiting' && matchesRecipient(item)) void send(item, snapshot.runId)
           }
         }
         return
@@ -358,13 +364,17 @@ export function createRunInputQueue(host: RunInputHost) {
         reconcile(receipts)
       }
       if (disposed || host.snapshot().isRunning || host.snapshot().isLoading) return
-      const next = items.filter((item) => item.state === 'next' || item.state === 'waiting')
-      if (!next.length) return
+      const ready = items.filter((item) => item.state === 'next' || item.state === 'waiting')
+      const next = ready.filter(matchesRecipient)
+      const held = new Set(ready.filter((item) => !matchesRecipient(item)).map((item) => item.id))
+      if (!ready.length) return
       const ids = new Set(next.map((item) => item.id))
       // append owns normal history, context, send recovery and model settings.
       // Remove only after it accepts the local message into that same runtime.
-      host.append(next.map((item) => item.text).join('\n\n'))
-      publish(items.filter((item) => !ids.has(item.id)))
+      if (next.length) host.append(next.map((item) => item.text).join('\n\n'))
+      publish(items.filter((item) => !ids.has(item.id)).map((item) =>
+        held.has(item.id) ? { ...item, state: 'failed', retryAsTurn: true, error: recipientChanged } : item,
+      ))
     } catch {
       // A failed read cannot establish that it is safe to start a new turn.
     } finally {
@@ -379,7 +389,7 @@ export function createRunInputQueue(host: RunInputHost) {
     const snapshot = host.snapshot()
     reconcile(snapshot.inputs, true)
     for (const item of items) {
-      if (item.state === 'waiting' && snapshot.runId) void send(item, snapshot.runId)
+      if (item.state === 'waiting' && snapshot.runId && matchesRecipient(item)) void send(item, snapshot.runId)
     }
     if (items.some((item) => item.state === 'next' || item.state === 'queued' || item.state === 'waiting'))
       void refresh()
@@ -417,7 +427,11 @@ export function createRunInputQueue(host: RunInputHost) {
         observe()
         return true
       }
-      publish([...items, { id: id ?? crypto.randomUUID(), text, state: 'waiting' }])
+      const recipient = host.recipient?.()
+      publish([...items, {
+        id: id ?? crypto.randomUUID(), text, state: 'waiting',
+        ...(recipient !== undefined ? { recipient } : {}),
+      }])
       observe()
       return true
     },
@@ -425,6 +439,10 @@ export function createRunInputQueue(host: RunInputHost) {
       const item = items.find((candidate) => candidate.id === id)
       if (!item || item.state !== 'failed' || disposed) return
       if (item.retryAsTurn) {
+        if (!matchesRecipient(item)) {
+          update(id, { error: recipientChanged })
+          return
+        }
         const snapshot = host.snapshot()
         // A fresh chat has no thread for refresh to settle. append starts one.
         if (!snapshot.threadId && !durableId && !snapshot.isRunning && !snapshot.isLoading) {

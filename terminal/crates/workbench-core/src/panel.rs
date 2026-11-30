@@ -111,6 +111,12 @@ pub enum OpenTarget {
         session: String,
         backend: crate::effect::TerminalBackend,
     },
+    /// A side chat from its owner's list. A detached view names its stored thread.
+    SideChat {
+        project: String,
+        conversation: String,
+        reopen: Option<String>,
+    },
 }
 
 impl OpenTarget {
@@ -164,13 +170,21 @@ impl OpenTarget {
                 workspace: workspace.clone(),
                 session: session.clone(),
             },
+            Self::SideChat {
+                project,
+                conversation,
+                ..
+            } => ResourceRef::Conversation {
+                project: project.clone(),
+                thread: conversation.clone(),
+            },
         }
     }
 
     /// Where the target opens when it is not the kind's own place: a terminal
     /// session is read beside the conversation, not in the tools group.
     pub fn main_region(&self) -> bool {
-        matches!(self, Self::Terminal { .. })
+        matches!(self, Self::Terminal { .. } | Self::SideChat { .. })
     }
 
     /// The panel kind named when nothing serves the target: the placeholder
@@ -185,6 +199,7 @@ impl OpenTarget {
             Self::Commit { .. } => "diff",
             Self::Delegation { .. } => "delegation",
             Self::Terminal { .. } => "shell",
+            Self::SideChat { .. } => "side-chat",
         }
     }
 
@@ -228,6 +243,13 @@ impl OpenTarget {
             } => serde_json::json!({
                 "runId": run_id, "delegationId": delegation_id, "path": path
             }),
+            Self::SideChat {
+                project,
+                conversation,
+                reopen,
+            } => serde_json::json!({
+                "project": project, "conversation": conversation, "reopen": reopen
+            }),
             Self::Terminal {
                 workspace,
                 session,
@@ -264,6 +286,7 @@ impl OpenTarget {
             Self::Untitled { .. } => "Untitled".to_owned(),
             Self::Delegation { path, .. } => last_part(path),
             Self::Terminal { session, .. } => session.clone(),
+            Self::SideChat { .. } => "Side chat".into(),
         }
     }
 
@@ -283,6 +306,7 @@ impl OpenTarget {
                 format!("the changes a delegation made to \"{path}\"")
             }
             Self::Terminal { session, .. } => format!("the terminal \"{session}\""),
+            Self::SideChat { .. } => "the side chat".into(),
         }
     }
 }
@@ -715,6 +739,9 @@ pub struct ViewCtx<'a> {
     pub workspace: &'a WorkspaceIdentity,
     /// This panel owns the keyboard and the window has focus.
     pub focused: bool,
+    /// The panel being drawn, where the root knows it: a host that keeps
+    /// something per pane (its appearance) reads it by this.
+    pub panel: Option<&'a PanelInstanceId>,
     /// Present while the tool picker is open.
     pub picker: Option<&'a PickerView>,
     /// What the host offers now: the root's own set, never a copy. A context
@@ -744,6 +771,7 @@ impl<'a> ViewCtx<'a> {
             theme,
             workspace,
             focused: false,
+            panel: None,
             picker: None,
             capabilities: &NO_CAPABILITIES,
         }
@@ -823,4 +851,8 @@ pub trait Panel {
     /// when a `Destroy` action is running; without it the root refuses any
     /// effect that a `Destroy` action emits.
     fn teardown(&mut self, _cx: &mut Ctx, _destroy: bool) {}
+
+    /// The last panel in this workbench showing the resource is closing.
+    /// Shared observations can detach here without taking work away from a remaining view.
+    fn close_last_view(&mut self, _cx: &mut Ctx) {}
 }

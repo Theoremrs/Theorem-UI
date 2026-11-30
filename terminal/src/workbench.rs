@@ -25,7 +25,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use theorem_workbench_core::{
     ActionId, Actor, ArrangementMsg, Button, Capability, Caret, CaretPhase, CaretShape,
-    Composition, Effect, Inbound, Model, Msg, PanelFactories, PlacedIcon, Pointer, PointerKind,
+    Composition, DockMsg, Effect, Inbound, Model, Msg, PanelFactories, PlacedIcon, Pointer, PointerKind,
     RestoreError, Theme,
     agent::{AgentOutcome, action_msg, agent_outcome, agent_request},
     builtin,
@@ -44,7 +44,21 @@ use crate::{
     cabinet_panel::CabinetLink,
     now, palette, run_frames,
     theo::{self, Directory},
+    with_palette,
 };
+
+thread_local! {
+    /// The palettes of the panes restyled on their own, by panel, while a
+    /// workbench draws a frame; empty between frames, so another mount's panes
+    /// never read them.
+    static FRAME_PANES: RefCell<std::collections::HashMap<String, Palette>> =
+        RefCell::new(Default::default());
+}
+
+/// The palette `panel` was restyled in, while its workbench draws, where it has one.
+pub(crate) fn pane_palette(panel: &str) -> Option<Palette> {
+    FRAME_PANES.with(|panes| panes.borrow().get(panel).copied())
+}
 
 /// Where other crates' panels are registered as they land. The picker's panel
 /// and the placeholder for a kind this build cannot serve belong to the core
@@ -129,10 +143,19 @@ fn process_styles() -> theorem_workbench_process::ProcessStyles {
     })
 }
 
-/// The sixteen ANSI colours from the palette's roles: black the deep surface, red the error
-/// colour and so on, the bright eight repeating them with muted for bright black.
+/// The sixteen ANSI colours: each one the person set (the page sends them), the rest from the
+/// palette's roles: black the
+/// deep surface, red the error colour and so on, white the text. The bright eight are distinct
+/// colours of the same hues, each carried a third of the way toward the bright text, with muted
+/// for bright black and the bright text for bright white, so a program that tells a bright colour
+/// from its normal one keeps the difference (SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0 §5.2).
 pub(crate) fn ansi_of(p: &Palette) -> [Color; 16] {
-    [
+    let derived = derived_ansi(p);
+    std::array::from_fn(|i| p.ansi[i].unwrap_or(derived[i]))
+}
+
+fn derived_ansi(p: &Palette) -> [Color; 16] {
+    let normal = [
         p.deep,
         p.error,
         p.success,
@@ -141,15 +164,41 @@ pub(crate) fn ansi_of(p: &Palette) -> [Color; 16] {
         p.syntax_keyword,
         p.accent,
         p.ink,
+    ];
+    let lift = |c: Color| mix(c, p.bright, BRIGHT_LIFT);
+    [
+        normal[0],
+        normal[1],
+        normal[2],
+        normal[3],
+        normal[4],
+        normal[5],
+        normal[6],
+        normal[7],
         p.muted,
-        p.error,
-        p.success,
-        p.warning,
-        p.link,
-        p.syntax_keyword,
-        p.accent,
+        lift(normal[1]),
+        lift(normal[2]),
+        lift(normal[3]),
+        lift(normal[4]),
+        lift(normal[5]),
+        lift(normal[6]),
         p.bright,
     ]
+}
+
+/// How far a bright ANSI colour is carried from its normal one toward the bright text.
+const BRIGHT_LIFT: f32 = 1.0 / 3.0;
+
+/// `from` carried `t` of the way to `to`, channel by channel; a colour that is not RGB stays.
+fn mix(from: Color, to: Color, t: f32) -> Color {
+    match (from, to) {
+        (Color::Rgb(r, g, b), Color::Rgb(r2, g2, b2)) => {
+            let at =
+                |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * t).round() as u8;
+            Color::Rgb(at(r, r2), at(g, g2), at(b, b2))
+        }
+        _ => from,
+    }
 }
 
 /// Different on every page load, so input ids and attachment names never repeat
@@ -598,9 +647,69 @@ struct Core {
     cabinet: CabinetLink,
     /// When the person last typed, so a blinking caret holds solid a beat after each key.
     typed_at: f64,
+    /// The layout geometry last handed to the page and its epoch, so a page
+    /// layer polling each frame is told only when the panes moved.
+    geometry: (u64, String),
+    /// Which cells of the last frame hold something to read, kept only while a
+    /// presence layer asks (`set_presence`): the layer prefers empty cells.
+    occupancy: Option<Occupancy>,
+    /// The workspace's palette where the page resolved one of its own over the
+    /// application's (SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0 §5.4).
+    workspace_palette: Option<Palette>,
+    /// A pane's palette where it has one of its own, by panel: its theme is in
+    /// the model; the palette is kept for its caret's colour.
+    pane_palettes: std::collections::HashMap<String, Palette>,
+    /// How the person wants the caret drawn.
+    cursor: CursorLook,
+}
+
+/// The non-blank cells of one drawn frame, row by row.
+#[derive(Default)]
+struct Occupancy {
+    area: ratatui::layout::Rect,
+    cells: Vec<bool>,
+}
+
+impl Occupancy {
+    fn record(&mut self, buf: &ratatui::buffer::Buffer) {
+        self.area = buf.area;
+        self.cells.clear();
+        self.cells
+            .extend(buf.content.iter().map(|cell| !cell.symbol().trim().is_empty()));
+    }
+
+    /// How many cells of `rect` held something in the last frame.
+    fn count(&self, rect: ratatui::layout::Rect) -> u32 {
+        let rect = rect.intersection(self.area);
+        let width = usize::from(self.area.width);
+        let mut n = 0;
+        for y in rect.top()..rect.bottom() {
+            let row = usize::from(y - self.area.y) * width;
+            for x in rect.left()..rect.right() {
+                n += u32::from(self.cells.get(row + usize::from(x - self.area.x)) == Some(&true));
+            }
+        }
+        n
+    }
 }
 
 impl Core {
+    /// The workspace's palette: its own where the page resolved one, else the page's.
+    fn workspace_palette(&self) -> Palette {
+        self.workspace_palette.unwrap_or_else(palette)
+    }
+
+    /// The palette the caret is drawn in: its pane's where that has one.
+    fn caret_palette(&self) -> Palette {
+        self.model
+            .focus()
+            .panel
+            .as_ref()
+            .and_then(|p| self.pane_palettes.get(p.as_str()))
+            .copied()
+            .unwrap_or_else(|| self.workspace_palette())
+    }
+
     /// The key table for this platform from the person's overrides (JSON, the
     /// core's own `Overrides`), handed to the model; the picker's shortcut
     /// hints are drawn from it. The issues are bindings the table refused.
@@ -652,6 +761,11 @@ impl Core {
             conversations,
             cabinet,
             typed_at: 0.0,
+            geometry: (0, String::new()),
+            occupancy: None,
+            workspace_palette: None,
+            pane_palettes: Default::default(),
+            cursor: CursorLook::default(),
         }
     }
 
@@ -824,6 +938,8 @@ impl Core {
         let threads = !self.threads_opened && has(self, "threads");
         let changes = !self.changes_opened && has(self, "scm");
         let files = !self.files_opened && has(self, "files");
+        let opening_defaults = !self.theo_opened || threads || changes || files;
+        let selected = opening_defaults.then(|| self.model.focus().panel).flatten();
         if !self.theo_opened {
             self.theo_opened = true;
             effects.extend(self.focus("theo.focus"));
@@ -854,7 +970,12 @@ impl Core {
                 // Real tools stand where the picker waited.
                 self.model.dismiss_resting_picker();
             }
-            // The conversation keeps the focus: it is the principal panel.
+        }
+        // An explicit reveal can select a pane before the first draw. Opening
+        // default tabs or adding tools after host admission keeps that selection.
+        if let Some(panel) = selected {
+            effects.extend(self.update(Msg::Dock(DockMsg::FocusPanel(panel))));
+        } else if threads || changes || files {
             effects.extend(self.focus("theo.focus"));
         }
         effects.extend(self.update(Msg::Tick));
@@ -884,7 +1005,22 @@ impl Core {
     /// the icons it collected are kept for the page's image layer.
     fn draw(&mut self, frame: &mut Frame) {
         let area = frame.area();
-        self.icons = view(&self.model, area, frame.buffer_mut(), &self.theme);
+        self.draw_into(area, frame.buffer_mut());
+    }
+
+    /// Draws the frame into `buf`.
+    fn draw_into(&mut self, area: Rect, buf: &mut ratatui::buffer::Buffer) {
+        // What the panels draw from the palette themselves (Theo's transcript,
+        // its canvas and call blocks) takes the workspace's, and a restyled
+        // pane's its own, as the theme the core draws the rest in does.
+        FRAME_PANES.with(|panes| panes.borrow_mut().clone_from(&self.pane_palettes));
+        self.icons = with_palette(self.workspace_palette(), || {
+            view(&self.model, area, buf, &self.theme)
+        });
+        FRAME_PANES.with(|panes| panes.borrow_mut().clear());
+        if let Some(occupancy) = &mut self.occupancy {
+            occupancy.record(buf);
+        }
     }
 
     /// The icons of the last frame as JSON (`PlacedIcon[]`).
@@ -924,6 +1060,36 @@ fn deliver(
     }
 }
 
+/// The caret shape a person chose, or the panel's own (`Panel`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum CursorShape {
+    #[default]
+    Panel,
+    Block,
+    Bar,
+    Underline,
+}
+
+/// How the person wants the caret drawn: its shape, and whether it may blink
+/// (`None` lets the panel decide; reduced motion is steady whatever this says).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct CursorLook {
+    pub(crate) shape: CursorShape,
+    pub(crate) blink: Option<bool>,
+}
+
+impl CursorLook {
+    fn parse(shape: &str, blink: Option<bool>) -> Self {
+        let shape = match shape {
+            "block" => CursorShape::Block,
+            "bar" => CursorShape::Bar,
+            "underline" => CursorShape::Underline,
+            _ => CursorShape::Panel,
+        };
+        Self { shape, blink }
+    }
+}
+
 /// How the page draws the model's caret: an absolutely positioned element over the grid (never a
 /// character or a cell style in it), blinking only when the panel asked and the person has not
 /// asked for reduced motion (the model answers that as `Steady`), and the hidden input field
@@ -934,6 +1100,7 @@ fn caret_style(
     typed_at: f64,
     now: f64,
     color: &str,
+    look: CursorLook,
 ) -> CaretStyle {
     let (width, height) = cell;
     let hidden = CaretStyle {
@@ -946,11 +1113,30 @@ fn caret_style(
     let lit = match caret.phase {
         CaretPhase::Hidden => return hidden,
         CaretPhase::Steady => true,
+        // A person who turned blinking off keeps a steady caret.
+        CaretPhase::Blinking if look.blink == Some(false) => true,
         CaretPhase::Blinking => (((now - typed_at) / BLINK_MS) as u64).is_multiple_of(2),
     };
     let (left, top) = (f32::from(caret.x) * width, f32::from(caret.y) * height);
     let ink = if lit { color } else { "transparent" };
-    let look = match caret.shape {
+    // The person's shape replaces a focused caret's; the outlined one, which
+    // says the panel does not hold the keyboard, stays as it is.
+    let shape = match (caret.shape, look.shape) {
+        (CaretShape::HollowBlock, _) | (_, CursorShape::Panel) => caret.shape,
+        (_, CursorShape::Block) => CaretShape::FilledBlock,
+        (_, CursorShape::Bar) => CaretShape::Bar,
+        (_, CursorShape::Underline) => {
+            return CaretStyle {
+                overlay: format!(
+                    "position:absolute;pointer-events:none;box-sizing:border-box;\
+                     border-bottom:2px solid {ink};width:{width}px;\
+                     left:{left}px;top:{top}px;height:{height}px"
+                ),
+                field: format!("left:{left}px;top:{top}px;width:{width}px;height:{height}px"),
+            };
+        }
+    };
+    let look = match shape {
         CaretShape::HollowBlock => format!("border:1px solid {ink};width:{width}px"),
         CaretShape::FilledBlock => format!("background:{ink};width:{width}px"),
         CaretShape::Bar => format!("background:{ink};width:2px"),
@@ -983,22 +1169,24 @@ impl Drawn for Mounted {
 
     fn text_caret(&self, now: f64) -> Option<CaretStyle> {
         let core = self.core.borrow();
-        let color = palette().sage.to_string();
+        let color = core.caret_palette().cursor().to_string();
         Some(caret_style(
             core.model.caret(),
             self.cell,
             core.typed_at,
             now,
             &color,
+            core.cursor,
         ))
     }
 
     fn wants_frame(&mut self, area: Rect) -> bool {
         let metrics = CellMetrics::new(self.cell.0, self.cell.1);
+        let workspace = self.core.borrow().workspace_palette();
         let step = self
             .core
             .borrow_mut()
-            .step(area, metrics, theme_of(&palette()));
+            .step(area, metrics, theme_of(&workspace));
         deliver(
             &self.on_effect,
             &self.on_semantics,
@@ -1145,27 +1333,6 @@ impl WorkbenchHandle {
         self.send(Msg::Paste(text.to_owned()));
     }
 
-    /// The host element changed size: measure it in cells and tell the model.
-    /// The frame loop also follows the grid the backend actually built.
-    pub fn resize(&self) {
-        if !self.frames.visible.get() {
-            return;
-        }
-        let rect = self.parent.get_bounding_client_rect();
-        let mut core = self.core.borrow_mut();
-        let Some(cell) = core.cell else {
-            return;
-        };
-        let cols = (rect.width() / f64::from(cell.width_px)) as u16;
-        let rows = (rect.height() / f64::from(cell.height_px)) as u16;
-        if cols == 0 || rows == 0 {
-            return;
-        }
-        let effects = core.resize(Rect::new(0, 0, cols, rows), cell);
-        drop(core);
-        deliver(&self.on_effect, &self.on_semantics, &effects, None);
-    }
-
     /// Pauses rendering while the shell keeps the workspace and its sessions mounted.
     pub fn set_visible(&self, visible: bool) {
         let was_visible = self.frames.visible.get();
@@ -1186,6 +1353,156 @@ impl WorkbenchHandle {
     /// a companion leaves out.
     pub fn set_companion(&self, companion: bool) {
         self.send(Msg::Companion(companion));
+    }
+
+    /// Whether the workbench is the immersive workspace: panes edge to edge,
+    /// each strip ending in its pane controls, stacked panes meeting with no
+    /// row between them. The page then draws the seams from `layout_geometry`.
+    pub fn set_immersive(&self, immersive: bool) {
+        self.send(Msg::Immersive(immersive));
+    }
+
+    /// Take hold of the splitter `path` (as `layout_geometry` names it) from
+    /// the page's pixel handle on a seam: the pointer moves that follow, sent
+    /// through `pointer`, drag it until the pointer comes up.
+    pub fn grab_splitter(&self, path: &str) -> Result<(), JsValue> {
+        let path = theorem_workbench_core::geometry::parse_path(path)
+            .ok_or_else(|| JsValue::from_str("a splitter path is 0 and 1 digits"))?;
+        self.send(Msg::Dock(DockMsg::GrabSplitter(path)));
+        Ok(())
+    }
+
+    /// Where the panes and seams are, in cells, as JSON `{epoch, geometry}`,
+    /// or nothing while `since` is the latest epoch. The seams, splitter
+    /// handles and presence layer read it; none of them lay anything out.
+    pub fn layout_geometry(&self, since: f64) -> Option<String> {
+        let mut core = self.core.borrow_mut();
+        let geometry = theorem_workbench_core::geometry::layout_geometry(&core.model)?;
+        let json = serde_json::to_string(&geometry).ok()?;
+        if json != core.geometry.1 {
+            core.geometry = (core.geometry.0 + 1, json);
+        }
+        let (epoch, json) = &core.geometry;
+        (*epoch as f64 != since).then(|| format!("{{\"epoch\":{epoch},\"geometry\":{json}}}"))
+    }
+
+    /// Whether a presence layer is over the grid: while it is, each frame
+    /// notes which cells hold something to read, for `occupied`.
+    pub fn set_presence(&self, on: bool) {
+        let mut core = self.core.borrow_mut();
+        match (on, core.occupancy.is_some()) {
+            (true, false) => {
+                core.occupancy = Some(Occupancy::default());
+                core.repaint = true;
+            }
+            (false, true) => core.occupancy = None,
+            _ => {}
+        }
+    }
+
+    /// How many cells of the rectangle (in cells) held something to read in
+    /// the last frame; 0 while no presence layer asked (`set_presence`).
+    pub fn occupied(&self, x: u16, y: u16, width: u16, height: u16) -> u32 {
+        self.core
+            .borrow()
+            .occupancy
+            .as_ref()
+            .map_or(0, |o| o.count(ratatui::layout::Rect::new(x, y, width, height)))
+    }
+
+    /// The workspace's terminal palette, resolved by the page over the
+    /// application's (the same JSON as `set_palette`), or `None` to draw in the
+    /// application's again. Live: sessions are not restarted.
+    pub fn set_workspace_palette(&self, json: Option<String>) -> Result<(), JsValue> {
+        let palette = json
+            .map(|json| serde_json::from_str::<Palette>(&json))
+            .transpose()
+            .map_err(|e| JsValue::from_str(&e.to_string()))?;
+        let mut core = self.core.borrow_mut();
+        if core.workspace_palette != palette {
+            core.workspace_palette = palette;
+            core.repaint = true;
+        }
+        Ok(())
+    }
+
+    /// One pane's terminal palette, resolved by the page over the workspace's,
+    /// or `None` to draw it in the workspace's again.
+    pub fn set_pane_palette(&self, panel: &str, json: Option<String>) -> Result<(), JsValue> {
+        let palette = json
+            .map(|json| serde_json::from_str::<Palette>(&json))
+            .transpose()
+            .map_err(|e| JsValue::from_str(&e.to_string()))?;
+        let mut core = self.core.borrow_mut();
+        let id = theorem_workbench_core::ids::PanelInstanceId::new(panel);
+        match palette {
+            Some(p) => {
+                core.pane_palettes.insert(panel.to_owned(), p);
+                core.model.set_pane_theme(id, Some(theme_of(&p)));
+            }
+            None => {
+                core.pane_palettes.remove(panel);
+                core.model.set_pane_theme(id, None);
+            }
+        }
+        Ok(())
+    }
+
+    /// How the caret is drawn: `block`, `bar`, `underline`, or anything else
+    /// for each panel's own; and whether it may blink (`undefined`: the panel's choice).
+    pub fn set_cursor(&self, shape: &str, blink: Option<bool>) {
+        self.core.borrow_mut().cursor = CursorLook::parse(shape, blink);
+    }
+
+    /// The appearance records the layout keeps, as JSON
+    /// `{"workspace": value|null, "panes": {panel: value}}`: the page resolves
+    /// them over the application's theme and sends back the palettes.
+    pub fn appearance_overrides(&self) -> String {
+        let core = self.core.borrow();
+        let panes: serde_json::Map<String, Value> = core
+            .model
+            .dock()
+            .tab_appearances()
+            .map(|(id, value)| (id.0.clone(), value.clone()))
+            .collect();
+        serde_json::json!({
+            "workspace": core.model.workspace_appearance(),
+            "panes": panes,
+        })
+        .to_string()
+    }
+
+    /// Keep the workspace's appearance record (JSON), or remove it with
+    /// `None`. It is saved with the layout. True when it changed.
+    pub fn set_workspace_appearance(&self, json: Option<String>) -> Result<bool, JsValue> {
+        let value = json
+            .map(|json| serde_json::from_str::<Value>(&json))
+            .transpose()
+            .map_err(|e| JsValue::from_str(&e.to_string()))?;
+        Ok(self.core.borrow_mut().model.set_workspace_appearance(value))
+    }
+
+    /// Keep a pane's appearance record (JSON) on its tab, or remove it with
+    /// `None`. True when it changed.
+    pub fn set_pane_appearance(&self, panel: &str, json: Option<String>) -> Result<bool, JsValue> {
+        let value = json
+            .map(|json| serde_json::from_str::<Value>(&json))
+            .transpose()
+            .map_err(|e| JsValue::from_str(&e.to_string()))?;
+        Ok(self.core.borrow_mut().model.set_pane_appearance(
+            &theorem_workbench_core::ids::PanelInstanceId::new(panel),
+            value,
+        ))
+    }
+
+    /// The pane whose appearance the person asked to edit, once, as JSON
+    /// `{"panel": id|null}` (null: the whole workspace).
+    pub fn take_appearance_request(&self) -> Option<String> {
+        self.core
+            .borrow_mut()
+            .model
+            .take_appearance_request()
+            .map(|request| serde_json::to_string(&request).unwrap_or_default())
     }
 
     /// The person's reduced-motion preference, from
@@ -1247,6 +1564,33 @@ impl WorkbenchHandle {
         let views = serde_json::from_str(json).map_err(js_error)?;
         self.core.borrow_mut().model.restore_terminal_views(views);
         Ok(())
+    }
+
+    /// Bring a host-listed terminal into view, reusing its existing panel.
+    pub fn reveal_terminal(
+        &self,
+        workspace: String,
+        session: String,
+        backend: String,
+    ) -> Result<bool, JsValue> {
+        let backend = serde_json::from_value(Value::String(backend)).map_err(js_error)?;
+        Ok(self
+            .core
+            .borrow_mut()
+            .model
+            .reveal_terminal(workspace, session, backend))
+    }
+
+    /// Reveal the activity entry through the existing side-chat panel and owner.
+    pub fn reveal_side_chat(
+        &self,
+        project: String,
+        conversation: String,
+        reopen: Option<String>,
+    ) -> bool {
+        let mut core = self.core.borrow_mut();
+        core.conversations.project().as_deref() == Some(project.as_str())
+            && core.model.reveal_side_chat(project, conversation, reopen)
     }
 
     /// The measured cell in CSS pixels as JSON `{width, height}`, once a frame has measured it.
@@ -1962,6 +2306,28 @@ mod tests {
         assert_eq!(kind.as_deref(), Some("theo"));
     }
 
+    #[test]
+    fn the_first_paint_keeps_an_explicitly_revealed_terminal_selected() {
+        let mut core = Core::new(Platform::Other);
+        core.update(Msg::Host(HostMessage::WorkspaceChanged {
+            workspace: "project".into(),
+            environment: Some("host".into()),
+        }));
+        granted(&mut core, &["conversation", "files", "threads", "terminal.herdr"]);
+        assert!(core.model.reveal_terminal(
+            "project".into(),
+            "already-running".into(),
+            theorem_workbench_core::effect::TerminalBackend::Herdr,
+        ));
+        let selected = core.model.focus().panel.expect("the existing shell is selected");
+
+        core.step(WIDE, CELL, Theme::plain());
+
+        assert_eq!(core.model.focus().panel.as_ref(), Some(&selected));
+        assert_eq!(focused_kind(&core).as_deref(), Some("shell"));
+        assert!(core.model.panel_ids().any(|(_, kind)| kind.as_str() == "theo"));
+    }
+
     /// The kinds showing in the frame, one per drawn group.
     fn shown_kinds(core: &Core) -> Vec<String> {
         let frame = core.model.frame().expect("a solved frame");
@@ -2072,6 +2438,42 @@ mod tests {
                 thread: "t1".into()
             }
         );
+    }
+
+    /// How many cells of a frame `core` draws have `colour` as their ground.
+    fn grounds(core: &mut Core, colour: ratatui::style::Color) -> usize {
+        let mut buf = ratatui::buffer::Buffer::empty(AREA);
+        core.draw_into(AREA, &mut buf);
+        buf.content().iter().filter(|cell| cell.bg == colour).count()
+    }
+
+    #[test]
+    fn theos_canvas_follows_the_workspaces_background_and_a_restyled_panes_own() {
+        use ratatui::style::Color;
+        let burgundy = Color::Rgb(0x4a, 0x16, 0x22);
+        let moss = Color::Rgb(0x1e, 0x3a, 0x22);
+        let mut core = core();
+        let page = palette();
+        assert_eq!(grounds(&mut core, burgundy), 0);
+
+        core.workspace_palette = Some(Palette { canvas: Some(burgundy), ..page });
+        assert!(
+            grounds(&mut core, burgundy) > 0,
+            "the conversation sits on the workspace's canvas, not the page's"
+        );
+
+        let theo = core
+            .model
+            .panel_ids()
+            .find(|(_, k)| k.as_str() == "theo")
+            .map(|(id, _)| id.as_str().to_owned())
+            .unwrap();
+        core.pane_palettes.insert(theo, Palette { canvas: Some(moss), ..page });
+        assert!(grounds(&mut core, moss) > 0, "a restyled pane's own canvas");
+        assert_eq!(grounds(&mut core, burgundy), 0, "the only conversation is the restyled one");
+
+        assert!(palette() == page, "every other terminal keeps the page's palette");
+        assert!(pane_palette("anything").is_none(), "nothing is kept between frames");
     }
 
     /// The model's drawing as text, one row per line.
@@ -2460,6 +2862,195 @@ mod tests {
         core
     }
 
+    #[test]
+    fn reveal_terminal_attaches_once_and_reuses_the_panel() {
+        use theorem_workbench_core::{EffectBody, ResourceRef, effect::TerminalBackend};
+        let mut core = ide_core();
+        assert!(
+            !core
+                .model
+                .reveal_terminal("other".into(), "two".into(), TerminalBackend::Native)
+        );
+        let reveal = |core: &mut Core, session: &str| {
+            assert!(core.model.reveal_terminal(
+                "w".into(),
+                session.into(),
+                TerminalBackend::Native
+            ));
+            core.model.focus().panel
+        };
+        let one = reveal(&mut core, "one");
+        let two = reveal(&mut core, "two");
+        assert!(one.is_some() && two.is_some());
+        assert_ne!(one, two);
+        assert_eq!(reveal(&mut core, "two"), two);
+        assert_eq!(count(&core, "shell"), 2);
+        let effects = core.update(Msg::Tick);
+        let attached: Vec<_> = effects
+            .iter()
+            .filter_map(|effect| match &effect.body {
+                EffectBody::TerminalAttach(_) => match &effect.resource {
+                    ResourceRef::Terminal { session, .. } => Some(session.as_str()),
+                    _ => None,
+                },
+                EffectBody::TerminalOpen(_) => panic!("reveal started a shell"),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(attached.len(), 2);
+        assert!(attached.contains(&"one"));
+        assert!(attached.contains(&"two"));
+    }
+
+    #[test]
+    fn restored_terminal_views_reattach_by_identity_once_and_never_start_a_shell() {
+        use theorem_workbench_core::{EffectBody, ResourceRef, effect::TerminalBackend};
+        let mut core = ide_core();
+        for session in ["one", "two"] {
+            assert!(core.model.reveal_terminal(
+                "w".into(),
+                session.into(),
+                TerminalBackend::Native
+            ));
+        }
+        let focused = core.model.focus().panel;
+        // What the page keeps for this tab, as it keeps it: JSON.
+        let saved = serde_json::to_string(&core.model.terminal_views()).unwrap();
+        // Another workspace's view is not this one's to bring back.
+        let mut views: Vec<serde_json::Value> = serde_json::from_str(&saved).unwrap();
+        assert_eq!(views.len(), 2);
+        let mut foreign = views[0].clone();
+        foreign["workspace"] = "other".into();
+        foreign["session"] = "elsewhere".into();
+        views.push(foreign);
+        let saved = serde_json::to_string(&views).unwrap();
+
+        // A reload: a fresh core, and the views restored twice (a reconnect
+        // that delivers the record again must not double the panes).
+        let mut fresh = ide_core();
+        for _ in 0..2 {
+            fresh
+                .model
+                .restore_terminal_views(serde_json::from_str(&saved).unwrap());
+        }
+        assert_eq!(count(&fresh, "shell"), 2);
+        let views = |core: &Core| -> Vec<serde_json::Value> {
+            serde_json::from_value(serde_json::to_value(core.model.terminal_views()).unwrap())
+                .unwrap()
+        };
+        let sessions = |core: &Core| {
+            let mut seen: Vec<String> = views(core)
+                .iter()
+                .map(|view| view["session"].as_str().unwrap().to_owned())
+                .collect();
+            seen.sort();
+            seen
+        };
+        assert_eq!(sessions(&fresh), ["one", "two"]);
+        // Focus comes back to the terminal that had it.
+        let focused_session = |core: &Core| {
+            views(core)
+                .into_iter()
+                .find(|view| view["focused"] == true)
+                .map(|view| view["session"].clone())
+        };
+        assert!(focused.is_some());
+        assert_eq!(focused_session(&fresh), focused_session(&core));
+
+        let effects = fresh.update(Msg::Tick);
+        let mut attached: Vec<_> = effects
+            .iter()
+            .filter_map(|effect| match &effect.body {
+                EffectBody::TerminalAttach(_) => match &effect.resource {
+                    ResourceRef::Terminal { session, .. } => Some(session.as_str()),
+                    _ => None,
+                },
+                EffectBody::TerminalOpen(_) => panic!("a restore started a shell"),
+                _ => None,
+            })
+            .collect();
+        attached.sort();
+        assert_eq!(attached, ["one", "two"]);
+    }
+
+    #[test]
+    fn revealing_a_terminal_returns_the_keyboard_from_the_tool_picker() {
+        let mut core = ide_core();
+        core.focus("picker.open");
+        assert!(core.model.focus().modal);
+
+        assert!(core.model.reveal_terminal(
+            "w".into(),
+            "terminal".into(),
+            theorem_workbench_core::effect::TerminalBackend::Herdr,
+        ));
+        assert_eq!(focused_kind(&core).as_deref(), Some("shell"));
+        assert!(!core.model.focus().modal, "the picker must release the keys");
+    }
+
+    #[test]
+    fn reveal_side_chat_requests_only_one_reopen_for_the_stored_thread() {
+        use theorem_workbench_core::EffectBody;
+        let mut core = ide_core();
+        granted(
+            &mut core,
+            &["environment", "conversation", "conversation.side"],
+        );
+        for _ in 0..2 {
+            assert!(core.model.reveal_side_chat(
+                "p".into(),
+                "old-view".into(),
+                Some("stored-thread".into()),
+            ));
+        }
+        assert_eq!(count(&core, "side-chat"), 1);
+        let effects = core.update(Msg::Tick);
+        let opened: Vec<_> = effects
+            .iter()
+            .filter_map(|effect| match &effect.body {
+                EffectBody::ConversationSideChat(request) => Some(request.reopen.as_deref()),
+                EffectBody::ConversationSend(_) => panic!("revealing a side chat sent a message"),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(opened, [Some("stored-thread")]);
+        assert!(
+            core.update(Msg::Tick)
+                .iter()
+                .all(|effect| !matches!(&effect.body, EffectBody::ConversationSideChat(_)))
+        );
+    }
+
+    #[test]
+    fn the_geometry_names_the_conversation_a_side_chat_pane_is_bound_to() {
+        use theorem_workbench_core::ids::ResourceRef;
+        let mut core = ide_core();
+        granted(
+            &mut core,
+            &["environment", "conversation", "conversation.side"],
+        );
+        assert!(core.model.reveal_side_chat("p".into(), "view-1".into(), None));
+        core.update(Msg::Tick);
+        let geometry =
+            theorem_workbench_core::geometry::layout_geometry(&core.model).expect("measured");
+        let side = geometry
+            .panes
+            .iter()
+            .filter_map(|pane| pane.panel.as_ref())
+            .find(|panel| panel.kind == "side-chat")
+            .expect("the side chat is shown");
+        assert!(
+            matches!(&side.resource, Some(ResourceRef::Conversation { thread, .. }) if thread == "view-1"),
+            "{:?}",
+            side.resource
+        );
+        // A pane bound to nothing names no resource.
+        let json = serde_json::to_value(&geometry).unwrap();
+        assert!(json["panes"].as_array().unwrap().iter().all(|pane| {
+            pane["panel"].is_null() || pane["panel"].get("resource") != Some(&serde_json::Value::Null)
+        }));
+    }
+
     /// Gives focus back to the open panel of `kind`, as a click on it would.
     fn focus_panel(core: &mut Core, kind: &str) {
         let id = core
@@ -2696,7 +3287,14 @@ mod tests {
             .caret()
             .expect("the stand-in's caret is reported");
         let cell = (8.0, 16.0);
-        let style = caret_style(Some(caret), cell, 0.0, 10_000.0, "#abc");
+        let style = caret_style(
+            Some(caret),
+            cell,
+            0.0,
+            10_000.0,
+            "#abc",
+            CursorLook::default(),
+        );
         // The cell it names, in pixels: one outline, no character in the grid.
         let (left, top) = (f32::from(caret.x) * 8.0, f32::from(caret.y) * 16.0);
         assert!(
@@ -2731,8 +3329,22 @@ mod tests {
             core.model.caret()
         };
         let blinking = at(CaretPhase::Blinking);
-        let lit = caret_style(blinking, (8.0, 16.0), 0.0, 100.0, "red");
-        let dark = caret_style(blinking, (8.0, 16.0), 0.0, BLINK_MS + 100.0, "red");
+        let lit = caret_style(
+            blinking,
+            (8.0, 16.0),
+            0.0,
+            100.0,
+            "red",
+            CursorLook::default(),
+        );
+        let dark = caret_style(
+            blinking,
+            (8.0, 16.0),
+            0.0,
+            BLINK_MS + 100.0,
+            "red",
+            CursorLook::default(),
+        );
         assert!(lit.overlay.contains("background:red"), "{}", lit.overlay);
         assert!(
             dark.overlay.contains("background:transparent"),
@@ -2746,6 +3358,7 @@ mod tests {
             BLINK_MS + 50.0,
             BLINK_MS + 100.0,
             "red",
+            CursorLook::default(),
         );
         assert!(typed.overlay.contains("background:red"));
         // Steady never goes dark; Hidden and no caret show nothing.
@@ -2755,14 +3368,106 @@ mod tests {
             0.0,
             BLINK_MS + 100.0,
             "red",
+            CursorLook::default(),
         );
         assert!(steady.overlay.contains("background:red"));
         for none in [at(CaretPhase::Hidden), None] {
             assert_eq!(
-                caret_style(none, (8.0, 16.0), 0.0, 0.0, "red").overlay,
+                caret_style(none, (8.0, 16.0), 0.0, 0.0, "red", CursorLook::default()).overlay,
                 "display:none"
             );
         }
+    }
+
+    #[test]
+    fn the_persons_cursor_shape_replaces_a_focused_carets_and_blinking_can_be_turned_off() {
+        let at = |shape, phase| {
+            Some(Caret {
+                x: 2,
+                y: 1,
+                shape,
+                phase,
+            })
+        };
+        let look = |shape: &str, blink| CursorLook::parse(shape, blink);
+        let draw = |caret, look| caret_style(caret, (8.0, 16.0), 0.0, 100.0, "red", look).overlay;
+        let filled = at(CaretShape::FilledBlock, CaretPhase::Steady);
+        assert!(draw(filled, look("bar", None)).contains("width:2px"));
+        assert!(draw(filled, look("underline", None)).contains("border-bottom:2px solid red"));
+        assert!(
+            draw(at(CaretShape::Bar, CaretPhase::Steady), look("block", None))
+                .contains("background:red;width:8px")
+        );
+        // The panel's own shape when the person chose none.
+        assert!(draw(filled, look("", None)).contains("background:red;width:8px"));
+        // The outlined caret says the panel does not hold the keyboard: it stays.
+        assert!(
+            draw(
+                at(CaretShape::HollowBlock, CaretPhase::Steady),
+                look("bar", None)
+            )
+            .contains("border:1px solid red")
+        );
+        // In its dark half a blinking caret is transparent, unless blinking is off.
+        let blinking = at(CaretShape::FilledBlock, CaretPhase::Blinking);
+        let dark = caret_style(
+            blinking,
+            (8.0, 16.0),
+            0.0,
+            BLINK_MS + 100.0,
+            "red",
+            look("", None),
+        );
+        assert!(dark.overlay.contains("transparent"));
+        let steady = caret_style(
+            blinking,
+            (8.0, 16.0),
+            0.0,
+            BLINK_MS + 100.0,
+            "red",
+            look("", Some(false)),
+        );
+        assert!(steady.overlay.contains("background:red"));
+    }
+
+    #[test]
+    fn the_bright_ansi_colours_differ_from_the_normal_ones_and_the_pages_own_win() {
+        let p = Palette::default();
+        let ansi = ansi_of(&p);
+        for i in 0..8 {
+            assert_ne!(ansi[i], ansi[i + 8], "colour {i} and its bright one");
+        }
+        assert_eq!(ansi[8], p.muted);
+        assert_eq!(ansi[15], p.bright);
+        let sent: Palette = serde_json::from_str(&format!(
+            "{{\"ansi\": [{}], \"cursor\": \"#123456\"}}",
+            (0..16)
+                .map(|i| format!("\"#0000{i:02x}\""))
+                .collect::<Vec<_>>()
+                .join(",")
+        ))
+        .unwrap();
+        assert_eq!(ansi_of(&sent)[5], Color::Rgb(0, 0, 5));
+        // One left out is derived; terminal-appearance.ts derives the same for its editor.
+        let sparse: Palette = serde_json::from_str(
+            r##"{"ansi": [null, "#ff0000", null, null, null, null, null, null, null, null, null, null, null, null, null, null]}"##,
+        )
+        .unwrap();
+        let mixed = ansi_of(&sparse);
+        assert_eq!(mixed[1], Color::Rgb(0xff, 0, 0));
+        assert_eq!(mixed[2], ansi[2]);
+        let hex = |c: Color| match c {
+            Color::Rgb(r, g, b) => format!("#{r:02x}{g:02x}{b:02x}"),
+            other => format!("{other:?}"),
+        };
+        assert_eq!(
+            ansi.map(hex).join(" "),
+            "#121924 #e08a8f #7ee787 #d6bc8a #58a6ff #ff7b72 #8aa8a0 #c8d0d8 \
+             #8f98a0 #e1aaaf #a0e8a9 #dbcbab #87bdf9 #f6a09b #a8beba #e4eaee"
+        );
+        assert_eq!(sent.cursor(), Color::Rgb(0x12, 0x34, 0x56));
+        assert!(serde_json::from_str::<Palette>(r##"{"ansi": ["#000000"]}"##).is_err());
+        assert_eq!(Palette::default().cursor(), p.sage);
     }
 
     #[test]

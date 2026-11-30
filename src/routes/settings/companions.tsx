@@ -1,4 +1,4 @@
-// SOURCING: lib/figures (Theo and Kit), lib/speech/narrate (narrating replies as they stream), lib/speech/dictation (server dictation status), coss ui Switch, Badge and SegmentedControl (through the appearance page's Choice), the settings frame
+// SOURCING: lib/figures (Theo and Kit), lib/workbench/presence-preference (how Theo moves in the immersive workspace), lib/speech/narrate (narrating replies as they stream), lib/speech/dictation (server dictation status), coss ui Switch, Badge and SegmentedControl (through the appearance page's Choice), the settings frame
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import { Badge } from '@/components/coss/badge'
@@ -13,7 +13,17 @@ import {
   SettingsSection,
 } from '@/components/settings/settings-frame'
 import { VISORS, useFigures } from '@/lib/figures'
+import type { PresenceMode } from '@/lib/workbench/presence'
+import {
+  presenceModeOf,
+  usePresencePreference,
+} from '@/lib/workbench/presence-preference'
 import { useNarration } from '@/lib/speech/narrate'
+import {
+  agentName,
+  useOrganizationAgents,
+} from '@/lib/theorem/organization-agents'
+import type { RepresentationKind } from '@/lib/theorem/agent-profile'
 import { Choice } from './appearance'
 
 export const Route = createFileRoute('/settings/companions')({
@@ -69,8 +79,10 @@ function CompanionsSettings() {
               ))}
             </SegmentedControl>
           </SettingsRow>
+          <WorkspacePresence />
         </SettingsBox>
       </SettingsSection>
+      <OtherAgentsPresence />
       <DictationVoice />
       <SettingsSection title="Kit">
         <SettingsBox>
@@ -88,6 +100,90 @@ function CompanionsSettings() {
         </SettingsBox>
       </SettingsSection>
     </SettingsPage>
+  )
+}
+
+const PRESENCE_CHOICES: ReadonlyArray<{ value: PresenceMode; label: string }> =
+  [
+    { value: 'free', label: 'Moves' },
+    { value: 'still', label: 'Still' },
+    { value: 'hidden', label: 'Hidden' },
+  ]
+
+/** How Theo is in the full-screen workspace (SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0 §6.3). */
+function WorkspacePresence() {
+  const mode = usePresencePreference((state) =>
+    presenceModeOf(state.modes, 'theo'),
+  )
+  const setMode = usePresencePreference((state) => state.setMode)
+  return (
+    <SettingsRow
+      Mark={FaceMark}
+      title="In the workspace"
+      description="Over the full-screen workspace Theo keeps near the pane it works in and moves out of the way of your pointer, the text you are typing and the tabs. Clicks always go to the terminal under it. Still keeps it in one corner; reduced motion does the same."
+    >
+      <SegmentedControl size="sm" aria-label="Theo in the workspace">
+        {PRESENCE_CHOICES.map(({ value, label }) => (
+          <Choice
+            key={value}
+            label={label}
+            pressed={mode === value}
+            onPress={() => setMode('theo', value)}
+          />
+        ))}
+      </SegmentedControl>
+    </SettingsRow>
+  )
+}
+
+/** How each representation kind is drawn beside the panes it speaks in. */
+const KIND_WORDS: Record<RepresentationKind, string> = {
+  theo: 'a mark (Theo’s face is Theo’s alone)',
+  character: 'its character’s picture',
+  terminal: 'a terminal glyph',
+  mark: 'a mark with its initial',
+}
+
+/**
+ * The organization's other agents, each with its own mode, shown only where
+ * this Theorem serves more than one (SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0 §6.2).
+ */
+function OtherAgentsPresence() {
+  const roster = useOrganizationAgents().data
+  const modes = usePresencePreference((state) => state.modes)
+  const setMode = usePresencePreference((state) => state.setMode)
+  if (!roster?.served || !roster.multipleAgents) return null
+  const others = roster.agents.filter((agent) => !agent.primary)
+  if (!others.length) return null
+  return (
+    <SettingsSection title="Other agents in the workspace">
+      <SettingsBox>
+        {others.map((agent) => {
+          const name = agentName(agent)
+          const kind = agent.profile?.representation.kind ?? 'mark'
+          const mode = presenceModeOf(modes, agent.agent_id)
+          return (
+            <SettingsRow
+              key={agent.agent_id}
+              Mark={Icon.Conversation}
+              title={name}
+              description={`While a pane’s conversation is addressed to ${name}, it is shown there as ${KIND_WORDS[kind]}, with what its run is doing when Theorem reports it.`}
+            >
+              <SegmentedControl size="sm" aria-label={`${name} in the workspace`}>
+                {PRESENCE_CHOICES.map(({ value, label }) => (
+                  <Choice
+                    key={value}
+                    label={label}
+                    pressed={mode === value}
+                    onPress={() => setMode(agent.agent_id, value)}
+                  />
+                ))}
+              </SegmentedControl>
+            </SettingsRow>
+          )
+        })}
+      </SettingsBox>
+    </SettingsSection>
   )
 }
 

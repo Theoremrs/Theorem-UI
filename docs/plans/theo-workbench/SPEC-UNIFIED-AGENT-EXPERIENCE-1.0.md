@@ -87,6 +87,8 @@ Agent representations may be expressive and user-created. Artifact previews may 
 
 ### 3.3 Full agent workspace
 
+> **Extended 2026-11-30** by [SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0](SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0.md). The full workspace is immersive: tiled terminals fill the viewport beside the navigation rail, with no global composer; panes are composed directly; terminal appearance follows the application, workspace and pane levels; and agents have representations that never take input or focus. WS-01 to WS-06 still hold. Its acceptance criteria are recorded as `IAW-AC-01` to `IAW-AC-20`; see the [implementation record](immersive-workspace.md).
+
 **WS-01 — Composition.** One selected work surface occupies the primary area. A stable overview shows other relevant runs. Pinning a second view enables comparison; users can then split further. Visible pane count never limits the number of executions.
 
 **WS-02 — Order.** Within a chosen grouping, initial order follows insertion. Manual order persists. New work joins predictably; output volume, failure, waiting, and completion do not reorder existing items. A new event cannot change the user's selected run.
@@ -477,6 +479,8 @@ Add one materially different knowledge/retrieval provider and isolated evaluatio
 **Exit:** the comparison records exactly what changed, candidates are isolated, and a provider failure does not silently change memory. Additional layout freedom preserves the same view/execution distinctions proven earlier.
 
 ## 14. Acceptance and evidence
+
+> The immersive workspace extension adds its own Section 11 criteria to the same acceptance file as `IAW-AC-01` to `IAW-AC-20`.
 
 Add these cases to the existing workbench acceptance system rather than creating a parallel testing authority. Record each as pass, fail, or not run. Each result includes source revision, build, environment/provider, reproduction steps, observed IDs/cursors, and relevant receipts or captures.
 

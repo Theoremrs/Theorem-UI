@@ -6,7 +6,7 @@ import type {
   ThreadMessage,
 } from '@assistant-ui/react'
 import type { TheoremContextReference } from '@theoremharness/sdk'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { create } from 'zustand'
 import { TooltipIconButton } from '@/components/assistant-ui/elements/tooltip-icon-button'
 import { referenceKey } from '@/components/chat/composer-references'
@@ -29,7 +29,6 @@ import type { TerminalHandle } from '@/terminal-wasm/theorem_terminal'
 import { leftoversOf, snapshotOf } from './terminal-transcript'
 import type { Approval, Outgoing } from './terminal-transcript'
 import type * as TerminalWasm from '@/terminal-wasm/theorem_terminal'
-import type { TerminalRoles } from './terminal-roles'
 import './cell-grid.css'
 
 /** The terminal runs agent work: coding execution, not the front conversation. */
@@ -243,12 +242,6 @@ function runSessionAction(action: TerminalAction): boolean {
   }
 }
 
-/** Stops a session's run, if one is going. */
-export function stopSession(key: string) {
-  const runtime = useTerminalSessions.getState()[key]?.runtime
-  if (runtime?.thread.getState().isRunning) runtime.thread.cancelRun()
-}
-
 /**
  * A session's thread lives on its right-drawer tab, or without a tab id is
  * the bottom drawer's one per project.
@@ -439,6 +432,7 @@ let wasmModule: Promise<typeof TerminalWasm> | undefined
 function terminalFontFamily() {
   const style = getComputedStyle(document.documentElement)
   return (
+    style.getPropertyValue('--terminal-font').trim() ||
     style.getPropertyValue('--appearance-font-mono').trim() ||
     style.getPropertyValue('--font-mono').trim()
   )
@@ -507,28 +501,51 @@ export const loadWasm = () =>
   (wasmModule ??= Promise.all([
     import('@/terminal-wasm/theorem_terminal'),
     import('./live-terminal-theme'),
-    import('./terminal-ladder'),
-  ]).then(async ([wasm, { useTerminalTheme }, { ladderPalette }]) => {
-    await Promise.all([wasm.default(), loadTerminalFonts()])
-    // A face of the terminal's stack that arrives later (an appearance font
-    // downloading) remeasures every grid, resized or not.
-    const unquoted = (family: string) =>
-      family.trim().replace(/^['"]|['"]$/g, '')
-    document.fonts.addEventListener('loadingdone', (event) => {
-      const families = terminalFontFamily().split(',').map(unquoted)
-      if (
-        event.fontfaces.some((face) => families.includes(unquoted(face.family)))
-      )
-        remeasure()
-    })
-    // One role contract for every terminal and the cabinet (terminal-roles.ts),
-    // with the surface ladder and registers derived from it (terminal-ladder.ts).
-    const paint = ({ roles }: { roles: TerminalRoles }) =>
-      wasm.set_palette(JSON.stringify(ladderPalette(roles)))
-    paint(useTerminalTheme.getState())
-    useTerminalTheme.subscribe(paint)
-    return wasm
-  }))
+    import('@/lib/appearance'),
+    import('@/lib/workbench/terminal-appearance'),
+  ]).then(
+    async ([
+      wasm,
+      { useTerminalTheme },
+      { useAppearance },
+      { resolvePalette },
+    ]) => {
+      await Promise.all([wasm.default(), loadTerminalFonts()])
+      // A face of the terminal's stack that arrives later (an appearance font
+      // downloading) remeasures every grid, resized or not.
+      const unquoted = (family: string) =>
+        family.trim().replace(/^['"]|['"]$/g, '')
+      document.fonts.addEventListener('loadingdone', (event) => {
+        const families = terminalFontFamily().split(',').map(unquoted)
+        if (
+          event.fontfaces.some((face) =>
+            families.includes(unquoted(face.family)),
+          )
+        )
+          remeasure()
+      })
+      // One role contract for every terminal and the cabinet (terminal-roles.ts),
+      // with the surface ladder and registers derived from it (terminal-ladder.ts).
+      // The person's own terminal theme for the application is made over it
+      // (terminal-generate.ts); a workspace's and a pane's go over that
+      // (WorkbenchAppearance).
+      const paint = () =>
+        wasm.set_palette(
+          JSON.stringify(
+            resolvePalette(
+              useTerminalTheme.getState(),
+              useAppearance.getState().appearance.terminal,
+            ),
+          ),
+        )
+      paint()
+      useTerminalTheme.subscribe(paint)
+      useAppearance.subscribe((now, then) => {
+        if (now.appearance.terminal !== then.appearance.terminal) paint()
+      })
+      return wasm
+    },
+  ))
 
 /** One Ratzilla mount per host element; its frames stop when the element leaves the page. */
 const mounts = new WeakMap<HTMLElement, Promise<TerminalHandle>>()
@@ -572,6 +589,7 @@ export function TerminalScreen({
   active,
   onAction,
   closable = true,
+  observedSnapshot,
 }: {
   hostId: string
   tabbed: boolean
@@ -579,7 +597,10 @@ export function TerminalScreen({
   active: string
   onAction: (action: TerminalAction) => void
   closable?: boolean
+  /** An owner-supplied transcript with no local runtime or prompt. */
+  observedSnapshot?: string
 }) {
+  const readOnly = observedSnapshot !== undefined
   const host = useRef<HTMLDivElement>(null)
   const handle = useRef<TerminalHandle>(undefined)
   // The icon layer measures the cell from the mounted terminal, so it renders once there is one.
@@ -613,16 +634,18 @@ export function TerminalScreen({
       handle.current = terminal
       setMounted(terminal)
     })
-    const unsubscribe = useTerminalSessions.subscribe((s, prev) => {
-      for (const [id, session] of Object.entries(s))
-        if (session && session.snapshot !== prev[id]?.snapshot)
-          handle.current?.set_state(id, session.snapshot)
-    })
+    const unsubscribe = readOnly
+      ? undefined
+      : useTerminalSessions.subscribe((s, prev) => {
+          for (const [id, session] of Object.entries(s))
+            if (session && session.snapshot !== prev[id]?.snapshot)
+              handle.current?.set_state(id, session.snapshot)
+        })
     return () => {
       disposed = true
-      unsubscribe()
+      unsubscribe?.()
     }
-  }, [tabbed, icons])
+  }, [readOnly, tabbed, icons])
 
   // A tab the terminal has not seen starts blank, so every snapshot follows
   // the list.
@@ -637,13 +660,15 @@ export function TerminalScreen({
       icons,
     ).then((terminal) => {
       if (disposed) return
+      terminal.set_read_only(readOnly)
       terminal.set_tabs(list)
-      pushSnapshots(terminal, ids)
+      if (observedSnapshot === undefined) pushSnapshots(terminal, ids)
+      else terminal.set_state(active, observedSnapshot)
     })
     return () => {
       disposed = true
     }
-  }, [list, ids, tabbed, icons])
+  }, [active, ids, list, observedSnapshot, readOnly, tabbed, icons])
 
   return (
     <div
@@ -655,9 +680,16 @@ export function TerminalScreen({
         ref={host}
         id={hostId}
         tabIndex={0}
-        aria-label="Agent terminal"
+        aria-label={readOnly ? 'Agent terminal transcript' : 'Agent terminal'}
         data-base-ui-swipe-ignore=""
         onKeyDown={(event) => {
+          if (readOnly) {
+            if (event.key === 'PageUp' || event.key === 'PageDown') {
+              event.preventDefault()
+              handle.current?.scroll(event.key === 'PageUp' ? -10 : 10)
+            }
+            return
+          }
           // Copying text selected on the page wins over the terminal's own copy and stop. The
           // terminal answers false for a Command chord that is not its prompt's.
           if (
@@ -672,6 +704,7 @@ export function TerminalScreen({
           }
         }}
         onMouseDown={(event) => {
+          if (readOnly) return
           const rect = event.currentTarget.getBoundingClientRect()
           handle.current?.click(
             event.clientX - rect.left,
@@ -679,6 +712,7 @@ export function TerminalScreen({
           )
         }}
         onMouseMove={(event) => {
+          if (readOnly) return
           const rect = event.currentTarget.getBoundingClientRect()
           const cursor = handle.current?.cursor(
             event.clientX - rect.left,
@@ -688,6 +722,7 @@ export function TerminalScreen({
             event.currentTarget.style.cursor = cursor
         }}
         onPaste={(event) => {
+          if (readOnly) return
           event.preventDefault()
           handle.current?.paste(event.clipboardData.getData('text'))
         }}
@@ -712,5 +747,26 @@ export function TerminalScreen({
         </TooltipIconButton>
       )}
     </div>
+  )
+}
+
+export function ObservedTerminal({
+  title,
+  snapshot,
+}: {
+  title: string
+  snapshot: string
+}) {
+  const id = `observed-terminal-${useId().replace(/[^A-Za-z0-9_-]/g, '')}`
+  return (
+    <TerminalScreen
+      hostId={id}
+      tabbed={false}
+      tabs={[{ id, title }]}
+      active={id}
+      closable={false}
+      onAction={() => {}}
+      observedSnapshot={snapshot}
+    />
   )
 }

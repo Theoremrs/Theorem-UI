@@ -3,6 +3,11 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { terminalTheme, workspaceOf } from '@/components/terminal/terminal-theme'
 import { terminalRoles } from '@/components/terminal/terminal-roles'
 import { useTerminalTheme } from '@/components/terminal/live-terminal-theme'
+import {
+  AssistantRuntimeProvider,
+  useExternalStoreRuntime,
+} from '@assistant-ui/react'
+import type { ThreadMessageLike } from '@assistant-ui/react'
 import { FaceStage } from '@/components/face/face-stage'
 import { createFixtureHost } from './fixture-host'
 import type { FixtureHost, FixtureOptions } from './fixture-host'
@@ -141,6 +146,21 @@ function seen(feed: SemanticsFeed, text: string) {
  * pending until the script is done and the semantic tree names every text in `wait`.
  * `data-last-effect` names the kind of the last effect the core asked the host for.
  */
+/** Theo's one face, as the shell mounts it: FaceStage declares its operations to the thread's runtime, so a story gives it an empty one. */
+function StoryFace() {
+  const runtime = useExternalStoreRuntime({
+    messages: [] as ThreadMessageLike[],
+    isRunning: false,
+    onNew: async () => {},
+    convertMessage: (message: ThreadMessageLike) => message,
+  })
+  return (
+    <AssistantRuntimeProvider runtime={runtime}>
+      <FaceStage />
+    </AssistantRuntimeProvider>
+  )
+}
+
 export function FixtureStory({
   id,
   width,
@@ -154,6 +174,9 @@ export function FixtureStory({
   extra,
   overlay,
   onEffect,
+  focusOnMount = true,
+  companion = false,
+  immersive = false,
 }: {
   id: string
   /** Pixels, or a CSS length for a story whose workbench fills the window (`100vw`). */
@@ -175,6 +198,10 @@ export function FixtureStory({
   overlay?: (feed: SemanticsFeed, parts: SurfaceParts) => ReactNode
   /** Told each effect the core asks the host for, whole: a story that records who asked reads its `actor`. */
   onEffect?: (effect: Effect) => void
+  focusOnMount?: boolean
+  companion?: boolean
+  /** The full-screen workspace's chrome (WorkbenchSurface). */
+  immersive?: boolean
 }) {
   const box = useRef<HTMLDivElement>(null)
   const feedRef = useRef<SemanticsFeed>(undefined)
@@ -283,6 +310,9 @@ export function FixtureStory({
         onDrawn={() => setDrawn(true)}
         project={project}
         loadArrangements={arrangements}
+        focusOnMount={focusOnMount}
+        companion={companion}
+        immersive={immersive}
       >
         {(feed, parts) => {
           feedRef.current = feed
@@ -352,12 +382,16 @@ export function WorkbenchPickerStory() {
  * in colour, a pager that takes the alternate screen and gives it back, a full-screen program, and a
  * resize the script sends once the program is up.
  */
-export function WorkbenchTerminalStory() {
+export function WorkbenchTerminalStory({
+  embedded = false,
+}: { embedded?: boolean } = {}) {
   return (
     <FixtureStory
       id="workbench-terminal"
-      width={1280}
-      height={640}
+      width={embedded ? '100%' : 1280}
+      height={embedded ? '100%' : 640}
+      focusOnMount={!embedded}
+      companion={embedded}
       options={{
         granted: EVERY_TOOL,
         terminal: true,
@@ -371,6 +405,35 @@ export function WorkbenchTerminalStory() {
         { see: 'resized to fit' },
       ]}
       wait={['resized to fit']}
+    />
+  )
+}
+
+/**
+ * `workbench-immersive`: the full-screen workspace (SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0 §M1).
+ * The panes tile edge to edge with their controls in each strip and the page draws the seams.
+ */
+export function WorkbenchImmersiveStory() {
+  return (
+    <FixtureStory
+      id="workbench-immersive"
+      width="100vw"
+      height="100vh"
+      immersive
+      options={{
+        granted: EVERY_TOOL,
+        terminal: true,
+      }}
+      script={[
+        { chord: 's' },
+        { see: 'Existing sessions' },
+        { key: 'Enter' },
+        { see: 'PID' },
+        { host: (host) => host.resizeTerminal() },
+        { see: 'resized to fit' },
+      ]}
+      wait={['resized to fit', 'pane controls']}
+      extra={<StoryFace />}
     />
   )
 }
@@ -695,7 +758,7 @@ export function WorkbenchFaceStory() {
       options={{ granted: FILES_ONLY, transcript: true }}
       script={[]}
       wait={['README.md', 'Allow']}
-      extra={<FaceStage />}
+      extra={<StoryFace />}
     />
   )
 }
@@ -713,7 +776,7 @@ export function WorkbenchFaceCustomStory() {
       extra={
         <>
           <WarmPalette />
-          <FaceStage />
+          <StoryFace />
         </>
       }
     />

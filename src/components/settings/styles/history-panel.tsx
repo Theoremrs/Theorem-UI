@@ -26,7 +26,7 @@ import {
   toStyleDraft,
   when,
 } from './style-text'
-import { TextDiff } from './text-diff'
+import { TextDiff } from '@/components/ui/text-diff'
 
 const CAUSE: Readonly<Record<RevisionCause, string>> = {
   edit: 'Edit',

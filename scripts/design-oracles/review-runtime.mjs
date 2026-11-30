@@ -628,6 +628,8 @@ try {
   })
   check(
     'TYP-03 composer inline and fenced code honor the custom code family and independent scale',
+    // The composer's frame grows by --composer-scale, but its prose stays the
+    // reading recipe's size (16px / 24px), independently of the code scale.
     code['.ProseMirror p'].size === '16px' &&
       code['.ProseMirror p'].lineHeight === '24px' &&
       code['.cm-content'].recipe === 'code' &&

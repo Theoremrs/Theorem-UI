@@ -156,6 +156,7 @@ pub enum CompletionPayload {
     ScmState(RepoState),
     /// `terminalOpen`, `terminalAttach`.
     Terminal(TerminalOpened),
+    TerminalAgentGrant(TerminalAgentGrant),
     /// `layoutLoad`.
     LayoutLoaded(LayoutLoaded),
     /// `layoutSave`.
@@ -770,6 +771,14 @@ pub struct ConflictSides {
 
 // ---- terminal ----------------------------------------------------------
 
+/// The opaque grant the PTY owner issued for the requested binding epoch.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalAgentGrant {
+    pub control_id: String,
+}
+
 /// The binding a terminal open or attach reports (`terminal-path.md` 2.1).
 ///
 /// Three versions, each its own field and never folded into one number:
@@ -934,6 +943,11 @@ pub struct SideChatInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub thread_id: Option<String>,
+    /// Closed here while its thread stays: choosing it reopens that thread,
+    /// with any run still working there, instead of joining an open chat.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
+    pub detached: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

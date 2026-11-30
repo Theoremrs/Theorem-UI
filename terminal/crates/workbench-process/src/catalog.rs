@@ -35,6 +35,7 @@ struct Inner {
 pub(crate) struct Catalog {
     inner: Rc<RefCell<Inner>>,
     nonce: Rc<str>,
+
 }
 
 impl Catalog {

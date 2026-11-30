@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { describeError } from '@/lib/theorem/client'
 import { problemCode, useDraftMutation } from '@/lib/theorem/response-styles'
 import { proseText } from './style-text'
-import { TextDiff } from './text-diff'
+import { TextDiff } from '@/components/ui/text-diff'
 
 type Prose = { name: string; description: string; body: string }
 

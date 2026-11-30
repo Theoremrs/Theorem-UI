@@ -4,7 +4,13 @@
 // is the registry's answer (artifact-registry: contributions + resolve); a
 // representation with no mounted renderer gets the Theorem card, which says
 // what the artifact is and shows its fallbackText.
-import { createElement, isValidElement, useMemo } from 'react'
+import {
+  createElement,
+  isValidElement,
+  useContext,
+  useEffect,
+  useMemo,
+} from 'react'
 import type { FC, ReactElement, ReactNode } from 'react'
 import Markdown from 'react-markdown'
 import type { Components } from 'react-markdown'
@@ -16,23 +22,36 @@ import {
 import { MermaidDiagram } from '@/components/assistant-ui/elements/mermaid-diagram'
 import { CodeFile } from '@/components/assistant-ui/elements/code-file'
 import { fenceTitle } from '@/components/assistant-ui/elements/code-lines'
-import { DocumentApp } from '@/components/blocks/document-app'
+import { DocumentApp, DocumentAppView } from '@/components/blocks/document-app'
+import { appDocumentFor } from '@/lib/theorem/apps'
 import { cn } from '@/lib/utils'
 import type { Distance } from '@/lib/artifacts/contributions'
-import { useArtifactMessageId } from './artifact-model'
+import { useArtifactMessageId, useThreadArtifacts } from './artifact-model'
 import type { TheoremArtifact } from './artifact-model'
 import { AppPreview } from './app-revision-frame'
 import { DocumentCard } from './document-card'
 import { AppRevision } from './app-history'
 import { NotebookArtifact } from './notebook-artifact'
 import { OpenUIArtifact } from './openui/renderer'
-import { SceneInConversation, SceneInReply } from '@/components/chat/scene-part'
+import {
+  SceneFromElsewhere,
+  SceneInConversation,
+  SceneInReply,
+} from '@/components/chat/scene-part'
 import {
   mountRenderers,
   rendererFor,
   representationOf,
 } from './artifact-registry'
 import type { RendererProps } from './artifact-registry'
+import { ArtifactElsewhere, useArtifactView } from './artifact-view'
+import { useArtifactRuntimes } from './artifact-runtime'
+import type { RuntimeRecord } from './artifact-runtime'
+import {
+  HostedArtifact,
+  mountRuntimes,
+  useRuntimeHostPresent,
+} from './artifact-runtime-host'
 
 /** A fenced block inside a document: the child of <pre> is <code class="language-x">. */
 function fencedCode(
@@ -140,11 +159,39 @@ const CodeExcerpt: FC<RendererProps> = ({ artifact }) => (
   </div>
 )
 
-/** The App's workspace body: the live App for its newest revision, the pinned source for an older one. */
-const AppArtifact: FC<RendererProps> = ({ artifact, latest }) =>
-  !latest ? (
-    <AppRevision artifact={artifact} />
-  ) : artifact.documentId ? (
+/**
+ * The App's workspace body: the live App for its newest revision, the pinned
+ * source for an older one. With the runtime host mounted, the newest
+ * revision's view attaches to the App's one runtime (AR-08) wherever it is
+ * drawn; a newest part still being written, which names no document yet,
+ * keeps showing the runtime of the revision before it (AR-10). Without the
+ * host, the App runs here as it always has.
+ */
+const AppArtifact: FC<RendererProps> = ({ artifact, latest }) => {
+  const hosted = useRuntimeHostPresent()
+  const elsewhere = useContext(ArtifactElsewhere)
+  const running = useArtifactRuntimes(
+    (s) =>
+      Object.values(s.runtimes).find(
+        (one) => one.primary && one.artifactId === artifact.artifactId,
+      )?.documentId,
+  )
+  if (!latest) return <AppRevision artifact={artifact} />
+  const documentId = artifact.documentId || (hosted ? running : undefined)
+  if (hosted && documentId)
+    return (
+      <HostedArtifact
+        artifact={artifact}
+        documentId={documentId}
+        renderer="theorem-app"
+        conversation={elsewhere}
+      />
+    )
+  return <InPlaceApp artifact={artifact} />
+}
+
+const InPlaceApp: FC<{ artifact: TheoremArtifact }> = ({ artifact }) =>
+  artifact.documentId ? (
     <DocumentApp
       key={artifact.documentId}
       documentId={artifact.documentId}
@@ -155,8 +202,44 @@ const AppArtifact: FC<RendererProps> = ({ artifact, latest }) =>
     <p role="alert">This App couldn't be opened.</p>
   )
 
-const AppPreviewArtifact: FC<RendererProps> = ({ artifact }) => (
-  <AppPreview artifact={artifact} />
+/**
+ * An App's runtime as the host runs it: one DocumentAppView for as long as
+ * the runtime lives, whichever view shows it. It tells the host each startup
+ * and what runs, and it asks nothing of a conversation other than its own.
+ */
+const AppRuntime: FC<{ runtime: RuntimeRecord }> = ({ runtime }) => {
+  const { id, documentId, conversation, pinnedPosition } = runtime
+  const app = useMemo(() => appDocumentFor(documentId), [documentId])
+  const onScreen = useArtifactView((s) => s.threadId)
+  // The chat on screen holds this App: only then may a runtime started
+  // before its chat had an id take that chat as its own (as the dock does).
+  const found = Boolean(useThreadArtifacts().get(runtime.artifactId)?.length)
+  useEffect(() => {
+    if (conversation === undefined && onScreen && found)
+      useArtifactRuntimes.getState().adopt(id, onScreen)
+  }, [id, conversation, onScreen, found])
+  // A runtime with a known chat is elsewhere in any other chat, unsaved ones
+  // included; one without is elsewhere wherever the chat on screen lacks it.
+  const elsewhere =
+    conversation !== undefined ? onScreen !== conversation : !found
+  return (
+    <DocumentAppView
+      app={app}
+      pinnedPosition={pinnedPosition}
+      initiallyRunning
+      elsewhere={elsewhere}
+      onStart={() => useArtifactRuntimes.getState().started(id)}
+      onRevisions={(revisions) =>
+        useArtifactRuntimes.getState().report(id, revisions)
+      }
+    />
+  )
+}
+
+mountRuntimes({ 'theorem-app': { Runtime: AppRuntime } })
+
+const AppPreviewArtifact: FC<RendererProps> = ({ artifact, latest }) => (
+  <AppPreview artifact={artifact} latest={latest} />
 )
 
 /** A notebook: its document's head for the newest revision, the pinned one for an older. */
@@ -182,10 +265,15 @@ const SceneReplyArtifact: FC<RendererProps> = ({ artifact }) =>
 /**
  * A scene filling a panel, in its full layout, wired to the same
  * conversation as its reply: Ask refers to the reply that carries this
- * revision, and Fix asks the agent in this thread.
+ * revision, and Fix asks the agent in this thread. Kept open from another
+ * chat, it is shown without either and offers the way back to its own chat,
+ * so nothing it asks reaches the conversation on screen.
  */
 const SceneArtifact: FC<RendererProps> = ({ artifact }) => {
   const messageId = useArtifactMessageId(artifact)
+  const elsewhere = useContext(ArtifactElsewhere)
+  if (artifact.scene && elsewhere)
+    return <SceneFromElsewhere scene={artifact.scene} threadId={elsewhere} />
   return artifact.scene ? (
     <SceneInConversation
       scene={artifact.scene}

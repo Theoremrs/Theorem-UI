@@ -27,8 +27,10 @@ import { organizationFixture } from './fixtures/organization'
 import { projectContextRoutes, uploadedItem } from './fixtures/project-context'
 import { responseStylesRoutes } from './fixtures/response-styles'
 import { reviewFixture, reviewShots } from './fixtures/review'
+import { RUNTIME_APP_DOCUMENT, runtimeAppDocument } from './fixtures/runtime-app'
 import { sessionGraphRoutes } from './fixtures/session-graph'
-import { threadMessages } from './fixtures/thread'
+import { message, threadMessages } from './fixtures/thread'
+import { terminalReadabilityHistory } from './fixtures/terminal-readability'
 import { POPULATED_ROSTER, POPULATED_SKILLS, populatedMessages } from './fixtures/populated'
 import {
   POINTING_DELEGATION,
@@ -45,6 +47,9 @@ const writtenMarkdown = async (request: Request) =>
 
 export type StoryRouteOptions = {
   reviewless?: boolean
+  runtimeApp?: boolean
+  projectInventory?: boolean
+  terminalReadability?: boolean
   /** The open thread carries a long reply, and the composer's Connectors section has connections to list. */
   populated?: boolean
 }
@@ -132,6 +137,58 @@ export function storyRoutes(now: number, options: StoryRouteOptions = {}): FakeR
     return review
   }
   return {
+    ...(options.projectInventory
+      ? {
+          [`GET ${BASE}/project-runs`]: (_, request) => {
+            const thread = {
+              projectId: 'project-theorem',
+              threadId: 'thread-python-sdk',
+            }
+            const projectId = new URL(request.url).searchParams.get('projectId')
+            return {
+              schema: 'theorem-project-runs/1',
+              scope: { projectId, kind: 'project_runs' },
+              runs: [
+                {
+                  ...thread,
+                  runId: 'run-sdk',
+                  parentRunId: null,
+                  label: 'Python SDK',
+                  status: 'agent_acting',
+                },
+                {
+                  ...thread,
+                  runId: 'run-sdk-review',
+                  parentRunId: 'run-sdk',
+                  label: 'Review SDK compatibility',
+                  status: 'agent_acting',
+                },
+                {
+                  ...thread,
+                  runId: 'run-sdk-earlier',
+                  parentRunId: null,
+                  label: 'Draft Python client',
+                  status: 'closed',
+                },
+              ],
+              complete: true,
+              nextCursor: null,
+            }
+          },
+          'GET /api/environment/v1/workspaces/project-theorem/terminals': () => ({
+            adoption: { state: 'settled' },
+            sessions: [
+              {
+                session: 'fixture-terminal',
+                name: 'Claude Code terminal',
+                backend: 'herdr',
+                state: 'running',
+                agent_input: 'human',
+              },
+            ],
+          }),
+        }
+      : {}),
     ...responseStylesRoutes({
       now: () => now,
       threadProjects: Object.fromEntries(
@@ -204,6 +261,27 @@ export function storyRoutes(now: number, options: StoryRouteOptions = {}): FakeR
         branchesOf(threadId).find(({ branchId }) => branchId === selected.get(threadId)) ??
         branch(threadId),
       messages: [
+        ...(options.terminalReadability && threadId === 'thread-python-sdk'
+          ? terminalReadabilityHistory(threadId, now)
+          : options.projectInventory && threadId === 'thread-python-sdk'
+          ? [
+              {
+                ...message('sdk-draft', 'assistant', 'The first Python client draft is ready.', now - 20_000),
+                threadId,
+                runId: 'run-sdk-earlier',
+              },
+              {
+                ...message('sdk-review', 'assistant', 'Checking the client against the published response schema.', now - 10_000),
+                threadId,
+                runId: 'run-sdk-review',
+              },
+              {
+                ...message('sdk-work', 'assistant', 'The generated client now handles paginated responses.', now - 5_000),
+                threadId,
+                runId: 'run-sdk',
+              },
+            ]
+          : []),
         ...(threadId !== 'thread-app-gallery'
           ? []
           : options.populated
@@ -240,7 +318,9 @@ export function storyRoutes(now: number, options: StoryRouteOptions = {}): FakeR
       return { document: (await snapshot(documentId))?.summary }
     },
     [`GET /api/documents/v2/documents/:documentId`]: async ({ documentId = '' }) =>
-      (await snapshot(decodeURIComponent(documentId))) ?? missing(),
+      options.runtimeApp && documentId === RUNTIME_APP_DOCUMENT
+        ? runtimeAppDocument()
+        : (await snapshot(decodeURIComponent(documentId))) ?? missing(),
     [`PUT /api/documents/v2/documents/:documentId`]: async ({ documentId = '' }, request) => {
       const id = decodeURIComponent(documentId)
       notes.set(id, await writtenMarkdown(request))

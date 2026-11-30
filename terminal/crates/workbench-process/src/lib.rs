@@ -27,6 +27,13 @@ use theorem_workbench_core::registry::{ActionDescriptor, ActionIntent, Registry,
 pub use panel::ProcessPanel;
 pub use styles::ProcessStyles;
 
+/// An agent run asks for the input claim on a shell's terminal.
+pub const ACTION_CODE_CLAIM: &str = "code.claim";
+/// An agent run gives its input claim up; the process keeps running.
+pub const ACTION_CODE_RELEASE: &str = "code.release";
+/// The person ends their takeover of a terminal an agent was typing into.
+pub const ACTION_SHELL_HAND_BACK: &str = "shell.hand_back";
+
 /// The registry kind this pane serves. It is the existing `shell` kind.
 pub const KIND: &str = "shell";
 
@@ -71,11 +78,22 @@ pub fn actions() -> Vec<ActionDescriptor> {
         ActionDescriptor::new("shell.reconnect", "Reconnect to the terminal", Create)
             .emits(EffectKind::TerminalAttach),
         ActionDescriptor::new("shell.resend", "Resend unconfirmed input", Start)
-            .emits(EffectKind::TerminalInput),
+            .emits(EffectKind::TerminalInput)
+            .emits(EffectKind::TerminalAgentInput),
         // `shell.end` only asks; this confirms, and a model-origin request is
         // refused whatever it names.
         ActionDescriptor::new("shell.end.confirm", "Confirm end process", Destroy)
             .emits(EffectKind::TerminalEnd)
+            .human_only(),
+        // Agent input control (IN-02, IN-03, Gate 0 decision 1). There is no
+        // lease between the person's views; these arbitrate agent input.
+        // The host arbitrates each change for the exact bound terminal.
+        ActionDescriptor::new(ACTION_CODE_CLAIM, "Claim agent input", Start)
+            .emits(EffectKind::TerminalAgentControl),
+        ActionDescriptor::new(ACTION_CODE_RELEASE, "Release agent input", Start)
+            .emits(EffectKind::TerminalAgentControl),
+        ActionDescriptor::new(ACTION_SHELL_HAND_BACK, "Hand back to the agent", Start)
+            .emits(EffectKind::TerminalAgentControl)
             .human_only(),
     ]
 }

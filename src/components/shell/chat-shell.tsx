@@ -33,6 +33,7 @@ import {
   Suspense,
   createContext,
   lazy,
+  useCallback,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -41,6 +42,8 @@ import {
 } from 'react'
 import type { CSSProperties } from 'react'
 
+import { ActivityView } from '@/components/activity/activity-view'
+import { useAgentIdentityControl } from '@/components/agent/agent-profile-dialog'
 import { ModePage } from '@/components/pages/mode-page'
 import { IdePageShown, OnIdePage } from '@/components/ide/ide-page'
 import { IdeStatusBar } from '@/components/ide/ide-status-bar'
@@ -381,6 +384,7 @@ function SheetSplit({
  * panel and dock stay mounted under it for the same reason.
  */
 function DesktopShell(route: DockRoute) {
+  const agentIdentity = useAgentIdentityControl()
   const mode = useShellMode()
   const {
     placement,
@@ -396,6 +400,7 @@ function DesktopShell(route: DockRoute) {
   // The row the workbench writes its sizes to (workbench-dock.tsx), kept as
   // the element so the workbench has it in its first layout effects.
   const [frame, setFrame] = useState<HTMLDivElement | null>(null)
+  const [sheetFrame, setSheetFrame] = useState<HTMLDivElement | null>(null)
   const savedFocus = useRef<HTMLElement | null>(null)
   const previousPlacement = useRef(placement)
   useLayoutEffect(() => {
@@ -432,7 +437,16 @@ function DesktopShell(route: DockRoute) {
   const [workbenchMounted, setWorkbenchMounted] = useState(
     requestedPlacement !== undefined,
   )
-  if (requestedPlacement !== undefined && !workbenchMounted)
+  const [activitySlot, setActivitySlot] = useState<{
+    host: HTMLDivElement
+    shown: boolean
+  } | null>(null)
+  const setActivityHost = useCallback(
+    (host: HTMLDivElement | null, shown: boolean) =>
+      setActivitySlot(host ? { host, shown } : null),
+    [],
+  )
+  if ((requestedPlacement !== undefined || activitySlot) && !workbenchMounted)
     setWorkbenchMounted(true)
   const { documentId } = useParams({ strict: false })
   const view = `${mode}:${route.threadId}:${documentId}`
@@ -469,6 +483,7 @@ function DesktopShell(route: DockRoute) {
             'relative my-(--sheet-inset) me-(--sheet-inset) min-h-0 min-w-0 flex-1 data-[covered]:opacity-40',
             dockedSide && 'me-0',
           )}
+          ref={setSheetFrame}
           data-appearance-part="sheet-frame"
           data-covered={covered || undefined}
           hidden={full}
@@ -512,10 +527,25 @@ function DesktopShell(route: DockRoute) {
               </div>
             )}
           </div>
+          {/* Agent activity overlays the sheet without reflowing it, ending above the composer.
+              It is not there in the Vault or with the workspace full, which cover the sheet. */}
+          {!vault && !full && (
+            <ActivityView
+              projectId={route.projectId}
+              frame={sheetFrame}
+              identity={agentIdentity}
+              workbenchHost={setActivityHost}
+            />
+          )}
         </div>
         {workbenchMounted && (
-          <WorkbenchDock placement={requestedPlacement} frame={frame}>
-            {({ shown, companion }) => (
+          <WorkbenchDock
+            placement={requestedPlacement}
+            frame={frame}
+            activityHost={activitySlot?.host}
+            activityShown={activitySlot?.shown}
+          >
+            {({ shown, companion, immersive }) => (
               <Suspense
                 fallback={
                   <p role="status" className="p-3 text-sm">
@@ -528,6 +558,8 @@ function DesktopShell(route: DockRoute) {
                   projectId={route.projectId}
                   shown={shown}
                   companion={companion}
+                  immersive={immersive}
+                  focusOnMount={!activitySlot}
                 />
               </Suspense>
             )}
