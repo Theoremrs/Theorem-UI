@@ -120,7 +120,9 @@ function NavigationDrawer({
               <Rail />
             </div>
             <div className="min-w-0 flex-1 py-(--sheet-inset)">
-              <NavHostContext.Provider value={{ hide: () => onOpenChange(false) }}>
+              <NavHostContext.Provider
+                value={{ hide: () => onOpenChange(false) }}
+              >
                 <GlassPanel />
               </NavHostContext.Provider>
             </div>
@@ -201,8 +203,20 @@ function GlassPanel() {
   )
 }
 
+/** True while the split folds the docked panel away; its rows leave the tab order. */
+const DockedPanelHidden = createContext(false)
+
+function DockedPanel() {
+  const hidden = useContext(DockedPanelHidden)
+  return (
+    <div inert={hidden} className="contents">
+      <GlassPanel />
+    </div>
+  )
+}
+
 const splitComponents = {
-  [PANEL]: GlassPanel,
+  [PANEL]: DockedPanel,
   dock: DockView,
 }
 
@@ -368,13 +382,15 @@ function SheetSplit({
         )}
         <div className="min-h-0 flex-1">
           <NavHostContext.Provider value={dockedHost}>
-            <SplitviewReact
-              className="sheet-split dockview-theme-theorem h-full w-full"
-              orientation={Orientation.HORIZONTAL}
-              proportionalLayout={false}
-              components={splitComponents}
-              onReady={onReady}
-            />
+            <DockedPanelHidden.Provider value={!panelOpen || overlay}>
+              <SplitviewReact
+                className="sheet-split dockview-theme-theorem h-full w-full"
+                orientation={Orientation.HORIZONTAL}
+                proportionalLayout={false}
+                components={splitComponents}
+                onReady={onReady}
+              />
+            </DockedPanelHidden.Provider>
           </NavHostContext.Provider>
         </div>
       </div>

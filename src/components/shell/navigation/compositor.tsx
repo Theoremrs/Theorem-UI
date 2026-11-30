@@ -162,6 +162,12 @@ function NavHeader({
   )
   const presentation = chosen ?? search?.presentation ?? 'field'
   const [opened, setOpened] = useState(false)
+  const searchButton = useRef<HTMLButtonElement>(null)
+  // Closing the field from inside it hands focus back to the button that opened it.
+  const close = () => {
+    setOpened(false)
+    if (presentation === 'button') searchButton.current?.focus()
+  }
   const fieldShown =
     search !== undefined && (presentation === 'field' || opened || searching)
   const hasModules = Children.count(modules) > 0
@@ -186,6 +192,7 @@ function NavHeader({
         {Actions && <Actions />}
         {search && presentation === 'button' && (
           <button
+            ref={searchButton}
             type="button"
             data-nav-action=""
             aria-label={search.label}
@@ -212,8 +219,7 @@ function NavHeader({
             <div
               className={cn('flex min-w-0 flex-1', searching && 'min-h-0 self-stretch')}
               onKeyDown={(event) => {
-                if (event.key === 'Escape' && presentation === 'button')
-                  setOpened(false)
+                if (event.key === 'Escape' && presentation === 'button') close()
               }}
             >
               <search.Component
@@ -221,7 +227,7 @@ function NavHeader({
                 onQueryChange={onQueryChange}
                 onDone={() => {
                   onQueryChange('')
-                  setOpened(false)
+                  close()
                 }}
               />
             </div>
