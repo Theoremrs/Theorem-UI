@@ -179,3 +179,57 @@ export function textProvider(options: TextProviderOptions): EverywhereProvider {
     },
   }
 }
+
+/** One thing Studio holds that a person can search for: an experiment, source, run or artifact. */
+export interface StudioEntry {
+  kind: 'experiment' | 'source' | 'run' | 'artifact'
+  /** The owner's id for it. */
+  id: string
+  title: string
+  detail?: string
+}
+
+export interface StudioProviderOptions {
+  id?: string
+  workspaceId: string
+  /** What the Studio owners hold now. Read at query time; nothing is indexed here. */
+  entries: () => ReadonlyArray<StudioEntry>
+}
+
+/** The resource id a Studio result opens: exact, never a title or a position. */
+export const studioResourceId = (entry: Pick<StudioEntry, 'kind' | 'id'>) =>
+  `studio:${entry.kind}:${entry.id}`
+
+/** Studio's contribution to Search Everywhere. Opening goes through the picker's `resolve`, which reports a vanished resource as gone. */
+export function studioProvider(
+  options: StudioProviderOptions,
+): EverywhereProvider {
+  return {
+    id: options.id ?? 'studio',
+    category: 'Studio',
+    async search({ query, limit }) {
+      const results: ProviderResult[] = []
+      for (const entry of options.entries()) {
+        const score = Math.max(rank(entry.title, query), rank(entry.id, query))
+        if (score === 0) continue
+        results.push({
+          key: studioResourceId(entry),
+          kind: entry.kind,
+          title: entry.title,
+          ...(entry.detail ? { detail: entry.detail } : {}),
+          score,
+          target: {
+            type: 'resource',
+            workspaceId: options.workspaceId,
+            resourceId: studioResourceId(entry),
+          },
+        })
+      }
+      results.sort((a, b) => b.score - a.score)
+      return {
+        results: results.slice(0, limit),
+        partial: results.length > limit,
+      }
+    },
+  }
+}
