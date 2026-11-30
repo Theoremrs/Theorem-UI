@@ -234,3 +234,22 @@ test('typing #res lists the tags and choosing one writes #research/ml', async ()
   })
   expect(crepe!.getMarkdown()).toBe('Meet #research/ml\n')
 })
+
+test('NP-LINK-05: a note found by its alias shows alias to title and links under the alias', () => {
+  const [item] = suggestionItems({
+    mode: 'link',
+    text: 'Bob',
+    hits: [
+      {
+        title: 'Robert Smith',
+        path: 'Robert Smith.md',
+        matched: 'alias',
+        alias: 'Bob',
+      },
+    ],
+    api: { createObject: async () => undefined },
+  })
+  expect(item?.label).toBe('Bob \u2192 Robert Smith')
+  expect(item?.value).toBe('Robert Smith')
+  expect(item?.run).toBeDefined()
+})

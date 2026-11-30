@@ -131,16 +131,22 @@ export function suggestionItems({
   const titles = new Map<string, number>()
   for (const hit of hits)
     titles.set(hit.title, (titles.get(hit.title) ?? 0) + 1)
-  const notes = hits.map((hit) => ({
-    key: hit.path,
-    label: hit.title,
-    detail: hit.folder,
+  const notes: WikiSuggestion[] = hits.map((hit) => {
     // Two notes with one title are told apart by their path, as Obsidian does.
-    value:
+    const value =
       (titles.get(hit.title) ?? 0) > 1
         ? hit.path.replace(/\.md$/, '')
-        : hit.title,
-  }))
+        : hit.title
+    const alias = hit.matched === 'alias' ? hit.alias : undefined
+    return {
+      key: hit.path,
+      // A note found by an alias shows it, and links under it: [[Robert Smith|Bob]].
+      label: alias ? `${alias} \u2192 ${hit.title}` : hit.title,
+      detail: hit.folder,
+      value,
+      ...(alias && { run: (query: Query) => insertLink(query, value, alias) }),
+    }
+  })
   if (mode === 'link') return notes
 
   const out: WikiSuggestion[] = []
