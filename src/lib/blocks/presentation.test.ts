@@ -1,10 +1,11 @@
 // SOURCING: bun:test over presentation.ts, with the frame's end of the bridge
 // served as a real page serves it (rpcOver over a MessageChannel).
-import { afterEach, expect, test } from 'bun:test'
+import { afterEach, expect, spyOn, test } from 'bun:test'
 import type { FrameConnection } from './executor'
 import {
   followPresentation,
   frameVisible,
+  hostExclusions,
   inlineFillHeight,
 } from './presentation'
 import { rpcOver, serve } from './sandbox/protocol'
@@ -160,4 +161,46 @@ test('a frame the host does not mark is on screen, and carries no fields the hos
     'width',
   ])
   presenting.stop()
+})
+
+test('the host’s own overlays are given to a frame from its top left (D3, D5)', () => {
+  // The frame sits in the workspace, under a composer and the App's menu, and
+  // a zero-sized thing is not an overlay at all.
+  const scroller = document.createElement('div')
+  const frame = document.createElement('div')
+  const composer = document.createElement('div')
+  composer.dataset.runtimeExclusion = ''
+  const menu = document.createElement('div')
+  menu.dataset.runtimeExclusion = ''
+  const spacer = document.createElement('div')
+  spacer.dataset.runtimeExclusion = ''
+  scroller.append(frame, composer, menu, spacer)
+  document.body.append(scroller)
+  const boxes = new Map<Element, DOMRect>([
+    [frame, new DOMRect(40, 100, 800, 500)],
+    [composer, new DOMRect(240, 560, 400, 140)],
+    [menu, new DOMRect(760, 108, 40, 40)],
+    [spacer, new DOMRect(0, 0, 0, 0)],
+  ])
+  const rect = spyOn(
+    HTMLElement.prototype,
+    'getBoundingClientRect',
+  ).mockImplementation(function (this: HTMLElement) {
+    return boxes.get(this) ?? new DOMRect(0, 0, 0, 0)
+  })
+  try {
+    // Both are published, measured from the frame's own top left: the composer
+    // is past the frame's foot here, and still where the host says it is.
+    expect(hostExclusions(frame)).toEqual([
+      { x: 200, y: 460, width: 400, height: 140 },
+      { x: 720, y: 8, width: 40, height: 40 },
+    ])
+    // A frame with nothing over it is told nothing.
+    boxes.set(composer, new DOMRect(0, 0, 0, 0))
+    boxes.set(menu, new DOMRect(0, 0, 0, 0))
+    expect(hostExclusions(frame)).toBeUndefined()
+  } finally {
+    rect.mockRestore()
+    scroller.remove()
+  }
 })

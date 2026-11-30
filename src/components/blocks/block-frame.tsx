@@ -21,6 +21,7 @@ import {
   FramePresentation,
   followPresentation,
   frameVisible,
+  hostExclusions,
   inlineFillHeight,
   presentationRoom,
 } from '@/lib/blocks/presentation'
@@ -185,6 +186,9 @@ export function BlockFrame({
       () => modeNow.current,
       {
         room,
+        // Where the host's own composer and menus stand over this frame, from
+        // its top-left: what a Dock, a Stage or a note keeps clear of (D3).
+        exclusions: () => hostExclusions(parent),
         visible: () => frameVisible(parent),
       },
     )

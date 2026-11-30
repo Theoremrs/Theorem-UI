@@ -606,6 +606,8 @@ function AppToolbar({
     return (
       <div
         data-slot="app-actions"
+        // Over the frame's own corner: what it draws keeps clear of it (D3).
+        data-runtime-exclusion=""
         className="absolute top-2 right-2 z-2 flex justify-end"
       >
         <AppActions

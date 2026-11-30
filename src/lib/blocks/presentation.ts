@@ -21,6 +21,13 @@ export const PRESENTATION_ROOM = 'data-presentation-room'
 /** The mark the host sets on the element it shows a runtime in, and its on-screen value. */
 export const PRESENTATION_VISIBLE = 'data-visible'
 
+/**
+ * The mark on a host overlay a frame must keep clear of: the composer that
+ * stays usable over a scene, the App's own actions menu, the host's own
+ * control. Nothing inside a frame sets it.
+ */
+export const PRESENTATION_EXCLUSION = 'data-runtime-exclusion'
+
 // The height an inline frame may fill: a page laid out by its viewport (100vh)
 // has none of its own, so it gets most of the window, within what reads as one
 // figure in a reply. The bounds are written once, here, for both the page's own
@@ -94,6 +101,36 @@ function measure(
     ...(environment.visible && { visible: environment.visible() }),
     ...(exclusions && { exclusions }),
   }
+}
+
+/**
+ * Where the host's own overlays are, in CSS px from `element`'s top-left (D3,
+ * D5): the elements the page marks as standing over a frame's content, such as
+ * the composer that stays usable while a scene is open. A rectangle can lie at
+ * or past the frame's own foot — the overlay is where the host put it, and a
+ * frame that ends before it has nothing to keep clear — so nothing is dropped
+ * for being outside it.
+ */
+export function hostExclusions(
+  element: HTMLElement,
+): Array<PresentationExclusion> | undefined {
+  const origin = element.getBoundingClientRect()
+  const exclusions: Array<PresentationExclusion> = []
+  for (const overlay of document.querySelectorAll<HTMLElement>(
+    `[${PRESENTATION_EXCLUSION}]`,
+  )) {
+    // A mark inside the frame's own container is the frame's, not an overlay.
+    if (overlay === element || overlay.contains(element)) continue
+    const rect = overlay.getBoundingClientRect()
+    if (!rect.width || !rect.height) continue
+    exclusions.push({
+      x: Math.round(rect.left - origin.left),
+      y: Math.round(rect.top - origin.top),
+      width: Math.round(rect.width),
+      height: Math.round(rect.height),
+    })
+  }
+  return exclusions.length ? exclusions : undefined
 }
 
 /**
