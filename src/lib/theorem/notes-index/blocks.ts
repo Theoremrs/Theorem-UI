@@ -1,4 +1,4 @@
-// SOURCING: @theoremharness/sdk's documents client (get with its snapshot blocks) and files client (search, whose block hits are decoded by asRaw), theoremJson for the routes the vendored SDK has no client for yet (block and section reads, the several-document transaction), lib/theorem/note-blocks (splitBlocks, the Markdown a note's blocks are written in) and lib/theorem/notes (saveNote, the Files write every note body is saved through), @tanstack/react-query for the note cache the editors share. Hand-rolled: nothing upstream models writing one slice of a Markdown document.
+// SOURCING: @theoremharness/sdk's documents client (get with its snapshot blocks) and files client (search, whose block hits are decoded by asRaw), and the same documents client for block and section reads and the several-document transaction, lib/theorem/note-blocks (splitBlocks, the Markdown a note's blocks are written in) and lib/theorem/notes (saveNote, the Files write every note body is saved through), @tanstack/react-query for the note cache the editors share. Hand-rolled: nothing upstream models writing one slice of a Markdown document.
 //
 // What the block features ask of Theorem, one typed function per route (the
 // contract's "Block reads and block-scoped writes"), and the writes that
@@ -6,7 +6,7 @@
 // referenced, editing a slice from an embed, and moving blocks between notes.
 // Theorem owns the block tree; each of these writes Markdown.
 import { QueryClient } from '@tanstack/react-query'
-import { theorem } from '../client'
+import { mutate, theorem } from '../client'
 import type { Theorem } from '../client'
 import {
   canTakeId,
@@ -26,11 +26,9 @@ import {
   titleOf,
 } from '../notes'
 import type { Note } from '../notes'
-import { theoremJson } from '../passthrough'
 
 const SCHEMA = 'theorem-document/2'
 const FILES_SCHEMA = 'theorem-files/1'
-const DOCS = '/api/documents/v2'
 
 const asRaw = (value: unknown): Record<string, unknown> =>
   typeof value === 'object' && value !== null
@@ -70,9 +68,11 @@ const revisionNumber = (value: unknown) => {
 /** `GET /documents/{id}/blocks/{block_id}`. */
 export async function fetchBlock(documentId: string, blockId: string) {
   return decodeBlock(
-    await theoremJson(
-      `${DOCS}/documents/${encodeURIComponent(documentId)}/blocks/${encodeURIComponent(blockId)}?schema=${SCHEMA}`,
-    ),
+    await theorem().documents.readBlock({
+      documentIdPath: documentId,
+      blockIdPath: blockId,
+      schema: SCHEMA,
+    }),
   )
 }
 
@@ -82,9 +82,11 @@ export async function fetchSection(
   heading: string,
 ): Promise<SectionRead> {
   const body = asRaw(
-    await theoremJson(
-      `${DOCS}/documents/${encodeURIComponent(documentId)}/sections?${new URLSearchParams({ schema: SCHEMA, heading })}`,
-    ),
+    await theorem().documents.readSection({
+      documentIdPath: documentId,
+      schema: SCHEMA,
+      heading,
+    }),
   )
   return {
     blocks: (Array.isArray(body.blocks) ? body.blocks : []).map(decodeBlock),
@@ -320,17 +322,16 @@ type TransactionWrite =
  * `POST /api/documents/v2/transactions`: several documents written in one
  * commit, each as a Files write would be, or none of them.
  */
-async function transactMany(writes: TransactionWrite[]) {
-  const key = crypto.randomUUID()
-  return theoremJson<{ documents: Theorem.DocumentSummary[] }>(
-    `${DOCS}/transactions`,
-    {
-      method: 'POST',
-      headers: { 'Idempotency-Key': key },
-      body: { schema: SCHEMA, idempotencyKey: key, documents: writes },
-    },
+const transactMany = (writes: TransactionWrite[]) =>
+  mutate(
+    async (headers) =>
+      (await theorem().documents.transactMany({
+        ...headers,
+        schema: SCHEMA,
+        idempotencyKey: headers['Idempotency-Key'],
+        documents: writes,
+      })) as { documents: Theorem.DocumentSummary[] },
   )
-}
 
 /**
  * A page made of blocks: the first line is its title. A heading is the page's

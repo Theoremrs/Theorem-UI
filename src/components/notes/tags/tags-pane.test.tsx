@@ -85,16 +85,16 @@ test('NP-TAG-03: a tag renames with a dry-run plan first, applies, and undoes; d
     'POST /api/files/v1/tags/rewrites': async (_p, request) => {
       const body = (await request.json()) as Record<string, unknown>
       sent.push(body)
-      return body.dry_run
+      return body.dryRun
         ? {
-            plan_id: 'plan-1',
+            planId: 'plan-1',
             changes: Array.from({ length: 20 }, (_, i) => ({
               path: `n${i}.md`,
               before: '#ml',
               after: '#machine-learning',
             })),
           }
-        : { plan_id: 'plan-1', applied: 20, undo_plan_id: 'undo-1' }
+        : { planId: 'plan-1', applied: 20, undoPlanId: 'undo-1' }
     },
   })
   const type = (input: HTMLInputElement, value: string) =>
@@ -132,20 +132,20 @@ test('NP-TAG-03: a tag renames with a dry-run plan first, applies, and undoes; d
       op: 'rename',
       from: '#ml',
       to: '#machine-learning',
-      dry_run: true,
+      dryRun: true,
     })
     await click(named('Rename in 20 notes'))
     await waitFor(() => named('Undo'))
-    expect(sent[1]).toMatchObject({ dry_run: false, plan_id: 'plan-1' })
+    expect(sent[1]).toMatchObject({ dryRun: false, planId: 'plan-1' })
     await click(named('Undo'))
     await waitFor(() => sent.length === 3)
-    expect(sent[2]).toMatchObject({ plan_id: 'undo-1', undo: true })
+    expect(sent[2]).toMatchObject({ planId: 'undo-1', undo: true })
 
     // Back on the page of #ml: Delete previews the same way, and a colour can be set.
     await click(await waitFor(() => named('Delete')))
     await click(await waitFor(() => named('Preview')))
     await waitFor(() => sent.length === 4)
-    expect(sent[3]).toMatchObject({ op: 'delete', from: '#ml', dry_run: true })
+    expect(sent[3]).toMatchObject({ op: 'delete', from: '#ml', dryRun: true })
     expect(
       document.querySelector('input[aria-label="Tag colour"]'),
     ).toBeTruthy()

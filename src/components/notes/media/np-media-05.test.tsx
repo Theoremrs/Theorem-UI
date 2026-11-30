@@ -70,7 +70,7 @@ test('NP-MEDIA-05: recording uploads the take as an Audio object', async () => {
       sent = { name: file.name, size: file.size }
       return {
         object_id: 'obj_a',
-        class: 'Audio',
+        class: 'audio',
         embed: '![[Audio/Take.webm]]',
       }
     },

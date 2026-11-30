@@ -12,10 +12,8 @@ import {
 import type { RevisionEntry } from '@/lib/theorem/notes-index/history'
 import { useNote } from '@/lib/theorem/notes'
 
-const when = (at: string) => {
-  const date = new Date(at)
-  return Number.isNaN(date.getTime()) ? at : date.toLocaleString()
-}
+const when = (at: RevisionEntry['at']) =>
+  at == null ? '' : `${new Date(at).toLocaleString()} · `
 
 const who = (entry: RevisionEntry) =>
   `${entry.author.kind === 'agent' ? 'Agent' : 'Person'} ${entry.author.id}`.trim()
@@ -47,7 +45,8 @@ export function NoteHistory({ documentId }: { documentId: string }) {
             >
               <span className="font-medium">Revision {entry.revision}</span>
               <span className="min-w-0 flex-1 truncate text-xs text-ink-muted">
-                {when(entry.at)} · {who(entry)}
+                {when(entry.at)}
+                {who(entry)}
                 {entry.summary ? ` · ${entry.summary}` : ''}
               </span>
               {entry.revision === latest && (

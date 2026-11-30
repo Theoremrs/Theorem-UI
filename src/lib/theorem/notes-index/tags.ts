@@ -1,9 +1,7 @@
-// SOURCING: the SDK's files().tags and files().search (the search hits read through the contract's block-hit shape, which the vendored SDK's FilesSearchHit predates), theoremJson (the tag rewrite route, which the SDK has no client for yet), the SDK's files().graph (each note's tags, for related tags) and @tanstack/react-query. A `/` in a tag nests it (D8). Contract: "Search" and "Tags" in docs/plans/notes-port/contracts.md.
+// SOURCING: the SDK's files().tags and files().search (the search hits read through the contract's block-hit shape, which the vendored SDK's FilesSearchHit predates), the SDK's files().rewriteTags, the SDK's files().graph (each note's tags, for related tags) and @tanstack/react-query. A `/` in a tag nests it (D8). Contract: "Search" and "Tags" in docs/plans/notes-port/contracts.md.
 import { useQuery } from '@tanstack/react-query'
 import { mutate, theorem } from '../client'
-import { theoremJson } from '../passthrough'
 
-const BASE = '/api/files/v1'
 const SCHEMA = 'theorem-files/1'
 
 /** A tag without its `#`. */
@@ -158,35 +156,25 @@ export type TagPlan = {
 }
 export type TagReceipt = { applied: number; undoPlanId: string }
 
-type WireRewrite = {
-  plan_id: string
-  changes?: TagPlan['changes']
-  applied?: number
-  undo_plan_id?: string
-}
-
 const rewrite = (
   change: TagRewrite,
-  extra: { dry_run: boolean; plan_id?: string; undo?: boolean },
+  extra: { dryRun: boolean; planId?: string; undo?: boolean },
 ) =>
   mutate((headers) =>
-    theoremJson<WireRewrite>(`${BASE}/tags/rewrites`, {
-      method: 'POST',
-      headers,
-      body: {
-        schema: SCHEMA,
-        op: change.op,
-        from: `#${bareTag(change.from)}`,
-        ...(change.to && { to: `#${bareTag(change.to)}` }),
-        ...extra,
-      },
+    theorem().files.rewriteTags({
+      ...headers,
+      schema: SCHEMA,
+      op: change.op,
+      from: `#${bareTag(change.from)}`,
+      ...(change.to && { to: `#${bareTag(change.to)}` }),
+      ...extra,
     }),
   )
 
 /** The notes a rename, merge or delete of a tag would change. Nothing is written. */
 export async function planTagRewrite(change: TagRewrite): Promise<TagPlan> {
-  const wire = await rewrite(change, { dry_run: true })
-  return { planId: wire.plan_id, changes: wire.changes ?? [] }
+  const wire = await rewrite(change, { dryRun: true })
+  return { planId: wire.planId, changes: wire.changes }
 }
 
 /** Applies a plan as one authored revision per note; nested tags move with a renamed parent. */
@@ -194,13 +182,16 @@ export async function applyTagRewrite(
   change: TagRewrite,
   planId: string,
 ): Promise<TagReceipt> {
-  const wire = await rewrite(change, { dry_run: false, plan_id: planId })
-  return { applied: wire.applied ?? 0, undoPlanId: wire.undo_plan_id ?? '' }
+  const wire = await rewrite(change, { dryRun: false, planId })
+  return {
+    applied: Number(wire.applied ?? 0),
+    undoPlanId: wire.undoPlanId ?? '',
+  }
 }
 
 /** Puts every note back by applying the inverse plan the apply returned. */
 export const undoTagRewrite = (change: TagRewrite, undoPlanId: string) =>
-  rewrite(change, { dry_run: false, plan_id: undoPlanId, undo: true })
+  rewrite(change, { dryRun: false, planId: undoPlanId, undo: true })
 
 /** The tags one note carries, by its vault path, as the graph holds them. */
 export const useNoteTags = (path: string | undefined) =>

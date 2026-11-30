@@ -58,7 +58,7 @@ test('an import shows its plan, applies, and undoes by its import id', async () 
     },
     'POST /api/files/v1/imports/foreign/:id/applications': (p) => {
       calls.push(`apply ${p.id}`)
-      return { import_id: 'imp-1', tag: 'import/2026-11-29-a' }
+      return { importId: 'imp-1', tag: 'import/2026-11-29-a' }
     },
     'POST /api/files/v1/imports/foreign/:id/undo': (p) => {
       calls.push(`undo ${p.id}`)
@@ -286,7 +286,7 @@ test('applying an import refreshes the library and the notes index, so imported 
       },
     }),
     'POST /api/files/v1/imports/foreign/:id/applications': () => ({
-      import_id: 'imp-1',
+      importId: 'imp-1',
       tag: 'import-1',
     }),
   })

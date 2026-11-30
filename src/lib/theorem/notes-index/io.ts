@@ -1,8 +1,8 @@
-// SOURCING: theoremJson and readTheoremJson (the SDK passthrough, for routes the vendored SDK has no client for yet), mutate (CSRF and idempotency), @tanstack/react-query (plan, apply, undo and export mutations). Contract: "Foreign import and Markdown export" in docs/plans/notes-port/contracts.md.
+// SOURCING: the @theoremharness/sdk files client (apply and undo of a foreign import), readTheoremJson (the SDK passthrough's reader, for the multipart plan upload and the zip download the client does not carry), mutate (CSRF and idempotency), @tanstack/react-query (plan, apply, undo and export mutations). Contract: "Foreign import and Markdown export" in docs/plans/notes-port/contracts.md.
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { refreshLibrary } from '../note-library'
 import { mutate, theorem } from '../client'
-import { readTheoremJson, theoremJson } from '../passthrough'
+import { readTheoremJson } from '../passthrough'
 import { invalidateNotesIndex } from './links'
 
 const BASE = '/api/files/v1'
@@ -65,22 +65,16 @@ export async function planForeignImport(
 export const applyForeignImport = async (
   planId: string,
 ): Promise<ImportReceipt> => {
-  const wire = await mutate((headers) =>
-    theoremJson<{ import_id: string; tag: string }>(
-      `${BASE}/imports/foreign/${encodeURIComponent(planId)}/applications`,
-      { method: 'POST', headers, body: { schema: SCHEMA } },
-    ),
+  const { importId, tag } = await mutate((headers) =>
+    theorem().files.applyForeignImport({ ...headers, planId, schema: SCHEMA }),
   )
-  return { importId: wire.import_id, tag: wire.tag }
+  return { importId, tag }
 }
 
 /** Retire everything one import created. */
 export const undoForeignImport = (importId: string) =>
   mutate((headers) =>
-    theoremJson<unknown>(
-      `${BASE}/imports/foreign/${encodeURIComponent(importId)}/undo`,
-      { method: 'POST', headers, body: { schema: SCHEMA } },
-    ),
+    theorem().files.undoForeignImport({ ...headers, importId, schema: SCHEMA }),
   )
 
 /** One note or a selection by vault path, or everything. */

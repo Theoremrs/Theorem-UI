@@ -1,6 +1,7 @@
-// SOURCING: @tanstack/react-query (the plugins and skills Theorem serves at /api/chat/v1/skills, through lib/theorem/passthrough)
+// SOURCING: @tanstack/react-query (the plugins and skills Theorem serves at /api/chat/v1/skills, through the @theoremharness/sdk chat.skills client)
 import { queryOptions, useQuery } from '@tanstack/react-query'
-import { isNotServed, theoremJson } from './passthrough'
+import { theorem } from './client'
+import { isNotServed } from './passthrough'
 
 export type PluginEntry = {
   id: string
@@ -45,7 +46,7 @@ export const catalogKey = ['theorem', 'skills'] as const
 export const catalogQuery = queryOptions({
   queryKey: catalogKey,
   queryFn: async () => {
-    const body = await theoremJson<SkillsBody>('/api/chat/v1/skills')
+    const body = (await theorem().chat.skills.list()) as SkillsBody
     return {
       plugins: (body.plugins ?? []).map(({ description, ...plugin }) => ({
         ...plugin,

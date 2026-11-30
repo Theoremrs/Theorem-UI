@@ -96,12 +96,12 @@ test('NP-PROP-03: the catalog lists counts, and a rename previews, applies and u
     'POST /api/files/v1/properties/renames': async (_p, request) => {
       const body = (await request.json()) as Record<string, unknown>
       sent.push(body)
-      return body.dry_run
+      return body.dryRun
         ? {
-            plan_id: 'plan-1',
+            planId: 'plan-1',
             changes: [{ path: 'a.md', before: 'due: x', after: 'deadline: x' }],
           }
-        : { plan_id: 'plan-1', applied: 4, undo_plan_id: 'undo-1' }
+        : { planId: 'plan-1', applied: 4, undoPlanId: 'undo-1' }
     },
   })
   try {
@@ -116,9 +116,9 @@ test('NP-PROP-03: the catalog lists counts, and a rename previews, applies and u
     expect(receipt).toEqual({ applied: 4, undoPlanId: 'undo-1' })
     await undoPropertyRename('due', 'deadline', receipt.undoPlanId)
     expect(sent).toMatchObject([
-      { from: 'due', to: 'deadline', dry_run: true },
-      { from: 'due', to: 'deadline', dry_run: false, plan_id: 'plan-1' },
-      { from: 'deadline', to: 'due', dry_run: false, plan_id: 'undo-1' },
+      { from: 'due', to: 'deadline', dryRun: true },
+      { from: 'due', to: 'deadline', dryRun: false, planId: 'plan-1' },
+      { from: 'deadline', to: 'due', dryRun: false, planId: 'undo-1' },
     ])
   } finally {
     restore()

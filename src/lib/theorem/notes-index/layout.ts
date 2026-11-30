@@ -1,9 +1,7 @@
-// SOURCING: theoremJson (the Documents v2 layouts routes through the SDK passthrough, as lib/theorem/notes-layout reads and writes the sidebar's), mutate (CSRF and an idempotency key), client hasStatus (a stale write is a 409 or 412). Contract: "Documents v2 additions", `GET` and `PUT /layouts/workspace`, in docs/plans/notes-port/contracts.md. NP-NAV-05, NP-NAV-06
-import { hasStatus, mutate } from '../client'
-import { theoremJson } from '../passthrough'
+// SOURCING: the @theoremharness/sdk documents client (getWorkspaceLayout, putWorkspaceLayout, as lib/theorem/notes-layout reads and writes the sidebar's), mutate (CSRF and an idempotency key), client hasStatus (a stale write is a 409 or 412). Contract: "Documents v2 additions", `GET` and `PUT /layouts/workspace`, in docs/plans/notes-port/contracts.md. NP-NAV-05, NP-NAV-06
+import { hasStatus, mutate, theorem } from '../client'
 
 const SCHEMA = 'theorem-document/2'
-const PATH = '/api/documents/v2/layouts/workspace'
 const STALE_TRIES = 3
 
 /** One named arrangement: Dockview's JSON, and each pane's view state by pane id. */
@@ -68,22 +66,22 @@ export function parseWorkspace(wire: unknown): WorkspaceDoc {
 }
 
 export const readWorkspace = async () =>
-  parseWorkspace(await theoremJson(`${PATH}?schema=${SCHEMA}`))
+  parseWorkspace(
+    await theorem().documents.getWorkspaceLayout({ schema: SCHEMA }),
+  )
 
 export const putWorkspace = (doc: WorkspaceDoc, revision: number) =>
   mutate(async (headers) =>
     parseWorkspace(
-      await theoremJson(PATH, {
-        method: 'PUT',
-        headers: { ...headers, 'If-Match': String(revision) },
-        body: {
-          schema: SCHEMA,
-          idempotencyKey: headers['Idempotency-Key'],
-          active: doc.active,
-          layouts: doc.layouts,
-          preferences: doc.preferences,
-          history: doc.history,
-        },
+      await theorem().documents.putWorkspaceLayout({
+        ...headers,
+        'If-Match': String(revision),
+        schema: SCHEMA,
+        idempotencyKey: headers['Idempotency-Key'],
+        active: doc.active,
+        layouts: doc.layouts as Record<string, never>,
+        preferences: doc.preferences,
+        history: doc.history,
       }),
     ),
   )

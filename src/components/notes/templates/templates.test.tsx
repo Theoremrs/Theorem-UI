@@ -91,7 +91,7 @@ const templatesRoutes = {
     request: Request,
   ) => {
     applications.push({ id: p.id!, body: (await request.json()) as never })
-    return { object_id: 'person:new-1', class: 'Person' }
+    return { object_id: 'person:new-1', id: 'person:new-1', class: 'person' }
   },
 }
 const personType = () =>
@@ -118,7 +118,12 @@ test('NP-TMPL-01: a class with templates offers them on create, and applying one
   await waitFor(() => applications.length > 0)
   expect(applications[0]).toEqual({
     id: 'tpl-1',
-    body: { class: 'Person', title: 'Untitled person', values: {} },
+    body: {
+      class: 'Person',
+      title: 'Untitled person',
+      values: {},
+      utcOffsetMinutes: -new Date().getTimezoneOffset(),
+    },
   })
 })
 

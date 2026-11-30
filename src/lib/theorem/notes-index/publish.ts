@@ -1,6 +1,7 @@
-// SOURCING: theoremJson (the SDK passthrough for routes the vendored SDK has no client for yet) and mutate (CSRF and idempotency, as every other write), against the Publishing contract of docs/plans/notes-port/contracts.md (/api/publish/v1). One function per route; when the SDK is regenerated, these callers switch to its methods and nothing else moves.
+// SOURCING: the @theoremharness/sdk publish client (shares and site; the public reads go through readTheoremJson, as they carry no session) and mutate (CSRF and idempotency, as every other write), against the Publishing contract of docs/plans/notes-port/contracts.md (/api/publish/v1). One function per route.
 import { mutate, theorem } from '@/lib/theorem/client'
-import { readTheoremJson, theoremJson } from '@/lib/theorem/passthrough'
+import type { Theorem } from '@/lib/theorem/client'
+import { readTheoremJson } from '@/lib/theorem/passthrough'
 
 const BASE = '/api/publish/v1'
 
@@ -33,9 +34,7 @@ const toObject = (wire: WireObject | string): ShareObject =>
         title: wire.title ?? wire.path ?? wire.entry_id,
       }
 
-type WireShare = { share_id: string; url: string; objects?: WireObject[] }
-
-const toShare = (wire: WireShare): Share => ({
+const toShare = (wire: Theorem.PublishShare): Share => ({
   shareId: wire.share_id,
   url: wire.url,
   objects: (wire.objects ?? []).map(toObject),
@@ -48,10 +47,10 @@ export async function createShare(
 ): Promise<Share> {
   return toShare(
     await mutate((headers) =>
-      theoremJson<WireShare>(`${BASE}/shares`, {
-        method: 'POST',
-        headers,
-        body: { object_ids: objectIds, include },
+      theorem().publish.shares.create({
+        ...headers,
+        object_ids: [...objectIds],
+        include: [...include],
       }),
     ),
   )
@@ -64,13 +63,11 @@ export async function updateShare(
 ): Promise<Share> {
   return toShare(
     await mutate((headers) =>
-      theoremJson<WireShare>(`${BASE}/shares/${encodeURIComponent(shareId)}`, {
-        method: 'PATCH',
-        headers,
-        body: {
-          ...(changes.objectIds && { object_ids: changes.objectIds }),
-          ...(changes.include && { include: changes.include }),
-        },
+      theorem().publish.shares.update({
+        ...headers,
+        shareId,
+        ...(changes.objectIds && { object_ids: [...changes.objectIds] }),
+        ...(changes.include && { include: [...changes.include] }),
       }),
     ),
   )
@@ -80,11 +77,8 @@ export async function updateShare(
 export async function shareReferences(
   shareId: string,
 ): Promise<ShareReference[]> {
-  const wire = await theoremJson<{
-    references?: WireObject[]
-    objects?: WireObject[]
-  }>(`${BASE}/shares/${encodeURIComponent(shareId)}/references`)
-  return (wire.references ?? wire.objects ?? []).map((reference) => ({
+  const wire = await theorem().publish.shares.references({ shareId })
+  return (wire.references ?? []).map((reference) => ({
     ...toObject(reference),
     path: typeof reference === 'string' ? undefined : reference.path,
   }))
@@ -93,10 +87,7 @@ export async function shareReferences(
 /** Revokes the share; objects included only through it stop being readable. */
 export async function revokeShare(shareId: string): Promise<void> {
   await mutate((headers) =>
-    theoremJson<void>(`${BASE}/shares/${encodeURIComponent(shareId)}`, {
-      method: 'DELETE',
-      headers,
-    }),
+    theorem().publish.shares.revoke({ ...headers, shareId }),
   )
 }
 
@@ -125,7 +116,7 @@ export const EMPTY_SITE: SiteSettings = {
 /** The site settings, or the empty ones before a site exists. */
 export async function getSite(): Promise<SiteSettings> {
   try {
-    const site = await theoremJson<Partial<SiteSettings>>(`${BASE}/site`)
+    const site = await theorem().publish.site.get()
     return { ...EMPTY_SITE, ...site }
   } catch (error) {
     if (
@@ -139,11 +130,7 @@ export async function getSite(): Promise<SiteSettings> {
 
 export async function putSite(site: SiteSettings): Promise<SiteSettings> {
   const saved = await mutate((headers) =>
-    theoremJson<Partial<SiteSettings> | undefined>(`${BASE}/site`, {
-      method: 'PUT',
-      headers,
-      body: site,
-    }),
+    theorem().publish.site.save({ ...headers, body: site }),
   )
   return { ...site, ...saved }
 }
@@ -167,14 +154,7 @@ const toPage = (wire: WirePage): PlanPage =>
 
 /** What publishing now would add, change and remove; nothing is published. */
 export async function planPublication(): Promise<PublicationPlan> {
-  const wire = await mutate((headers) =>
-    theoremJson<{
-      plan_id: string
-      added?: WirePage[]
-      changed?: WirePage[]
-      removed?: WirePage[]
-    }>(`${BASE}/site/plans`, { method: 'POST', headers }),
-  )
+  const wire = await mutate((headers) => theorem().publish.site.plan(headers))
   return {
     planId: wire.plan_id,
     added: (wire.added ?? []).map(toPage),
@@ -186,11 +166,7 @@ export async function planPublication(): Promise<PublicationPlan> {
 /** Publishes exactly the plan that was shown. */
 export async function publishPlan(planId: string): Promise<void> {
   await mutate((headers) =>
-    theoremJson<unknown>(`${BASE}/site/publications`, {
-      method: 'POST',
-      headers,
-      body: { plan_id: planId },
-    }),
+    theorem().publish.site.publish({ ...headers, plan_id: planId }),
   )
 }
 

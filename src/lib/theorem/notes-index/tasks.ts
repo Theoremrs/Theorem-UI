@@ -1,4 +1,4 @@
-// SOURCING: the register's record verbs (components/records/api invokeRecordVerb, for the Task class's complete_task and skip_occurrence), theoremJson (lib/theorem/passthrough) for the reminders route the SDK does not cover yet, the SDK's files client for the `reminder.due` feed (events) and the checkbox items of every note (tasks, taskStatus), the library's filter model (lib/objects/views FilterGroup, evaluated by objects/views/query) for Inbox and Today, @tanstack/react-query. Contract: docs/plans/notes-port/contracts.md, "Tasks (NP-TASK-02 ...)".
+// SOURCING: the register's record verbs (components/records/api invokeRecordVerb, for the Task class's complete_task and skip_occurrence), the SDK's reminders client (create, list, cancel), the SDK's files client for the `reminder.due` feed (events) and the checkbox items of every note (tasks, taskStatus), the library's filter model (lib/objects/views FilterGroup, evaluated by objects/views/query) for Inbox and Today, @tanstack/react-query. Contract: docs/plans/notes-port/contracts.md, "Tasks (NP-TASK-02 ...)".
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { invokeRecordVerb } from '@/components/records/api'
 import type { ObjectType, RecordRow } from '@/components/records/contract'
@@ -8,7 +8,6 @@ import { defaultLibraryQuery } from '@/lib/objects/views'
 import type { FilterGroup, SavedView } from '@/lib/objects/views'
 import { mutate, theorem } from '@/lib/theorem/client'
 import type { Theorem } from '@/lib/theorem/client'
-import { theoremJson } from '@/lib/theorem/passthrough'
 import type { WorkspaceClient } from '@/lib/workspace/types'
 
 export const TASK_CATEGORIES = [
@@ -184,63 +183,49 @@ export function useSkipOccurrence(type: ObjectType) {
 
 // ----------------------------------------------------------- reminders
 
-const REMINDERS = '/api/reminders/v1/reminders'
-export type Reminder = {
-  id: string
-  object_id: string
-  field: string
-  at: string
-}
+export type Reminder = Theorem.Reminder
 
 /** A reminder on one date-time field of an object; completing or retiring the object cancels it. */
 export const createReminder = (input: {
-  object_id: string
+  objectId: string
   field: string
-  at: string
+  at: Date
 }) =>
   mutate((headers) =>
-    theoremJson<Reminder>(REMINDERS, { method: 'POST', headers, body: input }),
+    theorem().reminders.create({
+      ...headers,
+      object_id: input.objectId,
+      field: input.field,
+      at: input.at.getTime(),
+    }),
   )
 
 export const remindersKey = (objectId: string) =>
   ['theorem', 'reminders', objectId] as const
 
-/** The reminders set on one object (GET /api/reminders/v1/reminders?object_id=). */
+/** The reminders set on one object. */
 export const useObjectReminders = (objectId: string) =>
   useQuery({
     queryKey: remindersKey(objectId),
     queryFn: async () =>
-      (
-        await theoremJson<{ reminders: Reminder[] }>(
-          `${REMINDERS}?object_id=${encodeURIComponent(objectId)}`,
-        )
-      ).reminders,
+      (await theorem().reminders.list({ object_id: objectId })).reminders,
     staleTime: 30_000,
   })
 
-export const cancelReminder = (id: string) =>
-  mutate((headers) =>
-    theoremJson<void>(`${REMINDERS}/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-      headers,
-    }),
-  )
+export const cancelReminder = (reminderId: string) =>
+  mutate((headers) => theorem().reminders.cancel({ ...headers, reminderId }))
 
-/** What a `reminder.due` event on the Files feed carries. */
-export type ReminderDue = { object_id: string; field: string; at: string }
-
-type FeedEvent = { type?: string } & Partial<ReminderDue> & {
-    payload?: Partial<ReminderDue>
-  }
+/** What a `reminder.due` event on the Files feed carries; `at` is milliseconds since the epoch. */
+export type ReminderDue = Pick<
+  Theorem.FilesEvent.ReminderDue,
+  'objectId' | 'field' | 'at'
+>
 
 /** The reminder a feed event announces, when it is a `reminder.due`. */
-export function reminderOf(event: unknown): ReminderDue | undefined {
-  const e = event as FeedEvent | null
-  if (e?.type !== 'reminder.due') return undefined
-  const body = { ...e, ...e.payload }
-  return typeof body.object_id === 'string'
-    ? { object_id: body.object_id, field: body.field ?? '', at: body.at ?? '' }
-    : undefined
+export function reminderOf(event: Theorem.FilesEvent): ReminderDue | undefined {
+  if (event.type !== 'reminder.due') return undefined
+  const { objectId, field, at } = event
+  return { objectId, field, at }
 }
 
 const SCHEMA = 'theorem-files/1'

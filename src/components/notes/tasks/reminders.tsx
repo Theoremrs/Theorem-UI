@@ -82,7 +82,7 @@ export function ReminderControl({
       {set ? (
         <>
           <span className="tabular-nums">
-            {new Date(set.at).toLocaleString()}
+            {new Date(Number(set.at)).toLocaleString()}
           </span>
           <Button
             size="xs"
@@ -124,11 +124,7 @@ export function ReminderControl({
                 )
                   void Notification.requestPermission()
                 setSet(
-                  await createReminder({
-                    object_id: objectId,
-                    field,
-                    at: at.toISOString(),
-                  }),
+                  await createReminder({ objectId, field, at }),
                 )
               })
             }
@@ -161,8 +157,9 @@ export function useReminderNotices(show: (due: ReminderDue) => void = notify) {
 function notify(due: ReminderDue) {
   if (typeof Notification === 'undefined') return
   if (Notification.permission !== 'granted') return
+  const when = new Date(Number(due.at)).toLocaleString()
   new Notification('Reminder', {
-    body: due.field ? `${due.field}: ${due.at}` : due.at,
-    tag: `${due.object_id}:${due.field}`,
+    body: due.field ? `${due.field}: ${when}` : when,
+    tag: `${due.objectId}:${due.field}`,
   })
 }

@@ -33,7 +33,7 @@ test('NP-MEDIA-01: an upload is sent as multipart and answers an object with its
     'POST /api/media/v1/objects': async (_, request) => {
       const file = (await request.formData()).get('file') as File
       sent = { name: file.name, type: file.type }
-      return { object_id: 'obj_1', class: 'PDF', embed: '![[PDF/Report.pdf]]' }
+      return { object_id: 'obj_1', class: 'pdf', embed: '![[PDF/Report.pdf]]' }
     },
   })
   const object = await createMediaObject(
@@ -96,7 +96,7 @@ test('NP-MEDIA-01: a file dropped into a note becomes an object and its embed in
     ...filesRoutes({ properties: {} }),
     'POST /api/media/v1/objects': () => ({
       object_id: 'obj_2',
-      class: 'PDF',
+      class: 'pdf',
       embed: '![[PDF/Paper.pdf]]',
     }),
   })

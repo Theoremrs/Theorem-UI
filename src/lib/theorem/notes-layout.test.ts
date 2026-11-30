@@ -70,10 +70,10 @@ test('layoutWrite puts the whole layout at the revision it was read at', () => {
     'X-CSRF-Token': 't',
     'Idempotency-Key': 'k',
   })
-  expect(write.path).toBe('/api/documents/v2/layouts/notes')
-  expect(write.init.method).toBe('PUT')
-  expect(write.init.headers['If-Match']).toBe('4')
-  expect(write.init.body).toEqual({
+  expect(write).toEqual({
+    'X-CSRF-Token': 't',
+    'Idempotency-Key': 'k',
+    'If-Match': '4',
     schema: 'theorem-document/2',
     idempotencyKey: 'k',
     layout: START_LAYOUT,

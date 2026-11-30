@@ -1,14 +1,11 @@
-// SOURCING: the SDK's documents().get (decoded by decodeBlockRead, for the contract fields the vendored SDK's types predate) and theoremJson (the SDK passthrough, for the revision and backlink reads), the history lib's listRevisions (the one revisions read), crm/api readRecordChanges (a record's saved changes with who made each, as the record page reads them), @tanstack/react-query. Contract: "Block reads and block-scoped writes", "Schema register additions" and "Conversations in backlinks" in docs/plans/notes-port/contracts.md. Nothing here reads or filters what the agent wrote: spans say which blocks it touched and who, and the person's Undo is their own write.
+// SOURCING: the SDK's documents().get (decoded by decodeBlockRead, for the contract fields the vendored SDK's types predate) and readRevision (for the revision reads), the history lib's listRevisions (the one revisions read), crm/api readRecordChanges (a record's saved changes with who made each, as the record page reads them), @tanstack/react-query. Contract: "Block reads and block-scoped writes", "Schema register additions" and "Conversations in backlinks" in docs/plans/notes-port/contracts.md. Nothing here reads or filters what the agent wrote: spans say which blocks it touched and who, and the person's Undo is their own write.
 import { useQuery } from '@tanstack/react-query'
 import { readRecordChanges } from '@/components/crm/api'
 import type { FieldSpec } from '@/components/records/contract'
 import { listRevisions } from './history'
 import { theorem } from '../client'
-import { theoremJson } from '../passthrough'
 
-const DOCS = '/api/documents/v2'
 const DOCUMENT_SCHEMA = 'theorem-document/2'
-const enc = encodeURIComponent
 
 type Raw = Record<string, unknown>
 const isRaw = (value: unknown): value is Raw =>
@@ -82,9 +79,11 @@ const readDocument = async (documentId: string) =>
 
 const readRevisionBlocks = async (documentId: string, revision: number) =>
   decodeBlockRead(
-    await theoremJson<unknown>(
-      `${DOCS}/documents/${enc(documentId)}/revisions/${revision}?schema=${enc(DOCUMENT_SCHEMA)}`,
-    ),
+    await theorem().documents.readRevision({
+      documentId,
+      revision: String(revision),
+      schema: DOCUMENT_SCHEMA,
+    }),
   )
 
 /** A block the agent wrote or changed, with what it was before. */

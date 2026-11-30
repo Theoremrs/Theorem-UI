@@ -1,18 +1,15 @@
-// SOURCING: theoremJson (the Files property routes the vendored SDK has no client for yet), mutate (CSRF and an idempotency key), the Markdown handler's splitFrontmatter and writeProperty (the YAML head, rewritten key by key so the rest of it stays as written), notes.ts editNote and the note cache (a property edit is an edit of the note's one Markdown text, so it takes the same save, stale-revision fetch and Loro merge as typing), @tanstack/react-query. Contract: "Property catalog" in docs/plans/notes-port/contracts.md.
+// SOURCING: the @theoremharness/sdk files client (the property catalog, type and rename routes), mutate (CSRF and an idempotency key), the Markdown handler's splitFrontmatter and writeProperty (the YAML head, rewritten key by key so the rest of it stays as written), notes.ts editNote and the note cache (a property edit is an edit of the note's one Markdown text, so it takes the same save, stale-revision fetch and Loro merge as typing), @tanstack/react-query. Contract: "Property catalog" in docs/plans/notes-port/contracts.md.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { QueryClient } from '@tanstack/react-query'
 import {
   splitFrontmatter,
   writeProperty,
 } from '@/components/handlers/markdown/frontmatter'
-import { mutate } from '../client'
+import { mutate, theorem } from '../client'
 import { editNote, noteKey } from '../notes'
 import type { Note } from '../notes'
-import { theoremJson } from '../passthrough'
 
-const BASE = '/api/files/v1'
 const SCHEMA = 'theorem-files/1'
-const enc = encodeURIComponent
 
 export const PROPERTY_TYPES = [
   'text',
@@ -41,9 +38,7 @@ export const catalogKey = ['theorem', 'notes-index', 'properties'] as const
 
 /** Every property name in the vault with its type and how many notes carry it. */
 export async function fetchCatalog(): Promise<CatalogEntry[]> {
-  const wire = await theoremJson<{
-    properties: { name: string; type: string; count: number | string }[]
-  }>(`${BASE}/properties/catalog?schema=${enc(SCHEMA)}`)
+  const wire = await theorem().files.propertyCatalog({ schema: SCHEMA })
   return wire.properties.map((p) => ({
     name: p.name,
     type: isType(p.type) ? p.type : 'text',
@@ -54,19 +49,8 @@ export async function fetchCatalog(): Promise<CatalogEntry[]> {
 /** Sets the tenant-wide type of a property for notes without a class. */
 export const setCatalogType = (name: string, type: PropertyType) =>
   mutate((headers) =>
-    theoremJson<unknown>(`${BASE}/properties/catalog/${enc(name)}`, {
-      method: 'PUT',
-      headers,
-      body: { schema: SCHEMA, type },
-    }),
+    theorem().files.setPropertyType({ ...headers, name, schema: SCHEMA, type }),
   )
-
-type WirePlan = {
-  plan_id: string
-  changes?: RenameChange[]
-  applied?: number
-  undo_plan_id?: string
-}
 
 /** What renaming `from` to `to` would do, note by note. Nothing is written. */
 export async function planPropertyRename(
@@ -74,13 +58,15 @@ export async function planPropertyRename(
   to: string,
 ): Promise<RenamePlan> {
   const wire = await mutate((headers) =>
-    theoremJson<WirePlan>(`${BASE}/properties/renames`, {
-      method: 'POST',
-      headers,
-      body: { schema: SCHEMA, from, to, dry_run: true },
+    theorem().files.renameProperties({
+      ...headers,
+      schema: SCHEMA,
+      from,
+      to,
+      dryRun: true,
     }),
   )
-  return { planId: wire.plan_id, changes: wire.changes ?? [] }
+  return { planId: wire.planId, changes: wire.changes }
 }
 
 /** Applies a plan as one authored revision per note. */
@@ -90,13 +76,19 @@ export async function applyPropertyRename(
   planId: string,
 ): Promise<RenameReceipt> {
   const wire = await mutate((headers) =>
-    theoremJson<WirePlan>(`${BASE}/properties/renames`, {
-      method: 'POST',
-      headers,
-      body: { schema: SCHEMA, from, to, dry_run: false, plan_id: planId },
+    theorem().files.renameProperties({
+      ...headers,
+      schema: SCHEMA,
+      from,
+      to,
+      dryRun: false,
+      planId,
     }),
   )
-  return { applied: wire.applied ?? 0, undoPlanId: wire.undo_plan_id ?? '' }
+  return {
+    applied: Number(wire.applied ?? 0),
+    undoPlanId: wire.undoPlanId ?? '',
+  }
 }
 
 /** Puts every renamed note back, by applying the inverse plan the same way. */
@@ -106,16 +98,13 @@ export const undoPropertyRename = (
   undoPlanId: string,
 ) =>
   mutate((headers) =>
-    theoremJson<WirePlan>(`${BASE}/properties/renames`, {
-      method: 'POST',
-      headers,
-      body: {
-        schema: SCHEMA,
-        from: to,
-        to: from,
-        dry_run: false,
-        plan_id: undoPlanId,
-      },
+    theorem().files.renameProperties({
+      ...headers,
+      schema: SCHEMA,
+      from: to,
+      to: from,
+      dryRun: false,
+      planId: undoPlanId,
     }),
   )
 

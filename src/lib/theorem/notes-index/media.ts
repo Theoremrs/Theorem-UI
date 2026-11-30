@@ -1,10 +1,9 @@
-// SOURCING: the Files API and POST /api/media/v1/objects (contract: docs/plans/notes-port/contracts.md, "Media objects") through the SDK's files client and one typed function per route the SDK does not cover (mutate for CSRF and the Idempotency-Key, theoremJson for JSON), the Files link index's useBacklinks (notes-index/links) for a media object's backlinks, and @tanstack/react-query for the reads. Notes keeps no media index of its own: Theorem's ingest writes extracted_text, and the Files index searches it.
+// SOURCING: the Files API and POST /api/media/v1/objects (contract: docs/plans/notes-port/contracts.md, "Media objects") through the SDK's files and media clients (mutate for CSRF and the Idempotency-Key), the Files link index's useBacklinks (notes-index/links) for a media object's backlinks, and @tanstack/react-query for the reads. Notes keeps no media index of its own: Theorem's ingest writes extracted_text, and the Files index searches it.
 import { useQuery } from '@tanstack/react-query'
 import { mutate, theorem } from '@/lib/theorem/client'
-import { readTheoremJson, theoremJson } from '@/lib/theorem/passthrough'
+import type { Theorem } from '@/lib/theorem/client'
 
 const SCHEMA = 'theorem-files/1'
-const OBJECTS = '/api/media/v1/objects'
 
 export const MEDIA_CLASSES = [
   'Image',
@@ -18,44 +17,32 @@ export type MediaClass = (typeof MEDIA_CLASSES)[number]
 export const isMediaClass = (value: unknown): value is MediaClass =>
   MEDIA_CLASSES.includes(value as MediaClass)
 
-/** What POST /api/media/v1/objects answers; `embed` is the `![[path]]` that shows the object. */
+/** The media class a value names: Theorem answers a class's name (`pdf`), a note may hold its label (`PDF`). */
+export const mediaClassOf = (value: unknown): MediaClass | undefined =>
+  typeof value === 'string'
+    ? MEDIA_CLASSES.find((c) => c.toLowerCase() === value.toLowerCase())
+    : undefined
+
+/** What creating a media object answers; `embed` is the `![[path]]` that shows the object. */
 export type MediaObject = { objectId: string; class: MediaClass; embed: string }
 
-type RawObject = { object_id?: string; class?: string; embed?: string }
-
-function decodeObject(raw: RawObject): MediaObject {
-  if (!raw.object_id || !isMediaClass(raw.class) || !raw.embed)
-    throw new Error('Theorem answered a media object without its id or embed.')
-  return { objectId: raw.object_id, class: raw.class, embed: raw.embed }
+function decodeObject(raw: Theorem.MediaObject): MediaObject {
+  const kind = mediaClassOf(raw.class)
+  if (!kind) throw new Error(`Theorem answered a media object of class ${raw.class}.`)
+  return { objectId: raw.object_id, class: kind, embed: raw.embed }
 }
 
 /** An upload becomes one media object, with properties, a body and backlinks. */
-export function createMediaObject(file: File): Promise<MediaObject> {
-  return mutate(async (headers) => {
-    const form = new FormData()
-    form.append('file', file, file.name)
-    // The browser sets the multipart boundary, so no Content-Type here.
-    const response = await theorem().fetch(OBJECTS, {
-      method: 'POST',
-      headers: { ...headers, Accept: 'application/json' },
-      body: form,
-    })
-    return decodeObject(await readTheoremJson<RawObject>(response))
-  })
-}
+export const createMediaObject = (file: File): Promise<MediaObject> =>
+  mutate(async (headers) =>
+    decodeObject(await theorem().media.create({ ...headers, file })),
+  )
 
 /** A pasted URL becomes a Weblink object, filled from the link preview and Theorem's own fetch. */
-export function createWeblinkObject(url: string): Promise<MediaObject> {
-  return mutate(async (headers) =>
-    decodeObject(
-      await theoremJson<RawObject>(OBJECTS, {
-        method: 'POST',
-        headers,
-        body: { url },
-      }),
-    ),
+export const createWeblinkObject = (url: string): Promise<MediaObject> =>
+  mutate(async (headers) =>
+    decodeObject(await theorem().media.create({ ...headers, url })),
   )
-}
 
 /** The vault path inside `![[path|alias#fragment]]`. */
 export function embedPath(embed: string) {
@@ -117,7 +104,7 @@ export async function fetchMediaRecord(path: string): Promise<MediaRecord> {
   })
   return {
     path,
-    class: isMediaClass(properties.class) ? properties.class : undefined,
+    class: mediaClassOf(properties.class),
     body: str(properties.body),
     extractedText: decodeExtracted(properties.extracted_text),
     summary: str(properties.summary),
@@ -201,7 +188,7 @@ const MEDIA_FILE =
 
 /** Notes' own text matches reach the palette as notes; a hit with a page, a media class or a media file is inside media. */
 export const isMediaHit = (hit: Hit) =>
-  hit.page !== undefined || isMediaClass(hit.class) || MEDIA_FILE.test(hit.path)
+  hit.page !== undefined || !!mediaClassOf(hit.class) || MEDIA_FILE.test(hit.path)
 
 export async function searchMedia(query: string, limit = 20) {
   const needle = query.trim()
@@ -215,7 +202,7 @@ export async function searchMedia(query: string, limit = 20) {
     path: hit.path,
     title: hit.title,
     snippet: hit.snippet,
-    class: isMediaClass(hit.class) ? hit.class : undefined,
+    class: mediaClassOf(hit.class),
     page: hit.page === undefined ? undefined : Number(hit.page),
   }))
 }

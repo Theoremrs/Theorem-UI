@@ -505,6 +505,9 @@ test('NP-TASK-05: the recurrence editor writes the RRULE, and the occurrence log
 const reminderClient = () =>
   new QueryClient({ defaultOptions: { queries: { retry: false } } })
 
+/** The wire carries reminder times as milliseconds since the epoch. */
+const DUE_AT = Date.UTC(2026, 11, 5, 9)
+
 test("NP-TASK-06: a reminder set earlier shows as Cancel reminder after a reload, from the object's reminders", async () => {
   const sent: string[] = []
   const restore = installFakeTheorem({
@@ -517,7 +520,7 @@ test("NP-TASK-06: a reminder set earlier shows as Cancel reminder after a reload
             id: 'rem-9',
             object_id: 'task:1',
             field: 'deadline',
-            at: '2026-12-05T09:00:00.000Z',
+            at: DUE_AT,
           },
         ],
       }
@@ -553,14 +556,22 @@ test("NP-TASK-06: a reminder set earlier shows as Cancel reminder after a reload
 test('NP-TASK-06: a reminder is set on a date-time property and cancelled, and reminder.due on the Files events feed reaches the app', async () => {
   const sent: Array<{ method: string; path: string; body?: unknown }> = []
   const feed = [
-    { type: 'changed', path: 'a.md' },
+    {
+      type: 'deleted',
+      position: 8,
+      actorId: 'u',
+      entryId: 'doc:a',
+      path: 'a.md',
+    },
     {
       type: 'reminder.due',
-      object_id: 'task:1',
+      position: 9,
+      reminderId: 'rem-1',
+      objectId: 'task:1',
       field: 'deadline',
-      at: '2026-12-05T09:00:00Z',
+      at: DUE_AT,
     },
-  ]
+  ] as const
   let served = false
   const restore = installFakeTheorem({
     'GET /api/chat/v1/bootstrap': () => ({ csrfToken: 'csrf', tenantId: 't' }),
@@ -606,7 +617,7 @@ test('NP-TASK-06: a reminder is set on a date-time property and cancelled, and r
     expect(sent[0]!.body).toEqual({
       object_id: 'task:1',
       field: 'deadline',
-      at: '2026-12-05T09:00:00.000Z',
+      at: DUE_AT,
     })
     await click(
       await waitFor(() =>
@@ -627,9 +638,9 @@ test('NP-TASK-06: a reminder is set on a date-time property and cancelled, and r
     }, stop.signal)
     await waitFor(() => due.length > 0)
     expect(due[0]).toEqual({
-      object_id: 'task:1',
+      objectId: 'task:1',
       field: 'deadline',
-      at: '2026-12-05T09:00:00Z',
+      at: DUE_AT,
     })
   } finally {
     restore()

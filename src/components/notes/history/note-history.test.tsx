@@ -46,7 +46,7 @@ test('restoring revision 2 of five saves revision 2 content as the note body thr
     'GET /api/documents/v2/documents/:id/revisions': () => ({
       revisions: TEXTS.map((_, i) => ({
         revision: i + 1,
-        at: `2026-11-2${i}T10:00:00Z`,
+        at: Date.UTC(2026, 10, 20 + i, 10),
         author:
           i === 3
             ? { kind: 'agent', id: 'front' }

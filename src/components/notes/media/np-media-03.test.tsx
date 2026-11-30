@@ -32,10 +32,10 @@ test('NP-MEDIA-03: a pasted URL offers Weblink, and choosing it swaps the link f
   restore = installFakeTheorem({
     ...filesRoutes({ properties: {} }),
     'POST /api/media/v1/objects': async (_, request) => {
-      asked = await request.json()
+      asked = Object.fromEntries(await request.formData())
       return {
         object_id: 'obj_w',
-        class: 'Weblink',
+        class: 'weblink',
         embed: '![[Weblink/Field notes.md]]',
       }
     },

@@ -100,12 +100,12 @@ test('NP-PROP-03: the pane lists names with counts, previews a rename, applies i
     'POST /api/files/v1/properties/renames': async (_p, request) => {
       const body = (await request.json()) as Record<string, unknown>
       sent.push(body)
-      return body.dry_run
+      return body.dryRun
         ? {
-            plan_id: 'plan-1',
+            planId: 'plan-1',
             changes: [{ path: 'a.md', before: 'due: x', after: 'deadline: x' }],
           }
-        : { plan_id: 'plan-1', applied: 1, undo_plan_id: 'undo-1' }
+        : { planId: 'plan-1', applied: 1, undoPlanId: 'undo-1' }
     },
   })
   try {
@@ -132,7 +132,7 @@ test('NP-PROP-03: the pane lists names with counts, previews a rename, applies i
     expect(sent[2]).toMatchObject({
       from: 'deadline',
       to: 'due',
-      plan_id: 'undo-1',
+      planId: 'undo-1',
     })
 
     const type = document.querySelector<HTMLSelectElement>(

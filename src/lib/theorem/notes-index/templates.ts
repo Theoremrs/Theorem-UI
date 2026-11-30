@@ -1,4 +1,4 @@
-// SOURCING: theoremJson (lib/theorem/passthrough) for the schema register's template application route, the SDK's files().search for the templates of a class (the `[template_for:Class]` property operator of the Files search), createRecord and createNote for the copy a template is saved as (as objects/views/duplicate makes copies), declareObjectType (records/api) to set a class's default, @tanstack/react-query. Contract: docs/plans/notes-port/contracts.md, "Schema register additions" (templates).
+// SOURCING: the SDK's schema.templates client for the schema register's template application route, the SDK's files().search for the templates of a class (the `[template_for:Class]` property operator of the Files search), createRecord and createNote for the copy a template is saved as (as objects/views/duplicate makes copies), declareObjectType (records/api) to set a class's default, @tanstack/react-query. Contract: docs/plans/notes-port/contracts.md, "Schema register additions" (templates).
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { createRecord, declareObjectType } from '@/components/records/api'
 import type { ObjectType } from '@/components/records/contract'
@@ -7,29 +7,26 @@ import { recordKeys } from '@/components/records/queries'
 import { toInput } from '@/components/records/schema-edit'
 import type { ObjectEntry } from '@/lib/objects/library'
 import { mutate, theorem } from '@/lib/theorem/client'
+import type { Theorem } from '@/lib/theorem/client'
 import {
   createNote,
   fetchNote,
   noteLibraryKey,
   primeNote,
 } from '@/lib/theorem/notes'
-import { theoremJson } from '@/lib/theorem/passthrough'
 
 const SCHEMA = 'theorem-files/1'
 
 export type TemplateChoice = { id: string; title: string }
 
 /** What applying a template made: a document or a record, by the ids Theorem gives. */
-export type Applied = {
-  object_id?: string
-  id?: string
-  document_id?: string
-  class?: string
-}
+export type Applied = Theorem.TemplateApplication
 
 /** The ref to open for what a template made: its document, or its record. */
-export const openedRef = (type: ObjectType, made: Applied) =>
-  made.document_id ?? recordItemId(type, (made.object_id ?? made.id)!)
+export const openedRef = (
+  type: ObjectType,
+  made: Pick<Applied, 'object_id' | 'document_id'>,
+) => made.document_id ?? recordItemId(type, made.object_id)
 
 /** The class's default template, when it names one. */
 export const defaultTemplateOf = (type: Pick<ObjectType, 'extensions'>) =>
@@ -73,18 +70,15 @@ export function applyTemplate(input: {
   values?: Record<string, unknown>
 }) {
   return mutate((headers) =>
-    theoremJson<Applied>(
-      `/api/schema/v1/templates/${encodeURIComponent(input.templateId)}/applications`,
-      {
-        method: 'POST',
-        headers,
-        body: {
-          class: input.className,
-          title: input.title,
-          values: input.values ?? {},
-        },
-      },
-    ),
+    theorem().schema.templates.apply({
+      ...headers,
+      templateId: input.templateId,
+      class: input.className,
+      title: input.title,
+      values: input.values ?? {},
+      // Date variables expand in the writer's own day.
+      utcOffsetMinutes: -new Date().getTimezoneOffset(),
+    }),
   )
 }
 

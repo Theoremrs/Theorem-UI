@@ -1,42 +1,34 @@
-// SOURCING: theoremJson (the SDK passthrough, for the revisions routes the vendored SDK has no client for yet), notes.ts saveNote (the one Files write a note body is saved through), @tanstack/react-query. Contract: "Documents v2 additions" in docs/plans/notes-port/contracts.md.
+// SOURCING: the @theoremharness/sdk documents client (revisions, purge, emptyTrash, through lib/theorem/client), notes.ts saveNote (the one Files write a note body is saved through), @tanstack/react-query. Contract: "Documents v2 additions" in docs/plans/notes-port/contracts.md.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { mutate } from '../client'
+import { mutate, theorem } from '../client'
+import type { Theorem } from '../client'
 import { refreshLibrary } from '../note-library'
 import { noteKey, saveNote } from '../notes'
-import { theoremJson } from '../passthrough'
 
-const BASE = '/api/documents/v2'
 const SCHEMA = 'theorem-document/2'
 
-export type RevisionAuthor = { kind: 'person' | 'agent'; id: string }
-export type RevisionEntry = {
-  revision: number
-  at: string
-  author: RevisionAuthor
-  summary?: string
-}
+/** `at` is milliseconds since the epoch, or null when the revision has no time. */
+export type RevisionEntry = Theorem.DocumentRevisionList.Revisions.Item
 export type RevisionContent = { revision: number; markdown: string }
 
-const enc = encodeURIComponent
 /** Under its own root, so a change to the note's cache entry does not also refetch its revisions. */
 export const historyKey = (documentId: string) =>
   ['theorem', 'note-history', documentId] as const
 
 export const listRevisions = async (documentId: string) =>
-  (
-    await theoremJson<{ revisions: RevisionEntry[] }>(
-      `${BASE}/documents/${enc(documentId)}/revisions?schema=${enc(SCHEMA)}`,
-    )
-  ).revisions
+  (await theorem().documents.listRevisions({ documentId, schema: SCHEMA }))
+    .revisions
 
 export async function readRevision(documentId: string, revision: number) {
-  const wire = await theoremJson<{
+  const wire = (await theorem().documents.readRevision({
+    documentId,
+    revision: String(revision),
+    schema: SCHEMA,
+  })) as {
     revision: number
     markdown?: string
     markdown_projection?: string
-  }>(
-    `${BASE}/documents/${enc(documentId)}/revisions/${revision}?schema=${enc(SCHEMA)}`,
-  )
+  }
   return {
     revision: wire.revision,
     markdown: wire.markdown ?? wire.markdown_projection ?? '',
@@ -76,20 +68,16 @@ export function useRestoreRevision(documentId: string) {
 /** Remove a retired note for good (D15: only ever asked for by a person). */
 export const deleteForever = (documentId: string) =>
   mutate((headers) =>
-    theoremJson<unknown>(
-      `${BASE}/documents/${enc(documentId)}?permanent=true&schema=${enc(SCHEMA)}`,
-      { method: 'DELETE', headers },
-    ),
+    theorem().documents.purge({
+      ...headers,
+      documentId,
+      permanent: true,
+      schema: SCHEMA,
+    }),
   )
 
 export const emptyTrash = () =>
-  mutate((headers) =>
-    theoremJson<unknown>(`${BASE}/trash/emptying`, {
-      method: 'POST',
-      headers,
-      body: { schema: SCHEMA },
-    }),
-  )
+  mutate((headers) => theorem().documents.emptyTrash(headers))
 
 export function useDeleteForever() {
   const queryClient = useQueryClient()

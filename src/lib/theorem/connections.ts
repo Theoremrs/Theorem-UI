@@ -2,8 +2,6 @@
 //
 // Every request goes through `connectionsApi` below, which calls the SDK's
 // Connections client; the hooks and every caller read the contract types here.
-// Only the chat connectors' completion route still goes through the SDK's
-// passthrough, until the SDK has a client for it.
 //
 // These are typed routes on Theorem's own API. Theorem speaks MCP to an
 // external server on the person's behalf and holds its credentials, so the
@@ -17,7 +15,7 @@ import {
 } from '@tanstack/react-query'
 import type { QueryClient, QueryKey } from '@tanstack/react-query'
 import { mutate, theorem } from './client'
-import { theoremJson } from './passthrough'
+import type { Theorem } from './client'
 import { catalogKey } from './catalog'
 import { installationKeys } from './skill-installations'
 
@@ -267,12 +265,12 @@ export const connectionsApi = {
       return mutate((headers) =>
         theorem().connections.mcp.oauthComplete({ ...headers, completion }),
       )
-    // The chat connectors' completion route has no SDK client yet.
     await mutate((headers) =>
-      theoremJson<unknown>(
-        `/api/chat/v1/connectors/${encodeURIComponent(connector)}/complete`,
-        { method: 'POST', headers, body: { completion } },
-      ),
+      theorem().chat.connectors.complete({
+        ...headers,
+        provider: connector as Theorem.ConnectorProvider,
+        completion,
+      }),
     )
     return { connector }
   },

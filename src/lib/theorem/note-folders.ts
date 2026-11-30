@@ -1,4 +1,4 @@
-// SOURCING: theoremJson (the SDK passthrough; the vendored SDK has no client for Theorem's document collections and filings yet), @tanstack/react-query (the folders and the moves between them), the Documents v2 client for a note's current revision
+// SOURCING: the @theoremharness/sdk client (documents.collections and documents.filings, through lib/theorem/client), @tanstack/react-query (the folders and the moves between them), the Documents v2 client for a note's current revision
 //
 // Notes mode's folders are Theorem's document collections. Theorem keeps each
 // document in one collection at most: filing places it, and a correction to the
@@ -9,10 +9,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { mutate, theorem } from './client'
 import type { MutationHeaders, Theorem } from './client'
 import type { NoteEntry } from './note-library'
-import { theoremJson } from './passthrough'
 
 const SCHEMA = 'theorem-document/2'
-const COLLECTIONS = '/api/documents/v2/collections'
 
 /** The name Theorem gives the collection it files into when there is none. */
 export const HOME_COLLECTION = 'Notes'
@@ -140,23 +138,14 @@ export function folderRequest(
   parentId: string | null = null,
 ) {
   return {
-    path: COLLECTIONS,
-    init: {
-      method: 'POST',
-      headers,
-      body: {
-        schema: SCHEMA,
-        idempotencyKey: headers['Idempotency-Key'],
-        name,
-        kind,
-        ...(parentId === null ? {} : { parentId }),
-      },
-    },
+    ...headers,
+    schema: SCHEMA,
+    idempotencyKey: headers['Idempotency-Key'],
+    name,
+    kind,
+    ...(parentId === null ? {} : { parentId }),
   }
 }
-
-const collectionPath = (collectionId: string) =>
-  `${COLLECTIONS}/${encodeURIComponent(collectionId)}`
 
 /** A rename, a move (parentId null: to the top level), or both. */
 export type FolderChange = { name?: string; parentId?: string | null }
@@ -167,25 +156,17 @@ export function updateRequest(
   headers: MutationHeaders,
 ) {
   return {
-    path: collectionPath(collectionId),
-    init: {
-      method: 'PATCH',
-      headers,
-      body: {
-        schema: SCHEMA,
-        idempotencyKey: headers['Idempotency-Key'],
-        ...change,
-      },
-    },
+    ...headers,
+    collectionId,
+    schema: SCHEMA,
+    idempotencyKey: headers['Idempotency-Key'],
+    ...change,
   }
 }
 
 /** Deleting a folder moves what was in it up to the folder it sat in. */
 export function deleteRequest(collectionId: string, headers: MutationHeaders) {
-  return {
-    path: collectionPath(collectionId),
-    init: { method: 'DELETE', headers },
-  }
+  return { ...headers, collectionId }
 }
 
 /** File a note, at the revision the person saw; a filed note answers with its latest filing. */
@@ -194,17 +175,13 @@ export function fileRequest(
   headers: MutationHeaders,
 ) {
   return {
-    path: `/api/documents/v2/documents/${encodeURIComponent(summary.documentId)}/filings`,
-    init: {
-      method: 'POST',
-      headers: { ...headers, 'If-Match': String(summary.revision.position) },
-      body: {
-        schema: SCHEMA,
-        idempotencyKey: headers['Idempotency-Key'],
-        documentId: summary.documentId,
-        expectedRevision: summary.revision,
-      },
-    },
+    ...headers,
+    'If-Match': String(summary.revision.position),
+    documentIdPathParam: summary.documentId,
+    schema: SCHEMA,
+    idempotencyKey: headers['Idempotency-Key'],
+    documentId: summary.documentId,
+    expectedRevision: summary.revision,
   }
 }
 
@@ -215,34 +192,33 @@ export function correctionRequest(
   headers: MutationHeaders,
 ) {
   return {
-    path: `/api/documents/v2/filings/${encodeURIComponent(receiptId)}/corrections`,
-    init: {
-      method: 'POST',
-      headers,
-      body: {
-        schema: SCHEMA,
-        idempotencyKey: headers['Idempotency-Key'],
-        receiptId,
-        destinationCollectionId,
-      },
-    },
+    ...headers,
+    receiptIdPathParam: receiptId,
+    schema: SCHEMA,
+    idempotencyKey: headers['Idempotency-Key'],
+    receiptId,
+    destinationCollectionId,
   }
 }
 
 export const noteFoldersKey = ['theorem', 'notes', 'folders'] as const
 
-export const listCollections = () =>
-  theoremJson<CollectionPage>(`${COLLECTIONS}?schema=${SCHEMA}`)
+export const listCollections = async () =>
+  (await theorem().documents.collections.list({
+    schema: SCHEMA,
+  })) as CollectionPage
 
 const createCollection = (
   name: string,
   kind: Collection['kind'],
   parentId: string | null = null,
 ) =>
-  mutate((headers) => {
-    const { path, init } = folderRequest(name, kind, headers, parentId)
-    return theoremJson<Collection>(path, init)
-  })
+  mutate(
+    async (headers) =>
+      (await theorem().documents.collections.create(
+        folderRequest(name, kind, headers, parentId),
+      )) as Collection,
+  )
 
 export function useNoteFolders() {
   return useQuery({
@@ -280,10 +256,12 @@ export function useUpdateFolder() {
       collectionId: string
       change: FolderChange
     }) =>
-      mutate((headers) => {
-        const { path, init } = updateRequest(collectionId, change, headers)
-        return theoremJson<Collection>(path, init)
-      }),
+      mutate(
+        async (headers) =>
+          (await theorem().documents.collections.update(
+            updateRequest(collectionId, change, headers),
+          )) as Collection,
+      ),
     onMutate: async ({ collectionId, change }) => {
       await queryClient.cancelQueries({ queryKey: noteFoldersKey })
       const before = queryClient.getQueryData<CollectionPage>(noteFoldersKey)
@@ -312,10 +290,11 @@ export function useDeleteFolder() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (collectionId: string) =>
-      mutate((headers) => {
-        const { path, init } = deleteRequest(collectionId, headers)
-        return theoremJson<unknown>(path, init)
-      }),
+      mutate((headers) =>
+        theorem().documents.collections.delete(
+          deleteRequest(collectionId, headers),
+        ),
+      ),
     onSettled: () =>
       void queryClient.invalidateQueries({ queryKey: noteFoldersKey }),
   })
@@ -335,19 +314,15 @@ export async function moveNote(documentId: string, to: string | null) {
     documentId,
     schema: SCHEMA,
   })
-  const receipt = await mutate((headers) => {
-    const { path, init } = fileRequest(summary, headers)
-    return theoremJson<FilingReceipt>(path, init)
-  })
+  const receipt = (await mutate((headers) =>
+    theorem().documents.filings.file(fileRequest(summary, headers)),
+  )) as FilingReceipt
   if (receipt.destinationCollectionId === destination) return
-  await mutate((headers) => {
-    const { path, init } = correctionRequest(
-      receipt.receiptId,
-      destination,
-      headers,
-    )
-    return theoremJson<unknown>(path, init)
-  })
+  await mutate((headers) =>
+    theorem().documents.filings.correct(
+      correctionRequest(receipt.receiptId, destination, headers),
+    ),
+  )
 }
 
 /** The page with one note moved, so the row lands before Theorem answers. */
