@@ -252,11 +252,19 @@ async function save(queryClient: QueryClient, documentId: string) {
       )
       return
     } catch (error) {
-      if (!hasStatus(error, 409, 412) || attempt + 1 >= MERGE_ATTEMPTS) {
+      // A 412 is a stale base: read the head and merge onto it. A 409 is
+      // Files refusing the write (the document is an App now, say), which no
+      // merge changes.
+      if (!hasStatus(error, 412) || attempt + 1 >= MERGE_ATTEMPTS) {
         setStatus(documentId, hasStatus(error, 409, 412) ? 'conflict' : 'error')
         throw error
       }
-      const head = await readBody(await pathOf(documentId))
+      const head = await readBody(await pathOf(documentId)).catch(
+        (failure: unknown) => {
+          setStatus(documentId, 'error')
+          throw failure
+        },
+      )
       const merged = mergeText(origin, head.markdown, typed)
       if (merged === undefined) {
         setStatus(documentId, 'conflict')
