@@ -56,7 +56,10 @@ function PeekCard() {
 const MODAL_PANE = 'peek-modal'
 
 /** Scrolls the modal's note to the heading or block the link named, once its document holds it. */
-export function useModalAnchor(documentId: string, fragment: string | undefined) {
+export function useModalAnchor(
+  documentId: string,
+  fragment: string | undefined,
+) {
   useEffect(() => {
     if (fragment) useAnchors.getState().request(documentId, fragment)
     return () => useAnchors.getState().settle(documentId)

@@ -73,7 +73,7 @@ test('Previous from 2026-11-29 is 2026-11-28', () => {
   )
 })
 
-test("opening a period posts its date, each call under a fresh key so a second create after a delete is not swallowed", async () => {
+test('opening a period posts its date, each call under a fresh key so a second create after a delete is not swallowed', async () => {
   const first = await openPeriodic('day', day('2026-11-29'))
   await openPeriodic('day', day('2026-11-29'))
   expect(first.document_id).toBe('doc:day')

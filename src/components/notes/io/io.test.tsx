@@ -265,12 +265,12 @@ test('Empty Trash names the count and posts only after confirming', async () => 
 test('applying an import refreshes the library and the notes index, so imported notes appear without a reload (NP-IO-01, NP-IO-02)', async () => {
   const client = new QueryClient()
   const invalidated: string[] = []
-  const invalidate = spyOn(client, 'invalidateQueries').mockImplementation(((
-    filters?: { queryKey?: readonly unknown[] },
-  ) => {
-    invalidated.push(String(filters?.queryKey?.join('/')))
-    return Promise.resolve()
-  }) as never)
+  const invalidate = spyOn(client, 'invalidateQueries').mockImplementation(
+    ((filters?: { queryKey?: readonly unknown[] }) => {
+      invalidated.push(String(filters?.queryKey?.join('/')))
+      return Promise.resolve()
+    }) as never,
+  )
   const restore = installFakeTheorem({
     ...base,
     'POST /api/files/v1/imports/foreign/plans': () => ({

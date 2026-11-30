@@ -137,7 +137,12 @@ export function PublicBody({
     }
     const follow = (event: Event) => {
       const click = event as globalThis.MouseEvent
-      if (click.metaKey || click.ctrlKey || click.shiftKey || click.button !== 0)
+      if (
+        click.metaKey ||
+        click.ctrlKey ||
+        click.shiftKey ||
+        click.button !== 0
+      )
         return
       const anchor = (event.target as Element).closest?.(
         'a[data-published-link]',
