@@ -7,6 +7,18 @@ export interface EverywhereScope {
   widened?: boolean
 }
 
+/**
+ * What the canonical capability descriptor declares about an operation's route, or that it
+ * declares nothing. Never a reading of the operation's name.
+ */
+export type OperationEffect =
+  /** The descriptor declares the route reads and changes nothing. */
+  | 'read'
+  /** The descriptor declares a route that changes something. */
+  | 'mutating'
+  /** The descriptor carries no effect declaration. Nothing is claimed about it. */
+  | 'undeclared'
+
 export type EverywhereTarget =
   | {
       type: 'resource'
@@ -21,8 +33,12 @@ export type EverywhereTarget =
   | {
       type: 'operation'
       operation: string
-      /** Anything but `read` is treated as changing something. */
-      effect: 'read' | 'mutating'
+      /**
+       * The effect the canonical capability descriptor declares (SPEC-THEOREM-APPLICATION-SDK-0.1
+       * §6.1). Only `read` changes nothing; `undeclared` is gated as conservatively as a change,
+       * and is never filled in from what the operation is called.
+       */
+      effect: OperationEffect
       requiresArguments: string[]
       requiresAuthorization: boolean
     }
@@ -93,7 +109,8 @@ export type Preview =
   | {
       type: 'operation'
       operation: string
-      mutating: boolean
+      /** The declared effect, carried through as declared: a preview never upgrades or guesses it. */
+      effect: OperationEffect
       requiresArguments: string[]
       requiresAuthorization: boolean
       /** A preview is never an execution. */
@@ -400,7 +417,7 @@ export function createEverywhere(options: EverywhereOptions): Everywhere {
           return {
             type: 'operation',
             operation: target.operation,
-            mutating: target.effect !== 'read',
+            effect: target.effect,
             requiresArguments: target.requiresArguments,
             requiresAuthorization: target.requiresAuthorization,
             executed: false,

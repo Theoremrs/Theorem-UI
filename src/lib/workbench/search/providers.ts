@@ -1,34 +1,23 @@
-// SOURCING: none — the adapters that let the existing owners contribute to ./everywhere: the text search owner (./search) as the text provider, and the host's own operation listing (environment.operations) as the operations provider. Neither keeps an index or a command catalogue; both read what their owner holds at the moment of the query.
+// SOURCING: none — the adapters that let the existing owners contribute to ./everywhere: the text search owner (./search) as the text provider, and the host's own operation listing (environment.operations) as the operations provider. Neither keeps an index or a command catalogue; both read what their owner holds at the moment of the query. What an operation does comes from its canonical capability descriptor, never from its name.
+import type { Theorem } from '@theoremharness/sdk'
 import type { Environment } from '../environment/environment'
-import type { EverywhereProvider, ProviderResult } from './everywhere'
+import type {
+  EverywhereProvider,
+  OperationEffect,
+  ProviderResult,
+} from './everywhere'
 import type { Search, SearchPage } from './search'
 
-/** The verbs after which an operation reads and changes nothing. Anything not named here is treated as changing something. */
-const READ_VERBS = new Set([
-  'list',
-  'read',
-  'query',
-  'status',
-  'stat',
-  'hover',
-  'complete',
-  'symbols',
-  'references',
-  'definition',
-  'declaration',
-  'typeDefinition',
-  'implementation',
-  'show',
-  'log',
-  'diff',
-  'blame',
-  'branches',
-  'capabilities',
-])
-
 export interface OperationDeclaration {
+  /**
+   * The effect the operation's canonical capability descriptor declares for the route it actually
+   * takes: `CapabilityDescriptor.exposure.effect`, as the host's capability catalog reports it.
+   * Absent means the descriptor carries no effect declaration — which is not a read, and is not
+   * filled in by guessing.
+   */
+  effect?: Theorem.CapabilityExposure.Effect
   requiresArguments?: string[]
-  /** Defaults to true for an operation that changes something. */
+  /** Defaults to what the declared effect implies: only a declared read needs no authorization. */
   requiresAuthorization?: boolean
 }
 
@@ -40,9 +29,24 @@ export interface OperationsProviderOptions {
   declare?: (operation: string) => OperationDeclaration | undefined
 }
 
-function effectOf(operation: string): 'read' | 'mutating' {
-  const verb = operation.split('.').at(-1) ?? operation
-  return READ_VERBS.has(verb) ? 'read' : 'mutating'
+/**
+ * What the canonical descriptor says the route does. Only a declared `read` changes nothing: a
+ * computation that is mathematically pure may still be dispatched through a journaled route that
+ * writes, and §6.1 requires the actual owner route to survive classification — so every other
+ * declared effect (`compute`, `modify_properties`, `write`, `destructive`) is a change. A
+ * descriptor that declares no effect stays `undeclared`: the name is not evidence of anything.
+ */
+function effectOf(declared: OperationDeclaration | undefined): OperationEffect {
+  const effect = declared?.effect
+  if (effect === undefined) return 'undeclared'
+  return effect === 'read' ? 'read' : 'mutating'
+}
+
+/** The picker's own words for each declared effect. */
+const EFFECT_DETAIL: Record<OperationEffect, string> = {
+  read: 'Reads',
+  mutating: 'Changes something',
+  undeclared: 'Descriptor declares no effect',
 }
 
 function rank(name: string, query: string): number {
@@ -67,13 +71,13 @@ export function operationsProvider(
         if (state.state !== 'available') continue
         const score = rank(name, query)
         if (score === 0) continue
-        const effect = effectOf(name)
         const declared = options.declare?.(name)
+        const effect = effectOf(declared)
         results.push({
           key: name,
           kind: 'operation',
           title: name,
-          detail: effect === 'read' ? 'Reads' : 'Changes something',
+          detail: EFFECT_DETAIL[effect],
           score,
           target: {
             type: 'operation',

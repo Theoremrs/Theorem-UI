@@ -16,6 +16,7 @@ import type {
   ProviderResult,
 } from './everywhere'
 import { operationsProvider, textProvider } from './providers'
+import type { OperationDeclaration } from './providers'
 import { createPagedQuery } from './query-pages'
 import { createSearch } from './search'
 
@@ -251,8 +252,14 @@ describe('operations are previewed, never run by search (IDE-016, SDK-013)', () 
           operations: () => ops,
           declare: (name) =>
             name === 'scm.commit'
-              ? { requiresArguments: ['message'], requiresAuthorization: true }
-              : undefined,
+              ? {
+                  effect: 'write',
+                  requiresArguments: ['message'],
+                  requiresAuthorization: true,
+                }
+              : name === 'scm.status'
+                ? { effect: 'read' }
+                : undefined,
         }),
       ],
       {
@@ -285,7 +292,8 @@ describe('operations are previewed, never run by search (IDE-016, SDK-013)', () 
     expect(await sea.preview('operations:scm.commit')).toEqual({
       type: 'operation',
       operation: 'scm.commit',
-      mutating: true,
+      // The descriptor declares `write`; the picker is told it changes something.
+      effect: 'mutating',
       requiresArguments: ['message'],
       requiresAuthorization: true,
       executed: false,
@@ -351,6 +359,159 @@ describe('operations are previewed, never run by search (IDE-016, SDK-013)', () 
     expect(await sea.invoke('files:a.ts')).toMatchObject({
       code: 'not_an_operation',
     })
+  })
+})
+
+describe('the descriptor, not the name, classifies the effect (SDK-013)', () => {
+  /** The host's listing plus what each operation's canonical descriptor declares. */
+  function rigged(
+    declarations: Record<string, OperationDeclaration>,
+    options: { declare?: boolean; authorized?: boolean } = {},
+  ) {
+    const dispatched: [string, Record<string, unknown>][] = []
+    const authorizations: string[] = []
+    const provider = operationsProvider({
+      operations: () =>
+        Object.keys(declarations).map((name) => ({
+          name,
+          state: { state: 'available' as const },
+        })),
+      ...(options.declare === false
+        ? {}
+        : { declare: (name: string) => declarations[name] }),
+    })
+    const sea = make([provider], {
+      authorize: async (operation) => {
+        authorizations.push(operation)
+        return options.authorized === true
+      },
+      dispatch: async (operation, args) => {
+        dispatched.push([operation, args])
+        return 'done'
+      },
+    })
+    return { sea, dispatched, authorizations }
+  }
+
+  test("a mutation whose name sounds like a read is classified from the descriptor's effect", async () => {
+    // `show` is one of the verbs the name table used to call a read.
+    const { sea, dispatched, authorizations } = rigged({
+      'scm.show': { effect: 'write' },
+    })
+    await sea.setQuery('scm.show')
+    expect(sea.state().items[0]).toMatchObject({
+      key: 'scm.show',
+      detail: 'Changes something',
+      target: { effect: 'mutating', requiresAuthorization: true },
+    })
+    // Being classified does not run it: invocation still goes through authorization.
+    expect(await sea.invoke('operations:scm.show', {})).toMatchObject({
+      type: 'refused',
+      code: 'authorization_required',
+    })
+    expect(authorizations).toEqual(['scm.show'])
+    expect(dispatched).toEqual([])
+  })
+
+  test('a read with an unusual name is not flagged mutating by guesswork', async () => {
+    const { sea, dispatched, authorizations } = rigged({
+      'workspace.describe': { effect: 'read' },
+    })
+    await sea.setQuery('workspace.describe')
+    expect(sea.state().items[0]).toMatchObject({
+      detail: 'Reads',
+      target: { effect: 'read', requiresAuthorization: false },
+    })
+    expect(await sea.preview('operations:workspace.describe')).toEqual({
+      type: 'operation',
+      operation: 'workspace.describe',
+      effect: 'read',
+      requiresArguments: [],
+      requiresAuthorization: false,
+      executed: false,
+    })
+    // A declared read needs no authorization ceremony to invoke.
+    expect(await sea.invoke('operations:workspace.describe', {})).toMatchObject(
+      { type: 'invoked' },
+    )
+    expect(authorizations).toEqual([])
+    expect(dispatched).toEqual([['workspace.describe', {}]])
+  })
+
+  test('every declared effect but `read` is a change: a pure-looking computation keeps its route', async () => {
+    // `status` is a verb the name table used to call a read, whatever the descriptor said.
+    for (const effect of [
+      'compute',
+      'modify_properties',
+      'write',
+      'destructive',
+    ] as const) {
+      const { sea } = rigged({ 'scm.status': { effect } })
+      await sea.setQuery('scm.status')
+      expect(sea.state().items[0]?.target).toMatchObject({
+        effect: 'mutating',
+        requiresAuthorization: true,
+      })
+    }
+  })
+
+  test('a descriptor that declares no effect is reported as undeclared, never guessed, and stays authorization-gated', async () => {
+    const { sea, dispatched } = rigged({ 'documents.reconcile': {} })
+    await sea.setQuery('documents.reconcile')
+    const [item] = sea.state().items
+    expect(item).toMatchObject({
+      target: { effect: 'undeclared', requiresAuthorization: true },
+    })
+    expect(item!.detail).toContain('no effect')
+    expect(await sea.preview('operations:documents.reconcile')).toMatchObject({
+      effect: 'undeclared',
+      requiresAuthorization: true,
+      executed: false,
+    })
+    expect(
+      await sea.invoke('operations:documents.reconcile', {}),
+    ).toMatchObject({
+      type: 'refused',
+      code: 'authorization_required',
+    })
+    expect(dispatched).toEqual([])
+  })
+
+  test('an older host that declares nothing at all leaves every operation undeclared', async () => {
+    const { sea, dispatched } = rigged({ 'scm.status': {} }, { declare: false })
+    await sea.setQuery('scm.status')
+    expect(sea.state().items[0]?.target).toMatchObject({
+      effect: 'undeclared',
+      requiresAuthorization: true,
+    })
+    expect(await sea.invoke('operations:scm.status', {})).toMatchObject({
+      type: 'refused',
+      code: 'authorization_required',
+    })
+    expect(dispatched).toEqual([])
+  })
+
+  test('a declaration that names authorization keeps it, whatever the effect says', async () => {
+    const { sea } = rigged({
+      'scm.status': { effect: 'read', requiresAuthorization: true },
+    })
+    await sea.setQuery('scm.status')
+    expect(sea.state().items[0]?.target).toMatchObject({
+      effect: 'read',
+      requiresAuthorization: true,
+    })
+  })
+
+  test('a declared read still does nothing until it is explicitly invoked', async () => {
+    const { sea, dispatched } = rigged({ 'scm.status': { effect: 'read' } })
+    await sea.setQuery('scm.status')
+    sea.select('operations:scm.status')
+    await sea.preview('operations:scm.status')
+    expect(await sea.open('operations:scm.status')).toMatchObject({
+      type: 'refused',
+      code: 'use_invoke',
+    })
+    expect(dispatched).toEqual([])
   })
 })
 
