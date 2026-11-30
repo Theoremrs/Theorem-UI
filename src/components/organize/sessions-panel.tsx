@@ -70,7 +70,7 @@ import { cn } from '@/lib/utils'
 import { ProjectGlyph, SessionGlyph } from './glyphs'
 import { NewProjectDialog } from './new-project-dialog'
 import { ThreadMenuItems } from './thread-menu'
-import { SessionStatus } from './session-status'
+import { SessionStatus, UnreadMark, useUnread } from './session-status'
 import { RenameField } from './thread-row'
 
 const ICON_BUTTON =
@@ -122,6 +122,8 @@ function SessionRow({
   const isOpen = openId === thread.threadId
   const openRunning = useAuiState((s) => s.thread.isRunning)
   const running = thread.attention.running || (isOpen && openRunning)
+  const row = useRef<HTMLLIElement>(null)
+  const unread = useUnread(thread, served, row)
   const [renaming, setRenaming] = useState(false)
   const edits = useThreadEdits()
   const startThread = useStartThreadFrom()
@@ -164,7 +166,7 @@ function SessionRow({
       : 'also'
     : undefined
   return (
-    <li className="group/session">
+    <li ref={row} className="group/session">
       <ContextMenu.Root>
         <ContextMenu.Trigger render={<div className="relative" />}>
           {renaming ? (
@@ -185,6 +187,7 @@ function SessionRow({
               type="button"
               data-session-row={mark}
               data-session={thread.threadId}
+              data-unread={unread || undefined}
               data-nav-walk=""
               aria-current={isOpen ? 'page' : undefined}
               onClick={() =>
@@ -198,8 +201,19 @@ function SessionRow({
                 className="size-(--nav-icon) shrink-0 self-start mt-[calc((var(--nav-row)-var(--nav-icon))/2-0.25rem)] text-ink-muted"
               />
               <span className="flex min-w-0 flex-1 flex-col">
-                <span className="truncate text-ink [font:var(--recipe-nav-label)] in-aria-[current=page]:[font:var(--recipe-nav-selected)]">
-                  {title}
+                <span className="flex min-w-0 items-center gap-1 text-ink">
+                  <span
+                    className={cn(
+                      'truncate',
+                      // An unread reply reads in the selected weight; the mark says which.
+                      unread
+                        ? '[font:var(--recipe-nav-selected)]'
+                        : '[font:var(--recipe-nav-label)] in-aria-[current=page]:[font:var(--recipe-nav-selected)]',
+                    )}
+                  >
+                    {title}
+                  </span>
+                  {unread && <UnreadMark />}
                 </span>
                 <span data-nav-meta="" className="truncate">
                   <SessionStatus thread={thread} running={running} />

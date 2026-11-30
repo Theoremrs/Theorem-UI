@@ -1,6 +1,6 @@
-// SOURCING: the organization read and its views (lib/theorem/organization over @tanstack/react-query), the navigation catalog (lib/navigation), coss sidebar menu rows, SessionGlyph and SessionStatus (the two-line session row, SPEC-THEOREM-ADAPTIVE-SIDEBAR-1.0 D7). A contribution of its own: it registers here and the compositor knows nothing of it (A07).
+// SOURCING: the organization read and its views (lib/theorem/organization over @tanstack/react-query), the navigation catalog (lib/navigation), coss sidebar menu rows, SessionGlyph, SessionStatus and useUnread (the two-line session row, SPEC-THEOREM-ADAPTIVE-SIDEBAR-1.0 D7). A contribution of its own: it registers here and the compositor knows nothing of it (A07).
 import { Link } from '@tanstack/react-router'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import {
   SidebarGroup,
   SidebarGroupLabel,
@@ -13,10 +13,14 @@ import {
   registerNavProvider,
 } from '@/lib/navigation/registry'
 import type { NavModuleProps } from '@/lib/navigation/registry'
-import { lastMoved, useOrganizedViews } from '@/lib/theorem/organization'
+import {
+  lastMoved,
+  useOrganization,
+  useOrganizedViews,
+} from '@/lib/theorem/organization'
 import type { ThreadEntry } from '@/lib/theorem/organization'
 import { SessionGlyph } from './glyphs'
-import { SessionStatus } from './session-status'
+import { SessionStatus, UnreadMark, useUnread } from './session-status'
 
 const ROW =
   'relative z-[1] flex min-h-(--nav-row-two) w-full min-w-0 items-center gap-(--nav-gap) rounded-(--nav-radius) px-(--nav-row-pad) text-start outline-none hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus'
@@ -28,6 +32,7 @@ const ROW =
  */
 function ActiveWorkModule({ composition, config }: NavModuleProps) {
   const views = useOrganizedViews()
+  const served = useOrganization().data?.served ?? false
   const [all, setAll] = useState(false)
   const limit = Number(config.limit)
   const busy = new Map<string, ThreadEntry>()
@@ -47,53 +52,14 @@ function ActiveWorkModule({ composition, config }: NavModuleProps) {
         </span>
       </SidebarGroupLabel>
       <SidebarMenu aria-label="In progress">
-        {shown.map((thread) => {
-          const title = thread.title || 'New chat'
-          const body = (
-            <>
-              <SessionGlyph
-                threadId={thread.threadId}
-                className="size-(--nav-icon) shrink-0 text-ink-muted"
-              />
-              <span className="flex min-w-0 flex-1 flex-col">
-                <span className="truncate text-ink [font:var(--recipe-nav-label)]">
-                  {title}
-                </span>
-                <span data-nav-meta="" className="truncate">
-                  <SessionStatus
-                    thread={thread}
-                    running={thread.attention.running}
-                  />
-                </span>
-              </span>
-            </>
-          )
-          return (
-            <SidebarMenuItem key={thread.threadId}>
-              {beside ? (
-                <button
-                  type="button"
-                  data-nav-walk=""
-                  className={ROW}
-                  onClick={() =>
-                    useShell.getState().setChatThreadId(thread.threadId)
-                  }
-                >
-                  {body}
-                </button>
-              ) : (
-                <Link
-                  to="/c/$threadId"
-                  params={{ threadId: thread.threadId }}
-                  data-nav-walk=""
-                  className={ROW}
-                >
-                  {body}
-                </Link>
-              )}
-            </SidebarMenuItem>
-          )
-        })}
+        {shown.map((thread) => (
+          <ActiveRow
+            key={thread.threadId}
+            thread={thread}
+            beside={beside}
+            served={served}
+          />
+        ))}
         {more > 0 && (
           <SidebarMenuItem>
             <button
@@ -108,6 +74,71 @@ function ActiveWorkModule({ composition, config }: NavModuleProps) {
         )}
       </SidebarMenu>
     </SidebarGroup>
+  )
+}
+
+/** One busy session: selected while it is the open one, unread and waiting each said apart. */
+function ActiveRow({
+  thread,
+  beside,
+  served,
+}: {
+  thread: ThreadEntry
+  beside: boolean
+  served: boolean
+}) {
+  const isOpen = useShell((s) => s.chatThreadId === thread.threadId)
+  const item = useRef<HTMLLIElement>(null)
+  const unread = useUnread(thread, served, item)
+  const title = thread.title || 'New chat'
+  const body = (
+    <>
+      <SessionGlyph
+        threadId={thread.threadId}
+        className="size-(--nav-icon) shrink-0 text-ink-muted"
+      />
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="flex min-w-0 items-center gap-1 text-ink">
+          <span
+            className={
+              unread
+                ? 'truncate [font:var(--recipe-nav-selected)]'
+                : 'truncate [font:var(--recipe-nav-label)] in-aria-[current=page]:[font:var(--recipe-nav-selected)]'
+            }
+          >
+            {title}
+          </span>
+          {unread && <UnreadMark />}
+        </span>
+        <span data-nav-meta="" className="truncate">
+          <SessionStatus thread={thread} running={thread.attention.running} />
+        </span>
+      </span>
+    </>
+  )
+  const marks = {
+    'aria-current': isOpen ? ('page' as const) : undefined,
+    'data-unread': unread || undefined,
+    'data-session': thread.threadId,
+    'data-nav-walk': '',
+    className: ROW,
+  }
+  return (
+    <SidebarMenuItem ref={item}>
+      {beside ? (
+        <button
+          type="button"
+          {...marks}
+          onClick={() => useShell.getState().setChatThreadId(thread.threadId)}
+        >
+          {body}
+        </button>
+      ) : (
+        <Link to="/c/$threadId" params={{ threadId: thread.threadId }} {...marks}>
+          {body}
+        </Link>
+      )}
+    </SidebarMenuItem>
   )
 }
 

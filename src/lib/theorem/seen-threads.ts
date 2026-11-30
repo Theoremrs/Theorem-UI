@@ -6,6 +6,9 @@ type SeenThreads = {
   /** When each thread was last on screen here, by thread id, in epoch ms. */
   at: Readonly<Record<string, number>>
   mark: (threadId: string, atMs: number) => void
+  /** The thread on screen in this tab now, in whichever app shows it. Not kept. */
+  showing?: string
+  show: (threadId: string | undefined) => void
 }
 
 export const useSeenThreads = create<SeenThreads>()(
@@ -14,8 +17,13 @@ export const useSeenThreads = create<SeenThreads>()(
       at: {},
       mark: (threadId, atMs) =>
         set((state) => ({ at: { ...state.at, [threadId]: atMs } })),
+      show: (showing) => set({ showing }),
     }),
-    { name: 'theorem-seen-threads', version: 1 },
+    {
+      name: 'theorem-seen-threads',
+      version: 1,
+      partialize: (state) => ({ at: state.at }),
+    },
   ),
 )
 

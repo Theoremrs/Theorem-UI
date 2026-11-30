@@ -92,6 +92,12 @@ export type ThreadEntry = {
   summary?: { text: string; atMs: number; by: Actor }
   attention: Attention
   later?: Later
+  /**
+   * Theorem's word that a reply landed after the owner last looked, or that
+   * they marked it unread. Only the organization route says it; a Theorem
+   * without that route leaves this out.
+   */
+  unread?: boolean
 }
 
 export type ProjectEntry = {
@@ -829,14 +835,18 @@ export function useLater({ onError }: Refusal = {}) {
   })
 }
 
-/** Opening a thread clears a failure's claim on a person's attention. */
-export function useMarkSeen() {
-  const client = useQueryClient()
-  return useMutation({
-    mutationFn: (threadId: string) =>
-      sendJson(`${threadPath(threadId)}/seen`, 'POST'),
-    onSuccess: () => invalidate(client),
-  })
+/**
+ * Tells Theorem the owner looked at a thread now: it stops reading as unread
+ * and a failure stops claiming their attention. Only a Theorem that serves
+ * the organization route keeps looks.
+ */
+export async function markThreadSeen(
+  client: ReturnType<typeof useQueryClient>,
+  threadId: string,
+) {
+  if (!client.getQueryData<OrganizationRead>(organizationKey)?.served) return
+  await sendJson(`${threadPath(threadId)}/seen`, 'POST')
+  await invalidate(client)
 }
 
 export function useLibrarianControl() {
