@@ -1,9 +1,10 @@
-// SOURCING: the app's Calendar (data-table/ui/calendar, a shadcn wrapper of react-day-picker) for the month, @tanstack/react-query over the SDK's files().entries and files().backlinks for what a month and a day hold, date-fns for the day arithmetic. The day list is this pane's own: Capacities' day view (docs.capacities.io/reference/dates-and-daily-notes), a day's note, what was edited that day, and what refers to the day.
+// SOURCING: the app's Calendar (data-table/ui/calendar, a shadcn wrapper of react-day-picker) for the month, @tanstack/react-query over the SDK's files().entries (kept under the notes index key, so its invalidation refreshes the month) and the notes index's useBacklinks for what a month and a day hold, date-fns for the day arithmetic. The day list is this pane's own: Capacities' day view (docs.capacities.io/reference/dates-and-daily-notes), a day's note, what was edited that day, and what refers to the day.
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Calendar } from '@/components/data-table/ui/calendar'
 import { useOpenObject } from '@/components/objects/object-actions'
 import { theorem } from '@/lib/theorem/client'
+import { NOTES_INDEX_KEY, useBacklinks } from '@/lib/theorem/notes-index/links'
 import { dayKey } from '@/lib/theorem/notes-index/periodic'
 import {
   dailyNotes,
@@ -39,7 +40,7 @@ export function CalendarPane({
   const [chosen, setChosen] = useState(today)
   const day = dayKey(chosen)
   const entries = useQuery({
-    queryKey: ['theorem', 'notes', 'calendar'],
+    queryKey: [...NOTES_INDEX_KEY, 'calendar'],
     queryFn: async () =>
       (await theorem().files.entries({ schema: SCHEMA })).entries,
     staleTime: 10_000,
@@ -47,17 +48,7 @@ export function CalendarPane({
   const all = entries.data ?? []
   const days = dailyNotes(all)
   const dayNote = days.get(day)
-  const references = useQuery({
-    queryKey: ['theorem', 'notes', 'calendar', 'references', dayNote?.path],
-    enabled: dayNote !== undefined,
-    queryFn: async () =>
-      (
-        await theorem().files.backlinks({
-          schema: SCHEMA,
-          path: dayNote!.path,
-        })
-      ).links,
-  })
+  const references = useBacklinks(dayNote?.path)
   const edited = editedOn(all, day)
   const refs = (references.data ?? []).filter(
     (link) => dayOfPath(link.from) === undefined,

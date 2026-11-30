@@ -1,5 +1,6 @@
 // SOURCING: none — bun:test over happy-dom with the repo's render helpers
 import { afterEach, expect, test } from 'bun:test'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act } from 'react'
 import { cleanup, render } from '../../../../test/blocks/render'
 import { dayKey, periodKey } from '@/lib/theorem/notes-index/periodic'
@@ -11,7 +12,9 @@ afterEach(cleanup)
 async function bar(title: string) {
   const opened: Array<[Period, Date]> = []
   const view = await render(
-    <PeriodicBar title={title} open={(p, d) => opened.push([p, d])} />,
+    <QueryClientProvider client={new QueryClient()}>
+      <PeriodicBar title={title} open={(p, d) => opened.push([p, d])} />
+    </QueryClientProvider>,
   )
   const press = (name: string) =>
     act(async () =>
