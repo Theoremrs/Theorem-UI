@@ -1,0 +1,81 @@
+{
+  "schemaVersion": "design-feedback-bundle/v1",
+  "sourceRepository": "https://github.com/Theoremrs/Theorem-UI",
+  "sourcePath": "packages/design-feedback",
+  "sourceCommit": "76442eee3a6fbd73f452632113809e62f4f3a66f",
+  "sourceDirty": false,
+  "files": [
+    {
+      "path": "capture.mjs",
+      "sha256": "903befc54a1e4c8d72dbb91e2bd4a6d7b152a1b29d79f1d5d9d718a40f964db5"
+    },
+    {
+      "path": "cli.mjs",
+      "sha256": "48ab664ffc70a05453c908a0cbf61452934d2840500f4219280ca6c8d8dacd34"
+    },
+    {
+      "path": "collect.d.mts",
+      "sha256": "dcde5d521d447a5d640f7e82874f51645461a0d29fbe94577c9290f65ad2fe9b"
+    },
+    {
+      "path": "collect.mjs",
+      "sha256": "7083dc169f1f0eee08644e569b8d99c90e66bf14c72e960e1a054255ed452bb3"
+    },
+    {
+      "path": "compare.mjs",
+      "sha256": "3a423c45473f79b0dedcbe520d051b6948f2d514d553cb95449a95a046281e39"
+    },
+    {
+      "path": "core.d.mts",
+      "sha256": "3d1b5b64a0025e49d1e84bb20c95db53fe4c1cfe2d4fe414b09963fb64b94673"
+    },
+    {
+      "path": "core.mjs",
+      "sha256": "c68c6410acd17b5e63b50c6f949f9ebfaf7049ac92bd7e7f1a3bf894dbf1e4cc"
+    },
+    {
+      "path": "dependencies.mjs",
+      "sha256": "d1ca96dc5b3c8e8c418bd6dad19073e60e9e2e909df5a33e6f5558b3bec6c95a"
+    },
+    {
+      "path": "package-lock.json",
+      "sha256": "53cbb55e48afbbb9dd654f7f24f18f3f4dbb505b36bdad33416ad525dcd32b5f"
+    },
+    {
+      "path": "package.json",
+      "sha256": "727d822252612a73e4e0e7745c0ad1fd45b7039511a40608c14f9bb15b2c8986"
+    },
+    {
+      "path": "probe.mjs",
+      "sha256": "631d6ac5d048f68ec10e3033291e58dad58f4228395293f914f0fd34d53ebc91"
+    },
+    {
+      "path": "report.mjs",
+      "sha256": "ead822aa031bd90fcc45363c6d5d8689e2bced23adfcfe18d2662ad1b9b2d6ea"
+    },
+    {
+      "path": "test/browser-cli.test.mjs",
+      "sha256": "ecdafc26d8c70f41b854d1142077f402452deaa3f355cd4dcd36244a5fb297cc"
+    },
+    {
+      "path": "test/cli.test.mjs",
+      "sha256": "7abf12e30b2cf7702d9e73cac044d9c42654a247728fd5cd4edbd404c0c330a6"
+    },
+    {
+      "path": "test/collector.test.mjs",
+      "sha256": "de14a2cadc4a567735ec9bb58bf42e252d6a9dd95dd283783e59005f35ccc89f"
+    },
+    {
+      "path": "test/compare.test.mjs",
+      "sha256": "0704e6d31be38981edfdd1c02ed97b33d7f533a85c41d21b1f16d2d9b805ebd9"
+    },
+    {
+      "path": "test/core.test.mjs",
+      "sha256": "12540f741d139a282cb53bf4d8e4b6b114d4f8750aedca41dc346ddb714236e4"
+    },
+    {
+      "path": "test/fixtures/design.html",
+      "sha256": "8d2b563babb4b0424b0914547369c312dc7a599d1062ac355af7ac04aaf78055"
+    }
+  ]
+}

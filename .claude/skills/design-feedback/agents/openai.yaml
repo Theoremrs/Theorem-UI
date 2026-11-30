@@ -1,0 +1,14 @@
+interface:
+  display_name: Design Feedback
+  short_description: Measure rendered interfaces and compare design changes
+  default_prompt: Use $design-feedback to inspect this interface and improve it using
+    rendered evidence.
+  icon_small: assets/icon.svg
+  icon_large: assets/icon.svg
+policy:
+  products:
+  - chatgpt
+  - codex
+  - api
+  - atlas
+  allow_implicit_invocation: true
