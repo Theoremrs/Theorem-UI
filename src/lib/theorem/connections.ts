@@ -1,9 +1,8 @@
-// SOURCING: @tanstack/react-query (server state, optimistic switches) over lib/theorem/passthrough and client.mutate (the CSRF and idempotency headers every Theorem mutation carries); the wire types are copied from the Work items and Connections contract, section B
+// SOURCING: @tanstack/react-query (server state, optimistic switches) over @theoremharness/sdk's connections client (connections.list and tools, connections.github, connections.mcp) and chat.connectors.complete, with client.mutate supplying the CSRF and idempotency headers every Theorem mutation carries; the wire types are copied from the Work items and Connections contract, section B, and match the SDK's
 //
-// The typed SDK has no Connections client yet, so every request goes through
-// `connectionsApi` below, which calls the SDK's passthrough. When the SDK is
-// regenerated with these routes, replace the bodies of the `connectionsApi`
-// methods with the SDK methods; the hooks and every caller stay as they are.
+// Every request goes through `connectionsApi` below, one method per route,
+// each calling the typed SDK method; the hooks and every caller read the
+// types here.
 //
 // These are typed routes on Theorem's own API. Theorem speaks MCP to an
 // external server on the person's behalf and holds its credentials, so the
@@ -16,8 +15,8 @@ import {
   useQueryClient,
 } from '@tanstack/react-query'
 import type { QueryClient, QueryKey } from '@tanstack/react-query'
-import { mutate } from './client'
-import { theoremJson } from './passthrough'
+import type { Theorem } from '@theoremharness/sdk'
+import { mutate, theorem } from './client'
 import { catalogKey } from './catalog'
 import { installationKeys } from './skill-installations'
 
@@ -183,78 +182,103 @@ export type ToolGroup = {
 
 export type DeliveryPage = { deliveries: GithubDelivery[]; nextCursor?: string }
 
-const root = '/api/connections/v1'
+const connections = () => theorem().connections
 
-const withQuery = (
-  path: string,
-  params: Record<string, string | undefined>,
-) => {
-  const query = new URLSearchParams()
-  for (const [name, value] of Object.entries(params))
-    if (value) query.set(name, value)
-  const text = query.toString()
-  return text ? `${path}?${text}` : path
-}
+/**
+ * GitHub as the SDK answers it. The SDK reads raw JSON, so an installation id
+ * (`number | bigint` in its types) is a number, and the connection's `kind`
+ * is always "github".
+ */
+const asGithub = (github: Theorem.GithubConnection) =>
+  github as GithubConnection
 
-const send = <T>(path: string, method: string, body?: unknown) =>
-  mutate((headers) => theoremJson<T>(path, { method, headers, body }))
-
-const mcpPath = (id: string) => `${root}/mcp/${encodeURIComponent(id)}`
+const asTestResult = (result: Theorem.McpTestResult): McpTestResult => ({
+  ok: result.ok,
+  ...(result.latencyMs !== undefined && {
+    latencyMs: Number(result.latencyMs),
+  }),
+  ...(result.toolCount !== undefined && {
+    toolCount: Number(result.toolCount),
+  }),
+  ...(result.error !== undefined && { error: result.error }),
+})
 
 /** Every Connections request, one method per route in section B of the contract. */
 export const connectionsApi = {
-  list: () => theoremJson<ConnectionList>(root),
-  github: () => theoremJson<GithubConnection>(`${root}/github`),
+  list: (): Promise<ConnectionList> => connections().list(),
+  github: async () => asGithub(await connections().github.get()),
   connectGithub: (returnTo: string) =>
-    send<{ authorizationUrl: string }>(`${root}/github/connect`, 'POST', {
-      returnTo,
-    }),
-  disconnectGithub: () => send<void>(`${root}/github`, 'DELETE'),
-  setGithubEnabled: (enabled: boolean) =>
-    send<GithubConnection>(`${root}/github`, 'PATCH', { enabled }),
-  saveRepositories: (tracked: string[]) =>
-    send<GithubConnection>(`${root}/github/repositories`, 'PUT', { tracked }),
-  deliveries: (params: { state?: DeliveryState; cursor?: string } = {}) =>
-    theoremJson<DeliveryPage>(withQuery(`${root}/github/deliveries`, params)),
-  retryDelivery: (id: string) =>
-    send<GithubDelivery>(
-      `${root}/github/deliveries/${encodeURIComponent(id)}/retry`,
-      'POST',
+    mutate((headers) => connections().github.connect({ ...headers, returnTo })),
+  disconnectGithub: () =>
+    mutate((headers) => connections().github.disconnect(headers)),
+  setGithubEnabled: async (enabled: boolean) =>
+    asGithub(
+      await mutate((headers) =>
+        connections().github.update({ ...headers, enabled }),
+      ),
     ),
-  mcpServers: () => theoremJson<{ servers: McpServer[] }>(`${root}/mcp`),
-  mcpServer: (id: string) => theoremJson<McpServer>(mcpPath(id)),
-  addMcpServer: (server: NewMcpServer) =>
-    send<McpServer>(`${root}/mcp`, 'POST', server),
-  updateMcpServer: (id: string, patch: McpServerPatch) =>
-    send<McpServer>(mcpPath(id), 'PATCH', patch),
-  removeMcpServer: (id: string) => send<void>(mcpPath(id), 'DELETE'),
-  testMcpServer: (id: string) =>
-    send<McpTestResult>(`${mcpPath(id)}/test`, 'POST'),
-  connectMcpServer: (id: string, returnTo: string) =>
-    send<{ authorizationUrl: string }>(`${mcpPath(id)}/connect`, 'POST', {
-      returnTo,
+  saveRepositories: async (tracked: string[]) =>
+    asGithub(
+      await mutate((headers) =>
+        connections().github.track({ ...headers, tracked }),
+      ),
+    ),
+  deliveries: ({
+    state,
+    cursor,
+  }: { state?: DeliveryState; cursor?: string } = {}): Promise<DeliveryPage> =>
+    connections().github.deliveries({
+      ...(state && { state }),
+      ...(cursor && { cursor }),
     }),
+  retryDelivery: (id: string): Promise<GithubDelivery> =>
+    mutate((headers) => connections().github.retryDelivery({ ...headers, id })),
+  mcpServers: (): Promise<{ servers: McpServer[] }> =>
+    connections().mcp.list() as Promise<{ servers: McpServer[] }>,
+  mcpServer: (id: string) =>
+    connections().mcp.get({ id }) as Promise<McpServer>,
+  addMcpServer: (server: NewMcpServer) =>
+    mutate((headers) =>
+      connections().mcp.create({ ...headers, ...server }),
+    ) as Promise<McpServer>,
+  updateMcpServer: (id: string, patch: McpServerPatch) =>
+    mutate((headers) =>
+      connections().mcp.update({ ...headers, id, ...patch }),
+    ) as Promise<McpServer>,
+  removeMcpServer: (id: string) =>
+    mutate((headers) => connections().mcp.delete({ ...headers, id })),
+  testMcpServer: async (id: string) =>
+    asTestResult(
+      await mutate((headers) => connections().mcp.test({ ...headers, id })),
+    ),
+  connectMcpServer: (id: string, returnTo: string) =>
+    mutate((headers) =>
+      connections().mcp.connect({ ...headers, id, returnTo }),
+    ),
   /**
    * Finishes a sign-in from the signed-in app. Theorem trades the provider's
    * answer for access only here, where it can see who is asking; the token is
    * the one it put on the address this browser was returned to. A tool
    * server ("mcp:<id>") and an account Theorem connects itself ("github",
-   * "google_gmail", ...) finish on their own routes.
+   * "gmail", ...) finish on their own routes.
    */
   completeSignIn: async (connector: string, completion: string) => {
     if (connector.startsWith('mcp:'))
-      return send<{ connector: string }>(`${root}/oauth/complete`, 'POST', {
+      return mutate((headers) =>
+        connections().mcp.oauthComplete({ ...headers, completion }),
+      )
+    await mutate((headers) =>
+      theorem().chat.connectors.complete({
+        ...headers,
+        // The route names the provider; one it does not know is refused there.
+        provider: connector as Theorem.ConnectorProvider,
         completion,
-      })
-    await send<unknown>(
-      `/api/chat/v1/connectors/${encodeURIComponent(connector)}/complete`,
-      'POST',
-      { completion },
+      }),
     )
     return { connector }
   },
-  tools: (q?: string) =>
-    theoremJson<{ groups: ToolGroup[] }>(withQuery(`${root}/tools`, { q })),
+  tools: (q?: string): Promise<{ groups: ToolGroup[] }> =>
+    connections().tools(q ? { q } : {}),
 }
 
 const base = ['theorem', 'connections'] as const
