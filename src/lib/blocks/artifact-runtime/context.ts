@@ -287,8 +287,8 @@ const blank = (value: string) => !value.trim()
  * not have the id the owner computes.
  */
 export function semanticsProblem(semantics: ResultSemantics): string | undefined {
-  const empty = (what: string, text: string | undefined) =>
-    text !== undefined && blank(text) ? `${what} is empty` : undefined
+  const empty = (what: string, statement: string | undefined) =>
+    statement !== undefined && blank(statement) ? `${what} is empty` : undefined
   const { coverage, exactness, termination, valueMeaning } = semantics
   const named =
     coverage.kind === 'complete_for_snapshot'

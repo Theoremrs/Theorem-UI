@@ -9,6 +9,8 @@ import {
   ARTIFACT_RUNTIME_SCHEMA,
   ContextSession,
   Operations,
+  canonicalJson,
+  digestBytes,
   digestOf,
   isPlainSuccess,
   readContextBinding,
@@ -516,6 +518,40 @@ describe('coverage and exactness are two facts', () => {
     expect(capped.id).not.toBe(sampled.id)
     expect(isPlainSuccess(read(capped)!)).toBe(false)
     expect(isPlainSuccess(read(sampled)!)).toBe(false)
+  })
+
+  // The exact bytes theorem-apps' artifact_result tests carry: a capped search
+  // (partial and exact in its domain), then an approximate result covering
+  // every requested row (complete for its snapshot and approximate), as
+  // canonical JSON. Rust wrote them; this reads and writes them back unchanged.
+  const SHARED_SEMANTICS =
+    '[{"coverage":{"kind":"partial","reason":"row cap","scope":"first 100 of 4210 rows"},"evidenceClass":"integration","exactness":{"domain":"returned rows","kind":"exact_in_domain"},"lifecycle":"completed","stopReason":"row cap of 100 reached","termination":{"kind":"completed"}},{"assumptions":["hash is uniform"],"coverage":{"kind":"complete_for_snapshot","snapshot":"orders@2026-11-30"},"evidenceClass":"integration","exactness":{"kind":"approximate","method":"hyperloglog p=14"},"lifecycle":"completed","units":"customers","valueMeaning":{"kind":"count"}}]'
+  const SHARED_SEMANTICS_DIGEST =
+    'sha256:8fa1ca5b440a0b627e151ce025056f80f034b6848307fc0ccb7c3927b412966d'
+
+  test('the bytes Rust wrote for a capped and an approximate result read and write back unchanged', async () => {
+    expect(await digestBytes(new TextEncoder().encode(SHARED_SEMANTICS))).toBe(
+      SHARED_SEMANTICS_DIGEST,
+    )
+    const read = (JSON.parse(SHARED_SEMANTICS) as Array<unknown>).map(readResultSemantics)
+    expect(read.every((semantics) => semantics !== undefined)).toBe(true)
+    // JSON -> TS -> JSON: the same bytes.
+    expect(canonicalJson(read)).toBe(SHARED_SEMANTICS)
+    const [capped, sampled] = read as Array<ResultSemantics>
+    expect(capped.coverage).toEqual({
+      kind: 'partial',
+      scope: 'first 100 of 4210 rows',
+      reason: 'row cap',
+    })
+    expect(capped.exactness).toEqual({ kind: 'exact_in_domain', domain: 'returned rows' })
+    expect(sampled.coverage).toEqual({
+      kind: 'complete_for_snapshot',
+      snapshot: 'orders@2026-11-30',
+    })
+    expect(sampled.exactness).toEqual({ kind: 'approximate', method: 'hyperloglog p=14' })
+    expect(sampled.valueMeaning).toEqual({ kind: 'count' })
+    expect(isPlainSuccess(capped)).toBe(false)
+    expect(isPlainSuccess(sampled)).toBe(false)
   })
 })
 
