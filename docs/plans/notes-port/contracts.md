@@ -144,20 +144,23 @@ The navigation lane attaches hover peek, the peek key and open-target modifiers 
 
 These cover the rows wave 1 did not: block identity, record bodies, classes and verbs, queries, tasks, templates, media and the agent. Same conventions as above.
 
-### Block identity in the Loro document (NP-MODEL-01, D2)
+### Block identity in the Loro document (NP-MODEL-01, D2), revised 2026-11-30
 
-- The canonical Loro document holds a `LoroTree` named `blocks`. Each top-level Markdown block is one root node, in order. The node's data map has `id` (six base-36 characters, stable for the block's life), `kind` (`paragraph | heading | list | task | quote | code | table | callout | embed | rule | html`) and `md` (a `LoroText` with that block's Markdown source, without a trailing `^id`). A nested list stays one block; per-item ids are not in this wave.
-- A legacy document with one `LoroText` is converted on first open by the UI: one node per top-level block, ids minted then. The conversion is an ordinary revise, so the backend accepts both shapes and projects both.
-- The Markdown projection joins blocks with one blank line and appends ` ^id` to a block only when something references it: a `[[...#^id]]` link anywhere in the tenant's Files link index, or a `ref: true` flag on the node. Each reference that is created sets `ref: true` on the target node through a revision of the target.
-- `DocumentSnapshot.blocks` (already in the SDK as `{ blockId, blockKind, text, attributes }`) returns these nodes in order, with `blockId` equal to the node `id` and `attributes.heading_path` set to the enclosing headings, joined with ` / `.
-- Merge: two concurrent edits to different blocks both land; a move and an edit of the same block both land. `merge::reconcile` keeps working for legacy documents.
+The live run showed that the first version of this section could not hold. Theorem already keeps notes as one Loro node per block: the written-surface `theorem-doc-session` tree, which `PUT /api/files/v1/content` maintains through `theorem-files` `merge_text` (three-way, from the revision the client edited) and `reconcile` (a Myers diff over blocks, so unchanged blocks keep their nodes). The UI wrote a second layout of its own. A Files write, whether an agent edit, a tag rename, a periodic append or an import, turned a UI-written note into a mixed tree, and the UI then opened it read-only. A note seeded through Files opened read-only from the start. So there is one layout and one Markdown write path, and both are Theorem's:
 
-### Block reads and block-scoped writes (NP-BLOCK-02, NP-BLOCK-05, NP-AI-01)
+- The canonical document is the `theorem-doc-session` block tree that `import_markdown` and `reconcile` produce: blocks in tree order, `attrs:<node>` holding `kind` and its attributes, `text:<node>` holding the block's text with Peritext marks. The UI never builds or revises a note's canonical snapshot. It writes Markdown.
+- A note's body is saved with `PUT /api/files/v1/content` at the note's vault path, with `If-Match` set to the hash of the Markdown the editor started from. The server merges onto the head when the head has moved, and reconciles the blocks. 412 means the base is unknown or the merge was refused. The editor then reads the head, merges its own unsaved text locally with the same Loro text merge, and saves again. A receipt with `merged: true` means the editor reads the head's Markdown back.
+- Every authored, non-agent-encoded note is editable as Markdown, as Files already rules (`DocObject::read_only` is `agent || summary.read_only`). A retired document, a read-only one, an agent-encoded one and a saved artifact (`theorem.app`) are not.
+- Block ids are the tree's node ids. `DocumentSnapshot.blocks` (`{ blockId, blockKind, text, attributes }`) returns the content blocks in order, with `blockId` the node's `TreeID` string and `attributes.heading_path` the enclosing headings joined with ` / `. `reconcile` keeps a block's node when the block moves: a deleted run and an inserted run with the same content are a move, not a delete and a create. So a dragged block keeps its id, and an edit in another tab merges onto it.
+- A reference to a block is Markdown, as in Obsidian: creating a `[[Note#^id]]` link appends ` ^id` (six base-36 characters) to the end of the target block's last line, through an ordinary save of the target. `import_markdown` keeps the suffix as the block's text, and the projection round-trips it. The Files link index resolves `#^id` from the text.
+- Legacy one-paragraph documents need no conversion step. The first save through Files reconciles them into blocks.
 
-- `GET /api/documents/v2/documents/{id}/blocks/{block_id}` returns `{ "block_id", "kind", "markdown", "heading_path", "revision" }`. `GET /api/documents/v2/documents/{id}/sections?heading=Setup` returns the heading's block and every block up to the next heading of the same or higher level, as `{ "blocks": [...], "revision" }`.
-- Block-scoped writes go through the existing `transact` route (Loro updates with `expected_revision` and If-Match), so an embed editing a slice of B sends updates against B's own document. No second write path.
-- An agent's block edit is an ordinary `transact` from an agent actor. `DocumentProvenanceSpan` (already in the SDK) marks which blocks it touched, and the UI's Undo for that edit reverts those blocks with a person's `transact`. Nothing screens the agent's text.
-- `POST /api/documents/v2/transactions` (already exists as `documents.transact` in the SDK for several documents) writes the new page and the source's replacement link in one commit for "Turn into Page".
+### Block reads and block-scoped writes (NP-BLOCK-02, NP-BLOCK-05, NP-AI-01), revised 2026-11-30
+
+- `GET /api/documents/v2/documents/{id}/blocks/{block_id}` returns `{ "block_id", "kind", "markdown", "heading_path", "revision" }`, where `block_id` is a node id or a `^id` suffix. `GET /api/documents/v2/documents/{id}/sections?heading=Setup` returns the heading's block and every block up to the next heading of the same or higher level, as `{ "blocks": [...], "revision" }`. `markdown` is the block's projection.
+- An embed that edits a slice of note B writes B's whole Markdown, with the slice replaced, through `PUT /api/files/v1/content` and `If-Match` B's base hash. The server's merge keeps concurrent edits elsewhere in B. No second write path.
+- An agent's block edit is an ordinary Files write or `transact` from an agent actor. `DocumentProvenanceSpan` marks the blocks it touched. The UI's Undo for that edit writes those blocks' previous Markdown back through the same save, so the merge leaves the rest alone. Nothing screens the agent's text.
+- `POST /api/documents/v2/transactions` writes several documents in one commit, for "Turn into Page" and moving blocks. Each write is `{ "create": { "markdown", "folder"? } }` or `{ "document_id", "base_hash", "markdown" }`, and the server merges and reconciles each one as a Files write would. Either every document is written or none is. The answer is `{ "documents": [DocumentSummary] }`, in request order.
 
 ### Record bodies are documents (NP-MODEL-02, D3)
 
@@ -198,3 +201,39 @@ These cover the rows wave 1 did not: block identity, record bodies, classes and 
 
 - A chat thread that read or wrote an object records an edge to it, and `GET /api/files/v1/backlinks` returns those as `{ "kind": "conversation", "thread_id", "title", "at" }`.
 - The Files reads and writes, `POST /periodic/appends`, the block routes and `documents.transact` join the agent's tool catalog, where the agent finds them by code-mode search. No prompt steers it to them.
+
+## Search, properties, tags, import and export as built (be-index lane, 2026-11-30)
+
+These routes are on `claude/notes-port-files` in `theorem_files.rs`. Where this section and the earlier ones differ, this section is what the server does.
+
+### Conventions
+
+- Every Files route above that is listed here is camelCase JSON with `deny_unknown_fields`, and carries `schema: "theorem-files/1"` in the query (reads) or the body (writes), as np-files' routes do. The snake_case spellings in the earlier sections are accepted as input for `dry_run`, `plan_id` and `mark_notes` only; responses are camelCase, except `FilesImportSummary`, whose counts keep snake_case (`unresolved_links`).
+- Every write needs `X-CSRF-Token` and an `Idempotency-Key`, and wakes the events feed.
+- `GET /exports/markdown` takes `paths` as a repeated query parameter (`paths=a.md&paths=Folder`), not a comma list. Name paths or `scope=all`, not both and not neither.
+
+### Search (NP-SEARCH-01, NP-SEARCH-02, NP-SEARCH-05)
+
+- The full-text index is persisted in the graph (one node per file, plus a state node) and brought up to date from the vault tree by content hash on each request, which is the same change set the events feed records; the state node keeps the event position it reflects. A restart loads it and indexes nothing again.
+- A hit is `{ path, title, entryId, matched: title | alias | body, snippet, score, blocks: [{ blockId?, line, heading?, text, page? }], page? }`. `blocks` are the blocks the query matched (at most 25), `line` counts from 1 in the whole file, `blockId` is the trailing `^id` of the block, a lone `^id` line belonging to the block above it. `page` is the first PDF page matched.
+- Operators: `path:` `file:` `content:` `line:` `block:` `section:` `task:` `task-todo:` `task-done:` `tag:` `[prop]` `[prop:value]` (`[prop:null]` is an empty value), `"phrases"`, `OR` (uppercase), `-negation`, `( )`, `/regex/`. `line:` `block:` `section:` take one word or a parenthesised group that must hold within one line, block or section. A colon after any other word is plain text. The last bare word also matches as the start of a longer word.
+- `PUT /extracted-text` with `{ schema, path, pages: [{ page?, text }] }` stores text read out of a media file (the media lane calls it after ingest, until it indexes through its own path). The text is searchable and the hit carries the page; sending only empty pages removes it. Returns `{ schema, path, pages }`.
+
+### Properties and tags (NP-PROP-01, NP-PROP-03, NP-TAG-03)
+
+- `GET /properties?path` now also returns `types: { name: type }` for the note's properties.
+- `GET /properties/catalog`, `PUT /properties/catalog/{name}` (body `{ schema, type }`, returns the entry), `POST /properties/renames`, `POST /properties/retypes` (body `{ schema, name, type, dryRun, planId }`) and `POST /tags/rewrites` (body `{ schema, op: rename | merge | delete, from, to?, dryRun, planId, undo? }`) are as above, with these results: a preview is `{ schema, planId, changes: [{ path, before, after }], skipped: [{ path, reason }] }`; applying it is the same shape plus `applied: n` and `undoPlanId`. Repeat the request with `dryRun: false` and the `planId` to apply; the same request naming the `undoPlanId` applies the undo. A note edited since the preview is skipped with a reason, not overwritten.
+- Tag rewrites cover inline `#tags` outside code and links, and front matter `tags`/`tag` in scalar, flow and block style. Records are notes, so their tags are covered. A tag's colour is a UI preference, not a rewrite.
+- Not yet: field types a class declares (D7) win over the tenant type in the catalog once the schema register lands; today the catalog uses the tenant type, else inferred from the values.
+
+### Day references (NP-DAILY-03)
+
+`GET /periodic/references?schema&date=YYYY-MM-DD&utcOffsetMinutes?` returns `{ schema, references: [{ path, entryId, via }] }`. `via` is `link` for a link to the day's note, or `property:<name>` for a date or datetime property equal to the day, or a property that links the day's note. The day's own note is not listed.
+
+### Import and export (NP-IO-01, NP-IO-02, NP-IO-03)
+
+- `POST /imports/foreign/plans` takes multipart fields `schema`, `preset` (`obsidian | capacities`) and `archive` (the zip), and returns `{ schema, planId, preset, summary, warnings, classes }`. `classes` are the object types a Capacities export names (`type` front matter, else the top-level folder). Planning writes no note; it keeps the archive so applying needs no second upload. `planId` is derived from the archive and preset, so the same upload plans the same id.
+- `POST /imports/foreign/{planId}/applications` with `{ schema, markNotes? }` returns `{ schema, importId, tag, created, canvases, bases, unresolvedLinks }`. `importId` equals `planId`. Files are written create-only: a taken name becomes `Name (imported).md`. Notes carry `import/<date>-<preset>` in `tags` unless `markNotes` is false. `.obsidian/types.json` property types are set in the catalog. Hidden folders and files (`.obsidian`, `.trash`, `__MACOSX`) are left out. A single top folder is removed only when it holds `.obsidian`.
+- `canvases` and `bases` list the paths of the `.canvas` and `.base` files kept as files, for the spaces and views conversion that follows; that conversion is not done here.
+- `POST /imports/foreign/{importId}/undo` with `{ schema }` returns `{ schema, importId, retired }`: it removes what this import created, and the folders it created that are empty again.
+- `GET /exports/markdown` returns `application/zip` with each named file under its vault path (a folder brings its whole subtree), notes with their front matter, attachments as bytes.
