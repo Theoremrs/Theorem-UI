@@ -38,6 +38,7 @@ import { ORIGIN_LONG } from '@/lib/objects/library'
 import { useClassRegistry } from '@/lib/objects/register'
 import { operationsOf } from '@/lib/objects/operations'
 import { cn } from '@/lib/utils'
+import { useNoteFacts } from '@/components/notes/commands/note-stats'
 import { ClassIcon } from './class-icon'
 import { openPane, useOpenObject } from './object-actions'
 import { ObjectActions, OperationReceipts } from './object-operations'
@@ -253,6 +254,7 @@ function Properties({
         <dl className="flex flex-col">
           <Prop label="Class">{entry.cls.label}</Prop>
           <Prop label="Title">{entry.title}</Prop>
+          {entry.documentId && <NoteFacts documentId={entry.documentId} />}
         </dl>
       </Section>
     )
@@ -265,6 +267,21 @@ function Properties({
         model={model}
       />
     </Section>
+  )
+}
+
+/** A note's counts, which move as it is typed, and its created and edited dates. */
+function NoteFacts({ documentId }: { documentId: string }) {
+  const facts = useNoteFacts(documentId)
+  return (
+    <>
+      {facts.words !== undefined && <Prop label="Words">{facts.words}</Prop>}
+      {facts.characters !== undefined && (
+        <Prop label="Characters">{facts.characters}</Prop>
+      )}
+      {facts.created && <Prop label="Created">{facts.created}</Prop>}
+      {facts.edited && <Prop label="Edited">{facts.edited}</Prop>}
+    </>
   )
 }
 
