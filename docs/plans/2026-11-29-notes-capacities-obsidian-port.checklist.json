@@ -8,8 +8,8 @@
     "done"
   ],
   "counts": {
-    "total": 112,
-    "not_started": 109,
+    "total": 113,
+    "not_started": 110,
     "partial": 3,
     "done": 0
   },
@@ -557,7 +557,7 @@
       "decisions": [
         "D10"
       ],
-      "check": "Focus a link and press the peek key: the note opens in a modal and can be edited; Esc returns focus to the link"
+      "check": "Hover a link: the peek card shows the target's first blocks. Press it: the note opens in a modal and can be edited; Esc returns focus to the link. Turning hover peek off in settings stops the card"
     },
     {
       "id": "NP-NAV-04",
@@ -803,7 +803,7 @@
       "decisions": [
         "D17"
       ],
-      "check": "A note with three H2 sections presents as three slides; the arrow keys move between them; Esc returns to the same section"
+      "check": "A note with three H2 sections presents as three slides; the arrow keys move between them; Esc returns to the same section. With the editing setting on, an edit made on a slide shows in the note"
     },
     {
       "id": "NP-IO-01",
@@ -942,12 +942,20 @@
     {
       "id": "NP-SHARE-01",
       "phase": 13,
-      "phase_name": "Sharing",
+      "phase_name": "Sharing and publishing",
+      "status": "not_started",
+      "decisions": [],
+      "check": "Share A, which links B: the dialog lists B; a signed-out browser sees A and B but not C; revoking A hides B unless B is shared some other way"
+    },
+    {
+      "id": "NP-SHARE-02",
+      "phase": 13,
+      "phase_name": "Sharing and publishing",
       "status": "not_started",
       "decisions": [
         "D13"
       ],
-      "check": "Share A, which links B: the dialog lists B; a signed-out browser sees A and B but not C; revoking A hides B unless B is shared some other way"
+      "check": "Publish a folder of three linked notes: a signed-out browser opens the site, follows links between the three, and an unpublished note's link reads as plain text. Editing a note changes nothing on the site until Publish lists it and it is published"
     }
   ]
 }
