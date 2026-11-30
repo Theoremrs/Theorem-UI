@@ -1,4 +1,4 @@
-// SOURCING: @tanstack/react-query (server state for the work tracker through the WorkSource: infinite queries for cursors, optimistic patches with rollback and If-Match revisions)
+// SOURCING: @tanstack/react-query (server state for the work tracker through the WorkSource: infinite queries for cursors, optimistic patches with rollback and If-Match revisions, one bulk update over a selection with ./edits reading back its outcome)
 import {
   keepPreviousData,
   useInfiniteQuery,
@@ -20,6 +20,7 @@ import {
   writeEntry,
   writeItem,
 } from './cache'
+import { bulkRefusal, bulkSelectionOf, bulkShortfall } from './edits'
 import type {
   AssignAgentInput,
   InboxAction,
@@ -27,7 +28,9 @@ import type {
   InboxEntry,
   InboxState,
   NewWorkItem,
+  WorkBulkPatch,
   WorkFacets,
+  WorkItem,
   WorkItemDetail,
   WorkItemPatch,
   WorkItemsPage,
@@ -206,6 +209,69 @@ export function usePatchWorkItem(report?: (error: unknown) => void) {
       void client.invalidateQueries({ queryKey: keys.projects })
       // The server's answer can move the item out of a filtered list or
       // reorder it, so the lists in front of the person read again.
+      void client.invalidateQueries({ queryKey: keys.items, refetchType: 'active' })
+    },
+  })
+}
+
+type BulkVariables = { ids: string[]; patch: WorkBulkPatch }
+
+/**
+ * One change over the picked items through Work's bulk route. Each item goes
+ * at the revision cached here, so one that moved on is refused, not
+ * overwritten. The caches show the change at once; an item the owner did not
+ * change goes back, and the person is told how many and why. A refusal of
+ * the whole request changes nothing and puts every item back.
+ */
+export function useBulkUpdateWorkItems(report?: (error: unknown) => void) {
+  const source = useWorkSource()
+  const keys = useWorkKeys()
+  const client = useQueryClient()
+  return useMutation({
+    // One queue with the single-item patches, so the two never overlap.
+    scope: { id: `theorem:work:${source.id}:patch` },
+    mutationFn: ({ ids, patch }: BulkVariables) => {
+      const { selection } = bulkSelectionOf(
+        { kind: 'ids', ids },
+        (id) => findItem(client, keys, id)?.revision,
+      )
+      return source.updateInBulk!(selection, patch)
+    },
+    onMutate: async ({ ids, patch }: BulkVariables) => {
+      await client.cancelQueries({ queryKey: keys.items })
+      const facets = client.getQueryData<WorkFacets>(keys.facets)
+      const before: WorkItem[] = []
+      for (const id of ids) {
+        const item = findItem(client, keys, id)
+        if (!item) continue
+        before.push(item)
+        writeItem(client, keys, applyPatch(item, patch, facets))
+      }
+      return { before }
+    },
+    onError: (error, _variables, context) => {
+      for (const item of context?.before ?? []) writeItem(client, keys, item)
+      report?.(bulkRefusal(error))
+    },
+    onSuccess: (answer, _variables, context) => {
+      const before = new Map(context.before.map((item) => [item.id, item]))
+      for (const one of answer.results) {
+        const was = before.get(one.id)
+        if (!was) continue
+        if (one.outcome === 'failed') writeItem(client, keys, was)
+        else if (one.revision) {
+          // The next edit is sent at the revision this one made.
+          const now = findItem(client, keys, one.id)
+          if (now) writeItem(client, keys, { ...now, revision: one.revision })
+        }
+      }
+      const shortfall = bulkShortfall(answer)
+      if (shortfall) report?.(new Error(shortfall))
+    },
+    onSettled: (_answer, _error, { ids }) => {
+      for (const id of ids)
+        void client.invalidateQueries({ queryKey: keys.item(id) })
+      void client.invalidateQueries({ queryKey: keys.projects })
       void client.invalidateQueries({ queryKey: keys.items, refetchType: 'active' })
     },
   })

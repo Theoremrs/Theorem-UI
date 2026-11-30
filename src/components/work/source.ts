@@ -15,6 +15,9 @@ import type {
   SyncState,
   TimelineEvent,
   WorkAgent,
+  WorkBulkAnswer,
+  WorkBulkPatch,
+  WorkBulkSelection,
   WorkEvent,
   WorkFacets,
   WorkItem,
@@ -54,6 +57,15 @@ export interface WorkSource {
     patch: WorkItemPatch,
     revision: string,
   ) => Promise<WorkItem>
+  /**
+   * One change over several items (POST /api/work/v1/items/bulk). Without it,
+   * an edit to a selection patches each item on its own.
+   */
+  updateInBulk?: (
+    selection: WorkBulkSelection,
+    patch: WorkBulkPatch,
+    expectedCount?: number,
+  ) => Promise<WorkBulkAnswer>
   comment?: (itemId: string, bodyMarkdown: string) => Promise<TimelineEvent>
   /** The agents an assignment can start; without it, nothing is offered. */
   listAgents?: () => Promise<WorkAgent[]>
@@ -200,6 +212,7 @@ export const theoremWorkSource: WorkSource = {
   subscribe: (listener) => subscribeToEvents(listener),
   createItem: api.createItem,
   patchItem: api.patchItem,
+  updateInBulk: api.updateInBulk,
   comment: api.addComment,
   listAgents: api.listAgents,
   assignAgent: api.assignAgent,

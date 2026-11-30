@@ -1,6 +1,11 @@
-// SOURCING: none — pure logic over the work contract: what a quick edit offers for a field, what the chosen items already hold, and the patch a choice means
+// SOURCING: none — pure logic over the work contract: what a quick edit offers for a field, what the chosen items already hold, the patch a choice means, and how a choice over several items becomes Work's bulk selections (lib/views/selection's ViewSelection onto the SDK's WorkBulkSelection) and reads back
+import { TheoremError } from '@theoremharness/sdk'
+import type { ViewSelection } from '@/lib/views/selection'
 import { PRIORITIES, PRIORITY_LABEL } from './grouping'
 import type {
+  WorkBulkAnswer,
+  WorkBulkPatch,
+  WorkBulkSelection,
   WorkFacets,
   WorkItem,
   WorkItemPatch,
@@ -137,3 +142,95 @@ export const addsOnToggle = (
   field: EditField,
   value: string,
 ) => !sharedBy(items, field).includes(value)
+
+// Bulk
+
+/** One bulk request: a patch and the items it applies to. */
+export type BulkGroup = { patch: WorkBulkPatch; items: WorkItem[] }
+
+/**
+ * A choice over several items as bulk requests. A bulk edit makes one change
+ * to its whole selection, so the items whose patch is the same share one: a
+ * single-valued field is always one request; adding or removing a label or
+ * an assignee gives each distinct resulting set its own.
+ */
+export function bulkGroups(
+  items: WorkItem[],
+  field: EditField,
+  value: string | null,
+): BulkGroup[] {
+  const add = value ? addsOnToggle(items, field, value) : true
+  const groups = new Map<string, BulkGroup>()
+  for (const item of items) {
+    const patch = patchFor(field, item, value, add)
+    if (!patch) continue
+    const key = JSON.stringify(patch)
+    const group = groups.get(key)
+    if (group) group.items.push(item)
+    else groups.set(key, { patch, items: [item] })
+  }
+  return [...groups.values()]
+}
+
+/**
+ * A selection as Work's bulk route takes it. Picked ids are exactly those
+ * items, each at the revision `revisionOf` read, so an item that moved on is
+ * refused rather than overwritten. Every match of a saved view is the view
+ * at its revision, with the count the person confirmed as `expectedCount`.
+ */
+export function bulkSelectionOf(
+  selection: ViewSelection,
+  revisionOf: (itemId: string) => string | undefined = () => undefined,
+): { selection: WorkBulkSelection; expectedCount?: number } {
+  if (selection.kind === 'ids')
+    return {
+      selection: {
+        kind: 'items',
+        items: selection.ids.map((id) => {
+          const revision = revisionOf(id)
+          return revision ? { id, revision } : { id }
+        }),
+      },
+    }
+  return {
+    selection: {
+      kind: 'view',
+      viewId: selection.viewId,
+      viewRevision: String(selection.revision),
+    },
+    ...(selection.total !== undefined && { expectedCount: selection.total }),
+  }
+}
+
+/** Work's refusal of a view or filter selection that no longer matches the confirmed count. */
+export const SELECTION_CHANGED = 'work_bulk_selection_changed'
+
+/**
+ * What a refused bulk edit says. A selection that changed since it was
+ * confirmed changed nothing, and the person is asked to look again; anything
+ * else is the refusal as it came.
+ */
+export function bulkRefusal(error: unknown): unknown {
+  if (!(error instanceof TheoremError) || error.statusCode !== 409) return error
+  const body = error.body as { code?: unknown; detail?: unknown } | undefined
+  if (body?.code !== SELECTION_CHANGED) return error
+  const detail =
+    typeof body.detail === 'string' && body.detail.trim()
+      ? ` (${body.detail.trim()})`
+      : ''
+  return new Error(
+    `Nothing was changed: the selection no longer matches the number of items you confirmed${detail}. Check it and apply again.`,
+  )
+}
+
+const itemCount = (count: number) => `${count} ${count === 1 ? 'item' : 'items'}`
+
+/** What a bulk edit that ran left undone, in one sentence; nothing when every item changed. */
+export function bulkShortfall(answer: WorkBulkAnswer): string | undefined {
+  const failed = answer.results.filter((one) => one.outcome === 'failed')
+  if (!failed.length) return undefined
+  const reasons = [
+    ...new Set(failed.map((one) => one.detail ?? one.code).filter(Boolean)),
+  ]
+  return `${itemCount(failed.length)} of ${Number(answer.matched)} not changed${reasons.length ? `: ${reasons.join('; ')}` : ''}.`
+}
