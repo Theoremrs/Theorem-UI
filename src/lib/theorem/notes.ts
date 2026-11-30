@@ -142,7 +142,7 @@ export async function createNote(markdown: string): Promise<Note> {
   }
 }
 
-async function revise(
+export async function revise(
   documentId: string,
   revision: Theorem.DocumentRevision,
   canonical: Uint8Array,
