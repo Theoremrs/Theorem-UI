@@ -373,6 +373,8 @@ function CrepeEditor({
         .use(agentEdits((edit) => callbacks.current.onReview?.(edit)))
         // A to-do made a Task shows the task's state; Mod-Alt-t makes one.
         .use($prose(() => taskLivePlugin(tasks)))
+        // Every editor, margins or not: anchors, folding and find follow it.
+        .use(navigationPlugins)
       crepe.on((listener) =>
         listener.mounted((ctx) =>
           onMounted({
@@ -396,7 +398,6 @@ function CrepeEditor({
             }),
           )
           .use($prose(() => askKeymap(host)))
-          .use(navigationPlugins)
       crepeRef.current = crepe
       if (autoFocus)
         crepe.on((listener) =>
