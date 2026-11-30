@@ -546,7 +546,7 @@ test("NP-TASK-01: the open checkbox items of every note are listed from the inde
         tasks: [
           {
             path: 'Inbox.md',
-            entry_id: 'doc:1',
+            entryId: 'doc:1',
             line: 4,
             text: 'call Rosa',
             status: ' ',
@@ -556,7 +556,12 @@ test("NP-TASK-01: the open checkbox items of every note are listed from the inde
     },
     'POST /api/files/v1/tasks/status': async (_p, request) => {
       ticks.push(await request.json())
-      return { hash: 'h2' }
+      return {
+        schema: 'theorem-files/1',
+        path: 'Inbox.md',
+        contentHash: 'h2',
+        merged: false,
+      }
     },
   })
   try {
@@ -575,10 +580,11 @@ test("NP-TASK-01: the open checkbox items of every note are listed from the inde
     await act(async () => tick!.mutate(listed!.data![0]!))
     await waitFor(() => ticks.length > 0)
     expect(ticks[0]).toEqual({
+      schema: 'theorem-files/1',
       path: 'Inbox.md',
       line: 4,
       status: 'x',
-      expected_hash: 'h1',
+      expectedHash: 'h1',
     })
   } finally {
     restore()

@@ -1,13 +1,12 @@
-// SOURCING: the Files API's link routes (/links, /backlinks, /mentions) through theoremJson, one typed function per route because the vendored SDK predates the contract's link fields (kind property, fragment_exists, context); the vault's WorkspaceClient (shared with Vault) for the suggestion and decision calls and for the read-and-write-with-If-Match that turns a mention into a link; @tanstack/react-query for the reads, as lib/theorem/notes does. Notes keeps no link index of its own: Theorem's resolver owns what a link points at.
+// SOURCING: the SDK's files client for the link routes (links, backlinks, mentions, graph), each decoded into Notes' own shapes (a backlinks row may also be a conversation that read or wrote the note, NP-AI-04); the vault's WorkspaceClient (shared with Vault) for the suggestion and decision calls and for the read-and-write-with-If-Match that turns a mention into a link; @tanstack/react-query for the reads, as lib/theorem/notes does. Notes keeps no link index of its own: Theorem's resolver owns what a link points at.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { QueryClient } from '@tanstack/react-query'
 import { refreshOpenNote } from '@/lib/theorem/notes-events'
-import { theoremJson } from '@/lib/theorem/passthrough'
+import { theorem } from '@/lib/theorem/client'
 import { documentIdOfEntryId } from './paths'
 import { WorkspaceConflictError } from '@/lib/workspace/types'
 import type { LinkSuggestions, WorkspaceClient } from '@/lib/workspace/types'
 
-const BASE = '/api/files/v1'
 const SCHEMA = 'theorem-files/1'
 
 export type LinkKind =
@@ -122,13 +121,6 @@ export function decodeLink(raw: unknown): NoteLink | undefined {
   }
 }
 
-const query = (params: Record<string, string | number | undefined>) =>
-  new URLSearchParams(
-    Object.entries(params).flatMap(([key, value]) =>
-      value === undefined ? [] : [[key, String(value)]],
-    ),
-  ).toString()
-
 /** The links of a read; a conversation that appears twice is listed once. */
 const decodeLinks = (body: { links?: unknown[] }) => {
   const threads = new Set<string>()
@@ -145,23 +137,21 @@ const decodeLinks = (body: { links?: unknown[] }) => {
 
 /** What the note at `path` links to, each with how it resolved. */
 export async function fetchLinks(path: string) {
-  return decodeLinks(
-    await theoremJson(`${BASE}/links?${query({ schema: SCHEMA, path })}`),
-  )
+  return decodeLinks(await theorem().files.links({ schema: SCHEMA, path }))
 }
 
 /** The notes that link to the note at `path`, each with the line around the link. */
 export async function fetchBacklinks(path: string) {
-  return decodeLinks(
-    await theoremJson(`${BASE}/backlinks?${query({ schema: SCHEMA, path })}`),
-  )
+  return decodeLinks(await theorem().files.backlinks({ schema: SCHEMA, path }))
 }
 
 /** Plain-text mentions of the note's title or aliases elsewhere, outside links and code. */
 export async function fetchMentions(path: string, limit = 50) {
-  const body = await theoremJson<{ mentions?: unknown[] }>(
-    `${BASE}/mentions?${query({ schema: SCHEMA, path, limit })}`,
-  )
+  const body: { mentions?: unknown[] } = await theorem().files.mentions({
+    schema: SCHEMA,
+    path,
+    limit,
+  })
   return (body.mentions ?? []).flatMap((raw): Mention[] => {
     if (!isRaw(raw) || typeof raw.path !== 'string') return []
     const value = text(raw.value)
@@ -196,9 +186,8 @@ export type FilesGraph = {
 }
 
 export async function fetchFilesGraph(): Promise<FilesGraph> {
-  const body = await theoremJson<{ notes?: unknown[]; links?: unknown[] }>(
-    `${BASE}/graph?${query({ schema: SCHEMA })}`,
-  )
+  const body: { notes?: unknown[]; links?: unknown[] } =
+    await theorem().files.graph({ schema: SCHEMA })
   return {
     notes: (body.notes ?? []).flatMap((raw) =>
       isRaw(raw) && typeof raw.path === 'string'

@@ -211,14 +211,14 @@ views:
     const tasks = [
       {
         path: 'Daily/2026-10-23.md',
-        entry_id: 'doc:a',
+        entryId: 'doc:a',
         line: 3,
         text: 'call Rosa #people',
         status: ' ',
       },
       {
         path: 'Projects/Plan.md',
-        entry_id: 'doc:b',
+        entryId: 'doc:b',
         line: 9,
         text: 'ship it ⏫ ⏳ 2026-10-24',
         status: ' ',
@@ -226,7 +226,7 @@ views:
       },
       {
         path: 'Projects/Plan.md',
-        entry_id: 'doc:b',
+        entryId: 'doc:b',
         line: 10,
         text: 'tidy',
         status: 'x',

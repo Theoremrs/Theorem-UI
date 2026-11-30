@@ -32,10 +32,12 @@ beforeAll(() => {
       return Response.json({ csrfToken: 'csrf', tenantId: 't' })
     appends.push((await request.json()) as Record<string, unknown>)
     return Response.json({
+      schema: 'theorem-files/1',
       path: 'Daily/x.md',
-      entry_id: 'e',
-      document_id: 'd',
+      entryId: 'e',
+      documentId: 'd',
       created: false,
+      contentHash: 'h',
     })
   }) as typeof fetch)
 })

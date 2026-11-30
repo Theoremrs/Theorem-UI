@@ -283,7 +283,7 @@ function taskRow(task: NoteTask): RowInput {
         PRIORITY_MARKS.find(([mark]) => task.text.includes(mark))?.[1] ?? 0,
       tags,
       line: task.line,
-      block: task.block_id ?? null,
+      block: task.blockId ?? null,
     },
     file: facts(task.path, 0, 0, tags),
   }

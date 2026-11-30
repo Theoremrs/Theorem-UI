@@ -3,7 +3,10 @@ import { useNavigate } from '@tanstack/react-router'
 import { useQueryClient } from '@tanstack/react-query'
 import { useCallback } from 'react'
 import { refreshLibrary } from '@/lib/theorem/note-library'
-import { openPeriodic } from '@/lib/theorem/notes-index/periodic'
+import {
+  openPeriodic,
+  periodicDocumentId,
+} from '@/lib/theorem/notes-index/periodic'
 import type { Period } from '@/lib/theorem/notes-index/periodic'
 
 /**
@@ -18,11 +21,10 @@ export function useOpenPeriodic() {
     async (period: Period, date: Date) => {
       const note = await openPeriodic(period, date)
       if (note.created) void refreshLibrary(queryClient)
-      await navigate({
-        to: '/notes/$documentId',
-        params: { documentId: note.document_id },
-      })
-      return note.document_id
+      const documentId = periodicDocumentId(note)
+      if (!documentId) throw new Error(`${note.path} has no document to open`)
+      await navigate({ to: '/notes/$documentId', params: { documentId } })
+      return documentId
     },
     [navigate, queryClient],
   )

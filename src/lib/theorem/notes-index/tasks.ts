@@ -1,4 +1,4 @@
-// SOURCING: the register's record verbs (components/records/api invokeRecordVerb, for the Task class's complete_task and skip_occurrence), theoremJson (lib/theorem/passthrough) for the reminders route the SDK does not cover yet, the SDK's files().events for the `reminder.due` feed, the library's filter model (lib/objects/views FilterGroup, evaluated by objects/views/query) for Inbox and Today, @tanstack/react-query. Contract: docs/plans/notes-port/contracts.md, "Tasks (NP-TASK-02 ...)".
+// SOURCING: the register's record verbs (components/records/api invokeRecordVerb, for the Task class's complete_task and skip_occurrence), theoremJson (lib/theorem/passthrough) for the reminders route the SDK does not cover yet, the SDK's files client for the `reminder.due` feed (events) and the checkbox items of every note (tasks, taskStatus), the library's filter model (lib/objects/views FilterGroup, evaluated by objects/views/query) for Inbox and Today, @tanstack/react-query. Contract: docs/plans/notes-port/contracts.md, "Tasks (NP-TASK-02 ...)".
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { invokeRecordVerb } from '@/components/records/api'
 import type { ObjectType, RecordRow } from '@/components/records/contract'
@@ -7,6 +7,7 @@ import type { ObjectClass } from '@/lib/objects/classes'
 import { defaultLibraryQuery } from '@/lib/objects/views'
 import type { FilterGroup, SavedView } from '@/lib/objects/views'
 import { mutate, theorem } from '@/lib/theorem/client'
+import type { Theorem } from '@/lib/theorem/client'
 import { theoremJson } from '@/lib/theorem/passthrough'
 import type { WorkspaceClient } from '@/lib/workspace/types'
 
@@ -353,19 +354,13 @@ export function builtInTaskViews(
 
 // ------------------------------------------- checkbox items across notes
 
-const FILES = '/api/files/v1'
+const FILES_SCHEMA = 'theorem-files/1'
 
-/** One `- [ ]` item of a note as the Files index lists it (NP-TASK-01). */
-export type NoteTask = {
-  path: string
-  entry_id: string
-  line: number
-  text: string
-  /** The checkbox character: a space is open. */
-  status: string
-  block_id?: string
-  due?: string
-}
+/**
+ * One `- [ ]` item of a note as the Files index lists it (NP-TASK-01); its
+ * `status` is the checkbox character, a space while it is open.
+ */
+export type NoteTask = Omit<Theorem.FilesTask, 'line'> & { line: number }
 
 export type NoteTaskScope = 'open' | 'done' | 'all'
 
@@ -373,9 +368,14 @@ export const noteTasksKey = ['theorem', 'files', 'tasks'] as const
 
 /** The checkbox items of every note, from the index. */
 export const fetchNoteTasks = (status: NoteTaskScope = 'open') =>
-  theoremJson<{ tasks: NoteTask[] }>(
-    `${FILES}/tasks?schema=theorem-files/1&status=${status}`,
-  ).then((page) => page.tasks)
+  theorem()
+    .files.tasks({ schema: FILES_SCHEMA, status })
+    .then((page) =>
+      page.tasks.map((task): NoteTask => ({
+        ...task,
+        line: Number(task.line),
+      })),
+    )
 
 export const useNoteTasks = (status: NoteTaskScope = 'open') =>
   useQuery({
@@ -384,19 +384,15 @@ export const useNoteTasks = (status: NoteTaskScope = 'open') =>
     staleTime: 5_000,
   })
 
-/** Sets one item's checkbox through a merged revision of its note; returns the note's new hash. */
+/** Sets one item's checkbox through a merged revision of its note; the receipt carries the note's new hash. */
 export const setNoteTaskStatus = (input: {
   path: string
   line: number
   status: string
-  expected_hash: string
+  expectedHash: string
 }) =>
   mutate((headers) =>
-    theoremJson<{ hash: string }>(`${FILES}/tasks/status`, {
-      method: 'POST',
-      headers,
-      body: input,
-    }),
+    theorem().files.taskStatus({ ...headers, schema: FILES_SCHEMA, ...input }),
   )
 
 /** Ticks an item in its note; the hash it must match is the note's as read just now. */
@@ -410,7 +406,7 @@ export function useTickNoteTask(client: WorkspaceClient | undefined) {
         path: task.path,
         line: task.line,
         status: task.status === ' ' ? 'x' : ' ',
-        expected_hash: hash,
+        expectedHash: hash,
       })
     },
     onSettled: () => queries.invalidateQueries({ queryKey: noteTasksKey }),

@@ -364,11 +364,14 @@ export function createTheoremWorkspaceClient(
       return { attachments, dailyNotes }
     },
     async setSettings({ attachments, dailyNotes }) {
+      // Saving replaces every setting, so the ones this view does not edit
+      // are written back as they are.
+      const settings = await call(() => files().settings({ schema: SCHEMA }))
       const saved = await change((headers) =>
         files().saveSettings({
           ...headers,
           body: {
-            schema: SCHEMA,
+            ...settings,
             attachments,
             dailyNotes,
             trusted: current.trusted,

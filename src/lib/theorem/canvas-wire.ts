@@ -1,7 +1,8 @@
-// SOURCING: theoremJson (the SDK passthrough) for /api/spaces/v1/{id}/canvas and the JSON Canvas routes, which the vendored SDK does not carry yet; types mirror theorem-canvas (theorem.canvas.v1)
+// SOURCING: the SDK's spaces client for the board (canvasRead, canvasMutate); its fetch passthrough for the JSON Canvas file routes, whose `.canvas` text goes out and comes back byte for byte rather than through the client's JSON parse. The types here narrow the SDK's to the content and edits this UI writes (theorem-canvas, theorem.canvas.v1)
 import { TheoremError } from '@theoremharness/sdk'
 import { mutate, theorem } from './client'
-import { readTheoremJson, theoremJson } from './passthrough'
+import type { Theorem } from './client'
+import { readTheoremJson } from './passthrough'
 
 export type Actor =
   { actor: 'user' | 'system' } | { actor: 'agent'; id: string }
@@ -17,7 +18,7 @@ export type CanvasObject = {
   placement_actor: Actor
   rect: WireRect
   label?: string
-  group?: { color?: string; background?: string; background_style?: string }
+  group?: GroupContent
 }
 
 export type CanvasEdge = {
@@ -52,8 +53,9 @@ export type EdgeStyle = {
 
 export type GroupContent = {
   color?: string
+  /** An image URL or vault path drawn behind the frame (NP-CANVAS-04). */
   background?: string
-  background_style?: string
+  background_style?: Theorem.CanvasGroupStyle.BackgroundStyle
 }
 
 /** Every change to a board, as theorem-canvas takes it (tagged by `op`). */
@@ -110,19 +112,23 @@ export type CanvasReceipt = {
 const base = (spaceId: string) =>
   `/api/spaces/v1/${encodeURIComponent(spaceId)}`
 
-export const fetchBoard = (spaceId: string) =>
-  theoremJson<CanvasBoard>(`${base(spaceId)}/canvas`)
+// The spec types an object's content as an open object; the shapes above are
+// the ones this canvas reads and writes.
+export const fetchBoard = async (spaceId: string): Promise<CanvasBoard> =>
+  (await theorem().spaces.canvasRead({ spaceId })) as unknown as CanvasBoard
 
 /** One mutation. A stale one throws a TheoremError 409 whose body is the refusal. */
 export const postMutation = (spaceId: string, mutation: CanvasMutation) =>
-  mutate((headers) =>
-    theoremJson<CanvasReceipt>(`${base(spaceId)}/canvas`, {
-      method: 'POST',
-      headers: { ...headers },
-      // The idempotency key doubles as the operation key, so a retry after a
-      // dropped answer returns the first receipt instead of applying twice.
-      body: { operation_key: headers['Idempotency-Key'], mutation },
-    }),
+  mutate(
+    async (headers): Promise<CanvasReceipt> =>
+      (await theorem().spaces.canvasMutate({
+        spaceId,
+        ...headers,
+        // The idempotency key doubles as the operation key, so a retry after a
+        // dropped answer returns the first receipt instead of applying twice.
+        operation_key: headers['Idempotency-Key'],
+        mutation,
+      })) as CanvasReceipt,
   )
 
 export const isStale = (error: unknown) =>

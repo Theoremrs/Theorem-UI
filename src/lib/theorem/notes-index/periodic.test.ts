@@ -29,10 +29,12 @@ beforeAll(() => {
     const body = (await request.json()) as Record<string, unknown>
     seen.push({ path, key: request.headers.get('Idempotency-Key'), body })
     return Response.json({
+      schema: 'theorem-files/1',
       path: `Daily/${String(body.date)}.md`,
-      entry_id: 'e1',
-      document_id: 'doc:day',
+      entryId: 'e1',
+      documentId: 'doc:day',
       created: true,
+      contentHash: 'h1',
     })
   }) as typeof fetch)
 })
@@ -76,12 +78,16 @@ test('Previous from 2026-11-29 is 2026-11-28', () => {
 test('opening a period posts its date, each call under a fresh key so a second create after a delete is not swallowed', async () => {
   const first = await openPeriodic('day', day('2026-11-29'))
   await openPeriodic('day', day('2026-11-29'))
-  expect(first.document_id).toBe('doc:day')
+  expect(first.documentId).toBe('doc:day')
   expect(seen.map((s) => s.path)).toEqual([
     '/api/files/v1/periodic',
     '/api/files/v1/periodic',
   ])
-  expect(seen[0]!.body).toEqual({ period: 'day', date: '2026-11-29' })
+  expect(seen[0]!.body).toEqual({
+    schema: 'theorem-files/1',
+    period: 'day',
+    date: '2026-11-29',
+  })
   expect(seen[0]!.key).toBeTruthy()
   expect(seen[1]!.key).toBeTruthy()
   expect(seen[1]!.key).not.toBe(seen[0]!.key)
@@ -97,6 +103,7 @@ test('a capture appends its Markdown to the day', async () => {
   await appendToPeriodic('Call Sam', day('2026-11-29'))
   expect(seen[0]!.path).toBe('/api/files/v1/periodic/appends')
   expect(seen[0]!.body).toEqual({
+    schema: 'theorem-files/1',
     period: 'day',
     date: '2026-11-29',
     markdown: 'Call Sam',

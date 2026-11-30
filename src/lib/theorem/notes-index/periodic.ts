@@ -1,4 +1,4 @@
-// SOURCING: date-fns (the calendar arithmetic: ISO weeks, month starts, day steps), theoremJson (lib/theorem/passthrough) for the two Files routes the SDK does not cover yet, mutate (lib/theorem/client) for CSRF and the Idempotency-Key. Contract: docs/plans/notes-port/contracts.md, "Daily, weekly and monthly notes".
+// SOURCING: date-fns (the calendar arithmetic: ISO weeks, month starts, day steps), the SDK's files client (periodic, periodicAppend) with mutate (lib/theorem/client) for CSRF and the Idempotency-Key. Contract: docs/plans/notes-port/contracts.md, "Daily, weekly and monthly notes".
 import {
   addDays,
   addMonths,
@@ -11,20 +11,20 @@ import {
   setISOWeekYear,
   startOfISOWeek,
 } from 'date-fns'
-import { mutate } from '@/lib/theorem/client'
-import { theoremJson } from '@/lib/theorem/passthrough'
+import { mutate, theorem } from '@/lib/theorem/client'
+import type { Theorem } from '@/lib/theorem/client'
+import { documentIdOfEntryId } from './paths'
 
 export type Period = 'day' | 'week' | 'month'
 
 /** What `POST /periodic` answers: the note for the period, and whether this call made it. */
-export type PeriodicNote = {
-  path: string
-  entry_id: string
-  document_id: string
-  created: boolean
-}
+export type PeriodicNote = Theorem.FilesPeriodicReceipt
 
-const PERIODIC = '/api/files/v1/periodic'
+const FILES_SCHEMA = 'theorem-files/1'
+
+/** The document a period's note opens as. */
+export const periodicDocumentId = (note: PeriodicNote) =>
+  note.documentId ?? documentIdOfEntryId(note.entryId)
 
 /** A calendar day as the contract writes it, in the person's own time zone. */
 export const dayKey = (date: Date) => format(date, 'yyyy-MM-dd')
@@ -34,8 +34,7 @@ export const dayOf = (key: string) => parseISO(key)
 
 /**
  * The key a period is known by: the day, the ISO week (`2026-W48`) or the
- * month (`2026-11`). It is the Idempotency-Key's tail, so opening a period
- * twice, from two devices or two clicks, is one request to Theorem.
+ * month (`2026-11`).
  */
 export function periodKey(period: Period, date: Date) {
   if (period === 'day') return dayKey(date)
@@ -84,12 +83,11 @@ export function stepPeriod(period: Period, date: Date, by: 1 | -1) {
 /** Opens the note for a period, which Theorem creates the first time. */
 export function openPeriodic(period: Period, date: Date) {
   return mutate((headers) =>
-    theoremJson<PeriodicNote>(PERIODIC, {
-      method: 'POST',
-      headers: {
-        ...headers,
-      },
-      body: { period, date: dayKey(date) },
+    theorem().files.periodic({
+      ...headers,
+      schema: FILES_SCHEMA,
+      period,
+      date: dayKey(date),
     }),
   )
 }
@@ -97,10 +95,12 @@ export function openPeriodic(period: Period, date: Date) {
 /** Appends blocks to a day's note, which Theorem creates first if it is not there. */
 export function appendToPeriodic(markdown: string, date: Date = new Date()) {
   return mutate((headers) =>
-    theoremJson<PeriodicNote>(`${PERIODIC}/appends`, {
-      method: 'POST',
-      headers,
-      body: { period: 'day', date: dayKey(date), markdown },
+    theorem().files.periodicAppend({
+      ...headers,
+      schema: FILES_SCHEMA,
+      period: 'day',
+      date: dayKey(date),
+      markdown,
     }),
   )
 }

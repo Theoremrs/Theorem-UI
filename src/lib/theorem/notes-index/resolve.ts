@@ -1,4 +1,4 @@
-// SOURCING: @theoremharness/sdk's files client (search, tags, entries), theoremJson for the routes whose contract fields the vendored SDK does not carry yet (resolve with candidates and entry ids, settings with new_note_folder and the day format), lib/theorem/notes (createNote) and note-folders (a note into its folder), pathe for vault paths. Hand-rolled: nothing upstream models the vault-path to document-id lookup; the Files lane's paths.ts replaces the private entries cache here.
+// SOURCING: @theoremharness/sdk's files client (resolve with its candidates and fragment, settings with the new note folder and the day format, search, tags, entries), lib/theorem/notes (createNote) and note-folders (a note into its folder), pathe for vault paths. Hand-rolled: nothing upstream models the vault-path to document-id lookup; the Files lane's paths.ts replaces the private entries cache here.
 //
 // What the editor asks the Files index: where a link leads, which notes and
 // tags match what was typed, and where a new note for an unresolved link goes.
@@ -11,10 +11,8 @@ import {
   subfolders,
 } from '../note-folders'
 import { createNote } from '../notes'
-import { theoremJson } from '../passthrough'
 
 const SCHEMA = 'theorem-files/1'
-const FILES = '/api/files/v1'
 
 export type LinkCandidate = { path: string; entryId: string; title: string }
 
@@ -29,32 +27,23 @@ export type LinkResolution = {
   candidates: LinkCandidate[]
 }
 
-type WireResolution = {
-  path?: string
-  entry_id?: string
-  matched?: LinkResolution['matched']
-  fragment?: LinkResolution['fragment']
-  candidates?: Array<{ path: string; entry_id: string; title: string }>
-}
-
 /** Where `target`, written in the note at vault path `from`, leads. */
 export async function resolveLink(
   target: string,
   from: string | undefined,
 ): Promise<LinkResolution> {
-  const query = new URLSearchParams({ schema: SCHEMA, target })
-  if (from) query.set('from', from)
-  const wire = await theoremJson<WireResolution>(`${FILES}/resolve?${query}`)
+  // An empty `from` resolves from the vault's top folder.
+  const found = await theorem().files.resolve({
+    schema: SCHEMA,
+    target,
+    from: from ?? '',
+  })
   return {
-    path: wire.path,
-    entryId: wire.entry_id,
-    matched: wire.matched,
-    fragment: wire.fragment,
-    candidates: (wire.candidates ?? []).map((candidate) => ({
-      path: candidate.path,
-      entryId: candidate.entry_id,
-      title: candidate.title,
-    })),
+    path: found.path,
+    entryId: found.entryId,
+    matched: found.matched,
+    fragment: found.fragment,
+    candidates: found.candidates ?? [],
   }
 }
 
@@ -124,18 +113,11 @@ export type NoteSettings = {
   dayFormat: string
 }
 
-type WireSettings = {
-  new_note_folder?: string
-  periodic?: { day?: { format?: string } }
-}
-
 export async function noteSettings(): Promise<NoteSettings> {
-  const wire = await theoremJson<WireSettings>(
-    `${FILES}/settings?schema=${SCHEMA}`,
-  )
+  const settings = await theorem().files.settings({ schema: SCHEMA })
   return {
-    newNoteFolder: wire.new_note_folder || undefined,
-    dayFormat: wire.periodic?.day?.format || 'YYYY-MM-DD',
+    newNoteFolder: settings.newNoteFolder || undefined,
+    dayFormat: settings.periodic.day?.format || 'YYYY-MM-DD',
   }
 }
 
