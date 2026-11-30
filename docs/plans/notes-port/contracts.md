@@ -237,3 +237,22 @@ These routes are on `claude/notes-port-files` in `theorem_files.rs`. Where this 
 - `canvases` and `bases` list the paths of the `.canvas` and `.base` files kept as files, for the spaces and views conversion that follows; that conversion is not done here.
 - `POST /imports/foreign/{importId}/undo` with `{ schema }` returns `{ schema, importId, retired }`: it removes what this import created, and the folders it created that are empty again.
 - `GET /exports/markdown` returns `application/zip` with each named file under its vault path (a folder brings its whole subtree), notes with their front matter, attachments as bytes.
+
+## Publishing as built (be-publish lane, 2026-11-30)
+
+These routes are on `claude/notes-port-files` (commit f93ca35357), merged onto `claude/notes-port-backend`. Where this section and "Publishing" above differ, this section is what the server does.
+
+- `POST /shares` returns 201. `objects` lists only the objects shared directly. `include` is the set added on top of them and is only listed through `GET /shares/{id}`. `PATCH /shares/{id}` with `{ include }` replaces the whole included set; it does not add to it. `DELETE /shares/{id}` returns 204.
+- `POST /site/plans` and `POST /site/publications` return 201. A plan's `added`, `changed` and `removed` are `[{ path, title }]`.
+- Every write needs an `Idempotency-Key`. A repeated key is not yet deduplicated: the write runs again.
+- The site's home note is always published, whether or not `entries` names it. When a publish moves the site to a new slug, the old slug is released.
+- Public routes, unauthenticated: `GET /public/shares/{share_id}` (the share's root objects), `GET /public/shares/{share_id}/{entry_id}`, `GET /public/sites/{slug}` (the home page), `GET /public/sites/{slug}/{path}`, `GET /public/site-search/{slug}?q=` and `GET /public/site-graph/{slug}`. Search and graph return 404 while the site's `search` or `graph` setting is off.
+- A public page is `{ title, path, entry_id, html, markdown, links: [{ href, published }], navigation: [{ title, path, children? }], site: { title, slug, search, graph } }`. A link to an unpublished page has `href: "#unpublished"` and `published: false`, and its Markdown is plain text.
+- The site graph is `{ nodes: [{ path, title }], links: [{ from, to }] }`, with paths as ids.
+
+## Documents v2 as built (np-backend lane, 2026-11-30)
+
+These routes are on `claude/notes-port-backend` (commit 2604b53b01). Where this section and "Documents v2 additions" above differ, this section is what the server does.
+
+- `GET /documents/{id}/revisions` lists newest first: `{ revisions: [{ revision, at, author: { kind, id }, summary }] }`. `GET /documents/{id}/revisions/{revision}` returns `{ schema, revision, markdown, snapshot }`.
+- `GET /layouts/workspace` reads revision 0 with empty layouts until the first write. `PUT /layouts/workspace` takes a flat body `{ schema, idempotencyKey, active, layouts, preferences, history }` with the base revision in If-Match, and is stored once per tenant (`workspace-layout:{tenant}`), not per person.
