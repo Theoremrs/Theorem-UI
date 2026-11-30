@@ -31,6 +31,15 @@ export const CLASS_TONES = [
 ] as const
 export type ClassTone = (typeof CLASS_TONES)[number]
 
+export const PAGE_LAYOUTS = [
+  'standard',
+  'index-card',
+  'profile',
+  'encyclopedia',
+] as const
+export type PageLayout = (typeof PAGE_LAYOUTS)[number]
+export type CoverFit = 'fill' | 'full'
+
 export type NotesExtension = {
   icon?: string
   tone?: ClassTone
@@ -42,6 +51,10 @@ export type NotesExtension = {
   role?: ClassRole
   /** `prose` keeps a reading column; `wide` gives the body the pane. */
   layout?: 'prose' | 'wide'
+  /** How a page is arranged (NP-TYPE-05); `standard` when unset. */
+  pageLayout?: PageLayout
+  /** Whether a cover crops to fill its frame or shows the whole image. */
+  coverFit?: CoverFit
   /** Field keys a card or table row shows, in order. */
   cardFields?: string[]
   /** Which fields hold the title, summary and body (records/model.ts). */

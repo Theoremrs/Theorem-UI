@@ -1,6 +1,8 @@
 // SOURCING: the owner's Paper reference (artboard 04, Insert: the hint, group labels, filled rows with an always-shown grip), after Craft web's right-hand document panel (Mobbin fe902442-73f0-4633-bbd6-84b521fe9b9d). Each tab is a tool pane of the workspace's tools group (notes-tool-defaults.tsx); the block registry (blocks/registry: the same blocks the slash menu and drops insert); the toolbox's block and mark lists and the note's tools (note-tools: Milkdown commands, the selection's block and marks); records' Segmented control; the page-style store.
 import { useSyncExternalStore } from 'react'
 import { Segmented } from '@/components/records/field-form'
+import { parseRecordItemId } from '@/components/records/model'
+import { PAGE_LAYOUT_OPTIONS } from '@/components/objects/layouts/page-layouts'
 import {
   BLOCK_DRAG_TYPE,
   BLOCK_GROUPS,
@@ -201,6 +203,26 @@ export function StyleTab({ documentId }: { documentId: string }) {
           onChange={(width) => set(documentId, { width })}
         />
       </section>
+      {parseRecordItemId(documentId) && (
+        <section className="flex flex-col gap-1.5">
+          <h3 className="text-xs font-medium text-(--notes-muted)">
+            Page layout
+          </h3>
+          <Segmented
+            label="Page layout"
+            value={style.pageLayout ?? 'class'}
+            options={[
+              { value: 'class', label: 'Class' },
+              ...PAGE_LAYOUT_OPTIONS,
+            ]}
+            onChange={(next) =>
+              set(documentId, {
+                pageLayout: next === 'class' ? undefined : next,
+              })
+            }
+          />
+        </section>
+      )}
       <section className="flex flex-col gap-1.5">
         <h3 className="text-xs font-medium text-(--notes-muted)">Text size</h3>
         <Segmented

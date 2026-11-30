@@ -35,6 +35,7 @@ import type { ObjectEntry } from '@/lib/objects/library'
 import { cn } from '@/lib/utils'
 import { QueryPanel } from '@/components/notes/queries/query-page'
 import { ClassIcon } from './class-icon'
+import { coverOf, PageFrame } from './layouts/page-layouts'
 import { PropertiesSection } from './views/page-properties'
 import { openPane } from './object-actions'
 import { ObjectActions } from './object-operations'
@@ -90,6 +91,7 @@ export function ObjectPage({
   // Style is kept by the object's reference, as a note's is by its id.
   const style = usePageStyle(objectRef)
   const chosenWidth = usePageStyles((s) => s.styles[objectRef]?.width)
+  const chosenLayout = usePageStyles((s) => s.styles[objectRef]?.pageLayout)
 
   if (!parsed) return <Status text="This object cannot be opened." />
   if (model.isPending || record.isPending) return <Status text="Loading…" />
@@ -120,6 +122,8 @@ export function ObjectPage({
   // A class laid out wide opens wide until the person chooses otherwise.
   const width =
     chosenWidth ?? (notesExtension(type).layout === 'wide' ? 'wide' : 'prose')
+  // One object may differ from its class (Capacities lets it).
+  const layout = chosenLayout ?? notesExtension(type).pageLayout ?? 'standard'
   const page = pageFieldOf(type)
   const documentField = type.fields.find(isDocumentField)
   const documentId = documentField
@@ -134,104 +138,127 @@ export function ObjectPage({
         data-page-width={width}
         data-text-size={style.size}
       >
-        <article
-          className={cn(
-            'mx-auto flex flex-col gap-6 px-10 pt-10 pb-24',
+        <PageFrame
+          layout={layout}
+          widthClass={
             width === 'full'
               ? 'max-w-none'
               : width === 'wide'
                 ? 'max-w-5xl'
-                : 'max-w-3xl',
-          )}
-        >
-          <button
-            type="button"
-            onClick={() =>
-              openPane({ kind: 'library', key: `class:${cls.id}` })
-            }
-            className="flex items-center gap-1.5 self-start rounded-full py-0.5 ps-0.5 pe-2.5 text-xs text-ink-muted outline-hidden hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus"
-          >
-            <ClassIcon cls={cls} />
-            {cls.label}
-          </button>
-          {titleSpec && !isEditable(titleSpec) ? (
-            <h1
-              className={cn(
-                'font-heading font-semibold tracking-tight',
-                entry.title.length > 80 ? 'text-2xl leading-snug' : 'text-4xl',
-              )}
+                : 'max-w-3xl'
+          }
+          cover={coverOf(type, entry.record.values)}
+          coverFit={notesExtension(type).coverFit ?? 'fill'}
+          crumb={
+            <button
+              type="button"
+              onClick={() =>
+                openPane({ kind: 'library', key: `class:${cls.id}` })
+              }
+              className="flex items-center gap-1.5 self-start rounded-full py-0.5 ps-0.5 pe-2.5 text-xs text-ink-muted outline-hidden hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus"
             >
-              {entry.title}
-            </h1>
-          ) : (
-            <TitleField
-              key={String(entry.record.values[titleFrom] ?? '')}
-              entry={entry}
-              fieldKey={titleFrom}
-            />
-          )}
-          <PropertiesSection
-            type={type}
-            fields={fields.filter((f) => !isBody(f) && !isDocumentField(f))}
-            values={entry.record.values}
-          >
-            {(shown) => (
-              <RecordProperties
-                entry={entry}
-                model={model.data}
-                fields={[...shown]}
-              />
-            )}
-          </PropertiesSection>
-          {isTaskType(type) && <TaskDetails type={type} row={entry.record} />}
-          {reminders.length > 0 && (
-            <section aria-label="Reminders" className="flex flex-col gap-1.5">
-              {reminders.map((f) => (
-                <ReminderControl
-                  key={f.key}
-                  objectId={entry.record.id}
-                  field={f.key}
-                  label={f.label}
-                  value={entry.record.values[f.key]}
+              <ClassIcon cls={cls} />
+              {cls.label}
+            </button>
+          }
+          title={
+            <>
+              {titleSpec && !isEditable(titleSpec) ? (
+                <h1
+                  className={cn(
+                    'font-heading font-semibold tracking-tight',
+                    entry.title.length > 80
+                      ? 'text-2xl leading-snug'
+                      : 'text-4xl',
+                  )}
+                >
+                  {entry.title}
+                </h1>
+              ) : (
+                <TitleField
+                  key={String(entry.record.values[titleFrom] ?? '')}
+                  entry={entry}
+                  fieldKey={titleFrom}
                 />
-              ))}
-            </section>
-          )}
-          {operationsOf(type).length > 0 && (
-            <section className="flex flex-col gap-1.5">
-              <h2 className="text-sm font-medium text-ink-muted">Actions</h2>
-              <ObjectActions entry={entry} className="-mx-2 max-w-md" />
-            </section>
-          )}
-          {type.name_singular === 'query' && <QueryPanel entry={entry} />}
-          {documentId ? (
-            <DocumentBody
-              key={documentId}
-              documentId={documentId}
-              toolsKey={toolsKey}
-            />
-          ) : (
-            <PageBody
-              key={page?.key ?? 'page'}
-              entry={entry}
+              )}
+            </>
+          }
+          properties={
+            <PropertiesSection
               type={type}
-              field={page}
-              toolsKey={toolsKey}
-            />
-          )}
-          {!isTaskType(type) && !type.system && (
-            <ContextTasks recordId={entry.record.id} />
-          )}
-          {fields
-            .filter((f) => isBody(f) && f !== page)
-            .map((field) => (
-              <BodyField
-                key={`${field.key}:${String(entry.record.values[field.key] ?? '')}`}
-                entry={entry}
-                field={field}
-              />
-            ))}
-        </article>
+              startCollapsed={layout === 'index-card'}
+              fields={fields.filter((f) => !isBody(f) && !isDocumentField(f))}
+              values={entry.record.values}
+            >
+              {(shown) => (
+                <RecordProperties
+                  entry={entry}
+                  model={model.data}
+                  fields={[...shown]}
+                />
+              )}
+            </PropertiesSection>
+          }
+          body={
+            <>
+              {isTaskType(type) && (
+                <TaskDetails type={type} row={entry.record} />
+              )}
+              {reminders.length > 0 && (
+                <section
+                  aria-label="Reminders"
+                  className="flex flex-col gap-1.5"
+                >
+                  {reminders.map((f) => (
+                    <ReminderControl
+                      key={f.key}
+                      objectId={entry.record.id}
+                      field={f.key}
+                      label={f.label}
+                      value={entry.record.values[f.key]}
+                    />
+                  ))}
+                </section>
+              )}
+              {operationsOf(type).length > 0 && (
+                <section className="flex flex-col gap-1.5">
+                  <h2 className="text-sm font-medium text-ink-muted">
+                    Actions
+                  </h2>
+                  <ObjectActions entry={entry} className="-mx-2 max-w-md" />
+                </section>
+              )}
+              {type.name_singular === 'query' && <QueryPanel entry={entry} />}
+              {documentId ? (
+                <DocumentBody
+                  key={documentId}
+                  documentId={documentId}
+                  toolsKey={toolsKey}
+                />
+              ) : (
+                <PageBody
+                  key={page?.key ?? 'page'}
+                  entry={entry}
+                  type={type}
+                  field={page}
+                  toolsKey={toolsKey}
+                />
+              )}
+              {!isTaskType(type) && !type.system && (
+                <ContextTasks recordId={entry.record.id} />
+              )}
+              {fields
+                .filter((f) => isBody(f) && f !== page)
+                .map((field) => (
+                  <BodyField
+                    key={`${field.key}:${String(entry.record.values[field.key] ?? '')}`}
+                    entry={entry}
+                    field={field}
+                  />
+                ))}
+            </>
+          }
+        />
       </div>
       {inspector && <ObjectInspector objectRef={objectRef} />}
     </div>

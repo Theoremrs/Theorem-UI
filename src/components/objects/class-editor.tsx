@@ -33,7 +33,13 @@ import {
   withNotesExtension,
   boardFields,
 } from '@/lib/objects/classes'
-import type { ClassTone, NotesExtension } from '@/lib/objects/classes'
+import type {
+  ClassTone,
+  CoverFit,
+  NotesExtension,
+  PageLayout,
+} from '@/lib/objects/classes'
+import { PAGE_LAYOUT_OPTIONS } from './layouts/page-layouts'
 import { incompatibilities, refuses } from '@/lib/objects/evolution'
 import { operationsOf, withOperations } from '@/lib/objects/operations'
 import type { OperationBinding } from '@/lib/objects/operations'
@@ -52,6 +58,8 @@ type Draft = {
   icon: string
   tone: ClassTone
   layout: NonNullable<NotesExtension['layout']>
+  pageLayout: PageLayout
+  coverFit: CoverFit
   enforcement: ObjectType['enforcement']
   /** Every property, in order; one left out is removed. */
   fields: FieldSpec[]
@@ -85,6 +93,8 @@ const draftOf = (type: ObjectType | undefined): Draft => {
     icon: cls?.icon ?? 'box',
     tone: cls?.tone ?? 'teal',
     layout: ext.layout ?? 'prose',
+    pageLayout: ext.pageLayout ?? 'standard',
+    coverFit: ext.coverFit ?? 'fill',
     // A new class holds its objects to its fields from the start, for every
     // caller; a person can loosen it.
     enforcement: type?.enforcement ?? 'reject',
@@ -184,6 +194,9 @@ function inputOf(
         icon: draft.icon,
         tone: draft.tone,
         layout: draft.layout,
+        pageLayout:
+          draft.pageLayout === 'standard' ? undefined : draft.pageLayout,
+        coverFit: draft.coverFit === 'fill' ? undefined : draft.coverFit,
         cardFields: draft.cardFields,
         board: draft.board,
         hideEmpty: draft.hideEmpty || undefined,
@@ -668,14 +681,33 @@ export function ClassEditor({
                   ]}
                 />
               </Labeled>
-              <Labeled label="Page layout">
+              <Labeled label="Page width">
                 <Segmented
-                  label="Page layout"
+                  label="Page width"
                   value={draft.layout}
                   onChange={(layout) => set({ layout })}
                   options={[
                     { value: 'prose', label: 'Reading column' },
                     { value: 'wide', label: 'Full width' },
+                  ]}
+                />
+              </Labeled>
+              <Labeled label="Page layout">
+                <Segmented
+                  label="Page layout"
+                  value={draft.pageLayout}
+                  onChange={(pageLayout) => set({ pageLayout })}
+                  options={PAGE_LAYOUT_OPTIONS}
+                />
+              </Labeled>
+              <Labeled label="Covers">
+                <Segmented
+                  label="Covers"
+                  value={draft.coverFit}
+                  onChange={(coverFit) => set({ coverFit })}
+                  options={[
+                    { value: 'fill', label: 'Crop to fill' },
+                    { value: 'full', label: 'Show whole image' },
                   ]}
                 />
               </Labeled>
