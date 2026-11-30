@@ -30,22 +30,22 @@ function api({ context }) {
   })
   const write = async (method, path, data) =>
     call(path, { method, headers: await writing(), data })
-  return { call, write, json: async (path) => (await call(path)).json() }
+  return { call, write, writing, json: async (path) => (await call(path)).json() }
 }
 
 // ---- Another tenant's thread -------------------------------------------------
-const other = await open('/', { account: OTHER_ACCOUNT })
+const other = await open('/', { account: OTHER_ACCOUNT, browser: 'firefox' })
 const theirs = api(other)
 const theirProject = await (
   await theirs.write('POST', '/projects', { title: `Foreign ${run}`, instructions: '' })
 ).json()
-const foreignProjectId = theirProject.project?.projectId ?? theirProject.projectId
+const foreignProjectId = theirProject.record?.projectId ?? theirProject.project?.projectId ?? theirProject.projectId
 const theirThread = await (
   await theirs.write('POST', `/projects/${foreignProjectId}/threads`, {
     title: `Foreign thread ${run}`,
   })
 ).json()
-const foreignThreadId = theirThread.thread?.threadId ?? theirThread.threadId
+const foreignThreadId = theirThread.record?.threadId ?? theirThread.thread?.threadId ?? theirThread.threadId
 check('the other tenant holds a thread of its own', Boolean(foreignThreadId), foreignThreadId)
 await other.browser.close()
 
@@ -74,7 +74,14 @@ const refused = {
   listProject: (await mine.call(`/projects/${foreignProjectId}/threads`)).status(),
   seen: (await mine.write('POST', `/threads/${foreignThreadId}/seen`)).status(),
   marks: (await mine.write('POST', `/threads/${foreignThreadId}/marks`, { unread: true })).status(),
-  rename: (await mine.write('PATCH', `/threads/${foreignThreadId}`, { title: 'taken' })).status(),
+  // With a revision, so a missing precondition cannot stand in for the refusal.
+  rename: (
+    await mine.call(`/threads/${foreignThreadId}`, {
+      method: 'PATCH',
+      headers: await mine.writing({ 'If-Match': '1' }),
+      data: { title: 'taken' },
+    })
+  ).status(),
   placement: (
     await mine.write('POST', `/threads/${foreignThreadId}/placement`, { add: [] })
   ).status(),
@@ -85,7 +92,7 @@ check(
   Object.values(refused).every((status) => status === 403 || status === 404),
   JSON.stringify(refused),
 )
-const after = await open('/', { account: OTHER_ACCOUNT })
+const after = await open('/', { account: OTHER_ACCOUNT, browser: 'firefox' })
 const still = await api(after).json(`/threads/${foreignThreadId}`)
 check('the foreign thread is unchanged', still.thread?.title === `Foreign thread ${run}`, still.thread?.title)
 await after.browser.close()
@@ -95,14 +102,29 @@ const inbox = organization.projects.find((p) => p.isInbox) ?? organization.proje
 const made = await (
   await mine.write('POST', `/projects/${inbox.projectId}/threads`, { title: `Away ${run}` })
 ).json()
-const awayId = made.thread?.threadId ?? made.threadId
+const awayId = made.record?.threadId ?? made.thread?.threadId ?? made.threadId
 await page.goto(`${UI}/c/${awayId}`, { waitUntil: 'domcontentloaded' })
 await page.getByRole('textbox').first().waitFor({ timeout: 120_000 })
 await page.waitForTimeout(1_500)
-const sent = await chat.send('Reply with the single word: ready.')
-check('a run started in the away thread', Boolean(sent.run?.runId))
-// Leave for a new chat while the reply is still being written.
-await page.goto(`${UI}/`, { waitUntil: 'domcontentloaded' })
+// Sent by hand: chat.send waits for the run's acting record, which lands close to its end.
+const startRun = async (threadId, text) => {
+  const box = page.getByRole('textbox').first()
+  await box.click()
+  await box.fill(text)
+  await page.keyboard.press('Enter')
+  for (let look = 0; look < 60; look++) {
+    const current = await mine.json(`/threads/${threadId}`).catch(() => undefined)
+    if (current?.thread?.activeRunId) return current.thread.activeRunId
+    await page.waitForTimeout(250)
+  }
+  return null
+}
+const awayRun = await startRun(awayId, 'Write eight short paragraphs about tides, one sentence each.')
+check('a run started in the away thread', Boolean(awayRun), awayRun)
+// Leave for a new chat while the reply is still being written, from the sidebar
+// as the person would: a reload would cut the send before Theorem answers it.
+await page.locator('[data-nav-panel]').getByText('New thread', { exact: true }).first().click()
+await page.waitForURL((url) => !url.pathname.startsWith('/c/'), { timeout: 15_000 })
 let ended
 for (let look = 0; look < 150 && !ended; look++) {
   const current = await mine.json(`/threads/${awayId}`).catch(() => undefined)
@@ -118,13 +140,13 @@ for (let look = 0; look < 30; look++) {
 }
 log('away thread after its run', JSON.stringify({ ended: ended?.outcome, unread: entry?.unread }))
 check('Theorem says the away thread is unread', entry?.unread === true)
-const row = page.locator(`[data-session="${awayId}"], a[href="/c/${awayId}"]`).first()
+const row = page.locator(`[data-session="${awayId}"], :is(a[href="/c/${awayId}"],a[href="/c/${encodeURIComponent(awayId)}"])`).first()
 await page.waitForTimeout(16_000)
 check(
   'its sidebar row shows the unread mark',
   (await row.getAttribute('data-unread').catch(() => null)) === 'true' ||
     (await row.locator('[data-unread-mark]').count()) > 0 ||
-    (await page.locator(`a[href="/c/${awayId}"][data-unread]`).count()) > 0,
+    (await page.locator(`:is(a[href="/c/${awayId}"],a[href="/c/${encodeURIComponent(awayId)}"])[data-unread]`).count()) > 0,
 )
 await page.screenshot({ path: '/Volumes/SSD Samsung/tmp/adaptive-sidebar-shots/states/unread-row.png' })
 
@@ -138,14 +160,36 @@ for (let look = 0; look < 15; look++) {
   await page.waitForTimeout(LOOK_MS)
 }
 check('looking at the thread clears unread on Theorem', cleared?.unread === false)
+const openRows = await page.evaluate((id) =>
+  [...document.querySelectorAll(`a[href="/c/${id}"], a[href="/c/${encodeURIComponent(id)}"], [data-session="${id}"]`)]
+    .filter((e) => e.getClientRects().length > 0 && !e.closest('[inert]'))
+    .map((e) => ({ tag: e.tagName, current: e.getAttribute('aria-current'), unread: e.getAttribute('data-unread'), mark: !!e.querySelector('[data-unread-mark]') })),
+  awayId,
+)
+log('open rows', JSON.stringify(openRows))
 check(
   'the open row is selected and not marked unread',
-  (await page.locator(`a[href="/c/${awayId}"][aria-current]`).count()) > 0 &&
-    (await page.locator(`a[href="/c/${awayId}"][data-unread]`).count()) === 0,
+  openRows.some((r) => r.current) && openRows.every((r) => r.unread !== 'true' && !r.mark),
+  JSON.stringify(openRows),
 )
-const marked = await mine.write('POST', `/threads/${awayId}/marks`, { unread: true })
-check('the owner can mark it unread', marked.ok(), String(marked.status()))
-await page.getByRole('link', { name: /^IDE$|Workbench/ }).first().click().catch(() => {})
+// Marked unread from the open row's own menu, as the owner would.
+await page.locator(`:is(a[href="/c/${awayId}"],a[href="/c/${encodeURIComponent(awayId)}"])[aria-current]`).first().click({ button: 'right' })
+await page.getByRole('menuitem', { name: 'Mark as unread' }).click()
+let marked
+for (let look = 0; look < 15; look++) {
+  marked = (await mine.json('/organization')).threads.find((t) => t.threadId === awayId)
+  if (marked?.unread) break
+  await page.waitForTimeout(500)
+}
+check('the owner can mark the open thread unread from its row', marked?.unread === true)
+await page.waitForTimeout(1_500)
+const markedRow = page.locator(`:is(a[href="/c/${awayId}"],a[href="/c/${encodeURIComponent(awayId)}"])[aria-current]`).first()
+check(
+  'the open row is selected and unread together once marked',
+  (await markedRow.getAttribute('data-unread').catch(() => null)) === 'true' ||
+    (await markedRow.locator('[data-unread-mark]').count()) > 0,
+)
+await page.locator('nav[aria-label="Modes"] :is(a,button)[aria-label="IDE"]').first().click()
 await page.waitForTimeout(18_000)
 const ideRow = page.locator(`[data-session="${awayId}"]`).first()
 const ideState = {
@@ -172,9 +216,15 @@ const arranged = await page.evaluate(async () => {
   ])
   return own ?? null
 })
-await chat.send('Count slowly from one to forty, one number per line.')
-const busy = await mine.json(`/threads/${awayId}`)
-check('a run is working before the provider goes', Boolean(busy.thread?.activeRunId), busy.thread?.activeRunId)
+await page.waitForTimeout(2_000)
+const busyRun = await startRun(awayId, 'Write a long story of about two thousand words about a ferry crossing, in many short chapters.')
+const busy = { thread: { activeRunId: busyRun } }
+check('a run is working before the provider goes', Boolean(busyRun), busyRun)
+log('composer before the provider goes', JSON.stringify(await page.evaluate(() => ({
+  path: location.pathname,
+  boxes: [...document.querySelectorAll('[contenteditable="true"], textarea')].filter((e) => e.getClientRects().length).map((e) => (e.value ?? e.textContent).slice(0, 60)),
+  instances: [...document.querySelectorAll('[data-nav-instance]')].map((e) => e.dataset.navInstance),
+}))))
 const module = page.locator('[data-nav-instance="in-progress"]').first()
 await module.waitFor({ timeout: 20_000 })
 const before = await module.innerText()
