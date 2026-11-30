@@ -1,15 +1,17 @@
-// SOURCING: fuzzysort (already the app's fuzzy matcher) for search over the published pages; ./site-graph for the graph; ./public-body for the page. A signed-out reader of a published site: navigation, the page, and search and graph when the site has them on.
-import fuzzysort from 'fuzzysort'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+// SOURCING: ./site-graph for the graph; ./public-body for the page; Theorem's site search and graph over the published set (GET /api/publish/v1/public/site-search/{slug} and site-graph/{slug}). A signed-out reader of a published site: navigation, the page, and search and graph when the site has them on.
+import { useCallback, useEffect, useState } from 'react'
 import { Input } from '@/components/ui/input'
 import {
+  getPublicSiteGraph,
   getPublicSitePage,
-  navigationPages,
+  searchPublicSite,
   sitePathOf,
 } from '@/lib/theorem/notes-index/publish'
 import type {
   NavigationItem,
   PublicPage,
+  SiteGraphData,
+  SiteSearchHit,
 } from '@/lib/theorem/notes-index/publish'
 import { PublicBody, PublicStatus, usePublicPage } from './public-body'
 import { SiteGraph } from './site-graph'
@@ -18,32 +20,47 @@ import { SiteGraph } from './site-graph'
 export const siteAddress = (slug: string, path: string) =>
   `/site/${encodeURIComponent(slug)}${path ? `/${path.split('/').map(encodeURIComponent).join('/')}` : ''}`
 
-/** Every published page, read once something needs them all (search, graph). */
-function useEveryPage(
-  slug: string,
-  navigation: NavigationItem[],
-  wanted: boolean,
-) {
-  const [pages, setPages] = useState<ReadonlyMap<string, PublicPage>>(new Map())
-  const list = useMemo(() => navigationPages(navigation), [navigation])
+/** What the site's search finds for the query, asked of Theorem as it changes. */
+function useSiteSearch(slug: string, query: string, on: boolean) {
+  const [hits, setHits] = useState<SiteSearchHit[]>([])
   useEffect(() => {
-    if (!wanted) return
+    if (!on) return
     let current = true
-    Promise.all(
-      list.map((item) =>
-        getPublicSitePage(slug, item.path).then(
-          (page) => [item.path, page] as const,
-          () => undefined,
-        ),
-      ),
-    ).then((found) => {
-      if (current) setPages(new Map(found.filter((f) => f !== undefined)))
-    })
+    searchPublicSite(slug, query).then(
+      (found) => current && setHits(found),
+      () => current && setHits([]),
+    )
     return () => {
       current = false
     }
-  }, [slug, list, wanted])
-  return pages
+  }, [slug, query, on])
+  return on ? hits : []
+}
+
+type GraphState =
+  | { state: 'loading' | 'missing' | 'failed' }
+  | { state: 'ready'; graph: SiteGraphData }
+
+/** The site's graph, read once it is opened. */
+function useSiteGraph(slug: string, on: boolean): GraphState {
+  const [loaded, setLoaded] = useState<{ slug: string; result: GraphState }>()
+  useEffect(() => {
+    if (!on) return
+    let current = true
+    getPublicSiteGraph(slug).then(
+      (graph) => current && setLoaded({ slug, result: { state: 'ready', graph } }),
+      (error: { statusCode?: number }) =>
+        current &&
+        setLoaded({
+          slug,
+          result: { state: error.statusCode === 404 ? 'missing' : 'failed' },
+        }),
+    )
+    return () => {
+      current = false
+    }
+  }, [slug, on])
+  return loaded?.slug === slug ? loaded.result : { state: 'loading' }
 }
 
 function Navigation({
@@ -113,28 +130,9 @@ export function PublicSite({
   const [query, setQuery] = useState('')
   const [graphOpen, setGraphOpen] = useState(false)
   const searching = !!site?.site?.search && query.trim() !== ''
-  const every = useEveryPage(
-    slug,
-    site?.navigation ?? [],
-    searching || (!!site?.site?.graph && graphOpen),
-  )
-  const hits = useMemo(
-    () =>
-      searching
-        ? fuzzysort
-            .go(
-              query,
-              [...every].map(([p, pg]) => ({
-                path: p,
-                title: pg.title,
-                text: pg.markdown,
-              })),
-              { keys: ['title', 'text'], limit: 12 },
-            )
-            .map((r) => r.obj)
-        : [],
-    [searching, query, every],
-  )
+  const hits = useSiteSearch(slug, query.trim(), searching)
+  const showGraph = graphOpen && !!site?.site?.graph
+  const graph = useSiteGraph(slug, showGraph)
   const where = useCallback(
     (href: string) => siteAddress(slug, sitePathOf(href, slug)),
     [slug],
@@ -199,15 +197,18 @@ export function PublicSite({
         )}
       </aside>
       <main className="min-w-0 flex-1">
-        {graphOpen && site?.site?.graph ? (
-          <SiteGraph
-            slug={slug}
-            pages={every}
-            onOpen={(p) => {
-              setGraphOpen(false)
-              onOpen(siteAddress(slug, p))
-            }}
-          />
+        {showGraph ? (
+          graph.state === 'ready' ? (
+            <SiteGraph
+              graph={graph.graph}
+              onOpen={(p) => {
+                setGraphOpen(false)
+                onOpen(siteAddress(slug, p))
+              }}
+            />
+          ) : (
+            <PublicStatus state={graph.state} />
+          )
         ) : page ? (
           <PublicBody page={page} where={where} onOpen={onOpen} />
         ) : (

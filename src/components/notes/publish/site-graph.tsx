@@ -1,4 +1,4 @@
-// SOURCING: @xyflow/react and d3-force, the pair the Notes graph (objects/object-graph) is built on, laid out as React Flow's own force-layout example does. ObjectGraph itself reads the signed-in object library through hooks and cannot take a published site's pages, so this draws the same kind of graph from the pages' own links.
+// SOURCING: @xyflow/react and d3-force, the pair the Notes graph (objects/object-graph) is built on, laid out as React Flow's own force-layout example does. ObjectGraph itself reads the signed-in object library through hooks and cannot take a published site, so this draws the graph Theorem returns for the published set (GET /api/publish/v1/public/site-graph/{slug}).
 import { Background, ReactFlow, ReactFlowProvider } from '@xyflow/react'
 import type { Edge, Node } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
@@ -9,31 +9,9 @@ import {
   forceSimulation,
 } from 'd3-force'
 import { useMemo } from 'react'
-import { sitePathOf } from '@/lib/theorem/notes-index/publish'
-import type { PublicPage } from '@/lib/theorem/notes-index/publish'
+import type { SiteGraphData } from '@/lib/theorem/notes-index/publish'
 
-/** The published pages, and the links between them. */
-export function siteGraph(
-  slug: string,
-  pages: ReadonlyMap<string, PublicPage>,
-) {
-  const edges = new Set<string>()
-  for (const [path, page] of pages)
-    for (const link of page.links) {
-      if (!link.published) continue
-      const to = sitePathOf(link.href, slug)
-      if (to !== path && pages.has(to)) edges.add(`${path}\n${to}`)
-    }
-  return {
-    nodes: [...pages].map(([path, page]) => ({ path, title: page.title })),
-    links: [...edges].map((e) => {
-      const [from, to] = e.split('\n') as [string, string]
-      return { from, to }
-    }),
-  }
-}
-
-function layout(graph: ReturnType<typeof siteGraph>) {
+function layout(graph: SiteGraphData) {
   const nodes = graph.nodes.map((n) => ({ ...n, x: 0, y: 0 }))
   const links = graph.links.map((l) => ({ source: l.from, target: l.to }))
   forceSimulation(nodes)
@@ -51,17 +29,14 @@ function layout(graph: ReturnType<typeof siteGraph>) {
 }
 
 export function SiteGraph({
-  slug,
-  pages,
+  graph,
   onOpen,
 }: {
-  slug: string
-  pages: ReadonlyMap<string, PublicPage>
+  graph: SiteGraphData
   onOpen: (path: string) => void
 }) {
-  const { nodes, edges } = useMemo(() => {
-    const graph = siteGraph(slug, pages)
-    return {
+  const { nodes, edges } = useMemo(
+    () => ({
       nodes: layout(graph).map((n): Node => ({
         id: n.path,
         position: { x: n.x, y: n.y },
@@ -72,8 +47,9 @@ export function SiteGraph({
         source: l.from,
         target: l.to,
       })),
-    }
-  }, [slug, pages])
+    }),
+    [graph],
+  )
   return (
     <ReactFlowProvider>
       <div aria-label="Graph" className="h-[28rem] w-full">

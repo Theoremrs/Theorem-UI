@@ -225,15 +225,18 @@ const toPublicPage = (wire: WirePublicPage): PublicPage => ({
 })
 
 /** A public read: no session, no CSRF, nothing of the signed-in app. */
-async function publicRead(path: string): Promise<PublicPage> {
+async function publicJson<T>(path: string): Promise<T> {
   const response = await window.fetch(
     new URL(`${BASE}/public/${path}`, window.location.origin).toString(),
     {
       headers: { Accept: 'application/json' },
     },
   )
-  return toPublicPage(await readTheoremJson<WirePublicPage>(response))
+  return readTheoremJson<T>(response)
 }
+
+const publicRead = async (path: string): Promise<PublicPage> =>
+  toPublicPage(await publicJson<WirePublicPage>(path))
 
 export const getPublicShare = (shareId: string, entryId: string) =>
   publicRead(
@@ -249,6 +252,30 @@ export const getPublicSitePage = (slug: string, path: string) =>
       .map(encodeURIComponent)
       .join('/')}`,
   )
+
+export type SiteSearchHit = {
+  path: string
+  title: string
+  snippet: string
+  score: number
+}
+
+/** The published pages that match, searched by Theorem over the published set only. */
+export const searchPublicSite = async (slug: string, query: string) =>
+  (
+    await publicJson<{ results: SiteSearchHit[] }>(
+      `site-search/${encodeURIComponent(slug)}?q=${encodeURIComponent(query)}`,
+    )
+  ).results
+
+export type SiteGraphData = {
+  nodes: { path: string; title: string }[]
+  links: { from: string; to: string }[]
+}
+
+/** The published pages and the links between them, as Theorem draws them. */
+export const getPublicSiteGraph = (slug: string) =>
+  publicJson<SiteGraphData>(`site-graph/${encodeURIComponent(slug)}`)
 
 const stripMarkdown = (path: string) => path.replace(/\.md$/i, '')
 
@@ -317,13 +344,3 @@ export async function notesTree(): Promise<TreeEntry[]> {
     .map((e) => ({ path: e.path, kind: e.kind }))
     .sort((a, b) => a.path.localeCompare(b.path))
 }
-
-/** The pages a navigation tree lists, folders flattened. */
-export const navigationPages = (items: NavigationItem[]): NavigationItem[] =>
-  items.flatMap((item) =>
-    item.children?.length
-      ? navigationPages(item.children)
-      : item.path
-        ? [item]
-        : [],
-  )

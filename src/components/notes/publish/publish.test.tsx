@@ -132,10 +132,28 @@ const sitePage = (title: string, html: string, links: unknown[]) => ({
   site,
 })
 
-test('a published site follows a link between pages, reads an unpublished link as text, and searches', async () => {
+test('a published site follows a link between pages, reads an unpublished link as text, searches and draws its graph through Theorem', async () => {
   void pages
   const opened: string[] = []
+  const searched: string[] = []
   const restore = installFakeTheorem({
+    'GET /api/publish/v1/public/site-search/:slug': (p, request) => {
+      const q = new URL(request.url).searchParams.get('q') ?? ''
+      searched.push(`${String(p.slug)}:${q}`)
+      return {
+        results:
+          q === 'zebra'
+            ? [{ path: 'Guide', title: 'Guide', snippet: 'zebra care', score: 1 }]
+            : [],
+      }
+    },
+    'GET /api/publish/v1/public/site-graph/:slug': () => ({
+      nodes: [
+        { path: 'Home', title: 'Home' },
+        { path: 'Guide', title: 'Guide' },
+      ],
+      links: [{ from: 'Home', to: 'Guide' }],
+    }),
     'GET /api/publish/v1/public/sites/:slug/:path': (p) =>
       p.path === 'Guide'
         ? sitePage('Guide', '<p>Walkthrough of zebra care</p>', [])
@@ -179,6 +197,10 @@ test('a published site follows a link between pages, reads an unpublished link a
       return list && list.children.length ? list : undefined
     })
     expect(results.textContent).toContain('Guide')
+    expect(searched).toContain('notes:zebra')
+
+    await click(button('Graph')!)
+    await waitFor(() => container.querySelector('[aria-label="Graph"]'))
   } finally {
     restore()
   }
