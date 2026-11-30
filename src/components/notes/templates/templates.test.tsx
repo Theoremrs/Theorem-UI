@@ -122,7 +122,8 @@ test('NP-TMPL-01: a class with templates offers them on create, and applying one
       class: 'Person',
       title: 'Untitled person',
       values: {},
-      utcOffsetMinutes: -new Date().getTimezoneOffset(),
+      // Minutes east of UTC as the JSON body carries them, so never -0.
+      utcOffsetMinutes: 0 - new Date().getTimezoneOffset(),
     },
   })
 })

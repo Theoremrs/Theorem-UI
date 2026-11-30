@@ -59,8 +59,12 @@ test('NP-MEDIA-05: Record audio is a Notes command whose dialog records and uplo
   restore = installFakeTheorem({
     'GET /api/chat/v1/bootstrap': () => ({ csrfToken: 'csrf', tenantId: 't' }),
     'POST /api/media/v1/objects': async (_, request) => {
+      // Bun's formData() re-derives a part's type from its file name, so the
+      // type is read from the part header the upload carries.
+      const raw = await request.clone().text()
       const file = (await request.formData()).get('file') as File
-      uploads.push({ name: file.name, type: file.type })
+      const type = raw.match(/Content-Type: ([^\r\n]+)/)?.[1] ?? ''
+      uploads.push({ name: file.name, type })
       return {
         object_id: 'aud_1',
         class: 'audio',
