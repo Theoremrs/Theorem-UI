@@ -3,7 +3,6 @@
 import { afterEach, expect, test } from 'bun:test'
 import type { FrameConnection } from './executor'
 import {
-  INLINE_FILL_HEIGHT,
   followPresentation,
   frameVisible,
   inlineFillHeight,
@@ -95,7 +94,6 @@ test('an inline frame is told the height it may fill, whatever room it is drawn 
     room: () => roomOfHeight(height),
   })
   await deliver()
-  expect(INLINE_FILL_HEIGHT).toBe('clamp(360px, 70vh, 720px)')
   expect(inlineFillHeight()).toBeGreaterThanOrEqual(360)
   expect(inlineFillHeight()).toBeLessThanOrEqual(720)
   expect(sent.at(-1)).toMatchObject({

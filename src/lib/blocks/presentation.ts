@@ -23,16 +23,13 @@ export const PRESENTATION_VISIBLE = 'data-visible'
 
 // The height an inline frame may fill: a page laid out by its viewport (100vh)
 // has none of its own, so it gets most of the window, within what reads as one
-// figure in a reply. The bounds are written once and read two ways: as CSS for
-// the frame's own height and as pixels for `presentation.changed`.
+// figure in a reply. The bounds are written once, here, for both the page's own
+// frame and what `presentation.changed` tells it.
 const INLINE_FILL_MIN = 360
 const INLINE_FILL_MAX = 720
 const INLINE_FILL_SHARE = 0.7
 
-/** That height as CSS, for the frame of an inline App that fills. */
-export const INLINE_FILL_HEIGHT = `clamp(${INLINE_FILL_MIN}px, ${INLINE_FILL_SHARE * 100}vh, ${INLINE_FILL_MAX}px)`
-
-/** That same height in pixels now, as the wire carries it. */
+/** The height an inline frame may fill, in pixels now. */
 export function inlineFillHeight(): number {
   return Math.round(
     Math.min(
