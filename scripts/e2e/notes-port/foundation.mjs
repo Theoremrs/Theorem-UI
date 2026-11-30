@@ -2,12 +2,13 @@
 // (NP-MODEL), navigation (NP-NAV), live sync (NP-SYNC), search (NP-SEARCH) and
 // history (NP-HIST).
 import { execFile } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { API_PORT, DATA_DIR, UI } from '../config.mjs'
 import { READ } from '../lib.mjs'
+import { scanTheoremJson, sdkRoutes } from './base03-scan.mjs'
 import { MARK, MOD, SETTLE, define, sleep, until, textField } from './kit.mjs'
 
 const run = promisify(execFile)
@@ -96,32 +97,16 @@ export default function foundation() {
   })
 
   define('NP-BASE-03', 'no theoremJson call remains for a route the SDK has a method for', async (t) => {
-    const sdk = readFileSync(join(root, 'node_modules/@theoremharness/sdk/dist/index.js'), 'utf8')
-    const norm = (p) => p.replace(/^\//, '').replace(/\$\{[^}]*\}/g, '{}').replace(/\{[^}]*\}/g, '{}').replace(/\?.*$/, '').replace(/\/$/, '')
-    const covered = new Set()
-    for (const m of sdk.matchAll(/(["`])(api\/[^"`]+)\1[\s\S]{0,260}?method: "(GET|POST|PUT|PATCH|DELETE)"/g))
-      covered.add(`${m[3]} ${norm(m[2])}`)
+    // base03-scan.mjs resolves every call's path through its helpers (reviewPath(id),
+    // withQuery(...), a const path built earlier, send(path, method), a request builder).
+    const covered = sdkRoutes(root)
     t.expect('the SDK lists its routes', covered.size > 100, `${covered.size} routes`)
-    const dir = join(root, 'src/lib/theorem')
-    const walk = (d) =>
-      readdirSync(d).flatMap((name) => {
-        const p = join(d, name)
-        return statSync(p).isDirectory() ? walk(p) : /\.tsx?$/.test(name) && !/\.test\./.test(name) ? [p] : []
-      })
-    const offenders = []
-    for (const file of walk(dir)) {
-      const text = readFileSync(file, 'utf8')
-      const consts = Object.fromEntries([...text.matchAll(/const (\w+) = '([^']+)'/g)].map((m) => [m[1], m[2]]))
-      for (const call of text.matchAll(/theoremJson(?:<[^>]*(?:<[^>]*>[^>]*)*>)?\(\s*(`[^`]+`|'[^']+'|\w+)([\s\S]{0,260})/g)) {
-        let path = call[1].replace(/^[`']|[`']$/g, '')
-        path = path.replace(/\$\{(\w+)\}/g, (_, name) => consts[name] ?? `\${${name}}`)
-        if (consts[path]) path = consts[path]
-        const method = /method:\s*'(\w+)'/.exec(call[2])?.[1] ?? 'GET'
-        if (!path.includes('/api/')) continue
-        if (covered.has(`${method} ${norm(path)}`)) offenders.push(`${file.replace(`${root}/`, '')}: ${method} ${path}`)
-      }
-    }
+    const calls = scanTheoremJson(root)
+    const offenders = calls.filter((c) => c.covered).map((c) => `${c.file}:${c.line} ${c.method} ${c.route}`)
     t.expect('no theoremJson call for a route the SDK covers', offenders.length === 0, offenders.slice(0, 6).join(' | '))
+    // The one call whose route is a stored reference (artifact-host.ts readOutputs) has no fixed path.
+    const unresolved = calls.filter((c) => c.unresolved && !c.file.endsWith('artifact-host.ts')).map((c) => `${c.file}:${c.line} ${c.unresolved}`)
+    t.expect('every theoremJson call resolves to a route', unresolved.length === 0, unresolved.slice(0, 6).join(' | '))
   })
 
   // The REST runner's blob store is the tenant's DiskObjectStore; the server
