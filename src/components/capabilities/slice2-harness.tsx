@@ -1,6 +1,6 @@
 // SOURCING: none — a test harness, shaped like capability-table.test.tsx's: window.fetch stands in
 // for a Theorem that serves /api/capabilities/v1 with the slice-2 rule, run and module routes the
-// plan pins, and the table module is rendered with test/workspace's render (a QueryClient) so a
+// plan pins and the rule limits (GET /rules/limits, as @theoremharness/sdk's RuleLimits), and the table module is rendered with test/workspace's render (a QueryClient) so a
 // test reaches rules and runs the way a person does, from the view bar.
 import { act } from 'react'
 import { PageRuntimeProvider } from '../pages/page-runtime'
@@ -12,6 +12,7 @@ import type {
   DescribeResult,
   Grant,
   PatchOp,
+  RuleLimits,
   RuleRun,
   RuleSpec,
 } from '@/lib/capabilities/contract'
@@ -51,10 +52,20 @@ export type Call = {
   headers: Headers
 }
 
+/** The limits this harness serves unless a test serves others. */
+export const servedLimits: RuleLimits = {
+  maxAttempts: 5,
+  maxChainDepth: 3,
+  scheduleMinIntervalMinutes: 5,
+  firstBackoffMs: 1000,
+}
+
 export interface Server {
   calls: Call[]
   described: DescribeResult
   runs: RuleRun[]
+  /** What GET /rules/limits answers. */
+  limits: RuleLimits
   /** Every call to a route ending in this suffix answers this problem, until it is removed. */
   refuse: Map<string, { status: number; code: string; detail: string }>
 }
@@ -63,6 +74,7 @@ export const server: Server = {
   calls: [],
   described: describeResult(),
   runs: [],
+  limits: servedLimits,
   refuse: new Map(),
 }
 
@@ -219,6 +231,8 @@ function route(call: Awaited<ReturnType<typeof readCall>>) {
     .split('/')
     .map(decodeURIComponent)
   const [, instanceId, tail, key, verb] = rest
+  if (rest[0] === 'rules' && rest[1] === 'limits' && rest.length === 2)
+    return json(server.limits)
   if (rest.length === 2) return json(server.described)
   if (tail === 'query') return json(queryResult(taskRows))
   if (tail === 'invoke') return invoked(call.body)
@@ -252,6 +266,7 @@ export function install() {
   server.calls = []
   server.described = withRules()
   server.runs = []
+  server.limits = servedLimits
   server.refuse = new Map()
   window.fetch = serve as typeof fetch
 }

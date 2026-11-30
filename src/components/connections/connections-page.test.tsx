@@ -876,6 +876,8 @@ test('GitHub hosted connections appear once in the coordinated GitHub entry', as
     ),
   ).toHaveLength(1)
   const section = document.querySelector('h2')!.closest('section')!
+  // The repository connection is its own read, which can answer after the servers'.
+  await waitFor(() => !section.textContent.includes('Checking...'))
   expect(section.textContent).toContain('Repository tools')
   expect(section.textContent).toContain(
     'Agent can use the repository connection',

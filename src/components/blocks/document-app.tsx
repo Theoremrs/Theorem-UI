@@ -1,4 +1,8 @@
 // Reuse the HTML App sandbox, CodeMirror source editor, and native document owner.
+import { DependencyList } from '@/components/views/dependency-list'
+import { useOwnerDependencies } from '@/components/resources/use-resource'
+import { liveSessionDependency } from '@/lib/artifacts/live'
+import { mergeDependencies } from '@/lib/dependencies/dependency'
 import {
   useCallback,
   useEffect,
@@ -31,6 +35,7 @@ import type {
 } from '@/lib/blocks/sandbox/protocol'
 import { describeError } from '@/lib/theorem/client'
 import { appDocumentFor } from '@/lib/theorem/apps'
+import { APP_KIND } from '@/lib/theorem/notes'
 import {
   APP_PENDING_CONTEXT_MESSAGE,
   appContextReference,
@@ -535,10 +540,12 @@ export function DocumentApp({
   documentId,
   pinnedPosition,
   initiallyRunning = false,
+  onRunningChange,
 }: {
   documentId: string
   pinnedPosition?: number | string
   initiallyRunning?: boolean
+  onRunningChange?: (running: boolean) => void
 }) {
   const app = useMemo(() => appDocumentFor(documentId), [documentId])
   return (
@@ -546,6 +553,7 @@ export function DocumentApp({
       app={app}
       pinnedPosition={pinnedPosition}
       initiallyRunning={initiallyRunning}
+      onRunningChange={onRunningChange}
     />
   )
 }
@@ -698,14 +706,29 @@ export function DocumentAppView({
   app,
   pinnedPosition,
   initiallyRunning = false,
+  onRunningChange,
 }: {
   app: AppDocument
   pinnedPosition?: number | string
   initiallyRunning?: boolean
+  /** Hears each Run and Stop, so a host can keep a started App started across a remount. */
+  onRunningChange?: (running: boolean) => void
 }) {
   const { snapshot, error, attempt } = useAppSnapshot(app, pinnedPosition)
   const [edit, setEdit] = useState<Edit>()
   const [running, setRunning] = useState(initiallyRunning)
+  // What the document's owner reports the App needs; the session is this
+  // client's to declare, and the owner's entry wins where both name one.
+  const ownerNeeds = useOwnerDependencies(
+    {
+      resource: {
+        kind: 'graph-object',
+        objectId: app.documentId,
+        objectType: APP_KIND,
+      },
+    },
+    !running,
+  )
   const [selection, setSelection] = useAppSelection(app)
   const displayedRef = useRef<Displayed>({})
   const dossier = useAppDossier(
@@ -731,7 +754,8 @@ export function DocumentAppView({
         pinnedPosition={pinnedPosition}
         running={running}
         toggle={() => {
-          setRunning((value) => !value)
+          setRunning(!running)
+          onRunningChange?.(!running)
           setSelection(undefined)
         }}
         edit={() => setEdit({ html: snapshot.html, base: snapshot })}
@@ -786,10 +810,17 @@ export function DocumentAppView({
           displayedRef={displayedRef}
         />
       ) : (
-        <p className="text-sm text-ink-muted">
-          Run this App to use its controls. Changes to its declared state are
-          saved in this document.
-        </p>
+        <div className="flex flex-col gap-1">
+          <p className="text-sm text-ink-muted">
+            Run this App to use its controls. Changes to its declared state are
+            saved in this document.
+          </p>
+          <DependencyList
+            dependencies={mergeDependencies(ownerNeeds ?? [], [
+              liveSessionDependency(false, 'App session', 'Run App'),
+            ])}
+          />
+        </div>
       )}
     </section>
   )

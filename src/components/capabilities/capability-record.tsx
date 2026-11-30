@@ -18,7 +18,12 @@ import {
 } from '@/components/records/fields'
 import { Button } from '@/components/ui/button'
 import { fieldControl } from '@/components/pages/resource-field'
-import { isReloadConflict, refusalMessage } from '@/lib/capabilities/api'
+import {
+  isReloadConflict,
+  refusalCode,
+  refusalMessage,
+} from '@/lib/capabilities/api'
+import { createIntent } from '@/lib/forms/submission'
 import type { RecordScanResume } from '@/lib/capabilities/api'
 import {
   canInvoke,
@@ -231,6 +236,9 @@ function CapabilityRecordBody({
   }>()
   const [busy, setBusy] = useState(false)
   const running = useRef(false)
+  // One key per intended call: the same values sent again after a lost answer
+  // are the same invocation to the executor (DATA-04).
+  const [intent] = useState(() => createIntent())
   // A journaled save that has not finished, by its journal id: what it saved,
   // so the receipt that finishes it clears those edits and no later ones.
   const pendingSaves = useRef(new Map<string, Record<string, unknown>>())
@@ -405,18 +413,26 @@ function CapabilityRecordBody({
     running.current = true
     setBusy(true)
     setStatus({ kind: 'pending', message: `${action.label}…` })
+    const request = {
+      instanceId,
+      actionKey: action.key,
+      recordId: row.id,
+      // The revision the person started from: a record that moved on is
+      // refused rather than overwritten.
+      expectedRevision: at.revision,
+      inputs: values,
+    }
     try {
       const receipt = await invoking.mutateAsync({
-        instanceId,
-        actionKey: action.key,
-        recordId: row.id,
-        // The revision the person started from: a record that moved on is
-        // refused rather than overwritten.
-        expectedRevision: at.revision,
-        inputs: values,
+        ...request,
+        invocationKey: intent.keyFor(request),
       })
+      intent.settle()
       if (report(receipt, at)) closeForm(at.form)
     } catch (error) {
+      // The executor answered: the intent is settled, and the draft stays.
+      // Nothing came back: the same values sent again reuse the key.
+      if (refusalCode(error) !== undefined) intent.settle()
       setStatus(refusedStatus(error, action.label))
     } finally {
       running.current = false

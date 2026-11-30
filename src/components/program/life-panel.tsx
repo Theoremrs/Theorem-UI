@@ -1,4 +1,5 @@
-// SOURCING: @tanstack/react-query over Theorem's life_*, jmap_* and connector doors, with coss ui
+// SOURCING: @tanstack/react-query over Theorem's life_* and jmap_* doors and the account
+// connectors (@theoremharness/sdk chat.connectors.list and connect), with coss ui
 // Input, Textarea, Group and Badge and ui Button. The panel is the life agent's standing
 // state: its addresses, what arrived and how the gate ranked it, what it sent, and which
 // inboxes it may read. The agent's reach itself runs as standing programs on the canvas.
@@ -11,9 +12,9 @@ import { Input } from '@/components/coss/input'
 import { Textarea } from '@/components/coss/textarea'
 import { Icon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
-import { bootstrap, mutate } from '@/lib/theorem/client'
+import { bootstrap, mutate, theorem } from '@/lib/theorem/client'
+import type { Theorem } from '@/lib/theorem/client'
 import { callTool } from '@/lib/theorem/native'
-import { theoremJson } from '@/lib/theorem/passthrough'
 import { Choice, Section, ToolError } from './section'
 
 const lifeKey = (...parts: Array<string>) => ['life', ...parts]
@@ -47,11 +48,6 @@ type Grant = {
   stored_at: string
 }
 type AgentIdentity = { agent_name: string; user_display_name: string }
-type Connector = {
-  provider: string
-  status: string
-  account: { label?: string } | null
-}
 /** An inbox the agent may read, and the account connector that reaches it. */
 const INBOXES = [
   { source: 'gmail', provider: 'gmail' },
@@ -360,21 +356,17 @@ function Inboxes() {
   })
   const connectors = useQuery({
     queryKey: lifeKey('connectors'),
-    queryFn: () =>
-      theoremJson<{ providers: Array<Connector> }>('/api/chat/v1/connectors'),
+    queryFn: () => theorem().chat.connectors.list(),
   })
   // The account is granted at the provider, which sends the person back here.
   const connect = useMutation({
-    mutationFn: (provider: string) =>
+    mutationFn: (provider: Theorem.ConnectorProvider) =>
       mutate((headers) =>
-        theoremJson<{ authorizationUrl: string }>(
-          `/api/chat/v1/connectors/${provider}/connect`,
-          {
-            method: 'POST',
-            headers: { ...headers },
-            body: { returnTo: location.pathname + location.search },
-          },
-        ),
+        theorem().chat.connectors.connect({
+          ...headers,
+          provider,
+          returnTo: location.pathname + location.search,
+        }),
       ),
     onSuccess: ({ authorizationUrl }) => location.assign(authorizationUrl),
   })

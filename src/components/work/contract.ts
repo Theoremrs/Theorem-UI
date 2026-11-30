@@ -1,8 +1,10 @@
-// SOURCING: none — wire types copied from the work-items contract (docs/plans/work-items/CONTRACT.md, section A); no upstream component applies
+// SOURCING: wire types copied from the work-items contract (docs/plans/work-items/CONTRACT.md, section A); the agent catalog and bulk-update types are @theoremharness/sdk's (Theorem.WorkAgent, WorkBulkSelection), no upstream component applies
 //
 // The shapes of /api/work/v1, plus the small request and page shapes the
 // WorkSource interface needs. Nothing here is GitHub-specific except the
 // optional fields the contract itself marks as such (pullRequest, repo).
+import type { Theorem } from '@theoremharness/sdk'
+import type { WireLocation } from '@/lib/resources/backend-http'
 
 export type WorkStatusCategory =
   | 'triage'
@@ -80,6 +82,12 @@ export type WorkItem = {
   threadId?: string
   /** The run in that conversation. */
   runId?: string
+  /**
+   * What the item was made from (a message, a document passage, a record),
+   * as the person could see it then. Recorded once at creation (WORK-01);
+   * what it is now is asked of its owner.
+   */
+  origin?: WorkItemOrigin
   /** Opaque; sent as If-Match on PATCH. */
   revision: string
 }
@@ -244,6 +252,7 @@ export type TimelineEventType =
   | 'reference'
   | 'milestone'
   | 'project'
+  | 'agent_assigned'
 
 export type TimelineEvent = {
   id: string
@@ -254,6 +263,54 @@ export type TimelineEvent = {
   bodyMarkdown?: string
   /** From and to values for a change. */
   data?: Record<string, unknown>
+}
+
+/**
+ * An agent an assignment can start (GET /api/work/v1/agents), as the SDK
+ * types it. `operations` lists what can be done with its runs through the
+ * native owners (assign, observe, cancel, outputs); one it does not list is
+ * not offered. `identity` is the configured agent it runs as (AGENT-01).
+ */
+export type WorkAgent = Theorem.WorkAgent
+
+/** An operation on an agent and its runs. */
+export type WorkAgentOperation = Theorem.WorkAgentOperation
+
+/** A configured agent's persistent identity and configuration revision, as the harness records it. */
+export type WorkAgentIdentity = Theorem.WorkAgentIdentity
+
+/** Whether `agent` lists `operation`. An agent that lists none supports none. */
+export const agentCan = (
+  agent: Pick<WorkAgent, 'operations'> | undefined,
+  operation: WorkAgentOperation,
+) => !!agent?.operations.includes(operation)
+
+/**
+ * POST /api/work/v1/items/:id/agent-assignments (AGENT-02). Each is one
+ * operation under its Idempotency-Key: sent again it starts nothing new.
+ */
+export type AssignAgentInput = {
+  agentId: string
+  instructions?: string
+  /** Stop the agent already working on the item first; never implied. */
+  replaceRunning?: boolean
+}
+
+export type AgentAssignment = {
+  assignmentId: string
+  itemId: string
+  agentId: string
+  assignedBy: WorkActor
+  assignedAt: string
+  runId?: string
+  threadId?: string
+  /** The run `replaceRunning` stopped before this one started. */
+  stoppedRunId?: string
+}
+
+export type AgentAssignmentResult = {
+  assignment: AgentAssignment
+  item: WorkItem
 }
 
 export type SyncState = {
@@ -319,6 +376,21 @@ export type WorkItemPatch = Partial<{
   dueAt: string | null
 }>
 
+/**
+ * What a bulk edit acts on (POST /api/work/v1/items/bulk): the listed items,
+ * each at the revision it was read at, or every item a saved view (at its
+ * revision) or a filter matches when the owner runs it.
+ */
+export type WorkBulkSelection = Theorem.WorkBulkSelection
+
+/** The one change a bulk edit makes to every selected item; a title or body is per item. */
+export type WorkBulkPatch = Omit<WorkItemPatch, 'title' | 'bodyMarkdown'>
+
+/** What a bulk edit did: how many the selection matched, and each item's outcome. */
+export type WorkBulkAnswer = Theorem.WorkBulkUpdateAnswer
+
+export type WorkItemOrigin = { source: WireLocation; recordedAt: string }
+
 export type NewWorkItem = {
   title: string
   bodyMarkdown?: string
@@ -329,6 +401,8 @@ export type NewWorkItem = {
   labels?: string[]
   assignees?: string[]
   target?: { provider: 'github'; repo: string }
+  /** Make the item from this source; the server checks the person can see it. */
+  source?: WireLocation
 }
 
 export type InboxPage = {

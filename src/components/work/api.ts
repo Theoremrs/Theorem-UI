@@ -1,7 +1,9 @@
-// SOURCING: lib/theorem/passthrough (theoremJson, the SDK's passthrough for routes its generated clients do not cover yet) with the shared CSRF and idempotency helper from lib/theorem/client; every fetch of /api/work/v1 is here, so SDK methods replace these callers when the SDK is regenerated
-import { mutate } from '@/lib/theorem/client'
+// SOURCING: @theoremharness/sdk work.agents.list and work.items.updateInBulk (typed routes) and lib/theorem/passthrough (theoremJson, the SDK's passthrough) for the other routes, with the shared CSRF and idempotency helper from lib/theorem/client; every fetch of /api/work/v1 is here, so SDK methods replace the remaining passthrough callers one by one
+import { mutate, theorem } from '@/lib/theorem/client'
 import { theoremJson } from '@/lib/theorem/passthrough'
 import type {
+  AgentAssignmentResult,
+  AssignAgentInput,
   InboxAction,
   InboxBulkAction,
   InboxEntry,
@@ -10,6 +12,9 @@ import type {
   NewWorkItem,
   SyncState,
   TimelineEvent,
+  WorkBulkAnswer,
+  WorkBulkPatch,
+  WorkBulkSelection,
   WorkFacets,
   WorkItem,
   WorkItemDetail,
@@ -50,6 +55,25 @@ const write = <T>(
     }),
   )
 
+// Agents
+
+/** The agents an assignment can name, each with the operations its runs support. */
+export const listAgents = async () =>
+  (await theorem().work.agents.list()).agents
+
+/** One assignment; `revision` is the item's, sent as If-Match. */
+export const assignAgent = (
+  itemId: string,
+  input: AssignAgentInput,
+  revision: string,
+) =>
+  write<AgentAssignmentResult>(
+    'POST',
+    `${WORK}/items/${id(itemId)}/agent-assignments`,
+    input,
+    revision,
+  )
+
 // Settings
 
 export const readSettings = () => theoremJson<WorkSettings>(`${WORK}/settings`)
@@ -75,6 +99,26 @@ export const patchItem = (
   patch: WorkItemPatch,
   revision: string,
 ) => write<WorkItem>('PATCH', `${WORK}/items/${id(itemId)}`, patch, revision)
+
+/**
+ * One change over a selection, under one Idempotency-Key. `expectedCount` is
+ * the count the person confirmed for a view or filter selection: Work refuses
+ * with 409 `work_bulk_selection_changed`, changing nothing, when the selection
+ * matches another number by the time it runs.
+ */
+export const updateInBulk = (
+  selection: WorkBulkSelection,
+  patch: WorkBulkPatch,
+  expectedCount?: number,
+): Promise<WorkBulkAnswer> =>
+  mutate((headers) =>
+    theorem().work.items.updateInBulk({
+      ...headers,
+      selection,
+      patch,
+      ...(expectedCount !== undefined && { expectedCount }),
+    }),
+  )
 
 export const addComment = (itemId: string, bodyMarkdown: string) =>
   write<TimelineEvent>('POST', `${WORK}/items/${id(itemId)}/comments`, {

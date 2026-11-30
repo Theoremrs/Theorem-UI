@@ -8,6 +8,7 @@ import { z } from 'zod'
 import type { AppCompute } from '@/lib/theorem/app-compute'
 import type { WorkspaceClient } from '@/lib/workspace/types'
 import type { Capabilities } from './declarations'
+import type { AgentScope, GrantableAgentOperation } from '@/lib/agents/runtime'
 import {
   DB_READS,
   MAX_CELL_ERROR,
@@ -18,6 +19,12 @@ import {
   serve,
 } from './sandbox/protocol'
 import type {
+  AgentAssignParams,
+  AgentAssignment,
+  AgentOutcome,
+  AgentRunObservation,
+  AgentRunOutputs,
+  AgentRuntimeDescription,
   ArtifactObservation,
   ArtifactResolution,
   CapabilityFailure,
@@ -99,6 +106,20 @@ export interface AppCapabilities {
   invoke: (request: CapabilityInvokeParams) => Promise<unknown>
 }
 
+/**
+ * The agent runtime the host reaches for a frame with its own session
+ * (AGENT-04): the frame names an item, an agent and a run, never a credential.
+ */
+export interface AppAgents {
+  /** What the module declared and the person allowed; anything else is denied. */
+  scope: AgentScope
+  describe: () => Promise<AgentRuntimeDescription>
+  assign: (request: AgentAssignParams) => Promise<AgentAssignment>
+  observe: (runId: string) => Promise<AgentRunObservation>
+  cancel: (runId: string, reason?: string) => Promise<AgentRunObservation>
+  outputs: (runId: string, cursor?: string) => Promise<AgentRunOutputs>
+}
+
 /** A capability's refusal as the frame is told of it: a problem's code and detail. */
 export function capabilityFailure(error: unknown): CapabilityFailure {
   const body = (error as { body?: unknown } | null)?.body
@@ -144,6 +165,8 @@ export interface BridgeHost {
   artifacts?: AppArtifacts
   /** Capability instances a sandboxed module was allowed. Absent: every capability call is denied. */
   capability?: AppCapabilities
+  /** The agent runtime a sandboxed module was allowed. Absent: every agent call is denied. */
+  agents?: AppAgents
   /** Theorem's computations (theorem/app-compute.ts). Absent where no Theorem backend is reached. */
   compute?: AppCompute
 }
@@ -345,6 +368,21 @@ const params = {
     expectedRevision: z.number().int().nonnegative().optional(),
     invocationKey: name.optional(),
   }),
+  agentsAssign: z.strictObject({
+    itemId: name,
+    agentId: name,
+    instructions: z.string().max(20_000).optional(),
+    replaceRunning: z.boolean().optional(),
+  }),
+  agentsRun: z.strictObject({ runId: name }),
+  agentsCancel: z.strictObject({
+    runId: name,
+    reason: z.string().max(2000).optional(),
+  }),
+  agentsOutputs: z.strictObject({
+    runId: name,
+    cursor: z.string().min(1).max(4096).optional(),
+  }),
   snapshot: z.object({
     html: z.string().max(MAX_SNAPSHOT),
     // What is on the page by role and name. Longer than the limit is dropped,
@@ -399,6 +437,28 @@ function lentCapability(
   if (actionKey !== undefined && !scope.actions.includes(actionKey))
     throw new BridgeDenied(
       `the action "${actionKey}" of "${instanceId}" is not among the actions this module was allowed`,
+    )
+  return lent
+}
+
+/**
+ * The agent runtime the host lends, for one call: only an operation the
+ * module declared and the person allowed, and an assignment only of an agent
+ * it named. Describing needs only that some of the runtime was lent.
+ */
+function lentAgents(
+  host: BridgeHost,
+  operation?: GrantableAgentOperation,
+  agentId?: string,
+) {
+  const lent = host.agents
+  if (!lent)
+    throw new BridgeDenied('This module was not allowed the agent runtime')
+  if (operation && !lent.scope.operations.includes(operation))
+    throw new BridgeDenied(`agents.${operation} was not allowed`)
+  if (agentId !== undefined && !lent.scope.agents.includes(agentId))
+    throw new BridgeDenied(
+      `the agent "${agentId}" is not among the agents this module may assign`,
     )
   return lent
 }
@@ -654,6 +714,33 @@ export function serveBridge(rpc: Rpc, host: BridgeHost): () => void {
       request.actionKey,
     )
     return capabilityOutcome(() => lent.invoke(request))
+  })
+
+  // An agent call's refusal by its owner crosses as a value; a call the
+  // module was not allowed throws BridgeDenied before anything is reached.
+  serve<PageMethods, 'agents.describe'>(rpc, 'agents.describe', () => {
+    const lent = lentAgents(host)
+    return capabilityOutcome(() => lent.describe()) as Promise<AgentOutcome>
+  })
+  serve<PageMethods, 'agents.assign'>(rpc, 'agents.assign', (raw) => {
+    const request = params.agentsAssign.parse(raw)
+    const lent = lentAgents(host, 'assign', request.agentId)
+    return capabilityOutcome(() => lent.assign(request))
+  })
+  serve<PageMethods, 'agents.observe'>(rpc, 'agents.observe', (raw) => {
+    const { runId } = params.agentsRun.parse(raw)
+    const lent = lentAgents(host, 'observe')
+    return capabilityOutcome(() => lent.observe(runId))
+  })
+  serve<PageMethods, 'agents.cancel'>(rpc, 'agents.cancel', (raw) => {
+    const { runId, reason } = params.agentsCancel.parse(raw)
+    const lent = lentAgents(host, 'cancel')
+    return capabilityOutcome(() => lent.cancel(runId, reason))
+  })
+  serve<PageMethods, 'agents.outputs'>(rpc, 'agents.outputs', (raw) => {
+    const { runId, cursor } = params.agentsOutputs.parse(raw)
+    const lent = lentAgents(host, 'outputs')
+    return capabilityOutcome(() => lent.outputs(runId, cursor))
   })
 
   const compute = () => {

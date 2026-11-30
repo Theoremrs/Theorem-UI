@@ -1,4 +1,4 @@
-// SOURCING: bun:test over the real SDK passthrough and client.mutate, with window.fetch answered in process by stories/fake-theorem; no Theorem is running
+// SOURCING: bun:test over the real @theoremharness/sdk connections and chat.connectors clients and client.mutate, with window.fetch answered in process by stories/fake-theorem; no Theorem is running
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'bun:test'
 import { installFakeTheorem } from '@/stories/fake-theorem'
 import type { FakeRoutes } from '@/stories/fake-theorem'
@@ -57,6 +57,10 @@ const routes: FakeRoutes = {
   [`POST ${root}/mcp/:id/test`]: record({ ok: true }),
   [`POST ${root}/mcp/:id/connect`]: record({ authorizationUrl: 'https://auth.test/x' }),
   [`GET ${root}/tools`]: record({ groups: [] }),
+  [`POST ${root}/oauth/complete`]: record({ connector: 'mcp:abc' }),
+  'POST /api/chat/v1/connectors/:provider/complete': record({
+    provider: { provider: 'gmail', status: 'connected' },
+  }),
 }
 
 beforeEach(async () => {
@@ -194,4 +198,45 @@ test('no request goes to /mcp on Theorem: the browser speaks only typed routes',
   await connectionsApi.testMcpServer('mcp:abc')
   await connectionsApi.tools()
   expect(seen.every((request) => !/^\/mcp(\/|$)/.test(request.path))).toBe(true)
+})
+
+test('a test answer keeps its latency and tool count as numbers', async () => {
+  restore()
+  restore = installFakeTheorem({
+    ...routes,
+    [`POST ${root}/mcp/:id/test`]: record({
+      ok: true,
+      latencyMs: 42,
+      toolCount: 3,
+    }),
+  })
+  expect(await connectionsApi.testMcpServer('mcp:abc')).toEqual({
+    ok: true,
+    latencyMs: 42,
+    toolCount: 3,
+  })
+})
+
+test("a tool server's sign-in finishes on the Connections route, an account's on its connector", async () => {
+  expect(await connectionsApi.completeSignIn('mcp:abc', 'done-1')).toEqual({
+    connector: 'mcp:abc',
+  })
+  expect(await connectionsApi.completeSignIn('gmail', 'done-2')).toEqual({
+    connector: 'gmail',
+  })
+  expect(seen).toMatchObject([
+    {
+      method: 'POST',
+      path: `${root}/oauth/complete`,
+      body: { completion: 'done-1' },
+      csrf: 'csrf',
+    },
+    {
+      method: 'POST',
+      path: '/api/chat/v1/connectors/gmail/complete',
+      body: { completion: 'done-2' },
+      csrf: 'csrf',
+    },
+  ])
+  for (const request of seen) expect(request.idempotency).toBeTruthy()
 })

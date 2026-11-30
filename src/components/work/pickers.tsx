@@ -1,4 +1,4 @@
-// SOURCING: coss ui Popover and Command (a searchable list in a popover, as the records fields use them) for the quick edits of status, priority, assignee, labels, project and milestone; the edit rules are ./edits
+// SOURCING: coss ui Popover and Command (a searchable list in a popover, as the records fields use them) for the quick edits of status, priority, assignee, labels, project and milestone; the edit rules are ./edits, and an edit to several items goes through Work's bulk route (./queries useBulkUpdateWorkItems) where the source has it
 import { useContext, useState } from 'react'
 import type { ReactNode } from 'react'
 import {
@@ -14,6 +14,7 @@ import { cn } from '@/lib/utils'
 import {
   EDIT_LABEL,
   addsOnToggle,
+  bulkGroups,
   canClear,
   isMultiple,
   optionsFor,
@@ -23,18 +24,32 @@ import {
 import type { EditField, Option } from './edits'
 import { LabelChip, PriorityMark, StatusMark } from './marks'
 import { EditErrorContext } from './notice'
-import { usePatchWorkItem, useWorkFacets } from './queries'
+import {
+  useBulkUpdateWorkItems,
+  usePatchWorkItem,
+  useWorkFacets,
+} from './queries'
 import { useWorkSource } from './source'
 import type { WorkFacets, WorkItem, WorkPriority } from './contract'
 
-/** Applies a choice to one or more items; every item gets its own patch. */
+/**
+ * Applies a choice to one or more items. Several items go through the
+ * source's bulk route, one request per distinct patch, exactly the items
+ * picked; one item, or a source without the route, gets its own patch.
+ */
 export function useQuickEdit(onError?: (error: unknown) => void) {
   const source = useWorkSource()
   const report = useContext(EditErrorContext)
   const patch = usePatchWorkItem(onError ?? report)
+  const bulk = useBulkUpdateWorkItems(onError ?? report)
   return {
     canEdit: !!source.patchItem,
     choose(items: WorkItem[], field: EditField, value: string | null) {
+      if (items.length > 1 && source.updateInBulk) {
+        for (const group of bulkGroups(items, field, value))
+          bulk.mutate({ ids: group.items.map((item) => item.id), patch: group.patch })
+        return
+      }
       const add = value ? addsOnToggle(items, field, value) : true
       for (const item of items) {
         const change = patchFor(field, item, value, add)

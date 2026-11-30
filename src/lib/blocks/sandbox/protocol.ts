@@ -124,6 +124,105 @@ export interface CapabilityInvokeParams {
   invocationKey?: string
 }
 
+/**
+ * The installed agent runtime as a module reaches it (AGENT-01, AGENT-04).
+ * An agent, a conversation, a work item and a run are four identities: none
+ * is derived from another, and opening a conversation creates no agent.
+ */
+export type AgentOperation =
+  | 'assign'
+  | 'observe'
+  | 'cancel'
+  | 'outputs'
+  | 'pause'
+  | 'resume'
+
+/** A configured agent the runtime offers. `id` is what an assignment names. */
+export interface AgentIdentity {
+  kind: 'agent'
+  /** The runtime catalog's id: `theorem`, or `acp:<id>`. */
+  id: string
+  label: string
+  available: boolean
+  unavailableReason?: string
+  /** What can be done with this agent and its runs; one it does not list is not offered. */
+  operations: Array<AgentOperation>
+  /** The agent's own persistent id, where the harness configures one. */
+  agentId?: string
+  /** The configuration it is defined by, and that configuration's revision. */
+  configurationId?: string
+  revision?: string
+  description?: string
+}
+
+export interface ConversationIdentity {
+  kind: 'conversation'
+  threadId: string
+}
+
+export interface WorkItemIdentity {
+  kind: 'work-item'
+  itemId: string
+}
+
+export interface RunIdentity {
+  kind: 'run'
+  runId: string
+}
+
+/** Whether the runtime supports an operation, and if not, why. */
+export interface AgentOperationSupport {
+  operation: AgentOperation
+  supported: boolean
+  reason?: string
+}
+
+/** What `agents.describe` answers: the agents, and what may be done with them. */
+export interface AgentRuntimeDescription {
+  agents: Array<AgentIdentity>
+  operations: Array<AgentOperationSupport>
+}
+
+/** Assigns an agent to a work item: one operation, started only by this call. */
+export interface AgentAssignParams {
+  itemId: string
+  /** An `AgentIdentity.id`. */
+  agentId: string
+  instructions?: string
+  /** Stops the agent already working on the item first; never implied. */
+  replaceRunning?: boolean
+}
+
+export interface AgentAssignment {
+  assignmentId: string
+  agent: string
+  workItem: WorkItemIdentity
+  run?: RunIdentity
+  conversation?: ConversationIdentity
+  /** The run `replaceRunning` stopped. */
+  stoppedRun?: RunIdentity
+}
+
+/** A run as its owner reports it now; observing never starts or stops it. */
+export interface AgentRunObservation {
+  run: RunIdentity
+  status: string
+  terminal: boolean
+  conversation?: ConversationIdentity
+}
+
+/** The results that name a run as their provenance, one page at a time. */
+export interface AgentRunOutputs {
+  outputs: Array<{ resource: unknown; relationType?: string; label?: string }>
+  next?: string
+  /** What the owner said it could not answer: the list is then partial. */
+  limitations?: Array<string>
+}
+
+/** An agent call's outcome. A refusal is a value, so its code crosses the bridge. */
+export type AgentOutcome =
+  { ok: true; value: unknown } | { ok: false; error: CapabilityFailure }
+
 /** Something a frame's code threw and nothing caught, as the frame saw it. */
 export interface FrameError {
   message: string
@@ -217,6 +316,16 @@ export interface PageMethods {
   'capability.query': { params: CapabilityQueryParams; result: CapabilityOutcome }
   /** One of an allowed instance's allowed actions, run by the host. */
   'capability.invoke': { params: CapabilityInvokeParams; result: CapabilityOutcome }
+  /** The agent runtime's agents and the operations it supports for this module. */
+  'agents.describe': { params: Record<string, never>; result: AgentOutcome }
+  /** One assignment, run by the host as the person who granted it. */
+  'agents.assign': { params: AgentAssignParams; result: AgentOutcome }
+  /** A run's state now, read by the host. */
+  'agents.observe': { params: { runId: string }; result: AgentOutcome }
+  /** Asks the run's owner to stop it. */
+  'agents.cancel': { params: { runId: string; reason?: string }; result: AgentOutcome }
+  /** What a run produced, through the reference contract. */
+  'agents.outputs': { params: { runId: string; cursor?: string }; result: AgentOutcome }
   /** A page module publishing one of its declared outputs. */
   'module.output': { params: { name: string; value: unknown }; result: null }
   /** A person used a page module's frame: its next events are theirs. */

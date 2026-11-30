@@ -21,6 +21,7 @@ import {
 import type { DescribeResult, RuleRun } from '@/lib/capabilities/contract'
 import {
   canRetry,
+  describeEffect,
   describeRunStatus,
   describeRunTrigger,
   mayRunInBackground,
@@ -138,6 +139,11 @@ function RunItem({
             {label} <span className="text-xs text-ink-faint">{run.runId}</span>
           </p>
           <p className="text-xs text-ink-muted">{describeRunStatus(run)}</p>
+          {describeEffect(run) && (
+            <p role="note" className="text-xs text-warning-foreground">
+              {describeEffect(run)}
+            </p>
+          )}
           <p className="text-xs text-ink-faint">{runSummary(run)}</p>
         </div>
         <Button

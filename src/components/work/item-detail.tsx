@@ -1,4 +1,5 @@
 // SOURCING: the app's MarkdownDocument (react-markdown) to read a body and a comment, and MarkdownBlocks (Milkdown Crepe, as the notes use it) to write the body; date-fns and ./date-picker for the due date; ./pickers for every property edit. The timeline is hand-rolled: an item's history as the tracker records it (created, comment, status, review, check) has no upstream component
+import { textAfterSave } from '@/lib/forms/submission'
 import { format, parseISO } from 'date-fns'
 import { Suspense, lazy, useContext, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
@@ -9,6 +10,7 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Textarea } from '@/components/ui/textarea'
 import { describeError, hasStatus } from '@/lib/theorem/client'
+import { AgentRow } from './agent-row'
 import { DatePicker } from './date-picker'
 import { PRIORITY_LABEL } from './grouping'
 import {
@@ -34,6 +36,9 @@ import {
 import { useWorkSource } from './source'
 import { describeEvent } from './timeline'
 import type { TimelineEvent, TimelineEventType, WorkItem } from './contract'
+import { ResourceChip } from '@/components/resources/resource-chip'
+import { ProducedPanel } from '@/components/resources/references-panel'
+import { fromWireLocation } from '@/lib/resources/backend-http'
 
 // Crepe is large and only wanted once someone edits a description.
 const MarkdownBlocks = lazy(() =>
@@ -120,6 +125,7 @@ function Properties({
   onOpen?: (itemId: string) => void
 }) {
   const pr = item.pullRequest
+  const source = useWorkSource()
   return (
     <dl className="flex flex-col gap-0.5">
       <Row label="Status">
@@ -215,23 +221,66 @@ function Properties({
           dim(item.source.provider === 'local' ? 'Local item' : item.key)
         )}
       </Row>
-      {item.threadId && (
-        <Row label="Conversation">
-          <ThreadLink
-            threadId={item.threadId}
-            className="inline-flex min-w-0 items-center gap-1 rounded-md px-1.5 py-1 text-sm text-link hover:bg-hover"
-          >
-            <Icon.Conversation className="size-3.5 shrink-0" />
-            <span className="truncate">Open</span>
-          </ThreadLink>
+      {item.runId || source.assignAgent ? (
+        <Row label="Agent">
+          <AgentRow item={item} />
+        </Row>
+      ) : (
+        item.threadId && (
+          <Row label="Conversation">
+            <ThreadLink
+              threadId={item.threadId}
+              className="inline-flex min-w-0 items-center gap-1 rounded-md px-1.5 py-1 text-sm text-link hover:bg-hover"
+            >
+              <Icon.Conversation className="size-3.5 shrink-0" />
+              <span className="truncate">Open</span>
+            </ThreadLink>
+          </Row>
+        )
+      )}
+      {item.origin && (
+        // Where it was made from, asked of its owner now: a source since
+        // deleted or hidden says so rather than showing what it was.
+        <Row label="Made from">
+          <ResourceChip resourceRef={fromWireLocation(item.origin.source)} />
         </Row>
       )}
+      <ProducedRow item={item} />
       <Row label="Created">
         <span className="px-1.5 text-sm text-ink-muted">
           {format(parseISO(item.createdAt), 'MMM d, yyyy')}
         </span>
       </Row>
     </dl>
+  )
+}
+
+/** What this item's work produced, read only when asked (ART-02). */
+function ProducedRow({ item }: { item: WorkItem }) {
+  const [shown, setShown] = useState(false)
+  return (
+    <>
+      <Row label="Produced">
+        <Button
+          size="xs"
+          variant="ghost"
+          aria-expanded={shown}
+          onClick={() => setShown((open) => !open)}
+        >
+          {shown ? 'Hide results' : 'Show results'}
+        </Button>
+      </Row>
+      {shown && (
+        <div className="max-h-60 overflow-y-auto ps-22">
+          <ProducedPanel
+            target={{
+              resource: { kind: 'work-item', itemId: item.id },
+              revision: { mode: 'live' },
+            }}
+          />
+        </div>
+      )}
+    </>
   )
 }
 
@@ -275,7 +324,16 @@ function Title({ item }: { item: WorkItem }) {
     draftRef.current = undefined
     setDraft(undefined)
     if (next && next !== item.title)
-      patch.mutate({ id: item.id, patch: { title: next } }, { onError: report })
+      patch.mutate(
+        { id: item.id, patch: { title: next } },
+        {
+          // A refused or conflicting save keeps what was typed (DATA-04).
+          onError: (error) => {
+            report(error)
+            if (draftRef.current === undefined) edit(next)
+          },
+        },
+      )
   }
   return (
     <Textarea
@@ -322,15 +380,24 @@ function Body({ item }: { item: WorkItem }) {
         <div className="flex gap-2">
           <Button
             size="sm"
+            disabled={patch.isPending}
+            aria-busy={patch.isPending}
             onClick={() => {
+              const submitted = draft
+              // The draft stays open until the owner answers: a refusal or a
+              // conflict keeps it, and a success clears it only if nothing was
+              // typed while it was saving (DATA-04, UX-02).
               patch.mutate(
-                { id: item.id, patch: { bodyMarkdown: draft } },
-                { onError: report },
+                { id: item.id, patch: { bodyMarkdown: submitted } },
+                {
+                  onSuccess: () =>
+                    setDraft((held) => textAfterSave(held, submitted)),
+                  onError: report,
+                },
               )
-              setDraft(undefined)
             }}
           >
-            Save
+            {patch.isPending ? 'Saving…' : 'Save'}
           </Button>
           <Button size="sm" variant="ghost" onClick={() => setDraft(undefined)}>
             Cancel

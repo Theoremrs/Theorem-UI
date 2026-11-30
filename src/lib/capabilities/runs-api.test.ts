@@ -1,8 +1,10 @@
 // SOURCING: bun:test over the typed client's slice-2 calls, with window.fetch stood in for a Theorem
-// that serves the run and module routes the plan pins (the same harness shape as api.test.ts). What
-// is proven here is the client's own rules: reads carry no CSRF, writes carry it, a manual run names
-// its Idempotency-Key once and reuses it after a stale session, and a slice-2 refusal code reaches
-// the line the UI shows.
+// that serves the run, rule-limit and module routes the plan pins (the same harness shape as
+// api.test.ts). The runs and limits go through @theoremharness/sdk capabilities.rules. What is
+// proven here is the client's own rules: reads carry no CSRF, writes carry it, a manual run names
+// its Idempotency-Key once and reuses it after a stale session, a retry sends no body (the route
+// reads none), the limits are the served numbers, and a slice-2 refusal code reaches the line the
+// UI shows.
 import {
   afterAll,
   afterEach,
@@ -15,6 +17,7 @@ import {
   CAPABILITIES,
   listRuns,
   readModule,
+  readRuleLimits,
   readRun,
   registerModule,
   retryRun,
@@ -115,6 +118,13 @@ beforeEach(() => {
         return json(moduleRecord)
       return problem(404, ruleCodes.MODULE_NOT_FOUND, 'no such module')
     }
+    if (rest[0] === 'rules' && rest[1] === 'limits')
+      return json({
+        maxAttempts: 7,
+        maxChainDepth: 4,
+        scheduleMinIntervalMinutes: 10,
+        firstBackoffMs: 2000,
+      })
     const instanceId = decodeURIComponent(rest[1] ?? '')
     if (rest[2] === 'runs' && rest.length === 3)
       return json({ runs: [run()], nextCursor: 'c2' })
@@ -199,7 +209,7 @@ test('a manual run sends an empty body and names its key once, even across a sta
   expect(fresh.trigger.invocationKey).not.toBe('')
 })
 
-test('a retry is a write with an empty body; a run that cannot be retried says so', async () => {
+test('a retry is a write with no body; a run that cannot be retried says so', async () => {
   const again = await retryRun('tracker/main', 'caprun:3')
   expect(again.runId).toBe('caprun:3')
   const [post] = calls
@@ -208,7 +218,9 @@ test('a retry is a write with an empty body; a run that cannot be retried says s
     `${CAPABILITIES}/instances/tracker%2Fmain/runs/caprun%3A3/retry`,
   )
   expect(post?.headers.get('X-CSRF-Token')).toBe('csrf')
-  expect(JSON.parse(post?.body ?? 'null')).toEqual({})
+  expect(post?.headers.get('Idempotency-Key')).toBeTruthy()
+  // retry_run reads the path and headers only.
+  expect(post?.body ?? '').toBe('')
 
   const refused = await retryRun('tracker/main', 'caprun:ok').catch(
     (error: unknown) => error,
@@ -251,4 +263,17 @@ test('slice-1 codes still read as before through the slice-2 message', () => {
   expect(ruleRefusalMessage(loop, 'Run now')).toBe(
     'Skipped: this rule is already part of the chain that started it, or the chain is too deep.',
   )
+})
+
+test('the rule limits are a read of what the server enforces, with no CSRF', async () => {
+  expect(await readRuleLimits()).toEqual({
+    maxAttempts: 7,
+    maxChainDepth: 4,
+    scheduleMinIntervalMinutes: 10,
+    firstBackoffMs: 2000,
+  })
+  const [call] = calls
+  expect(call?.method).toBe('GET')
+  expect(call?.path).toBe(`${CAPABILITIES}/rules/limits`)
+  expect(call?.headers.get('X-CSRF-Token')).toBeNull()
 })

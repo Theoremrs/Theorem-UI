@@ -21,10 +21,12 @@ import {
   queryView,
   readReceipt,
   readRecordAnywhere,
+  readRuleLimits,
   repin,
   saveTemplate,
 } from '@/lib/capabilities/api'
 import type { InvokeInput, RecordScanResume } from '@/lib/capabilities/api'
+import type { LimitsReading } from '@/lib/capabilities/rules'
 import {
   QUERY_LIMIT_DEFAULT,
   QUERY_LIMIT_MAX,
@@ -75,6 +77,24 @@ export const capabilityKeys = {
     [...capabilityKeys.instance(instanceId), 'history'] as const,
   /** Slice 2: the library's templates belong to no one instance. */
   templates: () => [...capabilityKeys.all, 'library', 'templates'] as const,
+  /** The rule worker's limits are the server's, the same for every instance. */
+  ruleLimits: () => [...capabilityKeys.all, 'rules', 'limits'] as const,
+}
+
+/**
+ * The rule limits the server serves, as being read, unreadable or served.
+ * No number stands in for them while they are not known.
+ */
+export function useRuleLimits(): LimitsReading {
+  const read = useQuery({
+    queryKey: capabilityKeys.ruleLimits(),
+    queryFn: readRuleLimits,
+    staleTime: 5 * 60_000,
+    retry,
+  })
+  if (read.data) return { state: 'served', limits: read.data }
+  if (read.isError) return { state: 'failed' }
+  return { state: 'loading' }
 }
 
 /** What this caller may see, listed once for a picker or a page's settings help. */

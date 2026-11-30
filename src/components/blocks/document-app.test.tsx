@@ -24,6 +24,9 @@ import {
   render,
   waitFor,
 } from '../../../test/blocks/render'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { installBackend } from '@/lib/resources/backend'
+import type { Dependency } from '@/lib/dependencies/dependency'
 import { DocumentAppView } from './document-app'
 
 const originalHosted = hosted.hostedAppDocument
@@ -77,6 +80,61 @@ test('the App view exposes the actual failed save and retry recovers the same do
   await act(() => app.saveSource('<p>Changed</p>', snapshot.revision))
   await waitFor(() => !container.querySelector('[role="alert"]'))
   expect(revision(container)).toBe('2')
+})
+
+test("a stopped App lists its owner's dependencies beside the session this client declares, the owner's winning", async () => {
+  const asked: unknown[] = []
+  const owner = (entries: Dependency[]) =>
+    installBackend({
+      preview: async (ref) => {
+        asked.push(ref.resource)
+        return {
+          state: 'ready',
+          preview: { title: 'App', typeLabel: 'App', dependencies: entries },
+        }
+      },
+    })
+  const store = await appDocumentFixture()
+  const app = new AppDocument('app-document', store.api, store.change)
+  let uninstall = owner([
+    { id: 'github', label: 'GitHub', status: 'partial', detail: 'Token expired' },
+  ])
+  try {
+    const first = await render(
+      <QueryClientProvider client={new QueryClient()}>
+        <DocumentAppView app={app} />
+      </QueryClientProvider>,
+    )
+    await waitFor(() =>
+      first.container.querySelector('[aria-label="GitHub: Partly available"]'),
+    )
+    expect(
+      first.container.querySelector('[aria-label="App session: Unavailable"]'),
+    ).toBeTruthy()
+    expect(asked).toEqual([
+      { kind: 'graph-object', objectId: 'app-document', objectType: 'theorem.app' },
+    ])
+    await cleanup()
+    uninstall()
+    // An owner that reports the session itself is the one shown (read
+    // afresh: a second cache, as the owner's list is kept per resource).
+    uninstall = owner([
+      { id: 'live-session', label: 'Hosted session', status: 'available' },
+    ])
+    const second = await render(
+      <QueryClientProvider client={new QueryClient()}>
+        <DocumentAppView app={app} />
+      </QueryClientProvider>,
+    )
+    await waitFor(() =>
+      second.container.querySelector('[aria-label="Hosted session: Available"]'),
+    )
+    expect(
+      second.container.querySelector('[aria-label="App session: Unavailable"]'),
+    ).toBeNull()
+  } finally {
+    uninstall()
+  }
 })
 
 test('replacing App source unmounts its old sandbox before granting new capabilities', async () => {

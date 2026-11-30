@@ -159,3 +159,45 @@ describe('a view', () => {
 
 // Facets stay referenced so the fake source documents what a real one answers.
 void FACETS
+
+describe('a saved view the tracker cannot fully run (DATA-02)', () => {
+  test('a filter it cannot apply blocks the view: nothing is asked, and the definition is named', async () => {
+    const { source: fake, asked } = source({
+      listViews: async () => [
+        view('goal', 'Sprint goal', {
+          filter: {
+            op: 'and',
+            conditions: [
+              { field: 'sprintGoal' as never, operator: 'is', value: 'x' },
+            ],
+          },
+        }),
+      ],
+    })
+    await render(
+      <WorkSourceProvider source={fake}>
+        <WorkItemsScreen viewId="goal" showSync={false} />
+      </WorkSourceProvider>,
+    )
+    await waitFor(() => text().includes('This view is not run'))
+    expect(text()).toContain('sprintGoal is')
+    expect(asked).toHaveLength(0)
+    expect(text()).not.toContain('Crash on save')
+  })
+
+  test('a layout it cannot draw is shown as a list and says so', async () => {
+    const { source: fake, asked } = source({
+      listViews: async () => [
+        view('cal', 'Calendar', { layout: 'calendar' as never }),
+      ],
+    })
+    await render(
+      <WorkSourceProvider source={fake}>
+        <WorkItemsScreen viewId="cal" showSync={false} />
+      </WorkSourceProvider>,
+    )
+    await waitFor(() => text().includes('Layout calendar is not available here'))
+    // The list is what is drawn: it asked the source for the view's items.
+    await waitFor(() => asked.length > 0)
+  })
+})

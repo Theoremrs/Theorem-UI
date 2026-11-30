@@ -25,9 +25,11 @@ import {
   render,
   waitFor,
 } from '../../../test/blocks/render'
+import { useStartedLive } from '@/lib/artifacts/live'
 import { useArtifactView } from './artifact-view'
 
 afterEach(async () => {
+  useStartedLive.setState({ ids: new Set() })
   await cleanup()
   useArtifactView.getState().reset()
 })
@@ -138,6 +140,9 @@ test('an older answer opens the existing latest App without creating another mut
     const previous = container.querySelector<HTMLDialogElement>(
       '[data-slot="inline-artifact"][data-part-id="app-part-1"]',
     )!
+    // A retained answer starts nothing on its own (ART-01): the person runs
+    // the latest App, and from then on it is the one live runtime.
+    await click(await waitFor(() => buttonNamed(current, 'Run App'), 10_000))
     const liveFrame = await waitFor(() => current.querySelector('iframe'), 10_000)
     const pinnedFrame = await waitFor(() => previous.querySelector('iframe'), 10_000)
     const liveControls = () =>

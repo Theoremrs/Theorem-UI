@@ -19,6 +19,7 @@ import type { BridgeHost, StateCollections } from '@/lib/blocks/bridge'
 import { followTheme, hostedAppDocument } from '@/lib/blocks/hosted-app'
 import type { Rpc } from '@/lib/blocks/sandbox/protocol'
 import { workspaceState } from '@/lib/blocks/state'
+import { moduleAgents } from '@/lib/modules/agent-host'
 import { moduleCapabilities } from '@/lib/modules/capability-host'
 import type { RequestedCapabilities } from '@/lib/modules/contract'
 import {
@@ -40,6 +41,7 @@ import {
 } from '@/lib/modules/sandbox'
 import { useModuleFiles, useVaultClient } from '@/lib/modules/store'
 import { AskAboutModule } from './module-agent'
+import { useRunningModuleFiles } from './running-release'
 import { WithFallback } from './module-fallback'
 import { useModuleActions, usePageRuntime } from './page-runtime'
 import type { ModuleFiles } from '@/lib/modules/store'
@@ -170,7 +172,15 @@ export function VaultModule({
   entry: string
   view: ModuleViewProps
 }) {
-  const files = useModuleFiles(client, folder, entry)
+  const vaultFiles = useModuleFiles(client, folder, entry)
+  // The active release runs, which after a rollback is not the vault's latest.
+  const running = useRunningModuleFiles(
+    definition.id,
+    folder,
+    entry,
+    vaultFiles.data,
+  )
+  const files = { error: vaultFiles.error, data: running }
   const key = grantKey(client.workspace.id, definition.id)
   const digest = files.data?.digest
   const grant = useModuleGrants((s) => grantFor(s.grants, key, digest))
@@ -397,6 +407,13 @@ function ModuleFrameBody({
           void queryClient.invalidateQueries({
             queryKey: capabilityKeys.instance(instanceId),
           }),
+      }),
+      // Only the agent operations and agents granted (AGENT-04).
+      ...(lent.agents && {
+        agents: moduleAgents({
+          operations: lent.agents.operations,
+          agents: lent.agents.agents,
+        }),
       }),
       onError: (error) => failed.current?.(error.message),
     }

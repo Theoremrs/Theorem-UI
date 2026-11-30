@@ -7,6 +7,12 @@
 //
 // Excerpts can open in the dock's panel. A live artifact always belongs to
 // its answer; expanding it does not open a second runtime in the dock.
+import {
+  LiveStartContext,
+  liveStartFor,
+  markLiveStarted,
+  useStartedLive,
+} from '@/lib/artifacts/live'
 import { appearancePair } from '@/lib/appearance-policy'
 import { useAuiState } from '@assistant-ui/react'
 import { useCallback, useContext, useEffect, useRef } from 'react'
@@ -34,6 +40,13 @@ export function ArtifactMessage({ artifact }: { artifact: TheoremArtifact }) {
   const artifacts = useThreadArtifacts()
   const inline = useContext(ArtifactPlacement) === 'inline'
   const liveInline = isLive(artifact, 'interactive')
+  // A live App starts with the turn that produces it, or when the person
+  // starts it; reopening a retained answer never starts it (ART-01).
+  const producing = useAuiState((s) => s.message.status?.type === 'running')
+  const started = useStartedLive((s) => s.ids.has(artifact.partId))
+  useEffect(() => {
+    if (producing && liveInline) markLiveStarted(artifact.partId, true)
+  }, [producing, liveInline, artifact.partId])
   const { open } = useArtifactView.getState()
   const openMode = useOpenMode()
   const selected = useArtifactView(
@@ -97,7 +110,9 @@ export function ArtifactMessage({ artifact }: { artifact: TheoremArtifact }) {
           open(artifact.artifactId)
           if (inline) void openMode('chat')
         }}>
-          <ArtifactView artifact={artifact} distance="interactive" latest={latest} />
+          <LiveStartContext value={liveStartFor(artifact.partId, producing, started)}>
+            <ArtifactView artifact={artifact} distance="interactive" latest={latest} />
+          </LiveStartContext>
         </OpenLatestContext>
       </InlineArtifact>
     )

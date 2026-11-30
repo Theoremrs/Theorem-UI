@@ -49,6 +49,8 @@ import {
 } from './queries'
 import { ViewEditor, ViewHistory } from './view-editor'
 import { ViewRenderer } from './view-renderer'
+import { ViewBlockedNotice } from '@/components/views/saved-view-notice'
+import { compileIndexBindings } from '@/lib/resources/saved-view'
 import type { ViewActions } from './view-renderer'
 
 const ORIGIN_TEXT: Record<ViewOrigin, string> = {
@@ -429,6 +431,21 @@ export function ViewColumn() {
       </Button>
     </div>
   )
+
+  // DATA-02: a revision holding a filter or binding the Index cannot run here
+  // is not run; its stored bindings stay as they are.
+  const compiled = compileIndexBindings(revision.bindings)
+  if (!compiled.ok)
+    return (
+      <div className="h-full overflow-y-auto">
+        <div className="mx-auto flex w-full max-w-4xl flex-col px-6 py-6">
+          {header}
+          {notices}
+          {newerNotice}
+          <ViewBlockedNotice unsupported={compiled.unsupported} />
+        </div>
+      </div>
+    )
 
   // A record table or page fills the view and scrolls inside itself, under
   // the view's own header and notices.

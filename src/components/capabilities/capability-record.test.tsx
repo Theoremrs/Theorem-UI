@@ -492,6 +492,23 @@ test('editing a field saves through the update action that declares it, at its r
   await waitFor(() => !container.textContent.includes('unsaved'))
 })
 
+test('a save refused as stale keeps the edit unsaved (DATA-04)', async () => {
+  invokeRefusal = { status: 409, code: codes.REVISION_CONFLICT }
+  const { container } = await showRecord()
+  await waitFor(() => container.textContent.includes('Write the plan'))
+  await act(async () => editMark(container, 'Title')?.click())
+  const field = await waitFor(() => input(container, 'Title'))
+  type(field, 'Write the plan v2')
+  pressEnter(field)
+  await waitFor(() => container.textContent.includes('unsaved'))
+  await act(async () => button(container, 'Save Title')?.click())
+  await waitFor(() => invoked()[0])
+  await waitFor(() => container.querySelector('[role="alert"]'))
+  // The executor answered with a conflict: the edit is still there to keep.
+  expect(container.textContent).toContain('unsaved')
+  expect(button(container, 'Save Title')).toBeTruthy()
+})
+
 test('a change no declared action writes is refused here, and says what the actions do write', async () => {
   const { container } = await showRecord()
   await waitFor(() => container.textContent.includes('Write the plan'))

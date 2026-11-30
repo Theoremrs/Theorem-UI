@@ -5,6 +5,15 @@ import type { WorkDraft } from './draft'
 import { EMPTY_FILTER } from './contract'
 import type { WorkFilter, WorkView } from './contract'
 import { useWorkViews } from './queries'
+import {
+  compileWork,
+  fromWorkView,
+  presentView,
+} from '@/lib/resources/saved-view'
+import type { ViewCondition } from '@/lib/resources/saved-view'
+
+/** The layouts the tracker draws; another stored layout is shown as a list, and says so. */
+export const WORK_LAYOUTS = ['list', 'board'] as const
 
 /** What a list shows when it is placed with no saved view behind it. */
 const ADHOC: WorkView = {
@@ -39,16 +48,32 @@ export function useViewState(viewId: string | undefined, extra?: WorkFilter) {
     () => (base ? withDraft(base, change) : undefined),
     [base, change],
   )
+  // DATA-02: the shared saved-view contract decides whether the definition can
+  // run here and which layout is drawn. A filter, sort or group the tracker
+  // cannot apply blocks the query rather than widening it.
+  const presented = useMemo(
+    () =>
+      view ? presentView(fromWorkView(view), compileWork, WORK_LAYOUTS) : undefined,
+    [view],
+  )
+  const blocked: ViewCondition[] | undefined =
+    presented && !presented.run.ok ? presented.run.unsupported : undefined
   const query = useMemo(
-    () => (view ? queryOf(view, extra) : undefined),
-    [view, extra],
+    () => (view && !blocked ? queryOf(view, extra) : undefined),
+    [view, extra, blocked],
   )
   return {
     /** The view as saved; absent for a blank one or while views load. */
     saved,
     /** The view with unsaved changes applied. */
     view,
+    /** Absent while the view is blocked: nothing is asked of the source. */
     query,
+    /** The conditions that keep the view from running here, when any do. */
+    blocked,
+    /** The layout drawn, and why when it is not the stored one. */
+    layout: (presented?.layout ?? 'list') as (typeof WORK_LAYOUTS)[number],
+    layoutNotice: presented?.announcement,
     dirty: base && viewId ? isDirty(base, change) : false,
     /** Views are still loading, or the id names none. */
     loading: !!viewId && views.isPending,

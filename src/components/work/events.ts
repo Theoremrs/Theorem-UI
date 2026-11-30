@@ -2,8 +2,10 @@
 import { useQueryClient } from '@tanstack/react-query'
 import type { QueryClient } from '@tanstack/react-query'
 import { useEffect } from 'react'
+import { bootstrap } from '@/lib/theorem/client'
+import { holdViewer } from '@/lib/views/viewer'
 import { applyWorkEvent } from './cache'
-import { useWorkSource } from './source'
+import { theoremWorkSource, useWorkSource } from './source'
 import type { WorkSource } from './source'
 
 type Shared = { users: number; stop: () => void }
@@ -43,4 +45,11 @@ export function useWorkEvents() {
   const client = useQueryClient()
   const source = useWorkSource()
   useEffect(() => holdWorkEvents(client, source), [client, source])
+  // Theorem's own tracker scopes its keys to the signed-in tenant and
+  // principal; another source supplies its own `id` scope.
+  const theorem = source === theoremWorkSource
+  useEffect(
+    () => (theorem ? holdViewer(client, () => bootstrap(true)) : undefined),
+    [client, theorem],
+  )
 }

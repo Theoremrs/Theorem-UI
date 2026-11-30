@@ -25,6 +25,7 @@ import {
   render,
   waitFor,
 } from '../../../test/blocks/render'
+import { useStartedLive } from '@/lib/artifacts/live'
 import { useArtifactView } from './artifact-view'
 
 const originalHosted = hosted.hostedAppDocument
@@ -101,6 +102,7 @@ async function renderRouted(props: Parameters<typeof Harness>[0]) {
 afterEach(async () => {
   await cleanup()
   useArtifactView.getState().reset()
+  useStartedLive.setState({ ids: new Set() })
   useShell.setState({
     projectId: undefined,
     sideDrawer: undefined,
@@ -121,9 +123,9 @@ test('a live App runs once inside its answer and never opens a workspace of its 
     (html) => originalHosted(html, esbuild),
   )
   try {
-    const { container } = await render(<Harness />)
-    // The answer holds the live runtime directly: no card, no activation
-    // step, and nothing opens in the dock beside it.
+    const { container } = await render(<Harness running />)
+    // The answer whose turn is producing it holds the live runtime directly:
+    // no card, no activation step, and nothing opens in the dock beside it.
     const answer = await waitFor(() =>
       container.querySelector<HTMLElement>(
         '[data-slot="inline-artifact"][data-current="true"]',
@@ -136,6 +138,42 @@ test('a live App runs once inside its answer and never opens a workspace of its 
     expect(useArtifactView.getState().openId).toBeUndefined()
     await click(buttonNamed(answer, 'Stop App')!)
     expect(answer.querySelector('iframe')).toBeNull()
+  } finally {
+    compile.mockRestore()
+    fetch.mockRestore()
+    window.location.href = originalUrl
+  }
+}, 20_000)
+
+test('reopening a retained answer shows the App session as a dependency and starts nothing until Run App (ART-01)', async () => {
+  const originalUrl = window.location.href
+  window.location.href = 'https://theorem.test/'
+  const store = await appDocumentFixture()
+  const fetch = spyOn(window, 'fetch').mockImplementation(
+    Object.assign(async () => Response.json(store.saved()), {
+      preconnect: window.fetch.preconnect,
+    }),
+  )
+  const compile = spyOn(hosted, 'hostedAppDocument').mockImplementation(
+    (html) => originalHosted(html, esbuild),
+  )
+  try {
+    const { container } = await render(<Harness />)
+    const answer = await waitFor(() =>
+      container.querySelector<HTMLElement>(
+        '[data-slot="inline-artifact"][data-current="true"]',
+      ),
+    )
+    const run = await waitFor(() => buttonNamed(answer, 'Run App'), 10_000)
+    expect(answer.querySelector('iframe')).toBeNull()
+    expect(
+      answer.querySelector('[aria-label="App session: Unavailable"]'),
+    ).toBeTruthy()
+    expect(answer.textContent).toContain('opening this never does')
+    await click(run)
+    await waitFor(() => answer.querySelector('iframe'), 10_000)
+    // Started by the person, it stays started for this page session.
+    expect(useStartedLive.getState().ids.size).toBe(1)
   } finally {
     compile.mockRestore()
     fetch.mockRestore()
@@ -252,10 +290,10 @@ test('replacing the App in the answer with another saved App replaces the live r
   )
   try {
     const { container, rerender } = await render(
-      <Harness documentId="inline-app-original" />,
+      <Harness documentId="inline-app-original" running />,
     )
     const first = await waitFor(() => container.querySelector('iframe'), 10_000)
-    await rerender(<Harness documentId="inline-app-replacement" />)
+    await rerender(<Harness documentId="inline-app-replacement" running />)
     // The new saved App starts its own runtime; the previous document's
     // frame is gone, not carried over to another identity.
     const second = await waitFor(() => {

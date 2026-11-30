@@ -18,10 +18,15 @@ import type {
   WorkSettings,
 } from './contract'
 import type { WorkSignal } from './source'
+import { viewerKey } from '@/lib/views/viewer'
 
-/** Query keys, `['theorem', 'work', <source>, ...]`; one source never reads another's rows. */
-export function workKeys(sourceId: string) {
-  const root = ['theorem', 'work', sourceId] as const
+/**
+ * Query keys, `['theorem', 'work', <viewer>, <source>, ...]`: one viewer (a
+ * tenant's principal) never reads another's cached rows, and one source never
+ * reads another's (DATA-03).
+ */
+export function workKeys(sourceId: string, viewer: string = viewerKey()) {
+  const root = ['theorem', 'work', viewer, sourceId] as const
   return {
     root,
     items: [...root, 'items'] as const,
@@ -133,7 +138,7 @@ export function writeItem(
 ) {
   for (const [key, data] of listQueries(client, keys)) {
     if (!data) continue
-    const query = key[4] as WorkQuery | undefined
+    const query = key[keys.items.length] as WorkQuery | undefined
     const pages = data.pages.map((page, at) => {
       const index = page.items.findIndex((i) => i.id === item.id)
       if (index < 0) return page
@@ -241,7 +246,7 @@ export function writeEntry(
 ) {
   for (const [key, data] of inboxQueries(client, keys)) {
     if (!data) continue
-    const state = key[4] as InboxState
+    const state = key[keys.inbox.length] as InboxState
     const fits = inboxStateIncludes(state, entry)
     const held = data.pages.some((p) => p.entries.some((e) => e.id === entry.id))
     const pages = data.pages.map((page, at) => {

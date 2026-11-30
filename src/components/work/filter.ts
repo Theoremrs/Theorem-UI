@@ -45,8 +45,17 @@ export const FIELDS: ReadonlyArray<FieldSpec> = [
   { field: 'text', label: 'Text', kind: 'text' },
 ]
 
-export const fieldSpec = (field: WorkField) =>
-  FIELDS.find((f) => f.field === field)!
+/**
+ * A field's spec. A field a newer definition names that this build does not
+ * know is shown by its own name, so the chip says what the view holds (the
+ * view itself is blocked by the saved-view contract, never widened).
+ */
+export const fieldSpec = (field: WorkField): FieldSpec =>
+  FIELDS.find((f) => f.field === field) ?? {
+    field,
+    label: String(field),
+    kind: 'text',
+  }
 
 /** Fields whose absence is a value of its own ("no assignee"). */
 const CAN_BE_EMPTY: ReadonlySet<WorkField> = new Set([

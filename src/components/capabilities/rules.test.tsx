@@ -1,6 +1,7 @@
 // SOURCING: bun:test over the rule editor, reached as a person reaches it: the table module's
 // Rules button, over slice2-harness's stand-in for /api/capabilities/v1. What is asserted is what
-// the dialog shows and the one PatchOp each control sends; no backend is reached.
+// the dialog shows and the one PatchOp each control sends, and that the rule limits it states are
+// the ones served; no backend is reached.
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { cleanup, waitFor } from '../../../test/workspace'
 import { ruleCodes } from '@/lib/capabilities/contract'
@@ -130,10 +131,43 @@ test('a schedule faster than every five minutes is not sent, and the dialog says
   fill(input('Every (minutes)'), '4')
   fill(select('Source of title'), 'literal')
   fill(input('Value of title'), 'x')
-  expect(screen().textContent).toContain(
-    'A schedule runs at most every 5 minutes.',
+  await waitFor(() =>
+    screen().textContent.includes('A schedule runs at most every 5 minutes.'),
   )
   expect(button(screen(), 'Save rule')?.disabled).toBe(true)
+})
+
+test('the schedule minimum is the served one, and without it the server alone decides', async () => {
+  server.limits = { ...server.limits, scheduleMinIntervalMinutes: 15 }
+  await openRules()
+  await press(button(screen(), 'Add rule'))
+  fill(input('Rule key'), 'often')
+  fill(input('Rule name'), 'Often')
+  fill(select('Starts'), 'schedule')
+  fill(input('Every (minutes)'), '10')
+  fill(select('Source of title'), 'literal')
+  fill(input('Value of title'), 'x')
+  await waitFor(() =>
+    screen().textContent.includes('A schedule runs at most every 15 minutes.'),
+  )
+  cleanup()
+
+  server.refuse.set('/rules/limits', {
+    status: 404,
+    code: 'not_found',
+    detail: 'no such route',
+  })
+  await openRules()
+  await press(button(screen(), 'Add rule'))
+  fill(input('Rule key'), 'often')
+  fill(input('Rule name'), 'Often')
+  fill(select('Starts'), 'schedule')
+  fill(input('Every (minutes)'), '4')
+  fill(select('Source of title'), 'literal')
+  fill(input('Value of title'), 'x')
+  await waitFor(() => sentTo('/rules/limits').length >= 2)
+  expect(screen().textContent).not.toContain('A schedule runs at most every')
+  expect(button(screen(), 'Save rule')?.disabled).toBe(false)
 })
 
 test('an event rule reads the triggering record and a transition names the lifecycle states', async () => {
@@ -349,4 +383,110 @@ test('a schedule rule saved unchanged keeps its start time, in any time zone', a
     // Deleting TZ would leave the machine's own zone, not bun test's UTC.
     Bun.env.TZ = zone ?? 'Etc/UTC'
   }
+})
+
+test('a rule in detail shows its trigger, scope, run-as, target, inputs, definition, budget and enablement (AUTO-02)', async () => {
+  await openRules()
+  await press(named('Details of Nightly review'))
+  const detail = named('Nightly review in detail')
+  const text = detail?.textContent ?? ''
+  expect(text).toContain('Every 1440 minutes')
+  expect(text).toContain('This capability instance')
+  expect(text).toContain('user:travis')
+  expect(text).toContain('Add task: creates a Tasks record')
+  expect(text).toContain('title = Review the day')
+  expect(text).toContain(server.described.definitionId)
+  await waitFor(() =>
+    (named('Nightly review in detail')?.textContent ?? '').includes(
+      'Up to 5 attempts a run',
+    ),
+  )
+  const budget = named('Nightly review in detail')?.textContent ?? ''
+  expect(budget).toContain('depth 3')
+  expect(budget).toContain('a missed slot is not made up')
+  expect(text).toContain('On since')
+  // Interval from an anchor: never cron, a calendar, or catch-up.
+  expect(text).not.toMatch(/cron|catch up|backfill/i)
+})
+
+test('the budget states the limits the server serves, not a copy of them', async () => {
+  server.limits = {
+    ...server.limits,
+    maxAttempts: 8,
+    maxChainDepth: 2,
+  }
+  await openRules()
+  await press(named('Details of Nightly review'))
+  await waitFor(() =>
+    (named('Nightly review in detail')?.textContent ?? '').includes(
+      'Up to 8 attempts a run, a chain of rules stops at depth 2',
+    ),
+  )
+  expect(sentTo('/rules/limits').map((call) => call.method)).toContain('GET')
+})
+
+test('limits that cannot be read are said to be unknown, and no number is shown for them', async () => {
+  server.refuse.set('/rules/limits', {
+    status: 404,
+    code: 'not_found',
+    detail: 'no such route',
+  })
+  await openRules()
+  await press(named('Details of Nightly review'))
+  await waitFor(() =>
+    (named('Nightly review in detail')?.textContent ?? '').includes(
+      'The attempt and chain limits Theorem applies could not be read',
+    ),
+  )
+  const text = named('Nightly review in detail')?.textContent ?? ''
+  expect(text).not.toMatch(/attempts a run|stops at depth/)
+  // The rule's own interval is still its own.
+  expect(text).toContain(
+    'at most one run every 1440 minutes; a missed slot is not made up',
+  )
+})
+
+test('a module the library does not have is an unavailable dependency, never a working one (AUTO-03)', async () => {
+  const described = withRules()
+  described.definition = {
+    ...described.definition,
+    actions: described.definition.actions.map((action) =>
+      action.key === 'add'
+        ? {
+            ...action,
+            implementation: {
+              moduleId: 'capmod:gone',
+              export: 'effects',
+              writes: ['title'],
+            },
+          }
+        : action,
+    ),
+  }
+  server.refuse.set('/library/modules/capmod%3Agone', {
+    status: 404,
+    code: ruleCodes.MODULE_NOT_FOUND,
+    detail: 'no module',
+  })
+  await openRules(described)
+  await press(named('Details of Nightly review'))
+  await waitFor(() =>
+    (named('Nightly review in detail')?.textContent ?? '').includes(
+      'not in the library',
+    ),
+  )
+  expect(named('Module capmod:gone (effects): Unavailable')).toBeTruthy()
+  expect(named('Action Add task: Available')).toBeTruthy()
+  expect(named('Nightly review in detail')?.textContent).toContain(
+    'Unavailable: Module capmod:gone (effects).',
+  )
+})
+
+test('a rule that is off shows its background dependency as not yet met', async () => {
+  await openRules()
+  await press(named('Details of Unassign finished tasks'))
+  expect(named('Background permission: Partly available')).toBeTruthy()
+  expect(named('Unassign finished tasks in detail')?.textContent).toContain(
+    'Off (never switched on)',
+  )
 })
