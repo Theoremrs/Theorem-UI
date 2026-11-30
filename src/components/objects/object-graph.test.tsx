@@ -1,10 +1,11 @@
-// SOURCING: bun:test mounting ObjectGraph in the CRM's router harness (components/crm/test-harness) over the in-memory register fixture (components/crm/fixture), as notes-objects.test does, with the same layout stand-ins (happy-dom lays nothing out). NP-LINK-12: the Tags and Orphans filters, a node's right-click opening the shared context menu at that object, and the PNG export control.
+// SOURCING: bun:test mounting ObjectGraph in the CRM's router harness (components/crm/test-harness) over the in-memory register fixture (components/crm/fixture), as notes-objects.test does, with the same layout stand-ins (happy-dom lays nothing out). NP-LINK-12: the Tags and Orphans filters, a node's right-click opening the shared context menu at that object, and the PNG export drawn and saved.
 import {
   afterAll,
   afterEach,
   beforeAll,
   beforeEach,
   expect,
+  spyOn,
   test,
 } from 'bun:test'
 import { act } from 'react'
@@ -127,4 +128,55 @@ test("a node's right-click opens the shared menu at that object, and the graph c
   expect(request?.target.entry?.ref).toBe(node.dataset.id)
   expect(request?.anchor).toEqual({ x: 12, y: 14 })
   act(() => useContextMenu.getState().close())
+})
+
+test('PNG saves graph.png with every object drawn and named, and its links', async () => {
+  const view = await mountAt('/', () => <ObjectGraph scope={SCOPE} />)
+  await waitFor(() => view.container.textContent.includes('Kiln Street Studio'))
+  // happy-dom has no 2D canvas: a recording context stands in for it, and the
+  // saved file is the anchor the export clicks.
+  const drawn: string[] = []
+  const ctx = new Proxy(
+    {},
+    {
+      get:
+        (_, name) =>
+        (...args: unknown[]) =>
+          void drawn.push(
+            name === 'fillText' ? `text:${String(args[0])}` : String(name),
+          ),
+      set: () => true,
+    },
+  )
+  const spies = [
+    spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
+      ctx as never,
+    ),
+    spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(
+      (done: BlobCallback) => done(new Blob(['png'], { type: 'image/png' })),
+    ),
+    spyOn(URL, 'createObjectURL').mockReturnValue('blob:graph'),
+    spyOn(URL, 'revokeObjectURL').mockReturnValue(undefined),
+  ]
+  const saved: string[] = []
+  const anchor = spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(
+    function (this: HTMLAnchorElement) {
+      saved.push(this.download)
+    },
+  )
+  try {
+    await click(
+      view.container.querySelector<HTMLElement>(
+        '[aria-label="Export as PNG"]',
+      )!,
+    )
+    expect(saved).toEqual(['graph.png'])
+    const names = drawn.filter((d) => d.startsWith('text:'))
+    expect(names).toContain('text:Noor')
+    expect(names).toContain('text:Kiln Street Studio')
+    expect(drawn.filter((d) => d === 'arc')).toHaveLength(names.length)
+    expect(drawn.filter((d) => d === 'lineTo').length).toBeGreaterThan(0)
+  } finally {
+    for (const spy of [...spies, anchor]) spy.mockRestore()
+  }
 })

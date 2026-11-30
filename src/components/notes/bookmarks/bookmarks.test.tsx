@@ -28,9 +28,11 @@ beforeAll(() => {
     }),
   })
 })
+const realOpen = useNotesWorkspace.getState().open
 afterAll(() => {
   restore()
   page.setURL('about:blank')
+  useNotesWorkspace.setState({ open: realOpen })
 })
 afterEach(cleanup)
 

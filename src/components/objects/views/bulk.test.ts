@@ -94,7 +94,7 @@ describe('NP-TYPE-06: change type', () => {
       typeId: 'book',
       input: {
         id: 'a',
-        to_object_type_id: 'page',
+        to_class: 'page',
         field_map: { title: 'title', status: 'status' },
       },
     })
@@ -102,7 +102,7 @@ describe('NP-TYPE-06: change type', () => {
       verb: 'change_class',
       typeId: 'page',
       label: 'Page',
-      input: { id: 'a', to_object_type_id: 'book' },
+      input: { id: 'a', to_class: 'book' },
     })
   })
 })

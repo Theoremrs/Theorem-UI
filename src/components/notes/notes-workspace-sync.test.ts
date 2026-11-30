@@ -43,6 +43,8 @@ beforeAll(() => {
 afterAll(() => {
   restore()
   page.setURL('about:blank')
+  // Later files open panes through the real workspace, not this file's stand-in.
+  useNotesWorkspace.setState({ api: undefined })
 })
 beforeEach(() => {
   remote = {
