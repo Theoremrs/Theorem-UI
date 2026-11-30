@@ -2841,6 +2841,77 @@ mod tests {
     }
 
     #[test]
+    fn restored_terminal_views_reattach_by_identity_once_and_never_start_a_shell() {
+        use theorem_workbench_core::{EffectBody, ResourceRef, effect::TerminalBackend};
+        let mut core = ide_core();
+        for session in ["one", "two"] {
+            assert!(core.model.reveal_terminal(
+                "w".into(),
+                session.into(),
+                TerminalBackend::Native
+            ));
+        }
+        let focused = core.model.focus().panel;
+        // What the page keeps for this tab, as it keeps it: JSON.
+        let saved = serde_json::to_string(&core.model.terminal_views()).unwrap();
+        // Another workspace's view is not this one's to bring back.
+        let mut views: Vec<serde_json::Value> = serde_json::from_str(&saved).unwrap();
+        assert_eq!(views.len(), 2);
+        let mut foreign = views[0].clone();
+        foreign["workspace"] = "other".into();
+        foreign["session"] = "elsewhere".into();
+        views.push(foreign);
+        let saved = serde_json::to_string(&views).unwrap();
+
+        // A reload: a fresh core, and the views restored twice (a reconnect
+        // that delivers the record again must not double the panes).
+        let mut fresh = ide_core();
+        for _ in 0..2 {
+            fresh
+                .model
+                .restore_terminal_views(serde_json::from_str(&saved).unwrap());
+        }
+        assert_eq!(count(&fresh, "shell"), 2);
+        let views = |core: &Core| -> Vec<serde_json::Value> {
+            serde_json::from_value(serde_json::to_value(core.model.terminal_views()).unwrap())
+                .unwrap()
+        };
+        let sessions = |core: &Core| {
+            let mut seen: Vec<String> = views(core)
+                .iter()
+                .map(|view| view["session"].as_str().unwrap().to_owned())
+                .collect();
+            seen.sort();
+            seen
+        };
+        assert_eq!(sessions(&fresh), ["one", "two"]);
+        // Focus comes back to the terminal that had it.
+        let focused_session = |core: &Core| {
+            views(core)
+                .into_iter()
+                .find(|view| view["focused"] == true)
+                .map(|view| view["session"].clone())
+        };
+        assert!(focused.is_some());
+        assert_eq!(focused_session(&fresh), focused_session(&core));
+
+        let effects = fresh.update(Msg::Tick);
+        let mut attached: Vec<_> = effects
+            .iter()
+            .filter_map(|effect| match &effect.body {
+                EffectBody::TerminalAttach(_) => match &effect.resource {
+                    ResourceRef::Terminal { session, .. } => Some(session.as_str()),
+                    _ => None,
+                },
+                EffectBody::TerminalOpen(_) => panic!("a restore started a shell"),
+                _ => None,
+            })
+            .collect();
+        attached.sort();
+        assert_eq!(attached, ["one", "two"]);
+    }
+
+    #[test]
     fn revealing_a_terminal_returns_the_keyboard_from_the_tool_picker() {
         let mut core = ide_core();
         core.focus("picker.open");

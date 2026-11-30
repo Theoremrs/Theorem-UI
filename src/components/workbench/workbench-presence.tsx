@@ -291,7 +291,10 @@ export function WorkbenchPresence({
         return moved ? next : previous
       })
     place()
-    const timer = setInterval(place, PRESENCE_INTERVAL_MS)
+    // A workspace nobody is looking at is not reconsidered (§9).
+    const timer = setInterval(() => {
+      if (!document.hidden) place()
+    }, PRESENCE_INTERVAL_MS)
     return () => clearInterval(timer)
   }, [host, live, geometry, cell, placed])
 

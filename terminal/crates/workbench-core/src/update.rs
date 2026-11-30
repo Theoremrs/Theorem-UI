@@ -185,6 +185,11 @@ pub(crate) struct CtxOut {
 /// How far the keyboard moves a splitter at a time.
 const RESIZE_COLS: i32 = 2;
 const RESIZE_ROWS: i32 = 1;
+/// Terminal output handed to panes in one tick, across every session. At
+/// sixty frames a second this is about 15 MiB/s, more than a pane can show;
+/// a source faster than that waits in its own bounded queue and, past that,
+/// is reset from a snapshot rather than parsed late (SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0 §9).
+pub(crate) const PTY_TICK_BUDGET: usize = 256 * 1024;
 
 impl Model {
     // --- calling panels ---
@@ -923,7 +928,7 @@ impl Model {
     }
 
     pub(crate) fn on_tick(&mut self) -> Vec<Effect> {
-        let mut effects = self.drain_pty();
+        let mut effects = self.drain_pty_within(PTY_TICK_BUDGET);
         let ids: Vec<PanelInstanceId> = self.panels.keys().cloned().collect();
         effects.extend(ids.iter().flat_map(|id| self.send(id, PanelMsg::Tick)));
         effects.extend(self.keep_layout());
@@ -3161,6 +3166,31 @@ impl Model {
                     effects.extend(self.request_reset(&resource, items, weight))
                 }
                 Popped::Item(frame) => effects.extend(self.deliver_frame(frame)),
+            }
+        }
+        effects
+    }
+
+    /// Hand queued frames to their panes, one from each session in turn,
+    /// until `budget` bytes have gone: a frame's terminal work is bounded,
+    /// and what is left waits for the next tick in its queue (whose own
+    /// bounds still apply). A frame that starts within the budget is handed
+    /// over whole.
+    pub(crate) fn drain_pty_within(&mut self, budget: usize) -> Vec<Effect> {
+        let mut effects = vec![];
+        let mut spent = 0;
+        while spent < budget {
+            let Some((resource, popped)) = self.queues.pty.pop_fair() else {
+                break;
+            };
+            match popped {
+                Popped::Gap { items, weight } => {
+                    effects.extend(self.request_reset(&resource, items, weight))
+                }
+                Popped::Item(frame) => {
+                    spent += frame.bytes.len().max(1);
+                    effects.extend(self.deliver_frame(frame));
+                }
             }
         }
         effects

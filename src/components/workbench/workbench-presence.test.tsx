@@ -274,3 +274,27 @@ describe('the other agents', () => {
     expect(marks(container)).toEqual([])
   })
 })
+
+describe('an inactive workspace', () => {
+  test('a hidden page does not reconsider where anyone is', async () => {
+    const { host } = stubHost(geometry)
+    const { container } = await render(<WorkbenchPresence host={host} />)
+    await frames(3)
+    const before = `${perch(container)!.style.left},${perch(container)!.style.top}`
+    const hidden = Object.getOwnPropertyDescriptor(Document.prototype, 'hidden')
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => true })
+    try {
+      const at = perch(container)!
+      const x = parseFloat(at.style.left) + PRESENCE_SIZE.width / 2
+      const y = parseFloat(at.style.top) + PRESENCE_SIZE.height / 2
+      await act(async () => {
+        window.dispatchEvent(new PointerEvent('pointermove', { clientX: x, clientY: y }))
+        await new Promise((done) => setTimeout(done, PRESENCE_INTERVAL_MS * 2))
+      })
+      expect(`${perch(container)!.style.left},${perch(container)!.style.top}`).toBe(before)
+    } finally {
+      delete (document as { hidden?: boolean }).hidden
+      if (hidden) Object.defineProperty(Document.prototype, 'hidden', hidden)
+    }
+  })
+})

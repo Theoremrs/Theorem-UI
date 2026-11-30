@@ -1799,6 +1799,31 @@ fn a_busy_stream_is_bounded_and_the_gap_reaches_the_pane_as_a_reset_request() {
 }
 
 #[test]
+fn a_tick_hands_over_a_bounded_amount_and_the_rest_follows_in_order_on_the_next() {
+    let (mut m, log) = term_model(1);
+    // Three 200 KiB frames: more than one tick hands over, less than the queue holds.
+    let chunk = vec![b'y'; 200 * 1024];
+    for i in 0..3u64 {
+        send(&mut m, output("s1", 1, i * chunk.len() as u64, &chunk));
+    }
+    let offsets = |log: &Shared| -> Vec<u64> {
+        term_msgs(log)
+            .into_iter()
+            .map(|m| match m {
+                PanelMsg::TerminalOutput { offset, .. } => offset,
+                other => panic!("only output, not {other:?}"),
+            })
+            .collect()
+    };
+    send(&mut m, Msg::Tick);
+    // A frame that starts within the budget goes whole; the third waits.
+    assert_eq!(offsets(&log), [0, 200 * 1024]);
+    send(&mut m, Msg::Tick);
+    assert_eq!(offsets(&log), [0, 200 * 1024, 400 * 1024]);
+    assert_eq!(m.counters().dropped, 0);
+}
+
+#[test]
 fn a_frame_larger_than_the_queue_asks_for_a_reset_at_once() {
     let (mut m, log) = term_model(1);
     let big = vec![b'z'; 1024 * 1024 + 1];
