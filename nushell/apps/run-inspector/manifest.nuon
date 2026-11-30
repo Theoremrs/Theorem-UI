@@ -1,0 +1,23 @@
+# A saved Nu application (SDK §4.4, §7). The schema word is this repository's proposal; no Theorem
+# owner registers it yet, so saving this source does not register or publish an app.
+{
+  schema: "theorem.nu-application/0"
+  id: "theorem.run-inspector"
+  title: "Run inspector"
+  version: "0.1.0"
+  runtime: {nu: "0.116.1", plugins: [{name: "theorem", package: "nu_plugin_theorem", version: "0.1.0"}]}
+  modules: ["inspector.nu", "main.nu"]
+  entries: {
+    interactive: {command: "main interactive", requires: ["terminal", "tui"], presentation: "pane-local alternate screen"}
+    headless: {command: "main headless", requires: [], output: "record"}
+  }
+  parameters: {
+    headless: [{name: "handle", type: "string", optional: true}]
+  }
+  # Every effect goes through its owner; the app holds no state of its own.
+  effects: [
+    {command: "theorem runs list", operation: "run.list", effect: "read"}
+    {command: "theorem runs show", operation: "run.subscribe", effect: "read"}
+    {command: "theorem runs stop", operation: "run.stop", effect: "write", confirmation: "explicit", idempotency: "request-id"}
+  ]
+}
