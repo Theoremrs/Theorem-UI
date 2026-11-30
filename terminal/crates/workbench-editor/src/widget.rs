@@ -300,7 +300,7 @@ impl SourceView {
             .map_or(0, |p| p.col);
         Position {
             line: line + 1,
-            column: coords.grapheme_index(at) - coords.grapheme_index(start) + 1,
+            column: coords.clusters_between(start, coords.snap_grapheme(at, Snap::Backward)) + 1,
             cell: coords.cells_between(start, at, tab) + 1,
             utf16,
             offset: at,

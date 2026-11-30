@@ -1002,7 +1002,7 @@ impl EditorPanel {
         let place = format!("Ln {}, Col {} (graphemes)", at.line, at.column);
         let selected = d.session.selection().map_or(0, |(a, b)| {
             let c = d.session.coords();
-            c.grapheme_index(b) - c.grapheme_index(a)
+            c.clusters_between(a, b)
         });
         let sel = if selected > 0 {
             format!(" | {selected} selected")
@@ -1448,7 +1448,7 @@ impl EditorPanel {
         let shown = text_window(&d.session);
         let selected = d.session.selection().map_or(0, |(a, b)| {
             let c = d.session.coords();
-            c.grapheme_index(b) - c.grapheme_index(a)
+            c.clusters_between(a, b)
         });
         let mut words = vec![if d.dirty() { "modified" } else { "saved" }.to_owned()];
         if let Some(r) = &d.sync.read_only {
