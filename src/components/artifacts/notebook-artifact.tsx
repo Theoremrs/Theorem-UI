@@ -19,8 +19,18 @@
 // With a runtime host mounted, a saved notebook's newest revision is a runtime
 // the host owns (artifact-runtime-host, D7): one frame, one run of its cells,
 // whichever view shows it — the answer, a panel or the focused workspace — and
-// the holder tells it where it is shown (`presentation.changed`). A notebook
-// with no document, and an older revision, keep the frame they draw in place.
+// the holder tells it where it is shown (`presentation.changed`, over the same
+// bridge an App has). A notebook with no document, and an older revision, keep
+// the frame they draw in place.
+//
+// A cell a notebook marks `theorem.stage` takes the room when the host fills
+// the surface, and the rest of the notebook stays below it in one scroll
+// (observable-document.ts, notebook-frame.css); a notebook that marks none
+// stays a document at every size. A view input wrapped in `views.param` is a
+// named control the agent drives through the setter the person's pointer calls,
+// and a cell that runs again takes its control with it (sandbox/views.ts).
+// Outputs that are a recording are a picture, and say what that costs: notes
+// may point at them, and nothing in them is picked, moved or recomputed.
 //
 // Which revision runs, and with what, follows the HTML App. The newest
 // revision of a saved notebook is its document's head: its cells reach the
@@ -922,6 +932,11 @@ const recordedAt = (ms: number) =>
  * a different source. A notebook that needs a native host says whether one
  * is connected (`connected`; unknown while the host description loads) and
  * waits rather than pretending to run.
+ *
+ * Outputs that are a recording, and a plot exported from one, are pictures:
+ * a note may point at what they show, and nothing in them can be picked, moved
+ * or recomputed. Only a page running the notebook here can do that, so only
+ * that says it can (AP-11).
  */
 export function marimoStatus(
   notebook: MarimoNotebook,
@@ -942,7 +957,7 @@ export function marimoStatus(
   if (run) {
     const on = run.device ? `${run.host}, ${run.device}` : run.host
     const of = stale ? ' of a different version of this notebook' : ''
-    return `From a recorded run${of} on ${on}, ${recordedAt(run.finishedAtMs)}.${missing}`
+    return `From a recorded run${of} on ${on}, ${recordedAt(run.finishedAtMs)}. These outputs are a recording: a note can point at what they show, and picking a point, moving a value or recomputing one needs a page running the notebook.${missing}`
   }
   if (!needsNativeHost(notebook)) return 'This notebook has not run yet.'
   return connected === false

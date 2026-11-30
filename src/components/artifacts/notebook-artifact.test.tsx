@@ -714,6 +714,31 @@ test('a GPU notebook reads its recorded outputs from the href its part names, na
   }
 }, 20_000)
 
+test('a recording says what it cannot do: nothing in a still picture is picked, moved or recomputed (AP-11)', async () => {
+  serve({ runs: [RUN] })
+  const capture = captureDocuments()
+  try {
+    const { container } = await render(
+      <ArtifactView artifact={marimo()} distance="thing" latest />,
+    )
+    await waitFor(() => container.querySelector('iframe'), 10_000)
+    const line = status(container)
+    // What it says it can do: a note may point at what the picture shows.
+    expect(line).toContain('a note can point at what they show')
+    // What it says it cannot, and does not pretend to: live picking, controls
+    // and recomputation need a page running the notebook.
+    expect(line).toContain('needs a page running the notebook')
+    // And a page running it here offers exactly that, so it says nothing of a
+    // recording.
+    const run = await waitFor(() => buttonNamed(container, 'Run notebook'))
+    await click(run)
+    await waitFor(() => status(container).includes('Running in this page'), 10_000)
+    expect(status(container)).not.toContain('a recording')
+  } finally {
+    capture.restore()
+  }
+}, 30_000)
+
 test('a GPU host is connected only when the host executes marimo on a GPU', async () => {
   for (const [execute, connected] of [
     ['native', false],
