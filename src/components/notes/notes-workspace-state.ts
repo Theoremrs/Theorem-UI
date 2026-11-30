@@ -1,6 +1,7 @@
 // SOURCING: zustand (the notes workspace's dock, set while Notes mode shows it), dockview-core's DockviewApi (where each open note sits)
 import type { DockviewApi, IDockviewPanel } from 'dockview-react'
 import { create } from 'zustand'
+import { rememberScroll } from './commands/pane-scroll'
 
 /**
  * What a pane shows: a document (any standard-library object), a register
@@ -52,6 +53,15 @@ export function specOfPane(panelId: string): PaneSpec | undefined {
 /** Where the workspace's layout is kept on this device. */
 export const LAYOUT_KEY = 'theorem-ui:notes-workspace'
 
+/** Keeps the arrangement, and every pane's view state with it, on this device. */
+export const saveLayout = (api: DockviewApi) => {
+  try {
+    localStorage.setItem(LAYOUT_KEY, JSON.stringify(api.toJSON()))
+  } catch {
+    // A private window or a full store keeps the layout for this visit only.
+  }
+}
+
 const paneOptions = (spec: PaneSpec) => ({
   id: paneId(spec),
   component: spec.kind,
@@ -88,39 +98,120 @@ function workingPanel(api: DockviewApi): IDockviewPanel | undefined {
   )
 }
 
+/** A pinned tab keeps its note: what would replace it opens as a new tab instead. */
+export const isPinned = (panel: IDockviewPanel | undefined | null) =>
+  panel?.params?.pinned === true
+
+export const setPinned = (panel: IDockviewPanel, pinned: boolean) =>
+  panel.api.updateParameters({ pinned })
+
+/** Where a link opens: this pane, a new tab, a split to the right, or a new window. */
+export type OpenTarget = 'here' | 'tab' | 'split' | 'window'
+
+/** Mod chooses a tab, Mod+Alt a split to the right, Mod+Alt+Shift a window. */
+export function openTargetOf(modifiers: {
+  metaKey: boolean
+  ctrlKey: boolean
+  altKey: boolean
+  shiftKey: boolean
+}): OpenTarget {
+  if (!modifiers.metaKey && !modifiers.ctrlKey) return 'here'
+  if (!modifiers.altKey) return 'tab'
+  return modifiers.shiftKey ? 'window' : 'split'
+}
+
+/** What a pane (a Dockview group) has shown before, for Back and Forward. */
+type History = { back: string[]; forward: string[] }
+const histories = new WeakMap<DockviewApi, Map<string, History>>()
+const HISTORY_LIMIT = 100
+
+const historiesOf = (api: DockviewApi) => {
+  let groups = histories.get(api)
+  if (!groups) histories.set(api, (groups = new Map()))
+  return groups
+}
+
+const historyOf = (api: DockviewApi, groupId: string) => {
+  const groups = historiesOf(api)
+  let history = groups.get(groupId)
+  if (!history) groups.set(groupId, (history = { back: [], forward: [] }))
+  return history
+}
+
 /**
- * Opens a note or other pane in the pane that has focus, in place of what it
- * shows: the list browses in the pane you are working in. One already open
- * anywhere is focused where it is.
+ * Opens a note or other pane in the pane that has focus (or `from`, the pane
+ * a link was pressed in), in place of what it shows: the list browses in the
+ * pane you are working in. The pane remembers what it showed, for Back. A
+ * pinned pane keeps its note and the new one opens as a tab beside it. One
+ * already open anywhere is focused where it is.
  */
-export function openInFocus(api: DockviewApi, target: string | PaneSpec) {
+export function openInFocus(
+  api: DockviewApi,
+  target: string | PaneSpec,
+  options: { from?: string; history?: 'push' | 'keep' } = {},
+) {
   const spec = asSpec(target)
   const existing = api.getPanel(paneId(spec))
   if (existing) {
     existing.api.setActive()
     return existing
   }
-  const replaced = workingPanel(api)
+  const replaced =
+    (options.from && api.getPanel(options.from)) || workingPanel(api)
+  if (isPinned(replaced)) return openWithin(api, replaced!.group, spec)
   const added = replaced
     ? api.addPanel({
         ...paneOptions(spec),
         position: { referencePanel: replaced.id, direction: 'within' },
       })
     : api.addPanel(firstPane(api, spec))
-  if (replaced) api.removePanel(replaced)
+  if (replaced) {
+    rememberScroll(replaced.id)
+    if (options.history !== 'keep') {
+      const history = historyOf(api, added.group.id)
+      history.back = [...history.back, replaced.id].slice(-HISTORY_LIMIT)
+      history.forward = []
+    }
+    api.removePanel(replaced)
+  }
   added.api.setActive()
   return added
 }
 
-/** Opens a note or other pane in a new pane to the right of the one that has focus. */
-export function openBeside(api: DockviewApi, target: string | PaneSpec) {
+/**
+ * Back or forward in the focused pane's own history; false when there is
+ * nowhere to go or the pane is pinned.
+ */
+export function goHistory(api: DockviewApi, direction: 'back' | 'forward') {
+  const panel = workingPanel(api)
+  if (!panel || isPinned(panel)) return false
+  const history = historiesOf(api).get(panel.group.id)
+  const id = history?.[direction].at(-1)
+  const spec = id ? specOfPane(id) : undefined
+  if (!history || !spec) return false
+  history[direction].pop()
+  const other = direction === 'back' ? history.forward : history.back
+  const added = openInFocus(api, spec, { from: panel.id, history: 'keep' })
+  other.push(panel.id)
+  // The group a replaced pane lived in can be a new one when it was the last pane.
+  if (added.group.id !== panel.group.id)
+    historiesOf(api).set(added.group.id, history)
+  return true
+}
+
+/** Opens a note or other pane in a new pane to the right of the one that has focus (or `from`). */
+export function openBeside(
+  api: DockviewApi,
+  target: string | PaneSpec,
+  from?: string,
+) {
   const spec = asSpec(target)
   const existing = api.getPanel(paneId(spec))
   if (existing) {
     existing.api.setActive()
     return existing
   }
-  const reference = workingPanel(api)?.group
+  const reference = ((from && api.getPanel(from)) || workingPanel(api))?.group
   const added = reference
     ? api.addPanel({
         ...paneOptions(spec),
@@ -151,6 +242,30 @@ export function openWithin(
   return added
 }
 
+/**
+ * Opens a note or other pane where `where` says, from the pane `from` when a
+ * link in it was pressed. A pinned pane's plain click opens a tab. A window is
+ * the browser's, and falls back to a tab where the shell blocks it.
+ */
+export function openAt(
+  api: DockviewApi,
+  target: string | PaneSpec,
+  where: OpenTarget,
+  from?: string,
+) {
+  const spec = asSpec(target)
+  if (
+    where === 'window' &&
+    spec.kind === 'note' &&
+    window.open(`/notes/${encodeURIComponent(spec.key)}`, '_blank', 'noopener')
+  )
+    return undefined
+  if (where === 'split') return openBeside(api, spec, from)
+  if (where === 'here') return openInFocus(api, spec, { from })
+  const group = ((from && api.getPanel(from)) || workingPanel(api))?.group
+  return group ? openWithin(api, group, spec) : openInFocus(api, spec)
+}
+
 type NotesWorkspace = {
   /** Set while Notes mode shows the workspace. */
   api: DockviewApi | undefined
@@ -168,6 +283,12 @@ type NotesWorkspace = {
    * (a phone) it becomes what Notes shows.
    */
   open: (spec: PaneSpec, options?: { beside?: boolean }) => void
+  /** Opens a note where a link's modifiers say, from the pane it was pressed in. */
+  openFrom: (
+    documentId: string,
+    modifiers: Parameters<typeof openTargetOf>[0],
+    from?: string,
+  ) => void
   /** Closes the note's pane, if it is open. */
   close: (documentId: string) => void
 }
@@ -186,6 +307,11 @@ export const useNotesWorkspace = create<NotesWorkspace>()((set, get) => ({
     if (!api) return set({ phone: spec, active: paneId(spec) })
     if (options?.beside) openBeside(api, spec)
     else openInFocus(api, spec)
+  },
+  openFrom: (documentId, modifiers, from) => {
+    const { api } = get()
+    if (api) openAt(api, documentId, openTargetOf(modifiers), from)
+    else get().open({ kind: 'note', key: documentId })
   },
   close: (documentId) => {
     const { api } = get()
