@@ -202,6 +202,22 @@ export const createReminder = (input: {
     theoremJson<Reminder>(REMINDERS, { method: 'POST', headers, body: input }),
   )
 
+export const remindersKey = (objectId: string) =>
+  ['theorem', 'reminders', objectId] as const
+
+/** The reminders set on one object (GET /api/reminders/v1/reminders?object_id=). */
+export const useObjectReminders = (objectId: string) =>
+  useQuery({
+    queryKey: remindersKey(objectId),
+    queryFn: async () =>
+      (
+        await theoremJson<{ reminders: Reminder[] }>(
+          `${REMINDERS}?object_id=${encodeURIComponent(objectId)}`,
+        )
+      ).reminders,
+    staleTime: 30_000,
+  })
+
 export const cancelReminder = (id: string) =>
   mutate((headers) =>
     theoremJson<void>(`${REMINDERS}/${encodeURIComponent(id)}`, {

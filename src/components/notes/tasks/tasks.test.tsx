@@ -10,8 +10,15 @@ import {
 import { Schema } from '@milkdown/kit/prose/model'
 import { EditorState } from '@milkdown/kit/prose/state'
 import { EditorView } from '@milkdown/kit/prose/view'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act } from 'react'
-import { cleanup, click, render, waitFor } from '../../../../test/blocks/render'
+import {
+  buttonNamed,
+  cleanup,
+  click,
+  render,
+  waitFor,
+} from '../../../../test/blocks/render'
 import {
   createFixtureServer,
   fixtureFetch,
@@ -451,6 +458,54 @@ test('NP-TASK-05: the recurrence editor writes the RRULE, and the occurrence log
 
 // --------------------------------------------------------------- NP-TASK-06
 
+const reminderClient = () =>
+  new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+test("NP-TASK-06: a reminder set earlier shows as Cancel reminder after a reload, from the object's reminders", async () => {
+  const sent: string[] = []
+  const restore = installFakeTheorem({
+    'GET /api/chat/v1/bootstrap': () => ({ csrfToken: 'csrf', tenantId: 't' }),
+    'GET /api/reminders/v1/reminders': (_p, request) => {
+      expect(new URL(request.url).searchParams.get('object_id')).toBe('task:1')
+      return {
+        reminders: [
+          {
+            id: 'rem-9',
+            object_id: 'task:1',
+            field: 'deadline',
+            at: '2026-12-05T09:00:00.000Z',
+          },
+        ],
+      }
+    },
+    'DELETE /api/reminders/v1/reminders/:id': (p) => {
+      sent.push(p.id!)
+      return new Response(null, { status: 204 })
+    },
+  })
+  try {
+    // A fresh client: nothing remembered in the page.
+    const view = await render(
+      <QueryClientProvider client={reminderClient()}>
+        <ReminderControl
+          objectId="task:1"
+          field="deadline"
+          label="Deadline"
+          value="2026-12-05T10:00:00Z"
+        />
+      </QueryClientProvider>,
+    )
+    await click(
+      await waitFor(() => buttonNamed(view.container, 'Cancel reminder')),
+    )
+    await waitFor(() => sent.length === 1)
+    expect(sent).toEqual(['rem-9'])
+    await waitFor(() => buttonNamed(view.container, 'Remind me'))
+  } finally {
+    restore()
+  }
+})
+
 test('NP-TASK-06: a reminder is set on a date-time property and cancelled, and reminder.due on the Files events feed reaches the app', async () => {
   const sent: Array<{ method: string; path: string; body?: unknown }> = []
   const feed = [
@@ -465,6 +520,7 @@ test('NP-TASK-06: a reminder is set on a date-time property and cancelled, and r
   let served = false
   const restore = installFakeTheorem({
     'GET /api/chat/v1/bootstrap': () => ({ csrfToken: 'csrf', tenantId: 't' }),
+    'GET /api/reminders/v1/reminders': () => ({ reminders: [] }),
     'POST /api/reminders/v1/reminders': async (_p, request) => {
       const body = await request.json()
       sent.push({ method: 'POST', path: 'reminders', body })
@@ -483,12 +539,14 @@ test('NP-TASK-06: a reminder is set on a date-time property and cancelled, and r
   })
   try {
     const view = await render(
-      <ReminderControl
-        objectId="task:1"
-        field="deadline"
-        label="Deadline"
-        value="2026-12-05T10:00:00Z"
-      />,
+      <QueryClientProvider client={reminderClient()}>
+        <ReminderControl
+          objectId="task:1"
+          field="deadline"
+          label="Deadline"
+          value="2026-12-05T10:00:00Z"
+        />
+      </QueryClientProvider>,
     )
     const select = view.container.querySelector('select')!
     await act(async () => {

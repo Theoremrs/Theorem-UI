@@ -139,3 +139,7 @@ The editor lane renders a wikilink or `@` mention as:
 ```
 
 The navigation lane attaches hover peek, the peek key and open-target modifiers to `a.note-link` and to `a[href^="/notes/"]`, so neither lane edits the other's files.
+
+### Reminders: listing an object's reminders (NP-TASK-06)
+
+- `GET /api/reminders/v1/reminders?object_id=<id>` returns `{ "reminders": [{ "id", "object_id", "field", "at" }] }`, the object's pending reminders, so a reopened page shows its reminder and Cancel. It sits beside `POST /api/reminders/v1/reminders` and `DELETE /api/reminders/v1/reminders/{id}` in the Tasks section of the wave-2 contract, with the same item shape as the create answer.

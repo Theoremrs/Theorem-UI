@@ -1,4 +1,5 @@
 // SOURCING: the platform's Notification API for the desktop notification D12 names, the reminders lib (notes-index/tasks: the route and the Files events feed), ui/button; the field values are the record's own. NP-TASK-06
+import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { fieldControl } from '@/components/pages/resource-field'
@@ -8,6 +9,8 @@ import {
   cancelReminder,
   createReminder,
   followReminders,
+  remindersKey,
+  useObjectReminders,
 } from '@/lib/theorem/notes-index/tasks'
 import type { Reminder, ReminderDue } from '@/lib/theorem/notes-index/tasks'
 import { cn } from '@/lib/utils'
@@ -49,7 +52,14 @@ export function ReminderControl({
   value: unknown
 }) {
   const [lead, setLead] = useState<number>(0)
-  const [set, setSet] = useState<Reminder>()
+  const queryClient = useQueryClient()
+  const existing = useObjectReminders(objectId).data
+  const set = existing?.find((r) => r.field === field)
+  const setSet = (next: Reminder | undefined) =>
+    queryClient.setQueryData<Reminder[]>(remindersKey(objectId), (all = []) => [
+      ...all.filter((r) => r.field !== field),
+      ...(next ? [next] : []),
+    ])
   const [error, setError] = useState<unknown>()
   const [busy, setBusy] = useState(false)
   const moment = momentOf(value)
