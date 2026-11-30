@@ -23,13 +23,13 @@ import { noteKey } from '@/lib/theorem/notes'
 import type { Note } from '@/lib/theorem/notes'
 import { cn } from '@/lib/utils'
 import {
-  BacklinksList,
   EntryRow,
   ListSection,
   MentionsList,
   OutgoingList,
   RelatedList,
 } from './explore/link-lists'
+import { BacklinksView } from './explore/link-panes'
 import { connectedEntries, useLocalGraph } from './explore/local-graph'
 import type { ListKind } from './explore/local-graph'
 import { useClosedTools } from './notes-tools'
@@ -211,7 +211,7 @@ export function NotesExplore({ subject }: { subject: ToolSubject }) {
         }
       >
         {list === 'backlinks' ? (
-          <BacklinksList subject={subject} />
+          <BacklinksView subject={subject} />
         ) : list === 'related' ? (
           <RelatedList subject={subject} />
         ) : graph.error != null ? (

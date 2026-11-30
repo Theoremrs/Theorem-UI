@@ -23,7 +23,7 @@ import {
   OutgoingList,
   RelatedList,
 } from './link-lists'
-import { BacklinksPane } from './link-panes'
+import { BacklinksPane, MentionsPane, OutgoingPane } from './link-panes'
 
 const { happyDOM } = globalThis as unknown as {
   happyDOM: { setURL: (url: string) => void }
@@ -295,7 +295,9 @@ test('a pane follows the note in focus', async () => {
   await waitFor(() =>
     calls.some((c) => c.includes(encodeURIComponent('Notes/Engine.md'))),
   )
-  expect(view.container.textContent).toContain('Backlinks')
+  expect(
+    view.container.querySelector('section[aria-label="Backlinks"] h2'),
+  ).toBeNull()
   calls.length = 0
   const next = await mount(
     <BacklinksPane subject={{ ...ENGINE, key: 'plan', paneId: 'note:plan' }} />,
@@ -305,4 +307,23 @@ test('a pane follows the note in focus', async () => {
     calls.some((c) => c.includes(encodeURIComponent('Notes/Plan.md'))),
   )
   expect(next.container.textContent).toContain('Nothing links here yet.')
+})
+
+test('the panes draw the lists Explore draws, with no heading of their own', async () => {
+  const ws = vault()
+  serve({
+    backlinks: { links: [] },
+    links: { links: [] },
+    mentions: { mentions: [] },
+  })
+  for (const [Pane, name] of [
+    [BacklinksPane, 'Backlinks'],
+    [OutgoingPane, 'Outgoing'],
+    [MentionsPane, 'Unlinked mentions'],
+  ] as const) {
+    const view = await mount(<Pane subject={ENGINE} />, ws.client)
+    const region = view.container.querySelector(`section[aria-label="${name}"]`)
+    expect(region).not.toBeNull()
+    expect(region!.querySelector('h2')).toBeNull()
+  }
 })
