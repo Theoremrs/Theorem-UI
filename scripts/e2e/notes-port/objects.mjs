@@ -15,6 +15,10 @@ async function notesReady(t) {
   await t.page.waitForTimeout(500)
 }
 
+/** A drawn stand-in portrait, so each layout shows its cover the way a real photo would. */
+const PORTRAIT = `data:image/svg+xml,${encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400"><defs><linearGradient id="g" x2="0" y2="1"><stop offset="0" stop-color="#9cc9c2"/><stop offset="1" stop-color="#3f6f8f"/></linearGradient></defs><rect width="400" height="400" fill="url(#g)"/><circle cx="200" cy="160" r="72" fill="#f1e3d3"/><path d="M60 400c10-90 70-140 140-140s130 50 140 140z" fill="#2b3a4a"/></svg>',
+)}`
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 /**
@@ -203,10 +207,21 @@ export default function objects() {
     const layouts = ['standard', 'index-card', 'profile', 'encyclopedia']
     for (const layout of layouts) {
       const name = `Layout${layout.replace('-', '')}${MARK}`
-      const cls = await t.declareClass(name, [textField('name', 'Name'), textField('about', 'About'), textField('born', 'Born')], {
-        replace: true,
-        extensions: { 'theorem.notes': { icon: 'user', tone: 'teal', ...(layout === 'standard' ? {} : { pageLayout: layout }) } },
-      })
+      const cls = await t.declareClass(
+        name,
+        [textField('name', 'Name'), textField('about', 'About'), textField('born', 'Born'), textField('photo', 'Photo')],
+        {
+          replace: true,
+          extensions: {
+            'theorem.notes': {
+              icon: 'user',
+              tone: 'teal',
+              hiddenFields: ['photo'],
+              ...(layout === 'standard' ? {} : { pageLayout: layout }),
+            },
+          },
+        },
+      )
       // Set through the class editor, the way the owner would: Manage object types, then the class.
       await notesReady(t)
       const types = t.page.getByRole('list', { name: 'Object types' })
@@ -230,6 +245,7 @@ export default function objects() {
         name: `Ada Lovelace ${layout} ${MARK}`,
         about: 'Mathematician and writer. She wrote the first published program for the Analytical Engine.',
         born: '1815-12-10',
+        photo: PORTRAIT,
       })
       t.expect(`a ${layout} record exists`, Boolean(rec?.id))
       await openByTitle(t, `Ada Lovelace ${layout} ${MARK}`, name)
