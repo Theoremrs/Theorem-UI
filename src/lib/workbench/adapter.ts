@@ -1121,6 +1121,8 @@ export function createAdapter(options: AdapterOptions): AccountAdapter {
           await bound.port.input(effect.payload.bytes, effect.payload.kind, {
             inputId: effect.payload.inputId,
             claim: effect.payload.claim,
+            // The terminal the effect names, checked again against what the port is bound to when it writes.
+            target: { terminalId: session },
           }),
         )
       case 'terminalInputBytes':
@@ -1137,6 +1139,7 @@ export function createAdapter(options: AdapterOptions): AccountAdapter {
             {
               inputId: effect.payload.inputId,
               claim: effect.payload.claim,
+              target: { terminalId: session },
             },
           ),
         )

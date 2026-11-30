@@ -1,5 +1,5 @@
 // SOURCING: none — bun:test over ./documents with a stub client and the fake live stream in ../environment/test-host
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
 import {
   FakeLive,
   HttpError,
@@ -369,6 +369,31 @@ describe('edit', () => {
     void live
   })
 
+  test('an operation id reused with other edits is refused and the host sees the first edit once (SDK-004)', async () => {
+    const { open, count } = await setup()
+    const doc = await open()
+    const first = await doc.edit({
+      requestId: 'r1',
+      operationId: 'same',
+      baseRevision: seq(1),
+      edits: [{ start: 0, end: 0, insert: 'a' }],
+    })
+    expect(first.outcome).toBe('accepted')
+    const text = doc.state.text
+    const changed = await doc.edit({
+      requestId: 'r2',
+      operationId: 'same',
+      baseRevision: seq(2),
+      edits: [{ start: 0, end: 0, insert: 'b' }],
+    })
+    expect(changed).toMatchObject({
+      outcome: 'refused',
+      code: 'idempotency_key_reused',
+    })
+    expect(count('edit')).toBe(1)
+    expect(doc.state.text).toBe(text)
+  })
+
   test('a lost answer is uncertain, kept, not resent, and a live event for it settles it', async () => {
     const { open, on, count, live, record } = await setup()
     const doc = await open()
@@ -656,6 +681,31 @@ describe('remote changes', () => {
     ])
     expect(doc.state.revision).toEqual(seq(4))
     expect(doc.state.text).toBe('hello, world')
+  })
+
+  test('GAP with a head that cannot be read invents no revision and no text (SDK-028)', async () => {
+    const { open, live, record, on, calls } = await setup()
+    const doc = await open()
+    const events: DocumentEvent[] = []
+    doc.on((event) => events.push(event))
+    on('head', () => {
+      throw new Error('socket closed')
+    })
+    const warn = spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      live.emit(
+        'document.changed',
+        record(4, [{ start: 5, end: 5, insert: ', world', removed: '' }]),
+      )
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    } finally {
+      warn.mockRestore()
+    }
+    expect(events).toEqual([])
+    expect(doc.state.revision).toEqual(seq(1))
+    expect(doc.state.text).toBe('hello')
+    // The owner was asked for its snapshot; the stream's change was not applied across the gap.
+    expect(calls.filter((call) => call.name === 'head')).toHaveLength(1)
   })
 
   test('a reconnect re-reads the head and resyncs only if it differs', async () => {

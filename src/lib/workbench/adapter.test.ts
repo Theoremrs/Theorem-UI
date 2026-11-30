@@ -1239,6 +1239,7 @@ describe('terminals', () => {
       {
         inputId: 'ib',
         claim: { attachment: 'a', epoch: 1 },
+        target: { terminalId: 't1' },
       },
     ])
     expect(t.port.seen.input).toBeUndefined()
@@ -1278,6 +1279,7 @@ describe('terminals', () => {
       {
         inputId: 'i',
         claim: { attachment: 'a', epoch: 1 },
+        target: { terminalId: 't1' },
       },
     ])
     expect(t.port.seen.attach).toEqual([

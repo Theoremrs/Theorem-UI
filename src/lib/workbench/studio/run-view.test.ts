@@ -780,6 +780,54 @@ describe('SIM-030 producer outpaces renderer', () => {
   })
 })
 
+describe('SDK-011 an effect, then motion off and the view hidden', () => {
+  test('the input still ends accepted and recorded once, the final state is the owner\u2019s, and no resource grows with the toggling', async () => {
+    const o = fakeOwner()
+    const view = o.store.open(RUN, 'v')
+    o.send(o.snap())
+    view.take()
+    view.setPending('gain', 7)
+    expect(await view.submitInput('gain')).toEqual({ outcome: 'accepted' })
+    const resyncsBefore = o.resyncs.length
+    // Motion is turned off and the view hidden while the owner has not yet answered, many times over.
+    for (let i = 0; i < 500; i++)
+      view.setPresentation({
+        visible: i % 2 === 1,
+        animation: i % 2 === 1 ? 'off' : 'on',
+        reducedMotion: true,
+      })
+    view.setPresentation({ visible: false, animation: 'off' })
+    o.send(
+      o.change({ type: 'input', input: input(1, 'gain', 7, '3', 'req-1') }),
+    )
+    o.send(
+      o.change({
+        type: 'frame',
+        frame: { id: '9', tick: '9', revision: null },
+      }),
+    )
+    o.send(o.state('completed', { tick: '9' }))
+    // Hidden: nothing is painted and nothing is consumed.
+    expect(view.take().accepted).toEqual([])
+    // The logical state is the owner's, whatever the presentation did.
+    expect(view.state()).toMatchObject({ state: 'completed', tick: '9' })
+    expect(view.state().accepted.map((a) => a.requestId)).toEqual(['req-1'])
+    const gain = view.state().parameters.find((x) => x.path === 'gain')!
+    expect(gain.inFlight).toEqual([])
+    expect(gain.acknowledged).toMatchObject({ value: 7 })
+    // Shown again, the input's receipt is delivered once, and not again.
+    view.setPresentation({ visible: true })
+    expect(view.take().accepted.map((a) => a.requestId)).toEqual(['req-1'])
+    expect(view.take().accepted).toEqual([])
+    // Nothing was resent or subscribed again by the presentation changes.
+    expect(o.calls.map((call) => call.op)).toEqual(['input'])
+    expect(o.subscribed).toEqual([RUN])
+    expect(o.resyncs).toHaveLength(resyncsBefore)
+    view.close()
+    expect(o.released).toEqual([RUN])
+  })
+})
+
 describe('SIM-031 budget overrun', () => {
   test('the owner reports a budget stop; it is shown as the owner said, with artifacts kept', () => {
     const o = fakeOwner()

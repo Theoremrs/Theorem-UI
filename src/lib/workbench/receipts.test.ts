@@ -595,7 +595,11 @@ describe('terminal input that carries a secret', () => {
     })
     expect(first.outcome).not.toBe('accepted')
     expectNoLeak(first)
-    const again = await r.session.input('something else', 'human', {
+    // The same id for other input is refused and sends nothing; the exact repeat resends the one original.
+    expect(
+      await r.session.input('something else', 'human', { inputId: 'in-3' }),
+    ).toMatchObject({ outcome: 'refused', code: 'idempotency_key_reused' })
+    const again = await r.session.input(CONTENT, 'human', {
       inputId: 'in-3',
     })
     expect(again).toMatchObject({
