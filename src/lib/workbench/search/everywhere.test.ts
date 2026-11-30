@@ -503,6 +503,127 @@ describe('moved and stale results (IDE-018)', () => {
     })
   })
 
+  /** A result whose line carries no revision: nothing states what it was computed against. */
+  const unrecorded = file('src/a.ts', { location: { line: 40, character: 2 } })
+
+  test('a result that recorded no revision opens the file but selects no line', async () => {
+    const sea = await one(unrecorded, {
+      resolve: async () => ({
+        status: 'current',
+        resourceId: 'src/a.ts',
+        path: 'src/a.ts',
+        revision: 7,
+      }),
+    })
+    const outcome = await sea.open('text:r')
+    expect(outcome).toMatchObject({
+      type: 'stale_location',
+      resourceId: 'src/a.ts',
+      path: 'src/a.ts',
+    })
+    expect(outcome).not.toHaveProperty('location')
+    const { note } = outcome as { note: string }
+    expect(note).toContain('no revision')
+    expect(note).not.toContain('undefined')
+  })
+
+  test('a resolver that reports no current revision does not establish the line is accurate', async () => {
+    const sea = await one(located, {
+      resolve: async () => ({
+        status: 'current',
+        resourceId: 'src/a.ts',
+        path: 'src/a.ts',
+      }),
+    })
+    const outcome = await sea.open('text:r')
+    expect(outcome).toMatchObject({ type: 'stale_location' })
+    expect(outcome).not.toHaveProperty('location')
+    const { note } = outcome as { note: string }
+    // The result's own revision is still named, so the person can see what it was found in.
+    expect(note).toContain('revision 3')
+    expect(note).not.toContain('undefined')
+  })
+
+  test('neither side stating a revision is a refusal to select, not a match', async () => {
+    const sea = await one(unrecorded, {
+      resolve: async () => ({
+        status: 'current',
+        resourceId: 'src/a.ts',
+        path: 'src/a.ts',
+      }),
+    })
+    const outcome = await sea.open('text:r')
+    expect(outcome).toMatchObject({ type: 'stale_location' })
+    expect(outcome).not.toHaveProperty('location')
+    expect((outcome as { note: string }).note).not.toContain('undefined')
+  })
+
+  test('an unrecorded revision is not mapped: a mapping needs the revision the line was found in', async () => {
+    const sea = await one(unrecorded, {
+      resolve: async () => ({
+        status: 'current',
+        resourceId: 'src/a.ts',
+        path: 'src/a.ts',
+        revision: 7,
+      }),
+      mapLocation: () => ({ line: 52 }),
+    })
+    const outcome = await sea.open('text:r')
+    expect(outcome).toMatchObject({ type: 'stale_location' })
+    expect(outcome).not.toHaveProperty('location')
+  })
+
+  test('a known revision against an unreported current revision still uses the host mapping, and says what it mapped from', async () => {
+    const sea = await one(located, {
+      resolve: async () => ({
+        status: 'current',
+        resourceId: 'src/a.ts',
+        path: 'src/a.ts',
+      }),
+      mapLocation: () => ({ line: 52 }),
+    })
+    const outcome = await sea.open('text:r')
+    expect(outcome).toMatchObject({ type: 'navigate', location: { line: 52 } })
+    const { note } = outcome as { note: string }
+    expect(note).toContain('revision 3')
+    expect(note).not.toContain('undefined')
+  })
+
+  test('a moved file with no recorded revision is still followed, and selects no line', async () => {
+    const sea = await one(unrecorded, {
+      resolve: async () => ({
+        status: 'moved',
+        resourceId: 'lib/a.ts',
+        path: 'lib/a.ts',
+        revision: 3,
+      }),
+    })
+    const outcome = await sea.open('text:r')
+    expect(outcome).toMatchObject({
+      type: 'stale_location',
+      resourceId: 'lib/a.ts',
+    })
+    expect(outcome).not.toHaveProperty('location')
+  })
+
+  test('a preview of an unrecorded location reads the resource and claims no line', async () => {
+    const sea = await one(unrecorded, {
+      resolve: async () => ({
+        status: 'current',
+        resourceId: 'src/a.ts',
+        path: 'src/a.ts',
+        revision: 7,
+      }),
+      readPreview: async () => 'let x = 1',
+    })
+    expect(await sea.preview('text:r')).toEqual({
+      type: 'resource',
+      text: 'let x = 1',
+    })
+    // The two paths agree: the preview reads the file, the open refuses the line.
+    expect(await sea.open('text:r')).toMatchObject({ type: 'stale_location' })
+  })
+
   test('a deleted file reports it is gone and opens nothing', async () => {
     const sea = await one(located, {
       resolve: async () => ({ status: 'missing' }),
