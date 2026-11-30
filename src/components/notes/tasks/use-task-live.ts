@@ -1,5 +1,5 @@
 // SOURCING: the register's own hooks (records/queries useRecords, useCreateRecord) for the Task class's rows and its new records, useOpenObject (objects/object-actions) to open a task, the tasks lib (notes-index/tasks) for complete_task; a note's tasks are the Task rows whose `source` names it
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useOpenObject } from '@/components/objects/object-actions'
 import { recordItemId } from '@/components/records/model'
 import {
@@ -76,7 +76,17 @@ export function useTaskLive(documentId: string | undefined) {
     open,
     documentId,
   })
-  latest.current = { byBlock, type, create, complete, update, open, documentId }
+  useLayoutEffect(() => {
+    latest.current = {
+      byBlock,
+      type,
+      create,
+      complete,
+      update,
+      open,
+      documentId,
+    }
+  })
   const listeners = useRef(new Set<() => void>())
   useEffect(() => {
     for (const listener of listeners.current) listener()

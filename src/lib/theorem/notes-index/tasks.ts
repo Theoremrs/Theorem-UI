@@ -258,8 +258,9 @@ export async function followReminders(
         const due = reminderOf(event)
         if (due) onDue(due)
       }
-    } catch {
-      if (signal.aborted) return
+    } catch (error) {
+      // An aborted read throws AbortError: the follower was stopped.
+      if (error instanceof DOMException && error.name === 'AbortError') return
       position = undefined
       await new Promise((resolve) => setTimeout(resolve, 5_000))
     }
