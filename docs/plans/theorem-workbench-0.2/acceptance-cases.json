@@ -388,8 +388,19 @@
       "id": "SDK-015",
       "area": "Application SDK",
       "specification": "SPEC-THEOREM-APPLICATION-SDK-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "d569505",
+          "verified_at": "d569505",
+          "runtime_profile": "bun test (in-process), linux container",
+          "fixture": "presence-{target,session,stage}.ts over presence.ts/presence-roster.ts; agent/parity.test.ts through createAdapter and the documents/search/scm/run owners on the stub host; studio/presence.ts",
+          "commands": [
+            "bun test src/lib/workbench"
+          ],
+          "observed_result": "1207 pass, 1 fail; the failure is R16 in layout/local-store.test.ts, which also fails at base 215829c. tsc 21 pre-existing; eslint clean. Not wired into workbench-presence.tsx; needs a browser (real scroll, caret, IME, focus), a live agent run stamping actor, and a real host."
+        }
+      ],
       "exercise": "Agent targets a node; user resizes, scrolls or hides its pane.",
       "expected": "Geometry is refreshed or absent; no highlight/action at stale coordinates.",
       "evidence_required": [
@@ -515,8 +526,19 @@
       "id": "SDK-020",
       "area": "Application SDK",
       "specification": "SPEC-THEOREM-APPLICATION-SDK-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "d569505",
+          "verified_at": "d569505",
+          "runtime_profile": "bun test (in-process), linux container",
+          "fixture": "presence-{target,session,stage}.ts over presence.ts/presence-roster.ts; agent/parity.test.ts through createAdapter and the documents/search/scm/run owners on the stub host; studio/presence.ts",
+          "commands": [
+            "bun test src/lib/workbench"
+          ],
+          "observed_result": "1207 pass, 1 fail; the failure is R16 in layout/local-store.test.ts, which also fails at base 215829c. tsc 21 pre-existing; eslint clean. Not wired into workbench-presence.tsx; needs a browser (real scroll, caret, IME, focus), a live agent run stamping actor, and a real host."
+        }
+      ],
       "exercise": "Move the same agent between IDE, Studio and compact presence.",
       "expected": "Same session/work context and one presence; no duplicate agent or restarted job.",
       "evidence_required": [
@@ -1857,8 +1879,19 @@
       "id": "IDE-031",
       "area": "IDE",
       "specification": "SPEC-THEOREM-IDE-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "d569505",
+          "verified_at": "d569505",
+          "runtime_profile": "bun test (in-process), linux container",
+          "fixture": "presence-{target,session,stage}.ts over presence.ts/presence-roster.ts; agent/parity.test.ts through createAdapter and the documents/search/scm/run owners on the stub host; studio/presence.ts",
+          "commands": [
+            "bun test src/lib/workbench"
+          ],
+          "observed_result": "1207 pass, 1 fail; the failure is R16 in layout/local-store.test.ts, which also fails at base 215829c. tsc 21 pre-existing; eslint clean. Not wired into workbench-presence.tsx; needs a browser (real scroll, caret, IME, focus), a live agent run stamping actor, and a real host."
+        }
+      ],
       "exercise": "Invoke edit/search/Git/run via an agent",
       "expected": "Same operations, resource scopes, preconditions, and receipts as human UI; no required UI scraping",
       "evidence_required": [
@@ -1917,8 +1950,19 @@
       "id": "IDE-035",
       "area": "IDE",
       "specification": "SPEC-THEOREM-IDE-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "d569505",
+          "verified_at": "d569505",
+          "runtime_profile": "bun test (in-process), linux container",
+          "fixture": "presence-{target,session,stage}.ts over presence.ts/presence-roster.ts; agent/parity.test.ts through createAdapter and the documents/search/scm/run owners on the stub host; studio/presence.ts",
+          "commands": [
+            "bun test src/lib/workbench"
+          ],
+          "observed_result": "1207 pass, 1 fail; the failure is R16 in layout/local-store.test.ts, which also fails at base 215829c. tsc 21 pre-existing; eslint clean. Not wired into workbench-presence.tsx; needs a browser (real scroll, caret, IME, focus), a live agent run stamping actor, and a real host."
+        }
+      ],
       "exercise": "Agent highlights a source range, then the view scrolls or source changes",
       "expected": "Presence resolves the current semantic target with matching revision and geometry, or withdraws the stale highlight",
       "evidence_required": [
@@ -1932,8 +1976,19 @@
       "id": "IDE-036",
       "area": "IDE",
       "specification": "SPEC-THEOREM-IDE-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "d569505",
+          "verified_at": "d569505",
+          "runtime_profile": "bun test (in-process), linux container",
+          "fixture": "presence-{target,session,stage}.ts over presence.ts/presence-roster.ts; agent/parity.test.ts through createAdapter and the documents/search/scm/run owners on the stub host; studio/presence.ts",
+          "commands": [
+            "bun test src/lib/workbench"
+          ],
+          "observed_result": "1207 pass, 1 fail; the failure is R16 in layout/local-store.test.ts, which also fails at base 215829c. tsc 21 pre-existing; eslint clean. Not wired into workbench-presence.tsx; needs a browser (real scroll, caret, IME, focus), a live agent run stamping actor, and a real host."
+        }
+      ],
       "exercise": "Follow an agent, then navigate or type locally",
       "expected": "Following suspends in the affected view, user input retains ownership, and unrelated agent work continues",
       "evidence_required": [
@@ -1947,8 +2002,19 @@
       "id": "IDE-037",
       "area": "IDE",
       "specification": "SPEC-THEOREM-IDE-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "d569505",
+          "verified_at": "d569505",
+          "runtime_profile": "bun test (in-process), linux container",
+          "fixture": "presence-{target,session,stage}.ts over presence.ts/presence-roster.ts; agent/parity.test.ts through createAdapter and the documents/search/scm/run owners on the stub host; studio/presence.ts",
+          "commands": [
+            "bun test src/lib/workbench"
+          ],
+          "observed_result": "1207 pass, 1 fail; the failure is R16 in layout/local-store.test.ts, which also fails at base 215829c. tsc 21 pre-existing; eslint clean. Not wired into workbench-presence.tsx; needs a browser (real scroll, caret, IME, focus), a live agent run stamping actor, and a real host."
+        }
+      ],
       "exercise": "Observe an agent intent, pending edit, and completed operation",
       "expected": "Distinct stages reflect actual task/operation metadata; success animation follows the owner receipt",
       "evidence_required": [
@@ -1962,8 +2028,19 @@
       "id": "IDE-038",
       "area": "IDE",
       "specification": "SPEC-THEOREM-IDE-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "d569505",
+          "verified_at": "d569505",
+          "runtime_profile": "bun test (in-process), linux container",
+          "fixture": "presence-{target,session,stage}.ts over presence.ts/presence-roster.ts; agent/parity.test.ts through createAdapter and the documents/search/scm/run owners on the stub host; studio/presence.ts",
+          "commands": [
+            "bun test src/lib/workbench"
+          ],
+          "observed_result": "1207 pass, 1 fail; the failure is R16 in layout/local-store.test.ts, which also fails at base 215829c. tsc 21 pre-existing; eslint clean. Not wired into workbench-presence.tsx; needs a browser (real scroll, caret, IME, focus), a live agent run stamping actor, and a real host."
+        }
+      ],
       "exercise": "Presence crosses an IDE pane containing a popup or caret",
       "expected": "Existing presence system protects input regions and never steals focus, reflows source, or changes authority",
       "evidence_required": [
@@ -3072,8 +3149,19 @@
       "id": "SIM-038",
       "area": "Simulation Studio",
       "specification": "SPEC-THEOREM-SIMULATION-STUDIO-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "d569505",
+          "verified_at": "d569505",
+          "runtime_profile": "bun test (in-process), linux container",
+          "fixture": "presence-{target,session,stage}.ts over presence.ts/presence-roster.ts; agent/parity.test.ts through createAdapter and the documents/search/scm/run owners on the stub host; studio/presence.ts",
+          "commands": [
+            "bun test src/lib/workbench"
+          ],
+          "observed_result": "1207 pass, 1 fail; the failure is R16 in layout/local-store.test.ts, which also fails at base 215829c. tsc 21 pre-existing; eslint clean. Not wired into workbench-presence.tsx; needs a browser (real scroll, caret, IME, focus), a live agent run stamping actor, and a real host."
+        }
+      ],
       "exercise": "An agent targets a parameter/node/recorded moment",
       "expected": "presence resolves the correct semantic target through view transforms and carries the actual task/criterion references.",
       "evidence_required": [
@@ -3087,8 +3175,19 @@
       "id": "SIM-039",
       "area": "Simulation Studio",
       "specification": "SPEC-THEOREM-SIMULATION-STUDIO-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "d569505",
+          "verified_at": "d569505",
+          "runtime_profile": "bun test (in-process), linux container",
+          "fixture": "presence-{target,session,stage}.ts over presence.ts/presence-roster.ts; agent/parity.test.ts through createAdapter and the documents/search/scm/run owners on the stub host; studio/presence.ts",
+          "commands": [
+            "bun test src/lib/workbench"
+          ],
+          "observed_result": "1207 pass, 1 fail; the failure is R16 in layout/local-store.test.ts, which also fails at base 215829c. tsc 21 pre-existing; eslint clean. Not wired into workbench-presence.tsx; needs a browser (real scroll, caret, IME, focus), a live agent run stamping actor, and a real host."
+        }
+      ],
       "exercise": "The agent's target is offscreen or another view",
       "expected": "no focus theft or unsolicited pan occurs; explicit Follow reveals it and ordinary interaction stops following.",
       "evidence_required": [

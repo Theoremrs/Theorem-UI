@@ -59,6 +59,9 @@ open would therefore start bash under a Nu label, which SDK §4.1 and IDE-039 fo
   document, grapheme-safe input, composition hold, generation and session-epoch guard on late results.
 - 2026-11-30: Studio C (75787c6). SIM-020–022, 027, 029, 032, 033, 041: render views, bundles, comparison,
   completion effects, Studio search provider in the existing Search Everywhere owner.
+- 2026-11-30: presence and agent parity (d569505). IDE-031, 035–038, SDK-015, 020, SIM-038, 039. Not yet
+  wired into the rendered presence component.
+- Baseline note: `one owner per account across tabs (R16)` in layout/local-store.test.ts fails at 215829c too.
 - Verified at 61cd93f: 132 + 85 + 197 + 35 TS tests, 925 terminal Rust tests, 63 nushell tests, all passing.
   Baseline unchanged: 27 pre-existing `bun test` failures and 21 `tsc` errors at 215829c, same at HEAD.
 
