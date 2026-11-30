@@ -1,10 +1,13 @@
 // SOURCING: bun:test over the workspace state's own save, switch and restore, a minimal stand-in for dockview's DockviewApi, and installFakeTheorem answering the layouts/workspace route as one revisioned document that two devices share. NP-NAV-05
-import { afterAll, beforeAll, beforeEach, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'bun:test'
+import { DockviewComponent } from 'dockview-core'
 import type { DockviewApi } from 'dockview-react'
 import { installFakeTheorem } from '@/stories/fake-theorem'
 import {
   REVISION_KEY,
   flushWorkspace,
+  notePaneId,
+  openInFocus,
   restoreWorkspace,
   saveLayoutAs,
   switchLayout,
@@ -99,6 +102,49 @@ test('NP-NAV-05: a layout saved as a name on one device is restored on another, 
   await restoreWorkspace(two.api)
   expect(two.shown).toEqual([{ grid: 'one split' }])
   expect(useWorkspaceDoc.getState().doc?.active).toBe('writing')
+})
+
+/** A real dockview, so a restored arrangement and what opened meanwhile are real panes. */
+function dock(): DockviewApi {
+  const element = document.createElement('div')
+  document.body.append(element)
+  const part = () => ({
+    element: document.createElement('div'),
+    init: () => undefined,
+  })
+  const component = new DockviewComponent(element, {
+    createComponent: part,
+    createTabComponent: part,
+  })
+  component.layout(1200, 800)
+  docks.push(component)
+  return component.api
+}
+const docks: DockviewComponent[] = []
+afterEach(() => {
+  for (const component of docks.splice(0)) component.dispose()
+})
+
+test('NP-NAV-05: what opens while the saved arrangement is read stays open once it shows', async () => {
+  const saved = dock()
+  openInFocus(saved, 'doc-saved')
+  remote = {
+    revision: 3,
+    active: 'default',
+    layouts: { default: { dockview: saved.toJSON(), views: {} } },
+    preferences: {},
+    history: [],
+  }
+  // A new device: the route's note opens before Theorem's arrangement arrives.
+  const api = dock()
+  const restoring = restoreWorkspace(api)
+  openInFocus(api, 'doc-route')
+  await restoring
+  expect(api.panels.map((p) => p.id).sort()).toEqual([
+    notePaneId('doc-route'),
+    notePaneId('doc-saved'),
+  ])
+  expect(api.activePanel?.id).toBe(notePaneId('doc-route'))
 })
 
 test('NP-NAV-05: switching to a named layout keeps the one it leaves and shows the other', async () => {

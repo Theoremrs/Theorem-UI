@@ -484,11 +484,22 @@ export function switchLayout(name: string) {
  * and the preferences that went with it.
  */
 export async function restoreWorkspace(api: DockviewApi) {
+  const before = new Set(api.panels.map((p) => p.id))
   const read = readWorkspace().then(async (remote) => {
     const seen = readRevision()
     useWorkspaceDoc.setState({ doc: remote })
     if (remote.revision > seen) {
-      show(api, remote.layouts[remote.active])
+      // What opened while Theorem was read (the route's note, a click in the
+      // list) stays open, as tabs of the arrangement that replaces the screen.
+      const opened = api.panels
+        .filter((p) => !before.has(p.id))
+        .map((p) => specOfPane(p.id))
+        .filter((spec): spec is PaneSpec => spec !== undefined)
+      const focused = api.activePanel?.id
+      if (show(api, remote.layouts[remote.active])) {
+        for (const spec of opened) openAt(api, spec, 'tab')
+        if (focused) api.getPanel(focused)?.api.setActive()
+      }
       const local = remote.preferences.local
       if (local && typeof local === 'object')
         for (const store of SYNCED_STORES) {
