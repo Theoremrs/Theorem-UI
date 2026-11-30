@@ -286,7 +286,7 @@ test('inspecting a run reads it by id and lists every attempt', async () => {
   expect(detail).toContain('capability_grant_denied')
 })
 
-test('retry is offered only where the server would take it, and sends an empty body', async () => {
+test('retry is offered only where the server would take it, and sends no body', async () => {
   await openRuns()
   expect(named('Retry run caprun:f1')).toBeTruthy()
   // Its last attempt never finished, so it may have taken effect.
@@ -299,7 +299,9 @@ test('retry is offered only where the server would take it, and sends an empty b
   const [post] = sentTo('/retry')
   expect(post?.method).toBe('POST')
   expect(post?.path).toContain('/runs/caprun%3Af1/retry')
-  expect(post?.body).toEqual({})
+  // The retry route reads the path and headers only (the SDK's retryRun).
+  expect(post?.body).toBeUndefined()
+  expect(post?.headers.get('X-CSRF-Token')).toBe('csrf')
   await waitFor(() =>
     (row('caprun:f1')?.textContent ?? '').includes('Waiting to run'),
   )

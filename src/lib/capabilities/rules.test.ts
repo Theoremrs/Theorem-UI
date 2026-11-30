@@ -1,13 +1,14 @@
 // SOURCING: bun:test over the pure rule and run readings the rule editor and the run history panel
 // draw from, against the tracker fixture the Rust contract tests build. The server stays the
-// authority on every rule; these tests prove the UI names the same problems before it sends one.
+// authority on every rule; these tests prove the UI names the same problems before it sends one,
+// and states only the rule limits the server served (RuleLimits), never a copy of them.
 import { describe, expect, test } from 'bun:test'
 import {
   peopleSchema,
   tasksSchema,
   trackerDefinition,
 } from '@/components/capabilities/fixture'
-import type { RuleRun, RuleSpec } from './contract'
+import type { RuleLimits, RuleRun, RuleSpec } from './contract'
 import { ruleCodes } from './contract'
 import {
   addRuleOp,
@@ -23,6 +24,7 @@ import {
   removeRuleOp,
   replaceRuleOp,
   ruleActions,
+  ruleBudget,
   ruleDependencies,
   ruleEnabled,
   ruleProblems,
@@ -77,12 +79,25 @@ describe('rule ops', () => {
   })
 })
 
+const served: RuleLimits = {
+  maxAttempts: 5,
+  maxChainDepth: 3,
+  scheduleMinIntervalMinutes: 5,
+  firstBackoffMs: 1000,
+}
+
 describe('ruleProblems', () => {
-  const check = (rule: RuleSpec, mode: 'add' | 'replace' = 'add') =>
+  const check = (
+    rule: RuleSpec,
+    mode: 'add' | 'replace' = 'add',
+    /** `null`: the limits were not served. */
+    limits: RuleLimits | null = served,
+  ) =>
     ruleProblems(rule, {
       definition: mode === 'add' ? trackerDefinition : withRules,
       schemas,
       mode,
+      ...(limits && { limits }),
     })
 
   test('a well-formed schedule rule and transition rule have none', () => {
@@ -108,6 +123,31 @@ describe('ruleProblems', () => {
     expect(check({ ...nightly, label: '  ' })).toContain(
       'Give the rule a name.',
     )
+  })
+
+  test('the schedule minimum is the served one; unserved, only the server checks it', () => {
+    const fast = {
+      ...nightly,
+      trigger: { kind: 'schedule' as const, intervalMinutes: 10 },
+    }
+    expect(
+      check(fast, 'add', { ...served, scheduleMinIntervalMinutes: 15 }),
+    ).toContain('A schedule runs at most every 15 minutes.')
+    expect(
+      check(
+        { ...nightly, trigger: { kind: 'schedule', intervalMinutes: 4 } },
+        'add',
+        null,
+      ),
+    ).toEqual([])
+    // A whole number of minutes needs no limit to check.
+    expect(
+      check(
+        { ...nightly, trigger: { kind: 'schedule', intervalMinutes: 7.5 } },
+        'add',
+        null,
+      ),
+    ).toContain('A schedule interval is a whole number of minutes.')
   })
 
   test('a schedule runs no more often than every five whole minutes, and only a create action', () => {
@@ -779,5 +819,40 @@ describe('effect and dependencies (AUTO-02, AUTO-03)', () => {
         state: undefined,
       })[0]?.status,
     ).toBe('unavailable')
+  })
+})
+
+describe('a rule budget states only served limits', () => {
+  const schedule = { kind: 'schedule' as const, intervalMinutes: 1440 }
+  const event = onDone.trigger
+
+  test('served: the attempts, the chain depth and the schedule floor are the server numbers', () => {
+    expect(
+      ruleBudget(event, {
+        state: 'served',
+        limits: { ...served, maxAttempts: 8, maxChainDepth: 2 },
+      }),
+    ).toBe('Up to 8 attempts a run, a chain of rules stops at depth 2')
+    expect(
+      ruleBudget(
+        { kind: 'schedule', intervalMinutes: 3 },
+        { state: 'served', limits: served },
+      ),
+    ).toBe(
+      'Up to 5 attempts a run, a chain of rules stops at depth 3, at most one run every 5 minutes; a missed slot is not made up',
+    )
+  })
+
+  test('while being read, and when unreadable, it names no limit number', () => {
+    const loading = ruleBudget(schedule, { state: 'loading' })
+    expect(loading).toBe(
+      'Reading the attempt and chain limits Theorem applies, at most one run every 1440 minutes; a missed slot is not made up',
+    )
+    const failed = ruleBudget(event, { state: 'failed' })
+    expect(failed).toBe(
+      'The attempt and chain limits Theorem applies could not be read',
+    )
+    for (const text of [loading, failed])
+      expect(text).not.toMatch(/attempts a run|depth \d/)
   })
 })

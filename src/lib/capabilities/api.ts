@@ -1,9 +1,12 @@
-// SOURCING: lib/theorem/passthrough (theoremJson, the SDK's passthrough for routes its generated
-// clients do not cover yet) with the shared CSRF and idempotency helper from lib/theorem/client, as
-// components/work/api.ts uses them; every fetch of /api/capabilities/v1 is here, so SDK methods
-// replace these callers when the SDK is regenerated. The routes and their bodies are the ones
-// Theorem's capabilities_api pins (docs/plans/user-authored-capabilities/README.md).
-import { mutate } from '@/lib/theorem/client'
+// SOURCING: @theoremharness/sdk capabilities.rules (listRuns, getRun, retryRun, run and limits)
+// through lib/theorem/client for the rule runs and the served rule limits; lib/theorem/passthrough
+// (theoremJson, the SDK's passthrough for routes its generated clients do not cover yet) for the
+// rest, with the shared CSRF and idempotency helper from lib/theorem/client, as
+// components/work/api.ts uses them. Every fetch of /api/capabilities/v1 is here. The routes and
+// their bodies are the ones Theorem's capabilities_api pins
+// (docs/plans/user-authored-capabilities/README.md).
+import type { Theorem } from '@theoremharness/sdk'
+import { mutate, theorem } from '@/lib/theorem/client'
 import { theoremJson } from '@/lib/theorem/passthrough'
 import { INVOKE_TARGETS_MAX, codes, matchAll, ruleCodes } from './contract'
 import type {
@@ -26,10 +29,10 @@ import type {
   CapabilityModule,
   RegisterModuleRequest,
   RegisterModuleResult,
+  RuleLimits,
   RuleRun,
   RuleRunList,
   RuleRunListQuery,
-  RunRuleRequest,
   SaveTemplateRequest,
   TemplateList,
 } from './contract'
@@ -468,47 +471,82 @@ function serverLine(error: unknown, action: string): string {
 
 // ── slice 2: rules, runs, modules ───────────────────────────────────────────
 
+/**
+ * A run as the SDK answers it. The SDK reads the body as raw JSON, so its
+ * int64 fields (`number | bigint` in its types) are numbers here.
+ */
+const asRun = (run: Theorem.RuleRun) => run as RuleRun
+
 /** One page of an instance's rule runs, newest first, optionally for one rule. */
-export function listRuns(
+export async function listRuns(
   instanceId: string,
   { ruleKey, cursor, limit }: RuleRunListQuery = {},
 ): Promise<RuleRunList> {
-  const search = new URLSearchParams()
-  if (ruleKey) search.set('ruleKey', ruleKey)
-  if (cursor) search.set('cursor', cursor)
-  if (limit !== undefined) search.set('limit', String(limit))
-  const suffix = search.size ? `?${search}` : ''
-  return read(`${CAPABILITIES}/instances/${id(instanceId)}/runs${suffix}`)
+  const page = await theorem().capabilities.rules.listRuns({
+    instanceId,
+    ...(ruleKey && { ruleKey }),
+    ...(cursor && { cursor }),
+    ...(limit !== undefined && { limit }),
+  })
+  return {
+    runs: page.runs.map(asRun),
+    ...(page.nextCursor && { nextCursor: page.nextCursor }),
+  }
 }
 
 /** One run, with its attempts. */
-export const readRun = (instanceId: string, runId: string): Promise<RuleRun> =>
-  read(`${CAPABILITIES}/instances/${id(instanceId)}/runs/${id(runId)}`)
+export const readRun = async (
+  instanceId: string,
+  runId: string,
+): Promise<RuleRun> =>
+  asRun(await theorem().capabilities.rules.getRun({ instanceId, runId }))
 
 /**
  * Queue a schedule rule now. The key rides as the `Idempotency-Key` header and
- * the body stays empty, so the route adopts the header as the manual run's key:
+ * the body names none, so the route adopts the header as the manual run's key:
  * one click, after a lost session too, is one run.
  */
-export function runRuleNow(
+export async function runRuleNow(
   instanceId: string,
   ruleKey: string,
   { invocationKey = newInvocationKey() }: { invocationKey?: string } = {},
 ): Promise<RuleRun> {
-  const body: RunRuleRequest = {}
-  return write<RuleRun>(
-    `${CAPABILITIES}/instances/${id(instanceId)}/rules/${id(ruleKey)}/run`,
-    body,
-    { 'Idempotency-Key': invocationKey },
+  return asRun(
+    await mutate((headers) =>
+      theorem().capabilities.rules.run({
+        ...headers,
+        'Idempotency-Key': invocationKey,
+        instanceId,
+        ruleKey,
+      }),
+    ),
   )
 }
 
 /** Retry a failed or dead run whose last attempt finished failed. */
-export const retryRun = (instanceId: string, runId: string) =>
-  write<RuleRun>(
-    `${CAPABILITIES}/instances/${id(instanceId)}/runs/${id(runId)}/retry`,
-    {},
+export const retryRun = async (
+  instanceId: string,
+  runId: string,
+): Promise<RuleRun> =>
+  asRun(
+    await mutate((headers) =>
+      theorem().capabilities.rules.retryRun({ ...headers, instanceId, runId }),
+    ),
   )
+
+/**
+ * The rule worker's limits as this server enforces them. Nothing stands in
+ * for them: a caller that cannot read them says so rather than guess.
+ */
+export async function readRuleLimits(): Promise<RuleLimits> {
+  const limits = await theorem().capabilities.rules.limits()
+  return {
+    maxAttempts: limits.maxAttempts,
+    maxChainDepth: limits.maxChainDepth,
+    scheduleMinIntervalMinutes: limits.scheduleMinIntervalMinutes,
+    firstBackoffMs: Number(limits.firstBackoffMs),
+  }
+}
 
 /** Put a WASM module in the library; the answer names it by content (`capmod:`). */
 export const registerModule = (request: RegisterModuleRequest) =>

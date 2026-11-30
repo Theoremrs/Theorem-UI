@@ -2,7 +2,8 @@
 // records' Segmented, the native field styling pages/resource-field.tsx uses, and states.tsx's
 // StatusLine, as the slice-1 authoring dialog composes them. Every control sends one PatchOp through
 // the author route (useCapabilityAuthor) naming the definition id it read; the rule checks are
-// lib/capabilities/rules.
+// lib/capabilities/rules, against the rule limits the server serves (useRuleLimits over
+// @theoremharness/sdk capabilities.rules.limits).
 import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -60,7 +61,7 @@ import {
 import type { ModuleRead } from '@/lib/capabilities/rules'
 import { DependencyList } from '@/components/views/dependency-list'
 import { Choice } from './authoring-parts'
-import { capabilityKeys, useCapabilityAuthor } from './queries'
+import { capabilityKeys, useCapabilityAuthor, useRuleLimits } from './queries'
 import { RunHistory } from './runs'
 import { StatusLine } from './states'
 import type { Status } from './states'
@@ -574,7 +575,13 @@ function RuleEditor({
   const onEvent = draft.kind !== 'schedule'
   const action = definition.actions.find((one) => one.key === draft.actionKey)
   const built = ruleOf(draft, action)
-  const problems = ruleProblems(built, { definition, schemas, mode })
+  const limits = useRuleLimits()
+  const problems = ruleProblems(built, {
+    definition,
+    schemas,
+    mode,
+    ...(limits.state === 'served' && { limits: limits.limits }),
+  })
   const fields = schemaFor(schemas, draft.collectionKey)?.fields ?? []
   const fieldOptions = fields.map((one) => ({
     value: one.key,
@@ -712,11 +719,13 @@ function RuleDetails({
 }) {
   const action = definition.actions.find((one) => one.key === rule.actionKey)
   const module = useModuleRead(action?.implementation?.moduleId)
+  const limits = useRuleLimits()
   const details = ruleDetails(rule, {
     definition,
     schemas,
     definitionId,
     state,
+    limits,
   })
   const dependencies = ruleDependencies(rule, {
     definition,

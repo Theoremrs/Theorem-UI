@@ -1,7 +1,9 @@
 // SOURCING: none — pure readings of the slice-2 rule and run wire (contract.ts), reusing
 // model.ts's slug check, value parser and value text rather than a second copy. The rules here are
 // the ones the plan pins (docs/plans/user-authored-capabilities/README.md, "Durable rules"); the
-// server stays the authority, and these name its refusals before a patch is sent.
+// server stays the authority, and these name its refusals before a patch is sent. The run, chain and
+// schedule limits are the ones the server serves (RuleLimits from capabilities.rules.limits), never
+// a copy: until they are read, nothing here states a number for them.
 import type { Dependency } from '@/lib/dependencies/dependency'
 import type {
   ActionSpec,
@@ -12,18 +14,14 @@ import type {
   PatchOp,
   RuleEnablement,
   RuleInputSource,
+  RuleLimits,
   RuleRun,
   RuleSpec,
   RuleState,
   RuleTrigger,
   RunTrigger,
 } from './contract'
-import {
-  RULE_CHAIN_MAX_DEPTH,
-  RULE_RUN_MAX_ATTEMPTS,
-  SCHEDULE_MINUTES_MIN,
-  ruleCodes,
-} from './contract'
+import { ruleCodes } from './contract'
 import { isValidFieldKey, parseValue, valueText } from './model'
 
 // ── Ops ─────────────────────────────────────────────────────────────────────
@@ -116,7 +114,15 @@ export type RuleCheck = {
   schemas: ReadonlyArray<CollectionSchema>
   /** `add` needs a new key; `replace` needs an existing one. */
   mode: 'add' | 'replace'
+  /** The served limits; without them the server alone checks the schedule minimum. */
+  limits?: RuleLimits
 }
+
+/** The served rule limits as a reader holds them: being read, unreadable, or served. */
+export type LimitsReading =
+  | { state: 'loading' }
+  | { state: 'failed' }
+  | { state: 'served'; limits: RuleLimits }
 
 type EventTrigger = Exclude<RuleTrigger, { kind: 'schedule' }>
 type TransitionTrigger = Extract<RuleTrigger, { kind: 'transition' }>
@@ -124,14 +130,14 @@ type Collection = CapabilityDefinition['collections'][number]
 
 function scheduleProblems(
   trigger: Extract<RuleTrigger, { kind: 'schedule' }>,
+  limits: RuleLimits | undefined,
 ): string[] {
   const problems: string[] = []
+  const minimum = limits?.scheduleMinIntervalMinutes
   if (!Number.isInteger(trigger.intervalMinutes))
     problems.push('A schedule interval is a whole number of minutes.')
-  else if (trigger.intervalMinutes < SCHEDULE_MINUTES_MIN)
-    problems.push(
-      `A schedule runs at most every ${SCHEDULE_MINUTES_MIN} minutes.`,
-    )
+  else if (minimum !== undefined && trigger.intervalMinutes < minimum)
+    problems.push(`A schedule runs at most every ${minimum} minutes.`)
   if (trigger.startAtMs !== undefined && !Number.isFinite(trigger.startAtMs))
     problems.push('The start time is not a time.')
   return problems
@@ -187,7 +193,7 @@ function eventProblems(
 
 const triggerProblems = (trigger: RuleTrigger, check: RuleCheck): string[] =>
   trigger.kind === 'schedule'
-    ? scheduleProblems(trigger)
+    ? scheduleProblems(trigger, check.limits)
     : eventProblems(trigger, check)
 
 type InputSource = RuleSpec['inputs'][string]
@@ -434,6 +440,37 @@ function describeSource(source: RuleInputSource): string {
 }
 
 /**
+ * A rule's budget in words. The attempt and chain limits are the served ones;
+ * while they are read or when they cannot be, it says so and names no number.
+ * A schedule's own interval is the rule's, and a missed slot is never made up.
+ */
+export function ruleBudget(
+  trigger: RuleTrigger,
+  limits: LimitsReading,
+): string {
+  const served = limits.state === 'served' ? limits.limits : undefined
+  const terms = served
+    ? [
+        `Up to ${served.maxAttempts} attempts a run`,
+        `a chain of rules stops at depth ${served.maxChainDepth}`,
+      ]
+    : [
+        limits.state === 'loading'
+          ? 'Reading the attempt and chain limits Theorem applies'
+          : 'The attempt and chain limits Theorem applies could not be read',
+      ]
+  if (trigger.kind === 'schedule') {
+    const every = served
+      ? Math.max(trigger.intervalMinutes, served.scheduleMinIntervalMinutes)
+      : trigger.intervalMinutes
+    terms.push(
+      `at most one run every ${every} minutes; a missed slot is not made up`,
+    )
+  }
+  return terms.join(', ')
+}
+
+/**
  * Everything a rule does and under what terms: trigger, scope, run-as, target,
  * inputs, the definition revision it belongs to, its budget and whether it is
  * on (AUTO-02). A schedule is an interval from an anchor; a missed slot is
@@ -446,9 +483,10 @@ export function ruleDetails(
     schemas: ReadonlyArray<CollectionSchema>
     definitionId: string
     state: RuleState | RuleEnablement | undefined
+    limits: LimitsReading
   },
 ): RuleDetail[] {
-  const { definition, schemas, definitionId, state } = context
+  const { definition, schemas, definitionId, state, limits } = context
   const action = definition.actions.find((one) => one.key === rule.actionKey)
   const trigger = rule.trigger
   const scope =
@@ -473,15 +511,7 @@ export function ruleDetails(
     : state?.enabled
       ? 'Not shown to you'
       : 'Whoever switches it on'
-  const budget = [
-    `Up to ${RULE_RUN_MAX_ATTEMPTS} attempts a run`,
-    `a chain of rules stops at depth ${RULE_CHAIN_MAX_DEPTH}`,
-    ...(trigger.kind === 'schedule'
-      ? [
-          `at most one run every ${Math.max(trigger.intervalMinutes, SCHEDULE_MINUTES_MIN)} minutes; a missed slot is not made up`,
-        ]
-      : []),
-  ].join(', ')
+  const budget = ruleBudget(trigger, limits)
   const enablement = state
     ? `${state.enabled ? 'On' : 'Off'} since ${new Date(state.changedAtMs).toISOString()}`
     : 'Off (never switched on)'

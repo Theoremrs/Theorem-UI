@@ -1,6 +1,7 @@
 // SOURCING: none — wire types mirrored by hand from Theorem's contract owner
 // (rustyredcore_THG/crates/theorem-surface-contracts/src/capabilities_api.rs), which pins them for
-// /api/capabilities/v1, the `theorem-user-capabilities` crate and the native agent operations.
+// /api/capabilities/v1, the `theorem-user-capabilities` crate and the native agent operations. The
+// rule limits are not mirrored: RuleLimits is the shape @theoremharness/sdk's rules.limits serves.
 // The mirror follows how components/records/contract.ts mirrors the schema register: one file that
 // names the wire, no library models it.
 //
@@ -543,14 +544,22 @@ export const codes = {
 // hashed slice-1 type above is optional and omitted when empty, so a slice-1 definition hashes to
 // the same content id.
 
-/** The shortest interval a schedule rule may run at, in minutes. */
-export const SCHEDULE_MINUTES_MIN = 5
-
-/** How deep a chain of rules may go before the next run is skipped as a loop (capabilities_api.rs). */
-export const RULE_CHAIN_MAX_DEPTH = 3
-
-/** How many attempts one run gets before it is dead (capabilities_api.rs). */
-export const RULE_RUN_MAX_ATTEMPTS = 5
+/**
+ * The rule worker's limits as the server enforces them (GET
+ * /api/capabilities/v1/rules/limits, @theoremharness/sdk capabilities.rules.limits),
+ * with the backoff read as a number. No copy of them is kept here: a client
+ * that has not read them does not know them.
+ */
+export type RuleLimits = {
+  /** Attempts a run makes on a retryable failure before it is dead. */
+  maxAttempts: number
+  /** The deepest rule-dispatched chain; one deeper is skipped as a loop. */
+  maxChainDepth: number
+  /** The shortest interval a schedule rule may declare, in minutes. */
+  scheduleMinIntervalMinutes: number
+  /** The first retry's wait; attempt N waits `first * 2^(N-1)`. */
+  firstBackoffMs: number
+}
 
 /** What starts a rule, tagged by `kind`. Absent optional filters mean any. */
 export type RuleTrigger =
