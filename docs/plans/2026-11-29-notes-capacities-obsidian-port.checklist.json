@@ -594,9 +594,10 @@
             "np-explore"
           ],
           "evidence": [
-            "np-explore merge 9d07ca98"
+            "np-explore merge 9d07ca98",
+            "PNG export drawn and saved as graph.png; object-graph.test.tsx"
           ],
-          "missing": "edges, toggles and context menu done; cosmos.gl for large graphs and PNG export untested"
+          "missing": "edges, toggles, context menu and PNG export done; the cosmos.gl switch past 300 objects needs WebGL, which happy-dom lacks, so it waits for the browser check on the local stack"
         },
         "live": {
           "status": "not_started",
@@ -3439,6 +3440,7 @@
     "2026-11-30: resolve.ts keeps its private entries cache. Moving it onto useNotePaths needs the path index passed to the link API through context, since the link API is not a hook and there is no global QueryClient; recorded as a follow-up.",
     "2026-11-30: NP-TYPE-05 is built as four layout settings; per D19 the owner picks from renders in each theme, so the UI half stays partial until then.",
     "2026-11-30: anchors, folding and find (navigationPlugins) only loaded in editors with a margin host, so an object page body opened at #^block did not scroll; they load in every editor now (d64e1cf2).",
+    "2026-11-30: the full UI run had three failures alone-green files hid: notes-workspace-sync and bookmarks tests left a stand-in workspace for later files, and bulk.test still expected to_object_type_id where the contract and code say change_class { to_class }.",
     "2026-11-30: NP-BLOCK-05's two-document write needs POST /api/documents/v2/transactions in ui-blocks' moveBlocks shape; that backend half belongs to be-model."
   ]
 }
