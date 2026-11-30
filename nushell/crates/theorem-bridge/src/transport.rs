@@ -64,6 +64,55 @@ pub struct Unadmitted {
     pub reason: String,
 }
 
+/// The book a shell keeps of which request each idempotency key was first used with.
+///
+/// It catches a reused key before anything is sent, and only for a key the caller supplied: a key
+/// the bridge generated for one command cannot be handed to a second one. The owner, which sees the
+/// request itself, is the authority across processes and across restarts — a client-only cache
+/// manufactures no durable dispatch guarantee (SDK §6.3).
+///
+/// A request with no canonical form ([`crate::exact::Exact::canonical_json`]) cannot be recorded, so
+/// it is sent unbound. Once a key is bound, a later use of it whose request cannot be recorded is
+/// refused: sameness cannot be shown, and resending a key whose request is unknown is exactly the
+/// reuse the rule exists to prevent.
+#[derive(Debug, Default)]
+pub struct KeyBook {
+    bound: std::collections::HashMap<String, String>,
+}
+
+impl KeyBook {
+    /// Binds `key` to `digest`, or says why the key cannot be used for this request.
+    ///
+    /// `digest` is `None` for a request with no canonical form.
+    ///
+    /// # Errors
+    ///
+    /// A `code` and `reason` refusing the call when `key` is already bound to a request this one
+    /// cannot be shown to match. The key is unchanged in that case.
+    pub fn bind(&mut self, key: &str, digest: Option<&str>) -> Result<(), (&'static str, String)> {
+        match (self.bound.get(key), digest) {
+            (Some(first), Some(now)) if first != now => Err((
+                "idempotency_key_reused",
+                format!(
+                    "{key} was first used with a different request; a changed request needs a new key"
+                ),
+            )),
+            (Some(_), None) => Err((
+                "idempotency_key_unprovable",
+                format!(
+                    "{key} is bound to an earlier request and this one has no canonical form to \
+                     compare it with; resend it under a new key"
+                ),
+            )),
+            (Some(_), Some(_)) | (None, None) => Ok(()),
+            (None, Some(now)) => {
+                self.bound.insert(key.to_owned(), now.to_owned());
+                Ok(())
+            }
+        }
+    }
+}
+
 /// A recorded request, for tests and for `theorem status --explain`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sent {

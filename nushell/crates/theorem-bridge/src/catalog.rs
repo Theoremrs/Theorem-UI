@@ -107,6 +107,23 @@ impl Declaration {
         &self.effects
     }
 
+    /// The declared effects ranked weakest to strongest, so a generated signature does not
+    /// depend on the order the host happened to list them in.
+    #[must_use]
+    pub fn ranked_effects(&self) -> Vec<&str> {
+        let mut ranked: Vec<&str> = self.effects.iter().map(String::as_str).collect();
+        ranked.sort_by_key(|e| {
+            (
+                EFFECT_ORDER
+                    .iter()
+                    .position(|w| w == e)
+                    .unwrap_or(EFFECT_ORDER.len()),
+                *e,
+            )
+        });
+        ranked
+    }
+
     /// The strongest declared effect, as the registry ranks them.
     fn strongest(&self) -> Option<usize> {
         self.effects
