@@ -154,15 +154,49 @@ export const ENTITY_SELECTOR: Versioned = {
 }
 
 /**
+ * What drew or played what a presentation shows, and under which settings.
+ * A frame is only comparable to another one, or to a stored one, when the
+ * renderer and everything that changes its output are the same, so the
+ * settings are named rather than assumed: `colorSpace`, `devicePixelRatio`,
+ * `sampleRate`, `camera`, `antialiasing`. At least one is stated.
+ */
+export interface RendererRef {
+  /** What renders: `three.js`, `webaudio`, `svg`, `canvas2d`; the artifact names it. */
+  kind: string
+  version: string
+  /** The renderer's own bytes, when it is a build output. */
+  executable?: Digest
+  build?: BuildRef['id']
+  environment: Record<string, string>
+}
+
+/**
  * What is on screen, bound together: the presentation actually rendered
  * (which may be older than the latest source, when a newer one failed), the
  * subject it shows (which may come from older source still, when a
  * presentation-only revision reuses it), where inside it, and how the
  * presentation reads it.
+ *
+ * Three optional members say what the pixels or samples are of (IMP-COR-014).
+ * They are the presentation's own statement, set when it draws, and they are
+ * independent of `subject`, which the surrounding interface may refresh before
+ * the canvas is redrawn: `observed` is the native revision the last draw was
+ * made from, `renderer` what drew it, and `selectors` what each thing the view
+ * names (a mesh, a track, a control) is in the owner's own terms. A binding
+ * without them says nothing about perception, and `absentPerception` reports
+ * that explicitly.
  */
 export interface ContextBinding {
   schema: typeof ARTIFACT_RUNTIME_SCHEMA
-  presentation: { source: ArtifactSourceRef; build?: BuildRef['id'] }
+  presentation: {
+    source: ArtifactSourceRef
+    build?: BuildRef['id']
+    renderer?: RendererRef
+    /** A pinned revision of the native object the presentation draws. */
+    observed?: ReferenceLocation
+    /** View selector to the owner's selector, opaque to the host. */
+    selectors?: Record<string, SelectionRef>
+  }
   subject?: SubjectRef
   selection?: SelectionRef
   /** The interpretation the presentation reads the subject through. */
@@ -519,6 +553,36 @@ export function subjectLabel(subject: SubjectRef): string {
   return `${subject.observation.domain} ${subject.observation.time} of ${subject.observation.runId}`
 }
 
+/** A renderer read from JSON, or undefined: named, versioned, and stating at least one setting. */
+export function readRendererRef(value: unknown): RendererRef | undefined {
+  const ref = record(value)
+  const environment = record(ref?.environment)
+  if (
+    !ref ||
+    !exactly(ref, ['kind', 'version', 'environment'], ['executable', 'build']) ||
+    !text(ref.kind, 200) ||
+    !text(ref.version, 200) ||
+    (ref.executable !== undefined && !isDigest(ref.executable)) ||
+    (ref.build !== undefined && !isDigest(ref.build)) ||
+    !environment
+  )
+    return undefined
+  const settings = Object.entries(environment)
+  if (settings.length === 0 || !settings.every(([name, setting]) => text(name, 200) && text(setting)))
+    return undefined
+  return structuredClone(ref) as unknown as RendererRef
+}
+
+/** A map from view selectors to the owner's selectors, read from JSON, or undefined. */
+export function readSelectorMap(value: unknown): Record<string, SelectionRef> | undefined {
+  const map = record(value)
+  if (!map) return undefined
+  const entries = Object.entries(map).map(([name, selection]) => [name, readSelectionRef(selection)] as const)
+  return entries.every(([name, selection]) => text(name, 200) && selection !== undefined)
+    ? Object.fromEntries(entries as Array<[string, SelectionRef]>)
+    : undefined
+}
+
 /** A context binding read from JSON, or undefined. */
 export function readContextBinding(value: unknown): ContextBinding | undefined {
   const ref = record(value)
@@ -533,7 +597,32 @@ export function readContextBinding(value: unknown): ContextBinding | undefined {
   if (ref.selection !== undefined && !selection) return undefined
   const mapping = ref.mapping === undefined ? undefined : readVersioned(ref.mapping)
   if (ref.mapping !== undefined && !mapping) return undefined
+  // Perception members are additive: absent is a view that predates them.
+  if (presentation?.renderer !== undefined && !readRendererRef(presentation.renderer))
+    return undefined
+  if (presentation?.observed !== undefined) {
+    const observed = readReferenceLocation(presentation.observed)
+    if (!observed || !isPinnedLocation(observed)) return undefined
+  }
+  if (presentation?.selectors !== undefined && !readSelectorMap(presentation.selectors))
+    return undefined
   return ref as unknown as ContextBinding
+}
+
+/**
+ * Which perception members a binding does not state. A presentation that
+ * predates them is not silently treated as one with nothing to perceive: an
+ * agent asking what it shows is told what is missing (IMP-COR-014).
+ */
+export function absentPerception(
+  binding: Pick<ContextBinding, 'presentation'>,
+): Array<'renderer' | 'observed' | 'selectors'> {
+  const { renderer, observed, selectors } = binding.presentation
+  return [
+    ...(renderer === undefined ? (['renderer'] as const) : []),
+    ...(observed === undefined ? (['observed'] as const) : []),
+    ...(selectors === undefined ? (['selectors'] as const) : []),
+  ]
 }
 
 /**
