@@ -162,8 +162,22 @@ test('AC-14: inline, docked, expanded, restored, closed and reopened, the App st
         .querySelector('[data-slot="artifact-runtime-slot"]')
         ?.getAttribute('data-runtime-id'),
     ).toBe(runtimeId)
-    // Inspect the source: the editor is the runtime's own state.
-    await click(buttonNamed(element, 'Edit source')!)
+    // Inspect the source: the editor is the runtime's own state. A healthy
+    // hosted App keeps its actions behind one small menu (D4).
+    await click(
+      await waitFor(() =>
+        element.querySelector<HTMLButtonElement>(
+          'button[aria-label="App actions"]',
+        ),
+      ),
+    )
+    await click(
+      await waitFor(() =>
+        [
+          ...document.querySelectorAll<HTMLElement>('[data-slot="menu-item"]'),
+        ].find((item) => item.textContent.trim() === 'Edit source'),
+      ),
+    )
     await waitFor(() => buttonNamed(element, 'Save source'))
 
     // Docked: the panel attaches as a passive view, then takes the attachment.

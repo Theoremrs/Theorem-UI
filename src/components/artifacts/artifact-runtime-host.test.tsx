@@ -407,3 +407,26 @@ test('a hosted runtime is told where its holder shows it: the mode and the holde
     fill: true,
   })
 })
+
+test('a quiet hosted view shows no status row, and one says what happened when the runtime needs the person (D4)', async () => {
+  await render(
+    <Shell>
+      <View surface="docked" />
+    </Shell>,
+  )
+  const iframe = await waitFor(frame)
+  const id = iframe.closest<HTMLElement>('[data-slot="artifact-runtime"]')!
+    .dataset.runtimeId!
+  // While it starts, quietly, the view shows the runtime and no row of its own.
+  expect(
+    document.querySelector('[data-slot="artifact-runtime-status"]'),
+  ).toBeNull()
+  // The saved revision needs a restart to run: the row says so, in context.
+  await act(() =>
+    useArtifactRuntimes.getState().report(id, { committed: '2', running: '1' }),
+  )
+  const row = await waitFor(() =>
+    document.querySelector('[data-slot="artifact-runtime-status"]'),
+  )
+  expect(row.textContent).toContain('restart to run it')
+})

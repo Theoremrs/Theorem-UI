@@ -51,7 +51,8 @@ import {
   persistenceReceipts,
   revisionStatus,
 } from './artifact-runtime-revisions'
-import type { SourceDraft } from './artifact-runtime-revisions'
+import type { RevisionStatus, SourceDraft } from './artifact-runtime-revisions'
+import { SavedReceipts } from './saved-receipts'
 
 /** What a renderer that runs in the host supplies. */
 export type HostedRenderer = {
@@ -790,7 +791,9 @@ const WHERE: Record<RuntimeSurface, string> = {
 }
 
 /** A view of a runtime this build names by thread versions where it can. */
-function versionName(versions: ReadonlyArray<TheoremArtifact> | undefined) {
+export function versionName(
+  versions: ReadonlyArray<TheoremArtifact> | undefined,
+) {
   return (position: string) => {
     const index = versions
       ? versions.findLastIndex(
@@ -807,6 +810,19 @@ const NamesContext = createContext<(position: string) => string | undefined>(
   versionName(undefined),
 )
 const DraftContext = createContext<SourceDraft | undefined>(undefined)
+
+/**
+ * A view shows a status row only when the runtime has something to say (D4):
+ * quiet and healthy, the row is not there at all, and what it would have said
+ * is in the App's own menu. Lineage and a restart are news even when quiet.
+ */
+function statusNeeded(runtime: RuntimeRecord, status: RevisionStatus): boolean {
+  return (
+    status.tone !== 'quiet' ||
+    runtime.lineage !== undefined ||
+    runtime.restartedAfterRelease
+  )
+}
 
 function RuntimeStatus({
   runtime,
@@ -830,6 +846,7 @@ function RuntimeStatus({
     ? useArtifactRuntimes.getState().runtimes[lineage.from]
     : undefined
   const id = useId()
+  if (!statusNeeded(runtime, status)) return null
   return (
     <div
       data-slot="artifact-runtime-status"
@@ -872,23 +889,7 @@ function RuntimeStatus({
           What’s saved
         </Button>
       </div>
-      {open && (
-        <dl
-          id={id}
-          className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 rounded-lg border border-separator bg-raised p-2"
-        >
-          {receipts.map((receipt) => (
-            <div
-              key={receipt.label}
-              data-receipt={receipt.state}
-              className="contents"
-            >
-              <dt className="font-medium text-ink">{receipt.label}</dt>
-              <dd className="text-ink-muted">{receipt.text}</dd>
-            </div>
-          ))}
-        </dl>
-      )}
+      {open && <SavedReceipts id={id} receipts={receipts} />}
     </div>
   )
 }

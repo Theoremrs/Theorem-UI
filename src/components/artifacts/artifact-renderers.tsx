@@ -45,12 +45,13 @@ import {
 } from './artifact-registry'
 import type { RendererProps } from './artifact-registry'
 import { ArtifactElsewhere, useArtifactView } from './artifact-view'
-import { useArtifactRuntimes } from './artifact-runtime'
+import { surfaceOf, useArtifactRuntimes } from './artifact-runtime'
 import type { RuntimeRecord } from './artifact-runtime'
 import {
   HostedArtifact,
   mountRuntimes,
   useRuntimeHostPresent,
+  versionName,
 } from './artifact-runtime-host'
 import type { RuntimePresentation } from './artifact-runtime-host'
 
@@ -219,6 +220,10 @@ const AppRuntime: FC<{
   // The chat on screen holds this App: only then may a runtime started
   // before its chat had an id take that chat as its own (as the dock does).
   const found = Boolean(useThreadArtifacts().get(runtime.artifactId)?.length)
+  // What this App's chrome calls a revision: the versions on screen.
+  const versions = useThreadArtifacts().get(runtime.artifactId)
+  const names = useMemo(() => versionName(versions), [versions])
+  const surface = surfaceOf(runtime, runtime.holder)
   useEffect(() => {
     if (conversation === undefined && onScreen && found)
       useArtifactRuntimes.getState().adopt(id, onScreen)
@@ -234,6 +239,9 @@ const AppRuntime: FC<{
       initiallyRunning
       elsewhere={elsewhere}
       presentation={presentation}
+      hosted
+      {...(surface && { surface })}
+      names={names}
       onStart={() => useArtifactRuntimes.getState().started(id)}
       onRevisions={(revisions) =>
         useArtifactRuntimes.getState().report(id, revisions)

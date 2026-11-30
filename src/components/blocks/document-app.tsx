@@ -8,7 +8,18 @@ import {
   useSyncExternalStore,
 } from 'react'
 import { useAui, useAuiState } from '@assistant-ui/react'
+import { SavedReceipts } from '@/components/artifacts/saved-receipts'
 import { askAbout } from '@/components/chat/composer-references'
+import {
+  Menu,
+  MenuGroup,
+  MenuGroupLabel,
+  MenuItem,
+  MenuPopup,
+  MenuSeparator,
+  MenuTrigger,
+} from '@/components/coss/menu'
+import { Icon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { documentAppDatabases } from '@/lib/blocks/app-db'
 import * as checker from '@/lib/blocks/app-checker'
@@ -52,7 +63,12 @@ import type { ConversationMessage, Displayed } from '@/lib/theorem/app-dossier'
 import { hold, queued, sent, undelivered, useQueued } from '@/lib/theorem/dossier-queue'
 import type { Queued } from '@/lib/theorem/dossier-queue'
 import type { AppDocument, AppSnapshot } from '@/lib/theorem/apps'
-import type { RuntimeRevisions } from '@/components/artifacts/artifact-runtime-revisions'
+import type {
+  Receipt,
+  RuntimeRevisions,
+} from '@/components/artifacts/artifact-runtime-revisions'
+import { persistenceReceipts } from '@/components/artifacts/artifact-runtime-revisions'
+import type { RuntimeSurface } from '@/components/artifacts/artifact-runtime'
 import { cn } from '@/lib/utils'
 import { AppElement } from './app-element'
 import { AppProblems } from './app-problems'
@@ -353,7 +369,9 @@ function AppPreview({
       : []),
   ]
   const error = preview.error || stateError
-  return (
+  // What the frame threw belongs to the revision in it, and it is listed with
+  // the source's own problems only while that revision is the current one.
+  const told = (
     <>
       {error && <BlockMessage tone="error">{error}</BlockMessage>}
       <AppProblems
@@ -371,6 +389,18 @@ function AppPreview({
               }
         }
       />
+    </>
+  )
+  // A holder fills the stage: the frame is the whole rectangle, and what the
+  // App has to say about itself floats over it rather than shortening it (D2).
+  const fills = presentation !== undefined && presentation.mode !== 'inline'
+  return (
+    <>
+      {fills ? (
+        <div className="relative z-2 flex flex-col gap-2">{told}</div>
+      ) : (
+        told
+      )}
       {shown && host ? (
         <BlockFrame
           src={shown.src}
@@ -378,7 +408,7 @@ function AppPreview({
           title={snapshot.title}
           onConnection={connected}
           presentation={presentation}
-          className={presentation && 'min-h-0 flex-1'}
+          className={fills ? 'absolute inset-0' : undefined}
         />
       ) : (
         !error && !problems.length && <p role="status">Loading App…</p>
@@ -541,6 +571,9 @@ function AppToolbar({
   selected,
   reload,
   attention,
+  editing,
+  hosted = false,
+  receipts,
 }: {
   snapshot: AppSnapshot
   pinnedPosition?: number | string
@@ -553,9 +586,37 @@ function AppToolbar({
   about?: () => void
   selected: boolean
   reload: () => void
+  /** The source editor is open, with an edit that is not saved. */
+  editing?: boolean
+  /** A runtime host draws this App: a healthy one shows one menu, not a row (D4). */
+  hosted?: boolean
+  /** The separate saves of this running App, shown inside that menu (AR-11). */
+  receipts?: ReadonlyArray<Receipt>
 }) {
   const changed =
-    pinnedPosition !== undefined && String(pinnedPosition) !== String(snapshot.revision.position)
+    pinnedPosition !== undefined &&
+    String(pinnedPosition) !== String(snapshot.revision.position)
+  // What a person has to reach without opening anything. An open unsaved edit
+  // keeps the row only where a host draws the App: a view in place has always
+  // shown the row it shows.
+  const needsPerson = !running || changed || attention || (hosted && editing)
+  // Hosted and healthy: the actions and the receipts are one small menu over
+  // the stage, so nothing standing in the view is a control row.
+  if (hosted && !needsPerson)
+    return (
+      <div data-slot="app-actions" className="relative z-2 flex justify-end">
+        <AppActions
+          running={running}
+          toggle={toggle}
+          edit={edit}
+          about={about}
+          selected={selected}
+          reload={reload}
+          pending={Boolean(snapshot.pendingState)}
+          receipts={receipts ?? []}
+        />
+      </div>
+    )
   return (
     <div
       data-slot="app-toolbar"
@@ -563,7 +624,11 @@ function AppToolbar({
       // A stopped App, one that changed since this result, or a failed save
       // keeps its actions in view; a healthy one shows them when reached for.
       data-attention={!running || changed || attention || undefined}
-      className="flex flex-wrap items-center gap-1 text-xs text-ink-muted"
+      className={cn(
+        'flex flex-wrap items-center gap-1 text-xs text-ink-muted',
+        // Over the stage when a host fills it, so the frame keeps the room.
+        hosted && 'relative z-2',
+      )}
     >
       {changed && <span>Changed since this result</span>}
       <Button size="xs" variant="ghost" onClick={toggle}>
@@ -586,6 +651,59 @@ function AppToolbar({
         Reload
       </Button>
     </div>
+  )
+}
+
+/**
+ * The one control a healthy hosted App shows (D4): a menu with the same
+ * actions the visible row offers, each calling that same function, and the
+ * receipts of what is saved. Base UI's menu owns the keyboard: Tab reaches the
+ * trigger without opening it, ArrowDown opens onto the items, Escape closes and
+ * returns to the trigger, and the popup flips rather than clipping.
+ */
+function AppActions({
+  running,
+  toggle,
+  edit,
+  about,
+  selected,
+  reload,
+  pending,
+  receipts,
+}: {
+  running: boolean
+  toggle: () => void
+  edit: () => void
+  about?: () => void
+  selected: boolean
+  reload: () => void
+  pending: boolean
+  receipts: ReadonlyArray<Receipt>
+}) {
+  return (
+    <Menu>
+      <MenuTrigger
+        aria-label="App actions"
+        className="inline-flex size-8 items-center justify-center rounded-md text-ink-muted transition-colors outline-none hover:bg-surface-hover hover:text-ink focus-visible:ring-2 focus-visible:ring-focus pointer-coarse:size-11"
+      >
+        <Icon.More aria-hidden className="size-4" />
+      </MenuTrigger>
+      <MenuPopup align="end" className="min-w-56">
+        <MenuItem onClick={toggle}>{running ? 'Stop App' : 'Run App'}</MenuItem>
+        <MenuItem onClick={edit}>Edit source</MenuItem>
+        {about && (
+          <MenuItem disabled={pending} onClick={about}>
+            {selected ? 'Ask about selection' : 'Ask about this App'}
+          </MenuItem>
+        )}
+        <MenuItem onClick={reload}>Reload</MenuItem>
+        <MenuSeparator />
+        <MenuGroup>
+          <MenuGroupLabel>What’s saved</MenuGroupLabel>
+          <SavedReceipts receipts={receipts} className="mx-1 mb-1" />
+        </MenuGroup>
+      </MenuPopup>
+    </Menu>
   )
 }
 
@@ -768,6 +886,9 @@ export function DocumentAppView({
   onStart,
   onRevisions,
   presentation,
+  hosted = false,
+  surface,
+  names,
 }: {
   app: AppDocument
   pinnedPosition?: number | string
@@ -783,6 +904,15 @@ export function DocumentAppView({
    * frame fills (D1). Given, the stage is the holder's rectangle.
    */
   presentation?: FrameRoom
+  /**
+   * A runtime host draws this view: its chrome is one menu, and its frame obeys
+   * the holder (D1, D4). True before the holder publishes a room, too.
+   */
+  hosted?: boolean
+  /** The surface a runtime host draws this view on, for what a view saves (AR-11). */
+  surface?: RuntimeSurface
+  /** What a runtime host calls a revision: the thread's versions, where it has them. */
+  names?: (position: string) => string | undefined
 }) {
   const { snapshot, error, attempt } = useAppSnapshot(app, pinnedPosition)
   const [edit, setEdit] = useState<Edit>()
@@ -805,12 +935,10 @@ export function DocumentAppView({
   const committed = snapshot && String(snapshot.revision.position)
   const pending = Boolean(snapshot?.pendingState)
   const saveError = error || snapshot?.saveError
-  const reportRevisions = useRef(onRevisions)
-  useEffect(() => {
-    reportRevisions.current = onRevisions
-  })
-  useEffect(() => {
-    reportRevisions.current?.({
+  // What runs, what is saved and what is being edited: reported to a runtime
+  // host, and the receipts this view's own chrome shows.
+  const revisions = useMemo<RuntimeRevisions>(
+    () => ({
       committed: committed || undefined,
       ...(running
         ? {
@@ -823,18 +951,20 @@ export function DocumentAppView({
       stopped: !running,
       editing: edit !== undefined,
       content: { pending, ...(saveError && { error: saveError }) },
-    })
-  }, [
-    committed,
-    running,
-    run.running,
-    run.building,
-    run.failed,
-    run.current,
-    edit,
-    pending,
-    saveError,
-  ])
+    }),
+    [committed, running, run, edit, pending, saveError],
+  )
+  const reportRevisions = useRef(onRevisions)
+  useEffect(() => {
+    reportRevisions.current = onRevisions
+  })
+  useEffect(() => {
+    reportRevisions.current?.(revisions)
+  }, [revisions])
+  const receipts = useMemo(
+    () => persistenceReceipts(revisions, surface ?? 'inline', names),
+    [revisions, surface, names],
+  )
   // What was pointed at, while it is still this revision that is on screen.
   const pointed = snapshot && selectionForSource(snapshot, selection)
   if (!snapshot)
@@ -875,6 +1005,9 @@ export function DocumentAppView({
         selected={Boolean(selectionForSource(snapshot, selection))}
         reload={() => void attempt(() => app.load())}
         attention={Boolean(error || snapshot.saveError)}
+        editing={edit !== undefined}
+        hosted={hosted}
+        receipts={receipts}
       />
       {snapshot.pendingState && (
         <p role="status" className="text-sm text-ink-muted">
