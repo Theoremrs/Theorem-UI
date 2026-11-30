@@ -1,5 +1,5 @@
 // SOURCING: bun:test over happy-dom with the repo's render helpers (test/blocks/render), a QueryClientProvider as the app has, and a fake LinkApi (resolve, vault client) supplied through NoteLinksContext.
-import { afterEach, expect, test } from 'bun:test'
+import { afterEach, beforeAll, expect, test } from 'bun:test'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act } from 'react'
 import { cleanup, render, waitFor } from '../../../../test/blocks/render'
@@ -8,6 +8,12 @@ import { NoteLinksContext } from './link-api'
 import type { LinkApi } from './link-api'
 import { EmbedBody } from './note-embed'
 
+// pdf.js runs its worker in this thread from window.pdfjsWorker, as the
+// PDF handler's and media tests load it. Without it pdf.js tries the bundled
+// worker URL, fails, and keeps that failure for every later file in the run.
+beforeAll(async () => {
+  await import('react-pdf/dist/pdf.worker.entry.js')
+})
 afterEach(cleanup)
 
 const client = {

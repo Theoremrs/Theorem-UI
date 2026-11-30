@@ -15,6 +15,7 @@ import {
   useNotesCommands,
 } from '@/components/notes/commands/registry'
 import * as notes from '@/lib/theorem/notes'
+import * as realSearch from '@/lib/theorem/notes-index/search'
 import { useNotesWorkspace } from '@/components/notes/notes-workspace-state'
 
 const hits = [
@@ -26,7 +27,10 @@ const hits = [
     matched: 'alias',
   },
 ]
+// The module keeps its other exports: a module mock lasts the whole run,
+// and later files call the real search.
 mock.module('@/lib/theorem/notes-index/search', () => ({
+  ...realSearch,
   useNoteHits: (query: string) => ({ data: query.trim() ? hits : undefined }),
 }))
 
