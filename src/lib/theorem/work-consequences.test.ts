@@ -23,7 +23,7 @@ const document = (revision: string): WorkSettings => ({
   revision,
 })
 
-type Put = { ifMatch: string | null; body: WorkSettings }
+type Put = { ifMatch: string | null; body: Omit<WorkSettings, 'revision' | 'sync'> }
 let current: WorkSettings
 let puts: Put[]
 /** Statuses the next writes are refused with, oldest first. */
@@ -53,7 +53,7 @@ beforeEach(() => {
           headers: { 'content-type': 'application/json' },
         })
       }
-      const written = { ...puts.at(-1)!.body, revision: 'r-next' }
+      const written = { ...current, ...puts.at(-1)!.body, revision: 'r-next' }
       current = written
       return written
     },
