@@ -15,7 +15,12 @@ import { embedSettings } from './embed-settings'
 import { lookUp } from './follow-link'
 import { useNoteLinks } from './link-api'
 
-/** An image at `width`, with a handle on its right edge that reports the width it is dragged to. */
+/**
+ * An image at `width`, with a handle on its right edge that reports the width
+ * it is dragged to. The handle captures the pointer, so the drag needs no
+ * window listeners and ends with the handle: an unmount or a cancelled drag
+ * reports nothing.
+ */
 export function ResizableImage({
   url,
   width,
@@ -28,6 +33,18 @@ export function ResizableImage({
   onResize: (width: number) => void
 }) {
   const image = useRef<HTMLImageElement>(null)
+  const drag = useRef<{ start: number; from: number; latest: number }>(null)
+  const end = (commit: boolean) => {
+    const done = drag.current
+    drag.current = null
+    if (!done) return
+    if (commit && done.latest !== done.from) onResize(done.latest)
+    else if (!commit && image.current) {
+      // Back to the width the note names.
+      if (width === undefined) image.current.removeAttribute('width')
+      else image.current.width = width
+    }
+  }
   return (
     <span className="note-embed-image relative inline-block max-w-full">
       {url && (
@@ -43,25 +60,26 @@ export function ResizableImage({
         role="separator"
         aria-orientation="vertical"
         aria-label="Resize image"
-        className="absolute inset-y-0 right-0 w-2 cursor-ew-resize"
+        className="absolute inset-y-0 right-0 w-2 cursor-ew-resize touch-none"
         onPointerDown={(event) => {
           event.preventDefault()
-          const start = event.clientX
+          event.currentTarget.setPointerCapture(event.pointerId)
           const from =
             image.current?.getBoundingClientRect().width || width || 0
-          let latest = from
-          const move = (e: PointerEvent) => {
-            latest = Math.max(32, Math.round(from + e.clientX - start))
-            if (image.current) image.current.width = latest
-          }
-          const up = () => {
-            window.removeEventListener('pointermove', move)
-            window.removeEventListener('pointerup', up)
-            if (latest !== from) onResize(latest)
-          }
-          window.addEventListener('pointermove', move)
-          window.addEventListener('pointerup', up)
+          drag.current = { start: event.clientX, from, latest: from }
         }}
+        onPointerMove={(event) => {
+          const current = drag.current
+          if (!current) return
+          current.latest = Math.max(
+            32,
+            Math.round(current.from + event.clientX - current.start),
+          )
+          if (image.current) image.current.width = current.latest
+        }}
+        onPointerUp={() => end(true)}
+        onPointerCancel={() => end(false)}
+        onLostPointerCapture={() => end(false)}
       />
     </span>
   )

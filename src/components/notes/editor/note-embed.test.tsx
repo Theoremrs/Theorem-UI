@@ -76,13 +76,44 @@ test('an image is shown at its width, and dragging its edge reports the new one'
   expect(image.getAttribute('width')).toBe('300')
   const handle = container.querySelector('[role="separator"]')!
   await act(async () => {
-    handle.dispatchEvent(
-      new MouseEvent('pointerdown', { bubbles: true, clientX: 100 }),
-    )
-    window.dispatchEvent(new MouseEvent('pointermove', { clientX: 160 }))
-    window.dispatchEvent(new MouseEvent('pointerup'))
+    handle.dispatchEvent(pointer('pointerdown', 100))
+    handle.dispatchEvent(pointer('pointermove', 160))
+    handle.dispatchEvent(pointer('pointerup', 160))
   })
   expect(widths).toEqual([360])
+})
+
+/** A pointer event as the captured handle receives it. */
+const pointer = (type: string, clientX: number) =>
+  new PointerEvent(type, { bubbles: true, clientX, pointerId: 1 })
+
+test('a cancelled drag reports nothing and puts the image back at its width', async () => {
+  const widths: number[] = []
+  const { container } = await embed('img.png', '300', (w) => widths.push(w))
+  const image = await waitFor(() => container.querySelector('img'))
+  const handle = container.querySelector('[role="separator"]')!
+  await act(async () => {
+    handle.dispatchEvent(pointer('pointerdown', 100))
+    handle.dispatchEvent(pointer('pointermove', 160))
+    handle.dispatchEvent(pointer('pointercancel', 160))
+  })
+  expect(widths).toEqual([])
+  expect(image.getAttribute('width')).toBe('300')
+})
+
+test('an image unmounted mid-drag leaves nothing listening on the window', async () => {
+  const widths: number[] = []
+  const { container } = await embed('img.png', '300', (w) => widths.push(w))
+  await waitFor(() => container.querySelector('img'))
+  const handle = container.querySelector('[role="separator"]')!
+  await act(async () => {
+    handle.dispatchEvent(pointer('pointerdown', 100))
+    handle.dispatchEvent(pointer('pointermove', 160))
+  })
+  await cleanup()
+  window.dispatchEvent(pointer('pointermove', 220))
+  window.dispatchEvent(pointer('pointerup', 220))
+  expect(widths).toEqual([])
 })
 
 test('a PDF opens at the page its fragment names', async () => {
