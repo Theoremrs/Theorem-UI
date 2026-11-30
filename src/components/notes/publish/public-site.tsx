@@ -109,9 +109,7 @@ export function PublicSite({
   const page = loaded.state === 'ready' ? loaded.page : undefined
   // The navigation and flags belong to the site, so they stay while a page loads.
   const [site, setSite] = useState<PublicPage>()
-  useEffect(() => {
-    if (page) setSite(page)
-  }, [page])
+  if (page && page !== site) setSite(page)
   const [query, setQuery] = useState('')
   const [graphOpen, setGraphOpen] = useState(false)
   const searching = !!site?.site?.search && query.trim() !== ''

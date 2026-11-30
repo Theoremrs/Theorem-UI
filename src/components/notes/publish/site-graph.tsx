@@ -64,7 +64,7 @@ export function SiteGraph({
     return {
       nodes: layout(graph).map((n): Node => ({
         id: n.path,
-        position: { x: n.x ?? 0, y: n.y ?? 0 },
+        position: { x: n.x, y: n.y },
         data: { label: n.title },
       })),
       edges: graph.links.map((l): Edge => ({

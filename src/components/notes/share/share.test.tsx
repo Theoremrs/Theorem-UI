@@ -48,7 +48,7 @@ test('a share lists the note it references, and trimming it re-shares without it
     await click(button('Create link')!)
     const reference = await waitFor(() =>
       [...document.body.querySelectorAll('li')].find((li) =>
-        li.textContent?.includes('Note B'),
+        li.textContent.includes('Note B'),
       ),
     )
     expect(reference).toBeTruthy()

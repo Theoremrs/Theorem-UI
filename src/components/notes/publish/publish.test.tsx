@@ -16,8 +16,7 @@ const click = (element: Element) => act(() => (element as HTMLElement).click())
 const button = (label: string) =>
   [...document.body.querySelectorAll('button')].find(
     (b) =>
-      b.textContent?.startsWith(label) ||
-      b.getAttribute('aria-label') === label,
+      b.textContent.startsWith(label) || b.getAttribute('aria-label') === label,
   )
 
 test('Publish shows added, changed and removed pages first, and publishes exactly that plan', async () => {
@@ -63,7 +62,7 @@ test('Publish shows added, changed and removed pages first, and publishes exactl
           container.querySelector(
             'input[aria-label="Site slug"]',
           ) as HTMLInputElement
-        )?.value === 'notes',
+        ).value === 'notes',
     )
     await click(button('Publish')!)
     const plan = await waitFor(() =>

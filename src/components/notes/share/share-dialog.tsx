@@ -89,7 +89,7 @@ export function ShareDialog({
       await revokeShare(before.shareId)
   }
 
-  const create = () =>
+  const startShare = () =>
     run(async () => {
       await apply(new Set())
       const found = await shareReferences(current.current!.shareId)
@@ -186,7 +186,7 @@ export function ShareDialog({
             </div>
           </div>
         ) : (
-          <Button disabled={busy} onClick={() => void create()}>
+          <Button disabled={busy} onClick={() => void startShare()}>
             Create link
           </Button>
         )}

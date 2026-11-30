@@ -59,7 +59,6 @@ export function PublicBody({
   return (
     <article className="prose prose-theorem max-w-none">
       <h1>{page.title}</h1>
-      {/* eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions */}
       <div onClick={follow} dangerouslySetInnerHTML={{ __html: html }} />
     </article>
   )
