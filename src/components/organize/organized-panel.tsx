@@ -344,7 +344,7 @@ function ProjectNode({
                     data-nav-row={current ? 'primary' : undefined}
                     data-nav-walk=""
                     aria-current={current ? 'page' : undefined}
-                    className="relative z-[1] [--nav-pad-end:2rem] [--nav-pad-start:2rem] hover:bg-hover"
+                    className="relative z-[1] [--nav-pad-end:2rem] [--nav-pad-start:calc(var(--nav-row-pad)+var(--nav-icon)+var(--nav-gap))] hover:bg-hover"
                     render={
                       <Link
                         draggable={false}
@@ -415,7 +415,7 @@ function ProjectNode({
               aria-controls={subtree}
               aria-label={`${open ? 'Hide' : 'Show'} sessions in ${project.title}`}
               onClick={() => setOpen(!open)}
-              className="absolute start-1.5 top-1 z-[2] flex size-6 items-center justify-center rounded-md outline-none hover:bg-selected focus-visible:outline-2 focus-visible:outline-focus"
+              className="absolute start-[calc(var(--nav-row-pad)+var(--nav-icon)/2-0.75rem)] top-[calc((var(--nav-row)-1.5rem)/2)] z-[2] flex size-6 items-center justify-center rounded-md outline-none hover:bg-selected focus-visible:outline-2 focus-visible:outline-focus"
             >
               <FilesystemMarks folder open={open} chevron={false} />
             </button>
@@ -715,7 +715,7 @@ function PinnedRow({
               aria-current={current ? 'page' : undefined}
               className={cn(
                 'relative z-[1] [--nav-pad-end:2rem] hover:bg-hover data-[nav-row=also]:bg-hover',
-                folder && '[--nav-pad-start:2rem]',
+                folder && '[--nav-pad-start:calc(var(--nav-row-pad)+var(--nav-icon)+var(--nav-gap))]',
               )}
               render={link}
             />
@@ -752,7 +752,7 @@ function PinnedRow({
             aria-controls={subtree}
             aria-label={`${open ? 'Hide' : 'Show'} sessions in ${title}`}
             onClick={() => setOpen(!open)}
-            className="absolute start-1.5 top-[calc((var(--nav-row)-1.5rem)/2)] z-[2] flex size-6 items-center justify-center rounded-md outline-none hover:bg-selected focus-visible:outline-2 focus-visible:outline-focus"
+            className="absolute start-[calc(var(--nav-row-pad)+var(--nav-icon)/2-0.75rem)] top-[calc((var(--nav-row)-1.5rem)/2)] z-[2] flex size-6 items-center justify-center rounded-md outline-none hover:bg-selected focus-visible:outline-2 focus-visible:outline-focus"
           >
             <FilesystemMarks folder open={open} chevron={false} />
           </button>
@@ -1042,7 +1042,7 @@ function RecentModule({ config }: NavModuleProps) {
         <Icon.Add />
       </SidebarGroupAction>
       {/* The rows a project nests, here at the top level: no guide line, no ticks. */}
-      <SidebarMenuSub className="mx-0 translate-x-0 gap-px border-l-0 px-0 *:before:hidden">
+      <SidebarMenuSub className="mx-0 translate-x-0 gap-px border-l-0 px-0 [--nav-sub-pad:0px] [--nav-sub-start:0px] *:before:hidden">
         {startingUnsorted && <StartingRow />}
         <ThreadRows
           threads={views.unsorted}
