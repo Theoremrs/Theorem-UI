@@ -1138,3 +1138,476 @@ export function dependencyDisclosure(view: DependencyRecordView): DependencyDisc
 export const currentDependencyView = (
   history: ReadonlyArray<DependencyRecordView>,
 ): DependencyRecordView | undefined => history.find((view) => view.replacedBy === undefined)
+
+// ── Fenced native edits, and the selections they move (IMP-COR-013) ─────────
+//
+// An edit is proposed against the revision its proposer inspected, and the
+// owner of the document decides it: it commits on that revision, commits on a
+// newer one only through a reconciliation the proposal declared, or is
+// refused. Whichever it is, a receipt says so, so a stale proposal is never a
+// silent overwrite and a refusal is never a silent no-op. The receipt also
+// says where the proposer's selection is now and which owner feed position to
+// resume from. What a selection means is the artifact's to say: the host
+// carries the outcome the artifact's own rebinder gave, and with no rebinder
+// it says `ambiguous` rather than pretend nothing moved. The behavior that
+// produces these records is host-side (edit-fence.ts, derivative-fence.ts,
+// owner-feed.ts); this half is the contract an App can read and check.
+
+/** Who made a change, as the owner attributes it. */
+export interface ActorRef {
+  id: string
+  /** The surface the change came through, as the owner names it. */
+  origin: string
+  /** The run it belongs to, when it was made inside one. */
+  run?: string
+}
+
+export function readActorRef(value: unknown): ActorRef | undefined {
+  const ref = record(value)
+  return ref &&
+    exactly(ref, ['id', 'origin'], ['run']) &&
+    text(ref.id, 200) &&
+    text(ref.origin, 200) &&
+    (ref.run === undefined || text(ref.run, 200))
+    ? ({ id: ref.id, origin: ref.origin, ...(ref.run !== undefined && { run: ref.run }) } as ActorRef)
+    : undefined
+}
+
+/** What became of a selection when its document moved. */
+export const SELECTOR_OUTCOMES = ['preserved', 'replaced', 'split', 'removed', 'ambiguous'] as const
+export type SelectorOutcome = (typeof SELECTOR_OUTCOMES)[number]
+
+/**
+ * What decided a rebinding. `unmoved`: the document did not move, so the
+ * selection is as it was. `domain`: the artifact's own rebinder decided.
+ * `undeclared`: the document moved and the artifact declared no rebinder, so
+ * the host can only say it does not know.
+ */
+export const REBIND_BASES = ['unmoved', 'domain', 'undeclared'] as const
+export type RebindBasis = (typeof REBIND_BASES)[number]
+
+/**
+ * A selection from the revision it was made in to where it is now. `to` are
+ * the selections that now stand for it: one when it was preserved or
+ * replaced, several when it split, none when it was removed, and when it is
+ * ambiguous the candidates the artifact could name, which may be none.
+ */
+export interface SelectionRebind {
+  outcome: SelectorOutcome
+  basis: RebindBasis
+  from: SelectionRef
+  to: Array<SelectionRef>
+  /** Why it is ambiguous, in the artifact's terms; required for `ambiguous`. */
+  reason?: string
+}
+
+const sameSelection = (a: SelectionRef, b: SelectionRef): boolean =>
+  a.schema === b.schema && a.version === b.version && canonicalJson(a.value) === canonicalJson(b.value)
+
+/** What is wrong with a rebinding, or undefined. */
+export function selectionRebindProblem(rebind: SelectionRebind): string | undefined {
+  const { outcome, basis, from, to } = rebind
+  if (!SELECTOR_OUTCOMES.includes(outcome)) return `${String(outcome)} is not a selector outcome`
+  if (!REBIND_BASES.includes(basis)) return `${String(basis)} is not a rebinding basis`
+  if (!readSelectionRef(from) || !Array.isArray(to) || !to.every((target) => readSelectionRef(target)))
+    return 'a rebinding names something that is not a selection'
+  if (basis === 'unmoved' && outcome !== 'preserved')
+    return 'a selection in a document that did not move is preserved'
+  if (basis === 'undeclared' && outcome !== 'ambiguous')
+    return 'with no rebinder declared the host can only say ambiguous'
+  if (outcome === 'preserved' && !(to.length === 1 && sameSelection(from, to[0]!)))
+    return 'preserved names exactly the selection it had'
+  if (outcome === 'replaced' && !(to.length === 1 && !sameSelection(from, to[0]!)))
+    return 'replaced names one different selection'
+  if (outcome === 'split' && to.length < 2) return 'split names at least two selections'
+  if (outcome === 'removed' && to.length !== 0) return 'removed names no selection'
+  if (outcome === 'ambiguous' && !named(rebind.reason)) return 'ambiguous says why'
+  if (rebind.reason !== undefined && !named(rebind.reason)) return 'the reason is empty'
+  return undefined
+}
+
+export function readSelectionRebind(value: unknown): SelectionRebind | undefined {
+  const ref = record(value)
+  if (!ref || !exactly(ref, ['outcome', 'basis', 'from', 'to'], ['reason']) || !Array.isArray(ref.to)) return undefined
+  const from = readSelectionRef(ref.from)
+  const to = (ref.to as Array<unknown>).map(readSelectionRef)
+  if (!from || !to.every((target) => target !== undefined)) return undefined
+  const rebind = {
+    outcome: ref.outcome,
+    basis: ref.basis,
+    from,
+    to,
+    ...(ref.reason !== undefined && { reason: ref.reason }),
+  } as SelectionRebind
+  return selectionRebindProblem(rebind) === undefined ? rebind : undefined
+}
+
+/**
+ * How a stale proposal may still land. `none`: it may not; a moved revision
+ * refuses it. `read_set_untouched`: it lands on the newer revision when every
+ * region it read is byte-for-byte what it read, and is refused naming the
+ * regions that changed otherwise.
+ */
+export const RECONCILIATION_POLICIES = ['none', 'read_set_untouched'] as const
+export type ReconciliationPolicy = (typeof RECONCILIATION_POLICIES)[number]
+
+/** Why an edit was refused. */
+export const EDIT_REFUSAL_CODES = [
+  'revision_conflict',
+  'read_set_changed',
+  'read_unavailable',
+  'generation_superseded',
+  'cancelled',
+  'owner_refused',
+] as const
+export type EditRefusalCode = (typeof EDIT_REFUSAL_CODES)[number]
+
+export interface EditRefusal {
+  code: EditRefusalCode
+  detail: string
+}
+
+/**
+ * What the owner did with a proposal. `applied` and `reconciled` are the
+ * only ones that reached the native document, and each is one owner commit.
+ * `partial` is a derivative that stopped before it finished: kept as a result
+ * marked partially completed and never written into the document.
+ */
+export type EditDisposition =
+  | { kind: 'applied' }
+  | { kind: 'reconciled'; policy: Exclude<ReconciliationPolicy, 'none'> }
+  | { kind: 'rejected'; refusal: EditRefusal }
+  | { kind: 'partial'; result: ResultRef }
+
+/**
+ * `native_transaction`: one document, committed whole or not at all, as one
+ * entry of the owner's history. `staged`: one step of effects across owners.
+ * The steps are separate commits, so the group is never atomic; each step's
+ * receipt stands alone and a compensation is a receipt of its own.
+ */
+export type TransactionBoundary =
+  | { kind: 'native_transaction' }
+  | { kind: 'staged'; group: Digest; stage: number; of: number }
+
+/**
+ * Where to resume the owner's feed: after this position. Positions only grow
+ * and are not contiguous, so a gap cannot be seen by counting; the only way
+ * to learn what happened since is to read the feed from a cursor.
+ */
+export interface EventCursor {
+  feed: string
+  after: IntegerText
+}
+
+export function readEventCursor(value: unknown): EventCursor | undefined {
+  const ref = record(value)
+  return ref && exactly(ref, ['feed', 'after']) && text(ref.feed, 200) && isIntegerText(ref.after)
+    ? { feed: ref.feed, after: ref.after }
+    : undefined
+}
+
+/** One change the owner's feed reports: who made which revision, and what it touched. */
+export interface OwnerEvent {
+  feed: string
+  sequence: IntegerText
+  actor: ActorRef
+  document: ReferenceResource
+  revision: ReferenceLocation
+  /** The owner's own name for what happened. */
+  operation: string
+  changed: Array<ReferenceLocation>
+}
+
+export function readOwnerEvent(value: unknown): OwnerEvent | undefined {
+  const ref = record(value)
+  if (
+    !ref ||
+    !exactly(ref, ['feed', 'sequence', 'actor', 'document', 'revision', 'operation', 'changed']) ||
+    !text(ref.feed, 200) ||
+    !isIntegerText(ref.sequence) ||
+    !text(ref.operation, 200) ||
+    !Array.isArray(ref.changed)
+  )
+    return undefined
+  const actor = readActorRef(ref.actor)
+  const document = readReferenceResource(ref.document)
+  const revision = readReferenceLocation(ref.revision)
+  const changed = (ref.changed as Array<unknown>).map(readReferenceLocation)
+  return actor && document && revision && changed.every((location) => location !== undefined)
+    ? {
+        feed: ref.feed,
+        sequence: ref.sequence,
+        actor,
+        document,
+        revision,
+        operation: ref.operation,
+        changed: changed as Array<ReferenceLocation>,
+      }
+    : undefined
+}
+
+/**
+ * What the owner decided about one proposal, and everything a holder needs to
+ * carry on: the revision the proposal was made against, the head the owner
+ * held when it decided, the revision it made (when it made one), the native
+ * regions that changed, where the selection is now, the owner's event for it
+ * and the cursor to resume the feed from. The id is the digest of the rest,
+ * so a refusal cannot be edited into an application under the same id.
+ */
+export interface EditAndSelectionReceipt {
+  schema: typeof ARTIFACT_RUNTIME_SCHEMA
+  id: Digest
+  document: ReferenceResource
+  actor: ActorRef
+  expectedRevision: ReferenceLocation
+  headRevision: ReferenceLocation
+  resultingRevision?: ReferenceLocation
+  disposition: EditDisposition
+  boundary: TransactionBoundary
+  /**
+   * What changed: the regions this edit changed when it committed, or the
+   * regions that moved under it when it was refused for that.
+   */
+  changed: Array<ReferenceLocation>
+  selection?: SelectionRebind
+  /** The owner's event for a committed edit, when the owner reports one. */
+  event?: OwnerEvent
+  /**
+   * Resume the owner's feed after this position to see everything since the
+   * revision the proposal was made against, this edit's own event included.
+   */
+  cursor: EventCursor
+}
+
+export type EditReceiptParts = Omit<EditAndSelectionReceipt, 'schema' | 'id'>
+
+/** Whether the owner committed the edit to the native document. */
+export const editCommitted = (receipt: Pick<EditAndSelectionReceipt, 'disposition'>): boolean =>
+  receipt.disposition.kind === 'applied' || receipt.disposition.kind === 'reconciled'
+
+/** What is wrong with a location meant as one pinned native revision of `document`, or undefined. */
+function nativeRevisionProblem(
+  document: ReferenceResource,
+  location: ReferenceLocation,
+  what: string,
+): string | undefined {
+  if (!readReferenceLocation(location)) return `${what} is not a location`
+  if (location.revisionKind !== 'native_document' || location.revision === undefined)
+    return `${what} does not pin a native document revision`
+  if (resourceIdentity(location.resource) !== resourceIdentity(document))
+    return `${what} is a revision of another document`
+  return undefined
+}
+
+/** The edit's regions as the proposal read them, and the revision it was made against. */
+export interface EditBinding {
+  document: ReferenceResource
+  expectedRevision: ReferenceLocation
+  /** The native domain selector the edit is about, in the expected revision. */
+  selection?: SelectionRef
+  reconcile: ReconciliationPolicy
+}
+
+/**
+ * A proposal bound to the revision it inspected and the selector it is about.
+ * Refused when the revision is not a pinned native revision of the declared
+ * document: a proposal against "whatever is current" is not a proposal.
+ */
+export function bindEdit(
+  declared: { document: ReferenceResource; reconcile?: ReconciliationPolicy },
+  expectedRevision: ReferenceLocation,
+  selection?: SelectionRef,
+): EditBinding {
+  const problem = nativeRevisionProblem(declared.document, expectedRevision, 'the expected revision')
+  if (problem) throw new Error(`The edit is not bound to a revision: ${problem}`)
+  if (selection !== undefined && !readSelectionRef(selection))
+    throw new Error('The edit is not bound to a selection: it is not one, or it is larger than 2 KB')
+  return structuredClone({
+    document: declared.document,
+    expectedRevision,
+    ...(selection !== undefined && { selection }),
+    reconcile: declared.reconcile ?? 'none',
+  })
+}
+
+const isTransactionBoundary = (value: unknown): value is TransactionBoundary => {
+  const ref = record(value)
+  if (ref?.kind === 'native_transaction') return exactly(ref, ['kind'])
+  return (
+    ref?.kind === 'staged' &&
+    exactly(ref, ['kind', 'group', 'stage', 'of']) &&
+    isDigest(ref.group) &&
+    Number.isSafeInteger(ref.stage) &&
+    Number.isSafeInteger(ref.of) &&
+    (ref.stage as number) >= 0 &&
+    (ref.of as number) > (ref.stage as number)
+  )
+}
+
+/**
+ * What is wrong with a receipt, or undefined. It refuses what would let a
+ * reader mistake one disposition for another: an application that committed
+ * on a head it did not expect, a refusal that made a revision, a partial
+ * derivative that does not say so, a selection preserved with nothing to say
+ * so, an event for an edit that was not committed.
+ */
+export function editReceiptProblem(receipt: EditReceiptParts): string | undefined {
+  const { document, expectedRevision, headRevision, resultingRevision, disposition, event, cursor } = receipt
+  if (!readReferenceResource(document)) return 'the document is not a resource'
+  if (!readActorRef(receipt.actor)) return 'the actor is not named'
+  const pins: Array<[string, ReferenceLocation]> = [
+    ['the expected revision', expectedRevision],
+    ['the head revision', headRevision],
+    ...(resultingRevision ? ([['the resulting revision', resultingRevision]] as Array<[string, ReferenceLocation]>) : []),
+  ]
+  for (const [what, location] of pins) {
+    const problem = nativeRevisionProblem(document, location, what)
+    if (problem) return problem
+  }
+  if (!isTransactionBoundary(receipt.boundary)) return 'the transaction boundary is not one'
+  if (!readEventCursor(cursor)) return 'the cursor is not one'
+  if (!Array.isArray(receipt.changed) || !receipt.changed.every((location) => readReferenceLocation(location)))
+    return 'a changed reference is not a location'
+  const moved = !revisionsAgree(headRevision.revision!, expectedRevision.revision!)
+  const advanced =
+    resultingRevision !== undefined && !revisionsAgree(resultingRevision.revision!, headRevision.revision!)
+  switch (disposition.kind) {
+    case 'applied':
+      if (moved) return 'an applied edit committed on the revision it expected; a moved head is reconciled or refused'
+      if (!advanced) return 'an applied edit names the revision it made'
+      break
+    case 'reconciled':
+      if (!moved) return 'a reconciled edit is one whose expected revision had moved'
+      if (!advanced) return 'a reconciled edit names the revision it made'
+      break
+    case 'rejected':
+      if (resultingRevision) return 'a refused edit made no revision'
+      if (disposition.refusal.code === 'revision_conflict' && !moved) return 'a revision conflict means the head moved'
+      if (disposition.refusal.code === 'read_set_changed' && receipt.changed.length === 0)
+        return 'a changed read set names what changed'
+      break
+    case 'partial': {
+      if (resultingRevision) return 'a partial derivative is not a revision of the document'
+      const semantics = disposition.result.semantics
+      if (!semantics || semantics.lifecycle !== 'partially_completed' || semantics.coverage.kind !== 'partial')
+        return 'a partial derivative is marked partially completed, with partial coverage'
+      break
+    }
+  }
+  const committed = editCommitted(receipt)
+  if (committed && receipt.changed.length === 0) return 'a committed edit names the references it changed'
+  if (event) {
+    if (!committed) return 'only a committed edit has an owner event'
+    if (!readOwnerEvent(event)) return 'the owner event is not one'
+    if (resourceIdentity(event.document) !== resourceIdentity(document)) return 'the owner event is for another document'
+    if (!revisionsAgree(event.revision.revision!, resultingRevision!.revision!))
+      return 'the owner event is for another revision than the one made'
+    if (event.feed !== cursor.feed) return 'the cursor is on another feed than the event'
+    if (BigInt(cursor.after) >= BigInt(event.sequence)) return 'the cursor resumes after the event it must reveal'
+  }
+  const { selection } = receipt
+  if (selection) {
+    const problem = selectionRebindProblem(selection)
+    if (problem) return problem
+    const final = resultingRevision ?? headRevision
+    if (selection.basis === 'unmoved' && !revisionsAgree(final.revision!, expectedRevision.revision!))
+      return 'a selection is unmoved only when the document did not move'
+  }
+  return undefined
+}
+
+/** A receipt with its id computed, refused when it contradicts itself. */
+export async function editReceipt(parts: EditReceiptParts): Promise<EditAndSelectionReceipt> {
+  const problem = editReceiptProblem(parts)
+  if (problem) throw new Error(`The edit receipt is refused: ${problem}`)
+  const body = structuredClone({ ...parts, schema: ARTIFACT_RUNTIME_SCHEMA }) satisfies Omit<
+    EditAndSelectionReceipt,
+    'id'
+  >
+  return { ...body, id: await digestOf(body) }
+}
+
+/** Whether a receipt's id is the digest of the rest of it. */
+export async function editReceiptIdHolds(receipt: EditAndSelectionReceipt): Promise<boolean> {
+  const { id: _id, ...rest } = receipt
+  return (await digestOf(rest)) === receipt.id
+}
+
+function readDisposition(value: unknown): EditDisposition | undefined {
+  const ref = record(value)
+  if (ref?.kind === 'applied' && exactly(ref, ['kind'])) return { kind: 'applied' }
+  if (ref?.kind === 'reconciled' && exactly(ref, ['kind', 'policy']) && ref.policy === 'read_set_untouched')
+    return { kind: 'reconciled', policy: 'read_set_untouched' }
+  if (ref?.kind === 'rejected' && exactly(ref, ['kind', 'refusal'])) {
+    const refusal = record(ref.refusal)
+    return refusal &&
+      exactly(refusal, ['code', 'detail']) &&
+      (EDIT_REFUSAL_CODES as ReadonlyArray<unknown>).includes(refusal.code) &&
+      named(refusal.detail)
+      ? { kind: 'rejected', refusal: { code: refusal.code as EditRefusalCode, detail: refusal.detail } }
+      : undefined
+  }
+  if (ref?.kind === 'partial' && exactly(ref, ['kind', 'result'])) {
+    const result = readResultRef(ref.result)
+    return result && { kind: 'partial', result }
+  }
+  return undefined
+}
+
+/** A receipt read from JSON, or undefined. The id is not recomputed; editReceiptIdHolds does. */
+export function readEditReceipt(value: unknown): EditAndSelectionReceipt | undefined {
+  const ref = record(value)
+  if (
+    !ref ||
+    ref.schema !== ARTIFACT_RUNTIME_SCHEMA ||
+    !exactly(
+      ref,
+      ['schema', 'id', 'document', 'actor', 'expectedRevision', 'headRevision', 'disposition', 'boundary', 'changed', 'cursor'],
+      ['resultingRevision', 'selection', 'event'],
+    ) ||
+    !isDigest(ref.id) ||
+    !Array.isArray(ref.changed)
+  )
+    return undefined
+  const document = readReferenceResource(ref.document)
+  const actor = readActorRef(ref.actor)
+  const expectedRevision = readReferenceLocation(ref.expectedRevision)
+  const headRevision = readReferenceLocation(ref.headRevision)
+  const resultingRevision = ref.resultingRevision === undefined ? undefined : readReferenceLocation(ref.resultingRevision)
+  const disposition = readDisposition(ref.disposition)
+  const changed = (ref.changed as Array<unknown>).map(readReferenceLocation)
+  const cursor = readEventCursor(ref.cursor)
+  const selection = ref.selection === undefined ? undefined : readSelectionRebind(ref.selection)
+  const event = ref.event === undefined ? undefined : readOwnerEvent(ref.event)
+  if (
+    !document ||
+    !actor ||
+    !expectedRevision ||
+    !headRevision ||
+    (ref.resultingRevision !== undefined && !resultingRevision) ||
+    !disposition ||
+    !isTransactionBoundary(ref.boundary) ||
+    !changed.every((location) => location !== undefined) ||
+    !cursor ||
+    (ref.selection !== undefined && !selection) ||
+    (ref.event !== undefined && !event)
+  )
+    return undefined
+  const read: EditAndSelectionReceipt = {
+    schema: ARTIFACT_RUNTIME_SCHEMA,
+    id: ref.id,
+    document,
+    actor,
+    expectedRevision,
+    headRevision,
+    ...(resultingRevision && { resultingRevision }),
+    disposition,
+    boundary: ref.boundary,
+    changed: changed as Array<ReferenceLocation>,
+    ...(selection && { selection }),
+    ...(event && { event }),
+    cursor,
+  }
+  const { schema: _schema, id: _id, ...parts } = read
+  return editReceiptProblem(parts) === undefined ? read : undefined
+}

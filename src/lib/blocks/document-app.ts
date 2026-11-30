@@ -2,13 +2,25 @@
 // Adapt the existing sandbox bridge to one revisioned Documents SDK owner.
 import { useEffect, useState } from 'react'
 import type { AppDocument, AppSnapshot } from '../theorem/apps'
-import { describeError } from '../theorem/client'
+import { describeError, hasStatus } from '../theorem/client'
+import type { Theorem } from '../theorem/client'
 import { appArtifacts } from '../theorem/app-artifacts'
 import { appCompute } from '../theorem/app-compute'
 import { traceRecording } from '../theorem/app-traces'
 import { contentDigest } from '../theorem/note-canonical'
 import { BridgeDenied } from './bridge'
 import type { AppDatabases, BridgeHost, StateCollections } from './bridge'
+import { editCommitted } from './artifact-runtime/context'
+import type {
+  ActorRef,
+  EditAndSelectionReceipt,
+  ReconciliationPolicy,
+} from './artifact-runtime/context'
+import { fenceEdit, OwnerConflict, OwnerRefusal } from './artifact-runtime/edit-fence'
+import type { EditOwner } from './artifact-runtime/edit-fence'
+import type { FeedPage, OwnerFeed } from './artifact-runtime/owner-feed'
+import { DOCUMENT_OBJECT_TYPE, sourceLocation } from './artifact-runtime/session'
+import type { ReferenceLocation, ReferenceResource } from './artifact-runtime/types'
 import { StateReplica } from './state'
 
 /** An App's declared state collection lives in its document under this key. */
@@ -149,11 +161,220 @@ export function pinnedAppHost(
   }
 }
 
+// ── Edits to an App's source, decided by its native owner (IMP-COR-013) ──────
+//
+// The App's page is one region of its document. An edit to it, from a person
+// at the editor or from the sandbox's `files.write`, is proposed against the
+// revision the editor inspected and decided by the document's owner; the
+// receipt says whether it was applied, reconciled or refused. State
+// collections are different on purpose: they are CRDT updates that merge, so
+// two writers do not conflict and there is no revision to fence them by.
+
+/** The one region of an App's document a source edit replaces. */
+const APP_SOURCE_REGION = { kind: 'region', id: 'source' } as const
+
+/** The documents feed the owner publishes change events on. */
+const DOCUMENTS_FEED = 'documents:theorem-document/2'
+
+/** What the App sandbox is when the owner attributes a write it made. */
+const APP_SANDBOX_ACTOR: ActorRef = { id: 'app-sandbox', origin: 'theorem-ui.app-bridge' }
+
+/** An App source replacement: the whole page. */
+export interface AppEdit {
+  html: string
+}
+
+const documentResource = (documentId: string): ReferenceResource => ({
+  kind: 'graph-object',
+  objectId: documentId,
+  objectType: DOCUMENT_OBJECT_TYPE,
+})
+
+/** A document revision as the pinned native location the edit contract speaks. */
+export const appRevision = (
+  documentId: string,
+  revision: Theorem.DocumentRevision,
+): ReferenceLocation =>
+  sourceLocation({
+    kind: 'document',
+    documentId,
+    position: String(revision.position),
+    contentDigest: revision.contentDigest,
+  })
+
+const sourceDigest = (html: string) => contentDigest(new TextEncoder().encode(html))
+
+/** The App's source at a revision, with the digest of `html`: what an editor read when it read the page. */
+export async function appSourceRegion(
+  documentId: string,
+  revision: Theorem.DocumentRevision,
+  html: string,
+): Promise<ReferenceLocation> {
+  return {
+    ...appRevision(documentId, revision),
+    anchor: APP_SOURCE_REGION,
+    contentDigest: await sourceDigest(html),
+  }
+}
+
+/**
+ * One App document as the edit fence's owner. Its head and regions are read
+ * from the Documents owner (a read, not the host's cached snapshot); a commit
+ * is `saveSource` against the exact revision it is given, so nothing here
+ * substitutes a newer one. A refusal that is definitely the owner's (a 4xx
+ * other than a stale revision) is an OwnerRefusal; one that may or may not
+ * have landed (a 5xx, a dropped connection) is thrown as it came.
+ */
+export function appDocumentOwner(app: AppDocument): EditOwner<AppEdit> {
+  const document = documentResource(app.documentId)
+  return {
+    document,
+    async head() {
+      return appRevision(app.documentId, (await app.load()).revision)
+    },
+    async regions(locations) {
+      const head = await app.load()
+      const source = await sourceDigest(head.html)
+      return locations.map((location) =>
+        location.anchor === undefined
+          ? head.revision.contentDigest
+          : location.anchor.kind === APP_SOURCE_REGION.kind && location.anchor.id === APP_SOURCE_REGION.id
+            ? source
+            : undefined,
+      )
+    },
+    // A document's revision position is the position of its change event
+    // (theorem-doc-store, product.rs): the feed after it holds what followed.
+    cursorAt: (revision) => ({ feed: DOCUMENTS_FEED, after: String(revision.revision) }),
+    async commit(edit, expected, actor) {
+      if (typeof expected.contentDigest !== 'string')
+        throw new Error('An App edit is expected against a revision that states its content digest')
+      const expectedRevision: Theorem.DocumentRevision = {
+        position: typeof expected.revision === 'string' ? BigInt(expected.revision) : expected.revision!,
+        contentDigest: expected.contentDigest,
+      }
+      const form = (await app.load()).form
+      if (form !== 'html-app')
+        throw new OwnerRefusal(`This App is saved as ${form}; its source is revised as that form, not as a page.`)
+      try {
+        await app.saveSource(edit.html, expectedRevision)
+      } catch (error) {
+        const head = await app.load().then(
+          (loaded) => loaded.revision,
+          () => undefined,
+        )
+        if (
+          head &&
+          (String(head.position) !== String(expectedRevision.position) ||
+            head.contentDigest !== expectedRevision.contentDigest)
+        )
+          throw new OwnerConflict(appRevision(app.documentId, head))
+        if (hasStatus(error, 400, 403, 404, 422)) throw new OwnerRefusal(describeError(error, 'document'))
+        throw error
+      }
+      // Read in the same turn the save settled in: no other save can publish between them.
+      const saved = app.getSnapshot()
+      if (!saved || saved.html !== edit.html)
+        throw new Error('The saved App source could not be read back after the owner committed it')
+      const revision = appRevision(app.documentId, saved.revision)
+      const changed = [await appSourceRegion(app.documentId, saved.revision, saved.html)]
+      return {
+        revision,
+        changed,
+        event: {
+          feed: DOCUMENTS_FEED,
+          sequence: String(saved.revision.position),
+          actor,
+          document,
+          revision,
+          operation: 'revise',
+          changed,
+        },
+      }
+    },
+  }
+}
+
+/**
+ * Proposes a new source for an App, against the snapshot an editor inspected,
+ * and returns what the owner decided. `reconcile` says whether a source edit
+ * made against an older revision may land on a newer one when the source
+ * itself is what the editor read (a state write in between moved the
+ * revision, not the page); the default is that it may not.
+ */
+export async function editAppSource(
+  app: AppDocument,
+  inspected: AppSnapshot,
+  html: string,
+  options: { actor: ActorRef; reconcile?: ReconciliationPolicy },
+): Promise<EditAndSelectionReceipt> {
+  const reconcile = options.reconcile ?? 'none'
+  return fenceEdit(appDocumentOwner(app), {
+    actor: options.actor,
+    edit: { html },
+    expectedRevision: appRevision(app.documentId, inspected.revision),
+    reconcile,
+    reads: [await appSourceRegion(app.documentId, inspected.revision, inspected.html)],
+  })
+}
+
+/** A source edit the owner did not commit; the receipt says why, and what moved. */
+export class AppEditRefused extends Error {
+  constructor(readonly receipt: EditAndSelectionReceipt) {
+    super(
+      receipt.disposition.kind === 'rejected'
+        ? receipt.disposition.refusal.detail
+        : 'The App source was not written',
+    )
+    this.name = 'AppEditRefused'
+  }
+}
+
+/**
+ * The owner's feed of document changes as the follower reads it: the SDK's
+ * `changes`, page by page, each event with who made it and the revision it
+ * made. `nextPosition` is present exactly when the owner has more.
+ */
+export function documentOwnerFeed(documents: {
+  changes: (request: Theorem.ChangesDocumentsRequest) => Promise<Theorem.DocumentChangePage>
+}): OwnerFeed {
+  return {
+    feed: DOCUMENTS_FEED,
+    async read(after, limit): Promise<FeedPage> {
+      const afterPosition = Number(after)
+      if (!Number.isSafeInteger(afterPosition)) throw new RangeError(`${after} is not a position the feed can resume from`)
+      const page = await documents.changes({ schema: 'theorem-document/2', afterPosition, limit })
+      return {
+        events: page.events.map((event) => {
+          const revision = appRevision(event.documentId, event.revision)
+          return {
+            feed: DOCUMENTS_FEED,
+            sequence: String(event.position),
+            actor: { id: event.actorId, origin: event.originSurface },
+            document: documentResource(event.documentId),
+            revision,
+            operation: event.operation,
+            changed: [revision],
+          }
+        }),
+        more: page.nextPosition !== undefined,
+      }
+    },
+  }
+}
+
+/** What an App's source edits are attributed to, and who is told what the owner decided about each. */
+export interface DocumentAppEdits {
+  actor?: ActorRef
+  onReceipt?: (receipt: EditAndSelectionReceipt) => void
+}
+
 export function documentAppHost(
   app: AppDocument,
   snapshot: AppSnapshot,
   state: StateCollections,
   db?: AppDatabases,
+  edits: DocumentAppEdits = {},
 ): BridgeHost {
   const source = new TextEncoder().encode(snapshot.html)
   const artifacts = appArtifacts(snapshot)
@@ -189,14 +410,15 @@ export function documentAppHost(
         onlySource(path)
         const html =
           typeof data === 'string' ? data : new TextDecoder().decode(data)
-        const current = app.getSnapshot()
-        await app.saveSource(
-          html,
-          current?.html === snapshot.html
-            ? current.revision
-            : snapshot.revision,
-        )
-        return { hash: await contentDigest(new TextEncoder().encode(html)) }
+        // The App read this snapshot's page and nothing else of the document, so its
+        // edit lands on a newer revision only when the page is still what it read.
+        const receipt = await editAppSource(app, snapshot, html, {
+          actor: edits.actor ?? APP_SANDBOX_ACTOR,
+          reconcile: 'read_set_untouched',
+        })
+        edits.onReceipt?.(receipt)
+        if (!editCommitted(receipt)) throw new AppEditRefused(receipt)
+        return { hash: await sourceDigest(html) }
       },
     },
     run: async () => {
