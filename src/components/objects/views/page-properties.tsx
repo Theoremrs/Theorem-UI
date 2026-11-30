@@ -35,14 +35,17 @@ export function PropertiesSection({
   type,
   fields,
   values,
+  startCollapsed = false,
   children,
 }: {
+  /** Opens with the properties folded away (a card's). */
+  startCollapsed?: boolean
   type: Pick<ObjectType, 'extensions'>
   fields: readonly FieldSpec[]
   values: Record<string, unknown>
   children: (shown: readonly FieldSpec[]) => ReactNode
 }) {
-  const [collapsed, setCollapsed] = useState(false)
+  const [collapsed, setCollapsed] = useState(startCollapsed)
   const [expanded, setExpanded] = useState(false)
   const { shown, held } = pageProperties(type, fields, values, expanded)
   if (!fields.length) return null
