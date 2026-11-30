@@ -2,15 +2,19 @@
 // lib/blocks/capability-bridge.test.ts does), the block protocol's call, and fake Work, run and
 // reference owners behind moduleAgents, so every reach of an owner is recorded. AGENT-01: an agent,
 // a conversation, a work item and a run stay four identities. AGENT-04: a module reaches only the
-// operations and agents it was granted, and reading a run or a conversation never starts one.
+// operations and agents it was granted, only where the catalog's agents list the operation, and
+// reading a run or a conversation never starts one.
 import { describe, expect, test } from 'bun:test'
 import { memoryWorkspace } from '../../../test/blocks/memory-workspace'
 import { serveBridge } from '@/lib/blocks/bridge'
 import type { BridgeHost } from '@/lib/blocks/bridge'
 import { noCapabilities } from '@/lib/blocks/declarations'
 import { call, rpcOver } from '@/lib/blocks/sandbox/protocol'
-import type { PageMethods } from '@/lib/blocks/sandbox/protocol'
-import { moduleAgents } from '@/lib/modules/agent-host'
+import type {
+  AgentRuntimeDescription,
+  PageMethods,
+} from '@/lib/blocks/sandbox/protocol'
+import { NOT_OFFERED, moduleAgents } from '@/lib/modules/agent-host'
 import type { AgentOwners } from '@/lib/modules/agent-host'
 import { agentsRequest } from '@/lib/modules/contract'
 import {
@@ -35,6 +39,7 @@ const catalog: WorkAgent[] = [
     id: 'acp:writer',
     label: 'Writer (ACP)',
     available: true,
+    operations: ['assign', 'observe', 'cancel', 'outputs'],
     identity: {
       agentId: 'agent:writer',
       configurationId: 'config:writer',
@@ -47,16 +52,17 @@ const catalog: WorkAgent[] = [
     label: 'Theorem',
     available: false,
     unavailableReason: 'Not signed in',
+    operations: [],
   },
 ]
 
-function owners() {
+function owners(agents: WorkAgent[] = catalog) {
   const reached: Array<[string, unknown]> = []
   const fake: AgentOwners = {
-    listAgents: (async () => {
+    listAgents: async () => {
       reached.push(['listAgents', null])
-      return catalog
-    }) as AgentOwners['listAgents'],
+      return agents
+    },
     readItem: (async (itemId: string) => {
       reached.push(['readItem', itemId])
       return { item: { id: itemId, revision: 'item-rev-7' } }
@@ -97,11 +103,11 @@ function owners() {
   return { fake, reached }
 }
 
-function connected(scope: AgentScope | undefined) {
+function connected(scope: AgentScope | undefined, agents?: WorkAgent[]) {
   const channel = new MessageChannel()
   const page = rpcOver(channel.port1)
   const frame = rpcOver(channel.port2)
-  const { fake, reached } = owners()
+  const { fake, reached } = owners(agents)
   const host: BridgeHost = {
     client: memoryWorkspace({}),
     capabilities: noCapabilities(),
@@ -132,6 +138,7 @@ describe('the agent runtime a module reaches', () => {
       id: 'acp:writer',
       label: 'Writer',
       available: true,
+      operations: ['assign', 'observe', 'cancel', 'outputs'],
       agentId: 'agent:writer',
       configurationId: 'config:writer',
       revision: 'rev-3',
@@ -141,6 +148,7 @@ describe('the agent runtime a module reaches', () => {
       id: 'theorem',
       label: 'Theorem',
       available: false,
+      operations: [],
       unavailableReason: 'Not signed in',
     })
   })
@@ -189,6 +197,7 @@ describe('the agent runtime a module reaches', () => {
         },
       })
       expect(reached).toEqual([
+        ['listAgents', null],
         ['readItem', 'item-1'],
         [
           'assignAgent',
@@ -254,7 +263,9 @@ describe('the agent runtime a module reaches', () => {
       })
       expect(reached.map(([name]) => name)).toEqual([
         'listAgents',
+        'listAgents',
         'readRun',
+        'listAgents',
         'references',
       ])
     } finally {
@@ -318,12 +329,97 @@ describe('the agent runtime a module reaches', () => {
       )
       expect(outcome.ok).toBe(true)
       expect(reached).toEqual([
+        ['listAgents', null],
         ['cancelRun', { runId: 'run-1', reason: 'Stopped by a module' }],
         ['readRun', 'run-1'],
       ])
     } finally {
       close()
     }
+  })
+
+  test('a granted operation no catalog agent lists is unsupported and refused before its owner is reached', async () => {
+    const quiet: WorkAgent[] = [
+      { ...catalog[0]!, operations: ['assign'] },
+      catalog[1]!,
+    ]
+    expect(
+      operationSupport(
+        { operations: ['assign', 'observe', 'cancel', 'outputs'], agents: [] },
+        quiet,
+      ).map((one) => [one.operation, one.supported, one.reason]),
+    ).toEqual([
+      ['assign', true, undefined],
+      ['observe', false, 'No agent the runtime offers lists it.'],
+      ['cancel', false, 'No agent the runtime offers lists it.'],
+      ['outputs', false, 'No agent the runtime offers lists it.'],
+      ['pause', false, expect.stringContaining('declares no pause')],
+      ['resume', false, expect.stringContaining('declares no resume')],
+    ])
+    const { frame, reached, close } = connected(
+      {
+        operations: ['assign', 'observe', 'cancel', 'outputs'],
+        agents: ['acp:writer', 'theorem'],
+      },
+      quiet,
+    )
+    try {
+      const described = await call<PageMethods, 'agents.describe'>(
+        frame,
+        'agents.describe',
+        {},
+      )
+      expect(described.ok).toBe(true)
+      const { operations } = (described as { value: AgentRuntimeDescription })
+        .value
+      expect(
+        operations.filter((one) => one.supported).map((one) => one.operation),
+      ).toEqual(['assign'])
+      const refusal = (message: string) => ({
+        ok: false as const,
+        error: { code: NOT_OFFERED, message },
+      })
+      expect(
+        await call<PageMethods, 'agents.observe'>(frame, 'agents.observe', {
+          runId: 'run-1',
+        }),
+      ).toEqual(refusal('No agent the runtime offers lists observe.'))
+      expect(
+        await call<PageMethods, 'agents.cancel'>(frame, 'agents.cancel', {
+          runId: 'run-1',
+        }),
+      ).toEqual(refusal('No agent the runtime offers lists cancel.'))
+      expect(
+        await call<PageMethods, 'agents.outputs'>(frame, 'agents.outputs', {
+          runId: 'run-1',
+        }),
+      ).toEqual(refusal('No agent the runtime offers lists outputs.'))
+      // Granted, but this agent lists nothing: the item is never read.
+      expect(
+        await call<PageMethods, 'agents.assign'>(frame, 'agents.assign', {
+          itemId: 'item-1',
+          agentId: 'theorem',
+        }),
+      ).toEqual(refusal('The agent theorem does not offer assign.'))
+      expect(reached.map(([name]) => name)).toEqual([
+        'listAgents',
+        'listAgents',
+        'listAgents',
+        'listAgents',
+        'listAgents',
+      ])
+    } finally {
+      close()
+    }
+  })
+
+  test('an empty catalog offers no operation at all', () => {
+    expect(
+      operationSupport(
+        { operations: ['assign', 'observe', 'cancel', 'outputs'], agents: [] },
+        [],
+      ).filter((one) => one.supported),
+    ).toEqual([])
   })
 })
 

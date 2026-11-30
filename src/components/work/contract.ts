@@ -1,8 +1,9 @@
-// SOURCING: none — wire types copied from the work-items contract (docs/plans/work-items/CONTRACT.md, section A); no upstream component applies
+// SOURCING: wire types copied from the work-items contract (docs/plans/work-items/CONTRACT.md, section A); the agent catalog and bulk-update types are @theoremharness/sdk's (Theorem.WorkAgent, WorkBulkSelection), no upstream component applies
 //
 // The shapes of /api/work/v1, plus the small request and page shapes the
 // WorkSource interface needs. Nothing here is GitHub-specific except the
 // optional fields the contract itself marks as such (pullRequest, repo).
+import type { Theorem } from '@theoremharness/sdk'
 import type { WireLocation } from '@/lib/resources/backend-http'
 
 export type WorkStatusCategory =
@@ -264,26 +265,25 @@ export type TimelineEvent = {
   data?: Record<string, unknown>
 }
 
-/** An agent an assignment can start (GET /api/work/v1/agents). */
-export type WorkAgent = {
-  /** The catalog id an assignment names: `theorem`, or `acp:<id>`. */
-  id: string
-  label: string
-  available: boolean
-  unavailableReason?: string
-  /** The configured agent this entry runs as, where it has one (AGENT-01). */
-  identity?: WorkAgentIdentity
-}
+/**
+ * An agent an assignment can start (GET /api/work/v1/agents), as the SDK
+ * types it. `operations` lists what can be done with its runs through the
+ * native owners (assign, observe, cancel, outputs); one it does not list is
+ * not offered. `identity` is the configured agent it runs as (AGENT-01).
+ */
+export type WorkAgent = Theorem.WorkAgent
+
+/** An operation on an agent and its runs. */
+export type WorkAgentOperation = Theorem.WorkAgentOperation
 
 /** A configured agent's persistent identity and configuration revision, as the harness records it. */
-export type WorkAgentIdentity = {
-  agentId: string
-  configurationId: string
-  /** Decimal text. */
-  revision: string
-  name?: string
-  description?: string
-}
+export type WorkAgentIdentity = Theorem.WorkAgentIdentity
+
+/** Whether `agent` lists `operation`. An agent that lists none supports none. */
+export const agentCan = (
+  agent: Pick<WorkAgent, 'operations'> | undefined,
+  operation: WorkAgentOperation,
+) => !!agent?.operations.includes(operation)
 
 /**
  * POST /api/work/v1/items/:id/agent-assignments (AGENT-02). Each is one
@@ -375,6 +375,19 @@ export type WorkItemPatch = Partial<{
   milestoneId: string | null
   dueAt: string | null
 }>
+
+/**
+ * What a bulk edit acts on (POST /api/work/v1/items/bulk): the listed items,
+ * each at the revision it was read at, or every item a saved view (at its
+ * revision) or a filter matches when the owner runs it.
+ */
+export type WorkBulkSelection = Theorem.WorkBulkSelection
+
+/** The one change a bulk edit makes to every selected item; a title or body is per item. */
+export type WorkBulkPatch = Omit<WorkItemPatch, 'title' | 'bodyMarkdown'>
+
+/** What a bulk edit did: how many the selection matched, and each item's outcome. */
+export type WorkBulkAnswer = Theorem.WorkBulkUpdateAnswer
 
 export type WorkItemOrigin = { source: WireLocation; recordedAt: string }
 

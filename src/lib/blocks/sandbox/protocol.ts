@@ -145,6 +145,8 @@ export interface AgentIdentity {
   label: string
   available: boolean
   unavailableReason?: string
+  /** What can be done with this agent and its runs; one it does not list is not offered. */
+  operations: Array<AgentOperation>
   /** The agent's own persistent id, where the harness configures one. */
   agentId?: string
   /** The configuration it is defined by, and that configuration's revision. */

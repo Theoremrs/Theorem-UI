@@ -1,7 +1,8 @@
 // SOURCING: none. The agent runtime contract a module reaches (spec AGENT-01, AGENT-04), as the
 // sandbox protocol's frame-facing types (lib/blocks/sandbox/protocol) declare it, over the Work
-// owner's agent catalog (GET /api/work/v1/agents, components/work/contract WorkAgent) and the run
-// owner's snapshot. An agent, a conversation, a work item and a run stay four identities here.
+// owner's agent catalog (GET /api/work/v1/agents through @theoremharness/sdk work.agents.list,
+// components/work/contract WorkAgent with the operations each agent lists) and the run owner's
+// snapshot. An agent, a conversation, a work item and a run stay four identities here.
 import type {
   AgentIdentity,
   AgentOperation,
@@ -42,20 +43,38 @@ const UNSUPPORTED: Partial<Record<AgentOperation, string>> = {
   resume: 'The run owner declares no resume; a cancelled run is not continued.',
 }
 
-/** The runtime's operations as one module may use them: unsupported, not granted, or supported. */
-export function operationSupport(scope: AgentScope): AgentOperationSupport[] {
+/**
+ * The runtime's operations as one module may use them: unsupported, not
+ * granted, or supported. Given the catalog, a granted operation that no agent
+ * lists is unsupported too: the runtime offers what its agents offer.
+ */
+export function operationSupport(
+  scope: AgentScope,
+  catalog?: ReadonlyArray<WorkAgent>,
+): AgentOperationSupport[] {
   return AGENT_OPERATIONS.map((operation) => {
     const unsupported = UNSUPPORTED[operation]
     if (unsupported) return { operation, supported: false, reason: unsupported }
-    return (scope.operations as ReadonlyArray<AgentOperation>).includes(
-      operation,
+    if (
+      !(scope.operations as ReadonlyArray<AgentOperation>).includes(operation)
     )
-      ? { operation, supported: true }
-      : {
-          operation,
-          supported: false,
-          reason: 'This module was not allowed it.',
-        }
+      return {
+        operation,
+        supported: false,
+        reason: 'This module was not allowed it.',
+      }
+    if (
+      catalog &&
+      !catalog.some((agent) =>
+        (agent.operations as ReadonlyArray<AgentOperation>).includes(operation),
+      )
+    )
+      return {
+        operation,
+        supported: false,
+        reason: 'No agent the runtime offers lists it.',
+      }
+    return { operation, supported: true }
   })
 }
 
@@ -67,6 +86,7 @@ export function agentIdentityOf(agent: WorkAgent): AgentIdentity {
     id: agent.id,
     label: identity?.name || agent.label,
     available: agent.available,
+    operations: [...agent.operations],
     ...(agent.unavailableReason && {
       unavailableReason: agent.unavailableReason,
     }),
