@@ -472,6 +472,19 @@ introducing the first one here would be churn rather than a record. The coordina
 are recorded where the next reader will meet them — on `grapheme_index` and `clusters_between`
 themselves — plus this evidence file.
 
+### 9.1 Independent reproduction (parent review)
+
+Re-run on the same machine after integration, at commit `794ccf49` (which also applies
+`clusters_between` to the Markdown panel's selection count — the last difference-of-absolute-indices
+site; the composer's uses are genuinely absolute and stay). Scoped lib suites: workbench-text
+59 pass, workbench-editor 36 pass. The release cost probe reproduces the scaling: column by
+absolute index 85.9 ms at line 1 000 rising to 958.0 ms at line 10 000, bounded count 0.01 µs at
+every depth; re-wrap ceiling 7.4–74.3 ms. The declared-fixture probe reports editor p95
+typing 1.95 ms, cursor-down 0.78 ms, page-down 2.56 ms, undo 0.55 ms, jump-to-ends 0.56 ms,
+every phase at its planned samples with no time-cap stop. The markdown-panel suite (102 tests)
+and scoped clippy `-D warnings` are clean after the coherence commit. The files fixture remains
+over budget (61.9 ms p95 filtering 100 000 entries on this run), as recorded above.
+
 ## 10. Commands that produced the library findings
 
 Run in `/tmp/rce-qual` and `/tmp/rce-adapter`, both on
