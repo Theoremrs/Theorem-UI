@@ -11,7 +11,7 @@ import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { DATA_DIR, UI } from './config.mjs'
 import { READ, check, finish, log, open } from './lib.mjs'
-import { coreTerminals, hostApi, hostUp, ideHostEnabled, setPrincipals } from './ide-host.mjs'
+import { HOST_ROOT, coreTerminals, hostApi, hostUp, ideHostEnabled, setPrincipals } from './ide-host.mjs'
 import { turns } from './turns.mjs'
 
 const run = randomUUID().slice(0, 8)
@@ -37,12 +37,16 @@ await page.locator('nav[aria-label="Modes"]').first().waitFor({ state: 'attached
 const projects = (await (await call('/projects')).json()).items
 const project = projects.find((p) => p.provenance !== 'inbox') ?? projects[0]
 const made = await (await write('POST', `/projects/${project.projectId}/threads`, { title: `Continuity ${run}` })).json()
-const threadId = made.thread?.threadId ?? made.threadId
+let threadId = made.record?.threadId ?? made.thread?.threadId ?? made.threadId
 await page.goto(`${UI}/c/${threadId}`, { waitUntil: 'domcontentloaded' })
 await page.getByRole('textbox').first().waitFor({ timeout: 120_000 })
 await page.waitForTimeout(1_500)
 await chat.send('Write twelve short numbered paragraphs about rivers, one sentence each.')
 await chat.ended()
+// The conversation is whichever thread the page is on once it has a message.
+const onPage = decodeURIComponent(new URL(page.url()).pathname.split('/').pop())
+if (onPage !== threadId) log(`the composer wrote to ${onPage}, not the created ${threadId}`)
+threadId = onPage
 await chat.send('Now write twelve more about mountains, numbered thirteen to twenty-four.')
 await chat.ended()
 
@@ -56,7 +60,18 @@ const anchor = () =>
     return { scrollTop: Math.round(viewport?.scrollTop ?? -1), firstShown: first?.dataset.messageId ?? null, messages: messages.length }
   })
 // A run still going while the person leaves, sent from the composer; the draft goes in after it.
-await chat.send('Count from one to sixty, one number per line, slowly.')
+{
+  // Sent by hand: chat.send waits for the run's acting record, which lands close to its end.
+  const box = page.getByRole('textbox').first()
+  await box.click()
+  await box.fill('Write a long story of about three thousand words about a lighthouse keeper, in many short chapters.')
+  await page.keyboard.press('Enter')
+  for (let look = 0; look < 40; look++) {
+    const current = await (await call(`/threads/${threadId}`)).json()
+    if (current.thread?.activeRunId) break
+    await page.waitForTimeout(500)
+  }
+}
 await page.evaluate(() => {
   const message = [...document.querySelectorAll('[data-message-id]')][1]
   message?.scrollIntoView({ block: 'start' })
@@ -82,17 +97,24 @@ const state = async () =>
   page.evaluate(async (threadId) => {
     const { useShell } = await import('/src/components/shell/shell-state.ts')
     const shell = useShell.getState()
+    // Only what the person can see: a hidden page keeps its own composer mounted.
+    const shown = (e) => e.getClientRects().length > 0 && !e.closest('[inert]')
     const draft = [...document.querySelectorAll('[contenteditable="true"], textarea')]
+      .filter(shown)
+      .map((e) => e.value ?? e.textContent)
+      .find((t) => t?.includes('continuity draft')) ?? null
+    const stored = [...document.querySelectorAll('[contenteditable="true"], textarea')]
       .map((e) => e.value ?? e.textContent)
       .find((t) => t?.includes('continuity draft')) ?? null
     return {
-      path: location.pathname,
+      path: decodeURIComponent(location.pathname),
       draft,
-      attachments: [...document.querySelectorAll('.aui-attachment-tile')].map((t) => t.textContent.trim()).filter(Boolean),
+      stored,
+      attachments: [...document.querySelectorAll('.aui-attachment-tile')].filter(shown).map((t) => t.textContent.trim()).filter(Boolean),
       project: shell.projectId,
       chatThreadId: shell.chatThreadId,
       terminal: JSON.stringify(shell.terminalTabs[shell.projectId] ?? null),
-      selectedRow: !!document.querySelector(`[data-nav-panel] a[href="/c/${threadId}"][aria-current]`),
+      selectedRow: !!document.querySelector(`[data-nav-panel] :is(a[href="/c/${threadId}"], a[href="/c/${encodeURIComponent(threadId)}"])[aria-current]`),
     }
   }, threadId)
 const live = async () => {
@@ -111,11 +133,15 @@ if (ideHostEnabled && (await hostUp())) {
   const identity = await (await context.request.get(`${UI}/api/environment/v1/bootstrap`, READ)).json()
   setPrincipals([identity.principalId])
   const workspaces = await hostApi('GET', '/workspaces')
-  const workspace = workspaces.json?.workspaces?.[0]?.workspaceId ?? workspaces.json?.[0]?.workspaceId
-  const opened = workspace
-    ? await hostApi('POST', `/workspaces/${workspace}/operations/terminal.open`, { backend: 'herdr', name: `continuity-${run}`, cols: 120, rows: 30 })
-    : undefined
-  herdr = { workspace, session: opened?.json?.session, status: opened?.status, core: coreTerminals().map((t) => t.address) }
+  // The workbench's workspace is the conversation's project.
+  const workspace = project.projectId.replaceAll(':', '-')
+  log('host workspaces', JSON.stringify(workspaces.json ?? workspaces.status).slice(0, 300))
+  // The host serves a workspace from its checkout under the host root, as the workbench scenario lays it out.
+  mkdirSync(join(HOST_ROOT, workspace, 'checkout'), { recursive: true })
+  const activated = await hostApi('POST', '/workspaces', { workspace_id: workspace })
+  log('host opened the workspace', String(activated.status), String(activated.text ?? '').slice(0, 160))
+  const opened = await hostApi('POST', `/workspaces/${workspace}/operations/terminal.open`, { backend: 'herdr', name: `continuity-${run}`, cols: 120, rows: 30 })
+  herdr = { workspace, session: opened?.json?.session, status: opened?.status, answer: String(opened?.text ?? '').slice(0, 200), core: coreTerminals().map((t) => t.address) }
   log('herdr shell', JSON.stringify(herdr))
 }
 
@@ -157,7 +183,7 @@ check(
   `${JSON.stringify(before.run)} -> ${JSON.stringify(returned.run)}`,
 )
 for (const step of trip)
-  check(`the draft stays in the composer's store while ${step.name} shows`, step.chatThreadId === threadId || step.name === 'Notes', `${step.name}: ${step.chatThreadId}`)
+  check(`the draft stays in the composer's store while ${step.name} shows`, step.chatThreadId === threadId && step.stored === before.draft, `${step.name}: ${step.chatThreadId} ${JSON.stringify(step.stored)}`)
 
 if (herdr?.session) {
   const after = coreTerminals().map((t) => t.address)
