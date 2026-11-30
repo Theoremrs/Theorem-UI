@@ -102,6 +102,8 @@ export function scenarios(h) {
             value('Insight, dark') !== ''
           )
         })
+        // The per-role editors sit under Advanced, below the palette controls.
+        await page.locator('button:has-text("Advanced: set each colour")').click()
         await page.locator('input[aria-label="Action, light"]').fill('#f0f0f0')
         await page.locator('button:has-text("Apply colors")').click()
         await page.waitForTimeout(400)

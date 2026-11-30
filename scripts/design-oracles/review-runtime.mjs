@@ -628,9 +628,10 @@ try {
   })
   check(
     'TYP-03 composer inline and fenced code honor the custom code family and independent scale',
-    // The conversation composer scales prose by 1.2 independently of code.
-    code['.ProseMirror p'].size === '19.2px' &&
-      code['.ProseMirror p'].lineHeight === '28.8px' &&
+    // The composer's frame grows by --composer-scale, but its prose stays the
+    // reading recipe's size (16px / 24px), independently of the code scale.
+    code['.ProseMirror p'].size === '16px' &&
+      code['.ProseMirror p'].lineHeight === '24px' &&
       code['.cm-content'].recipe === 'code' &&
       ['.ProseMirror p code', '.cm-content', '.cm-line'].every(
         (selector) =>
