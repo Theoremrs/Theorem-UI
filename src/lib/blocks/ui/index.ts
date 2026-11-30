@@ -23,8 +23,14 @@ export {
 } from './controls'
 export { useControl } from './reach'
 export type { ControlKind, ControlSpec, Reach } from './reach'
-export { Dock, DockRow, Stage } from './stage'
-export type { DockProps, StageProps } from './stage'
+export { Dock, DockRow, Stage, useStageSize } from './stage'
+export type { DockProps, StageProps, StageSize } from './stage'
+export { fitPicture, StageCanvas } from './canvas'
+export type { StageCanvasProps } from './canvas'
+export type { DockCorner } from './dock'
+export { onPresentation, presentationNow } from './presentation'
+export type { FramePresentation } from './presentation'
+export { keepClear } from './obstacles'
 export { mount } from './mount'
 
 // Astryx's own, unchanged: layout, text and the pieces around a control.

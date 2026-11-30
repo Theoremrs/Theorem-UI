@@ -34,9 +34,13 @@ import spatialRoute from './spatial/route.ts?raw'
 import spatialTimeline from './spatial/timeline.ts?raw'
 import spatialTrace from './spatial/trace.ts?raw'
 import spatialView from './spatial/view.ts?raw'
+import uiCanvas from './ui/canvas.tsx?raw'
 import uiControls from './ui/controls.tsx?raw'
+import uiDock from './ui/dock.ts?raw'
 import uiIndex from './ui/index.ts?raw'
 import uiMount from './ui/mount.tsx?raw'
+import uiObstacles from './ui/obstacles.ts?raw'
+import uiPresentation from './ui/presentation.ts?raw'
 import uiReach from './ui/reach.ts?raw'
 import uiStageCss from './ui/stage.css?raw'
 import uiStage from './ui/stage.tsx?raw'
@@ -84,9 +88,13 @@ export const librarySources: Record<string, Record<string, string>> = {
     'view.ts': spatialView,
   },
   '@theorem/ui': {
+    'canvas.tsx': uiCanvas,
     'controls.tsx': uiControls,
+    'dock.ts': uiDock,
     'index.ts': uiIndex,
     'mount.tsx': uiMount,
+    'obstacles.ts': uiObstacles,
+    'presentation.ts': uiPresentation,
     'reach.ts': uiReach,
     'stage.css': uiStageCss,
     'stage.tsx': uiStage,
