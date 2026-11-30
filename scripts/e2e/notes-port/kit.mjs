@@ -42,6 +42,9 @@ export function camel(value) {
   return value
 }
 
+/** A class's lowercase name, as the standard Notes classes spell theirs ("page"). */
+export const slug = (name) => name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '')
+
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 export async function until(fn, { timeout = SETTLE, every = 750, what = 'the condition' } = {}) {
@@ -188,11 +191,13 @@ export async function startSession() {
     return { title, path, documentId, entryId: receipt.entry?.entryId, hash: receipt.contentHash }
   }
 
+  /** GraphQL answers as sent: JSON scalars (schemas, records) keep their snake_case keys. */
   const graphql = async (query, variables = {}) => {
     const r = await api('POST', '/graphql', { data: { query, variables } })
-    if (!r.ok || r.json?.errors?.length)
-      throw new Error(`graphql: ${r.status} ${JSON.stringify(r.json?.errors ?? r.text.slice(0, 200))}`)
-    return r.json.data
+    const body = r.json ? JSON.parse(r.text) : undefined
+    if (!r.ok || body?.errors?.length)
+      throw new Error(`graphql: ${r.status} ${JSON.stringify(body?.errors ?? r.text.slice(0, 200))}`)
+    return body.data
   }
   const verb = async (objectTypeId, name, input) => {
     const out = (
@@ -205,13 +210,21 @@ export async function startSession() {
   }
   const classes = async () =>
     (await graphql('{ dataModel(includeObserved: false) { objectTypes } }')).dataModel.objectTypes
+  /**
+   * The class a person calls `name`: matched by label ("Page") or by its
+   * lowercase name ("page"), a standard Notes class before a declared one.
+   */
+  const classNamed = (list, name) =>
+    list
+      .filter((c) => c.label_singular === name || c.name_singular === name || c.name_singular === slug(name))
+      .sort((a, b) => Number(Boolean(b.extensions?.['theorem.notes']?.standard)) - Number(Boolean(a.extensions?.['theorem.notes']?.standard)))[0]
   /** Declare a class (idempotent by name: an existing one is returned). */
   async function declareClass(name, fields = [], extras = {}) {
-    const existing = (await classes()).find((c) => c.name_singular === name)
+    const existing = classNamed(await classes(), name)
     if (existing && !extras.replace) return existing
     const input = {
-      name_singular: name,
-      name_plural: `${name}s`,
+      name_singular: existing?.name_singular ?? slug(name),
+      name_plural: existing?.name_plural ?? `${slug(name)}s`,
       label_singular: name,
       label_plural: `${name}s`,
       node_label: name,
@@ -279,7 +292,7 @@ export async function startSession() {
     /** The command palette / quick switcher: the app's go-somewhere shortcut. */
     async quickSwitch(text, key = 'Enter') {
       await page.keyboard.press(`${MOD}+K`)
-      const box = page.getByRole('combobox').or(page.getByRole('textbox', { name: /search|go/i })).last()
+      const box = page.getByLabel('Command palette').getByRole('combobox')
       await box.fill(text)
       await sleep(600)
       await page.keyboard.press(key)
@@ -317,6 +330,7 @@ export async function startSession() {
     verb,
     classes,
     declareClass,
+    classNamed: async (name) => classNamed(await classes(), name),
     view,
     ui,
     dir,

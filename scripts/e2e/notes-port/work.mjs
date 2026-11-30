@@ -412,7 +412,7 @@ export default function work() {
     t.expect('the plan reads the types', JSON.stringify(planned.summary ?? {}).length > 2, JSON.stringify(planned.summary))
     const done = await apply(t, planned.planId)
     t.expect('applying it works', done.ok, done.text.slice(0, 200))
-    const classes = (await t.classes()).map((c) => c.name_singular)
+    const classes = (await t.classes()).map((c) => c.label_singular)
     t.expect('its types exist', classes.includes('Person'), classes.join())
     const hit = await until(async () => ((await t.files.search('Pioneers')).json?.hits ?? [])[0], { what: 'the collection' }).catch(() => undefined)
     t.expect('the collection came in', Boolean(hit))

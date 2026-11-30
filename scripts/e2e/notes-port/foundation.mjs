@@ -6,7 +6,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
-import { DATA_DIR, UI } from '../config.mjs'
+import { API_PORT, DATA_DIR, UI } from '../config.mjs'
 import { READ } from '../lib.mjs'
 import { MARK, MOD, SETTLE, define, sleep, until, textField } from './kit.mjs'
 
@@ -72,7 +72,7 @@ export default function foundation() {
   )
 
   define('NP-BASE-02', 'standard classes, a local graph and body-text search work', async (t) => {
-    const names = (await t.classes()).map((c) => c.name_singular)
+    const names = (await t.classes()).map((c) => c.label_singular)
     for (const name of ['Page', 'App', 'Notebook', 'Collection'])
       t.expect(`dataModel lists ${name}`, names.includes(name), names.join(','))
     const word = `quokka${MARK}`
@@ -124,29 +124,36 @@ export default function foundation() {
     t.expect('no theoremJson call for a route the SDK covers', offenders.length === 0, offenders.slice(0, 6).join(' | '))
   })
 
-  define('NP-BASE-04', 'an item body written as a blob through /rest/objects reads back after a restart', async (t) => {
+  // The REST runner's blob store is the tenant's DiskObjectStore; the server
+  // unit test a_blob_written_through_the_rest_runner_reads_back_after_a_restart
+  // proves the blob half over a new store on the same directory. This check
+  // drives the same runner over HTTP on Theorem's own origin (the UI does not
+  // proxy /rest), across a real restart of the stack.
+  define('NP-BASE-04', 'an item written through /rest/objects reads back after a restart', async (t) => {
+    const rest = `http://localhost:${API_PORT}/rest/objects/notes`
     const stateFile = join(DATA_DIR, 'notes-port-blob.json')
     const after = process.env.E2E_AFTER_RESTART === '1'
     if (!after) {
-      const created = await t.api('POST', '/rest/objects/pages', {
-        data: { title: `Blob ${MARK}`, body: { blob: Buffer.from(`blob body ${MARK}`).toString('base64') }, blob: `blob body ${MARK}` },
+      const created = await t.api('POST', rest, {
+        data: { title: `Blob ${MARK}`, text: `rest body ${MARK}` },
+        headers: { 'x-invocation-id': `np-base-04-${MARK}` },
       })
-      t.expect('/rest/objects accepts an item body', created.ok, `${created.status} ${created.text.slice(0, 200)}`)
-      const id = created.json?.id ?? created.json?.record?.id ?? created.json?.receipt?.id
+      t.expect('/rest/objects accepts an item', created.ok, `${created.status} ${created.text.slice(0, 200)}`)
+      const id = created.json?.targetIds?.[0]
       const { writeFileSync } = await import('node:fs')
       writeFileSync(stateFile, JSON.stringify({ id, mark: MARK }))
-      const back = id ? await t.api('GET', `/rest/objects/pages/${encodeURIComponent(id)}`) : undefined
+      const back = id ? await t.api('GET', `${rest}/${encodeURIComponent(id)}`) : undefined
       t.expect('it reads back at once', Boolean(back?.ok) && back.text.includes(MARK), back?.status)
       t.expect(
-        'it reads back after a server restart (restart the server, then run E2E_AFTER_RESTART=1 E2E_ONLY=NP-BASE-04)',
+        'it reads back after a server restart (restart the stack, then run E2E_AFTER_RESTART=1 E2E_ONLY=NP-BASE-04)',
         false,
         'restart half not run',
       )
       return
     }
     const saved = JSON.parse(readFileSync(stateFile, 'utf8'))
-    const back = await t.api('GET', `/rest/objects/pages/${encodeURIComponent(saved.id)}`)
-    t.expect('the blob body reads back after the restart', back.ok && back.text.includes(saved.mark), back.status)
+    const back = await t.api('GET', `${rest}/${encodeURIComponent(saved.id)}`)
+    t.expect('the item reads back after the restart', back.ok && back.text.includes(saved.mark), back.status)
   })
 
   define('NP-BASE-05', 'a note in two collections and one folder lists both in Info and is in the tree once', async (t) => {
@@ -463,14 +470,19 @@ export default function foundation() {
 
   define('NP-NAV-08', 'every Notes command is in the palette with its shortcut; a rebound shortcut survives a reload', async (t) => {
     await t.ui.openNote((await t.note(`Palette ${MARK}`, `# Palette ${MARK}`)).documentId)
-    await t.page.keyboard.press(`${MOD}+Shift+P`)
-    const input = t.page.getByRole('combobox').or(t.page.getByRole('textbox')).last()
-    await input.fill('note')
-    await sleep(600)
-    const text = await t.page.locator('[role="dialog"], [cmdk-root]').first().innerText().catch(() => '')
-    for (const label of ['New note', 'Go back', 'Find in note', 'Show outline', 'Quick capture'])
-      t.expect(`the palette lists "${label}"`, text.includes(label), text.slice(0, 80))
-    await t.page.keyboard.press('Escape')
+    const palette = t.page.getByLabel('Command palette')
+    const listed = async (query) => {
+      await t.page.keyboard.press(`${MOD}+K`)
+      await palette.getByRole('combobox').fill(query)
+      await sleep(600)
+      const text = await palette.innerText().catch(() => '')
+      await t.page.keyboard.press('Escape')
+      return text
+    }
+    for (const label of ['New note', 'Go back', 'Find in note', 'Show outline', 'Quick capture']) {
+      const text = await listed(label)
+      t.expect(`the palette lists "${label}"`, text.includes(label), text.slice(0, 120))
+    }
     await t.page.evaluate(() => {
       const key = 'theorem-ui:notes-prefs'
       const prefs = JSON.parse(localStorage.getItem(key) ?? '{"state":{},"version":0}')

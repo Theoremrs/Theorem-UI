@@ -306,7 +306,7 @@ export default function objects() {
     await t.note(`Idea block ${MARK}`, `# Idea block ${MARK}\n\nA tagged line. #${tag}\n\nplain\n`)
     const books_ = await t.declareClass(`Book${MARK}`, [textField('name', 'Title')])
     await t.verb(books_.object_type_id, 'create_one', { name: `Idea book ${MARK}`, tags: [tag] })
-    const id = await t.view.save(`Ideas ${MARK}`, { sources: [{ class: 'Page' }, { class: books_.name_singular }, { blocks: true }], filter: all(cond('tags', 'has_tag', `#${tag}`)) })
+    const id = await t.view.save(`Ideas ${MARK}`, { sources: [{ class: 'page' }, { class: books_.name_singular }, { blocks: true }], filter: all(cond('tags', 'has_tag', `#${tag}`)) })
     const out = await until(async () => {
       const r = await t.view.run(id)
       return r.records.length >= 3 ? r : undefined
@@ -423,7 +423,7 @@ export default function objects() {
     async (t) => {
       const { cls } = await books(t)
       const before = JSON.stringify(await t.view.list())
-      const queryClass = (await t.classes()).find((c) => c.name_singular === 'Query')
+      const queryClass = (await t.classNamed('Query'))
       t.expect('the Query class exists', Boolean(queryClass))
       const record = await t.verb(queryClass.object_type_id, 'create_one', { name: `Rated five ${MARK}` })
       await openByTitle(t, `Rated five ${MARK}`)
@@ -527,14 +527,14 @@ export default function objects() {
     await t.page.locator('.note-page .ProseMirror li', { hasText: `convert me ${MARK}` }).click({ button: 'right' })
     await t.page.getByRole('menuitem', { name: /convert|task/i }).first().click()
     const task = await until(async () => {
-      const type = (await t.classes()).find((c) => c.name_singular === 'Task')
+      const type = (await t.classNamed('Task'))
       const page = await t.verb(type.object_type_id, 'find_many', { limit: 500, offset: 0 })
       return (page.records ?? []).find((r) => titleOf(r).includes(`convert me ${MARK}`))
     }, { what: 'the Task record' }).catch(() => undefined)
     t.expect('a Task record exists', Boolean(task))
     t.expect('the note shows it as a live task', await yes(t.page.locator('[data-task-live], [data-task], [data-live-task]').first().waitFor({ timeout: 20_000 })))
     if (task) {
-      const type = (await t.classes()).find((c) => c.name_singular === 'Task')
+      const type = (await t.classNamed('Task'))
       await t.verb(type.object_type_id, 'update_one', { id: task.id, context: [home.id] })
       await openByTitle(t, `Context ${MARK}`)
       await t.page.getByRole('tab', { name: 'Tasks' }).or(t.page.getByRole('button', { name: 'Tasks' })).first().click()
