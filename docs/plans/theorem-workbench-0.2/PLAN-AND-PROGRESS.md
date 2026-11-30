@@ -57,6 +57,8 @@ open would therefore start bash under a Nu label, which SDK §4.1 and IDE-039 fo
   beyond model tier: Rataflow adapter, graph store, build owner, provider descriptors.
 - 2026-11-30: editor views and input (17609b0). IDE-001–004, 009–011, 027, 029. Second view of one
   document, grapheme-safe input, composition hold, generation and session-epoch guard on late results.
+- 2026-11-30: Studio C (75787c6). SIM-020–022, 027, 029, 032, 033, 041: render views, bundles, comparison,
+  completion effects, Studio search provider in the existing Search Everywhere owner.
 - Verified at 61cd93f: 132 + 85 + 197 + 35 TS tests, 925 terminal Rust tests, 63 nushell tests, all passing.
   Baseline unchanged: 27 pre-existing `bun test` failures and 21 `tsc` errors at 215829c, same at HEAD.
 

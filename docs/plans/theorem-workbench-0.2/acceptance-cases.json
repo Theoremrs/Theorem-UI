@@ -2596,8 +2596,19 @@
       "id": "SIM-020",
       "area": "Simulation Studio",
       "specification": "SPEC-THEOREM-SIMULATION-STUDIO-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "75787c6",
+          "verified_at": "75787c6",
+          "runtime_profile": "bun test (in-process), linux container",
+          "fixture": "studio/{render-output,experiment-bundle,completion-effect}.ts; search/providers.ts studioProvider through createEverywhere",
+          "commands": [
+            "bun test src/lib/workbench/studio src/lib/workbench/search src/lib/blocks/artifact-runtime"
+          ],
+          "observed_result": "228 pass, 0 fail; eslint clean; tsc 21 pre-existing. Model only; needs a real renderer (SceneOS, glTF wireframe adapter) and host artifact owner."
+        }
+      ],
       "exercise": "Open one procedural glTF in multiple renderers",
       "expected": "all refer to the same canonical artifact; a wireframe derivative does not replace it.",
       "evidence_required": [
@@ -2611,8 +2622,19 @@
       "id": "SIM-021",
       "area": "Simulation Studio",
       "specification": "SPEC-THEOREM-SIMULATION-STUDIO-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "75787c6",
+          "verified_at": "75787c6",
+          "runtime_profile": "bun test (in-process), linux container",
+          "fixture": "studio/{render-output,experiment-bundle,completion-effect}.ts; search/providers.ts studioProvider through createEverywhere",
+          "commands": [
+            "bun test src/lib/workbench/studio src/lib/workbench/search src/lib/blocks/artifact-runtime"
+          ],
+          "observed_result": "228 pass, 0 fail; eslint clean; tsc 21 pre-existing. Model only; needs a real headless renderer job and stored bytes."
+        }
+      ],
       "exercise": "Export a headless image/video",
       "expected": "artifact metadata includes renderer version, settings, dimensions, and source run/result references.",
       "evidence_required": [
@@ -2626,8 +2648,19 @@
       "id": "SIM-022",
       "area": "Simulation Studio",
       "specification": "SPEC-THEOREM-SIMULATION-STUDIO-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "75787c6",
+          "verified_at": "75787c6",
+          "runtime_profile": "bun test (in-process), linux container",
+          "fixture": "studio/{render-output,experiment-bundle,completion-effect}.ts; search/providers.ts studioProvider through createEverywhere",
+          "commands": [
+            "bun test src/lib/workbench/studio src/lib/workbench/search src/lib/blocks/artifact-runtime"
+          ],
+          "observed_result": "228 pass, 0 fail; eslint clean; tsc 21 pre-existing. Model only; needs real GPU/graphics capability probes with a live run."
+        }
+      ],
       "exercise": "Remove GPU or graphics-protocol support",
       "expected": "a qualified fallback or precise capability explanation appears without corrupting the run.",
       "evidence_required": [
@@ -2745,8 +2778,19 @@
       "id": "SIM-027",
       "area": "Simulation Studio",
       "specification": "SPEC-THEOREM-SIMULATION-STUDIO-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "75787c6",
+          "verified_at": "75787c6",
+          "runtime_profile": "bun test (in-process), linux container",
+          "fixture": "studio/{render-output,experiment-bundle,completion-effect}.ts; search/providers.ts studioProvider through createEverywhere",
+          "commands": [
+            "bun test src/lib/workbench/studio src/lib/workbench/search src/lib/blocks/artifact-runtime"
+          ],
+          "observed_result": "228 pass, 0 fail; eslint clean; tsc 21 pre-existing. Model only; needs host artifact owner export/import; credential scan is heuristic."
+        }
+      ],
       "exercise": "Export and import a self-contained experiment",
       "expected": "definitions, source references/bytes, artifacts, and provenance validate; no credential material is included.",
       "evidence_required": [
@@ -2786,8 +2830,19 @@
       "id": "SIM-029",
       "area": "Simulation Studio",
       "specification": "SPEC-THEOREM-SIMULATION-STUDIO-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "75787c6",
+          "verified_at": "75787c6",
+          "runtime_profile": "bun test (in-process), linux container",
+          "fixture": "studio/{render-output,experiment-bundle,completion-effect}.ts; search/providers.ts studioProvider through createEverywhere",
+          "commands": [
+            "bun test src/lib/workbench/studio src/lib/workbench/search src/lib/blocks/artifact-runtime"
+          ],
+          "observed_result": "228 pass, 0 fail; eslint clean; tsc 21 pre-existing. Model only; needs real runs from the run owner and a host export path."
+        }
+      ],
       "exercise": "Compare completed, failed, and partial runs",
       "expected": "sample counts, inclusion rules, units, and missing results are visible and preserved in export.",
       "evidence_required": [
@@ -2853,8 +2908,19 @@
       "id": "SIM-032",
       "area": "Simulation Studio",
       "specification": "SPEC-THEOREM-SIMULATION-STUDIO-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "75787c6",
+          "verified_at": "75787c6",
+          "runtime_profile": "bun test (in-process), linux container",
+          "fixture": "studio/{render-output,experiment-bundle,completion-effect}.ts; search/providers.ts studioProvider through createEverywhere",
+          "commands": [
+            "bun test src/lib/workbench/studio src/lib/workbench/search src/lib/blocks/artifact-runtime"
+          ],
+          "observed_result": "228 pass, 0 fail; eslint clean; tsc 21 pre-existing. Model only; needs a browser playing the effect under OS reduced motion."
+        }
+      ],
       "exercise": "Enable an effect on completion",
       "expected": "it starts after authoritative completion, never changes state or focus, and has a static reduced-motion equivalent.",
       "evidence_required": [
@@ -2868,8 +2934,19 @@
       "id": "SIM-033",
       "area": "Simulation Studio",
       "specification": "SPEC-THEOREM-SIMULATION-STUDIO-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "75787c6",
+          "verified_at": "75787c6",
+          "runtime_profile": "bun test (in-process), linux container",
+          "fixture": "studio/{render-output,experiment-bundle,completion-effect}.ts; search/providers.ts studioProvider through createEverywhere",
+          "commands": [
+            "bun test src/lib/workbench/studio src/lib/workbench/search src/lib/blocks/artifact-runtime"
+          ],
+          "observed_result": "228 pass, 0 fail; eslint clean; tsc 21 pre-existing. Model only; needs live Studio owners supplying entries and resolve."
+        }
+      ],
       "exercise": "Search Everywhere for an experiment, source, run, or artifact",
       "expected": "each result opens the exact intended resource or reports that it is unavailable.",
       "evidence_required": [
@@ -3040,8 +3117,19 @@
       "id": "SIM-041",
       "area": "Simulation Studio",
       "specification": "SPEC-THEOREM-SIMULATION-STUDIO-0.1.md",
-      "status": "not_run",
-      "evidence": [],
+      "status": "partial",
+      "evidence": [
+        {
+          "implementation_revision": "75787c6",
+          "verified_at": "75787c6",
+          "runtime_profile": "bun test (in-process), linux container",
+          "fixture": "studio/{render-output,experiment-bundle,completion-effect}.ts; search/providers.ts studioProvider through createEverywhere",
+          "commands": [
+            "bun test src/lib/workbench/studio src/lib/workbench/search src/lib/blocks/artifact-runtime"
+          ],
+          "observed_result": "228 pass, 0 fail; eslint clean; tsc 21 pre-existing. Model only; needs a real owner answering a UI intent in a browser."
+        }
+      ],
       "exercise": "A proposed action is rejected or conflicts",
       "expected": "the intent/effect state follows the owner outcome, and no success animation runs.",
       "evidence_required": [
