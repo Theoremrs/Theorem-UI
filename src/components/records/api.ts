@@ -174,9 +174,9 @@ export async function readRecordWritesServed() {
  * Run one of the register's record verbs. Input follows the verb's generated
  * tool schema: field values by key, plus `id` to update or delete.
  */
-async function invokeRecordVerb(
+export async function invokeRecordVerb(
   objectTypeId: string,
-  verb: RecordVerb,
+  verb: RecordVerb | (string & {}),
   input: Record<string, unknown>,
 ) {
   const data = await write<Record<string, unknown>>(

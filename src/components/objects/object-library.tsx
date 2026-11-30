@@ -78,6 +78,8 @@ import type { ViewField } from './views/query'
 import { SelectBox, ViewTable } from './views/view-table'
 import { ViewOptions } from './views/view-options'
 import { ClassTabs } from './views/view-tabs'
+import { NewFromTemplate } from '@/components/notes/templates/template-picker'
+import { builtInTaskViews } from '@/lib/theorem/notes-index/tasks'
 
 const ViewCalendar = lazy(() => import('./views/view-calendar'))
 
@@ -255,6 +257,7 @@ export function ObjectLibrary({ scope: initialScope }: { scope: string }) {
           >
             <Icon.Add className="size-4" />
           </button>
+          {only && !only.native && <NewFromTemplate type={only.type} />}
           {mark && <ClassIcon cls={mark} size="lg" />}
           {/* The title keeps a readable width; in a narrow pane the toolbar wraps below it. */}
           <h1 className="flex min-w-48 flex-1 items-baseline gap-3 font-heading text-3xl font-semibold tracking-tight">
@@ -385,7 +388,7 @@ export function ObjectLibrary({ scope: initialScope }: { scope: string }) {
         {cls && (
           <ClassTabs
             classId={cls.id}
-            views={views.data ?? []}
+            views={builtInTaskViews(cls, views.data)}
             active={activeView?.id}
             onAll={() => {
               setActiveView(undefined)
