@@ -91,7 +91,7 @@ export function MediaAnalysis({ record }: { record: MediaRecord }) {
 function BacklinkRow({ from }: { from: string }) {
   const document = useQuery({
     queryKey: ['theorem', 'notes-index', 'document-of', from],
-    queryFn: () => documentIdOf({ path: from }),
+    queryFn: async () => (await documentIdOf({ path: from })) ?? null,
     staleTime: 30_000,
   })
   const name = from.replace(/\.md$/, '').split('/').pop()

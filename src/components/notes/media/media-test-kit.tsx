@@ -6,6 +6,7 @@ import { EditorState } from '@milkdown/kit/prose/state'
 import { EditorView } from '@milkdown/kit/prose/view'
 import type { ReactNode } from 'react'
 import { primeNote } from '@/lib/theorem/notes'
+import { refreshEntries } from '@/lib/theorem/notes-index/resolve'
 import type { Note } from '@/lib/theorem/notes'
 import type { FakeRoutes } from '@/stories/fake-theorem'
 import { render } from '../../../../test/blocks/render'
@@ -28,6 +29,8 @@ export function filesRoutes({
   backlinks?: string[]
   entries?: Array<{ path: string; documentId: string }>
 }): FakeRoutes {
+  // The vault path index is cached for the module; these entries replace an earlier test's.
+  refreshEntries()
   return {
     'GET /api/chat/v1/bootstrap': () => ({
       schema: 'theorem.chat.bootstrap.v1',
