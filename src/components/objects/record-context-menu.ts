@@ -1,5 +1,7 @@
 // SOURCING: the shared context menu (context-actions contextMenuHandlers) at a record's identity, lifted from the collection block so the library and a page's collection open the same menu; canvas-agent recordSourceOf and composer-state noteSource for what a Theorem action may read, the note as cached by TanStack Query. Design amendment 1.2 §5 (W06): one owner for right-click on every surface.
 import { useQueryClient } from '@tanstack/react-query'
+import { useEffect } from 'react'
+import { bindDuplicate } from './views/duplicate'
 import { contextMenuHandlers } from '@/components/context-actions/context-actions'
 import type { ContextTarget } from '@/components/context-actions/context-actions'
 import { noteSource } from '@/components/canvas/composer-state'
@@ -18,6 +20,7 @@ export function useRecordContextMenu(
   scope?: ContextTarget['scope'],
 ) {
   const queryClient = useQueryClient()
+  useEffect(() => bindDuplicate(queryClient), [queryClient])
   return contextMenuHandlers((element): ContextTarget | undefined => {
     const ref = element
       .closest('[data-object-ref]')

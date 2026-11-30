@@ -51,6 +51,10 @@ export type NotesExtension = {
    * beside the gallery and list, never needed to read or edit an object.
    */
   board?: { field: string; enabled: boolean }
+  /** Leave a property off a page until it holds a value (a control brings them back). */
+  hideEmpty?: boolean
+  /** Properties a page never shows; the editor still lists them. */
+  hiddenFields?: string[]
 }
 
 /** The choice properties a board can group `type`'s objects by. */

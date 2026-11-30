@@ -56,7 +56,7 @@ export function useNewObject(cls: ObjectClass | undefined) {
   const open = useOpenObject()
   const ask = useAskTheorem()
   const make = useCallback(
-    (name?: string) => {
+    (name?: string, values?: Record<string, unknown>) => {
       if (!cls) return
       if (cls.native === 'page')
         return newNote.mutate(undefined, {
@@ -69,6 +69,7 @@ export function useNewObject(cls: ObjectClass | undefined) {
         )
       create.mutate(
         {
+          ...values,
           [cls.type.label_identifier_field || 'name']:
             name || `Untitled ${cls.label.toLowerCase()}`,
         },

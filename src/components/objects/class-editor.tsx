@@ -62,6 +62,8 @@ type Draft = {
   /** The actions its objects offer (`theorem.operations`). */
   operations: OperationBinding[]
   board: NotesExtension['board']
+  hideEmpty: boolean
+  hiddenFields: string[]
   /** Whether Theorem may read its objects when it answers (`theorem.context`). */
   assistance: ContextPolicy['assistance']
 }
@@ -93,6 +95,8 @@ const draftOf = (type: ObjectType | undefined): Draft => {
     cardFields: ext.cardFields,
     operations: type ? operationsOf(type) : [],
     board: ext.board,
+    hideEmpty: ext.hideEmpty ?? false,
+    hiddenFields: ext.hiddenFields ?? [],
     // A class the person makes is theirs for Theorem to read; one declared
     // without a setting is left out, as the server leaves it out.
     assistance: type
@@ -181,6 +185,10 @@ function inputOf(
         layout: draft.layout,
         cardFields: draft.cardFields,
         board: draft.board,
+        hideEmpty: draft.hideEmpty || undefined,
+        hiddenFields: draft.hiddenFields.length
+          ? draft.hiddenFields
+          : undefined,
       },
     ),
   }
@@ -313,6 +321,10 @@ export function ClassEditor({
         previous && previous !== spec.key
           ? d.cardFields?.map((k) => (k === previous ? spec.key : k))
           : d.cardFields,
+      hiddenFields:
+        previous && previous !== spec.key
+          ? d.hiddenFields.map((k) => (k === previous ? spec.key : k))
+          : d.hiddenFields,
     }))
   }
   const removeField = (key: string) =>
@@ -320,6 +332,7 @@ export function ClassEditor({
       ...d,
       fields: d.fields.filter((f) => f.key !== key),
       cardFields: d.cardFields?.filter((k) => k !== key),
+      hiddenFields: d.hiddenFields.filter((k) => k !== key),
     }))
   const setRequired = (key: string, required: boolean) =>
     set({
@@ -521,6 +534,22 @@ export function ClassEditor({
                               />
                               On cards
                             </label>
+                            <label className="flex items-center gap-1 text-xs text-ink-muted">
+                              <input
+                                type="checkbox"
+                                checked={draft.hiddenFields.includes(f.key)}
+                                onChange={(event) =>
+                                  set({
+                                    hiddenFields: event.target.checked
+                                      ? [...draft.hiddenFields, f.key]
+                                      : draft.hiddenFields.filter(
+                                          (k) => k !== f.key,
+                                        ),
+                                  })
+                                }
+                              />
+                              Hidden
+                            </label>
                             <IconButton
                               label={`Move ${f.label} up`}
                               disabled={index === 0}
@@ -617,6 +646,17 @@ export function ClassEditor({
                   />
                 </Labeled>
               )}
+              <Labeled label="Empty properties">
+                <Segmented
+                  label="Empty properties"
+                  value={draft.hideEmpty ? 'hide' : 'show'}
+                  onChange={(next) => set({ hideEmpty: next === 'hide' })}
+                  options={[
+                    { value: 'show', label: 'Show' },
+                    { value: 'hide', label: 'Hide when empty' },
+                  ]}
+                />
+              </Labeled>
               <Labeled label="Page layout">
                 <Segmented
                   label="Page layout"

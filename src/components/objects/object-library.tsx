@@ -1,6 +1,15 @@
 // SOURCING: after Craft web's All Docs (Mobbin f707841e-dcd8-4c1d-82cb-e69a6d232e48: a large title with a round + before it, the gallery, compact and list toggle at the top right, page-thumbnail cards with the title and where the page lives under it) and its list view (174b04f5-d5cc-4d0a-97a1-6bf8417c3407: name with thumbnail and excerpt, then columns); coss Menu for sort and views; field-form's Segmented (coss segmented control) for the layout toggle; NoteExcerpt for a page's thumbnail and FieldDisplay (records/fields) for a record's; the saved views are Theorem's DataViews (lib/objects/views); objects/record-context-menu for a record's right-click, as a page's collection opens it
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import {
+  Suspense,
+  createContext,
+  lazy,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import type { RefObject, ReactNode } from 'react'
 import {
   Menu,
@@ -28,9 +37,11 @@ import { Segmented } from '@/components/records/field-form'
 import { displayHint, isEmptyValue } from '@/components/records/model'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { useUpdateRecord } from '@/components/records/queries'
 import { useSnapshot } from '@/lib/blocks/snapshots'
 import { describeError } from '@/lib/theorem/client'
 import { useNote } from '@/lib/theorem/notes'
+import type { ObjectType } from '@/components/records/contract'
 import type { ObjectClass } from '@/lib/objects/classes'
 import { boardField, notesExtension } from '@/lib/objects/classes'
 import type { ObjectEntry } from '@/lib/objects/library'
@@ -43,13 +54,35 @@ import {
   useSaveView,
   useSavedViews,
 } from '@/lib/objects/views'
-import type { LibraryQuery } from '@/lib/objects/views'
+import type { LibraryQuery, SavedView } from '@/lib/objects/views'
 import { cn } from '@/lib/utils'
 import { ClassIcon } from './class-icon'
 import { ObjectBoard } from './object-board'
 import { openPane, useNewObject, useOpenObject } from './object-actions'
 import { useRecordContextMenu } from './record-context-menu'
 import { useScope } from './use-scope'
+import { SelectionBar } from './views/bulk-bar'
+import { downloadCsv, viewCsv } from './views/csv'
+import { FilterBuilder } from './views/filter-builder'
+import { GroupSections, useGroups } from './views/grouping'
+import {
+  dayOfDate,
+  matchesFilter,
+  needsEveryPage,
+  newObjectValues,
+  sortEntries,
+  viewFields,
+  withDay,
+} from './views/query'
+import type { ViewField } from './views/query'
+import { SelectBox, ViewTable } from './views/view-table'
+import { ViewOptions } from './views/view-options'
+import { ClassTabs } from './views/view-tabs'
+
+const ViewCalendar = lazy(() => import('./views/view-calendar'))
+
+/** The properties a view shows on its cards and rows, when it names them. */
+const VisibleContext = createContext<readonly string[] | undefined>(undefined)
 
 const SORTS: { value: LibraryQuery['sort']; label: string }[] = [
   { value: 'updated', label: 'Last updated' },
@@ -68,10 +101,14 @@ const compare: Record<OwnerSort, (a: ObjectEntry, b: ObjectEntry) => number> = {
   title: (a, b) => a.title.localeCompare(b.title),
 }
 
-/** The fields a class's card shows: its own choice, else the first few that are not its name. */
 /** The fields a card or row shows: the class's choice, else its first three (or all, with `every`, for a caller that picks among them). */
-export function cardFields(cls: ObjectClass, every = false) {
-  const chosen = notesExtension(cls.type).cardFields
+export function cardFields(
+  cls: ObjectClass,
+  every = false,
+  visible?: readonly string[],
+) {
+  // A view's own visible properties win over the class's choice.
+  const chosen = visible ?? notesExtension(cls.type).cardFields
   const fields = cls.type.fields.filter(
     (field) => field.key !== cls.type.label_identifier_field && !field.system,
   )
@@ -92,21 +129,50 @@ export function ObjectLibrary({ scope: initialScope }: { scope: string }) {
   const [query, setQuery] = useState<LibraryQuery>(() =>
     rememberedLibraryQuery(initialScope),
   )
+  // The saved view the page was opened from: what Update and Pin act on.
+  const [activeView, setActiveView] = useState<SavedView>()
   const set = (patch: Partial<LibraryQuery>) =>
     setQuery((q) => ({ ...q, ...patch }))
+  const apply = (view: SavedView) => {
+    setActiveView(view)
+    setQuery(view.query)
+  }
   useEffect(() => rememberLibraryShape(query), [query])
   const open = useOpenObject()
 
   // Each scope asks its owner, a page at a time.
-  const { registry, model, kind, cls, collection, source, title, mark } =
-    useScope(query.scope, {
-      search: query.search,
-      sort: ownerSort(query.sort),
-    })
+  const {
+    registry,
+    model,
+    collections,
+    kind,
+    cls,
+    collection,
+    source,
+    title,
+    mark,
+  } = useScope(query.scope, {
+    search: query.search,
+    sort: ownerSort(query.sort),
+  })
   // A board is the class's own optional view; without it the layout falls back.
   const board = cls && !cls.native ? boardField(cls.type) : undefined
   const layout = query.layout === 'board' && !board ? 'gallery' : query.layout
-  const make = useNewObject(cls ?? registry.native.page)
+  // A view of one class, by its scope or its type filter, makes that class.
+  const only =
+    cls ??
+    (query.classes.length === 1
+      ? registry.byId.get(query.classes[0]!)
+      : undefined)
+  const make = useNewObject(only ?? registry.native.page)
+  const fields = useMemo(() => viewFields(only), [only])
+  const today = dayOfDate(new Date())
+  const clock = useMemo(
+    () => ({ now: new Date(), weekStart: query.weekStart }),
+    // The day matters to a relative date, not the millisecond.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [today, query.weekStart],
+  )
   const scroller = useRef<HTMLElement>(null)
   const scoped = source.entries
   // A card, row or board card names its object, as in a page's collection.
@@ -118,27 +184,53 @@ export function ObjectLibrary({ scope: initialScope }: { scope: string }) {
     return [...seen.values()]
   }, [scoped])
 
+  // A filter, group, property order, limit or calendar needs every object, not the pages so far.
+  const every = needsEveryPage(query)
+  const { hasMore, isFetchingMore, loadMore } = source
+  useEffect(() => {
+    if (every && hasMore && !isFetchingMore) loadMore()
+  }, [every, hasMore, isFetchingMore, loadMore])
+
   const shown = useMemo(() => {
     // Owners search their own objects; a collection's members are already at hand.
     const needle = collection ? query.search.trim().toLowerCase() : ''
     // A class's records arrive in the order Theorem sorted them.
     const ordered = cls && !cls.native
-    return scoped
+    const found = scoped
       .filter(
         (entry) =>
           !query.classes.length || query.classes.includes(entry.cls.id),
       )
       .filter((entry) => !needle || entry.title.toLowerCase().includes(needle))
+      .filter((entry) => matchesFilter(entry, query.filter, fields, clock))
       .sort(
         ordered || (collection && query.sort === 'updated')
           ? () => 0
           : compare[ownerSort(query.sort)],
       )
-  }, [scoped, query, collection, cls])
+    const arranged = sortEntries(found, query, fields)
+    return query.limit ? arranged.slice(0, query.limit) : arranged
+  }, [scoped, query, collection, cls, fields, clock])
+  const groups = useGroups(shown, query.groupBy, fields, clock)
+  // The properties shown on cards and rows: the view's own, else the class's.
+  const columns = useMemo<ViewField[]>(
+    () =>
+      (
+        query.visible ??
+        (only && !only.native ? cardFields(only).map((f) => f.key) : [])
+      ).flatMap((key) => fields.find((f) => f.key === key) ?? []),
+    [query.visible, only, fields],
+  )
+  const order = useMemo(() => shown.map((e) => e.ref), [shown])
+  const newIn = (key?: string) =>
+    make.make(undefined, newObjectValues(query, fields, clock, key))
   // Theorem's total counts the scope and its search; a filter applied here
   // narrows it further, so the count is the rows shown once all are loaded.
   const narrowed =
-    query.classes.length > 0 || (!!collection && !!query.search.trim())
+    query.classes.length > 0 ||
+    (!!collection && !!query.search.trim()) ||
+    (query.filter?.items.length ?? 0) > 0 ||
+    !!query.limit
   const count = !narrowed
     ? source.total
     : source.hasMore
@@ -156,9 +248,9 @@ export function ObjectLibrary({ scope: initialScope }: { scope: string }) {
         <header className="flex flex-wrap items-center gap-3">
           <button
             type="button"
-            aria-label={cls ? `New ${cls.label.toLowerCase()}` : 'New page'}
-            disabled={make.isPending || (!cls && !registry.native.page)}
-            onClick={() => make.make()}
+            aria-label={only ? `New ${only.label.toLowerCase()}` : 'New page'}
+            disabled={make.isPending || (!only && !registry.native.page)}
+            onClick={() => newIn()}
             className="flex size-8 shrink-0 items-center justify-center rounded-full border border-separator text-ink-muted outline-hidden hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus disabled:opacity-50"
           >
             <Icon.Add className="size-4" />
@@ -187,14 +279,48 @@ export function ObjectLibrary({ scope: initialScope }: { scope: string }) {
               <Icon.Graph aria-hidden className="size-4" />
               Graph
             </Button>
+            <FilterBuilder
+              fields={fields}
+              value={query.filter}
+              onChange={(filter) => set({ filter })}
+            />
             <ViewsMenu
               views={views.data ?? []}
-              onApply={(view) => setQuery(view)}
-              onSave={(name) => save.mutate({ title: name, query })}
+              active={activeView}
+              pinTo={cls}
+              onApply={apply}
+              onSave={(name) =>
+                save.mutate(
+                  { title: name, query: { ...query, pinnedTo: undefined } },
+                  { onSuccess: () => undefined },
+                )
+              }
+              onUpdate={(view) =>
+                save.mutate({ id: view.id, title: view.title, query })
+              }
+              onPin={(view, pinned) =>
+                save.mutate({
+                  id: view.id,
+                  title: view.title,
+                  query: {
+                    ...view.query,
+                    pinnedTo: pinned
+                      ? [...(view.query.pinnedTo ?? []), cls!.id]
+                      : view.query.pinnedTo?.filter((id) => id !== cls!.id),
+                  },
+                })
+              }
               onRemove={(id) => remove.mutate(id)}
               saving={save.isPending}
             />
             <SortMenu value={query.sort} onChange={(sort) => set({ sort })} />
+            <ViewOptions
+              fields={fields}
+              query={query}
+              visible={columns.map((c) => c.key)}
+              onChange={set}
+              onExport={() => downloadCsv(title, viewCsv(shown, columns))}
+            />
             <Segmented
               label="Layout"
               value={layout}
@@ -202,6 +328,8 @@ export function ObjectLibrary({ scope: initialScope }: { scope: string }) {
               options={[
                 { value: 'gallery', label: 'Gallery' },
                 { value: 'list', label: 'List' },
+                { value: 'table', label: 'Table' },
+                { value: 'calendar', label: 'Calendar' },
                 ...(board ? [{ value: 'board' as const, label: 'Board' }] : []),
               ]}
             />
@@ -254,6 +382,18 @@ export function ObjectLibrary({ scope: initialScope }: { scope: string }) {
             </div>
           )}
         </div>
+        {cls && (
+          <ClassTabs
+            classId={cls.id}
+            views={views.data ?? []}
+            active={activeView?.id}
+            onAll={() => {
+              setActiveView(undefined)
+              setQuery(rememberedLibraryQuery(query.scope))
+            }}
+            onView={apply}
+          />
+        )}
         {(save.error ?? remove.error ?? views.error ?? make.error) && (
           <p role="alert" className="text-sm wrap-anywhere text-error-ink">
             {describeError(
@@ -285,24 +425,76 @@ export function ObjectLibrary({ scope: initialScope }: { scope: string }) {
             source={source}
             model={model.data}
             onOpen={(entry, beside) => open(entry, beside)}
+            onCreate={(value) =>
+              make.make(undefined, {
+                ...newObjectValues(query, fields, clock),
+                ...(value ? { [board.key]: value } : {}),
+              })
+            }
           />
-        ) : layout === 'gallery' ? (
-          <ObjectGallery
-            entries={shown}
-            source={source}
-            scroller={scroller}
-            model={model.data}
-            onOpen={(entry, beside) => open(entry, beside)}
-          />
+        ) : layout === 'calendar' ? (
+          <Suspense fallback={null}>
+            <CalendarLayout
+              cls={cls}
+              entries={shown}
+              field={
+                query.dateField ??
+                fields.find((f) => f.kind === 'date' && !f.virtual)?.key ??
+                'updated'
+              }
+              onOpen={(entry, beside) => open(entry, beside)}
+            />
+          </Suspense>
         ) : (
-          <ObjectTable
-            entries={shown}
-            source={source}
-            scroller={scroller}
-            single={cls}
-            model={model.data}
-            onOpen={(entry, beside) => open(entry, beside)}
-          />
+          <VisibleContext value={query.visible}>
+            {(() => {
+              const body = (list: ObjectEntry[]) =>
+                layout === 'gallery' ? (
+                  <ObjectGallery
+                    entries={list}
+                    order={order}
+                    source={source}
+                    scroller={scroller}
+                    model={model.data}
+                    onOpen={(entry, beside) => open(entry, beside)}
+                  />
+                ) : layout === 'table' ? (
+                  <ViewTable
+                    entries={list}
+                    cls={only}
+                    columns={columns}
+                    widths={query.widths}
+                    onWidths={(widths) => set({ widths })}
+                    manual={query.sort === 'manual'}
+                    onReorder={(next) => set({ order: next })}
+                    model={model.data}
+                    onOpen={(entry, beside) => open(entry, beside)}
+                  />
+                ) : (
+                  <ObjectTable
+                    entries={list}
+                    order={order}
+                    source={source}
+                    scroller={scroller}
+                    single={cls}
+                    model={model.data}
+                    onOpen={(entry, beside) => open(entry, beside)}
+                  />
+                )
+              return groups ? (
+                <GroupSections
+                  groups={groups}
+                  onOrder={(next) =>
+                    set({ groupBy: { ...query.groupBy!, order: next } })
+                  }
+                  onNew={(group) => newIn(group.key)}
+                  render={(group) => body(group.entries)}
+                />
+              ) : (
+                body(shown)
+              )
+            })()}
+          </VisibleContext>
         )}
         {source.error != null && shown.length > 0 && (
           <p role="alert" className="text-sm wrap-anywhere text-error-ink">
@@ -310,7 +502,47 @@ export function ObjectLibrary({ scope: initialScope }: { scope: string }) {
           </p>
         )}
       </div>
+      <SelectionBar
+        entries={scoped}
+        classes={registry.workspace}
+        collections={collections.collections}
+        collectionClass={registry.collection}
+      />
     </section>
+  )
+}
+
+const PLACEHOLDER_TYPE = { object_type_id: '', node_label: '' } as ObjectType
+
+/** Objects on the days of a date property; a record's date can be dragged to another day. */
+function CalendarLayout({
+  cls,
+  entries,
+  field,
+  onOpen,
+}: {
+  cls: ObjectClass | undefined
+  entries: ObjectEntry[]
+  field: string
+  onOpen: (entry: ObjectEntry, beside: boolean) => void
+}) {
+  const update = useUpdateRecord(cls?.type ?? PLACEHOLDER_TYPE)
+  const editable =
+    !!cls && !cls.native && field !== 'updated' && field !== 'created'
+  return (
+    <ViewCalendar
+      entries={entries}
+      field={field}
+      editable={editable}
+      onOpen={onOpen}
+      onMove={(entry, day) =>
+        entry.record &&
+        update.mutate({
+          id: entry.record.id,
+          patch: { [field]: withDay(entry.record.values[field], day) },
+        })
+      }
+    />
   )
 }
 
@@ -321,10 +553,13 @@ const openClick =
 /** One object as a page thumbnail, its title and class under it. */
 export function ObjectCard({
   entry,
+  order = [],
   model,
   onOpen,
 }: {
   entry: ObjectEntry
+  /** Every object shown, in order, for a shift-click range. */
+  order?: readonly string[]
   model: Parameters<typeof FieldDisplay>[0]['model']
   onOpen: (beside: boolean) => void
 }) {
@@ -357,6 +592,10 @@ export function ObjectCard({
         onClick={openClick(onOpen)}
         className="absolute inset-0 rounded-lg outline-none"
       />
+      {/* Over the open control, shown on hover, focus or once marked. */}
+      <span className="absolute start-2 top-2 z-10 rounded bg-(--notes-pane) p-1 opacity-0 shadow-sm group-focus-within:opacity-100 group-hover:opacity-100 has-checked:opacity-100">
+        <SelectBox entry={entry} order={order} />
+      </span>
     </div>
   )
 }
@@ -368,14 +607,15 @@ function Thumbnail({
   entry: ObjectEntry
   model: Parameters<typeof FieldDisplay>[0]['model']
 }) {
+  const visible = useContext(VisibleContext)
   if (entry.documentId && entry.cls.native === 'page')
     return <PageThumbnail documentId={entry.documentId} />
   if (entry.documentId)
     return <ArtifactThumbnail documentId={entry.documentId} />
   if (entry.record) {
     const values = entry.record.values
-    const chosen = notesExtension(entry.cls.type).cardFields
-    const filled = cardFields(entry.cls, true).filter(
+    const chosen = visible ?? notesExtension(entry.cls.type).cardFields
+    const filled = cardFields(entry.cls, true, visible).filter(
       (field) => !isEmptyValue(values[field.key]),
     )
     const fields = chosen ? filled : filled.slice(0, 3)
@@ -510,12 +750,14 @@ const CARD_ROW = 248
 
 function ObjectGallery({
   entries,
+  order,
   source,
   scroller,
   model,
   onOpen,
 }: {
   entries: ObjectEntry[]
+  order: readonly string[]
   source: Scoped
   scroller: RefObject<HTMLElement | null>
   model: Parameters<typeof FieldDisplay>[0]['model']
@@ -564,6 +806,7 @@ function ObjectGallery({
               <div role="listitem" key={entry.ref}>
                 <ObjectCard
                   entry={entry}
+                  order={order}
                   model={model}
                   onOpen={(beside) => onOpen(entry, beside)}
                 />
@@ -579,6 +822,7 @@ const TABLE_ROW = 37
 
 function ObjectTable({
   entries,
+  order,
   source,
   scroller,
   single,
@@ -586,6 +830,7 @@ function ObjectTable({
   onOpen,
 }: {
   entries: ObjectEntry[]
+  order: readonly string[]
   source: Scoped
   scroller: RefObject<HTMLElement | null>
   /** The class every row belongs to, when the library is one class: its fields become columns. */
@@ -593,7 +838,9 @@ function ObjectTable({
   model: Parameters<typeof FieldDisplay>[0]['model']
   onOpen: (entry: ObjectEntry, beside: boolean) => void
 }) {
-  const columns = single && !single.native ? cardFields(single) : []
+  const visible = useContext(VisibleContext)
+  const columns =
+    single && !single.native ? cardFields(single, false, visible) : []
   const body = useRef<HTMLTableElement>(null)
   const box = useBox(body, scroller)
   const virtualizer = useVirtualizer({
@@ -610,7 +857,7 @@ function ObjectTable({
   const before = (items[0]?.start ?? box.top) - box.top
   const after =
     virtualizer.getTotalSize() - ((items.at(-1)?.end ?? box.top) - box.top)
-  const span = columns.length + (single ? 2 : 3)
+  const span = columns.length + (single ? 3 : 4)
   // The name always shows; the columns after it come in as the pane can hold them.
   const lead = single ? 0 : 1
   const extra = (k: number) =>
@@ -622,6 +869,9 @@ function ObjectTable({
     >
       <thead>
         <tr className="text-start text-xs text-ink-faint">
+          <Th className="w-8">
+            <span className="sr-only">Select</span>
+          </Th>
           <Th className="@sm:w-[45%]">Name</Th>
           {single ? null : <Th className={extra(0)}>Type</Th>}
           {columns.map((field, i) => (
@@ -654,6 +904,9 @@ function ObjectTable({
               }}
               className="cursor-default outline-hidden hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
             >
+              <Td>
+                <SelectBox entry={entry} order={order} />
+              </Td>
               <Td>
                 <span className="flex min-w-0 items-center gap-2">
                   <ClassIcon cls={entry.cls} />
@@ -746,7 +999,8 @@ function SortMenu({
         render={<Button size="sm" variant="ghost" aria-label="Sort" />}
       >
         <Icon.Sort aria-hidden className="size-4" />
-        {SORTS.find((s) => s.value === value)?.label}
+        {SORTS.find((s) => s.value === value)?.label ??
+          (value === 'manual' ? 'Manual' : 'Property')}
       </MenuTrigger>
       <MenuPopup align="end">
         <MenuRadioGroup
@@ -766,17 +1020,30 @@ function SortMenu({
 
 function ViewsMenu({
   views,
+  active,
+  pinTo,
   onApply,
   onSave,
+  onUpdate,
+  onPin,
   onRemove,
   saving,
 }: {
-  views: { id: string; title: string; query: LibraryQuery }[]
-  onApply: (query: LibraryQuery) => void
+  views: SavedView[]
+  /** The view this page was opened from. */
+  active: SavedView | undefined
+  /** The class whose page the library is, which a view can be pinned to. */
+  pinTo: ObjectClass | undefined
+  onApply: (view: SavedView) => void
   onSave: (name: string) => void
+  onUpdate: (view: SavedView) => void
+  onPin: (view: SavedView, pinned: boolean) => void
   onRemove: (id: string) => void
   saving: boolean
 }) {
+  // The list may have been read again since the view was opened.
+  const current = active && (views.find((v) => v.id === active.id) ?? active)
+  const pinned = !!pinTo && !!current?.query.pinnedTo?.includes(pinTo.id)
   const [naming, setNaming] = useState(false)
   const [name, setName] = useState('')
   return naming ? (
@@ -814,13 +1081,23 @@ function ViewsMenu({
           <MenuGroup>
             <MenuGroupLabel>Saved views</MenuGroupLabel>
             {views.map((view) => (
-              <MenuItem key={view.id} onClick={() => onApply(view.query)}>
+              <MenuItem key={view.id} onClick={() => onApply(view)}>
                 {view.title}
               </MenuItem>
             ))}
           </MenuGroup>
         )}
         {views.length > 0 && <MenuSeparator />}
+        {current && (
+          <MenuItem onClick={() => onUpdate(current)}>
+            Update {current.title}
+          </MenuItem>
+        )}
+        {current && pinTo && (
+          <MenuItem onClick={() => onPin(current, !pinned)}>
+            {pinned ? 'Unpin from' : 'Pin to'} {pinTo.plural}
+          </MenuItem>
+        )}
         <MenuItem onClick={() => setNaming(true)}>Save this view…</MenuItem>
         {views.length > 0 && (
           <MenuSub>

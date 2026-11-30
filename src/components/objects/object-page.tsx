@@ -29,6 +29,7 @@ import {
 import type { ObjectEntry } from '@/lib/objects/library'
 import { cn } from '@/lib/utils'
 import { ClassIcon } from './class-icon'
+import { PropertiesSection } from './views/page-properties'
 import { openPane } from './object-actions'
 import { ObjectActions } from './object-operations'
 import { operationsOf } from '@/lib/objects/operations'
@@ -149,11 +150,19 @@ export function ObjectPage({
               fieldKey={titleFrom}
             />
           )}
-          <RecordProperties
-            entry={entry}
-            model={model.data}
+          <PropertiesSection
+            type={type}
             fields={fields.filter((f) => !isBody(f))}
-          />
+            values={entry.record.values}
+          >
+            {(shown) => (
+              <RecordProperties
+                entry={entry}
+                model={model.data}
+                fields={[...shown]}
+              />
+            )}
+          </PropertiesSection>
           {operationsOf(type).length > 0 && (
             <section className="flex flex-col gap-1.5">
               <h2 className="text-sm font-medium text-ink-muted">Actions</h2>
