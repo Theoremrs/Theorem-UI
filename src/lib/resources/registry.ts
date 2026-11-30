@@ -1,7 +1,8 @@
-// SOURCING: zustand (the registry is a store, so a provider a module registers later reaches pickers and chips already open), as lib/commands/registry and lib/contributions/registry are; the contribution registry's resolveHandler for the open handler; @theoremharness/sdk resourceKey through ./types. The facade is REF-02: resolve, search, preview, references and open are adapters over the owners a provider wraps, with unsupported answered explicitly, never filled from unrelated content.
+// SOURCING: zustand (the registry is a store, so a provider a module registers later reaches pickers and chips already open), as lib/commands/registry and lib/contributions/registry are; the contribution registry's resolveHandler for the open handler; @theoremharness/sdk resourceKey through ./types. The facade is REF-02: resolve, search, preview, references and open are adapters over the owners a provider wraps, with unsupported answered explicitly, never filled from unrelated content. ownerDependencies reads the owner-reported dependencies (lib/dependencies) from the served Preview route.
 import { create } from 'zustand'
 import { resolveHandler } from '@/lib/contributions/registry'
 import type { HandlerResolution } from '@/lib/contributions/registry'
+import type { Dependency } from '@/lib/dependencies/dependency'
 import { assertProvider, ProviderError } from './provider'
 import type {
   Operation,
@@ -125,6 +126,28 @@ export async function preview(
     return guarded(() => provider!.preview!(ref, ctx), ctx.signal)
   // As resolve: the served Preview route answers where no provider here can.
   return guarded(() => backend.preview(ref, ctx), ctx.signal)
+}
+
+/**
+ * What the owner reports `ref` needs, from the served Preview route whichever
+ * provider previews it here, so a client can add what it declares for itself
+ * (an App's live session). Undefined when the route is not served or the read
+ * failed: not known, which is never "it needs nothing".
+ */
+export async function ownerDependencies(
+  ref: ResourceRef,
+  ctx: OpCtx = {},
+): Promise<Dependency[] | undefined> {
+  try {
+    const result = await backend.preview(ref, ctx)
+    if (result.state === 'ready' && 'preview' in result)
+      return result.preview.dependencies ?? []
+    if (result.state === 'unsupported') return undefined
+    return 'dependencies' in result ? (result.dependencies ?? []) : []
+  } catch (error) {
+    if (ctx.signal?.aborted) throw error
+    return undefined
+  }
 }
 
 // Search

@@ -1,11 +1,13 @@
-// SOURCING: React state and effects over the resource facade (lib/resources): resolve, preview and references with an AbortController per request, the provider's change subscription, and the browser's online event. No query library: a request is keyed by the reference and replaced by the next.
+// SOURCING: React state and effects over the resource facade (lib/resources): resolve, preview, references and the owner-reported dependencies (ownerDependencies) with an AbortController per request, the provider's change subscription, and the browser's online event. No query library: a request is keyed by the reference and replaced by the next.
 import { useCallback, useEffect, useMemo, useReducer, useState } from 'react'
+import type { Dependency } from '@/lib/dependencies/dependency'
 import {
   initialReferences,
   referencesReducer,
 } from '@/lib/resources/references'
 import type { ReferencesState } from '@/lib/resources/references'
 import {
+  ownerDependencies,
   preview,
   providerFor,
   references,
@@ -86,7 +88,7 @@ export function useResolved(ref: ResourceRef | undefined): ResolvedView {
 export type PreviewView =
   | { status: 'loading' }
   | { status: 'ready'; preview: PreviewData }
-  | { status: NotReady; tombstone?: Tombstone }
+  | { status: NotReady; tombstone?: Tombstone; dependencies?: Dependency[] }
 
 /** The compact preview for `ref`, read only while `enabled` (a closed popover reads nothing). */
 export function usePreview(ref: ResourceRef, enabled: boolean): PreviewView {
@@ -109,6 +111,8 @@ export function usePreview(ref: ResourceRef, enabled: boolean): PreviewView {
                   status: result.state,
                   tombstone:
                     'tombstone' in result ? result.tombstone : undefined,
+                  dependencies:
+                    'dependencies' in result ? result.dependencies : undefined,
                 },
         })
       },
@@ -120,6 +124,33 @@ export function usePreview(ref: ResourceRef, enabled: boolean): PreviewView {
     return () => controller.abort()
   }, [key, enabled]) // eslint-disable-line react-hooks/exhaustive-deps
   return answer.key === key ? answer.view : { status: 'loading' }
+}
+
+/**
+ * What the owner reports `ref` needs, read while `enabled`. Undefined while it
+ * is read and when it cannot be known (the route is not served, the read failed).
+ */
+export function useOwnerDependencies(
+  ref: ResourceRef,
+  enabled: boolean,
+): Dependency[] | undefined {
+  const key = refKey(ref)
+  const [answer, setAnswer] = useState<{
+    key?: string
+    dependencies?: Dependency[]
+  }>({})
+  useEffect(() => {
+    if (!enabled) return
+    const controller = new AbortController()
+    ownerDependencies(ref, { signal: controller.signal }).then(
+      (dependencies) => {
+        if (!controller.signal.aborted) setAnswer({ key, dependencies })
+      },
+      () => {},
+    )
+    return () => controller.abort()
+  }, [key, enabled]) // eslint-disable-line react-hooks/exhaustive-deps
+  return answer.key === key ? answer.dependencies : undefined
 }
 
 /**

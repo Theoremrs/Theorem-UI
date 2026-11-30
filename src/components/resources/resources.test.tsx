@@ -395,6 +395,74 @@ describe('preview', () => {
     await waitFor(() => asked.length > 0)
     expect(asked).toEqual(['outgoing'])
   })
+
+  test('shows the dependencies its owner reports, each with its status', async () => {
+    registerProvider(
+      provider({
+        support: { preview: true },
+        preview: async () => ({
+          state: 'ready',
+          preview: {
+            title: 'Fix the kiln',
+            typeLabel: 'Ticket',
+            dependencies: [
+              {
+                id: 'github',
+                label: 'GitHub',
+                status: 'partial',
+                detail: 'Token expired',
+              },
+            ],
+          },
+        }),
+      }),
+    )
+    const { container } = await render(
+      <ResourcePreview resourceRef={ticket('t1')} />,
+    )
+    await waitFor(() => container.textContent.includes('Fix the kiln'))
+    const listed = container.querySelector('[aria-label="Depends on"]')
+    expect(listed?.textContent).toContain('Partly available: GitHub.')
+    expect(
+      container.querySelector('[aria-label="GitHub: Partly available"]')
+        ?.textContent,
+    ).toContain('Token expired')
+  })
+
+  test('an unavailable resource still says which dependency is missing, and none is shown when the owner names none', async () => {
+    let answer: 'gone' | 'plain' = 'gone'
+    registerProvider(
+      provider({
+        support: { preview: true },
+        preview: async () =>
+          answer === 'gone'
+            ? {
+                state: 'unavailable',
+                dependencies: [
+                  { id: 'github', label: 'GitHub', status: 'unavailable' },
+                ],
+              }
+            : {
+                state: 'ready',
+                preview: { title: 'Fix the kiln', typeLabel: 'Ticket' },
+              },
+      }),
+    )
+    const gone = await render(<ResourcePreview resourceRef={ticket('t1')} />)
+    await waitFor(() =>
+      gone.container.textContent.includes('Unavailable: GitHub.'),
+    )
+    expect(
+      gone.container.querySelector('[aria-label="GitHub: Unavailable"]'),
+    ).not.toBeNull()
+    await cleanup()
+    answer = 'plain'
+    const plain = await render(<ResourcePreview resourceRef={ticket('t2')} />)
+    await waitFor(() => plain.container.textContent.includes('Fix the kiln'))
+    expect(
+      plain.container.querySelector('[aria-label="Depends on"]'),
+    ).toBeNull()
+  })
 })
 
 describe('produced results (ART-02)', () => {

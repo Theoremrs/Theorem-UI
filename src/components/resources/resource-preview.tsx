@@ -1,7 +1,8 @@
-// SOURCING: lib/resources preview and open through ./use-resource; the contribution registry's `preview` kind (resolveHandler) so a context-specific renderer can enrich a kind's preview, with the Records field renderer (components/records/fields FieldDisplay) as the shipped one for records (DATA-01); the app's Button.
+// SOURCING: lib/resources preview and open through ./use-resource; the contribution registry's `preview` kind (resolveHandler) so a context-specific renderer can enrich a kind's preview, with the Records field renderer (components/records/fields FieldDisplay) as the shipped one for records (DATA-01); the owner-reported dependencies a preview carries, in components/views DependencyList (also when the resource is not there); the app's Button.
 import type { ComponentType } from 'react'
 import { createElement, useState } from 'react'
 import { Button } from '@/components/ui/button'
+import { DependencyList } from '@/components/views/dependency-list'
 import { commandById, executeCommand } from '@/lib/commands/registry'
 import { resolveHandler } from '@/lib/contributions/registry'
 import type { PreviewData } from '@/lib/resources/provider'
@@ -158,6 +159,9 @@ export function ResourcePreview({
             {view.tombstone.kindLabel}
           </span>
         )}
+        {view.dependencies && view.dependencies.length > 0 && (
+          <DependencyList dependencies={view.dependencies} />
+        )}
       </div>
     )
   const renderer = rendererFor(resourceRef)
@@ -175,6 +179,9 @@ export function ResourcePreview({
         createElement(renderer, { resourceRef, preview })
       ) : (
         <DefaultPreviewBody preview={preview} />
+      )}
+      {preview.dependencies && preview.dependencies.length > 0 && (
+        <DependencyList dependencies={preview.dependencies} />
       )}
       {refusal && (
         <p role="alert" className="text-xs text-ink-muted">

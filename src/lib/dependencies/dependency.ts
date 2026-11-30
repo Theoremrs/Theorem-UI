@@ -71,3 +71,16 @@ export function describeDependencies(
       return `Unavailable: ${names}.`
   }
 }
+
+/**
+ * The owner's dependencies with what the client declares for itself (an
+ * App's live session). The owner's entry wins where both name one id; the
+ * owner's come first, in the owner's order.
+ */
+export function mergeDependencies(
+  owner: readonly Dependency[],
+  declared: readonly Dependency[],
+): Dependency[] {
+  const named = new Set(owner.map((one) => one.id))
+  return [...owner, ...declared.filter((one) => !named.has(one.id))]
+}

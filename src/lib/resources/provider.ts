@@ -1,4 +1,5 @@
-// SOURCING: none. The provider contract is the spec's REF-03: identity validation, resolution, search coverage, preview, opening, reference participation, supported revisions and change notification, each declared and each explicitly unsupported when absent.
+// SOURCING: none. The provider contract is the spec's REF-03: identity validation, resolution, search coverage, preview, opening, reference participation, supported revisions and change notification, each declared and each explicitly unsupported when absent. A preview carries the dependencies its owner reports (lib/dependencies Dependency).
+import type { Dependency } from '@/lib/dependencies/dependency'
 import type { RelationshipKind } from './relationships'
 import type { NotReady, Tombstone } from './state'
 import type { ResourceIdentity, ResourceRef } from './types'
@@ -48,11 +49,18 @@ export interface PreviewData {
   fields?: PreviewField[]
   /** What a context-specific preview renderer may enrich with (a record and its type, a run's progress). */
   detail?: unknown
+  /** What the owner says the resource needs: the connector a mirrored item comes from, a provider. */
+  dependencies?: Dependency[]
 }
 
 export type PreviewResult =
   | { state: 'ready'; preview: PreviewData }
-  | { state: NotReady; tombstone?: Tombstone }
+  | {
+      state: NotReady
+      tombstone?: Tombstone
+      /** Given by the owner also when the resource is not there, so the reason shows. */
+      dependencies?: Dependency[]
+    }
 
 export interface OpCtx {
   signal?: AbortSignal

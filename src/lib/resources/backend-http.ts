@@ -1,5 +1,9 @@
-// SOURCING: Theorem's native resource routes, `/api/resources/v1` (theorem-surface-contracts `resource_api.rs`, contract `theorem.resource-ref/1`; served by rustyred-thg-server `theorem_resources.rs`), called through lib/theorem/passthrough's theoremJson. The routes are read queries sent as POST bodies, so they carry no CSRF token or Idempotency-Key. This file only translates between this client's vocabulary and that wire; the owners behind the routes decide access and state.
-import type { TheoremError } from '@theoremharness/sdk'
+// SOURCING: Theorem's native resource routes, `/api/resources/v1` (theorem-surface-contracts `resource_api.rs`, contract `theorem.resource-ref/1`; served by rustyred-thg-server `theorem_resources.rs`), called through lib/theorem/passthrough's theoremJson; a preview's owner-reported dependencies are typed by @theoremharness/sdk `ResourceDependency` and become lib/dependencies entries. The routes are read queries sent as POST bodies, so they carry no CSRF token or Idempotency-Key. This file only translates between this client's vocabulary and that wire; the owners behind the routes decide access and state.
+import type { Theorem, TheoremError } from '@theoremharness/sdk'
+import type {
+  Dependency,
+  DependencyStatus,
+} from '@/lib/dependencies/dependency'
 import { isNotServed, theoremJson } from '@/lib/theorem/passthrough'
 import type { BackendRoutes } from './backend'
 import type {
@@ -61,6 +65,8 @@ interface WirePreview {
   resource: WireResolved
   summary?: string
   fields?: Array<{ label: string; value: string }>
+  /** As the SDK's `ResourcePreview.dependencies` types it. */
+  dependencies?: Theorem.ResourceDependency[]
 }
 
 interface WireResolveResponse {
@@ -280,18 +286,43 @@ export const relationshipFromWire = (
 
 // ── Answers ────────────────────────────────────────────────────────────────
 
+/** Keyed by any string: an owner newer than this client can name a state it does not know. */
+const DEPENDENCY_STATUS: Partial<Record<string, DependencyStatus>> = {
+  connected: 'available',
+  failing: 'partial',
+  disabled: 'unavailable',
+} satisfies Record<Theorem.ConnectorState, DependencyStatus>
+
+/** An owner-reported dependency; a state this client does not know is not counted as there. */
+export function dependencyFromWire(
+  wire: Theorem.ResourceDependency,
+): Dependency {
+  const detail = wire.status.detail?.trim()
+  return {
+    id: wire.id,
+    label: wire.label,
+    status: DEPENDENCY_STATUS[wire.status.state] ?? 'unknown',
+    ...(detail && { detail }),
+  }
+}
+
 export function previewFromWire(answer: WirePreview): PreviewResult {
   const resolved = resolveFromWire({
     index: 0,
     state: answer.resource.state,
     resolved: answer.resource,
   })
-  if (resolved.state !== 'ready') return { state: resolved.state }
+  const dependencies = answer.dependencies?.length
+    ? { dependencies: answer.dependencies.map(dependencyFromWire) }
+    : {}
+  if (resolved.state !== 'ready')
+    return { state: resolved.state, ...dependencies }
   return {
     state: 'ready',
     preview: {
       title: resolved.meta.title,
       typeLabel: resolved.meta.typeLabel,
+      ...dependencies,
       ...(answer.summary && { excerpt: answer.summary }),
       ...(answer.fields?.length && {
         fields: answer.fields.map((field, index) => ({

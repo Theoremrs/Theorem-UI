@@ -1,6 +1,8 @@
 // Reuse the HTML App sandbox, CodeMirror source editor, and native document owner.
 import { DependencyList } from '@/components/views/dependency-list'
+import { useOwnerDependencies } from '@/components/resources/use-resource'
 import { liveSessionDependency } from '@/lib/artifacts/live'
+import { mergeDependencies } from '@/lib/dependencies/dependency'
 import {
   useCallback,
   useEffect,
@@ -33,6 +35,7 @@ import type {
 } from '@/lib/blocks/sandbox/protocol'
 import { describeError } from '@/lib/theorem/client'
 import { appDocumentFor } from '@/lib/theorem/apps'
+import { APP_KIND } from '@/lib/theorem/notes'
 import {
   APP_PENDING_CONTEXT_MESSAGE,
   appContextReference,
@@ -714,6 +717,18 @@ export function DocumentAppView({
   const { snapshot, error, attempt } = useAppSnapshot(app, pinnedPosition)
   const [edit, setEdit] = useState<Edit>()
   const [running, setRunning] = useState(initiallyRunning)
+  // What the document's owner reports the App needs; the session is this
+  // client's to declare, and the owner's entry wins where both name one.
+  const ownerNeeds = useOwnerDependencies(
+    {
+      resource: {
+        kind: 'graph-object',
+        objectId: app.documentId,
+        objectType: APP_KIND,
+      },
+    },
+    !running,
+  )
   const [selection, setSelection] = useAppSelection(app)
   const displayedRef = useRef<Displayed>({})
   const dossier = useAppDossier(
@@ -801,7 +816,9 @@ export function DocumentAppView({
             saved in this document.
           </p>
           <DependencyList
-            dependencies={[liveSessionDependency(false, 'App session', 'Run App')]}
+            dependencies={mergeDependencies(ownerNeeds ?? [], [
+              liveSessionDependency(false, 'App session', 'Run App'),
+            ])}
           />
         </div>
       )}
