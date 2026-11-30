@@ -656,10 +656,14 @@ export interface PerceptualInspection {
   limitations: Array<string>
 }
 
-/** A domain verification receipt, and the pinned native revision it judged. */
+/**
+ * A domain verification receipt, and the pinned native revision it judged. A
+ * receipt that records the revision it judged (`receipt.at`) needs no `at`
+ * beside it; when both are given they must be the same location.
+ */
 export interface DomainCheck {
   receipt: EvaluationReceipt
-  at: ReferenceLocation
+  at?: ReferenceLocation
 }
 
 /** Why an acceptance is not met. */
@@ -760,13 +764,18 @@ export async function acceptWithPerception(given: {
   if (domain.length === 0) unmet.push({ code: 'no_domain_check' })
   const checked: PerceptualAcceptance['domain'] = []
   for (const { receipt, at } of domain) {
-    const judged = readReferenceLocation(at)
-    if (!judged || !isPinnedKind(judged) || !(await receiptIdHolds(receipt))) {
+    const recorded = receipt.at
+    const stated = recorded ?? at
+    const judged = stated === undefined ? undefined : readReferenceLocation(stated)
+    const disagree = recorded !== undefined && at !== undefined && canonicalJson(recorded) !== canonicalJson(at)
+    if (!judged || !isPinnedKind(judged) || disagree || !(await receiptIdHolds(receipt))) {
       unmet.push({
         code: 'invalid',
         subject: 'receipt',
         id: String((receipt as { id?: unknown }).id),
-        why: 'its id is not the digest of the rest of it, or the revision it judged is not pinned',
+        why: disagree
+          ? 'the revision stated beside it is not the revision the receipt records'
+          : 'its id is not the digest of the rest of it, or the revision it judged is missing or not pinned',
       })
       continue
     }
@@ -785,10 +794,12 @@ export async function acceptWithPerception(given: {
     if (receipt.cases.length === 0 || failed > 0)
       unmet.push({ code: 'domain_failed', receipt: receipt.id, failed, cases: receipt.cases.length })
     const candidate = receipt.candidate
+    // The domain check judged the render if its candidate is the captured
+    // bytes, or if it read one of the observations it is meant to complement.
     const render =
-      candidate.kind === 'result'
+      (candidate.kind === 'result'
         ? seen.find((item) => item.content === candidate.result.content)
-        : undefined
+        : undefined) ?? seen.find((item) => receipt.perception?.includes(item.observation))
     if (render) unmet.push({ code: 'domain_is_the_render', receipt: receipt.id, observation: render.observation })
   }
   const body: Omit<PerceptualAcceptance, 'id'> = {

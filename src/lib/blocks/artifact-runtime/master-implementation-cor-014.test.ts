@@ -17,7 +17,7 @@ import { digestOf } from './digest'
 import { OwnerConflict, fenceEdit } from './edit-fence'
 import type { EditOwner, OwnerCommit, SelectionRebinder } from './edit-fence'
 import { criterion, evaluate } from './evaluation'
-import type { Evaluator } from './evaluation'
+import type { EvaluationJudged, Evaluator } from './evaluation'
 import * as runtime from './index'
 import { Operations, settleEdit } from './operations'
 import {
@@ -1019,6 +1019,7 @@ async function scoreCheck(
   owner: FixtureNativeOwner,
   revision: number,
   expected = ['A4', 'C5', 'E5'],
+  judged?: EvaluationJudged,
 ): Promise<DomainCheck> {
   const source = await sourceAt(owner, revision)
   const goal = await criterion({
@@ -1029,8 +1030,12 @@ async function scoreCheck(
     assumptions: [],
     cases: [{ name: 'pitches', input: {}, expected }],
   })
-  const receipt = await evaluate(goal, { kind: 'source', source }, SCORE_EVALUATOR, () =>
-    notesIn(owner.snapshot(revision)).map((n) => n.pitch),
+  const receipt = await evaluate(
+    goal,
+    { kind: 'source', source },
+    SCORE_EVALUATOR,
+    () => notesIn(owner.snapshot(revision)).map((n) => n.pitch),
+    judged,
   )
   return { receipt, at: sourceLocation(source) }
 }
@@ -1404,5 +1409,97 @@ describe('what a presentation states about perception is validated, and optional
     expect(runtime.PERCEPTION_MODALITIES).toEqual(['image', 'audio', 'scene', 'structured_view'])
     expect(runtime.FRESHNESS).toEqual(['current', 'cached', 'stale', 'unknown'])
     expect(new runtime.PerceptionRefusal('empty', 'x').code).toBe('empty')
+  })
+})
+
+describe('a domain receipt that records the revision it judged', () => {
+  test('without one, a receipt keeps its shape and id; with one, acceptance reads it from the receipt', async () => {
+    const scene = await musicScene()
+    const inspection = await heardScore(scene)
+    const head = await scene.owner.head()
+    const plain = await scoreCheck(scene.owner, 2)
+    const again = await scoreCheck(scene.owner, 2, undefined, {})
+    expect('at' in plain.receipt).toBe(false)
+    expect('perception' in plain.receipt).toBe(false)
+    expect(again.receipt.id).toBe(plain.receipt.id)
+
+    const recorded = await scoreCheck(scene.owner, 2, undefined, { at: plain.at! })
+    expect(recorded.receipt.at).toEqual(plain.at)
+    expect(recorded.receipt.id).not.toBe(plain.receipt.id)
+    const acceptance = await acceptWithPerception({
+      head,
+      require: ['audio'],
+      perception: [inspection],
+      domain: [{ receipt: recorded.receipt }],
+    })
+    expect(acceptance.unmet).toEqual([])
+    expect(acceptance.accepted).toBe(true)
+    expect(acceptance.domain[0]!.at).toEqual(plain.at)
+  })
+
+  test('the recorded revision is what is checked: an older one, a contradicting one, or none is not met', async () => {
+    const scene = await musicScene()
+    const inspection = await heardScore(scene)
+    const head = await scene.owner.head()
+    const atTwo = (await scoreCheck(scene.owner, 2)).at!
+    const atOne = (await scoreCheck(scene.owner, 1)).at!
+    const accept = (domain: Array<DomainCheck>) =>
+      acceptWithPerception({ head, require: ['audio'], perception: [inspection], domain })
+
+    const recordedTwo = (await scoreCheck(scene.owner, 2, undefined, { at: atTwo })).receipt
+    // Positive control: the same location stated beside it agrees.
+    expect((await accept([{ receipt: recordedTwo, at: atTwo }])).accepted).toBe(true)
+
+    // A receipt that records an older revision judged something the head has moved past.
+    const recordedOne = (await scoreCheck(scene.owner, 2, undefined, { at: atOne })).receipt
+    expect((await accept([{ receipt: recordedOne }])).unmet.map((reason) => reason.code)).toEqual(['revision_mismatch'])
+    // Saying otherwise beside it does not override what the receipt records.
+    const contradicted = await accept([{ receipt: recordedOne, at: atTwo }])
+    expect(contradicted.unmet).toEqual([
+      {
+        code: 'invalid',
+        subject: 'receipt',
+        id: recordedOne.id,
+        why: 'the revision stated beside it is not the revision the receipt records',
+      },
+    ])
+    // A receipt that records nothing, with nothing stated beside it, judged no known revision.
+    const plain = (await scoreCheck(scene.owner, 2)).receipt
+    expect((await accept([{ receipt: plain }])).unmet.map((reason) => reason.code)).toEqual(['invalid'])
+  })
+
+  test('a receipt that read the observation it complements is not independent of it', async () => {
+    const scene = await musicScene()
+    const inspection = await heardScore(scene)
+    const head = await scene.owner.head()
+    const at = (await scoreCheck(scene.owner, 2)).at!
+    const accept = async (perception: Array<string>) =>
+      acceptWithPerception({
+        head,
+        require: ['audio'],
+        perception: [inspection],
+        domain: [{ receipt: (await scoreCheck(scene.owner, 2, undefined, { at, perception })).receipt }],
+      })
+
+    // Positive control: it read some other observation, not this one.
+    expect((await accept([await digestOf({ another: 'observation' })])).accepted).toBe(true)
+    const readTheRender = await accept([inspection.observation.id])
+    expect(readTheRender.unmet.map((reason) => reason.code)).toEqual(['domain_is_the_render'])
+  })
+
+  test('an evaluation refuses an unpinned revision and repeated observations', async () => {
+    const scene = await musicScene()
+    const at = (await scoreCheck(scene.owner, 2)).at!
+    const unpinned = { resource: at.resource } as ReferenceLocation
+    await expect(scoreCheck(scene.owner, 2, undefined, { at: unpinned })).rejects.toThrow('pinned location')
+    const id = await digestOf({ some: 'observation' })
+    await expect(scoreCheck(scene.owner, 2, undefined, { perception: [id, id] })).rejects.toThrow('distinct digests')
+    await expect(scoreCheck(scene.owner, 2, undefined, { perception: ['not a digest'] })).rejects.toThrow(
+      'distinct digests',
+    )
+    // Positive control: one pinned revision and one observation are recorded.
+    const kept = (await scoreCheck(scene.owner, 2, undefined, { at, perception: [id] })).receipt
+    expect(kept.at).toEqual(at)
+    expect(kept.perception).toEqual([id])
   })
 })

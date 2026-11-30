@@ -126,6 +126,7 @@ export type {
   Comparison,
   Criterion,
   CriterionCase,
+  EvaluationJudged,
   EvaluationReceipt,
   Evaluator,
   EvaluatorIdentity,

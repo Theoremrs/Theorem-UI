@@ -12,9 +12,15 @@
 // can be compared with).
 import { resultRef } from './context'
 import type { ResultRef, SubjectRef, Versioned } from './context'
-import { canonicalJson, digestOf } from './digest'
+import { canonicalJson, digestOf, isDigest } from './digest'
+import { isPinnedLocation, readReferenceLocation } from './session'
 import { ARTIFACT_RUNTIME_SCHEMA } from './types'
-import type { ArtifactSourceRef, BuildRef, Digest } from './types'
+import type {
+  ArtifactSourceRef,
+  BuildRef,
+  Digest,
+  ReferenceLocation,
+} from './types'
 
 /** A numeric allowance, declared with the case before any candidate is run. */
 export interface Tolerance {
@@ -90,6 +96,16 @@ export interface EvaluationReceipt {
   failed: number
   establishes: Array<string>
   notEstablished: Array<string>
+  /** The pinned native revision the candidate was judged at, when the evaluator was told it. Present only when given, so a receipt made without it keeps the id it always had. */
+  at?: ReferenceLocation
+  /** The perception observations this evaluation read, by id. A domain check that read the render it is meant to complement is not independent of it. */
+  perception?: Array<Digest>
+}
+
+/** What an evaluation records about where its candidate was judged and what it looked at. */
+export interface EvaluationJudged {
+  at?: ReferenceLocation
+  perception?: ReadonlyArray<Digest>
 }
 
 /**
@@ -200,12 +216,26 @@ export async function evaluate(
   givenCandidate: SubjectRef,
   givenEvaluator: Evaluator,
   run: (input: unknown, name: string) => unknown,
+  givenJudged: EvaluationJudged = {},
 ): Promise<EvaluationReceipt> {
   // Owned copies, taken before the first wait: a caller changing its objects
   // while a case runs changes neither what is checked nor what is named.
   const against = structuredClone(givenCriterion)
   const candidate = structuredClone(givenCandidate)
   const evaluator = structuredClone(givenEvaluator)
+  const judged = structuredClone(givenJudged)
+  const at =
+    judged.at === undefined ? undefined : readReferenceLocation(judged.at)
+  if (judged.at !== undefined && !(at && isPinnedLocation(at)))
+    throw new Error('The revision an evaluation judged is a pinned location')
+  const perception =
+    judged.perception === undefined ? undefined : [...judged.perception]
+  if (
+    perception &&
+    (perception.some((id) => !isDigest(id)) ||
+      new Set(perception).size !== perception.length)
+  )
+    throw new Error('The observations an evaluation read are distinct digests')
   if (!(await criterionIdHolds(against)))
     throw new Error(`The criterion ${against.name} does not match its id`)
   const cases: Array<CaseOutcome> = []
@@ -242,6 +272,8 @@ export async function evaluate(
     failed: cases.length - passed,
     establishes: passed === cases.length ? [...against.establishes] : [],
     notEstablished: [...against.doesNotEstablish],
+    ...(at ? { at } : {}),
+    ...(perception ? { perception } : {}),
   })
 }
 
