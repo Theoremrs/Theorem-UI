@@ -44,7 +44,21 @@ use crate::{
     cabinet_panel::CabinetLink,
     now, palette, run_frames,
     theo::{self, Directory},
+    with_palette,
 };
+
+thread_local! {
+    /// The palettes of the panes restyled on their own, by panel, while a
+    /// workbench draws a frame; empty between frames, so another mount's panes
+    /// never read them.
+    static FRAME_PANES: RefCell<std::collections::HashMap<String, Palette>> =
+        RefCell::new(Default::default());
+}
+
+/// The palette `panel` was restyled in, while its workbench draws, where it has one.
+pub(crate) fn pane_palette(panel: &str) -> Option<Palette> {
+    FRAME_PANES.with(|panes| panes.borrow().get(panel).copied())
+}
 
 /// Where other crates' panels are registered as they land. The picker's panel
 /// and the placeholder for a kind this build cannot serve belong to the core
@@ -991,9 +1005,21 @@ impl Core {
     /// the icons it collected are kept for the page's image layer.
     fn draw(&mut self, frame: &mut Frame) {
         let area = frame.area();
-        self.icons = view(&self.model, area, frame.buffer_mut(), &self.theme);
+        self.draw_into(area, frame.buffer_mut());
+    }
+
+    /// Draws the frame into `buf`.
+    fn draw_into(&mut self, area: Rect, buf: &mut ratatui::buffer::Buffer) {
+        // What the panels draw from the palette themselves (Theo's transcript,
+        // its canvas and call blocks) takes the workspace's, and a restyled
+        // pane's its own, as the theme the core draws the rest in does.
+        FRAME_PANES.with(|panes| panes.borrow_mut().clone_from(&self.pane_palettes));
+        self.icons = with_palette(self.workspace_palette(), || {
+            view(&self.model, area, buf, &self.theme)
+        });
+        FRAME_PANES.with(|panes| panes.borrow_mut().clear());
         if let Some(occupancy) = &mut self.occupancy {
-            occupancy.record(frame.buffer_mut());
+            occupancy.record(buf);
         }
     }
 
@@ -2412,6 +2438,42 @@ mod tests {
                 thread: "t1".into()
             }
         );
+    }
+
+    /// How many cells of a frame `core` draws have `colour` as their ground.
+    fn grounds(core: &mut Core, colour: ratatui::style::Color) -> usize {
+        let mut buf = ratatui::buffer::Buffer::empty(AREA);
+        core.draw_into(AREA, &mut buf);
+        buf.content().iter().filter(|cell| cell.bg == colour).count()
+    }
+
+    #[test]
+    fn theos_canvas_follows_the_workspaces_background_and_a_restyled_panes_own() {
+        use ratatui::style::Color;
+        let burgundy = Color::Rgb(0x4a, 0x16, 0x22);
+        let moss = Color::Rgb(0x1e, 0x3a, 0x22);
+        let mut core = core();
+        let page = palette();
+        assert_eq!(grounds(&mut core, burgundy), 0);
+
+        core.workspace_palette = Some(Palette { canvas: Some(burgundy), ..page });
+        assert!(
+            grounds(&mut core, burgundy) > 0,
+            "the conversation sits on the workspace's canvas, not the page's"
+        );
+
+        let theo = core
+            .model
+            .panel_ids()
+            .find(|(_, k)| k.as_str() == "theo")
+            .map(|(id, _)| id.as_str().to_owned())
+            .unwrap();
+        core.pane_palettes.insert(theo, Palette { canvas: Some(moss), ..page });
+        assert!(grounds(&mut core, moss) > 0, "a restyled pane's own canvas");
+        assert_eq!(grounds(&mut core, burgundy), 0, "the only conversation is the restyled one");
+
+        assert!(palette() == page, "every other terminal keeps the page's palette");
+        assert!(pane_palette("anything").is_none(), "nothing is kept between frames");
     }
 
     /// The model's drawing as text, one row per line.

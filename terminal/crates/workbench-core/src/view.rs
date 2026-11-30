@@ -154,15 +154,16 @@ fn draw_group(
         .active
         .as_ref()
         .map(|p| PanelInstanceId::new(p.0.clone()))
-        .and_then(|id| model.panels.get(&id));
+        .and_then(|id| model.panels.get(&id).map(|entry| (id, entry)));
     match active {
-        Some(entry) => entry.panel.view(
+        Some((id, entry)) => entry.panel.view(
             group.body,
             buf,
             &ViewCtx {
                 theme,
                 workspace: &model.workspace,
                 focused: group.focused && window,
+                panel: Some(&id),
                 picker,
                 capabilities: &model.caps,
             },

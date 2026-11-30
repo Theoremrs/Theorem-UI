@@ -2935,7 +2935,7 @@
       ],
       "oracle_class": "browser interaction",
       "delivery_gate": "Immersive workspace M1-M6",
-      "procedure": "Change the terminal colours in Settings > Appearance > Terminal; restyle the workspace and one pane.",
+      "procedure": "Choose a terminal theme and move its controls in Settings > Appearance > Terminal; restyle the workspace and one pane with a preset.",
       "required_observations": "The application level, the workspace level and the pane level each restyle what they own; unset fields inherit.",
       "status": "pass",
       "evidence": [
@@ -2948,9 +2948,20 @@
             "The Settings Terminal section persisted a keyword colour to the appearance record in localStorage."
           ],
           "result": "pass"
+        },
+        {
+          "environment": "Local dev server, story workbench-immersive and /settings/appearance (story fixture host, no signed-in owners), the generative-theme commit over 104a904 on claude/vibrant-darwin-yrkrry",
+          "browser": "Chromium (pre-installed Playwright)",
+          "observed": [
+            "Settings: the Burgundy preset turned the preview (canvas, call block, panel, diff rows) and the accent hue slider moved by keyboard; the record saved as {theme:{preset:'burgundy',accent:55}} and the accent showed its reset.",
+            "An application theme (Moss) reached every pane of the story, Theo's canvas included.",
+            "A right-click on the Changes tab opened 'Restyle Changes'; Plum turned only that pane.",
+            "Workspace scope with Burgundy turned every pane, and Theo's central canvas followed the workspace's ground instead of staying the page's blue-black."
+          ],
+          "result": "pass"
         }
       ],
-      "progress": "Unit: terminal-appearance.test.ts (17 tests). Rust: a_pane_with_a_theme_of_its_own_is_drawn_in_it_and_its_neighbours_are_not."
+      "progress": "Unit: terminal-appearance.test.ts (23 tests: resolution, pinned background as ground, presets readable without fallback, preset restart, accent, contrast, depth). Rust: a_pane_with_a_theme_of_its_own_is_drawn_in_it_and_its_neighbours_are_not; theos_canvas_follows_the_workspaces_background_and_a_restyled_panes_own."
     },
     {
       "id": "IAW-AC-09",

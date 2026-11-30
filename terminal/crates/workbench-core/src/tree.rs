@@ -48,6 +48,7 @@ pub fn semantics(model: &Model) -> SemanticTree {
             theme: &theme,
             workspace: model.workspace(),
             focused: group.focused && window,
+            panel: None,
             picker: picker.as_ref(),
             capabilities: model.capabilities(),
         };

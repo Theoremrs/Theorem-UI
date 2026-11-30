@@ -60,7 +60,7 @@ use theorem_workbench_text::visible::visible;
 use crate::blocks::{Activity, BlockKind};
 use crate::{
     Approval, Branches, DiffLine, Message, Open, Output, Part, Sent, Session, Snapshot, Token, now,
-    palette,
+    palette, with_palette,
 };
 
 // ---- the transcript as text, for the semantic tree ----------------------------------------
@@ -3739,180 +3739,189 @@ impl Panel for TheoPanel {
     }
 
     fn view(&self, area: Rect, buf: &mut Buffer, cx: &ViewCtx) {
-        self.area.set(area);
-        self.focused.set(cx.focused);
-        let p = palette();
-        // The conversation sits on the canvas, a step below the panels it stands between.
-        Block::new()
-            .style(Style::new().bg(p.canvas()).fg(p.ink))
-            .render(area, buf);
-        if self.kind == Kind::Side && !self.bound() {
-            let session = self.session.borrow();
-            draw_chooser(
-                area,
-                buf,
-                cx.focused,
-                &self.rows(),
-                &self.existing,
-                self.choice,
-                session.notice.as_ref().map(|(text, _)| text.as_str()),
-            );
-            return;
-        }
-        if area.height < 6 {
-            return;
-        }
-        let mut session = self.session.borrow_mut();
-        let referenced = !session.snapshot.references.is_empty();
-        // The delegations a run made list under the transcript: a heading and
-        // up to MAX_LISTED_DELEGATIONS rows, only while the transcript keeps
-        // three rows and the box four.
-        let delegations = if self.bound() && !self.unreadable && !self.owner.loading {
-            self.owner.delegations()
-        } else {
-            vec![]
-        };
-        // Over the box, the messages sent while the run works and a waiting approval;
-        // under it, the footer. The transcript keeps three rows and the box four; the
-        // footer goes in first, then the approval, then as many queued rows as fit.
-        let live = self.bound() && !self.unreadable && !self.owner.loading;
-        let queue = if live { self.queue() } else { Vec::new() };
-        let available = area
-            .height
-            .saturating_sub(1 + u16::from(referenced) + 4 + 3);
-        let footer_rows = u16::from(live && available >= 1);
-        let approval_rows = {
-            let wanted = if live { self.approval_rows() } else { 0 };
-            if footer_rows + wanted <= available {
-                wanted
-            } else {
-                0
-            }
-        };
-        let queue_rows = (queue.len().min(MAX_QUEUE_ROWS) as u16)
-            .min(available.saturating_sub(footer_rows + approval_rows));
-        let extra = footer_rows + approval_rows + queue_rows;
-        let strip = {
-            let wanted = if delegations.is_empty() {
-                0
-            } else {
-                1 + delegations.len().min(MAX_LISTED_DELEGATIONS) as u16
-            };
-            let spare = area
-                .height
-                .saturating_sub(1 + u16::from(referenced) + 4 + 3 + extra);
-            let strip = wanted.min(spare);
-            if strip < 2 { 0 } else { strip }
-        };
-        // The box grows with the draft, to a bounded share of the panel, and
-        // never takes the transcript's last three rows.
-        let room = area
-            .height
-            .saturating_sub(1 + u16::from(referenced) + strip + 3 + extra);
-        let wanted = {
-            let composer = self.composer.borrow();
-            // Two borders and a margin each side.
-            composer.desired_height(area.width.saturating_sub(4), MAX_TEXT_ROWS) + 2
-        };
-        let box_height = wanted.min(room).min(area.height / 2).max(4.min(room));
-        let [
-            body,
-            list,
-            status,
-            references,
-            queued,
-            asking,
-            prompt,
-            footer,
-        ] = Layout::vertical([
-            Constraint::Fill(1),
-            Constraint::Length(strip),
-            Constraint::Length(1),
-            Constraint::Length(u16::from(referenced)),
-            Constraint::Length(queue_rows),
-            Constraint::Length(approval_rows),
-            Constraint::Length(box_height),
-            Constraint::Length(footer_rows),
-        ])
-        .areas(area);
-        // The approval is asked over the box, so the status row does not ask it again.
-        session.approval_elsewhere = approval_rows > 0;
-        session.draw_body(buf, body);
-        let empty_state = if !self.bound() {
-            Some("Connecting to the conversation…")
-        } else if self.unreadable {
-            Some("Conversation unavailable. Reopen the thread to retry.")
-        } else if self.owner.loading {
-            Some("Loading conversation…")
-        } else if self.owner.messages.is_empty() {
-            Some("Start a message or open a thread from Threads.")
-        } else {
-            None
-        };
-        if let Some(text) = empty_state.filter(|_| body.height > 0) {
-            let note = body.inner(ratatui::layout::Margin::new(1, 0));
-            ratatui::widgets::Paragraph::new(text)
-                .style(Style::new().fg(p.muted))
-                .wrap(ratatui::widgets::Wrap { trim: true })
-                .render(note, buf);
-        }
-        self.draw_delegations(buf, list, &delegations, cx.focused);
-        // The face takes the first cells of the status row when the page has
-        // one; the row's own text starts after them, in the row it already was.
-        let status = {
-            let row = status.intersection(buf.area);
-            let face = self.directory.face();
-            if face.wanted() && row.height == 1 && row.width >= FACE_MIN_ROW {
-                face.report(
-                    FaceCells {
-                        x: row.x,
-                        y: row.y,
-                        w: FACE_COLUMNS,
-                        h: 1,
-                    },
+        // A pane restyled on its own draws its conversation in its palette, not
+        // only its strip; otherwise it is the workspace's, set for the frame.
+        let own = cx.panel.and_then(|id| crate::workbench::pane_palette(id.as_str()));
+        let draw = || {
+            self.area.set(area);
+            self.focused.set(cx.focused);
+            let p = palette();
+            // The conversation sits on the canvas, a step below the panels it stands between.
+            Block::new()
+                .style(Style::new().bg(p.canvas()).fg(p.ink))
+                .render(area, buf);
+            if self.kind == Kind::Side && !self.bound() {
+                let session = self.session.borrow();
+                draw_chooser(
+                    area,
+                    buf,
                     cx.focused,
+                    &self.rows(),
+                    &self.existing,
+                    self.choice,
+                    session.notice.as_ref().map(|(text, _)| text.as_str()),
                 );
-                Rect::new(
-                    status.x + FACE_COLUMNS,
-                    status.y,
-                    status.width - FACE_COLUMNS,
-                    status.height,
-                )
-            } else {
-                status
+                return;
             }
+            if area.height < 6 {
+                return;
+            }
+            let mut session = self.session.borrow_mut();
+            let referenced = !session.snapshot.references.is_empty();
+            // The delegations a run made list under the transcript: a heading and
+            // up to MAX_LISTED_DELEGATIONS rows, only while the transcript keeps
+            // three rows and the box four.
+            let delegations = if self.bound() && !self.unreadable && !self.owner.loading {
+                self.owner.delegations()
+            } else {
+                vec![]
+            };
+            // Over the box, the messages sent while the run works and a waiting approval;
+            // under it, the footer. The transcript keeps three rows and the box four; the
+            // footer goes in first, then the approval, then as many queued rows as fit.
+            let live = self.bound() && !self.unreadable && !self.owner.loading;
+            let queue = if live { self.queue() } else { Vec::new() };
+            let available = area
+                .height
+                .saturating_sub(1 + u16::from(referenced) + 4 + 3);
+            let footer_rows = u16::from(live && available >= 1);
+            let approval_rows = {
+                let wanted = if live { self.approval_rows() } else { 0 };
+                if footer_rows + wanted <= available {
+                    wanted
+                } else {
+                    0
+                }
+            };
+            let queue_rows = (queue.len().min(MAX_QUEUE_ROWS) as u16)
+                .min(available.saturating_sub(footer_rows + approval_rows));
+            let extra = footer_rows + approval_rows + queue_rows;
+            let strip = {
+                let wanted = if delegations.is_empty() {
+                    0
+                } else {
+                    1 + delegations.len().min(MAX_LISTED_DELEGATIONS) as u16
+                };
+                let spare = area
+                    .height
+                    .saturating_sub(1 + u16::from(referenced) + 4 + 3 + extra);
+                let strip = wanted.min(spare);
+                if strip < 2 { 0 } else { strip }
+            };
+            // The box grows with the draft, to a bounded share of the panel, and
+            // never takes the transcript's last three rows.
+            let room = area
+                .height
+                .saturating_sub(1 + u16::from(referenced) + strip + 3 + extra);
+            let wanted = {
+                let composer = self.composer.borrow();
+                // Two borders and a margin each side.
+                composer.desired_height(area.width.saturating_sub(4), MAX_TEXT_ROWS) + 2
+            };
+            let box_height = wanted.min(room).min(area.height / 2).max(4.min(room));
+            let [
+                body,
+                list,
+                status,
+                references,
+                queued,
+                asking,
+                prompt,
+                footer,
+            ] = Layout::vertical([
+                Constraint::Fill(1),
+                Constraint::Length(strip),
+                Constraint::Length(1),
+                Constraint::Length(u16::from(referenced)),
+                Constraint::Length(queue_rows),
+                Constraint::Length(approval_rows),
+                Constraint::Length(box_height),
+                Constraint::Length(footer_rows),
+            ])
+            .areas(area);
+            // The approval is asked over the box, so the status row does not ask it again.
+            session.approval_elsewhere = approval_rows > 0;
+            session.draw_body(buf, body);
+            let empty_state = if !self.bound() {
+                Some("Connecting to the conversation…")
+            } else if self.unreadable {
+                Some("Conversation unavailable. Reopen the thread to retry.")
+            } else if self.owner.loading {
+                Some("Loading conversation…")
+            } else if self.owner.messages.is_empty() {
+                Some("Start a message or open a thread from Threads.")
+            } else {
+                None
+            };
+            if let Some(text) = empty_state.filter(|_| body.height > 0) {
+                let note = body.inner(ratatui::layout::Margin::new(1, 0));
+                ratatui::widgets::Paragraph::new(text)
+                    .style(Style::new().fg(p.muted))
+                    .wrap(ratatui::widgets::Wrap { trim: true })
+                    .render(note, buf);
+            }
+            self.draw_delegations(buf, list, &delegations, cx.focused);
+            // The face takes the first cells of the status row when the page has
+            // one; the row's own text starts after them, in the row it already was.
+            let status = {
+                let row = status.intersection(buf.area);
+                let face = self.directory.face();
+                if face.wanted() && row.height == 1 && row.width >= FACE_MIN_ROW {
+                    face.report(
+                        FaceCells {
+                            x: row.x,
+                            y: row.y,
+                            w: FACE_COLUMNS,
+                            h: 1,
+                        },
+                        cx.focused,
+                    );
+                    Rect::new(
+                        status.x + FACE_COLUMNS,
+                        status.y,
+                        status.width - FACE_COLUMNS,
+                        status.height,
+                    )
+                } else {
+                    status
+                }
+            };
+            // The composer's footer says why the box cannot send and what Enter
+            // and Esc do, editing included; the row keeps what only it knows: a
+            // waiting approval, the run's activity, the branch, a notice.
+            if self.bound() && !self.unreadable && !self.owner.loading {
+                session.hint_in_footer = true;
+                session.draw_status(buf, status);
+            }
+            if referenced {
+                session.draw_references(buf, references);
+            }
+            drop(session);
+            self.draw_queue(buf, queued, &queue, cx.focused);
+            self.draw_approval(buf, asking);
+            self.draw_footer_row(buf, footer);
+            // The prompt is the composer's, in the drawer's rounded box. The
+            // caret is the root's overlay (`Panel::caret`), never a cell of this grid.
+            let recipient = self.owner.recipient.as_ref().map_or("primary agent", |recipient| &recipient.name);
+            let title = format!(" To {} ", visible(recipient));
+            let block = Block::new()
+                .borders(Borders::ALL)
+                .border_type(BorderType::Rounded)
+                .border_style(Style::new().fg(if cx.focused { p.sage } else { p.line }))
+                .title(Line::from(title).style(Style::new().fg(p.muted)));
+            let inner = block.inner(prompt);
+            block.render(prompt, buf);
+            let inner = inner.inner(ratatui::layout::Margin::new(1, 0));
+            self.composer_area.set(inner);
+            let mut composer = self.composer.borrow_mut();
+            composer.set_focused(cx.focused);
+            composer.resize(inner);
+            composer.draw(inner, buf, cx.theme);
         };
-        // The composer's footer says why the box cannot send and what Enter
-        // and Esc do, editing included; the row keeps what only it knows: a
-        // waiting approval, the run's activity, the branch, a notice.
-        if self.bound() && !self.unreadable && !self.owner.loading {
-            session.hint_in_footer = true;
-            session.draw_status(buf, status);
+        match own {
+            Some(p) => with_palette(p, draw),
+            None => with_palette(palette(), draw),
         }
-        if referenced {
-            session.draw_references(buf, references);
-        }
-        drop(session);
-        self.draw_queue(buf, queued, &queue, cx.focused);
-        self.draw_approval(buf, asking);
-        self.draw_footer_row(buf, footer);
-        // The prompt is the composer's, in the drawer's rounded box. The
-        // caret is the root's overlay (`Panel::caret`), never a cell of this grid.
-        let recipient = self.owner.recipient.as_ref().map_or("primary agent", |recipient| &recipient.name);
-        let title = format!(" To {} ", visible(recipient));
-        let block = Block::new()
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .border_style(Style::new().fg(if cx.focused { p.sage } else { p.line }))
-            .title(Line::from(title).style(Style::new().fg(p.muted)));
-        let inner = block.inner(prompt);
-        block.render(prompt, buf);
-        let inner = inner.inner(ratatui::layout::Margin::new(1, 0));
-        self.composer_area.set(inner);
-        let mut composer = self.composer.borrow_mut();
-        composer.set_focused(cx.focused);
-        composer.resize(inner);
-        composer.draw(inner, buf, cx.theme);
     }
 
     /// Where the text caret is, for the root's hollow overlay. The root times

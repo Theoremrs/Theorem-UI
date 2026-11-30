@@ -1,4 +1,4 @@
-// SOURCING: zod (the override record's schema, as lib/appearance validates the rest of the person's appearance); culori (OKLCH for carrying the surfaces with a background the person chose, WCAG contrast for the notes); components/terminal/terminal-ladder's ladderPalette, the palette the Rust terminal reads, which this resolves the person's choices over. The derivation of the sixteen ANSI colours mirrors terminal/src/workbench.rs `ansi_of` (both tests hold the slate's sixteen equal).
+// SOURCING: zod (the override record's schema, as lib/appearance validates the rest of the person's appearance); culori (OKLCH to read a pinned background as a ground, WCAG contrast for the notes); components/terminal/terminal-generate, which makes each theme through the same placement as the page's terminal (terminal-theme, terminal-roles, terminal-ladder). The derivation of the sixteen ANSI colours mirrors terminal/src/workbench.rs `ansi_of` (both tests hold the slate's sixteen equal).
 //
 // How a terminal looks where the person made it differ from the application's
 // theme (SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0 §5.2, §5.4): one record
@@ -9,18 +9,31 @@
 // layout and with each saved arrangement, and a pane's travels with its tab.
 //
 // A record holds only what the person changed; everything else is inherited,
-// and each field can be reset on its own without touching the rest. A colour
-// the person chose is drawn as chosen: a choice that reads poorly is told
-// (`contrastNotes`), never quietly moved.
-import { clampChroma, converter, formatHex, wcagContrast } from 'culori'
-import type { Oklch } from 'culori'
+// and each field can be reset on its own without touching the rest. A level's
+// theme is a preset and a few controls; every colour follows from them
+// (terminal-generate.ts). A colour the person pins is drawn as pinned: one that
+// reads poorly is told (`contrastNotes`), never quietly moved.
+import { converter, wcagContrast } from 'culori'
 import { z } from 'zod'
-import type { ladderPalette } from '@/components/terminal/terminal-ladder'
+import {
+  GROUND,
+  PRESET_IDS,
+  generate,
+  mergeChoices,
+  pagePalette,
+} from '@/components/terminal/terminal-generate'
+import type {
+  GeneratedPalette,
+  PageTerminal,
+  ThemeChoice,
+} from '@/components/terminal/terminal-generate'
 
 const oklch = converter('oklch')
 
+export type { PageTerminal, ThemeChoice }
+
 /** The palette the Rust terminal reads (terminal/src/lib.rs `Palette`). */
-export type TerminalPalette = ReturnType<typeof ladderPalette> & {
+export type TerminalPalette = GeneratedPalette & {
   cursor?: string
   ansi?: (string | null)[]
 }
@@ -68,7 +81,26 @@ const hex = z
   .regex(/^#[0-9a-f]{6}$/i, 'A colour is #rrggbb.')
   .transform((value) => value.toLowerCase())
 
+/** A level's theme (terminal-generate.ts): a preset to start from, and the controls it moves. */
+export const themeChoiceSchema = z.strictObject({
+  preset: z.enum(PRESET_IDS).optional(),
+  hue: z.number().min(0).max(360).optional(),
+  tint: z.number().min(GROUND.tint.min).max(GROUND.tint.max).optional(),
+  lightness: z
+    .number()
+    .min(GROUND.lightness.min)
+    .max(GROUND.lightness.max)
+    .optional(),
+  accent: z.number().min(0).max(360).optional(),
+  colour: z.number().min(0.3).max(1.6).optional(),
+  contrast: z.number().min(0.8).max(1.5).optional(),
+  depth: z.number().min(0.4).max(2.5).optional(),
+})
+
 export const terminalOverrideSchema = z.strictObject({
+  /** The theme this level makes; every colour it does not pin follows from it. */
+  theme: themeChoiceSchema.optional(),
+  /** Colours pinned at this level: drawn as set, whatever the theme. */
   colors: z
     .partialRecord(
       z.enum(TERMINAL_COLORS.map(({ key }) => key) as [TerminalColor]),
@@ -89,6 +121,7 @@ export type TerminalOverride = z.infer<typeof terminalOverrideSchema>
 
 /** The fields a pane may set: its colours and its cursor's; type is the grid's. */
 export const PANE_FIELDS = [
+  'theme',
   'colors',
   'ansi',
   'cursorShape',
@@ -113,7 +146,8 @@ export function isEmptyOverride(o: TerminalOverride | undefined) {
   if (!o) return true
   return Object.entries(o).every(([key, value]) => {
     if (value === undefined) return true
-    if (key === 'colors') return Object.keys(value as object).length === 0
+    if (key === 'colors' || key === 'theme')
+      return Object.keys(value as object).length === 0
     if (key === 'ansi') return (value as unknown[]).every((c) => c === null)
     return false
   })
@@ -139,33 +173,31 @@ export function withoutField(o: TerminalOverride, key: keyof TerminalOverride) {
   return tidy(rest)
 }
 
+/** `o` with its theme changed by `change`; a theme left choosing nothing is dropped. */
+export function withTheme(o: TerminalOverride, change: Partial<ThemeChoice>) {
+  const theme: ThemeChoice = { ...o.theme, ...change }
+  for (const key of Object.keys(theme) as (keyof ThemeChoice)[])
+    if (theme[key] === undefined) delete theme[key]
+  return tidy({ ...o, theme })
+}
+
+/**
+ * `o` starting again from `preset`: the controls it had moved go, and so does
+ * a pinned background, which would hide the preset's ground.
+ */
+export function withPreset(o: TerminalOverride, preset: string | undefined) {
+  const { bg: _, ...colors } = o.colors ?? {}
+  return tidy({ ...o, colors, theme: preset ? { preset } : {} })
+}
+
 function tidy(o: TerminalOverride): TerminalOverride {
   const out: TerminalOverride = { ...o }
+  if (out.theme && Object.keys(out.theme).length === 0) delete out.theme
   if (out.colors && Object.keys(out.colors).length === 0) delete out.colors
   if (out.ansi?.every((c) => c === null)) delete out.ansi
   for (const key of Object.keys(out) as (keyof TerminalOverride)[])
     if (out[key] === undefined) delete out[key]
   return out
-}
-
-const at = (colour: string): Oklch => {
-  const parsed = oklch(colour)
-  if (!parsed) throw new Error(`not a colour: ${colour}`)
-  return { ...parsed, h: parsed.h ?? 0 }
-}
-
-/**
- * `colour` moved in lightness as `from` moved to `to`: a surface a step above
- * or below the background stays that step from a background the person chose.
- */
-function carried(colour: string, from: string, to: string) {
-  const c = at(colour)
-  const shift = at(to).l - at(from).l
-  const l = Math.min(1, Math.max(0, c.l + shift))
-  // The step keeps the new background's hue and chroma, so a red background's
-  // raised rows are a lighter red, not the old slate's.
-  const t = at(to)
-  return formatHex(clampChroma({ mode: 'oklch', l, c: t.c, h: t.h }, 'oklch'))
 }
 
 /** Which palette keys each colour the person sets is drawn as. */
@@ -195,18 +227,6 @@ const KEYS: Record<TerminalColor, (keyof TerminalPalette)[]> = {
   comment: ['syntaxComment'],
 }
 
-/** The surfaces that sit a step from the background and move with it. */
-const WITH_BG: (keyof TerminalPalette)[] = [
-  'raised',
-  'deep',
-  'line',
-  'canvas',
-  'selection',
-  'selectedRow',
-  'removedLine',
-  'addedLine',
-]
-
 /** What each colour the person may set currently draws as in `palette`. */
 export function colorsOf(
   palette: TerminalPalette,
@@ -222,8 +242,8 @@ export function colorsOf(
 }
 
 /**
- * One level's record over the palette it inherits: what it sets replaces,
- * and a background it sets carries the surfaces a step from it along.
+ * What a level pins over the palette it inherits: each colour it sets
+ * replaces, and each ANSI colour it sets replaces that one.
  */
 export function overPalette(
   base: TerminalPalette,
@@ -231,15 +251,7 @@ export function overPalette(
 ): TerminalPalette {
   if (!o || (!o.colors && !o.ansi)) return base
   const next: Record<string, unknown> = { ...base }
-  const colors = o.colors ?? {}
-  if (colors.bg && colors.bg !== base.bg) {
-    for (const key of WITH_BG) {
-      const value = base[key]
-      if (typeof value === 'string')
-        next[key] = carried(value, base.bg, colors.bg)
-    }
-  }
-  for (const [key, value] of Object.entries(colors) as [
+  for (const [key, value] of Object.entries(o.colors ?? {}) as [
     TerminalColor,
     string,
   ][])
@@ -251,13 +263,50 @@ export function overPalette(
   return next as TerminalPalette
 }
 
-/** Every level over the application's palette, in order: application, workspace, pane. */
-export function resolvePalette(
-  app: TerminalPalette,
-  ...levels: (TerminalOverride | undefined)[]
-) {
-  return levels.reduce<TerminalPalette>(overPalette, app)
+/**
+ * Each level's theme, with a pinned background read as the ground it names:
+ * everything a step from the background (raised rows, rules, the canvas, call
+ * blocks, diff rows) is placed again on it, not carried by a fixed step.
+ */
+function choiceOf(o: TerminalOverride | undefined): ThemeChoice | undefined {
+  const bg = o?.colors?.bg
+  if (!bg) return o?.theme
+  const ground = oklch(bg)!
+  return {
+    ...o?.theme,
+    hue: ground.h ?? 0,
+    tint: Math.min(GROUND.tint.max, ground.c),
+    lightness: Math.min(
+      GROUND.lightness.max,
+      Math.max(GROUND.lightness.min, ground.l),
+    ),
+  }
 }
+
+/** The theme the levels make together, in order; none when no level makes one. */
+export function themeOf(...levels: (TerminalOverride | undefined)[]) {
+  return mergeChoices(levels.map(choiceOf))
+}
+
+/**
+ * Every level over the page's terminal, in order: application, workspace,
+ * pane. Their theme is generated once (terminal-generate.ts), then each
+ * level's pinned colours go over it.
+ */
+export function resolvePalette(
+  page: PageTerminal,
+  ...levels: (TerminalOverride | undefined)[]
+): TerminalPalette {
+  const theme = themeOf(...levels)
+  const base: TerminalPalette = theme
+    ? generate(page, theme).palette
+    : pagePalette(page)
+  return levels.reduce<TerminalPalette>(overPalette, base)
+}
+
+/** Whether a record changes how the terminal is coloured. */
+const colours = (o: TerminalOverride | undefined) =>
+  !!o && (!!o.theme || !!o.colors || !!o.ansi)
 
 /** How the type and the cursor are set: the last level that says wins. */
 export type TerminalLook = {
@@ -378,20 +427,19 @@ export type WorkbenchRecords = {
 }
 
 /**
- * Everything a workbench draws its terminals in, from the application's
- * palette and the records its layout keeps: the workspace's palette (none when
+ * Everything a workbench draws its terminals in, from the page's terminal,
+ * the application's record and the records its layout keeps: the workspace's palette (none when
  * it sets no colour, so the page's own stands), each restyled pane's, and the
  * cursor for the focused pane. A record that cannot be read is left out, as if
  * it set nothing.
  */
 export function resolveWorkbench(
-  app: TerminalPalette,
+  page: PageTerminal,
   appOverride: TerminalOverride | undefined,
   records: WorkbenchRecords,
   focused?: string,
 ) {
   const workspace = readOverride(records.workspace)
-  const workspacePalette = overPalette(app, workspace)
   const panes: Record<
     string,
     { override: TerminalOverride; palette: TerminalPalette }
@@ -399,11 +447,17 @@ export function resolveWorkbench(
   for (const [id, value] of Object.entries(records.panes)) {
     const override = readOverride(value)
     if (!override || isEmptyOverride(override)) continue
-    panes[id] = { override, palette: overPalette(workspacePalette, override) }
+    panes[id] = {
+      override,
+      palette: resolvePalette(page, appOverride, workspace, override),
+    }
   }
   return {
     workspace,
-    workspacePalette: workspacePalette === app ? undefined : workspacePalette,
+    /** None where the workspace colours nothing of its own, so the page's stands. */
+    workspacePalette: colours(workspace)
+      ? resolvePalette(page, appOverride, workspace)
+      : undefined,
     panes,
     /** The cursor for the pane with focus; the type for the whole workspace. */
     look: resolveLook(

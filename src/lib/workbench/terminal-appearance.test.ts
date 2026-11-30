@@ -2,6 +2,8 @@ import { describe, expect, test } from 'bun:test'
 import { wcagContrast } from 'culori'
 import { ladderPalette } from '@/components/terminal/terminal-ladder'
 import { FALLBACK_ROLES } from '@/components/terminal/terminal-roles'
+import { GITHUB_DARK } from '@/components/terminal/terminal-editor'
+import { THEME_PRESETS } from '@/components/terminal/terminal-generate'
 import {
   ansiOf,
   colorsOf,
@@ -12,11 +14,18 @@ import {
   resolveLook,
   resolveWorkbench,
   resolvePalette,
+  themeOf,
   type TerminalPalette,
+  withPreset,
+  withTheme,
   withoutAnsi,
   withoutColor,
   withoutField,
 } from './terminal-appearance'
+
+/** The page's terminal every level is made over: the known readable slate. */
+const PAGE = { roles: FALLBACK_ROLES, editor: GITHUB_DARK }
+const BASE = ladderPalette(FALLBACK_ROLES)
 
 /** The roles terminal/src/lib.rs SLATE holds, as far as the ANSI derivation reads them. */
 const SLATE = {
@@ -52,10 +61,10 @@ describe('the sixteen ANSI colours', () => {
   test('one the person set is drawn as set; the rest still derive', () => {
     const ansi = Array<string | null>(16).fill(null)
     ansi[1] = '#ff0000'
-    const palette = resolvePalette(SLATE, { ansi })
+    const palette = resolvePalette(PAGE, { ansi })
     expect(palette.ansi?.[1]).toBe('#ff0000')
     expect(ansiOf(palette)[1]).toBe('#ff0000')
-    expect(ansiOf(palette)[2]).toBe('#7ee787')
+    expect(ansiOf(palette)[2]).toBe(ansiOf(BASE)[2]!)
   })
 
   test('a pane inherits the ANSI colours its workspace set and replaces only its own', () => {
@@ -64,7 +73,7 @@ describe('the sixteen ANSI colours', () => {
     workspace[2] = '#00aa00'
     const pane = Array<string | null>(16).fill(null)
     pane[2] = '#00ff00'
-    const palette = resolvePalette(SLATE, { ansi: workspace }, { ansi: pane })
+    const palette = resolvePalette(PAGE, { ansi: workspace }, { ansi: pane })
     expect(palette.ansi?.slice(0, 3)).toEqual([null, '#aa0000', '#00ff00'])
   })
 })
@@ -74,40 +83,40 @@ describe('resolution, application → workspace → pane', () => {
     const app = { colors: { error: '#ff1111', link: '#1111ff' } }
     const workspace = { colors: { error: '#ff2222' } }
     const pane = { colors: { error: '#ff3333' } }
-    const palette = resolvePalette(SLATE, app, workspace, pane)
+    const palette = resolvePalette(PAGE, app, workspace, pane)
     expect(palette.error).toBe('#ff3333')
     expect(palette.diffRemovedMark).toBe('#ff3333')
     expect(palette.link).toBe('#1111ff')
   })
 
   test('a level that sets nothing returns the palette it inherits', () => {
-    expect(resolvePalette(SLATE, undefined, {})).toBe(SLATE)
+    expect(resolvePalette(PAGE, undefined, {})).toEqual(BASE)
   })
 
-  test('a chosen background carries the surfaces a step from it, so rows still read as rows', () => {
-    const palette = resolvePalette(SLATE, { colors: { bg: '#3a1020' } })
+  test('a pinned background is the ground every surface is placed again on, so rows still read as rows', () => {
+    const palette = resolvePalette(PAGE, { colors: { bg: '#3a1020' } })
     expect(palette.bg).toBe('#3a1020')
-    for (const key of ['raised', 'deep', 'selection'] as const) {
-      expect(palette[key]).not.toBe(SLATE[key])
-      // The step kept its direction: raised stays above, deep below.
-    }
+    for (const key of ['raised', 'deep', 'canvas', 'call', 'addedLine'] as const)
+      expect(palette[key]).not.toBe(BASE[key])
     expect(wcagContrast(palette.raised, '#000')).toBeGreaterThan(
       wcagContrast(palette.bg, '#000'),
     )
     expect(wcagContrast(palette.deep, '#000')).toBeLessThan(
       wcagContrast(palette.bg, '#000'),
     )
+    // Text is placed again too: it reads on the new ground.
+    expect(wcagContrast(palette.ink, palette.bg)).toBeGreaterThanOrEqual(4.5)
   })
 
   test('a selection the person set is not carried over by their background', () => {
-    const palette = resolvePalette(SLATE, {
+    const palette = resolvePalette(PAGE, {
       colors: { bg: '#3a1020', selection: '#445566' },
     })
     expect(palette.selection).toBe('#445566')
   })
 
   test('colorsOf reads back what each colour draws as', () => {
-    const palette = resolvePalette(SLATE, {
+    const palette = resolvePalette(PAGE, {
       colors: { keyword: '#123456', cursor: '#abcdef' },
     })
     const colors = colorsOf(palette)
@@ -181,7 +190,7 @@ describe('the stored record', () => {
 describe('contrast notes', () => {
   test('a chosen colour that reads poorly is told, and still drawn as chosen', () => {
     const o = { colors: { comment: '#262d38' } }
-    const palette = resolvePalette(SLATE, o)
+    const palette = resolvePalette(PAGE, o)
     expect(palette.syntaxComment).toBe('#262d38')
     expect(contrastNotes(palette, o).map((n) => n.key)).toEqual(['comment'])
   })
@@ -189,7 +198,7 @@ describe('contrast notes', () => {
   test('a background that sinks the text tells of the text', () => {
     const o = { colors: { bg: '#c0c8d0' } }
     expect(
-      contrastNotes(resolvePalette(SLATE, o), o).map((n) => n.key),
+      contrastNotes(resolvePalette(PAGE, o), o).map((n) => n.key),
     ).toContain('text')
   })
 })
@@ -197,7 +206,7 @@ describe('contrast notes', () => {
 describe('a whole workbench', () => {
   test('the workspace goes over the application and each pane over the workspace', () => {
     const resolved = resolveWorkbench(
-      SLATE,
+      PAGE,
       { cursorShape: 'bar' },
       {
         workspace: { colors: { error: '#ff2222' }, lineHeight: 1.6 },
@@ -217,11 +226,77 @@ describe('a whole workbench', () => {
   })
 
   test('a workspace that sets no colour leaves the page palette standing', () => {
-    const resolved = resolveWorkbench(SLATE, undefined, {
+    const resolved = resolveWorkbench(PAGE, undefined, {
       workspace: { cursorShape: 'bar' },
       panes: {},
     })
     expect(resolved.workspacePalette).toBeUndefined()
     expect(resolved.look.cursorShape).toBe('bar')
+  })
+})
+
+describe('a theme, chosen and made the person\'s own', () => {
+  test('every preset is generated readable, with no fallback to the slate', () => {
+    for (const preset of THEME_PRESETS) {
+      const palette = resolvePalette(PAGE, { theme: { preset: preset.id } })
+      for (const key of ['ink', 'accent', 'success', 'error', 'syntaxKeyword'] as const)
+        expect(wcagContrast(palette[key], palette.bg)).toBeGreaterThanOrEqual(4.5)
+      expect(wcagContrast(palette.callInk, palette.call)).toBeGreaterThanOrEqual(4.5)
+    }
+  })
+
+  test('a preset sets the ground, and the canvas and call blocks follow it', () => {
+    const burgundy = resolvePalette(PAGE, { theme: { preset: 'burgundy' } })
+    const moss = resolvePalette(PAGE, { theme: { preset: 'moss' } })
+    for (const key of ['bg', 'canvas', 'call', 'raised'] as const)
+      expect(burgundy[key]).not.toBe(moss[key])
+  })
+
+  test('a control moves over what a level below chose; a preset starts again', () => {
+    const app = { theme: { preset: 'burgundy' } }
+    expect(themeOf(app, { theme: { contrast: 1.3 } })).toEqual({
+      preset: 'burgundy',
+      contrast: 1.3,
+    })
+    expect(
+      themeOf({ theme: { preset: 'burgundy', hue: 40 } }, { theme: { preset: 'moss' } }),
+    ).toEqual({ preset: 'moss' })
+    expect(themeOf(undefined, {})).toBeUndefined()
+  })
+
+  test('the accent hue turns the accent and keeps it readable', () => {
+    const turned = resolvePalette(PAGE, { theme: { accent: 300 } })
+    expect(turned.accent).not.toBe(BASE.accent)
+    expect(turned.error).toBe(BASE.error)
+    expect(wcagContrast(turned.accent, turned.bg)).toBeGreaterThanOrEqual(4.5)
+  })
+
+  test('contrast raises text above the slate, depth spreads the raised rows', () => {
+    const strong = resolvePalette(PAGE, { theme: { contrast: 1.4 } })
+    expect(wcagContrast(strong.muted, strong.bg)).toBeGreaterThan(
+      wcagContrast(BASE.muted, BASE.bg),
+    )
+    const deep = resolvePalette(PAGE, { theme: { depth: 2 } })
+    const flat = resolvePalette(PAGE, { theme: { depth: 0.5 } })
+    expect(wcagContrast(deep.raised, deep.bg)).toBeGreaterThan(
+      wcagContrast(flat.raised, flat.bg),
+    )
+  })
+
+  test('choosing a preset drops the controls and a pinned background, and keeps other pins', () => {
+    const o = {
+      theme: { hue: 40, contrast: 1.2 },
+      colors: { bg: '#101010', error: '#ff0000' },
+      cursorShape: 'bar' as const,
+    }
+    expect(withPreset(o, 'moss')).toEqual({
+      theme: { preset: 'moss' },
+      colors: { error: '#ff0000' },
+      cursorShape: 'bar',
+    })
+    expect(withPreset({ theme: { preset: 'moss' } }, undefined)).toEqual({})
+    expect(withTheme({ theme: { hue: 40 } }, { hue: undefined })).toEqual({})
+    expect(readOverride({ theme: { preset: 'nonsense' } })).toBeUndefined()
+    expect(readOverride({ theme: { lightness: 0.9 } })).toBeUndefined()
   })
 })

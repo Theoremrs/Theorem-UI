@@ -739,6 +739,9 @@ pub struct ViewCtx<'a> {
     pub workspace: &'a WorkspaceIdentity,
     /// This panel owns the keyboard and the window has focus.
     pub focused: bool,
+    /// The panel being drawn, where the root knows it: a host that keeps
+    /// something per pane (its appearance) reads it by this.
+    pub panel: Option<&'a PanelInstanceId>,
     /// Present while the tool picker is open.
     pub picker: Option<&'a PickerView>,
     /// What the host offers now: the root's own set, never a copy. A context
@@ -768,6 +771,7 @@ impl<'a> ViewCtx<'a> {
             theme,
             workspace,
             focused: false,
+            panel: None,
             picker: None,
             capabilities: &NO_CAPABILITIES,
         }

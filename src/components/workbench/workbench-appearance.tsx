@@ -1,4 +1,4 @@
-// SOURCING: lib/workbench/terminal-appearance (records, resolution, the look's custom properties); components/terminal/terminal-ladder and live-terminal-theme (the application's terminal palette the levels resolve over, as terminal-screen paints it) and lib/appearance (the application's own record); layout-geometry (where the pane being restyled is, and which pane has focus); the shared TerminalAppearanceEditor. The workbench core keeps the workspace's and each pane's record in its layout document (saved with layouts and arrangements; a pane's travels with its tab) and asks for the editor on a right-click of a tab or the `panel.appearance`/`workbench.appearance` actions. This resolves the records and hands the core palettes; the Rust terminal stays the authority for drawing them.
+// SOURCING: lib/workbench/terminal-appearance (records, resolution, the look's custom properties); components/terminal/live-terminal-theme (the page's terminal the levels are generated over, as terminal-screen paints it) and lib/appearance (the application's own record); layout-geometry (where the pane being restyled is, and which pane has focus); the shared TerminalAppearanceEditor. The workbench core keeps the workspace's and each pane's record in its layout document (saved with layouts and arrangements; a pane's travels with its tab) and asks for the editor on a right-click of a tab or the `panel.appearance`/`workbench.appearance` actions. This resolves the records and hands the core palettes; the Rust terminal stays the authority for drawing them.
 import { X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -6,7 +6,6 @@ import {
   SegmentedControlItem,
 } from '@/components/coss/segmented-control'
 import { useTerminalTheme } from '@/components/terminal/live-terminal-theme'
-import { ladderPalette } from '@/components/terminal/terminal-ladder'
 import {
   ResetAll,
   TerminalAppearanceEditor,
@@ -15,9 +14,7 @@ import { useAppearance } from '@/lib/appearance'
 import {
   isEmptyOverride,
   lookProperties,
-  overPalette,
   resolveLook,
-  resolvePalette,
   resolveWorkbench,
 } from '@/lib/workbench/terminal-appearance'
 import type {
@@ -62,6 +59,8 @@ export function WorkbenchAppearance({
   onWorkspacePalette?: (palette: TerminalPalette | undefined) => void
 }) {
   const roles = useTerminalTheme((state) => state.roles)
+  const editor = useTerminalTheme((state) => state.editor)
+  const page = useMemo(() => ({ roles, editor }), [roles, editor])
   const appOverride = useAppearance((state) => state.appearance.terminal)
   const { geometry, cell } = useLayoutGeometry(host)
   const [records, setRecords] = useState<WorkbenchRecords>(EMPTY)
@@ -96,14 +95,10 @@ export function WorkbenchAppearance({
     return () => cancelAnimationFrame(frame)
   }, [host])
 
-  const app = useMemo(
-    () => resolvePalette(ladderPalette(roles), appOverride),
-    [roles, appOverride],
-  )
   const focused = geometry?.panes.find((pane) => pane.focused)?.panel?.id
   const resolved = useMemo(
-    () => resolveWorkbench(app, appOverride, records, focused),
-    [app, appOverride, records, focused],
+    () => resolveWorkbench(page, appOverride, records, focused),
+    [page, appOverride, records, focused],
   )
 
   // Palettes to the core: the workspace's, each restyled pane's, and none for
@@ -162,8 +157,8 @@ export function WorkbenchAppearance({
     level === 'pane'
       ? (resolved.panes[request.panel!]?.override ?? {})
       : workspaceOverride
-  const inherited =
-    level === 'pane' ? overPalette(app, resolved.workspace) : app
+  const below =
+    level === 'pane' ? [appOverride, resolved.workspace] : [appOverride]
   const inheritedLook =
     level === 'pane'
       ? resolveLook(appOverride, resolved.workspace)
@@ -219,7 +214,8 @@ export function WorkbenchAppearance({
     >
       <TerminalAppearanceEditor
         value={value}
-        inherited={inherited}
+        page={page}
+        below={below}
         inheritedLook={inheritedLook}
         fields={level === 'pane' ? 'pane' : 'all'}
         onChange={write}

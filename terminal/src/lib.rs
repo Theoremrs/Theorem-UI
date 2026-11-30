@@ -338,6 +338,21 @@ fn palette() -> Palette {
     PALETTE.get()
 }
 
+/// Draws with `p` as the palette for the length of `draw`, then puts back the
+/// one before: a workspace or a pane whose appearance differs from the page's
+/// is drawn in its own, transcript and all, while every other terminal keeps
+/// the page's.
+pub(crate) fn with_palette<R>(p: Palette, draw: impl FnOnce() -> R) -> R {
+    struct Restore(Palette);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            PALETTE.set(self.0);
+        }
+    }
+    let _restore = Restore(PALETTE.replace(p));
+    draw()
+}
+
 /// Sets every terminal's colours: JSON with terminal-theme.ts's
 /// `TerminalTheme` keys, each a `#rrggbb` colour. Each terminal redraws in
 /// them at its next frame.

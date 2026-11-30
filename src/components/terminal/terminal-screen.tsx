@@ -501,14 +501,12 @@ export const loadWasm = () =>
   (wasmModule ??= Promise.all([
     import('@/terminal-wasm/theorem_terminal'),
     import('./live-terminal-theme'),
-    import('./terminal-ladder'),
     import('@/lib/appearance'),
     import('@/lib/workbench/terminal-appearance'),
   ]).then(
     async ([
       wasm,
       { useTerminalTheme },
-      { ladderPalette },
       { useAppearance },
       { resolvePalette },
     ]) => {
@@ -528,13 +526,14 @@ export const loadWasm = () =>
       })
       // One role contract for every terminal and the cabinet (terminal-roles.ts),
       // with the surface ladder and registers derived from it (terminal-ladder.ts).
-      // The person's own terminal colours for the application go over it; a
-      // workspace's and a pane's go over those (WorkbenchAppearance).
+      // The person's own terminal theme for the application is made over it
+      // (terminal-generate.ts); a workspace's and a pane's go over that
+      // (WorkbenchAppearance).
       const paint = () =>
         wasm.set_palette(
           JSON.stringify(
             resolvePalette(
-              ladderPalette(useTerminalTheme.getState().roles),
+              useTerminalTheme.getState(),
               useAppearance.getState().appearance.terminal,
             ),
           ),

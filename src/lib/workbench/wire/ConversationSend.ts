@@ -11,7 +11,7 @@ clientMessageId: string, text: string,
 /**
  * The recipient draft the composer drew. The owner refuses a stale one.
  */
-draftKey?: string,
+draftKey?: string, 
 /**
  * Absent on input means none.
  */
