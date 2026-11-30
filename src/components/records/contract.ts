@@ -28,6 +28,8 @@ export type SchemaFieldType =
       kind: 'relation'
       target_object_type_id: string
       cardinality: Cardinality
+      /** The relation field on the target that mirrors this one: writing either side writes both. */
+      inverse?: string
     }
 
 export type FieldKind = SchemaFieldType['kind']

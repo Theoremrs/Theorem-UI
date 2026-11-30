@@ -75,6 +75,10 @@ export type LinkTarget = {
   entryId?: string
   /** The folder the note is in. */
   folder?: string
+  /** What the typed text matched: the title, an alias or the body. */
+  matched?: 'title' | 'alias' | 'body'
+  /** The alias that matched, when one did. */
+  alias?: string
 }
 
 /** Notes matching what was typed after `[[` or `@`, from the Files search. */
@@ -94,6 +98,8 @@ export async function searchLinkTargets(
       path: hit.path,
       entryId: (hit as { entryId?: string }).entryId,
       folder: folder === '.' ? undefined : folder,
+      matched: (hit as { matched?: LinkTarget['matched'] }).matched,
+      alias: (hit as { alias?: string }).alias,
     }
   })
 }

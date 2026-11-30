@@ -5,6 +5,7 @@ import { APP_KIND } from '@/lib/theorem/notes'
 import { CalendarTool } from './daily/calendar-pane'
 import { BacklinksPane, OutgoingPane } from './explore/link-panes'
 import { NotesExplore } from './notes-explore'
+import { NoteTagsPane } from './tags/note-tags-pane'
 import { registerNotesTool } from './notes-tools'
 import type { NotesTool, ToolSubject } from './notes-tools'
 import { FormatTab, InsertTab, StyleTab } from './notes-shelf'
@@ -74,6 +75,13 @@ export const DEFAULT_NOTES_TOOLS: readonly NotesTool[] = [
     order: 47,
     applies: isNote,
     component: ({ subject }) => <OutgoingPane subject={subject} />,
+  },
+  {
+    id: 'tags',
+    label: 'Tags',
+    order: 49,
+    applies: isNote,
+    component: ({ subject }) => <NoteTagsPane subject={subject} />,
   },
   {
     id: 'calendar',

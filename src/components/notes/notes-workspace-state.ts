@@ -1,7 +1,22 @@
-// SOURCING: zustand (the notes workspace's dock, set while Notes mode shows it), dockview-core's DockviewApi (where each open note sits)
+// SOURCING: zustand (the notes workspace's dock, set while Notes mode shows it), dockview-core's DockviewApi (where each open note sits); the workspace document in Theorem (lib/theorem/notes-index/layout: the arrangement, view state, preferences and open history follow the person across devices), zustand persist's own getOptions and rehydrate for the stores whose preferences travel with it
 import type { DockviewApi, IDockviewPanel } from 'dockview-react'
 import { create } from 'zustand'
+import { useClassPrefs } from '@/lib/objects/prefs'
+import {
+  EMPTY_WORKSPACE,
+  readWorkspace,
+  saveWorkspace,
+  withLayout,
+  withOpened,
+} from '@/lib/theorem/notes-index/layout'
+import type {
+  NamedLayout,
+  WorkspaceChange,
+  WorkspaceDoc,
+} from '@/lib/theorem/notes-index/layout'
 import { rememberScroll } from './commands/pane-scroll'
+import { useNotesPrefs } from './commands/notes-prefs'
+import { usePageStyles } from './page-style'
 
 /**
  * What a pane shows: a document (any standard-library object), a register
@@ -53,13 +68,14 @@ export function specOfPane(panelId: string): PaneSpec | undefined {
 /** Where the workspace's layout is kept on this device. */
 export const LAYOUT_KEY = 'theorem-ui:notes-workspace'
 
-/** Keeps the arrangement, and every pane's view state with it, on this device. */
+/** Keeps the arrangement, and every pane's view state with it, on this device and in Theorem. */
 export const saveLayout = (api: DockviewApi) => {
   try {
     localStorage.setItem(LAYOUT_KEY, JSON.stringify(api.toJSON()))
   } catch {
     // A private window or a full store keeps the layout for this visit only.
   }
+  syncLayout(api)
 }
 
 const paneOptions = (spec: PaneSpec) => ({
@@ -319,3 +335,185 @@ export const useNotesWorkspace = create<NotesWorkspace>()((set, get) => ({
     if (api && panel) api.removePanel(panel)
   },
 }))
+
+// The workspace document: the same arrangement on every device (NP-NAV-05).
+
+/** The last revision of the workspace document this device has seen. */
+export const REVISION_KEY = 'theorem-ui:notes-workspace-revision'
+const SAVE_DELAY_MS = 800
+
+/** Stores whose persisted preferences travel with the workspace. */
+const SYNCED_STORES = [usePageStyles, useNotesPrefs, useClassPrefs] as const
+
+/** The workspace document as this device knows it; undefined until it is read. */
+export const useWorkspaceDoc = create<{ doc: WorkspaceDoc | undefined }>()(
+  () => ({ doc: undefined }),
+)
+
+const readRevision = () => {
+  try {
+    return Number(localStorage.getItem(REVISION_KEY) ?? 0)
+  } catch {
+    return 0
+  }
+}
+const keepRevision = (revision: number) => {
+  try {
+    localStorage.setItem(REVISION_KEY, String(revision))
+  } catch {
+    // Without it, the next load takes Theorem's arrangement again.
+  }
+}
+
+/** The layout and each pane's view state as `api` holds them now. */
+export const layoutOf = (api: DockviewApi): NamedLayout => ({
+  dockview: api.toJSON(),
+  views: Object.fromEntries(api.panels.map((p) => [p.id, p.params ?? {}])),
+})
+
+/** Every synced store's persisted text, by the key it is kept under. */
+const preferencesOf = () =>
+  Object.fromEntries(
+    SYNCED_STORES.flatMap((store) => {
+      const name = store.persist.getOptions().name
+      const value = name && localStorage.getItem(name)
+      return name && value ? [[name, value] as const] : []
+    }),
+  )
+
+let pending: WorkspaceChange[] = []
+let timer: ReturnType<typeof setTimeout> | undefined
+let chain: Promise<unknown> = Promise.resolve()
+/** Saves wait for the first read, so a new device's empty layout never replaces the saved one. */
+let settled: Promise<unknown> = Promise.resolve()
+
+const onWorkspace = (doc: WorkspaceDoc) => {
+  keepRevision(doc.revision)
+  useWorkspaceDoc.setState({ doc })
+}
+
+/**
+ * Changes the workspace document: shown at once, saved after a pause (or now
+ * with `now`) over whatever revision Theorem holds, so two devices' edits to
+ * different parts both stay.
+ */
+export function editWorkspace(change: WorkspaceChange, now = false) {
+  const base = useWorkspaceDoc.getState().doc ?? EMPTY_WORKSPACE
+  useWorkspaceDoc.setState({ doc: change(base) })
+  pending.push(change)
+  clearTimeout(timer)
+  if (now) return flushWorkspace()
+  timer = setTimeout(() => void flushWorkspace(), SAVE_DELAY_MS)
+  return Promise.resolve()
+}
+
+export function flushWorkspace() {
+  clearTimeout(timer)
+  const changes = pending
+  pending = []
+  if (!changes.length) return chain
+  chain = chain.then(async () => {
+    await settled
+    const base = useWorkspaceDoc.getState().doc ?? EMPTY_WORKSPACE
+    try {
+      onWorkspace(
+        await saveWorkspace(
+          (doc) => changes.reduce((next, c) => c(next), doc),
+          base,
+        ),
+      )
+    } catch {
+      // Kept on this device; the next change tries again.
+    }
+  })
+  return chain
+}
+
+let lastApi: DockviewApi | undefined
+/** Keeps the active layout and the synced preferences in Theorem. */
+function syncLayout(api: DockviewApi) {
+  lastApi = api
+  void editWorkspace((doc) => ({
+    ...withLayout(doc, doc.active, layoutOf(api)),
+    preferences: { ...doc.preferences, local: preferencesOf() },
+  }))
+}
+
+/** Puts a saved arrangement on the screen; false when the name has none. */
+function show(api: DockviewApi, layout: NamedLayout | undefined) {
+  if (!layout) return false
+  try {
+    api.fromJSON(layout.dockview as Parameters<DockviewApi['fromJSON']>[0])
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** Saves the arrangement as `name` and makes it the active one. */
+export function saveLayoutAs(name: string) {
+  const api = useNotesWorkspace.getState().api
+  if (!api || !name.trim()) return Promise.resolve()
+  return editWorkspace(
+    (doc) => withLayout(doc, name.trim(), layoutOf(api)),
+    true,
+  )
+}
+
+/** Switches to a named layout, keeping the one being left as it is. */
+export function switchLayout(name: string) {
+  const api = useNotesWorkspace.getState().api
+  const doc = useWorkspaceDoc.getState().doc
+  if (!api || !doc || name === doc.active) return Promise.resolve()
+  const target = doc.layouts[name]
+  void editWorkspace((d) => withLayout(d, d.active, layoutOf(api)))
+  if (target) show(api, target)
+  else api.clear()
+  return editWorkspace((d) => ({ ...d, active: name }), true)
+}
+
+/**
+ * On the first Notes screen of a device: reads the workspace document, and
+ * when Theorem holds a newer arrangement than this device last saw, shows it
+ * and the preferences that went with it.
+ */
+export async function restoreWorkspace(api: DockviewApi) {
+  const read = readWorkspace().then(async (remote) => {
+    const seen = readRevision()
+    useWorkspaceDoc.setState({ doc: remote })
+    if (remote.revision > seen) {
+      show(api, remote.layouts[remote.active])
+      const local = remote.preferences.local
+      if (local && typeof local === 'object')
+        for (const store of SYNCED_STORES) {
+          const name = store.persist.getOptions().name
+          const value = name && (local as Record<string, unknown>)[name]
+          if (name && typeof value === 'string') {
+            localStorage.setItem(name, value)
+            await store.persist.rehydrate()
+          }
+        }
+    }
+    keepRevision(remote.revision)
+  })
+  settled = read.catch(() => undefined)
+  await settled
+}
+
+// A workspace on screen restores itself; what is opened is remembered, and
+// so is each change to a synced preference.
+useNotesWorkspace.subscribe((state, before) => {
+  if (state.api && state.api !== before.api) void restoreWorkspace(state.api)
+  if (state.active && state.active !== before.active) {
+    const spec = specOfPane(state.active)
+    if (spec?.kind === 'note' || spec?.kind === 'record')
+      void editWorkspace((doc) =>
+        withOpened(
+          doc,
+          spec.kind === 'note' ? `doc:${spec.key}` : state.active!,
+        ),
+      )
+  }
+})
+for (const store of SYNCED_STORES)
+  store.subscribe(() => lastApi && syncLayout(lastApi))
