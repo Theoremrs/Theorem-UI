@@ -358,7 +358,8 @@ export class TerminalSession {
       operation_id: operationId,
     }
     // A launch id names one launch: the same id for another program is refused, and the first is left as it was.
-    const launch = await digestOf(JSON.stringify(body))
+    // The body's own text is the fingerprint, compared synchronously so the launch takes no extra turn before it is sent.
+    const launch = JSON.stringify(body)
     const earlier = this.launches.get(operationId)
     if (earlier !== undefined && earlier !== launch) {
       this.current.phase = 'idle'
