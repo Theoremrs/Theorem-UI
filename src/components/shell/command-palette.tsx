@@ -38,8 +38,14 @@ import {
 } from '@/components/notes/commands/registry'
 import { useAnchors } from '@/components/notes/commands/anchors'
 import { installDefaultNotesCommands } from '@/components/notes/commands/defaults'
+import {
+  mediaObjectRef,
+  useMediaPageRequest,
+} from '@/components/notes/media/media-page-request'
 import { QueryParts } from '@/components/notes/media/query-parts'
+import { useOpenObject } from '@/components/objects/object-actions'
 import { useNotesWorkspace } from '@/components/notes/notes-workspace-state'
+import { useMediaHits } from '@/lib/theorem/notes-index/media'
 import { useNoteHits } from '@/lib/theorem/notes-index/search'
 import type { NoteHitBlock } from '@/lib/theorem/notes-index/search'
 import { createNote, noteLibraryKey, primeNote } from '@/lib/theorem/notes'
@@ -96,6 +102,8 @@ function useGroups(
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const hits = useNoteHits(query).data
+  const mediaHits = useMediaHits(query).data
+  const openObject = useOpenObject()
   const bound = useBoundCommands()
   const workspaceOpen = useNotesWorkspace((s) => !!s.api)
   const { data: catalog = [], list } = useModelCatalog()
@@ -171,6 +179,22 @@ function useGroups(
           })
         },
       })
+    // A hit inside media opens the object's page, a PDF at the hit's page.
+    const media: Entry[] = (needle ? (mediaHits ?? []) : []).map((hit) => ({
+      id: `media:${hit.path}:${hit.page ?? ''}`,
+      label: hit.title,
+      hint: hit.page ? `p. ${hit.page}` : undefined,
+      keywords: needle,
+      Mark: Icon.Article,
+      run: () => {
+        close()
+        void mediaObjectRef(hit.path).then((ref) => {
+          if (!ref) return
+          if (hit.page) useMediaPageRequest.getState().ask(hit.path, hit.page)
+          openObject(ref)
+        })
+      },
+    }))
     const notesCommands: Entry[] = workspaceOpen
       ? bound.map(({ command, key }) => ({
           id: `notes-command:${command.id}`,
@@ -187,6 +211,7 @@ function useGroups(
       : []
     const groups: Group[] = [
       { label: 'Notes', items: notes },
+      { label: 'Media', items: media },
       { label: 'Notes commands', items: notesCommands },
       {
         label: 'Threads',
@@ -294,6 +319,8 @@ function useGroups(
     navigate,
     close,
     hits,
+    mediaHits,
+    openObject,
     query,
     takeBeside,
     bound,

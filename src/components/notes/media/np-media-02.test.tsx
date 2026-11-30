@@ -17,6 +17,7 @@ import { mockLayout } from '../../../../test/layout'
 import { cleanup, click, waitFor } from '../../../../test/blocks/render'
 import { fakeWorkspace } from '../../../../test/workspace'
 import { highlightBlocks, useHighlightJump } from './highlight-blocks'
+import { useMediaPageRequest } from './media-page-request'
 import { mintBlockId, parseHighlights, withHighlight } from './highlights'
 import {
   editorWith,
@@ -225,6 +226,35 @@ test('NP-MEDIA-02: pressing a highlight block in the body scrolls the PDF to its
       .find((value) => value > 0),
   )
   expect(top).toBeGreaterThan(500)
+  scrollTo.mockRestore()
+  Reflect.deleteProperty(HTMLElement.prototype, 'scrollHeight')
+  scrollIntoView.mockRestore()
+}, 20_000)
+
+test('NP-SEARCH-05: a page asked for by a search hit scrolls the PDF object to it', async () => {
+  restore = installFakeTheorem(
+    filesRoutes({ properties: { class: 'PDF', body: 'body-pdf' } }),
+  )
+  const client = queries()
+  seedNote(client, 'body-pdf', 'Reading notes')
+  const scrollTo = spyOn(Element.prototype, 'scrollTo')
+  Object.defineProperty(HTMLElement.prototype, 'scrollHeight', {
+    configurable: true,
+    get: () => 2048,
+  })
+  const { container, scrollIntoView } = await pdfObject(client)
+  await waitFor(() => container.textContent.includes('2 pages'))
+  scrollTo.mockClear()
+  await act(async () => {
+    useMediaPageRequest.getState().ask('Files/field-notes.pdf', 2)
+  })
+  const top = await waitFor(() =>
+    scrollTo.mock.calls
+      .map(([options]) => (options as ScrollToOptions).top ?? 0)
+      .find((value) => value > 0),
+  )
+  expect(top).toBeGreaterThan(500)
+  useMediaPageRequest.setState({ request: undefined })
   scrollTo.mockRestore()
   Reflect.deleteProperty(HTMLElement.prototype, 'scrollHeight')
   scrollIntoView.mockRestore()

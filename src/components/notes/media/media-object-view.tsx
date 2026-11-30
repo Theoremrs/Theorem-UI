@@ -11,6 +11,7 @@ import type { WorkspaceClient } from '@/lib/workspace/types'
 import { appendHighlight, appendOnce } from './append-highlight'
 import { focusHighlightBlock, useHighlightJump } from './highlight-blocks'
 import { mintBlockId, parseHighlights } from './highlights'
+import { useMediaPageRequest } from './media-page-request'
 import { MediaViewer } from './media-viewer'
 
 const HIDDEN = new Set(['extracted_text', 'summary', 'body', 'class'])
@@ -141,10 +142,14 @@ export function useMediaAnnotations(
   )
   // A pressed highlight block jumps the PDF to its page.
   const pressed = useHighlightJump((state) => state.jump)
+  // A hit from search asks for its page the same way.
+  const asked = useMediaPageRequest((state) => state.request)
   const jump = useMemo(() => {
-    const page = pressed && highlights.find((h) => h.id === pressed.id)?.page
+    const page =
+      (pressed && highlights.find((h) => h.id === pressed.id)?.page) ||
+      (asked?.path === record?.path ? asked?.page : undefined)
     return page ? { page } : undefined
-  }, [pressed, highlights])
+  }, [pressed, highlights, asked, record?.path])
   const add = bodyId
     ? (selection: { text: string; page?: number }) =>
         void appendHighlight(queryClient, bodyId, {
