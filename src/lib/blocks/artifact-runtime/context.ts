@@ -1700,3 +1700,153 @@ export function readEditReceipt(value: unknown): EditAndSelectionReceipt | undef
   const { schema: _schema, id: _id, ...parts } = read
   return editReceiptProblem(parts) === undefined ? read : undefined
 }
+
+// ── Scope kept by a resolution, and rechecked before hydration (IMP-COR-036) ─
+//
+// An answer from the resource facade says what a resource is, and now also what
+// it was given under: the tenant, project, agent and connection in force, and
+// the principal the owner authorized (`resolvedUnder`, the Rust
+// `resource_api::ResolvedUnder`). A saved pointer to a result or a source is
+// not permission to read it later, and neither is a cache key that matches or a
+// store that holds the bytes. Before a host hydrates one it compares what the
+// resolution kept with what is in force now, and goes on only when they agree.
+// Agreement is not a grant: the owner still authorizes the read it is then
+// asked for. A resolution that kept nothing (made before scope was recorded) is
+// not trusted across a change of scope, so it is refused as unproven rather
+// than replayed.
+
+/** What an answer was given for. A later reopen is a new operation the owner authorizes again. */
+export const RESOLUTION_OPERATIONS = ['resolve', 'search', 'preview', 'references', 'open'] as const
+export type ResolutionOperation = (typeof RESOLUTION_OPERATIONS)[number]
+
+/** The axes a scope has, in the order a recheck names them. */
+export const SCOPE_AXES = ['tenant', 'project', 'agent', 'connection'] as const
+export type ScopeAxis = (typeof SCOPE_AXES)[number]
+
+/** The tenant, project, agent and connection something was given in. An axis not held is absent. */
+export interface ResolutionScope {
+  tenant: string
+  project?: string
+  agent?: string
+  connection?: string
+}
+
+/** The scope a resolution was given in and the principal the owner authorized for it. */
+export interface ResolvedUnder {
+  scope: ResolutionScope
+  authority: { principal: string; operation: ResolutionOperation }
+}
+
+/** The scope and principal in force now, which a hydration is compared against. */
+export interface ScopeInForce {
+  scope: ResolutionScope
+  principal: string
+}
+
+/**
+ * What a resolution kept, read from JSON, or undefined. An unknown member is
+ * refused, not ignored: a scope axis this reader does not know could not be
+ * compared, and an axis that is not compared is a scope that is not enforced.
+ */
+export function readResolvedUnder(value: unknown): ResolvedUnder | undefined {
+  const ref = record(value)
+  const scope = record(ref?.scope)
+  const authority = record(ref?.authority)
+  if (
+    !ref ||
+    !scope ||
+    !authority ||
+    !exactly(ref, ['scope', 'authority']) ||
+    !exactly(scope, ['tenant'], ['project', 'agent', 'connection']) ||
+    !exactly(authority, ['principal', 'operation']) ||
+    !text(scope.tenant, 200) ||
+    !text(authority.principal, 200) ||
+    !RESOLUTION_OPERATIONS.includes(authority.operation as ResolutionOperation) ||
+    (['project', 'agent', 'connection'] as const).some(
+      (axis) => scope[axis] !== undefined && !text(scope[axis], 200),
+    )
+  )
+    return undefined
+  const held: ResolutionScope = { tenant: scope.tenant }
+  for (const axis of ['project', 'agent', 'connection'] as const)
+    if (scope[axis] !== undefined) held[axis] = scope[axis] as string
+  return {
+    scope: held,
+    authority: {
+      principal: authority.principal,
+      operation: authority.operation as ResolutionOperation,
+    },
+  }
+}
+
+/**
+ * What comparing a resolution's kept scope with the scope in force found.
+ * `changed` names the axes that differ and whether the principal does; it
+ * never carries either side's values.
+ */
+export type ScopeRecheck =
+  | { status: 'unchanged' }
+  | { status: 'changed'; axes: Array<ScopeAxis>; principalChanged: boolean }
+  | { status: 'unproven' }
+
+/**
+ * Compares what a resolution kept with what is in force now. An axis held on
+ * one side only is a difference: narrowing or widening the scope is a change of
+ * scope. `unchanged` permits asking the owner again; it is not itself
+ * permission.
+ */
+export function recheckScope(retained: ResolvedUnder | undefined, now: ScopeInForce): ScopeRecheck {
+  if (!retained) return { status: 'unproven' }
+  const axes = SCOPE_AXES.filter((axis) => retained.scope[axis] !== now.scope[axis])
+  const principalChanged = retained.authority.principal !== now.principal
+  return axes.length === 0 && !principalChanged
+    ? { status: 'unchanged' }
+    : { status: 'changed', axes, principalChanged }
+}
+
+/** What hydrating under a kept scope did. */
+export type Hydration<T> =
+  | { status: 'hydrated'; value: T }
+  | {
+      status: 'refused'
+      recheck: Exclude<ScopeRecheck, { status: 'unchanged' }>
+      /** Whether the loader ran: a scope that changed while it ran drops what it returned. */
+      loaded: boolean
+    }
+
+/**
+ * Runs `load` only while the scope the resolution was given in is the scope in
+ * force, and returns its value only if that is still so when it finishes. The
+ * scope is read again after the load, because the principal or project can be
+ * switched while a fetch is in flight, and what was fetched for the old one is
+ * not for the new one. A load that throws throws: that is not a scope refusal.
+ */
+export async function hydrateUnderScope<T>(
+  retained: ResolvedUnder | undefined,
+  inForce: () => ScopeInForce,
+  load: () => Promise<T>,
+): Promise<Hydration<T>> {
+  const before = recheckScope(retained, inForce())
+  if (before.status !== 'unchanged') return { status: 'refused', recheck: before, loaded: false }
+  const value = await load()
+  const after = recheckScope(retained, inForce())
+  return after.status === 'unchanged'
+    ? { status: 'hydrated', value }
+    : { status: 'refused', recheck: after, loaded: true }
+}
+
+/** The result a pointer names, hydrated under the scope its resolution was given in. */
+export const hydrateResult = (
+  pointer: ResultPointer,
+  retained: ResolvedUnder | undefined,
+  inForce: () => ScopeInForce,
+  load: (pointer: ResultPointer) => Promise<ResultRef>,
+): Promise<Hydration<ResultRef>> => hydrateUnderScope(retained, inForce, () => load(pointer))
+
+/** The source revision a reference names, hydrated under the scope its resolution was given in. */
+export const hydrateSource = <T>(
+  source: ArtifactSourceRef,
+  retained: ResolvedUnder | undefined,
+  inForce: () => ScopeInForce,
+  load: (source: ArtifactSourceRef) => Promise<T>,
+): Promise<Hydration<T>> => hydrateUnderScope(retained, inForce, () => load(source))
