@@ -674,6 +674,7 @@ const unresolved: Array<[number, string]> = [
   [422, 'invocation_outcome_unknown'],
   [409, 'gateway_invocation_outcome_unknown'],
   [409, 'invocation_owner_changed'],
+  [409, 'run_owner_mismatch'],
 ]
 
 test.each(unresolved)(
@@ -718,4 +719,114 @@ test('a first send refused for a settled reason leaves nothing saved', async () 
   await sendHello(recovery)
 
   expect(recovery.has('thread-1')).toBe(false)
+})
+
+/**
+ * A stand-in for Theorem's keyed chat endpoint with a recorded run owner, named as
+ * one. The accepted runs and their recorded owner are the server's durable state and
+ * outlive a restart; the adapter answering a request does not. `answerAs` is one such
+ * answering instance over that state. The recorded owner answers a replay with the run
+ * it already holds; any other adapter answers `run_owner_mismatch` and changes
+ * nothing. `loseNextResponse` kills an answer after its commit.
+ */
+function fixtureOwnedChat(recordedOwner: string) {
+  const runs = new Map<string, string>()
+  const seen: Request[] = []
+  let lose = false
+  const answerAs = (adapter: string) =>
+    Object.assign(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = new Request(input, init)
+        seen.push(request.clone())
+        const key = request.headers.get('Idempotency-Key') ?? ''
+        if (adapter !== recordedOwner)
+          return Response.json({ code: 'run_owner_mismatch' }, { status: 409 })
+        if (!runs.has(key)) runs.set(key, `run-${runs.size + 1}`)
+        if (lose) {
+          lose = false
+          throw new TypeError('Network connection lost')
+        }
+        return Response.json({ run: { runId: runs.get(key) } }, { status: 201 })
+      },
+      { preconnect: fetch.preconnect },
+    )
+  return {
+    answerAs,
+    seen,
+    runs,
+    loseNextResponse: () => {
+      lose = true
+    },
+  }
+}
+
+test('after the view closes and the server restarts, the saved send reaches its recorded owner under its original key', async () => {
+  const storage = storageFixture()
+  const server = fixtureOwnedChat('owner-a')
+  const first = createSendRecovery(storage, server.answerAs('owner-a'))
+  server.loseNextResponse()
+  await expect(sendHello(first)).rejects.toThrow('Network connection lost')
+  expect(server.runs.size).toBe(1)
+
+  // The view closes and the server restarts: only session storage carries over, and
+  // an adapter that is not the recorded owner answers first.
+  const reopened = createSendRecovery(storage, server.answerAs('owner-b'))
+  expect(reopened.pendingKey('thread-1')).toBe('stable-key')
+  const error = await replayed(reopened)
+
+  expect(error).toBeInstanceOf(TheoremError)
+  expect(error).not.toBeInstanceOf(RefusedSend)
+  expect((error as TheoremError).statusCode).toBe(409)
+  expect((error as TheoremError).body).toEqual({ code: 'run_owner_mismatch' })
+  // The send is neither refused nor forgotten: its text is not handed back for a
+  // new key, and a send under a new key never reaches the server.
+  expect(reopened.pendingKey('thread-1')).toBe('stable-key')
+  expect(reopened.takeRefused('thread-1')).toBeUndefined()
+  await expect(
+    reopened.fetch(
+      TURNS,
+      turn({ 'Idempotency-Key': 'replacement-key', 'If-Match': '1' }),
+    ),
+  ).rejects.toThrow('awaiting recovery')
+  expect(server.seen).toHaveLength(2)
+  expect(server.runs.size).toBe(1)
+
+  // Positive control: the recorded owner answers the same saved send with the run it
+  // accepted, under the same key and body, and nothing more is committed.
+  const owner = createSendRecovery(storage, server.answerAs('owner-a'))
+  expect(
+    await owner.resume('thread-1', 'https://example.test', 'fresh-csrf'),
+  ).toBe('run-1')
+  expect(server.runs.size).toBe(1)
+  expect(server.seen.map((r) => r.headers.get('Idempotency-Key'))).toEqual([
+    'stable-key',
+    'stable-key',
+    'stable-key',
+  ])
+  const bodies = await Promise.all(server.seen.map((r) => r.text()))
+  expect(new Set(bodies).size).toBe(1)
+  expect(owner.has('thread-1')).toBe(false)
+})
+
+test('a run_owner_mismatch inside a run start failure keeps the send saved', async () => {
+  const recovery = await savedSend(() =>
+    Response.json(
+      {
+        code: 'chat_run_start_pending',
+        detail: 'run_owner_mismatch: the run is owned by another adapter',
+      },
+      { status: 503 },
+    ),
+  )
+
+  const error = await replayed(recovery)
+
+  expect(error).toBeInstanceOf(TheoremError)
+  expect(error).not.toBeInstanceOf(RefusedSend)
+  expect(recovery.pendingKey('thread-1')).toBe('stable-key')
+
+  // Positive control: the same start failure for a model that cannot run ends the send.
+  const ended = await savedSend(modelCannotStart)
+  await replayed(ended)
+  expect(ended.has('thread-1')).toBe(false)
 })

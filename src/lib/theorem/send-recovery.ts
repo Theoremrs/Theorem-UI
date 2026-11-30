@@ -17,12 +17,21 @@ const MODEL_SETUP_FAILURES = new Set([
  * whether it did. Such a send is neither refused nor done: only the owner's
  * reconciliation, asked under the original key, can settle it, and a replacement
  * under a new key would apply the effect a second time.
+ *
+ * `run_owner_mismatch` is the same kind of answer. A send's run is accepted once
+ * and has one recorded owner; this answer means the adapter that took the replay
+ * is not that owner. It says nothing against the send, and the recorded owner has
+ * not yet answered for it. Treating it as a refusal would drop a send whose run
+ * exists and hand its text back for a new key, which starts a competing owner.
+ * The send stays saved under its original key and body until the recorded owner
+ * answers with the accepted run.
  */
 const OUTCOME_UNRESOLVED = new Set([
   'invocation_effect_unknown',
   'invocation_outcome_unknown',
   'invocation_owner_changed',
   'gateway_invocation_outcome_unknown',
+  'run_owner_mismatch',
 ])
 /**
  * Answered before Theorem looks at the send, or a request to try later: these
