@@ -1,0 +1,441 @@
+{
+  "at": "2026-12-01T14:16:30.033Z",
+  "artifact": {
+    "id": "reference-overdamped",
+    "title": "Why an overdamped step never overshoots"
+  },
+  "request": {
+    "context": {
+      "artifact": {
+        "id": "reference-overdamped",
+        "title": "Why an overdamped step never overshoots",
+        "revision": "3",
+        "entry": "source/scene.ts"
+      },
+      "objects": [
+        {
+          "id": "mass/a",
+          "definition": "theorem.example/mass",
+          "version": "1",
+          "revision": "1"
+        },
+        {
+          "id": "mass/b",
+          "definition": "theorem.example/mass",
+          "version": "1",
+          "revision": "0"
+        }
+      ],
+      "primitives": [
+        {
+          "name": "mass.move",
+          "version": "1",
+          "effect": "construction",
+          "summary": "Moves the mass to a place in the workspace, given in metres from the origin.",
+          "target": "theorem.example/mass"
+        }
+      ],
+      "providers": {
+        "available": [
+          {
+            "target": "sprite",
+            "via": "the tenant's own Fly Sprite",
+            "cost": "included"
+          }
+        ],
+        "unavailable": [
+          {
+            "target": "local",
+            "reason": "this host has no Theorem Python",
+            "recovery": "Install uv, or set THEOREM_UV",
+            "alternatives": [
+              "sprite"
+            ]
+          }
+        ]
+      },
+      "examples": [],
+      "docs": [
+        {
+          "id": "library:@theorem/sdk",
+          "title": "Theorem artifact SDK",
+          "sections": [
+            {
+              "id": "objects",
+              "title": "What an object is"
+            },
+            {
+              "id": "operations",
+              "title": "The one path every act takes"
+            },
+            {
+              "id": "acts",
+              "title": "Creating, duplicating, deleting, extracting"
+            },
+            {
+              "id": "gestures",
+              "title": "Gestures and input"
+            },
+            {
+              "id": "durable",
+              "title": "Saving and reopening"
+            },
+            {
+              "id": "ports",
+              "title": "Ports and connections"
+            },
+            {
+              "id": "accessibility",
+              "title": "The accessible model"
+            },
+            {
+              "id": "package",
+              "title": "A saved artifact is a package"
+            },
+            {
+              "id": "continuation",
+              "title": "What a continuation must keep true"
+            }
+          ]
+        },
+        {
+          "id": "library:@theorem/runtime",
+          "title": "Theorem runtime references",
+          "sections": [
+            {
+              "id": "context",
+              "title": "What is shown, and what a question is about"
+            },
+            {
+              "id": "operations",
+              "title": "Operations, and whether a kept result stands"
+            },
+            {
+              "id": "evaluation",
+              "title": "Criteria and evaluation receipts"
+            },
+            {
+              "id": "exactness",
+              "title": "Exact values, digests and kept observations"
+            }
+          ]
+        },
+        {
+          "id": "library:@theorem/annotate",
+          "title": "Theorem annotations",
+          "sections": [
+            {
+              "id": "anchors",
+              "title": "Anchors: where the picture says things are"
+            },
+            {
+              "id": "notes",
+              "title": "Notes, labels and the layer"
+            },
+            {
+              "id": "placement",
+              "title": "Choosing where a note goes"
+            },
+            {
+              "id": "glass",
+              "title": "Glass"
+            },
+            {
+              "id": "claims",
+              "title": "A note that states something about a state"
+            },
+            {
+              "id": "presentation",
+              "title": "Where it is shown"
+            }
+          ]
+        }
+      ],
+      "obligations": [
+        {
+          "id": "codec",
+          "statement": "every object state is written and read by the codec its definition names: `codec.name@version`, with a declared migration when the version changes",
+          "of": [
+            "theorem.example/mass@1"
+          ]
+        },
+        {
+          "id": "runtime",
+          "statement": "the artifact runs on the runtimes this package names, at the versions it pins",
+          "of": [
+            "@theorem/runtime@1",
+            "@theorem/sdk@1"
+          ]
+        },
+        {
+          "id": "operation",
+          "statement": "an operation an extension adds is registered on the artifact's own `Operations` and named in the definition's `operations`, so discovery and the one validated path find it",
+          "of": [
+            "theorem.example/mass@1"
+          ]
+        },
+        {
+          "id": "revision",
+          "statement": "state changes only through `dispatch` at the revision the caller read (`expectedRevision`), so the construction log and every result reference stay coherent",
+          "of": [
+            "3"
+          ]
+        }
+      ],
+      "budget": {
+        "bytes": 23152,
+        "limit": 24576,
+        "dropped": []
+      }
+    },
+    "text": {
+      "file": "immersive-continuation-request.md",
+      "bytes": 23152,
+      "digest": "sha256:07db6280e493ba682a8c7364922905cc08971a31705fe1d6a94f66209b0359b7",
+      "sections": [
+        "library:@theorem/sdk#objects",
+        "library:@theorem/sdk#operations",
+        "library:@theorem/sdk#acts",
+        "library:@theorem/sdk#gestures",
+        "library:@theorem/sdk#durable",
+        "library:@theorem/sdk#ports",
+        "library:@theorem/sdk#accessibility",
+        "library:@theorem/sdk#package",
+        "library:@theorem/sdk#continuation",
+        "library:@theorem/runtime#context",
+        "library:@theorem/runtime#operations",
+        "library:@theorem/runtime#evaluation",
+        "library:@theorem/runtime#exactness",
+        "library:@theorem/annotate#anchors",
+        "library:@theorem/annotate#notes",
+        "library:@theorem/annotate#placement",
+        "library:@theorem/annotate#glass",
+        "library:@theorem/annotate#claims",
+        "library:@theorem/annotate#presentation"
+      ]
+    }
+  },
+  "providers": {
+    "available": [
+      {
+        "target": "sprite",
+        "via": "the tenant's own Fly Sprite",
+        "cost": "included"
+      }
+    ],
+    "unavailable": [
+      {
+        "target": "local",
+        "reason": "this host has no Theorem Python",
+        "recovery": "Install uv, or set THEOREM_UV",
+        "alternatives": [
+          "sprite"
+        ]
+      }
+    ]
+  },
+  "documentation": [
+    {
+      "id": "library:@theorem/sdk",
+      "sections": [
+        "objects",
+        "operations",
+        "acts",
+        "gestures",
+        "durable",
+        "ports",
+        "accessibility",
+        "package",
+        "continuation"
+      ]
+    },
+    {
+      "id": "library:@theorem/runtime",
+      "sections": [
+        "context",
+        "operations",
+        "evaluation",
+        "exactness"
+      ]
+    },
+    {
+      "id": "library:@theorem/annotate",
+      "sections": [
+        "anchors",
+        "notes",
+        "placement",
+        "glass",
+        "claims",
+        "presentation"
+      ]
+    }
+  ],
+  "authored": {
+    "a": {
+      "source": "\nimport {\n  Construction,\n  MASS_DEFINITION,\n  MASS_MOVE,\n  defineConstructionOperations,\n  massMove,\n} from '@theorem/sdk'\n\n/** The reference construction: two masses, one of them moved. */\nexport async function build() {\n  const source = {\n    kind: 'document',\n    documentId: 'reference-overdamped',\n    position: '1',\n    contentDigest: 'sha256:reference-overdamped',\n  }\n  const construction = new Construction({\n    definitions: [MASS_DEFINITION],\n    source,\n  })\n  construction.define(massMove)\n  defineConstructionOperations(construction)\n  const definition = { id: MASS_DEFINITION.id, version: MASS_DEFINITION.version }\n  const receipts = []\n  for (const [id, at] of [\n    ['mass/a', { x: -2, y: 0 }],\n    ['mass/b', { x: 2, y: 0 }],\n  ]) {\n    receipts.push(\n      await construction.dispatch('construction.create', {\n        target: { id, definition },\n        args: at,\n        entry: 'agent',\n      }),\n    )\n  }\n  receipts.push(\n    await construction.dispatch(MASS_MOVE, {\n      target: { id: 'mass/a', definition },\n      args: { x: 1, y: 1 },\n      entry: 'agent',\n    }),\n  )\n  return { construction, definitions: [MASS_DEFINITION], receipts }\n}\n",
+      "operations": [
+        {
+          "operation": "construction.create",
+          "target": "mass/a",
+          "outcome": "accepted",
+          "revision": "0"
+        },
+        {
+          "operation": "construction.create",
+          "target": "mass/b",
+          "outcome": "accepted",
+          "revision": "0"
+        },
+        {
+          "operation": "mass.move",
+          "target": "mass/a",
+          "outcome": "accepted",
+          "revision": "1"
+        }
+      ]
+    },
+    "b": {
+      "source": "\nimport { MASS_DEFINITION, MASS_MOVE } from '@theorem/sdk'\n\n/** Extends the opened scene: adds a third mass and places it. */\nexport async function extend(construction) {\n  const definition = { id: MASS_DEFINITION.id, version: MASS_DEFINITION.version }\n  const receipts = []\n  receipts.push(\n    await construction.dispatch('construction.create', {\n      target: { id: 'mass/c', definition },\n      args: { x: 0, y: 3 },\n      entry: 'agent',\n    }),\n  )\n  receipts.push(\n    await construction.dispatch(MASS_MOVE, {\n      target: { id: 'mass/c', definition },\n      args: { x: 2, y: 3 },\n      entry: 'agent',\n    }),\n  )\n  return {\n    receipts,\n    // What the extension says it made, read through the SDK's own subject.\n    subjects: ['mass/a', 'mass/b', 'mass/c'].map((id) => construction.subject(id)),\n  }\n}\n",
+      "operations": [
+        {
+          "operation": "construction.create",
+          "target": "mass/c",
+          "outcome": "accepted",
+          "revision": "0"
+        },
+        {
+          "operation": "mass.move",
+          "target": "mass/c",
+          "outcome": "accepted",
+          "revision": "1"
+        }
+      ]
+    }
+  },
+  "comparison": {
+    "facts": [
+      {
+        "id": "operation",
+        "statement": "which operations the scene offers, and what each acts on",
+        "inRequest": true,
+        "inPackage": false
+      },
+      {
+        "id": "effects",
+        "statement": "what a construction effect means for persistence and undo",
+        "inRequest": true,
+        "inPackage": false
+      },
+      {
+        "id": "revision",
+        "statement": "state changes through dispatch at the revision the caller read",
+        "inRequest": true,
+        "inPackage": false
+      },
+      {
+        "id": "codec",
+        "statement": "each object state is read and written by its definition codec",
+        "inRequest": true,
+        "inPackage": true
+      },
+      {
+        "id": "runtimes",
+        "statement": "the runtimes the artifact runs on",
+        "inRequest": true,
+        "inPackage": true
+      },
+      {
+        "id": "objects",
+        "statement": "which objects the scene holds, by identity and revision",
+        "inRequest": true,
+        "inPackage": true
+      },
+      {
+        "id": "entry",
+        "statement": "the module the artifact begins at",
+        "inRequest": true,
+        "inPackage": true
+      },
+      {
+        "id": "create",
+        "statement": "how to add an object of a definition",
+        "inRequest": true,
+        "inPackage": true
+      }
+    ],
+    "statedByRequestOnly": [
+      "operation",
+      "effects",
+      "revision"
+    ],
+    "statedByPackageOnly": [],
+    "statedByNeither": []
+  },
+  "caveats": [
+    "Both agents are scripted here: no model was called. What is proven is the discovery and request assembly and the public-API extension path, not a model behaviour.",
+    "The comparison is informational coverage of one extension, not a measured improvement over free-form authoring.",
+    "The provider availability is a recorded theorem-compute `discover` answer for a host with no local Python and a bound sprite; no compute target ran."
+  ],
+  "checks": [
+    {
+      "name": "agent A builds the reference construction through the public API",
+      "ok": true,
+      "detail": "3 operations, revision 3"
+    },
+    {
+      "name": "the saved artifact is a package on disk",
+      "ok": true,
+      "detail": "6 files, 6 entries"
+    },
+    {
+      "name": "the package imports by its own rules, nothing else consulted",
+      "ok": true,
+      "detail": "theorem.artifact-package/1"
+    },
+    {
+      "name": "the request is assembled inside the declared budget",
+      "ok": true,
+      "detail": "23152 of 24576 bytes, dropped 0"
+    },
+    {
+      "name": "the primitives reached the request from the package itself",
+      "ok": true,
+      "detail": "mass.move"
+    },
+    {
+      "name": "the unavailable provider is named, with what is ready instead",
+      "ok": true,
+      "detail": "local"
+    },
+    {
+      "name": "both agents reach only the public SDK surface, never a fixture hook",
+      "ok": true,
+      "detail": "no import outside @theorem/sdk"
+    },
+    {
+      "name": "the package opens into the scene it was saved as",
+      "ok": true,
+      "detail": "revision 1"
+    },
+    {
+      "name": "the second agent extends the structure it never saw made",
+      "ok": true,
+      "detail": "2/2 operations, objects mass/a,mass/b,mass/c"
+    },
+    {
+      "name": "the result is readable through the SDK, by identity and revision",
+      "ok": true,
+      "detail": "mass/a@1, mass/b@0, mass/c@1"
+    },
+    {
+      "name": "what it made saves under the same codecs",
+      "ok": true,
+      "detail": "mass/a, mass/b, mass/c"
+    },
+    {
+      "name": "the request states every fact the extension relies on",
+      "ok": true,
+      "detail": "request adds operation, effects, revision; package alone lacks operation, effects, revision"
+    }
+  ]
+}
