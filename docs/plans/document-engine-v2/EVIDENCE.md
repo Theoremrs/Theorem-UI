@@ -298,8 +298,20 @@ doc-session 82/82 incl. the `parking_does_not_rescan_the_roots` guard): park
 family 149.99→24.72 ms at 10k blocks, flat in park count; memoized parking node
 validated against the `theorem.trash` marker (authority unchanged). Residual
 (first-park cold scan) surfaced as a schema-free doc-store-hint follow-up (PLAN).
-B2 (Theorem adapter + X2 registry projection) and B3 (mounted slice) queued;
-X2 seam scout tracing the registry-projection mechanism.
+X2a (registry-owner projection) **LANDED** (Theorem commit; orchestrator re-ran
+`cargo test --lib` 30/30 + `--doc` 1/1): `BlockToolDescriptor`/`BlockRegistration`
++ `BlockSpec::descriptor()`/`BlockRegistry::registration()`, every field derived
+from the existing per-spec consumers, serde camelCase only, Cargo.toml untouched
+(no ts-rs). Composability test adds a synthetic `callout` extension with no
+per-type code and asserts every field + aggregate follows AND `build()` still
+refuses invalid extensions — TR-B09 readiness at component level (the full row
+needs X2b's route + B5's overlay + UI insert). `version` is a shape tag (digest
+deferred to X2b/B5); nested rule objects keep declaration spelling. The
+pre-existing stale `theorem-surface-registry` fixture test (13/9 vs roster 14/10)
+remains red — X2b's stored-contract migration, not weakened.
+B2 (Theorem adapter, encoding frozen STAGE-2-B2-ADAPTER.md) waits on X2b (route,
+after X1) + the B1-extension parked-subtree hook; B3 (mounted slice) follows B2;
+B5 (dynamic registration overlay) follows X2a/X2b.
 
 ## G3 — Synchronization (TR-S01–S10)
 
