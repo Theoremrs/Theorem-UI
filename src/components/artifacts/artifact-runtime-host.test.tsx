@@ -842,7 +842,7 @@ test('the focused workspace says what the runtime reports, over the scene (D4, S
       .getState()
       .report(id, { committed: '2', running: '1', failed: true }),
   )
-  await waitFor(() => said()?.textContent?.includes("Couldn't build"))
+  await waitFor(() => said()?.textContent.includes("Couldn't build"))
   expect(band()).not.toBeNull()
 })
 
