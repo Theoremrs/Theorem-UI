@@ -18,6 +18,13 @@ export interface MassState {
   position: Point
 }
 
+/**
+ * A coordinate as the model keeps it: never a signed zero. `-0` and `0` are one
+ * place, and JSON has one form for them, so the model does too — a drag that
+ * comes back to the origin and a key that nudges there agree exactly.
+ */
+export const place = (value: number): number => (value === 0 ? 0 : value)
+
 /** How far from the origin a mass may be placed, in metres, on either axis. */
 export const MASS_BOUNDS = 10
 
@@ -89,8 +96,8 @@ export const MASS_DEFINITION: ComponentDefinition<MassState> = {
   ports,
   dependencies: { definitions: [] },
   initial: (args) => {
-    const place = (args ?? { x: 0, y: 0 }) as Partial<Point>
-    return { position: { x: place.x ?? 0, y: place.y ?? 0 } }
+    const at = (args ?? { x: 0, y: 0 }) as Partial<Point>
+    return { position: { x: place(at.x ?? 0), y: place(at.y ?? 0) } }
   },
 }
 
@@ -132,6 +139,6 @@ export const massMove: SemanticOperation<Point> = {
   accepts: (input): input is { target: never; state: unknown; args: Point } =>
     typeof input === 'object' && input !== null && 'args' in input,
   run: (call) => ({
-    state: { position: { x: call.args.x, y: call.args.y } },
+    state: { position: { x: place(call.args.x), y: place(call.args.y) } },
   }),
 }

@@ -356,6 +356,11 @@ export class Construction {
     }
   }
 
+  /** An operation as discovery answers it, for an adapter that needs its effect. */
+  describe(name: string): SemanticOperationDescriptor | undefined {
+    return semanticDescriptor(this.operations, name)
+  }
+
   /** What the construction has changed, by kind (TR-03). */
   async revisions(): Promise<ConstructionRevisions> {
     return {
