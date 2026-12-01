@@ -704,6 +704,13 @@ export const STORIES: readonly StoryMeta[] = [
     viewport: { width: 1280, height: 900 },
   },
   {
+    id: 'reference-gradient-descent',
+    title:
+      'Reference construction: gradient descent, the loss landscape as the page',
+    lane: 'original',
+    viewport: { width: 1280, height: 900 },
+  },
+  {
     id: 'immersive-adapters',
     title:
       'Immersive artifact: one model, a Rapier world stepping it, drawn by three and by Phaser',
