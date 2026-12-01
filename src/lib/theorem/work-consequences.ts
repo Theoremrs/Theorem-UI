@@ -1,9 +1,8 @@
-// SOURCING: @tanstack/react-query over lib/theorem/passthrough and client.mutate; the wire types are the work tracker's (components/work/contract). The tracker's other settings belong to the work tracker, so this module reads the whole document and writes it back with only `consequences` changed.
+// SOURCING: @tanstack/react-query over the @theoremharness/sdk work.settings client and client.mutate; the wire types are the work tracker's (components/work/contract). The tracker's other settings belong to the work tracker, so this module reads the whole document and writes it back with only `consequences` changed.
 import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { SETTINGS_KEY } from '@/components/work/cache'
 import type { WorkConsequence, WorkSettings } from '@/components/work/contract'
-import { hasStatus, mutate } from './client'
-import { theoremJson } from './passthrough'
+import { hasStatus, mutate, theorem } from './client'
 
 export type { WorkSettings }
 export type ConsequenceId = WorkConsequence['id']
@@ -37,14 +36,12 @@ export const CONSEQUENCES: readonly {
   },
 ]
 
-const path = '/api/work/v1/settings'
-
 /** The tracker's own cache entry, so a switch flipped on either settings page shows on both. */
 export const workSettingsKey = SETTINGS_KEY
 
 export const workSettingsQuery = queryOptions({
   queryKey: workSettingsKey,
-  queryFn: () => theoremJson<WorkSettings>(path),
+  queryFn: () => theorem().work.settings.get(),
 })
 
 export const useWorkSettings = () => useQuery(workSettingsQuery)
@@ -76,12 +73,15 @@ export async function writeConsequence(
   enabled: boolean,
 ): Promise<WorkSettings> {
   const attempt = async () => {
-    const current = await theoremJson<WorkSettings>(path)
+    const current = await theorem().work.settings.get()
+    const { consequences, enabled: tracking, github } = withConsequence(current, id, enabled)
     return mutate((headers) =>
-      theoremJson<WorkSettings>(path, {
-        method: 'PUT',
-        headers: { ...headers, 'If-Match': current.revision },
-        body: withConsequence(current, id, enabled),
+      theorem().work.settings.replace({
+        ...headers,
+        'If-Match': current.revision,
+        consequences,
+        enabled: tracking,
+        github,
       }),
     )
   }

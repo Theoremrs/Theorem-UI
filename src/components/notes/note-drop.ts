@@ -1,4 +1,4 @@
-// SOURCING: @dnd-kit/core (closestCenter and pointerWithin find what is under a drag) and @dnd-kit/sortable (sortableKeyboardCoordinates steps a section with the arrow keys); what a drop then does to the sections and folders is this panel's own, and so is stepping a row with the arrow keys, since dnd-kit's keyboard steps move only items that are drop targets themselves (sortables), not a note or a folder row
+// SOURCING: @dnd-kit/core (closestCenter and pointerWithin find what is under a drag) and @dnd-kit/sortable (sortableKeyboardCoordinates steps a section with the arrow keys); the Markdown handler's splitFrontmatter and readProperties (a dropped .md file's frontmatter); what a drop then does to the sections and folders is this panel's own, and so is stepping a row with the arrow keys, since dnd-kit's keyboard steps move only items that are drop targets themselves (sortables), not a note or a folder row
 //
 // What dragging in the Notes panel lands on, and what the drop does. A section
 // is dragged by its heading to another's place. A row (a folder, a loose note,
@@ -12,6 +12,10 @@ import type {
   UniqueIdentifier,
 } from '@dnd-kit/core'
 import { sortableKeyboardCoordinates } from '@dnd-kit/sortable'
+import {
+  readProperties,
+  splitFrontmatter,
+} from '@/components/handlers/markdown/frontmatter'
 import { canNest } from '@/lib/theorem/note-folders'
 import type { NoteFolder, NoteFolders } from '@/lib/theorem/note-folders'
 import { AGENTS_ITEM, isSectionItem } from './note-sections'
@@ -189,4 +193,60 @@ export const stepKeys: KeyboardCoordinateGetter = (event, args) => {
   if (dy === undefined) return
   event.preventDefault()
   return { x: args.currentCoordinates.x, y: args.currentCoordinates.y + dy }
+}
+
+/** A dropped Markdown file, read: its text as the note, and what its frontmatter holds. */
+export type MarkdownFile = {
+  title: string
+  /** The note's Markdown. The frontmatter stays at its head, where the note's properties live. */
+  markdown: string
+  properties: Record<string, unknown>
+}
+
+/**
+ * A `.md` file as a note: the text is kept as written, so its frontmatter
+ * is the new note's properties. A note with no first heading gets one from
+ * the frontmatter `title` or the file's name, so it is listed by that.
+ */
+export function readMarkdownFile(name: string, text: string): MarkdownFile {
+  const { head, yaml, body } = splitFrontmatter(text)
+  const properties = readProperties(yaml) ?? {}
+  const heading = /^#{1,6}\s+(.+)$/m.exec(body)?.[1]?.trim()
+  const named =
+    typeof properties.title === 'string' ? properties.title.trim() : ''
+  const title = named || heading || name.replace(/\.(md|markdown)$/i, '')
+  const first = body.trimStart().split('\n', 1)[0] ?? ''
+  const markdown = /^#{1,6}\s/.test(first)
+    ? text
+    : `${head}# ${title}\n\n${body}`
+  return { title, markdown, properties }
+}
+
+const isMarkdownFile = (candidate: File) =>
+  /\.(md|markdown)$/i.test(candidate.name)
+
+/** The Markdown files in a drop. */
+export const markdownFilesOf = (transfer: DataTransfer | null) =>
+  [...(transfer?.files ?? [])].filter(isMarkdownFile)
+
+/** Whether a drag carries files, so the notes list can take it (its contents are not readable until the drop). */
+export const dragsFiles = (transfer: DataTransfer | null) =>
+  !!transfer && [...transfer.types].includes('Files')
+
+/**
+ * Makes one note from each dropped Markdown file, in the order dropped, and
+ * returns the notes made. `create` makes a note from Markdown (createNote).
+ */
+export async function importMarkdownFiles<T>(
+  files: readonly File[],
+  create: (markdown: string) => Promise<T>,
+) {
+  const notes: T[] = []
+  for (const dropped of files)
+    notes.push(
+      await create(
+        readMarkdownFile(dropped.name, await dropped.text()).markdown,
+      ),
+    )
+  return notes
 }

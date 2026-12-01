@@ -870,6 +870,7 @@ test('GitHub hosted connections appear once in the coordinated GitHub entry', as
     </>,
   )
   await waitFor(() => named('Repository tools: agent can use it'))
+  await waitFor(() => text().includes('Agent can use the repository connection'))
   expect(
     document.querySelectorAll(
       '[aria-label="Repository tools: agent can use it"]',

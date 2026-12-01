@@ -1,4 +1,4 @@
-// SOURCING: @theoremharness/sdk documents client (Theorem Documents v2: list, promote), theoremJson (the SDK passthrough, for retire and restore until the SDK is regenerated with them), @tanstack/react-query (the library's pages and its mutations)
+// SOURCING: @theoremharness/sdk documents client (Theorem Documents v2: list, retire, restore, promote), @tanstack/react-query (the library's pages and its mutations)
 //
 // Notes mode's library: every Theorem document the person can open, the ones
 // an agent encoded among them, and the Trash. One note's text and its saves
@@ -23,7 +23,6 @@ import {
 import type { SaveStatus } from './notes'
 import { needsEveryPage, sortNotes } from './note-order'
 import type { ListedNote, NoteOrder } from './note-order'
-import { theoremJson } from './passthrough'
 
 const SCHEMA = 'theorem-document/2'
 const PAGE_SIZE = 50
@@ -94,26 +93,19 @@ export const nextPageParams = (page: Theorem.DocumentPage) =>
 
 export type Lifecycle = 'retire' | 'restore'
 
-const LIFECYCLE_ROUTE = { retire: 'retirements', restore: 'restorations' }
-
 /** The request that moves a document to the Trash or back, at the revision the person saw. */
 export function lifecycleRequest(
-  action: Lifecycle,
   summary: Pick<Theorem.DocumentSummary, 'documentId' | 'revision'>,
   headers: MutationHeaders,
-) {
+): Theorem.RetireDocumentRequest & Theorem.RestoreDocumentRequest {
   return {
-    path: `/api/documents/v2/documents/${encodeURIComponent(summary.documentId)}/${LIFECYCLE_ROUTE[action]}`,
-    init: {
-      method: 'POST',
-      headers: { ...headers, 'If-Match': String(summary.revision.position) },
-      body: {
-        schema: SCHEMA,
-        idempotencyKey: headers['Idempotency-Key'],
-        documentId: summary.documentId,
-        expectedRevision: summary.revision,
-      },
-    },
+    ...headers,
+    'If-Match': String(summary.revision.position),
+    documentIdPath: summary.documentId,
+    schema: SCHEMA,
+    idempotencyKey: headers['Idempotency-Key'],
+    documentId: summary.documentId,
+    expectedRevision: summary.revision,
   }
 }
 
@@ -229,8 +221,10 @@ export function useNoteLifecycle() {
         schema: SCHEMA,
       })
       return mutate((headers) => {
-        const { path, init } = lifecycleRequest(action, summary, headers)
-        return theoremJson<Theorem.DocumentCommitReceipt>(path, init)
+        const request = lifecycleRequest(summary, headers)
+        return action === 'retire'
+          ? theorem().documents.retire(request)
+          : theorem().documents.restore(request)
       })
     },
     onSuccess: (_receipt, { documentId }) => {

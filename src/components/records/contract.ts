@@ -28,6 +28,8 @@ export type SchemaFieldType =
       kind: 'relation'
       target_object_type_id: string
       cardinality: Cardinality
+      /** The relation field on the target that mirrors this one: writing either side writes both. */
+      inverse?: string
     }
 
 export type FieldKind = SchemaFieldType['kind']
@@ -181,4 +183,5 @@ export type RecordRow = {
 export type RecordPage = { rows: RecordRow[]; cursor?: string }
 
 /** The register's record verbs (SR6), as the write mutation names them. */
-export type RecordVerb = 'create_one' | 'update_one' | 'delete_one'
+export type RecordVerb =
+  'create_one' | 'update_one' | 'delete_one' | 'find_many'

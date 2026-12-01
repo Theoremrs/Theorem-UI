@@ -10,6 +10,9 @@ import { TheoremRuntimeProvider } from '@/lib/theorem/runtime'
 import { ChatShell } from './chat-shell'
 import { CommandPalette } from './command-palette'
 import { useShellMode } from './modes'
+import { DailyHost } from '@/components/notes/daily/daily-host'
+import { UrlChoice } from '@/components/notes/media/url-choice'
+import { QueryPickerHost } from '@/components/notes/queries/query-block'
 import { useWorkbenchPlacement } from '@/components/workbench/use-workbench-placement'
 
 export default function SignedInChat({
@@ -39,6 +42,10 @@ export default function SignedInChat({
         {/* Mounted wherever the palette is, which opens it. */}
         <AgentProfileDialog />
         <OrganizationAgentsDialog />
+        <DailyHost />
+        {/* One of each for every editor: a pasted link's choice and the query picker. */}
+        <UrlChoice />
+        <QueryPickerHost />
         <PreferencesSync />
         <ArtifactLibraryPublication />
         <CapabilityRecordsPublication />

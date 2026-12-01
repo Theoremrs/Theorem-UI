@@ -18,6 +18,11 @@
 // GitHub. The accounts' passwords are in secrets.json under neonPasswords.
 // Generated secrets stay in E2E_DATA_DIR, in a file only this user can read.
 //
+// With E2E_TWO_WORKSPACES set, the second test person (OTHER_ACCOUNT in
+// config.mjs) is admitted too, with a workspace of their own, while models stay
+// real: for checking that one workspace's classes and records never reach the
+// other's.
+//
 // With E2E_CONTEXT_STANDIN set, for scripts/e2e/crm-context.mjs, no real model
 // is called at all: scripts/e2e/context-standin.mjs sits in OpenRouter's place,
 // keeps each request and answers from the saved records in it.
@@ -378,9 +383,10 @@ start('server', server, [], {
   RUSTY_RED_MCP_DEFAULT_TENANT: ACCOUNT,
   RUSTY_RED_PREWARM_TENANTS: ACCOUNT,
   RUSTY_RED_TENANT_ADMISSION: 'allowlist',
-  RUSTY_RED_TENANT_ALLOWLIST: process.env.E2E_CONTEXT_STANDIN
-    ? `${ACCOUNT},${OTHER_ACCOUNT}`
-    : ACCOUNT,
+  RUSTY_RED_TENANT_ALLOWLIST:
+    process.env.E2E_CONTEXT_STANDIN || process.env.E2E_TWO_WORKSPACES
+      ? `${ACCOUNT},${OTHER_ACCOUNT}`
+      : ACCOUNT,
   RUSTY_RED_SESSION_SIGNING_KEY_HEX: secret.sessionSigningKey,
   THEOREM_PUBLICATION_SIGNING_KEY_HEX: secret.publicationSigningKey,
   RUSTY_RED_OAUTH_ENABLED: 'true',

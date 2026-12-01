@@ -1,8 +1,9 @@
-// SOURCING: dockview-react via DockShell (desktop layout), the Life field under the desktop sheet (LifeSheet) seen through the side panel's frosted glass (styles.css glass-panel; under liquid glass, glass/liquid-glass curved on all four edges, a card lifted off the sheet after the AG-UI Dojo's floating sidebar the owner's review named), Base UI Drawer (the panel's card over a sheet too narrow to dock it, with the rail on a phone), Base UI useMediaQuery, the shell's ModeView (assistant-ui Thread in chat mode), AgentComposer (Base UI Popover), NotePanel (Milkdown Crepe), WorkspaceFilePanel, WorkspaceCommands (the folder dialogs and their shortcuts), the workbench docked full screen, beside or under the sheet (WorkbenchDock) and the SideTerminal's gallery, the Vault (React.lazy, so cosmos.gl loads only when it opens)
+// SOURCING: dockview-react via DockShell (desktop layout), the Life field under the desktop sheet (LifeSheet) seen through the side panel's frosted glass (styles.css glass-panel; under liquid glass, glass/liquid-glass curved on all four edges, a card lifted off the sheet after the AG-UI Dojo's floating sidebar the owner's review named), Base UI Drawer (the panel's card over a sheet too narrow to dock it, with the rail on a phone), Base UI useMediaQuery, the shell's ModeView (assistant-ui Thread in chat mode), AgentComposer (Base UI Popover), the shared context menu (context-actions, coss Menu), NotePanel (Milkdown Crepe), WorkspaceFilePanel, WorkspaceCommands (the folder dialogs and their shortcuts), the workbench docked full screen, beside or under the sheet (WorkbenchDock) and the SideTerminal's gallery, the Vault (React.lazy, so cosmos.gl loads only when it opens)
 import { useThreadDisplayTitle } from '@/lib/theorem/thread-title'
 import type { SplitviewApi, SplitviewReadyEvent } from 'dockview-react'
 import { useParams } from '@tanstack/react-router'
 import { AgentComposer } from '@/components/canvas/agent-composer'
+import { ContextActionsMenu } from '@/components/context-actions/context-menu'
 import { ContextPanel } from './sidebar'
 import { DockShell } from './dock'
 import { Drawer } from '@base-ui/react/drawer'
@@ -29,6 +30,7 @@ import { ThreadListPrimitive } from '@assistant-ui/react'
 import { TooltipIconButton } from '@/components/assistant-ui/elements/tooltip-icon-button'
 import { WorkspaceCommands } from '@/components/workspace/workspace-commands'
 import { cn } from '@/lib/utils'
+import { useWorkspaceRole } from '@/lib/workspace-role'
 import {
   Suspense,
   createContext,
@@ -193,8 +195,11 @@ const PANEL = 'panel'
  * card is a liquid pane curved on all four edges.
  */
 function GlassPanel() {
+  // Writing in Notes sets the navigation on the ground beside the page.
+  const writing = useWorkspaceRole((s) => s.role) === 'writing'
+  const grounded = useShellMode() === 'notes' && writing
   return (
-    <FloatingCard>
+    <FloatingCard grounded={grounded}>
       <ContextPanel />
     </FloatingCard>
   )
@@ -386,6 +391,7 @@ function SheetSplit({
 function DesktopShell(route: DockRoute) {
   const agentIdentity = useAgentIdentityControl()
   const mode = useShellMode()
+  const workspaceRole = useWorkspaceRole((s) => s.role)
   const {
     placement,
     requestedPlacement,
@@ -464,6 +470,9 @@ function DesktopShell(route: DockRoute) {
     <div
       data-appearance-part="shell"
       data-appearance-width-role="usable"
+      data-workspace-role={
+        mode === 'notes' && !full ? workspaceRole : undefined
+      }
       className={`appearance-shell flex h-full w-full ${FLOATING_CARD_VARS} [--sheet-h:calc(100dvh-2*var(--sheet-inset))] [--sheet-inset:3px]`}
     >
       <div className="appearance-docked-rail" data-appearance-width-role="rail">
@@ -582,6 +591,7 @@ export function ChatShell({
     <div className="flex h-dvh w-full overflow-hidden bg-rail text-ink">
       <DesktopShell projectId={projectId} threadId={threadId} />
       <AgentComposer projectId={projectId} />
+      <ContextActionsMenu />
       <WorkspaceCommands />
       <SideTerminal />
     </div>

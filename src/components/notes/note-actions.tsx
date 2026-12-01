@@ -1,7 +1,8 @@
 // SOURCING: Base UI Menu through coss ui (Move to, Trash and Restore, the way the project switcher picks one of several), ui/button, @tanstack/react-router (a promoted note opens at its own route), the note library's mutations (Theorem Documents v2: retire, restore, promote), the note folders (Theorem's document collections)
 import { Menu } from '@base-ui/react/menu'
 import { useNavigate } from '@tanstack/react-router'
-import { Folder } from 'lucide-react'
+import { Download, Folder, Trash2 } from 'lucide-react'
+import { useState } from 'react'
 import { Icon } from '@/components/icons'
 import {
   Menu as PaneMenu,
@@ -25,6 +26,12 @@ import {
   usePromoteNote,
 } from '@/lib/theorem/note-library'
 import type { Note } from '@/lib/theorem/notes'
+import {
+  DeleteForeverButton,
+  DeleteForeverDialog,
+} from '@/components/notes/history/confirm-removal'
+import { noteFilesPath } from '@/components/notes/io/export-actions'
+import { useMarkdownExport } from '@/lib/theorem/notes-index/io'
 
 const TOP_LEVEL = ''
 
@@ -47,17 +54,20 @@ export function NoteMenu({
   const lifecycle = useNoteLifecycle()
   const folders = useNoteFolders()
   const move = useMoveNote()
+  const [confirming, setConfirming] = useState(false)
+  const exporting = useMarkdownExport()
   const owned = noteEntry(note).source !== 'encoded'
   const action = note.retired ? 'restore' : 'retire'
   const filing = owned && !note.retired ? folders.data : undefined
   const current = filing?.folderOf.get(note.documentId) ?? TOP_LEVEL
-  const error = lifecycle.error ?? move.error
+  const error = lifecycle.error ?? move.error ?? exporting.error
   return (
     <>
       <PaneMenu>
         <MenuTrigger
+          data-tab-menu=""
           aria-label={`${note.title || 'Note'} options`}
-          className="flex size-6 shrink-0 items-center justify-center rounded-full text-ink-muted outline-none hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus data-popup-open:bg-hover data-popup-open:text-ink"
+          className="flex size-6 shrink-0 items-center justify-center rounded-full text-ink-muted outline-hidden hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus data-popup-open:bg-hover data-popup-open:text-ink"
         >
           <Icon.ChevronDown className="size-3.5" />
         </MenuTrigger>
@@ -110,6 +120,27 @@ export function NoteMenu({
               {note.retired ? 'Restore' : 'Move to Trash'}
             </MenuItem>
           )}
+          {owned && note.retired && (
+            <MenuItem onClick={() => setConfirming(true)}>
+              <Trash2 />
+              Delete forever
+            </MenuItem>
+          )}
+          {owned && !note.retired && (
+            <MenuItem
+              onClick={() =>
+                void noteFilesPath(note.documentId, note.title).then((path) =>
+                  exporting.mutate({
+                    scope: { paths: [path] },
+                    filename: `${note.title.trim() || 'note'}.zip`,
+                  }),
+                )
+              }
+            >
+              <Download />
+              Export as Markdown
+            </MenuItem>
+          )}
           {owned && <MenuSeparator />}
           <MenuItem onClick={onClose}>
             <Icon.Close />
@@ -117,6 +148,13 @@ export function NoteMenu({
           </MenuItem>
         </MenuPopup>
       </PaneMenu>
+      <DeleteForeverDialog
+        documentId={note.documentId}
+        title={noteEntry(note).title}
+        open={confirming}
+        onOpenChange={setConfirming}
+        onDeleted={onTrashed}
+      />
       {error && (
         <span role="alert" className="max-w-48 truncate text-xs text-error-ink">
           {describeError(error, 'document')}
@@ -167,6 +205,13 @@ export function NoteActions({ note }: { note: Note }) {
           </>
         )}
       </Button>
+      {note.retired && (
+        <DeleteForeverButton
+          documentId={note.documentId}
+          title={noteEntry(note).title}
+          onDeleted={() => void navigate({ to: '/notes' })}
+        />
+      )}
     </>
   )
 }

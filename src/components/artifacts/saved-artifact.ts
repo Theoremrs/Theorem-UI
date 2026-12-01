@@ -173,8 +173,13 @@ export function useDocumentArtifact(documentId: string): {
   const unreadable =
     snapshot?.unreadable &&
     `The saved ${snapshot.form} could not be read: ${snapshot.unreadable}`
+  // The one made for an earlier source stays while the next is made: its
+  // views read the head themselves, and an edit open in one is kept.
   return {
-    artifact: made && made.key === key ? made.artifact : undefined,
+    artifact:
+      made && (made.key === key || made.artifact.documentId === documentId)
+        ? made.artifact
+        : undefined,
     error: error ?? (unreadable || undefined),
   }
 }
