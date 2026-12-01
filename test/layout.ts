@@ -28,6 +28,66 @@ class ResizeObserver {
   disconnect() {}
 }
 
+/**
+ * The page's ResizeObserver as a test drives it: what each observer watches,
+ * and the way to say a watched element changed size. happy-dom lays nothing
+ * out, so nothing fires on its own — which is exactly the case code that must
+ * re-measure when something over it changes has to be tested for.
+ */
+export function observeSizes() {
+  /** One observer: what it watches, and how to speak for it. */
+  type Running = {
+    targets: Set<Element>
+    say: (target: Element) => void
+  }
+  const running: Array<Running> = []
+  const saved = globalThis.ResizeObserver
+  class Observed {
+    private readonly one: Running
+    constructor(callback: ResizeObserverCallback) {
+      this.one = {
+        targets: new Set<Element>(),
+        say: (target) =>
+          callback(
+            [{ target } as unknown as ResizeObserverEntry],
+            this as unknown as ResizeObserver,
+          ),
+      }
+      running.push(this.one)
+    }
+    observe(target: Element) {
+      const arrived = !this.one.targets.has(target)
+      this.one.targets.add(target)
+      // A browser tells an observer what it has just started watching; so does
+      // this, once the test lets the page run.
+      if (arrived)
+        setTimeout(() => {
+          if (this.one.targets.has(target)) this.one.say(target)
+        }, 0)
+    }
+    unobserve(target: Element) {
+      this.one.targets.delete(target)
+    }
+    disconnect() {
+      this.one.targets.clear()
+    }
+  }
+  Object.assign(globalThis, { ResizeObserver: Observed })
+  return {
+    /** Says that `target` changed size, to every observer watching it. */
+    fire(target: Element) {
+      for (const one of running) if (one.targets.has(target)) one.say(target)
+    },
+    /** Whether anything is watching `target` now. */
+    watching: (target: Element) =>
+      running.some((one) => one.targets.has(target)),
+    stop() {
+      Object.assign(globalThis, { ResizeObserver: saved })
+      running.length = 0
+    },
+  }
+}
+
 class DOMMatrixReadOnly {
   m22: number
   constructor(transform?: string) {
