@@ -228,8 +228,8 @@ describe('interface capability records', () => {
     // inside a frame; `@theorem/annotate` exports `KeepClear`, the component
     // that wraps it. Only annotate re-exports from the other, never the
     // reverse (ui/index.ts, annotate/index.ts).
-    expect(readFileSync('src/lib/blocks/ui/index.ts', 'utf8')).toContain(
-      'export { keepClear }',
+    expect(readFileSync('src/lib/blocks/ui/index.ts', 'utf8')).toMatch(
+      /export \{[^}]*\bkeepClear\b/,
     )
     expect(readFileSync('src/lib/blocks/annotate/index.ts', 'utf8')).toMatch(
       /export \{[^}]*\bKeepClear\b/,
