@@ -1035,14 +1035,27 @@ export function HostedArtifact({
       ? inlineViewId(artifact.partId)
       : `${surface}:${generated}`
   const entry = renderers.get(renderer)
-  const { artifactId, title, documentPosition } = artifact
+  const { artifactId, title, documentPosition, partId, revision, lifecycle } =
+    artifact
+  const patchSequence = artifact.patchSequence
+  // The part that carries an artifact builds it again, with the same values,
+  // every time the reply around it draws (`readArtifact`), and a streaming
+  // reply draws it on every token. What a runtime is told changes only when the
+  // revision its view shows does (AR-10): the part, its revision, its patches,
+  // whether it is still a draft, and where the document had it. So the view
+  // hands the store the artifact it has now, and tells it again when one of
+  // those changes — not on every draw of the same one.
+  const shown = useRef(artifact)
+  useLayoutEffect(() => {
+    shown.current = artifact
+  })
   useLayoutEffect(() => {
     useArtifactRuntimes.getState().attach({
       viewId,
       surface,
       artifactId,
       documentId,
-      artifact,
+      artifact: shown.current,
       renderer,
       title,
       shared: Boolean(entry?.shared),
@@ -1054,7 +1067,10 @@ export function HostedArtifact({
     surface,
     artifactId,
     documentId,
-    artifact,
+    partId,
+    revision,
+    patchSequence,
+    lifecycle,
     renderer,
     title,
     entry,

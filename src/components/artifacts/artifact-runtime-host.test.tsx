@@ -629,6 +629,44 @@ test('a runtime is told the revision its view attached, and follows the newest o
   expect(startups).toBe(1)
 })
 
+test('a view drawing the same artifact again leaves the store and the runtime alone (S5)', async () => {
+  const { rerender } = await render(
+    <Shell>
+      <View surface="inline" />
+    </Shell>,
+  )
+  const iframe = await waitFor(frame)
+  const id = iframe.closest<HTMLElement>('[data-slot="artifact-runtime"]')!
+    .dataset.runtimeId!
+  const record = useArtifactRuntimes.getState().runtimes[id]
+  const writes: Array<unknown> = []
+  const unsubscribe = useArtifactRuntimes.subscribe((state, before) => {
+    if (state.runtimes !== before.runtimes) writes.push(state.runtimes)
+  })
+  try {
+    // A streaming reply re-renders its parts, and a part builds its artifact
+    // again from the same values each time (`readArtifact`): the view is the
+    // same view of the same revision, so nothing here is news to the runtime.
+    await rerender(
+      <Shell>
+        <View surface="inline" />
+      </Shell>,
+    )
+    await rerender(
+      <Shell>
+        <View surface="inline" />
+      </Shell>,
+    )
+    expect(writes).toHaveLength(0)
+    // The runtime's record is the one it had: the renderer draws the revision
+    // it was given, not a copy of it per draw of the reply.
+    expect(useArtifactRuntimes.getState().runtimes[id]).toBe(record)
+    expect(ran.get(id)).toBe(record?.artifact)
+  } finally {
+    unsubscribe()
+  }
+})
+
 test('each surface a view is drawn on has one wire mode (D1)', () => {
   expect(
     (['inline', 'docked', 'expanded', 'cabinet'] as const).map(
