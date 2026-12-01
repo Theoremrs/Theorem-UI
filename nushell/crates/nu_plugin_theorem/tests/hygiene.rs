@@ -172,14 +172,18 @@ fn the_real_transport_prints_nothing_of_the_bearer_when_no_host_answers() {
     drop(closed);
     let transport = HttpTransport::new(context_at(&origin));
 
-    // What goes out on the wire is named as withheld, and the header list is names only.
+    // What goes out on the wire is named as withheld, and the header list is names only. Two
+    // headers, not three: no CSRF token, because the bearer is the whole admission here.
     let sends = transport.sends().join("\n");
     assert!(
         sends.contains("Authorization: Bearer <withheld>"),
         "{sends}"
     );
-    assert!(sends.contains("X-CSRF-Token: <withheld>"), "{sends}");
     assert!(sends.contains("Idempotency-Key: <per request>"), "{sends}");
+    assert!(
+        !sends.to_ascii_lowercase().contains("csrf"),
+        "a transport with no CSRF path must not claim one: {sends}"
+    );
     assert!(!sends.contains(SENTINEL), "{sends}");
     assert!(
         !format!("{transport:?}").contains(SENTINEL),
@@ -207,8 +211,9 @@ fn the_real_transport_prints_nothing_of_the_bearer_when_no_host_answers() {
         "a header value is quoted back: {lost}"
     );
 
-    // With no CSRF token nothing was sent, so nothing can have been applied: a refusal that names
-    // its own code, not an uncertain write, and still no bearer in its words.
+    // With no pre-flight in front of it, the operation request really leaves the process. A closed
+    // port never answers, so the write may or may not have been applied: `uncertain`, and the
+    // words that say so name no credential.
     let outcome = interpret(
         transport.operation("run.stop", &json!({"handle": "r1"}), "k1"),
         Effect::Write,
@@ -217,10 +222,13 @@ fn the_real_transport_prints_nothing_of_the_bearer_when_no_host_answers() {
     assert!(!words.contains(SENTINEL), "{words}");
     assert_eq!(
         outcome.word(),
-        "rejected",
-        "a request that never left is refused, not uncertain: {words}"
+        "uncertain",
+        "a write that left and lost its answer is uncertain, never a silent retry: {words}"
     );
-    assert!(words.contains("csrf_unavailable"), "{words}");
+    assert!(
+        !words.to_ascii_lowercase().contains("csrf"),
+        "no CSRF refusal exists on this route any more: {words}"
+    );
 }
 
 /// The headers one request arrived with, as the stub saw them.
@@ -232,8 +240,9 @@ struct Wire {
     idempotency: Option<String>,
 }
 
-/// A host that answers the bootstrap and the listing, then drops an operation without replying.
-/// It is a socket, not a Theorem host: it records what the transport put on the wire.
+/// A host that answers the listing and drops an operation without replying. It is a socket, not a
+/// Theorem host: it records what the transport put on the wire, including whether it asked for a
+/// bootstrap it should never ask for, and whether a CSRF header arrived when none should.
 fn stub() -> (String, Arc<Mutex<Vec<Wire>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
     let origin = format!("http://{}", listener.local_addr().expect("addr"));
@@ -267,19 +276,15 @@ fn stub() -> (String, Arc<Mutex<Vec<Wire>>>) {
             }
             let mut body = vec![0; length];
             let _ = reader.read_exact(&mut body);
-            // The bootstrap and the listing are answered; an operation is dropped without a
-            // reply, which is the only way to show a real transport calls a lost write `uncertain`.
-            let answer = if path.ends_with("bootstrap") {
-                Some(json!({"csrfToken": "csrf-1"}))
-            } else if path.ends_with("capabilities") {
-                Some(json!({
+            // The listing is answered; an operation is dropped without a reply, which is the only
+            // way to show a real transport calls a lost write `uncertain`.
+            let answer = path.ends_with("capabilities").then(|| {
+                json!({
                     "schema": "theorem-workspace-capabilities/1", "workspace_id": "w1",
                     "version": "stub", "epoch": "3", "cursor": "c1", "granted_by": "stub",
                     "operations": []
-                }))
-            } else {
-                None
-            };
+                })
+            });
             log.lock().expect("lock").push(Wire {
                 path,
                 authorization,
@@ -299,6 +304,48 @@ fn stub() -> (String, Arc<Mutex<Vec<Wire>>>) {
         }
     });
     (origin, seen)
+}
+
+/// The bearer is the whole admission, so an operation is the first and only request one call makes.
+/// There is no bootstrap pre-flight in front of it: the route it would have asked for is never
+/// requested at all, and no CSRF header arrives on the request that does.
+#[test]
+fn an_operation_is_sent_directly_with_no_bootstrap_pre_flight() {
+    let (origin, seen) = stub();
+    let transport = HttpTransport::new(context_at(&origin));
+
+    let outcome = interpret(
+        transport.operation("run.stop", &json!({"handle": "r1"}), "k1"),
+        Effect::Write,
+    );
+    let requests = seen.lock().expect("lock").clone();
+    assert_eq!(
+        requests.len(),
+        1,
+        "exactly one request reached the host, so nothing pre-sided it: {requests:?}"
+    );
+    let wire = requests.first().expect("one request");
+    assert!(
+        wire.path.ends_with("/operations/run.stop"),
+        "and it is the operation itself: {}",
+        wire.path
+    );
+    assert!(
+        !requests.iter().any(|r| r.path.contains("bootstrap")),
+        "the transport never asked for a bootstrap: {requests:?}"
+    );
+    assert_eq!(
+        wire.authorization.as_deref(),
+        Some(&format!("Bearer {SENTINEL}")[..]),
+        "the admitted bearer alone is the admission"
+    );
+    assert_eq!(
+        wire.csrf, None,
+        "no CSRF header: this caller is not a browser attaching cookie credentials"
+    );
+    assert_eq!(wire.idempotency.as_deref(), Some("k1"));
+    // The stub dropped the answer, so the write may or may not have been applied.
+    assert_eq!(outcome.word(), "uncertain", "{outcome:?}");
 }
 
 #[test]
@@ -347,9 +394,8 @@ fn the_bearer_reaches_the_wire_and_the_dropped_write_is_uncertain() {
         "an operation carries the same admitted bearer"
     );
     assert_eq!(
-        wire.csrf.as_deref(),
-        Some("csrf-1"),
-        "and the host's CSRF token"
+        wire.csrf, None,
+        "and no CSRF token: the bearer is the admission for this transport"
     );
     assert_eq!(
         wire.idempotency.as_deref(),
