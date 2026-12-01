@@ -245,6 +245,18 @@ safe-area insets on a notched device.
    pointer/keyboard/agent + same result-ref; one drag=one undo; interruption cleanup;
    save→reopen+migration vs fake backend — real-backend caveat noted).
    Dispatching WP2-package (envelope) + WP4-backend (Rust effect + discover repair).
+10. WP2-package COMPLETE (5 commits ..6f117620): theorem.artifact-package/1 envelope
+   wrapping existing records (DR-01), fflate@0.8.3 confined to zip.ts (NOT in SDK
+   export), pure ordered import validation before any authored code, openPackage the
+   one codec-run place (whole-open refusal, bytes untouched), non-destructive migration,
+   capability verified both directions, independent runner skeleton (CLI on dir+zip).
+   PARENT DEEP REVIEW (verified read.ts/open.ts source): PASS — no second store/codec/
+   dispatcher; seams clean (PACKAGE_PATHS+KNOWN_FILES+validator / PackageMigration /
+   transports isolated / identifyPackage). Independent receipts: 52 package/0 fail,
+   197 sdk+runtime/0 fail, typecheck clean, fflate confined, index clean. 15 measured-red
+   mutations. Caught WP3 tombstone/definitions cross-worker drop and carried them.
+   Honest gaps: fake-backend export, no signing, PACKAGE_MIGRATIONS empty (/1 first),
+   runner skeleton. Ledger AC-17 ✅, AC-18/AC-01 🟡. WP3 + WP4-backend still running.
 8. WP1 COMPLETE (4 commits 7fde07b3..3ec5f4a7). (a) WP8's carried design committed as
    the base: one composer element re-parented between the footer slot and a fixed host
    above the z-30 stage, scene `inset-0`. (b) Geometry re-measured once a frame

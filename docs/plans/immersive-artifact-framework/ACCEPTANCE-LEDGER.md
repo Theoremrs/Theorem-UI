@@ -8,7 +8,7 @@ Status key: ✅ passed (receipt) · 🟡 partial (receipt + gap) · ⬜ unverifi
 
 | AC | Requirement | Status | Receipt / gap |
 |---|---|---|---|
-| AC-01 | TR-01 first-class artifact (source/build/run/observation refs, package identity, agent discovery) | 🟡 | runtime refs exist (artifact-runtime/types.ts); package identity WP2-package in flight |
+| AC-01 | TR-01 first-class artifact (source/build/run/observation refs, package identity, agent discovery) | 🟡 | runtime refs exist; package identity landed (WP2-package manifest.artifact/source); agent discovery effect WP4-backend in flight |
 | AC-02 | TR-02 equivalent actions (pointer/keyboard/agent same semantic result; refusal same) | 🟡 | sdk mass test: same {x:1,y:0}+result-ref across entries; out-of-range refused identically. Real-browser pending |
 | AC-03 | TR-03 identity survives views/revisions; undo≠seek | 🟡 | sdk ObjectRef durable; undo=new revision; intervention not undoable. View-move test pending |
 | AC-04 | TR-04 reuse/fork/extract (definition vs instance; dependency closure) | ⬜ | WP3 construction ops in flight |
@@ -24,8 +24,8 @@ Status key: ✅ passed (receipt) · 🟡 partial (receipt + gap) · ⬜ unverifi
 | AC-14 | TR-14 composition (cross-artifact; schedule/trigger; zero-delay cycle refusal) | ⬜ | WP5 pending |
 | AC-15 | TR-15 state codecs + migrations (versioned, non-destructive, refuse keeps value) | 🟡 | sdk codec tests (migrate v1→v2; refuse keeps chunks byte-identical) |
 | AC-16 | TR-16 durable ack + reopen outside page | 🟡 | sdk save→reopen vs FAKE backend (honest caveat); real-backend pending |
-| AC-17 | TR-17 portable package (theorem.artifact-package/1; round-trip; safe import) | ⬜ | WP2-package in flight |
-| AC-18 | TR-18 independent continuation (network-disabled local model+interaction) | ⬜ | WP5 runner pending |
+| AC-17 | TR-17 portable package (theorem.artifact-package/1; round-trip; safe import) | ✅ | WP2-package: 52 tests/0 fail (15 measured-red); round-trip byte-identical incl x-/tombstones; pure ordered validation before authored code; non-destructive migration; capability verified both ways; fflate confined to zip.ts, not in SDK export. Parent verified read.ts/open.ts + receipts. Caveat: export vs fake backend (AC-16) |
+| AC-18 | TR-18 independent continuation (network-disabled local model+interaction) | 🟡 | runner skeleton inspects/refuses/opens with caller module (CLI proven on dir+zip); --offline refuses non-self-contained. Drawing/editing/re-export + full network-disabled reference WP5 |
 | AC-19 | TR-19 notebooks lifecycle (Observable/marimo stage output; controls dispose) | 🟡 | presentation WP4 hosted notebooks; framework lifecycle WP5 |
 | AC-20 | TR-20 reference constructions (gradient descent / pendulum / trust toy) | ⬜ | WP4/WP5 pending |
 | AC-21 | TR-21 inspector-hidden construction (build pendulum via conversation+controls+direct) | ⬜ | WP3 journey pending |
