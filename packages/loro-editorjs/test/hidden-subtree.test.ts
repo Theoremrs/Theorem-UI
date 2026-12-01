@@ -384,13 +384,16 @@ describe('hidden subtree hook', () => {
     session.addBlock({ id: 'a', parent: null, kind: 'paragraph', text: 'a' })
     session.addBlock({ id: 'k', parent: 'a', kind: 'paragraph', text: 'k' })
     session.addBlock({ id: 'b', parent: null, kind: 'paragraph', text: 'b' })
-    // Deleting `a` removes its node; the pre-existing index leaves the child
-    // record behind, which is what a stale restore reaches for.
+    // Removing `a` takes its subtree out of the visible model with it, so the
+    // child's record is gone rather than waiting for a stale restore.
     session.joinBlock({ block: 'a', into: 'b' })
+    expect(() => session.restoreBlock({ block: 'k' })).toThrow(SessionRefusal)
 
     // Resolving the parking root creates it, then the restore refuses: the
     // created root must not surface in the visible model.
-    expect(() => session.restoreBlock({ block: 'k' })).toThrow(SessionRefusal)
+    expect(() =>
+      session.restoreBlock({ block: 'b', parent: 'missing' }),
+    ).toThrow(SessionRefusal)
     expect(session.rootIds()).toEqual(['b'])
     expect(() => session.snapshot()).not.toThrow()
     expect(session.snapshot().blocks.map((block) => block.id)).toEqual(['b'])

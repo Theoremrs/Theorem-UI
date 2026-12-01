@@ -83,9 +83,14 @@ session.insertText({ block: 'intro', at: offset(5, 'utf16'), text: '!' })
    `editor.render()` and `editor.blocks.render()` and assert zero calls during
    typing, split, paste, move, remote import and undo.
 3. **Stable identity.** Durable ids come from the adapter (never array index,
-   block text or a random per-mount value). Editor.js block ids are derived
-   (`ejs-<durableId>`), so the mapping is reversible and survives reopen, move
-   and kind change.
+   block text or a random per-mount value), and every read, refusal and
+   projection patch addresses a block by that id. A node the adapter cannot name
+   yet is reported as its `TreeID` only until the adapter can: identity that
+   arrives late (a redo re-creating a node before its attribute map is projected,
+   a peer assigning identity in a later update) replaces that provisional answer
+   instead of being cached away, and one node never holds two records. Editor.js
+   block ids are derived (`ejs-<durableId>`), so the mapping is reversible and
+   survives reopen, move and kind change.
 4. **Explicit coordinate spaces.** Operation offsets declare `utf16`, `scalar`
    or `utf8` and are converted once with Loro's own `convertPos`; offsets that
    would split a code point are refused instead of throwing from WASM.
@@ -116,7 +121,7 @@ review opinion.
 
 ```sh
 bun install              # package-local lockfile (the repo root is not a workspace)
-bun test                 # 62 component tests (DOM via happy-dom)
+bun test                 # 67 component tests (DOM via happy-dom)
 tsc --noEmit             # strict typecheck of src + tests
 node scripts/check-dependency-boundary.mjs
 node scripts/prepare-example.mjs   # pack + install the independent consumer
@@ -125,6 +130,13 @@ bun run --cwd examples/independent-consumer start
 
 ## Decisions, seams and limits
 
+- **A removed node takes its subtree with it.** The tree diff reports only the
+  root of a removed subtree, so the projection drops the descendants from the
+  index and emits one `block-removed` per visible descendant, ancestors first —
+  the same rule that excludes a hidden subtree. Dropping records is the
+  projection's job alone: an apply path may add or update index records so later
+  operations in the same transaction see a true index, but it never removes one,
+  which is why a removal can always be reported by durable id.
 - **Hidden subtrees are an optional schema hook, not a binding feature.** A schema
   that keeps deleted blocks, rather than removing them, parks them under a marker
   root inside the same `LoroTree`. `SchemaAdapter.isHidden?(doc, tree)` lets such

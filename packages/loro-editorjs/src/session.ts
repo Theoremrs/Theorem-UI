@@ -186,6 +186,8 @@ export class LoroEditorSession {
 
   private readonly index = new Map<BlockId, BlockRecord>()
   private readonly treeIndex = new Map<TreeID, BlockId>()
+  /** Nodes whose durable identity the adapter could not report yet. */
+  private readonly unresolved = new Set<TreeID>()
   /** Hidden direct children per parent, so translation costs nothing without them. */
   private readonly hiddenChildren = new Map<BlockId | null, number>()
   private readonly listeners = new Set<(batch: ProjectionBatch) => void>()
@@ -569,6 +571,7 @@ export class LoroEditorSession {
     this.undoManager?.free()
     this.index.clear()
     this.treeIndex.clear()
+    this.unresolved.clear()
     this.hiddenChildren.clear()
     this.trashTree = null
     this.collector = null
@@ -642,21 +645,59 @@ export class LoroEditorSession {
 
   private idForTree(tree: TreeID): BlockId {
     const known = this.treeIndex.get(tree)
-    if (known !== undefined) return known
+    if (known !== undefined && !this.unresolved.has(tree)) return known
     const adapterId = this.adapter.durableIdOfTreeId(this.doc, tree)
     if (adapterId === null) {
-      this.metrics.unidentifiedNodes += 1
+      // Reported as its TreeID for now, never as a final answer: identity can
+      // arrive after the node was indexed (a redo re-creates a node before its
+      // attribute map is projected, a schema writes identity after creating
+      // the node), so the next read asks again.
+      if (!this.unresolved.has(tree)) {
+        this.unresolved.add(tree)
+        this.metrics.unidentifiedNodes += 1
+      }
       this.treeIndex.set(tree, tree)
       return tree
     }
+    const provisional = this.unresolved.delete(tree)
     this.treeIndex.set(tree, adapterId)
+    // Identity the adapter reported late: the node already has a record under
+    // its TreeID, and one node never holds two records.
+    if (provisional) this.rekey(tree)
     return adapterId
+  }
+
+  /**
+   * Move a node's record from its provisional TreeID key to the durable id the
+   * adapter just reported, re-deriving its descendants' parent links (they point
+   * at the key that moved). Identity is already resolved here, so re-indexing
+   * cannot re-enter this.
+   */
+  private rekey(tree: TreeID): void {
+    const node = this.adapter.tree(this.doc).getNodeByID(tree)
+    const stale = this.index.get(tree)
+    if (node === undefined || stale === undefined) return
+    if (stale.hidden) this.countHidden(stale.parent, -1)
+    this.index.delete(tree)
+    const parentNode = node.parent()
+    const record = this.indexNode(
+      node,
+      parentNode === undefined ? null : this.idForTree(parentNode.id),
+    )
+    const walk = (current: LoroTreeNode, parent: BlockId) => {
+      for (const child of current.children() ?? []) {
+        if (child.isDeleted()) continue
+        walk(child, this.indexNode(child, parent).id)
+      }
+    }
+    walk(node, record.id)
   }
 
   private rebuildIndex(): void {
     this.metrics.indexScans += 1
     this.index.clear()
     this.treeIndex.clear()
+    this.unresolved.clear()
     this.hiddenChildren.clear()
     const walk = (parent: BlockId | null, nodes: readonly LoroTreeNode[]) => {
       for (const node of nodes) {
@@ -938,17 +979,70 @@ export class LoroEditorSession {
   ): void {
     const id = this.treeIndex.get(item.target) ?? item.target
     const record = this.index.get(id)
-    if (record?.hidden === true) this.countHidden(record.parent, -1)
-    this.index.delete(id)
-    this.treeIndex.delete(item.target)
-    if (record?.hidden === true) return
-    affected.add(id)
-    patches.push({
-      type: 'block-removed',
-      block: id,
-      parent: record?.parent ?? null,
-      index: this.visibleIndexAt(record?.parent ?? null, item.oldIndex),
+    const parent = record?.parent ?? null
+    // Read the position before the record goes: indices describe the state a
+    // change departs from.
+    const index = this.visibleIndexAt(parent, item.oldIndex)
+    this.forget(item.target, id)
+    if (record !== undefined && !record.hidden) {
+      affected.add(id)
+      patches.push({ type: 'block-removed', block: id, parent, index })
+    }
+    this.projectSubtreeRemoval(item.target, patches, affected)
+  }
+
+  /**
+   * Drop the descendants of a removed node from the index.
+   *
+   * The tree diff reports only the root of a removed subtree, but every
+   * descendant leaves the visible model with it — the same rule that excludes a
+   * hidden subtree, applied to deletion. A deleted node still reports its
+   * children and their container positions, so this walks the removed subtree
+   * instead of scanning the index. Removals are projected ancestors first, so a
+   * view that tracks the outline drops a child before the parent that held it.
+   */
+  private projectSubtreeRemoval(
+    tree: TreeID,
+    patches: ProjectionPatch[],
+    affected: Set<BlockId>,
+  ): void {
+    const node = this.adapter.tree(this.doc).getNodeByID(tree)
+    if (node === undefined) return
+    const removed = (node.children() ?? []).map((child) => {
+      const id = this.treeIndex.get(child.id) ?? child.id
+      return { child, id, record: this.index.get(id) }
     })
+    // Read every position before dropping anything at this level: a hidden
+    // sibling that went first would stop counting as hidden for the next one.
+    const indexes = removed.map(({ child, record }) =>
+      record === undefined
+        ? 0
+        : this.visibleIndexAt(record.parent, child.index() ?? 0),
+    )
+    removed.forEach(({ child, id, record }, position) => {
+      this.forget(child.id, id)
+      if (record === undefined || record.hidden) return
+      affected.add(id)
+      patches.push({
+        type: 'block-removed',
+        block: id,
+        parent: record.parent,
+        index: indexes[position] ?? 0,
+      })
+    })
+    for (const { child } of removed)
+      this.projectSubtreeRemoval(child.id, patches, affected)
+  }
+
+  /** Drop a node's record and identity mapping, keeping visibility counts true. */
+  private forget(tree: TreeID, id: BlockId): void {
+    const record = this.index.get(id)
+    if (record !== undefined) {
+      if (record.hidden) this.countHidden(record.parent, -1)
+      this.index.delete(id)
+    }
+    this.treeIndex.delete(tree)
+    this.unresolved.delete(tree)
   }
 
   private projectMove(
@@ -1255,9 +1349,12 @@ export class LoroEditorSession {
       combined.push({ insert: op.separator })
     combined.push(...sourceText.toDelta())
     targetText.applyDelta(combined)
+    // Removing the node is the operation; dropping its record is the tree-diff
+    // projection's job (see `projectDelete`): only the projection sees the
+    // removal, and only it knows the durable id and position to report. An apply
+    // path may add or update index records so later operations in the same
+    // transaction see a true index, but it never removes one.
     this.adapter.tree(this.doc).delete(source.tree)
-    this.index.delete(source.id)
-    this.treeIndex.delete(source.tree)
   }
 
   private applyMark(op: MarkOp, affected: Set<BlockId>): void {
@@ -1450,9 +1547,9 @@ export class LoroEditorSession {
     const { record, node } = this.requireNode(op.block)
     const trash = this.trashRoot()
     if (trash === null) {
+      // Removal without a parking root; the projection drops the record, exactly
+      // as it does for a join.
       this.adapter.tree(this.doc).delete(node.id)
-      this.index.delete(record.id)
-      this.treeIndex.delete(record.tree)
       return
     }
     if (trash.block === record.id)

@@ -204,6 +204,101 @@ describe('LoroEditorSession', () => {
     expect(session.parentOf('root')).toBe(null)
   })
 
+  test('a join reports the removed block by durable id', () => {
+    const { session } = makeSession()
+    session.addBlock({
+      id: 'a',
+      parent: null,
+      kind: 'paragraph',
+      text: 'hello',
+    })
+    session.addBlock({
+      id: 'b',
+      parent: null,
+      kind: 'paragraph',
+      text: ' world',
+    })
+
+    const result = session.joinBlock({ block: 'b', into: 'a' })
+    const removed = result.patches.filter(
+      (patch) => patch.type === 'block-removed',
+    )
+    expect(removed).toEqual([
+      { type: 'block-removed', block: 'b', parent: null, index: 1 },
+    ])
+    expect(session.blockIds()).toEqual(['a'])
+    expect(session.blockText('a')).toBe('hello world')
+  })
+
+  test('removing a subtree removes its descendants from the visible model', () => {
+    const { session } = makeSession()
+    session.addBlock({
+      id: 'root',
+      parent: null,
+      kind: 'paragraph',
+      text: 'root',
+    })
+    session.addBlock({
+      id: 'kid',
+      parent: 'root',
+      kind: 'paragraph',
+      text: 'kid',
+    })
+    session.addBlock({
+      id: 'grand',
+      parent: 'kid',
+      kind: 'paragraph',
+      text: 'grand',
+    })
+    session.addBlock({
+      id: 'other',
+      parent: null,
+      kind: 'paragraph',
+      text: 'other',
+    })
+
+    const removed = session
+      .transact([{ type: 'block-trash', block: 'root' }])
+      .patches.flatMap((patch) =>
+        patch.type === 'block-removed'
+          ? [{ block: patch.block, parent: patch.parent, index: patch.index }]
+          : [],
+      )
+
+    // A removal takes the whole subtree with it — ancestors first, each block
+    // addressed by durable id at the position it leaves.
+    expect(removed).toEqual([
+      { block: 'root', parent: null, index: 0 },
+      { block: 'kid', parent: 'root', index: 0 },
+      { block: 'grand', parent: 'kid', index: 0 },
+    ])
+    expect(session.blockIds()).toEqual(['other'])
+    expect(session.hasBlock('kid')).toBe(false)
+    expect(session.hasBlock('grand')).toBe(false)
+    expect(() => session.blockText('kid')).toThrow(SessionRefusal)
+    expect(session.snapshot().blocks.map((block) => block.id)).toEqual([
+      'other',
+    ])
+
+    // Undo re-creates every node of the subtree, so nothing was dropped for
+    // good on the way out.
+    expect(session.undo()).toBe(true)
+    expect(session.rootIds()).toEqual(['root', 'other'])
+    expect(session.blockIds().sort()).toEqual(['grand', 'kid', 'other', 'root'])
+    expect(session.blockText('grand')).toBe('grand')
+  })
+
+  test('removing a block without a parking root reports its durable id', () => {
+    const { session } = makeSession()
+    session.addBlock({ id: 'a', parent: null, kind: 'paragraph', text: 'a' })
+
+    const result = session.transact([{ type: 'block-trash', block: 'a' }])
+    expect(result.patches).toEqual([
+      { type: 'block-removed', block: 'a', parent: null, index: 0 },
+    ])
+    expect(session.blockIds()).toEqual([])
+  })
+
   test('places and removes typed references without touching block text', () => {
     const { session } = makeSession()
     session.addBlock({
@@ -322,6 +417,35 @@ describe('LoroEditorSession', () => {
     expect(reopenedSession.parentOf('b')).toBe('a')
   })
 
+  test('a durable id the adapter reports late replaces the provisional TreeID', () => {
+    const { session, doc } = makeSession()
+    // A writer outside the session creates the node before it can name it, then
+    // assigns identity in a second commit — the shape a sync owner sees when a
+    // peer writes a node and its attribute map in separate updates.
+    const other = new LoroDoc()
+    other.setPeerId('2')
+    other.import(doc.export({ mode: 'snapshot' }))
+    const created = other.oplogVersion()
+    const node = other.getTree('blocks').createNode()
+    other.commit()
+    session.importRemote(other.export({ mode: 'update', from: created }))
+
+    // Nothing can name it yet, so the visible model reports its TreeID.
+    expect(session.blockIds()).toEqual([node.id])
+
+    const unnamed = other.oplogVersion()
+    other.getMap(`attrs:${node.id}`).set('id', 'late')
+    other.getMap(`attrs:${node.id}`).set('kind', 'paragraph')
+    other.commit()
+    session.importRemote(other.export({ mode: 'update', from: unnamed }))
+
+    // One node, one record: the id the adapter reports is the key, and the
+    // provisional TreeID is gone rather than lingering beside it.
+    expect(session.blockIds()).toEqual(['late'])
+    expect(session.hasBlock(node.id)).toBe(false)
+    expect(session.blockKind('late')).toBe('paragraph')
+  })
+
   test('undo excludes remote work and keeps the peer for its lifetime', () => {
     const { session, doc } = makeSession({ peer: '1' })
     session.addBlock({ id: 'a', parent: null, kind: 'paragraph', text: 'base' })
@@ -350,6 +474,34 @@ describe('LoroEditorSession', () => {
     expect(session.blockText('a')).toBe('REMOTE base')
     expect(session.redo()).toBe(true)
     expect(session.blockText('a')).toBe('REMOTE base local')
+  })
+
+  test('redo of an add restores durable identity, not the tree id', () => {
+    const { session } = makeSession()
+    session.addBlock({
+      id: 'a',
+      parent: null,
+      kind: 'paragraph',
+      text: 'hello',
+    })
+    const inserted: BlockId[] = []
+    session.subscribe((batch) => {
+      for (const patch of batch.patches)
+        if (patch.type === 'block-inserted') inserted.push(patch.block.id)
+    })
+
+    expect(session.undo()).toBe(true)
+    expect(session.blockIds()).toEqual([])
+
+    // Redo re-creates the node; its durable identity comes back with it, so no
+    // read may fall back to the TreeID the node was re-created under.
+    expect(session.redo()).toBe(true)
+    expect(inserted).toEqual(['a'])
+    expect(session.blockIds()).toEqual(['a'])
+    expect(session.hasBlock('a')).toBe(true)
+    expect(session.blockText('a')).toBe('hello')
+    expect(session.parentOf('a')).toBe(null)
+    expect(session.snapshot().blocks.map((block) => block.id)).toEqual(['a'])
   })
 
   test('exports incremental update bytes for a sync owner', () => {
