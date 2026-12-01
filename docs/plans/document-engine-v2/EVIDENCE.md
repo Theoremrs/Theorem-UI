@@ -152,6 +152,38 @@ base `fb63ecbd` + those changes; they are not a G1 exit claim._
   must replace the `text-style.ts` mark mirror and `canonical-outline.ts`
   reader, not grow a second authority beside them.
 
+### Superseded-worker claim assessment (orchestrator, 2026-11-30)
+
+The superseded qwen-override UI worker (not merged, per owner decision A) reported
+a claimed loro 1.18+ regression: one-at-a-time import of divergent updates throws
+`Decode error … Sequence op position is out of range: StyleStart(… start: 20, end: 20, key: "bold")`,
+size-thresholded (~52+ marked blocks), with re-export after merge also throwing.
+A demonstrated bug blocks regardless of source (REV-004), so the orchestrator
+attempted reproduction at 1.19.1 in the integration worktree:
+
+| Matrix | Conditions | Result |
+|---|---|---|
+| 1 | 40/60/100 marked blocks (bold+italic), divergent text inserts same-block and different-blocks, `import` one-at-a-time vs `importBatch`, snapshot+update re-export | **all ok** — no throw |
+| 2 | 60 blocks, divergent mark/unmark/insert on the same block from one base (3 peers), one-at-a-time + batch + re-export; 120 sequential single-import marked edits with unmarks | **all ok** — no throw |
+
+**Disposition: claim NOT reproduced** under conditions covering its description.
+The claimant's exact harness was not merged, so its precise sequencing is unavailable;
+the error signature is also consistent with a wrong-base/missing-dependency update
+(a harness artifact), which 1.19 correctly refuses. The claim is recorded, not
+dismissed: **the C unit's cross-runtime conformance MUST include a divergent-mark
+stress case** (concurrent mark/unmark over overlapping ranges, ≥60 marked blocks,
+one-at-a-time import through the real consumer paths `state.ts`/`apps.ts`/`state-document.ts`,
+plus re-export) to settle it against the retained corpus. If C reproduces it, G1
+blocks and the finding goes upstream with the minimal repro.
+
+**One claim verified exactly:** the bundler wasm grew to **4,202,950 bytes**
+(`node_modules/loro-crdt/bundler/loro_wasm_bg.wasm`, measured — matches the
+claimant's figure to the byte; claimed 1.16.4 baseline 3,398,779, +24%). This is a
+real cold-start/size-budget concern (Cloudflare budget reasoning at
+`vite.config.ts:59-66`). C unit measures cold start (module load + first transaction)
+and confirms the 1.16.4 size from its tarball; TR-L06 records it as a regression
+with analysis, and any deploy-path size budget check belongs to Stage 5/6.
+
 ## G2 — Binding (TR-B01–B12)
 
 _Not started._
