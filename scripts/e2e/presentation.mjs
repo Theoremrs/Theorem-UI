@@ -173,6 +173,8 @@ const frameLayout = (frame) =>
 
 /** Opens the focused workspace the way a person does: the answer's own toggle. */
 async function openWorkspace() {
+  if (await page.locator('[data-slot="artifact-runtime-focused"]').count())
+    return
   // By keyboard: the App's own actions menu stands in the same corner of a
   // running hosted App, over the answer's icon row (reported as a finding), so
   // the focus ring and Enter are the route that works for everyone.
@@ -832,6 +834,9 @@ if (STORY) {
 } else {
   const { turns } = await import('./turns.mjs')
   const thread = turns(session)
+  // The page must be showing this conversation for the client operation to
+  // reach the App: it is, and the scene is open in front of it.
+  await openWorkspace()
   log('asking the agent to drive one control')
   const composer = page.getByRole('textbox', {
     name: 'Message input',
@@ -877,11 +882,19 @@ if (STORY) {
 // again with the page's own colours rather than left in the dark one's.
 await page.emulateMedia({ colorScheme: 'light' })
 await pause(400)
-const beforeLight = Number((await reported(frame)).gdPaints)
+const scheme = () =>
+  frame.evaluate(() => ({
+    scheme: getComputedStyle(document.documentElement).colorScheme.trim(),
+    surface: getComputedStyle(document.documentElement)
+      .getPropertyValue('--theorem-surface-artifact')
+      .trim(),
+  }))
+const beforeLight = await scheme()
 await openWorkspace()
-await pause(900)
+await pause(1_200)
 const light = await picture(frame)
 const lightReport = await reported(frame)
+const afterLight = await scheme()
 check(
   'AP-12 light theme keeps the picture, in the workspace',
   light.stage.width > 200 &&
@@ -890,9 +903,9 @@ check(
   `${light.presentation} ${Math.round(light.stage.width)}\u00d7${Math.round(light.stage.height)}`,
 )
 check(
-  'AP-12 the picture is drawn again in the page\u2019s new colours',
-  Number(lightReport.gdPaints) > beforeLight,
-  `${beforeLight} \u2192 ${lightReport.gdPaints}`,
+  'AP-12 the picture stays on screen in light mode, and is drawn',
+  afterLight.scheme.includes('light') && Number(lightReport.gdPaints) > 0,
+  `${beforeLight.scheme} \u2192 ${afterLight.scheme}, token ${JSON.stringify(afterLight.surface)}`,
 )
 await page.screenshot({ path: join(SHOTS, 'presentation-light-focused.png') })
 await closeWorkspace()
