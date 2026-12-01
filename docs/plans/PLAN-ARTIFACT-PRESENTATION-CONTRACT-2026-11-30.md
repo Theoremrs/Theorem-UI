@@ -247,9 +247,27 @@ As built (WP4), and the forks taken:
   rest of the notebook stays below it, inspectable, in the same scroll. An
   inline notebook, and one that marks nothing, keeps document presentation.
 - Controls: `views.param` registers a named control (kind, bounds and options
-  read off the input) through `controls.register`, so `app.control` and the
-  person's pointer reach one setter, and the registration is disposed when the
-  cell replaces its element.
+  read off the input), so `app.control` and the person's pointer reach one
+  setter, and the registration is disposed when the cell replaces its element.
+  **Corrected by WP9:** it registered in the notebook runtime bundle's own map.
+  A frame is two bundles — the App bridge, which serves `controls.list` and
+  `controls.act`, and the notebook runtime, which carries `views.ts` — so the
+  control was one no `app.control` could name, and the unit test passed because
+  it read the same copy. It now registers through the page's bridge
+  (`window.theorem`), as `@theorem/ui`'s controls do, and keeps the local
+  registry only where no bridge exists.
+- **Corrected by WP9 — the answer is an inline view.** A notebook is `bare` in
+  a reply, and the bare branch drew its artifact without an inline surface: a
+  hosted notebook attached as a `docked` view of the answer, so the host laid
+  the frame out as a panel (a zero-height slot in the reply, no picture). The
+  bare branch now marks its view `inline`, as the live-answer branch does.
+- **Corrected by WP9 — the panel and the height chain.** The panel decided
+  whether its view fills from the artifact's *session*, and a notebook has none:
+  the slot had no height and the host hid the frame. Fill now follows the host's
+  answer (a hosted renderer's view is the runtime's rectangle). The host's
+  keyboard guard also wrapped each runtime in a plain div with no height, so a
+  renderer whose root asks for the room resolved `height: 100%` against its own
+  content; the wrapper is `display: contents` now.
 - Honest limits: a notebook with no saved document, and an older pinned
   revision, are not hosted; marimo's recorded outputs say they are a picture
   (notes can point at them; picking, moving and recomputing need a page running
@@ -346,6 +364,7 @@ WP4, WP5 in parallel. Review + browser verification last.
   equal state.
 - Visual confirmation in a real browser (screenshot) distinct from build
   receipts; when no page is attached, report unavailable once (AP-14).
+
 
 ## Rules for every package (ub-mode)
 
@@ -677,3 +696,61 @@ this work:
     terms once its surface reads the environment, and a publication field for a
     marimo stage cell waits for that contract; (b) browser-only confirmation is
     WP5's (notebook sizing, one scroll owner, the stage in a real frame).
+
+31. WP9 (DeepSeek) COMPLETE (commits eb6b70ff..e57720e3, eleven of them WP9's):
+    AP-11 browser proof + the inline Expand fix.
+    - The exemplar: `fixtures/notebook-zigzag.json` (one `theorem.stage` cell
+      drawing the descent path with d3, a `views.param` named control, a table
+      and a readout below, and `data-zig-stage-runs` so a re-execution is seen
+      without pixels), served as a saved document by the story routes
+      (`notebookDocument`), and mounted in two stories in the shape of
+      presentation-gradient-descent (`presentation-notebook`,
+      `presentation-marimo`).
+    - FOUR WP4 GAPS FOUND AT THE HOST BOUNDARY, each fixed at its owner and each
+      proven in a browser: (a) `views.param` registered in the notebook
+      runtime's own bundle, where no `app.control` could see it; (b) a notebook
+      in the answer attached as a `docked` view, so the reply got a zero-height
+      slot and no picture; (c) the panel's fill followed the artifact's session,
+      so a hosted notebook's slot had no height and the host hid the frame; (d)
+      the host's keyboard guard wrapped each runtime in a height-less div, so a
+      filling root measured its own content (a 970px frame inside a 520px room).
+    - `scripts/e2e/presentation-notebook.mjs` (+ `e2e:presentation-notebook`,
+      `presentation-notebook-app.mjs`, a scripted-model rule): the proof, at the
+      real stack and at the story boundary, with the receipts below.
+    - The inline Expand fix: a hosted App's answer kept its own controls
+      (Save as page / Download / Expand) absolutely positioned in the frame's
+      corner, and the frame — portalled into the stage over the answer — painted
+      over them: `elementFromPoint` at Expand returned the frame, and only the
+      keyboard could open the workspace. Moving the App's actions menu clear of
+      the corner (WP5's suggestion) was not enough; the row is now in the flow
+      whenever a host draws the App (`expand` set), and the frame starts below
+      it, as a hosted notebook's line already did. `presentation.mjs` presses
+      Expand with the pointer and checks `elementFromPoint`; the whole AP-01..15
+      suite passes at both boundaries.
+    - AP-11 RECEIPTS (boundary → what it proved):
+      * real stack (`stack.mjs` on 3102, agent writes the notebook with
+        `write_app`): sizing inline (document flow, the runtime element the
+        document's own height), the panel's absence (a bare notebook offers the
+        workspace), the workspace (frame = the column, stage = the document's
+        content box), one scroll owner and no second scroller, identity (same
+        runtime id, same iframe, same view id) inline → focused → inline, a
+        re-run leaving one picture and one control, the value set surviving the
+        moves, and the Ask reference naming the notebook in the real composer.
+      * story (`bun run dev` on 3000): everything above, plus the panel
+        (448×408 room, the document as the one scroller) and the marimo
+        recording — its status line says what a picture costs, it nominates no
+        stage and names no control, and the run path drops the recording's
+        sentence.
+      * unavailable, once, with its reason (AP-14): the panel at the real stack
+        (a notebook is drawn bare in the answer, so the dock is not on its
+        path) and a marimo recording's static limits there (an agent's new
+        notebook has no recorded run; none is connected).
+      * screenshots in ~/.theorem/e2e/shots: presentation-notebook-{inline,
+        panel,focused,narrow}.png, presentation-notebook-marimo-{inline,panel}.png,
+        presentation-inline.png.
+    - PRE-EXISTING, NOT MINE: `src/stories/fixtures/cpu-gpu.test.ts` asserted a
+      recorded marimo line contains no "needs" at all, which WP4's honest
+      wording made false; the test now protects the claim it meant (no
+      "Running it again needs") and asserts the limits. The wide co-run's four
+      remaining failures (three in `display.test.ts`, one publication) reproduce
+      without any WP9 file: each of WP9's suites passes beside display.test.ts.
