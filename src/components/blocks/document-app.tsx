@@ -7,6 +7,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react'
+import type { ReactNode } from 'react'
 import { useAui, useAuiState } from '@assistant-ui/react'
 import { SavedReceipts } from '@/components/artifacts/saved-receipts'
 import { askAbout } from '@/components/chat/composer-references'
@@ -226,6 +227,7 @@ function AppPreview({
   displayedRef,
   onStart,
   onReport,
+  chrome,
   elsewhere = false,
   presentation,
 }: {
@@ -237,6 +239,8 @@ function AppPreview({
   /** Called each time a frame starts the App: its startup runs. */
   onStart?: () => void
   onReport?: (report: AppRunReport) => void
+  /** Everything the view says about the App besides what this frame explains. */
+  chrome: ReactNode
   /** Its conversation is not the one on screen: no Ask to fix there. */
   elsewhere?: boolean
   /** Where a runtime host shows this frame; absent, the page around it decides. */
@@ -394,14 +398,28 @@ function AppPreview({
   // A holder fills the stage: the frame is the whole rectangle, and what the
   // App has to say about itself floats over it rather than shortening it (D2).
   const fills = presentation !== undefined && presentation.mode !== 'inline'
+  const said = (
+    <>
+      {told}
+      {!shown && !error && !problems.length && (
+        <p role="status">Loading App…</p>
+      )}
+    </>
+  )
   return (
     <>
       {fills ? (
-        <div className="relative z-2 flex flex-col gap-2">{told}</div>
+        <AppFloatingChrome>
+          {chrome}
+          <div className="flex flex-col gap-2">{said}</div>
+        </AppFloatingChrome>
       ) : (
-        told
+        <>
+          {chrome}
+          {said}
+        </>
       )}
-      {shown && host ? (
+      {shown && host && (
         <BlockFrame
           src={shown.src}
           host={host}
@@ -410,10 +428,35 @@ function AppPreview({
           presentation={presentation}
           className={fills ? 'absolute inset-0' : undefined}
         />
-      ) : (
-        !error && !problems.length && <p role="status">Loading App…</p>
       )}
     </>
+  )
+}
+
+/**
+ * Everything a view says about its App, drawn over the frame a holder fills
+ * (D2): one stack over the frame's own rectangle and outside its flow, so the
+ * frame keeps the whole room rather than being shortened by what the App has to
+ * report. What stands between the parts lets a press through to the frame; each
+ * part takes its own. The host's own standing control keeps the start corner —
+ * the stage publishes its width as `--artifact-host-chrome-inline-size` — so
+ * the two cannot cover each other.
+ */
+function AppFloatingChrome({ children }: { children: ReactNode }) {
+  return (
+    <div
+      data-slot="app-chrome"
+      className="flex flex-col gap-2 overflow-y-auto p-2 [&>*]:pointer-events-auto"
+      style={{
+        position: 'absolute',
+        inset: 0,
+        insetInlineStart: 'var(--artifact-host-chrome-inline-size, 0px)',
+        zIndex: 2,
+        pointerEvents: 'none',
+      }}
+    >
+      {children}
+    </div>
   )
 }
 
@@ -608,7 +651,9 @@ function AppToolbar({
         data-slot="app-actions"
         // Over the frame's own corner: what it draws keeps clear of it (D3).
         data-runtime-exclusion=""
-        className="absolute top-2 right-2 z-2 flex justify-end"
+        // The frame's end corner, where it stood when the row was in flow: the
+        // stack over a filled frame puts it there (D2).
+        className="flex justify-end self-end"
       >
         <AppActions
           running={running}
@@ -629,11 +674,7 @@ function AppToolbar({
       // A stopped App, one that changed since this result, or a failed save
       // keeps its actions in view; a healthy one shows them when reached for.
       data-attention={!running || changed || attention || undefined}
-      className={cn(
-        'flex flex-wrap items-center gap-1 text-xs text-ink-muted',
-        // Over the stage when a host fills it, so the frame keeps the room.
-        hosted && 'relative z-2',
-      )}
+      className="flex flex-wrap items-center gap-1 text-xs text-ink-muted"
     >
       {changed && <span>Changed since this result</span>}
       <Button size="xs" variant="ghost" onClick={toggle}>
@@ -978,16 +1019,11 @@ export function DocumentAppView({
         {error ?? 'Loading App…'}
       </BlockMessage>
     )
-  return (
-    <section
-      aria-label={snapshot.title}
-      className={cn(
-        'flex flex-col gap-3',
-        // A hosted view is the holder's rectangle: the frame fills it, and the
-        // chrome that floats over the stage takes no height from it (D2).
-        presentation && 'relative h-full min-h-0',
-      )}
-    >
+  // Everything this view says about the App, in reading order: a holder that
+  // fills the frame draws it in one stack over the frame, and a view in place
+  // draws it above the frame (D2).
+  const chrome = (
+    <>
       <AppToolbar
         snapshot={snapshot}
         pinnedPosition={pinnedPosition}
@@ -1047,6 +1083,18 @@ export function DocumentAppView({
           attempt={attempt}
         />
       )}
+    </>
+  )
+  return (
+    <section
+      aria-label={snapshot.title}
+      className={cn(
+        'flex flex-col gap-3',
+        // A hosted view is the holder's rectangle: the frame fills it, and the
+        // chrome that floats over the stage takes no height from it (D2).
+        presentation && 'relative h-full min-h-0',
+      )}
+    >
       {running ? (
         <AppPreview
           app={app}
@@ -1056,14 +1104,18 @@ export function DocumentAppView({
           displayedRef={displayedRef}
           onStart={onStart}
           onReport={setRun}
+          chrome={chrome}
           elsewhere={elsewhere}
           presentation={presentation}
         />
       ) : (
-        <p className="text-sm text-ink-muted">
-          Run this App to use its controls. Changes to its declared state are
-          saved in this document.
-        </p>
+        <>
+          {chrome}
+          <p className="text-sm text-ink-muted">
+            Run this App to use its controls. Changes to its declared state are
+            saved in this document.
+          </p>
+        </>
       )}
     </section>
   )

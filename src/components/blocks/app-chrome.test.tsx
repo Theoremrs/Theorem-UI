@@ -99,6 +99,80 @@ test('a stopped hosted App keeps its actions in view instead of behind the menu 
   expect(triggerOf(container)).toBeNull()
 })
 
+test('a filling holder floats what the App says over the frame it fills, in one stack (B2, D2)', async () => {
+  const { container, compile } = await healthy()
+  try {
+    const trigger = await waitFor(() => triggerOf(container))
+    const stack = trigger.closest<HTMLElement>('[data-slot="app-chrome"]')
+    expect(stack).not.toBeNull()
+    // Over the frame's rectangle, not in its flow, and above it: the frame
+    // keeps the whole room, and every press the chrome does not take is the
+    // frame's.
+    expect(stack!.style.position).toBe('absolute')
+    expect(stack!.style.zIndex).toBe('2')
+    expect(stack!.style.pointerEvents).toBe('none')
+    // What the stack has between its parts lets a press through; each part
+    // standing over the frame takes its own. One rule, at the stack.
+    expect(stack!.className).toContain('[&>*]:pointer-events-auto')
+    // The host's own standing control keeps the start corner: the stack begins
+    // after the width the stage publishes for it, so the two cannot cover each
+    // other however wide the App's chrome gets.
+    expect(stack!.style.insetInlineStart).toBe(
+      'var(--artifact-host-chrome-inline-size, 0px)',
+    )
+    // The frame is what the stack stands over, not part of it: one sibling of
+    // the other, the stack drawn after the frame's own box in paint order.
+    const frame = await waitFor(() =>
+      container.querySelector<HTMLElement>('[data-slot="block-frame"]'),
+    )
+    expect(frame.closest('[data-slot="app-chrome"]')).toBeNull()
+    expect(stack!.nextElementSibling).toBe(frame)
+    // The source editor is chrome too: opened from the menu, it is drawn in
+    // the same stack, above the frame, where it can be reached and used.
+    await act(async () => {
+      trigger.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }),
+      )
+    })
+    const edit = await waitFor(() => itemNamed('Edit source'))
+    await click(edit)
+    const editor = await waitFor(() => container.querySelector('.cm-content'))
+    expect(editor.closest('[data-slot="app-chrome"]')).toBe(stack)
+    expect(buttonNamed(stack!, 'Save source')).toBeDefined()
+    expect(buttonNamed(stack!, 'Cancel edit')).toBeDefined()
+  } finally {
+    compile.mockRestore()
+  }
+}, 30_000)
+
+test('a filled App that needs the person keeps its row in that same stack (B2)', async () => {
+  const compile = spyOn(hosted, 'hostedAppDocument').mockImplementation(
+    (html) => originalHosted(html, esbuild),
+  )
+  try {
+    const { container } = await render(
+      <DocumentAppView
+        app={await app()}
+        initiallyRunning
+        hosted
+        // This result is of an older revision: the row stays in view (D4).
+        pinnedPosition={0}
+        presentation={{ mode: 'expanded', room: room() }}
+      />,
+    )
+    const row = await waitFor(() =>
+      container.querySelector<HTMLElement>('[data-slot="app-toolbar"]'),
+    )
+    expect(row.textContent).toContain('Changed since this result')
+    const stack = row.closest<HTMLElement>('[data-slot="app-chrome"]')
+    expect(stack).not.toBeNull()
+    expect(stack!.style.position).toBe('absolute')
+    expect(buttonNamed(row, 'Edit source')).toBeDefined()
+  } finally {
+    compile.mockRestore()
+  }
+}, 30_000)
+
 test('the menu opens from the keyboard and Escape returns to its trigger (D4)', async () => {
   const { container, compile } = await healthy()
   try {

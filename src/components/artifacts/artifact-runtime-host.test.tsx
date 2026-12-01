@@ -741,6 +741,47 @@ test('a hosted runtime is told where its holder shows it: the mode and the holde
   })
 })
 
+test('the focused workspace publishes the width its own control takes (B2, D2)', async () => {
+  const rects = spyOn(
+    HTMLElement.prototype,
+    'getBoundingClientRect',
+  ).mockImplementation(function (this: HTMLElement) {
+    if (this.dataset.slot === 'artifact-runtime-chrome')
+      return new DOMRect(0, 0, 148, 36)
+    if (this.dataset.slot === 'artifact-runtime-slot')
+      return new DOMRect(0, 0, 1000, 560)
+    if (this.hasAttribute('data-workspace-surface'))
+      return new DOMRect(0, 0, 1000, 560)
+    return new DOMRect(0, 0, 0, 0)
+  })
+  try {
+    await render(
+      <Shell>
+        <Workspace>
+          <View surface="inline" />
+        </Workspace>
+      </Shell>,
+    )
+    await waitFor(frame)
+    await openWorkspace()
+    const stage = document.querySelector<HTMLElement>(
+      'dialog[data-runtime-stage]',
+    )!
+    // The App's own chrome over the same scene reads this to start after the
+    // host's control instead of under it.
+    expect(
+      stage.style.getPropertyValue('--artifact-host-chrome-inline-size'),
+    ).toBe('148px')
+    // The workspace closes, and the corner it kept goes with it.
+    await act(() => useArtifactRuntimes.getState().restore())
+    expect(
+      stage.style.getPropertyValue('--artifact-host-chrome-inline-size'),
+    ).toBe('')
+  } finally {
+    rects.mockRestore()
+  }
+})
+
 test('a quiet hosted view shows no status row, and one says what happened when the runtime needs the person (D4)', async () => {
   await render(
     <Shell>

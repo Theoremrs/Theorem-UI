@@ -629,13 +629,21 @@ export function ArtifactRuntimeHost() {
 
   // The workspace's own control floats at its top corner, over the runtime's
   // element, so the scene keeps its whole rectangle and the frame is told to
-  // keep clear of the control instead (D3).
+  // keep clear of the control instead (D3). The width the control takes is
+  // published on the stage, which every runtime element inside it inherits: an
+  // App's own chrome over the same scene starts after it (document-app, D2), so
+  // the two cannot cover each other however wide that chrome gets.
   useLayoutEffect(() => {
     const node = chrome.current
-    if (!node || !workspace) return
+    const stageNode = stage.current
+    if (!node || !workspace || !stageNode) return
     const place = () => {
       const rect = workspace.getBoundingClientRect()
       node.style.transform = `translate(${rect.left}px, ${rect.top}px)`
+      stageNode.style.setProperty(
+        '--artifact-host-chrome-inline-size',
+        `${node.getBoundingClientRect().width}px`,
+      )
     }
     place()
     const observer =
@@ -643,10 +651,12 @@ export function ArtifactRuntimeHost() {
         ? undefined
         : new ResizeObserver(place)
     observer?.observe(workspace)
+    observer?.observe(node)
     window.addEventListener('resize', place)
     return () => {
       observer?.disconnect()
       window.removeEventListener('resize', place)
+      stageNode.style.removeProperty('--artifact-host-chrome-inline-size')
     }
   }, [expanded, workspace])
 
