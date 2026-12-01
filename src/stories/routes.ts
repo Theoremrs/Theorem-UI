@@ -20,6 +20,7 @@ import {
 import { CABINET_ARTIFACTS, CABINET_DESCRIPTIONS, cabinetMessages, cabinetRevision } from './fixtures/cabinet'
 import GRAY_SCOTT from './fixtures/gray-scott.html?raw'
 import { GRAY_SCOTT_KIT } from './fixtures/gray-scott-kit'
+import { GRADIENT_DESCENT_KIT } from './fixtures/gradient-descent-kit'
 import { KIT_CONTROLS, kitControlApp } from './fixtures/kit-controls'
 import { FRAME_COUNTER } from './fixtures/frame-counter'
 import { GRAY_SCOTT_DIRECTIONS, grayScottDirection } from './fixtures/gray-scott-study'
@@ -109,6 +110,7 @@ export function storyRoutes(now: number, options: StoryRouteOptions = {}): FakeR
     ...Object.entries(documentFixtures),
     ['doc_gray_scott', GRAY_SCOTT],
     ['doc_gray_scott_kit', GRAY_SCOTT_KIT],
+    ['doc_gradient_descent', GRADIENT_DESCENT_KIT],
     ...KIT_CONTROLS.map((control) => [`doc_kit_${control}`, kitControlApp(control)] as const),
     ['doc_kit_frame_counter', FRAME_COUNTER],
     ...GRAY_SCOTT_DIRECTIONS.map((d) => [`doc_gray_scott_${d}`, grayScottDirection(d)] as const),
@@ -126,7 +128,9 @@ export function storyRoutes(now: number, options: StoryRouteOptions = {}): FakeR
           now,
           documentId.startsWith('doc_gray_scott')
             ? { documentKind: 'theorem.app', title: 'Gray-Scott Reaction-Diffusion' }
-            : documentId.startsWith('doc_kit_')
+            : documentId === 'doc_gradient_descent'
+              ? { documentKind: 'theorem.app', title: 'Why gradient descent zig-zags' }
+              : documentId.startsWith('doc_kit_')
               ? { documentKind: 'theorem.app', title: documentId.slice('doc_kit_'.length) }
               : undefined,
         )

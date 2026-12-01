@@ -416,9 +416,17 @@ export const STORIES: readonly StoryMeta[] = [
   },
   {
     id: 'chromeless-gray-scott-kit',
-    title: 'Chromeless artifacts: the Gray–Scott App on @theorem/ui, study C, built from its source',
+    title:
+      'Chromeless artifacts: the Gray–Scott App on @theorem/ui, study C, built from its source',
     lane: 'original',
     viewport: { width: 1280, height: 1100 },
+  },
+  {
+    id: 'presentation-gradient-descent',
+    title:
+      'Artifact presentation: the gradient-descent exemplar filling the workspace (contract §10)',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
   },
   {
     id: 'kit-button',

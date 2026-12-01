@@ -168,6 +168,7 @@ import { KIT_CONTROLS, kitControlApp } from './fixtures/kit-controls'
 import { FRAME_COUNTER } from './fixtures/frame-counter'
 import { grayScottDirection } from './fixtures/gray-scott-study'
 import type { GrayScottDirection } from './fixtures/gray-scott-study'
+import { GradientDescentStory } from './fixtures/presentation-gradient-descent'
 
 // The table's settings route is not needed to boot every conversation fixture.
 const SettingsAiStory = lazy(() =>
@@ -1781,6 +1782,7 @@ export const REGISTRY: Readonly<Record<string, ComponentType>> = {
   'chat-program': programStory,
   'chromeless-gray-scott': grayScottStory,
   'chromeless-gray-scott-kit': grayScottKitStory,
+  'presentation-gradient-descent': GradientDescentStory,
   ...kitControlStories,
   'presentation-frame-counter': frameCounterStory,
   'chromeless-study-strip': grayScottStudy('strip', 'corner'),

@@ -1,0 +1,162 @@
+/* The picture is the page: the Stage fills the frame and this file adds no box
+ * around it, no column, no header. What floats over the bowl is the dock, the
+ * notes, and the inset the person asks for. */
+
+/* One scroll owner is the frame; the picture is a fill surface and never
+ * scrolls (AP-05). */
+html,
+body {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+}
+body {
+  overflow: hidden;
+  background: var(--theorem-background, #14120f);
+  color: var(--theorem-ink, #ece7dd);
+  font-family: var(--theorem-font, ui-sans-serif, system-ui, sans-serif);
+  -webkit-font-smoothing: antialiased;
+}
+#root {
+  height: 100%;
+}
+
+/* The stage is the whole frame where the page allocates the rectangle, and its
+ * own shape inline. No padding, no cap, no border: the landscape runs edge to
+ * edge. */
+.gd.tu-stage {
+  border-radius: 0;
+  background: var(--theorem-background, #14120f);
+}
+.gd-picture {
+  cursor: crosshair;
+  touch-action: manipulation;
+}
+.gd-picture:focus-visible {
+  outline: 2px solid var(--theorem-focus, #7aa7f0);
+  outline-offset: -3px;
+}
+
+/* The dock's panel: measured like everything else, and it scrolls inside itself
+ * rather than growing the page. */
+.gd .tu-dock-panel {
+  max-height: min(70%, 520px);
+}
+.gd .tu-dock-bar {
+  box-shadow: 0 1px 0
+    color-mix(in srgb, var(--theorem-border, #3d3832) 70%, transparent);
+}
+
+/* The numbers the panel reports, in the page's own voice. */
+.gd-readout {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px 12px;
+  margin: 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--theorem-border, #3d3832);
+}
+.gd-readout dt {
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--theorem-ink-muted, #b7afa2);
+}
+.gd-readout dd {
+  margin: 1px 0 0;
+  font-family: var(--theorem-font-mono, ui-monospace, monospace);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.gd-verdict {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 560;
+}
+.gd-verdict::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--theorem-ink-muted, #b7afa2);
+}
+.gd-verdict[data-tone='warning']::before {
+  background: var(--theorem-warning, #e0b25a);
+}
+.gd-verdict[data-tone='success']::before {
+  background: var(--theorem-success, #6cc5b8);
+}
+.gd-verdict[data-tone='error']::before {
+  background: var(--theorem-error, #f08a80);
+}
+
+/* The long explanation: available in the panel, never drawn over the picture
+ * all at once. */
+.gd-outline {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 6px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--theorem-ink-muted, #b7afa2);
+}
+.gd-outline p {
+  margin: 0;
+}
+.gd-outline b {
+  color: var(--theorem-ink, #ece7dd);
+  font-weight: 600;
+}
+
+/* The inset detail view: a measured rectangle the notes keep clear of. */
+.gd-inset {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  width: min(300px, 42%);
+  height: 148px;
+}
+.gd-chart {
+  width: 100%;
+  height: 100%;
+  padding: 6px;
+  box-sizing: border-box;
+  border-radius: calc(var(--theorem-radius, 6px) + 2px);
+  border: 1px solid var(--theorem-border, #3d3832);
+  background: color-mix(
+    in srgb,
+    var(--theorem-surface, #1f1c18) 86%,
+    transparent
+  );
+  backdrop-filter: blur(8px);
+}
+.gd-chart canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* What the note asked, and what it carried. */
+.gd-asked {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--theorem-ink-muted, #b7afa2);
+}
+
+/* A narrow stage keeps its controls usable and its notes few (AP-12): the dock
+ * wraps, and the panel takes the picture instead of shrinking its text. */
+@media (max-width: 560px) {
+  .gd-readout {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .gd-inset {
+    width: min(220px, 62%);
+    height: 120px;
+  }
+}
