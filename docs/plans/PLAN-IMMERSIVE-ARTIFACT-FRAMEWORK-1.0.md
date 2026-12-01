@@ -140,6 +140,35 @@ above is a composability defect — require a projection or a reviewed replaceme
 named successor + migration. New parts (object interaction, gestures, codecs, adapters,
 package) must be deep modules with orthogonal seams and `x-` extension points.
 
+## DR-02 — Execution and renderer adapters project; they never own durable state
+
+Two model authorities already exist and are NOT merged: the SDK `Construction`
+(object identity + semantic operations + durable state) and `spatial/engine.ts`
+`ModelState` (parts/ports/wires dataflow with settle/step/snapshot/restore). An
+object MAY be backed by a spatial part-network for its signal graph, but the
+object's durable identity and acknowledged state stay `Construction`'s; a
+`ModelState` is an execution detail an adapter owns and can reconstruct.
+
+- **ExecutionAdapter** (TR-10): owns a running simulation — a Rapier world, a
+  `ModelState` settle/step, or a Python job. It advances execution time, samples
+  observations to runs (the `intervention` effect), and exposes coherent
+  checkpoints (`CheckpointRef`: construction revision + run moment + engine-state
+  digest). It reads/writes object state ONLY through `Construction.dispatch`; its
+  internal sim state is ephemeral/reconstructible, never a second durable store.
+- **RendererAdapter** (TR-11/13): projects model state to a drawable (three.js via
+  the `spatial/view.ts` precedent, `StageCanvas`, DOM/SVG/Luma). It RESIZES its
+  viewport retaining scene state, projects semantic anchors through camera/scales,
+  and READS state — it never sets it. Resize must not reload the runtime identity.
+- **Capability honesty**: an adapter advertises `EngineRef.capabilities` it can
+  actually keep; static-export limits are declared, not implied.
+- **Dependencies**: `@dimforge/rapier2d-compat@0.21.0` and `three@0.187.0` are
+  installed; Phaser must be added pinned. Engine/render libs are confined to their
+  adapter modules and NOT served as npm deps into App builds (the `fflate` rule).
+
+**Review rule (extends DR-01):** an adapter that persists object state outside
+`Construction`/artifact-store, a renderer that mutates model state, or an engine
+whose checkpoint cannot reconstruct its scene is a composability defect.
+
 ## WP1 — full workspace and the retained composer overlay (TR-05, TR-06)
 
 Complete: the whole column is the scene; the real composer floats over its foot in one
