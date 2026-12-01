@@ -9,7 +9,13 @@ import {
 } from '@assistant-ui/react'
 import type { ThreadMessageLike } from '@assistant-ui/react'
 import { cleanup, render, waitFor } from '../../../test/blocks/render'
+import { notebookPart } from '@/stories/fixtures/notebook-parts'
+import {
+  zigzagNotebook,
+  ZIGZAG_DOCUMENT,
+} from '@/stories/fixtures/notebook-zigzag'
 import { ArtifactPanel } from './artifact-panel'
+import { ArtifactRuntimeHost } from './artifact-runtime-host'
 import { useArtifactView } from './artifact-view'
 
 afterEach(async () => {
@@ -117,3 +123,52 @@ test('the header keeps one Copy, the one that reports a failed copy in place', a
     ),
   ).not.toBeNull()
 })
+
+/** The panel beside a reply that carries a hosted notebook. */
+function NotebookPanel({ messages }: { messages: ThreadMessageLike[] }) {
+  const runtime = useExternalStoreRuntime({
+    messages,
+    isRunning: false,
+    onNew: async () => {},
+    convertMessage: (item: ThreadMessageLike) => item,
+  })
+  return (
+    <AssistantRuntimeProvider runtime={runtime}>
+      <ArtifactRuntimeHost />
+      <ArtifactPanel artifactId="artifact:zigzag-notebook" onClose={() => {}} />
+    </AssistantRuntimeProvider>
+  )
+}
+
+test('a hosted notebook fills the panel, as a hosted App does (D7, AP-11)', async () => {
+  // A notebook has no live session, and its view is still the runtime's
+  // rectangle: read as a session, this panel gave the slot no height, and the
+  // host had nowhere to lay the frame.
+  const notebook: ThreadMessageLike = {
+    id: 'notebook-answer',
+    role: 'assistant',
+    status: { type: 'complete', reason: 'stop' },
+    content: [
+      {
+        type: 'data',
+        name: 'theorem-artifact',
+        data: {
+          ...notebookPart(ZIGZAG_DOCUMENT, zigzagNotebook),
+          partId: 'zigzag-part',
+        },
+      },
+    ],
+  }
+  const { container } = await render(<NotebookPanel messages={[notebook]} />)
+  const body = await waitFor(
+    () => container.querySelector('[data-slot="canvas-split-body"]'),
+    10_000,
+  )
+  expect(body.className).toContain('flex-1')
+  const view = await waitFor(
+    () => container.querySelector('[data-slot="artifact-runtime-view"]'),
+    10_000,
+  )
+  expect(view.className).toContain('flex-1')
+  expect(view.dataset.viewId?.startsWith('docked:')).toBe(true)
+}, 20_000)
