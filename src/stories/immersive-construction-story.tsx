@@ -48,8 +48,11 @@ export function ImmersiveConstructionStory() {
         data-workspace-area=""
         className="relative flex h-dvh min-h-0 flex-col bg-canvas text-ink"
       >
-        {/* The scene is the column, edge to edge, to its foot. */}
-        <div className="absolute inset-0">
+        {/* The scene is the column, edge to edge, to its foot — and above the
+            conversation it took the workspace from, as the shell's own
+            workspace surface is (z-1, over the transcript, under the composer
+            float's z-31). */}
+        <div className="absolute inset-0 z-1">
           <ConstructionScene scene={scene} />
         </div>
         {/* The transcript is behind the scene and stays mounted; the composer

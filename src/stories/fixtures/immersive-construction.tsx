@@ -226,7 +226,14 @@ export function ConstructionScene({
     <div
       data-construction=""
       className={className}
-      style={{ position: 'relative', width: '100%', height: '100%' }}
+      // A scene covers the conversation it took the workspace from: the
+      // surface is the page's own background, and what is drawn is on it.
+      style={{
+        position: 'relative',
+        width: '100%',
+        height: '100%',
+        background: 'var(--background, Canvas)',
+      }}
     >
       <Stage aspect="16 / 9" style={{ width: '100%', height: '100%' }}>
         <div ref={surface} style={{ width: '100%', height: '100%' }}>

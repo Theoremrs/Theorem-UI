@@ -169,3 +169,197 @@ validation beyond one pair of ports (WP5), and no deployment or real-backend run
    slot the object's state belongs to; binding a slot owner (an engine world, a
    database) is the physics/engine adapter's (WP4). The live state here is the
    scene's working copy and the durable state is the construction log.
+
+## WP3 — construction as acts, prepared revisions, the accessible model (TR-04/08/22)
+
+Status: implemented; this section is the record the next author reads.
+
+### The four acts, on the path that already existed
+
+`construction-ops.ts` registers four semantic operations beside the
+definitions' own: `construction.create`, `construction.duplicate`,
+`construction.delete`, `construction.extract`. They are `SemanticOperation`s,
+registered in the artifact's `Operations`, invoked by `Operations.invoke` and
+applied by `Construction.apply` — no second dispatcher (DR-01).
+
+What differs is **declared, not named**, so `check` has one rule for all of them:
+
+| Declaration                   | What it decides                                                                                                                                                                                                                        |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `scope: 'new-object'`         | the request names an identity that is **not here yet**: it must be absent, must not be a tombstone, and its definition version must be here (`create`, `duplicate`)                                                                    |
+| `scope: 'object'` (default)   | the request names an object that **is** here: same ref, same revision, as before (`delete`, `extract`, `mass.move`)                                                                                                                    |
+| `target: CONSTRUCTION_TARGET` | the act is artifact-level: the object's definition need not declare it, and the operation is discovered beside the definitions' own (`/theorem/sdk#construction-ops`)                                                                  |
+| `reads: 'scene'`              | the act is given the scene as JSON (`SceneView`: identities, three graphs, each definition's JSON header): what it read is part of the call, so it is part of the result key, and a second call at a changed scene is a different call |
+
+`Change` grew `scene?: SceneEdit` (relationships to add, objects to retire,
+definitions to save, relationships declared-not-carried); `Change.state` on a
+`new-object` act is the state the object is **created** with, its definition's
+`initial` for the arguments. `apply` is still the only place a scene changes: it
+validates everything first (identity free, definition here, state written by the
+codec, relationships port-to-port with one writer per input, declarations not
+cyclic) and mutates only if all of it holds. A receipt now carries
+`scene?: AppliedScene` — what the act added, retired, related, removed and
+declared — so nothing an act did is inferred afterwards.
+
+| Act       | Undo entry                                                | Durable               | Refusals it owns                                                                    |
+| --------- | --------------------------------------------------------- | --------------------- | ----------------------------------------------------------------------------------- |
+| create    | the object, which undo takes out as a tombstone           | the object            | `object-exists` (here, or taken out), `unknown-definition-version`, `state-invalid` |
+| duplicate | the copy, and the wires it added                          | the copy              | `wrong-target` (not the definition it copies), `target-moved`, `writer-conflict`    |
+| delete    | the object, its state and the relationships that named it | nothing + a tombstone | `deleted-target`, `stale-revision`, `target-moved`                                  |
+| extract   | the declaration                                           | the declaration       | `empty-selection`, `wrong-target`, `dependency-cycle`, `definition-exists`          |
+
+**Duplicate** copies the state and the wires the source _reads_ (one writer still),
+and **declares** — with a code and a sentence — every relationship it could not
+carry: an output wire (a second writer), a constraint (it names bodies a copy is
+not), a containment (the copy is not that child). Nothing is invented to fill the
+gap. **Extract** writes the selection's closure and every relationship that
+touched it, each as a boundary port (`offered-output`/`required-input`) or as a
+declaration with its reason (`interior-wire`, `interior-constraint`,
+`constraint-names-outside-body`, `contained-outside`, …). The definition it saves
+is **composed** from the members' own codecs and dependencies
+(`composedDefinition`), never from a copy of their shapes; the record is what a
+save writes, and a reopen derives the same definition from it.
+
+`resolve(id)` answers held / `deleted` (with the tombstone) / `unknown`, so a
+reference to a taken-out object is never rebound onto whatever holds its place.
+`impact(next)` names a definition update's dependents and whether the states
+already written can be read by the new codec (schema, codec name, declared
+migration steps). `fork()` copies identities, states, tombstones and saved
+definitions without sharing anything.
+
+### Prepared edits and conflict (TR-08)
+
+`prepared.ts`. `prepare` names the target identities, the revision each was at,
+the definitions the edit relies on and the class of the whole (the widest of its
+acts), and refuses — before anything runs — a deleted target (`deleted-target`),
+one that is not here (`missing-target`), an identity already taken
+(`identity-taken`), a definition version this construction does not have
+(`incompatible-version`), a revision that already moved (`stale-revision`), one
+identity named twice (`overlapping-targets`) and an empty edit.
+
+`applyPrepared` checks every act through `Construction.verdict` (the read-only
+twin of dispatch's checks) before any changes anything, then dispatches them in
+order through the one path. `conflictOf` names **every** change at once with
+`resolution: 'none'` and two honest alternatives, `retry` and `fork`; nothing is
+merged and a newer accepted revision is never overwritten.
+
+The basis of an edit is the **construction revision** it was prepared at, plus the
+identities it names — which is what makes one requirement true without a second
+per-object counter: _a presentation change does not fork construction_. While the
+construction revision is the one in force, a selection or a camera change since
+preparation is not a change to the model, so each act's conditional revision is
+read again as it stands (`requestAt`); once the model has moved, the revision the
+edit saw is the one it names and anything else is a conflict.
+
+A fork is `artifact-runtime`'s own branch record: `forkRun` writes a `RunRef`
+whose `parent` is the run and the moment it forked at, and `forkOf` branches the
+scene as it stands (the caller registers the artifact's operations on it, as
+`reopenConstruction` takes a `register` — an operation's `run` is code, so a
+descriptor cannot carry it).
+
+### The accessible model (TR-22)
+
+`semantics.ts`. A definition declares what it is to a person who cannot see it
+(`AccessibilityDescriptor`: role, its own word for what it is, label, summary,
+the sentence its state is spoken as, decorative-or-meaningful motion, how a
+change is announced). `projectSemantics` derives a node per object — identity,
+`domId` from the identity (never the order), revision, role, label, spoken state,
+relationships by identity with what the object is in each, operations, focus
+target, live policy, motion — and one node for the scene. A definition that
+declares nothing is still projected honestly: its definition's name, its state as
+the codec writes it, and no operations.
+
+- **Operations are discovery's own.** The node's list is the registry's
+  descriptors filtered by what the act names; `perform` is `dispatch` with the
+  keyboard as its entry, at the revision the node described. There is no second
+  action registry.
+- **Live regions.** `announcements(was, now)` says one line per object that
+  appears, goes, or has different spoken words — never a line for an edit that
+  changed no words, never a line for a definition that asked to be silent. Frames
+  are not edits and are never projected.
+- **Focus.** `tabIndex` 0 where a node is actable; `focusAfterLoss` walks out to
+  the container that survives and then to the scene.
+- **Reduced motion** suppresses `motion: 'decorative'` and keeps
+  `motion: 'meaningful'`: a mass moving is the simulation, and its value and
+  operations are identical either way.
+
+### The rendered surface (TR-05)
+
+`src/stories/fixtures/immersive-construction.tsx` draws a running construction on
+the presentation work's `Stage`/`StageCanvas` (its conventions are `MASS_SCENE`'s:
+100 px/m, origin centred, what a pointer means), binds one `attachDrag` per object
+on that canvas, binds the arrow keys only while a node has focus (nothing typed
+into the composer can move a mass), and renders the projection's nodes, a
+`role="status" aria-live="polite"` line and the acts (add, duplicate, delete,
+undo). `immersive-construction-story.tsx` mounts it as the workspace column with
+the real `Thread` told the scene covers it (`concealed`) and the real
+`ComposerFloatHost`, so the one composer element floats over the scene's foot.
+Story `immersive-construction`; `scripts/e2e/immersive-construction.mjs` drives it
+in Chrome.
+
+### Evidence (all run in this worktree)
+
+| Command                                                                                                           | Result                                                                  |
+| ----------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `bun test src/lib/blocks/sdk`                                                                                     | 142 tests, 0 failures (31 new)                                          |
+| `bun test src/stories/fixtures/immersive-construction.test.tsx src/stories/immersive-construction-story.test.tsx` | 5 tests, 0 failures                                                     |
+| `bun test src/lib/blocks/app-check.test.ts src/lib/blocks/app-dependencies.test.ts`                               | 40 tests, 0 failures (new modules registered, declarations regenerated) |
+| `bun run typecheck`                                                                                               | no errors                                                               |
+| `bunx eslint` / `bunx prettier --check` on every file here                                                        | clean                                                                   |
+| `E2E_UI_PORT=3457 node scripts/e2e/immersive-construction.mjs`                                                    | 9/9 checks, screenshot written                                          |
+
+Each behaviour test was also run against a deliberately broken implementation:
+not retiring a deleted object (4 red), not carrying a duplicate's input wire (1
+red), dropping an interior constraint from an extract (1 red), removing the
+model-revision guard from a prepared edit (1 red), announcing an edit that
+changed no words (3 red), never focusing the surviving container (1 red), and not
+refusing an identity already taken (red at `apply`'s invariant instead of
+`check`'s validation — the rule holds in both places by design).
+
+The browser run: the scene fills 1280×900, both objects are `figure`/`Mass` nodes
+with their spoken state and `tabIndex` 0, the real composer is inside
+`[data-composer-float]` at `{x:291.4, y:755.6, w:697.1}` (the same 697.1 width
+WP1's real-shell receipt measured), a mouse drag moves `mass/a` from −2 m to +1 m
+and nothing else moves, the live line reads `Mass: at 1 m right, 0 m up`, and no
+uncaught error reached the page. Screenshot:
+`docs/plans/evidence/immersive-1.0/immersive-construction-wp3.png`.
+
+### What this does not establish
+
+- **No screen reader ran.** The model a DOM adapter draws from is tested; NVDA,
+  JAWS and VoiceOver against a rendered page are not, and no conformance is
+  claimed. The fixture renders the nodes and a live region, which is what such a
+  test would need.
+- **The compound object has no operations of its own.** An extracted
+  sub-construction instantiates (its state composes its members'), and acting on
+  one member of a compound needs a member-scoped target — a later package's.
+  Declared in the record rather than faked.
+- **Ports of an extracted definition are declarations.** They say what a
+  connection from outside may reach; nothing yet connects to them, and the
+  composition graph is WP5's.
+- **Undo of a scene act is in-memory.** A save writes the scene after it; the
+  undo entry itself is not persisted (the log keeps the revisions, not the
+  reverse edits).
+- **`attachDrag` commits its last sampled update.** A release with no intervening
+  move commits the position of the press (what a browser sends); a pointer is not
+  re-sampled at `pointerup`.
+- **The story is a fixture, not the shell.** It draws into its own column with
+  the shell's composer float; wiring it into `ArtifactRuntimeHost` (so the same
+  scene opens from a reply) is a follow-up for that owner.
+
+### Composability notes
+
+- One dispatcher: acts are `SemanticOperation`s on `Operations`; the prepared
+  layer calls `verdict` + `dispatch`; the accessible layer calls `dispatch`;
+  nothing has its own invoke path.
+- One scene authority: only `apply` mutates. `applyScene` validates before it
+  mutates, and the "identity is never reused" rule is enforced both as
+  validation (`check`) and as the invariant at the mutation point.
+- One composition graph: `closure`/`cycleThrough` walk the definitions this
+  construction holds, including saved declarations; a cycle is refused with the
+  path. No second dependency graph is stored.
+- One accessible model: derived per projection from the scene, its codecs, its
+  graphs and its registry.
+- Removed rather than kept: a slot-uniqueness branch in `applyScene` no act could
+  reach (an act's slot is `object/<id>` and identities are unique); the rule
+  lives where a slot can be named (`instantiate`).

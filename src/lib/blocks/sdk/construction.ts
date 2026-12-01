@@ -1260,11 +1260,6 @@ export class Construction {
     }
   }
 
-  /** Whether a state slot is already an object's own. */
-  private slotTaken(slot: string): string | undefined {
-    return this.slotOwner(slot)
-  }
-
   /**
    * Applies one scene-level edit (TR-04): the object an act creates, the
    * relationships it adds or takes away with what it retires, and the
@@ -1303,16 +1298,6 @@ export class Construction {
           reason: {
             code: 'object-exists',
             message: `${wanted.id} is already an object of this construction; an identity is never reused.`,
-          },
-        }
-      const owner = this.slotTaken(wanted.slot)
-      if (owner)
-        return {
-          ok: false,
-          reason: {
-            code: 'slot-taken',
-            message: `The state slot ${wanted.slot} already belongs to ${owner}: an object owns its slot, never shares one.`,
-            detail: { slot: wanted.slot, owner },
           },
         }
       let definition: AnyDefinition

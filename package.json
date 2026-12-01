@@ -29,6 +29,7 @@
     "e2e:skills": "node scripts/e2e/skills.mjs",
     "e2e:workbench": "node scripts/e2e/workbench.mjs",
     "e2e:admit": "node scripts/e2e/admit.mjs",
+    "e2e:construction": "node scripts/e2e/immersive-construction.mjs",
     "dev": "sh terminal/build.sh && node node_modules/vite/bin/vite.js dev --port 3000",
     "generate-routes": "tsr generate",
     "build": "sh scripts/build.sh",
