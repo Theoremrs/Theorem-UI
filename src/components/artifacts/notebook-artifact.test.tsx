@@ -714,9 +714,15 @@ test("a hosted notebook's frame is told where its holder shows it (AP-04, D1)", 
     HTMLElement.prototype,
     'getBoundingClientRect',
   ).mockImplementation(function (this: HTMLElement) {
-    return this.dataset.runtimeExclusion !== undefined
+    if (this.dataset.runtimeExclusion === undefined)
+      return new DOMRect(0, 0, 600, 400)
+    // Two things stand over the focused frame, neither inside its rectangle:
+    // the host's own control, in the scene's start corner, and the band along
+    // its foot where the workspace says what the runtime reports (D4). The page
+    // is told about both, from the frame's own top left (D5).
+    return this.querySelector('button')
       ? new DOMRect(8, 8, 120, 36)
-      : new DOMRect(0, 0, 600, 400)
+      : new DOMRect(0, 360, 600, 40)
   })
   const unsize = sizedPage()
   try {
@@ -752,8 +758,12 @@ test("a hosted notebook's frame is told where its holder shows it (AP-04, D1)", 
     await openWorkspace()
     const expanded = await waitFor(() => toldOnScreen('expanded'), 10_000)
     expect(expanded.height).toBe(400)
-    expect(expanded.exclusions).toEqual([
+    // Both, and neither reached inside the frame's own rectangle.
+    expect(
+      [...(expanded.exclusions ?? [])].sort((one, two) => one.y - two.y),
+    ).toEqual([
       { x: 8, y: 8, width: 120, height: 36 },
+      { x: 0, y: 360, width: 600, height: 40 },
     ])
 
     // Back in the answer, the same frame is told it is inline again, and takes
