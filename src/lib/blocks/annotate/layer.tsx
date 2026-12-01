@@ -185,7 +185,11 @@ export function AnnotationLayer({ anchors, margin = 8, children, className, styl
   async function place() {
     const area = bounds.current
     const boundary = inset(area, margin)
-    const reserved = [...clear.current.values(), ...shared.current, ...overlays.current]
+    const reserved = [
+      ...clear.current.values(),
+      ...shared.current,
+      ...overlays.current,
+    ]
     const ordered = [...entries.current].sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.priority - a.priority)
     const subjects: Box[] = []
     for (const entry of ordered) {
