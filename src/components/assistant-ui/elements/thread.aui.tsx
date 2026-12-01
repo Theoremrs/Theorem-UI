@@ -27,6 +27,10 @@ import { CitationSources } from '@/components/chat/citation-sources'
 import { ComposerEditor } from '@/components/chat/composer-editor'
 import { Composer, composerSurface } from '@/components/chat/composer'
 import type { ComposerLayout, ComposerSlots } from '@/components/chat/composer'
+import {
+  placeComposer,
+  useComposerFloat,
+} from '@/components/shell/composer-float'
 import { SavedPassageSearch } from '@/components/chat/saved-passage-search'
 import { ReadAloud } from '@/components/chat/read-aloud'
 import {
@@ -71,8 +75,10 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
+  useState,
 } from 'react'
 import type { ComponentType, FC, PropsWithChildren, ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 
 import { useArrivedLive } from '@/components/motion'
 import { flyFrom, takeLaunch } from '@/lib/motion'
@@ -212,6 +218,56 @@ const EMPTY_COMPONENTS: ThreadComponents = {}
 
 const ThreadComponentsContext =
   createContext<ThreadComponents>(EMPTY_COMPONENTS)
+
+/**
+ * The composer in its place in the conversation, and — while a focused artifact
+ * owns the workspace — the same element floating over the scene's foot.
+ *
+ * The composer renders into one element this slot makes once, through a portal.
+ * The element's parent is the slot while the conversation shows and the float
+ * host (composer-float.tsx, above the runtime stage) while a scene is open: the
+ * element moves, the React tree does not, so the live editor is never remounted
+ * and the draft survives. The placeholder keeps the footer's height while the
+ * element is away, so the transcript keeps its scroll position.
+ */
+const ComposerSlot: FC<{
+  autoFocus: boolean
+  layout?: ComposerLayout | undefined
+  slots?: ComposerSlots | undefined
+  floating: boolean
+}> = ({ autoFocus, layout, slots, floating }) => {
+  const [layer] = useState(() => {
+    const element = document.createElement('div')
+    element.style.display = 'contents'
+    return element
+  })
+  const slot = useRef<HTMLDivElement>(null)
+  const placeholder = useRef<HTMLDivElement>(null)
+  const float = useComposerFloat()
+
+  // Open, the composer stands in the float host: the column's stacking context
+  // ends below the stage, so the element has to leave it to paint over the
+  // scene. It is measured where it stood, and the host reproduces the track's
+  // box: the composer keeps its width, scale and inset, and its glass sees the
+  // scene through its backdrop.
+  useLayoutEffect(() => {
+    const element = slot.current
+    const space = placeholder.current
+    if (!element || !space) return
+    placeComposer({ floating, layer, slot: element, space, float })
+  }, [floating, float, layer])
+
+  return (
+    <>
+      <div ref={placeholder} aria-hidden className="shrink-0" />
+      <div ref={slot} className="contents" />
+      {createPortal(
+        <Composer autoFocus={autoFocus} layout={layout} slots={slots} />,
+        layer,
+      )}
+    </>
+  )
+}
 
 // Startup exposes a loading placeholder thread; treat it as a new chat so
 // the composer mounts centered. Loads after startup keep the docked layout.
@@ -372,10 +428,11 @@ const ThreadRoot: FC<{
             )}
           >
             <ThreadScrollToBottom />
-            <Composer
+            <ComposerSlot
               autoFocus={autoFocus}
               layout={composerLayout}
               slots={composerSlots}
+              floating={concealed}
             />
           </ThreadPrimitive.ViewportFooter>
           {isEmpty && <RecentArtifacts />}
