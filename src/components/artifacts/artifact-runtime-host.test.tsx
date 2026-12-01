@@ -467,6 +467,19 @@ test('Escape closes a panel of the scene first, and the workspace after it (D3, 
   expect(panel.dataset.closed).toBe('true')
   expect(useArtifactRuntimes.getState().expanded).toBeDefined()
   panel.remove()
+  // Escape that ends an IME's composition is the composition's, not the
+  // workspace's: a person typing in another script keeps their scene.
+  await act(async () => {
+    document.body.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'Escape',
+        bubbles: true,
+        cancelable: true,
+        isComposing: true,
+      }),
+    )
+  })
+  expect(useArtifactRuntimes.getState().expanded).toBeDefined()
   // Nothing local consumed it: the workspace goes, as the shell's own policy
   // says, not by a modal dialog's default.
   await escape(document.body)

@@ -1,8 +1,8 @@
 // SOURCING: React createPortal (a runtime's subtree rendered by the host into
-// an element the host made once), the native <dialog> top layer for the
-// expanded view (the same close()/showModal() switch inline-artifact.tsx uses,
-// which keeps its children in place), ResizeObserver and requestAnimationFrame
-// for placement, ui/button for the passive view's choices.
+// an element the host made once), a native <dialog> kept open without
+// showModal() as the stage (the page, its composer with it, keeps working:
+// dialog guide Rule 2), ResizeObserver and requestAnimationFrame for placement,
+// ui/button for the passive view's choices.
 //
 // AR-08 to AR-12. The host is mounted once in the signed-in shell. Each live
 // runtime's subtree renders, by portal, into one element that the host makes
@@ -14,10 +14,10 @@
 // only geometry; the runtime's frame, its React state and its identity stay.
 //
 // What the guarantee rests on, and what a browser still has to show: the
-// element's parent never changes (tested), and a frame whose ancestor switches
-// between a non-modal and a modal dialog keeps its document, as the inline
-// answer already relies on. Dockview's panels are never a runtime's parent, so
-// how Dockview retains or hides them only changes whether a slot is visible.
+// element's parent never changes (tested), and a frame whose ancestor is a
+// dialog that never goes modal keeps its document, as the inline answer already
+// relies on. Dockview's panels are never a runtime's parent, so how Dockview
+// retains or hides them only changes whether a slot is visible.
 import {
   createContext,
   useCallback,
@@ -366,7 +366,8 @@ function usePlacement(stage: React.RefObject<HTMLDialogElement | null>) {
                 style: before?.style ?? '',
               }
         let style = 'hidden'
-        // While one runtime is expanded the stage is modal: only it shows.
+        // While one runtime is expanded it is the scene: the others are covered
+        // by it rather than shown under it.
         const covered = expanded !== undefined && expanded !== record.id
         if (slot && !covered && shown(slot.element)) {
           const rect = slot.element.getBoundingClientRect()
@@ -657,6 +658,9 @@ export function ArtifactRuntimeHost() {
     if (expanded === undefined) return
     const escape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return
+      // Escape that ends an IME's composition cancels the composition, not the
+      // workspace.
+      if (event.isComposing) return
       useArtifactRuntimes.getState().restore()
     }
     window.addEventListener('keydown', escape)
