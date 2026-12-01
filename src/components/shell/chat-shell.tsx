@@ -10,6 +10,7 @@ import { Icon } from '@/components/icons'
 import { ThemeToggle } from '@/components/settings/theme-toggle'
 import { LifeSheet } from '@/components/life/life-backdrop'
 import { FloatingCard, FLOATING_CARD_VARS } from './floating-card'
+import { ComposerFloatHost } from './composer-float'
 import './chat-shell.css'
 import { LayoutPriority, Orientation, SplitviewReact } from 'dockview-react'
 import { modeLabel, navigatorMode, useShellMode } from './modes'
@@ -586,6 +587,11 @@ export function ChatShell({
   return (
     <div className="flex h-dvh w-full overflow-hidden bg-rail text-ink">
       <DesktopShell projectId={projectId} threadId={threadId} />
+      {/* The real composer's element moves here (composer-float.tsx) while a
+          focused artifact owns the workspace: above the runtime stage, below
+          menus and drawers, at the workspace's foot. Outside the conversation's
+          isolated column, which is what traps the composer under the scene. */}
+      <ComposerFloatHost />
       <AgentComposer projectId={projectId} />
       <WorkspaceCommands />
       <SideTerminal />

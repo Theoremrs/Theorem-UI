@@ -32,7 +32,7 @@ const sized = (boxes: Map<string, DOMRect>) =>
     },
   )
 
-test('the workspace a focused artifact takes ends where the composer stands (D3)', async () => {
+test('the workspace a focused artifact takes is the whole column (D3, WP8)', async () => {
   const rect = sized(
     new Map<string, DOMRect>([
       ['area', new DOMRect(0, 0, 1000, 700)],
@@ -44,11 +44,11 @@ test('the workspace a focused artifact takes ends where the composer stands (D3)
     const surface = container.querySelector<HTMLElement>(
       '[data-workspace-surface]',
     )!
-    // The composer stands 140 from the column's foot: the scene keeps that
-    // clear, so the person can write about what they are looking at.
-    await waitFor(
-      () => surface.style.getPropertyValue('--composer-band') === '140px',
-    )
+    // The composer floats over the scene's foot in its own layer above the
+    // stage (composer-float.test.tsx), so nothing measures a band for it and
+    // the scene is the whole column.
+    expect(surface.className).toContain('inset-0')
+    expect(surface.style.getPropertyValue('--composer-band')).toBe('')
   } finally {
     rect.mockRestore()
   }
@@ -59,7 +59,7 @@ test('a column with no composer in it gives the focused artifact all of it (D3)'
   const surface = container.querySelector<HTMLElement>(
     '[data-workspace-surface]',
   )!
-  expect(surface.style.getPropertyValue('--composer-band')).toBe('0px')
+  expect(surface.className).toContain('inset-0')
 })
 
 test('the host is told which element the shell keeps for it (D1)', async () => {
