@@ -19,6 +19,18 @@ Rule (technical-requirements §Verification): every entry records requirement ID
 
 ## G1 — Loro (TR-L01–L06)
 
+**Closure status (orchestrator, 2026-12-01):** TR-L01, TR-L02, TR-L03, TR-L06
+**VERIFIED** — independently re-executed: Rust `cargo nextest -p theorem-doc-session`
+70/70 (incl. 5 cross_runtime tests + exchange convergence + divergent marks);
+UI `bun test` xruntime-conformance + stress + compat 12/12 (and the earlier
+9-file 87/87); SDK 338 pass / 17 native-gated skips. Commits: UI `a4ba2071`,
+Theorem `74e3b96f0b` (+ earlier `fc771844`/`6379d11d`/`428481ed25`/`79f53cd1f2`/
+`0acec293a2`). TR-L04 (server negative corpus + commit readback) and TR-L05
+(rollback/mixed-version drill) are **in flight** (D unit); G1 closes when they
+land. The carried park-scan regression is documented with a scheduled Stage 2
+fix + guard test (PLAN Stage 2 row); it does not block G1's compatibility/
+conformance obligations.
+
 _Stage 1 wave 1 in flight: R (Rust) and J (UI) units; S (SDK align/re-vendor)
 and C (cross-runtime conformance + consolidated perf) follow. Rows below are the
 J unit's own evidence, bound to `Theorem-UI` branch `feat/document-engine-v2`
