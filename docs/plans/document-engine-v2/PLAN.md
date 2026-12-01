@@ -1,0 +1,80 @@
+# Document Engine 2.0 — plan of record
+
+- **Date:** 2026-11-30
+- **Spec ID:** SPEC-THEOREM-DOCUMENT-ENGINE-2.0
+- **Status:** Stage 0 in implementation. This document is the plan of record; the checklist at `Theorem:.harness/checklists/SPEC-THEOREM-DOCUMENT-ENGINE-2.0.json` is the single task ledger (validated by `scripts/check-spec-oracles.py`).
+- **Owner:** Travis-Gilbert. **Orchestrator:** the parent Delta agent (review, spec fidelity, sequencing). **Implementation:** subagents on `deepseek/deepseek-v4.1-flash-1017` (OpenRouter), per the owner's instruction.
+- **Repositories:** `Theorem-UI` and `Theorem`, both on `feat/document-engine-v2` (stacked pair; see BASELINE.md).
+
+## Governing sources (version-controlled copies)
+
+| File | SHA-256 |
+|---|---|
+| `SPEC-THEOREM-DOCUMENT-ENGINE-2.0.md` | `1ce56d304a55ffbc97de6cdcf6361dd4c4acdafe83ca1c262f8536373f04ad8c` |
+| `technical-requirements.md` | `576ce075365551da555af0a84e8fea36f7f158d9acd051c9aad069d2f32b3549` |
+
+Originals: `/Users/travisgilbert/Downloads/SPEC-THEOREM-DOCUMENT-ENGINE-2.0.md`, `/Users/travisgilbert/Downloads/technical-requirements(3).md`. The copies are authoritative for this program; requirement text is NOT duplicated into the checklist (rows point at `technical-requirements.md#tr-*`).
+
+Decisions D01–D12 in spec §2 are binding and are not reopened by implementation agents. Interaction reference: Capacities (https://docs.capacities.io), already inventoried by the Notes port (`docs/plans/notes-port/capacities-inventory.md`).
+
+### Superseded prior decisions (recorded, not silent)
+
+1. **Notes-port D14** ("Offline-first local copies? Not now. Stay online with merging.", `docs/plans/2026-11-29-notes-capacities-obsidian-port.md` §5) is **superseded by DE2 D05 / Stage 3**: local-first synchronization becomes a shared framework. NP-SYNC-03 (deferred under D14) is reopened under TR-S01–S10. The Notes-port checklist row stays as historical record; this program's ledger tracks the new obligation.
+2. **W02 editor gate** (`docs/plans/notes-redesign/W02-EDITOR-GATE.md`) rejected BlockNote partly on raw-Markdown fidelity. **Superseded for native documents by D01/D08** (Editor.js selected; Markdown is an import/export/publication projection). Its source-file-integrity and import/export regression corpus remains binding for the source path (TR-U04/U05).
+3. The Notes-port canonical model (NP-MODEL-01: one paragraph whose `LoroText` holds the whole Markdown) is the mismatch DE2 removes (spec §1). Migration preserves content/IDs/provenance (TR-U07); it is not a rewrite of history.
+
+## Harness gap
+
+The local harness plan owner (`mcp__theorem__plan_command`, 127.0.0.1:8390) was ECONNREFUSED during the Notes port, and the connected personal MCP server (`travis-theorem-personal.fly.dev`) exposes no discoverable plan/memory tools to this session (two tool searches, zero matches). Per AGENTS.md, this gap is recorded and repository documents are the plan of record; no harness recall/write is claimed.
+
+## Stage plan and orchestration
+
+Sequence is D11: Loro upgrade → binding → local-first sync → graph-native objects → surface migration/retirement, with a mounted vertical slice required along the way. Each stage: workers implement in isolated worktrees → orchestrator reviews diff against spec + standards → `merge_worktrees` → focused validation → small ordered commits on `feat/document-engine-v2` → push the feature branch at stage boundaries. **No merge to main, no deploy** is authorized by this program (spec §10).
+
+| Stage | Work units (worker assignments) | Exit gate |
+|---|---|---|
+| 0 | Baseline ledger, wiring register, fixture corpus, defect-repro statement (scouts + orchestrator) | G0: TR-001–003 |
+| 1 | R: Rust loro upgrade (doc-session/files/ide-runtime/ide-host) + duplicate-lock resolution + CRATE.md. J: UI loro-crdt upgrade (StateReplica, splice, note-canonical, apps, state-document, e2e helpers). S: SDK loro-crdt bump + alpha.17 release + re-vendor. C: cross-runtime conformance (TR-L02/L03) + consolidated perf report (TR-L06) | G1: TR-L01–L06 |
+| 2 | Generic binding `packages/loro-editorjs` (publishable, plain Loro adapter, no Theorem imports); Theorem adapter `packages/document-engine` (`@theorem/document-engine`) over the canonical schema + Rust block registry projection; mounted Notes vertical slice through Documents v2 transact; registry-driven tools; interaction grammar | G2: TR-B01–B12 (+P01–P03 binding-relevant) |
+| 3 | Shared sync framework (app/session-owned; durable checkpoint + outbox; scoped replication) using Documents v2 transact/changes/snapshot; server transact owner extended to restricted validation; second real consumer (workspace block/layout state) | G3: TR-S01–S10 (+P03/P06–P08) |
+| 4 | Direct typed object edges with occurrence support model (extend authored-links records, not replace); promotion/turn-into-object; @-reference → relation commit; CRM/Notes/Graph/agent shared scenario | G4: TR-O01–O09 |
+| 5 | Notes/object-body default profile; composer profile; source-file routing (workbench-editor primary, CodeMirror embedded); publication/import; Milkdown retirement audit | G5: TR-U01–U08 + all TR-P |
+| 6 | Cross-repo release proof on matched deployed candidate (§11 scenario) | G6: REL-01 |
+
+### Frozen seams (spec §10 dependency contract)
+
+- **Document write owner:** Documents v2 `POST /api/documents/v2/documents/:id/transactions` (`DocumentSessionTransaction`: `updates_base64`, `expectedRevision.position`, idempotency key) → `DocumentProduct::transact` (`theorem-doc-store/src/product.rs:1008`). Sync exchanges real Loro update bytes; snapshots bootstrap/checkpoint only. Multi-doc: `POST /api/documents/v2/transactions` via `theorem_files::DocumentWrite` (`theorem_documents.rs:1714-1720`).
+- **Change feed:** `GET /api/documents/v2/events` (`document_changes`). Revisions: `listRevisions`/`readRevision`; head read: `snapshot`.
+- **Canonical schema:** `LoroTree` root `blocks` (fractional index, jitter 0), per-block `LoroText` `text:{TreeID}`, `LoroMap` `attrs:{TreeID}` (`kind`, `checked`, `theorem.trash`), Peritext marks configured from the registry (`marks.rs`), `doc.config_text_style` once at root.
+- **Identity:** canonical `TreeID` (= `SessionBlockId`) is durable block identity; `BlockData.id` string mapping and Markdown `^id`/`span:` anchors must be inventoried by the Stage 2 binding worker before choosing encodings (spec §6.3). Editor.js presentation IDs are never durable identity.
+- **Registry authority:** `packaging/theorem-block-registry` (`BlockSpec` → renderer/serializer/palette/diff-allowlist; `initial_block_specs()`); Rust `export_editorjs`/`import_editorjs` (`theorem.blocks.v1`) is the existing Editor.js contract donor. UI tool configuration derives from this registry; no second block registry.
+- **Version precision:** frontiers/version vectors cross JS/Rust without coercing large counters to unsafe JS numbers (TR-S03).
+
+### Package layout (reconciled with existing conventions)
+
+- `Theorem-UI/packages/loro-editorjs` — generic binding. Own package.json/tests/examples; may expose Loro + Editor.js types; MUST NOT import Theorem app internals, auth, or RustyRed (TR-B01). `packages/` currently holds `@theorem/design-feedback`; the repo root is not a bun workspace (no `workspaces` field) — the binding is consumed by path/file dependency like the vendored SDK, and its independent-consumer test proves publishability.
+- `Theorem-UI/packages/document-engine` — `@theorem/document-engine`: canonical schema adapter, session lifecycle, operation vocabulary, registry-backed tool descriptors, local working state.
+- Sync framework: app-owned under `Theorem-UI/src/lib/sync/` (name finalized in Stage 3 inventory), reusing StateReplica patterns, workbench checkpoint owners and SDK contracts after capability proof.
+- Rust: extend existing crates (`theorem-doc-session`, `theorem-doc-store`, `rustyred-thg-server`); no new document database, no new registry crate.
+
+## Verification rules (inherited)
+
+- Rust ladder per `Theorem:CONVENTIONS.md`: changed-package `cargo check --locked` → focused nextest → lib suite → integration `it` → doctests separately; pooled target slots only (`scripts/cargo-slot.sh`); `scripts/check-test-attributes.py` after merges touching Rust.
+- UI: `bun test <file>` focused; `tsc --noEmit`; `eslint`; e2e via `scripts/e2e/` harness on the local stack.
+- Live-check contract: every live-oracle row names an env-gated command (`THEOREM_RUN_DE2=1 bun scripts/e2e/document-engine.mjs --check TR-…` or `THEOREM_RUN_DE2_LIVE=1 cargo nextest … -E 'test(de2_…)'`). The runner and `de2_*` test families are built by the stage that owns the row. Declared ≠ executed; rows stay `open`/`not_run` until run at a recorded revision.
+- Evidence classes follow `check-spec-oracles.py` RANKS; `local_process` = real local processes (incl. mounted app on the local e2e stack), `integration` = real HTTP/SDK/multi-process, `substrate`/`db_backed` = real graph/storage, `production` = deployed. Component tests are evidence toward a row, never completion of a mounted/deployed row.
+- Performance targets TR-P04/P05 are **proposed**, not user-approved hardware-independent limits. Stage 0/1 must record the agreed workload/hardware/browser before acceptance claims; the 0-full-serialization and 0-blocking-network invariants (P01/P03) hold regardless.
+- TDD per ub-mode: failing test first where honest tests are practical; smallest edit; one decision in one place; no hand-rolled replacements for established libraries (D01/D03); no whole-document hot paths (TR-B02/P01).
+
+## Documents in this directory
+
+| File | Job |
+|---|---|
+| `PLAN.md` | This plan of record |
+| `BASELINE.md` | TR-001 paired-revision/dependency/compatibility ledger |
+| `WIRING-REGISTER.md` | TR-002 path register (UI + Rust owners, gaps) |
+| `EVIDENCE.md` | Gate evidence register (requirement ID, revision, command, result) |
+| `ORCHESTRATION-LOG.md` | Action log (ub-mode): every orchestration action and reason |
+| `fixtures/` | TR-003 corpus (captured legacy snapshots/notes/files with digests) |
+
+Theorem-side pointer: `Theorem:docs/plans/document-engine-v2/README.md`. Rust implementation records stay in each crate's `CRATE.md`/`MODULE.md` and are updated in the same change as behavior.
