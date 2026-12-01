@@ -65,7 +65,8 @@ export function ArtifactMessage({ artifact }: { artifact: TheoremArtifact }) {
   const versions = artifacts.get(artifact.artifactId) ?? [artifact]
   const position = versions.findIndex((v) => v.revision === artifact.revision)
   const newest = versions.at(-1) ?? artifact
-  const latest = position === versions.length - 1 && newest.partId === artifact.partId
+  const latest =
+    position === versions.length - 1 && newest.partId === artifact.partId
   // With the runtime host, the answer's live App is one view of a runtime the
   // host owns, and Expand moves it to the host's expanded view (AR-08).
   const hosted =
@@ -96,7 +97,11 @@ export function ArtifactMessage({ artifact }: { artifact: TheoremArtifact }) {
         })}
       >
         <ArtifactOpener value={show}>
-          <ArtifactView artifact={artifact} distance="preview" latest={latest} />
+          <ArtifactView
+            artifact={artifact}
+            distance="preview"
+            latest={latest}
+          />
         </ArtifactOpener>
       </div>
     )
@@ -131,12 +136,14 @@ export function ArtifactMessage({ artifact }: { artifact: TheoremArtifact }) {
           />
         }
       >
-        <OpenLatestContext value={() => {
-          if (focusInlineArtifact(newest.partId)) return
-          launch()
-          open(artifact.artifactId)
-          if (inline) void openMode('chat')
-        }}>
+        <OpenLatestContext
+          value={() => {
+            if (focusInlineArtifact(newest.partId)) return
+            launch()
+            open(artifact.artifactId)
+            if (inline) void openMode('chat')
+          }}
+        >
           <RuntimeSurfaceContext value="inline">
             <RuntimeVersionsContext value={versions}>
               <ArtifactView
@@ -233,7 +240,14 @@ function ArtifactMessageCard({
             >
               {artifact.title}
             </span>
-            <span data-appearance-recipe="metadata" {...appearancePair('secondary', selected ? 'selected' : 'artifact')} className="truncate text-ink-muted">
+            <span
+              data-appearance-recipe="metadata"
+              {...appearancePair(
+                'secondary',
+                selected ? 'selected' : 'artifact',
+              )}
+              className="truncate text-ink-muted"
+            >
               {kindLabel(artifact)}
               {version}
             </span>
