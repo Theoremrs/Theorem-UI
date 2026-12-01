@@ -197,7 +197,7 @@ export class SharedControl {
    * end releases everything the holder held, because the person is gone.
    */
   end(lease: InteractionLease, end: InteractionEnd): boolean {
-    const held = this.held.get(lease.subject.id)
+    const held = this.holding(lease.subject)
     if (!held || held.id !== lease.id) return false
     this.held.delete(lease.subject.id)
     if (end === 'disconnected') {

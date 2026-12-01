@@ -95,7 +95,8 @@ export interface SeekOptions {
   branch: string
   /**
    * The checkpoint the moment was taken at, when the caller holds it (an artifact
-   * store's). Left out, the coordinator uses the one it took at that moment.
+   * store's). Used by the restore path; left out, the coordinator uses the one it
+   * took at that moment. A replay seek needs none.
    */
   checkpoint?: Checkpoint
 }
@@ -363,10 +364,18 @@ export class RunCoordinator {
     branch: ExecutionAdapter,
   ): Promise<Sample> {
     const applied = from.interventions()
+    const target = countOf(at.index)
     let time = '0'
     for (const recorded of from.observations()) {
-      if (countOf(recorded.at.index) === 0n) continue
-      if (countOf(recorded.at.index) > countOf(at.index)) break
+      const index = countOf(recorded.at.index)
+      // The world opened at the first moment already; from here on only the counts
+      // between moments are stepped, and the run's own time is what they are
+      // measured in — a world that opened mid-run starts from its own time, not 0.
+      if (index === 0n) {
+        time = recorded.at.time
+        continue
+      }
+      if (index > target) break
       const input = applied.find((one) => one.at.index === recorded.at.index)
       if (input) await branch.intervene(input.object, input.input)
       else {

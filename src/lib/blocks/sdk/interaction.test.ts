@@ -236,6 +236,8 @@ describe('a lease never outlives the person who took it', () => {
     expect(control.holding(A)?.id).toBe(lease.id)
     clock = 2n
     expect(control.holding(A)).toBeUndefined()
+    // A hold that lapsed is not released a second time.
+    expect(control.end(lease, 'escape')).toBe(false)
     // A window needs a clock; without one it is refused rather than guessed.
     const placed = scene()
     const timeless = new SharedControl({ construction: placed })
