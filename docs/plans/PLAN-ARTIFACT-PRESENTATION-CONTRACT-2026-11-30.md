@@ -515,6 +515,17 @@ this work:
     PRE-LANDING SWEEP checklist: F2 debug console.log in layer.tsx removed;
     app-chrome style leak fixed; full co-run green; typecheck 0 new; WP5
     receipts; backend Rust re-test when disk allows.
+23. F1 COMPLETE (10 commits ..a6388364): B2 one AppFloatingChrome stack above the
+    filling frame (pointer-events restored on controls; host measures its Show
+    conversation control into --artifact-host-chrome-inline-size so App chrome
+    never covers the exit); S4 floating quiet-gated RuntimeStatus band (shared
+    statusOf gate; quiet = no band/no exclusion); S3 KeepClear attribution fixed
+    + export-verified test; S5 attach effect keyed on primitives + artifact ref
+    (measured 2 writes → 0); nits (comments, isComposing guard). CodeMirror style
+    leak fixed in app-chrome + typescript-app tests. 51 pass on its files;
+    typecheck 0; lint delta 0. I fixed the notebook-test fallout (a7be7382,
+    quiet-band option; 23 pass). F1 left annotate-record mutual-avoidance wording
+    for after F2 lands (parent to apply).
 19. WP4 COMPLETE (9 commits 8e46f03f..32584594, eight of them WP4's): notebooks
     on the host boundary.
     - 8e46f03f the runtime record carries the revision its view attached (the
