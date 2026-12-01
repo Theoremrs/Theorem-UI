@@ -5,6 +5,7 @@ import { describe, expect, test } from 'bun:test'
 import { Construction } from '../construction'
 import { MASS_DEFINITION, massMove } from '../mass'
 import { Refused } from '../refusal'
+import { librarySources } from '../../app-library-sources'
 import { keeps, modelView, objectAnchor, requireCapability } from './contract'
 import type { ModelView } from './contract'
 import { RAPIER_CAPABILITIES, RAPIER_ENGINE } from './rapier'
@@ -102,5 +103,23 @@ describe('what an adapter says it keeps', () => {
   test("names an object's anchor by its identity, in every renderer", () => {
     expect(objectAnchor('mass/a')).toBe('object:mass/a')
     expect(objectAnchor('mass/a')).not.toBe(objectAnchor('mass/b'))
+  })
+})
+
+describe('where the engine libraries are allowed to be', () => {
+  test('the SDK served to App builds carries none of them', () => {
+    // `@theorem/sdk` is served as source, so a library a renderer needs would
+    // become a dependency of every App that imports the SDK. The adapters are
+    // therefore not in the served module map and not exported from its entry —
+    // the same rule that confines `fflate` to `package/zip.ts`.
+    const served = librarySources['@theorem/sdk']
+    expect(served).toBeDefined()
+    expect(Object.keys(served ?? {})).not.toContain('adapters')
+    const engines = /from '(three|phaser|@dimforge\/rapier2d-compat)'/
+    const leaky = Object.entries(served ?? {})
+      .filter(([, source]) => engines.test(source))
+      .map(([file]) => file)
+    expect(leaky).toEqual([])
+    expect(served?.['index.ts']).not.toContain('./adapters')
   })
 })
