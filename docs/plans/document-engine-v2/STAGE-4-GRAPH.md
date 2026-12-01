@@ -1,0 +1,134 @@
+# Stage 4 — graph objects (frozen seam from the Stage 4 scout)
+
+Status: seam frozen from a read-only scout bound Theorem@38e7f6244a / UI@cc5320da
+(source-verified, NOT live-executed; no TR-O row claimed). Implementation is
+later in the sequence (after G2 binding + G3 sync) AND gated on the owner
+decisions in §6 below. This doc freezes the seams so implementation stays
+registry-driven and single-owner, not hand-rolled.
+
+## The one coherent rule
+
+A reference is **(a)** a block-or-inline occurrence in the document, **(b)** an
+edge at the relationship owner, and **(c)** a support record joining them — all
+three commit in ONE conditional batch. Applied four times (references, backlinks,
+transclusion, collections), reusing existing seams.
+
+## Load-bearing commit seam (reuse, do not reinvent)
+
+`DocStore::commit_with_head` (`theorem-doc-store/src/store.rs:156-236`) already
+builds one `GraphMutationBatch` (head revision + `HAS_REVISION` + derived links +
+projections) published under `doc_commit_batch_if_position` (`graph.rs:65`);
+`tests/note_links.rs:251` proves a derivation rides the same batch. **No staged
+outbox for Stage 4 edges.** Extend `CommitInput` (or the `doc_prepare_commit`
+augmentation, `graph.rs:49`) with declarative `reference_intents`. Note:
+`doc_prepare_commit` receives `(tenant, record, markdown)` — Markdown, not the
+session — which is why occurrences are Markdown-parsed today; a block-space
+reference needs a declarative intent on the commit input, not a session hook.
+
+## Owners (verified)
+
+| Concept | Semantic owner | Reuse |
+|---|---|---|
+| Authored link occurrence + resolution evidence | `theorem-doc-store::note_links` | `plan_note_links` → `NoteLinkPlan.mutations`; location-derived `occurrence_node_id` (replay-upsert); `ResolutionState` |
+| Typed object→object edge + identity | `rustyred-thg-link::edge` + `theorem-surface-contracts::link` | `LINKED_TO`, `linked_to_identity_bytes(src,dst,kind)`; `JustificationKind`/`LinkKind` vocabulary |
+| Collection node + membership + hierarchy + feed | `commonplace::store` | `add/remove/move_to_collection`; `incol:{item}:{collection}` (tombstone-retired); `document_collections[_for_tenant]` |
+| Collection placement (receipted product write) | `rustyred-thg-filing` | filing receipts/corrections/undo |
+| Declared class/property/relation schema | `rustyred-thg-schema` | `ObjectType`/`FieldType::Relation`; one batch via `commit_batch_if_node_versions` |
+| Graph storage/versioning (CAS/merge) | `rustyred-thg-core::versioned_graph` + `DocGraphStore` | stores whatever batch it is handed (NOT a reference owner) |
+
+NOT owners: `theorem-space::relation::RelationshipAuthority` (only implementor is
+`MemoryRelationships`, a test oracle — canvas contract, no durable owner);
+`theorem-blocks` (UA1 noun-layer block, name collision only); inference edges
+(`MENTIONS_ENTITY`, link candidates) are not authored references.
+
+## Resolved Stage 2 identity seam (feeds B2)
+
+`SessionBlockId = TreeID` (`theorem-doc-session/src/lib.rs:82`). Canonical durable
+block id reaches the wire as `ProductBlock.block_id = block.to_string()`
+(`product.rs:2779`) → `DocumentBlock.blockId`. The Editor.js projection's
+`BlockData.id` is the SAME string (`blocks.rs:235`, `node.to_string()` at `:159`);
+`load` takes the `node` separately, so `BlockData.id` is a projection, not an
+input. B1's `Reference{type,id}` / `ReferencePlaceOp` are already keyed by that
+canonical `BlockId`. **The "BlockData.id ↔ TreeID UNKNOWN" is resolved: same value.**
+
+## Defects that make a naive Stage 4 fail (verified in source)
+
+- **Reference mark invisible to Rust:** B1 `applyReferencePlace` writes a
+  map-valued mark under `"reference"` (`session.ts:1235-1252`); the Rust read path
+  drops it — `reference` is not a registry `InlineToolKind::mark_key`
+  (`tools.rs:108-118`), `mark_runs` skips undeclared keys (`marks.rs:142-144`), and
+  `MarkValue::from_loro` degrades non-scalar to `Flag` (`marks.rs:36`). A reference
+  placed through the landed binding is silently invisible to the canonical
+  projection. **Fix is a registry/doc-session declaration (owner), not a TS
+  change.** B3's `@`-mention grammar (TR-B10) depends on this — see §6 decision D.
+- `theorem-doc-session` has no reference concept (only `MarkdownRule::FencedReference`).
+- `OccurrenceRecord.block_id` is the Markdown `^id` anchor (`note_links.rs:134`),
+  NOT a TreeID; spans are Markdown-text offsets. Neither coordinate space survives
+  Stage 5. Occurrence ids are location-derived for replay-upsert — any block-keyed
+  occurrence must keep that property.
+- **Duplicate collection authority in-tree today:** doc-store writes `IN_COLLECTION`
+  to `DocCollection` nodes from `DocumentRecord.collection_refs` (`model.rs:32,89`;
+  `store.rs:801-812`, id keyed by collection NAME string), sharing the edge type
+  string with commonplace's `COLLECTION_LABEL` but not node label/id/key.
+  `GET /api/documents/v2/collections` queries only `COLLECTION_LABEL` so
+  `DocCollection` is invisible there, yet `DocumentSummary.collectionIds` returns
+  it. Both writes are live over HTTP (`DocumentWriteBody.collection_ids`). One
+  `IN_COLLECTION` meaning must be chosen — a stored-data migration.
+
+## Recommended applications (condensed)
+
+- **References/backlinks:** `CommitInput.reference_intents: Vec<ReferenceIntent>`
+  `{block: SessionBlockId, range, space, reference{kind,target}, justification}`
+  planned by `note_links` into occurrence + resolution + edge mutations; extend
+  `OccurrenceRecord` with a canonical locator alongside the Markdown span (coexist
+  during migration). Edge identity reuses `linked_to_identity_bytes`; occurrence
+  set is the SUPPORT. Backlinks = materialize the target-ward edge so
+  `NeighborQuery::in_` answers it (today `all_current_authored_links` scans every
+  head). New native route `GET /api/documents/v2/documents/:id/references`
+  (+ `?targetId=` for backlinks); do NOT extend path-keyed `/api/files/v1/backlinks`.
+- **Transclusion:** registry-declared `BlockClass::Projection{edit:ReadOnly}` +
+  new `FieldType::Reference{target}` (`block.rs:106` has no reference variant);
+  `blk.transclusion.v1` + `blk.collection-view.v1` specs with `FencedReference`
+  markdown; stored in `attrs:{TreeID}.source` (no new container). Default: a view
+  does NOT assert an edge (decision F). Recursion guard at projection time.
+- **Collections:** commonplace owns nodes/membership; one explicit membership-assert
+  verb (the repo records its absence: ignored test
+  `collection_membership_writes_have_no_canonical_door`); one registry-declared
+  collection-view kind (`source={collectionId|viewId}`); existing routes. Resolve
+  the duplicate authority first.
+
+## §6 Owner decisions (do NOT decide in implementation)
+
+- **A. Edge record shape for multi-support:** `LinkedToRecord` holds one
+  justification/generator/score/model_version (score∈[0,1], non-empty). An authored
+  assertion cannot honestly supply model_version. Extend `theorem-linked-to/1`
+  with a support set + `Authored` justification (stored-contract migration) or a
+  sibling record at the same owner. No second edge type in doc-store.
+- **B. `^id` anchor vs TreeID:** extend `OccurrenceRecord` (recommended, keeps
+  replay-upsert) or retire Markdown occurrences with a backfill (TR-O09). Changes
+  the UI `block-refs` count grouping meaning.
+- **C. Class identity roster (TR-O01):** Person exists only as a relation target
+  string/display shape, not a declared system type; Organization/Project/Meeting
+  have no declaration. Somebody must own the roster.
+- **D. Reference mark declaration (affects Stage 2 B3):** declare the reference
+  mark/field at the registry owner so `mark_runs`/`MarkValue` read a structured
+  target. Pull forward into Stage 2 if B3's `@` grammar needs it, else Stage 4.
+- **E. Transclusion pinning + recursion policy** (spec §8.3): `EmbedRef` has no
+  revision pin; no recursion guard exists. Product decision.
+- **F. Whether transclusion asserts a relationship** (§8.2: an ordinary mention
+  does not assert WORKS_AT; embed→references edge is undecided).
+- **G. Collection membership cardinality:** product rule today is one collection
+  per document (`note-folders.ts:3-7`); spec §8.3 drag-into-collection implies
+  possibly many. Decide before shaping the membership-assert verb.
+- **H. `theorem-space::RelationshipAuthority`:** implement as a thin projection
+  over the graph owner, or leave canvas-only? Implementing it as a durable owner
+  puts graph authority in the canvas crate (substrate-upward violation).
+
+## Naive-implementation traps (avoid)
+
+Second registry (per-kind UI switch / TS reference-mark copy) instead of one
+`BlockSpec` + `FieldType::Reference`; second membership authority (editor/doc-store
+writing `IN_COLLECTION` again); hand-rolled reverse index (scan) instead of the
+edge; substrate depending upward (planning in server/UI, or filing/commonplace
+learning record types); MCP as the data plane; touching `theorem-blocks` (name
+collision).

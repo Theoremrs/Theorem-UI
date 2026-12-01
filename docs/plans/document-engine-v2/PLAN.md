@@ -72,6 +72,7 @@ Sequence is D11: Loro upgrade → binding → local-first sync → graph-native 
 
 - **Park residual (B4 surfaced):** the first park of a session still pays one cold O(roots) scan (~24 ms at 10k blocks); subsequent parks are ~4 µs. Schema-free removal: `theorem-doc-store` persists a parking-node hint and passes it to the session (the B4 memo already validates an id it did not create). Alternative: a document-level pointer container (schema addition — heavier, every projection + restricted-import allowlist must know it). Recommended: the hint, scheduled with Stage 3's doc-store work. Not a G2 blocker.
 - `blocks_in_order` reads `theorem.trash` per visited node (inherent to the outline, off the interaction path); measure if outline reads become hot.
+- **Reference-mark declaration (Stage 4 scout defect, affects B3):** B1 `placeReference` writes a map-valued `reference` mark the Rust read path drops (not a registry mark key; `mark_runs` skips undeclared keys; non-scalar→Flag). The canonical registry must declare the reference mark/field at the owner (`theorem-block-registry` + `theorem-doc-session`) for references to round-trip. B3's `@`-mention grammar (TR-B10) depends on it — pull the declaration forward into Stage 2 if the slice includes `@`, else Stage 4. See STAGE-4-GRAPH.md decision D. Not a B1 bug (the generic binding correctly delegates mark config to the adapter).
 
 ### Stage 2 resolved decisions (X2 scout, bound to Theorem@38e7f6244a / UI@648cdcb9)
 
@@ -88,7 +89,9 @@ Sequence is D11: Loro upgrade → binding → local-first sync → graph-native 
 - **X2b (route + SDK + UI join, AFTER X1 lands):** promote `canonical_registry()` to one public effective accessor (doc-store), add `GET /api/documents/v2/blocks`, generate the ts-rs/SDK wire type, alpha bump + re-vendor, UI contribution `kind` field. Shares the server router + surface-contracts + SDK with X1, so it serializes after X1 to avoid concurrent edits to the same files.
 - **B2 (adapter)** consumes B1's public API + X2b's route. **B5 (overlay)** follows X2a/X2b. **B3 (mounted slice)** follows B2.
 
-Open questions deferred to their stages (trace before choosing): `BlockData.id`↔TreeID mapping and full block roster (Stage 2); schema class identities for Organization/Project/Meeting/custom + atomic edge-commit API + record identity owner (Stage 4); whether `lib/workbench/files/files.ts` (`client.ide.workspace.files*`) reaches the same store as `theorem-files/1` (Stage 5).
+Open questions deferred to their stages (trace before choosing): full block roster (Stage 2); whether `lib/workbench/files/files.ts` (`client.ide.workspace.files*`) reaches the same store as `theorem-files/1` (Stage 5).
+
+**Resolved by the Stage 4 scout (STAGE-4-GRAPH.md):** the `BlockData.id`↔TreeID mapping is the SAME value (`SessionBlockId = TreeID`, projection `id = node.to_string()`) — B2's adapter encoding is grounded. The Stage 4 atomic edge-commit seam is `DocStore::commit_with_head`'s single conditional batch (extend `CommitInput.reference_intents`, no outbox); record identity reuses `linked_to_identity_bytes`. **Eight owner decisions (A–H) are surfaced in STAGE-4-GRAPH.md §6 and await the owner** — notably the multi-support edge record shape (stored-contract migration), the class-identity roster (TR-O01), the duplicate `IN_COLLECTION` authority (doc-store `DocCollection` vs commonplace `COLLECTION_LABEL`, a stored-data migration), transclusion pinning/recursion/cardinality, and the reference-mark declaration timing (D). Stage 4 implementation is gated on these + G2/G3.
 
 ### Package layout (reconciled with existing conventions)
 
