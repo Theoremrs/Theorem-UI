@@ -363,6 +363,16 @@ safe-area insets on a notched device.
    consumer + no backend run yet → WP6). NUMBERING: spec-zip TR-14=notebooks/TR-15=
    composition vs plan AC-14=composition/AC-19=notebooks; reconcile ledger vs zip in WP6.
    WP5b still running (reference constructions + runner + kit re-shot).
+16. ORACLE CORRECTION (WP6 prep): re-extracted the spec zip and found the earlier ledger
+   MIS-MAPPED many TR/AC labels (e.g. AC-07 was 'instruments' but spec=clocks/seeking;
+   AC-10 was 'execution adapters' but spec=scientific Python; AC-12 was 'scientific Python'
+   but spec=game-runtime/trust toy; AC-14 was 'composition' but spec=notebook lifecycle;
+   AC-19 was 'notebooks' but spec=shared control/interruption; AC-21 was 'inspector-hidden'
+   but spec=mathematical validity). REBUILT ledger from exact TECHNICAL-REQUIREMENTS.md.
+   Workers read the real zip so most built the right things; the tracking was wrong.
+   Honest re-assessment: only AC-05 fully ✅; most 🟡 (core built, integration pending);
+   GENUINE GAPS ⬜: AC-07 clocks/seeking, AC-10 scientific Python, AC-19 shared control/lease,
+   AC-24 integrated release evidence+performance. Dispatching targeted gap workers.
 8. WP1 COMPLETE (4 commits 7fde07b3..3ec5f4a7). (a) WP8's carried design committed as
    the base: one composer element re-parented between the footer slot and a fixed host
    above the z-30 stage, scene `inset-0`. (b) Geometry re-measured once a frame

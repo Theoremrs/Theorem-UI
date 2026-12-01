@@ -1,42 +1,53 @@
 # Acceptance ledger — Immersive Artifact Framework 1.0
 
 The parent reviewer's oracle for "full spec implemented". Each AC is
-passed/failed/unverified with a real receipt (command/output/screenshot), never
-asserted from a worker's claim alone. Source spec: AC-01…24 / TR-01…24.
+passed/failed/unverified with a real receipt, never asserted from a worker's claim.
 
-Status key: ✅ passed (receipt) · 🟡 partial (receipt + gap) · ⬜ unverified · ❌ failed.
+**CORRECTED 2026-11-30 (WP6 prep):** the earlier ledger mis-mapped several TR/AC
+labels. This version uses the EXACT spec-zip definitions (TECHNICAL-REQUIREMENTS.md).
+Status key: ✅ passed (receipt) · 🟡 partial (receipt + named gap) · ⬜ unverified/gap · ❌ failed.
+Evidence classes (spec §Acceptance): source saved ≠ build ≠ runtime ≠ operation performed
+≠ result retained ≠ work reopened. A unit test is not an integrated-shell receipt.
 
-| AC | Requirement | Status | Receipt / gap |
+| AC | Spec title (TR) | Status | Receipt / named gap |
 |---|---|---|---|
-| AC-01 | TR-01 first-class artifact (source/build/run/observation refs, package identity, agent discovery) | 🟡 | runtime refs exist; package identity landed (WP2-package manifest.artifact/source); agent discovery effect WP4-backend in flight |
-| AC-02 | TR-02 equivalent actions (pointer/keyboard/agent same semantic result; refusal same) | 🟡 | sdk mass test: same {x:1,y:0}+result-ref across entries; out-of-range refused identically. Real-browser pending |
-| AC-03 | TR-03 identity survives views/revisions; undo≠seek | 🟡 | sdk ObjectRef durable; undo=new revision; intervention not undoable. View-move test pending |
-| AC-04 | TR-04 reuse/fork/extract (definition vs instance; dependency closure) | ✅ | WP3 construction-ops: create/duplicate/delete/extract as declared SemanticOperations through check→invoke→apply; duplicate carries input wires + declares the rest; extract closure w/ cycle refusal + boundary ports; tombstone resolve. Parent verified source + 143/0. Slot rule in instantiate |
-| AC-05 | TR-05 full workspace (no card clamp; fills bounds) | ✅ | presentation work + WP1 real-shell 36/36; screenshots |
-| AC-06 | TR-06 floating glass composer (live editor, draft preserved, glass shows scene) | ✅ | WP1 real-shell: caret 25→25, byte-identical draft, red-scene pixel transmission; screenshot |
-| AC-07 | TR-07 instruments (handles/connectors/probes; semantic not pixel) | 🟡 | gesture attachDrag/attachNudge + spatial HandleSpec exist; semantic drag proven. Dedicated handle/connector/probe instruments + reference constructions WP5 |
-| AC-08 | TR-08 prepared revisions + conflict (no silent merge) | ✅ | WP3 prepared.ts: prepare refuses stale/deleted/missing/identity-taken/incompatible/overlapping; conflictOf names every change, resolution none + retry/fork; applyPrepared verdicts all before mutate; fork reuses RunRef.parent; presentation doesn't fork (revision basis). Parent verified + 143/0 |
-| AC-09 | TR-09 provider discovery (per-provider records; missing uv still lists remotes) | ✅ | WP4-backend discovery.rs: LocalPython::probe never fails; per-provider ladder records + unavailable{reason,recovery}+alternatives; ready⇔registered&&configured&&authorized; listing never provisions; choose_target untouched. Parent verified source + re-ran --lib discovery 5/0, --test discovery 1/0. CRATE.md adopted |
-| AC-10 | TR-10 execution adapters (engine owns sim; renderer projects; checkpoints) | ✅ | WP4-adapters rapier.ts: world bound by durable id; advance steps fixed clock + samples observation; intervene records inputs (no construction revision); capture takeSnapshot + verify-by-reconstruction (digest equality); restore re-checks digest/objects/bodies; commit IS dispatch. Parent verified contract.ts + rapier + 32/0 |
-| AC-11 | TR-11 renderer adapters (Rapier/Phaser/Three; scene state retained on resize) | ✅ | WP4-adapters three.ts + phaser.ts: ModelView read-only (key set asserted); resize moves frustum + redraws (fixed blank-canvas defect); anchors via projection reuse annotate; both engines agree ±1.5px; 30/30 browser proof + screenshot. Phaser 4.2.1 pinned, libs confined. Parent verified + 174/0 |
-| AC-12 | TR-12 scientific Python (interactive output stage; renderer anchors) | ⬜ | WP5 pending |
-| AC-13 | TR-13 typed ports + connections (unit/frame/clock validation; single writer) | 🟡 | sdk PortDescriptor + connectionVerdict/writerConflicts; composition projection WP5 |
-| AC-14 | TR-14 composition (cross-artifact; schedule/trigger; zero-delay cycle refusal) | 🟡 | WP5a composition.ts projects to backend Composition wire record (compile-checked); async→Job+DataConnection, event→Subscription trigger+step, scheduled→steps; cycleThrough names loop; single-writer/shape/unfed/trigger rules; gaps declared (mode/schedule/stale_policy/payload). 23 tests. NOT integrated: no UI consumer of projectComposition yet + no backend run (WP6). NOTE: spec-zip TR numbering differs (zip TR-15 composition / TR-14 notebooks) — reconcile ledger in WP6 |
-| AC-15 | TR-15 state codecs + migrations (versioned, non-destructive, refuse keeps value) | 🟡 | sdk codec tests (migrate v1→v2; refuse keeps chunks byte-identical) |
-| AC-16 | TR-16 durable ack + reopen outside page | 🟡 | sdk save→reopen vs FAKE backend (honest caveat); real-backend pending |
-| AC-17 | TR-17 portable package (theorem.artifact-package/1; round-trip; safe import) | ✅ | WP2-package: 52 tests/0 fail (15 measured-red); round-trip byte-identical incl x-/tombstones; pure ordered validation before authored code; non-destructive migration; capability verified both ways; fflate confined to zip.ts, not in SDK export. Parent verified read.ts/open.ts + receipts. Caveat: export vs fake backend (AC-16) |
-| AC-18 | TR-18 independent continuation (network-disabled local model+interaction) | 🟡 | runner skeleton inspects/refuses/opens with caller module (CLI proven on dir+zip); --offline refuses non-self-contained. Drawing/editing/re-export + full network-disabled reference WP5 |
-| AC-19 | TR-19 notebooks lifecycle (Observable/marimo stage output; controls dispose) | ✅ | WP5a lifecycle.ts stageOutputOf nominates a SUPPORTED output (refuses markdown/not-shown/unreadable); marimo.ts neutralizeRecordedControls + theorem:recording meta (fixed live-looking recorded controls); re-run identity pinned by test (keeps view/revision/first observation, no second frame); disposal stays sandbox/views.ts whenGone (no second owner). 290/0. Caveat: control whose element never reached page not disposed (follow-up) |
-| AC-20 | TR-20 reference constructions (gradient descent / pendulum / trust toy) | ⬜ | WP4/WP5 pending |
-| AC-21 | TR-21 inspector-hidden construction (build pendulum via conversation+controls+direct) | 🟡 | WP3 direct construction acts + rendered scene + real composer float proven (e2e 9/9 + screenshot). Full pendulum-via-conversation reference journey WP5 |
-| AC-22 | TR-22 accessibility projection (derived object model; same ops; keyboard/focus) | 🟡 | WP3 semantics.ts derived from definition+codec+graphs+registry; perform=dispatch keyboard; announcements on changed words; focusAfterLoss; reduced-motion keeps meaningful. Fixture renders roles/aria/live. NO real screen reader run — conformance not claimed |
-| AC-23 | TR-23 capability honesty (no claim beyond evidence; static-export limits) | 🟡 | capability records + honest non-claims in SDK-CONTRACT |
-| AC-24 | TR-24 migration of presentation work (no parallel system; DR-01) | 🟡 | DR-01 verified in WP2-core review; full migration WP6 |
+| AC-01 | Operate the subject (TR-01 direct interaction/construction) | 🟡 | WP3 construction acts + mass manipulation; inspector-closed reference journeys (gradient/pendulum/trust) WP5b in flight |
+| AC-02 | Equivalent inputs, equivalent meaning (TR-02 semantic ops/transactions) | 🟡 | WP2-core: pointer/keyboard/agent same {x,y}+result-ref, out-of-range refused each route, drag interrupt (Escape/blur/removal) no extra commit, dedup. Mounted real-browser input paths pending |
+| AC-03 | Change the view without changing the experiment (TR-03 identity/distinct state) | 🟡 | ObjectRef durable + tombstone resolve (WP2/3). View-move/surface-move + array-reorder picking + historical-observation digest pending |
+| AC-04 | Reuse outside the original construction (TR-04 definitions/closure) | 🟡 | WP3 extract/duplicate/delete + dependency closure w/ cycle refusal. Instantiate-twice independence + shared-definition adopters + missing-dependency import pending (WP5b/WP6) |
+| AC-05 | Write while the scene remains present (TR-05 full workspace/composer) | ✅ | WP1 real-shell 36/36: draft/caret preserved, glass transmission, scene mounted behind, exclusions published. Mobile keyboard/safe-area polish follow-up |
+| AC-06 | Move, conceal, and recover (TR-06 stable runtime lifecycle) | 🟡 | Host identity across surfaces + adapter dispose proven. GPU context-loss recovery + create/dispose resource-growth measurement pending |
+| AC-07 | Same inputs under different rendering schedules (TR-07 clocks/seeking/branching) | ⬜ | GAP: rendering-schedule-independent step count, seek→intervene→distinct continuation, replay random/external inputs, exact discrete stop. Runtime time-domains exist; behavior unverified |
+| AC-08 | Edit during preparation (TR-08 prepared revisions/migration) | 🟡 | WP3 prepared conflict/fork + revision basis. Runtime migration/activation-boundary state, stale retired-callback, intervention-at-boundary-once pending |
+| AC-09 | Fail one target, use another (TR-09 capability discovery) | 🟡 | WP4-backend per-provider discovery (missing uv lists remotes) 5/0+integration. Execute-through-available-target from a REAL authoring turn pending |
+| AC-10 | Compare the numerical model (TR-10 scientific Python) | ⬜ | GAP: submit gradient-descent data to Python target, NumPy/SciPy vs expected, change-model-retain-original-run, cancel/reconnect, browser-worker vs remote-job lifecycle. Discovery done; integration unbuilt |
+| AC-11 | Build and interrupt a physical toy (TR-11 Rapier) | 🟡 | WP4-adapters Rapier (id-bound world, checkpoint verify-by-reconstruction, intervene). Pendulum bodies/joints construction + mid-gesture removal journey WP5b |
+| AC-12 | Editable trust-rule toy (TR-12 game runtime/Phaser) | 🟡 | WP4-adapters Phaser 4.2.1 (same interface, camera projection). Trust-rule toy add/remove participants + recorded seeds + scene-replace cleanup WP5b |
+| AC-13 | Two views of one construction (TR-13 renderer independence) | 🟡 | WP4-adapters three+Phaser draw one model, anchors agree ±1.5px, resize retains scene (30/30). Geometry-vs-experiment export inventory + rebuild-one-renderer-without-run pending |
+| AC-14 | Reexecute without duplicating the experiment (TR-14 notebook lifecycle) | 🟡 | WP5a stageOutputOf supported-output + neutralizeRecordedControls + re-run identity pinned. Full marimo AND Observable host journey (one control/one runtime, kernel-close) pending |
+| AC-15 | Couple motion and measurement (TR-15 bounded composition) | 🟡 | WP5a composition projection (wire record, cycle/single-writer/shape rules, gaps declared). Live coupled model + async Python + delay/reorder association pending |
+| AC-16 | Kill and reopen (TR-16 durable ack/recovery) | 🟡 | WP2-core save→reopen + WP4 checkpoint vs FAKE backend. Real process-kill before/after ack + storage-disconnect pending/recovered pending |
+| AC-17 | Continue elsewhere (TR-17 independently editable package) | 🟡 | WP2-package round-trip + safe import + runner skeleton. Network-disabled open/manipulate/save/reopen/re-export + second-agent extend WP5b/WP6 |
+| AC-18 | Preserve unfamiliar and older work (TR-18 safe imports/migrations) | 🟡 | WP2-package 18 import-safety tests + non-destructive migration + future-version identifiable. Fork-older→upgrade original-unchanged pending |
+| AC-19 | Take control during a demonstration (TR-19 shared control/interruption) | ⬜ | GAP: human input pauses conflicting pending agent action (no false rollback), interaction lease expiry/release on disconnect, stale-action refusal, mutation-free question path. Gesture cancel exists; agent-lease interruption unbuilt |
+| AC-20 | Move the subject and change the assumption (TR-20 annotations/evidence binding) | 🟡 | Presentation annotate layer + object SubjectRef. State-specific run/revision/step evidence binding + assumption-change invalidation + delete-retain-history pending |
+| AC-21 | Challenge the gradient-descent explanation (TR-21 mathematical validity) | 🟡 | Kit multipliers (0.65/0.95625, -0.6/0.8) + AXES eigenbasis fix + eigenmode classification regression 6/0. Independent Python oracle + orthogonal-transform invariance + stability-boundary/zero-projection cases pending |
+| AC-22 | Complete the experiment without dragging (TR-22 accessible manipulation) | 🟡 | WP3 semantics.ts derived model + keyboard perform + bounded announcements + focusAfterLoss. Real assistive tech + touch/magnification/narrow recordings pending |
+| AC-23 | Another agent continues the construction (TR-23 authoring SDK/model context) | 🟡 | @theorem/sdk published + capability records + discovery. Second-agent extend-from-saved-artifact + request-level discovery record + bounded-vs-freeform comparison pending |
+| AC-24 | Complete the end-to-end continuation (TR-24 integrated release evidence) | ⬜ | GAP: full real-shell author→…→reimport across layouts/themes/provider-absence/offline/context-loss/failed-migration; all reference adapters; performance profile (p95≤50ms input, frame≤25ms, 100 bodies/100 constraints, 30-min soak, 100 create/dispose→baseline). Final integration |
+
+## Genuine gaps to close (were masked by the mis-mapped ledger)
+
+AC-07 (clocks/seeking), AC-10 (scientific Python), AC-19 (shared control/lease),
+AC-24 (integrated release evidence + performance). Plus integration upgrades for the
+🟡 rows: real-backend durable (AC-16), real-authoring-turn discovery execution (AC-09),
+annotation evidence-binding (AC-20), second-agent continuation (AC-23), mathematical
+oracle (AC-21), runtime migration/activation (AC-08).
 
 ## Review method (parent)
 
-For each delivery: verify projection claims IN SOURCE (not the report), check the
-six ownership boundaries + orthogonal seams + extension points + capability honesty,
-run the focused tests + typecheck independently, cross-check UI against
-web-design-guidelines, and update this ledger with the actual receipt. A worker's
-"pass" is a hypothesis until reproduced here.
+For each delivery: verify projection claims IN SOURCE, check ownership boundaries +
+orthogonal seams + extension points + capability honesty, run focused tests + typecheck
+independently, cross-check UI against web-design-guidelines, and update this ledger with
+the actual receipt at the correct evidence class. A worker's "pass" is a hypothesis until
+reproduced here. Story fixtures/screenshots alone do NOT establish integration (TR-24).
