@@ -539,6 +539,37 @@ test('a workspace opening under the person leaves the composer where they type (
   expect(document.activeElement).toBe(input)
 })
 
+test('a workspace closing under the person leaves the composer where they type (D3, AC-05)', async () => {
+  const { container } = await render(
+    <Shell>
+      <Workspace>
+        <View surface="inline" />
+        <button type="button">Article</button>
+        <div data-appearance-part="composer" data-runtime-exclusion="">
+          <textarea aria-label="Message input" />
+        </div>
+      </Workspace>
+    </Shell>,
+  )
+  await waitFor(frame)
+  const article = buttonNamed(container, 'Article')!
+  await act(async () => article.focus())
+  await openWorkspace()
+  const show = await waitFor(() =>
+    buttonNamed(document.body, 'Show conversation'),
+  )
+  expect(document.activeElement).toBe(show)
+  // The person moves to the composer to write about what they are looking at,
+  // and the scene gives the conversation back with them there (Escape, or the
+  // host's own restore): the draft keeps the place, not the answer behind it.
+  const input = container.querySelector('textarea')!
+  await act(async () => input.focus())
+  await act(async () => useArtifactRuntimes.getState().restore())
+  await waitFor(() => focusedView() === null)
+  expect(document.activeElement).toBe(input)
+  expect(buttonNamed(container, 'Article')).toBe(article)
+})
+
 test('the same runtime, frame and state survive inline → panel → focused → inline (AP-03)', async () => {
   const { rerender } = await render(
     <Shell>

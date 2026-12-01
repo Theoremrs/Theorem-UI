@@ -617,12 +617,21 @@ export function ArtifactRuntimeHost() {
     restoreButton.current?.focus()
   }, [expanded, workspace])
 
-  // Showing the conversation again puts the person back where they were.
+  // Showing the conversation again puts the person back where they were — but
+  // only if the workspace still holds their focus. Someone who moved to the
+  // composer to write about what they were looking at keeps writing there
+  // (AC-05): the page never took their place, so it does not take it back.
   useLayoutEffect(() => {
     if (expanded !== undefined || !tookFocus.current) return
     tookFocus.current = false
     const back = opener.current
     opener.current = null
+    const active = document.activeElement
+    const held =
+      active === null ||
+      active === document.body ||
+      Boolean(stage.current?.contains(active))
+    if (!held) return
     if (back?.isConnected && !back.closest('[inert]'))
       back.focus({ preventScroll: true })
   }, [expanded])
