@@ -19,6 +19,38 @@ afterEach(async () => {
   await new Promise((resolve) => setTimeout(resolve, 0))
 })
 
+/**
+ * The page's mutation observers, counted while a test works: how many were made,
+ * and how many still watch.
+ */
+function countingObservers() {
+  const Real = globalThis.MutationObserver
+  const made: Array<{ watching: boolean }> = []
+  class Counted extends Real {
+    private readonly entry = { watching: false }
+    constructor(callback: MutationCallback) {
+      super(callback)
+      made.push(this.entry)
+    }
+    override observe(target: Node, options?: MutationObserverInit) {
+      this.entry.watching = true
+      super.observe(target, options)
+    }
+    override disconnect() {
+      this.entry.watching = false
+      super.disconnect()
+    }
+  }
+  globalThis.MutationObserver = Counted
+  return {
+    made,
+    watching: () => made.filter((one) => one.watching).length,
+    restore: () => {
+      globalThis.MutationObserver = Real
+    },
+  }
+}
+
 const range = (value = '5') => {
   const input = document.createElement('input')
   input.type = 'range'
@@ -90,6 +122,31 @@ test('a cell that runs again takes its control with it (AP-15)', async () => {
   wrap.remove()
   await new Promise((resolve) => setTimeout(resolve, 0))
   expect(listControls()).toEqual([])
+})
+
+test('one watch follows every control on the page, and leaves with the last (AP-15)', async () => {
+  const observers = countingObservers()
+  try {
+    // Three cells, three controls, one page: a control brings no observer of
+    // its own, so a page of controls is not a page of observers that each run
+    // on every mutation the page makes.
+    const wraps = ['rate', 'limit', 'scale'].map((name) =>
+      views().param(range(), name),
+    )
+    document.body.append(...wraps)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(listControls()).toHaveLength(3)
+    expect(observers.made).toHaveLength(1)
+    expect(observers.watching()).toBe(1)
+    // The cells run again and replace them all: the registrations go, and so
+    // does the watch — disposal releases the observer, not just the element.
+    for (const wrap of wraps) wrap.remove()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(listControls()).toEqual([])
+    expect(observers.watching()).toBe(0)
+  } finally {
+    observers.restore()
+  }
 })
 
 test('the tests above leave no view stylesheet in the page', () => {

@@ -68,29 +68,77 @@ const STYLE = `
 const value = (row: Row, accessor: Accessor, index: number) =>
   typeof accessor === 'function' ? accessor(row, index) : row[accessor]
 
+/** An element that gives something back when it leaves the page. */
+interface Leaving {
+  element: Element
+  /** Set once the page has shown it: an element never shown owns nothing yet. */
+  shown: boolean
+  /** Whether it has to be shown first: false for what only a shown element uses. */
+  untilShown: boolean
+  dispose: () => void
+}
+
+interface Watch {
+  observer: MutationObserver
+  leaving: Set<Leaving>
+}
+
+/** What is leaving each page, watched by that page's one observer. */
+const watches = new WeakMap<Node, Watch>()
+
 /**
  * Calls `dispose` once `root` has left the page: a cell that runs again
  * replaces the element it drew, and what that element owned goes with it. An
  * element the page never showed owns nothing yet; its control is replaced by
- * name when the cell runs again.
+ * name when the cell runs again. What was never shown is still released without
+ * `untilShown`.
+ *
+ * Every page has one observer for every element leaving it, not one each, and
+ * it stops when the page has nothing left to watch: a page of cells is not a
+ * page of observers run on every mutation it makes.
  */
-function whenGone(root: HTMLElement, dispose: () => void) {
-  let shown = root.isConnected
-  const gone = new MutationObserver(() => {
-    if (root.isConnected) {
-      shown = true
-      return
-    }
-    if (!shown) return
-    gone.disconnect()
-    dispose()
-  })
+function whenGone(
+  root: HTMLElement,
+  dispose: () => void,
+  { untilShown = true } = {},
+) {
   queueMicrotask(() => {
+    const page = root.ownerDocument
+    let watch = watches.get(page)
+    if (!watch) {
+      const leaving = new Set<Leaving>()
+      const observer = new MutationObserver(() =>
+        sweep(page, { observer, leaving }),
+      )
+      watch = { observer, leaving }
+      watches.set(page, watch)
+      observer.observe(page, { childList: true, subtree: true })
+    }
     // Shown before this watch began counts too: the page may have taken it
     // between the call and the microtask.
-    shown = shown || root.isConnected
-    gone.observe(document.body, { childList: true, subtree: true })
+    watch.leaving.add({
+      element: root,
+      shown: root.isConnected,
+      untilShown,
+      dispose,
+    })
   })
+}
+
+/** Disposes of what has left the page, and stops watching when nothing is left. */
+function sweep(page: Node, { observer, leaving }: Watch) {
+  for (const departure of leaving) {
+    if (departure.element.isConnected) {
+      departure.shown = true
+      continue
+    }
+    if (departure.untilShown && !departure.shown) continue
+    leaving.delete(departure)
+    departure.dispose()
+  }
+  if (leaving.size > 0) return
+  observer.disconnect()
+  watches.delete(page)
 }
 
 /**
@@ -258,19 +306,19 @@ export function createViews(
       seen.observe(root)
       window.addEventListener(THEME_EVENT, themed)
     })
-    // A cell that runs again replaces this element; its observers go with it.
-    const gone = new MutationObserver(() => {
-      if (root.isConnected || !root.dataset.drawn) return
-      resized.disconnect()
-      seen.disconnect()
-      gone.disconnect()
-      window.removeEventListener(THEME_EVENT, themed)
-      lifecycle.pause?.()
-    })
-    queueMicrotask(() => {
-      root.dataset.drawn = ''
-      gone.observe(document.body, { childList: true, subtree: true })
-    })
+    // A cell that runs again replaces this element, and it stops drawing with
+    // it: what a chart holds is only any use on the page, so an output that
+    // never reached it is released too.
+    whenGone(
+      root,
+      () => {
+        resized.disconnect()
+        seen.disconnect()
+        window.removeEventListener(THEME_EVENT, themed)
+        lifecycle.pause?.()
+      },
+      { untilShown: false },
+    )
     return { root, set, redraw }
   }
 
