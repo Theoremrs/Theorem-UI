@@ -114,6 +114,32 @@ For each worker delivery:
 - Independent continuation (AC-17/23): network-disabled runner opens reference package;
   agent B extends from package+public SDK only.
 
+## DR-01 — The SDK is a projection layer, not a parallel system
+
+WP0 found the backend already owns most of the durable authority. The framework SDK
+(`@theorem/sdk`, UI layer) PROJECTS over these; it does not reimplement them. This is
+the composability contract every worker is reviewed against.
+
+| Concern | Existing authority (do not fork) | SDK projection / genuinely-new part |
+| --- | --- | --- |
+| App definition / version | `theorem-apps/definition.rs` ApplicationDefinition (operations, state_slots, requirements, views) | ComponentDefinition maps to it + SDK behavior modules; versioned |
+| Instance / reuse / state ownership | `theorem-apps/instance.rs` ApplicationInstance + StateOwnerRef (slots bound to concrete owners; reuse never shares private state) | ObjectInstance stable id; durable state binds to instance state slots via App bridge. Duplicate/linked/fork = instance semantics (TR-04) |
+| Operation authority | `theorem-apps/operation.rs` ExportedOperation + OperationKind (Query/Mutation/Action/Job/Subscription) + OperationBinding | SemanticOperation projects to ExportedOperation; adds `effect` (presentation/construction/intervention/observation) for UI persistence/undo/scheduling. Agent-facing effect needs Rust ClientOperationEffect extension (WP4) |
+| Operation dispatch/reuse | `artifact-runtime/operations.ts` Operations (exact-key reuse, receipts, discovery) | SDK gesture/semantic ops dispatch through it; no private arbitrary-state setter |
+| Port shape + scalar semantics | `programmable-graph/model.rs` ProgramPort + ScalarContract (value_type/unit/clock/rate) + ColumnContract | PortDescriptor extends ProgramPort with direction, value\|event, coordinate frame, sampling/interpolation, single-writer ownership (TR-15) |
+| Composition / connections | `theorem-apps/composition.rs` DataConnection/Conversion/CompositionTrigger/CompositionStep/CompositionWorld + run receipts | SDK connections project over these. async-data→Job+DataConnection; ordered-event→Subscription trigger+Step; scheduled-sample→Step with declared period/delay. Zero-delay cycle rejection uses composition validate. Intra-scene visual/physical/signal graphs are SDK-owned and kept DISTINCT (TR-04/§3.3) |
+| Durable identity / runs / results | `artifact-runtime/types.ts` refs + `theorem/artifact-store.ts` + backend artifact_{runs,results,blobs} (idempotent ack, content-addressed) | Object/observation persistence reuses these; checkpoints coherent (TR-16) |
+| Context / questions | `artifact-runtime/context.ts` ContextBinding/SubjectRef/SelectionRef | Add an object subject kind; questions bind rendered revision+selection+moment (TR-20) |
+| Compute / Python | `theorem-compute/{ops,env}.rs` + `app-compute.ts` + `python/operations.ts` | Typed bindings artifact-state↔job inputs/results; discover() repair (WP4, TR-09) |
+| Physics / game | `lib/world.ts` (figure-specific, NOT the experiment world) | NEW isolated Rapier adapter + Phaser adapter projecting EngineRef (TR-11/12) |
+| Render | `lib/blocks/spatial/view.ts` precedent | NEW RendererAdapter interface; DOM/SVG/Canvas/Luma project model state (TR-13) |
+| Package | none (no envelope, no zip dep) | NEW theorem.artifact-package/1 wrapping definition+instance+runtime refs+source+assets+locks+composition; validated before code runs (TR-17/18) |
+
+**Review rule:** any worker introducing a type/store/graph that duplicates an authority
+above is a composability defect — require a projection or a reviewed replacement with a
+named successor + migration. New parts (object interaction, gestures, codecs, adapters,
+package) must be deep modules with orthogonal seams and `x-` extension points.
+
 ## Master action log
 
 1. Extracted spec zip; read README/SOURCES/SPEC/TECHNICAL-REQUIREMENTS in full.
@@ -122,3 +148,13 @@ For each worker delivery:
 4. Dispatched WP0 scout (DeepSeek): ownership map, versions, Phaser presence, compute
    discovery gap, WP8 composer-float assessment, package envelope, test infra.
 5. Wrote this plan: composability spine, WP sequence, review method.
+6. WP0 scout returned: ownership map, pinned versions (Rapier 0.21.0, Luma 9.3.6,
+   Pyodide 314.0.7, three 0.187.0; Phaser ABSENT; no zip dep), compute discover()
+   gap confirmed (ops.rs:322-324), package envelope absent, WP8 composer-float
+   assessed (correct approach, incomplete geometry/exclusion-remeasure, unverified).
+   Installed deps in fork (node_modules was empty).
+7. Inspected backend authorities: ApplicationDefinition/Instance/StateOwnerRef,
+   ExportedOperation/OperationKind/OperationBinding, ProgramPort/ScalarContract,
+   composition.rs (DataConnection/Conversion/Trigger/Step/run receipts). Wrote DR-01:
+   SDK is a projection layer over these, not a parallel system. The composability
+   review rule. Dispatching WP1 (composer) + WP2-core (SDK contracts + minimal object).
