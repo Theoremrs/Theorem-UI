@@ -7,11 +7,11 @@
 // The framework's part of a notebook's lifecycle (SPEC 8.4, TR-14 of the spec
 // zip — the plan's AC-19): which output a notebook nominates for the stage, and
 // whether that output is one the stage can hold. A notebook is a document whose
-// cells react: replanning a cell replaces its output, and a stage is a
+// cells react: re-running a cell replaces its output, and a stage is a
 // presentation of ONE output, not of everything the notebook holds. So the mark
-// is read as a nomination of an output will be held, and a cell whose output is
-// prose is not silently claimed as a stage: it stays in the document, and the
-// person who wrote the mark is told why.
+// is read as a nomination of the output the stage will hold, and a cell whose
+// output is prose is not silently claimed as a stage: it stays in the document,
+// and the person who wrote the mark is told why.
 //
 // It does not run a second notebook: the cells, the runtime, the frame and the
 // host are the existing ones (`observable-document.ts`, `sandbox/notebook.ts`).
@@ -52,6 +52,12 @@ export interface NominatingCells {
 
 const NOTHING_MARKED: StageOutput = { supported: false }
 
+/** The names a compiled cell defines, as the sentence below names them. */
+const named = (outputs?: ReadonlyArray<string>) =>
+  outputs?.length
+    ? outputs.map((name) => `\`${name}\``).join(', ')
+    : 'its value'
+
 /**
  * The cell a notebook nominates for its stage, and whether the stage can hold
  * its output. The first cell carrying the mark nominates; one mark is one stage,
@@ -59,7 +65,7 @@ const NOTHING_MARKED: StageOutput = { supported: false }
  */
 export function stageOutputOf(notebook: NominatingCells): StageOutput {
   const at = notebook.cells.findIndex((cell) => STAGE_MARK.test(cell.source))
-  if (at < 0) return NOTHING_MARKED
+  if (at < 0) return { ...NOTHING_MARKED }
   const cell = notebook.cells[at]!
   const refused = (refusal: StageRefusal): StageOutput => ({
     supported: false,
@@ -90,9 +96,3 @@ export function stageOutputOf(notebook: NominatingCells): StageOutput {
     })
   return { cell: cell.id, supported: true }
 }
-
-/** The names a compiled cell defines, as the sentence above names them. */
-const named = (outputs?: ReadonlyArray<string>) =>
-  outputs?.length
-    ? outputs.map((name) => `\`${name}\``).join(', ')
-    : 'its value'
