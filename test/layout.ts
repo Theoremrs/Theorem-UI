@@ -48,10 +48,7 @@ export function observeSizes() {
       this.one = {
         targets: new Set<Element>(),
         say: (target) =>
-          callback(
-            [{ target } as unknown as ResizeObserverEntry],
-            this as unknown as ResizeObserver,
-          ),
+          callback([{ target } as unknown as ResizeObserverEntry], this),
       }
       running.push(this.one)
     }
