@@ -535,6 +535,14 @@ check(
   Math.abs(scale.x - scale.y) < 0.01 && narrow.gdState !== undefined,
   `${scale.x} vs ${scale.y}`,
 )
+const narrowPicture = await picture(frame)
+check(
+  'AP-12 a narrow workspace still shows the picture',
+  narrowPicture.stage.width > 200 &&
+    narrowPicture.stage.height > 200 &&
+    Number(narrow.gdPaints) > 0,
+  `stage ${narrowPicture.stage.width}\u00d7${narrowPicture.stage.height}, ${narrow.gdPaints} paint(s)`,
+)
 const narrowLayout = await frameLayout(frame)
 check(
   'AP-12 a narrow workspace keeps its controls usable',
@@ -865,16 +873,32 @@ if (STORY) {
 
 // ------------------------------------------------- AP-12: light, keyboard, motion
 
+// Light, in the workspace a person would be looking at, and the picture drawn
+// again with the page's own colours rather than left in the dark one's.
 await page.emulateMedia({ colorScheme: 'light' })
-await pause(600)
+await pause(400)
+const beforeLight = Number((await reported(frame)).gdPaints)
+await openWorkspace()
+await pause(900)
 const light = await picture(frame)
+const lightReport = await reported(frame)
 check(
-  'AP-12 light theme keeps the picture',
-  light.stage.width > 0 && light.stage.height > 0,
-  `${light.stage.width}\u00d7${light.stage.height}`,
+  'AP-12 light theme keeps the picture, in the workspace',
+  light.stage.width > 200 &&
+    light.stage.height > 200 &&
+    light.presentation === 'expanded',
+  `${light.presentation} ${Math.round(light.stage.width)}\u00d7${Math.round(light.stage.height)}`,
 )
-await page.screenshot({ path: join(SHOTS, 'presentation-light.png') })
+check(
+  'AP-12 the picture is drawn again in the page\u2019s new colours',
+  Number(lightReport.gdPaints) > beforeLight,
+  `${beforeLight} \u2192 ${lightReport.gdPaints}`,
+)
+await page.screenshot({ path: join(SHOTS, 'presentation-light-focused.png') })
+await closeWorkspace()
+await pause(400)
 await page.emulateMedia({ colorScheme: 'dark' })
+await pause(400)
 
 await page.emulateMedia({ reducedMotion: 'reduce' })
 await page.reload({ waitUntil: 'domcontentloaded' })

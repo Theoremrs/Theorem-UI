@@ -21,6 +21,8 @@ export interface Tokens {
   accent: string
   border: string
   mono: string
+  /** Which way round the page is, so thin marks stay visible on either. */
+  mode: 'light' | 'dark'
 }
 
 /** What the picture is of, now. */
@@ -32,24 +34,50 @@ export interface View {
   tokens: Tokens
 }
 
-const token = (root: HTMLElement, name: string, fallback: string) => {
-  const value = getComputedStyle(root)
-    .getPropertyValue(`--theorem-${name}`)
-    .trim()
-  return value || fallback
+/**
+ * A token as the page set it. A hosted App's frame is given the surface, ink
+ * and line tokens (`--theorem-surface-artifact`, `--theorem-ink`, …); the older
+ * aliases are read first, for an App drawn in place where the page's own
+ * stylesheet has both.
+ */
+const token = (
+  root: HTMLElement,
+  names: ReadonlyArray<string>,
+  fallback: string,
+) => {
+  const style = getComputedStyle(root)
+  for (const name of names) {
+    const value = style.getPropertyValue(`--theorem-${name}`).trim()
+    if (value) return value
+  }
+  return fallback
 }
 
-/** The frame's tokens, read where the page wrote them. */
+/** The frame's colours, as the page wrote them, in the mode it is in. */
 export function readTokens(): Tokens {
   const root = document.documentElement
+  const dark = getComputedStyle(root).colorScheme.includes('dark')
   return {
-    background: token(root, 'background', '#14120f'),
-    surface: token(root, 'surface', '#1f1c18'),
-    ink: token(root, 'ink', '#ece7dd'),
-    muted: token(root, 'ink-muted', '#b7afa2'),
-    accent: token(root, 'accent', '#dd7a5c'),
-    border: token(root, 'border', '#3d3832'),
-    mono: token(root, 'font-mono', 'ui-monospace, Menlo, monospace'),
+    background: token(
+      root,
+      ['background', 'surface-artifact'],
+      dark ? '#14120f' : '#f6f2ea',
+    ),
+    surface: token(
+      root,
+      ['surface', 'surface-raised'],
+      dark ? '#1f1c18' : '#fbf8f2',
+    ),
+    ink: token(root, ['ink'], dark ? '#ece7dd' : '#22201c'),
+    muted: token(root, ['ink-muted'], dark ? '#b7afa2' : '#5d574d'),
+    accent: token(root, ['accent', 'redwood'], dark ? '#dd7a5c' : '#a4442c'),
+    border: token(
+      root,
+      ['border', 'line-separator'],
+      dark ? '#3d3832' : '#d9d2c5',
+    ),
+    mono: token(root, ['font-mono'], 'ui-monospace, Menlo, monospace'),
+    mode: dark ? 'dark' : 'light',
   }
 }
 
@@ -91,7 +119,11 @@ function landscape(width: number, height: number, dpr: number, view: View) {
     for (let i = 0; i < cells; i++) {
       const loss = lossAt(m.toWorld([(i + 0.5) * cw, (j + 0.5) * ch]), b)
       const t = Math.log1p(loss * 10) / Math.log1p(high * 10)
-      context.globalAlpha = Math.min(1, Math.pow(t, 0.85)) * 0.22
+      // A light page needs more of the colour to read: the same landscape
+      // drawn faintly is a blank page with lines on it.
+      context.globalAlpha =
+        Math.min(1, Math.pow(t, 0.85)) *
+        (view.tokens.mode === 'light' ? 0.34 : 0.22)
       context.fillRect(i * cw - 0.5, j * ch - 0.5, cw + 1, ch + 1)
     }
   }
@@ -157,7 +189,7 @@ export function drawSurface(
   context.setLineDash([5, 7])
   context.lineWidth = 1
   context.strokeStyle = t.ink
-  context.globalAlpha = 0.16
+  context.globalAlpha = t.mode === 'light' ? 0.26 : 0.16
   for (const axis of [AXES.steep, AXES.flat]) {
     const far = (Math.max(width, height) / m.scale) * 2
     const [x1, y1] = m.toScreen([axis[0] * far, axis[1] * far])
@@ -178,7 +210,9 @@ export function drawSurface(
   levels.forEach((level, index) => {
     const rx = Math.sqrt((2 * level) / b.lFlat) * m.scale
     const ry = Math.sqrt((2 * level) / b.lSteep) * m.scale
-    context.globalAlpha = 0.05 + 0.22 * (1 - index / levels.length)
+    context.globalAlpha =
+      (0.05 + 0.22 * (1 - index / levels.length)) *
+      (t.mode === 'light' ? 1.7 : 1)
     context.beginPath()
     context.ellipse(m.centre[0], m.centre[1], rx, ry, -THETA, 0, Math.PI * 2)
     context.stroke()
