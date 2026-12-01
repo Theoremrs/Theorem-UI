@@ -132,6 +132,11 @@ export class Construction {
    * Adds one object. Its identity is given, never derived from a position, a
    * renderer or an engine index; the same identity is what an observation, a
    * question or a connection names afterwards.
+   *
+   * Building the scene's composition is the author's, not yet an act: it does
+   * not raise the construction revision, and it records no undo. Creating,
+   * duplicating and deleting objects as semantic operations — with their own
+   * effect, undo and persistence — is the next work package's (SPEC 4.4, TR-04).
    */
   instantiate(given: {
     id: string
@@ -163,7 +168,11 @@ export class Construction {
     return this.copyOf(instance)
   }
 
-  /** Takes an object out of the scene; its identity is kept as a tombstone, never reused. */
+  /**
+   * Takes an object out of the scene; its identity is kept as a tombstone, never
+   * reused. Like `instantiate`, taking an object out is the author's for now:
+   * deleting a subject as a semantic operation is TR-04's next work package.
+   */
   retire(id: string): boolean {
     const instance = this.held.get(id)
     if (!instance) return false

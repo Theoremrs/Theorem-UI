@@ -4,7 +4,7 @@
 // agent — calls `mass.move`; nothing else can change where it is, and a place
 // outside the workspace is refused rather than clamped.
 import type { StateCodec } from './codec'
-import type { SemanticOperation } from './operations'
+import type { SemanticCall, SemanticOperation } from './operations'
 import type { ComponentDefinition, PortDescriptor } from './types'
 
 /** A place in the workspace, in metres. `y` grows up. */
@@ -136,7 +136,7 @@ export const massMove: SemanticOperation<Point> = {
     { kind: 'in-range', argument: 'x', min: -MASS_BOUNDS, max: MASS_BOUNDS },
     { kind: 'in-range', argument: 'y', min: -MASS_BOUNDS, max: MASS_BOUNDS },
   ],
-  accepts: (input): input is { target: never; state: unknown; args: Point } =>
+  accepts: (input): input is SemanticCall<Point> =>
     typeof input === 'object' && input !== null && 'args' in input,
   run: (call) => ({
     state: { position: { x: place(call.args.x), y: place(call.args.y) } },
