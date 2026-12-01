@@ -393,30 +393,25 @@ function AppPreview({
               }
         }
       />
-    </>
-  )
-  // A holder fills the stage: the frame is the whole rectangle, and what the
-  // App has to say about itself floats over it rather than shortening it (D2).
-  const fills = presentation !== undefined && presentation.mode !== 'inline'
-  const said = (
-    <>
-      {told}
       {!shown && !error && !problems.length && (
         <p role="status">Loading App…</p>
       )}
     </>
   )
+  // A holder fills the stage: the frame is the whole rectangle, and what the
+  // App has to say about itself floats over it rather than shortening it (D2).
+  const fills = presentation !== undefined && presentation.mode !== 'inline'
   return (
     <>
       {fills ? (
         <AppFloatingChrome>
           {chrome}
-          <div className="flex flex-col gap-2">{said}</div>
+          <div className="flex flex-col gap-2">{told}</div>
         </AppFloatingChrome>
       ) : (
         <>
           {chrome}
-          {said}
+          {told}
         </>
       )}
       {shown && host && (
@@ -653,7 +648,7 @@ function AppToolbar({
         data-runtime-exclusion=""
         // The frame's end corner, where it stood when the row was in flow: the
         // stack over a filled frame puts it there (D2).
-        className="flex justify-end self-end"
+        className="flex self-end"
       >
         <AppActions
           running={running}
