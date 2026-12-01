@@ -166,7 +166,10 @@ test('a hosted notebook fills the panel, as a hosted App does (D7, AP-11)', asyn
   )
   expect(body.className).toContain('flex-1')
   const view = await waitFor(
-    () => container.querySelector('[data-slot="artifact-runtime-view"]'),
+    () =>
+      container.querySelector<HTMLElement>(
+        '[data-slot="artifact-runtime-view"]',
+      ),
     10_000,
   )
   expect(view.className).toContain('flex-1')
