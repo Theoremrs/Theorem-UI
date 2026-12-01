@@ -23,6 +23,16 @@ export interface Reason {
   detail?: unknown
 }
 
+/** A refusal read from a caught error, under a code of the reader's own when it is not a `Refused`. */
+export function refusalReason(error: unknown, code: string): Reason {
+  return error instanceof Refused
+    ? reasonOf(error)
+    : {
+        code,
+        message: error instanceof Error ? error.message : String(error),
+      }
+}
+
 /** Why something was refused: the refusal's own code, or an unplanned failure's. */
 export function reasonOf(error: unknown): Reason {
   if (error instanceof Refused)

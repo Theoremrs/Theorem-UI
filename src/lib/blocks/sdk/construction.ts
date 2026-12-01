@@ -17,6 +17,7 @@ import type {
   SubjectRef,
 } from '@theorem/runtime'
 import { readState, writeState } from './codec'
+import type { StoredState } from './codec'
 import { checkPreconditions, semanticDescriptor } from './operations'
 import type {
   Change,
@@ -354,6 +355,23 @@ export class Construction {
       revision: String(this.counts.construction),
       restored,
     }
+  }
+
+  /**
+   * Every object as it is written down: identity, definition, slot, revision and
+   * the state in its codec's own form. What a save writes (`durable.ts`), in a
+   * stable order so two saves of one scene are one digest.
+   */
+  durableObjects(): Array<{
+    id: string
+    definition: DefinitionRef
+    slot: string
+    revision: IntegerText
+    state: StoredState
+  }> {
+    return [...this.held.values()]
+      .map((instance) => this.durable(instance))
+      .sort((a, b) => a.id.localeCompare(b.id))
   }
 
   /** An operation as discovery answers it, for an adapter that needs its effect. */
