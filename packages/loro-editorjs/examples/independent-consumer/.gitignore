@@ -1,0 +1,4 @@
+node_modules/
+loro-editorjs.tgz
+bun.lock
+.pack/

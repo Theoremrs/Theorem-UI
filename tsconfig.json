@@ -12,7 +12,10 @@
     "Theorem-UI",
     "test/fixtures",
     "ide",
-    "mobile"
+    "mobile",
+    // Standalone published package with its own tsconfig and dependency
+    // contract; checked by `tsc --noEmit` in packages/loro-editorjs.
+    "packages/loro-editorjs"
   ],
   "compilerOptions": {
     "target": "ES2022",

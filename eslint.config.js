@@ -51,6 +51,9 @@ export default [
       'ide/**',
       // The iOS app: its own workspace, TypeScript project and React Native rules.
       'mobile/**',
+      // Standalone published package: own tsconfig, dependency contract and
+      // Editor.js/dom globals (see packages/loro-editorjs/README.md).
+      'packages/loro-editorjs/**',
       'dist/**',
       '.delta/**',
       '.output/**',
