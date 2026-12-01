@@ -469,7 +469,7 @@ this work:
 18. Dispatched WP4 (host notebook runtimes + stage output + make observable
     presentation claim true, D7/AP-11) and WP5 (gradient-descent exemplar +
     real-host e2e AP-01..AP-15, §10) in parallel. WP5 adds AP-11 after WP4 lands.
-19. WP4 COMPLETE (7 commits 8e46f03f..871abcb8, six of them WP4's): notebooks
+19. WP4 COMPLETE (8 commits 8e46f03f..a1b9e079, seven of them WP4's): notebooks
     on the host boundary.
     - 8e46f03f the runtime record carries the revision its view attached (the
       host hands it to the renderer beside the presentation).
@@ -488,6 +488,8 @@ this work:
       539b0d1d wrapped two of them, and 871abcb8 fixed what the wrap exposed —
       the narrowed element had lost its `name`/`type` to the caller's generic,
       caught by typecheck after the commit, so it is typed where it is found.
+      a1b9e079 adds the marimo half of AP-03: the AP tests use an Observable
+      notebook, and every marimo test renders without a host.
     Tests: `bun test src/components/artifacts src/lib/blocks` 603 pass / 2 fail
     (both pre-existing cross-suite: `library record publication`, and
     `display.test.ts`'s copy test — each passes alone); `bun test
