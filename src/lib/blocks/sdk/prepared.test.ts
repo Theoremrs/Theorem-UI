@@ -91,7 +91,7 @@ const viewedSelect: SemanticOperation<{ selected: boolean }> = {
   run: (call) => ({
     state: {
       ...(call.state as ViewedMass),
-      selected: (call.args as { selected: boolean }).selected,
+      selected: call.args.selected,
     },
   }),
 }

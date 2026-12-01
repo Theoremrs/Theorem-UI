@@ -87,6 +87,20 @@ export type {
   GestureRecord,
   GestureSample,
 } from './gesture'
+export {
+  announcements,
+  discoverOperations,
+  focusAfterLoss,
+  perform,
+  projectSemantics,
+} from './semantics'
+export type {
+  AccessibilityProjection,
+  Announcement,
+  ProjectionOptions,
+  SemanticNode,
+  SemanticRelationship,
+} from './semantics'
 export { arrowStep, attachDrag, attachNudge } from './input'
 export type {
   Drag,

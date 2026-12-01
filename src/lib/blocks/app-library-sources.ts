@@ -32,6 +32,7 @@ import sdkOperations from './sdk/operations.ts?raw'
 import sdkPort from './sdk/port.ts?raw'
 import sdkPrepared from './sdk/prepared.ts?raw'
 import sdkRefusal from './sdk/refusal.ts?raw'
+import sdkSemantics from './sdk/semantics.ts?raw'
 import sdkTypes from './sdk/types.ts?raw'
 import spatialArrange from './spatial/arrange.ts?raw'
 import spatialBits from './spatial/bits.ts?raw'
@@ -97,6 +98,7 @@ export const librarySources: Record<string, Record<string, string>> = {
     'port.ts': sdkPort,
     'prepared.ts': sdkPrepared,
     'refusal.ts': sdkRefusal,
+    'semantics.ts': sdkSemantics,
     'types.ts': sdkTypes,
   },
   '@theorem/spatial': {

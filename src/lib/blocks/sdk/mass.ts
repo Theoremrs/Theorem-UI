@@ -99,6 +99,21 @@ export const MASS_DEFINITION: ComponentDefinition<MassState> = {
     const at = (args ?? { x: 0, y: 0 }) as Partial<Point>
     return { position: { x: place(at.x ?? 0), y: place(at.y ?? 0) } }
   },
+  // What the mass is to a person who cannot see it (TR-22): the words are the
+  // definition's own, in the same units as its state, and `semantics.ts`
+  // projects them over the scene rather than a second description being written
+  // by hand.
+  accessibility: {
+    role: 'figure',
+    roleDescription: 'mass',
+    label: 'Mass',
+    summary: 'A point mass in a ten metre workspace. Arrow keys move it.',
+    describe: (state) =>
+      `at ${state.position.x} m right, ${state.position.y} m up`,
+    // The mass moving IS the simulation, not an animation of it.
+    motion: 'meaningful',
+    announce: 'polite',
+  },
 }
 
 /**
