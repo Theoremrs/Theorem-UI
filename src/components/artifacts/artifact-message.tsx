@@ -79,7 +79,7 @@ export function ArtifactMessage({ artifact }: { artifact: TheoremArtifact }) {
     const id = s.views[viewId]
     return id !== undefined && s.expanded === id
   })
-  useWorkspaceOnArrival(hosted, viewId, artifact)
+  useWorkspaceOnArrival(hosted, viewId, artifact.partId)
   const show = () => {
     launch()
     open(artifact.artifactId, latest ? undefined : artifact.revision)
@@ -283,23 +283,25 @@ function ArtifactMessageCard({
  * answer the person is waiting for is what opens a scene; nothing here moves
  * focus out of the composer they are writing in, and an output that is not this
  * answer's never opens over what they are doing.
+ *
+ * It is one answer that arrives, not each revision the turn writes it in: the
+ * turn writes the same part again as it goes, and a workspace the person closed
+ * stays closed.
  */
 function useWorkspaceOnArrival(
   hosted: boolean,
   viewId: string,
-  artifact: TheoremArtifact,
+  partId: string,
 ) {
   const following = useFollow((s) => s.following)
   const arriving = useAuiState((s) => s.message.status?.type === 'running')
   const opened = useRef<string | undefined>(undefined)
-  const { partId, revision } = artifact
   useEffect(() => {
     if (!hosted || !arriving || !following) return
-    const key = `${partId}:${revision}`
-    if (opened.current === key) return
-    opened.current = key
+    if (opened.current === partId) return
+    opened.current = partId
     takeWorkspaceOnArrival(viewId, following)
-  }, [hosted, arriving, following, viewId, partId, revision])
+  }, [hosted, arriving, following, viewId, partId])
 }
 
 /** `follows`: an artifact the working turn writes opens in its panel as it does. */
