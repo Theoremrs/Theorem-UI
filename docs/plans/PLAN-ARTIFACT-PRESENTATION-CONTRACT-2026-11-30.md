@@ -526,6 +526,20 @@ this work:
     typecheck 0; lint delta 0. I fixed the notebook-test fallout (a7be7382,
     quiet-band option; 23 pass). F1 left annotate-record mutual-avoidance wording
     for after F2 lands (parent to apply).
+24. F2 COMPLETE (3 commits 340c3fae..f2b8c3e9): S1 hostExclusions skips other
+    runtimes' overlays + hidden/inert, re-measures on scroll (rAF); S2
+    keepClearRegions/onKeepClearChange exported from @theorem/ui, layer folds
+    them in + re-lays-out, notes register their place so Dock avoids notes
+    bidirectionally. 47 pass; lib/blocks 438 pass; typecheck 0; lint delta 0;
+    debug console.log removed. Applied F2's final records wording (27503c7a):
+    16 capability tests pass, prettier clean.
+    PRE-LANDING SWEEP (core dirs artifacts/blocks/shell/lib-blocks/notebooks/
+    capabilities): 775 pass / 5 fail — all pre-existing cross-suite (publication
+    CSRF x2, display stylesheet x3 from other suites); display + our new tests
+    co-run 45/0 (our files clean); typecheck 0 errors; no debug logs in changed
+    files. Core-dir failures reduced vs base (6 → 5). Remaining display pollution
+    source is other owners' test files (e.g. notebook-observation) — follow-up.
+    CRITICAL PATH: WP5 browser receipts; backend Rust re-test pending disk.
 19. WP4 COMPLETE (9 commits 8e46f03f..32584594, eight of them WP4's): notebooks
     on the host boundary.
     - 8e46f03f the runtime record carries the revision its view attached (the
