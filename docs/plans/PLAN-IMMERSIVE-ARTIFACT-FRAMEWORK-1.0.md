@@ -384,6 +384,18 @@ safe-area insets on a notched device.
    (behavior proven; host take-on-pointer-down wiring + real-engine integration + SDK export
    pending AC-24). Product decision noted: no auto-resume on disconnect (matches AC-19
    'explicitly resume'). WP5b/WP6-science/WP6-context still running.
+18. WP6-science COMPLETE (4 commits ..bcf728a8): science.ts (AC-10 binding over compute
+   ComputeRequest + ScienceBinding; env identity from receipt lock_digest; stillBinds gates
+   late/cancelled retained under own run; reopenAnalysis by reference; SCIENCE_LIMITS page/job
+   cadence boundary), descent-oracle.test.ts (AC-21 INDEPENDENT oracle: own quadratic+
+   eigendecomposition+recurrence challenges kit; eigenmode-vs-world-x, orthogonal-transform,
+   stability boundaries, zero-projection), coupled.ts (AC-15 live coupling over projectComposition;
+   boundaryCounts/duplicate-step/stale-reading/stale-binding/arrival-order). PARENT DEEP REVIEW
+   (verified oracle independence + science binding source): PASS. Independent receipts: oracle
+   13 algebraic/2 skip/0 (live Python leg not re-run here — no interpreter; worker live NumPy
+   2.5.5/SciPy 1.18.1 15/15), sdk 276/0, typecheck zero repo-wide. 21 mutations bit. Ledger
+   AC-21 ✅, AC-10/15 🟡 (compute-fake/numerical-live; HTTP route + real wiring pending).
+   WP5b/WP6-context still running.
 8. WP1 COMPLETE (4 commits 7fde07b3..3ec5f4a7). (a) WP8's carried design committed as
    the base: one composer element re-parented between the footer slot and a fixed host
    above the z-30 stage, scene `inset-0`. (b) Geometry re-measured once a frame
