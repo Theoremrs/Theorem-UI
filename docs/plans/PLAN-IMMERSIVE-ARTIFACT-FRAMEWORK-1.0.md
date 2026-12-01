@@ -140,6 +140,67 @@ above is a composability defect — require a projection or a reviewed replaceme
 named successor + migration. New parts (object interaction, gestures, codecs, adapters,
 package) must be deep modules with orthogonal seams and `x-` extension points.
 
+## WP1 — full workspace and the retained composer overlay (TR-05, TR-06)
+
+Complete: the whole column is the scene; the real composer floats over its foot in one
+element that is re-parented, never remounted. Mechanism, per WP0's gap list:
+
+1. **Geometry measured once → re-measured.** `followComposerBox` (composer-float.tsx)
+   re-measures once a frame on a window resize, a scroll, the visual viewport moving,
+   the track, the footer or the composer card resizing, and a new element arriving in
+   the layer; what it watches is re-read after each measure. The height the transcript
+   keeps is the composer's *own* card, not the footer — once the composer has left,
+   the footer is down to the placeholder and measuring it would collapse it. The
+   composer rides above a phone keyboard (visual viewport) rather than the layout
+   viewport's foot.
+2. **Exclusion re-measure.** `hostOverlays` is now the one rule for which elements are
+   overlays, and `followPresentation` watches them for their own size (re-read after
+   every measure). A composer that grows where it floats reaches the frame with
+   nothing scrolled or resized.
+3. **Box reconstructed vs inherited — verified, not assumed.** The float host keeps the
+   track's class, its five container-query variables and its width, and the composer's
+   own sizing rules resolve against the same width. Real shell: docked
+   `{x:512.9, y:727.8, w:697.1, h:145.2}` → floated identical, and again identical at
+   1100×780 after a resize.
+4. **Glass.** `data-material=glass`, `data-liquid=live`, a lens canvas and
+   `backdrop-filter: blur(6px)`; with the scene replaced by a saturated red the
+   composer's own pixels move (warmth −1.4 → 92.8). Screenshot evidence in
+   `docs/plans/evidence/immersive-1.0/`.
+5. **Editor continuity (AC-05).** Same element across the move (a marker attribute
+   proves no remount); draft byte-identical; caret offset identical (25 → 25); a key
+   typed after the move lands at the caret; nothing typed reaches the scene; the
+   composer keeps the person's focus when the scene opens *under* them; presses and
+   keys routed to each surface correctly.
+6. **Runtime continuity (AC-06).** One runtime id, one frame, one paused step across
+   inline → focused → growth → resize → light theme → viewport change → asking about a
+   selected step, with the question reaching the conversation and the scene staying.
+
+Also changed, because AC-05 depends on it: closing the workspace returns focus to the
+answer it covered only while the workspace still holds focus — a person who moved to
+the composer keeps writing (artifact-runtime-host.tsx).
+
+**Evidence.** Unit: `composer-float.test.tsx` (geometry re-measure, editor element
+identity + caret + focus across both directions, press routing), `presentation.test.ts`
+(an overlay that grows tells the frame again), `artifact-runtime-host.test.tsx` (focus
+handed back only when the scene holds it), `workspace-surface.test.tsx` (the scene is
+the column, nothing re-measures it for a composer). Real shell:
+`scripts/e2e/composer-overlay.mjs` — 36/36 checks, exit 0.
+
+**Environment note for reviewers.** The long-running stack on UI 3102 serves a
+different Delta worktree (`yqv7qd7vv9w7`), and its server binary (Nov 17) predates the
+UI's `clientSurface.capabilities` and refuses the current store's `direct` variant.
+The receipts above come from an isolated stack serving *this* worktree (fresh
+`E2E_DATA_DIR=~/.theorem/e2e-wp1`, UI 3112, the same `stack.mjs` and the same Nov 17
+binary, whose legacy fallback path the UI takes). A store written by a newer binary
+refuses the old one, so a fresh data directory was required.
+
+**Not covered here, with the reason.** A phone's on-screen keyboard (the visual
+viewport clamp is unit-tested only — no device or emulated keyboard at this
+boundary); dictation and IME composition in the float (IME needs a real input method;
+the mechanism is the same element, so composition is not interrupted by a remount);
+GPU context loss for the *scene* (TR-06's renderer half belongs to WP4's adapters);
+safe-area insets on a notched device.
+
 ## Master action log
 
 1. Extracted spec zip; read README/SOURCES/SPEC/TECHNICAL-REQUIREMENTS in full.
@@ -158,3 +219,17 @@ package) must be deep modules with orthogonal seams and `x-` extension points.
    composition.rs (DataConnection/Conversion/Trigger/Step/run receipts). Wrote DR-01:
    SDK is a projection layer over these, not a parallel system. The composability
    review rule. Dispatching WP1 (composer) + WP2-core (SDK contracts + minimal object).
+8. WP1 COMPLETE (4 commits 7fde07b3..3ec5f4a7). (a) WP8's carried design committed as
+   the base: one composer element re-parented between the footer slot and a fixed host
+   above the z-30 stage, scene `inset-0`. (b) Geometry re-measured once a frame
+   (window/scroll/visual viewport/track/footer/composer card, re-read after each
+   measure), the transcript's kept height taken from the composer's own card, the box
+   riding above a phone keyboard. (c) `followPresentation` watches the overlays it
+   reports (re-read after every measure), so a composer that grows where it floats
+   tells the frame again. (d) Closing the workspace gives focus back only when the
+   scene still holds it. Real shell 36/36 (isolated stack on this worktree: the shared
+   UI 3102 serves another worktree and its Nov 17 server binary refuses the current
+   UI's `capabilities`/`direct` — see the WP1 section). Unit: 39 targeted, full suite
+   26 fail / 6021 pass against a 26 fail / 6016 pass baseline at HEAD (the same 26,
+   unrelated files: conversation, asks, sandbox display, responses-section, cpu-gpu,
+   wire drift, crm, document-app).
