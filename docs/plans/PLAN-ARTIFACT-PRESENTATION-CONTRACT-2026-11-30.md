@@ -580,6 +580,17 @@ this work:
     survives); composer rect still an exclusion; Ask keeps scene; browser proof
     that glass refracts the scene. Coordinated WP5 to re-verify AP-08/09 over the
     full-bleed scene + capture composer-glass shot.
+27. WP8 COMPLETE (4 commits 13e4fad1..e4a872c0): composer-float.tsx fixed host
+    z-31 above stage; ComposerSlot moves the composer's stable DOM element
+    between footer slot and host (React tree intact — no editor remount);
+    WorkspaceSurface inset-0 full-bleed, --composer-band removed; host copies 5
+    track container-query vars; /story/composer-glass proof. Browser: glass
+    refracts scene (hue shift 26.1 > 12), draft survives enter/leave, element
+    moves/returns, exclusion kept. 5 float tests + 20 host + 601 broad (1
+    pre-existing). typecheck 0. BLOCKER: e2e server binary (Nov 17) refuses UI
+    `direct` store variant (503 store_unavailable) → agent turns blocked on old
+    binary; building current rustyred-thg-server (background) to unblock WP5
+    real-conversation receipts (AP-09/10/13).
 27. WP8 COMPLETE (3 commits 13e4fad1..05a44640): the composer floats over the
     focused scene's foot; the scene is the whole column. MECHANISM: a fixed host
     (composer-float.tsx) above the stage (z-31, under menus and drawers) that
