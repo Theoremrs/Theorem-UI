@@ -84,6 +84,15 @@ export async function openPackage(
       source: given.source,
       ...(given.build && { build: given.build }),
       restore,
+      // What the scene had taken out stays taken out, and the definitions an
+      // extract act saved stay saved: a package that carried them does not hand
+      // an identity to a new object or forget a declared sub-construction.
+      ...(pkg.state.construction.tombstones && {
+        retired: structuredClone(pkg.state.construction.tombstones),
+      }),
+      ...(pkg.state.construction.definitions && {
+        declare: structuredClone(pkg.state.construction.definitions),
+      }),
     })
     const relationships: Array<Relationship> = [
       ...pkg.state.relationships.containment,

@@ -5,15 +5,20 @@
 // rather than dropped; and an older package opens by migrating its states
 // while its history is left exactly as it was recorded.
 import { describe, expect, test } from 'bun:test'
+import { backend } from '../../../../../test/blocks/artifact-backend'
+import { appDocumentFixture } from '../../../../../test/blocks/app-documents'
+import { AppDocument } from '@/lib/theorem/apps'
+import { appArtifacts } from '@/lib/theorem/app-artifacts'
 import { digestBytes } from '@/lib/blocks/artifact-runtime'
 import { MASS_DEFINITION, MASS_MOVE, massMove } from '@/lib/blocks/sdk/mass'
+import { DurableConstruction, constructionRun } from '@/lib/blocks/sdk/durable'
 import { readState, writeState } from '@/lib/blocks/sdk/codec'
 import type { StateCodec } from '@/lib/blocks/sdk/codec'
 import { reasonOf } from '@/lib/blocks/sdk/refusal'
-import { exportPackage, writePackage } from './write'
+import { exportPackage, reintegrity, writePackage } from './write'
 import { importPackage } from './read'
 import { openPackage } from './open'
-import { decodeText, encodeText } from './files'
+import { decodeText, encodeText, jsonBytes } from './files'
 import type { PackageAsset, PackageFiles } from './schema'
 import {
   REFERENCE_ARTIFACT,
@@ -384,6 +389,165 @@ describe('a package', () => {
     expect(opened.construction.state('mass/a')).toEqual({
       position: { x: 5, y: 0 },
     })
+  })
+
+  test('carries the three relationship graphs, kept distinct, and refuses one that names nothing', async () => {
+    const construction = await referenceScene()
+    const mass = {
+      id: 'mass/a',
+      definition: { id: MASS_DEFINITION.id, version: '1' },
+    }
+    construction.instantiate({
+      id: 'mass/b',
+      definition: { id: MASS_DEFINITION.id, version: '1' },
+    })
+    construction.relate({
+      kind: 'visual-containment',
+      parent: mass,
+      child: {
+        id: 'mass/b',
+        definition: { id: MASS_DEFINITION.id, version: '1' },
+      },
+      order: '1',
+    })
+    construction.relate({
+      kind: 'physical-constraint',
+      id: 'joint/1',
+      between: [mass],
+      parameters: { length: 2 },
+    })
+    construction.relate({
+      kind: 'signal-connection',
+      id: 'wire/1',
+      from: { object: mass, port: 'position' },
+      to: {
+        object: {
+          id: 'mass/b',
+          definition: { id: MASS_DEFINITION.id, version: '1' },
+        },
+        port: 'target',
+      },
+    })
+
+    const read = await importPackage(
+      await exportPackage(await referenceExport({ construction })),
+    )
+    if (read.status !== 'imported') throw new Error('refused')
+    const opened = await openPackage(read.package, {
+      definitions: [MASS_DEFINITION],
+      source: REFERENCE_SOURCE,
+    })
+    if (opened.status !== 'opened') throw new Error('refused')
+    // Three graphs, three kinds: each came back as itself.
+    expect(opened.construction.containment()).toEqual([
+      expect.objectContaining({ kind: 'visual-containment', order: '1' }),
+    ])
+    expect(opened.construction.constraints()).toEqual([
+      expect.objectContaining({ kind: 'physical-constraint', id: 'joint/1' }),
+    ])
+    expect(opened.construction.connections()).toEqual([
+      expect.objectContaining({ kind: 'signal-connection', id: 'wire/1' }),
+    ])
+
+    // A relationship to an object the snapshot does not hold is not a package.
+    const files = await read.package.files
+    const state = JSON.parse(
+      decodeText(files.get('state/construction.json')!),
+    ) as { relationships: { containment: Array<{ child: { id: string } }> } }
+    state.relationships.containment[0]!.child.id = 'mass/absent'
+    const tampered = await reintegrity(
+      new Map([...files, ['state/construction.json', jsonBytes(state)]]),
+    )
+    expect(await importPackage(tampered)).toMatchObject({
+      status: 'refused',
+      reason: { code: 'record-invalid' },
+    })
+  })
+
+  test('carries the construction log the artifact store actually kept', async () => {
+    // The export path a host takes: the runs come from the store's own read of a
+    // run, not from anything the package layer invented.
+    const fixture = await appDocumentFixture()
+    const snapshot = await new AppDocument(
+      'app-document',
+      fixture.api,
+      fixture.change,
+    ).load()
+    const store = appArtifacts(snapshot, backend().store)
+    const construction = await referenceScene()
+    const durable = new DurableConstruction({
+      construction,
+      store,
+      artifact: REFERENCE_ARTIFACT.id,
+    })
+    await durable.saved()
+    durable.dispose()
+    const held = await store.run(`construction:${REFERENCE_ARTIFACT.id}`)
+    const run = constructionRun({ artifact: REFERENCE_ARTIFACT.id })
+    const runs = [
+      {
+        run,
+        observations: held.observations.map((observation) => ({
+          ref: {
+            schema: 'theorem.artifact-runtime/1' as const,
+            runId: run.id,
+            index: observation.index,
+            domain: 'x-construction' as const,
+            time: observation.time,
+            stateDigest: observation.stateDigest as `sha256:${string}`,
+          },
+          ...(observation.state !== undefined && { state: observation.state }),
+        })),
+      },
+    ]
+    expect(runs[0]!.observations.length).toBeGreaterThan(0)
+
+    const read = await importPackage(
+      await exportPackage({
+        ...(await referenceExport({ construction })),
+        runs,
+      }),
+    )
+    expect(read.status).toBe('imported')
+    if (read.status !== 'imported') return
+    expect(read.package.runs[0]!.observations).toEqual(runs[0]!.observations)
+    expect(read.package.state.recovery).toEqual([
+      'snapshot',
+      'construction-log',
+      'observation-replay',
+    ])
+  })
+
+  test('keeps an identity the scene took out taken out, across the package', async () => {
+    const construction = await referenceScene()
+    construction.instantiate({
+      id: 'mass/b',
+      definition: { id: MASS_DEFINITION.id, version: '1' },
+    })
+    construction.retire('mass/b')
+
+    const read = await importPackage(
+      await exportPackage(await referenceExport({ construction })),
+    )
+    if (read.status !== 'imported') throw new Error('refused')
+    expect(
+      read.package.state.construction.tombstones?.map((gone) => gone.id),
+    ).toEqual(['mass/b'])
+    const opened = await openPackage(read.package, {
+      definitions: [MASS_DEFINITION],
+      source: REFERENCE_SOURCE,
+    })
+    if (opened.status !== 'opened') throw new Error('refused')
+    // The opened scene knows the identity was taken out, and will not reuse it.
+    expect(opened.construction.tombstone('mass/b')).toMatchObject({
+      id: 'mass/b',
+    })
+    expect(() =>
+      opened.construction.instantiate({
+        id: 'mass/b',
+        definition: { id: MASS_DEFINITION.id, version: '1' },
+      }),
+    ).toThrow()
   })
 
   test('is written in a form every reader of the SDK can read', async () => {

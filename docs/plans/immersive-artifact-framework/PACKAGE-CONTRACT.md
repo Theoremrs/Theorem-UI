@@ -152,3 +152,116 @@ unchanged, no library source is served, and the declaration generator does not
 grow a zip dependency. The archive codec is `fflate` (pure JS, no native
 dependency, 0.8.3 — already resolved in this repository as a transitive
 package) and it is confined to `zip.ts`.
+
+## Action log and evidence
+
+1. Read the plan (DR-01, the spine), `SDK-CONTRACT.md`, the acceptance ledger's
+   AC-17/18 rows, and the SDK core the package wraps (`types`, `codec`,
+   `durable`, `construction`, `operations`) before writing a shape.
+2. Wrote this contract first, so every name could be checked against the record
+   it wraps.
+3. Pinned `fflate@0.8.3` as a direct dependency (one line each in
+   `package.json` and `bun.lock`; no version churn, no native build).
+4. Built, test first, one boundary at a time: paths and limits → the archive
+   guards → the envelope (schema) → the writer → the reader → migration → open →
+   the directory boundary → the runner.
+
+Every check run in this worktree, at the revision of the final commit:
+
+| Command                                                                           | Result                |
+| --------------------------------------------------------------------------------- | --------------------- |
+| `bun test src/lib/blocks/sdk/package`                                             | 52 tests, 0 failures  |
+| `bun test src/lib/blocks/sdk src/lib/blocks/artifact-runtime`                     | 188 tests, 0 failures |
+| `bun run typecheck`                                                               | no errors             |
+| `bunx eslint src/lib/blocks/sdk/package test/blocks/package-fixture.ts`           | clean                 |
+| `bunx prettier --check src/lib/blocks/sdk/package test/blocks/package-fixture.ts` | clean                 |
+
+What each test file establishes:
+
+- `paths.test.ts` (6) — the path rule, by name: traversal in five spellings,
+  absolute paths, backslashes, control characters, the characters and trailing
+  dots/spaces another platform refuses, length, depth, case collision.
+- `zip.test.ts` (9) — bytes round-trip including binary; an archive whose entries
+  DECLARE 0x7fffffff bytes is refused before expanding, and read when the limit
+  allows it (so the guard is the limit, not the lie); a single file's own limit
+  refuses on its own; total, count and archive-size limits; three traversal paths;
+  case collision; not-an-archive; and the writer refusing what a reader would.
+- `package.test.ts` (14) — export → import → open gives the same object at the
+  same revision with the same history, and its next act is a new revision of that
+  object; the three relationship graphs survive and stay distinct; the
+  construction log the artifact store actually kept (through the App bridge over
+  the repository's fake of the backend's durable routes) is what the package
+  carries; unknown `x-` manifest keys and `x/` files survive and write back
+  byte-identically; a missing requirement is named and the package is still
+  inspectable; a digest without bytes is refused at export and an external asset
+  makes the package not-offline; a v1 state opens under a v2 codec with the
+  migration reported while `runs.json` is untouched; an identity the scene took
+  out stays taken out across the package; a missing definition and an unreadable
+  codec refuse the open without changing the package.
+- `import-safety.test.ts` (18) — every refusal in the import order, each by its
+  own code: traversal (and nothing written outside the target), oversize, a
+  one-byte digest change at the same length, an unlisted file, a file outside the
+  sections, a moment that is not its digest, an over-claimed capability in either
+  direction, an unpinned engine, a recovery mode with no material, an object whose
+  definition is absent, a credential-shaped key, a manifest missing a field; a
+  future version refused but still identifiable; an older version migrated, and a
+  failing step leaving every byte as it was; a codec spy proving no state is read
+  through a codec before the definition check; a directory read back as the same
+  package; a symlink refused; two case-colliding files refused at the write.
+- `runner/run.test.ts` (5) — the runner opening the reference package from a
+  directory with nothing of the app; a package that needs a service inspected but
+  failing `--offline`; `--definitions` opening the scene; a future version named;
+  usage; and a ZIP read as the same package.
+
+**Measured red.** Each of these mutations was applied to the committed code, the
+matching test file run, and the file restored. Every one turned a test red: no
+`..` rule (paths); no declared-size guard in the archive; no total-size guard; no
+per-file limit (isolated by a file limit under the total); no path rule inside the
+archive reader; no case-collision rule in the byte guards; no integrity digest
+check (isolated by same-length tampering); no unlisted-file check; no
+observation-digest check; no capability check in either direction; no
+credential-shaped-key guard; no `unknown-definition` check at open; no
+asset-digest check at export; no recovery-material check; no relationship
+cross-reference check.
+
+## What this does not establish
+
+- **No rendered surface.** A package carries the scene; nothing here draws it.
+- **No real backend.** The construction log's export test runs against the
+  repository's fake of the backend's durable routes, the same fake the SDK's
+  durable tests use. A run exported from a live Theorem server is not covered.
+- **No engine or asset pipeline.** `dependencies.build` is a declared recipe, not
+  a build; an asset's bytes are carried or declared, never fetched.
+- **No first-party migration of an existing artifact.** `PACKAGE_MIGRATIONS` is
+  empty because `/1` is the first version; the chain is exercised through
+  injected steps, not through a real older package.
+- **No signing.** Integrity is a digest list inside the package, which detects
+  corruption and accidental drift. It does not authenticate who wrote it, and
+  nothing in this layer claims it does.
+- **The runner is a skeleton.** It inspects, refuses and opens a scene with a
+  module the caller names; it does not draw, edit or re-export.
+
+## Seams another author builds on
+
+- **Another record in a package**: add a file to `PACKAGE_PATHS`, list it in the
+  reader's `KNOWN_FILES`, validate it in `read.ts`. Files under `x/` need nothing.
+- **Another package version**: add one `PackageMigration` step; nothing else
+  changes, and the step is exercised by the same tests the injected one is.
+- **Another state shape**: the codec's own `migrations` chain, unchanged.
+- **Another host**: `importPackage`/`exportPackage` take and answer bytes and
+  records, so a server, a CLI or a worker uses the same contract; `directory.ts`
+  and `zip.ts` are the only places a transport exists.
+- **Another reader that understands more**: `identifyPackage` names a package it
+  cannot import, so a newer reader can pick up where this one stops.
+
+## Forks and follow-ups
+
+1. **A real-backend export receipt.** Export the construction log from a live
+   server (the SDK's durable path is proven only against the fake).
+2. **Signed packages.** A detached signature over `packageDigest` would make
+   provenance checkable; it is a separate decision (keys, trust, revocation).
+3. **Package-level migration of a real older format.** The chain is empty until
+   a second version exists; the first real migration is where the step's shape
+   gets its second test.
+4. **The runner's editing half.** Inspection and opening are here; drawing,
+   editing and re-exporting the opened scene are WP5's continuation work.

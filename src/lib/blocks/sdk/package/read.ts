@@ -282,6 +282,20 @@ function stateOf(value: unknown): PackageStateFile {
   expectList(relationships.containment, `${at}.relationships.containment`)
   expectList(relationships.constraints, `${at}.relationships.constraints`)
   expectList(relationships.connections, `${at}.relationships.connections`)
+  // A scene that took identities out carries them, so an import cannot hand one
+  // to a new object; each is a whole object at the state it left at.
+  if (construction.tombstones !== undefined)
+    for (const [index, gone] of expectList(
+      construction.tombstones,
+      `${at}.construction.tombstones`,
+    ).entries()) {
+      const where = `${at}.construction.tombstones[${index}]`
+      const one = expectRecord(gone, where)
+      expectText(one.id, `${where}.id`)
+      expectVersion(one.revision, `${where}.revision`)
+      expectRecord(one.definition, `${where}.definition`)
+      expectRecord(one.state, `${where}.state`)
+    }
   const recovery = expectTexts(held.recovery, `${at}.recovery`)
   for (const mode of recovery)
     if (
