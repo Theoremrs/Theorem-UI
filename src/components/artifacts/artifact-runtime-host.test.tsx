@@ -819,8 +819,11 @@ test('the focused workspace says what the runtime reports, over the scene (D4, S
   const focused = await openWorkspace()
   const said = () =>
     focused.querySelector<HTMLElement>('[data-slot="artifact-runtime-status"]')
-  // At rest the scene says nothing of its own.
+  const band = () => focused.querySelector('[data-runtime-exclusion]')
+  // At rest the scene says nothing of its own — not a row, and not an empty
+  // band the frame would be told to keep clear of.
   expect(said()).toBeNull()
+  expect(band()).toBeNull()
   // The saved revision needs a restart to run. The answer's own row is behind
   // the scene, which marks the covered transcript inert, so the workspace has
   // to be the one to say it.
@@ -833,13 +836,24 @@ test('the focused workspace says what the runtime reports, over the scene (D4, S
   // keeps what it draws out of (D5), and never inside the slot the scene has.
   expect(row.closest('[data-runtime-exclusion]')).not.toBeNull()
   expect(row.closest('[data-slot="artifact-runtime-slot"]')).toBeNull()
+  // A build that failed is the same kind of news.
+  await act(() =>
+    useArtifactRuntimes
+      .getState()
+      .report(id, { committed: '2', running: '1', failed: true }),
+  )
+  await waitFor(() => said()?.textContent?.includes("Couldn't build"))
+  expect(band()).not.toBeNull()
 })
 
 test('the focused workspace says a draft revision is still arriving (D4, S4)', async () => {
   await render(
     <Shell>
       <Workspace>
-        <View surface="inline" part={{ lifecycle: 'draft', documentPosition: 5 }} />
+        <View
+          surface="inline"
+          part={{ lifecycle: 'draft', documentPosition: 5 }}
+        />
       </Workspace>
     </Shell>,
   )

@@ -777,22 +777,35 @@ function FocusedWorkspace({ runtime }: { runtime: RuntimeRecord }) {
       {/* No title bar, and nothing at all while the runtime is quiet: the
           scene is the whole rectangle (D3, D4). */}
       <RuntimeSlot runtime={runtime} viewId={viewId} fill />
-      {/* What it does have to say floats over the scene's own foot, so the
-          scene keeps that rectangle, and is marked as an overlay for what the
-          frame draws there (D5). */}
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-2 flex p-2">
-        <div
-          data-runtime-exclusion=""
-          className="pointer-events-auto rounded-artifact border border-separator bg-raised px-2.5 py-1.5"
-        >
-          <NamesContext value={focusedRevision}>
-            <DraftContext value={draft}>
-              <RuntimeStatus runtime={runtime} surface="expanded" />
-            </DraftContext>
-          </NamesContext>
-        </div>
-      </div>
+      <NamesContext value={focusedRevision}>
+        <DraftContext value={draft}>
+          <WorkspaceStatus runtime={runtime} />
+        </DraftContext>
+      </NamesContext>
     </section>
+  )
+}
+
+/**
+ * What the focused workspace has to say about the runtime it shows: the same
+ * row a view in place draws, floating over the scene's foot so the scene keeps
+ * its whole rectangle (D3, D4). A quiet runtime says nothing at all — no band,
+ * and no overlay the frame is told to keep clear of (D5): what the frame is
+ * told about is only ever something that is on screen.
+ */
+function WorkspaceStatus({ runtime }: { runtime: RuntimeRecord }) {
+  const draft = useContext(DraftContext)
+  const name = useContext(NamesContext)
+  if (!statusOf(runtime, draft, name)) return null
+  return (
+    <div className="pointer-events-none absolute inset-x-0 bottom-0 z-2 flex p-2">
+      <div
+        data-runtime-exclusion=""
+        className="pointer-events-auto rounded-artifact border border-separator bg-raised px-2.5 py-1.5"
+      >
+        <RuntimeStatus runtime={runtime} surface="expanded" />
+      </div>
+    </div>
   )
 }
 
@@ -896,6 +909,19 @@ function statusNeeded(runtime: RuntimeRecord, status: RevisionStatus): boolean {
   )
 }
 
+/**
+ * What a runtime has to say, or nothing at all: the one gate a view draws a
+ * status row by, whether it holds the runtime in place or over a filled frame.
+ */
+function statusOf(
+  runtime: RuntimeRecord,
+  draft: SourceDraft | undefined,
+  name: (position: string) => string | undefined,
+): RevisionStatus | undefined {
+  const status = revisionStatus(runtime.revisions, draft, name)
+  return statusNeeded(runtime, status) ? status : undefined
+}
+
 function RuntimeStatus({
   runtime,
   surface,
@@ -906,7 +932,7 @@ function RuntimeStatus({
   const name = useContext(NamesContext)
   const draft = useContext(DraftContext)
   const [open, setOpen] = useState(false)
-  const status = revisionStatus(runtime.revisions, draft, name)
+  const status = statusOf(runtime, draft, name)
   const receipts = persistenceReceipts(
     runtime.revisions,
     surface,
@@ -918,7 +944,7 @@ function RuntimeStatus({
     ? useArtifactRuntimes.getState().runtimes[lineage.from]
     : undefined
   const id = useId()
-  if (!statusNeeded(runtime, status)) return null
+  if (!status) return null
   return (
     <div
       data-slot="artifact-runtime-status"
