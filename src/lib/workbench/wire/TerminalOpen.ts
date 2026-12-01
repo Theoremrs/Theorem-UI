@@ -3,7 +3,10 @@ import type { TerminalBackend } from "./TerminalBackend";
 
 export type TerminalOpen = { backend: TerminalBackend, 
 /**
- * Herdr only; absent means the machine shell.
+ * The program and arguments to run, on either backend. Absent: the machine
+ * shell. The vector is passed to the process directly, so no shell interprets
+ * it. An empty vector names no program and is refused as the host-owned field
+ * it is, rather than silently becoming the machine shell.
  */
 argv?: Array<string>, name?: string, cols: number, rows: number, 
 /**
