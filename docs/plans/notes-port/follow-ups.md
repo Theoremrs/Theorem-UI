@@ -133,10 +133,13 @@ Seen on every page load in the live run:
   runtime error above.
 - UI tests:
   - `responses-section` renders without a QueryClient (3 tests).
-  - `asks.test`, `table-search-sort` and `display` fail only in a full run
-    under load.
+  - `src/lib/documents/asks.test.ts` (18 tests, its recovery cases added by
+    this port) and `table-search-sort` (1) fail in the full run, on an idle
+    machine too, and pass alone (39 of 39). An earlier file leaks state into
+    them. Find the leaking file by bisecting the run order.
   - The canvas-handler icons mock leaks into later files.
-  - A local-store "two tabs" test fails.
+  - `src/lib/workbench/layout/local-store.test.ts` stops with
+    `Export named 'RustyRedError' not found` in `@rustyreddb/browser`.
   - `thread-generation` and `live-block-view` interfere with each other.
 - UI: `artifact-host` has an unresolved `readOutputs` call.
 
