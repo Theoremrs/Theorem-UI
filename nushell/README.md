@@ -52,6 +52,33 @@ host's generation moves rather than trusting an old file.
 classified it, so a caller reads what an operation does before dispatching it. Discovery alone never
 dispatches.
 
+## Transport and admission
+
+Every request goes to the workspace host's own route — `GET …/workspaces/:id/capabilities` and
+`POST …/workspaces/:id/operations/:operation` — over one `HttpTransport`, one request per call, no
+retries. Two headers leave the process:
+
+```
+Authorization: Bearer <the context's binding>
+Idempotency-Key: <per request>            # on an operation only
+```
+
+There is no `X-CSRF-Token` and no bootstrap pre-flight. **The execution-context bearer is the whole
+admission for this transport.** A CSRF token defends a browser that attaches ambient cookie
+credentials automatically, so a cross-site page can make the user's origin issue an authenticated
+request. A shell is not that caller: its binding lives in a host-owned file a cross-site page cannot
+read, it is presented explicitly on every request, and no cross-origin page can attach an
+`Authorization` header without the host's CORS consent. This transport never uses cookies, so it
+never needs a token; the browser SDK client keeps its own CSRF path, and that is a different
+transport with a different threat.
+
+The consequence a caller should know: an operation request leaves the process on the first attempt.
+Nothing client-side stands between the shell and the owner, so a write whose answer never arrives is
+`uncertain` (SDK §6.3) and is resent only under the same `--request-id`. The pre-flight this
+replaced used to refuse a write before it was sent, which reported `rejected` for a request that had
+no opportunity to affect anything; that indirection is gone because the route it needed
+(`GET /api/environment/v1/bootstrap`) is a product-server route the workspace host does not expose.
+
 ## What both routes preserve
 
 - **Effects come from declarations, never from names.** `SDK §6.1` asks each operation to expose its
@@ -99,9 +126,11 @@ dispatches.
 ## Limits this area does not cross
 
 Nothing here is evidence of a live host. The scripted double is an in-process fixture and the
-`127.0.0.1` stub is a socket standing in for the host's wire shapes; no workspace host admits an
-execution context to a terminal child today, so every real terminal reports `no_execution_context`
-until the backend issues one. `theorem agents list`, `theorem apps list` and `theorem simulation
+`127.0.0.1` stub is a socket standing in for the host's wire shapes. The backend's execution-context
+issuer has since landed and was proven against a real host — a hosted `nu` 0.116.1 child reached
+`theorem status` and `theorem capability search` on the host's own listing — but that proof is the
+backend's, on its branch, and nothing in this workspace re-ran it: every test here still runs against
+a fixture. `theorem agents list`, `theorem apps list` and `theorem simulation
 runs` report `no_owner_operation` because the workspace host lists no operation for them, and the
 bridge never stands in for an owner with a catalog of its own. The release gate (`cargo test --test
 release_gate`) fails if anything in this workspace claims browser, Ratzilla, WASM or Studio

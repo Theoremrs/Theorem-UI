@@ -14,13 +14,32 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 
+/// What a request arrived with, as the stub saw it.
 #[derive(Debug, Clone)]
 struct Seen {
     path: String,
     authorization: Option<String>,
+    /// Recorded so a test can assert it is absent. The transport sends no CSRF token: the
+    /// execution-context bearer is the admission for this non-browser caller.
     csrf: Option<String>,
     idempotency: Option<String>,
     body: Value,
+}
+
+/// Asserts a set of requests carries the bearer alone: no CSRF header on any of them, and no
+/// bootstrap request in front of them.
+fn bearer_only(seen: &[Seen]) {
+    for request in seen {
+        assert_eq!(
+            request.csrf, None,
+            "no CSRF header reaches the host ({}): {seen:?}",
+            request.path
+        );
+    }
+    assert!(
+        seen.iter().all(|s| !s.path.contains("bootstrap")),
+        "the bearer is the admission, so no bootstrap pre-flight is asked for: {seen:?}"
+    );
 }
 
 struct Stub {
@@ -151,7 +170,9 @@ fn stub_declaring(owner: bool, declare: bool) -> Stub {
             }
             let state = if stopped { "stopped" } else { "running" };
             let (status, answer) = match path.rsplit('/').next().unwrap_or("") {
-                "bootstrap" => (200, json!({"csrfToken": "csrf-1"})),
+                // No `/bootstrap` route: the transport presents the admitted bearer as the whole
+                // admission and never asks for a CSRF token, so a request for one would land here
+                // as a 404 and show up in the recorded traffic.
                 "capabilities" => (
                     200,
                     json!({
@@ -383,7 +404,7 @@ fn the_interactive_view_renders_headlessly_and_only_proposes_a_stop() {
 
 #[test]
 #[ignore = "needs THEOREM_TEST_NU pointing at a Nushell 0.116.1 binary"]
-fn stop_goes_to_the_run_owner_once_with_csrf_and_the_request_id() {
+fn stop_goes_to_the_run_owner_once_with_the_bearer_and_the_request_id() {
     let host = stub();
     let shell = Shell::new(&host.origin, &scratch("stop"));
     let out = shell.eval("use inspector.nu; inspector stop r1 --request-id stop-1");
@@ -398,8 +419,13 @@ fn stop_goes_to_the_run_owner_once_with_csrf_and_the_request_id() {
         .collect();
     assert_eq!(stops.len(), 1);
     assert_eq!(stops[0].idempotency.as_deref(), Some("stop-1"));
-    assert_eq!(stops[0].csrf.as_deref(), Some("csrf-1"));
+    assert_eq!(
+        stops[0].authorization.as_deref(),
+        Some("Bearer tok-1"),
+        "the admitted bearer is the whole admission"
+    );
     assert_eq!(stops[0].body, json!({"handle": "r1"}));
+    bearer_only(&seen);
 }
 
 // ---- Studio F: a sweep against a FAKE owner operation, and a saved snapshot reopened ----------
@@ -497,8 +523,8 @@ let over = (theorem simulation sweep ($plan | update bounds.concurrency 5) --req
         sends[0].body["iterations"].as_array().map(Vec::len),
         Some(3)
     );
-    assert_eq!(sends[0].csrf.as_deref(), Some("csrf-1"));
     let seen = host.seen.lock().expect("lock").clone();
+    bearer_only(&seen);
     assert!(
         seen.iter()
             .all(|s| !s.path.ends_with("run.start") && !s.path.ends_with("run.stop")),
@@ -587,6 +613,21 @@ fn generic_invoke_reaches_the_owner_and_reports_the_outcome_it_gave() {
         seen.iter()
             .all(|s| s.authorization.as_deref() == Some("Bearer tok-1"))
     );
+    // The client-side refusal is gone: no bootstrap pre-flight and no CSRF header stand between
+    // the shell and the owner, so the listing and the operation are the only requests this call
+    // made, each carrying the admitted bearer.
+    bearer_only(&seen);
+    assert_eq!(
+        seen.len(),
+        2,
+        "one listing read and one operation, nothing else: {seen:?}"
+    );
+    assert!(seen[0].path.ends_with("capabilities"), "{:?}", seen[0]);
+    assert!(
+        seen[1].path.ends_with("operations/run.list"),
+        "{:?}",
+        seen[1]
+    );
 }
 
 #[test]
@@ -610,10 +651,15 @@ fn an_unlisted_operation_is_refused_by_the_real_plugin_and_never_reaches_the_stu
         "discovery alone never dispatches: nothing was sent for an unlisted operation"
     );
     assert!(
-        seen.iter()
-            .all(|s| s.path.ends_with("capabilities") || s.path.ends_with("bootstrap")),
+        seen.iter().all(|s| s.path.ends_with("capabilities")),
         "only the listing was read: {seen:?}"
     );
+    assert_eq!(
+        seen.len(),
+        1,
+        "one listing read and no pre-flight before the refusal: {seen:?}"
+    );
+    bearer_only(&seen);
 }
 
 #[test]
@@ -660,8 +706,9 @@ fn a_declared_mutation_with_a_read_sounding_name_is_classified_from_the_declarat
         .collect();
     assert_eq!(inspect.len(), 1);
     assert_eq!(inspect[0].idempotency.as_deref(), Some("inspect-1"));
-    assert_eq!(inspect[0].csrf.as_deref(), Some("csrf-1"));
     assert_eq!(inspect[0].body, json!({"handle": "r1"}));
+    let seen = host.seen.lock().expect("lock").clone();
+    bearer_only(&seen);
 }
 
 #[test]
