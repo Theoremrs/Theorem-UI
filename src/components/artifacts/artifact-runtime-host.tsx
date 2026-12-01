@@ -742,18 +742,52 @@ function RuntimeEntry({
 
 function FocusedWorkspace({ runtime }: { runtime: RuntimeRecord }) {
   const viewId = expandedViewId(runtime.id)
+  // What the runtime has to report is said here too (D4): the view it was
+  // opened from is behind the scene, which marks the covered transcript inert,
+  // so a build that failed, a revision still arriving or a saved one waiting
+  // for a restart would be invisible while the person works.
+  const { lifecycle, documentPosition } = runtime.artifact
+  const draft = isDraftLifecycle(lifecycle)
+    ? {
+        ...(documentPosition !== undefined && {
+          position: String(documentPosition),
+        }),
+      }
+    : undefined
   return (
     <section
       aria-label={runtime.title}
       data-slot="artifact-runtime-focused"
       className="pointer-events-auto absolute inset-0 flex min-h-0 flex-col bg-artifact"
     >
-      {/* No title bar and no status row: the App's own chrome says what needs
-          saying, over the scene, and a quiet runtime says nothing (D3, D4). */}
+      {/* No title bar, and nothing at all while the runtime is quiet: the
+          scene is the whole rectangle (D3, D4). */}
       <RuntimeSlot runtime={runtime} viewId={viewId} fill />
+      {/* What it does have to say floats over the scene's own foot, so the
+          scene keeps that rectangle, and is marked as an overlay for what the
+          frame draws there (D5). */}
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-2 flex p-2">
+        <div
+          data-runtime-exclusion=""
+          className="pointer-events-auto rounded-artifact border border-separator bg-raised px-2.5 py-1.5"
+        >
+          <NamesContext value={focusedRevision}>
+            <DraftContext value={draft}>
+              <RuntimeStatus runtime={runtime} surface="expanded" />
+            </DraftContext>
+          </NamesContext>
+        </div>
+      </div>
     </section>
   )
 }
+
+/**
+ * How the focused workspace names a revision: by the App document's own
+ * position, which is what a runtime reports. The answer and the panel name it
+ * with the thread's version numbers; the shell's workspace cannot see those.
+ */
+const focusedRevision = (position: string) => `revision ${position}`
 
 // ---------------------------------------------------------------------------
 // Views

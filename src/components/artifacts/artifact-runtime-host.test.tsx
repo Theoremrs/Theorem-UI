@@ -750,3 +750,50 @@ test('a quiet hosted view shows no status row, and one says what happened when t
   )
   expect(row.textContent).toContain('restart to run it')
 })
+
+test('the focused workspace says what the runtime reports, over the scene (D4, S4)', async () => {
+  await render(
+    <Shell>
+      <Workspace>
+        <View surface="inline" />
+      </Workspace>
+    </Shell>,
+  )
+  const iframe = await waitFor(frame)
+  const id = iframe.closest<HTMLElement>('[data-slot="artifact-runtime"]')!
+    .dataset.runtimeId!
+  const focused = await openWorkspace()
+  const said = () =>
+    focused.querySelector<HTMLElement>('[data-slot="artifact-runtime-status"]')
+  // At rest the scene says nothing of its own.
+  expect(said()).toBeNull()
+  // The saved revision needs a restart to run. The answer's own row is behind
+  // the scene, which marks the covered transcript inert, so the workspace has
+  // to be the one to say it.
+  await act(() =>
+    useArtifactRuntimes.getState().report(id, { committed: '2', running: '1' }),
+  )
+  const row = await waitFor(said)
+  expect(row.textContent).toContain('restart to run it')
+  // It floats over the scene's own rectangle, marked as an overlay the frame
+  // keeps what it draws out of (D5), and never inside the slot the scene has.
+  expect(row.closest('[data-runtime-exclusion]')).not.toBeNull()
+  expect(row.closest('[data-slot="artifact-runtime-slot"]')).toBeNull()
+})
+
+test('the focused workspace says a draft revision is still arriving (D4, S4)', async () => {
+  await render(
+    <Shell>
+      <Workspace>
+        <View surface="inline" part={{ lifecycle: 'draft', documentPosition: 5 }} />
+      </Workspace>
+    </Shell>,
+  )
+  await waitFor(frame)
+  const focused = await openWorkspace()
+  const row = await waitFor(() =>
+    focused.querySelector<HTMLElement>('[data-slot="artifact-runtime-status"]'),
+  )
+  expect(row.textContent).toContain('Writing')
+  expect(row.textContent).toContain('revision 5')
+})
