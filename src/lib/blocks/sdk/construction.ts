@@ -726,8 +726,13 @@ export class Construction {
       source: this.source,
       ...(this.build && { build: this.build }),
       revision: at ?? String(this.counts.construction),
+      // A restore reads the codec's value, the form `reopenConstruction` hands
+      // it; a tombstone is read in the snapshot's own wrapper, as it is written.
       restore: [...this.held.values()]
-        .map((instance) => this.durable(instance))
+        .map((instance) => {
+          const written = this.durable(instance)
+          return { ...written, state: written.state.value }
+        })
         .sort((a, b) => a.id.localeCompare(b.id)),
       retired: this.tombstones(),
     })

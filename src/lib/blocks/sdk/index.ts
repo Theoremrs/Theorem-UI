@@ -71,6 +71,15 @@ export {
   extractSelection,
 } from './construction-ops'
 export type { DuplicateArgs, ExtractArgs } from './construction-ops'
+export { applyPrepared, conflictOf, forkOf, forkRun, prepare } from './prepared'
+export type {
+  Conflict,
+  ConflictChange,
+  Preparation,
+  PreparedAct,
+  PreparedEdit,
+  PreparedOutcome,
+} from './prepared'
 export { GESTURE_SCHEMA, Gesture, beginGesture } from './gesture'
 export type {
   GestureEnd,

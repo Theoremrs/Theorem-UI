@@ -30,6 +30,7 @@ import sdkInput from './sdk/input.ts?raw'
 import sdkMass from './sdk/mass.ts?raw'
 import sdkOperations from './sdk/operations.ts?raw'
 import sdkPort from './sdk/port.ts?raw'
+import sdkPrepared from './sdk/prepared.ts?raw'
 import sdkRefusal from './sdk/refusal.ts?raw'
 import sdkTypes from './sdk/types.ts?raw'
 import spatialArrange from './spatial/arrange.ts?raw'
@@ -94,6 +95,7 @@ export const librarySources: Record<string, Record<string, string>> = {
     'mass.ts': sdkMass,
     'operations.ts': sdkOperations,
     'port.ts': sdkPort,
+    'prepared.ts': sdkPrepared,
     'refusal.ts': sdkRefusal,
     'types.ts': sdkTypes,
   },
