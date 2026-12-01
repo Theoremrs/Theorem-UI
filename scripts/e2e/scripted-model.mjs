@@ -1,16 +1,34 @@
 // SOURCING: node:http; a test double of the one chat-completions route Theorem calls, so nothing upstream models it.
 //
 // A model that follows a rule, for scenarios that must not depend on what a
-// real model decides: scripts/e2e/project-context.mjs. Asked to
+// real model decides: scripts/e2e/project-context.mjs, and
+// scripts/e2e/presentation.mjs, which needs an App in a conversation and one
+// of its named controls driven by the agent. Asked to
 //
 //   Add <address> to this project as <title>.
 //
 // it reads the project's context, writes it back with the link under the
-// revision it read, and says so. Asked anything else it answers "ok". It keeps
-// what each call carried at /__calls, so a scenario can prove what a session
-// was given. Nothing here is a secret: the stack points Theorem at it with a
-// placeholder credential.
+// revision it read, and says so. Asked to
+//
+//   Show the gradient descent exemplar.
+//
+// it writes the exemplar's App document with `write_app` (its source read from
+// the story fixture, presentation-app.mjs). Asked to
+//
+//   Set its learning rate to 0.9.
+//
+// it sets that named control through whichever App-control tool the page
+// offers, so the agent's change runs the same setter a person's does. Asked
+// anything else it answers "ok". It keeps what each call carried at /__calls,
+// so a scenario can prove what a session was given. Nothing here is a secret:
+// the stack points Theorem at it with a placeholder credential.
 import { createServer } from 'node:http'
+import {
+  ASK_FOR_APP,
+  ASK_FOR_CONTROL,
+  PRESENTATION_APP,
+  PRESENTATION_TITLE,
+} from './presentation-app.mjs'
 
 const PORT = Number(process.env.E2E_SCRIPTED_PORT)
 const READ = 'read_project_context'
@@ -18,6 +36,19 @@ const WRITE = 'write_project_context'
 // The ask is the message's first line: Theorem appends what the turn was
 // given. The composer writes Markdown, which escapes the address's colon.
 const ASKED = /^Add (https?\\?:\/\/\S+) to this project as (.+?)\.?[ \t]*$/m
+/** The two asks scripts/e2e/presentation.mjs makes, as their own lines. */
+const PRESENT_ASK = new RegExp(
+  `^${ASK_FOR_APP.replace('.', '\\.')}[ \\t]*$`,
+  'm',
+)
+const CONTROL_ASK = new RegExp(
+  `^${ASK_FOR_CONTROL.replace('.', '\\.')}[ \\t]*$`,
+  'm',
+)
+/** Any tool the page publishes for driving an App's named control. */
+const controlTool = (offered) =>
+  offered.find((name) => /^app[._]control$/.test(name)) ??
+  offered.find((name) => /control$/.test(name))
 
 const calls = []
 
@@ -69,14 +100,43 @@ const call = (name, args) => ({
 function reply({ messages = [], tools = [] }) {
   const offered = tools.map((tool) => tool.function?.name)
   const last = messages.findLastIndex((message) => message.role === 'user')
-  const asked = ASKED.exec(text(messages[last]))
-  if (!asked || !offered.includes(READ) || !offered.includes(WRITE))
-    return say('ok')
-  const [, address, title] = asked
-  const url = address.replace('\\:', ':')
+  const asked = text(messages[last])
   const returned = messages
     .slice(last + 1)
     .filter((message) => message.role === 'tool')
+
+  // The exemplar: written once, then the turn says what it did.
+  if (PRESENT_ASK.test(asked) && offered.includes('write_app')) {
+    if (returned.length === 0)
+      return call('write_app', {
+        title: PRESENTATION_TITLE,
+        html: PRESENTATION_APP,
+      })
+    return say(
+      'The gradient-descent exemplar is running: the bowl is the page.',
+    )
+  }
+
+  // One named control, driven by the agent through the page's own operation.
+  const control = controlTool(offered)
+  if (CONTROL_ASK.test(asked) && control) {
+    if (returned.length === 0)
+      return call(control, {
+        action: 'set',
+        name: 'eta',
+        value: 0.9,
+        ...(process.env.E2E_PRESENTATION_DOCUMENT && {
+          documentId: process.env.E2E_PRESENTATION_DOCUMENT,
+        }),
+      })
+    return say('I set the learning rate to 0.9 on the run.')
+  }
+
+  const matched = ASKED.exec(asked)
+  if (!matched || !offered.includes(READ) || !offered.includes(WRITE))
+    return say('ok')
+  const [, address, title] = matched
+  const url = address.replace('\\:', ':')
   if (returned.length === 0) return call(READ, {})
   if (returned.length > 1) return say(`I added ${title} to this project.`)
   const held = record(text(returned[0]))

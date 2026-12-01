@@ -110,13 +110,15 @@ function controlOf(
   step?: number
   options?: Array<string>
 } {
-  const owner = input.matches('input, select, textarea')
-    ? input
+  const owner: HTMLInputElement | HTMLSelectElement | null = input.matches(
+    'input, select, textarea',
+  )
+    ? (input as HTMLInputElement)
     : input.querySelector<HTMLInputElement | HTMLSelectElement>(`input, select`)
   const type =
     owner instanceof HTMLSelectElement
       ? 'select'
-      : ((owner as HTMLInputElement | null)?.type ?? 'text')
+      : owner?.type ?? 'text'
   if (type === 'range' || type === 'number') {
     const number = owner as HTMLInputElement
     return {
@@ -139,7 +141,7 @@ function controlOf(
       ),
     }
   if (type === 'radio') {
-    const group = owner?.name ?? ''
+    const group = owner instanceof HTMLInputElement ? owner.name : ''
     const radios = [
       ...document.querySelectorAll<HTMLInputElement>('input[type=radio]'),
     ].filter((each) => each.name === group)
