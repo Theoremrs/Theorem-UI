@@ -197,6 +197,45 @@ their limits (no live picking/sliders claimed).
 
 Proves: AP-11, AP-03/AP-15 for notebooks.
 
+As built (WP4), and the forks taken:
+
+- `theorem-observable` and `theorem-marimo` are hosted renderers, both run by
+  one `NotebookRuntime`; a view of a saved notebook is `HostedArtifact`, exactly
+  as a view of an App is. The answer, the dock and the workspace each mark a
+  slot, and the host owns the frame, its cells and their saved state.
+- **Fork: the host hands a runtime the revision its view attached**
+  (`RuntimeRecord.artifact`). A notebook's cells live in its part, not in its
+  document, so resolving by `documentId` alone would drop the message's revision
+  when a head cannot be read, and a view in another chat would have nothing to
+  draw. It is the same seam an App uses for its own state.
+- **Fork: a hosted notebook's line stays in flow above its frame**, instead of
+  floating over the stage the way the App's actions menu does. The line is
+  provenance (a recording's host and date, whether a native host is connected)
+  that marimo's honesty rule needs visible, and floating it would collide with
+  the host's own "Show conversation" in the workspace's corner. The frame is
+  given what the line leaves of the holder's rectangle, so the notebook's
+  document still has one scroll owner and no message from it can enlarge the
+  frame.
+- WP7's finding (a) is corrected: the notebook frame already *served*
+  `presentation.changed` (its page is built by `hostedAppDocument`, bridge and
+  all). What was missing was the holder-derived mode and room — a frame the host
+  portals has no ancestry to read them from — and a page that used them. Both
+  are now true, and `format:observable` says so.
+- Stage: a cell marked `theorem.stage` is marked in the frame's document and
+  takes the room only when the host fills the surface (`panel`, `expanded`); the
+  rest of the notebook stays below it, inspectable, in the same scroll. An
+  inline notebook, and one that marks nothing, keeps document presentation.
+- Controls: `views.param` registers a named control (kind, bounds and options
+  read off the input) through `controls.register`, so `app.control` and the
+  person's pointer reach one setter, and the registration is disposed when the
+  cell replaces its element.
+- Honest limits: a notebook with no saved document, and an older pinned
+  revision, are not hosted; marimo's recorded outputs say they are a picture
+  (notes can point at them; picking, moving and recomputing need a page running
+  the notebook), and a marimo stage nomination waits for a field in the
+  publication contract it can name its cells by.
+
+
 ### D8. Capability records (UI side)
 
 `src/lib/artifacts/capabilities/records.ts`: publish records for
@@ -430,3 +469,30 @@ this work:
 18. Dispatched WP4 (host notebook runtimes + stage output + make observable
     presentation claim true, D7/AP-11) and WP5 (gradient-descent exemplar +
     real-host e2e AP-01..AP-15, §10) in parallel. WP5 adds AP-11 after WP4 lands.
+19. WP4 COMPLETE (4 commits 8e46f03f..ed68cf87): notebooks on the host boundary.
+    - 8e46f03f the runtime record carries the revision its view attached (the
+      host hands it to the renderer beside the presentation).
+    - 98afbbdf `theorem-observable`/`theorem-marimo` are hosted renderers run by
+      one `NotebookRuntime`; a saved notebook's newest revision is one frame and
+      one run of its cells across answer → panel → workspace, and the frame is
+      told the holder's mode and room (`presentation.changed`, exclusions and
+      visibility included).
+    - 239cc5f9 stage nomination (`theorem.stage` cell mark; the nominated cell
+      takes the room only where a host fills the surface) and `views.param` as a
+      named control disposed on cell invalidation.
+    - ed68cf87 a recording says what it cannot do (image/SVG notes only; picking,
+      moving and recomputing need a page running the notebook), and the notebook
+      module's record states the hosted, stage and control rules.
+    Tests: `bun test src/components/artifacts src/lib/blocks` 603 pass / 2 fail
+    (both pre-existing cross-suite: `library record publication`, and
+    `display.test.ts`'s copy test — each passes alone); `bun test
+    src/lib/notebooks` 54 pass; typecheck 0 errors; eslint 0 errors on every
+    touched file. WP7's finding (a) corrected on the record: the notebook frame
+    already served `presentation.changed`; the mode and room were the missing
+    half. FORKS: (i) the runtime record carries the artifact; (ii) a hosted
+    notebook's provenance line stays in flow above its frame rather than
+    floating over the stage, so the frame takes what the line leaves.
+    FOLLOW-UPS: (a) backend (Theorem repo) — `format:marimo` gains presentation
+    terms once its surface reads the environment, and a publication field for a
+    marimo stage cell waits for that contract; (b) browser-only confirmation is
+    WP5's (notebook sizing, one scroll owner, the stage in a real frame).
