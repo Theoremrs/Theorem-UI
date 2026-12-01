@@ -469,6 +469,18 @@ this work:
 18. Dispatched WP4 (host notebook runtimes + stage output + make observable
     presentation claim true, D7/AP-11) and WP5 (gradient-descent exemplar +
     real-host e2e AP-01..AP-15, §10) in parallel. WP5 adds AP-11 after WP4 lands.
+19. WP4 COMPLETE (9 commits 8e46f03f..e770358b): RuntimeRecord carries its
+    artifact; theorem-observable/marimo registered in mountRuntimes (one
+    NotebookRuntime); NotebookFrame takes holder presentation; theorem.stage
+    cell mark fills panel/expanded; views.param control + disposal on
+    invalidation; recording limits advertised; records updated. 604 pass / 2
+    pre-existing fail; lib/notebooks 54 pass; typecheck 0 errors (terminal wasm
+    now generated). Corrected WP7 finding (a): notebook frame already served
+    presentation.changed; missing half was holder room/mode, now delivered.
+    Forks: record carries artifact; hosted notebook provenance line stays in
+    flow (marimo honesty). Backend follow-up: format:marimo server record gains
+    presentation terms + stage-cell publication field once surface reads env.
+    Sent WP5 the AP-11 verification list.
 19. WP4 COMPLETE (9 commits 8e46f03f..32584594, eight of them WP4's): notebooks
     on the host boundary.
     - 8e46f03f the runtime record carries the revision its view attached (the
