@@ -1,0 +1,5 @@
+{"kind":"runtime","loro":"1.13.9","profile":"release","reps":5,"blocks":10000,"stride":10,"family":"all"}
+{"metric":"edit_only","blocks":10000,"edits":786,"bytes":0,"median_ms":67.537,"min_ms":62.880,"max_ms":71.263,"runs_ms":[71.263,62.880,67.537,68.451,66.618]}
+{"metric":"update_encode","blocks":10000,"edits":786,"bytes":69434,"median_ms":0.962,"min_ms":0.947,"max_ms":0.986,"runs_ms":[0.986,0.963,0.962,0.947,0.959]}
+{"metric":"edit_and_encode","blocks":10000,"edits":786,"bytes":69434,"median_ms":68.520,"min_ms":62.617,"max_ms":69.584,"runs_ms":[68.787,66.431,62.617,68.520,69.584]}
+{"metric":"merge","blocks":10000,"edits":786,"bytes":69434,"median_ms":29.758,"min_ms":29.329,"max_ms":30.028,"runs_ms":[29.329,29.449,29.758,29.918,30.028]}

@@ -6,9 +6,13 @@ being trusted to. Each corpus is a directory named after the library version
 that wrote it, with a `manifest.json` naming that version, the exact capture
 command, and the sha256 of every file.
 
-| Corpus       | Writer                                              | Read by the test                                |
-| ------------ | --------------------------------------------------- | ----------------------------------------------- |
-| `js-1.16.4/` | `loro-crdt@1.16.4` through Theorem's own JS writers | `src/lib/documents/loro-upgrade-compat.test.ts` |
+| Corpus                      | Writer                                                | Read by the test                                                                                                                |
+| --------------------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `js-1.16.4/`                | `loro-crdt@1.16.4` through Theorem's own JS writers   | `src/lib/documents/loro-upgrade-compat.test.ts`, and Rust's `tests/cross_runtime.rs` (verbatim copy there)                      |
+| `compat-1.13.9/`            | Rust `loro` 1.13.9 through `theorem-doc-session`      | `src/lib/documents/xruntime-conformance.test.ts` — cross-runtime leg of TR-L02 (verbatim copy of the Rust repository's fixture) |
+| `xruntime-1.19.1/rust/`     | Rust `loro` 1.19.1 through `theorem-doc-session`      | `src/lib/documents/xruntime-conformance.test.ts`                                                                                |
+| `xruntime-1.19.1/exchange/` | both runtimes, in two processes at once               | `src/lib/documents/xruntime-conformance.test.ts`, and Rust's `tests/cross_runtime.rs` (verbatim copy there)                     |
+| `xruntime-1.19.1/js/`       | `loro-crdt@1.19.1` through the canonical block schema | Rust's `tests/cross_runtime.rs` (verbatim copy there; this corpus is written here)                                              |
 
 ## `js-1.16.4`
 

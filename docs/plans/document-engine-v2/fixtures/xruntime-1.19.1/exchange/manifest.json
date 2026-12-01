@@ -1,0 +1,26 @@
+{
+  "schema": "theorem-document-engine/xruntime-exchange/v1",
+  "rustLoroVersion": "1.19.1",
+  "javascriptLoroCrdt": "1.19.1",
+  "capturedBy": "THEOREM_CAPTURE_XRUNTIME=1 bun scripts/xruntime/two-peer-exchange.ts --theorem <Theorem checkout>",
+  "base": {
+    "file": "base.snapshot.loro",
+    "sha256": "1c05e0d44ef59d3a91b3e55a7d6547d763526e0130155974256e020858f54ed7",
+    "description": "The base snapshot the Rust corpus captured; both peers start from these bytes."
+  },
+  "rustUpdate": {
+    "file": "rust-updates.bin",
+    "sha256": "42117d25aba8a3cd54bc525f9625385c4196cc7a26ff1e6ab20e95e657aa0bf7",
+    "description": "The Rust peer's update: bold and italic on the shared block, an attribute and a reparent, and a parked block."
+  },
+  "javascriptUpdate": {
+    "file": "js-updates.bin",
+    "sha256": "80e5bb935f4f37d1868953161d223150d5cf0e8541f8ae9514ef406cf85029e3",
+    "description": "The JavaScript peer's concurrent update: overlapping italic and an unmark on the same block, its own block's edit and attribute, and a block it created."
+  },
+  "state": {
+    "file": "expected-state.json",
+    "sha256": "9cff5c07ed1a077a833989c4ed34de81098f86b1fcd0aa3a05bc41da3ca92389",
+    "description": "Each peer's own view after its own edit, and the converged state both runtimes must reach from the base plus both updates."
+  }
+}
