@@ -14,18 +14,19 @@ One component of an artifact, as an object a person can act on, plus the one
 path an act takes. The layer adds the object/interaction/codec/gesture parts;
 everything durable it uses was already there.
 
-| Concern | Existing authority | What the SDK adds |
-| --- | --- | --- |
-| Definition | `theorem-apps/definition.rs` `ApplicationDefinition` (id, version, state slots, exported operations, ports) | `ComponentDefinition`: the same identity and version, plus the authored state codec, its operation names (their descriptors live once, in the artifact's operation registry), its ports and its dependency closure |
-| Instance / identity | `theorem-apps/instance.rs` `ApplicationInstance` + `StateOwnerRef` (one owner per state slot) | `ObjectInstance`: a durable id assigned once, its definition ref+version, the state slot its domain state belongs to, its revision, and its state |
-| Operation | `theorem-apps/operation.rs` `ExportedOperation`/`OperationKind`; dispatch, receipts and discovery in `artifact-runtime/operations.ts` `Operations` | `SemanticOperation` is an `Operation` — registered in `Operations.define`, invoked by `Operations.invoke` — with `effect`, stable target definition, argument units and preconditions. `dispatch` adds validation, `expectedRevision`, and an explicit outcome |
-| Port | `programmable-graph/model.rs` `ProgramPort` + `ScalarContract` (`value_type`/`unit`/`clock`/`rate`) | `PortDescriptor`: direction, `value`/`event`, coordinate frame, sampling, single-writer ownership |
-| Connections | `theorem-apps/composition.rs` `DataConnection`/`Conversion` | The scene's own graph only: `SignalConnection` between port addresses, validated port-to-port. Cross-artifact composition stays composition.rs (WP5) |
-| Durable state | `theorem/artifact-store.ts` (runs, chunks, blobs, idempotent ack) through the App bridge `artifacts.record`/`run`/`resolve` | A construction log: one run whose observations are whole-scene snapshots, appended at edit boundaries |
-| Context | `artifact-runtime/context.ts` `SubjectRef` | A fourth subject kind, `object`: durable id + definition + the revision it names, with the state it showed |
-| Codec | none | `StateCodec`: name, version, `encode`/`decode`, versioned recoverable migrations. Closures are never serialized |
-| Gesture | none | `Gesture`: begin/update/commit/cancel, one construction edit per drag, ordered samples for an intervention, capture released once, termination on Escape/focus loss/disconnection/surface removal |
-| Input | none | `attachDrag` (pointer capture, screen→model conversion, cancellation), `arrowNudge` (one operation per key) |
+| Concern             | Existing authority                                                                                                                                 | What the SDK adds                                                                                                                                                                                                                                              |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Definition          | `theorem-apps/definition.rs` `ApplicationDefinition` (id, version, state slots, exported operations, ports)                                        | `ComponentDefinition`: the same identity and version, plus the authored state codec, its operation names (their descriptors live once, in the artifact's operation registry), its ports and its dependency closure                                             |
+| Instance / identity | `theorem-apps/instance.rs` `ApplicationInstance` + `StateOwnerRef` (one owner per state slot)                                                      | `ObjectInstance`: a durable id assigned once, its definition ref+version, the state slot its domain state belongs to, its revision, and its state                                                                                                              |
+| Operation           | `theorem-apps/operation.rs` `ExportedOperation`/`OperationKind`; dispatch, receipts and discovery in `artifact-runtime/operations.ts` `Operations` | `SemanticOperation` is an `Operation` — registered in `Operations.define`, invoked by `Operations.invoke` — with `effect`, stable target definition, argument units and preconditions. `dispatch` adds validation, `expectedRevision`, and an explicit outcome |
+| Port                | `programmable-graph/model.rs` `ProgramPort` + `ScalarContract` (`value_type`/`unit`/`clock`/`rate`)                                                | `PortDescriptor`: direction, `value`/`event`, coordinate frame, sampling, single-writer ownership                                                                                                                                                              |
+| Connections         | `theorem-apps/composition.rs` `DataConnection`/`Conversion`                                                                                        | The scene's own graph only: `SignalConnection` between port addresses, validated port-to-port. Cross-artifact composition stays composition.rs (WP5)                                                                                                           |
+| Durable state       | `theorem/artifact-store.ts` (runs, chunks, blobs, idempotent ack) through the App bridge `artifacts.record`/`run`/`resolve`                        | A construction log: one run whose observations are whole-scene snapshots, appended at edit boundaries                                                                                                                                                          |
+| Context             | `artifact-runtime/context.ts` `SubjectRef`                                                                                                         | A fourth subject kind, `object`: durable id + definition + the revision it names, with the state it showed                                                                                                                                                     |
+| Codec               | none                                                                                                                                               | `StateCodec`: name, version, `encode`/`decode`, versioned recoverable migrations. Closures are never serialized                                                                                                                                                |
+| Gesture             | none                                                                                                                                               | `Gesture`: begin/update/commit/cancel, one construction edit per drag, ordered samples for an intervention, capture released once, termination on Escape/focus loss/disconnection/surface removal                                                              |
+| Port validation     | none (composition.rs validates its own graph)                                                                                                      | `connectionVerdict`/`writerConflicts`: identity-only agreement, every disagreement named at once, one writer per quantity                                                                                                                                      |
+| Input               | none                                                                                                                                               | `attachDrag` (pointer capture, screen→model conversion, cancellation), `arrowNudge` (one operation per key)                                                                                                                                                    |
 
 **The review rule, applied:** there is no second operation dispatcher (the
 validated path calls `Operations.invoke`), no second object store (durable state
@@ -41,12 +42,12 @@ terms).
 undo, scheduling and conflict behaviour, so no caller branches on an operation
 name.
 
-| effect | changes | undo | durable | a gesture |
-| --- | --- | --- | --- | --- |
-| `presentation` | the view | no | session only | commits once |
-| `construction` | the construction | **one completed drag = one undo entry** | the construction log | commits once (preview is transient) |
-| `intervention` | a run | no (undo-edit ≠ seek-run) | the run's ordered input samples | samples every update; cancel keeps what was applied |
-| `observation` | history | no | a stored result | commits once |
+| effect         | changes          | undo                                    | durable                         | a gesture                                           |
+| -------------- | ---------------- | --------------------------------------- | ------------------------------- | --------------------------------------------------- |
+| `presentation` | the view         | no                                      | session only                    | commits once                                        |
+| `construction` | the construction | **one completed drag = one undo entry** | the construction log            | commits once (preview is transient)                 |
+| `intervention` | a run            | no (undo-edit ≠ seek-run)               | the run's ordered input samples | samples every update; cancel keeps what was applied |
+| `observation`  | history          | no                                      | a stored result                 | commits once                                        |
 
 ## The one path every act takes
 
@@ -92,12 +93,51 @@ when the store answered, `failed` when it refused or the transport dropped — t
 last acknowledged revision stays named either way, and a later `commit`
 retries.
 
-`reopenConstruction({store, runId, definitions})` reads a *new* construction
+`reopenConstruction({store, runId, definitions})` reads a _new_ construction
 from the store alone: `run` re-checks every chunk's bytes, its place and each
 state's digest against the reference the chunk records; each object's state is
 read by its codec, migrated from older versions where the codec declares how,
 and refused (as a whole, with reasons) when any object cannot be read. Nothing
 of the original page is consulted, and the store is never written by a read.
+
+## Action log and evidence (WP2-core)
+
+1. Read the plan (DR-01, the spine), `artifact-runtime/{types,operations,context}`,
+   the spec ledger (TR-02/03/04/15/16, §4.1–4.3) and the backend authorities
+   (`theorem-apps/{definition,instance,operation,composition}.rs`,
+   `programmable-graph/model.rs`) before writing a shape.
+2. Wrote this contract (commit 1) so every name could be checked against the
+   authority it projects.
+3. Built, test first, one module at a time: codec → object/operation/construction
+   → gesture + pointer/keyboard adapters + the reference mass → construction log
+   → library registration and the port contract.
+
+Evidence, all run in this worktree:
+
+| Command                                                                               | Result                                                      |
+| ------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| `bun test src/lib/blocks/sdk src/lib/blocks/artifact-runtime`                         | 108 tests, 0 failures                                       |
+| `bun test src/lib/blocks/app-check.test.ts`                                           | 7 tests, 0 failures (includes the regenerated declarations) |
+| `bun test src/lib/blocks/app-dependencies.test.ts`                                    | 33 tests, 0 failures (library registration)                 |
+| `bun run typecheck`                                                                   | no errors                                                   |
+| `bunx eslint src/lib/blocks/sdk src/stories/fixtures/immersive-artifact.ts`           | clean                                                       |
+| `bunx prettier --check src/lib/blocks/sdk src/stories/fixtures/immersive-artifact.ts` | clean                                                       |
+
+Each behaviour test was also run against a deliberately broken implementation
+(recorded in each commit message): dropping the definition-version check, the
+range check, the effect table's construction row, the state copy, the dedup, the
+retire delete, committing every gesture update, releasing the capture twice,
+cancelling by committing, never sampling an intervention, dropping the begin
+revision, removing the key listener, ignoring a removed surface, grabbing every
+press, reading the oldest observation, skipping the digest check, writing
+unchanged state, disabling the edit's own save and claiming a failed revision
+each turn the matching test red.
+
+What this work package does NOT establish, and must not be read as: no rendered
+surface (the fixture is data and adapters; the workspace that draws it is WP1's),
+no engine/physics/game adapter (WP4), no package (WP3), no composition graph
+validation beyond one pair of ports (WP5), and no deployment or real-backend run
+— the durable tests run against the repository's fake of the backend routes.
 
 ## Seams another author builds on
 
@@ -123,7 +163,7 @@ of the original page is consulted, and the store is never written by a read.
    result and moment subjects. An object subject is self-resolving locally (it
    carries the encoded state it names); a server-side resolution record is WP3.
 3. **Zero-delay cycles.** Port-to-port validation and single-writer ownership
-   are here; cycle rejection over the *composition* graph belongs to the
+   are here; cycle rejection over the _composition_ graph belongs to the
    composition projection (WP5), where delays and schedules exist.
 4. **State slots.** `ObjectInstance.slot` names the `ApplicationInstance` state
    slot the object's state belongs to; binding a slot owner (an engine world, a
