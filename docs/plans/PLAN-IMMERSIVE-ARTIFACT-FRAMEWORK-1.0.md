@@ -332,15 +332,22 @@ safe-area insets on a notched device.
    ModelState execution bridge omitted (no consumer yet, seam open); host integration
    next owner; stories index/registry not prettier-clean at HEAD (pre-existing).
    Dispatching WP5a (composition+notebooks) + WP5b (reference constructions+runner).
-14. CROSS-WORKER DEFECT CAUGHT: WP5b found the DELIVERED presentation gradient-descent-
-   kit draws contours that are not level sets + labels axes backwards (AXES.steep=
-   [cos θ,-sin θ] is the reflection of the true eigenvector; curvature 0.7446 not an
-   eigenvalue; steepFlips projects onto the flat axis → wrong verdict). PARENT VERIFIED
-   the math independently (bowl [[0.3261,0.3681],[0.3681,0.7989]], true steep [0.4794,
-   0.8776]). Authorized WP5b to fix model.ts AXES + draw.ts ellipse, ADD the regression
-   test the original work lacked (eigenvector check + level-set oracle + steepFlips), and
-   re-shot the story. WP5b's own reference descent-draw.ts was already correct. This is
-   the review process working: a fresh-context worker caught a real bug in done work.
+14. CROSS-WORKER DEFECT CAUGHT (and a claim corrected): WP5b found the DELIVERED
+   presentation gradient-descent-kit's AXES held the REFLECTIONS of the eigenvectors
+   across x (AXES.steep=[cos θ,-sin θ]; curvature 0.7446/0.3804, not eigenvalues 1/0.125),
+   so axis labels/leader anchors sat on each other's lines and steepFlips/classify counted
+   the FLAT axis (wrong "zig-zagging" verdict). PARENT VERIFIED the eigenbasis math
+   independently (bowl(8) [[0.3261,0.3681],[0.3681,0.7989]], true steep [0.4794,0.8776]).
+   CORRECTION: WP5b's first claim "contours are not level sets" was WRONG (its receipt
+   applied canvas rotation in world coords without the y-flip); the contours WERE correct
+   level sets — parent re-verified. Only AXES was defective. Fixed model.ts AXES
+   (steep=[-sin θ,cos θ], flat=[cos θ,sin θ]); draw.ts refactored for testability
+   (contourOf/drawContours share one geometry, behavior unchanged). Regression test
+   gradient-descent-kit.test.ts (6 tests: eigenvector A·v=λv κ=4/8/20 + orthonormal;
+   level-set constant 4 levels×16 samples; semi-axes √κ; zig-zag alternates ≥6 flips,
+   slow 0; classify verdicts). Measured red: revert AXES→4/6 fail; swap radii→contour
+   fail. WP5b retracted the wrong claim before it was cited further — good honesty.
+   Lesson: parent verified AXES but repeated the contour claim unchecked; corrected here.
 8. WP1 COMPLETE (4 commits 7fde07b3..3ec5f4a7). (a) WP8's carried design committed as
    the base: one composer element re-parented between the footer slot and a fixed host
    above the z-30 stage, scene `inset-0`. (b) Geometry re-measured once a frame
