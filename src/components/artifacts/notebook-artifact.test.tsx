@@ -754,17 +754,17 @@ test("a hosted notebook's frame is told where its holder shows it (AP-04, D1)", 
     expect(panel.dpr).toBeGreaterThan(0)
 
     // The workspace is the expanded surface, and the host's own control stands
-    // over the frame: the environment carries it as an exclusion (D5).
+    // over the frame: the environment carries it as an exclusion (D5). A quiet
+    // runtime reports no status band — the band is gated on having something to
+    // say, and its own exclusion is proven in the host's focused-status test —
+    // so only the host control is told here.
     await openWorkspace()
     const expanded = await waitFor(() => toldOnScreen('expanded'), 10_000)
     expect(expanded.height).toBe(400)
-    // Both, and neither reached inside the frame's own rectangle.
+    // The host control, and it did not reach inside the frame's own rectangle.
     expect(
       [...(expanded.exclusions ?? [])].sort((one, two) => one.y - two.y),
-    ).toEqual([
-      { x: 8, y: 8, width: 120, height: 36 },
-      { x: 0, y: 360, width: 600, height: 40 },
-    ])
+    ).toEqual([{ x: 8, y: 8, width: 120, height: 36 }])
 
     // Back in the answer, the same frame is told it is inline again, and takes
     // the height an answer's frame has (D2).
