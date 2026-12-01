@@ -86,24 +86,45 @@ Proves: G5, AP-01, AP-05.
 
 Proves: G6, AP-02 (geometry side), AP-08, AP-09, AP-12 (focus/keyboard).
 
-As built (WP2), and the one fork taken:
+As built (WP2), and the one fork taken — **superseded by WP8:**
 
 - The shell owns the rectangle: `components/shell/workspace-surface.tsx`
   publishes the column a focused artifact takes (the dock's column, marked
-  `data-workspace-area`) and measures how far the composer stands above its
-  foot into `--composer-band`. The host portals the scene there; the scene is
-  edge to edge and ends where the composer stands.
-- **Fork: the scene ends at the composer's top edge rather than continuing
-  behind it.** The composer is inside the conversation's scroll container, i.e.
-  under the sheet's stacking context, while every runtime's element lives in the
-  stage over the whole page: a scene that extended behind the composer could not
-  be painted *under* it without hoisting the composer out of the thread (a
-  re-parenting of the live editor, and a shell-wide change), so the composer
-  would be covered and unusable — the thing D3 exists to fix. The measured
-  composer rect is still published as an exclusion (with the App's own actions
-  menu and the host's control), from the frame's top-left, so a scene that does
-  extend under an overlay keeps clear of it; here the rect sits at or below the
-  frame's foot and nothing is dropped for being outside it.
+  `data-workspace-area`). The host portals the scene there.
+- ~~Fork: the scene ends at the composer's top edge rather than continuing
+  behind it.~~ **WP8 (see below) replaced this:** the composer no longer holds
+  the scene back. The paragraph is kept for the history of the decision.
+  The composer is inside the conversation's scroll container, i.e. under the
+  sheet's stacking context, while every runtime's element lives in the stage
+  over the whole page: a scene that extended behind the composer could not be
+  painted *under* it without hoisting the composer out of the thread, so the
+  composer would be covered and unusable — the thing D3 exists to fix. The
+  measured composer rect is still published as an exclusion.
+
+As built (WP8), and how the fork was undone:
+
+- **The scene is the whole column; the composer floats over its foot.**
+  `components/shell/workspace-surface.tsx` is `inset-0` — the composer band
+  (`--composer-band`) and the measurement that wrote it are gone.
+- **The composer leaves the column to paint over the scene, and nothing of it
+  remounts.** `components/shell/composer-float.tsx` publishes a fixed host
+  above the runtime stage (`z-31`, under menus and drawers) that reproduces the
+  conversation track's box — its width, its container, its resolved composer
+  limit and the page padding its container queries decide — so the composer's
+  own sizing rules compute the box they compute in the thread. `ComposerSlot`
+  (`thread.aui.tsx`) renders the real composer into one element for its whole
+  life and moves *that element* between its footer slot and the host: the React
+  tree never changes, so the Milkdown editor keeps its draft and undo history;
+  a placeholder keeps the footer's height (the transcript's scroll) and focus
+  follows the element.
+- **The glass shows the scene.** The host is outside the conversation's isolated
+  stacking context, so the composer element's `backdrop-filter` samples the
+  stage's pixels behind it — proved in Chrome by moving the scene's hue only
+  (the glass region's mean colour moved by 26). The pane's own material (the
+  Life field, the sheet's gradient) is unchanged.
+- Everything else D3 asked for holds: the composer's rect is still published as
+  an exclusion (its mark travels with the element), Ask keeps the scene, Escape
+  is still the host's, and `showModal()` is still never used.
 - Chrome floats: "Show conversation", the host's one standing control, is drawn
   in the stage after the runtime layer, over the scene's top corner, and marked
   as an exclusion. No title bar, no status row at rest; the App's own menu still
@@ -559,6 +580,38 @@ this work:
     survives); composer rect still an exclusion; Ask keeps scene; browser proof
     that glass refracts the scene. Coordinated WP5 to re-verify AP-08/09 over the
     full-bleed scene + capture composer-glass shot.
+27. WP8 COMPLETE (3 commits 13e4fad1..05a44640): the composer floats over the
+    focused scene's foot; the scene is the whole column. MECHANISM: a fixed host
+    (composer-float.tsx) above the stage (z-31, under menus and drawers) that
+    reproduces the conversation track's box; `ComposerSlot` renders the real
+    composer into one element for its life and moves that element between its
+    footer slot and the host — the React tree never changes, so the editor is
+    never remounted (draft and undo kept), a placeholder keeps the footer's
+    height, and focus follows. WHY not a portal: changing a portal's container
+    remounts its subtree (React's `updatePortal` recreates the fiber), which
+    would clear the editor. WHY the track's box is copied: the composer's sizing
+    comes from its track (`100cqi`, `--appearance-composer-limit`, the narrow
+    container's page padding), so the host carries those computed values and is
+    itself a container of the same width. WHY not the top layer: a popover there
+    would sit above the composer's own menus. TESTS: `bun test composer-float`
+    and `workspace-surface` 5 pass (element moves and returns, same node, host
+    takes the track's box, placeholder height, surface fills the column, no
+    band); artifact-runtime-host 20 pass; chat/shell/assistant-ui/artifacts 601
+    pass / 1 fail = the pre-existing cross-suite library-record test (passes
+    alone); typecheck 0; eslint and prettier clean on touched files. BROWSER
+    (Chrome against `bun run dev`, /story/composer-glass — the real thread, host
+    and surface): composer element in `[data-composer-float]` (31 over the
+    stage's 30), rect inside the scene's, `elementFromPoint` at its centre is the
+    composer, material liquid + glass live, exclusion kept; changing only the
+    frame's hue moved the glass region's mean colour by 26 (the glass samples the
+    scene). Screenshot `~/.theorem/e2e/shots/presentation-composer-glass.png`.
+    BLOCKER for the e2e stack path: the running `rustyred-thg-server` (Nov 17
+    binary) refuses the UI's `direct` store variant (`store_unavailable`), so no
+    agent turn starts and the real-stack scene could not be produced; the story
+    path was used instead, and WP5 should re-verify AP-08/09 over the full-bleed
+    scene on a current stack. FORKS: the host copies five computed track
+    variables rather than restructuring the composer's CSS; the placeholder locks
+    the pre-focus footer height (a longer draft grows the composer on return).
 19. WP4 COMPLETE (9 commits 8e46f03f..32584594, eight of them WP4's): notebooks
     on the host boundary.
     - 8e46f03f the runtime record carries the revision its view attached (the
