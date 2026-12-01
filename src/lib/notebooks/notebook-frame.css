@@ -248,8 +248,10 @@ marimo-island {
   display: flex;
   flex: none;
   flex-direction: column;
-  /* The frame's own viewport, less this document's padding. */
-  height: calc(100vh - 36px);
+  /* The frame's own viewport, less this document's padding. Dynamic units, so
+     a browser bar appearing does not shorten the stage (Modern Web Guidance:
+     responsive-design). */
+  height: calc(100dvh - 36px);
   min-height: 0;
 }
 
