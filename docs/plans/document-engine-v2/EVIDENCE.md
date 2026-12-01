@@ -25,11 +25,31 @@ Rule (technical-requirements §Verification): every entry records requirement ID
 UI `bun test` xruntime-conformance + stress + compat 12/12 (and the earlier
 9-file 87/87); SDK 338 pass / 17 native-gated skips. Commits: UI `a4ba2071`,
 Theorem `74e3b96f0b` (+ earlier `fc771844`/`6379d11d`/`428481ed25`/`79f53cd1f2`/
-`0acec293a2`). TR-L04 (server negative corpus + commit readback) and TR-L05
-(rollback/mixed-version drill) are **in flight** (D unit); G1 closes when they
-land. The carried park-scan regression is documented with a scheduled Stage 2
-fix + guard test (PLAN Stage 2 row); it does not block G1's compatibility/
-conformance obligations.
+`0acec293a2`). TR-L04 and TR-L05 are **in progress** after the D unit
+(commit `b6eb0a239b`, orchestrator re-ran xversion 2/2 + de2_loro_import 5/5):
+
+- **TR-L05:** the 30-leg cross-version matrix is proven in three real runtimes —
+  1.13.9 and 1.16.0 read/edit/re-export 1.19.1 writes identically, including a
+  two-peer exchange; supported rollback = restore-then-roll-forward (tested).
+  **Caveat (honest, not a DB drill):** no production storage was available, so
+  the "copied real storage" leg used committed fixtures + captured artifacts;
+  the full product/revision-store rollback drill is deferred to the Stage 6
+  deployment rehearsal. The db_backed oracle is not yet met; L05 stays
+  in_progress. 1.16 leg impurity: `loro-delta` 1.19.0 (no 1.16 release).
+- **TR-L04:** transact refuses malformed / malformed-tail / missing-dependency /
+  forged-baseline whole (store byte-identical) and commits+reads back a valid
+  update idempotently. **But it ACCEPTS a wrong-document graft** — a caller with
+  write on doc A can graft doc B's independent history (fresh peer, full export
+  from an empty version vector) and it commits (`product.rs:1074-1085` has no
+  identity/provenance check). This violates TR-L04's wrong-resource rejection.
+  **X3 hardening pulled forward from Stage 3** (E unit in flight): add a
+  causal-baseline/provenance check that refuses foreign history without breaking
+  legitimate concurrent edits; flip the wrong-document test to refusal + add a
+  positive concurrent-peer guard. G1 closes when E lands.
+
+The carried park-scan regression is documented with a scheduled Stage 2 fix +
+guard test (PLAN Stage 2 row); it does not block G1's compatibility/conformance
+obligations.
 
 _Stage 1 wave 1 in flight: R (Rust) and J (UI) units; S (SDK align/re-vendor)
 and C (cross-runtime conformance + consolidated perf) follow. Rows below are the
