@@ -32,6 +32,20 @@ export interface StateCodec<T = unknown> {
   migrations?: ReadonlyArray<StateMigration>
 }
 
+/**
+ * A codec whose authored state type is erased: what a scene holds, so
+ * definitions of different state types sit in one construction. Reading and
+ * writing work on any state, handing it to the codec that owns it; a
+ * `StateCodec<T>` is one of these.
+ */
+export interface OpaqueCodec {
+  name: string
+  version: string
+  encode: (state: never) => unknown
+  decode: (encoded: unknown) => unknown
+  migrations?: ReadonlyArray<StateMigration>
+}
+
 /** One declared step from a stored version to the next. */
 export interface StateMigration {
   from: string
@@ -66,8 +80,13 @@ export type StateRead<T> =
   | { status: 'refused'; reason: CodecRefusal; original: unknown }
 
 /** `state` as its codec writes it, or a refusal when it has no JSON form. */
-export function writeState<T>(codec: StateCodec<T>, state: T): StoredState {
-  const value: unknown = codec.encode(state)
+export function writeState<T>(codec: StateCodec<T>, state: T): StoredState
+/** The same, for a codec whose authored state type is erased. */
+export function writeState(codec: OpaqueCodec, state: unknown): StoredState
+export function writeState(codec: OpaqueCodec, state: unknown): StoredState {
+  // The codec's authored state type is its own to enforce (its `decode` does);
+  // here a state is any value the caller holds.
+  const value: unknown = (codec.encode as (state: unknown) => unknown)(state)
   try {
     canonicalJson(value)
   } catch (error) {
@@ -90,7 +109,16 @@ export function writeState<T>(codec: StateCodec<T>, state: T): StoredState {
 export function readState<T>(
   codec: StateCodec<T>,
   stored: StoredState | undefined,
-): StateRead<T> {
+): StateRead<T>
+/** The same, for a codec whose authored state type is erased. */
+export function readState(
+  codec: OpaqueCodec,
+  stored: StoredState | undefined,
+): StateRead<unknown>
+export function readState(
+  codec: OpaqueCodec,
+  stored: StoredState | undefined,
+): StateRead<unknown> {
   if (!stored)
     return {
       status: 'refused',
@@ -148,7 +176,7 @@ export function readState<T>(
       },
       original,
     }
-  let state: T
+  let state: unknown
   try {
     state = codec.decode(value)
   } catch (error) {

@@ -337,3 +337,47 @@ describe('result ids agree with the backend', () => {
     expect(await resultIdHolds(result as ResultRef)).toBe(true)
   })
 })
+
+describe('an object is a fourth kind of subject (TR-03)', () => {
+  const held = {
+    kind: 'object' as const,
+    object: {
+      id: 'mass/a',
+      definition: { id: 'theorem.example/mass', version: '1' },
+      revision: '3',
+      state: {
+        codec: { name: 'theorem.example/mass', version: '1' },
+        value: { position: { x: 1, y: 2 } },
+      },
+    },
+  }
+
+  test('it names a durable identity and the revision it was read at', () => {
+    const read = readSubjectRef(structuredClone(held))
+    expect(read).toEqual(held)
+    expect(subjectLabel(held)).toContain('mass/a')
+    expect(subjectLabel(held)).toContain('3')
+    // The state it showed is kept with it, so the subject still resolves after
+    // the object is edited: the same identity at another revision is another subject.
+    expect(sameSubject(read, held)).toBe(true)
+    expect(sameSubject({ ...held, object: { ...held.object, revision: '4' } }, held)).toBe(false)
+    expect(sameSubject({ ...held, object: { ...held.object, id: 'mass/b' } }, held)).toBe(false)
+  })
+
+  test('a subject missing its identity, revision or codec is refused', () => {
+    expect(readSubjectRef({ kind: 'object', object: { ...held.object, id: '' } })).toBeUndefined()
+    expect(readSubjectRef({ kind: 'object', object: { ...held.object, revision: 3 } })).toBeUndefined()
+    expect(
+      readSubjectRef({ kind: 'object', object: { ...held.object, state: { value: {} } } }),
+    ).toBeUndefined()
+    expect(
+      readSubjectRef({
+        kind: 'object',
+        object: {
+          ...held.object,
+          state: { codec: held.object.state.codec, value: () => undefined },
+        },
+      }),
+    ).toBeUndefined()
+  })
+})

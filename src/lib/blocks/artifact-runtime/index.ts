@@ -40,6 +40,7 @@ export {
 } from './context'
 export type {
   ContextBinding,
+  ObjectSubject,
   ResultProvenance,
   ResultRef,
   SelectionRef,
