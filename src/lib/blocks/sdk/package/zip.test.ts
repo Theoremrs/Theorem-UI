@@ -77,6 +77,14 @@ describe('a package archive', () => {
     expect(
       verdict(archive, { fileBytes: 0x7fffffff, totalBytes: 0x7fffffff }),
     ).toBe('read')
+    // And one file's own limit refuses on its own: five bytes are under the
+    // total here, so only the per-file rule can be what answers.
+    expect(
+      verdict(archiveOf({ 'a.txt': text('12345') }), {
+        fileBytes: 4,
+        totalBytes: 100,
+      }),
+    ).toBe('package-limit')
   })
 
   test('is refused when its entries add up to more than a package may hold', () => {
