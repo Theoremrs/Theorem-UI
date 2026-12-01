@@ -219,6 +219,18 @@ safe-area insets on a notched device.
    composition.rs (DataConnection/Conversion/Trigger/Step/run receipts). Wrote DR-01:
    SDK is a projection layer over these, not a parallel system. The composability
    review rule. Dispatching WP1 (composer) + WP2-core (SDK contracts + minimal object).
+8. WP1 COMPLETE (6 commits ..f1ac5fc2): carried WP8 design + closed all 6 gaps
+   (rAF re-measure on resize/scroll/visualViewport/composer growth; hostOverlays
+   single rule + followPresentation watches overlay size; focus handback; box
+   identical sub-pixel docked vs floated; glass transmission proven via red-scene
+   pixel test; editor caret 25→25 + draft byte-identical; runtime identity stable).
+   Real-shell composer-overlay.mjs 36/36 (isolated stack UI 3112, fresh data dir —
+   shared stack serves parent worktree). 79 unit pass; full suite 26 fail = baseline.
+   PARENT REVIEW: composability PASS (deep cohesive module, projects over shell
+   contracts, DR-01 consistent); web-design-guidelines PASS w/ 2 non-blocking polish
+   items (transform vs left/width/bottom placement; env(safe-area-inset-bottom)).
+   Visual confirmed: glass composer floats over full-bleed scene, draft preserved.
+   WP1 copied gitignored src/terminal-wasm from sibling (cleared 21 baseline errors).
 8. WP1 COMPLETE (4 commits 7fde07b3..3ec5f4a7). (a) WP8's carried design committed as
    the base: one composer element re-parented between the footer slot and a fixed host
    above the z-30 stage, scene `inset-0`. (b) Geometry re-measured once a frame
