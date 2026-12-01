@@ -481,3 +481,177 @@ uncaught error reached the page. Screenshot:
 - Removed rather than kept: a slot-uniqueness branch in `applyScene` no act could
   reach (an act's slot is `object/<id>` and identities are unique); the rule
   lives where a slot can be named (`instantiate`).
+
+## WP6-science — the numerical model, the oracle, and the live coupling (AC-10/AC-21/AC-15)
+
+Status: implemented in `src/lib/blocks/sdk/science.ts`, `src/lib/blocks/sdk/coupled.ts`
+and `src/lib/blocks/sdk/descent-oracle.test.ts`; not exported from `@theorem/sdk`'s
+entry point yet. Source spec: SPEC §4.4 and §9.1, ledger TR-10 (scientific Python),
+TR-21 (mathematical validity) and TR-15 (bounded composition, the live half); the
+plan's DR-01/DR-02. Baseline: UI `a50a9e91` in this fork.
+
+### The projection (DR-01): what the binding adds to the compute authority
+
+| Concern          | Existing authority (unchanged)                                                                | What the binding adds                                                                              |
+| ---------------- | --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| Analysis call    | `theorem-compute/{ops,env,job}.rs` through `theorem/app-compute.ts`'s `/api/compute/v1/calls` | `AnalysisRequest`: the interface's own request, bound to one object, revision and run moment       |
+| Environment      | `env.rs` `EnvironmentSpec`; the receipt's `EnvironmentReceipt` (`lock_digest`, interpreter)   | `EnvironmentIdentity`: id, lock and interpreter taken from the receipt, never from the request     |
+| Inputs           | `ComputeRequest.inputs` (`InputRef`, the `value` origin)                                      | Named inputs read from `ModelView.state`, and the digest of the set                                |
+| Run and revision | `artifact-runtime` `RunRef`/`ObservationRef`; `Construction`/`ObjectInstance` revisions       | `ScienceBinding`: run, object, revision, moment, inputs, digest                                    |
+| Results          | `result.json` and outputs by reference (`job_view`'s `ref`)                                   | `OutputRef`s kept beside the binding; bytes are read, never copied into the receipt                |
+| Cancellation     | the `cancel` action (local job process trees) / the page worker's `stop`                      | `Science.cancel`, per target, with the state the target answers                                    |
+| Page Python      | `python/runner.ts` `runInBrowser` (Pyodide in the page's worker)                              | the same worker, submitted through the same binding, and honest about keeping only the page's life |
+
+Rules the layer owns:
+
+- **A binding is one object at one revision.** `stillBinds` compares the object, its
+  definition version and its revision. A completion whose binding no longer holds is
+  retained under its own run and changes nothing; the caller applies a reading through
+  `Construction.dispatch`, so the model's own conditional update is not bypassed.
+- **A receipt always keeps the binding, the inputs, the outputs by reference and a
+  recipe** (source, params, seed, environment spec). A cancelled or failed run keeps
+  its state and its error instead of a value.
+- **An unknown job state is refused** (`state-unknown`), never mapped to a guess.
+- **Reopening is a read of the target.** `reopenAnalysis(receipt, compute)` re-reads the
+  job's result and every output by reference and refuses when the host's environment
+  lock is not the one the numbers were produced with (`environment-moved`). A page run
+  has nothing to reopen and says so (`reopen-unavailable`, with the recipe to re-run).
+- **The two targets keep different things**, said in `SCIENCE_LIMITS` rather than
+  inferred: a page run is `durability: 'page'` (its interruption takes the heap, and what
+  remains is the acknowledgement and the recipe), a computation is `durability: 'job'`
+  (its state is read by id after a reconnect, and a job whose server stopped reads
+  `interrupted`). Both declare `cadence: 'boundary'`: an analysis is submitted at a
+  declared boundary, never per frame.
+
+### The coupling (TR-15, the live half)
+
+`coupled.ts` drives a composition plan that `composition.ts` projects. It holds no port
+rule and no record of its own: `projectComposition` is the constructor's first act, so an
+incompatible unit, a mismatched frame, a second writer or an undeclared instantaneous
+cycle is refused before anything steps. A pair that does not agree is projected when the
+plan declares a conversion, and the record carries the adapter (`input_port`/`output_port`)
+as the backend's own field.
+
+- **A boundary is the plan's period, counted in the run's own steps.**
+  `boundaryCounts` divides the declared `periodNs` by one count of the run's
+  `physical-time` axis and refuses a period that is not a whole number of counts
+  (`boundary-not-integral`), or a plan with no scheduled sample at all
+  (`boundary-undeclared`). The schedule the composition record cannot carry (WP5a's
+  `CompositionStep.schedule` gap) is honoured here, and only here.
+- **One boundary is stepped once.** The driver steps through a `CoupledStepper`
+  (`RunCoordinator` satisfies it structurally: `steps`, `step(count)`, `latest()`) and
+  refuses with `duplicate-step`, naming both counts, when the run stands somewhere other
+  than where the coupling left it. A renderer is handed `ModelView` and cannot step at
+  all; a game runtime that steps on its own is what the count check catches.
+- **A reading is written through the instrument's own operation** (`dispatch`, entry
+  `agent`), and the analysis is submitted with a binding of the instrument at the revision
+  that write made.
+- **Association is the boundary's.** `settle` looks the completion up by the submission
+  it was given, and applies it only when the receipt succeeded, the boundary is not older
+  than the one already applied (`stale-reading`), and the binding still holds
+  (`stale-binding`). Everything else is retained, in arrival order, with the boundary it
+  was computed for: a delayed completion, a reordered one and a cancelled one all keep
+  their own inputs. The write itself uses no `expectedRevision`: the binding check is the
+  same comparison, with no await between the check and the dispatch.
+
+### The oracle (TR-21), and why it is independent
+
+`descent-oracle.test.ts` builds the model from its DECLARED data (eigenvalues 1 and 1/8,
+the declared turn) with its own rotation and matrix multiplication, decomposes a symmetric
+2×2 from its trace and determinant, steps its own recurrence, and counts reversals on its
+own eigenvector. The kit is then asked the same questions and must agree:
+
+- the kit's `bowl(κ)` is the oracle's `R diag(1/κ, 1) Rᵀ`, entry by entry (κ = 2, 4, 8, 20);
+- its eigenvalues are exactly 1 and 1/8, and the curvature along `AXES.steep`/`AXES.flat`
+  is 1 and 1/8 — a reflected axis is parallel to neither and reads a value between them,
+  which is the bug WP5b fixed, so the sign is not free here;
+- η = 0.35 keeps **0.65 / 0.95625** and η = 1.6 keeps **−0.6 / 0.8**, as three
+  independent readings of one fact: `1 − ηλ` from the declared eigenvalues, the kit's
+  `multipliers`, and the ratio the kit's own `advance` measures along each eigenvector;
+- **the oscillation is the model's, not the picture's.** The steep error reverses at every
+  step while world x reverses nowhere over the same twelve steps (the flat mode still
+  dominates it); rotating the view changes the screen-axis count (0 → 10 over the angles
+  tried) and changes the eigenmode count not at all;
+- **an orthogonal change of coordinates, applied to all three at once** (the quadratic
+  `QᵀAQ`, the gradient `Qᵀ∇L`, the start `Qᵀw`): the trajectory maps back onto the
+  original to 1e-12, and the eigenmode classification is identical in the turned frame;
+- **stability is per axis.** The steep axis crosses at η = 2 and the flat at η = 16; at
+  η = 2 the error alternates with a constant magnitude for 40 steps; at η = 3 the worst
+  case is out (steep multiplier −2, `diverges: true`) while a start with **no projection
+  on the unstable axis** converges monotonically, and a start a thousandth of a unit onto
+  that axis diverges past the kit's own loss ceiling. The kit's `diverges` is therefore a
+  bound, not a claim about every trajectory, and the test says so.
+
+The numerical leg runs the DECLARED analysis source — the same string the science layer
+submits, which reads `theorem.input('state')` and answers `theorem.result(...)` — under
+NumPy and SciPy, against declared expectations: `numpy.linalg.eigvalsh` and
+`scipy.linalg.eigh` both give [1/8, 1], both multipliers pairs are exact, and
+`scipy.optimize.minimize` (CG) reaches the minimum at (0, 0) with loss 0. It is opt-in
+(`THEOREM_TEST_PYTHON=<interpreter with numpy and scipy>`) and says when it was skipped.
+
+### Evidence, all run in this worktree
+
+| Command                                                                                                | Result                                                                       |
+| ------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
+| `bun test src/lib/blocks/sdk`                                                                          | 278 tests, 276 pass, 2 skipped (the NumPy/SciPy leg), 0 fail                 |
+| `THEOREM_TEST_PYTHON=…/scientific/.venv/bin/python bun test src/lib/blocks/sdk/descent-oracle.test.ts` | 15 tests, 15 pass — the numerical leg ran live on NumPy 2.5.5 / SciPy 1.18.1 |
+| `bun run typecheck`                                                                                    | no errors in these files                                                     |
+| `bunx eslint` / `bunx prettier --check` on the three files' five paths                                 | clean                                                                        |
+| 21 mutations, one at a time (below)                                                                    | every one turned at least one test red                                       |
+
+| Mutation                                               | Red tests |
+| ------------------------------------------------------ | --------- |
+| `stillBinds` ignores the revision                      | 2         |
+| the request drops the declared outputs                 | 1         |
+| reopen ignores the environment lock                    | 1         |
+| `cancel` asks the target for nothing                   | 2         |
+| a stopped page run claims it answered                  | 1         |
+| a page run is read before it answers                   | 1         |
+| an unknown job state is guessed                        | 8         |
+| an output is claimed for a page run                    | 1         |
+| a binding's digest is a marker                         | 1         |
+| a boundary is stepped whatever the run stands at       | 1         |
+| a late completion overwrites a newer reading           | 1         |
+| a result for a state the model left is written         | 1         |
+| a cancelled analysis is applied                        | 1         |
+| the physical output never reaches the instrument       | 3         |
+| a period that is not whole counts is rounded           | 1         |
+| a completion is associated with the newest boundary    | 1         |
+| a boundary is read whether the sample holds its source | 1         |
+| the kit's steep axis is the reflected one              | 2         |
+| the kit's multipliers belong to the other axis         | 3         |
+| the kit steps uphill                                   | 2         |
+| the kit counts alternation on world x                  | 1         |
+
+### What this does not establish
+
+- **No live `/api/compute/v1` receipt.** No signed-in Theorem deployment was running in
+  this worktree, so every interface call here is against a fake that keeps the backend's
+  job rules (start-once, answer-by-id, cancel-only-running, outputs by reference, the
+  environment receipt). The numbers ARE live — from the pinned environment's own
+  interpreter — but the HTTP route was not exercised. The fake is named as a fake in the
+  tests' own header comments, and no test claims a live receipt it did not get.
+- **The page target ran as a double.** Pyodide was not loaded; `BrowserPython`'s contract
+  is exercised, the worker is not.
+- **Not wired into a story or the shell.** Nothing here registers a `Coupling` with a
+  workspace, a renderer or a game loop; `RunCoordinator` is satisfied STRUCTURALLY (the
+  coupling's own tests use a double of it), and Rapier was not put behind it. That wiring,
+  and exporting these modules from `@theorem/sdk`, is the workspace owner's.
+- **A conversion is projected, not run by the coupling.** The adapter is carried in the
+  record; invoking it is the run's step machinery's job.
+- **Momentum is not challenged by the oracle**, because the acceptance criterion states
+  zero momentum; `multipliers`' momentum recurrence (the update matrix's roots) is
+  untouched here.
+- **No performance measurement**; an analysis is submitted per declared boundary, and what
+  that costs a long run was not profiled.
+
+### Composability notes
+
+- **One compute interface.** Every call is `AppCompute.call`'s own action; there is no
+  second job store, no shell and no bespoke probe. `appCompute` was not modified.
+- **One environment vocabulary.** The spec is `env.rs`'s; the identity is the receipt's.
+- **One composition record.** `projectComposition` produces it; the coupling consumes it
+  and adds a driver, not a second graph.
+- **One stepper.** `CoupledStepper` is `RunCoordinator`'s surface, so the coupling cannot
+  become a second run clock.
+- **One write path.** The instrument is written by `Construction.dispatch`, entry `agent`.
