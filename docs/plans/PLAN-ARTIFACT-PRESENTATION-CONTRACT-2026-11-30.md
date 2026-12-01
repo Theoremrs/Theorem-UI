@@ -503,6 +503,18 @@ this work:
     must-assert list (Edit source reachable, two-runtime exclusions, note beside
     Dock, focused build status, no reopen on revision) to re-run post-fix.
     Rust tests still pending disk headroom.
+22. F3 COMPLETE (8 commits ..613876ed): B3 prototype-descriptor restore (co-run
+    26/4 → 30/0), S8 views style cleanup, S7 one observer per page + disposal,
+    S6 workspace-on-arrival keyed on partId only. Required co-run 50 pass / 0
+    fail; typecheck 0 errors. Confirmed F2 fixed the exclusion filter (340c3fae).
+    New refinements sent to F1: (a) gate the focused status BAND on having
+    content (quiet runtime currently draws an empty box + reports an empty 40px
+    exclusion); (b) app-chrome.test.tsx leaks CodeMirror stylesheet (same class
+    as S8). Pre-existing noted: openui/publication.test CSRF cross-file
+    fragility (reproduces at base, shared installFakeTheorem helper) — not ours.
+    PRE-LANDING SWEEP checklist: F2 debug console.log in layer.tsx removed;
+    app-chrome style leak fixed; full co-run green; typecheck 0 new; WP5
+    receipts; backend Rust re-test when disk allows.
 19. WP4 COMPLETE (9 commits 8e46f03f..32584594, eight of them WP4's): notebooks
     on the host boundary.
     - 8e46f03f the runtime record carries the revision its view attached (the
