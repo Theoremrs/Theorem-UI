@@ -373,6 +373,17 @@ safe-area insets on a notched device.
    Honest re-assessment: only AC-05 fully ✅; most 🟡 (core built, integration pending);
    GENUINE GAPS ⬜: AC-07 clocks/seeking, AC-10 scientific Python, AC-19 shared control/lease,
    AC-24 integrated release evidence+performance. Dispatching targeted gap workers.
+17. WP6-run FAILED (read-loop, no output) → re-dispatched narrower test-first WP6-run2.
+   WP6-run2 COMPLETE (4 commits ..e60bc46d): run.ts RunCoordinator (AC-07: steps=obs time,
+   step-only advance, exact stop, seek=forkRun+branch world+restore/replay+digest verify,
+   capability-gated) + interaction.ts SharedControl (AC-19: human outranks agent, act forces
+   entry agent via dispatch+expectedRevision, pause outlives gesture/disconnect until resume,
+   lease lapse/release, ask/select mutation-free). PARENT DEEP REVIEW (verified run.ts +
+   interaction.ts source): PASS — no second clock/history/lease/conflict store. Independent
+   receipts: run+interaction 27/0, sdk 276/2skip/0, typecheck clean. Ledger AC-07/19 🟡
+   (behavior proven; host take-on-pointer-down wiring + real-engine integration + SDK export
+   pending AC-24). Product decision noted: no auto-resume on disconnect (matches AC-19
+   'explicitly resume'). WP5b/WP6-science/WP6-context still running.
 8. WP1 COMPLETE (4 commits 7fde07b3..3ec5f4a7). (a) WP8's carried design committed as
    the base: one composer element re-parented between the footer slot and a fixed host
    above the z-30 stage, scene `inset-0`. (b) Geometry re-measured once a frame
