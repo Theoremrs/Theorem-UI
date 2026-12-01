@@ -550,6 +550,15 @@ this work:
     to WP5: narrow (430px) focused shot BLANK (AP-12); light shot leaks raw
     unicode escapes (\u00bd etc.) + captures inline+sheet not focused light.
     WP5 fixing before final receipts.
+26. Travis REQUIREMENT CHANGE: the composer must FLOAT ON TOP of a full-bleed
+    scene (liquid glass shows the scene through) — the reason the composer uses
+    liquid glass. Supersedes WP2's scene-ends-at-composer-band fork. Dispatched
+    WP8 (DeepSeek): WorkspaceSurface fills the whole column; lift the composer
+    above the z-30 stage when focused (isolate column traps it) WITHOUT moving
+    runtime elements (no iframe reload) or remounting the live editor (draft
+    survives); composer rect still an exclusion; Ask keeps scene; browser proof
+    that glass refracts the scene. Coordinated WP5 to re-verify AP-08/09 over the
+    full-bleed scene + capture composer-glass shot.
 19. WP4 COMPLETE (9 commits 8e46f03f..32584594, eight of them WP4's): notebooks
     on the host boundary.
     - 8e46f03f the runtime record carries the revision its view attached (the
