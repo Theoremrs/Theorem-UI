@@ -25,6 +25,7 @@
     "e2e:glass": "node scripts/e2e/glass.mjs",
     "e2e:geometry": "node scripts/e2e/geometry.mjs",
     "e2e:presentation": "node scripts/e2e/presentation.mjs",
+    "e2e:presentation-notebook": "node scripts/e2e/presentation-notebook.mjs",
     "e2e:reference": "node scripts/e2e/reference.mjs",
     "e2e:skills": "node scripts/e2e/skills.mjs",
     "e2e:workbench": "node scripts/e2e/workbench.mjs",

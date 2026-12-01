@@ -29,6 +29,10 @@ import {
   PRESENTATION_APP,
   PRESENTATION_TITLE,
 } from './presentation-app.mjs'
+import {
+  NOTEBOOK_ASK,
+  NOTEBOOK_PUBLICATION,
+} from './presentation-notebook-app.mjs'
 
 const PORT = Number(process.env.E2E_SCRIPTED_PORT)
 const READ = 'read_project_context'
@@ -43,6 +47,11 @@ const PRESENT_ASK = new RegExp(
 )
 const CONTROL_ASK = new RegExp(
   `^${ASK_FOR_CONTROL.replace('.', '\\.')}[ \\t]*$`,
+  'm',
+)
+/** The ask scripts/e2e/presentation-notebook.mjs makes, as its own line. */
+const NOTEBOOK_ASKED = new RegExp(
+  `^${NOTEBOOK_ASK.replace('.', '\\.')}[ \\t]*$`,
   'm',
 )
 /** Any tool the page publishes for driving an App's named control. */
@@ -114,6 +123,16 @@ function reply({ messages = [], tools = [] }) {
       })
     return say(
       'The gradient-descent exemplar is running: the bowl is the page.',
+    )
+  }
+
+  // The notebook exemplar: written once as the publication `write_app` takes,
+  // then the turn says what it wrote (AP-11).
+  if (NOTEBOOK_ASKED.test(asked) && offered.includes('write_app')) {
+    if (returned.length === 0)
+      return call('write_app', { artifact: NOTEBOOK_PUBLICATION })
+    return say(
+      'The notebook is in the answer: its stage is the path across the valley, and the rest of it is below.',
     )
   }
 
