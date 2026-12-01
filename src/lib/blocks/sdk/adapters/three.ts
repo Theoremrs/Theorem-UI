@@ -38,7 +38,14 @@ export interface ThreeSurface {
 
 /** The surface a page uses: three's own WebGL renderer, on a canvas of its own. */
 export function webglSurface(): ThreeSurface {
-  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true })
+  // A renderer that draws when the model changes, not sixty times a second: the
+  // drawing buffer is kept, because a buffer the browser discards after the
+  // composite it drew would leave a canvas that is only right for one frame.
+  const renderer = new THREE.WebGLRenderer({
+    antialias: true,
+    alpha: true,
+    preserveDrawingBuffer: true,
+  })
   renderer.setClearColor(0x000000, 0)
   return {
     domElement: renderer.domElement,
@@ -76,15 +83,23 @@ export const RENDER_LIMITS: AdapterLimits = {
 }
 
 /** The reference object drawn by three: a disc where its state says it is. */
-export const threeMass: ThreeShape = {
+/**
+ * The reference object drawn by three: a disc where its state says it is, in the
+ * colour the page draws it in — a renderer has no opinion about colour, and a
+ * theme is the page's.
+ */
+export const threeDisc = (color: THREE.ColorRepresentation): ThreeShape => ({
   at: (state) => (state as MassState).position,
   radius: 0.25,
   make: () =>
     new THREE.Mesh(
       new THREE.CircleGeometry(0.25, 48),
-      new THREE.MeshBasicMaterial({ color: 0xffffff }),
+      new THREE.MeshBasicMaterial({ color }),
     ),
-}
+})
+
+/** The reference disc in white, for a dark surface. */
+export const threeMass: ThreeShape = threeDisc(0xffffff)
 
 /** Where one object is drawn, and how big: what a projection is made from. */
 interface Shown {
@@ -191,6 +206,9 @@ class ThreeRenderer implements RendererAdapter {
     // What was drawn stands where it stood in the model, so its anchors follow
     // the new framing without the scene being rebuilt.
     this.project()
+    // A resized surface is a cleared one: the scene it kept is drawn again, so a
+    // resize never leaves a blank canvas until the model happens to change.
+    if (this.shown.length > 0 && this.scene) surface.render(this.scene, camera)
   }
 
   present(view: ModelView): void {

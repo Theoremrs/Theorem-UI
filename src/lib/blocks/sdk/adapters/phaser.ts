@@ -64,11 +64,18 @@ export const PHASER_ENGINE: EngineRef = {
 }
 
 /** The reference object drawn by Phaser: a disc where its state says it is. */
-export const phaserMass: PhaserShape = {
+/**
+ * The reference object drawn by Phaser: a disc where its state says it is, in the
+ * colour the page draws it in — a renderer has no opinion about colour.
+ */
+export const phaserDisc = (color: number): PhaserShape => ({
   at: (state) => (state as MassState).position,
   radius: 0.25,
-  make: (scene) => scene.add.circle(0, 0, 0.25, 0xffffff),
-}
+  make: (scene) => scene.add.circle(0, 0, 0.25, color),
+})
+
+/** The reference disc in white, for a dark surface. */
+export const phaserMass: PhaserShape = phaserDisc(0xffffff)
 
 /** The key the one scene this renderer owns is known by. */
 const STAGE = 'theorem-adapter-stage'
@@ -296,10 +303,19 @@ export async function phaserRenderer(given: {
   renderer?: 'AUTO' | 'CANVAS' | 'WEBGL' | 'HEADLESS'
   /** The Phaser module, when the host already has one. Default: loaded here. */
   phaser?: PhaserNamespace
+  /**
+   * What the surface clears to. `'transparent'` — the default — lets the page
+   * show through, which is what a scene drawn inside a workspace wants; a colour
+   * gives it a surface of its own.
+   */
+  clear?: 'transparent' | string
 }): Promise<RendererAdapter> {
   const Phaser = given.phaser ?? (await loadPhaser())
   const height = given.height ?? 24
   const kind = given.renderer ?? 'AUTO'
+  const clear = given.clear ?? 'transparent'
+  const transparent = clear === 'transparent'
+  const background = transparent ? 'rgba(0,0,0,0)' : clear
   let booted: () => void = () => {}
   const up = new Promise<void>((done) => {
     booted = done
@@ -309,7 +325,7 @@ export async function phaserRenderer(given: {
       super({ key: STAGE })
     }
     create(): void {
-      this.cameras.main.setBackgroundColor('rgba(0,0,0,0)')
+      this.cameras.main.setBackgroundColor(background)
       booted()
     }
   }
@@ -320,6 +336,8 @@ export async function phaserRenderer(given: {
     scene: [Stage],
     banner: false,
     audio: { noAudio: true },
+    backgroundColor: background,
+    render: { transparent },
     // A headless host has no canvas to decode the texture manager's own
     // placeholder images into, and asking it to try only produces a failed
     // decode per image. A game with pixels keeps them.

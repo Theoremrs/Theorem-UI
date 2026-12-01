@@ -114,6 +114,7 @@ describe('a three renderer as a renderer adapter', () => {
     const narrow = centred(bestAnchor(adapter, 'mass/a'))
     // 24 m tall over 200 px is 8.333 px a metre: x = 5 m stands at 300/2 + 5 * 8.333.
     expect(narrow).toBeCloseTo(150 + (5 * 200) / 24, 4)
+    const drawnOnce = pixels.renders()
 
     // Wider and no taller: the workspace is as tall in metres, so the surface
     // shows more of it, and the same metre is the same pixels.
@@ -128,6 +129,9 @@ describe('a three renderer as a renderer adapter', () => {
       [300, 200],
       [600, 200],
     ])
+    // A resized surface is a cleared one, so what it was drawing is drawn again —
+    // from the scene it kept, not from a rebuilt one.
+    expect(pixels.renders()).toBeGreaterThan(drawnOnce)
     // What changed is the frustum: the wider surface reaches further out, so the
     // same metre stands further right.
     expect(centred(bestAnchor(adapter, 'mass/a'))).toBeCloseTo(

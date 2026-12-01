@@ -703,6 +703,13 @@ export const STORIES: readonly StoryMeta[] = [
     lane: 'original',
     viewport: { width: 1280, height: 900 },
   },
+  {
+    id: 'immersive-adapters',
+    title:
+      'Immersive artifact: one model, a Rapier world stepping it, drawn by three and by Phaser',
+    lane: 'original',
+    viewport: { width: 1280, height: 900 },
+  },
   ...ARTIFACT_STORIES.map(({ id, title }): StoryMeta => ({
     id,
     title: `Artifact: ${title}`,
