@@ -628,6 +628,25 @@ this work:
 30. Dispatched WP9 (DeepSeek): AP-11 notebook browser proof (Observable + marimo
     fixture with theorem.stage cell; sizing/identity/cleanup/context/static-limits)
     + fix inline Expand overlap. Then final sweep + push to main.
+31. WP9 COMPLETE (11 commits eb6b70ff..3251ce81): AP-11 browser-proven both
+    boundaries (notebook-zigzag.json Observable + marimo stories; sizing/identity/
+    cleanup/context; static limits story-proven). Browser exposed + fixed 4 WP4
+    gaps: views.param registered through window.theorem (agent-readable); answer
+    is an inline view; panel fill not keyed on absent session; keyboard guard
+    display:contents. Inline Expand overlap fixed (hosted row in flow, frame below;
+    floating when in-place). typecheck 0; 356 pass / 4 pre-existing.
+32. FINAL SWEEP: core dirs 782 pass / 5 fail (all pre-existing cross-suite:
+    publication CSRF x2, display stylesheet x3; pass in isolation); typecheck 0;
+    no debug logs in changed src. LANDED (ub-mode push-to-mainline): UI origin
+    main 86b8e905..3251ce81 (86 commits); Theorem origin main b113ee97dd..9ebf48b1e5
+    (4 commits rebased onto Travis's CLI commit b113ee97dd). Both origins redirect
+    to Theoremrs org repos. Acceptance AP-01..AP-15 proven (real stack + story);
+    AP-11 panel real-stack + AP-15 hide-all/teardown unavailable-live named once
+    (AP-14), story-proven.
+    FOLLOW-UPS: server format:marimo/openui records gain presentation terms when
+    their surfaces read it; repo-wide test-isolation cleanup (display/publication
+    cross-suite pollution, pre-existing); confirm hosted-frame surface token names
+    (--theorem-surface-artifact empty); Theorem dependabot 494 vulns pre-existing.
 27. WP8 COMPLETE (3 commits 13e4fad1..05a44640): the composer floats over the
     focused scene's foot; the scene is the whole column. MECHANISM: a fixed host
     (composer-float.tsx) above the stage (z-31, under menus and drawers) that
