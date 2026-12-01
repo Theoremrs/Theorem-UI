@@ -4,12 +4,12 @@ Rule (technical-requirements §Verification): every entry records requirement ID
 
 ## Executed checks (program-level)
 
-| Date | Check | Command | Revision | Result |
-|---|---|---|---|---|
+| Date       | Check                   | Command                                                                                                     | Revision                                     | Result                                                                                                                                                                      |
+| ---------- | ----------------------- | ----------------------------------------------------------------------------------------------------------- | -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 2026-11-30 | Oracle checklist schema | `python3 scripts/check-spec-oracles.py .harness/checklists/SPEC-THEOREM-DOCUMENT-ENGINE-2.0.json` (Theorem) | working tree on `1ae8e468d8` + new checklist | PASS — "checked 57 rows across 1 checklist(s)". First run FAILED (live rows lacked `live_test_command`); fixed by declaring the live-check contract, not by weakening rows. |
-| 2026-11-30 | npm registry | `npm view loro-crdt version`; `npm view @editorjs/editorjs version` | registry live | 1.19.1; 2.31.7 (latest stable; 2.32.0 only rc) |
-| 2026-11-30 | crates.io registry | `curl -sS -A … https://crates.io/api/v1/crates/{loro,loro-internal}` | registry live | loro max_stable 1.19.1; loro-internal max_stable 1.19.2; 1.19.0/1.19.1 exist, not yanked |
-| 2026-11-30 | PR state | GitHub connector `pull_request_read get` #199/#1284 | heads 4fd8dcd0 / 1ae8e468d8 | both open, bases == current mains; ancestry recorded in BASELINE.md |
+| 2026-11-30 | npm registry            | `npm view loro-crdt version`; `npm view @editorjs/editorjs version`                                         | registry live                                | 1.19.1; 2.31.7 (latest stable; 2.32.0 only rc)                                                                                                                              |
+| 2026-11-30 | crates.io registry      | `curl -sS -A … https://crates.io/api/v1/crates/{loro,loro-internal}`                                        | registry live                                | loro max_stable 1.19.1; loro-internal max_stable 1.19.2; 1.19.0/1.19.1 exist, not yanked                                                                                    |
+| 2026-11-30 | PR state                | GitHub connector `pull_request_read get` #199/#1284                                                         | heads 4fd8dcd0 / 1ae8e468d8                  | both open, bases == current mains; ancestry recorded in BASELINE.md                                                                                                         |
 
 ## G0 — Baseline (TR-001–003)
 
@@ -19,7 +19,138 @@ Rule (technical-requirements §Verification): every entry records requirement ID
 
 ## G1 — Loro (TR-L01–L06)
 
-_Not started. Stage 1 wave 1 (R: Rust, J: UI) in flight; S (SDK align/re-vendor) and C (cross-runtime conformance + perf consolidation) follow._
+_Stage 1 wave 1 in flight: R (Rust) and J (UI) units; S (SDK align/re-vendor)
+and C (cross-runtime conformance + consolidated perf) follow. Rows below are the
+J unit's own evidence, bound to `Theorem-UI` branch `feat/document-engine-v2`
+base `fb63ecbd` + those changes; they are not a G1 exit claim._
+
+### TR-L01 (JS side) — exact pin, single resolution
+
+- `package.json:187` `"loro-crdt": "1.19.1"` (exact pin, same style as before).
+- `bun install` (bun 1.4.3) resolves exactly one copy: `bun.lock:130` root pin and
+  `bun.lock:2226` `loro-crdt@1.19.1`; `find node_modules -name loro-crdt -type d`
+  → one directory at 1.19.1. Diff of `bun.lock`: 2 lines (`1.16.4` → `1.19.1`,
+  twice). Re-running the bump after a temporary 1.16.4 reinstall reproduces the
+  same lock byte-for-byte (`sha256 6ac75a93…46c`).
+- **The vendored SDK does not nest a loro-crdt.** `@theoremharness/sdk`
+  `0.6.0-alpha.16` declares `loro-crdt: 1.13.9` under **devDependencies**, not
+  `dependencies` (`node_modules/@theoremharness/sdk/package.json:99`), so the
+  installed tree stays single-resolution and `bun.lock`'s SDK entry lists only
+  `dequal`, `lossless-json`, `write-file-atomic`. There is no transitional nested
+  version to record; the S unit's SDK work is its own dev pin and test suite, not
+  a runtime nesting.
+- Entrypoints unchanged in 1.19.1: `package.json` `exports` still carries
+  `./base64` and `./bundler` (and `./browser`, `./web`, `./nodejs`, `./package.json`),
+  so `vite.config.ts:30-38`'s `loroForWorkers` redirect needed no change. Verified
+  by inspection of the installed manifest; the production build was not run
+  (needs the terminal wasm toolchain).
+- Both resolution paths load: `node -e "import('loro-crdt')…"` (native `nodejs`
+  build, what `scripts/e2e/notes-port/*.mjs` gets) and `bun -e "import('loro-crdt')…"`
+  (`bundler` build) each construct, commit, export and re-import a document.
+
+### TR-L02 (JS side) — old documents still open
+
+- Corpus: `docs/plans/document-engine-v2/fixtures/js-1.16.4/` (21 documents + a
+  `manifest.json` recording 21 sha256 digests; see that folder's `README.md`),
+  captured with
+  `bun scripts/fixtures/loro-js-fixtures.ts --theorem ../Theorem` while the pin
+  was still `1.16.4`.
+- Command: `bun test src/lib/documents/loro-upgrade-compat.test.ts`.
+  **PASS 5/5, 104 expect() calls**, under 1.19.1 — and the same 5/5 under
+  1.16.4 before the bump, so the test is not vacuous.
+- Covers: note canonical snapshot and its revision chain (content, history
+  superset via `oplogVersion().compare`), workspace state document (four real
+  `StateReplica` updates and the `StateDocument` file, read back to the recorded
+  collections), a six-step canonical block sequence replayed onto its base
+  (identical semantic outline and identical block ids in document order, and two
+  peers over those bytes still converge), and a **Rust-written** canonical
+  snapshot (14 block ids, kinds, text and mark runs matching
+  `document.editorjs.json`).
+- Finding recorded by the test: 1.18.0 merges adjacent equal-attribute runs in
+  `toDelta()` after an unmark, so a raw delta is _not_ comparable across
+  versions. The outline reader normalises runs (`lib/documents/canonical-outline`)
+  rather than pinning 1.16.4's segmentation — the text, marks and ids are
+  identical either way.
+
+### TR-L06 (JS side) — before/after
+
+- `bun scripts/perf/loro-bench.ts`, 10 runs per version, Apple M1 Max / bun
+  1.4.3. Full tables, analysis and limitations in `perf/README.md`; raw records
+  `perf/js-{1.16.4,1.19.1}-run1..10.json`.
+- Headline: snapshot export 4× faster, snapshot import 16–36 % faster, update
+  merge 33× faster at 10,000 blocks (5.86 → 0.18 ms), update encode 20–43 %
+  faster, **snapshot and update bytes identical**. Regressions recorded: build
+  (commits) +5–31 %, whole-document read +25 % at 10,000 blocks, concurrent-merge
+  path +45–154 % (analysis, unresolved — flagged for unit C's consolidated
+  report). No hot-path regression: edit+commit is 0.06 ms at every size.
+
+### TR-L01/L02 — validation runs (J unit)
+
+| Command                                                                                                                                                                                                                                                                                                   | Result                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bun test src/lib/theorem/note-canonical.test.ts src/lib/theorem/notes.test.ts src/lib/theorem/apps.test.ts src/server/desktop/blocks/state-document.test.ts src/lib/documents/splice-markdown.test.ts src/components/artifacts/notebook-artifact.test.tsx src/lib/documents/loro-upgrade-compat.test.ts` | **62 pass / 0 fail**, 7 files, under 1.19.1                                                                                                                                                                                                                                                                                                                                                                                 |
+| `bun test src/lib/blocks/document-app.test.ts src/lib/blocks/bridge.test.ts`                                                                                                                                                                                                                              | **22 pass / 0 fail** (StateReplica's other consumers)                                                                                                                                                                                                                                                                                                                                                                       |
+| `bun test src/lib/blocks/state.test.ts` (remote-change failure handling, added after review)                                                                                                                                                                                                              | **3 pass / 0 fail**; failing-first against the unfixed `state.ts`: **0 pass / 3 fail**                                                                                                                                                                                                                                                                                                                                      |
+| `bun test src/lib/blocks/document-app.test.ts src/lib/blocks/bridge.test.ts src/lib/blocks/state.test.ts src/lib/documents/loro-upgrade-compat.test.ts`                                                                                                                                                   | **30 pass / 0 fail**, 4 files                                                                                                                                                                                                                                                                                                                                                                                               |
+| `bun run typecheck` (`tsc --noEmit`)                                                                                                                                                                                                                                                                      | **fail, 21 errors, all pre-existing**: 17 ×`TS2307` missing `@/terminal-wasm/theorem_terminal` (`workbench-*`, `native-activity-drawer`, `terminal-screen`, `cabinet-*`) + 4 ×`TS7006` in `workbench-presence.test.tsx` downstream of that untyped module. `follow-ups.md:131-133`. Proven unchanged: `git archive fb63ecbd` into a clean tree with the same `node_modules` gives the **same 21 errors in the same files**. |
+| `eslint` on the five new/changed files                                                                                                                                                                                                                                                                    | clean                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `prettier --check` on the same                                                                                                                                                                                                                                                                            | clean                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `eslint` on the seven new/changed files                                                                                                                                                                                                                                                                   | clean                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `prettier --check` on the same                                                                                                                                                                                                                                                                            | clean                                                                                                                                                                                                                                                                                                                                                                                                                       |
+
+- **No API/type breakage in production consumers.** `src/lib/documents/splice-markdown.ts`,
+  `src/lib/theorem/note-canonical.ts`, `src/lib/theorem/apps.ts`,
+  `src/server/desktop/blocks/state-document.ts`, `test/blocks/app-documents.ts`
+  and `scripts/e2e/notes-port/{foundation,kit}.mjs` needed **no edits**. The only
+  production file this unit changed is `src/lib/blocks/state.ts`, and not for a
+  signature: for the 1.19 failure-behaviour regression described below. The other
+  code that changed to satisfy 1.19's types is the two modules this unit added
+  (`TreeID` is `${number}@${number}` now, so a raw `string` no longer passes to
+  `tree.getNodeByID`/`tree.move`).
+- Behaviour changes this bump introduced, and how they are handled: 1.18 makes
+  `import` throw (`UsedOpID`, malformed-update decode errors) where it used to
+  drop conflicting data silently, and `LoroText.update` throw the edit's error
+  where it used to trap. `note-canonical.mergeText` already catches both.
+  `StateReplica` did not — a corrupt remote change would have raised uncaught
+  inside the EventSource `onmessage` callback, and a corrupt snapshot rejected
+  `ready` with nothing logged. **Fixed in this unit** (`src/lib/blocks/state.ts`):
+  the remote path logs and reloads the document's snapshot (`applyRemote` →
+  `resync`) so the replica reconverges instead of diverging; `load` logs a failed
+  fetch or snapshot and rethrows, so `ready` still reports it observably, and the
+  promise carries a no-op catch so a view that never awaits `ready` does not
+  produce an unhandled rejection. Covered by `src/lib/blocks/state.test.ts`
+  (3 tests). Still Stage 3's: retry policy, a durable outbox, and deciding what a
+  persistently corrupt document should tell the person.
+- Not run: the full `bun test` suite (known order-dependent failures, tracked
+  separately), `sh scripts/build.sh`, the e2e harness, and any browser/worker
+  target. The `loro-crdt/bundler` build the server bundle uses is inspected, not
+  executed.
+
+### Orchestrator review — J unit (2026-11-30)
+
+- Merged the J unit's pinned worktree version into the integration worktree
+  (clean, no conflicts). **Independent re-run (REV-005):** `bun install` →
+  single `loro-crdt@1.19.1` resolution; `bun test` over the 9 affected files →
+  **84 pass / 0 fail** (13.77s). Observation: `--surface-neutral is not a colour`
+  is logged twice during `notebook-artifact.test.tsx` but caught — 0 failures;
+  appears to be pre-existing test-environment theme noise, non-blocking.
+- Review verdict: favorable. Compat tests are non-vacuous (manifest digests,
+  history-superset via `oplogVersion().compare`, two-peer convergence with
+  identity preservation, per-character marks vs Rust's own Editor.js
+  projection). `text-style.ts` / `canonical-outline.ts` are imported only by
+  scripts/tests — no production consumer; both carry an explicit X2 sunset.
+- **Required change (sent back to the J unit, overrides its "Stage 3 owns it"
+  deferral):** `StateReplica` remote-import failure handling. 1.19's throwing
+  `import` makes a corrupt remote update raise uncaught inside the EventSource
+  callback with no recovery — a failure-behavior regression introduced by this
+  bump on a live production path. Minimal guard + resync + focused test required
+  before commit; durable retry remains Stage 3's.
+- **Stage 2 follow-ups recorded:** (1) `note-canonical.noteBlock` counts any
+  non-empty attrs as content while Rust `is_content_block` counts only
+  kind/type/language — a `theorem.trash` root would be judged differently;
+  resolve when the canonical model is rewritten. (2) X2 registry projection
+  must replace the `text-style.ts` mark mirror and `canonical-outline.ts`
+  reader, not grow a second authority beside them.
 
 ## G2 — Binding (TR-B01–B12)
 
