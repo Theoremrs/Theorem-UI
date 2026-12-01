@@ -131,13 +131,60 @@ Groups (full grep in scout report, thread transcript): note editor core (`note-e
 
 ## 12. Open gaps assigned
 
-| Gap | Owner stage |
-|---|---|
-| `BlockData.id`↔TreeID mapping; full roster; UI registry consumption | Stage 2 (binding) |
-| `DocumentSessionTransaction` fields; documentSessions resource; SDK loro internals | gap scout → Stage 1 S-unit |
-| duplicate-lock pulling crates (ide-host, compute-offload) | Stage 1 R-unit |
-| restricted validation wiring into transact; operation-history validation | Stage 3 (server extension) |
-| handler/workbench file-owner wiring; preview route | gap scout → Stage 5 |
-| IndexedDB/OPFS/rustyreddb runtime usage; workbench checkpoint internals | gap scout → Stage 3 |
-| schema class identities (Organization/Project/Meeting/custom), edge-commit API, record identity | Stage 4 |
-| W02 corpus fixture list | gap scout → Stage 5 |
+| Gap | Owner stage | Status |
+|---|---|---|
+| `BlockData.id`↔TreeID mapping; full roster | Stage 2 (binding) | open |
+| UI registry consumption of Rust registry | Stage 2 | RESOLVED §13.1: it does not consume it; projection must be built |
+| `DocumentSessionTransaction` fields; documentSessions resource; SDK loro internals | Stage 1 S-unit / Stage 3 | RESOLVED §13.4 |
+| duplicate-lock pulling crates (ide-host, compute-offload) | Stage 1 R-unit | in flight |
+| restricted validation wiring into transact; operation-history validation | Stage 3 (server extension) | open |
+| handler/workbench file-owner wiring; preview route | Stage 5 | RESOLVED §13.2: handlers share file-sync owner; workbench effects unconsumed |
+| IndexedDB/OPFS/rustyreddb runtime usage; workbench checkpoint internals | Stage 3 | RESOLVED §13.3 |
+| schema class identities (Organization/Project/Meeting/custom), edge-commit API, record identity | Stage 4 | open |
+| W02 corpus fixture list | Stage 5 | RESOLVED §13.6: 15 synthetic fixtures never committed; regenerate |
+| **Remote update-byte readback** (changes feed is metadata-only) | Stage 3 server/SDK extension | NEW §13.4 — named in PLAN.md |
+
+## 13. Gap-scout addendum (2026-11-30, bound to 4fd8dcd0 + SDK alpha.16 tarball)
+
+### 13.1 UI block registry is a contribution registry, NOT a document model
+
+- `src/components/notes/blocks/registry.ts`: `BlockContribution` (:31-52) = id/label/icon/group(`writing|collections|visuals|extensions`)/kinds(`page|markdown`)/version/keywords/effects(`reads-objects|runs-code|uploads|network`)/embed{kind,render}/available?/insert(closure via NoteTools). **No schema, payload type, parse/serialize hook, or operations list.** zustand Map store (:54-56); `registerBlock` returns uninstall (:59-72); `blocksFor` (:75-85), `rendererFor` (:88-92), `insertBlock` (:99-106); `BLOCK_DRAG_TYPE='application/x-theorem-block'` (:109, carries id only); `newBlockId='blk_'+crypto.randomUUID()` (:112 — presentation id, NOT durable identity; duplicate helper at `commands/references.ts:22`).
+- Consumers: `notes-shelf.tsx:29-30,80,84`; `note-editor.tsx:94,104-105,322-334,366`; `block-drop.ts:7,12,76`; `kinds/embed-block.tsx:22,339`; `kinds/block-view.tsx:9,17`.
+- Built-ins: `defaults.tsx:40-170` 13 ids (theorem.text, page, link, image, file, code, equation, table, mermaid, data, json, artifact, thread) registered :186; collection contributions :23-38 (membership UNKNOWN). Extension example: `queries/query-block.tsx:6,35,56` registered from `context-actions/context-menu.tsx:25,30`.
+- **Consequence (D04/TR-B09):** canonical kinds/schemas/conversions/operations come from the Rust `theorem-block-registry`; Stage 2 builds the projection to UI tool descriptors. The UI contribution registry stays the renderer/lifecycle/insert-gesture layer keyed by canonical kind; `insert` closures and icons are not serializable descriptors.
+- Embeds: `theorem-embed` fences live in `lib/theorem/embeds.ts` (`EMBED_LANGUAGE` :7, `EmbedRef` :14, `parseEmbed` :43, `embedFence` :68). `lib/blocks/{index,milkdown,format}.ts` handle **`.live` fences** (live_block node, `theoremLiveBlock` mdast, LiveKind code|query|agent), a different path. Separate artifact registry: `components/artifacts/artifact-registry.tsx:271`.
+
+### 13.2 File-owner wiring (spec §9.3 suspicion confirmed)
+
+- Markdown AND code handlers share one save owner: `useTextFile` (`lib/handlers/file-sync.ts:337`) → debounced save (:158), `flushTextFiles` (:145), `client.write(path,text,{expectedHash})` (:237), creates with `expectedHash:null` (:443). Web client: `lib/workspace/theorem-client.ts:281-299` → SDK `files.write` schema `theorem-files/1` (:22). Desktop client: `lib/workspace/desktop-client.ts:142-160` PUT `file` with if-match; 412 → `WorkspaceConflictError`. Markdown editor splice at `handlers/markdown/editor.tsx:304`.
+- `lib/handlers/registry.ts` is a zustand handler/extension store (:62-74) — owns no writes.
+- **Rust workbench-editor emits `DocumentEdit`/`DocumentSettle` effects (`src/lib/workbench/wire/`) with NO TypeScript consumer found outside wire/bindings** — the workbench source route is not wired to the file-save owner today. Stage 5 (TR-U04) must wire it or record the unsupported route explicitly.
+- Second files path: `lib/workbench/files/files.ts` uses `client.ide.workspace.files*` + `file.changed` on WorkspaceLive; whether it reaches the same store as `theorem-files/1`: UNKNOWN.
+- Wasm mount: `terminal/build.sh` → wasm-bindgen (=0.2.127) → `src/terminal-wasm/` (gitignored); `components/workbench/workbench.tsx:178-179` `loadWasm().then(wasm.mount_workbench(...))`; loader `components/terminal/terminal-screen.tsx:502`; Rust export `terminal/src/lib.rs:64`.
+- **Markdown preview is `terminal/crates/workbench-markdown-panel`** (compiled into the wasm workbench; `terminal/src/workbench.rs` references markdown_panel). `terminal/src/preview/` is artifact thumbnail raster (`render_preview`, lib.rs:3508), NOT Markdown preview.
+
+### 13.3 Local durability foundation (Stage 3 reuse)
+
+- `@rustyreddb/browser` = graph DB on **OPFS in a shared dedicated Worker**. `lib/workbench/layout/checkpoint.ts:57-69` `openInBrowser` (shared:true, wasm, `app-db.worker.ts`); returned write = `accepted` (header :1-7). `createLocalStore` (:158-263): read/write/clear one node each, `wrong_account` checks (:202-220), `retire`→`account_changed`+close. **`storageOutcome` (:93-131): accepted|refused|uncertain|failed** with codes storage_quota_exceeded/checkpoint_too_large/checkpoint_corrupt. `createCheckpoints` (:265-329): node `theorem-workbench:checkpoint:${workspaceId}` (:42-43), JSON {document, baseRevision, savedAtMs}; store shared with drafts (workbench.tsx:603-604).
+- `lib/workbench/layout/layout.ts`: server record via `client.workbench.get/save`, schema `theoremweb.workspace/1` (:23, stored-data contract — do not rename); baseRevision stale-save refusal (:54-57); uncertain save sent once; 404→revision 0 (:142-150); `keepDeviceCopy` best-effort after reads/saves (:94-102), fallback only (:38-43); rejected → `recovery: restore|check|save` (:109-129).
+- Server workspace state: `src/server/desktop/blocks/state-document.ts` — loro doc per workspace at `<dataDir>/state.loro` (:70-77); apply imports update + debounced save 250ms/max 2000ms (:18-20) + `writeAtomic` (:56-59); close flushes (:61-65). Snapshot file, **not an outbox**.
+- **No durable outbox exists anywhere** (workbench/handlers/blocks). Reusable pieces: file-sync debounce/pending/dirty + flush; checkpoint Outcome discipline; state-document debounce+atomic write. SDK `DocumentSession` inflight/buffer are memory-only. Stage 3 builds the durable outbox on the rustyreddb/checkpoint foundation.
+- Other rustyreddb sites: `lib/blocks/app-db.{worker.ts:4,ts:92-93,115-116}` (App DB, wasm ?url import); server `src/server/desktop/workspace/index-db.ts:8,14,241` (@rustyreddb/node). Vite: `rustyredServerStub` (:59-84) rejects browser pkg in non-client envs; workers created in code; no wasm plugin.
+
+### 13.4 SDK transaction contract (alpha.16, exact fields)
+
+- `DocumentSessionTransaction` (documents/client/requests/DocumentSessionTransaction.d.ts): `documentIdPath`, `If-Match`, `X-CSRF-Token`, `Idempotency-Key`, `documentId: string`, **`expectedRevision: {contentDigest: string, position: number|bigint}`**, `idempotencyKey`, `schema`, **`updatesBase64: string[]`**. Response `DocumentCommitReceipt`: schema, idempotencyKey, document: DocumentSummary, memoryProjection, previousRevision?. README: staged session imports batch, validates position+digest precondition+idempotency; invalid/dependency-incomplete batches publish nothing. **SDK has no CRDT encoder** (loro refs only in README/openapi/package.json).
+- **`documents.changes` = metadata only**: `DocumentChangeEvent{position, documentId, revision, operation, actorId, originSurface, projectionDigest}` — **NO update bytes; no typed endpoint returns update bytes.** → Stage 3 MUST extend server+SDK (backward-compatible, server-first) with incremental update-byte readback (e.g. updates-since-position/frontier endpoint or feed extension). Named in PLAN.md; spec §7.2 permits ("extend SDK/server contract if needed"). Snapshot bootstrap exists (`documents.snapshot`).
+- `documentSessions` resource (16 methods: open/subscribe/edit/undo/redo/save/close/setEncoding/exportUpdates/openFromExport/importRemote/transaction/undoTransaction/head/history/list/reconcile) is the **text-level IDE source contract** (`IdeDocumentHead{document_id, revision:number, content_hash, text, can_undo/redo, disk_hash, authority, reconciliation}`, `IdeDocumentEdit{workspaceId, resource_id, operation_id, base_revision:number, text?, edits?: IdeTextEdit[], undo_group?, provenance?}`); most return untyped `NativeResult`. `src/document-session.ts` DocumentSession is text/UTF-16, IDE path — NOT Loro. Two revision models: text sessions (base_revision+hash) vs Loro transactions (contentDigest+position). Source files (TR-U04) use the text contract; native documents use transact.
+
+### 13.5 E2E harness (runner reuse)
+
+- `scripts/e2e/config.mjs`: ports UI 3102 / API 8392 / IDENTITY 8398 / STANDIN 8399 / NEON 8397 / IDE_HOST 8790 / SCRIPTED 8396 (E2E_*_PORT overrides); IDENTITY_MODE oidc default; DATA_DIR `~/.theorem/e2e`; ACCOUNT `claude-e2e`; OTHER_ACCOUNT for two-workspace scenarios.
+- `scripts/e2e/lib.mjs`: **playwright-core** (chromium channel or E2E_CHROMIUM; firefox option); `open(path,{browser,account})` persists signed-in state, dev login accepts any password; collects page errors + ≥400 /api/ responses; `check/finish`; READ.timeout 120s.
+- `notes-port.mjs`: E2E_ONLY prefix filter, E2E_DRY list; reads the notes-port checklist; phases in `notes-port/*.mjs`; requires `bun run e2e:stack`; results to DATA_DIR. `kit.mjs`: `define(id,claim,fn,opts)`, `until` poll, SETTLE 90s, CSRF + Idempotency-Key helpers.
+- New runner `scripts/e2e/document-engine.mjs` reuses config/lib/kit; add `e2e:document-engine` package script.
+
+### 13.6 W02 corpus status
+
+- 18 fixtures: 3 repo docs exist (`docs/blocks/live-blocks.md` 29658B; `WRITING-WORKSPACE-AMENDMENT-v1.2.md` 17758B; `docs/learnings/2026-11-08-document-positions-may-be-bigints.md` 850B). **15 synthetic fixtures + `scripts/make-fixtures.mjs` were never committed** (session scratch, lost). Stage 5 regenerates the corpus for TR-U04/U05.
+- Binding fidelity guarantees: no-op open/save writes zero bytes; edits keep unrelated spans (splice kept only when read-back matches); embed fence bytes preserved incl. unknown kinds; frontmatter handed back as written; external-edit clean-view writes nothing/dirty-view keeps disk bytes + banner; Unicode byte-identity; concurrent agent+human edits both survive; move/undo/redo. Block ids come from Theorem not the editor; onChange on load is never an edit; gate re-runs in a real browser. Superseded: BlockNote rejection + BlockNote-specific checks. Known unmeasured: IME, latency, memory, embed fallback, server revision/history readback.

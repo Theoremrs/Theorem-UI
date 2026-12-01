@@ -50,6 +50,19 @@ Sequence is D11: Loro upgrade → binding → local-first sync → graph-native 
 - **Registry authority:** `packaging/theorem-block-registry` (`BlockSpec` → renderer/serializer/palette/diff-allowlist; `initial_block_specs()`); Rust `export_editorjs`/`import_editorjs` (`theorem.blocks.v1`) is the existing Editor.js contract donor. UI tool configuration derives from this registry; no second block registry.
 - **Version precision:** frontiers/version vectors cross JS/Rust without coercing large counters to unsafe JS numbers (TR-S03).
 
+### Named contract extensions and open decisions (within spec allowances)
+
+| # | Decision / extension | Authority | Stage |
+|---|---|---|---|
+| X1 | **Remote update-byte readback:** `documents.changes` is metadata-only and no typed endpoint returns Loro update bytes. Extend Documents v2 + SDK (backward-compatible, server-first per §10) with incremental update readback (updates-since position/frontier, or feed extension carrying `updatesBase64`). Normal sync exchanges missing updates; snapshots bootstrap/checkpoint only. | spec §7.2 "extend SDK/server contract if needed"; WIRING §13.4 | 3 |
+| X2 | **Registry projection Rust→UI:** the UI `BlockContribution` registry has no schemas/operations; canonical authority is the Rust `BlockSpec` registry. Build a projection (SDK route or generated contract) so Editor.js tool config/toolbox/slash/tunes/agent descriptors derive from one effective registration. UI contribution registry remains the renderer/lifecycle/insert-gesture layer keyed by canonical kind. | D04, TR-B09; WIRING §13.1 | 2 |
+| X3 | **Transact validation extension:** wire doc-session restricted import validation into `DocumentProduct::transact` (today: plain `import_batch` + dependency check only), incl. allowed-mutation/operation-history checks per TR-S03. Extend the existing owner; no second write path. | spec §7.2; WIRING §5 | 3 (negative corpus starts Stage 1, TR-L04) |
+| X4 | **Workbench source wiring:** `DocumentEdit`/`DocumentSettle` effects have no TS consumer; handlers save via `file-sync`→Files v1. Stage 5 wires the workbench source route to the authorized file owner (text `documentSessions` contract) or explicitly records the unsupported route; embedded CodeMirror remains for browser source blocks. | D09, TR-U04; WIRING §13.2 | 5 |
+| X5 | **W02 corpus regeneration:** 15 synthetic fixtures were never committed; regenerate them (and the fixture maker) under this program's fixtures dir for TR-U04/U05; the 3 repo-doc fixtures exist. Binding fidelity guarantees carry over (WIRING §13.6). | spec §3 "preserve its valuable regression corpus" | 5 (capture starts Stage 0/1) |
+| X6 | **Durable local adapter:** reuse `@rustyreddb/browser` (OPFS, shared worker) + checkpoint Outcome discipline as the sync framework's local store foundation; no durable outbox exists today — build it there. Honest quota/eviction/private-browsing handling per `storageOutcome` codes. | spec §7.2; WIRING §13.3 | 3 |
+
+Open questions deferred to their stages (trace before choosing): `BlockData.id`↔TreeID mapping and full block roster (Stage 2); schema class identities for Organization/Project/Meeting/custom + atomic edge-commit API + record identity owner (Stage 4); whether `lib/workbench/files/files.ts` (`client.ide.workspace.files*`) reaches the same store as `theorem-files/1` (Stage 5).
+
 ### Package layout (reconciled with existing conventions)
 
 - `Theorem-UI/packages/loro-editorjs` — generic binding. Own package.json/tests/examples; may expose Loro + Editor.js types; MUST NOT import Theorem app internals, auth, or RustyRed (TR-B01). `packages/` currently holds `@theorem/design-feedback`; the repo root is not a bun workspace (no `workspaces` field) — the binding is consumed by path/file dependency like the vendored SDK, and its independent-consumer test proves publishability.
