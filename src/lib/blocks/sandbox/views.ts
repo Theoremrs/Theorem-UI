@@ -15,6 +15,7 @@
 import type * as D3 from 'd3'
 import type * as PlotLib from '@observablehq/plot'
 import { registerControl } from './controls'
+import type { ControlSpec } from './controls'
 import { THEME_EVENT, chartTheme, readTheme } from './theme'
 import type { ChartTheme } from './theme'
 
@@ -207,6 +208,25 @@ const text = (input: unknown) =>
   input instanceof Date ? input.toISOString().slice(0, 10) : String(input ?? '')
 
 const MAX_IDS = 200
+
+/** What the page's App bridge offers a control (`app-bridge.ts`, `window.theorem`). */
+type PageBridge = {
+  controls?: { register: (spec: ControlSpec) => () => void }
+}
+
+/**
+ * Registers a named control where the agent reads it. In a frame that is the
+ * App bridge: the notebook runtime is a bundle of its own, so a registration
+ * kept in this copy's map would be one `app.control` never sees. A page with
+ * no bridge (a view drawn outside Theorem) keeps it here, where this module
+ * reads it.
+ */
+function reach(spec: ControlSpec): () => void {
+  const bridge = (globalThis as { theorem?: PageBridge }).theorem
+  return bridge?.controls
+    ? bridge.controls.register(spec)
+    : registerControl(spec)
+}
 
 /**
  * The views, bound to the notebook's d3 and Plot. `saved` is what the view
@@ -1027,7 +1047,7 @@ export function createViews(
     // Disposed when the wrap leaves the page; the handle is only there after.
     const owned: { stop?: () => void } = {}
     whenGone(wrap, () => owned.stop?.())
-    owned.stop = registerControl({
+    owned.stop = reach({
       ...controlOf(input, label),
       read: () => input.value,
       set: (next) => {
