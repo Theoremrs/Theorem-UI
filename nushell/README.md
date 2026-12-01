@@ -126,11 +126,12 @@ no opportunity to affect anything; that indirection is gone because the route it
 ## Limits this area does not cross
 
 Nothing here is evidence of a live host. The scripted double is an in-process fixture and the
-`127.0.0.1` stub is a socket standing in for the host's wire shapes. The backend's execution-context
-issuer has since landed and was proven against a real host — a hosted `nu` 0.116.1 child reached
-`theorem status` and `theorem capability search` on the host's own listing — but that proof is the
-backend's, on its branch, and nothing in this workspace re-ran it: every test here still runs against
-a fixture. `theorem agents list`, `theorem apps list` and `theorem simulation
+`127.0.0.1` stub is a socket standing in for the host's wire shapes; every test in this workspace
+still runs against a fixture. The integrated proof lives in the backend crate
+(`apps/theorem-ide-host/tests/nu_live_proof.rs`) and was run on the continuation branch with this
+workspace's plugin: a hosted nu 0.116.1 child reached `theorem status` admitted, `theorem capability
+search` on the host's own listing, and `theorem invoke run.list {}` completed with the owner's own
+answer. `theorem agents list`, `theorem apps list` and `theorem simulation
 runs` report `no_owner_operation` because the workspace host lists no operation for them, and the
 bridge never stands in for an owner with a catalog of its own. The release gate (`cargo test --test
 release_gate`) fails if anything in this workspace claims browser, Ratzilla, WASM or Studio
