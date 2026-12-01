@@ -274,6 +274,42 @@ describe('a step that read an older revision is refused, and can be re-asked', (
   })
 })
 
+describe('who a hold belongs to', () => {
+  test("an agent cannot take what a person's hands are on", () => {
+    const construction = scene()
+    const control = new SharedControl({ construction })
+    const human = control.take(A)
+    expect(refused(() => control.take(A, { holder: 'agent' })).code).toBe(
+      'held-by-person',
+    )
+    // Taking it again is the same hold, not a second one.
+    expect(control.take(A).id).toBe(human.id)
+    control.disconnect()
+  })
+
+  test("a person's control takes over an agent's claim on the same subject", async () => {
+    const construction = scene()
+    const control = new SharedControl({ construction })
+    const claimed = control.take(A, { holder: 'agent' })
+    const taken = control.take(A)
+    expect(taken.id).not.toBe(claimed.id)
+    expect(control.holding(A)?.holder).toBe('human')
+
+    // A claim does not get an interrupted sequence going again: only `resume`
+    // does, whoever holds the subject.
+    control.end(taken, 'committed')
+    const again = control.take(A, { holder: 'agent' })
+    expect(control.holding(A)?.id).toBe(again.id)
+    expect(
+      (await control.act(step(construction, A, { x: 3, y: 3 }))).outcome,
+    ).toBe('paused')
+    control.resume(A)
+    expect(
+      (await control.act(step(construction, A, { x: 3, y: 3 }))).outcome,
+    ).toBe('applied')
+  })
+})
+
 describe('asking is not authorizing', () => {
   test('a question and a selection change nothing and pause nobody', async () => {
     const construction = scene()

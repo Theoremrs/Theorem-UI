@@ -242,12 +242,15 @@ export class SharedControl {
    * has interrupted it — nothing is applied and nothing is rolled back: what the
    * agent already landed, and what the person already committed, stay as they are.
    * Otherwise the step takes the one validated path, with the revision it read.
+   *
+   * A pause outranks everything: only `resume` ends one, so an agent that claims a
+   * subject it was paused on still waits.
    */
   async act(step: AgentStep): Promise<StepOutcome> {
     const subject = step.request.target
     const held = this.holding(subject)
     const interruption = this.interrupted(subject)
-    if (held?.holder === 'human' || (!held && interruption)) {
+    if (interruption || held?.holder === 'human') {
       const by = held?.holder ?? interruption?.by ?? 'human'
       return {
         outcome: 'paused',

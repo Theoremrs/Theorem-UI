@@ -319,13 +319,18 @@ export class RunCoordinator {
       branch.dispose()
       throw error
     }
-    // What the branch shows must be the moment the original recorded, by its own
-    // digest: a seek that lands somewhere else is refused, not renamed.
-    if (sample.at.stateDigest !== at.stateDigest) {
+    // What the branch shows must be the moment the original recorded: the same
+    // index, time and state digest. A seek that lands somewhere else is refused,
+    // not renamed — the branch record would otherwise name a moment it is not at.
+    if (
+      sample.at.index !== at.index ||
+      sample.at.time !== at.time ||
+      sample.at.stateDigest !== at.stateDigest
+    ) {
       branch.dispose()
       throw refuse(
         'checkpoint-mismatch',
-        `The branch shows ${sample.at.stateDigest} at ${at.index}; the original recorded ${at.stateDigest}.`,
+        `The branch shows ${sample.at.runId} at ${sample.at.index} time ${sample.at.time}, ${sample.at.stateDigest}; the original recorded ${at.index} time ${at.time}, ${at.stateDigest}.`,
         { at: sample.at, expected: at },
       )
     }
