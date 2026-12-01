@@ -28,6 +28,11 @@ import {
 import { useArtifactRuntimes } from './artifact-runtime'
 import { ArtifactRuntimeHost } from './artifact-runtime-host'
 import { useArtifactView } from './artifact-view'
+import { notebookPart } from '@/stories/fixtures/notebook-parts'
+import {
+  zigzagNotebook,
+  ZIGZAG_DOCUMENT,
+} from '@/stories/fixtures/notebook-zigzag'
 
 afterEach(async () => {
   await cleanup()
@@ -300,3 +305,61 @@ test('a later revision of the same answer does not reopen a workspace the person
     owner.mockRestore()
   }
 }, 30_000)
+
+/** A reply whose answer is one notebook part, with the runtime host mounted. */
+function NotebookAnswer() {
+  const messages: ThreadMessageLike[] = [
+    {
+      id: 'notebook-answer',
+      role: 'assistant',
+      status: { type: 'complete', reason: 'stop' },
+      content: [
+        {
+          type: 'data',
+          name: 'theorem-artifact',
+          data: {
+            ...notebookPart(ZIGZAG_DOCUMENT, zigzagNotebook),
+            partId: 'zigzag-part',
+          },
+        },
+      ],
+    },
+  ]
+  const runtime = useExternalStoreRuntime({
+    messages,
+    convertMessage: (message: ThreadMessageLike) => message,
+    isRunning: false,
+    onNew: async () => {},
+  })
+  return (
+    <AssistantRuntimeProvider runtime={runtime}>
+      <ArtifactRuntimeHost />
+      <TheoremPartRenderers />
+      <ThreadPrimitive.Root>
+        <ThreadPrimitive.Messages components={{ Message }} />
+      </ThreadPrimitive.Root>
+    </AssistantRuntimeProvider>
+  )
+}
+
+test('a notebook in the answer is an inline view of its runtime (D7, AP-11)', async () => {
+  await render(<NotebookAnswer />)
+  // The answer draws a notebook bare, with no card around it. Its frame is the
+  // reply's view of the runtime, so the host lays it in the reply and tells it
+  // `inline` — not the panel's surface, which a view outside a context would
+  // otherwise take.
+  const view = await waitFor(
+    () =>
+      document.querySelector<HTMLElement>(
+        '[data-slot="artifact-runtime-view"]',
+      ),
+    10_000,
+  )
+  expect(view.dataset.viewId).toBe('inline:zigzag-part')
+  expect(
+    document.querySelector('[data-slot="theorem-artifact-bare"]'),
+  ).not.toBeNull()
+  expect(
+    useArtifactRuntimes.getState().runtimes[view.dataset.runtimeId!]?.holder,
+  ).toBe('inline:zigzag-part')
+}, 20_000)
