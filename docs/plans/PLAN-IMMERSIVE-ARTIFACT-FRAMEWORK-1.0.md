@@ -231,6 +231,20 @@ safe-area insets on a notched device.
    items (transform vs left/width/bottom placement; env(safe-area-inset-bottom)).
    Visual confirmed: glass composer floats over full-bleed scene, draft preserved.
    WP1 copied gitignored src/terminal-wasm from sibling (cleared 21 baseline errors).
+9. WP2-core COMPLETE (9 commits ..226e60b5): @theorem/sdk contract spine
+   (types/codec/operations/construction/gesture/durable/port/input/refusal/mass).
+   PARENT DEEP REVIEW (verified source, not trusted): DR-01 PASS — SemanticOperation
+   IS an @theorem/runtime Operation; Construction dispatches via Operations.invoke/
+   evaluate (no parallel dispatcher); one validated path (check→invoke→private apply,
+   codec-validated, only state mutation); state()/objects() copy (no public setter);
+   EFFECTS policy table drives undo/durability/gesture; undo=new revision not rewind;
+   3 distinct relationship graphs; x-change/x-port extension; IntegerText revisions;
+   honest refusal codes+units. Independent receipt: 108 pass/0 fail, typecheck clean.
+   Minor follow-up: semanticDescriptor casts effect from JSON — add effect? to runtime
+   OperationDescriptor in WP4 effect work. Minimal mass proves loop (equivalent
+   pointer/keyboard/agent + same result-ref; one drag=one undo; interruption cleanup;
+   save→reopen+migration vs fake backend — real-backend caveat noted).
+   Dispatching WP2-package (envelope) + WP4-backend (Rust effect + discover repair).
 8. WP1 COMPLETE (4 commits 7fde07b3..3ec5f4a7). (a) WP8's carried design committed as
    the base: one composer element re-parented between the footer slot and a fixed host
    above the z-30 stage, scene `inset-0`. (b) Geometry re-measured once a frame
