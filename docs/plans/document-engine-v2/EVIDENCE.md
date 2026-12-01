@@ -36,16 +36,22 @@ Theorem `74e3b96f0b` (+ earlier `fc771844`/`6379d11d`/`428481ed25`/`79f53cd1f2`/
   the full product/revision-store rollback drill is deferred to the Stage 6
   deployment rehearsal. The db_backed oracle is not yet met; L05 stays
   in_progress. 1.16 leg impurity: `loro-delta` 1.19.0 (no 1.16 release).
-- **TR-L04:** transact refuses malformed / malformed-tail / missing-dependency /
-  forged-baseline whole (store byte-identical) and commits+reads back a valid
-  update idempotently. **But it ACCEPTS a wrong-document graft** — a caller with
-  write on doc A can graft doc B's independent history (fresh peer, full export
-  from an empty version vector) and it commits (`product.rs:1074-1085` has no
-  identity/provenance check). This violates TR-L04's wrong-resource rejection.
-  **X3 hardening pulled forward from Stage 3** (E unit in flight): add a
-  causal-baseline/provenance check that refuses foreign history without breaking
-  legitimate concurrent edits; flip the wrong-document test to refusal + add a
-  positive concurrent-peer guard. G1 closes when E lands.
+- **TR-L04: VERIFIED** (E unit, commit `9e02ccebc7`, orchestrator re-ran
+  doc-session + doc-store **191/191**). The wrong-document graft is now refused
+  whole: `DocumentProduct::transact` imports through
+  `DocSession::try_import_connected_batch` → `restricted_import::import_connected`,
+  which admits a batch only when every added change causally descends from the
+  document's accepted history (deps resolve to accepted/connected ops, or the
+  change began inside the baseline). Foreign history → `BatchProvenanceError::
+  ForeignHistory` → `projection_mismatch`, store byte-identical. Legitimate
+  concurrent-peer, structural, snapshot-growth and first-batch writes still
+  commit (6 guard tests + flipped wrong-document refusal + concurrent-peer-after-
+  refused-graft). Staging reloads bytes (LoroDoc::clone is a reference clone — a
+  trap the unit's own failing test caught). **Recorded substitution:** the corpus
+  runs in-process against the product owner (the server's actual commit path) over
+  the real InMemoryGraphStore adapter; HTTP-level readback is TR-S03 (Stage 3).
+  Tradeoffs in CRATE.md: empty-history exempt, history-not-authorship, staging
+  cost, `projection_mismatch` code reuse (dedicated code = follow-up).
 
 The carried park-scan regression is documented with a scheduled Stage 2 fix +
 guard test (PLAN Stage 2 row); it does not block G1's compatibility/conformance
