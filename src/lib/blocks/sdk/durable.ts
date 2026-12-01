@@ -120,16 +120,19 @@ export interface ConstructionSnapshot {
   }>
 }
 
-/** The scene as it would be written now. */
-export async function snapshotOf(
+/**
+ * The scene as it would be written now: taken in one synchronous read, so what
+ * is written is one coherent revision — never one object before an edit and
+ * another after it.
+ */
+export function snapshotOf(
   construction: Construction,
   artifact: string,
-): Promise<ConstructionSnapshot> {
-  const revisions = await construction.revisions()
+): ConstructionSnapshot {
   return {
     schema: CONSTRUCTION_SCHEMA,
     artifact,
-    revision: revisions.construction,
+    revision: construction.revision,
     objects: construction.durableObjects(),
   }
 }
@@ -182,6 +185,18 @@ export class DurableConstruction {
         () => undefined,
       )
     })
+    if (given.resume) {
+      // The scene was read from this log: what it is at is already acknowledged.
+      this.statusNow = 'committed'
+    } else {
+      // A scene that was acted on before this writer existed still has to be
+      // kept: what has not been written is pending until it is.
+      this.statusNow = 'pending'
+      this.settledNow = this.commit().then(
+        () => undefined,
+        () => undefined,
+      )
+    }
   }
 
   /** Whether the scene as it stands is kept, waiting to be, or failed to be. */
@@ -202,11 +217,16 @@ export class DurableConstruction {
     return this.settledNow
   }
 
-  /** Writes the construction as it stands now, and answers when the store has it. */
+  /**
+   * Writes the construction as it stands now, and answers when the store has it.
+   * The state is taken when this is called, not when its turn to write comes, so
+   * two edits in a burst are two observations and never a merged one.
+   */
   commit(): Promise<SaveReceipt> {
+    const snapshot = snapshotOf(this.given.construction, this.given.artifact)
     const write = this.serial.then(
-      () => this.writeNow(),
-      () => this.writeNow(),
+      () => this.writeNow(snapshot),
+      () => this.writeNow(snapshot),
     )
     this.serial = write.catch(() => undefined)
     return write
@@ -217,11 +237,7 @@ export class DurableConstruction {
     this.stop()
   }
 
-  private async writeNow(): Promise<SaveReceipt> {
-    const snapshot = await snapshotOf(
-      this.given.construction,
-      this.given.artifact,
-    )
+  private async writeNow(snapshot: ConstructionSnapshot): Promise<SaveReceipt> {
     const state = canonicalJson(snapshot)
     const stateDigest = await digestBytes(new TextEncoder().encode(state))
     if (stateDigest === this.written && this.last) {

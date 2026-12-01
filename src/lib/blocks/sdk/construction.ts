@@ -379,6 +379,11 @@ export class Construction {
     return semanticDescriptor(this.operations, name)
   }
 
+  /** The construction revision now: raised by each accepted construction edit. */
+  get revision(): IntegerText {
+    return String(this.counts.construction)
+  }
+
   /** What the construction has changed, by kind (TR-03). */
   async revisions(): Promise<ConstructionRevisions> {
     return {

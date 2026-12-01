@@ -19,6 +19,7 @@ import {
 } from './durable'
 import type { DurableStore } from './durable'
 import { MASS_DEFINITION, massMove } from './mass'
+import { startScene } from '@/stories/fixtures/immersive-artifact'
 import type { StateCodec } from './codec'
 import type { SemanticOperation } from './operations'
 
@@ -65,7 +66,59 @@ const move = (construction: Construction, x: number, y: number) =>
     entry: 'agent',
   })
 
+/** One pointer event, as a browser sends it. */
+const pointer = (type: string, at: { x: number; y: number }) =>
+  new PointerEvent(type, {
+    clientX: at.x,
+    clientY: at.y,
+    pointerId: 1,
+    button: 0,
+    bubbles: true,
+    cancelable: true,
+  })
+
 describe('an acknowledged save (TR-16)', () => {
+  test('a pointer drag, saved and reopened, is the place the page left', async () => {
+    const { store } = await durableStore()
+    // The reference scene, driven the way a person drives it.
+    const live = startScene()
+    const surface = document.createElement('div')
+    document.body.append(surface)
+    const drag = live.drag(surface)
+    surface.dispatchEvent(pointer('pointerdown', { x: 0, y: 0 }))
+    surface.dispatchEvent(pointer('pointermove', { x: 60, y: -40 }))
+    surface.dispatchEvent(pointer('pointermove', { x: 100, y: -200 }))
+    surface.dispatchEvent(pointer('pointerup', { x: 100, y: -200 }))
+    await drag.settled()
+    drag.stop()
+    surface.remove()
+    expect(live.state()).toEqual({ position: { x: 1, y: 2 } })
+
+    const durable = new DurableConstruction({
+      construction: live.construction,
+      store,
+      artifact: 'immersive-mass',
+    })
+    // The edit saved itself at the boundary; asking again writes nothing new.
+    await durable.saved()
+    expect(durable.status).toBe('committed')
+    durable.dispose()
+
+    const reopened = await reopenConstruction({
+      store,
+      runId: constructionRun({ artifact: 'immersive-mass' }).id,
+      definitions: [MASS_DEFINITION],
+      register: (opened) => void opened.define(massMove),
+      source,
+    })
+    expect(reopened.status).toBe('opened')
+    if (reopened.status !== 'opened') return
+    expect(reopened.construction.state('mass/a')).toEqual({
+      position: { x: 1, y: 2 },
+    })
+    expect(reopened.construction.object('mass/a')!.id).toBe('mass/a')
+  })
+
   test('is what a reopen outside the original page recovers', async () => {
     const { store } = await durableStore()
     const construction = scene()
@@ -115,9 +168,9 @@ describe('an acknowledged save (TR-16)', () => {
       artifact: ARTIFACT,
       resume: reopened.resume,
     })
-    expect(reopened.resume.observations).toBe('2')
+    expect(reopened.resume.observations).toBe('3')
     const continued = await again.commit()
-    expect(continued.at.index).toBe('2')
+    expect(continued.at.index).toBe('3')
     const third = await reopenConstruction({
       store,
       runId: constructionRun({ artifact: ARTIFACT }).id,
@@ -140,18 +193,21 @@ describe('an acknowledged save (TR-16)', () => {
       store,
       artifact: ARTIFACT,
     })
+    await durable.saved()
+    // The scene as it opened is the log's first observation…
+    expect(fake.chunks).toHaveLength(1)
     await move(construction, 1, 0)
     await durable.commit()
     expect(await durable.commit()).toMatchObject({ revision: '1' })
-    // A second commit of the same state writes nothing at all.
-    expect(fake.chunks).toHaveLength(1)
+    // …then one per edit, and none for what changed nothing.
+    expect(fake.chunks).toHaveLength(2)
     await move(construction, 1, 1)
     await durable.commit()
-    expect(fake.chunks).toHaveLength(2)
+    expect(fake.chunks).toHaveLength(3)
     // A refused call is not an edit, so it is not written either.
     await move(construction, 99, 0)
     await durable.commit()
-    expect(fake.chunks).toHaveLength(2)
+    expect(fake.chunks).toHaveLength(3)
     durable.dispose()
   })
 
