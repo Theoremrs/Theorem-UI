@@ -286,14 +286,25 @@ export function compositionVerdict(
     })
 
   // Steps, in the order their connections name them; a step reached by two
-  // connections is one step, as the backend's step index keeps it.
+  // connections is one step, as the backend's step index keeps it. Each step
+  // keeps the definition it was read from, so the coverage rule below reads
+  // what this loop already resolved instead of looking it up again.
   const steps = new Map<
     string,
-    { target: OperationTargetRecord; kind: AppOperationKind }
+    {
+      target: OperationTargetRecord
+      kind: AppOperationKind
+      definition: AnyDefinition
+    }
   >()
-  const addStep = (port: CompositionPort, kind: AppOperationKind) => {
+  const addStep = (
+    port: CompositionPort,
+    kind: AppOperationKind,
+    definition: AnyDefinition,
+  ) => {
     const id = stepId(port)
-    if (!steps.has(id)) steps.set(id, { target: targetOf(port), kind })
+    if (!steps.has(id))
+      steps.set(id, { target: targetOf(port), kind, definition })
     return id
   }
 
@@ -326,12 +337,14 @@ export function compositionVerdict(
       {
         end: 'from' as const,
         port: from,
+        definition: undefined as AnyDefinition | undefined,
         descriptor: undefined as PortDescriptor | undefined,
         kind: undefined as AppOperationKind | undefined,
       },
       {
         end: 'to' as const,
         port: to,
+        definition: undefined as AnyDefinition | undefined,
         descriptor: undefined as PortDescriptor | undefined,
         kind: undefined as AppOperationKind | undefined,
       },
@@ -354,6 +367,7 @@ export function compositionVerdict(
         })
         held = false
       }
+      each.definition = definition
       each.descriptor = definition.ports.find(
         (port) => port.id === each.port.port,
       )
@@ -459,7 +473,7 @@ export function compositionVerdict(
     if (connection.mode === 'ordered-event') {
       // The event source is the trigger; its payload reaches the step as a
       // value the run supplies, which is the record's own way to hand a run one.
-      const step = addStep(to, target.kind!)
+      const step = addStep(to, target.kind!, target.definition!)
       inputs.push({
         name: inputName(id),
         shape_id: target.descriptor!.shapeId,
@@ -473,8 +487,8 @@ export function compositionVerdict(
         reason: `The trigger names ${from.object.id}'s ${from.operation}, not what its event carries: the step's input is a composition input («${inputName(id)}») the run supplies, so nothing in the record binds the value to this event.`,
       })
     } else {
-      const producer = addStep(from, source.kind!)
-      const consumer = addStep(to, target.kind!)
+      const producer = addStep(from, source.kind!, source.definition!)
+      const consumer = addStep(to, target.kind!, target.definition!)
       connections.push({
         from: { step: producer, port: from.port },
         to: { step: consumer, port: to.port },
@@ -565,8 +579,7 @@ export function compositionVerdict(
   // an unfed step input, and an unfed input port of a definition is a quantity
   // its own record says a connection writes.
   for (const [id, step] of steps) {
-    const definition = definitionsOf(plan, world, steps, id)
-    for (const port of definition?.ports ?? []) {
+    for (const port of step.definition.ports) {
       if (port.direction !== 'in' || port.writer.kind !== 'connection') continue
       if (
         !fed.some(
@@ -713,25 +726,6 @@ function conversionReasons(
       message: `${connection.conversion!.object.id} does not bridge a ${source.shapeId} to a ${target.shapeId}.`,
     })
   return reasons
-}
-
-/** The definition a step's object is, from the connection that made the step. */
-function definitionsOf(
-  plan: CompositionPlan,
-  world: CompositionWorld,
-  steps: ReadonlyMap<string, { target: OperationTargetRecord }>,
-  id: string,
-): AnyDefinition | undefined {
-  const step = steps.get(id)
-  if (!step) return undefined
-  for (const connection of plan.connections) {
-    for (const port of [connection.from, connection.to]) {
-      if (port.object.id !== step.target.instance_id) continue
-      const definition = world.definitionOf(port.object)
-      if (definition) return definition
-    }
-  }
-  return undefined
 }
 
 /**
