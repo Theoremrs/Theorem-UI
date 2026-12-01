@@ -111,7 +111,7 @@ function whenGone(
     if (!watch) {
       const leaving = new Set<Leaving>()
       const observer = new MutationObserver(() =>
-        sweep(page, { observer, leaving }),
+        sweep(page, observer, leaving),
       )
       watch = { observer, leaving }
       watches.set(page, watch)
@@ -129,7 +129,7 @@ function whenGone(
 }
 
 /** Disposes of what has left the page, and stops watching when nothing is left. */
-function sweep(page: Node, { observer, leaving }: Watch) {
+function sweep(page: Node, observer: MutationObserver, leaving: Set<Leaving>) {
   for (const departure of leaving) {
     if (departure.element.isConnected) {
       departure.shown = true
