@@ -1,0 +1,374 @@
+// SOURCING: phaser@4.2.1 — a real game engine drawing the same projection three
+// does. It is the second renderer over one interface (TR-11): the same object
+// identities, the same anchors, the same resize that keeps its scene, so a
+// component shown in one renderer is shown in the other without its identity or
+// its operations changing.
+//
+// Phaser reads the DOM as it loads, so the library is loaded when a renderer is
+// made rather than when this module is imported — a page that draws with three
+// alone never pays for it.
+import type * as PhaserLib from 'phaser'
+import type { AnchorStore } from '../../annotate/anchors'
+import { anchorStore } from '../../annotate/anchors'
+import type { EngineRef } from '@theorem/runtime'
+import type { MassState, Point } from '../mass'
+import { refuse } from '../refusal'
+import type { ObjectRef } from '../types'
+import { ADAPTER_SCHEMA, objectAnchor, requireCapability } from './contract'
+import { RENDER_LIMITS } from './three'
+import type { ModelView, RendererAdapter } from './contract'
+
+/**
+ * Phaser's own module, as far as this adapter uses it: the game, its scenes, the
+ * events its teardown expects, and which renderer to make.
+ */
+interface PhaserNamespace {
+  Scene: typeof PhaserLib.Scene
+  Game: typeof PhaserLib.Game
+  Core: typeof PhaserLib.Core
+  AUTO: number
+  CANVAS: number
+  WEBGL: number
+  HEADLESS: number
+}
+
+/** What a Phaser object can do that this adapter needs: be moved. */
+export type PhaserDrawable = PhaserLib.GameObjects.GameObject &
+  PhaserLib.GameObjects.Components.Transform
+
+/**
+ * What a Phaser renderer draws one object as. It is the same projection three's
+ * shapes describe — where its state puts it, and how big it is — with the
+ * factory taking the scene the object is made in, because Phaser builds a game
+ * object into one.
+ */
+export interface PhaserShape {
+  at: (state: unknown) => Point
+  radius: number
+  make: (scene: PhaserLib.Scene, object: ObjectRef) => PhaserDrawable
+}
+
+/**
+ * What a Phaser renderer keeps: the same three capabilities three keeps, and for
+ * the same reason — it is a renderer, so it resumes nothing.
+ */
+export const PHASER_CAPABILITIES = ['x-resize', 'x-anchors', 'x-pick'] as const
+
+/** The presentation engine a Phaser renderer is, as a run would name it. */
+export const PHASER_ENGINE: EngineRef = {
+  kind: 'theorem.phaser',
+  version: '1',
+  adapter: { schema: ADAPTER_SCHEMA, version: '1' },
+  observation: { schema: 'theorem.render-projection/1', version: '1' },
+  capabilities: [...PHASER_CAPABILITIES],
+}
+
+/** The reference object drawn by Phaser: a disc where its state says it is. */
+export const phaserMass: PhaserShape = {
+  at: (state) => (state as MassState).position,
+  radius: 0.25,
+  make: (scene) => scene.add.circle(0, 0, 0.25, 0xffffff),
+}
+
+/** The key the one scene this renderer owns is known by. */
+const STAGE = 'theorem-adapter-stage'
+
+/** Where one object is drawn, and how big: what a projection is made from. */
+interface Shown {
+  object: ObjectRef
+  at: Point
+  radius: number
+}
+
+/** The pixels Phaser draws through, as this adapter needs them. */
+interface Pixels {
+  canvas: HTMLCanvasElement
+  scale: { resize: (width: number, height: number) => void }
+  destroy: (removeCanvas: boolean) => void
+}
+
+/**
+ * A Phaser game over a model (TR-11/13): one game, one scene, one 2D camera and
+ * one game object per durable identity, kept for as long as the renderer lives.
+ */
+class PhaserRenderer implements RendererAdapter {
+  readonly engine = PHASER_ENGINE
+  readonly limits = RENDER_LIMITS
+  readonly id = `phaser-${Math.random().toString(36).slice(2, 10)}`
+  readonly anchors: AnchorStore = anchorStore()
+  private readonly shapes: Record<string, PhaserShape>
+  /** How tall the workspace is drawn, in metres: the framing a resize keeps. */
+  private readonly height: number
+  private readonly game: Pixels
+  private readonly scene: PhaserLib.Scene
+  private readonly camera: PhaserLib.Cameras.Scene2D.Camera
+  private readonly nodes = new Map<
+    string,
+    { object: ObjectRef; node: PhaserDrawable }
+  >()
+  private shown: Array<Shown> = []
+  private anchored = new Set<string>()
+  private size = { width: 0, height: 0 }
+  private disposed = false
+
+  constructor(given: {
+    shapes: Record<string, PhaserShape>
+    height: number
+    game: Pixels
+    scene: PhaserLib.Scene
+    camera: PhaserLib.Cameras.Scene2D.Camera
+  }) {
+    this.shapes = given.shapes
+    this.height = given.height
+    this.game = given.game
+    this.scene = given.scene
+    this.camera = given.camera
+  }
+
+  mount(host: HTMLElement): void {
+    const canvas = this.game.canvas
+    canvas.style.cssText =
+      'position:absolute;inset:0;width:100%;height:100%;display:block;outline:none;touch-action:none'
+    canvas.setAttribute('aria-hidden', 'true')
+    const root = document.createElement('div')
+    root.className = 'theorem-adapter-surface'
+    root.style.cssText =
+      'position:relative;width:100%;height:100%;overflow:hidden'
+    root.append(canvas)
+    host.append(root)
+    if (host.clientWidth > 0 && host.clientHeight > 0)
+      this.resize(host.clientWidth, host.clientHeight)
+  }
+
+  resize(width: number, height: number): void {
+    requireCapability(this.engine, 'x-resize')
+    if (
+      !(width > 0) ||
+      !(height > 0) ||
+      !Number.isFinite(width) ||
+      !Number.isFinite(height)
+    )
+      throw refuse(
+        'invalid-viewport',
+        `A viewport is a positive size; ${width}x${height} is not.`,
+        { width, height },
+      )
+    this.size = { width, height }
+    this.game.scale.resize(width, height)
+    // The scene is untouched: the camera's own size and scale follow the
+    // surface, and it is framed in metres, so a resize never rescales what is
+    // drawn.
+    this.camera.setSize(width, height)
+    this.camera.setZoom(height / this.height)
+    this.camera.centerOn(0, 0)
+    this.project()
+  }
+
+  present(view: ModelView): void {
+    const shown: Array<Shown> = []
+    const seen = new Set<string>()
+    for (const instance of view.objects()) {
+      const ref: ObjectRef = {
+        id: instance.id,
+        definition: instance.definition,
+      }
+      const shape = this.shapes[instance.definition.id]
+      if (!shape)
+        throw refuse(
+          'unknown-shape',
+          `${instance.id} is a ${instance.definition.id}, which this renderer has no shape for; it draws ${Object.keys(this.shapes).join(', ') || 'nothing'}.`,
+          { definition: instance.definition },
+        )
+      let held = this.nodes.get(instance.id)
+      if (!held) {
+        held = { object: ref, node: shape.make(this.scene, ref) }
+        held.node.name = objectAnchor(instance.id)
+        this.nodes.set(instance.id, held)
+      }
+      held.object = ref
+      const at = shape.at(instance.state)
+      // The page's y grows down and the workspace's grows up: the scene is drawn
+      // in the workspace's frame and the camera does the turning.
+      held.node.setPosition(at.x, -at.y)
+      shown.push({ object: ref, at, radius: shape.radius })
+      seen.add(instance.id)
+    }
+    for (const [id, held] of this.nodes)
+      if (!seen.has(id)) {
+        held.node.destroy()
+        this.nodes.delete(id)
+      }
+    this.shown = shown
+    this.project()
+  }
+
+  drawn(): ReadonlyArray<ObjectRef> {
+    return [...this.nodes.values()].map((held) => held.object)
+  }
+
+  pick(x: number, y: number): ObjectRef | undefined {
+    requireCapability(this.engine, 'x-pick')
+    for (let index = this.shown.length - 1; index >= 0; index--) {
+      const { object } = this.shown[index]!
+      const anchor = this.anchors.get(objectAnchor(object.id))
+      if (!anchor?.visible) continue
+      const { box } = anchor
+      if (
+        x >= box.x &&
+        x <= box.x + box.width &&
+        y >= box.y &&
+        y <= box.y + box.height
+      )
+        return object
+    }
+    return undefined
+  }
+
+  dispose(): void {
+    for (const held of this.nodes.values()) held.node.destroy()
+    this.nodes.clear()
+    for (const id of this.anchored) this.anchors.set(id, undefined)
+    this.anchored.clear()
+    this.anchors.commit()
+    this.shown = []
+    if (this.disposed) return
+    this.disposed = true
+    this.game.destroy(true)
+  }
+
+  /**
+   * Where each object it draws is now on screen, by its own identity: the
+   * camera's frame and zoom, asked of the camera rather than computed beside it.
+   */
+  private project(): void {
+    requireCapability(this.engine, 'x-anchors')
+    if (this.size.width === 0 || this.size.height === 0) return
+    const { zoom, scrollX, scrollY } = this.camera
+    const written = new Set<string>()
+    for (const shown of this.shown) {
+      const centre = {
+        x: shown.at.x * zoom - scrollX,
+        y: -shown.at.y * zoom - scrollY,
+      }
+      const radius = shown.radius * Math.abs(zoom)
+      const box = {
+        x: centre.x - radius,
+        y: centre.y - radius,
+        width: radius * 2,
+        height: radius * 2,
+      }
+      const visible =
+        box.x + box.width >= 0 &&
+        box.y + box.height >= 0 &&
+        box.x <= this.size.width &&
+        box.y <= this.size.height
+      const id = objectAnchor(shown.object.id)
+      written.add(id)
+      this.anchors.set(id, { box, visible })
+    }
+    for (const id of this.anchored)
+      if (!written.has(id)) this.anchors.set(id, undefined)
+    this.anchored = written
+    this.anchors.commit()
+  }
+}
+
+/** Phaser's own module, loaded now: it reads the DOM as it loads. */
+const loadPhaser = async (): Promise<PhaserNamespace> => {
+  const loaded = (await import('phaser')) as unknown as PhaserNamespace & {
+    default?: PhaserNamespace
+  }
+  return loaded.default ?? loaded
+}
+
+/**
+ * A Phaser renderer over a model. The game is made and booted here, so a caller
+ * mounts a renderer whose scene already exists rather than one that will.
+ */
+export async function phaserRenderer(given: {
+  shapes: Record<string, PhaserShape>
+  /** How tall the workspace is drawn, in metres. Default: 24, which holds the 10 m workspace. */
+  height?: number
+  /**
+   * Which of Phaser's renderers the host wants: `AUTO` (or `CANVAS`/`WEBGL`) on a
+   * page, `HEADLESS` where there are no pixels to draw into. Default: `AUTO`.
+   */
+  renderer?: 'AUTO' | 'CANVAS' | 'WEBGL' | 'HEADLESS'
+  /** The Phaser module, when the host already has one. Default: loaded here. */
+  phaser?: PhaserNamespace
+}): Promise<RendererAdapter> {
+  const Phaser = given.phaser ?? (await loadPhaser())
+  const height = given.height ?? 24
+  const kind = given.renderer ?? 'AUTO'
+  let booted: () => void = () => {}
+  const up = new Promise<void>((done) => {
+    booted = done
+  })
+  class Stage extends Phaser.Scene {
+    constructor() {
+      super({ key: STAGE })
+    }
+    create(): void {
+      this.cameras.main.setBackgroundColor('rgba(0,0,0,0)')
+      booted()
+    }
+  }
+  const game = new Phaser.Game({
+    type: Phaser[kind],
+    width: 1,
+    height: 1,
+    scene: [Stage],
+    banner: false,
+    audio: { noAudio: true },
+    // A headless host has no canvas to decode the texture manager's own
+    // placeholder images into, and asking it to try only produces a failed
+    // decode per image. A game with pixels keeps them.
+    ...(kind === 'HEADLESS' && {
+      defaultImage: null,
+      missingImage: null,
+      whiteImage: null,
+    }),
+  })
+  await Promise.race([
+    up,
+    new Promise<never>((_done, fail) =>
+      setTimeout(
+        () =>
+          fail(refuse('boot-timeout', 'Phaser did not boot a scene in time.')),
+        10_000,
+      ),
+    ),
+  ])
+  const scene: PhaserLib.Scene | undefined = game.scene.getScene(STAGE)
+  // Phaser types a scene as booted once the game is; a boot that failed reads as
+  // nothing.
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+  if (!scene)
+    throw refuse('boot-failed', 'Phaser booted without the scene it was given.')
+  return new PhaserRenderer({
+    shapes: given.shapes,
+    height,
+    game: {
+      canvas: game.canvas,
+      scale: {
+        resize: (width, pixels) => void game.scale.resize(width, pixels),
+      },
+      destroy: (removeCanvas) => {
+        // Phaser makes the texture manager's dynamic-texture stamp when it
+        // announces SYSTEM_READY, and a headless game boots its plugins in an
+        // order that misses that one event; its own teardown then dereferences
+        // nothing. Ask for what it expected: a game that has it is unaffected.
+        const textures = game.textures as unknown as { stamp?: unknown }
+        if (!textures.stamp)
+          game.events.emit(
+            Phaser.Core.Events.SYSTEM_READY,
+            game.scene.systemScene,
+            game.scene,
+          )
+        game.destroy(removeCanvas)
+      },
+    },
+    scene,
+    camera: scene.cameras.main,
+  })
+}
