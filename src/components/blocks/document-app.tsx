@@ -332,13 +332,12 @@ function AppPreview({
     () =>
       state &&
       declarations &&
+      shown &&
       shownHtml !== undefined && {
-        ...documentAppHost(
-          app,
-          app.getSnapshot()!,
-          state.state,
-          databases,
-        ),
+        // The revision the frame runs, not the head: a frame built from source
+        // keeps showing its last good build while the next one builds, and its
+        // state writes are fenced against the page that build read.
+        ...documentAppHost(app, shown.snapshot, state.state, databases),
         onError,
         dossier,
         onSelection: (selection: AppSelection) => {
@@ -352,6 +351,7 @@ function AppPreview({
       },
     [
       app,
+      shown,
       shownHtml,
       declarations,
       state,

@@ -7,9 +7,19 @@
 // @tanstack/react-query's MutationObserver retries a receipt that failed to
 // post. What the operations are is this app's: the agent asks the page to
 // check an App, because the compiler and the sandbox are in the page.
+//
+// Where they run, and whether the run was told what came of the work, are
+// kept apart from the work itself (UI-10, APP-05, APP-09): the executor an
+// operation needs and the host that is live (theorem-capability-registry
+// client_executor.rs declares the same requirement as `client.operation/app.check`
+// and `/app.control`), the delivery of a receipt under the identity the owner
+// answers a request by (theorem rustyred-thg-server client_operations.rs
+// `answer`: `client-operation-receipt:{requestRef}`), and the effect outcome.
+// `Shelf` is the localStorage-shaped store the face keeps its book on.
 import type { ThreadMessage } from '@assistant-ui/react'
 import { MutationObserver, QueryClient } from '@tanstack/react-query'
 import { useEffect } from 'react'
+import type { Shelf } from '@/lib/face/book'
 import { ObservableForm } from '@/lib/notebooks/forms'
 import type { ObservableNotebook } from '@/lib/notebooks/forms'
 import { appDocumentFor } from '@/lib/theorem/apps'
@@ -181,9 +191,6 @@ export async function readAppLibrary(
   }
 }
 
-/** What a send carries so the turn can check Apps. */
-export const appTurnOptions = () => ({ clientOperations: APP_OPERATIONS })
-
 /** One request the run made of the page's App operations, read off a message. */
 export interface AppRequest {
   readonly runId: string
@@ -258,7 +265,23 @@ export function appRequestsOfRun(
   return pendingAppRequests(runId, message.content)
 }
 
-type Outcome = 'applied' | 'rejected' | 'failed'
+/**
+ * What the owner records of a request. `interrupted` is the page's receipt for
+ * work whose outcome it cannot recover (`CLIENT_OUTCOME_UNKNOWN`): neither
+ * applied nor failed, and never read as success.
+ */
+export type Outcome = 'applied' | 'rejected' | 'interrupted' | 'failed'
+
+/**
+ * What a receipt for unrecovered work carries beside its reason: that the
+ * outcome is not known, and whether asking again is safe.
+ */
+export interface AppUnknownResult {
+  unknown: true
+  operation: string
+  repeat: RepeatDisposition
+  detail: string
+}
 
 /** What the page says back: the check's findings, or why there are none. */
 export interface AppAnswer {
@@ -266,6 +289,7 @@ export interface AppAnswer {
   readonly reason?: string
   readonly result?:
     | AppControlResult
+    | AppUnknownResult
     | (AppInspection & {
         /** The saved revision that was checked, when a published App was. */
         revision?: string
@@ -495,7 +519,286 @@ export interface AppReceipt extends AppAnswer {
   readonly revision: number
 }
 
-function postReceipt(request: AppRequest, receipt: AppReceipt) {
+// ---------------------------------------------------------------------------
+// Where the work runs, and whether the run was told what came of it.
+//
+// A run has to know which of three things it is hearing about. Availability:
+// is a live host there to run the operation. Effect: what the work came to,
+// which only the page can say. Delivery: whether the run has the receipt. A
+// closed page is an availability result, not an empty success and not a
+// server doing the same work; a receipt that has not been acknowledged is
+// sent again as it was, never made again; and work whose outcome the page
+// cannot recover is reported as unknown, never as applied.
+// ---------------------------------------------------------------------------
+
+/**
+ * The host an App operation runs in: a browser page a person has open. The
+ * name theorem-capability-registry's client_executor.rs declares.
+ */
+export const BROWSER_PAGE_HOST = 'browser_page'
+
+/**
+ * What each App operation needs live to run. The compiler and the sandbox are
+ * in the page, so neither has a server equivalent to fall back on. Mirrors the
+ * registry's `ClientExecutors` for `client.operation/app.check` and
+ * `client.operation/app.control`; there is no drift check across the two
+ * languages, so a change to one is a change to the other.
+ */
+export const APP_EXECUTORS: Readonly<Record<string, { readonly liveHost: string }>> = {
+  [APP_CHECK]: { liveHost: BROWSER_PAGE_HOST },
+  [APP_CONTROL]: { liveHost: BROWSER_PAGE_HOST },
+}
+
+/** The stable code of an operation that no live host can run now. */
+export const NO_LIVE_HOST = 'no_live_host'
+/** The `reason` of a receipt for work whose outcome the page could not recover. */
+export const CLIENT_OUTCOME_UNKNOWN = 'client_outcome_unknown'
+
+/** Where an operation can run now. */
+export type ClientExecution =
+  | { readonly state: 'host'; readonly host: string }
+  | {
+      readonly state: 'unavailable'
+      readonly code: typeof NO_LIVE_HOST
+      readonly requires: string
+      readonly detail: string
+    }
+
+/** Whether asking again is safe after an unknown outcome. */
+export type RepeatDisposition = 'safe' | 'read_state_first'
+
+/**
+ * Only an operation that reads is safe to ask again. Read off the declaration's
+ * effect, as the registry reads it off the descriptor.
+ */
+export const repeatOf = (operation: string): RepeatDisposition =>
+  APP_OPERATIONS.find(({ name }) => name === operation)?.effect === 'read'
+    ? 'safe'
+    : 'read_state_first'
+
+/**
+ * The hosts mounted now. A page mounts its host while it can run work and
+ * unmounts it when it closes, so what is declared to a turn is what can be
+ * done when the turn asks.
+ */
+export class ExecutorAvailability {
+  private readonly mounted = new Map<string, number>()
+  private readonly listeners = new Set<() => void>()
+
+  /** Mounts a host. The function it returns unmounts that mount, once. */
+  mount(host: string): () => void {
+    this.mounted.set(host, (this.mounted.get(host) ?? 0) + 1)
+    this.notify()
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      const left = (this.mounted.get(host) ?? 1) - 1
+      if (left > 0) this.mounted.set(host, left)
+      else this.mounted.delete(host)
+      this.notify()
+    }
+  }
+
+  isLive(host: string): boolean {
+    return this.mounted.has(host)
+  }
+
+  /**
+   * Where `operation` can run, or undefined for one this page declares no
+   * requirement for: its absence here is not availability.
+   */
+  execution(operation: string): ClientExecution | undefined {
+    if (!Object.hasOwn(APP_EXECUTORS, operation)) return undefined
+    const { liveHost } = APP_EXECUTORS[operation]!
+    return this.isLive(liveHost)
+      ? { state: 'host', host: liveHost }
+      : {
+          state: 'unavailable',
+          code: NO_LIVE_HOST,
+          requires: liveHost,
+          detail: `The operation runs only in a live ${liveHost}, and none is open; nothing ran.`,
+        }
+  }
+
+  /** Called when a host mounts or unmounts. Returns the way to stop. */
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener)
+    return () => {
+      this.listeners.delete(listener)
+    }
+  }
+
+  private notify() {
+    for (const listener of [...this.listeners]) listener()
+  }
+}
+
+/** How far a request's receipt got. */
+export type DeliveryPhase = 'started' | 'settled' | 'delivered'
+
+/**
+ * What is kept about one request across page lives. `deliveryId` is the
+ * identity the receipt is sent under every time: the owner's own token for it.
+ */
+export interface DeliveryRecord {
+  readonly deliveryId: string
+  readonly runId: string
+  readonly requestRef: string
+  readonly operation: string
+  readonly phase: DeliveryPhase
+  /** What is sent, or was: from `settled` until it is acknowledged. */
+  readonly receipt?: AppReceipt
+}
+
+/** The identity a request's receipt is delivered under, whichever page life sends it. */
+export const deliveryIdOf = (requestRef: string) =>
+  `client-operation-receipt:${requestRef}`
+
+const DELIVERIES_KEY = 'theorem-ui:app-operations:deliveries'
+/** The acknowledged records kept; one still owed to its run is never dropped. */
+export const DELIVERIES_KEPT = 200
+
+const isDeliveryRecord = (value: unknown): value is DeliveryRecord => {
+  const kept = record(value)
+  return (
+    typeof kept.deliveryId === 'string' &&
+    typeof kept.runId === 'string' &&
+    typeof kept.requestRef === 'string' &&
+    typeof kept.operation === 'string' &&
+    (kept.phase === 'started' ||
+      kept.phase === 'delivered' ||
+      (kept.phase === 'settled' && Object.keys(record(kept.receipt)).length > 0))
+  )
+}
+
+/**
+ * The requests this page has begun and what became of each: written before the
+ * work begins, before its receipt is sent and when it is acknowledged, so a
+ * page that closes at any point leaves the next life knowing where it was.
+ * Without a shelf, or when the shelf refuses a write, it holds them for this
+ * page life only (`durable` says which).
+ */
+export class DeliveryLedger {
+  private records: Record<string, DeliveryRecord>
+  durable: boolean
+
+  constructor(private readonly shelf: Shelf | undefined) {
+    this.durable = shelf !== undefined
+    this.records = this.read()
+  }
+
+  get(requestRef: string): DeliveryRecord | undefined {
+    return Object.hasOwn(this.records, requestRef) ? this.records[requestRef] : undefined
+  }
+
+  /** The work is about to start; if the page closes now, its outcome is not known. */
+  begin(request: AppRequest) {
+    this.put({
+      deliveryId: deliveryIdOf(request.requestRef),
+      runId: request.runId,
+      requestRef: request.requestRef,
+      operation: request.operation,
+      phase: 'started',
+    })
+  }
+
+  /** The work has an outcome, and this is the receipt for it, sent as it is every time. */
+  settle(requestRef: string, receipt: AppReceipt) {
+    const kept = this.get(requestRef)
+    if (kept) this.put({ ...kept, phase: 'settled', receipt })
+  }
+
+  /**
+   * The run acknowledged the receipt: nothing is owed and nothing needs
+   * reconciling. What it said is kept without its result, so the outcome is
+   * still the one that was sent and is never read as a success it was not.
+   */
+  deliver(requestRef: string) {
+    const kept = this.get(requestRef)
+    if (!kept) return
+    const { receipt } = kept
+    this.put({
+      ...kept,
+      phase: 'delivered',
+      ...(receipt && {
+        receipt: {
+          outcome: receipt.outcome,
+          ...(receipt.reason !== undefined && { reason: receipt.reason }),
+          revision: receipt.revision,
+        },
+      }),
+    })
+  }
+
+  /** The receipts finished and not yet acknowledged. */
+  owed(): Array<DeliveryRecord> {
+    return Object.values(this.records).filter(({ phase }) => phase === 'settled')
+  }
+
+  private put(kept: DeliveryRecord) {
+    const next = { ...this.records, [kept.requestRef]: kept }
+    const spare = Object.values(next).filter(({ phase }) => phase === 'delivered')
+    for (const old of spare.slice(0, Math.max(0, spare.length - DELIVERIES_KEPT)))
+      delete next[old.requestRef]
+    this.records = next
+    try {
+      this.shelf?.setItem(DELIVERIES_KEY, JSON.stringify(next))
+    } catch {
+      // A blocked or full store: the ledger holds for this page life only.
+      this.durable = false
+    }
+  }
+
+  private read(): Record<string, DeliveryRecord> {
+    try {
+      const parsed: unknown = JSON.parse(this.shelf?.getItem(DELIVERIES_KEY) ?? '{}')
+      return Object.fromEntries(
+        Object.entries(record(parsed)).filter(([, kept]) => isDeliveryRecord(kept)),
+      ) as Record<string, DeliveryRecord>
+    } catch {
+      return {}
+    }
+  }
+}
+
+/**
+ * One request in the three terms a run needs apart. `executor`: whether a live
+ * host stands behind its operation. `effect`: what the work came to, which is
+ * `unknown` when it started and its outcome was not recovered. `delivery`:
+ * whether the run has the receipt.
+ */
+export interface DeliveryStatus {
+  readonly executor: 'live' | 'closed'
+  readonly effect:
+    | { readonly state: 'unstarted' }
+    | { readonly state: 'started' }
+    | { readonly state: 'settled'; readonly outcome: Outcome }
+    | { readonly state: 'unknown'; readonly repeat: RepeatDisposition }
+  readonly delivery: 'none' | 'pending' | 'acknowledged'
+}
+
+/** What a request's receipt says when the outcome of its work was lost with the page. */
+function unknownReceipt(request: AppRequest): AppReceipt {
+  return {
+    outcome: 'interrupted',
+    reason: CLIENT_OUTCOME_UNKNOWN,
+    result: {
+      unknown: true,
+      operation: request.operation,
+      repeat: repeatOf(request.operation),
+      detail:
+        'The page closed after it started this request and before it recorded what came of it. The work may or may not have happened.',
+    },
+    revision: request.expectedRevision,
+  }
+}
+
+function postReceipt(
+  request: AppRequest,
+  receipt: AppReceipt,
+  deliveryId: string,
+) {
   return mutate((headers) =>
     theorem().chat.runs.command({
       runId: request.runId,
@@ -503,6 +806,8 @@ function postReceipt(request: AppRequest, receipt: AppReceipt) {
       requestRef: request.requestRef,
       receipt: { ...receipt },
       ...headers,
+      // One key for every sending of this receipt, from whichever page life.
+      'Idempotency-Key': deliveryId,
     }),
   )
 }
@@ -512,41 +817,234 @@ const receiptDelay = (failures: number) => Math.min(500 * 2 ** failures, 8_000)
 const receipts = new QueryClient()
 // Mounted for the page's life: only a mounted client resumes what it paused offline.
 receipts.mount()
-const served = new Set<string>()
-let queue: Promise<void> = Promise.resolve()
+
+/** How a receipt is sent: the request, the receipt, and the identity it is sent under. */
+export type ReceiptPost = (
+  request: AppRequest,
+  receipt: AppReceipt,
+  deliveryId: string,
+) => Promise<unknown>
+
+/** What a serving uses in place of the page's own, as a test or another host does. */
+export interface AppServing {
+  readonly host?: AppOperationHost
+  readonly post?: ReceiptPost
+  readonly retryDelay?: (failures: number) => number
+}
+
+export interface AppOperationScopeOptions {
+  /** Where requests are kept between page lives; without one, for this life only. */
+  readonly shelf?: Shelf
+  /** Mount the page's executor now. Default: when there is a page. */
+  readonly mounted?: boolean
+  readonly availability?: ExecutorAvailability
+}
 
 /**
- * Answers each request once, whichever conversation reports it, one at a
- * time: the checker is one worker and a run is one frame. A receipt that
- * fails to post is sent again; the check is not made again.
+ * One page life's App operations: its executor, its queue and the requests it
+ * has begun. A page that closes and opens again, or a new page over the same
+ * shelf, is the next life and finds the earlier one's requests in the ledger.
  */
-export function serveAppRequests(
-  requests: ReadonlyArray<AppRequest>,
-  post: (
-    request: AppRequest,
-    receipt: AppReceipt,
-  ) => Promise<unknown> = postReceipt,
-  host: AppOperationHost = pageHost,
-  retryDelay: (failures: number) => number = receiptDelay,
-): Promise<void> {
-  for (const request of requests) {
-    if (served.has(request.requestRef)) continue
-    served.add(request.requestRef)
-    queue = queue.then(async () => {
-      const answer = await answerAppRequest(request, host)
-      await new MutationObserver(receipts, {
-        mutationFn: (receipt: AppReceipt) => post(request, receipt),
-        retry: (failures, error) =>
-          failures < RECEIPT_RETRIES && !hasStatus(error, 400, 404, 409, 422),
-        retryDelay,
-      })
-        .mutate({ ...answer, revision: request.expectedRevision })
+export class AppOperationScope {
+  readonly availability: ExecutorAvailability
+  readonly ledger: DeliveryLedger
+  private readonly attempted = new Set<string>()
+  private readonly running = new Set<string>()
+  private queue: Promise<void> = Promise.resolve()
+  private life = 0
+  private unmount: (() => void) | undefined
+
+  constructor({
+    shelf,
+    mounted = typeof window !== 'undefined',
+    availability = new ExecutorAvailability(),
+  }: AppOperationScopeOptions = {}) {
+    this.availability = availability
+    this.ledger = new DeliveryLedger(shelf)
+    if (mounted) this.mount()
+  }
+
+  /** The page is open and can run work. */
+  mount() {
+    this.unmount ??= this.availability.mount(BROWSER_PAGE_HOST)
+  }
+
+  /**
+   * The page is closing. Nothing more is declared, started or retried; work in
+   * flight is left as the ledger holds it, which is `started` and so unknown to
+   * the next life; and a task of this life that outlasts it changes nothing.
+   */
+  close() {
+    this.life += 1
+    this.attempted.clear()
+    this.running.clear()
+    this.queue = Promise.resolve()
+    this.unmount?.()
+    this.unmount = undefined
+  }
+
+  /** The operations among `operations` that a live host stands behind now. */
+  advertised<T extends { readonly name: string }>(operations: readonly T[]): Array<T> {
+    return operations.filter(
+      ({ name }) => this.availability.execution(name)?.state === 'host',
+    )
+  }
+
+  /**
+   * Answers each request once, one at a time: the checker is one worker and a
+   * run is one frame. A request whose host is closed is left for the next
+   * serving. One this ledger has begun is not run again: its receipt is sent
+   * as it was, or, when the page closed before the outcome was recorded,
+   * reported as unknown. Whatever is sent is sent under the request's delivery
+   * identity until the run acknowledges it.
+   */
+  serve(requests: ReadonlyArray<AppRequest>, using: AppServing = {}): Promise<void> {
+    const life = this.life
+    for (const request of requests) {
+      if (
+        this.attempted.has(request.requestRef) ||
+        this.availability.execution(request.operation)?.state === 'unavailable'
+      )
+        continue
+      this.attempted.add(request.requestRef)
+      this.queue = this.queue
+        .then(() => this.answer(request, life, using))
         .catch((error: unknown) => {
           console.warn('The App check could not answer its run', error)
         })
-    })
+    }
+    return this.queue
   }
-  return queue
+
+  /** One request's executor, effect and delivery, apart. */
+  status(request: Pick<AppRequest, 'requestRef' | 'operation'>): DeliveryStatus {
+    const kept = this.ledger.get(request.requestRef)
+    const executor =
+      this.availability.execution(request.operation)?.state === 'host' ? 'live' : 'closed'
+    if (!kept) return { executor, effect: { state: 'unstarted' }, delivery: 'none' }
+    const delivery = kept.phase === 'delivered' ? 'acknowledged' : kept.phase === 'settled' ? 'pending' : 'none'
+    const repeat = repeatOf(kept.operation)
+    if (kept.phase === 'started')
+      return {
+        executor,
+        effect: this.running.has(kept.requestRef)
+          ? { state: 'started' }
+          : { state: 'unknown', repeat },
+        delivery,
+      }
+    // A record with no receipt to read says nothing of the outcome: unknown, never applied.
+    return {
+      executor,
+      effect:
+        kept.receipt && kept.receipt.reason !== CLIENT_OUTCOME_UNKNOWN
+          ? { state: 'settled', outcome: kept.receipt.outcome }
+          : { state: 'unknown', repeat },
+      delivery,
+    }
+  }
+
+  private async answer(
+    request: AppRequest,
+    life: number,
+    using: AppServing,
+  ): Promise<void> {
+    const { requestRef } = request
+    const kept = this.ledger.get(requestRef)
+    if (kept?.phase === 'delivered') return
+    if (!kept) {
+      // The intent is kept before the work, so a page that closes during it
+      // leaves a request the next life knows it began.
+      this.ledger.begin(request)
+      this.running.add(requestRef)
+      let answer: AppAnswer
+      try {
+        answer = await answerAppRequest(request, using.host ?? pageHost)
+      } catch (error) {
+        answer = { outcome: 'failed', reason: failure(error) }
+      }
+      if (this.life !== life) return
+      this.running.delete(requestRef)
+      this.ledger.settle(requestRef, { ...answer, revision: request.expectedRevision })
+    } else if (kept.phase === 'started') {
+      // Begun in an earlier life and never recorded: it may have happened.
+      this.ledger.settle(requestRef, unknownReceipt(request))
+    }
+    await this.deliver(request, life, using)
+  }
+
+  private async deliver(
+    request: AppRequest,
+    life: number,
+    using: AppServing,
+  ): Promise<void> {
+    const kept = this.ledger.get(request.requestRef)
+    if (kept?.phase !== 'settled' || !kept.receipt) return
+    const post = using.post ?? postReceipt
+    await new MutationObserver(receipts, {
+      mutationFn: (receipt: AppReceipt) => post(request, receipt, kept.deliveryId),
+      retry: (failures, error) =>
+        this.life === life &&
+        failures < RECEIPT_RETRIES &&
+        !hasStatus(error, 400, 404, 409, 422),
+      retryDelay: using.retryDelay ?? receiptDelay,
+    })
+      .mutate(kept.receipt)
+      .then(() => {
+        if (this.life === life) this.ledger.deliver(request.requestRef)
+      })
+      .catch((error: unknown) => {
+        console.warn('The App check could not answer its run', error)
+        // Still owed unless the run refused it for good: the next time the run
+        // reports the request pending, the same receipt is sent again.
+        if (this.life === life && !hasStatus(error, 400, 404, 409, 422))
+          this.attempted.delete(request.requestRef)
+      })
+  }
+}
+
+const pageShelf = (): Shelf | undefined => {
+  try {
+    return typeof localStorage === 'undefined' ? undefined : localStorage
+  } catch {
+    return undefined
+  }
+}
+
+/** The page's one scope: its executor mounted while the page is open, its requests kept on the page's shelf. */
+export const pageScope = new AppOperationScope({ shelf: pageShelf() })
+
+if (typeof window !== 'undefined') {
+  // A page that is going away is no executor; one restored from the
+  // back-forward cache is one again.
+  window.addEventListener('pagehide', () => {
+    pageScope.close()
+  })
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted) pageScope.mount()
+  })
+}
+
+/**
+ * What a send carries so the turn can check Apps: the operations a live host
+ * stands behind. With the page closed there are none, and a turn is not told
+ * it can ask.
+ */
+export const appTurnOptions = (scope: AppOperationScope = pageScope) => ({
+  clientOperations: scope.advertised(APP_OPERATIONS),
+})
+
+/**
+ * Answers each request once, whichever conversation reports it, one at a
+ * time. A receipt that fails to post is sent again, under the same identity;
+ * the check is not made again.
+ */
+export function serveAppRequests(
+  requests: ReadonlyArray<AppRequest>,
+  post: ReceiptPost = postReceipt,
+  host: AppOperationHost = pageHost,
+  retryDelay: (failures: number) => number = receiptDelay,
+): Promise<void> {
+  return pageScope.serve(requests, { post, host, retryDelay })
 }
 
 /** The part of an assistant-ui thread runtime requests are read from. */
@@ -566,7 +1064,12 @@ export function useSpecialistAppRequests(
   message: ThreadMessage | undefined,
 ) {
   useEffect(() => {
-    void serveAppRequests(appRequestsOfRun(runId, message))
+    const serve = () => {
+      void serveAppRequests(appRequestsOfRun(runId, message))
+    }
+    serve()
+    // The host coming back is the resume: what it left pending is served again.
+    return pageScope.availability.subscribe(serve)
   }, [runId, message])
 }
 
@@ -578,6 +1081,11 @@ export function useAppRequests(runtime: ThreadSource) {
       void serveAppRequests(appRequestsOf(messages, isRunning))
     }
     serve()
-    return runtime.thread.subscribe(serve)
+    const stopThread = runtime.thread.subscribe(serve)
+    const stopHost = pageScope.availability.subscribe(serve)
+    return () => {
+      stopThread()
+      stopHost()
+    }
   }, [runtime])
 }

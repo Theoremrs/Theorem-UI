@@ -17,6 +17,7 @@ import runtimeDigest from './artifact-runtime/digest.ts?raw'
 import runtimeEvaluation from './artifact-runtime/evaluation.ts?raw'
 import runtimeIndex from './artifact-runtime/index.ts?raw'
 import runtimeOperations from './artifact-runtime/operations.ts?raw'
+import runtimePerception from './artifact-runtime/perception.ts?raw'
 import runtimeSession from './artifact-runtime/session.ts?raw'
 import runtimeTypes from './artifact-runtime/types.ts?raw'
 import runtimeValues from './artifact-runtime/values.ts?raw'
@@ -67,6 +68,7 @@ export const librarySources: Record<string, Record<string, string>> = {
     'evaluation.ts': runtimeEvaluation,
     'index.ts': runtimeIndex,
     'operations.ts': runtimeOperations,
+    'perception.ts': runtimePerception,
     'session.ts': runtimeSession,
     'types.ts': runtimeTypes,
     'values.ts': runtimeValues,

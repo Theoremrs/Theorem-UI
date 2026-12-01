@@ -2,7 +2,6 @@
 // reference, app-references.ts, with the App's own account of where the person
 // is) and which messages of the page's conversation are its questions and
 // their replies. The conversation is assistant-ui's thread; this reads it.
-import type { TheoremContextReference } from '@theoremharness/sdk'
 import type {
   DossierContext,
   DossierMessage,
@@ -25,6 +24,7 @@ import type {
   SubjectRef,
 } from '../blocks/artifact-runtime'
 import { appContextReference } from './app-references'
+import type { AppContextReference } from './app-references'
 import type { AppSnapshot } from './apps'
 import { CONTEXT_REFERENCES_METADATA } from './message-history'
 
@@ -179,7 +179,7 @@ export function dossierReference(
   snapshot: AppSnapshot,
   context: DossierContext,
   binding?: ContextBinding,
-): TheoremContextReference {
+): AppContextReference {
   const entity = selectedOf(context)
   const selection = entity && { text: '', ...entity }
   const reference = appContextReference(
