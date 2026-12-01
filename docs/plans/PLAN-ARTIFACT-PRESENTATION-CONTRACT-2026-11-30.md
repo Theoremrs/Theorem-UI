@@ -540,6 +540,16 @@ this work:
     files. Core-dir failures reduced vs base (6 → 5). Remaining display pollution
     source is other owners' test files (e.g. notebook-observation) — follow-up.
     CRITICAL PATH: WP5 browser receipts; backend Rust re-test pending disk.
+25. Travis freed disk (411Gi avail, 54%) — no reclaim needed. Re-ran backend
+    tests on current Theorem HEAD (e5f09a69c2): cargo test -p agent
+    conversation_app::tests + artifact_capabilities::tests → 20 pass / 0 fail
+    (clean compile, pre-existing warnings). WP7 evidence verified independently.
+    Reviewed WP5 screenshots: presentation-focused-wide.png PROVES the immersive
+    result (full-bleed loss landscape, floating dock, semantic annotations,
+    zig-zag, Show conversation + … menu, no card/title/status). Defects sent back
+    to WP5: narrow (430px) focused shot BLANK (AP-12); light shot leaks raw
+    unicode escapes (\u00bd etc.) + captures inline+sheet not focused light.
+    WP5 fixing before final receipts.
 19. WP4 COMPLETE (9 commits 8e46f03f..32584594, eight of them WP4's): notebooks
     on the host boundary.
     - 8e46f03f the runtime record carries the revision its view attached (the
