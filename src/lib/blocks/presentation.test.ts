@@ -42,6 +42,10 @@ function frameEnd() {
 /** Lets the port deliver what was sent. */
 const deliver = () => new Promise((resolve) => setTimeout(resolve, 10))
 
+/** Lets the page's next animation frame run: a throttled re-measure lands there. */
+const nextFrame = () =>
+  new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)))
+
 /** An element of the page, with the size this test says the browser gave it. */
 function sized(tag: string, size: { width?: number; height?: number }) {
   const element = document.createElement(tag)
@@ -200,6 +204,136 @@ test('the host’s own overlays are given to a frame from its top left (D3, D5)'
     boxes.set(menu, new DOMRect(0, 0, 0, 0))
     expect(hostExclusions(frame)).toBeUndefined()
   } finally {
+    rect.mockRestore()
+    scroller.remove()
+  }
+})
+
+test('a frame is told only about its own overlays, not another runtime’s (AP-08)', () => {
+  // Two Apps run in the page at once. Each marks its own actions menu as an
+  // overlay; a hidden runtime keeps its last transform, so its menu is still
+  // where it was when it was taken off screen. Frame A must not be told to
+  // keep clear of B's menu, which is nowhere near it — but the composer and
+  // the host's own control belong to no runtime and stand over every frame.
+  const mine = document.createElement('div')
+  mine.dataset.slot = 'artifact-runtime'
+  mine.dataset.visible = 'true'
+  const frame = document.createElement('div')
+  const menu = document.createElement('div')
+  menu.dataset.runtimeExclusion = ''
+  mine.append(frame, menu)
+  const other = document.createElement('div')
+  other.dataset.slot = 'artifact-runtime'
+  other.dataset.visible = 'false'
+  other.inert = true
+  const stale = document.createElement('div')
+  stale.dataset.runtimeExclusion = ''
+  other.append(stale)
+  const composer = document.createElement('div')
+  composer.dataset.runtimeExclusion = ''
+  const chrome = document.createElement('div')
+  chrome.dataset.runtimeExclusion = ''
+  document.body.append(mine, other, composer, chrome)
+  const boxes = new Map<Element, DOMRect>([
+    [frame, new DOMRect(0, 0, 800, 500)],
+    [menu, new DOMRect(300, 200, 32, 32)],
+    [stale, new DOMRect(950, 8, 32, 32)],
+    [composer, new DOMRect(0, 460, 800, 120)],
+    [chrome, new DOMRect(8, 8, 120, 36)],
+  ])
+  const rect = spyOn(
+    HTMLElement.prototype,
+    'getBoundingClientRect',
+  ).mockImplementation(function (this: HTMLElement) {
+    return boxes.get(this) ?? new DOMRect(0, 0, 0, 0)
+  })
+  try {
+    expect(hostExclusions(frame)).toEqual([
+      { x: 300, y: 200, width: 32, height: 32 },
+      { x: 0, y: 460, width: 800, height: 120 },
+      { x: 8, y: 8, width: 120, height: 36 },
+    ])
+  } finally {
+    rect.mockRestore()
+    mine.remove()
+    other.remove()
+    composer.remove()
+    chrome.remove()
+  }
+})
+
+test('an overlay the page has hidden or made inert is not one to keep clear of', () => {
+  const frame = document.createElement('div')
+  const shown = document.createElement('div')
+  shown.dataset.runtimeExclusion = ''
+  const behind = document.createElement('div')
+  behind.inert = true
+  const hidden = document.createElement('div')
+  hidden.dataset.runtimeExclusion = ''
+  behind.append(hidden)
+  document.body.append(frame, shown, behind)
+  const boxes = new Map<Element, DOMRect>([
+    [frame, new DOMRect(0, 0, 800, 500)],
+    [shown, new DOMRect(300, 200, 32, 32)],
+    [hidden, new DOMRect(8, 8, 32, 32)],
+  ])
+  const rect = spyOn(
+    HTMLElement.prototype,
+    'getBoundingClientRect',
+  ).mockImplementation(function (this: HTMLElement) {
+    return boxes.get(this) ?? new DOMRect(0, 0, 0, 0)
+  })
+  try {
+    expect(hostExclusions(frame)).toEqual([
+      { x: 300, y: 200, width: 32, height: 32 },
+    ])
+  } finally {
+    rect.mockRestore()
+    frame.remove()
+    shown.remove()
+    behind.remove()
+  }
+})
+
+test('a scroll moves the page’s overlays over the frame, so the frame is told again', async () => {
+  // The composer sits in the transcript's scroll flow: scrolling moves it over
+  // the frame without resizing either, and the frame must not keep sizing its
+  // picture to where the composer was.
+  const { sent, connection } = frameEnd()
+  const scroller = document.createElement('div')
+  const frame = document.createElement('div')
+  const composer = document.createElement('div')
+  composer.dataset.runtimeExclusion = ''
+  scroller.append(frame, composer)
+  document.body.append(scroller)
+  const boxes = new Map<Element, DOMRect>([
+    [frame, new DOMRect(0, 0, 800, 500)],
+    [composer, new DOMRect(0, 400, 800, 120)],
+  ])
+  const rect = spyOn(
+    HTMLElement.prototype,
+    'getBoundingClientRect',
+  ).mockImplementation(function (this: HTMLElement) {
+    return boxes.get(this) ?? new DOMRect(0, 0, 0, 0)
+  })
+  const presenting = followPresentation(connection, frame, () => 'inline', {
+    exclusions: () => hostExclusions(frame),
+  })
+  try {
+    await deliver()
+    expect(sent.at(-1)?.exclusions).toEqual([
+      { x: 0, y: 400, width: 800, height: 120 },
+    ])
+    // The transcript scrolls by 200px: the composer now stands 200px higher.
+    boxes.set(composer, new DOMRect(0, 200, 800, 120))
+    window.dispatchEvent(new Event('scroll'))
+    await nextFrame()
+    await deliver()
+    expect(sent.at(-1)?.exclusions).toEqual([
+      { x: 0, y: 200, width: 800, height: 120 },
+    ])
+  } finally {
+    presenting.stop()
     rect.mockRestore()
     scroller.remove()
   }

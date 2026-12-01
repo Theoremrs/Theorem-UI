@@ -28,6 +28,13 @@ export const PRESENTATION_VISIBLE = 'data-visible'
  */
 export const PRESENTATION_EXCLUSION = 'data-runtime-exclusion'
 
+/**
+ * The element the host shows a runtime in (artifact-runtime-host). An overlay
+ * inside one is that runtime's frame's to keep clear of; a frame is told about
+ * its own and the page's, never another runtime's.
+ */
+export const RUNTIME_ELEMENT = '[data-slot="artifact-runtime"]'
+
 // The height an inline frame may fill: a page laid out by its viewport (100vh)
 // has none of its own, so it gets most of the window, within what reads as one
 // figure in a reply. The bounds are written once, here, for both the page's own
@@ -115,12 +122,22 @@ export function hostExclusions(
   element: HTMLElement,
 ): Array<PresentationExclusion> | undefined {
   const origin = element.getBoundingClientRect()
+  const own = element.closest(RUNTIME_ELEMENT)
   const exclusions: Array<PresentationExclusion> = []
   for (const overlay of document.querySelectorAll<HTMLElement>(
     `[${PRESENTATION_EXCLUSION}]`,
   )) {
     // A mark inside the frame's own container is the frame's, not an overlay.
     if (overlay === element || overlay.contains(element)) continue
+    // Another runtime's overlay stands over that runtime's frame, not this
+    // one's: a hidden runtime keeps its last transform, so its menu would
+    // otherwise be reported at a place it no longer occupies. The host's own
+    // chrome — the composer, the focused workspace's control — belongs to no
+    // runtime and is every frame's to keep clear of.
+    const owner = overlay.closest(RUNTIME_ELEMENT)
+    if (owner && owner !== own) continue
+    // A hidden or inert overlay is not in the way.
+    if (overlay.closest('[inert], [hidden]')) continue
     const rect = overlay.getBoundingClientRect()
     if (!rect.width || !rect.height) continue
     exclusions.push({
@@ -147,6 +164,18 @@ export function followPresentation(
   let sent = ''
   let send = () => {}
   let active = true
+  /** The scroll frame already waiting, if one is. */
+  let waiting = 0
+  // A scroll moves the frame and the page's overlays over each other without
+  // resizing either, so the room a frame keeps clear changes with nothing
+  // observed. Re-measure once per frame, not once per scroll event.
+  const scrolled = () => {
+    if (waiting) return
+    waiting = requestAnimationFrame(() => {
+      waiting = 0
+      send()
+    })
+  }
   const observer = new ResizeObserver(() => send())
   // The host takes a runtime off screen by marking the element it shows it in;
   // that is a change to tell the frame about, though nothing was resized.
@@ -181,6 +210,7 @@ export function followPresentation(
         attributeFilter: ['data-visible'],
       })
       window.addEventListener('resize', send)
+      window.addEventListener('scroll', scrolled, true)
     },
     () => {},
   )
@@ -190,7 +220,9 @@ export function followPresentation(
       active = false
       observer.disconnect()
       marking?.disconnect()
+      if (waiting) cancelAnimationFrame(waiting)
       window.removeEventListener('resize', send)
+      window.removeEventListener('scroll', scrolled, true)
     },
   }
 }
