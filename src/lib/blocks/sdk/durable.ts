@@ -26,11 +26,11 @@ import type {
   ObservationRef,
   RunRef,
 } from '@theorem/runtime'
-import type { AnyDefinition, DefinitionRef } from './types'
+import type { AnyDefinition, DefinitionRef, ExtractedDefinition } from './types'
 import type { StoredState } from './codec'
 import { readState, writeState } from './codec'
 import { Construction } from './construction'
-import type { RestoredObject } from './construction'
+import type { DurableTombstone, RestoredObject } from './construction'
 import { refusalReason, refuse } from './refusal'
 import type { Reason } from './refusal'
 
@@ -118,6 +118,20 @@ export interface ConstructionSnapshot {
     revision: IntegerText
     state: StoredState
   }>
+  /**
+   * The identities the scene has taken out (TR-04). Written so a reopened scene
+   * still refuses to reuse one, and so a reference to a deleted object is
+   * answered as deleted rather than as never having been there. Left out when
+   * the scene has none, so a scene that never deleted anything writes what it
+   * always did.
+   */
+  tombstones?: Array<DurableTombstone>
+  /**
+   * The definitions an extract act saved, as declared: a reopened scene derives
+   * them from this and the member definitions it is given, never from a second
+   * copy of their code.
+   */
+  definitions?: Array<ExtractedDefinition>
 }
 
 /**
@@ -129,11 +143,15 @@ export function snapshotOf(
   construction: Construction,
   artifact: string,
 ): ConstructionSnapshot {
+  const tombstones = construction.tombstones()
+  const definitions = construction.extracted()
   return {
     schema: CONSTRUCTION_SCHEMA,
     artifact,
     revision: construction.revision,
     objects: construction.durableObjects(),
+    ...(tombstones.length > 0 && { tombstones }),
+    ...(definitions.length > 0 && { definitions }),
   }
 }
 
@@ -438,7 +456,12 @@ export async function reopenConstruction(given: {
   const construction = new Construction({
     definitions: given.definitions,
     source: given.source,
+    revision: snapshot.revision,
     restore,
+    // What the scene had taken out and saved stays taken out and saved: a
+    // reopened scene does not hand an identity to a new object.
+    ...(snapshot.tombstones && { retired: snapshot.tombstones }),
+    ...(snapshot.definitions && { declare: snapshot.definitions }),
   })
   given.register?.(construction)
   return {

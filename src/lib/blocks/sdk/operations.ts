@@ -14,7 +14,76 @@ import type {
   ResultRef,
 } from '@theorem/runtime'
 import type { Reason } from './refusal'
-import type { Effect, ObjectRef } from './types'
+import type {
+  DefinitionRef,
+  DependencyClosure,
+  Effect,
+  ExtractedDefinition,
+  ObjectRef,
+  PhysicalConstraint,
+  PortDescriptor,
+  Relationship,
+  SignalConnection,
+  VisualContainment,
+} from './types'
+
+/**
+ * The target an act on the construction itself names, rather than on one
+ * definition's instances (`construction.create` and its siblings). A descriptor
+ * that names it is an artifact-level act: it is discovered beside the
+ * definitions' own operations, and the object it names need not declare it.
+ */
+export const CONSTRUCTION_TARGET = 'theorem.construction'
+
+/**
+ * Which identity checks an act's request must pass, decided by what the act
+ * does rather than by its name.
+ */
+export type OperationScope =
+  /** The target is one object that is here (the default): `mass.move`, a delete, an extract. */
+  | 'object'
+  /** The target is an identity that is not here yet: `construction.create`, `construction.duplicate`. */
+  | 'new-object'
+
+/** What an operation's scope is, when it declares none: one object that is here. */
+export const OBJECT_SCOPE: OperationScope = 'object'
+
+/** A definition as a scene-level act reads it: the parts of it that are written in JSON. */
+export interface DefinitionSummary {
+  id: string
+  version: string
+  operations: ReadonlyArray<string>
+  ports: ReadonlyArray<PortDescriptor>
+  dependencies: DependencyClosure
+  /** The state schema it writes, and whose codec writes it. */
+  state: { schema: string; codec: { name: string; version: string } }
+}
+
+/**
+ * The scene an act is about, as an act that reads it (`reads: 'scene'`) is
+ * given it: identities, the three relationship graphs, and what each definition
+ * in use declares, all as JSON. A read-only snapshot, taken when the call is
+ * validated, so an act that depends on the scene records exactly what it read
+ * — and a second call at a changed scene is a different call, not a reused
+ * result. It is never a way to change anything: only `Construction` applies.
+ */
+export interface SceneView {
+  /** The construction revision it was taken at. */
+  revision: IntegerText
+  objects: ReadonlyArray<{
+    object: ObjectRef
+    slot: string
+    revision: IntegerText
+    /** Its state, decoded: the shape its own definition reads. */
+    state: unknown
+  }>
+  definitions: ReadonlyArray<DefinitionSummary>
+  containment: ReadonlyArray<VisualContainment>
+  constraints: ReadonlyArray<PhysicalConstraint>
+  connections: ReadonlyArray<SignalConnection>
+  /** Definitions already saved by an extract act, by identity. */
+  declared: ReadonlyArray<DefinitionRef>
+}
 
 /**
  * What a call acts on: exactly the object the request named, at the state it was
@@ -25,11 +94,18 @@ import type { Effect, ObjectRef } from './types'
  */
 export interface SemanticCall<TArgs = unknown> {
   target: ObjectRef
-  /** The target's state when the call was validated; the operation reads it, and only the SDK applies a change. */
+  /**
+   * The state the act works from: the target's own state for an object-scope
+   * act; for a new identity, the state it is created with (`construction.create`
+   * is given the definition's initial state for its arguments) or the state it
+   * is copied from (`construction.duplicate`).
+   */
   state: unknown
   /** The revision the caller expects the target to be at, for a conditional update. */
   expectedRevision?: IntegerText
   args: TArgs
+  /** The scene, for an act that declares `reads: 'scene'`. */
+  scene?: SceneView
 }
 
 /**
@@ -38,10 +114,54 @@ export interface SemanticCall<TArgs = unknown> {
  * has no way to set a state itself and an agent has no path around validation.
  */
 export interface Change {
-  /** The target's next state, in its definition's own shape. */
+  /**
+   * The target's next state, in its definition's own shape. For a `new-object`
+   * act it is the state the new object is created with.
+   */
   state?: unknown
+  /** What the act does to the scene itself: relationships, tombstones, saved definitions. */
+  scene?: SceneEdit
   /** An extension a domain defines, carried unread. */
   'x-change'?: unknown
+}
+
+/** A relationship an act did not carry over, said out loud instead of dropped. */
+export interface DeclaredDependency {
+  relationship: Relationship
+  /** A code a caller branches on. */
+  code: string
+  /** The sentence a person reads. */
+  reason: string
+}
+
+/**
+ * A scene-level edit as an operation asks for it. The object an act creates is
+ * named by its request's target and its state by `Change.state`, so there is one
+ * way to say "this identity, with this state" for every act.
+ */
+export interface SceneEdit {
+  /** Relationships the act adds, between what it added and what is already here. */
+  relates?: ReadonlyArray<Relationship>
+  /** Objects it takes out. Each leaves a tombstone; none is silently rebound. */
+  retires?: ReadonlyArray<ObjectRef>
+  /** Definitions it saves (a sub-construction, as its declaration). */
+  defines?: ReadonlyArray<ExtractedDefinition>
+  /** Relationships it did not carry, declared rather than dropped in silence. */
+  declares?: ReadonlyArray<DeclaredDependency>
+}
+
+/** What an accepted scene-level act did, as the receipt records it. */
+export interface AppliedScene {
+  added: ReadonlyArray<ObjectRef>
+  retired: ReadonlyArray<ObjectRef>
+  /** Relationships it added. */
+  related: ReadonlyArray<Relationship>
+  /** Relationships it took away, because they named something it retired. */
+  removed: ReadonlyArray<Relationship>
+  /** Relationships it declared instead of carrying. */
+  declared: ReadonlyArray<DeclaredDependency>
+  /** Definitions it saved. */
+  defined: ReadonlyArray<DefinitionRef>
 }
 
 /**
@@ -63,8 +183,15 @@ export interface SemanticOperation<
 > extends Operation<SemanticCall<TArgs>, TOutput> {
   /** What it changes, and therefore how it is persisted, undone and sampled. */
   effect: Effect
-  /** The definition id whose instances it acts on. A request for another definition is refused. */
+  /**
+   * The definition id whose instances it acts on, or `CONSTRUCTION_TARGET` for
+   * an act on the construction itself.
+   */
   target: string
+  /** Which identity its request names (TR-04: create and duplicate name one that is not here yet). */
+  scope?: OperationScope
+  /** What it must read besides the target's own state: the scene and its graphs. */
+  reads?: 'scene'
   /** The unit each named argument is in: `{ x: 'm', y: 'm' }`. */
   units?: Readonly<Record<string, string>>
   preconditions?: ReadonlyArray<Precondition>
@@ -74,9 +201,20 @@ export interface SemanticOperation<
 export interface SemanticOperationDescriptor extends OperationDescriptor {
   effect: Effect
   target: string
+  scope?: OperationScope
+  reads?: 'scene'
   units?: Readonly<Record<string, string>>
   preconditions?: ReadonlyArray<Precondition>
 }
+
+/** What an operation's scope is, defaulted: one object that is here. */
+export const scopeOf = (
+  descriptor: SemanticOperationDescriptor,
+): OperationScope => descriptor.scope ?? OBJECT_SCOPE
+
+/** Whether an operation acts on the construction itself rather than on one definition's instances. */
+export const isArtifactLevel = (descriptor: SemanticOperationDescriptor) =>
+  descriptor.target === CONSTRUCTION_TARGET
 
 /** Where a call came from. All of them reach the same validated path (TR-02). */
 export type Entry = 'pointer' | 'keyboard' | 'touch' | 'precision' | 'agent'
@@ -111,6 +249,8 @@ export interface Receipt<TOutput = unknown> {
   result?: ResultRef
   /** What the operation produced, for an accepted call. */
   output?: TOutput
+  /** What an accepted act did to the scene, when it was a scene-level edit. */
+  scene?: AppliedScene
   /** Why it was not accepted, with a code to branch on. */
   refusal?: Reason
   /** Whether this call changed nothing because it was the one already accepted. */

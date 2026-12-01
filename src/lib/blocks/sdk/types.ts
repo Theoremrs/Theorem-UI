@@ -102,6 +102,35 @@ export interface DependencyClosure {
   requirements?: ReadonlyArray<string>
 }
 
+/** The roles an object may play to a person who cannot see it (ARIA's own vocabulary). */
+export type AccessibleRole =
+  'img' | 'figure' | 'group' | 'region' | 'slider' | 'application'
+
+/**
+ * What a definition says about itself to a person who cannot see it (TR-22):
+ * the role it plays, the words its state is spoken as, whether its motion
+ * carries meaning, and whether a change to it is worth announcing.
+ *
+ * It is declared once, on the definition, beside the state codec that writes
+ * the same state; `semantics.ts` projects it over the scene. Nothing writes a
+ * second, hand-made accessible description of the same object.
+ */
+export interface AccessibilityDescriptor<T = unknown> {
+  role: AccessibleRole
+  /** The definition's own word for what this is, where the role is a stand-in: `mass`. */
+  roleDescription?: string
+  /** What it is called; the definition's own words, never the object's id. */
+  label?: string
+  /** What it is for, in a sentence. */
+  summary?: string
+  /** Its state as a sentence a person hears, in the state's own units. */
+  describe?: (state: T) => string
+  /** A decoration to leave out, or motion that carries the model's meaning. */
+  motion?: 'decorative' | 'meaningful'
+  /** Whether a change to it is announced, and how urgently. */
+  announce?: 'off' | 'polite' | 'assertive'
+}
+
 /** What every definition says about itself, whatever its state type. */
 interface DefinitionHeader {
   /** Stable across versions. */
@@ -128,12 +157,19 @@ export interface ComponentDefinition<T = unknown> extends DefinitionHeader {
   state: { schema: string; codec: StateCodec<T> }
   /** The state a new instance starts with; `args` are the construction's own. */
   initial: (args?: unknown) => T
+  /**
+   * What it is to a person who cannot see it (TR-22). A definition that
+   * declares none is still projected — with its identity and the state its
+   * codec writes — rather than left out of the scene's semantic model.
+   */
+  accessibility?: AccessibilityDescriptor<T>
 }
 
 /** A definition as a construction holds it, its state type erased. */
 export interface AnyDefinition extends DefinitionHeader {
   state: { schema: string; codec: OpaqueCodec }
   initial: (args?: unknown) => unknown
+  accessibility?: AccessibilityDescriptor<never>
 }
 
 /**
@@ -204,6 +240,57 @@ export interface SignalConnection {
 /** The three relationship graphs over object refs, kept distinct (SPEC 3.3, TR-04). */
 export type Relationship =
   VisualContainment | PhysicalConstraint | SignalConnection
+
+/**
+ * A relationship that touched an extracted definition, and how the definition
+ * carries it (TR-04: extraction never severs an external dependency quietly, and
+ * never pretends to keep what a record cannot hold).
+ */
+export interface ExtractedDependency {
+  /** The relationship as it stood in the scene the definition was cut from. */
+  relationship: Relationship
+  /**
+   * How the definition carries it: as a port a connection outside can still
+   * reach, or as a declaration only — named here, with the reason it is not
+   * materialized by this record (an exterior body it does not own; an interior
+   * that belongs to the definition's own behavior, which a record cannot
+   * author).
+   */
+  carriedBy: 'port' | 'declared'
+  /** A code a caller branches on. */
+  code: string
+  /** The sentence a person reads. */
+  reason: string
+}
+
+/**
+ * A definition saved from a selection of the scene (TR-04, extract), as it is
+ * written down: what it composes, what it needs, and what crossed its boundary.
+ *
+ * A record, not code. The composed definition a construction instantiates is
+ * derived from this and the member definitions it names (`construction.ts`),
+ * so the members' state shapes are never copied into a second place that could
+ * disagree with them.
+ */
+export interface ExtractedDefinition {
+  id: string
+  version: string
+  /** The composed state's schema, and the codec that writes it. */
+  state: { schema: string; codec: { name: string; version: string } }
+  /** The objects it was cut from, in order: the state it composes. */
+  members: ReadonlyArray<{ id: string; definition: DefinitionRef }>
+  /** Its boundary ports: what a connection from outside may still reach. */
+  ports: ReadonlyArray<PortDescriptor>
+  /** Everything it needs: its members' definitions, and what those declare. */
+  dependencies: DependencyClosure
+  /**
+   * Every relationship that touched it, each saying how the definition carries
+   * it: none is dropped in silence.
+   */
+  external: ReadonlyArray<ExtractedDependency>
+  /** The construction revision it was cut at. */
+  at: IntegerText
+}
 
 /**
  * `programmable-graph`'s `ScalarRate`, projected: a declaration of how often a

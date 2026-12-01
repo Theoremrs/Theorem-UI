@@ -19,14 +19,28 @@ export type {
   StateRead,
   StoredState,
 } from './codec'
-export { checkPreconditions, isEffect, semanticDescriptor } from './operations'
+export {
+  CONSTRUCTION_TARGET,
+  OBJECT_SCOPE,
+  checkPreconditions,
+  isArtifactLevel,
+  isEffect,
+  scopeOf,
+  semanticDescriptor,
+} from './operations'
 export type {
+  AppliedScene,
   Change,
+  DeclaredDependency,
+  DefinitionSummary,
   Entry,
+  OperationScope,
   Outcome,
   Precondition,
   Preview,
   Receipt,
+  SceneEdit,
+  SceneView,
   SemanticCall,
   SemanticOperation,
   SemanticOperationDescriptor,
@@ -37,10 +51,26 @@ export type { Reason } from './refusal'
 export { Construction } from './construction'
 export type {
   ConstructionOptions,
+  DurableTombstone,
+  Resolution,
   RestoredObject,
+  Tombstone,
   UndoEntry,
   UndoResult,
 } from './construction'
+export {
+  CONSTRUCTION_ACTS,
+  CONSTRUCTION_CREATE,
+  CONSTRUCTION_DELETE,
+  CONSTRUCTION_DUPLICATE,
+  CONSTRUCTION_EXTRACT,
+  createObject,
+  defineConstructionOperations,
+  deleteObject,
+  duplicateObject,
+  extractSelection,
+} from './construction-ops'
+export type { DuplicateArgs, ExtractArgs } from './construction-ops'
 export { GESTURE_SCHEMA, Gesture, beginGesture } from './gesture'
 export type {
   GestureEnd,

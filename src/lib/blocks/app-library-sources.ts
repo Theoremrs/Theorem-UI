@@ -22,6 +22,7 @@ import runtimeTypes from './artifact-runtime/types.ts?raw'
 import runtimeValues from './artifact-runtime/values.ts?raw'
 import sdkCodec from './sdk/codec.ts?raw'
 import sdkConstruction from './sdk/construction.ts?raw'
+import sdkConstructionOps from './sdk/construction-ops.ts?raw'
 import sdkDurable from './sdk/durable.ts?raw'
 import sdkGesture from './sdk/gesture.ts?raw'
 import sdkIndex from './sdk/index.ts?raw'
@@ -84,6 +85,7 @@ export const librarySources: Record<string, Record<string, string>> = {
   },
   '@theorem/sdk': {
     'codec.ts': sdkCodec,
+    'construction-ops.ts': sdkConstructionOps,
     'construction.ts': sdkConstruction,
     'durable.ts': sdkDurable,
     'gesture.ts': sdkGesture,

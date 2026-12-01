@@ -175,7 +175,10 @@ describe('identity and the kinds of state (TR-03)', () => {
       entry: 'agent',
     })
     expect(receipt.outcome).toBe('rejected')
-    expect(receipt.refusal?.code).toBe('unknown-target')
+    // Refused for what it is: an identity that was taken out, not one that
+    // never existed (TR-04's tombstone, named in the code a caller branches on).
+    expect(receipt.refusal?.code).toBe('deleted-target')
+    expect(receipt.refusal?.message).toContain('taken out')
     expect(construction.state('mass/c')).toEqual({ position: { x: 5, y: 5 } })
     expect(() =>
       construction.instantiate({ id: 'mass/a', definition: MASS }),
