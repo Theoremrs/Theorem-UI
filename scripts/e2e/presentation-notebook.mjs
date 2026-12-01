@@ -362,15 +362,20 @@ if (!STORY) {
   const named = await page.evaluate(() => {
     const dialog = document.querySelector('[data-slot="inline-artifact"]')
     const runtime = document.querySelector('[data-slot="artifact-runtime"]')
+    const view = document.querySelector(
+      '[data-slot="artifact-runtime-view"][data-interactive]',
+    )
     return {
       artifactId: dialog?.getAttribute('data-artifact-id') ?? null,
-      surface: dialog?.getAttribute('data-layout') ?? null,
+      view: view?.getAttribute('data-view-id') ?? null,
       runtimeId: runtime?.dataset.runtimeId ?? null,
     }
   })
   receipt(
     'surface',
-    `artifact ${named.artifactId ?? '?'} in the answer, runtime ${named.runtimeId ?? '?'}`,
+    named.artifactId
+      ? `artifact ${named.artifactId} on the answer's inline surface, runtime ${named.runtimeId}`
+      : `the notebook is drawn bare in the answer (view ${named.view}), runtime ${named.runtimeId}`,
   )
 }
 
@@ -674,9 +679,7 @@ if (STORY) {
   // The revision it names is carried in the reference, not the label, and is
   // checked where it can be read exactly (notebook-artifact.test.tsx).
   const held = await page.evaluate(() => {
-    const context = document.querySelector(
-      '[data-slot="composer"] ul[aria-label="Context"]',
-    )
+    const context = document.querySelector('ul[aria-label="Context"]')
     return {
       chips: [...(context?.querySelectorAll('li') ?? [])].map(
         (item) => item.textContent?.trim() ?? '',

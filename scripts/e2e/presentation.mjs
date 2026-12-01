@@ -431,6 +431,17 @@ check(
 // A running hosted App's one menu (D4) stands in the frame's end corner, where
 // the answer's own Save as page / Download / Expand row also is. The pointer has
 // to reach Expand, not the menu that would cover it (the finding WP5 reported).
+// The answer's control is brought into the viewport first: elementFromPoint
+// answers for the viewport, a transcript can be scrolled past its answer, and
+// the thread scrolls smoothly — so the scroll is instant and settled before
+// anything is measured.
+await page.evaluate(() => {
+  const expand = [
+    ...document.querySelectorAll('[data-slot="inline-artifact"] button'),
+  ].find((button) => button.textContent?.trim() === 'Expand')
+  expand?.scrollIntoView({ block: 'center', behavior: 'instant' })
+})
+await pause(800)
 const reachable = await page.evaluate(() => {
   const expand = [
     ...document.querySelectorAll('[data-slot="inline-artifact"] button'),
