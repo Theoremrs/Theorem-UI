@@ -73,7 +73,10 @@ interface Leaving {
   element: Element
   /** Set once the page has shown it: an element never shown owns nothing yet. */
   shown: boolean
-  /** Whether it has to be shown first: false for what only a shown element uses. */
+  /**
+   * Whether the page has to have shown it first: false for what only an element
+   * on the page can use, which is worth releasing whether or not it arrived.
+   */
   untilShown: boolean
   dispose: () => void
 }
@@ -89,13 +92,13 @@ const watches = new WeakMap<Node, Watch>()
 /**
  * Calls `dispose` once `root` has left the page: a cell that runs again
  * replaces the element it drew, and what that element owned goes with it. An
- * element the page never showed owns nothing yet; its control is replaced by
- * name when the cell runs again. What was never shown is still released without
- * `untilShown`.
+ * element the page never showed owns nothing yet, so it waits for the page to
+ * show it — except with `untilShown: false`, for what only a shown element can
+ * use and is worth releasing whether or not it ever arrived.
  *
- * Every page has one observer for every element leaving it, not one each, and
- * it stops when the page has nothing left to watch: a page of cells is not a
- * page of observers run on every mutation it makes.
+ * A page has one observer for everything leaving it, not one each, and it stops
+ * when the page has nothing left to watch: a page of cells is not a page of
+ * observers run on every mutation it makes.
  */
 function whenGone(
   root: HTMLElement,
