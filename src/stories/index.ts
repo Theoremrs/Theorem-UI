@@ -725,6 +725,13 @@ export const STORIES: readonly StoryMeta[] = [
     viewport: { width: 1280, height: 900 },
   },
   {
+    id: 'immersive-journey',
+    title:
+      'Immersive artifact: building a pendulum by conversation, controls and direct acts, with no inspector',
+    lane: 'original',
+    viewport: { width: 1280, height: 900 },
+  },
+  {
     id: 'immersive-adapters',
     title:
       'Immersive artifact: one model, a Rapier world stepping it, drawn by three and by Phaser',

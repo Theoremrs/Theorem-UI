@@ -349,7 +349,7 @@ export function TrustToyScene({ scene, className }: TrustToySceneProps) {
             </div>
           }
           panelLabel="Network"
-          corner="bottom-start"
+          corner="top-end"
         >
           <Button
             label="Add"

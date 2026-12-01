@@ -33,8 +33,10 @@ import {
   ROD_LENGTH,
   angleOf,
   periodOf,
-  releasedAt,
+  readyToSwing,
+  releasedOn,
 } from './reference/pendulum-scene'
+import { CONSTRUCTION_ACTS } from '@/lib/blocks/sdk/construction-ops'
 import type { BobState, RunningPendulum } from './reference/pendulum-scene'
 import { drawPendulum, pendulumMapper } from './reference/pendulum-draw'
 import type { PendulumView } from './reference/pendulum-draw'
@@ -50,6 +52,9 @@ const FRAME_MS = 50
 const GRAB = 0.22
 
 const SCENE_LABEL = 'A pendulum, swinging from its pivot'
+
+/** The bob's definition id, as the acts name it. */
+const BOB_DEFINITION_ID = 'theorem.example/pendulum-bob'
 
 export interface PendulumSceneProps {
   scene: RunningPendulum
@@ -83,34 +88,54 @@ export function PendulumScene({ scene, className }: PendulumSceneProps) {
   // outside, so it is not recorded as one.
   const keeping = useRef(false)
 
-  /** Where the world shows the bob: the picture is drawn from this, not a ref. */
-  const [bob, setBob] = useState<{ x: number; y: number }>(() =>
-    releasedAt(1.6),
-  )
+  /** Where the world shows the first bob: drawn from this, not from a ref. */
+  const [bob, setBob] = useState<{ x: number; y: number } | undefined>()
+
+  const rodState = construction.object(rod)?.state as { length: number } | undefined
+  const length = rodState?.length ?? scene.length
+  const bobs = construction
+    .objects()
+    .filter((one) => one.definition.id === 'theorem.example/pendulum-bob')
+    .sort((a, b) => a.id.localeCompare(b.id))
+  const picked = bobs[0]?.id ?? id
+  const node = projection.objects.find((one) => one.id === picked)
+  const rodNode = projection.objects.find((one) => one.id === rod)
+  // The objects the world was built for: a scene that gains or loses one is a
+  // new world, and a scene with no bob yet has none to open.
+  const objectKey = construction
+    .objects()
+    .map((one) => one.id)
+    .sort()
+    .join(',')
 
   /** The world moved: the moment it shows, and the picture that follows it. */
   const refresh = useCallback(() => {
     const latest = world.current?.observations().at(-1)
     setSample(latest?.at.stateDigest ?? '')
-    const held = latest?.state.objects.find((one) => one.id === id)
+    const held = latest?.state.objects.find((one) => one.id === picked)
     const at = (held?.state as BobState | undefined)?.position
     if (at) setBob(at)
     setMoments((count) => count + 1)
-  }, [id])
+  }, [picked])
 
-  const length = (construction.state(rod) as { length: number }).length
-  const node = projection.objects.find((one) => one.id === id)
-  const rodNode = projection.objects.find((one) => one.id === rod)
-
-  // The world: opened once, bound to the scene's objects, and disposed with the
-  // page. It reads the model at bind time and writes it only through `keep`.
+  // The world: opened when the scene has a rod and a bob, bound to its objects,
+  // and disposed with the page. It reads the model at bind time and writes it
+  // only through `keep`.
   useEffect(() => {
     let disposed = false
+    setBob(undefined)
+    if (!readyToSwing(construction)) {
+      world.current?.dispose()
+      world.current = null
+      setSample('')
+      return
+    }
     void scene.open().then((opened) => {
       if (disposed) {
         opened.dispose()
         return
       }
+      world.current?.dispose()
       world.current = opened
       refresh()
     })
@@ -119,7 +144,7 @@ export function PendulumScene({ scene, className }: PendulumSceneProps) {
       world.current?.dispose()
       world.current = null
     }
-  }, [refresh, scene])
+  }, [construction, objectKey, refresh, scene])
 
   const paint = useCallback(
     (context: CanvasRenderingContext2D, size: StageSize) => {
@@ -141,34 +166,36 @@ export function PendulumScene({ scene, className }: PendulumSceneProps) {
 
   // The model moved outside the run — a drag, a key — so the world is told what
   // was applied, in order, and the run keeps it.
-  const seen = useRef<string>(construction.object(id)?.revision ?? '0')
+  const seen = useRef<string>(construction.object(picked)?.revision ?? '0')
   useEffect(() => {
     const stop = construction.subscribe(() => {
       if (keeping.current) return
-      const instance = construction.object(id)
+      const instance = construction.object(picked)
       if (!instance || instance.revision === seen.current) return
       seen.current = instance.revision
       const opened = world.current
       if (!opened) return
       void opened
-        .intervene({ id, definition: instance.definition }, instance.state)
+        .intervene({ id: picked, definition: instance.definition }, instance.state)
         .then(() => refresh())
         .catch((error: unknown) =>
           setProblem(error instanceof Error ? error.message : String(error)),
         )
     })
     return stop
-  }, [construction, id, refresh])
+  }, [construction, picked, refresh])
 
   // One drag on the surface, taken only where the bob is: a press anywhere else
   // is the page's.
   useEffect(() => {
     const element = surface.current?.querySelector<HTMLElement>('canvas')
-    if (!element) return
+    // A bench with no bob yet has nothing to take a drag: the effect waits for
+    // the object the person (or the agent) creates.
+    if (!element || !construction.object(picked)) return
     const drag = attachDrag<{ x: number; y: number }>({
       construction,
       operation: BOB_PLACE,
-      target: id,
+      target: picked,
       surface: element,
       toArgs: (pointer, where) => {
         const mapper = pendulumMapper(where.box.width, where.box.height)
@@ -183,7 +210,7 @@ export function PendulumScene({ scene, className }: PendulumSceneProps) {
         const across = x - PIVOT.x
         const down = PIVOT.y - y
         const reach = Math.hypot(across, down) || 1
-        const held = construction.state(id) as BobState
+        const held = construction.state(picked) as BobState
         const current = Math.hypot(
           held.position.x - PIVOT.x,
           held.position.y - PIVOT.y,
@@ -201,15 +228,15 @@ export function PendulumScene({ scene, className }: PendulumSceneProps) {
       },
     })
     return () => drag.stop()
-  }, [construction, id])
+  }, [construction, picked])
 
   // The arrow keys swing the bob while its node has focus.
   useEffect(() => {
-    if (!focused) return
+    if (!focused || !construction.object(picked)) return
     const keys: Keys = attachNudge({
       construction,
       operation: BOB_PLACE,
-      target: id,
+      target: picked,
       step: 0.1,
       coarse: 0.4,
       argsFor: (state, delta) => {
@@ -218,7 +245,7 @@ export function PendulumScene({ scene, className }: PendulumSceneProps) {
       },
     })
     return () => keys.stop()
-  }, [construction, focused, id])
+  }, [construction, focused, picked])
 
   const attempt = useCallback(async (act: () => Promise<unknown>) => {
     setProblem('')
@@ -249,9 +276,11 @@ export function PendulumScene({ scene, className }: PendulumSceneProps) {
         if (!opened) return
         keeping.current = true
         try {
+          const source = construction.object(picked)
+          if (!source) return
           const receipt = await opened.commit(construction, {
-            id,
-            definition: construction.object(id)!.definition,
+            id: picked,
+            definition: source.definition,
           })
           setKept(
             receipt.outcome === 'accepted'
@@ -260,7 +289,7 @@ export function PendulumScene({ scene, className }: PendulumSceneProps) {
           )
         } finally {
           keeping.current = false
-          seen.current = construction.object(id)?.revision ?? seen.current
+          seen.current = construction.object(picked)?.revision ?? seen.current
         }
         refresh()
       }),
@@ -332,7 +361,40 @@ export function PendulumScene({ scene, className }: PendulumSceneProps) {
     [attempt, construction, refresh, rod, scene],
   )
 
-  const angle = angleOf(bob, length)
+  /** A bob released from a fresh angle: a create act, through the one path. */
+  const addBob = useCallback(
+    () =>
+      attempt(async () => {
+        const id = `pendulum/bob/${String(bobs.length + 1)}`
+        const at = releasedOn(length, 0.6 + 0.2 * bobs.length)
+        await construction.dispatch(CONSTRUCTION_ACTS.create, {
+          target: { id, definition: { id: BOB_DEFINITION_ID, version: '1' } },
+          args: { x: at.x, y: at.y },
+          entry: 'keyboard',
+        })
+        setMoments((count) => count + 1)
+      }),
+    [attempt, bobs.length, construction, length],
+  )
+
+  /** A copy of the picked bob: the same release, a new identity. */
+  const duplicateBob = useCallback(
+    () =>
+      attempt(async () => {
+        const source = construction.object(picked)
+        if (!source) return
+        const id = `pendulum/bob/${String(bobs.length + 1)}`
+        await construction.dispatch(CONSTRUCTION_ACTS.duplicate, {
+          target: { id, definition: { id: BOB_DEFINITION_ID, version: '1' } },
+          args: { from: { id: source.id, definition: source.definition } },
+          entry: 'keyboard',
+        })
+        setMoments((count) => count + 1)
+      }),
+    [attempt, bobs.length, construction, picked],
+  )
+
+  const angle = bob ? angleOf(bob, length) : 0
 
   return (
     <div
@@ -340,6 +402,9 @@ export function PendulumScene({ scene, className }: PendulumSceneProps) {
       data-revision={revision}
       data-moments={moments}
       data-sample={sample}
+      data-objects={construction.objects().length}
+      data-length={length}
+      data-bob={bob ? `${bob.x.toFixed(3)},${bob.y.toFixed(3)}` : ''}
       data-checkpoint={checkpoint?.ref.blob ?? ''}
       data-kept={kept}
       data-problem={problem}
@@ -390,7 +455,7 @@ export function PendulumScene({ scene, className }: PendulumSceneProps) {
             />
           </Annotation>
         </AnnotationLayer>
-        {node && (
+        {node && bob && (
           <Bob
             node={node}
             at={bob}
@@ -418,7 +483,7 @@ export function PendulumScene({ scene, className }: PendulumSceneProps) {
             </div>
           }
           panelLabel="Parameters"
-          corner="bottom-start"
+          corner="top-end"
         >
           <Button
             label={playing ? 'Pause' : 'Play'}
@@ -438,6 +503,18 @@ export function PendulumScene({ scene, className }: PendulumSceneProps) {
             size="sm"
             control="reset"
             onClick={() => void reset()}
+          />
+          <Button
+            label="Add a bob"
+            size="sm"
+            control="add-bob"
+            onClick={() => void addBob()}
+          />
+          <Button
+            label="Duplicate"
+            size="sm"
+            control="duplicate-bob"
+            onClick={() => void duplicateBob()}
           />
           <Button
             label="Checkpoint"

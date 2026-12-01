@@ -145,6 +145,7 @@ import { ImmersiveConstructionStory } from './immersive-construction-story'
 import { ReferenceGradientDescentStory } from './reference-gradient-descent-story'
 import { ReferencePendulumStory } from './reference-pendulum-story'
 import { ReferenceTrustToyStory } from './reference-trust-toy-story'
+import { ImmersiveJourneyStory } from './immersive-journey-story'
 import { ImmersiveAdaptersStory } from './immersive-adapters-story'
 import type { ArtifactStory } from './fixtures/artifacts'
 import {
@@ -1804,6 +1805,7 @@ export const REGISTRY: Readonly<Record<string, ComponentType>> = {
   'reference-gradient-descent': ReferenceGradientDescentStory,
   'reference-pendulum': ReferencePendulumStory,
   'reference-trust-toy': ReferenceTrustToyStory,
+  'immersive-journey': ImmersiveJourneyStory,
   'immersive-adapters': ImmersiveAdaptersStory,
   'activity-approval-high': threadStory(
     'approval',

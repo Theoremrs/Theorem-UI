@@ -112,50 +112,38 @@ export function drawDescent(
   context.fillStyle = tokens.background
   context.fillRect(0, 0, width, height)
 
-  // The height field: a banded wash of the loss, so the bowl reads as a place
-  // with a floor rather than as a line drawing.
-  const cells = Math.max(24, Math.round(Math.min(width, height) / 18))
-  const cellWidth = width / cells
-  const cellHeight = height / cells
-  const grid: Array<Array<number>> = []
-  let peak = 1e-6
-  for (let row = 0; row < cells; row++) {
-    const line: Array<number> = []
-    for (let column = 0; column < cells; column++) {
-      const loss = lossAt(
-        mapper.toWorld([(column + 0.5) * cellWidth, (row + 0.5) * cellHeight]),
-        matrix,
-      )
-      line.push(loss)
-      peak = Math.max(peak, loss)
-    }
-    grid.push(line)
-  }
+  // The height field: the bowl filled from its rim inwards, one level set at a
+  // time, so the ground darkens toward the minimum with no seam in it. A grid of
+  // blocks would show its own edges, which read as graph paper rather than as a
+  // landscape.
+  const top = peakOf(mapper, size, matrix)
+  const bands: Array<number> = []
+  for (let level = top; level > top * 0.004; level *= 0.9) bands.push(level)
+  const steepOnScreen: Point = [
+    axes.steep[0] * mapper.scale,
+    -axes.steep[1] * mapper.scale,
+  ]
+  const rotation = Math.atan2(steepOnScreen[1], steepOnScreen[0])
   context.fillStyle = tokens.accent
-  for (let row = 0; row < cells; row++) {
-    for (let column = 0; column < cells; column++) {
-      const weight =
-        Math.log1p(grid[row]![column]! * 10) / Math.log1p(peak * 10)
-      context.globalAlpha = Math.min(1, Math.pow(weight, 0.9)) * 0.16
-      context.fillRect(
-        column * cellWidth - 0.5,
-        row * cellHeight - 0.5,
-        cellWidth + 1,
-        cellHeight + 1,
-      )
-    }
+  context.globalAlpha = 0.022
+  for (const level of bands) {
+    context.beginPath()
+    context.ellipse(
+      mapper.centre[0],
+      mapper.centre[1],
+      Math.sqrt((2 * level) / matrix.lSteep) * mapper.scale,
+      Math.sqrt((2 * level) / matrix.lFlat) * mapper.scale,
+      rotation,
+      0,
+      Math.PI * 2,
+    )
+    context.fill()
   }
   context.globalAlpha = 1
 
   // The level sets themselves: an ellipse whose semi-axes are sqrt(2L / \u03bb)
   // along the eigenvectors, so a line means one loss. The steep axis is the one
   // whose error shrinks fastest, so its semi-axis is the short one.
-  const steepOnScreen: Point = [
-    axes.steep[0] * mapper.scale,
-    -axes.steep[1] * mapper.scale,
-  ]
-  const rotation = Math.atan2(steepOnScreen[1], steepOnScreen[0])
-  const top = peakOf(mapper, size, matrix)
   const levels: Array<number> = []
   for (let level = top * 0.008; level < top; level *= 1.45) levels.push(level)
   context.lineWidth = 1

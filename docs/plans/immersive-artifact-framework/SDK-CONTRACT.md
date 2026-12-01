@@ -655,3 +655,158 @@ NumPy and SciPy, against declared expectations: `numpy.linalg.eigvalsh` and
 - **One stepper.** `CoupledStepper` is `RunCoordinator`'s surface, so the coupling cannot
   become a second run clock.
 - **One write path.** The instrument is written by `Construction.dispatch`, entry `agent`.
+
+## WP6-context — a note's evidence, and the second agent's continuation (AC-20/AC-23)
+
+Status: implemented in `src/lib/blocks/annotate/{evidence,claim}.ts(x)`,
+`src/lib/artifacts/capabilities/{records,continuation}.ts` and
+`scripts/e2e/immersive-continuation.mjs`. Source spec: SPEC §4.1 and §4.3, ledger
+TR-20 (annotations bound to evidence) and TR-23 (another agent continues the
+construction); the plan's DR-01. Baseline: UI `dbe1e132` in this fork.
+
+### What a note is about, and on what it rests (TR-20)
+
+| Concern        | Existing authority (unchanged)                                                                                                         | What the annotation layer adds                                                                               |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| Subject        | `artifact-runtime/context.ts` `SubjectRef` — an object by durable id, definition and revision; one moment of a run; a source; a result | Nothing new: a claim holds the runtime's own reference                                                       |
+| Evidence       | `artifact-runtime` `ObservationRef` (run, step, domain, run time, state digest)                                                        | `Evidence`: that moment plus the state it showed, as canonical JSON, kept with the claim                     |
+| Placement      | `annotate/anchors.ts` `AnchorStore` — where a renderer drew something this frame                                                       | `subjectAnchor(subject)`: `object:<id>` or `moment:<run>#<step>`, so placement is a projection of identity   |
+| Claim state    | none                                                                                                                                   | `evaluateClaim` → `current` / `updated` / `historical` / `invalid` / `unresolved`, with the revision it read |
+| Derived values | none                                                                                                                                   | `Derivation` (`deriveOf(name, version, read)`), reading the state as the codec wrote it                      |
+| Assumptions    | none                                                                                                                                   | `Assumption` (`assumptionOf(statement, holds)`), read from the state the subject shows                       |
+
+The rules the layer owns:
+
+- **Identity, not position.** An anchor is what a renderer wrote this frame; a
+  subject is what the claim is about. `subjectAnchor` gives an object's own
+  durable identity (`object:<id>`, the name `@theorem/sdk`'s renderer adapters
+  already write) or a run's moment, so a camera move, a reorder, a host
+  exclusion or a resize changes where a note is and never what it says. A
+  deleted identity is never answered as whatever was drawn where it was: the
+  anchor is still the deleted object's, and nothing is drawn there.
+- **A state-specific claim names the moment it read.** `bindingProblems` refuses
+  a claim that reads a value or rests on an assumption without evidence, and
+  refuses evidence whose revision is not the revision its subject names. The
+  moment's state is kept with the claim, so the claim is still readable after
+  the scene moves on or the subject is gone.
+- **The supporting state either re-reads or says it is historical.** The same
+  state → `current`. A different state and a declared derivation → `updated`,
+  with the value read and the revision it was read at. A different state and no
+  derivation → `historical`, naming the revision it read and the one the subject
+  is at. A deleted subject → `historical`, naming the revision that took it out.
+  An assumption that stopped holding → `invalid`. A subject the scene never had
+  → `unresolved`. Nothing is inferred silently in any of these.
+- **Human words are never rewritten.** `evaluateClaim` returns no prose at all;
+  `<Claim prose verdict>` renders the person's words byte for byte and puts the
+  reading (and the reason it is not current) in their own lines. A label, a note,
+  a highlight and a brace of one subject may carry one binding: the binding is
+  what they share, and what is drawn is the App's choice.
+- **A derivation is code, not data.** Like a codec's functions it is declared
+  where the claim is written and named by version; a package that carried claims
+  would carry the name and the version, not the closure. Nothing serializes a
+  claim yet (see below).
+
+### What a continuing agent is given (TR-23)
+
+`continuationContext({ manifest, state, definitions, discovered })` is the
+request one continuation turn carries, assembled only from owners that already
+say it:
+
+| Part                               | Where it comes from                                                                                                                                |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| artifact, objects, revision, entry | the package's `theorem-package.json` and `state/construction.json`                                                                                 |
+| primitives                         | the package's `definitions.json` — its operations as discovery answered them, not a second list                                                    |
+| providers                          | theorem-compute's `discover` answer, provider by provider: ready, or why not with what is ready instead                                            |
+| documentation                      | this build's capability records, in a declared order: `@theorem/sdk`, `@theorem/runtime`, `@theorem/annotate`, then the libraries the package pins |
+| examples                           | the selected records' own worked examples                                                                                                          |
+| obligations                        | the codec each definition names, the runtimes the package pins, the one path an operation is added through, and the revision rule                  |
+| budget                             | what the request weighs against its limit, and everything left out, named by record or by section                                                  |
+
+`continuationText` is the request as an agent reads it. The budget
+(`CONTINUATION_BUDGET`, 24 KiB) is set just above the three records a
+continuation needs (~21 KiB), so everything fits; a smaller limit drops the
+documentation from the end of the declared order, names what it dropped _inside
+the text_, and — if the request's own body does not fit — says the request is
+over budget instead of silently sending part of it.
+
+`library:@theorem/sdk` is published as a capability record so an agent can find
+it at all ("extend a saved artifact", "semantic operation", "state codec", …),
+and the annotation record now describes claims. The SDK's entry point is
+unchanged: it already exported what an extension needs (`Construction`,
+`dispatch`, the acts, discovery, codecs, prepared edits, the accessible
+projection). The package reader/writer is deliberately _not_ on `@theorem/sdk`'s
+served entry: it is the host's job to open a package, and `fflate` and
+`node:fs` must not reach an App build.
+
+### Evidence (all run in this worktree)
+
+| Command                                                                              | Result                                                                                                     |
+| ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
+| `bun test src/lib/blocks/annotate src/lib/artifacts/capabilities src/lib/blocks/sdk` | 340 pass, 2 skipped, 0 fail (annotate: 16 new; capabilities: 10 new)                                       |
+| `bun run typecheck`                                                                  | no errors                                                                                                  |
+| `bunx eslint` / `bunx prettier --check` on every file here                           | clean                                                                                                      |
+| `bun scripts/e2e/immersive-continuation.mjs`                                         | 12/12 checks, exit 0; receipt `docs/plans/evidence/immersive-1.0/immersive-continuation.{json,request.md}` |
+| `bun test src/lib/blocks/app-check.test.ts src/lib/blocks/app-dependencies.test.ts`  | 40 pass (library sources and declarations regenerated)                                                     |
+
+Each behaviour test was also run against a deliberately broken implementation:
+an anchor by position instead of identity (7 red), a moved state counted as the
+one it read (5 red), an assumption never read (2 red), a deleted subject
+answered as unresolved (2 red), the reading written into the words (2 red), a
+value stated without the moment it read (1 red), a step answered as historical
+(1 red); and, for the continuation, an unbounded selection (1 red), every
+provider counted ready (2 red), the annotation layer read first (2 red), a
+reported size that is not the text (3 red), a missing record passed over
+(1 red), and the SDK's documentation left out of the selection (the e2e's
+coverage check goes red).
+
+The e2e run: agent A builds a two-mass scene through `@theorem/sdk` and saves it
+as a package; agent B receives only the package's bytes, opens it into a
+construction, and adds and places a third mass — 2/2 operations accepted, three
+objects readable by identity and revision, saved again under the same codecs.
+Every import either agent wrote is `@theorem/sdk` and a symbol the entry
+exports. The request was 23,152 bytes of 24,576, nothing dropped; the
+unavailable provider (`local`: no Theorem Python) was named with `sprite` ready
+instead.
+
+### What this does not establish
+
+- **No model was called.** Both agents are scripted: what is proven is the
+  discovery/request assembly and the extension path a model would consume, not a
+  model's behaviour, and not a measured improvement over free-form authoring.
+  The comparison is informational coverage of one extension: the package alone
+  states the objects, codecs, runtimes, entry and how to create an object; the
+  request adds the effects, the revision rule and the act names.
+- **The note is not drawn in a real scene yet.** The binding and the component
+  are tested in happy-dom against the SDK's own construction; no fixture or story
+  renders a `<Claim>` in the reference journeys, and no screenshot exists.
+- **A claim is not serialized.** A package does not carry annotations, so nothing
+  migrates a claim across a save; `Derivation`/`Assumption` are closures and
+  would have to be declared and versioned before that could be honest.
+- **Provider availability was a recorded answer.** The e2e passes one recorded
+  `discover` response (a host with no local Python and a bound sprite); no
+  provider ran, and no job was submitted through the request.
+- **The continuation opens with the reader's definitions.** `openPackage` takes
+  the codecs and operations from the caller; the e2e supplies the same ones agent
+  A declared. An artifact whose definition code does not travel still needs its
+  author's package for that code — the package's `definitions.json` names it but
+  does not carry it.
+
+### Composability notes
+
+- **One subject vocabulary.** `EvidenceBinding.subject` is the runtime's
+  `SubjectRef`; nothing in the annotation layer defines a second reference, and
+  `subjectAnchor` agrees with the renderer adapter's `objectAnchor` (a test holds
+  the two to one rule).
+- **One scene read.** `ClaimScene` is structural: `@theorem/sdk`'s `Construction`
+  satisfies it as it stands (`subject(id)`, `resolve(id)`), so the layer has no
+  adapter, no store and no second notion of "now".
+- **One documentation source.** The continuation request reads the capability
+  records the index publishes; it does not restate them.
+- **One provider vocabulary.** `providersOf` reads theorem-compute's `discover`
+  fields (`targets`, `state`, `unavailable.reason/recovery`, `alternatives`) and
+  invents nothing when the answer is empty.
+- **Refused:** a new "annotation store" beside the anchors (the anchor store is
+  still the renderer's write and the layer's read); a claim type of its own
+  instead of `SubjectRef`; a second SDK entry for the package reader (the host
+  opens packages, Apps do not); and a prompt-building module of its own for the
+  continuation (the records already are the documentation).

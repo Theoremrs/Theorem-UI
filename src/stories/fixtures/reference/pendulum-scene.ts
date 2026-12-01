@@ -26,6 +26,7 @@ import type {
   RunRef,
 } from '@theorem/runtime'
 import { Construction } from '@/lib/blocks/sdk/construction'
+import { defineConstructionOperations } from '@/lib/blocks/sdk/construction-ops'
 import { place } from '@/lib/blocks/sdk/mass'
 import type { Point } from '@/lib/blocks/sdk/mass'
 import type { StateCodec } from '@/lib/blocks/sdk/codec'
@@ -339,26 +340,40 @@ class PendulumWorld implements ExecutionAdapter {
     return world
   }
 
-  /** A world with the pivot, the bob at the state the model holds, and the rod. */
+  /** A world with the pivot, every bob at the state the model holds, and the rod. */
   private build(model: ModelView): RAPIER.World {
     const world = new RAPIER.World({ x: 0, y: -GRAVITY })
     world.timestep = 1 / this.hertz
     const pivot = world.createRigidBody(
       RAPIER.RigidBodyDesc.fixed().setTranslation(this.pivot.x, this.pivot.y),
     )
-    const bob = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic())
     this.bound.clear()
     // Identity order, so two pages binding one scene build one world.
     const objects = model.objects().sort((a, b) => a.id.localeCompare(b.id))
+    const length = objects
+      .filter((instance) => instance.definition.id === PENDULUM_ROD)
+      .map((instance) => (instance.state as RodState).length)[0]
+    if (length === undefined)
+      throw refuse(
+        'unknown-binding',
+        'This world hangs its bobs from a rod, and the scene holds none.',
+      )
     for (const instance of objects) {
-      const ref: ObjectRef = {
-        id: instance.id,
-        definition: instance.definition,
-      }
+      const ref: ObjectRef = { id: instance.id, definition: instance.definition }
       if (instance.definition.id === PENDULUM_BOB) {
         const at = (instance.state as BobState).position
-        bob.setTranslation({ x: at.x, y: at.y }, true)
+        const bob = world.createRigidBody(
+          RAPIER.RigidBodyDesc.dynamic().setTranslation(at.x, at.y),
+        )
         world.createCollider(RAPIER.ColliderDesc.ball(0.09), bob)
+        // The rod is the joint's own length: the bob's anchor is where the bob
+        // would be if the rod hung straight down, so every bob hangs at `length`.
+        world.createImpulseJoint(
+          RAPIER.JointData.revolute({ x: 0, y: 0 }, { x: 0, y: length }),
+          pivot,
+          bob,
+          true,
+        )
         this.bound.set(instance.id, {
           ref,
           handle: bob.handle,
@@ -368,23 +383,11 @@ class PendulumWorld implements ExecutionAdapter {
               y: place(body.translation().y),
             },
           }),
-          write: {
-            operation: BOB_PLACE,
-            args: (state) => (state as BobState).position,
-          },
+          write: { operation: BOB_PLACE, args: (state) => (state as BobState).position },
         })
         continue
       }
       if (instance.definition.id === PENDULUM_ROD) {
-        // The rod is the joint's own length, not a body: the bob's anchor is
-        // where the bob would be if the rod hung straight down.
-        const length = (instance.state as RodState).length
-        world.createImpulseJoint(
-          RAPIER.JointData.revolute({ x: 0, y: 0 }, { x: 0, y: length }),
-          pivot,
-          bob,
-          true,
-        )
         this.bound.set(instance.id, {
           ref,
           handle: pivot.handle,
@@ -454,34 +457,37 @@ class PendulumWorld implements ExecutionAdapter {
   }
 
   async reset(): Promise<Sample> {
-    const model = this.samples[0]
+    const first = this.samples[0]?.state.objects ?? []
     this.world.free()
     this.world = new RAPIER.World({ x: 0, y: -GRAVITY })
     this.world.timestep = 1 / this.hertz
-    const first = model?.state.objects ?? []
     const pivot = this.world.createRigidBody(
       RAPIER.RigidBodyDesc.fixed().setTranslation(this.pivot.x, this.pivot.y),
     )
-    const bob = this.world.createRigidBody(RAPIER.RigidBodyDesc.dynamic())
-    this.world.createCollider(RAPIER.ColliderDesc.ball(0.09), bob)
     let length = 1.6
-    for (const held of first) {
-      if (held.definition.id === PENDULUM_BOB) {
-        const at = (held.state as BobState).position
-        bob.setTranslation({ x: at.x, y: at.y }, true)
-      }
+    for (const held of first)
       if (held.definition.id === PENDULUM_ROD)
         length = (held.state as RodState).length
+    for (const held of this.bound.values()) {
+      if (held.ref.definition.id === PENDULUM_ROD) {
+        held.handle = pivot.handle
+        continue
+      }
+      const at = (
+        first.find((one) => one.id === held.ref.id)?.state as BobState | undefined
+      )?.position ?? releasedAt(length)
+      const bob = this.world.createRigidBody(
+        RAPIER.RigidBodyDesc.dynamic().setTranslation(at.x, at.y),
+      )
+      this.world.createCollider(RAPIER.ColliderDesc.ball(0.09), bob)
+      this.world.createImpulseJoint(
+        RAPIER.JointData.revolute({ x: 0, y: 0 }, { x: 0, y: length }),
+        pivot,
+        bob,
+        true,
+      )
+      held.handle = bob.handle
     }
-    this.world.createImpulseJoint(
-      RAPIER.JointData.revolute({ x: 0, y: 0 }, { x: 0, y: length }),
-      pivot,
-      bob,
-      true,
-    )
-    for (const held of this.bound.values())
-      held.handle =
-        held.ref.definition.id === PENDULUM_BOB ? bob.handle : pivot.handle
     this.samples = []
     this.history = []
     this.inputFrom = null
@@ -713,10 +719,28 @@ export interface RunningPendulum {
   length: number
 }
 
-/** Starts the reference construction: a pivot, a rod and a bob, released. */
+/** Whether the scene has what a pendulum needs: a rod, and at least one bob. */
+export function readyToSwing(construction: Construction): boolean {
+  const objects = construction.objects()
+  return (
+    objects.some((one) => one.definition.id === PENDULUM_ROD) &&
+    objects.some((one) => one.definition.id === PENDULUM_BOB)
+  )
+}
+
+/** Where a bob released at `angle` on a rod of `length` starts. */
+export const releasedOn = (length: number, angle: number): Point =>
+  releasedAt(length, angle)
+
+/**
+ * Starts the reference construction: a pivot, a rod and a bob, released — or,
+ * with `empty`, the scene's definitions and acts and nothing else, which is what
+ * a person builds in.
+ */
 export function startPendulum(
   given: {
     length?: number
+    empty?: boolean
     source?: { documentId: string; position: string; contentDigest: string }
   } = {},
 ): RunningPendulum {
@@ -740,6 +764,19 @@ export function startPendulum(
   })
   construction.define(bobPlace)
   construction.define(rodLength)
+  defineConstructionOperations(construction)
+  if (given.empty)
+    return {
+      construction,
+      open: () =>
+        pendulumExecution({
+          model: modelView(construction),
+          run: { id: 'run/pendulum', source },
+        }),
+      id: 'pendulum/bob',
+      rod: 'pendulum/rod',
+      length,
+    }
   construction.instantiate({
     id: 'pendulum/rod',
     definition: {

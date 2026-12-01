@@ -8,6 +8,7 @@ import { act } from 'react'
 import { cleanup, render, waitFor } from '../../../test/blocks/render'
 import { PendulumScene } from './reference-pendulum'
 import { releasedAt, startPendulum } from './reference/pendulum-scene'
+import { pendulumMapper } from './reference/pendulum-draw'
 
 const FRAME = new DOMRect(0, 0, 600, 600)
 
@@ -141,12 +142,13 @@ describe('the pendulum reference construction', () => {
     const before = scene.construction.state(scene.id) as {
       position: { x: number; y: number }
     }
-    // The bob hangs a metre and a half below a pivot at 62% of the stage: press
-    // on it and let go a hundred pixels to the left.
+    // The bob hangs a metre and a half below the pivot: press on it where the
+    // picture actually draws it (the real mapper), and let go a hundred pixels
+    // to the left. Using the mapper keeps the press on the bob if the framing changes.
     const start = releasedAt(1.6)
-    const scale = (600 - 72) / 3.4
-    const bx = 300 + start.x * scale
-    const by = 600 * 0.62 - start.y * scale
+    const screen = pendulumMapper(600, 600).toScreen(start)
+    const bx = screen.x
+    const by = screen.y
     await act(async () => {
       canvas?.dispatchEvent(pointer('pointerdown', { x: bx, y: by }))
       canvas?.dispatchEvent(pointer('pointermove', { x: bx - 90, y: by + 40 }))

@@ -366,7 +366,7 @@ export function GradientDescentScene({
             </div>
           }
           panelLabel="Parameters"
-          corner="bottom-start"
+          corner="top-end"
         >
           <Button
             label={playing ? 'Pause' : 'Play'}

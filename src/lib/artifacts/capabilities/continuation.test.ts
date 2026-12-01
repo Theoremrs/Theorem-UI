@@ -26,11 +26,6 @@ import { defineConstructionOperations } from '../../blocks/sdk/construction-ops'
 import { discoverOperations } from '../../blocks/sdk/semantics'
 import { Construction } from '../../blocks/sdk/construction'
 import type { SemanticOperationDescriptor } from '../../blocks/sdk/operations'
-import type {
-  PackageDefinitionsFile,
-  PackageManifest,
-  PackageStateFile,
-} from '../../blocks/sdk/package/schema'
 
 const source = {
   kind: 'document' as const,
@@ -56,7 +51,9 @@ function primitives(): Array<SemanticOperationDescriptor> {
   return discoverOperations(construction)
 }
 
-const manifest: PackageManifest = {
+/** The package's own manifest, as `theorem.artifact-package/1` writes it:
+ * only the fields a continuation reads are stated here. */
+const manifest = {
   schema: 'theorem.artifact-package/1',
   artifact: { id: 'continued-descent', title: 'Why gradient descent zig-zags' },
   source,
@@ -67,13 +64,13 @@ const manifest: PackageManifest = {
     packages: [],
     services: [],
   },
-  provenance: { tool: 'theorem', at: '2026-11-30T00:00:00Z' } as never,
+  provenance: { tool: 'theorem', at: '2026-11-30T00:00:00Z' },
   licenses: [],
   assets: [],
   fixtures: [],
   continuation: 'CONTINUING.md',
   integrity: { algorithm: 'sha256', files: {} },
-} as PackageManifest
+}
 
 const state = {
   schema: 'theorem.package-state/1',
@@ -96,7 +93,7 @@ const state = {
   },
   relationships: { containment: [], constraints: [], connections: [] },
   recovery: ['snapshot'],
-} as unknown as PackageStateFile
+}
 
 const definitions = {
   schema: 'theorem.package-definitions/1',
@@ -112,7 +109,7 @@ const definitions = {
     },
   ],
   operations: primitives(),
-} as unknown as PackageDefinitionsFile
+}
 
 const given = (over: Partial<ContinuationGiven> = {}): ContinuationGiven => ({
   manifest,

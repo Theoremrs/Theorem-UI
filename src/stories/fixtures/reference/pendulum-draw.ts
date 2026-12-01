@@ -16,8 +16,8 @@ export interface Place {
 
 /** What the picture is of, now. */
 export interface PendulumView {
-  /** Where the world shows the bob, in metres. */
-  bob: Place
+  /** Where the world shows the bob, in metres; absent until there is one. */
+  bob?: Place
   /** The length it hangs at, in metres. */
   length: number
   /** Where it has been, oldest first: the run's own observations. */
@@ -25,8 +25,8 @@ export interface PendulumView {
   tokens: SceneTokens
 }
 
-/** Metres across the stage's shorter side. */
-export const PENDULUM_VIEW = 3.4
+/** Metres the swing is drawn in, against the stage's shorter side. */
+export const PENDULUM_VIEW = 2.9
 
 /** Where a metre is on the stage, and back. `y` grows up in the model. */
 export interface PendulumMapper {
@@ -39,9 +39,14 @@ export interface PendulumMapper {
 
 export function pendulumMapper(width: number, height: number): PendulumMapper {
   const room = Math.min(width, height)
-  const scale = Math.max(1, (room - 72) / PENDULUM_VIEW)
-  // The pivot sits high: a pendulum hangs, and what it hangs into is the page.
-  const origin: Place = { x: width / 2, y: Math.max(120, height * 0.62) }
+  const scale = Math.max(1, (room * 0.8) / PENDULUM_VIEW)
+  // The PIVOT sits a sixth of the way down — a pendulum hangs from high up — and
+  // the workspace's origin is placed under it, so the rod and the arc it reaches
+  // are the picture rather than a strip at the top edge.
+  const origin: Place = {
+    x: width / 2,
+    y: Math.max(104, height * 0.14) + PIVOT.y * scale,
+  }
   return {
     scale,
     origin,
@@ -140,10 +145,11 @@ export function drawPendulum(
   context.lineTo(width - 24, floor)
   context.stroke()
 
-  // The rod, and the bob at its end.
-  const at = mapper.toScreen(view.bob)
-  const bx = at.x
-  const by = at.y
+  // The rod, and the bob at its end. With no bob yet the rod hangs straight
+  // down: the scene is a bench a person builds on, not a picture of one.
+  const at = view.bob ? mapper.toScreen(view.bob) : undefined
+  const bx = at?.x ?? px
+  const by = at?.y ?? py + view.length * mapper.scale
   context.strokeStyle = tokens.muted
   context.lineWidth = 2
   context.beginPath()
@@ -160,14 +166,19 @@ export function drawPendulum(
   context.stroke()
 
   // The angle from straight down, as a thin arc at the pivot.
-  const angle = angleOf(view.bob, view.length)
+  const angle = view.bob ? angleOf(view.bob, view.length) : 0
   context.strokeStyle = tokens.quiet
   context.lineWidth = 1.4
   context.beginPath()
   context.arc(px, py, 46, Math.PI / 2, Math.PI / 2 - angle, angle > 0)
   context.stroke()
 
-  anchors.set('bob', { box: boxAt(mapper, view.bob, 14), visible: true })
+  anchors.set(
+    'bob',
+    view.bob
+      ? { box: boxAt(mapper, view.bob, 14), visible: true }
+      : undefined,
+  )
   anchors.set('pivot', { box: boxAt(mapper, PIVOT, 10), visible: true })
   anchors.set('rod', {
     box: {
