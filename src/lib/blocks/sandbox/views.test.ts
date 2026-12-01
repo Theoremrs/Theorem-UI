@@ -10,8 +10,12 @@ const views = () => createViews({} as unknown as D3, {} as unknown as Plot)
 
 afterEach(async () => {
   // Every view leaves the page, as a cell that ran again leaves it, so one
-  // test's controls are not the next one's.
+  // test's controls are not the next one's. The views' stylesheet goes with
+  // them: `createViews` puts it in the page's head, and a copy of a page
+  // carries every style the document holds, so one left behind is read by
+  // every suite that runs after this file in the same process.
   document.body.innerHTML = ''
+  document.querySelector('style[data-theorem-views]')?.remove()
   await new Promise((resolve) => setTimeout(resolve, 0))
 })
 
@@ -86,4 +90,13 @@ test('a cell that runs again takes its control with it (AP-15)', async () => {
   wrap.remove()
   await new Promise((resolve) => setTimeout(resolve, 0))
   expect(listControls()).toEqual([])
+})
+
+test('the tests above leave no view stylesheet in the page', () => {
+  // `createViews` puts the views' stylesheet in the page's head once, and a
+  // copy of a page carries every style the document holds (`snapshotHtml`),
+  // so one left behind after its frames are gone changes what a later suite
+  // reads: display.test.ts's copy gains a stylesheet the page never had. This
+  // runs last on purpose, after the tests that made views.
+  expect(document.querySelector('style[data-theorem-views]')).toBeNull()
 })
