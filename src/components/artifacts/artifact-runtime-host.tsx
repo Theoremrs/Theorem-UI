@@ -510,7 +510,14 @@ function RuntimeGuards({
         className="sr-only"
         onFocus={(event) => leave(false, event.relatedTarget)}
       />
-      <div ref={content}>{children}</div>
+      {/* No box of its own: the runtime's root must resolve its height against
+          the element the host sizes (D2), not against a wrapper whose height
+          is its content. A hosted notebook's surface asked for the room and
+          got its own content instead, so a filling view scrolled inside a
+          frame taller than the room. */}
+      <div ref={content} className="contents">
+        {children}
+      </div>
       <span
         tabIndex={0}
         data-runtime-guard=""
