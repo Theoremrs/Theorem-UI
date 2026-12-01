@@ -711,6 +711,13 @@ export const STORIES: readonly StoryMeta[] = [
     viewport: { width: 1280, height: 900 },
   },
   {
+    id: 'reference-pendulum',
+    title:
+      'Reference construction: a pendulum in a Rapier world, full-bleed, with checkpoints',
+    lane: 'original',
+    viewport: { width: 1280, height: 900 },
+  },
+  {
     id: 'immersive-adapters',
     title:
       'Immersive artifact: one model, a Rapier world stepping it, drawn by three and by Phaser',
