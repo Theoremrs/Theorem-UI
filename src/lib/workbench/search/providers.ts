@@ -14,6 +14,12 @@ export interface OperationDeclaration {
    * takes: `CapabilityDescriptor.exposure.effect`, as the host's capability catalog reports it.
    * Absent means the descriptor carries no effect declaration — which is not a read, and is not
    * filled in by guessing.
+   *
+   * Deliberately stricter than the Nu bridge: this classifier reads only the canonical exposure
+   * effect, so a declared `compute` is a change here, while the bridge additionally honors a
+   * proposed `mutates_state` route field and may call a non-writing compute a read. Both err
+   * toward gating; one rule must be pinned when the host declaration surface lands (recorded
+   * follow-up), so the same capability is not a read in the shell and a change in the picker.
    */
   effect?: Theorem.CapabilityExposure.Effect
   requiresArguments?: string[]
@@ -137,6 +143,12 @@ export function textProvider(options: TextProviderOptions): EverywhereProvider {
               workspaceId: search.workspaceId,
               resourceId: row.path,
               path: row.path,
+              // The host's SearchRow carries no document revision (path/line/text/
+              // matches/textOffset), so this target records none. The open guard
+              // therefore refuses to select the line until the host reports the
+              // revision the row was read at — a line number alone must not select
+              // unrelated code (IDE §6.2). Wiring that revision is a named follow-up
+              // before the picker ships; until then text hits open the file, no line.
               location: { line: row.line },
             },
           })

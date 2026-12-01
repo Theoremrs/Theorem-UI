@@ -3,10 +3,12 @@ import type { TerminalBackend } from "./TerminalBackend";
 
 export type TerminalOpen = { backend: TerminalBackend, 
 /**
- * The program and arguments to run, on either backend. Absent: the machine
- * shell. The vector is passed to the process directly, so no shell interprets
- * it. An empty vector names no program and is refused as the host-owned field
- * it is, rather than silently becoming the machine shell.
+ * The program and arguments to run. The workspace host accepts this on either
+ * backend; absent means the machine shell. The vector is passed to the process
+ * directly, so no shell interprets it. The host — not this contract type —
+ * refuses an empty vector rather than silently becoming the machine shell.
+ * This workbench's profile owner still routes the Nushell profile via Herdr;
+ * native argv is accepted by the host but not yet sent by the profile owner.
  */
 argv?: Array<string>, name?: string, cols: number, rows: number, 
 /**

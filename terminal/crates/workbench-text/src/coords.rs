@@ -292,6 +292,13 @@ impl<'a> Coords<'a> {
     /// `start`, so a cluster beginning before it is not counted twice, and a
     /// range ending inside a cluster counts that cluster once, as the partial
     /// run it slices to. An empty, reversed or out-of-range range is zero.
+    ///
+    /// The range is materialized into an owned `String` to segment it, so the cost
+    /// is proportional to the range but not allocation-free: a select-all over a
+    /// large document copies the selected span (the status bar and semantic tree
+    /// each call this per frame). A chunked `GraphemeCursor` count would avoid the
+    /// copy if a measured fixture ever makes it matter; it is far cheaper than the
+    /// two document-length walks this replaces.
     pub fn clusters_between(&self, start: usize, end: usize) -> usize {
         let len = self.rope.len_chars();
         let (start, end) = (start.min(len), end.min(len));

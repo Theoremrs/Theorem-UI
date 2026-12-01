@@ -765,6 +765,7 @@ describe('moved and stale results (IDE-018)', () => {
       resourceId: 'lib/a.ts',
     })
     expect(outcome).not.toHaveProperty('location')
+    expect((outcome as { note?: string }).note).toContain('Moved from')
   })
 
   test('a preview of an unrecorded location reads the resource and claims no line', async () => {

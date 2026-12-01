@@ -296,15 +296,17 @@ of 1 000 calls and divided, since a single call is below the clock's resolution)
 
 | caret depth | column by absolute index | column by bounded count |
 | --- | --- | --- |
-| line 1 000 | 84.7 ms | 0.01 µs |
-| line 2 500 | 217.5 ms | 0.01 µs |
-| line 5 000 | 441.7 ms | 0.01 µs |
-| line 7 500 | 671.5 ms | 0.01 µs |
-| line 10 000 | 911.0 ms | 0.01 µs |
+| line 1 000 | 85.6 ms | 10.2 µs |
+| line 2 500 | 219.4 ms | 9.8 µs |
+| line 5 000 | 445.0 ms | 10.6 µs |
+| line 7 500 | 687.8 ms | 10.3 µs |
+| line 9 999 | 952.5 ms | 0.28 µs |
 
-Successive runs of the probe vary by a few percent (84.7, 88.2 and 97.5 ms at the shallow end; 907,
-910 and 1 055 ms at the deep end), and the bounded form reads the same 0.01 µs at every depth. The
-scaling is the finding, not the exact milliseconds.
+Successive runs of the probe vary by a few percent at the shallow end and more at the deep end;
+the bounded form reads about 10 µs for a full line (0.28 µs for the short final line). The scaling
+is the finding, not the exact milliseconds. The probe originally measured an empty range — the
+caret sat at the line start, so `clusters_between` hit its early return and reported ~0.01 µs; an
+OCR review caught it, and the probe now counts a real line-start-to-line-end span at every depth.
 
 That table is the diagnosis. Cost grows with distance from the top of the file — about 10.7× the
 time for 10× the depth, essentially linear in the scalars crossed — which is exactly the baseline's
@@ -478,8 +480,8 @@ Re-run on the same machine after integration, at commit `794ccf49` (which also a
 `clusters_between` to the Markdown panel's selection count — the last difference-of-absolute-indices
 site; the composer's uses are genuinely absolute and stay). Scoped lib suites: workbench-text
 59 pass, workbench-editor 36 pass. The release cost probe reproduces the scaling: column by
-absolute index 85.9 ms at line 1 000 rising to 958.0 ms at line 10 000, bounded count 0.01 µs at
-every depth; re-wrap ceiling 7.4–74.3 ms. The declared-fixture probe reports editor p95
+absolute index 85.9 ms at line 1 000 rising to 958.0 ms at line 10 000, bounded count ~10 µs for a
+full line (the probe was later corrected to measure a non-empty span; see §7); re-wrap ceiling 7.4–74.3 ms. The declared-fixture probe reports editor p95
 typing 1.95 ms, cursor-down 0.78 ms, page-down 2.56 ms, undo 0.55 ms, jump-to-ends 0.56 ms,
 every phase at its planned samples with no time-cap stop. The markdown-panel suite (102 tests)
 and scoped clippy `-D warnings` are clean after the coherence commit. The files fixture remains

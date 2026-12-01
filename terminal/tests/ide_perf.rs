@@ -637,10 +637,14 @@ fn editor_column_cost_is_bounded_while_the_absolute_index_is_not() {
     // (depth, unbounded walk for one column, bounded count, re-wrap to the caret)
     let mut samples: Vec<(f64, f64, f64, f64)> = Vec::new();
     for depth in [0.1f64, 0.25, 0.5, 0.75, 1.0] {
-        let line = ((lines as f64 * depth) as usize).min(lines - 1);
-        let caret = rope.line_to_char(line);
-        let start = coords.line_range(line).map(|(s, _)| s).unwrap_or(0);
-        let end = coords.snap_grapheme(caret, Snap::Backward);
+        // The fixture's trailing line is empty; stay on a content line so every
+        // sample measures a real span, never the empty-range shortcut.
+        let line = ((lines as f64 * depth) as usize).min(lines - 2);
+        // A real column: the line start to the line end, so both forms count the
+        // same non-empty span. A caret at the line start would make the range empty
+        // and measure only the early return, not a column count.
+        let (start, line_end) = coords.line_range(line).unwrap_or((0, 0));
+        let end = coords.snap_grapheme(line_end, Snap::Backward);
         // The old column: a difference of two absolute indices, each walking
         // from offset 0. The new one: the range asked about, timed as a batch
         // of 1 000 so it reads above the clock's resolution instead of as a
@@ -700,8 +704,8 @@ fn editor_column_cost_is_bounded_while_the_absolute_index_is_not() {
     );
     // The bounded form measures the same column and must not: at the deepest
     // sample it costs a fraction of the walk it replaced. Ten times is a
-    // conservative floor against the ~500x measured here, and still catches the
-    // regression if a caller goes back to counting from offset 0.
+    // conservative floor against the orders of magnitude measured here, and still
+    // catches the regression if a caller goes back to counting from offset 0.
     assert!(
         deep.2 * 10.0 < deep.1,
         "the bounded column should be materially cheaper than the absolute \

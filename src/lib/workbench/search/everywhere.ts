@@ -541,7 +541,7 @@ export function createEverywhere(options: EverywhereOptions): Everywhere {
       return {
         type: 'stale_location',
         ...base,
-        note: staleNote(found, now),
+        note: `${movedNote ? `${movedNote}; ` : ''}${staleNote(found, now)}`,
       }
     },
 
