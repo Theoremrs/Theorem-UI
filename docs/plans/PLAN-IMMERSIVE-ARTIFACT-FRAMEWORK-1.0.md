@@ -332,6 +332,15 @@ safe-area insets on a notched device.
    ModelState execution bridge omitted (no consumer yet, seam open); host integration
    next owner; stories index/registry not prettier-clean at HEAD (pre-existing).
    Dispatching WP5a (composition+notebooks) + WP5b (reference constructions+runner).
+14. CROSS-WORKER DEFECT CAUGHT: WP5b found the DELIVERED presentation gradient-descent-
+   kit draws contours that are not level sets + labels axes backwards (AXES.steep=
+   [cos θ,-sin θ] is the reflection of the true eigenvector; curvature 0.7446 not an
+   eigenvalue; steepFlips projects onto the flat axis → wrong verdict). PARENT VERIFIED
+   the math independently (bowl [[0.3261,0.3681],[0.3681,0.7989]], true steep [0.4794,
+   0.8776]). Authorized WP5b to fix model.ts AXES + draw.ts ellipse, ADD the regression
+   test the original work lacked (eigenvector check + level-set oracle + steepFlips), and
+   re-shot the story. WP5b's own reference descent-draw.ts was already correct. This is
+   the review process working: a fresh-context worker caught a real bug in done work.
 8. WP1 COMPLETE (4 commits 7fde07b3..3ec5f4a7). (a) WP8's carried design committed as
    the base: one composer element re-parented between the footer slot and a fixed host
    above the z-30 stage, scene `inset-0`. (b) Geometry re-measured once a frame
