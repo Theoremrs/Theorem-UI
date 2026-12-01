@@ -47,6 +47,7 @@ import type {
 
 export type RefusalCode =
   | 'unknown-block'
+  | 'hidden-block'
   | 'deleted-block'
   | 'stale-base'
   | 'offset-out-of-range'
@@ -118,6 +119,12 @@ interface BlockRecord {
   readonly tree: TreeID
   kind: string
   parent: BlockId | null
+  /**
+   * Excluded from the visible model: this node is a bookkeeping node, or it is a
+   * descendant of one. Maintained by {@link LoroEditorSession.indexNode} and by
+   * the tree-diff projection, which is the only writer after an operation.
+   */
+  hidden: boolean
 }
 
 export const ORIGIN_LOCAL = 'local'
@@ -131,6 +138,7 @@ function emptyMetrics(): SessionMetrics {
     fullSnapshots: 0,
     blockSnapshots: 0,
     indexScans: 0,
+    siblingScans: 0,
     transactions: 0,
     operations: 0,
     imports: 0,
@@ -178,11 +186,15 @@ export class LoroEditorSession {
 
   private readonly index = new Map<BlockId, BlockRecord>()
   private readonly treeIndex = new Map<TreeID, BlockId>()
+  /** Hidden direct children per parent, so translation costs nothing without them. */
+  private readonly hiddenChildren = new Map<BlockId | null, number>()
   private readonly listeners = new Set<(batch: ProjectionBatch) => void>()
   private readonly peerLabel: string
   private readonly idFactory: () => BlockId
   private readonly undoManager: UndoManager | null
   private readonly unsubscribeDoc: () => void
+  /** Tree id of the schema's parking root, once it has been resolved. */
+  private trashTree: TreeID | null = null
   private collector: ProjectionBatch[] | null = null
   private disposed = false
 
@@ -217,24 +229,25 @@ export class LoroEditorSession {
 
   // ---------------------------------------------------------------- topology
 
-  /** Root block ids in canonical order. */
+  /** Root block ids in canonical order. Hidden subtrees are not blocks. */
   rootIds(): BlockId[] {
     return this.adapter
       .tree(this.doc)
       .roots()
       .filter((node) => !node.isDeleted())
       .map((node) => this.idForTree(node.id))
+      .filter((id) => this.index.get(id)?.hidden !== true)
   }
 
   /** Direct children of a block (or root blocks when `parent` is null). */
   childIds(parent: BlockId | null): BlockId[] {
     if (parent === null) return this.rootIds()
-    const record = this.require(parent)
-    const node = this.adapter.tree(this.doc).getNodeByID(record.tree)
-    const children = node?.children() ?? []
-    return children
+    // A hidden parent has no visible children; require() refuses it.
+    this.require(parent)
+    return this.siblingNodes(parent)
       .filter((child) => !child.isDeleted())
       .map((child) => this.idForTree(child.id))
+      .filter((id) => this.index.get(id)?.hidden !== true)
   }
 
   /** Pre-order ids of a block and its descendants. */
@@ -244,20 +257,22 @@ export class LoroEditorSession {
       out.push(current)
       for (const child of this.childIds(current)) walk(child)
     }
-    if (this.index.has(id)) walk(id)
+    if (this.visible(id) !== undefined) walk(id)
     return out
   }
 
   parentOf(id: BlockId): BlockId | null {
-    return this.index.get(id)?.parent ?? null
+    return this.visible(id)?.parent ?? null
   }
 
   hasBlock(id: BlockId): boolean {
-    return this.index.has(id)
+    return this.visible(id) !== undefined
   }
 
   blockIds(): BlockId[] {
-    return [...this.index.keys()]
+    return [...this.index.values()]
+      .filter((record) => !record.hidden)
+      .map((record) => record.id)
   }
 
   // ------------------------------------------------------------------- reads
@@ -295,10 +310,10 @@ export class LoroEditorSession {
     this.metrics.fullSnapshots += 1
     const blocks: BlockSnapshot[] = []
     const walk = (ids: readonly BlockId[]) => {
-      for (const id of ids) {
-        blocks.push(this.buildSnapshot(id))
+      ids.forEach((id, position) => {
+        blocks.push(this.buildSnapshot(id, position))
         walk(this.childIds(id))
-      }
+      })
     }
     walk(this.rootIds())
     return { blocks, frontiers: this.frontiers() }
@@ -523,7 +538,7 @@ export class LoroEditorSession {
 
   /** Capture a stable caret anchor at a UTF-16 offset in a block. */
   captureCursor(id: BlockId, offset: number): CursorAnchor | null {
-    const record = this.index.get(id)
+    const record = this.visible(id)
     if (record === undefined) return null
     const text = this.adapter.text(this.doc, record.tree)
     const index = Math.max(0, Math.min(offset, text.length))
@@ -538,7 +553,7 @@ export class LoroEditorSession {
   resolveCursor(
     anchor: CursorAnchor,
   ): { block: BlockId; offset: number } | null {
-    if (!this.index.has(anchor.block)) return null
+    if (this.visible(anchor.block) === undefined) return null
     const position = this.doc.getCursorPos(anchor.cursor)
     if (position === undefined) return null
     return { block: anchor.block, offset: position.offset }
@@ -554,6 +569,8 @@ export class LoroEditorSession {
     this.undoManager?.free()
     this.index.clear()
     this.treeIndex.clear()
+    this.hiddenChildren.clear()
+    this.trashTree = null
     this.collector = null
   }
 
@@ -572,6 +589,31 @@ export class LoroEditorSession {
   }
 
   private require(id: BlockId): BlockRecord {
+    const record = this.index.get(id)
+    if (record === undefined)
+      throw new SessionRefusal('unknown-block', `unknown block ${id}`, {
+        block: id,
+      })
+    if (record.hidden)
+      throw new SessionRefusal(
+        'hidden-block',
+        `block ${id} is hidden by the schema`,
+        { block: id },
+      )
+    return record
+  }
+
+  /** The record of a visible block; `undefined` when absent or hidden. */
+  private visible(id: BlockId): BlockRecord | undefined {
+    const record = this.index.get(id)
+    return record === undefined || record.hidden ? undefined : record
+  }
+
+  /**
+   * The record of any live node, hidden or not. Only the parking operations use
+   * this: a parked block is hidden, and restoring it is exactly the point.
+   */
+  private parked(id: BlockId): BlockRecord {
     const record = this.index.get(id)
     if (record === undefined)
       throw new SessionRefusal('unknown-block', `unknown block ${id}`, {
@@ -615,23 +657,132 @@ export class LoroEditorSession {
     this.metrics.indexScans += 1
     this.index.clear()
     this.treeIndex.clear()
+    this.hiddenChildren.clear()
     const walk = (parent: BlockId | null, nodes: readonly LoroTreeNode[]) => {
       for (const node of nodes) {
         if (node.isDeleted()) continue
-        const id = this.idForTree(node.id)
-        this.index.set(id, {
-          id,
-          tree: node.id,
-          kind: this.adapter.kindOf(this.doc, node.id),
-          parent,
-        })
-        walk(id, node.children() ?? [])
+        const record = this.indexNode(node, parent)
+        walk(record.id, node.children() ?? [])
       }
     }
     walk(null, this.adapter.tree(this.doc).roots())
   }
 
-  private buildSnapshot(id: BlockId): BlockSnapshot {
+  /**
+   * Record one live tree node as a block, deriving visibility from its parent.
+   * Every write to the index goes through here or the tree-diff projection, so
+   * `hidden` can never disagree with the adapter beyond one topology change.
+   */
+  private indexNode(node: LoroTreeNode, parent: BlockId | null): BlockRecord {
+    const id = this.idForTree(node.id)
+    const hidden = this.hiddenUnder(node.id, parent)
+    const previous = this.index.get(id)
+    if (previous !== undefined && previous.hidden)
+      this.countHidden(previous.parent, -1)
+    if (hidden) this.countHidden(parent, 1)
+    const record: BlockRecord = {
+      id,
+      tree: node.id,
+      kind: this.adapter.kindOf(this.doc, node.id),
+      parent,
+      hidden,
+    }
+    this.index.set(id, record)
+    return record
+  }
+
+  /** A node is hidden when the schema says so, or when its parent is hidden. */
+  private hiddenUnder(tree: TreeID, parent: BlockId | null): boolean {
+    if (this.adapter.isHidden?.(this.doc, tree) === true) return true
+    if (parent === null) return false
+    return this.index.get(parent)?.hidden === true
+  }
+
+  /** Write a record's visibility, keeping its parent's hidden-children count true. */
+  private setHidden(record: BlockRecord, hidden: boolean): void {
+    if (record.hidden === hidden) return
+    record.hidden = hidden
+    this.countHidden(record.parent, hidden ? 1 : -1)
+  }
+
+  private countHidden(parent: BlockId | null, delta: number): void {
+    const next = (this.hiddenChildren.get(parent) ?? 0) + delta
+    if (next === 0) this.hiddenChildren.delete(parent)
+    else this.hiddenChildren.set(parent, next)
+  }
+
+  /** Whether an already indexed, live tree node is hidden from the model. */
+  private hiddenInIndex(tree: TreeID): boolean {
+    return this.index.get(this.idForTree(tree))?.hidden === true
+  }
+
+  /** Live siblings of a parent (root blocks when `parent` is null). */
+  private siblingNodes(parent: BlockId | null): readonly LoroTreeNode[] {
+    if (parent === null) return this.adapter.tree(this.doc).roots()
+    const record = this.index.get(parent)
+    if (record === undefined) return []
+    const node = this.adapter.tree(this.doc).getNodeByID(record.tree)
+    return node?.children() ?? []
+  }
+
+  /**
+   * Visible position of the node at a container position among its siblings.
+   *
+   * Indices the session reports and accepts are visible order, and they describe
+   * the state a change departs from — the same convention as the tree diff's
+   * `oldIndex`. The container also holds hidden siblings (a parking root, its
+   * parked subtree), so a container position is not a position a presentation
+   * may use. With nothing hidden this returns `physical` unchanged, which keeps
+   * a hook-free schema's patches identical to what it always reported.
+   *
+   * `moved` names the node a move item reports: a same-parent move has already
+   * placed it at its new position, so the order it is counted in is rebuilt here.
+   */
+  private visibleIndexAt(
+    parent: BlockId | null,
+    physical: number,
+    moved?: TreeID,
+  ): number {
+    if ((this.hiddenChildren.get(parent) ?? 0) === 0) return physical
+    this.metrics.siblingScans += 1
+    const siblings = [...this.siblingNodes(parent)]
+    if (moved !== undefined) {
+      const from = siblings.findIndex((sibling) => sibling.id === moved)
+      const node = from < 0 ? undefined : siblings.splice(from, 1)[0]
+      if (node !== undefined && from !== physical)
+        siblings.splice(Math.min(physical, siblings.length), 0, node)
+    }
+    let offset = 0
+    const limit = Math.min(physical, siblings.length)
+    for (let position = 0; position < limit; position += 1) {
+      const sibling = siblings[position]
+      if (sibling === undefined || sibling.isDeleted()) continue
+      if (this.hiddenInIndex(sibling.id)) offset += 1
+    }
+    return physical - offset
+  }
+
+  /**
+   * Container position for a visible index among a parent's siblings: the
+   * position of the visible sibling at that index, or the end of the live
+   * siblings when the index addresses an append. Identity when nothing is hidden.
+   */
+  private physicalIndexAt(parent: BlockId | null, index: number): number {
+    if ((this.hiddenChildren.get(parent) ?? 0) === 0) return index
+    this.metrics.siblingScans += 1
+    const siblings = this.siblingNodes(parent)
+    let visible = 0
+    for (let position = 0; position < siblings.length; position += 1) {
+      const sibling = siblings[position]
+      if (sibling === undefined || sibling.isDeleted()) continue
+      if (this.hiddenInIndex(sibling.id)) continue
+      if (visible === index) return position
+      visible += 1
+    }
+    return siblings.length
+  }
+
+  private buildSnapshot(id: BlockId, index?: number): BlockSnapshot {
     const { record, node } = this.requireNode(id)
     const text = this.textOf(record)
     const parentNode = node.parent()
@@ -642,7 +793,7 @@ export class LoroEditorSession {
       marks: marksFromDelta(text.toDelta()),
       attrs: this.adapter.attrsSnapshot(this.doc, record.tree),
       parent: parentNode === undefined ? null : this.idForTree(parentNode.id),
-      index: node.index() ?? 0,
+      index: index ?? this.visibleIndexAt(record.parent, node.index() ?? 0),
     }
   }
 
@@ -685,7 +836,8 @@ export class LoroEditorSession {
     if (container === null) return
     const id = this.idForTree(container.tree)
     const record = this.index.get(id)
-    if (record === undefined) return
+    // A hidden block is not part of the visible model: no patches for it.
+    if (record === undefined || record.hidden) return
 
     if (event.diff.type === 'text' && container.role === 'text') {
       const text = this.textOf(record)
@@ -750,55 +902,155 @@ export class LoroEditorSession {
   ): void {
     for (const item of items) {
       if (item.action === 'create') {
-        const id = this.idForTree(item.target)
-        const parent =
-          item.parent === undefined ? null : this.idForTree(item.parent)
-        const kind = this.adapter.kindOf(this.doc, item.target)
-        this.index.set(id, { id, tree: item.target, kind, parent })
-        affected.add(id)
-        patches.push({ type: 'block-inserted', block: this.buildSnapshot(id) })
+        this.projectCreate(item, patches, affected)
         continue
       }
       if (item.action === 'delete') {
-        const id = this.treeIndex.get(item.target) ?? item.target
-        const record = this.index.get(id)
-        this.index.delete(id)
-        this.treeIndex.delete(item.target)
-        affected.add(id)
-        patches.push({
-          type: 'block-removed',
-          block: id,
-          parent: record?.parent ?? null,
-          index: item.oldIndex,
-        })
+        this.projectDelete(item, patches, affected)
         continue
       }
-      const id = this.idForTree(item.target)
-      const record = this.index.get(id)
-      const oldParent = record?.parent ?? null
-      const parent =
-        item.parent === undefined ? null : this.idForTree(item.parent)
-      if (record !== undefined) {
-        record.parent = parent
-        record.kind = this.adapter.kindOf(this.doc, item.target)
-      } else {
-        this.index.set(id, {
-          id,
-          tree: item.target,
-          kind: this.adapter.kindOf(this.doc, item.target),
-          parent,
-        })
-      }
-      affected.add(id)
+      this.projectMove(item, patches, affected)
+    }
+  }
+
+  private projectCreate(
+    item: Extract<TreeDiffItem, { action: 'create' }>,
+    patches: ProjectionPatch[],
+    affected: Set<BlockId>,
+  ): void {
+    const node = this.adapter.tree(this.doc).getNodeByID(item.target)
+    if (node === undefined || node.isDeleted()) return
+    const parent =
+      item.parent === undefined ? null : this.idForTree(item.parent)
+    const record = this.indexNode(node, parent)
+    if (record.hidden) return
+    affected.add(record.id)
+    patches.push({
+      type: 'block-inserted',
+      block: this.buildSnapshot(record.id),
+    })
+  }
+
+  private projectDelete(
+    item: Extract<TreeDiffItem, { action: 'delete' }>,
+    patches: ProjectionPatch[],
+    affected: Set<BlockId>,
+  ): void {
+    const id = this.treeIndex.get(item.target) ?? item.target
+    const record = this.index.get(id)
+    if (record?.hidden === true) this.countHidden(record.parent, -1)
+    this.index.delete(id)
+    this.treeIndex.delete(item.target)
+    if (record?.hidden === true) return
+    affected.add(id)
+    patches.push({
+      type: 'block-removed',
+      block: id,
+      parent: record?.parent ?? null,
+      index: this.visibleIndexAt(record?.parent ?? null, item.oldIndex),
+    })
+  }
+
+  private projectMove(
+    item: Extract<TreeDiffItem, { action: 'move' }>,
+    patches: ProjectionPatch[],
+    affected: Set<BlockId>,
+  ): void {
+    const node = this.adapter.tree(this.doc).getNodeByID(item.target)
+    // A node created and removed inside one batch is gone by now; the delete item
+    // of the same batch cleans up the index instead of a snapshot that would throw.
+    if (node === undefined || node.isDeleted()) return
+    const oldParent =
+      item.oldParent === undefined ? null : this.idForTree(item.oldParent)
+    const parent =
+      item.parent === undefined ? null : this.idForTree(item.parent)
+    // Visibility of the state it left, from the parent it left: the record's own
+    // flags may already have been written by the operation that moved it.
+    const wasHidden = this.hiddenUnder(item.target, oldParent)
+    const oldIndex = this.visibleIndexAt(
+      oldParent,
+      item.oldIndex,
+      oldParent === parent ? item.target : undefined,
+    )
+    const record = this.indexNode(node, parent)
+    if (wasHidden === record.hidden) {
+      if (record.hidden) return
+      affected.add(record.id)
       patches.push({
         type: 'block-moved',
-        block: id,
+        block: record.id,
         parent,
-        index: item.index,
+        index: this.visibleIndexAt(parent, item.index),
         oldParent,
-        oldIndex: item.oldIndex,
+        oldIndex,
+      })
+      return
+    }
+
+    // The node crossed the visible/hidden boundary, so it and every descendant
+    // enter or leave the visible model.
+    affected.add(record.id)
+    if (record.hidden) {
+      patches.push({
+        type: 'block-removed',
+        block: record.id,
+        parent: oldParent,
+        index: oldIndex,
+      })
+    } else {
+      patches.push({
+        type: 'block-inserted',
+        block: this.buildSnapshot(record.id),
       })
     }
+    this.projectSubtreeVisibility(item.target, record.hidden, patches, affected)
+  }
+
+  /**
+   * Project a visibility change for the descendants of a node that moved across
+   * the boundary: ancestors before descendants, and each level's visible
+   * positions read before that level is flipped. A child that is already on the
+   * target side is skipped with its own subtree (hiding is inherited, so its
+   * children follow it).
+   */
+  private projectSubtreeVisibility(
+    tree: TreeID,
+    hidden: boolean,
+    patches: ProjectionPatch[],
+    affected: Set<BlockId>,
+  ): void {
+    const node = this.adapter.tree(this.doc).getNodeByID(tree)
+    if (node === undefined) return
+    const changing: Array<{ node: LoroTreeNode; record: BlockRecord }> = []
+    for (const child of node.children() ?? []) {
+      if (child.isDeleted()) continue
+      const known = this.index.get(this.idForTree(child.id))
+      if (known !== undefined && known.hidden === hidden) continue
+      const record =
+        known === undefined
+          ? this.indexNode(child, this.idForTree(tree))
+          : known
+      changing.push({ node: child, record })
+    }
+    const indexes = changing.map(({ node: child, record }) =>
+      hidden ? this.visibleIndexAt(record.parent, child.index() ?? 0) : 0,
+    )
+    changing.forEach(({ record }, position) => {
+      this.setHidden(record, hidden)
+      affected.add(record.id)
+      patches.push(
+        hidden
+          ? {
+              type: 'block-removed',
+              block: record.id,
+              parent: record.parent,
+              index: indexes[position] ?? 0,
+            }
+          : { type: 'block-inserted', block: this.buildSnapshot(record.id) },
+      )
+    })
+    for (const { node: child } of changing)
+      this.projectSubtreeVisibility(child.id, hidden, patches, affected)
   }
 
   // -------------------------------------------------------------- apply one op
@@ -986,12 +1238,7 @@ export class LoroEditorSession {
     const newText = this.adapter.text(this.doc, newNode.id)
     newText.applyDelta([{ retain: newText.length }, ...suffix])
     this.treeIndex.set(newNode.id, newId)
-    this.index.set(newId, {
-      id: newId,
-      tree: newNode.id,
-      kind: record.kind,
-      parent: record.parent,
-    })
+    this.indexNode(newNode, record.parent)
   }
 
   private applyBlockJoin(op: BlockJoinOp, ctx: OpContext): void {
@@ -1069,28 +1316,24 @@ export class LoroEditorSession {
     const tree = this.adapter.tree(this.doc)
     let node: LoroTreeNode
     if (op.parent === null) {
-      const roots = tree
-        .roots()
-        .filter((candidate) => !candidate.isDeleted()).length
+      const roots = this.childIds(null).length
       const index = op.index ?? roots
       if (index < 0 || index > roots) {
         throw new SessionRefusal('invalid-parent', 'root index out of range', {
           index,
         })
       }
-      node = tree.createNode(undefined, index)
+      node = tree.createNode(undefined, this.physicalIndexAt(null, index))
     } else {
       const parent = this.requireNode(op.parent).node
-      const children = (parent.children() ?? []).filter(
-        (candidate) => !candidate.isDeleted(),
-      ).length
+      const children = this.childIds(op.parent).length
       const index = op.index ?? children
       if (index < 0 || index > children) {
         throw new SessionRefusal('invalid-parent', 'child index out of range', {
           index,
         })
       }
-      node = parent.createNode(index)
+      node = parent.createNode(this.physicalIndexAt(op.parent, index))
     }
     this.adapter.initializeBlock(this.doc, node, {
       id,
@@ -1101,22 +1344,20 @@ export class LoroEditorSession {
       this.adapter.text(this.doc, node.id).insert(0, op.text)
     }
     this.treeIndex.set(node.id, id)
-    this.index.set(id, { id, tree: node.id, kind: op.kind, parent: op.parent })
+    this.indexNode(node, op.parent)
   }
 
   private applyBlockMove(op: BlockMoveOp): void {
     const { record, node } = this.requireNode(op.block)
     const tree = this.adapter.tree(this.doc)
     if (op.parent === null) {
-      const roots = tree
-        .roots()
-        .filter((candidate) => !candidate.isDeleted()).length
+      const roots = this.childIds(null).length
       if (op.index < 0 || op.index > roots) {
         throw new SessionRefusal('invalid-parent', 'root index out of range', {
           index: op.index,
         })
       }
-      tree.move(node.id, undefined, op.index)
+      tree.move(node.id, undefined, this.physicalIndexAt(null, op.index))
     } else {
       if (op.parent === record.id)
         throw new SessionRefusal('cycle', 'cannot move a block into itself')
@@ -1132,42 +1373,118 @@ export class LoroEditorSession {
         )
       }
       const parent = this.requireNode(op.parent).node
-      const children = (parent.children() ?? []).filter(
-        (candidate) => !candidate.isDeleted(),
-      ).length
+      const children = this.childIds(op.parent).length
       if (op.index < 0 || op.index > children) {
         throw new SessionRefusal('invalid-parent', 'child index out of range', {
           index: op.index,
         })
       }
-      tree.move(node.id, parent.id, op.index)
+      tree.move(node.id, parent.id, this.physicalIndexAt(op.parent, op.index))
     }
     record.parent = op.parent
   }
 
+  /**
+   * The schema's parking root, when it declares one.
+   *
+   * `trashRoot` names the parking block by durable id and may create it on this
+   * call, so the node is resolved from the index when it is already known and
+   * otherwise from one root scan — the tree id is then remembered, which keeps
+   * later parks O(1). A remembered id that no longer validates (an undo removed
+   * the root, or the schema replaced it) falls back to that scan instead of
+   * failing the park.
+   */
+  private trashRoot(): { block: BlockId; node: LoroTreeNode } | null {
+    const block = this.adapter.trashRoot?.(this.doc) ?? null
+    if (block === null) return null
+    const tree = this.adapter.tree(this.doc)
+    const attempt = (candidate: TreeID) => {
+      const node = tree.getNodeByID(candidate)
+      if (node === undefined || node.isDeleted()) return null
+      if (this.idForTree(candidate) !== block) return null
+      // The schema may have just created this root inside the caller's
+      // transaction, before any diff reports it: index it now so the visible
+      // model never sees a node it cannot describe.
+      if (this.index.get(block) === undefined) {
+        const parent = node.parent()
+        this.indexNode(
+          node,
+          parent === undefined ? null : this.idForTree(parent.id),
+        )
+      }
+      this.trashTree = candidate
+      return { block, node }
+    }
+
+    const indexed = this.index.get(block)
+    const fromIndex = indexed === undefined ? null : attempt(indexed.tree)
+    if (fromIndex !== null) return fromIndex
+    if (this.trashTree !== null && this.trashTree !== indexed?.tree) {
+      const remembered = attempt(this.trashTree)
+      if (remembered !== null) return remembered
+    }
+    // Only when nothing remembered validates: one root scan, not a scan per park.
+    for (const node of tree.roots()) {
+      const resolved = attempt(node.id)
+      if (resolved !== null) return resolved
+    }
+    this.trashTree = null
+    throw new SessionRefusal(
+      'unknown-block',
+      `schema names ${block} as its parking root but no such node exists`,
+      { block },
+    )
+  }
+
+  /** Whether `node` is inside the subtree rooted at `ancestor`. */
+  private isDescendant(node: LoroTreeNode, ancestor: TreeID): boolean {
+    let current = node.parent()
+    while (current !== undefined) {
+      if (current.id === ancestor) return true
+      current = current.parent()
+    }
+    return false
+  }
+
   private applyBlockTrash(op: BlockTrashOp): void {
     const { record, node } = this.requireNode(op.block)
-    const trash = this.adapter.trashRoot?.(this.doc) ?? null
+    const trash = this.trashRoot()
     if (trash === null) {
       this.adapter.tree(this.doc).delete(node.id)
       this.index.delete(record.id)
       this.treeIndex.delete(record.tree)
       return
     }
-    if (trash === record.id)
+    if (trash.block === record.id)
       throw new SessionRefusal('cycle', 'cannot trash the trash root')
-    const trashNode = this.requireNode(trash).node
-    const children = (trashNode.children() ?? []).filter(
+    if (this.isDescendant(trash.node, record.tree))
+      throw new SessionRefusal(
+        'cycle',
+        'cannot park a block above its own parking root',
+        { block: record.id, trash: trash.block },
+      )
+    const children = (trash.node.children() ?? []).filter(
       (candidate) => !candidate.isDeleted(),
     ).length
-    this.adapter.tree(this.doc).move(node.id, trashNode.id, children)
-    record.parent = trash
+    this.adapter.tree(this.doc).move(node.id, trash.node.id, children)
+    // Keep the index true inside this transaction: later ops may target this
+    // block, and the projection reads the state it left, not this record.
+    record.parent = trash.block
+    this.setHidden(record, this.hiddenUnder(record.tree, trash.block))
   }
 
   private applyBlockRestore(op: BlockRestoreOp): void {
-    const record = this.require(op.block)
-    const trash = this.adapter.trashRoot?.(this.doc) ?? null
-    if (trash === null) {
+    // A parked block is hidden, and restoring it is the point of this op.
+    const record = this.parked(op.block)
+    if (this.adapter.isHidden?.(this.doc, record.tree) === true)
+      throw new SessionRefusal(
+        'hidden-block',
+        `block ${record.id} is schema bookkeeping, not a parked block`,
+        { block: record.id },
+      )
+    // Resolved (not just declared) so a parking root the schema creates here is
+    // indexed before any diff reports it.
+    if (this.trashRoot() === null) {
       throw new SessionRefusal(
         'no-trash-root',
         'schema has no trash container; restore needs one',
@@ -1189,19 +1506,22 @@ export class LoroEditorSession {
     const tree = this.adapter.tree(this.doc)
     const parent = op.parent ?? null
     if (parent === null) {
-      const roots = tree
-        .roots()
-        .filter((candidate) => !candidate.isDeleted()).length
-      tree.move(node.id, undefined, op.index ?? roots)
-      record.parent = null
-      return
+      const roots = this.childIds(null).length
+      tree.move(
+        node.id,
+        undefined,
+        this.physicalIndexAt(null, op.index ?? roots),
+      )
+    } else {
+      const parentNode = this.requireNode(parent).node
+      tree.move(
+        node.id,
+        parentNode.id,
+        this.physicalIndexAt(parent, op.index ?? this.childIds(parent).length),
+      )
     }
-    const parentNode = this.requireNode(parent).node
-    const children = (parentNode.children() ?? []).filter(
-      (candidate) => !candidate.isDeleted(),
-    ).length
-    tree.move(node.id, parentNode.id, op.index ?? children)
     record.parent = parent
+    this.setHidden(record, this.hiddenUnder(record.tree, parent))
   }
 
   private applyBlockKind(op: BlockKindOp, ctx: OpContext): void {

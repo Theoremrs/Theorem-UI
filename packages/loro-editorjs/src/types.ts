@@ -319,6 +319,12 @@ export interface SessionMetrics {
   blockSnapshots: number
   /** Index scans (identity/kind/topology rebuilds). */
   indexScans: number
+  /**
+   * Sibling walks spent translating between visible and container positions.
+   * Zero for a schema that hides nothing, so a hidden-sibling walk on a hot path
+   * becomes a failing test instead of a review opinion.
+   */
+  siblingScans: number
   /** Committed local transactions. */
   transactions: number
   /** Operations applied across all transactions. */

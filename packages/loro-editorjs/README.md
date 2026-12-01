@@ -56,11 +56,11 @@ session.insertText({ block: 'intro', at: offset(5, 'utf16'), text: '!' })
 
 | Export                                                              | Job                                                                                                                                                                                                                                                                                                    |
 | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `SchemaAdapter`                                                     | Addresses an existing Loro schema: block tree, per-block text/attrs, kind, durable identity, marks, container→block resolution, optional trash root.                                                                                                                                                   |
+| `SchemaAdapter`                                                     | Addresses an existing Loro schema: block tree, per-block text/attrs, kind, durable identity, marks, container→block resolution, optional trash root, optional hidden-subtree hook.                                                                                                                     |
 | `createPlainSchemaAdapter` / `PlainLoroSchemaAdapter`               | Reference adapter: `LoroTree` + per-node text/attrs, `text:{TreeID}` / `attrs:{TreeID}`.                                                                                                                                                                                                               |
 | `LoroEditorSession`                                                 | Wraps `LoroDoc` + adapter. Costed operation vocabulary, one commit per transaction group, projection batches, incremental update bytes, Loro `UndoManager`, cursor anchors, metrics.                                                                                                                   |
 | `Operation` union                                                   | `text-insert`, `text-delete`, `block-split`, `block-join`, `mark`, `unmark`, `block-add`, `block-move`, `block-trash`, `block-restore`, `block-kind`, `block-attrs`, `reference-place`, `reference-remove`, `structured-field`. Offsets carry an explicit `OffsetSpace` (`utf16` / `scalar` / `utf8`). |
-| `SessionRefusal`                                                    | Named recoverable refusal (`stale-base`, `cycle`, `offset-splits-codepoint`, `unknown-kind`, …) with `applied` count.                                                                                                                                                                                  |
+| `SessionRefusal`                                                    | Named recoverable refusal (`stale-base`, `hidden-block`, `cycle`, `offset-splits-codepoint`, `unknown-kind`, …) with `applied` count.                                                                                                                                                                  |
 | `EditorBridge`                                                      | Binds an Editor.js instance: identity map, gesture routing, inbound projection to affected views only, echo suppression, caret anchoring, composition deferral, undo key ownership.                                                                                                                    |
 | `mountEditorJs`                                                     | Mounts Editor.js over a session with registry-derived tools and hydrates from the model (never `editor.render()`).                                                                                                                                                                                     |
 | `NativeTool` / `ParagraphTool`                                      | Base for native transactional tools plus one reference tool.                                                                                                                                                                                                                                           |
@@ -105,17 +105,18 @@ session.insertText({ block: 'intro', at: offset(5, 'utf16'), text: '!' })
 ## Instrumentation
 
 `session.metrics` counts whole-document reads (`fullSnapshots`), bounded block
-reads, index scans, transactions, operations, imports, patches, undo/redo and
-unidentified nodes. `bridge.metrics` counts authored operations, presentation
-writes, block-scoped `BlockAPI.save()` captures, suppressed echoes, caret
-transforms and conflicts. Tests assert these numbers, so a hidden whole-document
-path becomes a failing test rather than a review opinion.
+reads, index scans, sibling scans for visibility translation, transactions,
+operations, imports, patches, undo/redo and unidentified nodes. `bridge.metrics`
+counts authored operations, presentation writes, block-scoped `BlockAPI.save()`
+captures, suppressed echoes, caret transforms and conflicts. Tests assert these
+numbers, so a hidden whole-document path becomes a failing test rather than a
+review opinion.
 
 ## Commands
 
 ```sh
 bun install              # package-local lockfile (the repo root is not a workspace)
-bun test                 # 40 component tests (DOM via happy-dom)
+bun test                 # 62 component tests (DOM via happy-dom)
 tsc --noEmit             # strict typecheck of src + tests
 node scripts/check-dependency-boundary.mjs
 node scripts/prepare-example.mjs   # pack + install the independent consumer
@@ -124,6 +125,35 @@ bun run --cwd examples/independent-consumer start
 
 ## Decisions, seams and limits
 
+- **Hidden subtrees are an optional schema hook, not a binding feature.** A schema
+  that keeps deleted blocks, rather than removing them, parks them under a marker
+  root inside the same `LoroTree`. `SchemaAdapter.isHidden?(doc, tree)` lets such
+  a schema say "this node is bookkeeping, not a block": the session then excludes
+  that node and all of its descendants from `rootIds`/`childIds`/`subtreeIds`,
+  `blockIds()`, `snapshot()`, cursor anchors and projection patches, and refuses
+  edits addressed to a hidden block with `hidden-block`. Absent hook = nothing is
+  hidden, so a plain schema and every existing consumer are unaffected. The
+  binding learns only "not a block"; it never names or imports the marker (TR-B01).
+  - `trashRoot` keeps its meaning. `block-trash` parks under it, `block-restore`
+    brings the block back out (a parked block is reachable for restore only), and
+    parking/restoring projects a `block-removed`/`block-inserted` for the block
+    and each descendant, so a view learns that it left the visible model.
+  - Indices stay honest. Patch indices, `BlockSnapshot.index` and the `index` an
+    operation accepts are **visible order**, and they describe the state a change
+    departs from (the same convention as the tree diff's `oldIndex`). Hidden
+    siblings are skipped when translating to and from the container's order, so a
+    parking root between two blocks never shifts them or swallows an append. With
+    nothing hidden the translation is the identity — no patch field changes and
+    `metrics.siblingScans` stays 0. A schema that does hide nodes pays one
+    sibling walk per translated index (bounded by that sibling list, counted in
+    `metrics.siblingScans`): that is the cost of reporting visible order, and it
+    is the one place a follow-up could add a position index if B2 measures it
+    hot.
+  - Visibility is evaluated when a node is indexed (session open, remote import,
+    create) and on every tree-topology change (move, park, restore, undo). A
+    schema must therefore establish its marker before parking blocks under it —
+    the resolve-or-create shape of `trashRoot`. Marking an already populated
+    subtree afterwards does not retroactively hide its descendants.
 - **loro-crdt 1.19.1 has no `doc.transact()`.** Transactions are auto-committed;
   the session wraps ops in `doc.commit({ origin })`, and events fire on commit.
 - **`blocks.update()` recreates the tool instance.** Native tools therefore

@@ -66,6 +66,30 @@ export interface SchemaAdapter {
    * requires one. When absent, `block-trash` removes the node instead.
    */
   trashRoot?(doc: LoroDoc): BlockId | null
+  /**
+   * Whether a tree node is a bookkeeping node rather than a block — the parking
+   * root a schema uses to keep deleted blocks, and its parked subtree.
+   *
+   * Why this exists: a schema that parks deleted blocks under a marker root
+   * stores those nodes in the same `LoroTree` as the blocks. Without this hook
+   * the marker root and everything parked under it would be indexed, snapshotted
+   * and patched as ordinary blocks, so the visible outline would disagree with
+   * the schema's own canonical outline. The hook stays generic: the binding
+   * learns "this node is not a block" and never what the marker means.
+   *
+   * When present and true for a node, the session excludes that node and all of
+   * its descendants from the visible index, `rootIds`/`childIds`/`subtreeIds`,
+   * `snapshot()` and projection patches; edits addressed to a hidden block
+   * refuse with `hidden-block`. `trashRoot` keeps its meaning: `block-trash`
+   * parks a block under it, and a block restored out of a hidden subtree becomes
+   * visible again. Absent = nothing is hidden.
+   *
+   * Visibility is evaluated when a node is indexed and on every tree-topology
+   * change, so a schema must establish its marker before parking blocks under it
+   * (the resolve-or-create shape of `trashRoot`). Marking an already populated
+   * subtree afterwards does not retroactively hide its descendants.
+   */
+  isHidden?(doc: LoroDoc, tree: TreeID): boolean
   /** Allocate a durable id for a new block (defaults to `crypto.randomUUID`). */
   newBlockId?(): BlockId
 }
