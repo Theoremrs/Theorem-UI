@@ -538,6 +538,22 @@ test('a cell that carries the theorem.stage mark is the notebook’s stage, and 
     cells: [{ id: 'only', kind: 'md' as const, source: 'Just a note.' }],
   })
   expect(plain.querySelectorAll('[data-stage]')).toHaveLength(0)
+  // A mark on an output the stage cannot hold is not a stage either: the cell
+  // stays in the document, and the page is told nothing fills the room.
+  const marked = {
+    title: 'Notes',
+    cells: [
+      {
+        id: 'prose',
+        kind: 'md' as const,
+        source: '<!-- theorem.stage -->\n# Fit',
+      },
+    ],
+  }
+  const markedPage = await observablePage(marked, LIGHT, { esbuild })
+  expect(markedPage).not.toContain('stage: "prose"')
+  const markedMain = await run(marked)
+  expect(markedMain.querySelectorAll('[data-stage]')).toHaveLength(0)
 })
 
 test('the frame a staged notebook runs in draws that cell over the room a host fills, and only there', async () => {
