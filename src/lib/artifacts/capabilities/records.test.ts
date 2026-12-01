@@ -223,6 +223,34 @@ describe('interface capability records', () => {
     )
   })
 
+  test('each keep-clear piece is named by the library that exports it', () => {
+    // `@theorem/ui` exports `keepClear`, the function a region registers from
+    // inside a frame; `@theorem/annotate` exports `KeepClear`, the component
+    // that wraps it. Only annotate re-exports from the other, never the
+    // reverse (ui/index.ts, annotate/index.ts).
+    expect(readFileSync('src/lib/blocks/ui/index.ts', 'utf8')).toContain(
+      'export { keepClear }',
+    )
+    expect(readFileSync('src/lib/blocks/annotate/index.ts', 'utf8')).toMatch(
+      /export \{[^}]*\bKeepClear\b/,
+    )
+    const body = (id: string) =>
+      (INTERFACE_RECORDS.find((record) => record.id === id)?.sections ?? [])
+        .map((section) => section.body)
+        .join('\n')
+    const ui = body('library:@theorem/ui')
+    expect(ui).toContain('keepClear')
+    const naming = ui
+      .split(/(?<=\n)|\.\s/)
+      .filter((sentence) => sentence.includes('KeepClear'))
+    expect(naming.length).toBeGreaterThan(0)
+    for (const sentence of naming) {
+      expect(sentence).toContain('@theorem/annotate')
+      // Not this library's component: ui's is the function it calls.
+      expect(sentence).not.toContain('@theorem/ui')
+    }
+  })
+
   test('the libraries Theorem ships describe what they export', () => {
     const said = (id: string) =>
       JSON.stringify(INTERFACE_RECORDS.find((record) => record.id === id) ?? {})
