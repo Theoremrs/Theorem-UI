@@ -175,12 +175,11 @@ const frameLayout = (frame) =>
 async function openWorkspace() {
   if (await page.locator('[data-slot="artifact-runtime-focused"]').count())
     return
-  // By keyboard: the App's own actions menu stands in the same corner of a
-  // running hosted App, over the answer's icon row (reported as a finding), so
-  // the focus ring and Enter are the route that works for everyone.
+  // By pointer: the App's own actions menu used to stand in the same corner of
+  // a running hosted App, over the answer's Expand control (reported by WP5),
+  // and the fix moved it clear. This presses the control a person would.
   const expand = page.getByRole('button', { name: 'Expand' }).first()
-  await expand.focus()
-  await expand.press('Enter')
+  await expand.click()
   await page
     .locator('[data-slot="artifact-runtime-focused"]')
     .first()
@@ -426,6 +425,69 @@ check(
   inlinePicture.presentation === 'inline' && inlinePicture.available.height > 0,
   `${inlinePicture.presentation} ${inlinePicture.available.width}\u00d7${inlinePicture.available.height}`,
 )
+
+// ------------------------------------------- AP-02: the answer's own controls
+
+// A running hosted App's one menu (D4) stands in the frame's end corner, where
+// the answer's own Save as page / Download / Expand row also is. The pointer has
+// to reach Expand, not the menu that would cover it (the finding WP5 reported).
+const reachable = await page.evaluate(() => {
+  const expand = [
+    ...document.querySelectorAll('[data-slot="inline-artifact"] button'),
+  ].find((button) => button.textContent?.trim() === 'Expand')
+  const menu = document.querySelector('[data-slot="app-actions"]')
+  const box = (element) => {
+    const rect = element.getBoundingClientRect()
+    return {
+      x: Math.round(rect.x),
+      y: Math.round(rect.y),
+      width: Math.round(rect.width),
+      height: Math.round(rect.height),
+    }
+  }
+  if (!expand) return { found: false, menu: menu && box(menu) }
+  const rect = expand.getBoundingClientRect()
+  const hit = document.elementFromPoint(
+    rect.x + rect.width / 2,
+    rect.y + rect.height / 2,
+  )
+  return {
+    found: true,
+    inside: Boolean(hit && (hit === expand || expand.contains(hit))),
+    hit: hit
+      ? (hit.closest('[data-slot="app-actions"]') && 'the App actions menu') ||
+        hit.getAttribute('aria-label') ||
+        hit.tagName
+      : 'nothing',
+    expand: box(expand),
+    menu: menu && { ...box(menu), surface: menu.dataset.surface },
+    overlap: menu
+      ? Math.round(
+          Math.max(
+            0,
+            Math.min(rect.right, menu.getBoundingClientRect().right) -
+              Math.max(rect.left, menu.getBoundingClientRect().left),
+          ) *
+            Math.max(
+              0,
+              Math.min(rect.bottom, menu.getBoundingClientRect().bottom) -
+                Math.max(rect.top, menu.getBoundingClientRect().top),
+            ),
+        )
+      : 0,
+  }
+})
+check(
+  'AP-02 the pointer reaches the answer\u2019s Expand control',
+  reachable.found && reachable.inside,
+  `the press landed on ${reachable.hit}; menu at ${JSON.stringify(reachable.menu)}`,
+)
+check(
+  'AP-02 the App\u2019s menu no longer covers it',
+  (reachable.overlap ?? 0) === 0,
+  `${reachable.overlap}px\u00b2 of overlap, menu ${reachable.menu?.surface ?? 'none'}`,
+)
+await page.screenshot({ path: join(SHOTS, 'presentation-inline.png') })
 
 // ------------------------------------------------------------ AP-03: paused
 
