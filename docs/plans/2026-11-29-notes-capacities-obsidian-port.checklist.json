@@ -10,9 +10,9 @@
   ],
   "counts": {
     "total": 113,
-    "not_started": 5,
-    "partial": 107,
-    "done": 0,
+    "not_started": 0,
+    "partial": 106,
+    "done": 6,
     "deferred": 1
   },
   "items": [
@@ -29,20 +29,22 @@
       ],
       "parts": {
         "ui": {
-          "status": "partial",
+          "status": "done",
           "lanes": [
             "integration (after NP-BASE-03 Fern regeneration)"
           ],
-          "evidence": [],
-          "missing": "Files (links, backlinks, mentions, graph, tasks, task status, periodic, resolve, settings) and canvas (read, mutate) go through SDK methods on alpha.12; documents v2, layouts, collections, trash, blocks, shares, site, properties, tags, io, reminders, media and templates still call theoremJson until the wave-2 regeneration"
+          "evidence": [
+            "retire, restore, the Trash listing (retired=only) and layouts/notes call SDK 0.6.0-alpha.16 documents.retire, documents.restore, documents.list and documents.notesLayout; note-library.test.ts, notes-layout.test.ts"
+          ]
         },
         "backend": {
-          "status": "partial",
+          "status": "done",
           "lanes": [
             "np-backend"
           ],
-          "evidence": [],
-          "missing": "the documents lifecycle merged onto claude/notes-port-backend (57e1dca9ee) and the SDK regenerated (3306243fc6); np-backend's Documents v2 work is still uncommitted"
+          "evidence": [
+            "np-backend fb1ab71ae5, 57e1dca9ee, 3306243fc6, 6142db8736, 10ec81a784, b6ee2ed40b, f6fe619482, 2604b53b01: rustyred-thg-filing 113+28, theorem-doc-store, theorem-files, theorem_document_filing 21 and the schema crate pass; layouts/notes and retire/restore HTTP tests"
+          ]
         },
         "live": {
           "status": "not_started",
@@ -64,16 +66,17 @@
       ],
       "parts": {
         "backend": {
-          "status": "partial",
+          "status": "done",
           "lanes": [
             "np-backend"
           ],
-          "evidence": [],
-          "missing": "the standard classes merged onto claude/notes-port-backend (fb1ab71ae5); np-backend's tests are still running"
+          "evidence": [
+            "np-backend fb1ab71ae5, 57e1dca9ee, 3306243fc6, 6142db8736, 10ec81a784, b6ee2ed40b, f6fe619482, 2604b53b01: rustyred-thg-filing 113+28, theorem-doc-store, theorem-files, theorem_document_filing 21 and the schema crate pass; the standard classes merged"
+          ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: threw: locator.waitFor: Timeout 120000ms exceeded."
         }
       }
     },
@@ -81,21 +84,27 @@
       "id": "NP-BASE-03",
       "phase": 0,
       "phase_name": "Backend base",
-      "status": "partial",
+      "status": "done",
       "decisions": [],
       "check": "No theoremJson call remains under src/lib/theorem for a route that has an SDK method",
       "lanes": [],
       "parts": {
         "integration": {
-          "status": "partial",
+          "status": "done",
           "lanes": [
             "integration"
           ],
-          "note": "0.6.0-alpha.12 built with fern generate --runner podman from herdr's SDK plus 1eaa034125 plus the Files and canvas routes (notes-port-files b77cbd6e41) and vendored in the UI; the wave-2 routes (documents v2, collections, trash, blocks, shares, site, classes) wait for the final regeneration"
+          "evidence": [
+            "SDK 0.6.0-alpha.16 (534 operations: main's 481 plus 53 from the Notes lanes) generated with fern --runner podman in the Notes port main merge after merging Theorem main, from the merged server's environment contract and the four backend lane fragments (be-index, be-publish, be-model, be-classes); main-merge f5bc19f15b, SDK suite 339 pass 0 fail; vendored in the UI b57a64a5, UI typecheck clean apart from the stale terminal-wasm bindings",
+            "scripts/e2e/notes-port/base03-scan.mjs over src/lib/theorem: no theoremJson call to a route the SDK has a method for; the remaining calls go to routes the SDK does not describe (response-style list/get/update/delete/restore/revisions, reviews, imports, credentials, skill installations, project context, sessions, uploads, models, graphql) and one artifact-host href read from a stored reference",
+            "computed-path calls reviewed by hand: note-library's retire and restore moved to documents.retire/restore"
+          ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "done",
+          "evidence": [
+            "scripts/e2e/notes-port.mjs on the local stack: 3 steps"
+          ]
         }
       }
     },
@@ -103,7 +112,7 @@
       "id": "NP-BASE-04",
       "phase": 0,
       "phase_name": "Backend base",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
       "check": "An item body written as a blob through /rest/objects reads back after a server restart",
       "lanes": [
@@ -111,15 +120,17 @@
       ],
       "parts": {
         "backend": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "np-backend"
           ],
-          "evidence": []
+          "evidence": [
+            "np-backend fb1ab71ae5, 57e1dca9ee, 3306243fc6, 6142db8736, 10ec81a784, b6ee2ed40b, f6fe619482, 2604b53b01: rustyred-thg-filing 113+28, theorem-doc-store, theorem-files, theorem_document_filing 21 and the schema crate pass; a_blob_written_through_the_rest_runner_reads_back_after_a_restart"
+          ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: /rest/objects accepts an item (401 {\"error\":\"commonplace_auth_required\",\"message\":\"request authentication failed\"}); it reads back at once; it reads back after a server restart (restart the stack, then run E2E_AFTER_RESTART=1 E2E_ONLY=NP-BASE-04) (restart half not run)"
         }
       }
     },
@@ -127,7 +138,7 @@
       "id": "NP-BASE-05",
       "phase": 0,
       "phase_name": "Backend base",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [
         "D1"
       ],
@@ -137,15 +148,17 @@
       ],
       "parts": {
         "backend": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "np-backend"
           ],
-          "evidence": []
+          "evidence": [
+            "np-backend fb1ab71ae5, 57e1dca9ee, 3306243fc6, 6142db8736, 10ec81a784, b6ee2ed40b, f6fe619482, 2604b53b01: rustyred-thg-filing 113+28, theorem-doc-store, theorem-files, theorem_document_filing 21 and the schema crate pass; a_folder_is_a_notes_single_place_and_collections_only_record_membership"
+          ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: threw: locator.waitFor: Timeout 120000ms exceeded."
         }
       }
     },
@@ -153,7 +166,7 @@
       "id": "NP-BASE-06",
       "phase": 0,
       "phase_name": "Backend base",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [
         "D4",
         "D5"
@@ -164,15 +177,17 @@
       ],
       "parts": {
         "backend": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "np-backend"
           ],
-          "evidence": []
+          "evidence": [
+            "np-backend fb1ab71ae5, 57e1dca9ee, 3306243fc6, 6142db8736, 10ec81a784, b6ee2ed40b, f6fe619482, 2604b53b01: rustyred-thg-filing 113+28, theorem-doc-store, theorem-files, theorem_document_filing 21 and the schema crate pass; a_note_front_matter_key_is_a_declared_page_field_and_a_view_saves_to_data_views"
+          ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: threw: timed out waiting for the property in the index"
         }
       }
     },
@@ -200,15 +215,17 @@
           ]
         },
         "backend": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "be-model"
           ],
-          "evidence": []
+          "evidence": [
+            "be-model a4970c8485, 01fd20fbad, adba462fe6, 547fa5f214, 43966a2057: theorem-files 78 lib + 25 acceptance + 14 notes_port + 13 notes_search_io + 3 notes_model, theorem-doc-store, server notes_model 7/7; block ids survive edit, move and a two-session merge"
+          ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: threw: locator.waitFor: Timeout 120000ms exceeded."
         }
       }
     },
@@ -236,15 +253,16 @@
           ]
         },
         "backend": {
-          "status": "not_started",
+          "status": "partial",
           "lanes": [
             "be-model"
           ],
-          "evidence": []
+          "evidence": [],
+          "missing": "be-model added Vault::create_record_body and migrate_text_bodies, and be-classes put body: document on the standard classes, with template and media creation calling create_record_body; migrate_text_bodies is called nowhere, so a record made through a plain create_one_* verb with a text body keeps it as text"
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: threw: locator.click: Timeout 30000ms exceeded."
         }
       }
     },
@@ -270,8 +288,8 @@
           ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: threw: locator.waitFor: Timeout 120000ms exceeded."
         }
       }
     },
@@ -298,15 +316,17 @@
           ]
         },
         "backend": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "np-backend"
           ],
-          "evidence": []
+          "evidence": [
+            "np-backend fb1ab71ae5, 57e1dca9ee, 3306243fc6, 6142db8736, 10ec81a784, b6ee2ed40b, f6fe619482, 2604b53b01: rustyred-thg-filing 113+28, theorem-doc-store, theorem-files, theorem_document_filing 21 and the schema crate pass; workspace_layout_contract (If-Match, replay, 409 stale_layout, 428, 422)"
+          ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: threw: locator.waitFor: Timeout 120000ms exceeded."
         }
       }
     },
@@ -331,8 +351,8 @@
           ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: threw: locator.waitFor: Timeout 120000ms exceeded."
         }
       }
     },
@@ -357,8 +377,8 @@
           ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: threw: locator.waitFor: Timeout 120000ms exceeded."
         }
       }
     },
@@ -393,8 +413,8 @@
           ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: threw: locator.waitFor: Timeout 120000ms exceeded."
         }
       }
     },
@@ -435,8 +455,8 @@
           ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: threw: locator.waitFor: Timeout 120000ms exceeded."
         }
       }
     },
@@ -473,8 +493,8 @@
           ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: threw: locator.waitFor: Timeout 120000ms exceeded."
         }
       }
     },
@@ -510,8 +530,8 @@
           ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: threw: locator.waitFor: Timeout 120000ms exceeded."
         }
       }
     },
@@ -536,8 +556,8 @@
           ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: threw: locator.waitFor: Timeout 120000ms exceeded."
         }
       }
     },
@@ -562,8 +582,8 @@
           ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: threw: locator.waitFor: Timeout 120000ms exceeded."
         }
       }
     },
@@ -588,8 +608,8 @@
           ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: threw: locator.waitFor: Timeout 120000ms exceeded."
         }
       }
     },
@@ -616,8 +636,8 @@
           "missing": "edges, toggles, context menu and PNG export done; the cosmos.gl switch past 300 objects needs WebGL, which happy-dom lacks, so it waits for the browser check on the local stack"
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: threw: locator.click: Timeout 30000ms exceeded.; failed: a relation edge is labelled with its property"
         }
       }
     },
@@ -642,8 +662,8 @@
           ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: threw: locator.waitFor: Timeout 120000ms exceeded."
         }
       }
     },
@@ -678,8 +698,8 @@
           ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: threw: locator.waitFor: Timeout 120000ms exceeded."
         }
       }
     },
@@ -704,8 +724,8 @@
           ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: threw: locator.waitFor: Timeout 120000ms exceeded."
         }
       }
     },
@@ -731,15 +751,17 @@
           ]
         },
         "backend": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "be-model"
           ],
-          "evidence": []
+          "evidence": [
+            "be-model a4970c8485, 01fd20fbad, adba462fe6, 547fa5f214, 43966a2057: theorem-files 78 lib + 25 acceptance + 14 notes_port + 13 notes_search_io + 3 notes_model, theorem-doc-store, server notes_model 7/7; block read by TreeID or ^id, sections?heading="
+          ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: threw: locator.waitFor: Timeout 120000ms exceeded."
         }
       }
     },
@@ -764,8 +786,8 @@
           ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: threw: locator.waitFor: Timeout 120000ms exceeded."
         }
       }
     },
@@ -790,8 +812,8 @@
           ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: threw: locator.waitFor: Timeout 120000ms exceeded."
         }
       }
     },
@@ -817,15 +839,17 @@
           ]
         },
         "backend": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "be-model"
           ],
-          "evidence": []
+          "evidence": [
+            "be-model a4970c8485, 01fd20fbad, adba462fe6, 547fa5f214, 43966a2057: theorem-files 78 lib + 25 acceptance + 14 notes_port + 13 notes_search_io + 3 notes_model, theorem-doc-store, server notes_model 7/7; all-or-none transactions, 412 names the stale document"
+          ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: threw: locator.waitFor: Timeout 120000ms exceeded."
         }
       }
     },
@@ -850,8 +874,8 @@
           ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: threw: locator.waitFor: Timeout 120000ms exceeded."
         }
       }
     },
@@ -876,8 +900,8 @@
           ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: threw: locator.waitFor: Timeout 120000ms exceeded."
         }
       }
     },
@@ -902,8 +926,8 @@
           ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: threw: locator.waitFor: Timeout 120000ms exceeded."
         }
       }
     },
@@ -929,15 +953,17 @@
           ]
         },
         "backend": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "np-backend"
           ],
-          "evidence": []
+          "evidence": [
+            "np-backend fb1ab71ae5, 57e1dca9ee, 3306243fc6, 6142db8736, 10ec81a784, b6ee2ed40b, f6fe619482, 2604b53b01: rustyred-thg-filing 113+28, theorem-doc-store, theorem-files, theorem_document_filing 21 and the schema crate pass; createdAt and updatedAt on document summaries, asserted in a_note_keeps_revisions_and_a_retired_one_is_removed_for_good_only_on_request"
+          ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: threw: locator.waitFor: Timeout 120000ms exceeded."
         }
       }
     },
@@ -962,8 +988,8 @@
           ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: threw: locator.waitFor: Timeout 120000ms exceeded."
         }
       }
     },
@@ -989,15 +1015,17 @@
           ]
         },
         "backend": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "be-classes"
           ],
-          "evidence": []
+          "evidence": [
+            "be-classes 5b31b62b33, 41e8a3227a, 78123d5cbc, 41771ff196: server notes_backend 12/12 on 41771ff196 and the schema crate's class, task, query and tag tests"
+          ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: removing it on either side removes both"
         }
       }
     },
@@ -1025,15 +1053,16 @@
           ]
         },
         "backend": {
-          "status": "not_started",
+          "status": "partial",
           "lanes": [
             "be-index"
           ],
-          "evidence": []
+          "evidence": [],
+          "missing": "typed values, guessing and declared property types work; field types declared by a class wait on the schema registry"
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: threw: locator.waitFor: Timeout 120000ms exceeded."
         }
       }
     },
@@ -1058,8 +1087,8 @@
           ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: threw: locator.waitFor: Timeout 120000ms exceeded."
         }
       }
     },
@@ -1085,15 +1114,17 @@
           ]
         },
         "backend": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "be-index"
           ],
-          "evidence": []
+          "evidence": [
+            "be-index 77786625ae: theorem-files lib 72, acceptance 24, notes_port 14, notes_search_io 13; server theorem_files 18/18; the_property_catalog_renames_and_retypes_over_http"
+          ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: the preview lists 12 changes ({\"schema\":\"theorem-files/1\",\"code\":\"invalid\",\"status\":400,\"title\":\"Invalid request\",\"correlationId\":\"files-01M8QF32KSB1DN6WF9EHWPDYZY\",\"detail\":\"Failed to deserialize the JSON body into the target typ); applying renames them ({\"schema\":\"theorem-files/1\",\"code\":\"invalid\""
         }
       }
     },
@@ -1101,7 +1132,7 @@
       "id": "NP-PROP-04",
       "phase": 4,
       "phase_name": "Properties, types, tags",
-      "status": "partial",
+      "status": "done",
       "decisions": [],
       "check": "With \"hide when empty\" on a field, empty values disappear from every record of that class",
       "lanes": [
@@ -1118,8 +1149,10 @@
           ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "done",
+          "evidence": [
+            "scripts/e2e/notes-port.mjs on the local stack: 4 steps"
+          ]
         }
       }
     },
@@ -1145,15 +1178,17 @@
           ]
         },
         "backend": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "be-classes"
           ],
-          "evidence": []
+          "evidence": [
+            "be-classes 5b31b62b33, 41e8a3227a, 78123d5cbc, 41771ff196: server notes_backend 12/12 on 41771ff196 and the schema crate's class, task, query and tag tests; Book to Paper keeps its id and the unmapped field in previous_fields"
+          ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: threw: graphql: 200 [{\"message\":\"record verb `create_one` is not available for object type `schema:object-type:claude-e2e:page`\",\"locations\":[{\"line\":1,\"column\":51}],\"path\":[\"invokeRecordVerb\"],\"extensions\":{\"code\":\"graphql_error\"}}]"
         }
       }
     },
@@ -1179,15 +1214,17 @@
           ]
         },
         "backend": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "be-classes"
           ],
-          "evidence": []
+          "evidence": [
+            "be-classes 5b31b62b33, 41e8a3227a, 78123d5cbc, 41771ff196: server notes_backend 12/12 on 41771ff196 and the schema crate's class, task, query and tag tests; merge repoints a link and retires the other record"
+          ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: threw: locator.click: Timeout 30000ms exceeded."
         }
       }
     },
@@ -1212,8 +1249,8 @@
           ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: threw: locator.waitFor: Timeout 120000ms exceeded."
         }
       }
     },
@@ -1238,8 +1275,8 @@
           ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: threw: locator.waitFor: Timeout 120000ms exceeded."
         }
       }
     },
@@ -1267,8 +1304,10 @@
           "missing": "the four layouts are built as settings with tests; the owner's pick from renders in each theme (D19) is not made"
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "done",
+          "evidence": [
+            "scripts/e2e/notes-port.mjs on the local stack: 16 steps"
+          ]
         }
       }
     },
@@ -1299,8 +1338,8 @@
           ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: threw: locator.waitFor: Error: strict mode violation: getByLabel('Selection') resolved to 4 elements:"
         }
       }
     },
@@ -1317,25 +1356,27 @@
       ],
       "parts": {
         "ui": {
-          "status": "partial",
+          "status": "done",
           "lanes": [
             "np-editor"
           ],
           "evidence": [
-            "np-editor merge 13e56b84"
-          ],
-          "missing": "editor tag syntax and # suggestions done; the tags system field on every class is be-classes' and not built"
+            "np-editor merge 13e56b84",
+            "the tags system field reaches object pages through the generic field controls"
+          ]
         },
         "backend": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "be-classes (tags system field on every class)"
           ],
-          "evidence": []
+          "evidence": [
+            "be-classes 5b31b62b33, 41e8a3227a, 78123d5cbc, 41771ff196: server notes_backend 12/12 on 41771ff196 and the schema crate's class, task, query and tag tests; the tags system field on every class"
+          ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: threw: locator.waitFor: Timeout 120000ms exceeded."
         }
       }
     },
@@ -1362,8 +1403,8 @@
           ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: threw: locator.click: Timeout 30000ms exceeded."
         }
       }
     },
@@ -1389,15 +1430,16 @@
           ]
         },
         "backend": {
-          "status": "not_started",
+          "status": "partial",
           "lanes": [
             "be-index"
           ],
-          "evidence": []
+          "evidence": [],
+          "missing": "rename, merge, delete and undo over HTTP pass; tag colour has no backend"
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: renaming #ml rewrites the notes ({\"schema\":\"theorem-files/1\",\"code\":\"invalid\",\"status\":400,\"title\":\"Invalid request\",\"correlationId\":\"files-01M8QETDYT5ZMTZMZXJT7RSWY0\",\"detail\":\"Failed to deserialize the JSON body into the target typ); each note carries the new tag; merging #ai into it unions them ("
         }
       }
     },
@@ -1422,8 +1464,8 @@
           ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: threw: locator.click: Timeout 30000ms exceeded.; failed: only rating >= 4 and Reading rows come back, exactly Dune and Emma"
         }
       }
     },
@@ -1448,8 +1490,8 @@
           ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: records are grouped by week (0 groups); the new one gets a date in this week (2026-11-30)"
         }
       }
     },
@@ -1478,15 +1520,17 @@
           ]
         },
         "backend": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "be-classes"
           ],
-          "evidence": []
+          "evidence": [
+            "be-classes 5b31b62b33, 41e8a3227a, 78123d5cbc, 41771ff196: server notes_backend 12/12 on 41771ff196 and the schema crate's class, task, query and tag tests"
+          ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: marking it done drops it without a reload"
         }
       }
     },
@@ -1494,7 +1538,7 @@
       "id": "NP-QUERY-04",
       "phase": 5,
       "phase_name": "Queries and views",
-      "status": "partial",
+      "status": "done",
       "decisions": [],
       "check": "\"Tagged #idea, any type\" returns a Page, a Book and a tagged block",
       "lanes": [
@@ -1512,15 +1556,19 @@
           ]
         },
         "backend": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "be-classes"
           ],
-          "evidence": []
+          "evidence": [
+            "be-classes 5b31b62b33, 41e8a3227a, 78123d5cbc, 41771ff196: server notes_backend 12/12 on 41771ff196 and the schema crate's class, task, query and tag tests; a footer sum and a formula column"
+          ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "done",
+          "evidence": [
+            "scripts/e2e/notes-port.mjs on the local stack: 1 steps"
+          ]
         }
       }
     },
@@ -1546,15 +1594,17 @@
           ]
         },
         "backend": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "be-classes"
           ],
-          "evidence": []
+          "evidence": [
+            "be-classes 5b31b62b33, 41e8a3227a, 78123d5cbc, 41771ff196: server notes_backend 12/12 on 41771ff196 and the schema crate's class, task, query and tag tests"
+          ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: the query returns exactly Alpha's backlinks (AI only npmx3ufdac,AI only npmx3ufdac,Ada Lovelace index-card npmx3g8q5s,Ada Lovelace index-card npmx3g8q5s,Ada Lovelace profile npmx3g8q5s,Ada Lovelace profile npmx3g8q5s,Ada Lovelace standard npmx3g8q5s,Ada Lovelace standard npmx3g8q5s,Alias source npmx"
         }
       }
     },
@@ -1581,15 +1631,17 @@
           ]
         },
         "backend": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "be-classes"
           ],
-          "evidence": []
+          "evidence": [
+            "be-classes 5b31b62b33, 41e8a3227a, 78123d5cbc, 41771ff196: server notes_backend 12/12 on 41771ff196 and the schema crate's class, task, query and tag tests; links_to and $this"
+          ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: the first project shows only its task (for p1 npmx3ufdac,for p2 npmx3ufdac); the second shows only its own (for p1 npmx3ufdac,for p2 npmx3ufdac)"
         }
       }
     },
@@ -1614,8 +1666,8 @@
           ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: with the clock moved ten days on, the record has left it (Error: graphql: 200 [{\"message\":\"Unknown argument \\\"now\\\" on field \\\"dataView\\\" of type \\\"QueryRoot\\\".\",\"locations\":[{\"line\":1,\"column\":68}]}])"
         }
       }
     },
@@ -1643,15 +1695,17 @@
           ]
         },
         "backend": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "be-classes"
           ],
-          "evidence": []
+          "evidence": [
+            "be-classes 5b31b62b33, 41e8a3227a, 78123d5cbc, 41771ff196: server notes_backend 12/12 on 41771ff196 and the schema crate's class, task, query and tag tests"
+          ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: the footer sums pages ([{\"column\":\"pages\",\"fn\":\"sum\",\"value\":6600}]); weeks is pages / 30 (undefined); it updates when pages changes (undefined)"
         }
       }
     },
@@ -1679,8 +1733,8 @@
           ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: its date changes"
         }
       }
     },
@@ -1688,7 +1742,7 @@
       "id": "NP-QUERY-10",
       "phase": 5,
       "phase_name": "Queries and views",
-      "status": "partial",
+      "status": "done",
       "decisions": [],
       "check": "New in \"status = Reading\" creates a Book whose status is Reading",
       "lanes": [
@@ -1705,8 +1759,10 @@
           ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "done",
+          "evidence": [
+            "scripts/e2e/notes-port.mjs on the local stack: 1 steps"
+          ]
         }
       }
     },
@@ -1741,7 +1797,7 @@
       "id": "NP-SEARCH-01",
       "phase": 6,
       "phase_name": "Search and navigation",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
       "check": "On a tenant with 10,000 notes, a body search returns block hits, and the server log shows an incremental update, not a rebuild per query",
       "lanes": [
@@ -1749,15 +1805,17 @@
       ],
       "parts": {
         "backend": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "be-index"
           ],
-          "evidence": []
+          "evidence": [
+            "be-index 77786625ae: theorem-files lib 72, acceptance 24, notes_port 14, notes_search_io 13; server theorem_files 18/18; the_search_index_survives_a_restart_and_a_block_hit_names_its_id"
+          ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: the run seeded 120 notes (the spec says 10,000: set E2E_SEARCH_BULK) (120)"
         }
       }
     },
@@ -1765,7 +1823,7 @@
       "id": "NP-SEARCH-02",
       "phase": 6,
       "phase_name": "Search and navigation",
-      "status": "partial",
+      "status": "done",
       "decisions": [],
       "check": "[status:reading] tag:#book \"chapter 3\" returns the fixture's expected set, and each operator has an acceptance test in theorem-files",
       "lanes": [
@@ -1783,15 +1841,19 @@
           ]
         },
         "backend": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "be-index"
           ],
-          "evidence": []
+          "evidence": [
+            "be-index 77786625ae: theorem-files lib 72, acceptance 24, notes_port 14, notes_search_io 13; server theorem_files 18/18; the_search_operators_answer_over_http"
+          ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "done",
+          "evidence": [
+            "scripts/e2e/notes-port.mjs on the local stack: 10 steps"
+          ]
         }
       }
     },
@@ -1817,8 +1879,8 @@
           ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: threw: locator.fill: Timeout 30000ms exceeded."
         }
       }
     },
@@ -1843,8 +1905,8 @@
           ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: threw: locator.waitFor: Timeout 120000ms exceeded."
         }
       }
     },
@@ -1870,15 +1932,17 @@
           ]
         },
         "backend": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "be-index"
           ],
-          "evidence": []
+          "evidence": [
+            "be-index 77786625ae: theorem-files lib 72, acceptance 24, notes_port 14, notes_search_io 13; server theorem_files 18/18; extracted_text_makes_a_media_file_searchable_with_its_page"
+          ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: threw: timed out after 240s; failed: the search finds the PDF"
         }
       }
     },
@@ -1904,8 +1968,8 @@
           ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: threw: locator.waitFor: Timeout 120000ms exceeded."
         }
       }
     },
@@ -1930,8 +1994,8 @@
           ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: threw: locator.waitFor: Timeout 120000ms exceeded."
         }
       }
     },
@@ -1958,8 +2022,8 @@
           ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: threw: locator.waitFor: Timeout 120000ms exceeded."
         }
       }
     },
@@ -1984,8 +2048,8 @@
           ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: threw: locator.waitFor: Timeout 120000ms exceeded."
         }
       }
     },
@@ -2010,8 +2074,8 @@
           ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: threw: locator.waitFor: Timeout 120000ms exceeded."
         }
       }
     },
@@ -2036,8 +2100,8 @@
           ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: threw: locator.waitFor: Timeout 120000ms exceeded."
         }
       }
     },
@@ -2062,8 +2126,8 @@
           ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: threw: locator.waitFor: Timeout 120000ms exceeded."
         }
       }
     },
@@ -2088,8 +2152,8 @@
           ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: threw: locator.waitFor: Error: strict mode violation: getByLabel('Capture') resolved to 2 elements:"
         }
       }
     },
@@ -2177,11 +2241,13 @@
           ]
         },
         "backend": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "be-index (date-property values indexed against the day)"
           ],
-          "evidence": []
+          "evidence": [
+            "be-index 77786625ae: theorem-files lib 72, acceptance 24, notes_port 14, notes_search_io 13; server theorem_files 18/18; a_note_with_a_date_property_appears_in_that_days_references"
+          ]
         },
         "live": {
           "status": "not_started",
@@ -2269,19 +2335,22 @@
             "ui-tasks"
           ],
           "evidence": [
-            "ui-tasks merge c350540d, f44320cf"
+            "ui-tasks merge c350540d, f44320cf",
+            "SDK schema.templates.apply with the writer's UTC offset; templates.test.tsx"
           ]
         },
         "backend": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "be-classes"
           ],
-          "evidence": []
+          "evidence": [
+            "be-classes 5b31b62b33, 41e8a3227a, 78123d5cbc, 41771ff196: server notes_backend 12/12 on 41771ff196 and the schema crate's class, task, query and tag tests; a template copy"
+          ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: the template is saved (<!DOCTYPE html><html lang=\"en\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\"/><link rel=\"stylesheet\" href=\"/src/styles.css\" data-); a new Meeting starts with the blocks and properties (<!DOCTYPE html><html "
         }
       }
     },
@@ -2289,7 +2358,7 @@
       "id": "NP-TMPL-02",
       "phase": 7,
       "phase_name": "Daily notes and templates",
-      "status": "partial",
+      "status": "done",
       "decisions": [],
       "check": "A daily template titled {{date:YYYY-MM-DD}} gives \"2026-11-29\", and a date property set to {{date}} gets today",
       "lanes": [
@@ -2302,12 +2371,14 @@
             "np-files"
           ],
           "evidence": [
-            "claude/notes-port-files d0a7e40031 (np-files): theorem-files lib 49, acceptance 24, notes_port 14; rustyred-thg-server theorem_files 9, all passing; expansion moved to GET /templates/expansions in b77cbd6e41, server test rerun pending"
+            "claude/notes-port-files d0a7e40031 (np-files): theorem-files lib 49, acceptance 24, notes_port 14; rustyred-thg-server theorem_files 9, all passing; expansion at GET /templates/expansions (b77cbd6e41), template GET test passes in be-index's server run (18/18)"
           ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "done",
+          "evidence": [
+            "scripts/e2e/notes-port.mjs on the local stack: 4 steps"
+          ]
         }
       }
     },
@@ -2332,8 +2403,8 @@
           ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: a template now exists under the class (<!DOCTYPE html><html lang=\"en\"><head><meta charSet=\"utf-8\"/><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\"/><link rel=\"stylesheet\" href=\"/src/styles.css\" data-)"
         }
       }
     },
@@ -2369,8 +2440,8 @@
           ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: threw: locator.click: Timeout 30000ms exceeded."
         }
       }
     },
@@ -2398,15 +2469,17 @@
           ]
         },
         "backend": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "be-classes"
           ],
-          "evidence": []
+          "evidence": [
+            "be-classes 5b31b62b33, 41e8a3227a, 78123d5cbc, 41771ff196: server notes_backend 12/12 on 41771ff196 and the schema crate's class, task, query and tag tests"
+          ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: threw: locator.click: Timeout 30000ms exceeded."
         }
       }
     },
@@ -2432,15 +2505,17 @@
           ]
         },
         "backend": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "be-classes"
           ],
-          "evidence": []
+          "evidence": [
+            "be-classes 5b31b62b33, 41e8a3227a, 78123d5cbc, 41771ff196: server notes_backend 12/12 on 41771ff196 and the schema crate's class, task, query and tag tests; built-in Inbox and Today views"
+          ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: an undated task with no status is in Inbox; an overdue task is in Today; a task done today stays in Today until tomorrow"
         }
       }
     },
@@ -2466,8 +2541,8 @@
           ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: today's note lists the task"
         }
       }
     },
@@ -2493,15 +2568,17 @@
           ]
         },
         "backend": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "be-classes"
           ],
-          "evidence": []
+          "evidence": [
+            "be-classes 5b31b62b33, 41e8a3227a, 78123d5cbc, 41771ff196: server notes_backend 12/12 on 41771ff196 and the schema crate's class, task, query and tag tests; a weekly task moves its date and logs the occurrence"
+          ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: it moves to next Monday; the log holds one completed occurrence"
         }
       }
     },
@@ -2525,15 +2602,18 @@
             "ui-tasks"
           ],
           "evidence": [
-            "ui-tasks merge c350540d, f44320cf"
+            "ui-tasks merge c350540d, f44320cf",
+            "reminders call SDK reminders.create, list and cancel with times in milliseconds; reminder.due is read camelCase off the Files feed; tasks.test.tsx"
           ]
         },
         "backend": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "be-classes"
           ],
-          "evidence": []
+          "evidence": [
+            "be-classes 5b31b62b33, 41e8a3227a, 78123d5cbc, 41771ff196: server notes_backend 12/12 on 41771ff196 and the schema crate's class, task, query and tag tests; a reminder one minute ahead emits reminder.due, and the reminders list"
+          ]
         },
         "live": {
           "status": "not_started",
@@ -2560,15 +2640,16 @@
           ],
           "evidence": [
             "ui-media merge 9b422501",
-            "ui-blocks MediaViewer embeds; resize through pointer capture ec7fa56a"
+            "ui-blocks MediaViewer embeds; resize through pointer capture ec7fa56a; uploads call SDK media.create; the decoder maps the class name Theorem answers to the five standard classes; np-media-01.test.tsx"
           ]
         },
         "backend": {
-          "status": "not_started",
+          "status": "partial",
           "lanes": [
             "be-classes"
           ],
-          "evidence": []
+          "evidence": [],
+          "missing": "be-classes 5b31b62b33, 41e8a3227a, 78123d5cbc, 41771ff196: server notes_backend 12/12 on 41771ff196 and the schema crate's class, task, query and tag tests covers an upload becoming an object at its path; per-page PDF extraction (extract_pages) is written but has no test"
         },
         "live": {
           "status": "not_started",
@@ -2626,11 +2707,13 @@
           ]
         },
         "backend": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "be-classes"
           ],
-          "evidence": []
+          "evidence": [
+            "be-classes 5b31b62b33, 41e8a3227a, 78123d5cbc, 41771ff196: server notes_backend 12/12 on 41771ff196 and the schema crate's class, task, query and tag tests; a Weblink filled from the page through Theorem's own fetch"
+          ]
         },
         "live": {
           "status": "not_started",
@@ -2687,11 +2770,12 @@
           ]
         },
         "backend": {
-          "status": "not_started",
+          "status": "partial",
           "lanes": [
             "be-classes"
           ],
-          "evidence": []
+          "evidence": [],
+          "missing": "be-classes 5b31b62b33, 41e8a3227a, 78123d5cbc, 41771ff196: server notes_backend 12/12 on 41771ff196 and the schema crate's class, task, query and tag tests proves an audio transcript landing in the body with a test model; the catalog now records accepts_audio from OpenRouter's input modalities and model.rs sends a recording only to a row that reads audio (a_recording_goes_only_to_a_model_that_reads_audio); a live transcript needs a discovered audio model with its credential set, which the e2e stack does not have"
         },
         "live": {
           "status": "not_started",
@@ -2920,11 +3004,12 @@
           ]
         },
         "backend": {
-          "status": "not_started",
+          "status": "partial",
           "lanes": [
             "be-index"
           ],
-          "evidence": []
+          "evidence": [],
+          "missing": "the fixture vault zip plans, applies and undoes over HTTP; .canvas to space and .base to view conversion are not built"
         },
         "live": {
           "status": "not_started",
@@ -2954,11 +3039,12 @@
           ]
         },
         "backend": {
-          "status": "not_started",
+          "status": "partial",
           "lanes": [
             "be-index"
           ],
-          "evidence": []
+          "evidence": [],
+          "missing": "Capacities CSV collections and class creation are not built"
         },
         "live": {
           "status": "not_started",
@@ -2989,11 +3075,12 @@
           ]
         },
         "backend": {
-          "status": "not_started",
+          "status": "partial",
           "lanes": [
             "be-index"
           ],
-          "evidence": []
+          "evidence": [],
+          "missing": "export by folder paths passes; .canvas and .base round-trip wait on the IO-01 conversions"
         },
         "live": {
           "status": "not_started",
@@ -3078,15 +3165,17 @@
           ]
         },
         "backend": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "np-backend"
           ],
-          "evidence": []
+          "evidence": [
+            "np-backend fb1ab71ae5, 57e1dca9ee, 3306243fc6, 6142db8736, 10ec81a784, b6ee2ed40b, f6fe619482, 2604b53b01: rustyred-thg-filing 113+28, theorem-doc-store, theorem-files, theorem_document_filing 21 and the schema crate pass; a_note_keeps_revisions_and_a_retired_one_is_removed_for_good_only_on_request"
+          ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: threw: locator.waitFor: Timeout 120000ms exceeded.; failed: opening the hit shows page 4"
         }
       }
     },
@@ -3112,15 +3201,17 @@
           ]
         },
         "backend": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "np-backend"
           ],
-          "evidence": []
+          "evidence": [
+            "np-backend fb1ab71ae5, 57e1dca9ee, 3306243fc6, 6142db8736, 10ec81a784, b6ee2ed40b, f6fe619482, 2604b53b01: rustyred-thg-filing 113+28, theorem-doc-store, theorem-files, theorem_document_filing 21 and the schema crate pass; DELETE ?permanent=true refused while live, POST /trash/emptying"
+          ]
         },
         "live": {
-          "status": "not_started",
-          "note": "the row's check in the real signed-in app on the local e2e stack"
+          "status": "partial",
+          "missing": "the e2e check failed: threw: locator.waitFor: Timeout 120000ms exceeded."
         }
       }
     },
@@ -3128,7 +3219,7 @@
       "id": "NP-SYNC-02",
       "phase": 11,
       "phase_name": "Import, export, history",
-      "status": "not_started",
+      "status": "partial",
       "decisions": [],
       "check": "Accepted through the NP-MODEL-02 and NP-PROP-02 checks",
       "lanes": [
@@ -3136,11 +3227,13 @@
       ],
       "parts": {
         "backend": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "be-model"
           ],
-          "evidence": []
+          "evidence": [
+            "be-model a4970c8485, 01fd20fbad, adba462fe6, 547fa5f214, 43966a2057: theorem-files 78 lib + 25 acceptance + 14 notes_port + 13 notes_search_io + 3 notes_model, theorem-doc-store, server notes_model 7/7; two concurrent body edits both survive"
+          ]
         },
         "live": {
           "status": "not_started",
@@ -3186,11 +3279,13 @@
           ]
         },
         "backend": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "be-model"
           ],
-          "evidence": []
+          "evidence": [
+            "be-model a4970c8485, 01fd20fbad, adba462fe6, 547fa5f214, 43966a2057: theorem-files 78 lib + 25 acceptance + 14 notes_port + 13 notes_search_io + 3 notes_model, theorem-doc-store, server notes_model 7/7; agent_edit spans for head credentials, undo keeps a person's edit"
+          ]
         },
         "live": {
           "status": "not_started",
@@ -3246,11 +3341,13 @@
           ]
         },
         "backend": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "be-classes"
           ],
-          "evidence": []
+          "evidence": [
+            "be-classes 5b31b62b33, 41e8a3227a, 78123d5cbc, 41771ff196: server notes_backend 12/12 on 41771ff196 and the schema crate's class, task, query and tag tests; agent-filled fields with instructions on declared fields"
+          ]
         },
         "live": {
           "status": "not_started",
@@ -3280,11 +3377,12 @@
           ]
         },
         "backend": {
-          "status": "not_started",
+          "status": "partial",
           "lanes": [
             "be-model"
           ],
-          "evidence": []
+          "evidence": [],
+          "missing": "conversation backlinks proved at vault level; the server-side recording when the agent's note tools touch a note is not tested"
         },
         "live": {
           "status": "not_started",
@@ -3340,11 +3438,13 @@
           ]
         },
         "backend": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "be-classes"
           ],
-          "evidence": []
+          "evidence": [
+            "be-classes 5b31b62b33, 41e8a3227a, 78123d5cbc, 41771ff196: server notes_backend 12/12 on 41771ff196 and the schema crate's class, task, query and tag tests; OCR by a catalog model writes extracted_text onto an image object"
+          ]
         },
         "live": {
           "status": "not_started",
@@ -3375,11 +3475,12 @@
           "missing": "chat check not run (needs the live stack)"
         },
         "backend": {
-          "status": "not_started",
+          "status": "partial",
           "lanes": [
             "be-model"
           ],
-          "evidence": []
+          "evidence": [],
+          "missing": "the seven note tools are declared and wired with 2 unit tests; no end-to-end tool test"
         },
         "live": {
           "status": "not_started",
@@ -3410,11 +3511,13 @@
           ]
         },
         "backend": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "be-publish"
           ],
-          "evidence": []
+          "evidence": [
+            "be-publish f93ca35357: theorem_publish 3/3"
+          ]
         },
         "live": {
           "status": "not_started",
@@ -3447,11 +3550,13 @@
           ]
         },
         "backend": {
-          "status": "not_started",
+          "status": "done",
           "lanes": [
             "be-publish"
           ],
-          "evidence": []
+          "evidence": [
+            "be-publish f93ca35357: theorem_publish 3/3"
+          ]
         },
         "live": {
           "status": "not_started",
@@ -3470,6 +3575,7 @@
     "2026-11-30: review findings on merged code went to a new lane ui-fixes (public page sandbox, hotkey clashes, peek fragment, cache keys, import refresh, share PATCH, tasks query source).",
     "2026-11-30: ui-fixes could not touch note-embed.tsx or notes-tool-defaults.tsx; the ResizableImage listener cleanup (ec7fa56a) and the Mentions tab (0398e530) were done at integration.",
     "2026-11-30: the sidebar's Export selected first depended on the class registry's Page class and showed nothing without it; it reads the library now (d8a37878).",
+    "2026-11-30: the first full live run (scripts/e2e/notes-port.mjs on main-merge f5bc19f15b with UI 8eef1620) reached 78 of 112 checks before the SSD filled and the stack stopped; 7 passed (BASE-03, SEARCH-02, PROP-04, TYPE-05, QUERY-04, QUERY-10, TMPL-02). Most UI failures are the 120 s wait for an element; a probe on the warm stack afterwards opened a note and rendered its editor, backlinks and graph, so those need a rerun on an idle machine with disk to spare before they are read as defects. The checks were written from the contract before the lanes landed and some call what was not built: NP-TMPL-01 and NP-TMPL-03 create and list templates through /api/schema/v1/templates, while the build keeps a template as a note or record with template_for, found by the Files search and applied through /applications; BASE-04 posts /rest/objects without the commonplace credential it needs. Reconciling the checks with the built routes is a follow-up.",
     "2026-11-30: resolve.ts keeps its private entries cache. Moving it onto useNotePaths needs the path index passed to the link API through context, since the link API is not a hook and there is no global QueryClient; recorded as a follow-up.",
     "2026-11-30: NP-TYPE-05 is built as four layout settings; per D19 the owner picks from renders in each theme, so the UI half stays partial until then.",
     "2026-11-30: anchors, folding and find (navigationPlugins) only loaded in editors with a margin host, so an object page body opened at #^block did not scroll; they load in every editor now (d64e1cf2).",
@@ -3478,6 +3584,17 @@
     "2026-11-30: an audit of title attributes the port added found one native hover tooltip, the web embed card's URL (embed-block.tsx); removed under the no-tooltips rule. The others are component props, plus the public page iframe's accessible name.",
     "2026-11-30: NP-CANVAS-04's UI half was marked as having a frame outline; none existed. The Frames list sits on the board now, and a frame edit carries its whole look, since the authority clears what a group edit leaves out (a label edit had been clearing the background).",
     "2026-11-30: the SDK swap (alpha.12) found the UI's tasks, periodic and resolve calls sending snake_case bodies without schema to a camelCase server; they go through the SDK methods now.",
-    "2026-11-30: NP-BLOCK-05's two-document write needs POST /api/documents/v2/transactions in ui-blocks' moveBlocks shape; that backend half belongs to be-model."
+    "2026-11-30: NP-BLOCK-05's two-document write needs POST /api/documents/v2/transactions in ui-blocks' moveBlocks shape; that backend half belongs to be-model.",
+    "2026-11-30: the alpha.16 swap's typecheck found the UI typing a revision's `at` as an ISO string while the server sends milliseconds or null; RevisionEntry now takes the SDK's type and History formats milliseconds.",
+    "2026-11-30: the server answers a media object with the class's name (image, pdf, file) and the UI's decoder accepted only labels (Image, PDF, File), so every upload would have failed to decode; the decoder maps names to the five standard classes.",
+    "2026-11-30: NP-MEDIA-05's transcript went to the front model whether or not it reads audio. The catalog now records accepts_audio from OpenRouter's input modalities, as it does accepts_images, and a recording goes only to a row that reads audio; the server sends the chat API's format name (m4a, ogg, mp3) instead of the raw MIME subtype with its parameters.",
+    "2026-11-30: the recorder preferred WebM, which OpenRouter's input_audio does not take; it asks for AAC in MP4 (Chrome, Safari) or Ogg Opus (Firefox) first. Checked in Chrome 156: audio/mp4;codecs=mp4a.40.2 and audio/webm;codecs=opus record, Ogg does not.",
+    "2026-11-30: be-classes added FilesEvent reminder.due and FilesLinkPage.conversations to the Rust contract without re-exporting files-openapi-components.json, so the SDK had neither; re-exported, and the UI reads reminder.due camelCase with at in milliseconds.",
+    "2026-11-30: lane fragments named owners as file:line, file (handler) or without the crates prefix, which the SDK's owner-route test cannot open; the lane merge normalises x-theorem-source to the repository path.",
+    "2026-11-30: the reminder and template routes named their path parameter :id where the SDK declares {reminderId} and {templateId}; the routes use the declared names now.",
+    "2026-11-30: the backend branch's spec named 28 owners as file:line (archive, label rules, collections, filings, OKF, records), which the SDK's owner-route test reads as a missing file; every x-theorem-source in the merged spec names the file only now.",
+    "2026-11-30: the Files feed's new reminder.due branch reached the workspace client's change mapping, which had no case for it; the workspace client leaves it to followReminders.",
+    "2026-11-30: rustyred-thg-server's record_form test a_record_created_in_the_database_is_named_in_its_form_and_read_back fails on main as well: the kernel note title is a system field with is_ui_editable false (commonplace metadata.rs, #1120) while the test expects an editable title; main's CI does not run the server's lib tests. Not a Notes change; reported as a follow-up.",
+    "2026-11-30: note-library's retire and restore built their path at run time, so the BASE-03 scan could not see them; they call documents.retire and documents.restore now, and computed-path calls were reviewed by hand."
   ]
 }
