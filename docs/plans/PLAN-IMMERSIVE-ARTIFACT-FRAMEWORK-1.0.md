@@ -318,6 +318,20 @@ safe-area insets on a notched device.
    press position on release-with-no-move (flagged, follow-up). Follow-ups: host integration
    (WP1 file), member-scoped targets, extracted boundary-port connection (WP5), persist undo.
    WP4-adapters running (rapier.ts appearing).
+13. WP4-adapters COMPLETE (4 commits ..497ff60b): contract.ts (ModelView read-only;
+   ExecutionAdapter.commit TAKES Construction so no held writer; RendererAdapter.present
+   reads ModelView; AdapterCheckpoint extends CheckpointRef +construction+time+objects;
+   objectAnchor reuses annotate; requireCapability gates every method; AdapterLimits
+   .staticExport). rapier.ts (id-bound world, fixed-clock advance, intervene→run,
+   capture verify-by-reconstruction digest equality, restore re-checks). three.ts +
+   phaser.ts (resize retains scene + redraws — fixed a real blank-canvas defect;
+   anchors agree ±1.5px). Phaser 4.2.1 pinned; libs confined (test-enforced).
+   PARENT DEEP REVIEW (verified contract.ts + rapier reconstruction + screenshot): PASS
+   DR-02. Independent receipts: adapters 32/0, sdk 174/0, typecheck clean; 30/30 browser.
+   Ledger AC-10/11 ✅. FOLLOW-UPS: commit entry 'agent' (no 'program' Entry word);
+   ModelState execution bridge omitted (no consumer yet, seam open); host integration
+   next owner; stories index/registry not prettier-clean at HEAD (pre-existing).
+   Dispatching WP5a (composition+notebooks) + WP5b (reference constructions+runner).
 8. WP1 COMPLETE (4 commits 7fde07b3..3ec5f4a7). (a) WP8's carried design committed as
    the base: one composer element re-parented between the footer slot and a fixed host
    above the z-30 stage, scene `inset-0`. (b) Geometry re-measured once a frame
