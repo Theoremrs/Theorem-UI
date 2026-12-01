@@ -257,6 +257,22 @@ safe-area insets on a notched device.
    mutations. Caught WP3 tombstone/definitions cross-worker drop and carried them.
    Honest gaps: fake-backend export, no signing, PACKAGE_MIGRATIONS empty (/1 first),
    runner skeleton. Ledger AC-17 ✅, AC-18/AC-01 🟡. WP3 + WP4-backend still running.
+11. WP4-backend COMPLETE (Theorem 3 commits ..155471d421 + parent CRATE.md 65e8430a2a):
+   ClientOperationEffect carries 4 framework categories (+legacy read), reads_only();
+   authority_class exhaustive projection (Read|Observation→Read, rest→Reversible),
+   declared_reads filters reads_only (worker may observe not construct/intervene);
+   20-op budget untouched. discovery.rs per-provider records (TR-09): probe never
+   fails, ready⇔all-steps, listing never provisions, choose_target untouched.
+   PARENT DEEP REVIEW (verified discovery.rs + authority_class source): PASS.
+   Independent receipts: theorem-compute --lib discovery 5/0, surface-contracts
+   --lib effect 6/0. Added theorem-compute/CRATE.md (implementation record per
+   AGENTS.md; worker wrote base README). Ledger AC-09 ✅.
+   QUEUED FOLLOW-UPS: (a) UI semanticDescriptor cast cleanup — add effect? to runtime
+   OperationDescriptor now backend authority exists; do AFTER WP3 lands (avoid overlap).
+   (b) Fork Theorem is ahead 4/behind 1 vs origin (someone pushed) — landing needs a
+   rebase decision (user's). (c) crates/agent/* uncommitted mods are the PARENT's WP7
+   presentation work carried into the fork on a different base — left untouched, not
+   committed under framework scope. WP3 still running.
 8. WP1 COMPLETE (4 commits 7fde07b3..3ec5f4a7). (a) WP8's carried design committed as
    the base: one composer element re-parented between the footer slot and a fixed host
    above the z-30 stage, scene `inset-0`. (b) Geometry re-measured once a frame

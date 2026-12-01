@@ -16,7 +16,7 @@ Status key: ✅ passed (receipt) · 🟡 partial (receipt + gap) · ⬜ unverifi
 | AC-06 | TR-06 floating glass composer (live editor, draft preserved, glass shows scene) | ✅ | WP1 real-shell: caret 25→25, byte-identical draft, red-scene pixel transmission; screenshot |
 | AC-07 | TR-07 instruments (handles/connectors/probes; semantic not pixel) | ⬜ | WP3/instruments pending |
 | AC-08 | TR-08 prepared revisions + conflict (no silent merge) | ⬜ | WP3 in flight |
-| AC-09 | TR-09 provider discovery (per-provider records; missing uv still lists remotes) | ⬜ | WP4-backend in flight |
+| AC-09 | TR-09 provider discovery (per-provider records; missing uv still lists remotes) | ✅ | WP4-backend discovery.rs: LocalPython::probe never fails; per-provider ladder records + unavailable{reason,recovery}+alternatives; ready⇔registered&&configured&&authorized; listing never provisions; choose_target untouched. Parent verified source + re-ran --lib discovery 5/0, --test discovery 1/0. CRATE.md adopted |
 | AC-10 | TR-10 execution adapters (engine owns sim; renderer projects; checkpoints) | ⬜ | WP4 adapters pending |
 | AC-11 | TR-11 renderer adapters (Rapier/Phaser/Three; scene state retained on resize) | ⬜ | WP4/WP5 pending |
 | AC-12 | TR-12 scientific Python (interactive output stage; renderer anchors) | ⬜ | WP5 pending |
