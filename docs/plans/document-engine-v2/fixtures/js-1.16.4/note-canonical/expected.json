@@ -1,0 +1,4 @@
+{
+  "note": "# Field notes — 東京 🙂\n\nA paragraph with **bold**, *italic*, `code`, a [link](https://theoremharness.com)\nand an emoji 🚀 beside CJK 数据 and Greek γειά.\n\n- a bullet ✓\n- another\n\n> quoted\n\n```rust\nfn main() {}\n```\n",
+  "revised": "# Field notes — 東京 🙂\n\nA paragraph with **bold**, *italic*, `code`, a [link](https://theoremharness.com)\nand an emoji 🚀 beside CJK 数据 and Greek γειά.\n\n- a bullet ✓\n- another line, edited\n\n> quoted\n\n```rust\nfn main() {}\n```\n"
+}
