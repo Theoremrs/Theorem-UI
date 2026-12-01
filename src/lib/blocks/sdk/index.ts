@@ -111,6 +111,29 @@ export type {
 } from './input'
 export { checkConnection, connectionVerdict, writerConflicts } from './port'
 export type { PortVerdict, WriterConflict } from './port'
+export { compositionVerdict, projectComposition, stepId } from './composition'
+export type {
+  AppOperationKind,
+  CompositionConnectionPlan,
+  CompositionGap,
+  CompositionInputPlan,
+  CompositionInputRecord,
+  CompositionMode,
+  CompositionPlan,
+  CompositionPort,
+  CompositionProjection,
+  CompositionRecord,
+  CompositionVerdict,
+  CompositionWorld,
+  ConversionPlan,
+  ConversionRecord,
+  DataConnectionRecord,
+  OperationTargetRecord,
+  ProgramTriggerRecord,
+  StepPortRecord,
+  StepRecord,
+  TriggerRecord,
+} from './composition'
 export {
   CONSTRUCTION_DOMAIN,
   CONSTRUCTION_SCHEMA,
