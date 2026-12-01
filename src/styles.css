@@ -551,7 +551,11 @@
     0 1px 2px rgb(var(--shadow-tint) / 0.12),
     0 4px 16px rgb(var(--shadow-tint) / 0.16);
 
-  --spacing-rail: 44px;
+  /* A rail tile plus its inset on each side (appearance.css, --nav-rail-*),
+     so the rail follows the density: 48, 56, 68 or 56 (touch). The labelled
+     rail is --spacing-rail-expanded. */
+  --spacing-rail: calc(var(--nav-rail-tile) + 2 * var(--nav-rail-inset));
+  --spacing-rail-expanded: 13.75rem;
   --spacing-inspector: 304px;
   /* The reading column of a conversation, an artifact and the highlights:
      wide enough that an agent's answer, its tables and code, read without
@@ -1574,11 +1578,11 @@
   }
 }
 
-/* The chat panel's rows answer the pointer (organized-panel.tsx): what a row
+/* Navigation rows answer the pointer (components/shell/navigation): what a row
    holds lifts a pixel and its mark tips, on the snap spring. */
 @layer components {
   @media (prefers-reduced-motion: no-preference) {
-    [data-organize-panel]
+    [data-nav-panel]
       :is([data-sidebar='menu-button'], [data-sidebar='menu-sub-button'])
       > * {
       transition:
@@ -1587,13 +1591,13 @@
         scale var(--duration-snap) var(--ease-snap);
     }
 
-    [data-organize-panel]
+    [data-nav-panel]
       :is([data-sidebar='menu-button'], [data-sidebar='menu-sub-button']):hover
       > * {
       translate: 0 -1px;
     }
 
-    [data-organize-panel]
+    [data-nav-panel]
       :is([data-sidebar='menu-button'], [data-sidebar='menu-sub-button']):hover
       > :is(svg, .rail-mark) {
       rotate: -8deg;

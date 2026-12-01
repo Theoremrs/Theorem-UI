@@ -67,7 +67,7 @@ function Panel() {
   )
 }
 
-test('a refused section rename says why, and trying again sends it again', async () => {
+test('a refused section rename says why in one status line, and Retry sends it again', async () => {
   const client = new QueryClient()
   const { container } = await render(
     <QueryClientProvider client={client}>
@@ -79,13 +79,22 @@ test('a refused section rename says why, and trying again sends it again', async
       (item) => item.textContent.trim() === name,
     )
   await click(button('Rename')!)
-  const alert = await waitFor(() => container.querySelector('[role="alert"]'))
-  expect(alert.textContent).toContain('“Research” could not be renamed')
-  expect(alert.textContent).toContain('The chat store is unavailable.')
-  refuse = false
-  await click(button('Try again')!)
+  // One quiet status line, its details behind a disclosure (D8).
+  const status = await waitFor(() =>
+    container.querySelector('[data-nav-status]'),
+  )
+  expect(status.textContent).toContain('“Research” could not be renamed')
+  expect(container.querySelector('[role="alert"]')).toBeNull()
+  await click(status.querySelector<HTMLElement>('[aria-label="Details"]')!)
   await waitFor(() =>
-    container.querySelector('[role="alert"]') ? undefined : true,
+    status.textContent.includes('The chat store is unavailable.')
+      ? true
+      : undefined,
+  )
+  refuse = false
+  await click(button('Retry')!)
+  await waitFor(() =>
+    container.querySelector('[data-nav-status]') ? undefined : true,
   )
   expect(updates).toHaveLength(2)
 })

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { firstUnseen } from './seen-threads'
+import { firstUnseen, useSeenThreads } from './seen-threads'
 
 const message = (id: string, role: string, atMs: number) => ({
   id,
@@ -33,5 +33,25 @@ describe('firstUnseen', () => {
     expect(
       firstUnseen(thread, { since: undefined, openedAt: 600 }),
     ).toBeUndefined()
+  })
+})
+
+describe('keepUnread', () => {
+  test('ends the look on the open thread and holds while it shows again', () => {
+    const store = useSeenThreads.getState()
+    store.show('open')
+    store.keepUnread('open')
+    expect(useSeenThreads.getState().showing).toBeUndefined()
+    expect(useSeenThreads.getState().kept).toBe('open')
+    useSeenThreads.getState().show('open')
+    expect(useSeenThreads.getState().kept).toBe('open')
+    useSeenThreads.getState().keepUnread(undefined)
+    expect(useSeenThreads.getState().kept).toBeUndefined()
+  })
+
+  test('leaves another thread on screen alone', () => {
+    useSeenThreads.getState().show('reading')
+    useSeenThreads.getState().keepUnread('elsewhere')
+    expect(useSeenThreads.getState().showing).toBe('reading')
   })
 })

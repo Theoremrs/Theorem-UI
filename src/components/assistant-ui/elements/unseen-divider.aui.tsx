@@ -1,7 +1,9 @@
-// SOURCING: coss ui chat-unread-divider (vendored in components/coss/chat), assistant-ui state (the open thread and its messages), lib/theorem/seen-threads (zustand persist); a thread is on screen while the document is visible and its viewport is laid out, read through ResizeObserver and visibilitychange
+// SOURCING: coss ui chat-unread-divider (vendored in components/coss/chat), assistant-ui state (the open thread and its messages), lib/theorem/seen-threads (zustand persist), lib/theorem/organization's markThreadSeen (Theorem keeps the look, so unread holds across devices); a thread is on screen while the document is visible and its viewport is laid out, read through ResizeObserver and visibilitychange
 import { useAuiState } from "@assistant-ui/react";
+import { useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { ChatUnreadDivider } from "@/components/coss/chat/chat-unread-divider";
+import { markThreadSeen } from "@/lib/theorem/organization";
 import { firstUnseen, useSeenThreads } from "@/lib/theorem/seen-threads";
 import type { Visit } from "@/lib/theorem/seen-threads";
 
@@ -19,6 +21,7 @@ export const UnseenFromProvider = UnseenFrom.Provider;
  */
 export function useUnseenFrom(covered: boolean) {
   const threadId = useAuiState((s) => s.threadListItem.remoteId);
+  const client = useQueryClient();
   const [list, setList] = useState<HTMLElement | null>(null);
   const [visit, setVisit] = useState<Visit & { threadId: string }>();
   const watching = useRef<{ threadId: string; shown: boolean }>(undefined);
@@ -29,7 +32,18 @@ export function useUnseenFrom(covered: boolean) {
       watching.current = undefined;
       return;
     }
-    const { mark } = useSeenThreads.getState();
+    const { mark: markHere, show, kept, keepUnread } = useSeenThreads.getState();
+    // Opening another thread ends a mark made on the last one.
+    if (kept && kept !== threadId) keepUnread(undefined);
+    const keptHere = () => useSeenThreads.getState().kept === threadId;
+    // A look starts and ends here and on Theorem, which holds it for every device.
+    const mark = (id: string, atMs: number) => {
+      // Marked unread during the look: the owner means to come back to it.
+      if (keptHere()) return;
+      markHere(id, atMs);
+      if (useSeenThreads.getState().showing === id) show(undefined);
+      void markThreadSeen(client, id).catch(() => {});
+    };
     // Running again on the thread it was showing (a new element, a cover
     // coming down, StrictMode) is not a fresh look: the visit carries on.
     const previous = watching.current;
@@ -46,13 +60,16 @@ export function useUnseenFrom(covered: boolean) {
         list.getClientRects().length > 0;
       if (shown === state.shown) return;
       state.shown = shown;
-      if (shown)
+      if (shown) {
         setVisit({
           threadId,
           since: useSeenThreads.getState().at[threadId],
           openedAt: Date.now(),
         });
-      else mark(threadId, Date.now());
+        if (keptHere()) return;
+        show(threadId);
+        void markThreadSeen(client, threadId).catch(() => {});
+      } else mark(threadId, Date.now());
     };
     sync();
     const resize = new ResizeObserver(sync);
@@ -65,7 +82,7 @@ export function useUnseenFrom(covered: boolean) {
       // time this one was seen.
       if (state.shown) mark(threadId, Date.now());
     };
-  }, [threadId, list, covered]);
+  }, [threadId, list, covered, client]);
 
   const anchor = useAuiState((s) =>
     visit && visit.threadId === threadId

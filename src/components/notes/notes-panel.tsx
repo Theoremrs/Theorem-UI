@@ -85,6 +85,7 @@ import type { DropStep } from './note-drop'
 import { useNote, useNoteStatus } from '@/lib/theorem/notes'
 import { cn } from '@/lib/utils'
 import { useNotesWorkspace } from './notes-workspace-state'
+import { NavHeaderControls } from '@/components/shell/navigation/compositor'
 
 const row =
   'group relative flex h-7 w-full items-center gap-2 rounded-md px-2 text-start text-sm transition-colors duration-100 outline-none hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus data-active:bg-pill data-active:shadow-pill'
@@ -133,8 +134,11 @@ export function NotesPanel() {
   }
   return (
     <div className="flex h-full flex-col">
-      <div className="flex h-12 shrink-0 items-center px-3">
-        <PanelTitle shelf={shelf} />
+      <div className="flex min-h-12 shrink-0 items-center gap-0.5 ps-3 pe-1.5">
+        <div className="min-w-0 flex-1">
+          <PanelTitle shelf={shelf} />
+        </div>
+        <NavHeaderControls />
       </div>
       <Toolbar.Root
         aria-label="Notes tools"
