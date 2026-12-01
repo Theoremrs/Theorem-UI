@@ -11,11 +11,11 @@ Status key: ✅ passed (receipt) · 🟡 partial (receipt + gap) · ⬜ unverifi
 | AC-01 | TR-01 first-class artifact (source/build/run/observation refs, package identity, agent discovery) | 🟡 | runtime refs exist; package identity landed (WP2-package manifest.artifact/source); agent discovery effect WP4-backend in flight |
 | AC-02 | TR-02 equivalent actions (pointer/keyboard/agent same semantic result; refusal same) | 🟡 | sdk mass test: same {x:1,y:0}+result-ref across entries; out-of-range refused identically. Real-browser pending |
 | AC-03 | TR-03 identity survives views/revisions; undo≠seek | 🟡 | sdk ObjectRef durable; undo=new revision; intervention not undoable. View-move test pending |
-| AC-04 | TR-04 reuse/fork/extract (definition vs instance; dependency closure) | ⬜ | WP3 construction ops in flight |
+| AC-04 | TR-04 reuse/fork/extract (definition vs instance; dependency closure) | ✅ | WP3 construction-ops: create/duplicate/delete/extract as declared SemanticOperations through check→invoke→apply; duplicate carries input wires + declares the rest; extract closure w/ cycle refusal + boundary ports; tombstone resolve. Parent verified source + 143/0. Slot rule in instantiate |
 | AC-05 | TR-05 full workspace (no card clamp; fills bounds) | ✅ | presentation work + WP1 real-shell 36/36; screenshots |
 | AC-06 | TR-06 floating glass composer (live editor, draft preserved, glass shows scene) | ✅ | WP1 real-shell: caret 25→25, byte-identical draft, red-scene pixel transmission; screenshot |
-| AC-07 | TR-07 instruments (handles/connectors/probes; semantic not pixel) | ⬜ | WP3/instruments pending |
-| AC-08 | TR-08 prepared revisions + conflict (no silent merge) | ⬜ | WP3 in flight |
+| AC-07 | TR-07 instruments (handles/connectors/probes; semantic not pixel) | 🟡 | gesture attachDrag/attachNudge + spatial HandleSpec exist; semantic drag proven. Dedicated handle/connector/probe instruments + reference constructions WP5 |
+| AC-08 | TR-08 prepared revisions + conflict (no silent merge) | ✅ | WP3 prepared.ts: prepare refuses stale/deleted/missing/identity-taken/incompatible/overlapping; conflictOf names every change, resolution none + retry/fork; applyPrepared verdicts all before mutate; fork reuses RunRef.parent; presentation doesn't fork (revision basis). Parent verified + 143/0 |
 | AC-09 | TR-09 provider discovery (per-provider records; missing uv still lists remotes) | ✅ | WP4-backend discovery.rs: LocalPython::probe never fails; per-provider ladder records + unavailable{reason,recovery}+alternatives; ready⇔registered&&configured&&authorized; listing never provisions; choose_target untouched. Parent verified source + re-ran --lib discovery 5/0, --test discovery 1/0. CRATE.md adopted |
 | AC-10 | TR-10 execution adapters (engine owns sim; renderer projects; checkpoints) | ⬜ | WP4 adapters pending |
 | AC-11 | TR-11 renderer adapters (Rapier/Phaser/Three; scene state retained on resize) | ⬜ | WP4/WP5 pending |
@@ -28,8 +28,8 @@ Status key: ✅ passed (receipt) · 🟡 partial (receipt + gap) · ⬜ unverifi
 | AC-18 | TR-18 independent continuation (network-disabled local model+interaction) | 🟡 | runner skeleton inspects/refuses/opens with caller module (CLI proven on dir+zip); --offline refuses non-self-contained. Drawing/editing/re-export + full network-disabled reference WP5 |
 | AC-19 | TR-19 notebooks lifecycle (Observable/marimo stage output; controls dispose) | 🟡 | presentation WP4 hosted notebooks; framework lifecycle WP5 |
 | AC-20 | TR-20 reference constructions (gradient descent / pendulum / trust toy) | ⬜ | WP4/WP5 pending |
-| AC-21 | TR-21 inspector-hidden construction (build pendulum via conversation+controls+direct) | ⬜ | WP3 journey pending |
-| AC-22 | TR-22 accessibility projection (derived object model; same ops; keyboard/focus) | ⬜ | WP3 in flight |
+| AC-21 | TR-21 inspector-hidden construction (build pendulum via conversation+controls+direct) | 🟡 | WP3 direct construction acts + rendered scene + real composer float proven (e2e 9/9 + screenshot). Full pendulum-via-conversation reference journey WP5 |
+| AC-22 | TR-22 accessibility projection (derived object model; same ops; keyboard/focus) | 🟡 | WP3 semantics.ts derived from definition+codec+graphs+registry; perform=dispatch keyboard; announcements on changed words; focusAfterLoss; reduced-motion keeps meaningful. Fixture renders roles/aria/live. NO real screen reader run — conformance not claimed |
 | AC-23 | TR-23 capability honesty (no claim beyond evidence; static-export limits) | 🟡 | capability records + honest non-claims in SDK-CONTRACT |
 | AC-24 | TR-24 migration of presentation work (no parallel system; DR-01) | 🟡 | DR-01 verified in WP2-core review; full migration WP6 |
 

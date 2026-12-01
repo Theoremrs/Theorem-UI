@@ -302,6 +302,22 @@ safe-area insets on a notched device.
    rebase decision (user's). (c) crates/agent/* uncommitted mods are the PARENT's WP7
    presentation work carried into the fork on a different base — left untouched, not
    committed under framework scope. WP3 still running.
+12. WP3 COMPLETE (6 commits ..12e9b0e0): construction-ops (create/duplicate/delete/
+   extract as DECLARED SemanticOperations: scope/target/reads, not name-branched),
+   prepared.ts (conflict names every change, resolution none + retry/fork, verdict-all-
+   before-mutate, fork reuses RunRef.parent, revision basis so presentation doesn't
+   fork), semantics.ts (accessible model DERIVED from definition+codec+graphs+registry;
+   perform=dispatch keyboard; announcements on changed words; focusAfterLoss; reduced-
+   motion keeps meaningful), rendered fixture + real composer float, e2e 9/9.
+   PARENT DEEP REVIEW (verified construction-ops/prepared/semantics source + screenshot):
+   PASS — one dispatcher/one mutation point/one composition graph/one accessible model;
+   slot-taken rule kept in instantiate (unreachable applyScene branch removed, not rule).
+   Independent receipts: sdk 143/0, fixture+story 5/0, typecheck clean. Ledger AC-04/08 ✅,
+   AC-07/21/22 🟡. CAVEATS: no real screen reader (AC-22); pendulum reference journey WP5
+   (AC-21); fixture chrome unstyled (polish w/ reference constructions); attachDrag commits
+   press position on release-with-no-move (flagged, follow-up). Follow-ups: host integration
+   (WP1 file), member-scoped targets, extracted boundary-port connection (WP5), persist undo.
+   WP4-adapters running (rapier.ts appearing).
 8. WP1 COMPLETE (4 commits 7fde07b3..3ec5f4a7). (a) WP8's carried design committed as
    the base: one composer element re-parented between the footer slot and a fixed host
    above the z-30 stage, scene `inset-0`. (b) Geometry re-measured once a frame
