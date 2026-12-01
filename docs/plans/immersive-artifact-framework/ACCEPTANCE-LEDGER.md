@@ -1,0 +1,42 @@
+# Acceptance ledger — Immersive Artifact Framework 1.0
+
+The parent reviewer's oracle for "full spec implemented". Each AC is
+passed/failed/unverified with a real receipt (command/output/screenshot), never
+asserted from a worker's claim alone. Source spec: AC-01…24 / TR-01…24.
+
+Status key: ✅ passed (receipt) · 🟡 partial (receipt + gap) · ⬜ unverified · ❌ failed.
+
+| AC | Requirement | Status | Receipt / gap |
+|---|---|---|---|
+| AC-01 | TR-01 first-class artifact (source/build/run/observation refs, package identity, agent discovery) | 🟡 | runtime refs exist (artifact-runtime/types.ts); package identity WP2-package in flight |
+| AC-02 | TR-02 equivalent actions (pointer/keyboard/agent same semantic result; refusal same) | 🟡 | sdk mass test: same {x:1,y:0}+result-ref across entries; out-of-range refused identically. Real-browser pending |
+| AC-03 | TR-03 identity survives views/revisions; undo≠seek | 🟡 | sdk ObjectRef durable; undo=new revision; intervention not undoable. View-move test pending |
+| AC-04 | TR-04 reuse/fork/extract (definition vs instance; dependency closure) | ⬜ | WP3 construction ops in flight |
+| AC-05 | TR-05 full workspace (no card clamp; fills bounds) | ✅ | presentation work + WP1 real-shell 36/36; screenshots |
+| AC-06 | TR-06 floating glass composer (live editor, draft preserved, glass shows scene) | ✅ | WP1 real-shell: caret 25→25, byte-identical draft, red-scene pixel transmission; screenshot |
+| AC-07 | TR-07 instruments (handles/connectors/probes; semantic not pixel) | ⬜ | WP3/instruments pending |
+| AC-08 | TR-08 prepared revisions + conflict (no silent merge) | ⬜ | WP3 in flight |
+| AC-09 | TR-09 provider discovery (per-provider records; missing uv still lists remotes) | ⬜ | WP4-backend in flight |
+| AC-10 | TR-10 execution adapters (engine owns sim; renderer projects; checkpoints) | ⬜ | WP4 adapters pending |
+| AC-11 | TR-11 renderer adapters (Rapier/Phaser/Three; scene state retained on resize) | ⬜ | WP4/WP5 pending |
+| AC-12 | TR-12 scientific Python (interactive output stage; renderer anchors) | ⬜ | WP5 pending |
+| AC-13 | TR-13 typed ports + connections (unit/frame/clock validation; single writer) | 🟡 | sdk PortDescriptor + connectionVerdict/writerConflicts; composition projection WP5 |
+| AC-14 | TR-14 composition (cross-artifact; schedule/trigger; zero-delay cycle refusal) | ⬜ | WP5 pending |
+| AC-15 | TR-15 state codecs + migrations (versioned, non-destructive, refuse keeps value) | 🟡 | sdk codec tests (migrate v1→v2; refuse keeps chunks byte-identical) |
+| AC-16 | TR-16 durable ack + reopen outside page | 🟡 | sdk save→reopen vs FAKE backend (honest caveat); real-backend pending |
+| AC-17 | TR-17 portable package (theorem.artifact-package/1; round-trip; safe import) | ⬜ | WP2-package in flight |
+| AC-18 | TR-18 independent continuation (network-disabled local model+interaction) | ⬜ | WP5 runner pending |
+| AC-19 | TR-19 notebooks lifecycle (Observable/marimo stage output; controls dispose) | 🟡 | presentation WP4 hosted notebooks; framework lifecycle WP5 |
+| AC-20 | TR-20 reference constructions (gradient descent / pendulum / trust toy) | ⬜ | WP4/WP5 pending |
+| AC-21 | TR-21 inspector-hidden construction (build pendulum via conversation+controls+direct) | ⬜ | WP3 journey pending |
+| AC-22 | TR-22 accessibility projection (derived object model; same ops; keyboard/focus) | ⬜ | WP3 in flight |
+| AC-23 | TR-23 capability honesty (no claim beyond evidence; static-export limits) | 🟡 | capability records + honest non-claims in SDK-CONTRACT |
+| AC-24 | TR-24 migration of presentation work (no parallel system; DR-01) | 🟡 | DR-01 verified in WP2-core review; full migration WP6 |
+
+## Review method (parent)
+
+For each delivery: verify projection claims IN SOURCE (not the report), check the
+six ownership boundaries + orthogonal seams + extension points + capability honesty,
+run the focused tests + typecheck independently, cross-check UI against
+web-design-guidelines, and update this ledger with the actual receipt. A worker's
+"pass" is a hypothesis until reproduced here.
