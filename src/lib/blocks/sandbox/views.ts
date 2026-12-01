@@ -101,12 +101,22 @@ function whenGone(root: HTMLElement, dispose: () => void) {
 function controlOf(
   input: HTMLElement & { value: unknown },
   name: string,
-): { name: string; label: string; kind: 'number' | 'boolean' | 'choice' | 'text'; min?: number; max?: number; step?: number; options?: Array<string> } {
+): {
+  name: string
+  label: string
+  kind: 'number' | 'boolean' | 'choice' | 'text'
+  min?: number
+  max?: number
+  step?: number
+  options?: Array<string>
+} {
   const owner = input.matches('input, select, textarea')
     ? input
     : input.querySelector<HTMLInputElement | HTMLSelectElement>(`input, select`)
   const type =
-    owner instanceof HTMLSelectElement ? 'select' : ((owner as HTMLInputElement | null)?.type ?? 'text')
+    owner instanceof HTMLSelectElement
+      ? 'select'
+      : ((owner as HTMLInputElement | null)?.type ?? 'text')
   if (type === 'range' || type === 'number') {
     const number = owner as HTMLInputElement
     return {
