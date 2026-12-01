@@ -860,7 +860,10 @@ pub enum TerminalBackend {
 #[serde(rename_all = "camelCase")]
 pub struct TerminalOpen {
     pub backend: TerminalBackend,
-    /// Herdr only; absent means the machine shell.
+    /// The program and arguments to run, on either backend. Absent: the machine
+    /// shell. The vector is passed to the process directly, so no shell interprets
+    /// it. An empty vector names no program and is refused as the host-owned field
+    /// it is, rather than silently becoming the machine shell.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub argv: Option<Vec<String>>,
