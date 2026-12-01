@@ -68,6 +68,11 @@ Sequence is D11: Loro upgrade → binding → local-first sync → graph-native 
 - **D-DE2-03:** restricted-import gate compares **op-level state + version vector + replayability**, not change-record grouping (TR-L03 normalized semantics). Caveat: C unit traces whether any consumer depends on imported change boundaries; TR-L05 drill covers intermediate-runtime (1.14–1.18) field snapshots.
 - **Carried to C unit:** confirm/refute the unmerged qwen R unit's 10k-block bulk-edit write-path regression (3.64×/3.75×); settle the JS divergent-mark decode claim; extend the cross-runtime corpus with split-join + valued marks; measure cold start + wasm size (+24%, 4,202,950 B confirmed).
 
+### Stage 2 carried follow-ups
+
+- **Park residual (B4 surfaced):** the first park of a session still pays one cold O(roots) scan (~24 ms at 10k blocks); subsequent parks are ~4 µs. Schema-free removal: `theorem-doc-store` persists a parking-node hint and passes it to the session (the B4 memo already validates an id it did not create). Alternative: a document-level pointer container (schema addition — heavier, every projection + restricted-import allowlist must know it). Recommended: the hint, scheduled with Stage 3's doc-store work. Not a G2 blocker.
+- `blocks_in_order` reads `theorem.trash` per visited node (inherent to the outline, off the interaction path); measure if outline reads become hot.
+
 Open questions deferred to their stages (trace before choosing): `BlockData.id`↔TreeID mapping and full block roster (Stage 2); schema class identities for Organization/Project/Meeting/custom + atomic edge-commit API + record identity owner (Stage 4); whether `lib/workbench/files/files.ts` (`client.ide.workspace.files*`) reaches the same store as `theorem-files/1` (Stage 5).
 
 ### Package layout (reconciled with existing conventions)

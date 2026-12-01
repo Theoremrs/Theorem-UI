@@ -278,7 +278,14 @@ marks incl. valued payloads, movement, identity).
 
 ## G2 — Binding (TR-B01–B12)
 
-_Not started._
+_In progress._ B1 (generic `packages/loro-editorjs` binding core) in flight.
+B4 (carried park-scan fix) **LANDED** (Theorem commit, orchestrator re-ran
+doc-session 82/82 incl. the `parking_does_not_rescan_the_roots` guard): park
+family 149.99→24.72 ms at 10k blocks, flat in park count; memoized parking node
+validated against the `theorem.trash` marker (authority unchanged). Residual
+(first-park cold scan) surfaced as a schema-free doc-store-hint follow-up (PLAN).
+B2 (Theorem adapter + X2 registry projection) and B3 (mounted slice) queued;
+X2 seam scout tracing the registry-projection mechanism.
 
 ## G3 — Synchronization (TR-S01–S10)
 
