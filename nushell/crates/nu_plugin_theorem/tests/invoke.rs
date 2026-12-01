@@ -231,6 +231,32 @@ fn an_unknown_declared_effect_word_is_a_write_not_a_guess() {
     assert_eq!(text(&field(&v, "outcome")), "uncertain", "{v:?}");
 }
 
+/// The mixed declaration the review found: a recognisable read beside a word this bridge does not
+/// read. Ranking by strongest recognised word alone made it a read, so a lost invocation reported
+/// `failed` — a claim that nothing was affected — when the unrecognised word may well have.
+#[test]
+fn a_known_read_declared_beside_an_unrecognised_word_is_not_a_read() {
+    for effects in [["read", "teleport"], ["teleport", "read"]] {
+        let h = Arc::new(
+            host(vec![declared(
+                "a.b",
+                json!({"effects": effects, "mutates_state": false}),
+            )])
+            .answer("a.b", lost()),
+        );
+        let v = eval(&h, "theorem invoke a.b {}").expect("answers");
+        let shown = format!("{v:?}");
+        assert_eq!(text(&field(&v, "effect")), "write", "{shown}");
+        assert_eq!(
+            text(&field(&v, "effect_source")),
+            "unknown_effect",
+            "{shown}"
+        );
+        // The consequence the finding is about: a lost write is `uncertain`, never `failed`.
+        assert_eq!(text(&field(&v, "outcome")), "uncertain", "{shown}");
+    }
+}
+
 // ---- the envelope: body, idempotency key, outcomes --------------------------------------------
 
 #[test]

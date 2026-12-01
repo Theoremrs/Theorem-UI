@@ -125,7 +125,21 @@ impl Declaration {
     }
 
     /// The strongest declared effect, as the registry ranks them.
+    ///
+    /// `None` when the host named no effect at all *or* named one this bridge does not read, even
+    /// alongside recognised words. An unrecognised word may mean anything, so a declaration
+    /// carrying one cannot be vouched for as a read: ranking by `filter_map` alone let
+    /// `["read", "teleport"]` with `mutates_state: false` classify as a read, and a lost
+    /// invocation of one then reports `failed` — a claim that nothing was affected — where
+    /// `uncertain` is the honest answer.
     fn strongest(&self) -> Option<usize> {
+        if self
+            .effects
+            .iter()
+            .any(|e| !EFFECT_ORDER.contains(&e.as_str()))
+        {
+            return None;
+        }
         self.effects
             .iter()
             .filter_map(|e| EFFECT_ORDER.iter().position(|w| w == e))
@@ -582,6 +596,39 @@ mod tests {
         // A declaration with no effects at all says nothing about effects: conservative, and the
         // environment contract's own rule ("a descriptor without effects reads as a write").
         assert_eq!(c.effect_source("e.f"), "undeclared");
+    }
+
+    #[test]
+    fn an_unknown_effect_word_beside_a_known_one_is_still_not_a_read() {
+        // `strongest` must not drop what it cannot read. `filter_map` did: a declaration of
+        // ["read", "teleport"] with `mutates_state: false` ranked as `read`, so a lost invocation
+        // reported `failed` — a claim that nothing was affected — when `teleport` may well have
+        // affected something. Any word outside the registry's set makes the whole declaration
+        // unvouchable, in either order, and the source says so.
+        for effects in [["read", "teleport"], ["teleport", "read"]] {
+            let c = caps(json!([
+                {"operation": "a.b", "implemented": true, "ready": true, "granted": true,
+                 "declaration": {"effects": effects, "mutates_state": false}},
+            ]));
+            assert_eq!(c.effect_class("a.b"), EffectClass::Mutation, "{effects:?}");
+            assert_eq!(c.effect_source("a.b"), "unknown_effect", "{effects:?}");
+        }
+        // A known-strong word beside a known-weak one is still ranked by the registry: `destructive`
+        // is read here, so this is not the unknown-word case.
+        let c = caps(json!([
+            {"operation": "a.b", "implemented": true, "ready": true, "granted": true,
+             "declaration": {"effects": ["read", "write"], "mutates_state": false}},
+        ]));
+        assert_eq!(c.effect_class("a.b"), EffectClass::Mutation);
+        assert_eq!(c.effect_source("a.b"), "declared:write");
+        // The empty declaration is the other conservative case, and it stays distinct: nothing was
+        // said, rather than something unreadable was.
+        let empty = caps(json!([
+            {"operation": "a.b", "implemented": true, "ready": true, "granted": true,
+             "declaration": {"effects": [], "mutates_state": false}},
+        ]));
+        assert_eq!(empty.effect_class("a.b"), EffectClass::Mutation);
+        assert_eq!(empty.effect_source("a.b"), "undeclared");
     }
 
     #[test]
