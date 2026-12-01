@@ -22,7 +22,7 @@ import type { CSSProperties, HTMLAttributes, ReactNode } from 'react'
 import { ToggleButton } from './controls'
 import { DOCK_GAP, placeDock } from './dock'
 import type { DockCorner, DockPlacement } from './dock'
-import { keepClearRegions, onKeepClearChange } from './obstacles'
+import { keepClear, keepClearRegions, onKeepClearChange } from './obstacles'
 import { usePresentation } from './presentation'
 import type { Box } from './presentation'
 import './stage.css'
@@ -199,7 +199,28 @@ export function Dock({
     sheet: false,
   })
   const root = useRef<HTMLDivElement>(null)
+  /** What this Dock registers as an overlay: its own bar and panel. */
+  const mine = useRef(new Set<Element>())
   const id = useId()
+
+  // A Dock floats over the picture as an App's own legend would, so it is in
+  // the frame's one list of overlays: a note keeps off the bar and the panel as
+  // it keeps off anything else marked `KeepClear` (AP-08). Its own placement
+  // leaves these out — a dock cannot be in its own way.
+  useEffect(() => {
+    const element = root.current
+    if (!element) return
+    const parts = [
+      element.querySelector('[data-slot="dock-bar"]'),
+      element.querySelector('[data-slot="dock-panel"]'),
+    ].filter((each): each is Element => each !== null)
+    mine.current = new Set(parts)
+    const cleanups = parts.map((each) => keepClear(each))
+    return () => {
+      for (const cleanup of cleanups) cleanup()
+      mine.current = new Set()
+    }
+  }, [panel, open])
 
   // Measuring reads the page's overlays, the App's own, and the bar's own size;
   // placing keeps the corner the dock is in while that corner is clear.
@@ -219,15 +240,17 @@ export function Dock({
       }),
       obstacles: [
         ...stage.exclusions,
-        ...keepClearRegions().map((each) => {
-          const box = each.getBoundingClientRect()
-          return {
-            x: box.left - stage.origin.x,
-            y: box.top - stage.origin.y,
-            width: box.width,
-            height: box.height,
-          }
-        }),
+        ...keepClearRegions()
+          .filter((each) => !mine.current.has(each))
+          .map((each) => {
+            const box = each.getBoundingClientRect()
+            return {
+              x: box.left - stage.origin.x,
+              y: box.top - stage.origin.y,
+              width: box.width,
+              height: box.height,
+            }
+          }),
       ],
       preferred: corner,
       previous: placement.corner,
