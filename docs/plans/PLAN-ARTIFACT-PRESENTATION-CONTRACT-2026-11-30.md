@@ -481,6 +481,28 @@ this work:
     flow (marimo honesty). Backend follow-up: format:marimo server record gains
     presentation terms + stage-cell publication field once surface reads env.
     Sent WP5 the AP-11 verification list.
+20. DeepSeek core REVIEW returned: verdict not-ready, 3 blockers + 8 should-fix.
+    TRIAGE against LIVE worktrees: B1 (backend commits missing / bridge.md
+    duplicate row) DISMISSED — reviewer's isolated copy was stale/reset; live
+    Theorem HEAD 0c5e2d3852 ahead 3 clean, bridge.md has the table row (L8) +
+    prose (L21), not a duplication. Real findings: B2 in-flow chrome painted
+    under the filling frame (Edit source/Retry unreachable in focused/panel);
+    B3 notebook-artifact.test.tsx prototype-override restore is a no-op
+    (cross-suite leak); S1 hostExclusions phantom/stale overlays; S2 Dock/notes
+    avoidance one-way; S3 record KeepClear wording + backend CRATE.md staleness;
+    S4 focused workspace shows no build status; S5 attach-effect churn;
+    S6 new revision reopens closed workspace; S7 whenGone observer-per-control;
+    S8 views.test style leak. Verified-green: holder presentation, sizing rule,
+    non-modal workspace, Ask-keeps-scene, identity across surfaces, Escape order,
+    mount-race fix, notebooks hosted.
+21. Dispatched 3 parallel DeepSeek fix workers (disjoint files): F1 chrome
+    overlay/status/records/host nits (B2,S4,S3-ui,S5); F2 exclusions + Dock-note
+    bidirectional (S1,S2); F3 notebook test hygiene + views + reopen (B3,S8,S7,S6).
+    Fixed backend CRATE.md staleness myself on disk (e5f09a69c2) — Theorem VFS
+    view diverged from disk; use terminal git for Theorem. Sent WP5 the
+    must-assert list (Edit source reachable, two-runtime exclusions, note beside
+    Dock, focused build status, no reopen on revision) to re-run post-fix.
+    Rust tests still pending disk headroom.
 19. WP4 COMPLETE (9 commits 8e46f03f..32584594, eight of them WP4's): notebooks
     on the host boundary.
     - 8e46f03f the runtime record carries the revision its view attached (the
