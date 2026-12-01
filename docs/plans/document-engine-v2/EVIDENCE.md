@@ -278,7 +278,21 @@ marks incl. valued payloads, movement, identity).
 
 ## G2 — Binding (TR-B01–B12)
 
-_In progress._ B1 (generic `packages/loro-editorjs` binding core) in flight.
+_In progress._ B1 (generic `packages/loro-editorjs` binding core) **LANDED**
+(UI `cc5320da`). Orchestrator re-ran in the merged worktree: `bun test` **44/44**
+(6 files, real Editor.js 2.31.7 in happy-dom + real loro-crdt 1.19.1),
+`tsc --noEmit` clean (strict + noUncheckedIndexedAccess), dependency-boundary
+script ok (src/test/examples import only loro-crdt + @editorjs/editorjs + local),
+and the independent tarball consumer `{ok:true, blocks:3, wholeDocumentSaves:0,
+wholeDocumentRenders:0, fullSnapshots:1, transactions:4, updateBytes:197}`.
+The zero-whole-document test is non-vacuous: it monkey-patches the real
+`editor.save`/`render`/`blocks.render` with counters and asserts `{save:0,
+render:0, blocksRender:0}` after hydrate/typing/split/paste/remote/IME/undo; the
+only `.save()` in the bridge is per-block `BlockAPI.save()` (adapted capture).
+TR-B01 (contract oracle) met by the re-executed boundary + tarball proof; TR-B03
+component suites executed. Integration/live rows B02/B04–B12 stay open for B3's
+mounted evidence. D-DE2-06 records the multi-op partial-refusal semantics + B1
+limitations.
 B4 (carried park-scan fix) **LANDED** (Theorem commit, orchestrator re-ran
 doc-session 82/82 incl. the `parking_does_not_rescan_the_roots` guard): park
 family 149.99→24.72 ms at 10k blocks, flat in park count; memoized parking node
