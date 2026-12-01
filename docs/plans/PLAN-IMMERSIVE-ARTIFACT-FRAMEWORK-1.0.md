@@ -348,6 +348,21 @@ safe-area insets on a notched device.
    slow 0; classify verdicts). Measured red: revert AXES→4/6 fail; swap radii→contour
    fail. WP5b retracted the wrong claim before it was cited further — good honesty.
    Lesson: parent verified AXES but repeated the contour claim unchecked; corrected here.
+15. WP5a COMPLETE (5 commits ..f50edab8): composition.ts projects CompositionPlan to the
+   backend Composition wire record (composition_id/steps/instance_id/shape_id/feeds —
+   compile-checked, deny_unknown_fields); async→Job+DataConnection, event→Subscription
+   trigger+step, scheduled→steps+DataConnection; reuses connectionVerdict/writerConflicts;
+   cycleThrough names every loop step; shape/unfed/trigger/schedule rules; gaps DECLARED
+   (DataConnection.mode, schedule period/delay, stale_policy, Subscription payload) not a
+   second solver. notebooks/lifecycle.ts stageOutputOf nominates a SUPPORTED output
+   (refuses markdown/not-shown/unreadable); marimo.ts neutralizeRecordedControls +
+   theorem:recording (fixed raw text/html live-looking recorded controls); re-run identity
+   pinned by test; disposal stays views.ts whenGone. PARENT DEEP REVIEW (verified
+   composition.ts + lifecycle.ts source): PASS DR-01. Independent receipts: 290/0,
+   typecheck clean in WP5a areas. Ledger AC-19 ✅, AC-14 🟡 (projection proven; no UI
+   consumer + no backend run yet → WP6). NUMBERING: spec-zip TR-14=notebooks/TR-15=
+   composition vs plan AC-14=composition/AC-19=notebooks; reconcile ledger vs zip in WP6.
+   WP5b still running (reference constructions + runner + kit re-shot).
 8. WP1 COMPLETE (4 commits 7fde07b3..3ec5f4a7). (a) WP8's carried design committed as
    the base: one composer element re-parented between the footer slot and a fixed host
    above the z-30 stage, scene `inset-0`. (b) Geometry re-measured once a frame
