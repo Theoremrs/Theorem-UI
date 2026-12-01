@@ -591,6 +591,11 @@ this work:
     `direct` store variant (503 store_unavailable) → agent turns blocked on old
     binary; building current rustyred-thg-server (background) to unblock WP5
     real-conversation receipts (AP-09/10/13).
+28. Built current rustyred-thg-server (cargo build -p rustyred-thg-server, dev,
+    45m, pre-existing warnings) at /Volumes/SSD Samsung/theorem-slots/slot-1/
+    debug/rustyred-thg-server (1.3GB). Handed to WP5 as E2E_SERVER_BIN to unblock
+    the real-stack agent/composer receipts (AP-09/10/13). Cleaned stray data/ dir
+    from the --help probe; Theorem worktree clean.
 27. WP8 COMPLETE (3 commits 13e4fad1..05a44640): the composer floats over the
     focused scene's foot; the scene is the whole column. MECHANISM: a fixed host
     (composer-float.tsx) above the stage (z-31, under menus and drawers) that
