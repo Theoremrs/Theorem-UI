@@ -660,6 +660,44 @@ test('a hosted notebook\'s frame is told where its holder shows it (AP-04, D1)',
   }
 }, 40_000)
 
+test('a hosted marimo notebook keeps its one frame and its recorded outputs as a panel takes it (AP-03)', async () => {
+  serve({ runs: [RUN] })
+  const capture = captureDocuments()
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const notebook = marimo()
+  let close = () => {}
+  try {
+    const { rerender } = await mount(shellOf(notebook, client, 'inline'))
+    const iframe = await waitFor(() => document.querySelector('iframe'), 10_000)
+    const element = runtimeElementOf(iframe)
+    const frame = await connectAppFrame(document.body)
+    close = frame.close
+    // The recorded run is what the runtime draws, not a live page.
+    await waitFor(() => capture.documents.length === 1, 10_000)
+    expect(capture.documents[0]).toContain('<h1>Recorded timings</h1>')
+    expect(capture.documents[0]).not.toContain('marimo-team/islands')
+    // The panel takes the runtime; the frame and its document stay.
+    await rerender(shellOf(notebook, client, 'inline', 'docked'))
+    const passive = await waitFor(() =>
+      document.querySelector('[data-slot="artifact-runtime-passive"]'),
+    )
+    await click(buttonNamed(passive, 'Move here')!)
+    await waitFor(
+      () =>
+        document.querySelector<HTMLElement>(
+          '[data-slot="artifact-runtime-view"][data-interactive]',
+        )?.dataset.viewId?.startsWith('docked:'),
+      10_000,
+    )
+    expect(runtimeElementOf(iframe)).toBe(element)
+    expect(document.querySelector('iframe')).toBe(iframe)
+    expect(capture.documents).toHaveLength(1)
+  } finally {
+    close()
+    capture.restore()
+  }
+}, 40_000)
+
 test('a selection belongs to the revision it was made in', async () => {
   const capture = captureDocuments()
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
