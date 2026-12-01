@@ -5,6 +5,8 @@
 import annotateCss from './annotate/annotate.css?raw'
 import annotateAnchors from './annotate/anchors.ts?raw'
 import annotateAnnotation from './annotate/annotation.tsx?raw'
+import annotateClaim from './annotate/claim.tsx?raw'
+import annotateEvidence from './annotate/evidence.ts?raw'
 import annotateGlass from './annotate/glass.tsx?raw'
 import annotateHooks from './annotate/hooks.ts?raw'
 import annotateIndex from './annotate/index.ts?raw'
@@ -68,6 +70,8 @@ export const librarySources: Record<string, Record<string, string>> = {
     'annotate.css': annotateCss,
     'anchors.ts': annotateAnchors,
     'annotation.tsx': annotateAnnotation,
+    'claim.tsx': annotateClaim,
+    'evidence.ts': annotateEvidence,
     'glass.tsx': annotateGlass,
     'hooks.ts': annotateHooks,
     'index.ts': annotateIndex,
