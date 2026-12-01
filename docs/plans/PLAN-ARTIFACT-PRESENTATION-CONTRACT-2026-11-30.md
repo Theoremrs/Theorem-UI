@@ -596,6 +596,19 @@ this work:
     debug/rustyred-thg-server (1.3GB). Handed to WP5 as E2E_SERVER_BIN to unblock
     the real-stack agent/composer receipts (AP-09/10/13). Cleaned stray data/ dir
     from the --help probe; Theorem worktree clean.
+29. WP5 COMPLETE (commits de699f6c..317206af): exemplar gradient-descent-kit
+    (Stage/StageCanvas/Dock/annotate, honest §10 model), scripts/e2e/presentation.mjs.
+    REAL STACK + story: AP-01..10,12,13,15 PASS (AP-15 partly: hide-all/teardown
+    unavailable live, story proves hidden+inert). AP-11 NOT implemented (needs
+    notebook fixture). Fixed: narrow 430px blank (story grid 0px), light canvas +
+    glyphs (½ wᵀAw), Dock registers own bar in keepClear. Real-stack AP-09 question
+    reaches conversation; AP-10 agent app.control set eta 0.9. Screenshots:
+    presentation-focused-wide/narrow/light-focused.png. Findings: inline Expand
+    covered by App-actions menu (pointer); hosted frame --theorem-surface-artifact
+    empty (exemplar own palette via color-scheme). Stack left running on 3102/3000.
+30. Dispatched WP9 (DeepSeek): AP-11 notebook browser proof (Observable + marimo
+    fixture with theorem.stage cell; sizing/identity/cleanup/context/static-limits)
+    + fix inline Expand overlap. Then final sweep + push to main.
 27. WP8 COMPLETE (3 commits 13e4fad1..05a44640): the composer floats over the
     focused scene's foot; the scene is the whole column. MECHANISM: a fixed host
     (composer-float.tsx) above the stage (z-31, under menus and drawers) that
