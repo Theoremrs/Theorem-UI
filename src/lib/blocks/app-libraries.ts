@@ -45,10 +45,18 @@ const annotate: AppLibrary = {
 /** The references a durable artifact's surfaces agree on; no dependencies. */
 const runtime: AppLibrary = { dependencies: {}, types: [] }
 
+/**
+ * The authoring layer over those references: a component's identity, its state
+ * as a codec writes it, the semantic operations everything reaches, gestures and
+ * their durable saves. It imports `@theorem/runtime` and nothing else.
+ */
+const sdk: AppLibrary = { dependencies: {}, types: [] }
+
 /** Each library an App can import by name. */
 export const APP_LIBRARIES: Record<string, AppLibrary> = {
   '@theorem/annotate': annotate,
   '@theorem/runtime': runtime,
+  '@theorem/sdk': sdk,
   '@theorem/ui': ui,
   '@theorem/spatial': {
     dependencies: {

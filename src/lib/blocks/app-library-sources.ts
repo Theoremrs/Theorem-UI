@@ -20,6 +20,17 @@ import runtimeOperations from './artifact-runtime/operations.ts?raw'
 import runtimeSession from './artifact-runtime/session.ts?raw'
 import runtimeTypes from './artifact-runtime/types.ts?raw'
 import runtimeValues from './artifact-runtime/values.ts?raw'
+import sdkCodec from './sdk/codec.ts?raw'
+import sdkConstruction from './sdk/construction.ts?raw'
+import sdkDurable from './sdk/durable.ts?raw'
+import sdkGesture from './sdk/gesture.ts?raw'
+import sdkIndex from './sdk/index.ts?raw'
+import sdkInput from './sdk/input.ts?raw'
+import sdkMass from './sdk/mass.ts?raw'
+import sdkOperations from './sdk/operations.ts?raw'
+import sdkPort from './sdk/port.ts?raw'
+import sdkRefusal from './sdk/refusal.ts?raw'
+import sdkTypes from './sdk/types.ts?raw'
 import spatialArrange from './spatial/arrange.ts?raw'
 import spatialBits from './spatial/bits.ts?raw'
 import spatialChromeCss from './spatial/chrome.css?raw'
@@ -71,6 +82,19 @@ export const librarySources: Record<string, Record<string, string>> = {
     'types.ts': runtimeTypes,
     'values.ts': runtimeValues,
   },
+  '@theorem/sdk': {
+    'codec.ts': sdkCodec,
+    'construction.ts': sdkConstruction,
+    'durable.ts': sdkDurable,
+    'gesture.ts': sdkGesture,
+    'index.ts': sdkIndex,
+    'input.ts': sdkInput,
+    'mass.ts': sdkMass,
+    'operations.ts': sdkOperations,
+    'port.ts': sdkPort,
+    'refusal.ts': sdkRefusal,
+    'types.ts': sdkTypes,
+  },
   '@theorem/spatial': {
     'arrange.ts': spatialArrange,
     'bits.ts': spatialBits,
@@ -104,7 +128,10 @@ export const librarySources: Record<string, Record<string, string>> = {
 }
 
 /** A library module by the path an import names, with its extension found. */
-export function libraryModule(library: string, name: string): { file: string; source: string } | undefined {
+export function libraryModule(
+  library: string,
+  name: string,
+): { file: string; source: string } | undefined {
   const modules = librarySources[library]
   if (!modules) return undefined
   for (const file of [name, `${name}.ts`, `${name}.tsx`])

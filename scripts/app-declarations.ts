@@ -1,7 +1,7 @@
 // Writes the declarations a TypeScript App is checked against for
 // `window.theorem` and for the libraries of app-libraries.ts
-// (`@theorem/ui`, `@theorem/annotate`, `@theorem/runtime`, `@theorem/spatial`), from the code that implements
-// them.
+// (`@theorem/ui`, `@theorem/annotate`, `@theorem/runtime`, `@theorem/sdk`,
+// `@theorem/spatial`), from the code that implements them.
 //
 //   bun scripts/app-declarations.ts
 //
@@ -129,9 +129,12 @@ export function libraryDeclarations(): Record<string, Record<string, string>> {
     const ui = write('@theorem/ui', libraryFiles('@theorem/ui', 'ui'))
     const runtime = write('@theorem/runtime', libraryFiles('@theorem/runtime', 'artifact-runtime'))
     const annotate = write('@theorem/annotate', libraryFiles('@theorem/annotate', 'annotate', { ...written }))
+    // The SDK is written over the runtime's declarations, as annotate is over ui.
+    const sdk = write('@theorem/sdk', libraryFiles('@theorem/sdk', 'sdk', { ...written }))
     return {
       '@theorem/annotate': annotate,
       '@theorem/runtime': runtime,
+      '@theorem/sdk': sdk,
       '@theorem/spatial': libraryFiles('@theorem/spatial', 'spatial', { ...written }),
       '@theorem/ui': ui,
     }

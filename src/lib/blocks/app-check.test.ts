@@ -115,6 +115,47 @@ export {}`,
     ])
   }, 120_000)
 
+  test('an App is checked against the SDK\u2019s declarations, as an author writes them', async () => {
+    const DRAW = `import { Construction, MASS_DEFINITION, attachDrag, massMove, place } from '@theorem/sdk'
+import type { Point } from '@theorem/sdk'
+
+const source = { kind: 'document' as const, documentId: 'immersive', position: '1', contentDigest: 'sha256:d' }
+const construction = new Construction({ definitions: [MASS_DEFINITION], source })
+construction.define(massMove)
+construction.instantiate({
+  id: 'mass/a',
+  definition: { id: MASS_DEFINITION.id, version: MASS_DEFINITION.version },
+})
+const drag = attachDrag<Point>({
+  construction,
+  operation: 'mass.move',
+  target: 'mass/a',
+  surface: document.body,
+  toArgs: (pointer) => ({ x: pointer.x, y: place(pointer.y) }),
+  grab: () => true,
+})
+drag.stop()
+export {}`
+    expect((await check({ 'main.ts': DRAW })).problems).toEqual([])
+    // A call the SDK does not have is a problem at its line, like any other.
+    const wrong = await check({
+      'main.ts': DRAW.replace(
+        "  operation: 'mass.move',",
+        "  operations: 'mass.move',",
+      ),
+    })
+    expect(wrong.problems).toHaveLength(1)
+    expect(wrong.problems[0]).toMatchObject({
+      kind: 'type',
+      code: 'TS2561',
+      file: 'main.ts',
+      line: 13,
+    })
+    expect(wrong.problems[0]!.message).toContain(
+      "Did you mean to write 'operation'",
+    )
+  }, 120_000)
+
   test('a wrong prop to a component is a problem', async () => {
     const result = await check({
       'main.tsx': `function Label({ text }: { text: string }) { return <span>{text}</span> }

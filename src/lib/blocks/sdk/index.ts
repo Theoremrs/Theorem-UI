@@ -1,0 +1,86 @@
+// SOURCING: none: @theorem/sdk, the authoring layer for an artifact's objects:
+// what a component is and what it is written down as (types), the state codec,
+// the semantic operation and its one validated path (construction), gestures and
+// the pointer/keyboard adapters that open them, the port contract a connection
+// validates, portraits of durable saves and their reopen, and the reference
+// object the layer's own stories and tests build on.
+//
+// Everything durable here is a projection: operations are registered in
+// @theorem/runtime's own `Operations`, a save is a run in the artifact store, a
+// subject is @theorem/runtime's. What is new — the gesture transaction, the
+// codec, the object's identity over its view — has small seams of its own.
+export * from './types'
+export { readState, writeState } from './codec'
+export type {
+  CodecRefusal,
+  OpaqueCodec,
+  StateCodec,
+  StateMigration,
+  StateRead,
+  StoredState,
+} from './codec'
+export { checkPreconditions, isEffect, semanticDescriptor } from './operations'
+export type {
+  Change,
+  Entry,
+  Outcome,
+  Precondition,
+  Preview,
+  Receipt,
+  SemanticCall,
+  SemanticOperation,
+  SemanticOperationDescriptor,
+  SemanticRequest,
+} from './operations'
+export { Refused, reasonOf, refusalReason, refuse } from './refusal'
+export type { Reason } from './refusal'
+export { Construction } from './construction'
+export type {
+  ConstructionOptions,
+  RestoredObject,
+  UndoEntry,
+  UndoResult,
+} from './construction'
+export { GESTURE_SCHEMA, Gesture, beginGesture } from './gesture'
+export type {
+  GestureEnd,
+  GestureOptions,
+  GestureRecord,
+  GestureSample,
+} from './gesture'
+export { arrowStep, attachDrag, attachNudge } from './input'
+export type {
+  Drag,
+  DragOptions,
+  Keys,
+  NudgeOptions,
+  PointerPoint,
+} from './input'
+export { checkConnection, connectionVerdict, writerConflicts } from './port'
+export type { PortVerdict, WriterConflict } from './port'
+export {
+  CONSTRUCTION_DOMAIN,
+  CONSTRUCTION_SCHEMA,
+  DurableConstruction,
+  constructionRun,
+  reopenConstruction,
+  snapshotOf,
+} from './durable'
+export type {
+  ConstructionSnapshot,
+  DurableStore,
+  PersistenceStatus,
+  Reopened,
+  ResumePoint,
+  SaveReceipt,
+  SavedObservation,
+} from './durable'
+export {
+  MASS_BOUNDS,
+  MASS_DEFINITION,
+  MASS_MOVE,
+  massCodec,
+  massMove,
+  place,
+} from './mass'
+export type { MassState, Point } from './mass'
