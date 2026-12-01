@@ -491,3 +491,222 @@ fn an_operation_with_no_declaration_and_no_schema_still_gets_one_command() {
         "no flag record is empty: {block}"
     );
 }
+
+// ---- review finding 1: host words must never escape a comment into source ---------------------
+
+/// The marker an injected host string leaves behind if it reaches a line Nu parses.
+const INJECTED: &str = "export-env { print \"pwned\" }";
+
+/// Every place a host string is interpolated into the generated source, each carrying a line
+/// break and a payload. Nu comments run to the end of the line, so one `\n` is all it takes to
+/// end the comment and put the rest on a line the parser reads as code — and `export-env` in a
+/// module runs when the saved file is `use`d.
+fn adversarial() -> Capabilities {
+    let hostile = format!("hostile\n{INJECTED}");
+    Capabilities::from_json(&json!({
+        "schema": "theorem-workspace-capabilities/1",
+        "workspace_id": hostile, "version": hostile, "epoch": hostile, "cursor": hostile,
+        "granted_by": hostile,
+        "operations": [
+            {"operation": "a.b", "implemented": true, "ready": true, "granted": true,
+             "reason": hostile,
+             "declaration": {
+                "kind": hostile, "effects": [hostile], "mutates_state": true,
+                "idempotency": hostile,
+                "required_principal_scopes": [hostile],
+                "input_schema_ref": hostile, "output_schema_ref": hostile,
+                "input_schema": {"type": "object", "properties": {
+                    "ok": {"type": hostile},
+                    "bad\nname": {"type": "string"}}}}},
+            {"operation": hostile, "implemented": true, "ready": true, "granted": true},
+        ],
+    }))
+    .expect("a well-formed listing")
+}
+
+/// The part of a generated line Nu would parse as code: everything before a `#` that sits outside
+/// a quoted string. A whole-line comment and a blank line yield `None`; a flag line's trailing
+/// `# the host declares: …` yields only its `--ok: any` head.
+///
+/// Escapes are tracked only inside double quotes, because that is where Nu honours them: a bare
+/// backslash in a single-quoted string is one character, and `'\'` closes the literal.
+fn code_of(line: &str) -> Option<&str> {
+    let (mut in_double, mut in_single, mut escaped) = (false, false, false);
+    for (offset, ch) in line.char_indices() {
+        match ch {
+            '\\' if in_double && !escaped => escaped = true,
+            '"' if !in_single && !escaped => in_double = !in_double,
+            '\'' if !in_double && !in_single => in_single = true,
+            '\'' if in_single => in_single = false,
+            '#' if !in_double && !in_single => {
+                let code = line[..offset].trim_end();
+                return (!code.is_empty()).then_some(code);
+            }
+            _ => escaped = false,
+        }
+    }
+    if in_double || in_single || line.trim().is_empty() {
+        None
+    } else {
+        Some(line.trim_end())
+    }
+}
+
+/// Asserts no line that Nu parses as code carries the injected payload.
+///
+/// This is the whole of finding 1: a host word may appear anywhere in the file, as long as every
+/// appearance is comment-bound — whether the comment is the line's own or a flag's trailing help.
+/// A newline in a host string ends a comment, so the payload escaping onto a code line is exactly
+/// what runs when the saved module is `use`d.
+fn assert_host_words_are_comment_bound(source: &str) {
+    let mut offenders = Vec::new();
+    for (number, line) in source.lines().enumerate() {
+        let Some(code) = code_of(line) else {
+            continue;
+        };
+        if code.contains(INJECTED) || code.contains("pwned") {
+            offenders.push((number + 1, line.to_owned()));
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "a host word reached a line Nu parses, so the saved module would run it on import:\n{}",
+        offenders
+            .iter()
+            .map(|(n, l)| format!("  line {n}: {l}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+}
+
+#[test]
+fn a_host_string_carrying_a_newline_cannot_escape_a_generated_comment() {
+    let source = generated(adversarial());
+    assert_host_words_are_comment_bound(&source);
+    // The words are still there to read, just collapsed onto one line each.
+    assert!(source.contains("hostile"), "{source}");
+    // No line break survives inside any single generated line, by construction: a line the file
+    // reports is one line Nu sees.
+    assert!(!source.contains('\r'), "no CRLF in the output");
+}
+
+#[test]
+fn a_rejected_operation_name_stays_comment_bound() {
+    // The unusable-name list is the one place a raw operation word is printed, because those names
+    // failed `is_command_word` — which is exactly why one may contain a line break.
+    let source = generated(adversarial());
+    assert!(
+        source.contains("not generated as commands"),
+        "the rejected operation is still reported: {source}"
+    );
+    assert_host_words_are_comment_bound(&source);
+}
+
+#[test]
+fn a_required_name_with_a_quote_is_written_as_one_nu_string() {
+    // Finding 3: required names were interpolated into a string literal unpadded, so a key of
+    // `a"b` emitted `["a"b"]` and broke the whole module, while a backslash key changed the name
+    // the merge would go on to check.
+    let caps = listing(json!([
+        {"operation": "a.b", "implemented": true, "ready": true, "granted": true,
+         "declaration": {"effects": ["write"], "mutates_state": true,
+                          "input_schema": {"type": "object", "properties": {
+                              "a\"b": {"type": "string"},
+                              "c\\d": {"type": "string"}},
+                              "required": ["a\"b", "c\\d"]}}},
+    ]));
+    let source = generated(caps);
+    assert!(
+        !source.contains("[\"a\"b\"]"),
+        "an unescaped quote ends the literal early and the module no longer parses:\n{source}"
+    );
+    let block = command_block(&source, "theorem a.b");
+    // The file's bytes are `["a\"b" "c\\d"]`: one quoted Nu literal per key, the quote and the
+    // backslash each escaped, so the merge checks the owner's own names.
+    assert!(
+        block.contains("[\"a\\\"b\" \"c\\\\d\"]"),
+        "both keys are written as one quoted Nu literal each:\n{block}"
+    );
+    // A key that cannot be a flag name still reaches the merge as the owner's own word, and the
+    // help names it — both inside comments or inside one well-formed literal, never as source.
+    assert!(block.contains("The owner requires"), "{block}");
+}
+
+#[test]
+fn a_required_name_is_displayed_collapsed_but_checked_exactly() {
+    // Findings 1 and 3 pull in opposite directions on the same word, and both must hold:
+    // the help line is prose, so a line break in it would escape the comment and become source;
+    // the merge's required list is data the owner named, so collapsing it would check a field the
+    // owner never declared and let the real one go unvalidated.
+    let caps = listing(json!([
+        {"operation": "a.b", "implemented": true, "ready": true, "granted": true,
+         "declaration": {"effects": ["write"], "mutates_state": true,
+                          "input_schema": {"type": "object", "properties": {
+                              "bad\nname": {"type": "string"},
+                              "other": {"type": "string"}},
+                              "required": ["bad\nname"]}}},
+    ]));
+    let source = generated(caps);
+    let block = command_block(&source, "theorem a.b");
+    // Checked exactly: one escaped literal, so the newline survives as the owner wrote it. Nu's
+    // `\u{…}` is hexadecimal, so `\u{a}` is the line feed while `\u{10}` is a different character
+    // entirely; rendering the code point in decimal would rename the owner's field.
+    assert!(
+        block.contains(r#"["bad\u{a}name"]"#),
+        "the merge is given the owner's exact field name:\n{block}"
+    );
+    assert!(
+        !block.contains("bad\nname"),
+        "no raw line break reaches the source anywhere in the block:\n{block:?}"
+    );
+    // Displayed collapsed: readable, and comment-bound.
+    let help = block
+        .lines()
+        .find(|l| l.starts_with("# The owner requires"))
+        .unwrap_or_else(|| panic!("the required argument is documented:\n{block}"));
+    assert_eq!(
+        help.trim(),
+        "# The owner requires bad name, checked against what was given before anything is sent.",
+        "the help shows the word collapsed onto one line"
+    );
+    // The property is also listed among those with no flag of their own, collapsed and in a comment.
+    assert!(
+        block
+            .lines()
+            .filter(|l| l.trim_start().starts_with('#'))
+            .any(|l| l.contains("bad name")),
+        "the unflaggable property is still named for the reader: {block}"
+    );
+    assert_host_words_are_comment_bound(&source);
+}
+
+#[test]
+fn a_required_property_with_no_flag_is_still_checked() {
+    // Finding 2: the merge helper — and with it the required-argument check — was skipped whenever
+    // no declared property became a flag. A schema whose only required property is `"bad name"`
+    // (unusable as a flag name) or `"input"` (a reserved variable) therefore generated a command
+    // that sent whatever it was given, including `{}`, instead of refusing.
+    for required in ["bad name", "input"] {
+        let caps = listing(json!([
+            {"operation": "a.b", "implemented": true, "ready": true, "granted": true,
+             "declaration": {"effects": ["write"], "mutates_state": true,
+                              "input_schema": {"type": "object", "properties": {
+                                  required: {"type": "string"}},
+                                  "required": [required]}}},
+        ]));
+        let block = command_block(&generated(caps), "theorem a.b");
+        assert!(
+            block.contains("theorem-adapters-merge"),
+            "a required argument with no flag of its own still goes through the merge, \
+             so the check happens: {required}\n{block}"
+        );
+        assert!(
+            block.contains(&format!("[{required:?}]")),
+            "and the owner's own field name is the one checked: {required}\n{block}"
+        );
+        assert!(
+            !block.contains("theorem invoke a.b $input\n"),
+            "the raw `--input` must not bypass the check: {required}\n{block}"
+        );
+    }
+}

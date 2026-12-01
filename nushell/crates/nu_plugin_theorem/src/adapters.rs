@@ -198,7 +198,11 @@ fn input_of(declaration: Option<&Declaration>) -> Input {
                 .and_then(|p| p.get(name.as_str()))
                 .cloned()
                 .unwrap_or(serde_json::Value::Null);
-            let types = declared_types(&schema).join(" or ");
+            let types = declared_types(&schema)
+                .iter()
+                .map(|t| one_line(t))
+                .collect::<Vec<_>>()
+                .join(" or ");
             let declares = match flag_type(&schema) {
                 None if types.is_empty() => "boolean (a switch)".to_owned(),
                 None => format!("{types} (a switch: giving it asserts true)"),
@@ -226,8 +230,41 @@ fn input_of(declaration: Option<&Declaration>) -> Input {
 
 /// A host's own words, collapsed onto one line so a declaration can name a reason but never write
 /// a line of Nu source.
+///
+/// Every host string that reaches a generated comment passes through here. A Nu comment ends at the
+/// line break, so one `\n` in a listing field is all a host needs to close the comment and put the
+/// rest of its text on a line the parser reads as code — and `export-env { … }` written that way
+/// runs when the saved module is `use`d.
 fn one_line(words: &str) -> String {
     words.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// A host word as a quoted Nu string literal, so it arrives at the owner as the exact bytes it was
+/// declared with whatever the word contains.
+///
+/// Nu honours `\\`, `\"` and `\u{…}` in a plain double-quoted literal and interpolates nothing in
+/// one (`$x` stays text), so a doubled quote or backslash is the only way a key can end the literal
+/// early. Control characters, including a line break, are written as `\u{…}` so the literal stays
+/// on one line of source. A key that cannot be written this way is not silently shortened or
+/// dropped: it is the name the owner declared, and it is checked as spelled.
+fn nu_literal(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    for ch in text.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            // Nu's escape is hexadecimal and brace-delimited: `\u{a}` is a line feed, `\u{10}`
+            // is U+0010. Writing the code point in decimal would silently rename the owner's
+            // field, which is the defect this encoder exists to prevent.
+            c if c.is_control() => {
+                let _ = write!(out, "\\u{{{:x}}}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }
 
 /// One help line reporting what the host declared, or that it declared nothing.
@@ -248,7 +285,13 @@ fn command_source(caps: &Capabilities, operation: &str) -> String {
         required,
         unflaggable,
     } = input_of(declaration.as_ref());
-    let effects = match declaration.as_ref().map(|d| d.ranked_effects().join(", ")) {
+    let effects = match declaration.as_ref().map(|d| {
+        d.ranked_effects()
+            .iter()
+            .map(|e| one_line(e))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }) {
         Some(text) if !text.is_empty() => text,
         _ => "none declared".to_owned(),
     };
@@ -263,9 +306,10 @@ fn command_source(caps: &Capabilities, operation: &str) -> String {
 
     let mut out = String::new();
     let summary = match kind {
-        Some(kind) => {
-            format!("{operation} — the host declares a {kind} effect, classified {classification}.")
-        }
+        Some(kind) => format!(
+            "{operation} — the host declares a {} effect, classified {classification}.",
+            one_line(kind)
+        ),
         None => format!("{operation} — the host lists it and declares nothing about what it does."),
     };
     let _ = writeln!(out, "# {summary}");
@@ -336,7 +380,11 @@ fn command_source(caps: &Capabilities, operation: &str) -> String {
         let _ = writeln!(
             out,
             "# The owner requires {}, checked against what was given before anything is sent.",
-            required.join(", ")
+            required
+                .iter()
+                .map(|r| one_line(r))
+                .collect::<Vec<_>>()
+                .join(", ")
         );
     }
     // A declared integer or a nullable property is taken as `any`, which a reader is entitled to
@@ -363,7 +411,11 @@ fn command_source(caps: &Capabilities, operation: &str) -> String {
             out,
             "# These declared properties have no flag of their own, because their names cannot be \
              Nu flags or would share one variable; give them in `--input`: {}",
-            unflaggable.join(", ")
+            unflaggable
+                .iter()
+                .map(|u| one_line(u))
+                .collect::<Vec<_>>()
+                .join(", ")
         );
     }
     let _ = writeln!(out, "export def \"theorem {operation}\" [");
@@ -404,8 +456,12 @@ fn command_source(caps: &Capabilities, operation: &str) -> String {
         width = width
     );
     let _ = writeln!(out, "] {{");
-    let body = if flags.is_empty() {
-        // Nothing to merge: the record the caller wrote is the whole input.
+    // The merge is what enforces the owner's required arguments, so it is skipped only when there
+    // is nothing to merge *and* nothing to require. A schema whose sole required property cannot
+    // be a flag name (`"bad name"`, or the reserved `"input"`) has no flags but still requires an
+    // argument, and its command must refuse an empty `--input` rather than send one.
+    let body = if flags.is_empty() && required.is_empty() {
+        // Nothing to merge and nothing to require: the record the caller wrote is the whole input.
         "$input".to_owned()
     } else {
         let _ = writeln!(out, "  let flags = {{");
@@ -417,13 +473,16 @@ fn command_source(caps: &Capabilities, operation: &str) -> String {
                 // becomes an argument, and an explicit false belongs in `--input`.
                 None => format!("(if {variable} {{ true }} else {{ null }})"),
             };
-            let _ = writeln!(out, "    \"{}\": {value}", flag.name);
+            // The owner's field name, as a literal: a flag name cannot contain a quote or a
+            // backslash today, and encoding it keeps that a property of this writer rather than of
+            // the name filter.
+            let _ = writeln!(out, "    {}: {value}", nu_literal(&flag.name));
         }
         let _ = writeln!(out, "  }}");
         let required_list = if required.is_empty() {
             "[]".to_owned()
         } else {
-            let names: Vec<String> = required.iter().map(|r| format!("\"{r}\"")).collect();
+            let names: Vec<String> = required.iter().map(|r| nu_literal(r)).collect();
             format!("[{}]", names.join(" "))
         };
         let _ = writeln!(
@@ -474,11 +533,11 @@ pub fn module_source(caps: &Capabilities, plugin_version: &str) -> String {
          own capability listing. Regenerate it; do not edit it."
     );
     let _ = writeln!(out, "#");
-    let _ = writeln!(out, "#   workspace: {}", caps.workspace_id);
-    let _ = writeln!(out, "#   generation: {}", caps.epoch);
-    let _ = writeln!(out, "#   cursor: {}", caps.cursor);
-    let _ = writeln!(out, "#   host version: {}", caps.version);
-    let _ = writeln!(out, "#   granted by: {}", caps.granted_by);
+    let _ = writeln!(out, "#   workspace: {}", one_line(&caps.workspace_id));
+    let _ = writeln!(out, "#   generation: {}", one_line(&caps.epoch));
+    let _ = writeln!(out, "#   cursor: {}", one_line(&caps.cursor));
+    let _ = writeln!(out, "#   host version: {}", one_line(&caps.version));
+    let _ = writeln!(out, "#   granted by: {}", one_line(&caps.granted_by));
     let _ = writeln!(
         out,
         "#   commands: {} generated from {} listed operations, {} sendable now",
@@ -532,7 +591,7 @@ pub fn module_source(caps: &Capabilities, plugin_version: &str) -> String {
             "# names as command words. Dispatch them with the generic route instead:"
         );
         for operation in &unusable {
-            let _ = writeln!(out, "#   theorem invoke {operation} <record>");
+            let _ = writeln!(out, "#   theorem invoke {}", one_line(operation));
         }
     }
     let _ = writeln!(out);
