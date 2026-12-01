@@ -602,6 +602,35 @@ function shellOf(
 const runtimeElementOf = (frame: Element) =>
   frame.closest<HTMLElement>('[data-slot="artifact-runtime"]')!
 
+/**
+ * Gives every element a 600×400 box: happy-dom lays nothing out, and the host
+ * places a runtime only where its slot has a rectangle. These properties are
+ * the page's, not this test's, so the returned `restore` puts the prototype
+ * back: left in place they would hand every suite that runs after this one in
+ * the same process a layout it did not ask for.
+ */
+function sizedPage() {
+  const saved = (
+    ['clientWidth', 'clientHeight', 'offsetWidth', 'offsetHeight'] as const
+  ).map((name) => {
+    const descriptor = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      name,
+    )
+    Object.defineProperty(HTMLElement.prototype, name, {
+      configurable: true,
+      get: () => (/Width$/.test(name) ? 600 : 400),
+    })
+    return [name, descriptor] as const
+  })
+  return () => {
+    for (const [name, descriptor] of saved)
+      if (descriptor)
+        Object.defineProperty(HTMLElement.prototype, name, descriptor)
+      else Reflect.deleteProperty(HTMLElement.prototype, name)
+  }
+}
+
 /** Opens the runtime the views hold as the shell's focused workspace. */
 async function openWorkspace() {
   const state = useArtifactRuntimes.getState()
@@ -689,14 +718,7 @@ test("a hosted notebook's frame is told where its holder shows it (AP-04, D1)", 
       ? new DOMRect(8, 8, 120, 36)
       : new DOMRect(0, 0, 600, 400)
   })
-  const sized = (
-    ['clientWidth', 'clientHeight', 'offsetWidth', 'offsetHeight'] as const
-  ).map((name) =>
-    Object.defineProperty(HTMLElement.prototype, name, {
-      configurable: true,
-      get: () => (/Width$/.test(name) ? 600 : 400),
-    }),
-  )
+  const unsize = sizedPage()
   try {
     const { rerender } = await mount(shellOf(notebook, client, 'inline'))
     const iframe = await waitFor(() => document.querySelector('iframe'), 10_000)
@@ -746,7 +768,7 @@ test("a hosted notebook's frame is told where its holder shows it (AP-04, D1)", 
     close()
     capture.restore()
     rects.mockRestore()
-    for (const restore of sized) void restore
+    unsize()
   }
 }, 40_000)
 
