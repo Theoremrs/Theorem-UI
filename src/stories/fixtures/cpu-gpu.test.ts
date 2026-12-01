@@ -86,8 +86,12 @@ test('the Python model runs in the browser, says it measures nothing, and uses t
     expect(source).toContain(String(value))
   const run = cpuGpuModel.outputs!
   expect(run.revision).toBe(revisionOf(source))
-  // A browser notebook's recorded outputs need no apology: it can run here.
-  expect(marimoStatus(cpuGpuModel, { connected: false })).not.toContain('needs')
+  // A browser notebook's recorded outputs need no native host: it can run
+  // here. What the line does say is what a picture costs (AP-11).
+  const recorded = marimoStatus(cpuGpuModel, { connected: false })
+  expect(recorded).not.toContain('Running it again needs')
+  expect(recorded).toContain('These outputs are a recording')
+  expect(recorded).toContain('needs a page running the notebook')
   expect(marimoStatus(cpuGpuModel, { running: true })).toContain('Pyodide')
   const text = run.cells.flatMap((cell) => cell.outputs.map((output) => String(output.data))).join('\n')
   expect(text).toContain('data-entity-id="crossover"')
