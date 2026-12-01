@@ -718,6 +718,13 @@ export const STORIES: readonly StoryMeta[] = [
     viewport: { width: 1280, height: 900 },
   },
   {
+    id: 'reference-trust-toy',
+    title:
+      'Reference construction: a spring network built with create, duplicate, delete and extract',
+    lane: 'original',
+    viewport: { width: 1280, height: 900 },
+  },
+  {
     id: 'immersive-adapters',
     title:
       'Immersive artifact: one model, a Rapier world stepping it, drawn by three and by Phaser',
