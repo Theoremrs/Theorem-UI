@@ -141,6 +141,7 @@ import {
 import type { ActivityState } from './fixtures/activity'
 import { ARTIFACT_STORIES } from './fixtures/artifacts'
 import { SCENE_STORY_RENDERS } from './scene-stories'
+import { ImmersiveConstructionStory } from './immersive-construction-story'
 import type { ArtifactStory } from './fixtures/artifacts'
 import {
   ResponseDetailsStory,
@@ -1795,6 +1796,7 @@ export const REGISTRY: Readonly<Record<string, ComponentType>> = {
     ARTIFACT_STORIES.map((story) => [story.id, artifactStory(story)]),
   ),
   ...SCENE_STORY_RENDERS,
+  'immersive-construction': ImmersiveConstructionStory,
   'activity-approval-high': threadStory(
     'approval',
     activityMessages('approval', 'high'),

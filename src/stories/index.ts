@@ -696,6 +696,13 @@ export const STORIES: readonly StoryMeta[] = [
     lane: 'original',
     viewport: { width: 760, height: 560 },
   },
+  {
+    id: 'immersive-construction',
+    title:
+      'Immersive artifact: a construction in the workspace, with the composer floating over it',
+    lane: 'original',
+    viewport: { width: 1280, height: 900 },
+  },
   ...ARTIFACT_STORIES.map(({ id, title }): StoryMeta => ({
     id,
     title: `Artifact: ${title}`,
