@@ -2,15 +2,20 @@
 // and what its artifact host routes answer, per theorem-surface-contracts'
 // artifact publication contract (sections 2, 4 and 5). Stories and tests read
 // the same ones.
+import { toBase64 } from '@/lib/blocks/state'
 import type { NotebookForm, RetainedOutputs } from '@/lib/notebooks/forms'
+import { contentDigest } from '@/lib/theorem/note-canonical'
+import type { Theorem } from '@/lib/theorem/client'
 import type {
   ArtifactHostDescription,
   ExecuteEnvironment,
   InteractionOffer,
 } from '@/lib/theorem/artifact-host'
+import { savedArtifactBody } from '../../../test/blocks/app-documents'
 import { cpuGpuModel } from './cpu-gpu-model'
 import { cpuGpuTimingsAwaitingGpu, cpuGpuTimingsCpuOnly } from './cpu-gpu-timings'
 import { cpuGpuTradeoff } from './cpu-gpu-tradeoff'
+import { zigzagNotebook, ZIGZAG_DOCUMENT } from './notebook-zigzag'
 
 const offer = (
   interaction: InteractionOffer['interaction'],
@@ -136,6 +141,8 @@ export const NOTEBOOK_DOCUMENTS: Readonly<
     { notebook: NotebookForm; sourceRevision?: string; runs: Array<RetainedOutputs> }
   >
 > = {
+  // The AP-11 exemplar: the stage-nominating, control-bearing notebook.
+  [ZIGZAG_DOCUMENT]: { notebook: zigzagNotebook, runs: [] },
   'cpu-gpu-tradeoff': { notebook: cpuGpuTradeoff, runs: [] },
   'cpu-gpu-measured': {
     notebook: cpuGpuTimingsCpuOnly,
@@ -152,4 +159,49 @@ export const NOTEBOOK_DOCUMENTS: Readonly<
     sourceRevision: modelRun.revision,
     runs: [modelRun],
   },
+}
+
+/**
+ * A notebook document as the Documents API serves it: the body the server
+ * writes for another form (one paragraph whose `artifactForm` attribute names
+ * the form, holding the publication as JSON), and the projection a reader sees.
+ * A hosted view reads its head (saved-artifact.ts), so a story that shows one
+ * on the host boundary serves this beside its part.
+ */
+export async function notebookDocument(
+  documentId: string,
+  notebook: NotebookForm,
+): Promise<Theorem.DocumentSnapshot> {
+  const canonical = savedArtifactBody(notebook)
+  const digest = await contentDigest(canonical)
+  return {
+    schema: 'theorem-document/2',
+    summary: {
+      schema: 'theorem-document/2',
+      documentId,
+      documentKind: 'theorem.app',
+      title: notebook.title,
+      readOnly: false,
+      revision: { position: 1, contentDigest: digest },
+      createdPosition: 1,
+      updatedPosition: 1,
+      projectionDigest: digest,
+      collectionIds: [],
+      actors: [],
+      origin: {
+        kind: 'user_authored',
+        actorId: 'story',
+        originSurface: 'conversation',
+      },
+    },
+    canonical: {
+      placement: 'inline',
+      bytesBase64: toBase64(canonical),
+      size: canonical.length,
+      digest,
+    },
+    // What a reader and search see: the notebook's own title, never its cells
+    // as an article.
+    markdownProjection: `# ${notebook.title}`,
+  }
 }
