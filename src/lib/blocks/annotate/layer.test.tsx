@@ -8,6 +8,7 @@ import { cleanup, render, waitFor } from '../../../../test/blocks/render'
 import { anchorStore } from './anchors'
 import { Annotation } from './annotation'
 import { AnnotationLayer } from './layer'
+import { Dock, Stage } from '@theorem/ui'
 import type { FramePresentation } from '@theorem/ui'
 
 type Listener = (presentation: FramePresentation) => void
@@ -38,14 +39,18 @@ async function send(presentation: FramePresentation) {
 
 const layerBox = new DOMRect(0, 0, 400, 300)
 const slotBox = { width: 160, height: 80 }
+/** Where a kit component marked `data-slot` stands, in the layer's own pixels. */
+const kitRects = new Map<string, DOMRect>()
 let measured: ReturnType<typeof spyOn> | undefined
 
-/** The layer is its box; a note in it is the size one would be. */
+/** The layer is its box; a note in it is the size one is; a kit part is where it was put. */
 function stubLayout() {
   measured ??= spyOn(
     HTMLElement.prototype,
     'getBoundingClientRect',
   ).mockImplementation(function (this: HTMLElement) {
+    const kit = kitRects.get(this.dataset.slot ?? '')
+    if (kit) return kit
     return this.classList.contains('tn-layer')
       ? layerBox
       : this.classList.contains('tn-slot')
@@ -99,6 +104,7 @@ afterEach(async () => {
   delete (globalThis as { theorem?: unknown }).theorem
   listeners.clear()
   shown = undefined
+  kitRects.clear()
   measured?.mockRestore()
   measured = undefined
 })
@@ -125,3 +131,56 @@ describe('a note and the page’s overlays', () => {
     }
   })
 })
+
+describe('a note and the frame’s own overlays', () => {
+  test('keeps off the Dock’s bar and panel', async () => {
+    // A Dock floats its own controls over the picture and registers where they
+    // stand (obstacles.ts). A note beside it must not be placed over them.
+    frame({ mode: 'expanded', width: 400, height: 300 })
+    const sizes = stubLayout()
+    const bar = new DOMRect(220, 120, 180, 60)
+    kitRects.set('stage', layerBox)
+    kitRects.set('dock-bar', bar)
+    const anchors = anchorStore()
+    anchors.set('subject', subject)
+    try {
+      await render(
+        <AnnotationLayer anchors={anchors}>
+          <Stage>
+            <Dock>
+              <button type="button">Pause</button>
+            </Dock>
+          </Stage>
+          <Annotation anchor="subject">
+            <em>A note</em>
+          </Annotation>
+        </AnnotationLayer>,
+      )
+      expect(await waitFor(() => slotOf().dataset.placement)).toBeTruthy()
+      const placed = placedBox()
+      expect(overlaps(placed, bar)).toBe(false)
+    } finally {
+      sizes()
+    }
+  })
+})
+
+/** Where the layer put the note, read from the transform it wrote. */
+function placedBox() {
+  const moved = /translate3d\((-?[\d.]+)px, (-?[\d.]+)px/.exec(
+    slotOf().style.transform,
+  )
+  if (!moved) throw new Error('the note was not placed')
+  return new DOMRect(
+    Number(moved[1]),
+    Number(moved[2]),
+    slotBox.width,
+    slotBox.height,
+  )
+}
+
+const overlaps = (a: DOMRect, b: DOMRect) =>
+  a.x < b.x + b.width &&
+  b.x < a.x + a.width &&
+  a.y < b.y + b.height &&
+  b.y < a.y + a.height

@@ -229,6 +229,23 @@ describe('a dock', () => {
     legend.remove()
   })
 
+  test('keeps its corner under an overlay that is not showing', async () => {
+    frame({ mode: 'panel', width: 900, height: 620 })
+    place(stageAt(900, 620))
+    const { container } = await render(dock('Parameters'))
+    // A note the layer hid: still registered, but nothing is floating there.
+    const note = document.createElement('div')
+    note.dataset.slot = 'note'
+    note.dataset.hidden = ''
+    document.body.append(note)
+    rects.set('note', new DOMRect(0, 470, 400, 100))
+    const forget = keepClear(note)
+    await act(async () => {})
+    expect(slot(container, 'dock')!.dataset.corner).toBe('bottom-start')
+    forget()
+    note.remove()
+  })
+
   test('opens its panel from one button that says what it does', async () => {
     frame({ mode: 'panel', width: 900, height: 620 })
     place(stageAt(900, 620))

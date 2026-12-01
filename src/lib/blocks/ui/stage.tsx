@@ -206,7 +206,8 @@ export function Dock({
   // A Dock floats over the picture as an App's own legend would, so it is in
   // the frame's one list of overlays: a note keeps off the bar and the panel as
   // it keeps off anything else marked `KeepClear` (AP-08). Its own placement
-  // leaves these out — a dock cannot be in its own way.
+  // leaves these out — a dock cannot be in its own way — and takes in the notes
+  // the layer registered, so the two keep clear of each other.
   useEffect(() => {
     const element = root.current
     if (!element) return

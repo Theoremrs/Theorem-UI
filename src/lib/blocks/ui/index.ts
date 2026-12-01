@@ -30,7 +30,7 @@ export type { StageCanvasProps } from './canvas'
 export type { DockCorner } from './dock'
 export { onPresentation, presentationNow } from './presentation'
 export type { FramePresentation } from './presentation'
-export { keepClear } from './obstacles'
+export { keepClear, keepClearRegions, onKeepClearChange } from './obstacles'
 export { mount } from './mount'
 
 // Astryx's own, unchanged: layout, text and the pieces around a control.
