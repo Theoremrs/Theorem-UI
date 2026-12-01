@@ -279,7 +279,52 @@ impl<'a> Coords<'a> {
         pick(snap, back, fwd, scalar - back, fwd - scalar)
     }
 
-    /// Number of clusters before `scalar` (which is first snapped backward to a boundary).
+    /// Number of grapheme clusters touching the scalar range `[start, end)`.
+    ///
+    /// This is what a column or a selection length needs. Cost is proportional
+    /// to the range, not to the document: [`grapheme_index`] walks from offset 0,
+    /// so a column expressed as a difference of two absolute indices reads and
+    /// discards every cluster before the line it is measuring.
+    ///
+    /// Callers normally pass cluster boundaries, which is the invariant a
+    /// session cursor and selection end hold; on such a range the result equals
+    /// `grapheme_index(end) - grapheme_index(start)`. Clustering is anchored at
+    /// `start`, so a cluster beginning before it is not counted twice, and a
+    /// range ending inside a cluster counts that cluster once, as the partial
+    /// run it slices to. An empty, reversed or out-of-range range is zero.
+    ///
+    /// The range is materialized into an owned `String` to segment it, so the cost
+    /// is proportional to the range but not allocation-free: a select-all over a
+    /// large document copies the selected span (the status bar and semantic tree
+    /// each call this per frame). A chunked `GraphemeCursor` count would avoid the
+    /// copy if a measured fixture ever makes it matter; it is far cheaper than the
+    /// two document-length walks this replaces.
+    pub fn clusters_between(&self, start: usize, end: usize) -> usize {
+        let len = self.rope.len_chars();
+        let (start, end) = (start.min(len), end.min(len));
+        if start >= end {
+            return 0;
+        }
+        self.rope
+            .slice(start..end)
+            .to_string()
+            .graphemes(true)
+            .count()
+    }
+
+    /// Number of clusters before `scalar` (which is first snapped backward to a
+    /// boundary), counting from the start of the text.
+    ///
+    /// The cost grows with `scalar`, not with what the caller wants to know: it
+    /// walks every cluster from offset 0. That is right for an *absolute*
+    /// position — a screen-reader description of where the caret is in the
+    /// document — and wrong for a column or a selection length, which should
+    /// use [`clusters_between`]. Measured on the 10 000-line IDE fixture
+    /// (`terminal/tests/ide_perf.rs`), two calls for one column at the end of
+    /// the document cost about 900 ms together, so a frame that takes a
+    /// difference of two of them per caret position pays for the whole file
+    /// several times over. See
+    /// `docs/plans/evidence/ide-ratatui-code-editor.md` section 7.
     pub fn grapheme_index(&self, scalar: usize) -> usize {
         let target = self.snap_grapheme(scalar, Snap::Backward);
         let (mut at, mut n) = (0, 0);
@@ -653,5 +698,99 @@ mod tests {
         assert!(!c.is_grapheme_boundary(3001));
         assert_eq!(c.next_grapheme(3000), 3002);
         assert_eq!(c.prev_grapheme(3002), 3000);
+    }
+
+    /// `clusters_between` is the bounded form of the difference of two
+    /// `grapheme_index` calls, and must agree with it wherever the old pair was
+    /// correct: on cluster boundaries, which is the invariant every session
+    /// cursor and selection end holds.
+    #[test]
+    fn clusters_between_agrees_with_the_index_difference_on_boundaries() {
+        for text in [
+            "hello world",
+            "a\u{1F600}b\u{4e2d}c",
+            "e\u{301}e\u{301}f",
+            "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}x",
+            "one\r\ntwo\nthree",
+            "\t tabbed  \u{4e2d}\u{4e2d}",
+            "",
+        ] {
+            let rope = r(text);
+            let c = Coords::new(&rope);
+            // Every cluster boundary in the text, as both ends.
+            let mut bounds = Vec::new();
+            let mut at = 0usize;
+            loop {
+                bounds.push(at);
+                if at >= rope.len_chars() {
+                    break;
+                }
+                at = c.next_grapheme(at);
+            }
+            for &a in &bounds {
+                for &b in &bounds {
+                    if a > b {
+                        continue;
+                    }
+                    assert_eq!(
+                        c.clusters_between(a, b),
+                        c.grapheme_index(b) - c.grapheme_index(a),
+                        "{text:?} [{a}, {b})"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn clusters_between_counts_a_line_column_and_a_selection() {
+        // 日(0)本(1)語(2) \n(3) c(4)a(5)f(6)e(7)+U+0301(8)
+        let rope = r("日本語\ncafe\u{301}");
+        let c = Coords::new(&rope);
+        // Line 0 is three CJK clusters; a caret at its end is in column 4.
+        assert_eq!(c.clusters_between(0, 3) + 1, 4);
+        // The trailing `e` plus combining acute is one cluster, so line 1 is
+        // c,a,f,é = four.
+        let (line2, line2_end) = c.line_range(1).unwrap();
+        assert_eq!((line2, line2_end), (4, 9));
+        assert_eq!(c.clusters_between(line2, line2_end), 4);
+        // A selection spanning the line break counts the line feed as its own
+        // cluster: 本,語,LF,c,a.
+        assert_eq!(c.clusters_between(1, 6), 5);
+        // An empty or reversed range is no clusters, not a panic.
+        assert_eq!(c.clusters_between(3, 3), 0);
+        assert_eq!(c.clusters_between(5, 2), 0);
+    }
+
+    #[test]
+    fn clusters_between_slices_a_partial_cluster_once() {
+        // A caller that hands an end inside a cluster gets that cluster once,
+        // which is what a sliced-to run of scalars means; no double count.
+        let rope = r("a\u{301}b");
+        let c = Coords::new(&rope);
+        assert_eq!(c.clusters_between(0, 1), 1, "just the base scalar");
+        assert_eq!(c.clusters_between(0, 2), 1, "the whole cluster");
+        assert_eq!(c.clusters_between(0, 3), 2);
+        // Past the end clamps rather than reporting a cluster that is not there.
+        assert_eq!(c.clusters_between(0, 99), 2);
+    }
+
+    #[test]
+    fn clusters_between_works_across_rope_chunks_without_touching_the_prefix() {
+        // The point of the bounded form: measuring a range near the end of a
+        // long document must not walk the front of it. Chunk-size text on both
+        // sides, and the cluster placed across a chunk edge.
+        let mut s = "x".repeat(9_000);
+        s.push_str("e\u{301}\u{4e2d}");
+        s.push_str(&"y".repeat(9_000));
+        let rope = r(&s);
+        let c = Coords::new(&rope);
+        let start = 9_000;
+        // e+acute is one cluster, the CJK one more: two, from either direction.
+        assert_eq!(c.clusters_between(start, start + 3), 2);
+        assert_eq!(
+            c.clusters_between(start, start + 3),
+            c.grapheme_index(start + 3) - c.grapheme_index(start)
+        );
     }
 }

@@ -7,6 +7,18 @@ export interface EverywhereScope {
   widened?: boolean
 }
 
+/**
+ * What the canonical capability descriptor declares about an operation's route, or that it
+ * declares nothing. Never a reading of the operation's name.
+ */
+export type OperationEffect =
+  /** The descriptor declares the route reads and changes nothing. */
+  | 'read'
+  /** The descriptor declares a route that changes something. */
+  | 'mutating'
+  /** The descriptor carries no effect declaration. Nothing is claimed about it. */
+  | 'undeclared'
+
 export type EverywhereTarget =
   | {
       type: 'resource'
@@ -21,8 +33,12 @@ export type EverywhereTarget =
   | {
       type: 'operation'
       operation: string
-      /** Anything but `read` is treated as changing something. */
-      effect: 'read' | 'mutating'
+      /**
+       * The effect the canonical capability descriptor declares (SPEC-THEOREM-APPLICATION-SDK-0.1
+       * §6.1). Only `read` changes nothing; `undeclared` is gated as conservatively as a change,
+       * and is never filled in from what the operation is called.
+       */
+      effect: OperationEffect
       requiresArguments: string[]
       requiresAuthorization: boolean
     }
@@ -93,7 +109,8 @@ export type Preview =
   | {
       type: 'operation'
       operation: string
-      mutating: boolean
+      /** The declared effect, carried through as declared: a preview never upgrades or guesses it. */
+      effect: OperationEffect
       requiresArguments: string[]
       requiresAuthorization: boolean
       /** A preview is never an execution. */
@@ -185,6 +202,28 @@ export interface Everywhere {
 }
 
 const itemKey = (providerId: string, key: string) => `${providerId}:${key}`
+
+/**
+ * Why a location is not selected, in the words the picker shows. Each case names only what is
+ * actually known: an unrecorded revision is not reported as a mismatch, and a file whose current
+ * revision the host does not report is not given a revision it does not have.
+ */
+function staleNote(found: number | undefined, now: number | undefined): string {
+  if (found === undefined && now === undefined)
+    return 'Neither the search result nor the host states a revision for this file, so the line is not selected'
+  if (found === undefined)
+    return `The search result recorded no revision for this location; the file is now at revision ${now}, so the line is not selected`
+  if (now === undefined)
+    return `Location was found in revision ${found}; the host reports no current revision for the file, so the line is not selected`
+  return `Location was found in revision ${found}; the file is now at revision ${now}, so the line is not selected`
+}
+
+/** Where a mapping took a location found in `found`; the current revision may be unreported. */
+function mappedNote(found: number, now: number | undefined): string {
+  return now === undefined
+    ? `Location mapped from revision ${found} to the current revision`
+    : `Location mapped from revision ${found} to ${now}`
+}
 
 const sorted = (items: EverywhereItem[]) =>
   [...items].sort(
@@ -378,7 +417,7 @@ export function createEverywhere(options: EverywhereOptions): Everywhere {
           return {
             type: 'operation',
             operation: target.operation,
-            mutating: target.effect !== 'read',
+            effect: target.effect,
             requiresArguments: target.requiresArguments,
             requiresAuthorization: target.requiresAuthorization,
             executed: false,
@@ -470,11 +509,15 @@ export function createEverywhere(options: EverywhereOptions): Everywhere {
           ...(movedNote ? { note: movedNote } : {}),
         }
       }
-      const sameRevision =
-        target.revision === undefined ||
-        resolved.revision === undefined ||
-        target.revision === resolved.revision
-      if (sameRevision) {
+      // A line is selected only when the revision it was computed against is known on both
+      // sides and still current. An unknown revision on either side proves nothing about the
+      // location, so it cannot be treated as matching: the file opens, no line is selected, and
+      // the note says what is missing (SPEC-THEOREM-IDE-0.1 §6.2, “A line number alone must not
+      // silently select unrelated code”; SPEC-THEOREM-APPLICATION-SDK-0.1 §“Concurrent changes”,
+      // which requires a stale inspection to stay visible instead of applying silently).
+      const found = target.revision
+      const now = resolved.revision
+      if (found !== undefined && found === now) {
         return {
           type: 'navigate',
           ...base,
@@ -482,19 +525,23 @@ export function createEverywhere(options: EverywhereOptions): Everywhere {
           ...(movedNote ? { note: movedNote } : {}),
         }
       }
-      const mapped = options.mapLocation?.(target, resolved)
-      if (mapped) {
-        return {
-          type: 'navigate',
-          ...base,
-          location: mapped,
-          note: `${movedNote ? `${movedNote}; ` : ''}Location mapped from revision ${target.revision} to ${resolved.revision}`,
+      // A mapping says where a location went, which answers a revision mismatch and an
+      // unreported current revision alike. Nothing can be mapped from a revision no one recorded.
+      if (found !== undefined) {
+        const mapped = options.mapLocation?.(target, resolved)
+        if (mapped) {
+          return {
+            type: 'navigate',
+            ...base,
+            location: mapped,
+            note: `${movedNote ? `${movedNote}; ` : ''}${mappedNote(found, now)}`,
+          }
         }
       }
       return {
         type: 'stale_location',
         ...base,
-        note: `Location was found in revision ${target.revision}; the file is now at revision ${resolved.revision}, so the line is not selected`,
+        note: `${movedNote ? `${movedNote}; ` : ''}${staleNote(found, now)}`,
       }
     },
 

@@ -133,3 +133,63 @@ computation outside a statement of what is not proven, and it requires the manif
 `release_gate.does_not_prove` list and this section to exist. It passes by absence of a claim; it is
 not evidence for SIM-002, SIM-003 or graph validation, which stay `not_run` until their own
 fixtures run.
+
+## Workbench 0.3 continuation (2026-11-30, branch `Travis-Gilbert/workbench-0.3`)
+
+Review-driven continuation of PR #196 in both repositories (Theorem-UI and the
+backend Theorem repo, which this session could attach). DeepSeek implementation
+agents did the work; the parent reviewed each diff, re-ran the checks, and
+integrated. Nothing is pushed; no case is claimed as product acceptance.
+
+### What landed
+
+- **Backend execution context** (`apps/theorem-ide-host`, commits `2c309ff3c2`–`5e11c71b2f`):
+  per-terminal scoped bindings (32-byte token, digest-only registry, 0600 file in a
+  0700 host dir), admission at the owner on every request, fixed expiry, one
+  revocation rule through every removal path, native `terminal.open` argv, origin
+  from `THEOREM_ENVIRONMENT_HOST_ORIGIN` only. 122/123 lib (the one failure is the
+  pre-existing Code-OSS boot prerequisite, identical at base), 8/8
+  `execution_context`, 4/4 `environment_http` with pinned wordings intact.
+- **Generic Nu invocation** (`nushell/`, commits through `6217a8ae`): `theorem invoke`
+  for any listed operation through the canonical envelope; `theorem adapters`
+  generates a `.nu` module with one first-class command per capability; declaration-
+  driven effects (never names); `ContextView` cannot hold a bearer; context refusals
+  name fields, never values. 158 tests + 11 gated live tests with real nu 0.116.1.
+- **Editor performance** (`terminal/`, commits `480060fe`, `794ccf49`): the IDE-032
+  cost was `Coords::grapheme_index` walking from offset 0, not the widget painter.
+  Bounded `clusters_between` at every range-count site; native release p95 now
+  0.55–2.56 ms on the 10,000-line fixture (before: 234.9–3912.1 same machine).
+  `ratatui-code-editor` 0.0.6 qualified and **not adopted**: owner sync fails
+  architecturally, wasm fails on the tree-sitter 0.26 `#error` guard and arboard.
+  Evidence: `docs/plans/evidence/ide-ratatui-code-editor.md` (+ §9.1 independent
+  reproduction) and `ide-editor-perf-coordinate-fix.json`.
+- **Search guards** (`src/lib/workbench/search/`, `3bd534c8`, `e9a0eefd`): effects
+  from the canonical descriptor, unknown revisions never count as matching. 58 tests.
+
+### Review decisions
+
+- **CSRF**: the execution-context bearer is the whole admission for the non-browser
+  bridge transport; the `/bootstrap` pre-flight was removed (`6217a8ae`). The host
+  accepts bearer-only operation POSTs; the browser SDK keeps its own CSRF path.
+- **Integrated live proof** (`a1ada1f90c`): `tests/nu_live_proof.rs` now asserts
+  `theorem invoke run.list {}` completes with the owner's answer — real host binary,
+  real PTY, host-issued binding, real nu 0.116.1 + plugin. 1 passed (35.4 s). The
+  plugin build is hermetic (own root, `rustup which rustc` pin, private target dir):
+  cross-root builds otherwise inherit the host repo's 1.100.0 toolchain and other
+  lanes' mixed-rustc artifacts (E0514).
+- **Actor provenance**: binding-admitted requests must not trust the caller's
+  `x-theorem-actor` header; fixed in `043bfc1f75` / `3d9ba8ec72`. `authorize()`
+  reports which credential admitted; the header is honored only on the host-credential
+  path, and a binding's writes are journalled under the tenant. Tests assert the
+  durable journal (`documents.open`/`history`), with a real child process forging the
+  header; the master-path test was green before the fix. The tenant is the honest
+  floor — a finer shell principal is a recorded follow-up in CRATE.md.
+
+### Remaining blockers (unchanged unless noted)
+
+Browser terminal evidence (SDK-031, IDE-039), browser SDK route parity (SDK-033),
+production declaration wiring for search/Nu typed bindings, `theorem.nu-application/0`
+owner registration (SDK-044), managed Code Mode qualification, Herdr round trip (no
+core on this machine), deployed-host tier, files-picker 100k-entry overrun, browser
+input-to-paint measurement. The acceptance ledger carries per-case evidence and
+blockers; `case_counts` unchanged (44/46/49).

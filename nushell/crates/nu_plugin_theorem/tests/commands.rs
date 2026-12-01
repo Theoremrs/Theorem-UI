@@ -18,6 +18,13 @@ fn row(op: &str) -> Json {
     json!({"operation": op, "implemented": true, "ready": true, "granted": true})
 }
 
+/// A row with the host's declared descriptor beside it, the shape the bridge reads for effect
+/// classification and generated signatures.
+fn declared(op: &str, declaration: Json) -> Json {
+    json!({"operation": op, "implemented": true, "ready": true, "granted": true,
+           "declaration": declaration})
+}
+
 fn host(operations: Vec<Json>) -> Scripted {
     Scripted::new(json!({
         "schema": "theorem-workspace-capabilities/1", "workspace_id": "w1", "version": "0.9.0",
@@ -288,6 +295,58 @@ fn capability_search_filters_the_listing_only() -> Result<(), ShellError> {
         text(&rows[1].get_data_by_key("reason").expect("reason")),
         "draining"
     );
+    Ok(())
+}
+
+#[test]
+fn discovery_shows_what_the_host_declared_before_anything_is_dispatched() -> Result<(), ShellError>
+{
+    // SDK §6.1: discovery projects the canonical descriptor's "operation kind, declared effects",
+    // and "a command name is not evidence that its backend has been implemented". A row's declared
+    // effects and the rule that classified them are columns here, so an agent can read what an
+    // operation does without sending it, and a read-sounding name declaring a write is not
+    // mistaken for a read on the strength of its name.
+    let h = Arc::new(host(vec![
+        declared(
+            "run.inspect",
+            json!({"kind": "mutation", "effects": ["write"], "mutates_state": true}),
+        ),
+        declared(
+            "scm.destroy",
+            json!({"kind": "query", "effects": ["read"], "mutates_state": false}),
+        ),
+        row("workbench.status"),
+    ]));
+    let rows = eval(&h, "theorem capability search")?.into_list()?;
+    let column = |operation: &str, key: &str| {
+        let row = rows
+            .iter()
+            .find(|r| text(&r.get_data_by_key("operation").expect("operation")) == operation)
+            .unwrap_or_else(|| panic!("{operation} is listed"));
+        row.get_data_by_key(key)
+            .unwrap_or_else(|| panic!("{key} is a column of {operation}"))
+    };
+    assert_eq!(text(&column("run.inspect", "effect")), "write");
+    assert_eq!(
+        text(&column("run.inspect", "effect_source")),
+        "declared:write"
+    );
+    assert_eq!(text(&column("run.inspect", "kind")), "mutation");
+    assert_eq!(text(&column("scm.destroy", "effect")), "read");
+    assert_eq!(
+        text(&column("scm.destroy", "effect_source")),
+        "declared:read"
+    );
+    // An undeclared row is a write here and says that nothing was declared, rather than being
+    // classified from its name.
+    assert_eq!(text(&column("workbench.status", "effect")), "write");
+    assert_eq!(
+        text(&column("workbench.status", "effect_source")),
+        "undeclared"
+    );
+    assert!(column("workbench.status", "kind").is_nothing());
+    // Discovery reads the listing and nothing else.
+    assert!(h.sent().iter().all(|s| s.operation == "capabilities"));
     Ok(())
 }
 

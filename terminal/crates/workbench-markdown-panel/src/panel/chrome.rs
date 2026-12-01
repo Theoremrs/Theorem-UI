@@ -666,7 +666,7 @@ impl MarkdownPanel {
         let place = format!("Ln {}, Col {} (graphemes)", at.line, at.column);
         let selected = session.selection().map_or(0, |(a, b)| {
             let c = session.coords();
-            c.grapheme_index(b) - c.grapheme_index(a)
+            c.clusters_between(a, b)
         });
         let sel = if selected > 0 {
             format!(" | {selected} selected")
