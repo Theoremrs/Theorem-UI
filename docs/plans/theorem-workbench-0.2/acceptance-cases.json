@@ -1013,6 +1013,18 @@
             "nu_live_proof gated command above"
           ],
           "observed_result": "The host issues per-terminal scoped bindings (32-byte token, digest-only registry, 0600 file in a 0700 host dir); admission decided at the owner on every request; expired/revoked/wrong-workspace/unknown refused while the shell stays open; master path unchanged; bindings never reach host control; workspace restart ends its bindings. Live Nu admitted with the host-issued binding. Body-level actor forgery refused; header-level actor binding is a review follow-up in flight."
+        },
+        {
+          "implementation_revision": "043bfc1f75, 3d9ba8ec72 (Theorem)",
+          "verified_at": "3d9ba8ec72 (Theorem Travis-Gilbert/workbench-0.3)",
+          "date": "2026-11-30",
+          "runtime_profile": "cargo test (native) over real HTTP with a real child process; gated live nu tier; macOS arm64",
+          "fixture": "tests/execution_context.rs journal-attribution tests (documents.open/history through RedCoreAuthority); tests/support/context_child.py forges the header from a real shell",
+          "commands": [
+            "cargo test --manifest-path apps/theorem-ide-host/Cargo.toml --test execution_context",
+            "nu_live_proof gated command"
+          ],
+          "observed_result": "A binding-admitted write carrying a forged x-theorem-actor header and body actor is journalled under the tenant while the write itself succeeds; the master path still journals the trusted header (green before the fix, showing the rule is narrowed to bindings). The integrated live Nu proof re-passes after the change (1/1, 34.9 s). The tenant is the documented floor; a finer shell principal is a recorded follow-up."
         }
       ],
       "exercise": "Forge actor/context fields or revoke a scope while a shell stays open.",
@@ -1023,7 +1035,7 @@
         "fixture",
         "observed_result"
       ],
-      "blocker": "Header-level actor binding follow-up in flight; no deployed host or account-level revocation."
+      "blocker": "No deployed host or account-level revocation; a binding carries no finer principal than the tenant (recorded follow-up)."
     },
     {
       "id": "SDK-036",
@@ -3925,7 +3937,7 @@
   "progress": {
     "2026-11-30": {
       "revision": "9417be6f (Theorem-UI) / a1ada1f90c (Theorem), branch Travis-Gilbert/workbench-0.3",
-      "note": "Continuation of 61cd93f. Statuses other than not_run are partial (local or component evidence, never product acceptance) or blocked (named blocker); no case is passed. Workbench 0.3 review: the host issues scoped, expiring, revocable execution bindings and a real Nu owner operation is proven live (SDK-033/035); generic invoke and generated adapter modules make any listed capability usable from Nu (SDK-034/036/044); search effect/revision guards fixed (SDK-013, IDE-016/018); the editor coordinate fix brings native p95 within budget (IDE-032); ratatui-code-editor qualified and not adopted on evidence (IDE-033). Remaining gaps are named per case."
+      "note": "Continuation of 61cd93f. Statuses other than not_run are partial (local or component evidence, never product acceptance) or blocked (named blocker); no case is passed. Workbench 0.3 review: the host issues scoped, expiring, revocable execution bindings and a real Nu owner operation is proven live (SDK-033/035); generic invoke and generated adapter modules make any listed capability usable from Nu (SDK-034/036/044); search effect/revision guards fixed (SDK-013, IDE-016/018); the editor coordinate fix brings native p95 within budget (IDE-032); ratatui-code-editor qualified and not adopted on evidence (IDE-033). Remaining gaps are named per case. Actor provenance closed: binding-admitted writes are journalled under the host-supplied actor, asserted on the durable journal."
     }
   }
 }

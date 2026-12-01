@@ -178,7 +178,12 @@ integrated. Nothing is pushed; no case is claimed as product acceptance.
   cross-root builds otherwise inherit the host repo's 1.100.0 toolchain and other
   lanes' mixed-rustc artifacts (E0514).
 - **Actor provenance**: binding-admitted requests must not trust the caller's
-  `x-theorem-actor` header; fix dispatched as a review follow-up (in flight).
+  `x-theorem-actor` header; fixed in `043bfc1f75` / `3d9ba8ec72`. `authorize()`
+  reports which credential admitted; the header is honored only on the host-credential
+  path, and a binding's writes are journalled under the tenant. Tests assert the
+  durable journal (`documents.open`/`history`), with a real child process forging the
+  header; the master-path test was green before the fix. The tenant is the honest
+  floor — a finer shell principal is a recorded follow-up in CRATE.md.
 
 ### Remaining blockers (unchanged unless noted)
 
