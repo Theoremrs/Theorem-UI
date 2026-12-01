@@ -23,7 +23,20 @@ import {
 import { DocumentAppView } from './document-app'
 
 const originalHosted = hosted.hostedAppDocument
+
+/**
+ * The styles the page already had. CodeMirror mounts its own stylesheet in
+ * <head> the first time an editor exists, and a copy of a page carries every
+ * style the document holds (`snapshotHtml`), so one left behind changes what a
+ * later suite reads: display.test.ts's copy gains the editor's rules.
+ */
+const preset = new Set(document.head.querySelectorAll('style'))
+
 afterEach(cleanup)
+afterEach(() => {
+  for (const style of document.head.querySelectorAll('style'))
+    if (!preset.has(style)) style.remove()
+})
 
 /** The App this test draws, from its own document store. */
 async function app() {
