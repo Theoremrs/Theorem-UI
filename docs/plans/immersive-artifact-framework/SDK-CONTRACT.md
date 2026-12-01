@@ -162,15 +162,133 @@ validation beyond one pair of ports (WP5), and no deployment or real-backend run
 2. **Object subjects in `resolve`.** The backend's `resolve` knows source,
    result and moment subjects. An object subject is self-resolving locally (it
    carries the encoded state it names); a server-side resolution record is WP3.
-3. **Zero-delay cycles.** Port-to-port validation and single-writer ownership
-   are here; cycle rejection over the _composition_ graph belongs to the
-   composition projection (WP5), where delays and schedules exist.
+3. **Zero-delay cycles.** Delivered in WP5's composition projection
+   (`sdk/composition.ts`): a cycle over the projected steps is refused
+   `composition-cycle`, naming every step in it. Delayed feedback is NOT
+   exempt: `composition.rs` refuses every cycle, and the record has no field
+   that would carry a boundary delay — see the WP5 section below.
 4. **State slots.** `ObjectInstance.slot` names the `ApplicationInstance` state
    slot the object's state belongs to; binding a slot owner (an engine world, a
    database) is the physics/engine adapter's (WP4). The live state here is the
    scene's working copy and the durable state is the construction log.
 
 ## WP3 — construction as acts, prepared revisions, the accessible model (TR-04/08/22)
+
+Status: implemented; this section is the record the next author reads.
+
+### The composition projection (SPEC 9.1, TR-15 of the spec zip)
+
+`composition.ts`. A connection between two components is projected onto
+`theorem-apps/composition.rs`'s own record — `steps`, `DataConnection`s, an
+explicit `Conversion`, one `CompositionTrigger` — in that file's wire names, so
+nothing rides along unread (`Composition` parses with `deny_unknown_fields`).
+It schedules nothing and solves nothing: the record is what the backend's own
+`Composition::validate` then reads.
+
+| Spec 9.1 mode      | What it projects                                                                                                                                                                                                       |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Saved/asynchronous | the producer as a `Job` step (its durable work reference is what makes it asynchronous) + a `DataConnection` carrying the result                                                                                       |
+| Ordered events     | the event source as the trigger (`CompositionTrigger::Subscription` — a subscription is never callable, so never a step) + the step it starts; what the event carries arrives as a `CompositionInput` the run supplies |
+| Scheduled sampled  | two steps + a `DataConnection`; the declared period and delay are reported as a gap (below), not invented as a field                                                                                                   |
+
+Refusals reuse the port contract (`connectionVerdict` for direction, kind, type,
+unit, clock, frame and sampling; `writerConflicts` for one writer per quantity)
+and add what the record has its own rule for: `shapes_compatible` (equal scalar
+contract and equal `shapeId`; the tabular exception does not apply, because this
+layer declares no column contract), `composition-cycle` (every step in the loop
+named — no implied algebraic-loop solver), `composition-port-unfed`,
+`composition-trigger-conflict` and `composition-schedule-conflict` (one trigger,
+one period; two of either are two compositions), and a per-mode kind check
+(`composition-async-source-not-job`, `composition-event-source-not-subscription`,
+`composition-operation-not-callable`). A kind nothing knows is refused
+(`composition-operation-kind-unknown`), never guessed.
+
+**Identity.** A step is `(instance_id, operation)` and its record id is
+`<object id>#<operation>`; a port is a named port of that object. No renderer
+index, array position or DOM path appears in the record, and a cross-artifact
+connection names the two objects' own durable ids. The scene's `SignalConnection`
+id is the connection's id, so the dataflow graph and the composition graph name
+one relationship rather than two.
+
+**What it could not carry** — each entry names the field `composition.rs` would
+need, and none is smuggled into a side table (`CompositionProjection.gaps`):
+
+| Gap code                              | Field it needs                                               | Why                                                                                             |
+| ------------------------------------- | ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
+| `composition-connection-mode-missing` | `DataConnection.mode`                                        | the record keeps steps and ports, not which of the three modes composed them                    |
+| `composition-step-schedule-missing`   | `CompositionStep.schedule { period_ns, delay_ns }`           | a scheduled sample's period and boundary delay have no field                                    |
+| `composition-stale-policy-missing`    | `DataConnection.stale_policy`                                | an async result's stale-result policy is a connection semantic the record lacks                 |
+| `composition-trigger-payload-missing` | `CompositionTrigger.Subscription` (the event's payload port) | the trigger names the event, not what it carries, so the run supplies it as a composition input |
+
+Two rules are not checkable here and are declared rather than faked: an
+operation's own input/output ports are `ProgramPort`s on `ExportedOperation`,
+which `SemanticOperationDescriptor` does not carry, so coverage is checked
+against the _definition's_ ports (an input whose `writer` is `connection` must be
+fed exactly once); and a conversion's shape bridging is checked through the
+adapter definition's ports for the same reason. Adding `ports` to the SDK's
+operation descriptor is the follow-up that removes both caveats.
+
+### The notebook lifecycle (SPEC 8.4, TR-14 of the spec zip)
+
+`lib/notebooks/lifecycle.ts` owns the stage nomination. A cell's `theorem.stage`
+mark is read as a nomination of an OUTPUT, and the output must be one the stage
+can hold: a drawn cell (`autodisplay`, or `view(...)`) is; a Markdown cell
+(`stage-markdown`), a cell that only names a value (`stage-not-shown`) and a cell
+that does not compile (`stage-unreadable`) are refused, with one sentence the
+surface shows. `observable-document.ts` passes `stage` only for a supported
+nomination, so a marked prose cell leaves the notebook a document at every size
+instead of claiming an empty stage.
+
+`marimo.ts`'s recorded page declares itself (`<meta name="theorem:recording">`)
+and makes the controls inside its outputs inert as it parses:
+`neutralizeRecordedControls` sets `disabled`, `aria-disabled` and
+`tabindex="-1"` on inputs, selects, textareas, buttons and slider/checkbox/switch
+roles. Values, charts and prose stay readable and selectable — reading a
+recording is the point of keeping one. The page runs that function's own source,
+so the rule the test exercises and the rule the page runs are one function.
+
+What the existing notebook boundary already guarantees, now pinned by a test
+through the host: a cell that runs again keeps its view instance and revision,
+keeps the first observation it reported (an old result cannot overwrite what the
+receipt names) and builds no second frame; a control's registration is disposed
+when the element a re-run replaced leaves the page (`sandbox/views.ts`'s
+`whenGone`, proven in `sandbox/views.test.ts`) — a second, framework-owned
+disposal path was NOT added, because two owners of one lifetime is the defect
+this record exists to avoid.
+
+### Evidence (all run in this worktree)
+
+| Command                                                                                                | Result                      |
+| ------------------------------------------------------------------------------------------------------ | --------------------------- |
+| `bun test src/lib/blocks/sdk/composition.test.ts`                                                      | 23 tests, 0 failures        |
+| `bun test src/lib/notebooks`                                                                           | 63 tests, 0 failures        |
+| `bun test src/lib/blocks/sdk src/lib/notebooks src/components/artifacts/notebook-artifact.test.tsx`    | 285 tests, 0 failures       |
+| `bun test src/lib/blocks/sdk src/lib/blocks/app-check.test.ts src/lib/blocks/app-dependencies.test.ts` | 237 tests, 0 failures       |
+| `bun run typecheck`                                                                                    | no errors in the files here |
+| `bunx eslint` on every file here                                                                       | clean                       |
+
+Every behaviour test was run against a deliberately broken implementation; the
+commits record which mutation turned which test red (composition: the Job rule,
+the cycle walk, the rate comparison, the single-writer check, the unfed rule, the
+trigger conflict, two gap fields, an identity shortened to a local name, a
+duplicated event payload; lifecycle: the Markdown refusal, the neutralizer's
+`aria-disabled`).
+
+### What this does not establish
+
+- **No real backend run.** The projection produces the record; nothing here
+  posts it to `composition.rs` or runs it, so a run receipt, a parked `Job` and
+  `validate_run_receipt` are the backend's own tests' evidence, not ours.
+- **The three modes are not distinguishable in the record.** Only the trigger
+  (ordered events) and the steps' kinds differ; the gap above is the honest
+  statement, and the field is a backend change.
+- **No delay is honoured anywhere.** A scheduled connection's period and delay
+  are declared, and a cycle is refused whether or not a delay was declared.
+- **No screen reader ran** on the stage refusal line or on a neutralized
+  recording.
+- **A recorded output's controls are disabled, not removed**: a marimo recording
+  can still _look_ like it has widgets, dimmed, where a host that renders its own
+  static export might omit them.
 
 Status: implemented; this section is the record the next author reads.
 
