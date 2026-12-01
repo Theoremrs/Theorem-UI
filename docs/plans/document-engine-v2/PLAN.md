@@ -61,6 +61,13 @@ Sequence is D11: Loro upgrade → binding → local-first sync → graph-native 
 | X5 | **W02 corpus regeneration:** 15 synthetic fixtures were never committed; regenerate them (and the fixture maker) under this program's fixtures dir for TR-U04/U05; the 3 repo-doc fixtures exist. Binding fidelity guarantees carry over (WIRING §13.6). | spec §3 "preserve its valuable regression corpus" | 5 (capture starts Stage 0/1) |
 | X6 | **Durable local adapter:** reuse `@rustyreddb/browser` (OPFS, shared worker) + checkpoint Outcome discipline as the sync framework's local store foundation; no durable outbox exists today — build it there. Honest quota/eviction/private-browsing handling per `storageOutcome` codes. | spec §7.2; WIRING §13.3 | 3 |
 
+### Stage 1 resolved decisions (detail + evidence in EVIDENCE.md)
+
+- **D-DE2-01:** Rust pair `loro 1.19.1 / loro-internal 1.19.2` adopted over spec-initial 1.19.0/1.19.1 — proved by the shared upstream release commit (`449f677e`; JS tag `934563cf` one commit on top, no core diff) and the unchanged wire `VERSION`. Independently established by both R workers.
+- **D-DE2-02:** forged-baseline **whole refusal** adopted (TR-L04); test strengthened, not weakened.
+- **D-DE2-03:** restricted-import gate compares **op-level state + version vector + replayability**, not change-record grouping (TR-L03 normalized semantics). Caveat: C unit traces whether any consumer depends on imported change boundaries; TR-L05 drill covers intermediate-runtime (1.14–1.18) field snapshots.
+- **Carried to C unit:** confirm/refute the unmerged qwen R unit's 10k-block bulk-edit write-path regression (3.64×/3.75×); settle the JS divergent-mark decode claim; extend the cross-runtime corpus with split-join + valued marks; measure cold start + wasm size (+24%, 4,202,950 B confirmed).
+
 Open questions deferred to their stages (trace before choosing): `BlockData.id`↔TreeID mapping and full block roster (Stage 2); schema class identities for Organization/Project/Meeting/custom + atomic edge-commit API + record identity owner (Stage 4); whether `lib/workbench/files/files.ts` (`client.ide.workspace.files*`) reaches the same store as `theorem-files/1` (Stage 5).
 
 ### Package layout (reconciled with existing conventions)

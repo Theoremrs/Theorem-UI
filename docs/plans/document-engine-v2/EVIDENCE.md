@@ -184,6 +184,60 @@ real cold-start/size-budget concern (Cloudflare budget reasoning at
 and confirms the 1.16.4 size from its tarball; TR-L06 records it as a regression
 with analysis, and any deploy-path size budget check belongs to Stage 5/6.
 
+### Stage 1 resolved decisions and carried findings (orchestrator, 2026-12-01)
+
+**D-DE2-01 — Version pair deviation (ADOPTED).** Rust `loro =1.19.1` resolving
+`loro-internal` 1.19.2, over the spec-initial 1.19.0/1.19.1. Proof (established
+independently by BOTH the merged DeepSeek R unit and the superseded qwen R unit):
+the `loro-crdt@1.19.1` tag (`934563cf`) is exactly one commit on top of the Rust
+`loro-v1.19.1` release commit (`449f677e`), with no core source diff; upstream's
+`context/release-preparation.md` at that commit names this exact pair;
+`loro-internal` 1.19.2's `VERSION` file reads `1.19.1` (wire format unchanged, a
+32-bit `FugueSpan` layout patch). Spec §5 instructs latest-compatible-stable with
+recorded deviation + proof; satisfied. Cross-runtime convergence still proven by
+the C unit, not assumed.
+
+**D-DE2-02 — Forged-baseline whole refusal (ADOPTED).** Loro 1.19 refuses an
+import whose overlapping `(peer,counter)` ids carry different content
+(`UsedOpID`) instead of 1.13's partial-apply. The rewritten test
+`bounded_import_refuses_forged_baseline_ids_and_keeps_the_authoritative_text`
+asserts whole refusal + unchanged live deep-value/vv/text — STRONGER than the old
+partial-apply expectation, and exactly TR-L04 ("reject … without partially
+publishing"). Intentional expectation change; protected property retained.
+
+**D-DE2-03 — Restricted-import gate compares op-level, not change-grouping
+(ADOPTED, with caveat).** 1.19.2 records a bounded import range starting
+mid-change as its own history change (1.13 coalesced slices back). State, marks,
+version vector, op ids, counters and Lamport order are unchanged (asserted); the
+dropped assertion compared JSON change-record boundaries. Per TR-L03 ("compare
+normalized state and version/frontier semantics, not unrelated serialized byte
+layout") grouping inside a sliced import is transport-internal. **Caveat / C-unit
+obligation:** trace whether ANY consumer depends on change boundaries of
+restricted-imported history (undo excludes `theorem.inbound.` origins; attribution
+uses revision records — verify, don't assume). TR-L05's drill must cover field
+snapshots written by intermediate runtimes (1.14–1.18) whose grouping the 1.19
+receiver reassembles differently.
+
+**Carried finding — bulk-edit perf regression (UNMERGED qwen R unit; must be
+confirmed by C).** At 10,000 blocks with a fixed 10% stride bulk edit (marks,
+attrs, moves, conversions, parks), `update_encode` 3.64× and `edit_only` 3.75×
+slower at 1.19.1; `edit_only ≈ update_encode` attributes it to the LOCAL WRITE
+path (1.19 memory-budget / soft-backoff accounting), not export; merge flat
+(1.01×), bytes ~flat. The merged DeepSeek perf workload (different edit shape)
+did NOT surface this. **C unit MUST re-measure a bulk-edit decomposition at both
+pins** to confirm/refute; if confirmed, record under TR-L06 with analysis and
+assess Stage-2/3 hot-path impact (ordinary single-block edit+commit is unchanged
+at 0.06 ms per the J unit; bulk paste/import could hit the stress bound).
+
+**Carried finding — JS decode-regression claim:** see the superseded-worker claim
+assessment above (not reproduced; C carries the divergent-mark stress case).
+
+**C-unit corpus extension:** the merged Rust corpus covers text/marks/move/
+conversion/attrs/trash/unicode; the unmerged qwen corpus additionally covered
+split-join, valued marks (link/mention/citation) and a concurrent-peer export leg.
+C's cross-runtime conformance must cover those gesture types (TR-L03 requires
+marks incl. valued payloads, movement, identity).
+
 ## G2 — Binding (TR-B01–B12)
 
 _Not started._
