@@ -810,3 +810,156 @@ instead.
   instead of `SubjectRef`; a second SDK entry for the package reader (the host
   opens packages, Apps do not); and a prompt-building module of its own for the
   continuation (the records already are the documentation).
+
+## WP-PublicSurface — the entry an App imports (AC-23/TR-23)
+
+Status: implemented in `src/lib/blocks/sdk/{index,ports,run,interaction,coupled,science}.ts`,
+`src/lib/blocks/sdk/adapters/contract.ts`, `src/lib/blocks/app-library-sources.ts`,
+`src/lib/blocks/export.ts`, `scripts/app-declarations.ts` and
+`src/lib/artifacts/capabilities/{records,continuation}.ts`. Source spec: SPEC §4.4
+and §9.1, ledger TR-07/10/13/15/19/23 (AC-07, AC-10, AC-13, AC-15, AC-19, AC-23).
+Closes the "SDK export" gap those rows named.
+
+The framework is built on `@theorem/sdk`, so its public API has to be complete and
+stable before anything is built on it. This is that surface: the orchestration the
+framework's workers implemented is now on the entry an App and another agent import,
+and it still costs an App nothing it did not ask for.
+
+### What the entry publishes
+
+| Module                      | Values                                                                                       | Types                                                                                                          |
+| --------------------------- | -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `adapters/contract.ts`      | `ADAPTER_SCHEMA`, `modelView`, `objectAnchor`, `keeps`, `requireCapability`                    | `ExecutionAdapter`, `RendererAdapter`, `ModelView`, `Checkpoint`, `AdapterCheckpoint`, `Sample`, `SampledState`, `Intervention`, `AdapterLimits`, `Shape` |
+| `run.ts`                    | `RunCoordinator`                                                                              | `RunOptions`, `RunSupport`, `Continuation`, `SeekOptions`                                                        |
+| `interaction.ts`            | `SharedControl`                                                                               | `InteractionHolder`, `InteractionLease`, `InteractionEnd`, `Interruption`, `AgentStep`, `StepOutcome`, `Answer`   |
+| `coupled.ts`                | `COUPLING_SCHEMA`, `Coupling`, `boundaryCounts`                                                | `CoupledStepper`, `CoupledReading`, `Boundary`, `SettledReading`, `CoupledInstrument`, `CouplingOptions`         |
+| `science.ts`                | `SCIENCE_SCHEMA`, `SCIENCE_LIMITS`, `DEFAULT_TIMEOUT_MS`, `Science`, `bindingOf`, `stillBinds`, `computeRequestOf`, `reopenAnalysis` | `AnalysisRequest`, `AnalysisReceipt`, `ScienceBinding`, `ScienceInput`, `ScienceLimits`, `ScienceState`, `ScienceTarget`, `Submission`, `EnvironmentSpec`, `EnvironmentIdentity`, `ComputeRequestRecord`, `ComputeReceiptView`, `OutputRef`, `JobView`, `BrowserPython`, `ScienceOptions` |
+| `ports.ts`                  | —                                                                                             | `ComputePort`, `ComputeOutput`, `PythonRequest`, `PythonOutcome`                                                 |
+
+`index.ts` had already published the authoring layer (`Construction`, the acts,
+derivation, gestures, prepared edits, the accessible projection, durable saves, the
+mass reference); nothing in it was removed or renamed.
+
+### The rule that keeps an App's dependencies its own
+
+`@theorem/sdk` is served to an App build as SOURCE (`app-library-sources.ts`), so
+every module on the entry *is* the App's code. The rule is therefore about imports,
+not about exports: **a served module may name only itself, its sibling libraries
+(`@theorem/annotate`, which `RendererAdapter.anchors` is typed by) and
+`@theorem/runtime`.** An engine library or an app-internal `@/lib/...` path in a
+served module would be every App's dependency, and the second would not resolve
+outside this repository at all.
+
+What that costs, and what it refused:
+
+- **The concrete adapters are not served and not exported.** `adapters/rapier.ts`,
+  `adapters/three.ts` and `adapters/phaser.ts` each name an engine
+  (`@dimforge/rapier2d-compat`, `three`, `phaser`); the CONTRACT they implement
+  names none, so the contract is served (`adapters/contract.ts`) and the three are
+  not. This is the `fflate` rule the package reader already follows.
+- **The package reader is still the host's.** `package/*` stays off the entry
+  (`fflate`, `node:fs`): an App does not open packages, a host does.
+- **`science.ts` names the SDK's own ports, not the app's types.**
+  `theorem/app-compute.ts`'s `AppCompute`, `python/runtime.ts`'s `PythonRequest`
+  and `python/runner.ts`'s `BrowserPythonOutcome` are app-internal, so
+  `ports.ts` declares `ComputePort`/`ComputeOutput`/`PythonRequest`/`PythonOutcome`
+  and the app's own satisfy them structurally — the same inversion `coupled.ts`
+  already uses for `CoupledStepper` (structural, not `RunCoordinator`) and
+  `ClaimScene` uses for `Construction`. `ports.test.ts` holds the two sides
+  together: `appCompute()` is a `ComputePort`, `runInBrowser` is a
+  `BrowserPython`'s `run`, and `new Science({ browser })` takes one.
+- **`adapters/contract.ts` names `@theorem/annotate`, not a path into it.** A
+  library's declarations are read as `node_modules/@theorem/<name>`; a relative
+  import into a sibling's folder cannot survive being served or being read that
+  way, which is why `annotate` already names `@theorem/ui` and `spatial` names
+  `@theorem/annotate`.
+
+Two mechanisms had to follow the surface:
+
+- **Served modules keep their paths.** `librarySources` keys a module by the path
+  it has in the repository, `export.ts` resolves `./` and `../` inside a library as
+  the file on disk would (and refuses a path that leaves its own library), and
+  `implementationDigest` reads a nested module's source for the same reason. A
+  library that keeps `adapters/` where it belongs no longer has to be flat.
+- **Declarations are named by their path, not their basename.**
+  `scripts/app-declarations.ts` keys each emitted `.d.ts` by its path under the
+  entry (`index.d.ts`, `adapters/contract.d.ts`), so the SDK's declarations name
+  each other exactly as the source does and an App is checked against the real
+  shape. `@theorem/sdk`'s declarations now include `adapters/contract.d.ts`,
+  `run.d.ts`, `interaction.d.ts`, `coupled.d.ts`, `science.d.ts` and `ports.d.ts`.
+
+### What a continuing agent is told (TR-23)
+
+The SDK's capability record is the documentation one continuation turn carries.
+Its summary and affordances now name the orchestration (so a search for "steer a
+run", "take control", "execution adapter", "renderer adapter", "couple motion and
+measurement" or "analyse artifact state" finds it), and five sections were added:
+`run`, `control`, `coupling`, `adapters`, `science` — each naming the symbols,
+what the module refuses and what it must not be (a second clock, a second store, a
+second write path). `readState`/`writeState` are named in `objects` and
+`SCIENCE_LIMITS` in `science`, because a name a request does not carry is a name a
+second agent guesses at.
+
+The budget is honest about the growth: the three records a continuation needs come
+to **28,541 bytes** of sections with a minimal artifact body (it was ~21 KiB before
+the surface was documented), so `CONTINUATION_BUDGET` is **32 KiB** — just above
+the records plus an artifact's own objects, primitives and obligations. A smaller
+limit still drops documentation from the end of the declared order and names each
+dropped record and section inside the text; the request never silently sends part
+of itself.
+
+### Evidence (all run in this worktree)
+
+| Command                                                                             | Result                                                                                                                                        |
+| ----------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bun test src/lib/blocks/sdk/index.test.ts`                                          | 6 pass: the exported values, the contract served and the engines not, every exported module served, every served module resolved, no engine/app-internal import |
+| `bun test src/lib/blocks/sdk/ports.test.ts`                                          | 3 pass: `appCompute()` is the compute port, `runInBrowser` the browser port, a page outcome's value |
+| `bun test src/lib/blocks/sdk/adapters/contract.test.ts`                               | 5 pass: the contract is served, the three engine adapters are not                                                                             |
+| `bun test src/lib/blocks/app-check.test.ts`                                           | an App that steers a run, takes control, couples and analyses is checked clean; `RunCoordiantor` is TS2724 "Did you mean 'RunCoordinator'?"   |
+| `bun test src/lib/blocks/app-dependencies.test.ts`                                    | the orchestration surface bundles with **0** remote requests; every library's `./` and `../` import resolves                                  |
+| `bun test src/lib/artifacts/capabilities`                                             | 27 pass: the record's bounds and words, the request carrying the whole surface, nothing dropped at the budget                                  |
+| `bun run typecheck`                                                                   | no errors in any file this change touches (the failures present are another worker's in-flight `sdk/feedback/*`)                              |
+| `bunx eslint` / `bunx prettier --check` on every file here                            | clean (the three files that were already unformatted at the base revision keep their own style: `export.ts`, `app-declarations.ts`, `app-dependencies.test.ts`) |
+| `bun scripts/app-declarations.ts`                                                     | wrote `theorem-app.generated.ts`; the SDK gained `adapters/contract.d.ts`, `run.d.ts`, `interaction.d.ts`, `coupled.d.ts`, `science.d.ts`, `ports.d.ts` |
+
+Each rule was also run against a deliberately broken implementation: the entry
+without the science values (the App check goes red), `adapters/rapier.ts` added to
+the served map (3 red: the entry rule, the path lookup and the contract's engine
+rule), the budget back at 24 KiB (2 red: the request drops documentation and names
+it), and an app-internal import left in `science.ts` (the served-module rule).
+
+### What this does not establish
+
+- **No App has run it.** The check proves the declarations type-check and the
+  build proves the modules resolve with no network; no reference App executes a
+  `RunCoordinator` over a real engine through this entry yet (AC-24).
+- **The ports are structural, not nominal.** `appCompute()` and `runInBrowser`
+  are held to `ports.ts` by a compile-time assignment in a test, not by the app
+  importing the SDK's types; a side that changes shape fails that test, not the
+  build.
+- **A served SDK is not tree-shaken per import.** An App importing one value
+  still bundles the modules that value's module reaches; the entry is broad by
+  design and the modules are small, but nothing measures the cost.
+- **The continuation's size is measured, not budgeted by a host.** 32 KiB is this
+  record's own number; no model request was made with it here (see the AC-23
+  receipt for the scripted continuation).
+
+### Composability notes
+
+- **One contract, two adapters.** The interfaces the engines implement are the
+  entry's; the engines are the App's choice, so a physics world and a renderer can
+  come from different libraries without either becoming a dependency of the SDK.
+- **One stepper.** `CoupledStepper` is `RunCoordinator`'s surface, structurally;
+  `Coupling` never advances a run another way.
+- **One write path.** Every value on this surface that changes the model does it
+  through `Construction.dispatch` (`ExecutionAdapter.commit`, `Coupling`'s
+  instrument, `stillBinds`' guard); nothing here holds a state setter.
+- **One vocabulary per authority.** `ModelView` is the read side of
+  `Construction`; `ScienceBinding` is the runtime's `RunRef`/`ObservationRef` plus
+  the object's own revision; `objectAnchor` is the annotation layer's anchor name.
+  None of them is a second reference.
+- **Refused:** exporting the engine adapters (an engine in every App), exporting
+  the package reader (a host's job), a second SDK entry for the orchestration (one
+  import for everyone), and a nominal dependency from the SDK on
+  `theorem/app-compute.ts` or `python/runner.ts` (which the declaration generator
+  cannot resolve and an App could not either).
