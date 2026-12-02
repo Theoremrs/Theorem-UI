@@ -628,3 +628,27 @@ WP-SciencePython (real compute route) still running.
    (WP-AdapterIntegration files — verify not regressions). NOTE: worker report had a garbled paragraph;
    code changes coherent and verified. Pre-landing sweep: strip .tmp-authoring-probe.ts + sdk/scratch.test.ts
    (in-flight worker scaffolding).
+12. WP-LifecycleGeneralization COMPLETE (PARENT VERIFIED, committed d8f8dad5). participation.ts
+   (sceneShape/bindWorld/bindMembers): a world/member binds to the scene's SHAPE — identities +
+   definitions + three relationship graphs (kind/identity/ends/params) + each definition's STRUCTURAL
+   state (rod length/support place, never the run's per-step position). include selects who a world
+   takes, never the key (two worlds of one scene share a shape). Sorted (build-order independent).
+   bindWorld serialized, closes a world that finishes opening after disposal, reports refusal without
+   unasked retry; bindMembers rebinds on shape/signature move, unbinds on leave. Both follow
+   Construction.subscribe, hold no state. AUDIT FOUND+FIXED persistence defect: snapshotOf/fork/reopen
+   dropped the three relationship graphs (a joined arm persisted as loose bodies; a branch lost ties) —
+   ConstructionSnapshot.relationships (written only when present, byte-identical otherwise) + related
+   option + package open/write read one snapshot. Already entry-independent (verified): phaser-execution,
+   three/phaser present, semantics/evidence/feedback projections, anchors. Reported not fixed (documented):
+   instantiate notifies nobody (runtime build must settle); a shape change cancels an open gesture
+   (conservative). PARENT VERIFIED: participation 13/0 (five entries -> identical Participation incl real
+   pointer drag, semantic label, anchored note; persistence half saved/restored/sameShape), durable+package
+   83/0, pendulum 8/8, TDD subscribe-removed probe fails. typecheck 3 pre-existing (phaser-execution/
+   trust-rule, not changed files). Stripped DEBUG log in reference-pendulum.test.tsx:396. Committed
+   lifecycle (d8f8dad5) + contract records (834384ea). Backlog: .tmp-authoring-probe.ts (WP-AuthoringPath).
+13. BACKEND REBUILD RUNNING (user authorized leasing idle slot-2; sharing also OK). slot-1 active
+   (reconcile-2026-12-01 lane + theorem-ide-host cargo test) — avoided. Leased slot-2 under the claim
+   lock; cargo build --locked --release -p rustyred-thg-server, CARGO_TARGET_DIR=slot-2, JOBS=4,
+   background term_e4b327e7148d, log ~/.theorem/e2e/logs/server-build.log. On completion: swap into the
+   turnkey stack, verify clientSurface.capabilities reaches the model on a real prompt turn, then the
+   unfamiliar-subject generalization test (the new milestone).
