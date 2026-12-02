@@ -713,3 +713,15 @@ WP-SciencePython (real compute route) still running.
    failures pre-existing cross-file contamination (display alone 13/0). typecheck 3 pre-existing (phaser/
    trust-rule, other workers). Gap: real-Chromium frame mount not run (happy-dom probe). Ledger: AC-14
    fixed, AC-08 export gap closed, AC-12 trust acts public, AC-23 feedback layer.
+19. WP-SciencePython COMPLETE (PARENT VERIFIED). Real NumPy/SciPy/Matplotlib on pinned env through
+   /api/compute/v1/calls; figure full-bleed; numbers checked vs declared (eigenvalues 1/8,1; multipliers
+   0.65/0.95625 at eta .35, -0.6/0.8 at eta 1.6; steep-error ratio 0.65; minimum ~0) 6/6 agreeing.
+   Binding = object+revision+run+inputs-digest (science.ts bindingOf/stillBinds); late result withheld
+   (model moved on -> retained not drawn); reopen by link (job by id, outputs by ref, env lock must match,
+   no re-run). immersive-python.mjs 22/22 real Chrome (own stack, RUSTY_RED_API_TOKENS). python-analysis
+   14/0 (PARENT VERIFIED) + live interpreter leg; 502 broader; notebook+cpu-gpu 32/0. Screenshot
+   python-artifact.png: full-bleed bowl, two trajectories, accountable numbers panel + binding + env lock,
+   glass composer. Forks: StoryMeta.live (real-route prefixes for /story/*), cpu-gpu assertion reconciled
+   with AP-11. Gaps named: signed-in shell (AC-24), backend from fork HEAD, UI-control cancel, first-use
+   uv sync, App-sandbox embedding. fixup! 057281ae left as-is (no history rewrite). USER PREREQUISITE MET
+   (scientific Python working properly, real route, accountable).
