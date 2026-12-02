@@ -124,3 +124,9 @@ Read it for what it is: an **M1 Max, 32 GB** machine, not the profile's M1-class
 upper bound for that device, not a measurement of it; the durable budget was not
 measured at all, and the **30-minute soak was not run** (the flag exists:
 `--seconds=1800`).
+
+The signed-in journey itself is `scripts/e2e/immersive-release.mjs`; its run
+through the built UI is `docs/plans/evidence/immersive-1.0/release-run5.json`,
+with the screenshots beside it (`release-wide-dark.png`, `release-narrow.png`,
+`release-light.png`, `release-revised.png`). Twenty checks pass there; the four
+blocks name the route that stops them.
