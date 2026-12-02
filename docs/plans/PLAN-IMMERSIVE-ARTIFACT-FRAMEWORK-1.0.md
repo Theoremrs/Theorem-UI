@@ -578,3 +578,40 @@ safe-area insets on a notched device.
    back to buttons). Minor notes: GrabFeedback not generic over state (state:unknown); projectSemantics
    recomputed per look() (watch O(n^2) on large scenes vs perf receipt). No touch/screen-reader device
    receipt yet; happy-dom second-arm artefact verified correct in browser.
+
+## REDIRECT 2026-12 (user, governing): explanatory coherence + meaningful agency + durable continuation
+
+The user tested the live stack and found REGRESSIONS: prompted artifacts (overfitting lab, scheduling)
+are shallower than an ordinary ChatGPT answer — a centered article + control panel, or an inline
+scrolling card. Becoming an artifact cost explanatory coherence before delivering agency. Accept plainly:
+we over-credited the PRESENCE of workspace/simulation/controls without establishing coherence + agency
+together. A polished pendulum is NOT evidence the framework works for ordinary authoring.
+
+THREE QUALITIES (the evaluation lens, replace mechanics-counting):
+- Explanatory coherence: understandable relationship between question, representations, conclusions.
+- Meaningful agency: change a relevant condition, see an intelligible consequence in the represented system.
+- Durable continuation: construction retains state, meaning, history as people/agents extend it.
+
+CENTRAL AUTHORING REQUIREMENT: "Give the person a way to investigate the claim the explanation makes."
+question -> representation -> meaningful intervention (on the SUBJECT, not the interface) -> observable
+consequence -> explanation tied to that consequence. These precede controls/layout. Preserve simpler-form
+freedom (a good static explanation is valid); sliders/numeric fields stay valid as alternative input for a
+meaningful operation, not a stand-in for the whole interaction model.
+
+INTEGRATION BREAK (confirmed in code): clientSurfaceTurnOptions() (src/lib/theorem/client-surface.ts)
+advertises capabilities every turn, but the OLD prebuilt backend rejects clientSurface.capabilities
+(unknown-field) and the UI fallback DROPS it -> the authoring model never received the framework. A turn
+that dropped capabilities is NOT a successful framework test. Backend rebuild is the CRITICAL PATH
+(needs a free Cargo slot — user decision; all six leased to live lanes).
+
+PENDULUM -> REGRESSION FIXTURE. Stop polishing it as the main evidence.
+
+NEW MILESTONE: a compelling UNFAMILIAR artifact produced through the ordinary authoring route, with
+evidence the intended capabilities reached the model, and NO framework changes tailored to that example.
+Review criterion: before interacting, can I understand what matters? after interacting, can I understand
+what my action changed? Then: add something, preserve a comparison, close/reopen, another agent continues.
+
+DISPATCHED: WP-AuthoringPath (trace what the model received + the drop), WP-ExplanatoryContract (the short
+essential requirement into capability records + bridge docs), WP-LifecycleGeneralization (entry-independent
+participation as a shared SDK rule). WP-Composability (notebook registry + feedback export) and
+WP-SciencePython (real compute route) still running.
