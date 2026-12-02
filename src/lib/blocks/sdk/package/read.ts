@@ -484,6 +484,27 @@ async function read(
     objectIds.add(object.id)
   }
 
+  // Every definition's OWN closure travels with it: a record that declares a
+  // definition this package does not hold is refused by name, never resolved to
+  // whatever else carries that id — a dependency the import silently invented is
+  // a construction the person did not export.
+  for (const definition of definitions.definitions)
+    for (const need of definition.dependencies.definitions) {
+      const held = byId.get(need.id)
+      if (!held)
+        throw refuse(
+          'dependency-missing',
+          `${definition.id}@${definition.version} declares ${need.id}@${need.version}, which this package does not hold.`,
+          { definition: definition.id, missing: need },
+        )
+      if (held.version !== need.version)
+        throw refuse(
+          'dependency-missing',
+          `${definition.id}@${definition.version} declares ${need.id}@${need.version}; this package holds it at ${held.version}.`,
+          { definition: definition.id, missing: need, held: held.version },
+        )
+    }
+
   // A definition names the module that declares it, so a reader can
   // reconstruct it — or the source did not travel, and the package says so.
   for (const definition of definitions.definitions) {
