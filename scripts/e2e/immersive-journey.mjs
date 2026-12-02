@@ -1,11 +1,11 @@
 // The inspector-hidden construction journey in a real browser (TR-21): a person
 // builds a working pendulum by CONVERSATION (the real composer, a scripted turn),
-// by CONTROLS (the dock's rod length) and by DIRECT acts (create, duplicate,
-// drag) — with no inspector panel anywhere — and the scene stays visible the
+// by CONTROLS (the bench's own rod length) and by DIRECT acts (another pendulum,
+// a drag) — with no inspector panel anywhere — and the scene stays visible the
 // whole time. Every press below is an ordinary pointer at the box a person sees:
-// no handler is called on the person's behalf and no event is dispatched in
-// their place, so reaching the control is as much of what passes as what the
-// control then does.
+// no handler is called on the person's behalf and no event is dispatched in their
+// place, so reaching the control is as much of what passes as what the control
+// then does.
 //
 //   E2E_UI_PORT=3462 node scripts/e2e/immersive-journey.mjs
 //
@@ -56,10 +56,14 @@ const scene = () =>
     return {
       width: Math.round(box?.width ?? 0),
       height: Math.round(box?.height ?? 0),
+      arms: root?.dataset.arms,
       objects: root?.dataset.objects,
       bob: root?.dataset.bob,
       length: root?.dataset.length,
       revision: root?.dataset.revision,
+      sample: root?.dataset.sample,
+      playing: root?.dataset.playing,
+      checkpoint: root?.dataset.checkpoint,
       composer: composer && {
         x: Math.round(composer.x),
         y: Math.round(composer.y),
@@ -73,6 +77,30 @@ const scene = () =>
       canvasConnected: Boolean(canvas?.isConnected),
     }
   })
+
+/**
+ * Every control the bench keeps reachable, and what the browser's own hit test
+ * finds at the middle of each: a control a person can see but not press is the
+ * defect the composer float had, so the check is where the press lands.
+ */
+const reachable = () =>
+  page.evaluate(() =>
+    [...document.querySelectorAll('[data-controls] button')].map((button) => {
+      const box = button.getBoundingClientRect()
+      const at = document.elementFromPoint(
+        Math.round(box.x + box.width / 2),
+        Math.round(box.y + box.height / 2),
+      )
+      return {
+        name: button.textContent,
+        box: { x: Math.round(box.x), y: Math.round(box.y) },
+        reaches: Boolean(at && (at === button || button.contains(at))),
+        at: at
+          ? `${at.tagName.toLowerCase()} ${String(at.className).slice(0, 40)}`
+          : 'nothing',
+      }
+    }),
+  )
 
 const start = await scene()
 check(
@@ -92,6 +120,7 @@ check(
 
 // --- CONVERSATION: the real composer, a scripted turn ---------------------
 const editor = page.locator('.aui-composer-input').first()
+const bobAt = async () => (await scene()).bob
 await editor.click()
 await page.keyboard.type('Build a pendulum 1.6 m long, please')
 await page.keyboard.press('Enter')
@@ -105,8 +134,7 @@ check(
 
 await page.waitForFunction(
   () =>
-    document.querySelector('[data-reference="pendulum"]')?.dataset.objects ===
-    '2',
+    document.querySelector('[data-reference="pendulum"]')?.dataset.arms === '1',
   { timeout: 30_000 },
 )
 await page.waitForTimeout(900)
@@ -119,8 +147,8 @@ check(
 )
 check(
   'the agent built the pendulum through the construction acts',
-  built.objects === '2' && built.length === '1.6',
-  `${built.objects} objects, rod ${built.length} m`,
+  built.arms === '1' && built.length === '1.6',
+  `${built.objects} objects, ${built.arms} arm(s), rod ${built.length} m`,
 )
 check(
   'no inspector appeared while it was built',
@@ -128,22 +156,43 @@ check(
   `inspectors ${built.inspectors}`,
 )
 
-// --- the pendulum swings --------------------------------------------------
-const bobAt = async () => (await scene()).bob
+// --- the pendulum swings, and Pause holds it ------------------------------
+// Its clock is its own: the scene runs as it is built, so a person looking at a
+// number can stop it. Both are ordinary presses.
 const rest = await bobAt()
-await page.getByRole('button', { name: 'Play', exact: true }).click()
-await page.waitForTimeout(1200)
-await page.getByRole('button', { name: 'Pause', exact: true }).click()
+await page.waitForTimeout(900)
 const swung = await bobAt()
 check(
   'the constructed pendulum swings',
   Boolean(rest) && Boolean(swung) && rest !== swung,
   `${rest} -> ${swung}`,
 )
+await page.getByRole('button', { name: 'Pause', exact: true }).click()
+await page.waitForTimeout(500)
+const held = await scene()
+await page.waitForTimeout(600)
+const still = await scene()
+check(
+  'Pause holds it still, and says so',
+  held.playing === 'no' && still.bob === held.bob,
+  `playing ${held.playing}, ${held.bob} -> ${still.bob}`,
+)
 
-// --- CONTROLS: the rod length, from the dock's panel ----------------------
-const network = page.getByRole('button', { name: 'Parameters' }).first()
-await network.click()
+// --- the controls are where a person's pointer reaches them ---------------
+// The composer floats over the same foot of the column (z-31); it takes presses
+// over its own card only, and tells the frame where that is, so nothing the
+// person can see is under it.
+const controls = await reachable()
+check(
+  'every control the bench shows is a press away',
+  controls.length > 0 && controls.every((one) => one.reaches),
+  controls
+    .map((one) => `${one.name}: ${one.reaches ? 'reachable' : one.at}`)
+    .join(', '),
+)
+
+// --- CONTROLS: the rod length, from the bench's own panel -----------------
+await page.getByRole('button', { name: 'Rod length', exact: true }).click()
 await page.waitForTimeout(300)
 const slider = page.locator('[data-slot="dock-panel"] [role="slider"]').first()
 await slider.focus()
@@ -156,28 +205,23 @@ check(
   `rod ${built.length} -> ${controlled.length}, revision ${built.revision} -> ${controlled.revision}`,
 )
 
-// --- DIRECT: create and duplicate, then drag the bob ---------------------
-await page.getByRole('button', { name: 'Add a bob', exact: true }).click()
-await page.waitForTimeout(700)
+// The rod panel is a sheet over the picture and it opens over the row below it,
+// so it is closed the way it was opened before another control is reached for.
+await page.getByRole('button', { name: 'Rod length', exact: true }).click()
+await page.waitForTimeout(300)
+
+// --- DIRECT: another pendulum, then drag its bob -------------------------
+// Exactly the control, not the spare arm a hand drags onto the support: that one
+// carries the same two words in its label.
+await page
+  .getByRole('button', { name: 'Another pendulum', exact: true })
+  .click()
+await page.waitForTimeout(900)
 const added = await scene()
 check(
-  'a direct create act adds a bob',
-  added.objects === '3',
-  `${built.objects} -> ${added.objects} objects`,
-)
-// The dock had to leave its preferred corner for the Parameters panel and the
-// notes around it, and one of the corners it could take is the foot the composer
-// floats over. Either way an ordinary press on its Duplicate button is the
-// button's: the composer's own box is registered as the overlay it is
-// (composer-float.tsx), so the dock keeps clear of it instead of opening under
-// it and losing the press.
-await page.getByRole('button', { name: 'Duplicate', exact: true }).click()
-await page.waitForTimeout(700)
-const copied = await scene()
-check(
-  'a direct duplicate act copies it',
-  copied.objects === '4',
-  `${added.objects} -> ${copied.objects} objects`,
+  'a direct create act hangs another pendulum',
+  added.arms === '2' && Number(added.objects) > Number(controlled.objects),
+  `${controlled.arms} -> ${added.arms} arm(s), ${controlled.objects} -> ${added.objects} objects`,
 )
 
 await page.screenshot({ path: join(SHOTS, 'immersive-journey.png') })
@@ -188,7 +232,7 @@ await page.screenshot({ path: join(SHOTS, 'immersive-journey.png') })
 // rather than be routed around.
 const target = await page.evaluate(() => {
   const root = document.querySelector('[data-reference="pendulum"]')
-  const node = document.querySelector('[data-object-id="pendulum/bob/1"]')
+  const node = document.querySelector('[data-object-id="pendulum/bob"]')
   const canvas = document.querySelector('[data-pendulum-surface]')
   const box = node?.getBoundingClientRect()
   if (!box) return { bob: root?.dataset.bob }
@@ -220,6 +264,28 @@ check(
   `${target.bob} -> ${dragged.bob}${
     target.reachesScene ? '' : `, but the press reached ${target.reached}`
   }`,
+)
+
+// --- the composer still takes its own input ------------------------------
+// The float sits over the bench and the bench keeps its presses: the same
+// column, two surfaces, each with the input that is its own.
+const before = (await scene()).transcript
+await editor.click()
+await page.keyboard.type('How long does it take to swing?')
+await page.keyboard.press('Enter')
+await page.waitForFunction(
+  (was) => document.body.innerText.length > was,
+  before.length,
+  { timeout: 30_000 },
+)
+await page.waitForTimeout(600)
+const after = await scene()
+check(
+  'the composer still takes its own input, and the scene stays',
+  /How long does it take to swing\?/i.test(after.transcript) &&
+    after.canvasConnected &&
+    after.composer !== undefined,
+  `${after.transcript.length} characters, scene ${after.canvasConnected ? 'still drawn' : 'gone'}`,
 )
 check(
   'no uncaught error reached the page',
