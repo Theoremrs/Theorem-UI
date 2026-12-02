@@ -42,6 +42,21 @@ Vite dev server, which reloads under a running scenario.
 Pick any free port set; nothing here may collide with another stack (`3102` is
 the parent's).
 
+### If it will not come up
+
+`stack.mjs` stops the whole stack when any child exits. The usual cause is a
+child left behind by an earlier run still holding its port — the identity
+provider is the one that fails first, with `EADDRINUSE`, and the stack then
+exits while the UI it started answers for a moment:
+
+```bash
+for port in 3108 8402 8408 8409 8407 8406 8410; do
+  lsof -nP -iTCP:$port -sTCP:LISTEN | awk 'NR>1 {print $2}'
+done | xargs kill
+```
+
+Then start it again. Nothing is lost: the store is on disk.
+
 ## What works today, and what the backend binary blocks
 
 The binary at `~/.theorem/e2e/bin/rustyred-thg-server` was built **2026-11-17**.
