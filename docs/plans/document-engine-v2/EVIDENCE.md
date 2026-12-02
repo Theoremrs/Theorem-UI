@@ -347,9 +347,22 @@ the server case proves the pair is the head. Not done here: the stale
 `theorem-surface-registry` fixture (superseded for clients by this route, still
 red; refresh-or-retire is a stored-contract decision) and the `text-style.ts` /
 `canonical-outline.ts` deletion.
-B2 (Theorem adapter, encoding frozen STAGE-2-B2-ADAPTER.md) waits on X2b (route,
-after X1) + the B1-extension parked-subtree hook; B3 (mounted slice) follows B2;
-B5 (dynamic registration overlay) follows X2a/X2b.
+**B2 (Theorem adapter) LANDED** (UI `8af443b2`): `TheoremSchemaAdapter` per the
+frozen encoding table, marks GENERATED from the route projection (`referenceKey`
+omitted until D), session lifecycle (snapshot bootstrap + digest verify, incremental
+`transact`, revision verbatim string/BigInt, undo excludes `theorem.inbound.`),
+unknown-kind opaque read-only fallback preserving text+payload, B1 identity fix
+(`adapterId` so TreeID survives reopen), mirror sunset (`text-style.ts` /
+`canonical-outline.ts` deleted, scripts/tests migrated). Orchestrator **CLEAN-INSTALL
+gate**: `rm node_modules` + `bun install --frozen-lockfile` → ONE `loro-crdt` at any
+depth, no `node_modules/@theorem` copies; `bun test packages/document-engine
+packages/loro-editorjs src/lib/documents src/lib/sync` **270/0**; `packaging.test.ts`
+mutation-checked regression gate (peers-only + source resolution). The first B2 pass
+had a duplicate-WASM packaging defect (file: copies + devDeps) caught only on clean
+install — fixed at the rule, not a manual arrangement. B1 standalone 72/0, TR-B01
+tarball ok. B3 (mounted slice) follows B2 — app name-import needs a vite alias or
+`packages/*` workspace preserving the single instance; `@` grammar awaits D. B5
+(dynamic registration overlay, TR-B09) running.
 
 ## G3 — Synchronization (TR-S01–S10)
 
