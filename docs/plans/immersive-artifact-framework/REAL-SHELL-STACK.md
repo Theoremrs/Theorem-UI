@@ -103,3 +103,24 @@ and the durable half.
   `docs/plans/evidence/immersive-1.0/`.
 - The blocks above are printed as `UNAVAILABLE` by both scripts, with the route
   and the reason, instead of being counted as passes.
+
+## Measured once, on this machine (2026-12-02)
+
+`scripts/e2e/immersive-performance.mjs` against this stack (production build,
+scripted agent turn, headless Chrome 158), reference workload of 100 bodies /
+100 constraints / 10 annotations / 1 trace of 1024, 1440×900:
+
+|                           | budget                    | measured                                                    |
+| ------------------------- | ------------------------- | ----------------------------------------------------------- |
+| input → feedback          | p95 ≤ 50 ms, p99 ≤ 100 ms | **p95 0.2 ms, p99 0.3 ms** (1500 inputs, 300 s)             |
+| frame interval            | p95 ≤ 25 ms               | **p95 16.7 ms** (18001 frames; p50 16.7, p99 16.8 = 60 Hz)  |
+| durable ack (≤ 1 MiB)     | p95 ≤ 2 s                 | **blocked**: `/api/apps/v1/artifacts` is 404 on this binary |
+| 100 create/dispose cycles | back to baseline          | **+3.73 % heap** (82,069 → 85,132 KB), 1 runtime, 1 frame   |
+
+Report: `docs/plans/evidence/immersive-1.0/perf-56.json`.
+
+Read it for what it is: an **M1 Max, 32 GB** machine, not the profile's M1-class
+8 GB reference device, and headless. The two passed budgets are therefore an
+upper bound for that device, not a measurement of it; the durable budget was not
+measured at all, and the **30-minute soak was not run** (the flag exists:
+`--seconds=1800`).
