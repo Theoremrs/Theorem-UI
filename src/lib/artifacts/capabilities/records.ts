@@ -252,7 +252,7 @@ const observable: CapabilityRecord = {
   version: `notebook-kit ${pinned('@observablehq/notebook-kit/runtime')}`,
   title: 'Observable view',
   summary:
-    'Observable JavaScript cells that run live in the reply, each in a frame of its own: the reader moves inputs, brushes ranges and picks records without a model turn, and what they select comes back as context. Cells read `data`, d3, Plot, Inputs and the `views` helpers.',
+    'Observable JavaScript cells that run live in the reply, each in a frame of its own: the reader moves inputs, brushes ranges and picks records without a model turn, and what they select comes back as context. Write it around a relationship they can test — what they change, and what the cells show following from it. Cells read `data`, d3, Plot, Inputs and the `views` helpers.',
   affordances: [
     'interactive chart',
     'exploratory analysis',
@@ -271,6 +271,8 @@ const observable: CapabilityRecord = {
     'save a view with its state',
     'presentation',
     'the room it is given',
+    'investigate a claim',
+    'what follows a change',
   ],
   related: [
     'library:plot',
@@ -441,7 +443,7 @@ const ui: CapabilityRecord = {
   version: ASTRYX,
   title: 'Theorem UI',
   summary:
-    "Astryx's controls in Theorem's theme for an App or a notebook cell: slider, number, switch, checkbox, toggle, button, segmented control, selector and text input, plus a Stage for the picture and a Dock of floating controls over it. A control given `control` can be read and moved by the agent while the App runs. The frame is told where it is shown and the room it has (`theorem.presentation`: inline, panel or the expanded workspace), so size the picture from that room.",
+    "Astryx's controls in Theorem's theme for the part of an App or notebook cell where the person changes the subject. A slider, number field, switch, segmented control or selector is an input to one operation, not the interaction model; a Stage is the room the subject is drawn in, and a Dock keeps the few controls that are always there. One given `control` can be read and moved by the agent while the App runs. The frame is told where it is shown and the room it has (`theorem.presentation`: inline, panel or the expanded workspace), so size the picture from that room.",
   affordances: [
     'slider',
     'number input',
@@ -452,8 +454,9 @@ const ui: CapabilityRecord = {
     'segmented control',
     'dropdown',
     'text field',
-    'parameter panel',
-    'controls over a canvas',
+    'investigate a claim',
+    'change a condition in the subject',
+    'keyboard alternative',
     'floating controls',
     'play and pause',
     'reset',
@@ -474,6 +477,8 @@ const ui: CapabilityRecord = {
       id: 'controls',
       title: 'Controls, and the agent reaching them',
       body: [
+        'A control is an input to an operation on the subject the App is about, never the interaction model: what it changes is a value the model reads, and the Stage shows what followed from it. `format:html-app` section "explorable" carries that requirement, and `library:@theorem/sdk` the operations it takes.',
+        '',
         "`Slider`, `NumberInput`, `Switch`, `CheckboxInput`, `ToggleButton`, `Button`, `SegmentedControl`, `Selector` and `TextInput` take Astryx's props unchanged (https://astryx.atmeta.com/components/<Name>).",
         '',
         'Each also takes `control`, a name. While the App runs, `app.control` lists its named controls with their values and ranges, sets one (a number is clamped to its range and step) or presses a button, and answers with the value read back.',
@@ -483,11 +488,11 @@ const ui: CapabilityRecord = {
     },
     {
       id: 'stage',
-      title: 'Stage and Dock',
+      title: 'The Stage, and the Dock over it',
       body: [
-        '`<Stage aspect="16 / 9" narrowAspect="1">` is the picture: inline its height comes from that aspect, so a resize never changes what it is drawing; in `panel` and `expanded` it takes the rectangle the host allocates (`--theorem-available-width` and `--theorem-available-height`) with no aspect of its own. A canvas, video or image inside it fills it. The Stage fills the frame it is given, so reset your page\'s body margin and padding or the picture sits inset.',
+        '`<Stage aspect="16 / 9" narrowAspect="1">` is the room the subject is drawn in: inline its height comes from that aspect, so a resize never changes what it is drawing; in `panel` and `expanded` it takes the rectangle the host allocates (`--theorem-available-width` and `--theorem-available-height`) with no aspect of its own. A canvas, video or image inside it fills it. The Stage fills the frame it is given, so reset your page\'s body margin and padding or the picture sits inset.',
         '',
-        "`<Dock panel={...}>` floats over the Stage: its children are the few controls that are always there (a primary action first), and Parameters opens `panel`. `DockRow` spans the panel for presets or secondary actions. The Dock keeps clear of the host's overlays (the composer and host menu, sent as `exclusions`), of a region the App registers with `keepClear` (`@theorem/annotate`'s `<KeepClear>` component is the one that calls it for you), and of every note the layer places: a note registers its own place, so a note and a Dock keep clear of each other. It keeps the corner it took while that corner stays clear; a region that is not showing — a closed panel, a hidden note — is not in the way. When the stage is too short for a panel beside the picture, the panel opens as a sheet over it; the bar wraps rather than shrinking text.",
+        "`<Dock panel={...}>` floats over the Stage: its children are the few controls that are always there (a primary action first), and Parameters opens `panel`. It is for the controls the person keeps coming back to, not every value the model accepts. `DockRow` spans the panel for presets or secondary actions. The Dock keeps clear of the host's overlays (the composer and host menu, sent as `exclusions`), of a region the App registers with `keepClear` (`@theorem/annotate`'s `<KeepClear>` component is the one that calls it for you), and of every note the layer places: a note registers its own place, so a note and a Dock keep clear of each other. It keeps the corner it took while that corner stays clear; a region that is not showing — a closed panel, a hidden note — is not in the way. When the stage is too short for a panel beside the picture, the panel opens as a sheet over it; the bar wraps rather than shrinking text.",
         '',
         '`<StageCanvas paint>` sizes its backing buffer to the stage and the device pixel ratio and draws in CSS pixels, so circles and data units stay uniform on a wide, square or narrow stage; it pauses while the frame is hidden. `useStageSize()` is the same measured box, dpr and exclusions for an App that drives its own loop.',
         '',
@@ -657,26 +662,21 @@ const sdk: CapabilityRecord = {
   version: '1',
   title: 'Theorem artifact SDK',
   summary:
-    "The authoring layer for an artifact's objects: a component's identity, its state as a codec writes it, the semantic operations every input reaches, the acts that create, duplicate, delete and extract, gestures and their saves, ports and connections, the accessible model, and the orchestration over it - the run a person steers, who has the wheel, motion coupled to measurement, the analysis of artifact state, and the adapter contract. Durable records are runs, states and packages; an identity is never a renderer index, and no state changes outside the one validated path.",
+    "The authoring layer for an artifact's objects and the acts on them: durable identities, state as a codec writes it, the one validated path every input reaches, gestures, ports and connections, the accessible model, runs a person steers, who has the wheel, measurement and comparison, artifact analysis and the adapter contract. It is what lets an artifact be investigated rather than operated: what the person acts on is an object, the change is an operation with an outcome, and what follows is a reading with its moment or two runs side by side. Durable records are runs, states and packages.",
   affordances: [
-    'artifact sdk',
-    'extend a saved artifact',
     'continue an artifact',
+    'extend a saved artifact',
     'add an object',
     'move an object',
-    'semantic operation',
-    'agent operation',
-    'operation effect',
-    'undo an edit',
     'duplicate an object',
     'delete an object',
     'extract a definition',
+    'undo an edit',
     'state codec',
     'migrate state',
     'save a construction',
     'reopen a construction',
     'construction revision',
-    'conflict of revisions',
     'gesture',
     'drag an object',
     'keyboard operation',
@@ -691,6 +691,11 @@ const sdk: CapabilityRecord = {
     'renderer adapter',
     'couple motion and measurement',
     'analyse artifact state',
+    'agent operation',
+    'investigate a claim',
+    'measure a run',
+    'compare two runs',
+    'annotate an object or a moment',
   ],
   related: [
     'library:@theorem/runtime',
@@ -701,6 +706,17 @@ const sdk: CapabilityRecord = {
   import: '@theorem/sdk',
   formats: ['format:html-app', OBSERVABLE],
   sections: [
+    {
+      id: 'investigate',
+      title: 'An artifact the person can investigate',
+      body: [
+        'Give the person a way to investigate the claim the explanation makes. Settle the question, the representation that makes its relationship visible, what the person changes in the subject and the consequence that follows from it traced through the model, and the words that tie that consequence to the claim — before you choose a control or a layout. A control is an input to an operation on the subject, never the interaction model: moving a panel changes the page, not the thing it is about. Where the question is served better by a composition that asks nothing of the person, write that.',
+        '',
+        'One part carries each decision, and the sections below carry the detail. **Selection and manipulation:** `attachDrag`, `attachNudge` and a typed or stepped value reach one operation on one target, and `entry` says which reached it. **Undo:** one completed act is one undo entry, and going back is a new revision naming the value it returned to, not a rewind. **Annotations:** an anchor names an object, a moment of a run, a saved result or a source revision, and a selection the place inside it — a part, a row, an interval, the wire between two parts (`@theorem/annotate`). **Probes:** an instrument reads one moment of one run and declares its unit and its assumption (`measure`). **Comparisons:** each side keeps the construction revision and the runs it came from (`compare`). **Lifecycle:** a pointer, the keyboard and an agent reach the same operation and an interruption outlives the gesture (`SharedControl`). **Persistence:** the runs, observations and readings are what a save keeps (`durable`, `package`).',
+        '',
+        'The feedback layer answers what a person sees while they act: `grabbable` (the phase an object is in as it is taken in hand), `connection` (the points a relationship could join, and every reason one cannot), `measure` (a reading with its moment), `compare` (two outcomes kept side by side) and `edit` (what an edit will change before it is made, and the words its undo is said in).',
+      ].join('\n'),
+    },
     {
       id: 'objects',
       title: 'What an object is',

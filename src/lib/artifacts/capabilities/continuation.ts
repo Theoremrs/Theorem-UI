@@ -13,12 +13,13 @@ import { INTERFACE_RECORDS } from './records'
 /**
  * The budget a continuation request is assembled under: 32 KiB of text. The
  * three records a continuation needs — the SDK, the runtime references and the
- * annotation layer — come to about 28.5 KiB of sections once the SDK documents
- * the whole surface it publishes (the run, who has the wheel, the coupling, the
- * adapter contract and the analysis), and the artifact's own body (its objects,
- * its primitives, the obligations) sits on top of that; the budget is set just
- * above the two together, so everything fits. A turn with less room drops the
- * documentation from the end of the declared order and names what it dropped.
+ * annotation layer — come to about 27.5 KiB of sections once the SDK documents
+ * the whole surface it publishes (the requirement an artifact is investigated
+ * by, the run, who has the wheel, the coupling, the adapter contract and the
+ * analysis), and the artifact's own body (its objects, its primitives, the
+ * obligations) sits on top of that; the budget is set just above the two
+ * together, so everything fits. A turn with less room drops the documentation
+ * from the end of the declared order and names what it dropped.
  */
 export const CONTINUATION_BUDGET = 32 * 1024
 

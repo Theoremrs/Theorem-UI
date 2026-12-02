@@ -234,6 +234,88 @@ describe('interface capability records', () => {
     )
   })
 
+  test('the requirement an explorable artifact is held to is in the words a turn reads', () => {
+    // The authoring contract's one sentence, where a turn's capability search
+    // and the standing guidance read it: the record's title, summary and
+    // affordances. A task that asks to investigate something finds each record
+    // that answers with an artifact.
+    const indexed = (id: string) => {
+      const record = INTERFACE_RECORDS.find((entry) => entry.id === id)!
+      return [record.title, record.summary, ...(record.affordances ?? [])]
+        .join(' ')
+        .toLowerCase()
+    }
+    for (const id of [
+      'library:@theorem/ui',
+      'library:@theorem/sdk',
+      'format:observable',
+    ])
+      expect({
+        id,
+        finds: indexed(id).includes('investigate a claim'),
+      }).toEqual({
+        id,
+        finds: true,
+      })
+
+    // A control is an input to an operation on the subject, and the words that
+    // advertised a control panel as the artifact are in no searched field.
+    expect(indexed('library:@theorem/ui')).toContain(
+      'not the interaction model',
+    )
+    for (const record of INTERFACE_RECORDS)
+      expect(
+        `${record.id}: ${[record.summary, ...(record.affordances ?? [])].join(' ')}`,
+      ).not.toContain('parameter panel')
+  })
+
+  test('the requirement decides before it controls, and names the parts that carry it', () => {
+    const body =
+      (
+        INTERFACE_RECORDS.find((record) => record.id === 'library:@theorem/sdk')
+          ?.sections ?? []
+      ).find((section) => section.id === 'investigate')?.body ?? ''
+    expect(body).toContain(
+      'Give the person a way to investigate the claim the explanation makes.',
+    )
+
+    // The decisions, in the order they come before any control.
+    const order = [
+      'the question',
+      'the representation',
+      'what the person changes in the subject',
+      'the consequence that follows',
+      'the words that tie that consequence',
+    ].map((decision) => {
+      expect(body).toContain(decision)
+      return body.indexOf(decision)
+    })
+    expect(order).toEqual([...order].sort((a, b) => a - b))
+
+    // A simpler composition stays a valid artifact, and the pieces the section
+    // names are the ones the feedback layer really exports.
+    expect(body).toContain('asks nothing of the person')
+    const feedback = readFileSync(
+      'src/lib/blocks/sdk/feedback/index.ts',
+      'utf8',
+    )
+    const modules = new Set(
+      [...feedback.matchAll(/from '\.\/(\w+)'/g)].map((match) => match[1]!),
+    )
+    expect([...modules].sort()).toEqual([
+      'compare',
+      'connection',
+      'edit',
+      'grabbable',
+      'measure',
+    ])
+    for (const name of modules)
+      expect({ name, said: body.includes(`\`${name}\``) }).toEqual({
+        name,
+        said: true,
+      })
+  })
+
   test('each keep-clear piece is named by the library that exports it', () => {
     // `@theorem/ui` exports `keepClear`, the function a region registers from
     // inside a frame; `@theorem/annotate` exports `KeepClear`, the component
