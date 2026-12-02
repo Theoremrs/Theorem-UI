@@ -314,40 +314,49 @@ check(
   Boolean(pendulum.composer) && pendulum.composer.y > 700,
   JSON.stringify(pendulum.composer),
 )
-const swung = async () =>
-  page.evaluate(
-    () => document.querySelector('[data-reference="pendulum"]')?.dataset.bob,
-  )
-const atRest = await swung()
-await page.getByRole('button', { name: 'Play', exact: true }).click()
+const state = () =>
+  page.evaluate(() => {
+    const data = document.querySelector('[data-reference="pendulum"]')?.dataset
+    return {
+      bob: data?.bob,
+      sample: data?.sample,
+      checkpoint: data?.checkpoint,
+    }
+  })
+// The bench's clock is its own: it swings as it is built, and a person stops it
+// with one press.
+const atFirst = (await state()).bob
 await page.waitForTimeout(1200)
 await page.getByRole('button', { name: 'Pause', exact: true }).click()
-const moved = await swung()
+await page.waitForTimeout(300)
+const moved = (await state()).bob
 check(
   'the bob swings in a Rapier world',
-  moved !== atRest,
-  `${atRest} -> ${moved}`,
+  moved !== atFirst,
+  `${atFirst} -> ${moved}`,
 )
 await page.getByRole('button', { name: 'Checkpoint', exact: true }).click()
-await page.waitForTimeout(600)
-const checkpoint = await page.evaluate(
-  () =>
-    document.querySelector('[data-reference="pendulum"]')?.dataset.checkpoint,
-)
+await page.waitForTimeout(500)
+const kept = await state()
 await page.getByRole('button', { name: 'Play', exact: true }).click()
-await page.waitForTimeout(700)
+await page.waitForTimeout(900)
 await page.getByRole('button', { name: 'Pause', exact: true }).click()
-const drifted = await swung()
+await page.waitForTimeout(300)
+const drifted = await state()
 await page.getByRole('button', { name: 'Restore', exact: true }).click()
 await page.waitForTimeout(600)
-const restored = await page.evaluate(() => ({
-  sample: document.querySelector('[data-reference="pendulum"]')?.dataset.sample,
-  bob: document.querySelector('[data-reference="pendulum"]')?.dataset.bob,
-}))
+const restored = await state()
 check(
   'a checkpoint puts the world back where it was',
-  Boolean(checkpoint) && drifted !== moved && restored.bob === moved,
-  `checkpoint ${String(checkpoint).slice(0, 16)}…, bob back to ${restored.bob}`,
+  Boolean(kept.checkpoint) &&
+    drifted.sample !== kept.sample &&
+    restored.sample === kept.sample,
+  `checkpoint ${String(kept.checkpoint).slice(0, 16)}…, moment ${String(
+    kept.sample,
+  ).slice(7, 19)} -> ${String(drifted.sample).slice(
+    7,
+    19,
+  )} -> ${String(restored.sample).slice(7, 19)}`,
 )
 const pendulumMaterial = await composerMaterial()
 const pendulumBox = await composerBox()
