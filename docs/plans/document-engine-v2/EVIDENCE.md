@@ -377,8 +377,21 @@ blocks not drawn (Stage 5), no inbound transport (Stage 3; TR-B07 no-echo/caret 
 conflict report-only (Stage 3 rebase), Notes chrome (Milkdown toolbox/marginalia) not
 merged. Follow-ups: B1 bridge cursor-anchor left-sticky quirk (accommodated per-tool,
 fix at the rule); B2 barrel `capturedRegistration` `node:fs` vite warning (inert).
-TR-B01 contract oracle met (B1 generic + B2 uses public API). B5 (dynamic registration
-overlay, TR-B09) running; G2 closes when B5 lands + the live rows execute.
+TR-B01 contract oracle met (B1 generic + B2 uses public API).
+**B5 (overlay) + B6 (insert/render integration) LANDED** (Theorem `1d09544e65`,
+`6eb9519fee`): B5 content-addressed extension store + `effective_registration` +
+native door `POST /blocks/extensions` (block_extensions 7/7, server blocks 7/7);
+B6 `effective_registry` Cow + all production insert/render call sites switched to the
+tenant-effective registration (no production `canonical_registry` remains; provenance
+guard intact) + SDK `client.documents.registerBlockExtension` (alpha.18). Orchestrator
+re-ran doc-store **128/128** + server blocks **7/7**; failing-first e2e
+`block_extension_documents` registers a callout → inserts via transact → projection/
+snapshot/block_in/reopen. **TR-B09 server/SDK foundation complete; the live UI
+insert+render e2e oracle remains open** (needs the UI insert path + alpha.18 re-vendor
++ the B3 runner executed). Follow-ups: snapshot `blocks[].blockKind` classify bucket
+reports an extension as `paragraph` (contract decision; declared kind is in block_in/
+Editor.js); `theorem-sdk-rust` version gate pre-existing. **G2 implementation complete;
+closure awaits live-row execution (server binary + browser) + D (@ grammar).**
 
 ## G3 — Synchronization (TR-S01–S10)
 
