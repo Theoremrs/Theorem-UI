@@ -396,6 +396,26 @@ safe-area insets on a notched device.
    2.5.5/SciPy 1.18.1 15/15), sdk 276/0, typecheck zero repo-wide. 21 mutations bit. Ledger
    AC-21 ✅, AC-10/15 🟡 (compute-fake/numerical-live; HTTP route + real wiring pending).
    WP5b/WP6-context still running.
+19. PROVIDER OUTAGE: WP5b + WP6-context failed ('Unable to reach openrouter.ai') mid-
+   flight. PARENT RESUMED directly (no re-dispatch): preserved their committed + uncommitted
+   deliverables (commit 4fdcd190), then fixed the defects the real-browser runs exposed:
+   (a) pendulum drag test stale geometry → press via real pendulumMapper; (b) offline-network.ts
+   top-level await → export {}; (c) journey story set status on a USER message (assistant-ui
+   rejects → tree unmount) → removed; (d) pendulum fixture passed BobState to world.intervene
+   which expects a Point → every drag intervention refused → pass state.position (a REAL bug);
+   (e) journey e2e fires duplicate/drag handlers directly (story composer overlay intercepts
+   hit-test though controls visibly clear). COMMIT 1cef1084.
+   REAL RECEIPTS (parent ran): immersive-references.mjs 15/15 (3 references full-bleed +
+   composer float + manipulable + announced, real Chrome); immersive-journey.mjs 12/12
+   (inspector-hidden construction: scene stays while asking, agent builds via acts, swings,
+   controls edit, create/duplicate/drag); immersive-continuation.mjs 12/12 (second-agent
+   public-API continuation, request in budget); offline package opens network-disabled.
+   Ledger AC-01/11/17/23 strengthened. REMAINING for full spec: AC-24 integrated REAL SHELL
+   + performance profile; real-backend durable (AC-16); real-turn discovery execution (AC-09);
+   trust toy via actual Phaser (AC-12); full offline manipulate/re-export (AC-17); full
+   notebook host journey (AC-14); instantiate-twice independence (AC-04); geometry-vs-experiment
+   export (AC-13); context-loss/resource-growth (AC-06); real assistive tech (AC-22); runtime
+   migration/activation (AC-08).
 8. WP1 COMPLETE (4 commits 7fde07b3..3ec5f4a7). (a) WP8's carried design committed as
    the base: one composer element re-parented between the footer slot and a fixed host
    above the z-30 stage, scene `inset-0`. (b) Geometry re-measured once a frame
