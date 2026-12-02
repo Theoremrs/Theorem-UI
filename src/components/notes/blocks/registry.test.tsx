@@ -14,6 +14,7 @@ import type { Note } from '@/lib/theorem/notes'
 import { NoteEditor } from '../note-editor'
 import { InsertTab } from '../notes-shelf'
 import { useNoteTools } from '../note-tools'
+import { DEFAULT_BLOCKS } from './defaults'
 import { insertBlock, registerBlock } from './registry'
 import type { BlockContribution } from './registry'
 
@@ -152,4 +153,49 @@ test('a fence an agent wrote draws through the installed block, and an unknown o
     pane.container.querySelector('[data-missing-renderer]'),
   )
   expect(card.textContent).toContain('Unbuilt')
+})
+
+// DE2 X2b: a contribution's `kind` is the join key onto the block registration
+// the server serves (`GET /api/documents/v2/blocks`: `blocks[].kind`). The two
+// vocabularies are different on purpose -- `id` names a UI registration
+// (`theorem.text`), `kind` names a document contract (`paragraph`) -- so these
+// cases pin the join itself rather than the spelling of either side.
+test('a default joins the served registration by kind, never by id', () => {
+  // A fixture in the registration's shape, not a copy of the roster: the point
+  // here is the join, and the roster itself is the server's to serve.
+  const served = ['paragraph', 'heading', 'code', 'image', 'table', 'thread'].map(
+    (kind) => ({ kind }),
+  )
+  const joins = (block: BlockContribution) =>
+    Boolean(block.kind) && served.some((descriptor) => descriptor.kind === block.kind)
+
+  expect(DEFAULT_BLOCKS.filter(joins).map((block) => block.id)).toEqual([
+    'theorem.text',
+    'theorem.image',
+    'theorem.code',
+    'theorem.table',
+    'theorem.thread',
+  ])
+
+  // By id nothing joins: an id is not a kind, and treating it as one would
+  // silently match no kind at all.
+  expect(
+    DEFAULT_BLOCKS.filter((block) =>
+      served.some((descriptor) => descriptor.kind === block.id),
+    ),
+  ).toEqual([])
+
+  // Every default that names a canonical block names the block it inserts.
+  const text = DEFAULT_BLOCKS.find((block) => block.id === 'theorem.text')
+  expect(text?.kind).toBe('paragraph')
+})
+
+test('a declared kind is a kind spelling, not a contribution id', () => {
+  for (const block of DEFAULT_BLOCKS) {
+    if (!block.kind) continue
+    // Canonical kinds are snake_case words; contribution ids are dotted
+    // (`theorem.*`) or namespaced (`test.*`).
+    expect(block.kind).toMatch(/^[a-z][a-z0-9_]*$/)
+    expect(block.kind).not.toBe(block.id)
+  }
 })

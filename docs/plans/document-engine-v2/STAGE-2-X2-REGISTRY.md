@@ -52,17 +52,38 @@ synthetic extension `BlockSpec` flows into the registration with no per-type cod
 (proves composability / TR-B09 readiness); toolbox/shortcut aggregates match the
 existing registry accessors. No assertion weakened.
 
-## X2b — route + SDK + UI join (AFTER X1 lands; shared server/SDK footprint)
+## X2b — route + SDK + UI join (LANDED; shared server/SDK footprint)
 
-Promote `canonical_registry()` (doc-store `note_links.rs:384`) to ONE public
-effective accessor; add `GET /api/documents/v2/blocks` (capability-registry
-pattern: read admission → cached registry → JSON, `origin` labelled, shaped for
-the B5 overlay); generate the ts-rs/SDK wire type; alpha bump + re-vendor
-(`UI:package.json:143`); UI `BlockContribution` gains a canonical `kind` join key;
-delete `text-style.ts`/`canonical-outline.ts` (X2 sunset). Reconcile/supersede the
-stale `theorem-surface-registry` artifact + guard (stored-contract migration, not
-a rename). Carried requirement: the unknown-kind Editor.js fallback must read
-text without a spec (doc-session `blocks.rs:145`), owned by B2.
+Delivered: `theorem-doc-store::registry` (the one effective accessor:
+`canonical_registry()` + `canonical_registration()`, both cached, reused by
+doc-store, the product wire and the Files vault) →
+`GET /api/documents/v2/blocks` (capability-registry pattern: read admission →
+cached registration → JSON, `origin` labelled `source` until B5) → SDK
+`client.documents.blocks` (alpha.17, re-vendored) → UI `BlockContribution.kind`
+join key. Wire record: `theorem-surface-contracts::blocks::DocumentBlocks`
+(`schema`, `origin`, flattened `BlockRegistration`). The block components are the
+one hand-written set in `document_schemas/`, because the projection's owner is
+dependency-light by design; `tests/block_registration.rs` holds them to the
+roster's real output.
+
+Scope split from the wording below, recorded rather than silently taken:
+
+- `text-style.ts` / `canonical-outline.ts` are **not** deleted here. Their
+  remaining consumers (`scripts/fixtures`, `scripts/perf`, `scripts/xruntime`,
+  `divergent-marks-stress.test`) are B2's to migrate, and deleting the mirrors
+  first would leave them importing nothing. **B2 owns the sunset.**
+- The stale `theorem-surface-registry` fixture (`theoremweb-registry-v1.json`,
+  13 blocks / 9 toolbox vs the roster's 14 / 10) and its guard test are left
+  red and untouched. This route supersedes it as the client-facing roster
+  artifact — nothing ships the artifact to a client — but whether to refresh the
+  pinned copy (it is hashed in a composer evidence manifest) or retire it with
+  its crate is a stored-contract migration decision for the orchestrator. See
+  the X2b report.
+
+Carried requirements (unchanged): the unknown-kind Editor.js fallback must read
+text without a spec (doc-session `blocks.rs:145`), owned by B2; and the UI's
+`text-style.ts` marks mirror and `canonical-outline.ts` are deleted by B2 once
+its consumers no longer import them.
 
 ## B5 — dynamic registration overlay (TR-B09, after X2a/X2b)
 

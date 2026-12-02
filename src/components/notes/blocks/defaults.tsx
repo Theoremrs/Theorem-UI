@@ -37,9 +37,15 @@ const collection = (
   insert: (tools) => tools.request(`collection:${view}`),
 })
 
+// The canonical kinds each default names are the blocks the document engine
+// stores (blocks/registry: `kind`). A default with no `kind` is one no roster
+// kind sits behind -- an editor-only fence (diagram, equation, JSON, data), a
+// page or media embed, or a collection view the record layer places -- so it
+// joins nothing and is offered on its own authority.
 export const DEFAULT_BLOCKS: readonly BlockContribution[] = [
   {
     id: 'theorem.text',
+    kind: 'paragraph',
     label: 'Text',
     icon: Type,
     group: 'writing',
@@ -71,6 +77,7 @@ export const DEFAULT_BLOCKS: readonly BlockContribution[] = [
   },
   {
     id: 'theorem.image',
+    kind: 'image',
     label: 'Image',
     icon: Icon.Image,
     group: 'writing',
@@ -93,6 +100,7 @@ export const DEFAULT_BLOCKS: readonly BlockContribution[] = [
   },
   {
     id: 'theorem.code',
+    kind: 'code',
     label: 'Code',
     icon: Icon.Code,
     group: 'writing',
@@ -113,6 +121,7 @@ export const DEFAULT_BLOCKS: readonly BlockContribution[] = [
   },
   {
     id: 'theorem.table',
+    kind: 'table',
     label: 'Table',
     icon: Icon.Table,
     group: 'writing',
@@ -167,6 +176,7 @@ export const DEFAULT_BLOCKS: readonly BlockContribution[] = [
   },
   {
     id: 'theorem.thread',
+    kind: 'thread',
     label: 'Conversation',
     icon: ConversationIcon,
     group: 'visuals',

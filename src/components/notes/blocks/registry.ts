@@ -28,9 +28,33 @@ export type BlockRenderer = ComponentType<{
   update?: (next: EmbedRef) => void
 }>
 
+/**
+ * A canonical block kind: the `kind` the block registration serves (`paragraph`,
+ * `heading`, `table`, ...), which is also the stored block's type discriminator.
+ *
+ * A plain string, not a union. The roster is the one authority on which kinds
+ * exist and it is served natively (`GET /api/documents/v2/blocks`, DE2 X2b), so
+ * a union here would be a second, older list of them -- and every new kind would
+ * need an editor release.
+ */
+export type CanonicalBlockKind = string
+
 export type BlockContribution = {
   /** Stable for the life of the block type; insertion, drops and the agent name it. */
   id: string
+  /**
+   * The canonical block this contribution puts in the document, when it puts one
+   * there.
+   *
+   * Two vocabularies on purpose: `id` names a UI registration (`theorem.text`)
+   * and `kind` names a document contract (`paragraph`). This field is the join
+   * key between them, so a contribution and the effective registration's
+   * `blocks[].kind` can be matched without either side learning the other's
+   * spelling. Absent where no canonical block sits behind the contribution: an
+   * editor-only block (a diagram fence, an equation) or a view the record layer
+   * places rather than a kind the roster declares.
+   */
+  kind?: CanonicalBlockKind
   label: string
   icon: ComponentType<{ className?: string; 'aria-hidden'?: boolean | 'true' }>
   group: BlockGroup

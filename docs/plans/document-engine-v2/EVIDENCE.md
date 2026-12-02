@@ -309,6 +309,44 @@ needs X2b's route + B5's overlay + UI insert). `version` is a shape tag (digest
 deferred to X2b/B5); nested rule objects keep declaration spelling. The
 pre-existing stale `theorem-surface-registry` fixture test (13/9 vs roster 14/10)
 remains red — X2b's stored-contract migration, not weakened.
+X2b (native block registration route + SDK + UI join key + D1 revision) **LANDED**
+(Theorem `f2fc6e5c7c` + UI commit). Orchestrator re-ran independently (pooled slot-1,
+from `rustyredcore_THG/`): surface-contracts lib **371/0** (`kit_operations_export_is_current`
+passes — the earlier failure was a wrong-cwd stray export dir, removed; `kit_operations`
+unchanged), doc-store `de2_document_updates` **4/4**, server `theorem_document_blocks`
+**4/4** + `theorem_document_updates` **4/4**, SDK **346 pass / 0 fail / 17 skip**,
+UI `src/components/notes/blocks src/lib/theorem` **872/0** with alpha.17 re-vendored
+(`bun install --frozen-lockfile` clean). One effective accessor:
+`theorem-doc-store::registry::{canonical_registry, canonical_registration}` (both
+cached; `note_links`' private copy removed, product/Files take it from there, so
+the vault holds `&'static BlockRegistry` instead of building one per open).
+Route: `GET /api/documents/v2/blocks?schema=<wire>` → `DocumentBlocks`
+(`schema`, `origin`, and the registry's own `BlockRegistration` flattened) —
+read admission, cached registration, camelCase, `origin: "source"` until B5.
+SDK: `client.documents.blocks` generated from `fern/openapi.json` (the block
+components are the one hand-written set in `document_schemas/`, merged by
+`update-environment-contract.mjs`; `theorem-surface-contracts`
+`tests/block_registration.rs` holds them to the roster's real output with
+`additionalProperties: false`, enum coverage, key-set equality, a
+no-drift-negative, and a synthetic `callout` extension that must reach the
+document and still validate — TR-B09 readiness at the wire). Alpha 0.6.0-alpha.17
+packed and re-vendored (`UI:package.json`, `bun.lock`, two-line change). UI:
+`BlockContribution.kind` is the join key onto `blocks[].kind` (deliberately a
+string, not a union: the roster stays the authority); render/insert/available
+roles unchanged; `text-style.ts`/`canonical-outline.ts` still present (B2's
+sunset). Evidence: surface-contracts 371 lib + 7 block_registration + 5
+document_contract; doc-store 49 lib + 4 de2_document_updates; server 4
+`theorem_document_blocks` + 4 `theorem_document_updates` (real router; the route
+cases fail without the route — verified by removing it); theorem-files 78 lib;
+SDK 346 pass / 17 skipped / 0 fail incl. `documents.blocks` 3 and
+`documents.updates` 4; UI `bun test src/components/notes/blocks src/lib/theorem`
+872 pass. Folding in owner decision D1, `DocumentUpdates` gained `revision`
+(the head the pulled bytes produce, i.e. the next transaction's
+`expectedRevision`), additive; the doc-store case proves pull→push closes and
+the server case proves the pair is the head. Not done here: the stale
+`theorem-surface-registry` fixture (superseded for clients by this route, still
+red; refresh-or-retire is a stored-contract decision) and the `text-style.ts` /
+`canonical-outline.ts` deletion.
 B2 (Theorem adapter, encoding frozen STAGE-2-B2-ADAPTER.md) waits on X2b (route,
 after X1) + the B1-extension parked-subtree hook; B3 (mounted slice) follows B2;
 B5 (dynamic registration overlay) follows X2a/X2b.
