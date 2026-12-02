@@ -10,6 +10,8 @@ export {
   type CheckpointDatabase,
   type Checkpoints,
   type LocalStore,
+  type StoreBatch,
+  type StoreWrite,
   type StoredRecord,
   type OpenCheckpointDatabase,
 } from './checkpoint'
