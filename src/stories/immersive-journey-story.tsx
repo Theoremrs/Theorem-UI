@@ -15,10 +15,9 @@ import {
   useExternalStoreRuntime,
 } from '@assistant-ui/react'
 import type { ThreadMessageLike } from '@assistant-ui/react'
-import { Thread } from '@/components/assistant-ui/elements/thread.aui'
 import { TheoremPartRenderers } from '@/components/chat/theorem-parts'
-import { ComposerFloatHost } from '@/components/shell/composer-float'
 import { CONSTRUCTION_ACTS } from '@/lib/blocks/sdk/construction-ops'
+import { ArtifactWorkspace } from './artifact-workspace'
 import { PendulumScene } from './fixtures/reference-pendulum'
 import {
   BOB_DEFINITION,
@@ -60,7 +59,10 @@ export async function build(
   const rod = construction.object('pendulum/rod')
   if (!rod)
     await construction.dispatch(CONSTRUCTION_ACTS.create, {
-      target: { id: 'pendulum/rod', definition: { id: PENDULUM_ROD, version: '1' } },
+      target: {
+        id: 'pendulum/rod',
+        definition: { id: PENDULUM_ROD, version: '1' },
+      },
       args: { length },
       entry: 'agent',
     })
@@ -127,17 +129,7 @@ export function ImmersiveJourneyStory() {
   return (
     <AssistantRuntimeProvider runtime={runtime}>
       <TheoremPartRenderers />
-      <div
-        data-journey=""
-        data-workspace-area=""
-        className="relative flex h-dvh min-h-0 flex-col bg-canvas text-ink"
-      >
-        <div className="absolute inset-0 z-1">
-          <PendulumScene scene={scene} />
-        </div>
-        <Thread concealed autoFocus={false} />
-        <ComposerFloatHost />
-      </div>
+      <ArtifactWorkspace journey scene={<PendulumScene scene={scene} />} />
     </AssistantRuntimeProvider>
   )
 }

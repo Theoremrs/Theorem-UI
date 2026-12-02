@@ -1,16 +1,16 @@
-// SOURCING: the real Thread and the real composer float over the pendulum
-// reference construction — the same arrangement the gradient-descent reference
-// uses: the scene is the whole column, the transcript stays mounted and out of
-// the way, and the composer is the shell's one element over the scene's foot.
+// SOURCING: the real Thread, the real composer float and the artifact
+// workspace's own appearance (`artifact-workspace.tsx`) over the pendulum
+// reference construction — the scene is the whole column, the transcript stays
+// mounted and out of the way, and the composer is the shell's one element over
+// the scene's foot.
 import { useMemo } from 'react'
 import {
   AssistantRuntimeProvider,
   useExternalStoreRuntime,
 } from '@assistant-ui/react'
 import type { ThreadMessageLike } from '@assistant-ui/react'
-import { Thread } from '@/components/assistant-ui/elements/thread.aui'
 import { TheoremPartRenderers } from '@/components/chat/theorem-parts'
-import { ComposerFloatHost } from '@/components/shell/composer-float'
+import { ArtifactWorkspace } from './artifact-workspace'
 import { PendulumScene } from './fixtures/reference-pendulum'
 import { startPendulum } from './fixtures/reference/pendulum-scene'
 
@@ -40,16 +40,7 @@ export function ReferencePendulumStory() {
   return (
     <AssistantRuntimeProvider runtime={runtime}>
       <TheoremPartRenderers />
-      <div
-        data-workspace-area=""
-        className="relative flex h-dvh min-h-0 flex-col bg-canvas text-ink"
-      >
-        <div className="absolute inset-0 z-1">
-          <PendulumScene scene={scene} />
-        </div>
-        <Thread concealed autoFocus={false} />
-        <ComposerFloatHost />
-      </div>
+      <ArtifactWorkspace scene={<PendulumScene scene={scene} />} />
     </AssistantRuntimeProvider>
   )
 }

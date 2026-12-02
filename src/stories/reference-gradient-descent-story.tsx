@@ -1,18 +1,18 @@
-// SOURCING: the real conversation's Thread and the real composer float (WP1's
-// `composer-float.tsx`) over the reference construction. The scene is the whole
-// workspace column, `Thread` is told the workspace covers it (so the transcript
-// stays mounted and out of the way and the composer — the same element — floats
-// over the scene's foot), and nothing else is drawn: no card, no panel, no
-// second shell.
+// SOURCING: the real conversation's Thread and the real composer float (through
+// `artifact-workspace.tsx`, which also puts the workspace's glass on the
+// composer) over the reference construction. The scene is the whole workspace
+// column, `Thread` is told the workspace covers it (so the transcript stays
+// mounted and out of the way and the composer — the same element — floats over
+// the scene's foot), and nothing else is drawn: no card, no panel, no second
+// shell.
 import { useMemo } from 'react'
 import {
   AssistantRuntimeProvider,
   useExternalStoreRuntime,
 } from '@assistant-ui/react'
 import type { ThreadMessageLike } from '@assistant-ui/react'
-import { Thread } from '@/components/assistant-ui/elements/thread.aui'
 import { TheoremPartRenderers } from '@/components/chat/theorem-parts'
-import { ComposerFloatHost } from '@/components/shell/composer-float'
+import { ArtifactWorkspace } from './artifact-workspace'
 import { GradientDescentScene } from './fixtures/reference-gradient-descent'
 import { startDescent } from './fixtures/reference/descent-scene'
 
@@ -42,18 +42,7 @@ export function ReferenceGradientDescentStory() {
   return (
     <AssistantRuntimeProvider runtime={runtime}>
       <TheoremPartRenderers />
-      <div
-        data-workspace-area=""
-        className="relative flex h-dvh min-h-0 flex-col bg-canvas text-ink"
-      >
-        {/* The scene is the column, edge to edge, above the conversation it
-            took the workspace from (z-1, under the composer float's z-31). */}
-        <div className="absolute inset-0 z-1">
-          <GradientDescentScene scene={scene} />
-        </div>
-        <Thread concealed autoFocus={false} />
-        <ComposerFloatHost />
-      </div>
+      <ArtifactWorkspace scene={<GradientDescentScene scene={scene} />} />
     </AssistantRuntimeProvider>
   )
 }
