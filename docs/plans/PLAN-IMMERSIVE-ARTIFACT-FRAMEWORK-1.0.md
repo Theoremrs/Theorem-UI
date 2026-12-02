@@ -462,3 +462,44 @@ safe-area insets on a notched device.
    26 fail / 6021 pass against a 26 fail / 6016 pass baseline at HEAD (the same 26,
    unrelated files: conversation, asks, sandbox display, responses-section, cpu-gpu,
    wire drift, crm, document-app).
+
+20. WP-ADAPTERINTEGRATION (this delivery). Six ACs, each with its own receipts.
+   (a) AC-12: `adapters/phaser-execution.ts` — a Phaser GAME as an execution
+   adapter: the engine's own TimeStep is the run's clock (one round per declared
+   period of accumulated engine time), one driver at a time (a playing run
+   refuses `advance`, a paused one is stepped by count), readings by durable
+   identity, a seeded source whose whole state is in the checkpoint, and a
+   teardown that takes its listener with the game. The toy is
+   `stories/fixtures/reference/trust-rule.ts`: participants with a strategy, a
+   chain of trust links (each paid by the one before it), a seeded return rate,
+   and the two NEW graph acts `construction.connect`/`disconnect` — because a
+   scene that cannot take a wire away cannot be re-arranged. `reference-trust-rule`
+   is the page: pick a participant, read what it handed out and got back, change
+   its rule or re-pay it from a hand you point at, and the next rounds differ
+   because of that change; an agent makes the same act at its own entry. 16
+   game-runtime tests, 11 toy tests, 5 connect/disconnect tests; real Chrome 19/19
+   (`immersive-trust-phaser.mjs`, `immersive-trust-phaser.png`).
+   (b) AC-06: `health`/`rebuild` on `RendererAdapter` — a context the page lost is
+   the SURFACE's, so a renderer builds it again from the model in the same host, or
+   answers with the reason it could not. Measured: 100 three renderers, 100 Phaser
+   renderers and 20 live game runtimes created/taken down, page back to baseline
+   (no canvas, no body child, no outstanding frame, no interval, no worker, no tick
+   after teardown). In Chrome a REAL `WEBGL_lose_context` loss is rebuilt.
+   (c) AC-04: instantiate-twice independence, an assembly instantiated twice with
+   its own copy, adopters of a shared definition named by `dependents`/`impact`,
+   and `package/read.ts` refusing `dependency-missing` — the named "no silent drop"
+   gap.
+   (d) AC-13: `package/geometry.ts`, a glTF 2.0 document checked against glTF's own
+   key vocabulary beside the package, plus an inventory read off the package's
+   bytes; the "rebuild one renderer without a run" half is (b).
+   (e) AC-08: `activation.ts` — preserved at an unchanged basis, explicit fork once
+   the model moved, `stale-callback` for a retired runtime's held callback, and a
+   boundary input counted once.
+   (f) AC-14: `notebooks/journey.test.ts`, the full life through BOTH adapters.
+   FINDINGS for other owners: the frame loads the app bridge and the notebook
+   runtime as two bundles, so an agent's `app.control` cannot reach a mounted
+   notebook's control (two registries, `sandbox/views.ts` + `sandbox/app-bridge.ts`);
+   `sdk/index.ts` and `app-library-sources.ts` still need `phaser-execution`,
+   `trust-rule`'s acts and `activation` registered/served if an App is to reach
+   them; the package's runs record carries the seed only as a digest, so a
+   reopened package cannot replay a seeded run from its own bytes.

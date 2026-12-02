@@ -18,7 +18,7 @@ is handed a `ModelView` and nothing else.
 | Interface                    | It owns                                                                                                                                                                            | It may not                                                                                                                                                                                                        |
 | ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `ExecutionAdapter` (TR-10)   | a running simulation — a Rapier world — its clock, the observations it samples into its run, the inputs applied inside that run in order, and a checkpoint of its own engine bytes | keep object state anywhere but the model. `commit` is `Construction.dispatch`, with the model passed in for that one call, so the adapter holds no way to write                                                   |
-| `RendererAdapter` (TR-11/13) | a surface, a scene, a camera, and the anchors it projects through them                                                                                                             | set a state. It is given `ModelView` — `revision`, `objects`, `object`, `state`, `definition`, `subscribe` — which is `Construction`'s own read side, so there is no setter to call, by convention or by accident |
+| `RendererAdapter` (TR-11/13) | a surface, a scene, a camera, and the anchors it projects through them                                                                                                             | set a state. It is given `ModelView` — `revision`, `objects`, `object`, `state`, `definition`, `subscribe` — which is `Construction`'s own read side, so there is no setter to call, by convention or by accident. `rebuild` builds the SURFACE again from that view after the page lost its context; it never touches a state |
 
 ### What each one projects over (DR-01/02)
 
@@ -122,6 +122,65 @@ nothing, so `checkpoint`/`restore` are absent from its capabilities AND its
 `EngineRef` names no checkpoint codec. `RENDER_LIMITS.staticExport`: a picture
 carries no camera, no anchors and no picking — a reopened artifact draws again
 from the model.
+
+## `phaser-execution.ts` — a game runtime as an execution adapter (TR-12)
+
+`await phaserExecution({ model, run, bindings, rules, seed, periodMs, renderer,
+  paused, onSample, phaser })`.
+
+- **One clock, one driver at a time.** The rules run on Phaser's own
+  `TimeStep`: the scene listens to the engine's `UPDATE` event, accumulates the
+  time the engine reports, and plays one round per `periodMs` (250 ms by
+  default). While the engine plays, `advance` refuses (`engine-running`, naming
+  `pause`); while the run is paused, `advance(count)` calls
+  `game.loop.step()` itself with the clock moved on by exactly one round. There
+  is no second timer anywhere, and a round is never applied by both.
+- **The rules are the caller's.** `GameRules.tick` is a pure function of the
+  model, the engine's readings, the inputs applied since the last round and the
+  run's seeded source; a binding says how one definition's state opens, reads
+  back and is written. The adapter knows a round from a tick and nothing about
+  what a participant, a strategy or a trust amount is — which is why the toy in
+  `stories/fixtures/reference/trust-rule.ts` needs no engine library, and the
+  engine library stays in the adapter (`phaser-game.ts`).
+- **Identity, not index.** Readings are kept by durable object id; an object the
+  model gained opens its reading from its own state at the next round, and one
+  the model lost leaves the round. A checkpoint that names a different set of
+  objects is refused (`checkpoint-incompatible`).
+- **Checkpoints are the engine's own state**: the seed, the seeded source's
+  whole state, the round, and one reading per identity, as JSON whose digest is
+  the blob. `capture` reconstructs that state from the bytes and compares the
+  ENGINE digest — never the composed sample, whose model-read half a commit may
+  have moved since the moment the checkpoint names. `restore` puts the bytes back
+  and answers the moment the checkpoint names, re-sampled.
+- **The run records its seed** (`run.inputs.seed`, the digest of it) and its
+  cadence (the axis), and claims `deterministic`: two runs from one seed over one
+  set of rules draw the same numbers in the same order. That is what
+  `reference-trust-rule`'s *Compare seeds* button shows, round for round.
+- **Teardown stops everything it started.** `dispose` destroys the game (the
+  surface's listener goes with it), and a stopped runtime refuses to step, take
+  input, capture, restore or resume — `disposed`, by name.
+
+## Losing the surface, and coming back from it (TR-06)
+
+Both renderers report `health` (`live` | `lost`) and answer `rebuild(view)`.
+A `webglcontextlost` on the canvas is what a lost context looks like to a page;
+what is lost is the SURFACE, so `rebuild` disposes it, makes a new one from the
+factory it was given (three's WebGL renderer, Phaser's game), mounts it in the
+same host, resizes it to the size it had, and draws the model it is handed. It
+answers `{ status: 'live', rebuilt: true | false }` or, when no surface can be
+made, `{ status: 'failed', reason }` — a page shows that instead of a silent
+restart. A live renderer answers `rebuilt: false`; a disposed one answers
+`disposed`.
+
+What the measurement half holds (`adapters/lifecycle.test.ts`): a hundred three
+renderers, a hundred Phaser renderers and twenty live game runtimes are created,
+mounted, drawn, played and taken down, and the page is left as it was — no canvas
+in the host, no child in the body, no animation frame still wanted, no interval,
+no worker; and nothing ticks after the last teardown.
+
+**Not established here**: the rAF timer measurement counts frames *this layer*
+and the engine ask for through `requestAnimationFrame`; a game's own internal
+timers are its own, and are covered only by "nothing ticked after dispose".
 
 ## `phaser.ts` — the same interface on a second engine
 
