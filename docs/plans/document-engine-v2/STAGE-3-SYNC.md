@@ -101,8 +101,11 @@ revert a rebase as a keystroke.
 
 ## §8 Owner decisions (do NOT decide in implementation)
 
-- **D1** X1 `DocumentUpdates` additive `revision` field vs extra get per push.
-  Recommend (c) additive field. Near-term (affects protocol).
+- **D1 — DECIDED (c), owner approved:** add an additive `revision{position,
+  contentDigest}` field to `DocumentUpdates` (reuse wire `DocumentRevision`), so one
+  pull returns both the next VV cursor and the revision pair `transact` needs.
+  Backward-compatible; the key-set test updates additively (not weakened). Folded
+  into X2b (same files + one alpha.17 SDK tarball). Unblocks S2's pull→push cycle.
 - **D2** SDK re-vendor alpha.17 with `documents.updates` — RESOLVED via X2b (it
   bumps + re-vendors the same tarball, which now includes X1's updates + X2b's
   blocks). Vendored alpha.16 has no updates method; Stage 3 transport gates on it.
