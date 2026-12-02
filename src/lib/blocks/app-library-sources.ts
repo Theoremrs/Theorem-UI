@@ -2,6 +2,7 @@
 // source text, for the App build (export.ts) to bundle into an App that
 // imports it. A library's modules import each other as `./name`, with or
 // without the extension; `index` is its entry.
+import { APP_LIBRARIES } from './app-libraries'
 import annotateCss from './annotate/annotate.css?raw'
 import annotateAnchors from './annotate/anchors.ts?raw'
 import annotateAnnotation from './annotate/annotation.tsx?raw'
@@ -22,19 +23,25 @@ import runtimeOperations from './artifact-runtime/operations.ts?raw'
 import runtimeSession from './artifact-runtime/session.ts?raw'
 import runtimeTypes from './artifact-runtime/types.ts?raw'
 import runtimeValues from './artifact-runtime/values.ts?raw'
+import sdkContract from './sdk/adapters/contract.ts?raw'
 import sdkCodec from './sdk/codec.ts?raw'
 import sdkComposition from './sdk/composition.ts?raw'
 import sdkConstruction from './sdk/construction.ts?raw'
 import sdkConstructionOps from './sdk/construction-ops.ts?raw'
+import sdkCoupled from './sdk/coupled.ts?raw'
 import sdkDurable from './sdk/durable.ts?raw'
 import sdkGesture from './sdk/gesture.ts?raw'
 import sdkIndex from './sdk/index.ts?raw'
 import sdkInput from './sdk/input.ts?raw'
+import sdkInteraction from './sdk/interaction.ts?raw'
 import sdkMass from './sdk/mass.ts?raw'
 import sdkOperations from './sdk/operations.ts?raw'
 import sdkPort from './sdk/port.ts?raw'
+import sdkPorts from './sdk/ports.ts?raw'
 import sdkPrepared from './sdk/prepared.ts?raw'
 import sdkRefusal from './sdk/refusal.ts?raw'
+import sdkRun from './sdk/run.ts?raw'
+import sdkScience from './sdk/science.ts?raw'
 import sdkSemantics from './sdk/semantics.ts?raw'
 import sdkTypes from './sdk/types.ts?raw'
 import spatialArrange from './spatial/arrange.ts?raw'
@@ -64,7 +71,7 @@ import uiStage from './ui/stage.tsx?raw'
 import uiThemeCss from './ui/theme.css?raw'
 import uiTheme from './ui/theme.tsx?raw'
 
-/** Each library's modules by file name. */
+/** Each library's modules by file name, with a subdirectory a path (`adapters/contract.ts`). */
 export const librarySources: Record<string, Record<string, string>> = {
   '@theorem/annotate': {
     'annotate.css': annotateCss,
@@ -91,19 +98,27 @@ export const librarySources: Record<string, Record<string, string>> = {
     'values.ts': runtimeValues,
   },
   '@theorem/sdk': {
+    // The adapter CONTRACT only: the engines its implementations need
+    // (`rapier.ts`, `three.ts`, `phaser.ts`) are not served.
+    'adapters/contract.ts': sdkContract,
     'codec.ts': sdkCodec,
     'composition.ts': sdkComposition,
     'construction-ops.ts': sdkConstructionOps,
     'construction.ts': sdkConstruction,
+    'coupled.ts': sdkCoupled,
     'durable.ts': sdkDurable,
     'gesture.ts': sdkGesture,
     'index.ts': sdkIndex,
     'input.ts': sdkInput,
+    'interaction.ts': sdkInteraction,
     'mass.ts': sdkMass,
     'operations.ts': sdkOperations,
     'port.ts': sdkPort,
+    'ports.ts': sdkPorts,
     'prepared.ts': sdkPrepared,
     'refusal.ts': sdkRefusal,
+    'run.ts': sdkRun,
+    'science.ts': sdkScience,
     'semantics.ts': sdkSemantics,
     'types.ts': sdkTypes,
   },
@@ -139,7 +154,12 @@ export const librarySources: Record<string, Record<string, string>> = {
   },
 }
 
-/** A library module by the path an import names, with its extension found. */
+/**
+ * A library module by the path an import names, with its extension found. The
+ * name is the module's own path inside the library, so a library may keep its
+ * modules in subdirectories (`adapters/contract`) and its modules may import
+ * them the way the files on disk do.
+ */
 export function libraryModule(
   library: string,
   name: string,
@@ -148,5 +168,23 @@ export function libraryModule(
   if (!modules) return undefined
   for (const file of [name, `${name}.ts`, `${name}.tsx`])
     if (Object.hasOwn(modules, file)) return { file, source: modules[file]! }
+  return undefined
+}
+
+/**
+ * A served module by the path a build names it with
+ * (`@theorem/sdk/adapters/contract`), which is the library and the module path
+ * inside it. Every place that reads a library module by path goes through this
+ * one split, so a module in a subdirectory is found the same way wherever it is
+ * resolved, loaded or digested.
+ */
+export function libraryModuleAt(
+  path: string,
+): { library: string; file: string; source: string } | undefined {
+  for (const library of Object.keys(APP_LIBRARIES)) {
+    if (!path.startsWith(`${library}/`)) continue
+    const module = libraryModule(library, path.slice(library.length + 1))
+    return module && { library, ...module }
+  }
   return undefined
 }

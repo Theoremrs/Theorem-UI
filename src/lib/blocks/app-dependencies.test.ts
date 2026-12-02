@@ -15,6 +15,28 @@ import { bundleAppSources } from './export'
 
 const library = checkLibraryFromDisk()
 
+/**
+ * The module a library file's `./` or `../` import names, as the served map
+ * keys it: the path joined from where it was written, with its extension.
+ */
+function resolves(
+  files: Record<string, string>,
+  file: string,
+  specifier: string,
+): boolean {
+  const name = (/'([^']+)'/.exec(specifier)?.[1] ?? '').replace(/\?raw$/, '')
+  const parts = file.split('/').slice(0, -1)
+  for (const part of name.split('/')) {
+    if (part === '.' || part === '') continue
+    if (part === '..') {
+      if (!parts.length) return false
+      parts.pop()
+    } else parts.push(part)
+  }
+  const base = parts.join('/')
+  return [base, `${base}.ts`, `${base}.tsx`].some((candidate) => candidate in files)
+}
+
 function modules(entries: Record<string, { source: string; types?: string; url?: string }>) {
   const requested: Array<string> = []
   const request: AppDependencyFetch = async (input) => {
@@ -544,14 +566,15 @@ createRoot(document.body).render(<AnnotationLayer anchors={anchors}><Annotation 
   }, 120_000)
 
   test('registers every module a library\'s own files import', () => {
+    // A library's modules import each other by path, as the file on disk does:
+    // `./move` beside it, `../refusal` up from a subdirectory. A module the map
+    // does not carry is a module an App's build cannot resolve.
     const missing: Array<string> = []
-    for (const [library, files] of Object.entries(librarySources))
+    for (const [pkg, files] of Object.entries(librarySources))
       for (const [file, source] of Object.entries(files))
-        for (const [, name] of source.matchAll(/(?:from|import)\s+'\.\/([^']+)'/g)) {
-          const stem = name!.replace(/\?raw$/, '')
-          const found = [stem, `${stem}.ts`, `${stem}.tsx`].some((candidate) => candidate in files)
-          if (!found) missing.push(`${library}/${file} imports ./${name}`)
-        }
+        for (const [specifier] of source.matchAll(/(?:from|import)\s+'\.\.?\/[^']+'/g))
+          if (!resolves(files, file, specifier))
+            missing.push(`${pkg}/${file} imports ${specifier}`)
     expect(missing).toEqual([])
   })
 

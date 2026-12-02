@@ -22,6 +22,9 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import ts from 'typescript'
 
+/** Where declarations are emitted from, so their names are their paths. */
+const OUT = '/'
+
 const ROOT = path.resolve(import.meta.dirname, '..')
 const SANDBOX = path.join(ROOT, 'src/lib/blocks/sandbox')
 const BLOCKS = path.join(ROOT, 'src/lib/blocks')
@@ -47,7 +50,12 @@ declare global {
 export {}
 `
 
-/** The declarations TypeScript emits for `entry` and the files it imports, by file name. */
+/**
+ * The declarations TypeScript emits for `entry` and the files it imports, by
+ * their path in the package: `index.d.ts` for the entry, and
+ * `adapters/contract.d.ts` for a module kept in a subdirectory, because a
+ * module's declarations name each other by the path the source does.
+ */
 function declarations(entry: string, paths: Record<string, Array<string>> = {}): Record<string, string> {
   const files: Record<string, string> = {}
   const program = ts.createProgram([entry, ...UNTYPED], {
@@ -65,10 +73,10 @@ function declarations(entry: string, paths: Record<string, Array<string>> = {}):
     declaration: true,
     emitDeclarationOnly: true,
     rootDir: path.dirname(entry),
-    outDir: '/',
+    outDir: OUT,
   })
   const result = program.emit(undefined, (file, text) => {
-    files[path.basename(file)] = text
+    files[path.relative(OUT, file)] = text
   })
   const failures = ts
     .getPreEmitDiagnostics(program)
@@ -82,7 +90,7 @@ function declarations(entry: string, paths: Record<string, Array<string>> = {}):
         )
         .join('\n'),
     )
-  const name = path.basename(entry).replace(/\.tsx?$/, '.d.ts')
+  const name = path.relative(path.dirname(entry), entry).replace(/\.tsx?$/, '.d.ts')
   if (!files[name])
     throw new Error(`TypeScript wrote no declarations for ${path.basename(entry)}`)
   return files
@@ -121,7 +129,10 @@ export function libraryDeclarations(): Record<string, Record<string, string>> {
   const write = (name: string, files: Record<string, string>) => {
     const into = path.join(folder, name.replace('/', '-'))
     mkdirSync(into)
-    for (const [file, text] of Object.entries(files)) writeFileSync(path.join(into, file), text)
+    for (const [file, text] of Object.entries(files)) {
+      mkdirSync(path.dirname(path.join(into, file)), { recursive: true })
+      writeFileSync(path.join(into, file), text)
+    }
     written[name] = [path.join(into, 'index.d.ts')]
     return files
   }
