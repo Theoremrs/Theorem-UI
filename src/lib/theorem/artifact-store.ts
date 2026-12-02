@@ -124,11 +124,26 @@ export function artifactStore(options: ArtifactStoreOptions = {}) {
   const csrf = options.csrf ?? sessionCsrf
 
   async function answer<T>(response: Response): Promise<T> {
-    const body = (await response.json().catch(() => null)) as
-      (T & { code?: string; message?: string; error?: string }) | null
+    // A refusal is read for its own words. The typed records answer JSON; a
+    // request the router refused before them answers the extractor's plain text
+    // (a body that does not deserialize, say). Reporting only the status would
+    // hide the one sentence that says what the request got wrong.
+    const text = await response.text().catch(() => '')
+    let body: (T & { code?: string; message?: string; error?: string }) | null =
+      null
+    try {
+      body = (JSON.parse(text) ?? null) as (T & {
+        code?: string
+        message?: string
+        error?: string
+      }) | null
+    } catch {
+      body = null
+    }
     if (!response.ok) {
       const code = body?.code ?? body?.error ?? `http_${response.status}`
-      throw new ArtifactRefused(response.status, code, body?.message ?? code)
+      const why = body?.message ?? text.trim()
+      throw new ArtifactRefused(response.status, code, why || code)
     }
     return body as T
   }

@@ -57,43 +57,57 @@ done | xargs kill
 
 Then start it again. Nothing is lost: the store is on disk.
 
-## What works today, and what the backend binary blocks
+## What the backend binary serves now
 
-The binary at `~/.theorem/e2e/bin/rustyred-thg-server` was built **2026-11-17**.
-It is behind this worktree in two ways that matter to the framework, both
-verified from the signed-in shell (`404`):
+`~/.theorem/e2e/bin/rustyred-thg-server` was rebuilt from this fork on
+**2026-12-02** (lean release profile in the pooled slot `slot-2`). Measured from
+the signed-in shell and by `scripts/e2e/immersive-release.mjs`:
 
-| Route                                                         | Needed for                                                                                                                                                      | Answer           |
-| ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
-| `GET/POST /api/apps/v1/artifacts/{runs,blobs,chunks,results}` | durable construction state (AC-16 real-backend save/reopen, durable-ack budget)                                                                                 | 404              |
-| `POST /api/compute/v1/calls` (`discover`, `submit`, …)        | AC-09 discovery from a real turn; the scientific-Python half of AC-10/AC-15                                                                                     | 404              |
-| `GET/PUT /api/artifacts/v1/{capabilities,libraries/*}`        | the capability/library records the current UI reads and writes                                                                                                  | 404              |
-| `POST /api/chat/v1/threads/*/messages` with `capabilities`    | the current UI sends `clientSurface.capabilities`; the old server refuses the field (`422 unknown field capabilities`) and the UI falls back to its legacy send | 422 then retried |
+| Route                                                         | Needed for                                                                                                                         | Answer                                                                                                                                                                                              |
+| ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET/POST /api/apps/v1/artifacts/{runs,blobs,chunks,results}` | durable construction state (AC-16 real-backend save/reopen, durable-ack budget)                                                     | 200 — an 805,725-byte save was acknowledged in 257 ms, read back with its digest matching, and read back again after the stack was killed and restarted over the same store                          |
+| `POST /api/compute/v1/calls` (`discover`, `submit`, …)        | AC-09 discovery from a real turn; the scientific-Python half of AC-10/AC-15                                                        | 200 — 4 targets listed                                                                                                                                                                              |
+| `GET/PUT /api/artifacts/v1/{capabilities,libraries/*}`        | the capability/library records the current UI reads and writes                                                                     | 200 for a tenant that has published them; a fresh tenant's first read is 404 until its publication lands                                                                                            |
+| `POST /api/chat/v1/threads/*/messages` with `capabilities`    | the current UI sends `clientSurface.capabilities`; the old server refused the field (`422 unknown field capabilities`)              | not re-measured in that run                                                                                                                                                                         |
 
 So: **prompting, authoring Apps, full-bleed construction presentation, the
 floating composer, manipulation, asking while the scene stays, close/reopen
-continuity, agent-driven controls, wide/narrow and light/dark all work** (see
-`scripts/e2e/immersive-release.mjs`), while **durable artifact saves and compute
-discovery do not** until the server is rebuilt from this fork.
+continuity, agent-driven controls, wide/narrow and light/dark, the durable save
+and its read-back across a process death, and compute discovery all work** (see
+`scripts/e2e/immersive-release.mjs`, whose run against this binary passes every
+check).
+
+Two defects stood between the rebuilt binary and that save, both fixed in the
+trees this stack comes from:
+
+- The Apps route family re-tested the literal `tenant:read`/`tenant:write` scope
+  names, so every `/api/apps/v1/*` route answered `403 app_operation_forbidden`
+  to a signed-in person while chat, compute and capabilities answered the same
+  token. A person's OAuth token holds `run:*`, which the server's own rule
+  (`theorem_chat::scope_allows`) reads as tenant read and write; the family now
+  defers to that rule and keeps only its own boundaries (public audience,
+  read-only operator, visitor, principal).
+- The reference workload's run was not a whole `RunRef`: no `engine.adapter`,
+  `observation` or `capabilities`, and its observations were recorded in
+  `x-construction` while the run declared `domains: ['event']`, so the store
+  refused them. The host writer also reported only `http_422` for the backend's
+  own refusal; it now reports what the backend said.
 
 ### Rebuilding the server
 
-The fork's `Theorem` worktree has both route families (`theorem_apps_artifacts_api.rs`
-landed 2026-11-23; `compute_rest.rs` on 2026-11-25) plus the effect-category and
-discovery-repair commits.
-
 ```bash
 cd "<Theorem worktree>"
-cargo build --locked --profile release \
-  -p rustyred-thg-server --manifest-path rustyredcore_THG/Cargo.toml
+CARGO_TARGET_DIR="<the pooled slot leased to this checkout>" \
+CARGO_PROFILE_RELEASE_DEBUG=0 CARGO_PROFILE_RELEASE_LTO=off \
+CARGO_PROFILE_RELEASE_STRIP=symbols CARGO_BUILD_JOBS=4 \
+  cargo build --locked --release -p rustyred-thg-server \
+  --manifest-path rustyredcore_THG/Cargo.toml
 cp "$CARGO_TARGET_DIR/release/rustyred-thg-server" ~/.theorem/e2e/bin/rustyred-thg-server
 ```
 
-**This machine has no free Cargo slot**, so the build was not run here:
-`scripts/cargo-slot.sh status` lists all eight slots leased to other live
-checkouts, and the repository forbids a private target directory. Free one slot
-(or lease one) and the two commands above are all that stands between this stack
-and the durable half.
+`scripts/cargo-slot.sh status` names the slot leased to the checkout. The lean
+profile is the one to use while the disk is tight; an incremental build of this
+crate takes about four minutes, a cold one much longer.
 
 ## Driving it
 
