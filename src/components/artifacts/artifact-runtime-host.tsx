@@ -34,6 +34,8 @@ import { createPortal } from 'react-dom'
 import { Icon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { useWorkspaceSurface } from '@/components/shell/workspace-surface'
+import { useAppearance } from '@/lib/appearance'
+import type { Material } from '@/lib/appearance-policy'
 import type { PresentationMode } from '@/lib/blocks/sandbox/protocol'
 import { cn } from '@/lib/utils'
 import type { TheoremArtifact } from './artifact-model'
@@ -53,6 +55,36 @@ import {
 } from './artifact-runtime-revisions'
 import type { RevisionStatus, SourceDraft } from './artifact-runtime-revisions'
 import { SavedReceipts } from './saved-receipts'
+
+/**
+ * What the composer is made of while a construction owns the workspace: glass,
+ * borrowed for as long as the workspace is open and given back afterwards —
+ * the same borrow-and-return over the appearance store that
+ * `glass-compare.tsx` makes by hand.
+ *
+ * A scene under the composer is the reason the composer floats, and the plan's
+ * WP1 measured the composer's own pixels moving with the scene behind it
+ * (`data-material="glass"`, `data-liquid="live"`). What the person's appearance
+ * chose (`calm`'s flat default among them) would otherwise put an opaque card
+ * over the picture, in the one place this shell is meant to show it through.
+ * A story that draws a workspace borrows it from here rather than keeping a
+ * second copy of the rule.
+ */
+export function useWorkspaceComposerMaterial(open: boolean) {
+  const before = useRef<Material | undefined>(undefined)
+  useLayoutEffect(() => {
+    if (!open) return
+    const store = useAppearance.getState()
+    before.current ??= store.appearance.materials.composer
+    store.setOverrides({ materials: { composer: 'glass' } })
+    return () => {
+      useAppearance
+        .getState()
+        .setOverrides({ materials: { composer: before.current } })
+      before.current = undefined
+    }
+  }, [open])
+}
 
 /** What a renderer that runs in the host supplies. */
 export type HostedRenderer = {
@@ -548,6 +580,7 @@ export function ArtifactRuntimeHost() {
   }, [])
   const runtimes = useArtifactRuntimes((s) => s.runtimes)
   const expanded = useArtifactRuntimes((s) => s.expanded)
+  useWorkspaceComposerMaterial(expanded !== undefined)
   const stage = useRef<HTMLDialogElement>(null)
   const layer = useRef<HTMLDivElement>(null)
   const chrome = useRef<HTMLDivElement>(null)

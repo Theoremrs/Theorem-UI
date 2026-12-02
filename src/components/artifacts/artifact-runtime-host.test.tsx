@@ -1,6 +1,7 @@
 import { afterEach, expect, spyOn, test } from 'bun:test'
 import { act, useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
+import { useAppearance } from '@/lib/appearance'
 import {
   buttonNamed,
   cleanup,
@@ -669,7 +670,11 @@ test('a runtime is told the revision its view attached, and follows the newest o
     </Shell>,
   )
   await waitFor(() => ran.get(id)?.partId === 'part-5')
-  expect(iframe.closest('[data-slot="artifact-runtime"]')?.getAttribute('data-runtime-id')).toBe(id)
+  expect(
+    iframe
+      .closest('[data-slot="artifact-runtime"]')
+      ?.getAttribute('data-runtime-id'),
+  ).toBe(id)
   expect(startups).toBe(1)
 })
 
@@ -895,4 +900,33 @@ test('the focused workspace says a draft revision is still arriving (D4, S4)', a
   )
   expect(row.textContent).toContain('Writing')
   expect(row.textContent).toContain('revision 5')
+})
+
+test('a construction under the workspace wears the workspace’s glass, and gives it back (AC-05, D3)', async () => {
+  // What the person chose is what the composer wears everywhere else; a scene
+  // under it is the one place the picture is meant to show through.
+  const store = useAppearance.getState()
+  const chose = store.appearance.materials.composer
+  try {
+    await render(
+      <Shell>
+        <Workspace>
+          <View surface="inline" />
+        </Workspace>
+      </Shell>,
+    )
+    await waitFor(frame)
+    expect(useAppearance.getState().appearance.materials.composer).toBe(chose)
+
+    await openWorkspace()
+    expect(useAppearance.getState().appearance.materials.composer).toBe('glass')
+
+    const runtimeId = Object.values(useArtifactRuntimes.getState().runtimes)[0]!
+      .id
+    await act(() => useArtifactRuntimes.getState().restore(runtimeId))
+    await waitFor(() => !focusedView())
+    expect(useAppearance.getState().appearance.materials.composer).toBe(chose)
+  } finally {
+    useAppearance.getState().setOverrides({ materials: { composer: chose } })
+  }
 })
