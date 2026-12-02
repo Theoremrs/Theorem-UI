@@ -323,14 +323,17 @@ const store = await page.evaluate(async () => {
     const answer = await fetch('/api/apps/v1/artifacts/runs?run_id=probe', {
       credentials: 'same-origin',
     })
-    return answer.status
+    // A store that has the route answers 404 with its own code for a run it does
+    // not hold; a server without the route answers an empty 404.
+    const body = await answer.json().catch(() => null)
+    return { status: answer.status, code: body?.code }
   } catch {
-    return 0
+    return { status: 0 }
   }
 })
 const blocked =
-  store === 404
-    ? 'the running backend has no /api/apps/v1/artifacts routes (it answered 404), so no save can be acknowledged'
+  store.status === 404 && store.code !== 'artifact_run_not_found'
+    ? 'the running backend has no /api/apps/v1/artifacts routes (404), so no save can be acknowledged'
     : undefined
 let durable
 if (blocked) {

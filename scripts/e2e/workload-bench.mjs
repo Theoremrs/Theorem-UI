@@ -289,8 +289,14 @@ function moment(budget: number) {
     trace: [...trace],
     samples: [] as Array<number[]>,
   }
+  // What the store keeps is the chunk around the state, and a blob holds at most
+  // 1 MiB: the state's own budget is what the chunk's frame leaves of it.
+  const frame =
+    '[{"index":"0","state":,"stateDigest":"sha256:' +
+    '0'.repeat(64) +
+    '","time":"0"}]'
   const perSample = canonical({ samples: [asked(0)] }).length - 14
-  const room = budget - canonical(scene).length - 32
+  const room = budget - canonical(scene).length - frame.length
   const wanted = Math.max(0, Math.min(4000, Math.floor(room / perSample)))
   for (let index = 0; index < wanted; index++) scene.samples.push([...asked(index)])
   return scene
@@ -317,11 +323,23 @@ const bench: Bench = {
     const state = moment(bytes)
     const text = canonical(state)
     const { digest, bytes: length } = await digestOf(text)
+    // A RunRef, whole: the store refuses a run that does not say how its state
+    // and its observations are written. The page draws the scene and the store
+    // only keeps moments of it, so this engine claims no operation of the
+    // store's.
     const run = {
       schema: 'theorem.artifact-runtime/1',
       id: 'workload/' + boot + '/' + saved,
-      engine: { kind: 'theorem.example/workload', version: '1' },
-      domains: ['event'],
+      engine: {
+        kind: 'theorem.example/workload',
+        version: '1',
+        adapter: { schema: 'theorem.adapters/1', version: '1' },
+        observation: { schema: 'theorem.example/workload-state/1', version: '1' },
+        capabilities: [],
+      },
+      // The domain its observations are recorded in, as the SDK's construction
+      // log declares it: a run counts in the domains it names.
+      domains: ['x-construction'],
       reproducibility: 'deterministic',
     }
     const at = performance.now()

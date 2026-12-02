@@ -30,7 +30,8 @@ const DATA = join(
   '.theorem',
   'e2e-release-scripted',
 )
-const PORTS = {
+/** Its own port set, unless the environment names another: a stack per scenario. */
+const DEFAULTS = {
   E2E_UI_PORT: '3133',
   E2E_API_PORT: '8422',
   E2E_IDENTITY_PORT: '8423',
@@ -39,6 +40,12 @@ const PORTS = {
   E2E_SCRIPTED_PORT: '8426',
   E2E_IDE_HOST_PORT: '8427',
 }
+const PORTS = Object.fromEntries(
+  Object.entries(DEFAULTS).map(([name, fallback]) => [
+    name,
+    process.env[name] ?? fallback,
+  ]),
+)
 const UI_URL = `http://localhost:${PORTS.E2E_UI_PORT}`
 const SERVER = join(
   process.env.HOME ?? '/tmp',
@@ -522,19 +529,22 @@ if (REUSE) {
       () => document.documentElement.dataset.benchBoot,
     )
     // Whether the running backend has the store at all. A binary older than
-    // the artifact routes answers 404, and then nothing here can be ack'd.
+    // the artifact routes answers a bare 404 (no artifact code): the routes are
+    // simply not there, and nothing here can be ack'd. A 404 that names
+    // `artifact_run_not_found` is the store answering for a run it does not hold.
     const store = await page.evaluate(async () => {
       try {
         const answer = await fetch('/api/apps/v1/artifacts/runs?run_id=probe', {
           credentials: 'same-origin',
         })
-        return answer.status
+        const body = await answer.json().catch(() => null)
+        return { status: answer.status, code: body?.code }
       } catch {
-        return 0
+        return { status: 0 }
       }
     })
     const runId = `workload/${boot}/1`
-    if (store === 404) {
+    if (store.status === 404 && store.code !== 'artifact_run_not_found') {
       unavailable(
         'a durable save acknowledged by the backend',
         'the running server has no /api/apps/v1/artifacts routes (404): it was built before 2026-11-23 (theorem_apps_artifacts_api.rs). Rebuild rustyred-thg-server from this fork to prove it.',
@@ -576,7 +586,14 @@ if (REUSE) {
       waitUntil: 'domcontentloaded',
       timeout: 120_000,
     })
-    await pause(2_000)
+    // A cold store replays before the shell can draw, so the artifact is read
+    // when it is there, not after a fixed wait: this is the first page load of
+    // a stack that came back over the store the killed one left.
+    await page
+      .locator('[data-slot="artifact-runtime"][data-runtime-id]')
+      .first()
+      .waitFor({ state: 'attached', timeout: 60_000 })
+      .catch(() => undefined)
     const restored = await geometry()
     check(
       'the thread opens again after the kill, on its artifact',
@@ -590,7 +607,10 @@ if (REUSE) {
         'reopening the saved moment',
         'the App\u2019s frame did not mount after the restart',
       )
-    } else if (store === 404) {
+    } else if (
+      store.status === 404 &&
+      store.code !== 'artifact_run_not_found'
+    ) {
       unavailable(
         'after the kill',
         'no moment was acknowledged by this backend, so there is nothing to read back; the thread itself did reopen',
