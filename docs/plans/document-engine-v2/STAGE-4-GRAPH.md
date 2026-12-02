@@ -154,7 +154,7 @@ All A–H resolved by the owner; B/F/H adopted as recommended (engineering trio)
   special-casing** (uniform ownership, validation, edges, rendering). Owner:
   `rustyred-thg-schema` (`notes_classes`). The class system is generic/extensible like the
   block registry: a custom ObjectType is declared and behaves identically to a system one.
-- **D — APPROVED, pulled forward** (reference mark + @ grammar; D unit running).
+- **D — LANDED** (reference mark + @ grammar; Theorem `36fe29d1a1`, UI `c33310e0`).
 - **E — transclusion: BOTH pinned and live**, with a recursion guard at projection keyed on
   `(node, revision)` depth. `source{target, pinnedRevision?}`; pinned resolves through the
   existing readRevision/pinned-history path.
