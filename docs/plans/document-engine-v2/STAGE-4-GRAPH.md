@@ -110,9 +110,12 @@ canonical `BlockId`. **The "BlockData.id ↔ TreeID UNKNOWN" is resolved: same v
 - **C. Class identity roster (TR-O01):** Person exists only as a relation target
   string/display shape, not a declared system type; Organization/Project/Meeting
   have no declaration. Somebody must own the roster.
-- **D. Reference mark declaration (affects Stage 2 B3):** declare the reference
-  mark/field at the registry owner so `mark_runs`/`MarkValue` read a structured
-  target. Pull forward into Stage 2 if B3's `@` grammar needs it, else Stage 4.
+- **D — APPROVED (owner: pull forward):** declare the reference mark at the registry
+  owner so `mark_runs`/`MarkValue` read a structured target and B3's `@` grammar
+  round-trips. Implementation spawned (D unit): schema-light preferred (a declared
+  valued mark carrying the target as a JSON string, reusing the string-valued mark
+  machinery); stop-and-report if a `MarkValue` structured variant (schema change) is
+  required. Wire B2 adapter `referenceKey` + B3 `@` grammar.
 - **E. Transclusion pinning + recursion policy** (spec §8.3): `EmbedRef` has no
   revision pin; no recursion guard exists. Product decision.
 - **F. Whether transclusion asserts a relationship** (§8.2: an ordinary mention
