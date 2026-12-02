@@ -807,18 +807,15 @@ test('6. an operation that needs a live kernel answers for a recording instead o
 // - No real kernel. marimo's cells never run: the recorded outputs are a run as
 //   the wire carries one, and islands' own Pyodide run, its worker and its
 //   shadow-root controls are marimo's, not exercised here.
-// - The agent cannot reach this notebook's `views.param` control today. The
-//   frame loads two bundles — the App bridge (`export.ts`'s `bundleAppBridge`,
-//   which serves `controls.list`/`controls.act` from `sandbox/controls.ts`) and
-//   the notebook runtime (`bundleNotebookRuntime`, whose `views.ts` registers
-//   into its own copy of that module) — so the control a cell names is in a
-//   registry the page's operation never reads. Seen by loading both real bundles
-//   in one window and reading `window.theorem.controls.list()` after a notebook
-//   mounted its parametrised cell: it was empty. That probe is not kept here
-//   (the assertion needs the frame's RPC, not a string); what this file proves is
-//   the person's path, one widget per control per run. The fix belongs to the
-//   owners of `views.ts`/`controls.ts` (one registry across the frame, e.g. the
-//   cell registering through `window.theorem.controls`, as `@theorem/ui` does).
+// - The agent's path to this notebook's `views.param` control is not walked
+//   here: it is `sandbox/frame-controls.test.ts`, which loads both real bundles
+//   the frame carries in one window — the App bridge (`bundleAppBridge`) and the
+//   notebook runtime (`bundleNotebookRuntime`) — mounts a parametrised cell,
+//   reads it from `window.theorem.controls.list()`, drives it with the page's own
+//   `app.control` and sees the cell re-render. It is a file of its own because it
+//   needs the frame's RPC (the bridge connected over a channel) as well as the
+//   notebook, and this journey is the notebook's. What this file proves is the
+//   person's path, one widget per control per run.
 // - Neither notebook form nominates a stage for a marimo cell: `stageOutputOf`
 //   reads `{id, kind: 'js' | 'md', source}` cells (`lifecycle.ts`), which a
 //   marimo `.py` cell is not, so `marimo.ts` mounts every recorded output and

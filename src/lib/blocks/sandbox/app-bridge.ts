@@ -400,7 +400,8 @@ const theorem = {
    * functions its visible element already calls; the agent reads and changes
    * it through them (the client operation `app.control`), and the reply says
    * the value read back. `@theorem/ui`'s controls do this when given a
-   * `control` name.
+   * `control` name, and so does a notebook's `views.param`, which reaches this
+   * registry here rather than carrying one of its own: the page reads only this.
    */
   controls: {
     /** Names a control for the agent until the returned function is called. */

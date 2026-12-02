@@ -2,8 +2,12 @@
 // registered with the functions its visible element already calls, so the
 // agent's `app.control` and a person's pointer go through one owner of the
 // control's behaviour (docs/plans/chromeless-artifacts.md, "One owner").
-// `@theorem/ui`'s controls register themselves when given a `control` name;
-// an App that draws its own registers here directly.
+// `@theorem/ui`'s controls register themselves here when given a `control`
+// name; an App that draws its own registers here directly; and a notebook's
+// `views.param` reaches this module through the frame's bridge
+// (`window.theorem.controls`, app-bridge.ts) rather than importing it, because
+// the notebook runtime is a bundle of its own and a registry imported there
+// would be a second copy the page never reads.
 import type { ControlAct, ControlKind, ControlState } from './protocol'
 
 /** A control as an App registers it: what it is, and the functions that read and change it. */

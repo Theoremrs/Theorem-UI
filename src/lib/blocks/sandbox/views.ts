@@ -7,6 +7,12 @@
 // (`theorem.select`). No library packages "a D3 view whose selection becomes
 // the next turn's context", so the drawing is d3's and the wiring is here.
 //
+// A view's parameter is the agent's too, and it registers through that same
+// bridge (`theorem.controls`) rather than importing the registry: this module
+// is bundled into the notebook runtime, a bundle of its own, and the bridge is
+// what the page reads `app.control` from. A registry imported here would be a
+// second copy the page never hears (sandbox/controls.ts, one owner).
+//
 // The views a reply reaches for most, as one call each from a cell:
 // `views.linked`, `views.graph`, `views.tree`, `views.timeline` and
 // `views.param`. Each returns an element with a `.value` and fires `input`,
@@ -14,7 +20,7 @@
 // its width or the page's theme changes, and stops its work while offscreen.
 import type * as D3 from 'd3'
 import type * as PlotLib from '@observablehq/plot'
-import { registerControl } from './controls'
+import type { ControlSpec } from './controls'
 import { THEME_EVENT, chartTheme, readTheme } from './theme'
 import type { ChartTheme } from './theme'
 
@@ -36,7 +42,12 @@ export interface ViewSelection {
 
 interface Bridge {
   select?: (selection: ViewSelection | null) => unknown
+  /** The frame's one control registry (`sandbox/controls.ts`), when the page has one. */
+  controls?: { register: (spec: ControlSpec) => () => void }
 }
+
+/** The bridge this page runs the views in, if it has one. */
+const bridge = () => (window as { theorem?: Bridge }).theorem
 
 const STYLE = `
 .tv-view{display:flex;flex-direction:column;gap:8px;min-width:0;font:400 12px/18px var(--font-sans,system-ui,sans-serif);color:var(--ink)}
@@ -240,9 +251,8 @@ export function createViews(
 
   /** Tells the page what is selected now, with every view's state and the parameters. */
   const publish = () => {
-    const bridge = (window as { theorem?: Bridge }).theorem
     const named = Object.keys(params).length > 0
-    void bridge?.select?.(
+    void bridge()?.select?.(
       latest || named
         ? {
             label: latest?.label ?? 'Parameters',
@@ -990,6 +1000,10 @@ export function createViews(
    * It is also a control, named `name`, so the agent's `app.control` and the
    * person's pointer reach it through the one setter (contract §7). A cell
    * that runs again replaces the element, and the control goes with it.
+   *
+   * The registration goes through the frame's bridge, which is the page's one
+   * registry; a page with no bridge (a notebook shown outside a Theorem frame)
+   * has no agent to reach it, so nothing is registered.
    */
   function param<T extends HTMLElement & { value: unknown }>(
     input: T,
@@ -1023,11 +1037,12 @@ export function createViews(
       set: (next: unknown) => (input.value = next),
     })
     wrap.append(input, moved)
-    // The agent's path to this input: the setter a person's pointer calls.
-    // Disposed when the wrap leaves the page; the handle is only there after.
+    // The agent's path to this input: the setter a person's pointer calls, in
+    // the frame's one registry. Disposed when the wrap leaves the page; the
+    // handle is only there after.
     const owned: { stop?: () => void } = {}
     whenGone(wrap, () => owned.stop?.())
-    owned.stop = registerControl({
+    owned.stop = bridge()?.controls?.register({
       ...controlOf(input, label),
       read: () => input.value,
       set: (next) => {
