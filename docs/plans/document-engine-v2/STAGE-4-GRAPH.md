@@ -61,6 +61,10 @@ canonical `BlockId`. **The "BlockData.id ↔ TreeID UNKNOWN" is resolved: same v
   placed through the landed binding is silently invisible to the canonical
   projection. **Fix is a registry/doc-session declaration (owner), not a TS
   change.** B3's `@`-mention grammar (TR-B10) depends on this — see §6 decision D.
+  **RESOLVED by D (Theorem `36fe29d1a1`, UI `c33310e0`):** the registry now declares
+  a valued `reference` mark (`InlineToolKind::Reference`, JSON-string target via
+  `MarkValue::Text`), so the canonical read keeps it and B3's `@` grammar places one;
+  the defect description above is the pre-D state.
 - `theorem-doc-session` has no reference concept (only `MarkdownRule::FencedReference`).
 - `OccurrenceRecord.block_id` is the Markdown `^id` anchor (`note_links.rs:134`),
   NOT a TreeID; spans are Markdown-text offsets. Neither coordinate space survives

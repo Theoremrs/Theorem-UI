@@ -504,13 +504,48 @@ filled (ENOSPC); cleaned 150G rebuildable incremental cache to run the server te
 
 ## G4 — Object graph (TR-O01–O09)
 
-_Seam frozen (STAGE-4-GRAPH.md), implementation not started._ The Stage 4 scout
-mapped the owners (note_links occurrence evidence, link edge identity, commonplace
-collections, filing placement, schema classes) and the single-batch commit seam
-(`commit_with_head`). Resolved the Stage 2 identity UNKNOWN (BlockData.id = TreeID).
-Surfaced defects (reference mark invisible to Rust; duplicate IN_COLLECTION
-authority) and eight owner decisions A–H. Implementation gated on those decisions
-+ G2/G3. No TR-O row claimed (read-only scout, not live-executed).
+_Seam frozen (STAGE-4-GRAPH.md); owner ruled A–H; S4-1 (class system) delivered._
+The Stage 4 scout mapped the owners (note_links occurrence evidence, link edge
+identity, commonplace collections, filing placement, schema classes) and the
+single-batch commit seam (`commit_with_head`); resolved the Stage 2 identity
+UNKNOWN (BlockData.id = TreeID); surfaced the reference-mark and duplicate
+`IN_COLLECTION` defects and decisions A–H (all now resolved).
+
+**S4-1 (customizable object class system, TR-O01) — LANDED** (Theorem `3b490b81e1`).
+`rustyred-thg-schema` only (`notes_classes` owns the roster).
+Decision C interpreted faithfully: **"system type" means *preinstalled*, not the
+register's `system: true` flag** — `system: true` is exactly the special-casing C
+forbids (unretirable, validation-exempt, system-only fields), so all 15 starting
+classes (Page, App, Notebook, Collection, Person, Organization, Project, Meeting,
+Task, Query, Image, PDF, Audio, File, Weblink) are ordinary `system: false`
+declarations recognised by their `theorem.notes` extension, never by name or flag.
+Notes-as-objects needed **no stored-data migration**: `document_claim` reads
+`theorem.notes.claim` (`Unclaimed` / `Kinds`) with a backward-compat fallback by
+native kind, so an installed Page keeps holding every unclaimed note; the hardcoded
+`holds_document(native: &str, …)` name match is replaced by data, so a tenant class
+`{"native":"journal"}` holds its own journals exactly as Page holds notes.
+`holds_document` runs the same code for starting and custom classes; `Unclaimed`
+yields to any other non-retired class naming the kind. `install_notes_classes`
+declares absent classes in one batch (cross-references resolve), moves each beside a
+tenant name **by class id** (fixes a latent `Person`/`person` collision), and rewires
+relations that named a moved class. Person/Organization have **one owner** (registry
+declares with the context policy; `life_context` composes; `theorem.crm.built_in`
+provenance adopts a pre-registry install — no second class). Uniformity proof
+`a_tenant_class_is_validated_revised_linked_and_rendered_like_a_starting_one` runs the
+same verbs over `person` (starting) and `vendor` (tenant-declared, provenance removed)
+and compares name-erased outcome logs — equal, and non-vacuous (edges, `Updated`,
+stale `revision_conflict` asserted; ids differ; `system` false). Worker validation:
+schema lib **160/0**, it **6/0**, api **8/0**, server life_context **1/0**;
+orchestrator independently re-ran schema lib **160/0** + it **6/0** (pooled slot-1,
+default incremental) — matches. Two honest limits (owner calls, not blocking): two classes naming one
+document kind both hold those documents (claims not compared for exclusivity —
+consistent with G's many-membership); a Person/Organization adopted from a
+pre-registry CRM install keeps its declaration (no `theorem.notes` mark → default
+icon/tone) until the tenant edits it (a bootstrap declaration-upgrade is the remedy,
+deliberately not executed since it touches every tenant's class on first bootstrap).
+**TR-O01 uniformity proven at unit/in-memory level; the live native-register oracle
+stays open** (no TR-O row claimed from unit tests). S4-2 (edges/occurrences), S4-3
+(transclusion/collection-view), S4-4 (many-cardinality collections) queued behind it.
 
 ## G5 — Product migration (TR-U01–U08, TR-P01–P08)
 
