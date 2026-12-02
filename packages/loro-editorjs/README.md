@@ -120,13 +120,22 @@ review opinion.
 ## Commands
 
 ```sh
-bun install              # package-local lockfile (the repo root is not a workspace)
-bun test                 # 67 component tests (DOM via happy-dom)
+bun test                 # 72 component tests (DOM via happy-dom)
 tsc --noEmit             # strict typecheck of src + tests
 node scripts/check-dependency-boundary.mjs
 node scripts/prepare-example.mjs   # pack + install the independent consumer
 bun run --cwd examples/independent-consumer start
 ```
+
+Run these from this directory with the repository root already installed
+(`bun install` there). `loro-crdt` and `@editorjs/editorjs` are PEERS: the root
+install provides them, and the package has no node_modules of its own. Do not run
+`bun install` in this directory inside the repository — it would install a
+package-local `loro-crdt`, and the WASM CRDT keeps state per module instance, so
+the second copy makes every document operation refuse (the root's tests and this
+package's would each get a different one). A standalone clone of this package is
+the case where a package-local `bun install` is right, and then it installs the
+peers itself.
 
 ## Decisions, seams and limits
 

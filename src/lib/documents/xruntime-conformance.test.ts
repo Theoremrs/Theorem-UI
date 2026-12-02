@@ -1,9 +1,9 @@
 // SOURCING: bun:test over the cross-runtime corpora in
 // docs/plans/document-engine-v2/fixtures — documents written by Rust loro
 // 1.19.1 and by JavaScript loro-crdt 1.19.1, plus the two-process exchange
-// transcript — read back through the app's own canonical reader
-// (lib/documents/canonical-outline, via scripts/xruntime/normalize) and the
-// app's mark configuration (lib/documents/text-style).
+// transcript — read back through the document engine's canonical reader
+// (`@theorem/document-engine`, via scripts/xruntime/normalize) and its registry
+// projection for the mark configuration.
 //
 // Contract: DE2 TR-L03 (and the JS half of TR-L02's cross-runtime leg). Both
 // runtimes must agree on what a document *means* — block identities and order,
@@ -22,7 +22,7 @@ import { describe, expect, test } from 'bun:test'
 import { LoroDoc } from 'loro-crdt/base64'
 import { normalizedState } from '../../../scripts/xruntime/normalize'
 import type { NormalizedState } from '../../../scripts/xruntime/normalize'
-import { canonicalTextStyle } from './text-style'
+import { capturedRegistration, textStyle } from '@theorem/document-engine'
 
 const FIXTURES = new URL(
   '../../../docs/plans/document-engine-v2/fixtures/',
@@ -44,7 +44,7 @@ const sha256 = (value: Uint8Array): string => {
 /** The mark configuration is per document instance, not part of a snapshot. */
 const open = (snapshot: Uint8Array): LoroDoc => {
   const doc = LoroDoc.fromSnapshot(snapshot)
-  doc.configTextStyle(canonicalTextStyle())
+  doc.configTextStyle(textStyle(capturedRegistration()))
   return doc
 }
 

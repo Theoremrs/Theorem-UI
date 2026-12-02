@@ -1,7 +1,8 @@
 // SOURCING: loro-crdt 1.19.1 written through the canonical block schema
-// (lib/documents/text-style's mark configuration, lib/documents/canonical-outline
-// to read back) — the same layout theorem-doc-session writes, authored on the
-// JavaScript side so the Rust runtime can be shown to read it (DE2 TR-L02/TR-L03).
+// (@theorem/document-engine's registry projection for the mark configuration and
+// its canonical outline to read back) — the same layout theorem-doc-session
+// writes, authored on the JavaScript side so the Rust runtime can be shown to
+// read it (DE2 TR-L02/TR-L03).
 //
 //   THEOREM_CAPTURE_XRUNTIME=1 bun scripts/xruntime/capture-js-corpus.ts
 //
@@ -13,9 +14,15 @@ import { mkdir, readdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { LoroDoc } from 'loro-crdt/base64'
 import type { LoroTree, TreeID } from 'loro-crdt/base64'
-import { canonicalOutline } from '../../src/lib/documents/canonical-outline'
-import { canonicalTextStyle } from '../../src/lib/documents/text-style'
+import {
+  canonicalOutline,
+  capturedRegistration,
+  textStyle,
+} from '@theorem/document-engine'
 import { normalizedState } from './normalize'
+
+/** The document's Peritext configuration, from the registry's own projection. */
+const MARKS = textStyle(capturedRegistration())
 
 const CORPUS_DIR = 'docs/plans/document-engine-v2/fixtures/xruntime-1.19.1/js'
 const MANIFEST_SCHEMA = 'theorem-document-engine/xruntime-corpus/v1'
@@ -56,7 +63,7 @@ function at(value: string, characters: number): number {
 function buildBase(): LoroDoc {
   const doc = new LoroDoc()
   doc.setPeerId(PEER)
-  doc.configTextStyle(canonicalTextStyle())
+  doc.configTextStyle({ ...MARKS })
   const tree = doc.getTree('blocks')
   tree.enableFractionalIndex(0)
 
@@ -318,7 +325,7 @@ async function main() {
   const editor = LoroDoc.fromSnapshot(baseSnapshot)
   editor.setPeerId(PEER + 1)
   // The mark configuration is per document instance, not part of the snapshot.
-  editor.configTextStyle(canonicalTextStyle())
+  editor.configTextStyle({ ...MARKS })
   const recorded: Array<{ file: string; state: unknown }> = []
   const entries: Array<{
     file: string

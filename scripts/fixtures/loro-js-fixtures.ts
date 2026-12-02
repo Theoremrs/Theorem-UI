@@ -2,8 +2,8 @@
 // documents — lib/theorem/note-canonical (a note's canonical snapshot),
 // lib/blocks/state's StateReplica and lib/state-document (the workspace state
 // document the local server keeps) — plus the canonical block schema
-// (lib/documents/text-style over theorem-doc-session's layout) for the
-// incremental update sequence, which no UI code writes yet.
+// (@theorem/document-engine: the registry's mark configuration and the canonical
+// outline) for the incremental update sequence, which no UI code writes yet.
 //
 // Captures the documents one pinned loro-crdt writes, so the upgraded runtime can
 // be shown to open them (DE2 TR-L02). The output directory is named after the
@@ -20,8 +20,11 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { LoroDoc } from 'loro-crdt/base64'
 import type { TreeID } from 'loro-crdt/base64'
-import { canonicalOutline } from '../../src/lib/documents/canonical-outline'
-import { canonicalTextStyle } from '../../src/lib/documents/text-style'
+import {
+  canonicalOutline,
+  capturedRegistration,
+  textStyle,
+} from '@theorem/document-engine'
 import { StateReplica } from '../../src/lib/blocks/state'
 import type { StateTransport } from '../../src/lib/blocks/state'
 import {
@@ -81,7 +84,7 @@ const COLLECTIONS: ReadonlyArray<{
 function baseBlocks(): { doc: LoroDoc; root: TreeID; blocks: TreeID[] } {
   const doc = new LoroDoc()
   doc.setPeerId(1)
-  doc.configTextStyle(canonicalTextStyle())
+  doc.configTextStyle(textStyle(capturedRegistration()))
   const tree = doc.getTree('blocks')
   tree.enableFractionalIndex(0)
   const root = tree.createNode()

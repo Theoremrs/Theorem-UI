@@ -1,6 +1,6 @@
 // SOURCING: loro-crdt's read side (a `blocks` LoroTree, one `attrs:{TreeID}`
-// LoroMap and one `text:{TreeID}` LoroText per block) through the app's own
-// canonical reader, lib/documents/canonical-outline.
+// LoroMap and one `text:{TreeID}` LoroText per block) through the document
+// engine's own canonical reader, `@theorem/document-engine`'s `canonicalOutline`.
 //
 // The JavaScript half of the DE2 cross-runtime record (TR-L03): what a document
 // means, in a shape another runtime can produce and compare — block identity and
@@ -13,8 +13,8 @@
 // The Rust side (`tests/support/xruntime.rs` in theorem-doc-session) writes the
 // same schema, and the two are compared against each other in both directions.
 import type { LoroDoc, TreeID } from 'loro-crdt/base64'
-import { canonicalOutline } from '../../src/lib/documents/canonical-outline'
-import type { BlockOutline } from '../../src/lib/documents/canonical-outline'
+import { TRASH_ATTR, canonicalOutline } from '@theorem/document-engine'
+import type { BlockOutline } from '@theorem/document-engine'
 
 /** The schema every runtime's normalized record declares. */
 export const STATE_SCHEMA = 'theorem-document-engine/xruntime-state/v1'
@@ -52,9 +52,6 @@ export type NormalizedState = {
   /** The selected state's causal position, peer id to end counter. */
   frontiers: Record<string, number>
 }
-
-/** The attr a parked block's root carries (`theorem.trash` in theorem-doc-session). */
-const TRASH_ATTR = 'theorem.trash'
 
 /**
  * A UTF-16 index as a Unicode scalar index.

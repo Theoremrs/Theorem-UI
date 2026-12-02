@@ -21,8 +21,11 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { LoroDoc } from 'loro-crdt/base64'
 import type { TreeID } from 'loro-crdt/base64'
-import { canonicalOutline } from './canonical-outline'
-import { canonicalTextStyle } from './text-style'
+import {
+  canonicalOutline,
+  capturedRegistration,
+  textStyle,
+} from '@theorem/document-engine'
 import { StateReplica } from '@/lib/blocks/state'
 import type { StateTransport } from '@/lib/blocks/state'
 import {
@@ -43,7 +46,7 @@ const textOf = (doc: LoroDoc, id: TreeID) => doc.getText(`text:${id}`)
 function markedBase(): LoroDoc {
   const doc = new LoroDoc()
   doc.setPeerId(1)
-  doc.configTextStyle(canonicalTextStyle())
+  doc.configTextStyle(textStyle(capturedRegistration()))
   const tree = doc.getTree('blocks')
   tree.enableFractionalIndex(0)
   for (let index = 0; index < BLOCKS; index += 1) {
@@ -80,7 +83,7 @@ function peerUpdates(base: Uint8Array): Uint8Array[] {
   for (const [seed, peer] of PEERS.entries()) {
     const doc = LoroDoc.fromSnapshot(base)
     doc.setPeerId(peer)
-    doc.configTextStyle(canonicalTextStyle())
+    doc.configTextStyle(textStyle(capturedRegistration()))
     const before = doc.oplogVersion()
     for (const [index, id] of blockIds(doc).entries()) {
       if (index % PEERS.length !== seed) continue
@@ -139,7 +142,7 @@ describe('divergent marks imported one update at a time', () => {
 
     // 1. The mechanism itself, one import per peer.
     const raw = LoroDoc.fromSnapshot(baseSnapshot)
-    raw.configTextStyle(canonicalTextStyle())
+    raw.configTextStyle(textStyle(capturedRegistration()))
     for (const [index, update] of updates.entries()) {
       expect(() => raw.import(update), `raw import ${index}`).not.toThrow()
     }
@@ -182,7 +185,7 @@ describe('divergent marks imported one update at a time', () => {
 
     // 4. Re-export after merge, read back as a canonical document.
     const reexported = LoroDoc.fromSnapshot(snapshot)
-    reexported.configTextStyle(canonicalTextStyle())
+    reexported.configTextStyle(textStyle(capturedRegistration()))
     expect(normalizedState(reexported)).toEqual(rawState)
 
     // Nothing was lost: every block is still there with a typed mention, and
@@ -206,13 +209,13 @@ describe('divergent marks imported one update at a time', () => {
     const base = markedBase()
     const baseSnapshot = base.export({ mode: 'snapshot' })
     const replica = LoroDoc.fromSnapshot(baseSnapshot)
-    replica.configTextStyle(canonicalTextStyle())
+    replica.configTextStyle(textStyle(capturedRegistration()))
 
     const slices: Uint8Array[] = []
     for (const [seed, peer] of PEERS.entries()) {
       const doc = LoroDoc.fromSnapshot(baseSnapshot)
       doc.setPeerId(peer)
-      doc.configTextStyle(canonicalTextStyle())
+      doc.configTextStyle(textStyle(capturedRegistration()))
       for (const [index, id] of blockIds(doc).entries()) {
         if (index % PEERS.length !== seed) continue
         const text = textOf(doc, id)
@@ -265,7 +268,7 @@ describe('divergent marks imported one update at a time', () => {
     // the case Loro 1.18 made stricter, so the path is exercised with them.
     const note = new LoroDoc()
     note.setPeerId(21)
-    note.configTextStyle(canonicalTextStyle())
+    note.configTextStyle(textStyle(capturedRegistration()))
     const tree = note.getTree('blocks')
     const block = tree.createNode().createNode()
     note.getMap(`attrs:${block.id}`).set('kind', 'paragraph')

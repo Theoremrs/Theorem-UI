@@ -1,11 +1,11 @@
 // SOURCING: loro-crdt (LoroDoc, LoroTree, LoroText marks, snapshot/update
 // export and import) — the operations Theorem's canonical document hands between
-// the browser, the server and Rust — and lib/documents/text-style's canonical
-// mark configuration. The workload mirrors the canonical schema in
-// rustyredcore_THG/crates/theorem-doc-session: a "blocks" LoroTree with
-// fractional index (jitter 0), one LoroText "text:{TreeID}" per block, a LoroMap
-// "attrs:{TreeID}" naming its kind, and Peritext marks configured from the block
-// registry's inline tools.
+// the browser, the server and Rust — and @theorem/document-engine's registry
+// projection for the canonical mark configuration. The workload mirrors the
+// canonical schema in rustyredcore_THG/crates/theorem-doc-session: a "blocks"
+// LoroTree with fractional index (jitter 0), one LoroText "text:{TreeID}" per
+// block, a LoroMap "attrs:{TreeID}" naming its kind, and Peritext marks
+// configured from the block registry's inline tools.
 //
 // Run with: bun scripts/perf/loro-bench.ts [--json <path>]
 // The workload is seeded, so two runs on the same loro-crdt version measure the
@@ -13,7 +13,10 @@
 import os from 'node:os'
 import { LoroDoc } from 'loro-crdt/base64'
 import type { LoroText } from 'loro-crdt/base64'
-import { canonicalTextStyle } from '../../src/lib/documents/text-style'
+import { capturedRegistration, textStyle } from '@theorem/document-engine'
+
+/** The document's Peritext configuration, from the registry's own projection. */
+const MARKS = textStyle(capturedRegistration())
 
 /** Block kinds, in the order the registry's roster declares authored blocks. */
 const KINDS = [
@@ -109,7 +112,7 @@ function buildDocument(blocks: number, seed = 1): LoroDoc {
   const rand = mulberry32(seed)
   const doc = new LoroDoc()
   doc.setPeerId(1)
-  doc.configTextStyle(canonicalTextStyle())
+  doc.configTextStyle({ ...MARKS })
   const tree = doc.getTree('blocks')
   tree.enableFractionalIndex(0)
   const root = tree.createNode()
@@ -366,7 +369,7 @@ async function main(): Promise<void> {
     memoryGiB: round(os.totalmem() / 1024 / 1024 / 1024),
     coldStartMs,
     workload: {
-      textStyle: canonicalTextStyle(),
+      textStyle: { ...MARKS },
       kinds: KINDS,
       seed: 1,
       peerId: 1,

@@ -1,17 +1,13 @@
-// SOURCING: loro-crdt (a LoroDoc's "blocks" LoroTree, its per-block LoroText
-// and LoroMap) — the canonical layout theorem-doc-session writes: a "blocks"
-// LoroTree with fractional index, one `text:{TreeID}` LoroText and one
-// `attrs:{TreeID}` LoroMap per block.
+// SOURCING: theorem-doc-session's `blocks_in_order` (lib.rs:460-494),
+// `is_content_block` (lib.rs:483-492) and `is_trash` (lib.rs:301-303), over the
+// canonical layout this package's schema addresses (`./schema.ts`).
 //
-// Reads a canonical document as the blocks it holds — identity, attributes, text
+// Reads a canonical document as the blocks it holds -- identity, attributes, text
 // and mark runs, in document order. This is the shape the DE2 upgrade compares
-// across versions (TR-L02): two revisions that read as the same outline are the
-// same document, whatever bytes they are stored in. Stage 2's binding
-// (packages/document-engine) replaces it with the registry projection.
-import type { LoroDoc, LoroText, TreeID } from 'loro-crdt/base64'
-
-/** The attr a parked block's root carries (theorem-doc-session TRASH_ATTR). */
-const TRASH_ATTR = 'theorem.trash'
+// across versions (TR-L02) and across runtimes (TR-L03): two revisions that read as
+// the same outline are the same document, whatever bytes they are stored in.
+import type { LoroDoc, LoroText, TreeID } from 'loro-crdt'
+import { ATTRS_PREFIX, BLOCKS_TREE, TEXT_PREFIX, TRASH_ATTR } from './schema.ts'
 
 /** One run of text with the marks over it, as Loro's delta reports them. */
 export type MarkRun = {
@@ -21,9 +17,9 @@ export type MarkRun = {
 
 /**
  * Whether two runs carry the same marks. Loro splits a delta wherever its edit
- * history left a boundary, and which boundaries survive differs between
- * versions (1.18.0 started merging runs left equal by an unmark); a mark run is
- * the text one set of marks covers, not the pieces an oplog recorded.
+ * history left a boundary, and which boundaries survive differs between versions
+ * (1.18.0 started merging runs left equal by an unmark); a mark run is the text
+ * one set of marks covers, not the pieces an oplog recorded.
  */
 function sameMarks(
   a: Record<string, unknown> | undefined,
@@ -55,7 +51,7 @@ function markRuns(text: LoroText): MarkRun[] {
   return runs
 }
 
-/** One block, as the canonical layout reads. */
+/** One block, as the canonical layout reads it. */
 export type BlockOutline = {
   /** The durable block identity: its `TreeID`, which is a `SessionBlockId` too. */
   id: string
@@ -66,18 +62,21 @@ export type BlockOutline = {
 
 /**
  * Every content block of a canonical document, in document order: the walk
- * theorem-doc-session's `blocks_in_order` makes — every root and its children,
+ * theorem-doc-session's `blocks_in_order` makes -- every root and its children,
  * skipping a parked block's root with everything under it, and counting a block
  * when it has text or one of the attrs a kind is kept in.
  */
 export function canonicalOutline(doc: LoroDoc): BlockOutline[] {
-  const tree = doc.getTree('blocks')
+  const tree = doc.getTree(BLOCKS_TREE)
   const blocks: BlockOutline[] = []
   const walk = (id: TreeID) => {
-    const attrs = doc.getMap(`attrs:${id}`).toJSON() as Record<string, unknown>
+    const attrs = doc.getMap(`${ATTRS_PREFIX}${id}`).toJSON() as Record<
+      string,
+      unknown
+    >
     // A parked block is out of the document, and so is everything under it.
     if (TRASH_ATTR in attrs) return
-    const text = doc.getText(`text:${id}`)
+    const text = doc.getText(`${TEXT_PREFIX}${id}`)
     const content = text.toString()
     if (
       content.length > 0 ||
@@ -85,12 +84,7 @@ export function canonicalOutline(doc: LoroDoc): BlockOutline[] {
       'type' in attrs ||
       'language' in attrs
     )
-      blocks.push({
-        id,
-        attrs,
-        text: content,
-        delta: markRuns(text),
-      })
+      blocks.push({ id, attrs, text: content, delta: markRuns(text) })
     for (const child of tree.getNodeByID(id)?.children() ?? []) walk(child.id)
   }
   for (const root of tree.roots()) walk(root.id)

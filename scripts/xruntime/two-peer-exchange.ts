@@ -18,7 +18,7 @@ import { execFileSync } from 'node:child_process'
 import path from 'node:path'
 import { LoroDoc } from 'loro-crdt/base64'
 import type { TreeID } from 'loro-crdt/base64'
-import { canonicalTextStyle } from '../../src/lib/documents/text-style'
+import { capturedRegistration, textStyle } from '@theorem/document-engine'
 import { normalizedState } from './normalize'
 
 const FIXTURES = 'docs/plans/document-engine-v2/fixtures/xruntime-1.19.1'
@@ -138,7 +138,7 @@ async function main() {
   // This runtime starts from the same bytes and edits concurrently.
   const doc = LoroDoc.fromSnapshot(new Uint8Array(baseBytes))
   doc.setPeerId(PEER)
-  doc.configTextStyle(canonicalTextStyle())
+  doc.configTextStyle(textStyle(capturedRegistration()))
   const base = doc.oplogVersion()
   jsGestures(doc)
   doc.commit()
@@ -151,7 +151,7 @@ async function main() {
   // This runtime's reading of the Rust update alone must be the Rust peer's own
   // recorded view: an update that loses an operation would show up here.
   const fromRust = LoroDoc.fromSnapshot(new Uint8Array(baseBytes))
-  fromRust.configTextStyle(canonicalTextStyle())
+  fromRust.configTextStyle(textStyle(capturedRegistration()))
   fromRust.import(rustUpdate)
   const rustAsSeenByJs = normalizedState(
     LoroDoc.fromSnapshot(fromRust.export({ mode: 'snapshot' })),

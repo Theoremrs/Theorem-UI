@@ -2,8 +2,8 @@
 // docs/plans/document-engine-v2/fixtures/js-1.16.4 — documents loro-crdt 1.16.4
 // wrote through the app's own writers — read through the app's own readers:
 // lib/theorem/note-canonical, lib/blocks/state's StateReplica and
-// lib/server/desktop/blocks/state-document, and lib/documents/canonical-outline
-// for the canonical block schema.
+// lib/server/desktop/blocks/state-document, and @theorem/document-engine's
+// canonical outline for the canonical block schema.
 //
 // Contract: DE2 TR-L02 (JS side). The upgraded loro-crdt must open documents an
 // earlier version wrote without changing content, block identities, marks or
@@ -11,8 +11,8 @@
 // with a recorded reason.
 import { describe, expect, test } from 'bun:test'
 import { LoroDoc } from 'loro-crdt/base64'
-import { canonicalOutline } from './canonical-outline'
-import type { BlockOutline } from './canonical-outline'
+import { canonicalOutline } from '@theorem/document-engine'
+import type { BlockOutline } from '@theorem/document-engine'
 import {
   isEditableNote,
   noteMarkdown,

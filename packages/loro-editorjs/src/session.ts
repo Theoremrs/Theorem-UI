@@ -1331,8 +1331,22 @@ export class LoroEditorSession {
     text.delete(index, text.length - index)
     const newText = this.adapter.text(this.doc, newNode.id)
     newText.applyDelta([{ retain: newText.length }, ...suffix])
-    this.treeIndex.set(newNode.id, newId)
+    this.treeIndex.set(newNode.id, this.adapterId(newNode.id, newId))
     this.indexNode(newNode, record.parent)
+  }
+
+  /**
+   * The identity a schema gave a node it has just initialized.
+   *
+   * The id the session allocated is the identity only for a schema that stores
+   * one. A schema whose durable identity is the node itself (the canonical
+   * Theorem schema: `SessionBlockId` IS the `TreeID`) does not write the id
+   * anywhere, so the session must ask rather than assume -- otherwise a block
+   * added here is known by a made-up id while the same block after a reopen is
+   * known by its tree id, and the two never meet.
+   */
+  private adapterId(tree: TreeID, allocated: BlockId): BlockId {
+    return this.adapter.durableIdOfTreeId(this.doc, tree) ?? allocated
   }
 
   private applyBlockJoin(op: BlockJoinOp, ctx: OpContext): void {
@@ -1440,7 +1454,7 @@ export class LoroEditorSession {
     if (op.text !== undefined && op.text.length > 0) {
       this.adapter.text(this.doc, node.id).insert(0, op.text)
     }
-    this.treeIndex.set(node.id, id)
+    this.treeIndex.set(node.id, this.adapterId(node.id, id))
     this.indexNode(node, op.parent)
   }
 

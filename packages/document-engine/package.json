@@ -1,0 +1,44 @@
+{
+  "name": "@theorem/document-engine",
+  "version": "0.1.0",
+  "private": false,
+  "type": "module",
+  "license": "Apache-2.0",
+  "description": "Theorem's Document Engine 2.0 adapter: the canonical Loro block schema, the registry projection an editor derives its marks and tools from, the Editor.js projection, and a Documents v2 session that commits incremental update bytes.",
+  "engines": {
+    "node": ">=20"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "import": "./src/index.ts"
+    }
+  },
+  "files": [
+    "src",
+    "fixtures",
+    "README.md"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "test": "bun test",
+    "typecheck": "tsc --noEmit",
+    "check:boundary": "node scripts/check-dependency-boundary.mjs",
+    "capture:registration": "bun scripts/capture-registration.ts"
+  },
+  "dependencies": {},
+  "peerDependencies": {
+    "@theorem/loro-editorjs": "0.1.0",
+    "@theoremharness/sdk": "0.6.0-alpha.17",
+    "loro-crdt": "1.19.1"
+  },
+  "peerDependenciesMeta": {
+    "@theoremharness/sdk": {
+      "optional": false
+    }
+  },
+  "devDependencies": {
+    "prettier": "3.8.1",
+    "typescript": "5.9.3"
+  }
+}

@@ -251,6 +251,7 @@
     "@astryxdesign/core": "0.7.17",
     "@astryxdesign/theme-neutral": "0.7.17",
     "@better-auth/oauth-provider": "1.7.12",
+    "@editorjs/editorjs": "2.31.7",
     "@floating-ui/core": "1.8.0",
     "@happy-dom/global-registrator": "21.0.3",
     "@napi-rs/canvas": "1.0.11",
