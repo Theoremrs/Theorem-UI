@@ -546,3 +546,18 @@ safe-area insets on a notched device.
    `trust-rule`'s acts and `activation` registered/served if an App is to reach
    them; the package's runs record carries the seed only as a digest, so a
    reopened package cannot replay a seeded run from its own bytes.
+9. WP-Pendulum COMPLETE (0361253c + follow-ups). PARENT VERIFIED: regression test "a construction
+   built from outside — an agent's acts — runs by itself" 8/0; immersive-pendulum.mjs 22/22 with real
+   page.mouse (grab/release/measure/compare/rod-edit/attach/ask/controls-reachable). Root cause of the
+   world-never-opened defect: the open-effect key listed only object ids + rod lengths, so
+   construction.connect (changes no id) never re-opened the world for an agent's one-at-a-time acts;
+   key is now the world SHAPE (ids + rod lengths + rod>bob@pivot:length per arm) and the open promise
+   has a .catch writing data-problem. Rod panel + controls are one column (no overlap at any wrap).
+   Invitation label is a pointer-events:none hint, not a button over the bob. Accountable instrument
+   confirmed in source: measured period is a Claim anchored to momentAnchor(measured.at) — "Period,
+   measured at the gate — X s — N passes" — evaluateClaim(periodInstrument.binding(measured),
+   construction); prediction beside it with assumption in the open; comparison "keeps its construction
+   revision and its run". Discrete commands kept reachable (Pause/Reset/Checkpoint/Restore/Rod length/
+   Another pendulum). Screenshots pendulum-{1..7} show objects carrying the experience. Grab check was
+   timing-flaky (swinging bob moved between bobBox and mouse.down); worker applied bounded takeBob retry
+   (receipt's retry, not the experience's). PASS. Remaining from worker: INTERACTION-FEEDBACK.md + ledger.
