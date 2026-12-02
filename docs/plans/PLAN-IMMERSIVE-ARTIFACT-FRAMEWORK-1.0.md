@@ -478,6 +478,19 @@ safe-area insets on a notched device.
    slots leased to live checkouts (parent won't disrupt other lanes). USER DECISIONS: free a
    Cargo slot (which lease idle); native-vs-App hosting for constructions. Ledger AC-24 🟡.
    WP-Pendulum building pendulum observations/instrument + ask-about-numbers story.
+24. WP-GlassInput COMPLETE (4 commits ..1eb7ca3c): real glass root cause (stories never set
+   material → calm flat) fixed via artifact-workspace.tsx; pointer obstruction root cause (dock
+   lands at foot UNDER composer z-31 when its corner taken by a note) fixed via ComposerFloatHost
+   registering card box in keepClear + re-announce on change; journey ordinary input (0 dispatch,
+   4 page.mouse, elementFromPoint hit-test); references measure glass transmission from page pixels
+   (descent contours 0.946 tracked/0.54 arriving; trust grid 0.96; pendulum blank floor honestly).
+   Dedupes onto WP-RealShell useWorkspaceComposerMaterial. PARENT VERIFIED: composer-float.test 6/0,
+   journey 0 dispatchEvent/4 page.mouse/1 hit-test, keepClear present, descent composer crop shows
+   scene THROUGH frosted glass. Worker receipts journey 12/12 + references 18/18 (quiet snapshot).
+   PASS. COLLISION DECIDED: WP-Pendulum removing big Dock → take option (b) re-base journey on new
+   object-centered vocabulary; BUT keep discrete commands (play/pause/reset/checkpoint) reachable
+   (user: discrete commands should remain). Messaged both workers. Pendulum arc can't reach composer
+   band at 1280x900 → blank honestly (descent proves transmission).
 8. WP1 COMPLETE (4 commits 7fde07b3..3ec5f4a7). (a) WP8's carried design committed as
    the base: one composer element re-parented between the footer slot and a fixed host
    above the z-30 stage, scene `inset-0`. (b) Geometry re-measured once a frame
