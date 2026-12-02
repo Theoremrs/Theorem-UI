@@ -1,10 +1,12 @@
 // SOURCING: bun:test over composer-float.tsx — the composer's element moving
 // between its slot in the conversation and the fixed layer above the runtime
-// stage, the box the host reproduces from the track, and the store the slot
-// reads the layer from.
+// stage, the box the host reproduces from the track, the store the slot reads the
+// layer from, and the frame's overlay list that keeps what floats over the same
+// picture clear of it.
 import { afterEach, expect, spyOn, test } from 'bun:test'
 import { cleanup, render, waitFor } from '../../../test/blocks/render'
 import { observeSizes } from '../../../test/layout'
+import { keepClearRegions, onKeepClearChange } from '@/lib/blocks/ui/obstacles'
 import {
   ComposerFloatHost,
   followComposerBox,
@@ -270,22 +272,76 @@ test('the editor is the same element after the move: draft, caret and focus (TR-
   }
 })
 
-test('the scene keeps its presses: only the composer’s own box takes them (AC-05)', async () => {
+test('the scene keeps its presses: the layer takes none, the composer’s box does (AC-05)', async () => {
   const seen: Array<ComposerFloat | null> = []
   function Probe() {
     seen.push(useComposerFloat())
     return null
   }
-  await render(
+  const { container } = await render(
     <>
       <Probe />
       <Shell />
     </>,
   )
   const float = await waitFor(() => seen.at(-1))
-  // The layer stands over the whole column so the composer keeps the thread's
-  // box, and nothing of it but the composer's own track takes a press: a
-  // person pressing the scene beside the composer presses the scene.
-  expect(float.host.className).toContain('pointer-events-none')
-  expect(float.track.className).toContain('pointer-events-auto')
+  const slot = container.querySelector<HTMLElement>('[data-slot]')!
+  const space = container.querySelector<HTMLElement>('[data-placeholder]')!
+  const layer = composerLayer()
+  const card = document.createElement('div')
+  card.setAttribute('data-appearance-part', 'composer')
+  layer.append(card)
+  slot.append(layer)
+  const rect = sized()
+  try {
+    // The layer spans the column — it has to, so the composer's own sizing
+    // rules compute the box they compute in the thread — and nothing of it but
+    // the composer's own track takes a press: a person pressing the scene
+    // beside the composer presses the scene.
+    expect(float.host.className).toContain('pointer-events-none')
+    expect(float.track.className).toContain('pointer-events-auto')
+    placeComposer({ floating: true, layer, slot, space, float })
+    expect(float.host.style.left).toBe('100px')
+    expect(float.host.style.width).toBe('800px')
+    expect(float.host.style.bottom).toBe('80px')
+    // And the layer is only as tall as what it carries: no height is written on
+    // it, so the box that floats over the workspace is the composer's own.
+    expect(float.host.style.height).toBe('')
+    // The pressable box is the composer's: the card stands in the track, and the
+    // track is the one element of the layer that takes a press.
+    expect(float.track.contains(card)).toBe(true)
+    expect(float.host.contains(float.track)).toBe(true)
+  } finally {
+    rect.mockRestore()
+  }
+})
+
+test('the float is an overlay of the frame, so what floats beside it keeps clear (AC-05)', async () => {
+  const boxes = new Map<string, DOMRect>([
+    ['area', new DOMRect(0, 0, 1000, 700)],
+    ['track', new DOMRect(100, 0, 800, 700)],
+    ['footer', new DOMRect(100, 560, 800, 140)],
+    ['composer', new DOMRect(120, 572, 760, 116)],
+  ])
+  const sizes = observeSizes()
+  const heard: Array<number> = []
+  const stop = onKeepClearChange(() => heard.push(heard.length))
+  const { float, restore } = await shellWithComposer(boxes)
+  try {
+    // The dock that floats over the same picture reads this list: it is what
+    // keeps a control out from under the composer instead of under it, where the
+    // press would be the composer's.
+    expect(keepClearRegions()).toContain(float.track)
+    const told = heard.length
+    sizes.fire(float.track)
+    // Its box changed — it floated, or it grew a line — so the frame is told
+    // where it is again, not only once at mount.
+    expect(heard.length).toBeGreaterThan(told)
+  } finally {
+    stop()
+    sizes.stop()
+    restore()
+    cleanup()
+  }
+  expect(keepClearRegions()).not.toContain(float.track)
 })

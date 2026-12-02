@@ -16,7 +16,8 @@
 // reproduces the conversation track's box — its width, its container and its
 // appearance variables — so the composer keeps the size and inset it has in the
 // thread, and the glass's backdrop-filter sees the scene behind it.
-import { useCallback, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react'
+import { keepClear } from '@/lib/blocks/ui/obstacles'
 
 /** The fixed layer's two elements: the box's parent and the composer's box. */
 export type ComposerFloat = {
@@ -218,13 +219,47 @@ export function useComposerFloat(): ComposerFloat | null {
  * The layer a focused scene lets the real composer stand in: above the artifact
  * stage, at the workspace's foot, as wide as the conversation's track so the
  * composer's own sizing rules compute the box they do in the thread.
+ *
+ * The layer itself takes no press — it is a column-wide box, and a scene press
+ * anywhere in it but the composer's own card is the scene's. The card's box is
+ * the one interactive part, and it is registered as the overlay it is: whatever
+ * else floats over the same picture (the app's dock, a note) keeps clear of it,
+ * the way the dock and the notes keep clear of each other. Without that, a dock
+ * that has to leave its preferred corner lands under the composer — the layer
+ * paints above the stage — and the composer takes the press that was meant for
+ * the dock's control.
  */
 export function ComposerFloatHost() {
+  const track = useRef<HTMLElement | null>(null)
   const attach = useCallback((element: HTMLDivElement | null) => {
-    const track = element?.querySelector<HTMLElement>(
+    const box = element?.querySelector<HTMLElement>(
       '[data-composer-float-track]',
     )
-    registered(element && track ? { host: element, track } : null)
+    track.current = box ?? null
+    registered(element && box ? { host: element, track: box } : null)
+  }, [])
+  // Told again whenever the composer's own box changes, not only when the layer
+  // mounts: it floats later than the layer does, and it grows where it floats (a
+  // wrapped line, an attachment, the tools). A box of no size covers nothing, so
+  // the same registration is the composer standing in the thread.
+  useEffect(() => {
+    const box = track.current
+    if (!box) return
+    let cleanup = () => {}
+    const announce = () => {
+      cleanup()
+      cleanup = keepClear(box)
+    }
+    announce()
+    const sizes =
+      typeof ResizeObserver === 'undefined'
+        ? undefined
+        : new ResizeObserver(announce)
+    sizes?.observe(box)
+    return () => {
+      sizes?.disconnect()
+      cleanup()
+    }
   }, [])
   return (
     <div
