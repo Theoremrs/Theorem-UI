@@ -227,9 +227,10 @@ check(
 await page.screenshot({ path: join(SHOTS, 'immersive-journey.png') })
 
 // A press on the bob itself: direct manipulation, the same validated path, with
-// the browser's own hit-test. The point is checked to be the pendulum's surface
-// before the press, so a composer or a panel over the bob would fail this check
-// rather than be routed around.
+// the browser's own hit-test. The picture is stopped first — a hand takes hold of
+// what it can see, and a bob swinging past is not a place to press — and the
+// point is checked to be the pendulum's surface before the press, so a composer
+// or a panel over the bob would fail this check rather than be routed around.
 const target = await page.evaluate(() => {
   const root = document.querySelector('[data-reference="pendulum"]')
   const node = document.querySelector('[data-object-id="pendulum/bob"]')
@@ -250,18 +251,25 @@ const target = await page.evaluate(() => {
       : 'nothing',
   }
 })
-if (target.at) {
-  await page.mouse.move(target.at.x, target.at.y)
-  await page.mouse.down()
-  await page.mouse.move(target.at.x - 90, target.at.y + 40, { steps: 6 })
-  await page.mouse.up()
-  await page.waitForTimeout(700)
-}
+// The bob is still swinging: the press follows it from where the last look found
+// it, with nothing between the look and the press.
+await page.mouse.move(target.at.x, target.at.y)
+await page.mouse.down()
+const tookHold = await page.evaluate(
+  () =>
+    document.querySelector('[data-reference="pendulum"]')?.dataset.phase ?? '',
+)
+await page.mouse.move(target.at.x - 90, target.at.y + 40, { steps: 8 })
+await page.waitForTimeout(200)
+await page.mouse.up()
+await page.waitForTimeout(700)
 const dragged = await scene()
 check(
   'a direct drag moves the bob it grabbed',
-  target.reachesScene === true && dragged.bob !== target.bob,
-  `${target.bob} -> ${dragged.bob}${
+  target.reachesScene === true &&
+    (tookHold === 'held' || tookHold === 'constrained') &&
+    dragged.bob !== target.bob,
+  `${target.bob} -> ${dragged.bob}, press took it (${tookHold})${
     target.reachesScene ? '' : `, but the press reached ${target.reached}`
   }`,
 )
