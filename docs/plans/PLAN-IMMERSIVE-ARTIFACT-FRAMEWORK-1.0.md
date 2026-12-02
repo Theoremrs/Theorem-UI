@@ -697,3 +697,19 @@ WP-SciencePython (real compute route) still running.
    generalization test (user prompts + parent review vs 3 qualities) is the milestone. Supervisor keeps
    restarting 3108 — don't start a second stack. Follow-up: dead RUSTY_RED_OAUTH_IDENTITY_BINDINGS_JSON neon
    config; two-people-one-tenant MCP principal.binding_id owner assumption unchanged.
+18. WP-Composability COMPLETE (PARENT VERIFIED, commits 30f5cecb/cd158fdf/e0df50b7). Goal 1: notebook
+   control registry unified — views.ts registers through window.theorem.controls (the frame's one
+   registry), not a value-imported second copy; frame-controls.test.ts builds BOTH real bundles, one
+   window, app.control list/set drives the cell + re-renders, person pointer reads back. Goal 2: public
+   surface — activation.ts, construction.connect/disconnect, feedback/* (grabbable/connection/measure/
+   compare/edit) exported on index.ts + served module-by-module. COMPOSABILITY WIN: measure.ts evidence
+   shapes became a PORT (ports.ts Evidence/Derivation/Assumption/EvidenceBinding) instead of importing
+   ../../annotate/evidence (unresolvable in App builds) or @theorem/annotate by name (would pull React/
+   astryxdesign/stylex/floating-ui/liquid-gl into App builds); test holds port assignable to annotate's
+   binding. Engine rule preserved: phaser-execution NOT served (comment only), index.test asserts it +
+   served-module rule over whole map; app-dependencies builds App importing 6 primitives, no network fetch.
+   Declaration regen incl participation.d.ts. PARENT VERIFIED: frame-controls+index+app-dependencies 43/0;
+   feedback exported(11)/served(10); measure.ts port-based; phaser-execution comment-only. 3 display.test
+   failures pre-existing cross-file contamination (display alone 13/0). typecheck 3 pre-existing (phaser/
+   trust-rule, other workers). Gap: real-Chromium frame mount not run (happy-dom probe). Ledger: AC-14
+   fixed, AC-08 export gap closed, AC-12 trust acts public, AC-23 feedback layer.
