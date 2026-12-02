@@ -738,6 +738,13 @@ export const STORIES: readonly StoryMeta[] = [
     lane: 'original',
     viewport: { width: 1280, height: 900 },
   },
+  {
+    id: 'reference-trust-rule',
+    title:
+      'Reference construction: a trust rule played by a Phaser game — change a strategy or who pays whom, and watch the next rounds',
+    lane: 'original',
+    viewport: { width: 1280, height: 900 },
+  },
   ...ARTIFACT_STORIES.map(({ id, title }): StoryMeta => ({
     id,
     title: `Artifact: ${title}`,

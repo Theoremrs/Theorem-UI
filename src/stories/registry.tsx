@@ -147,6 +147,7 @@ import { ReferencePendulumStory } from './reference-pendulum-story'
 import { ReferenceTrustToyStory } from './reference-trust-toy-story'
 import { ImmersiveJourneyStory } from './immersive-journey-story'
 import { ImmersiveAdaptersStory } from './immersive-adapters-story'
+import { ReferenceTrustRuleStory } from './reference-trust-rule-story'
 import type { ArtifactStory } from './fixtures/artifacts'
 import {
   ResponseDetailsStory,
@@ -1807,6 +1808,7 @@ export const REGISTRY: Readonly<Record<string, ComponentType>> = {
   'reference-trust-toy': ReferenceTrustToyStory,
   'immersive-journey': ImmersiveJourneyStory,
   'immersive-adapters': ImmersiveAdaptersStory,
+  'reference-trust-rule': ReferenceTrustRuleStory,
   'activity-approval-high': threadStory(
     'approval',
     activityMessages('approval', 'high'),
