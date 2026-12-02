@@ -370,13 +370,39 @@ vite source aliases (single instance, packaging alias gate), Notes design parity
 Orchestrator re-ran `bun test src/components/notes/engine packages/document-engine
 packages/loro-editorjs` **204/0** + `src/components/notes src/lib/theorem` **1216/0**;
 worker full suite 6677 pass / 23 pre-existing fail (verified on baseline). `@` grammar
-now landed via decision D (see below). **Live rows TR-B05/B06/B07/B10/B12: runner `scripts/e2e/document-engine.mjs`
-DEFINED (gated `THEOREM_RUN_DE2=1`), NOT executed** — no server binary in the UI
-worktree; component tests are not claimed as live. Blocked/deferred honestly: nested
-blocks not drawn (Stage 5), no inbound transport (Stage 3; TR-B07 no-echo/caret blocked),
-conflict report-only (Stage 3 rebase), Notes chrome (Milkdown toolbox/marginalia) not
-merged. Follow-ups: B1 bridge cursor-anchor left-sticky quirk (accommodated per-tool,
-fix at the rule); B2 barrel `capturedRegistration` `node:fs` vite warning (inert).
+now landed via decision D (see below).
+
+**Live rows EXECUTED (orchestrator, 2026-12-02, real stack: built `rustyred-thg-server`
+from HEAD + vite UI :3102 + local OIDC, installed Chrome via `E2E_CHROMIUM`).**
+Getting the stack runnable exposed and fixed four real defects the component tests
+had masked: (1) the runner's `outlineOf` walked `node.children()` without the `?? []`
+fallback the proven adapter uses (threw on leaf nodes); (2) `captured.ts` read the
+fixture via `node:fs.readFileSync`, which the barrel pulled into the browser bundle
+where Vite externalizes it and throws (fatal to the shell) — now a native JSON import;
+(3) **B1/B2 imported bare `loro-crdt`, whose `browser.development` condition resolves
+to the bundler build** (wasm uninitialized → client `reading 'memory'` crash, and a
+second module instance beside the app's `base64`) — now import `loro-crdt/base64`
+everywhere (src+tests), matching the app and the no-alias single-install contract;
+this unblocked BOTH the client mount and the server proxy; (4) TR-B10's seed was a
+single paragraph (Milkdown, not the engine) — now a block tree. Results:
+- **TR-B12 PASS (7 steps)** — a real note opens in the engine and saves through
+  `transact`: drawn kinds match canonical, typed text reaches canonical storage, the
+  save is incremental `updatesBase64` with no Markdown body and no Files write, and
+  the projection follows the committed blocks. Closure screenshot captured (engine
+  draws heading + bold-marked paragraph + list with the Notes chrome).
+- **TR-B05 split/order steps pass; row BLOCKED** by its honest deferrals (nested block
+  draw → Stage 5 `scope`; concurrent moves → Stage 3 inbound transport).
+- **TR-B10 / TR-B06 / TR-B07 NOT passed (open integration gaps, not claimed):** B10's
+  code-fence transform does not fire under live keystrokes (`timed out waiting for a
+  code block`) though it passes in happy-dom; B06's synthetic `ClipboardEvent` paste
+  does not reach canonical; B07's second-client engine mount times out. These are
+  live caret/keystroke/clipboard integration gaps between the component harness and
+  real Editor.js, carried as follow-ups. Environmental noise observed (404 dictation,
+  503 terminals, 404 publish/site, 422 files/suggestions) is unrelated to the engine.
+Blocked/deferred honestly: nested blocks not drawn (Stage 5), no inbound transport
+(Stage 3), conflict report-only (Stage 3 rebase), Notes chrome (Milkdown toolbox/
+marginalia) not merged. Follow-ups: B1 bridge cursor-anchor left-sticky quirk; the
+live grammar/paste/second-client gaps above.
 TR-B01 contract oracle met (B1 generic + B2 uses public API).
 **B5 (overlay) + B6 (insert/render integration) LANDED** (Theorem `1d09544e65`,
 `6eb9519fee`): B5 content-addressed extension store + `effective_registration` +
