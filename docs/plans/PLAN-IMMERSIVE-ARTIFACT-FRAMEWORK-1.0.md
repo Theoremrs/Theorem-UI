@@ -448,6 +448,24 @@ safe-area insets on a notched device.
    RendererAdapter.health/rebuild (that worker's commit). WP-Pendulum adding support/attachment
    points + SMALL_ANGLE_ASSUMPTION prediction label. WP-GlassInput fixed pointer root cause
    (float layer keepClear) + real glass ArtifactWorkspace + journey ordinary input.
+22. WP-AdapterIntegration COMPLETE (9 commits ..0dfc65b8): AC-12 trust-rule is now the
+   CONSEQUENTIAL-CHOICE loop (participants/strategies/trust chain/seeded rate; pick a
+   participant + change rule or re-pay → next rounds differ; agent same act) + phaser-execution.ts
+   (Phaser GAME TimeStep clock, no second clock, advance only paused, seeded checkpoint) +
+   connect/disconnect acts; AC-06 health/rebuild (real WEBGL_lose_context rebuilt; 100 three+
+   100 Phaser+20 game cycles→baseline); AC-04 reuse.test (two instances two states, assembly
+   twice, shared-def adopters, dependency-missing refusal — fixed a real silent-drop hole);
+   AC-13 geometry.test (real glTF 2.0 + inventory); AC-08 activation.test (preserved basis,
+   forkRun, stale-callback, boundary-once); AC-14 journey.test (both adapters six steps).
+   PARENT VERIFIED: 89/0 focused (adapters/reuse/connection-acts/geometry/trust-rule/activation);
+   connect/disconnect acts present. Worker e2e 19/19 (parent re-run blocked by concurrent
+   WP-Pendulum edits crashing vite boot — ERR_CONNECTION_REFUSED). PASS on mechanics. Fixed
+   literal-Unicode bug in reference-trust-rule.tsx:725 (JSX text \u00b7 → ·). Ledger rows
+   AC-04/06/08/12/13/14 updated by worker (🟡, honest gaps). FLAGGED composability defect:
+   notebook frame loads bridge+runtime as TWO bundles → agent app.control can't reach mounted
+   notebook views.param control (two registries, sandbox/views.ts+app-bridge.ts) — needs fix.
+   Follow-ups: index/sources export phaser-execution/activation/trust acts; package seed-only-
+   digest can't replay seeded run from bytes; trust visual sparse (pendulum is the convincing exp).
 8. WP1 COMPLETE (4 commits 7fde07b3..3ec5f4a7). (a) WP8's carried design committed as
    the base: one composer element re-parented between the footer slot and a fixed host
    above the z-30 stage, scene `inset-0`. (b) Geometry re-measured once a frame

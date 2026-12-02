@@ -722,7 +722,7 @@ export function TrustRuleScene({
             fontSize: 12,
           }}
         >
-          round {round} \u00b7 seed {seed} \u00b7 revision {revision}
+          round {round} · seed {seed} · revision {revision}
           {checkpoint ? ` \u00b7 saved ${checkpoint.ref.bytes} B` : ''}
           {resumed ? ` \u00b7 resumed at ${resumed}` : ''}
           {compared ? ` \u00b7 ${compared}` : ''}
