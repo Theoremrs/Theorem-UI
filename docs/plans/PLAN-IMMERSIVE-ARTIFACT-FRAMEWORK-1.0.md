@@ -615,3 +615,16 @@ DISPATCHED: WP-AuthoringPath (trace what the model received + the drop), WP-Expl
 essential requirement into capability records + bridge docs), WP-LifecycleGeneralization (entry-independent
 participation as a shared SDK rule). WP-Composability (notebook registry + feedback export) and
 WP-SciencePython (real compute route) still running.
+
+11. WP-ExplanatoryContract COMPLETE (PARENT VERIFIED). The requirement "Give the person a way to
+   investigate the claim the explanation makes" + five decisions (question/representation/intervention/
+   consequence/explanation) before controls/layout, controls-last rule, simpler-form freedom. Lives in:
+   Theorem conversation_app.md standing guidance (L10-19, every write_app turn) + new explorable.md
+   section (registered first in APP_SECTIONS) + conversation_app.rs summary (597B<600B) + source.md
+   ("kit is a starting point, not the shape") + bridge.md; UI records.ts (sdk investigate section, ui
+   controls-as-inputs, observable relationship) + records.test.ts (2 new tests). PARENT VERIFIED: bun test
+   capabilities 29/0; requirement present in UI records + backend conversation_app.md/explorable.md.
+   NOT compiled/served (backend rebuild pending slot). typecheck 3 errors in phaser-execution/trust-rule
+   (WP-AdapterIntegration files — verify not regressions). NOTE: worker report had a garbled paragraph;
+   code changes coherent and verified. Pre-landing sweep: strip .tmp-authoring-probe.ts + sdk/scratch.test.ts
+   (in-flight worker scaffolding).
