@@ -315,7 +315,21 @@ B5 (dynamic registration overlay) follows X2a/X2b.
 
 ## G3 — Synchronization (TR-S01–S10)
 
-_Prerequisite X1 LANDED; the sync framework itself not started._ X1 update-byte
+_Prerequisite X1 LANDED; S1 durability foundation LANDED; the live transport (S2)
+and TR-S live rows not started._ **S1** (UI `e2dd0c1e`): `src/lib/sync/` domain-
+agnostic durability core (SyncHead/SyncSegment/SyncRefused records, createSync state
+machine, SyncDomainAdapter<T> + SyncTransport seam) + `LocalStore.writeBatch` atomic
+pass-through. Orchestrator re-ran `bun test src/lib/sync` + `local-store-batch`
+**39/39** (28 sync + 11 batch); worker mutation-checked each crash-matrix property
+(broke impl → named test red). Server-derived acceptedCursor, frozen idempotency
+key, atomic coalescing, string revisionPosition (u64-safe), ULID segment ids,
+restored-never-auto-sent, refused-retained, account-retirement-uncertain. eslint/
+prettier clean; tsc adds no errors over baseline. Pre-existing workbench R16
+shared-owner test fails identically with S1 stashed (unchanged test, Web-Locks sim)
+— not weakened. Replication gap fixed (new dir git-added). S1 is component-level
+(fake store/transport); the db_backed/live TR-S oracles (S2/S3) remain open. Gaps
+for S2: time-based backoff, snapshot/cursor bootstrap, D1 revision pair.
+X1 update-byte
 readback (Theorem `9ebdbc8d32`): `GET /api/documents/v2/documents/:id/updates?since=
 <base64 VV>` → `{schema, documentId, updateBase64, versionVectorBase64}`.
 Orchestrator re-ran on pooled slot-1: `cargo check` clean; doc-store
