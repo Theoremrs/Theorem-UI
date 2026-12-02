@@ -491,21 +491,6 @@ safe-area insets on a notched device.
    object-centered vocabulary; BUT keep discrete commands (play/pause/reset/checkpoint) reachable
    (user: discrete commands should remain). Messaged both workers. Pendulum arc can't reach composer
    band at 1280x900 → blank honestly (descent proves transmission).
-8. WP1 COMPLETE (4 commits 7fde07b3..3ec5f4a7). (a) WP8's carried design committed as
-   the base: one composer element re-parented between the footer slot and a fixed host
-   above the z-30 stage, scene `inset-0`. (b) Geometry re-measured once a frame
-   (window/scroll/visual viewport/track/footer/composer card, re-read after each
-   measure), the transcript's kept height taken from the composer's own card, the box
-   riding above a phone keyboard. (c) `followPresentation` watches the overlays it
-   reports (re-read after every measure), so a composer that grows where it floats
-   tells the frame again. (d) Closing the workspace gives focus back only when the
-   scene still holds it. Real shell 36/36 (isolated stack on this worktree: the shared
-   UI 3102 serves another worktree and its Nov 17 server binary refuses the current
-   UI's `capabilities`/`direct` — see the WP1 section). Unit: 39 targeted, full suite
-   26 fail / 6021 pass against a 26 fail / 6016 pass baseline at HEAD (the same 26,
-   unrelated files: conversation, asks, sandbox display, responses-section, cpu-gpu,
-   wire drift, crm, document-app).
-
 20. WP-ADAPTERINTEGRATION (this delivery). Six ACs, each with its own receipts.
    (a) AC-12: `adapters/phaser-execution.ts` — a Phaser GAME as an execution
    adapter: the engine's own TimeStep is the run's clock (one round per declared
