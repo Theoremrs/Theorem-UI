@@ -1,15 +1,16 @@
 // SOURCING: `run.ts`'s observations (an `ExecutionAdapter`'s own moments, already
 // sampled to a run), `@theorem/runtime`'s `ObservationRef` and canonical JSON,
-// and the annotation layer's evidence binding (`EvidenceBinding`, whose subject
-// and derivation rules are `blocks/annotate/evidence.ts`'s). This module adds the
-// one thing an instrument is allowed to add: what a reading MEANS — its unit,
-// what it assumes, and the sentence it is said in. It keeps no series of its own:
-// every reading names the moment it came from, so a number on screen can always
-// be traced to a step, a time and the state digest of the state it read.
+// and the evidence binding a reading is kept under, as this layer's own port
+// (`ports.ts`) names it — the same shape `blocks/annotate/evidence.ts` binds a
+// claim with. This module adds the one thing an instrument is allowed to add:
+// what a reading MEANS — its unit, what it assumes, and the sentence it is said
+// in. It keeps no series of its own: every reading names the moment it came
+// from, so a number on screen can always be traced to a step, a time and the
+// state digest of the state it read.
 //
 // An instrument is the visible half of measurement, and it is also a structured
-// observation for an agent: a reading is JSON with its provenance, not a string a
-// view formatted.
+// observation for an agent: a reading is JSON with its provenance, not a string
+// a view formatted.
 import { canonicalJson } from '@theorem/runtime'
 import type {
   Digest,
@@ -17,10 +18,9 @@ import type {
   ObservationRef,
   SubjectRef,
 } from '@theorem/runtime'
-import { assumptionOf } from '../../annotate/evidence'
-import type { Evidence, EvidenceBinding } from '../../annotate/evidence'
 import type { Sample } from '../adapters/contract'
 import type { Construction } from '../construction'
+import type { Evidence, EvidenceBinding } from '../ports'
 import { refuse } from '../refusal'
 import type { ObjectRef } from '../types'
 
@@ -289,10 +289,13 @@ export class MeasurementInstrument<TValue = number> {
       evidence: measurement.evidence.evidence,
       derivation: this.derivation(),
       ...(measurement.evidence.assumption && {
-        assumption: assumptionOf(
-          measurement.evidence.assumption.statement,
-          () => true,
-        ),
+        // The annotate layer's own constructor, written out: the statement in
+        // the instrument's words, holding for as long as the claim is read
+        // (a reading's assumption is re-read with the state it was taken at).
+        assumption: {
+          statement: measurement.evidence.assumption.statement,
+          holds: () => true,
+        },
       }),
     }
   }
