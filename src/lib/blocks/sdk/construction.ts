@@ -141,6 +141,8 @@ export interface UndoEntry {
   }>
   /** Relationships it added: undo removes exactly these. */
   addedRelationships?: ReadonlyArray<Relationship>
+  /** Relationships it took away: undo puts exactly these back. */
+  removedRelationships?: ReadonlyArray<Relationship>
   /** Definitions it saved: undo takes the declaration back out. */
   defined?: ReadonlyArray<DefinitionRef>
   /** The construction revision the edit produced. */
@@ -555,6 +557,10 @@ export class Construction {
     // Relationships the edit added no longer connect anything.
     for (const relationship of entry.addedRelationships ?? [])
       this.removeRelationship(relationship)
+    // Relationships the edit took away connect again: a replaced wire is undone
+    // as its removal, and its replacement is its own act.
+    for (const relationship of entry.removedRelationships ?? [])
+      this.addRelationship(relationship)
     // A definition the edit saved is no longer one this construction has.
     for (const defined of entry.defined ?? []) {
       this.declarations.delete(defined.id)
@@ -1377,6 +1383,36 @@ export class Construction {
       )
       if (reason) return { ok: false, reason }
     }
+    const unlinking: Array<Relationship> = []
+    for (const relationship of given.unrelates ?? []) {
+      const key = relationshipKey(relationship)
+      const held = [
+        ...this.containmentGraph,
+        ...this.constraintGraph,
+        ...this.connectionGraph,
+      ].find((candidate) => relationshipKey(candidate) === key)
+      if (!held)
+        return {
+          ok: false,
+          reason: {
+            code: 'unknown-relationship',
+            message: `${namedOf(relationship)} is not a relationship of this construction, so there is nothing to take away.`,
+          },
+        }
+      if (
+        (given.relates ?? []).some(
+          (candidate) => relationshipKey(candidate) === key,
+        )
+      )
+        return {
+          ok: false,
+          reason: {
+            code: 'conflicting-edit',
+            message: `${namedOf(relationship)} cannot be added and taken away by one act.`,
+          },
+        }
+      unlinking.push(held)
+    }
     for (const declaration of given.defines ?? []) {
       if (this.definitions.has(declaration.id))
         return {
@@ -1439,6 +1475,15 @@ export class Construction {
       entry.addedRelationships = [
         ...(entry.addedRelationships ?? []),
         ...applied.related.map((relationship) => structuredClone(relationship)),
+      ]
+    for (const relationship of unlinking) {
+      this.removeRelationship(relationship)
+      applied.removed.push(structuredClone(relationship))
+    }
+    if (entry && unlinking.length > 0)
+      entry.removedRelationships = [
+        ...(entry.removedRelationships ?? []),
+        ...unlinking.map((relationship) => structuredClone(relationship)),
       ]
     for (const instance of retiring) {
       this.held.delete(instance.id)
@@ -1754,6 +1799,12 @@ const bump = (revision: IntegerText): IntegerText =>
 const max = (a: bigint, b: bigint) => (a > b ? a : b)
 
 /** A relationship's identity within its own graph: a constraint and a connection carry one; a containment is its pair. */
+/** A relationship as a message names it: its id, or what a containment joins. */
+const namedOf = (relationship: Relationship): string =>
+  relationship.kind === 'visual-containment'
+    ? `${relationship.parent.id} contains ${relationship.child.id}`
+    : relationship.id
+
 const relationshipKey = (relationship: Relationship): string =>
   relationship.kind === 'visual-containment'
     ? `containment\u0000${relationship.parent.id}\u0000${relationship.child.id}`

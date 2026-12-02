@@ -40,6 +40,16 @@ export const CONSTRUCTION_DUPLICATE = 'construction.duplicate'
 export const CONSTRUCTION_DELETE = 'construction.delete'
 /** Saves a selection of the scene as a reusable definition, declaring its needs. */
 export const CONSTRUCTION_EXTRACT = 'construction.extract'
+/** Joins two objects in a relationship the scene's own graph holds. */
+export const CONSTRUCTION_CONNECT = 'construction.connect'
+/** Takes one relationship out of the scene, by the identity it is known by. */
+export const CONSTRUCTION_DISCONNECT = 'construction.disconnect'
+
+/** What a connection names: the relationship to add or take away, exactly. */
+export interface ConnectionArgs {
+  /** The relationship itself: its kind, its identity and the two ends. */
+  relationship: Relationship
+}
 
 /** What a duplicate names: the object the copy starts from. */
 export interface DuplicateArgs {
@@ -228,12 +238,72 @@ export const extractSelection: SemanticOperation<ExtractArgs> = {
   },
 }
 
-/** The four acts, by the name an agent or a surface reaches them by. */
+/**
+ * Joins two objects in a relationship the scene's own graphs hold: a signal
+ * connection, a constraint or a containment. One act, one undo; the scene's own
+ * verdicts refuse a second writer, an unknown port or an absent object.
+ */
+export const connectObjects: SemanticOperation<ConnectionArgs> = {
+  ...act,
+  name: CONSTRUCTION_CONNECT,
+  summary:
+    'Joins two objects in a relationship — a wire, a constraint or a containment — as one act of the construction.',
+  input: {
+    type: 'object',
+    required: ['relationship'],
+    additionalProperties: false,
+    properties: {
+      relationship: {
+        type: 'object',
+        description:
+          'the relationship itself: its kind, its id and its two ends',
+      },
+    },
+  },
+  output: {
+    type: 'object',
+    description: 'The relationship it joined, and what the scene refused.',
+  },
+  accepts: takesCall,
+  run: (call) => ({ scene: { relates: [call.args.relationship] } }),
+}
+
+/**
+ * Takes one relationship out of the scene, by the identity it is known by. What
+ * read it stops reading it; nothing else moves, and an undo puts it back.
+ */
+export const disconnectObjects: SemanticOperation<ConnectionArgs> = {
+  ...act,
+  name: CONSTRUCTION_DISCONNECT,
+  summary:
+    'Takes one relationship out of the scene, by the identity it is known by: the wire stops connecting and everything else stands.',
+  input: {
+    type: 'object',
+    required: ['relationship'],
+    additionalProperties: false,
+    properties: {
+      relationship: {
+        type: 'object',
+        description: 'the relationship it takes away',
+      },
+    },
+  },
+  output: {
+    type: 'object',
+    description: 'The relationship it took away, and what it freed.',
+  },
+  accepts: takesCall,
+  run: (call) => ({ scene: { unrelates: [call.args.relationship] } }),
+}
+
+/** The six acts, by the name an agent or a surface reaches them by. */
 export const CONSTRUCTION_ACTS = {
   create: CONSTRUCTION_CREATE,
   duplicate: CONSTRUCTION_DUPLICATE,
   delete: CONSTRUCTION_DELETE,
   extract: CONSTRUCTION_EXTRACT,
+  connect: CONSTRUCTION_CONNECT,
+  disconnect: CONSTRUCTION_DISCONNECT,
 } as const
 
 /**
@@ -247,6 +317,8 @@ export function defineConstructionOperations(construction: Construction): void {
   construction.define(duplicateObject)
   construction.define(deleteObject)
   construction.define(extractSelection)
+  construction.define(connectObjects)
+  construction.define(disconnectObjects)
 }
 
 /** A relationship, said out loud instead of dropped. */

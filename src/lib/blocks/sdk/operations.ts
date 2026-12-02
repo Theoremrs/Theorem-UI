@@ -142,6 +142,12 @@ export interface DeclaredDependency {
 export interface SceneEdit {
   /** Relationships the act adds, between what it added and what is already here. */
   relates?: ReadonlyArray<Relationship>
+  /**
+   * Relationships the act takes away, named exactly as the construction holds
+   * them. A wire that is replaced is one removal and one addition, so the two
+   * edits of a replaced connection are two acts and two undos.
+   */
+  unrelates?: ReadonlyArray<Relationship>
   /** Objects it takes out. Each leaves a tombstone; none is silently rebound. */
   retires?: ReadonlyArray<ObjectRef>
   /** Definitions it saves (a sub-construction, as its declaration). */
@@ -156,7 +162,7 @@ export interface AppliedScene {
   retired: ReadonlyArray<ObjectRef>
   /** Relationships it added. */
   related: ReadonlyArray<Relationship>
-  /** Relationships it took away, because they named something it retired. */
+  /** Relationships it took away: what named something it retired, and what it was told to unrelate. */
   removed: ReadonlyArray<Relationship>
   /** Relationships it declared instead of carrying. */
   declared: ReadonlyArray<DeclaredDependency>

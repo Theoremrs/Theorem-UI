@@ -149,8 +149,16 @@ describe('the accessible object model is the scene (TR-22)', () => {
     const construction = scene()
     const projection = projectSemantics(construction)
     const node = projection.objects[0]!
+    // An object offers what an act on an object can do: move it, join or take
+    // away one of its relationships, delete it, and cut an extract from it.
     expect(node.operations.map((operation) => operation.name).sort()).toEqual(
-      [MASS_MOVE, CONSTRUCTION_ACTS.delete, CONSTRUCTION_ACTS.extract].sort(),
+      [
+        MASS_MOVE,
+        CONSTRUCTION_ACTS.connect,
+        CONSTRUCTION_ACTS.disconnect,
+        CONSTRUCTION_ACTS.delete,
+        CONSTRUCTION_ACTS.extract,
+      ].sort(),
     )
     expect(
       projection.root.operations.map((operation) => operation.name).sort(),
