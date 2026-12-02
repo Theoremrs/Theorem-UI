@@ -127,6 +127,47 @@ canonical `BlockId`. **The "BlockData.id ↔ TreeID UNKNOWN" is resolved: same v
   over the graph owner, or leave canvas-only? Implementing it as a durable owner
   puts graph authority in the canvas crate (substrate-upward violation).
 
+## Resolved decisions (owner rulings) + delivery units
+
+All A–H resolved by the owner; B/F/H adopted as recommended (engineering trio).
+
+- **A — edge record support: YES.** Extend `theorem-linked-to/1` with a support set +
+  an `Authored` justification (an authored assertion carries no model_version/score).
+  Stored-contract migration at the link owner; one edge vocabulary, no second edge type.
+- **B — occurrence locator:** extend `OccurrenceRecord` with a canonical TreeID locator
+  alongside the Markdown `^id` span (coexist; keeps replay-upsert). Stage 5 backfill retires
+  Markdown occurrences.
+- **C — notes as objects, customizable classes:** notes become graph objects; classes are
+  customizable. Person/Organization/Project/Meeting are the starting system types.
+  **CRITICAL: custom types are treated the SAME as any other type — no system/custom
+  special-casing** (uniform ownership, validation, edges, rendering). Owner:
+  `rustyred-thg-schema` (`notes_classes`). The class system is generic/extensible like the
+  block registry: a custom ObjectType is declared and behaves identically to a system one.
+- **D — APPROVED, pulled forward** (reference mark + @ grammar; D unit running).
+- **E — transclusion: BOTH pinned and live**, with a recursion guard at projection keyed on
+  `(node, revision)` depth. `source{target, pinnedRevision?}`; pinned resolves through the
+  existing readRevision/pinned-history path.
+- **F — an embed/view does NOT assert a relationship by default**; an explicit inline
+  mention/reference does.
+- **G — collection cardinality: MANY** collections per object. Migrate from the current
+  one-per-doc filing rule; resolve the duplicate `IN_COLLECTION` authority (doc-store
+  `DocCollection` vs commonplace `COLLECTION_LABEL`) to ONE meaning (stored-data migration).
+- **H — `RelationshipAuthority`:** thin projection over the graph owner, not a durable
+  canvas owner.
+
+### Delivery units (dependency order; substrate-first, registry-driven, no special-casing)
+
+| Unit | Scope | Depends on |
+|---|---|---|
+| S4-1 | **Class system** (`rustyred-thg-schema` notes_classes): notes as objects; generic ObjectType declaration; Person/Org/Project/Meeting system types + custom types uniform (same ownership/validation/edges). TR-O01. | — |
+| S4-2 | **Edges + occurrences**: extend `theorem-linked-to/1` support set + Authored justification (A migration); `OccurrenceRecord` TreeID locator (B); reference/backlink edges via `commit_with_head` one batch; native references/backlinks routes. TR-O02/O03/O04. | S4-1 |
+| S4-3 | **Transclusion + collection-view blocks**: registry `FieldType::Reference{target}` + `blk.transclusion.v1`/`blk.collection-view.v1` (Projection ReadOnly, FencedReference); pinned+live (E); recursion guard; embed does not assert edge (F). TR-O05/O06. | S4-2, X2a |
+| S4-4 | **Collections many-cardinality**: membership-assert verb; many collections per object (G); resolve duplicate IN_COLLECTION authority (migration); collection-view source. TR-O07/O08. | S4-1, S4-2 |
+
+Each: failing-first, pooled slot (default incremental), native typed routes (never MCP),
+substrate no upward dependency, custom==system uniformity proven by a synthetic custom type.
+Live TR-O oracles via the e2e runner (browser-harness available for UI closures).
+
 ## Naive-implementation traps (avoid)
 
 Second registry (per-kind UI switch / TS reference-mark copy) instead of one
