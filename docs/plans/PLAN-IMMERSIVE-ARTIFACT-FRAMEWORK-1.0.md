@@ -561,3 +561,20 @@ safe-area insets on a notched device.
    Another pendulum). Screenshots pendulum-{1..7} show objects carrying the experience. Grab check was
    timing-flaky (swinging bob moved between bobBox and mouse.down); worker applied bounded takeBob retry
    (receipt's retry, not the experience's). PASS. Remaining from worker: INTERACTION-FEEDBACK.md + ledger.
+10. WP-Pendulum FINAL + COMPOSABILITY REVIEW (a076ed9c). PARENT VERIFIED: journey 14/14 ordinary input
+   (drag-bind fixed by adding worldKey to both drag effects' deps — a bob an agent hung after load now
+   binds); DEBUG probe scaffolding fully stripped (grep clean); feedback/* 35 tests. COMPOSABILITY PASS:
+   grabbable is a pure projection over gesture.ts + semantics.ts (holds no model state, opens no gesture,
+   cannot disagree with either), answers a LOOK not a picture (renderer-agnostic), INVITATIONS table keyed
+   on Effect so new grabbable objects get correct feedback without authored strings, x-grab extension seam,
+   boundary announcement once (a11y). measure projects over run.ts observations + @theorem/runtime
+   ObservationRef/canonicalJson + annotate/evidence EvidenceBinding, adds only the meaning layer (unit,
+   assumes, sentence); generic TValue; read(moment) XOR series(stretch) each naming the moment it rests on;
+   key pairs prediction-vs-measurement for compare; construction revision retained; reading is JSON an
+   agent can be handed AND a claim for the view; x-instrument/x-measurement seams. Measured-vs-predicted
+   real Rapier 60Hz: 0.9rad 2.672s vs 2.538s (+5.3%), 0.06rad within 1%; two physics defects fixed
+   (joint-inconsistent bob rotation, radius-not-length rod edit). GAP: feedback/* not on sdk/index.ts nor
+   app-library-sources.ts — routed to WP-Composability to export+serve (authors must reach them or fall
+   back to buttons). Minor notes: GrabFeedback not generic over state (state:unknown); projectSemantics
+   recomputed per look() (watch O(n^2) on large scenes vs perf receipt). No touch/screen-reader device
+   receipt yet; happy-dom second-arm artefact verified correct in browser.
