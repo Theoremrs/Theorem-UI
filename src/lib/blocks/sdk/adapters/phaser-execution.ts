@@ -478,7 +478,10 @@ class PhaserGame implements ExecutionAdapter {
     // seeded source — and never over the model, which a commit may have moved
     // since the moment the checkpoint names.
     const reopened = this.decode(bytes)
-    if ((await this.engineDigest(reopened)) !== (await this.engineDigest(snapshot)))
+    if (
+      (await this.engineDigest(reopened)) !==
+      (await this.engineDigest(snapshot))
+    )
       throw refuse(
         'checkpoint-unverifiable',
         'These bytes reconstruct a game state this one does not hold.',
@@ -790,7 +793,10 @@ class PhaserGame implements ExecutionAdapter {
         'These bytes are not a game snapshot.',
       )
     }
-    if (String(read.codec) !== PHASER_GAME_CODEC || String(read.version) !== '1')
+    if (
+      String(read.codec) !== PHASER_GAME_CODEC ||
+      String(read.version) !== '1'
+    )
       throw refuse(
         'checkpoint-mismatch',
         `These bytes are a ${String(read.codec)}@${String(read.version)}; this game writes ${PHASER_GAME_CODEC}@1.`,

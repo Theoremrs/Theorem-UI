@@ -86,8 +86,10 @@ const refusal = async (work: Promise<unknown>) => {
 }
 
 const readingOf = (run: PhaserRun, id: string) =>
-  run.observations().at(-1)!.state.objects.find((one) => one.id === id)!
-    .state as ParticipantState
+  run
+    .observations()
+    .at(-1)!
+    .state.objects.find((one) => one.id === id)!.state as ParticipantState
 
 const digestsOf = (run: PhaserRun) =>
   run.observations().map((sample) => sample.at.stateDigest)
@@ -135,9 +137,9 @@ describe('a Phaser game as an execution adapter (TR-12)', () => {
     ])
     // Every observation names a different state: the rounds moved the chain.
     expect(new Set(digestsOf(run)).size).toBe(4)
-    expect(
-      await refusal(run.advance('0')),
-    ).toMatchObject({ code: 'invalid-interval' })
+    expect(await refusal(run.advance('0'))).toMatchObject({
+      code: 'invalid-interval',
+    })
   })
 
   test('one clock at a time: a playing run refuses to be stepped, a paused one is stepped', async () => {
@@ -260,7 +262,10 @@ describe('a Phaser game as an execution adapter (TR-12)', () => {
     })
     await run.advance('1')
     expect(
-      run.observations().at(-1)!.state.objects.map((one) => one.id),
+      run
+        .observations()
+        .at(-1)!
+        .state.objects.map((one) => one.id),
     ).toEqual(['participant/a', 'participant/b', 'participant/c'])
   })
 
@@ -366,9 +371,7 @@ describe('a Phaser game as an execution adapter (TR-12)', () => {
     expect(refused.code).toBe('checkpoint-incompatible')
     // Bytes that are not this codec are refused as bytes, before any state is read.
     const bytes = new Uint8Array([1, 2, 3])
-    const tampered = await refusal(
-      elsewhere.restore({ ...checkpoint, bytes }),
-    )
+    const tampered = await refusal(elsewhere.restore({ ...checkpoint, bytes }))
     expect(tampered.code).toBe('checkpoint-mismatch')
   })
 
@@ -382,7 +385,9 @@ describe('a Phaser game as an execution adapter (TR-12)', () => {
     )
     expect(receipt.outcome).toBe('accepted')
     expect(receipt.operation.name).toBe('participant.record')
-    const state = given.chain.construction.state('participant/b') as ParticipantState
+    const state = given.chain.construction.state(
+      'participant/b',
+    ) as ParticipantState
     const shown = readingOf(run, 'participant/b')
     expect(state.entrusted).toBe(shown.entrusted)
     expect(state.gain).toBe(shown.gain)
@@ -401,9 +406,11 @@ describe('a Phaser game as an execution adapter (TR-12)', () => {
     expect(run.observations()).toEqual([])
     expect((await refusal(run.advance('1'))).code).toBe('disposed')
     expect(
-      (await refusal(
-        run.intervene(participantRef('participant/a'), { entrust: 0.5 }),
-      )).code,
+      (
+        await refusal(
+          run.intervene(participantRef('participant/a'), { entrust: 0.5 }),
+        )
+      ).code,
     ).toBe('disposed')
     expect(() => run.resume()).toThrow()
     // Nothing ticks after it: the engine's loop and its timers went with it.
@@ -442,10 +449,12 @@ describe('a Phaser game as an execution adapter (TR-12)', () => {
     await run.advance('1')
     const view: ModelView = given.view
     expect(view.objects().map((one) => one.id)).toEqual(
-      run.observations().at(-1)!.state.objects.map((one) => one.id),
+      run
+        .observations()
+        .at(-1)!
+        .state.objects.map((one) => one.id),
     )
     // The anchor name every renderer and annotation shares is the object's own.
     expect(objectAnchor('participant/a')).toBe('object:participant/a')
   })
 })
-
