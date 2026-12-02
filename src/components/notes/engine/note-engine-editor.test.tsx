@@ -4,7 +4,7 @@
 // canonical blocks and marks, the save is incremental update bytes through
 // `transact`, and a pane's caret survives leaving the note and coming back.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { LoroDoc } from 'loro-crdt'
+import { LoroDoc } from 'loro-crdt/base64'
 import {
   DOCUMENT_SCHEMA,
   canonicalOutline,

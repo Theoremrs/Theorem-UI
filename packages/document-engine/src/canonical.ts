@@ -6,7 +6,7 @@
 // and mark runs, in document order. This is the shape the DE2 upgrade compares
 // across versions (TR-L02) and across runtimes (TR-L03): two revisions that read as
 // the same outline are the same document, whatever bytes they are stored in.
-import type { LoroDoc, LoroText, TreeID } from 'loro-crdt'
+import type { LoroDoc, LoroText, TreeID } from 'loro-crdt/base64'
 import { ATTRS_PREFIX, BLOCKS_TREE, TEXT_PREFIX, TRASH_ATTR } from './schema.ts'
 
 /** One run of text with the marks over it, as Loro's delta reports them. */

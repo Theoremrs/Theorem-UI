@@ -9,7 +9,7 @@
 // editor could not have written but must still be able to show. Here such a kind
 // is projected opaquely -- its text and every attribute it carries, marked
 // read-only -- so it is inspectable and survives a round trip untouched.
-import type { LoroDoc, TreeID } from 'loro-crdt'
+import type { LoroDoc, TreeID } from 'loro-crdt/base64'
 import { canonicalOutline } from './canonical.ts'
 import type { BlockOutline } from './canonical.ts'
 import { CHECKED_ATTR } from './registry.ts'

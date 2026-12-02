@@ -1,4 +1,4 @@
-import { UndoManager } from 'loro-crdt'
+import { UndoManager } from 'loro-crdt/base64'
 import type {
   Cursor,
   Delta,
@@ -11,7 +11,7 @@ import type {
   TreeDiffItem,
   TreeID,
   VersionVector,
-} from 'loro-crdt'
+} from 'loro-crdt/base64'
 import { lengthToUtf16, rangeToUtf16, toUtf16 } from './coordinates.ts'
 import type { SchemaAdapter } from './schema-adapter.ts'
 import type {

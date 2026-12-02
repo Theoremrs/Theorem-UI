@@ -7,7 +7,7 @@
 // the registration declares, so a roster that gains a mark gains it here with no
 // code change, and a configuration can never be a partial map of the roster.
 import { describe, expect, test } from 'bun:test'
-import { LoroDoc } from 'loro-crdt'
+import { LoroDoc } from 'loro-crdt/base64'
 import {
   CHECKED_ATTR,
   DOCUMENT_SCHEMA,

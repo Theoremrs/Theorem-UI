@@ -4,7 +4,7 @@
 // The point of these cases is the SHAPE of a save: the bytes this peer authored,
 // against the head it read, never a whole snapshot and never Markdown.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { LoroDoc } from 'loro-crdt'
+import { LoroDoc } from 'loro-crdt/base64'
 import {
   DOCUMENT_SCHEMA,
   contentDigest,

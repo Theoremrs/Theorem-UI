@@ -9,7 +9,7 @@
 // carried verbatim, and a position this runtime cannot hold exactly is refused
 // rather than rounded.
 import { describe, expect, test } from 'bun:test'
-import { LoroDoc } from 'loro-crdt'
+import { LoroDoc } from 'loro-crdt/base64'
 import type { Theorem } from '@theoremharness/sdk'
 import { contentDigest, fromBase64, toBase64 } from '../src/bytes.ts'
 import { capturedRegistration, DOCUMENT_SCHEMA } from '../src/index.ts'

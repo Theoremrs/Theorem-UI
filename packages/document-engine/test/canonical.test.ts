@@ -3,7 +3,7 @@
 // compares across versions (TR-L02) and across runtimes (TR-L03), so its walk has
 // to be the canonical walk and nothing else.
 import { describe, expect, test } from 'bun:test'
-import { LoroDoc } from 'loro-crdt'
+import { LoroDoc } from 'loro-crdt/base64'
 import { canonicalOutline, capturedRegistration } from '../src/index.ts'
 import { TheoremSchemaAdapter, TRASH_ATTR } from '../src/schema.ts'
 

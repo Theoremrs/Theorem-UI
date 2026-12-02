@@ -9,7 +9,7 @@
 // tooling; the mounted-browser rows stay with scripts/e2e/document-engine.mjs.
 import { afterEach, describe, expect, test } from 'bun:test'
 import EditorJS from '@editorjs/editorjs'
-import { LoroDoc } from 'loro-crdt'
+import { LoroDoc } from 'loro-crdt/base64'
 import {
   TheoremSchemaAdapter,
   canonicalOutline,

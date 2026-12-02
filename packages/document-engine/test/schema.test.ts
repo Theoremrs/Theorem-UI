@@ -8,8 +8,8 @@
 // Each case pins one row of that table, so a later edit cannot quietly re-encode
 // an identity, a container name, a typed attribute or the parking node.
 import { describe, expect, test } from 'bun:test'
-import { LoroDoc } from 'loro-crdt'
-import type { ContainerID, TreeID } from 'loro-crdt'
+import { LoroDoc } from 'loro-crdt/base64'
+import type { ContainerID, TreeID } from 'loro-crdt/base64'
 import { LoroEditorSession } from '@theorem/loro-editorjs'
 import { REFERENCE_MARK, capturedRegistration, markKeys } from '../src/index.ts'
 import {

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { LoroDoc } from 'loro-crdt'
+import { LoroDoc } from 'loro-crdt/base64'
 import {
   applyTextDelta,
   computeMinimalTextDelta,

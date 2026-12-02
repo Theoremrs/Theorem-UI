@@ -9,8 +9,8 @@
 // known by a made-up id, and the same block after a reopen is known by its tree
 // id, so nothing that held the first one can find it again.
 import { describe, expect, test } from 'bun:test'
-import { LoroDoc } from 'loro-crdt'
-import type { TreeID } from 'loro-crdt'
+import { LoroDoc } from 'loro-crdt/base64'
+import type { TreeID } from 'loro-crdt/base64'
 import { LoroEditorSession, PlainLoroSchemaAdapter } from '../src/index.ts'
 import type { BlockId } from '../src/index.ts'
 

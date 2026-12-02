@@ -11,7 +11,7 @@
 // last acknowledged revision, never a whole-document snapshot. A whole snapshot
 // per edit is what the UI did before (every write was a `revise`), and it is
 // exactly what TR-B02/P01 forbid on an ordinary edit path.
-import { LoroDoc } from 'loro-crdt'
+import { LoroDoc } from 'loro-crdt/base64'
 import { LoroEditorSession } from '@theorem/loro-editorjs'
 import type { SessionUndoOptions, VersionVector } from '@theorem/loro-editorjs'
 import type { Theorem } from '@theoremharness/sdk'

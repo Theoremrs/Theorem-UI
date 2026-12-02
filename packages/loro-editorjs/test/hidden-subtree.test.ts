@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
-import { LoroDoc } from 'loro-crdt'
-import type { TreeID } from 'loro-crdt'
+import { LoroDoc } from 'loro-crdt/base64'
+import type { TreeID } from 'loro-crdt/base64'
 import {
   LoroEditorSession,
   PlainLoroSchemaAdapter,

@@ -1,5 +1,5 @@
-import { LoroDoc, LoroMap, LoroText, LoroTree } from 'loro-crdt'
-import type { LoroTreeNode, TreeID } from 'loro-crdt'
+import { LoroDoc, LoroMap, LoroText, LoroTree } from 'loro-crdt/base64'
+import type { LoroTreeNode, TreeID } from 'loro-crdt/base64'
 import type {
   BlockId,
   ContainerID,

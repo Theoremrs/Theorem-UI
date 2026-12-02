@@ -252,7 +252,7 @@ define(
     const documentId = await blockNote(
       t,
       `DE2 grammar ${t.mark}`,
-      `Body of the grammar note ${t.mark}.\n`,
+      `# Grammar ${t.mark}\n\nBody of the grammar note ${t.mark}.\n`,
     )
     await openEngine(t, documentId)
 

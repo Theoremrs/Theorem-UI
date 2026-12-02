@@ -2,7 +2,7 @@
 // layout a note's Markdown is written into) over the note the document read
 // returned, and a canonical block tree (engine-note.ts: the rule).
 import { describe, expect, test } from 'bun:test'
-import { LoroDoc } from 'loro-crdt'
+import { LoroDoc } from 'loro-crdt/base64'
 import { encodeNote } from '@/lib/theorem/note-canonical'
 import type { Note } from '@/lib/theorem/notes'
 import { isEngineNote } from './engine-note'

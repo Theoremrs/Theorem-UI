@@ -3,8 +3,8 @@
 // does not declare -- return an empty `data` map. That is the behaviour this
 // package must not copy: the block's text and payload are still in the document.
 import { describe, expect, test } from 'bun:test'
-import { LoroDoc } from 'loro-crdt'
-import type { TreeID } from 'loro-crdt'
+import { LoroDoc } from 'loro-crdt/base64'
+import type { TreeID } from 'loro-crdt/base64'
 import { LoroEditorSession } from '@theorem/loro-editorjs'
 import {
   capturedRegistration,

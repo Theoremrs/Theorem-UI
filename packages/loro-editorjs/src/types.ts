@@ -8,7 +8,7 @@ import type {
   PeerID,
   TreeID,
   VersionVector,
-} from 'loro-crdt'
+} from 'loro-crdt/base64'
 
 /**
  * Canonical, adapter-owned durable block identity. It is never a presentation
