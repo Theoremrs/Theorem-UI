@@ -315,11 +315,33 @@ B5 (dynamic registration overlay) follows X2a/X2b.
 
 ## G3 — Synchronization (TR-S01–S10)
 
-_Not started._
+_Prerequisite X1 LANDED; the sync framework itself not started._ X1 update-byte
+readback (Theorem `9ebdbc8d32`): `GET /api/documents/v2/documents/:id/updates?since=
+<base64 VV>` → `{schema, documentId, updateBase64, versionVectorBase64}`.
+Orchestrator re-ran on pooled slot-1: `cargo check` clean; doc-store
+`de2_document_updates` **3/3**; server real-router `theorem_document_updates`
+**4/4** (convergence to the committed VV + block text, empty delta when current,
+cross-doc provenance refusal, malformed/agent-memory refusals, events/snapshot
+backward-compat); SDK `documents.updates` **3/3**. Correctness: `updates_since`
+refuses a cursor naming ops the document does not hold (`since.sub_iter(&current)`)
+because Loro `export` silently clamps a foreign/ahead cursor; zero bytes when
+current; whole refusals write nothing; tenant from auth; transport does no Loro
+work; additive/native-typed/schema-free (test-only dev-dep). One SDK failure is a
+macOS-only install test (`install-claude-desktop.sh`) on a Linux host —
+environmental, X1 touches no install files; not weakened. X1 enables TR-S03/S04;
+all TR-S rows stay open for the Stage 3 sync framework (offline durability, crash
+recovery, reconnect/gap-fill, durable outbox). Infra note: the build-cache volume
+filled (ENOSPC); cleaned 150G rebuildable incremental cache to run the server test.
 
 ## G4 — Object graph (TR-O01–O09)
 
-_Not started._
+_Seam frozen (STAGE-4-GRAPH.md), implementation not started._ The Stage 4 scout
+mapped the owners (note_links occurrence evidence, link edge identity, commonplace
+collections, filing placement, schema classes) and the single-batch commit seam
+(`commit_with_head`). Resolved the Stage 2 identity UNKNOWN (BlockData.id = TreeID).
+Surfaced defects (reference mark invisible to Rust; duplicate IN_COLLECTION
+authority) and eight owner decisions A–H. Implementation gated on those decisions
++ G2/G3. No TR-O row claimed (read-only scout, not live-executed).
 
 ## G5 — Product migration (TR-U01–U08, TR-P01–P08)
 
