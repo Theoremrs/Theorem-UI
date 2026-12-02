@@ -270,6 +270,24 @@ check(
   Boolean(there.composer) && there.composer.y > there.inner.height * 0.7,
   JSON.stringify(there.composer),
 )
+// A scene under the composer is why it floats: the workspace borrows the glass
+// for it, whatever the person's appearance chose elsewhere.
+const material = await page.evaluate(() => {
+  const card = document.querySelector(
+    '[data-composer-float] [data-appearance-part="composer"]',
+  )
+  if (!card) return null
+  const style = getComputedStyle(card)
+  return {
+    material: card.getAttribute('data-material'),
+    backdrop: style.backdropFilter || style.webkitBackdropFilter,
+  }
+})
+check(
+  'and it is glass, so the scene shows through',
+  material?.material === 'glass' && Boolean(material.backdrop),
+  JSON.stringify(material),
+)
 const runtimeId = there.runtimeId
 receipt(
   'surface',

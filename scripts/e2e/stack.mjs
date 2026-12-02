@@ -251,7 +251,9 @@ const catalogWriters = [
   'E2E_CONTEXT_STANDIN',
 ].filter((name) => process.env[name])
 if (catalogWriters.length > 1) {
-  console.error(`${catalogWriters.join(' and ')} each write the catalog. Set one.`)
+  console.error(
+    `${catalogWriters.join(' and ')} each write the catalog. Set one.`,
+  )
   process.exit(1)
 }
 if (process.env.E2E_SCRIPTED_MODEL) {
@@ -409,7 +411,13 @@ start(
   process.env.E2E_UI_BUILT ? (process.env.E2E_BUN ?? 'bun') : process.execPath,
   process.env.E2E_UI_BUILT
     ? ['.output/server/index.mjs']
-    : ['node_modules/.bin/vite', 'dev', '--port', String(UI_PORT), '--strictPort'],
+    : [
+        'node_modules/.bin/vite',
+        'dev',
+        '--port',
+        String(UI_PORT),
+        '--strictPort',
+      ],
   {
     ...uiEnv,
     ...signIn.ui,
