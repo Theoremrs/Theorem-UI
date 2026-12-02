@@ -10,6 +10,9 @@ import { describe, expect, test } from 'bun:test'
 import ts from 'typescript'
 import { APP_LIBRARIES } from '../app-libraries'
 import { libraryModule, librarySources } from '../app-library-sources'
+import * as feedback from './feedback/index'
+import type { EvidenceBinding as AnnotateEvidence } from '../annotate/evidence'
+import type { EvidenceBinding as PortEvidence } from './ports'
 import * as sdk from './index'
 
 const served = librarySources['@theorem/sdk'] ?? {}
@@ -73,9 +76,79 @@ describe('the entry an App imports', () => {
       'keeps',
       'requireCapability',
       'ADAPTER_SCHEMA',
+      // The boundary a staged edit is activated at (AC-08).
+      'Activation',
+      // The two acts a scene that can be re-arranged needs (AC-12).
+      'CONSTRUCTION_CONNECT',
+      'CONSTRUCTION_DISCONNECT',
+      'connectObjects',
+      'disconnectObjects',
     ]
     for (const name of expected)
       expect({ name, exported: name in sdk }).toEqual({ name, exported: true })
+    // The six acts are named once, in the table an agent or a surface reads.
+    expect(Object.keys(sdk.CONSTRUCTION_ACTS)).toEqual([
+      'create',
+      'duplicate',
+      'delete',
+      'extract',
+      'connect',
+      'disconnect',
+    ])
+  })
+
+  test('lets an author reach the visible half of an operation', () => {
+    // The primitives an author would otherwise invent a button for: what an
+    // object looks like while it is grabbed, where a wire can go, what a reading
+    // means, how two readings differ, and what an edit will do (WP-Pendulum's
+    // `feedback/`, published so it is reachable).
+    const primitives = [
+      'grabbable',
+      'GRAB_ENTRY',
+      'GrabFeedback',
+      'connectionPoint',
+      'ConnectionPoint',
+      'instrument',
+      'MeasurementInstrument',
+      'MEASUREMENT_SCHEMA',
+      'digestOfMeasurement',
+      'format',
+      'comparison',
+      'Comparison',
+      'COMPARISON_SCHEMA',
+      'editable',
+      'EditFeedback',
+    ]
+    for (const name of primitives)
+      expect({ name, exported: name in sdk }).toEqual({ name, exported: true })
+    // The entry is the layer: a primitive the feedback barrel adds is on the
+    // entry the day it is in the barrel, so nothing an author can import from
+    // `@theorem/sdk/feedback` is missing from `@theorem/sdk`.
+    const missing = Object.keys(feedback).filter((name) => !(name in sdk))
+    expect(missing).toEqual([])
+    // And the types it answers with are named on the entry.
+    for (const name of [
+      'GrabLook',
+      'GrabPhase',
+      'GrabConstraint',
+      'ConnectionLook',
+      'ConnectionPointOptions',
+      'InstrumentDeclaration',
+      'Measurement',
+      'SeriesReading',
+      'SamplingState',
+      'ComparisonLook',
+      'EditPreview',
+      'EditUndo',
+    ])
+      expect({ name, named: entry.includes(name) }).toEqual({
+        name,
+        named: true,
+      })
+    // A measurement is bound with the annotation layer's own evidence, without
+    // the SDK naming that layer: the port's shape is what a claim keeps.
+    const asClaim = (binding: PortEvidence): AnnotateEvidence => binding
+    expect(typeof asClaim).toBe('function')
   })
 
   test('carries the adapter contract and not the engines behind it', () => {
@@ -88,6 +161,8 @@ describe('the entry an App imports', () => {
       'adapters/rapier',
       'adapters/three',
       'adapters/phaser',
+      // A Phaser GAME, not the contract: it imports `phaser` itself.
+      'adapters/phaser-execution',
     ])
       expect({ engine, exported: entry.includes(`'./${engine}'`) }).toEqual({
         engine,
@@ -97,8 +172,14 @@ describe('the entry an App imports', () => {
       'adapters/rapier.ts',
       'adapters/three.ts',
       'adapters/phaser.ts',
+      'adapters/phaser-execution.ts',
     ])
       expect({ name, served: name in served }).toEqual({ name, served: false })
+    // The game is a Phaser module's source: an App that loaded it from the
+    // served map would be given a `phaser` import it never declared.
+    expect(
+      libraryModule('@theorem/sdk', 'adapters/phaser-execution'),
+    ).toBeUndefined()
     // The package reader is the host's: `fflate` and `node:fs` never reach an App.
     expect(entry).not.toContain("'./package")
   })

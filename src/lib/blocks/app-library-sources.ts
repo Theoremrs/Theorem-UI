@@ -24,12 +24,18 @@ import runtimeSession from './artifact-runtime/session.ts?raw'
 import runtimeTypes from './artifact-runtime/types.ts?raw'
 import runtimeValues from './artifact-runtime/values.ts?raw'
 import sdkContract from './sdk/adapters/contract.ts?raw'
+import sdkActivation from './sdk/activation.ts?raw'
 import sdkCodec from './sdk/codec.ts?raw'
 import sdkComposition from './sdk/composition.ts?raw'
 import sdkConstruction from './sdk/construction.ts?raw'
 import sdkConstructionOps from './sdk/construction-ops.ts?raw'
 import sdkCoupled from './sdk/coupled.ts?raw'
 import sdkDurable from './sdk/durable.ts?raw'
+import sdkCompare from './sdk/feedback/compare.ts?raw'
+import sdkConnection from './sdk/feedback/connection.ts?raw'
+import sdkEdit from './sdk/feedback/edit.ts?raw'
+import sdkGrabbable from './sdk/feedback/grabbable.ts?raw'
+import sdkMeasure from './sdk/feedback/measure.ts?raw'
 import sdkGesture from './sdk/gesture.ts?raw'
 import sdkIndex from './sdk/index.ts?raw'
 import sdkInput from './sdk/input.ts?raw'
@@ -100,14 +106,23 @@ export const librarySources: Record<string, Record<string, string>> = {
   },
   '@theorem/sdk': {
     // The adapter CONTRACT only: the engines its implementations need
-    // (`rapier.ts`, `three.ts`, `phaser.ts`) are not served.
+    // (`rapier.ts`, `three.ts`, `phaser.ts`) are not served, and neither is
+    // `adapters/phaser-execution.ts`, which is a Phaser game — an App that wants
+    // a world imports the library that carries the engine it chose.
     'adapters/contract.ts': sdkContract,
+    'activation.ts': sdkActivation,
     'codec.ts': sdkCodec,
     'composition.ts': sdkComposition,
     'construction-ops.ts': sdkConstructionOps,
     'construction.ts': sdkConstruction,
     'coupled.ts': sdkCoupled,
     'durable.ts': sdkDurable,
+    // The visible half of an operation, projected over the modules above.
+    'feedback/compare.ts': sdkCompare,
+    'feedback/connection.ts': sdkConnection,
+    'feedback/edit.ts': sdkEdit,
+    'feedback/grabbable.ts': sdkGrabbable,
+    'feedback/measure.ts': sdkMeasure,
     'gesture.ts': sdkGesture,
     'index.ts': sdkIndex,
     'input.ts': sdkInput,

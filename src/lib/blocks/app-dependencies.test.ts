@@ -582,6 +582,29 @@ createRoot(document.body).render(<AnnotationLayer anchors={anchors}><Annotation 
     expect(remote.requested).toEqual([])
   }, 120_000)
 
+  test('bundles the visible half of an operation with nothing fetched', async () => {
+    // The feedback primitives and the activation boundary are served beside the
+    // rest of the SDK: an App that reaches a grab, a wire, a reading or a staged
+    // edit gets the SDK's own modules and `@theorem/runtime`'s — no engine, and no
+    // npm package fetched to build it. `measure` binds a reading with the
+    // annotation layer's evidence through the SDK's own port, so the annotation
+    // library's packages stay out of an App that only measures.
+    const sources = {
+      entry: 'main.ts',
+      files: {
+        'main.ts': `import { Activation, Comparison, GrabFeedback, MeasurementInstrument, connectionPoint, editable, grabbable } from '@theorem/sdk'
+document.body.textContent = [typeof Activation, typeof Comparison, typeof GrabFeedback, typeof MeasurementInstrument, typeof connectionPoint, typeof editable, typeof grabbable].join(' ')`,
+      },
+    }
+    const remote = modules({})
+    const bundle = await bundleAppSources(sources, esbuild, new AppDependencies({}, remote.request))
+    expect(remote.requested).toEqual([])
+    // What was bundled is the SDK's own: the measurement it makes is the
+    // measurement schema, not the annotation layer's components.
+    expect(bundle.code).toContain('theorem.artifact-sdk/measurement/1')
+    expect(bundle.code).not.toContain('tn-layer')
+  }, 120_000)
+
   test('registers every module a library\'s own files import', () => {
     // A library's modules import each other by path, as the file on disk does:
     // `./move` beside it, `../refusal` up from a subdirectory. A module the map
