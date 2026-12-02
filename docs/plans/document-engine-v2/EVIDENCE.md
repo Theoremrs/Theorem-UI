@@ -360,9 +360,25 @@ packages/loro-editorjs src/lib/documents src/lib/sync` **270/0**; `packaging.tes
 mutation-checked regression gate (peers-only + source resolution). The first B2 pass
 had a duplicate-WASM packaging defect (file: copies + devDeps) caught only on clean
 install — fixed at the rule, not a manual arrangement. B1 standalone 72/0, TR-B01
-tarball ok. B3 (mounted slice) follows B2 — app name-import needs a vite alias or
-`packages/*` workspace preserving the single instance; `@` grammar awaits D. B5
-(dynamic registration overlay, TR-B09) running.
+tarball ok. **B3 (mounted Notes slice) LANDED** (UI `4b03fd1b`): `src/components/notes/engine/`
+mounts Editor.js over B2 for a block-tree note (engine-note one rule), through
+`documents.transact` incremental bytes, registry-generated tools (synthetic `callout`
+appears with no code change), TR-B10 grammar (backtick/hyphen/heading/list/checklist/
+quote/formatting-pairs/`/`-menu/Enter-in-list, one undo group each, IME/escape/code-
+literal guards), canonical readback via `canonicalOutline` (never Markdown/`editor.save()`),
+vite source aliases (single instance, packaging alias gate), Notes design parity.
+Orchestrator re-ran `bun test src/components/notes/engine packages/document-engine
+packages/loro-editorjs` **204/0** + `src/components/notes src/lib/theorem` **1216/0**;
+worker full suite 6677 pass / 23 pre-existing fail (verified on baseline). `@` deferred
+(decision D). **Live rows TR-B05/B06/B07/B10/B12: runner `scripts/e2e/document-engine.mjs`
+DEFINED (gated `THEOREM_RUN_DE2=1`), NOT executed** — no server binary in the UI
+worktree; component tests are not claimed as live. Blocked/deferred honestly: nested
+blocks not drawn (Stage 5), no inbound transport (Stage 3; TR-B07 no-echo/caret blocked),
+conflict report-only (Stage 3 rebase), Notes chrome (Milkdown toolbox/marginalia) not
+merged. Follow-ups: B1 bridge cursor-anchor left-sticky quirk (accommodated per-tool,
+fix at the rule); B2 barrel `capturedRegistration` `node:fs` vite warning (inert).
+TR-B01 contract oracle met (B1 generic + B2 uses public API). B5 (dynamic registration
+overlay, TR-B09) running; G2 closes when B5 lands + the live rows execute.
 
 ## G3 — Synchronization (TR-S01–S10)
 
