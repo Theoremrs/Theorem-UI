@@ -21,10 +21,13 @@ import type {
   ObservationRef,
   RunRef,
 } from '@theorem/runtime'
-import type { PythonRequest } from '@/lib/python/runtime'
-import type { BrowserPythonOutcome } from '@/lib/python/runner'
-import type { AppCompute, ComputeOutput } from '@/lib/theorem/app-compute'
 import type { ModelView } from './adapters/contract'
+import type {
+  ComputeOutput,
+  ComputePort,
+  PythonOutcome,
+  PythonRequest,
+} from './ports'
 import { refuse } from './refusal'
 import type { ObjectRef } from './types'
 import { objectRef, sameObject } from './types'
@@ -251,17 +254,14 @@ export interface AnalysisReceipt {
 
 /** The page's Python, as this layer submits to it. */
 export interface BrowserPython {
-  run: (
-    request: PythonRequest,
-    timeoutMs: number,
-  ) => Promise<BrowserPythonOutcome>
+  run: (request: PythonRequest, timeoutMs: number) => Promise<PythonOutcome>
   /** Ends the run in flight, and the worker with it. */
   stop?: () => void
 }
 
 export interface ScienceOptions {
   /** Theorem's computations; absent where no backend is reached. */
-  compute?: AppCompute
+  compute?: ComputePort
   /** The page's Python worker; absent where the page runs none. */
   browser?: BrowserPython
   /** How long a page run may take, in milliseconds. */
@@ -365,7 +365,7 @@ interface Held {
   submission: Submission
   /** The browser run in flight, and what it answered once it settled. */
   run?: Promise<void>
-  outcome?: BrowserPythonOutcome
+  outcome?: PythonOutcome
   failure?: { code: string; message: string }
   cancelled?: boolean
 }
@@ -377,7 +377,7 @@ interface Held {
  * applies a reading through `Construction.dispatch`, guarded by the binding.
  */
 export class Science {
-  private readonly compute?: AppCompute
+  private readonly compute?: ComputePort
   private readonly browser?: BrowserPython
   private readonly timeoutMs: number
   private readonly held = new Map<string, Held>()
@@ -712,7 +712,7 @@ const valueOf = (value: { json?: unknown; repr?: string }) =>
  */
 export async function reopenAnalysis(
   receipt: AnalysisReceipt,
-  compute: AppCompute,
+  compute: ComputePort,
 ): Promise<{
   result?: unknown
   outputs: Array<{ name: string; bytes: Uint8Array; mediaType: string }>

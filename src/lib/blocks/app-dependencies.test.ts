@@ -565,6 +565,23 @@ createRoot(document.body).render(<AnnotationLayer anchors={anchors}><Annotation 
     expect(bundle.code).toContain('theorem-app:main.tsx')
   }, 120_000)
 
+  test('bundles the orchestration surface with nothing fetched over the network', async () => {
+    // `@theorem/sdk` is served as source, module by module. An App that imports
+    // the run, the control, the coupling and the analysis gets the SDK's own
+    // modules and the runtime's — and no npm package, because the adapter
+    // CONTRACT it names (in a subdirectory) has no engine library in it.
+    const sources = {
+      entry: 'main.ts',
+      files: {
+        'main.ts': `import { ADAPTER_SCHEMA, Coupling, RunCoordinator, Science, SharedControl, modelView } from '@theorem/sdk'\ndocument.body.textContent = [ADAPTER_SCHEMA, typeof Coupling, typeof RunCoordinator, typeof Science, typeof SharedControl, typeof modelView].join(' ')`,
+      },
+    }
+    const remote = modules({})
+    const bundle = await bundleAppSources(sources, esbuild, new AppDependencies({}, remote.request))
+    expect(bundle.code).toContain('theorem.adapters/1')
+    expect(remote.requested).toEqual([])
+  }, 120_000)
+
   test('registers every module a library\'s own files import', () => {
     // A library's modules import each other by path, as the file on disk does:
     // `./move` beside it, `../refusal` up from a subdirectory. A module the map

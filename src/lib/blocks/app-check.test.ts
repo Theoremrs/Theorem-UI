@@ -156,6 +156,88 @@ export {}`
     )
   }, 120_000)
 
+  test('an App that steers a run and couples it is checked clean', async () => {
+    // The orchestration surface is the entry's: what a page shows and steers
+    // (RunCoordinator), who has the wheel (SharedControl), a coupling of motion
+    // and measurement (Coupling), the analysis of artifact state (Science), and
+    // the contract an adapter is written to.
+    const ORCHESTRATE = `import {
+  ADAPTER_SCHEMA,
+  COUPLING_SCHEMA,
+  Construction,
+  Coupling,
+  MASS_DEFINITION,
+  RunCoordinator,
+  SCIENCE_LIMITS,
+  Science,
+  SharedControl,
+  boundaryCounts,
+  keeps,
+  modelView,
+  objectAnchor,
+  requireCapability,
+} from '@theorem/sdk'
+import type {
+  AdapterCheckpoint,
+  Checkpoint,
+  CoupledStepper,
+  ExecutionAdapter,
+  ModelView,
+  RendererAdapter,
+  Sample,
+  ScienceBinding,
+} from '@theorem/sdk'
+
+const source = { kind: 'document' as const, documentId: 'immersive', position: '1', contentDigest: 'sha256:d' }
+const construction = new Construction({ definitions: [MASS_DEFINITION], source })
+const view: ModelView = modelView(construction)
+const control = new SharedControl({ construction })
+const science = new Science({ timeoutMs: 30_000 })
+
+export function steer(run: RunCoordinator, adapter: ExecutionAdapter): Sample | undefined {
+  return keeps(adapter.engine, 'step') ? run.latest() : undefined
+}
+
+export function draw(renderer: RendererAdapter): Array<string> {
+  renderer.present(view)
+  return renderer.drawn().map((object) => objectAnchor(object.id))
+}
+
+export function support(adapter: ExecutionAdapter): Array<string> {
+  requireCapability(adapter.engine, 'step')
+  return adapter.engine.capabilities.map(String)
+}
+
+export function resume(checkpoint: Checkpoint, at: AdapterCheckpoint): string {
+  return [checkpoint.ref.engine.kind, checkpoint.ref.runId, at.construction, science.targets()[0]?.limits.durability ?? SCIENCE_LIMITS.browser.durability].join(' ')
+}
+
+export function stepperOf(run: RunCoordinator): CoupledStepper {
+  return { steps: run.steps, step: (count) => run.step(count), latest: () => run.latest() }
+}
+
+export function bound(binding: ScienceBinding): string {
+  return binding.digest
+}
+
+export const kinds = [typeof Coupling, boundaryCounts, COUPLING_SCHEMA, ADAPTER_SCHEMA, typeof control]
+export {}`
+    expect((await check({ 'main.ts': ORCHESTRATE })).problems).toEqual([])
+    // A name the entry does not export is a problem that names the one it does.
+    const misspelled = await check({
+      'main.ts': ORCHESTRATE.replace('RunCoordinator,', 'RunCoordiantor,'),
+    })
+    expect(misspelled.problems[0]).toMatchObject({
+      kind: 'type',
+      code: 'TS2724',
+      file: 'main.ts',
+      line: 7,
+    })
+    // The one it names is the one that exists, not only the one that did not.
+    expect(misspelled.problems[0]!.message).toContain('RunCoordiantor')
+    expect(misspelled.problems[0]!.message).toContain('RunCoordinator')
+  }, 120_000)
+
   test('a wrong prop to a component is a problem', async () => {
     const result = await check({
       'main.tsx': `function Label({ text }: { text: string }) { return <span>{text}</span> }

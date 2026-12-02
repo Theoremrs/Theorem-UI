@@ -25,7 +25,11 @@ import type {
   ObservationRef,
   RunRef,
 } from '@theorem/runtime'
-import type { Anchors } from '../../annotate/anchors'
+// The annotation layer's anchor store, named as the library it is: this module
+// is served to App builds, and a path into a sibling library's folder would not
+// survive being served or being read as declarations (`app-declarations.ts` maps
+// each library by name).
+import type { Anchors } from '@theorem/annotate'
 
 import type { Construction } from '../construction'
 import type { Point } from '../mass'

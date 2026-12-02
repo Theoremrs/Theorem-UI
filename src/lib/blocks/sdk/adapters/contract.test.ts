@@ -107,19 +107,25 @@ describe('what an adapter says it keeps', () => {
 })
 
 describe('where the engine libraries are allowed to be', () => {
-  test('the SDK served to App builds carries none of them', () => {
+  test('the SDK served to App builds carries the contract and none of them', () => {
     // `@theorem/sdk` is served as source, so a library a renderer needs would
-    // become a dependency of every App that imports the SDK. The adapters are
-    // therefore not in the served module map and not exported from its entry —
-    // the same rule that confines `fflate` to `package/zip.ts`.
+    // become a dependency of every App that imports the SDK. The CONTRACT the
+    // two adapters share names no engine and is served and exported; the three
+    // adapters that do name one are in neither the served module map nor the
+    // entry — the same rule that confines `fflate` to `package/zip.ts`.
     const served = librarySources['@theorem/sdk']
     expect(served).toBeDefined()
-    expect(Object.keys(served ?? {})).not.toContain('adapters')
+    const files = Object.keys(served ?? {})
+    expect(files).toContain('adapters/contract.ts')
     const engines = /from '(three|phaser|@dimforge\/rapier2d-compat)'/
     const leaky = Object.entries(served ?? {})
       .filter(([, source]) => engines.test(source))
       .map(([file]) => file)
     expect(leaky).toEqual([])
-    expect(served?.['index.ts']).not.toContain('./adapters')
+    for (const adapter of ['rapier.ts', 'three.ts', 'phaser.ts'])
+      expect({
+        adapter,
+        served: files.includes(`adapters/${adapter}`),
+      }).toEqual({ adapter, served: false })
   })
 })
