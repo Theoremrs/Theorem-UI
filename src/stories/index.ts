@@ -13,6 +13,13 @@ export type StoryMeta = {
   reference?: string
   /** Width and height the reference's region is read at. */
   viewport: { width: number; height: number }
+  /**
+   * API path prefixes this story reaches for real, past the story fake. Only a
+   * story whose subject IS Theorem's own interface names one (`python-analysis`
+   * submits to the real compute route); every other story is answered from the
+   * committed fixtures.
+   */
+  live?: ReadonlyArray<string>
   /** The region of the reference this story answers: left, top, width, height. */
   region?: readonly [number, number, number, number]
   /** The part of the render that answers the reference, when the story shows more than the component: left, top, width, height. The collage shows it at twice its size. */
@@ -723,6 +730,17 @@ export const STORIES: readonly StoryMeta[] = [
       'Reference construction: a spring network built with create, duplicate, delete and extract',
     lane: 'original',
     viewport: { width: 1280, height: 900 },
+  },
+  {
+    id: 'python-analysis',
+    title:
+      "Scientific Python: a NumPy/SciPy analysis of the bowl, run on Theorem's compute route, with its figure as the page",
+    lane: 'original',
+    viewport: { width: 1280, height: 900 },
+    // The compute route AND the session bootstrap: a write to Theorem's
+    // interface is made with the CSRF token Theorem issued, so the token has to
+    // come from Theorem too.
+    live: ['/api/compute/v1', '/api/chat/v1/bootstrap'],
   },
   {
     id: 'immersive-journey',

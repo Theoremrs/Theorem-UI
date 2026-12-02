@@ -142,6 +142,7 @@ import type { ActivityState } from './fixtures/activity'
 import { ARTIFACT_STORIES } from './fixtures/artifacts'
 import { SCENE_STORY_RENDERS } from './scene-stories'
 import { ImmersiveConstructionStory } from './immersive-construction-story'
+import { PythonAnalysisStory } from './python-analysis-story'
 import { ReferenceGradientDescentStory } from './reference-gradient-descent-story'
 import { ReferencePendulumStory } from './reference-pendulum-story'
 import { ReferenceTrustToyStory } from './reference-trust-toy-story'
@@ -1804,6 +1805,7 @@ export const REGISTRY: Readonly<Record<string, ComponentType>> = {
   ...SCENE_STORY_RENDERS,
   'immersive-construction': ImmersiveConstructionStory,
   'reference-gradient-descent': ReferenceGradientDescentStory,
+  'python-analysis': PythonAnalysisStory,
   'reference-pendulum': ReferencePendulumStory,
   'reference-trust-toy': ReferenceTrustToyStory,
   'immersive-journey': ImmersiveJourneyStory,
