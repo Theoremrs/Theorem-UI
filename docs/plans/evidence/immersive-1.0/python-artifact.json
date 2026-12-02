@@ -1,5 +1,5 @@
 {
-  "ranAt": "2026-12-02T16:48:10.331Z",
+  "ranAt": "2026-12-02T16:57:22.825Z",
   "server": "default build",
   "route": "/api/compute/v1/calls",
   "auth": "deployment token (RUSTY_RED_API_TOKENS), no sign-in",
@@ -13,11 +13,19 @@
       "matplotlib": "3.11.2"
     }
   },
-  "job": "cj_ff978f3687a041a1a54fac493f1f8e11",
+  "job": "cj_48507e1410e0424e9eb4486a4d76fccf",
   "computeCalls": [
     {
       "status": 200,
       "action": "submit"
+    },
+    {
+      "status": 200,
+      "action": "status"
+    },
+    {
+      "status": 200,
+      "action": "status"
     },
     {
       "status": 200,
@@ -73,7 +81,7 @@
   },
   "afterStep": {
     "shown": "false",
-    "why": "cj_ff978f3687a041a1a54fac493f1f8e11 was computed about descent/point at revision 0; the model is at revision 1 now, so its numbers are about what the model was."
+    "why": "cj_48507e1410e0424e9eb4486a4d76fccf was computed about descent/point at revision 0; the model is at revision 1 now, so its numbers are about what the model was."
   },
   "screenshots": [
     "docs/plans/evidence/immersive-1.0/python-artifact.png",
@@ -147,7 +155,7 @@
     {
       "name": "the page submitted, polled and read the job on the real compute route",
       "ok": true,
-      "detail": "submit:200 status:200 status:200 status:200 status:200 result:200 receipt:200"
+      "detail": "submit:200 status:200 status:200 status:200 status:200 status:200 status:200 result:200 receipt:200"
     },
     {
       "name": "the lock the page shows is the interface discovery reported",
@@ -155,9 +163,29 @@
       "detail": "sha256:1016677e06a19fec389b7bfc7d5d5a7f4fffb1354d484712ac77eb4e54ed3730"
     },
     {
+      "name": "the stage offers the result as a link another page can open",
+      "ok": true,
+      "detail": "?receipt=eyJzY2hlbWEiOiJ0aGVvcmVtLnNjaWVuY2UvMSI"
+    },
+    {
+      "name": "a page that did not run it draws the same figure and numbers from the job",
+      "ok": true,
+      "detail": "\"0.125000, 1.00000\""
+    },
+    {
+      "name": "opening it submitted nothing: the job was read by id, its figure by reference",
+      "ok": true,
+      "detail": "result result receipt receipt"
+    },
+    {
+      "name": "the reopened page reached no uncaught error",
+      "ok": true,
+      "detail": ""
+    },
+    {
       "name": "stepping the model withholds the result instead of drawing numbers about what it was",
       "ok": true,
-      "detail": "cj_ff978f3687a041a1a54fac493f1f8e11 was computed about descent/point at revision 0; the model is at revision 1 now, so its numbers are about what the model was."
+      "detail": "cj_48507e1410e0424e9eb4486a4d76fccf was computed about descent/point at revision 0; the model is at revision 1 now, so its numbers are about what the model was."
     },
     {
       "name": "the withheld result keeps its own record on the stage",

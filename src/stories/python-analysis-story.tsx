@@ -11,8 +11,6 @@ import {
 } from '@assistant-ui/react'
 import type { ThreadMessageLike } from '@assistant-ui/react'
 import { TheoremPartRenderers } from '@/components/chat/theorem-parts'
-import { Science } from '@/lib/blocks/sdk/science'
-import { appCompute } from '@/lib/theorem/app-compute'
 import { ArtifactWorkspace } from './artifact-workspace'
 import { PythonAnalysisScene } from './fixtures/python-analysis-scene'
 import { startDescent } from './fixtures/reference/descent-scene'
@@ -38,7 +36,6 @@ const MESSAGES: ThreadMessageLike[] = [
  */
 export function PythonAnalysisStory() {
   const scene = useMemo(() => startDescent(), [])
-  const science = useMemo(() => new Science({ compute: appCompute() }), [])
   const runtime = useExternalStoreRuntime({
     messages: MESSAGES,
     isRunning: false,
@@ -48,9 +45,7 @@ export function PythonAnalysisStory() {
   return (
     <AssistantRuntimeProvider runtime={runtime}>
       <TheoremPartRenderers />
-      <ArtifactWorkspace
-        scene={<PythonAnalysisScene scene={scene} science={science} />}
-      />
+      <ArtifactWorkspace scene={<PythonAnalysisScene scene={scene} />} />
     </AssistantRuntimeProvider>
   )
 }

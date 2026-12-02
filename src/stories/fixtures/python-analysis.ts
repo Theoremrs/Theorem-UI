@@ -12,9 +12,10 @@
 // Nothing here schedules a computation: an analysis runs at a declared boundary
 // (the person asks for one), never per frame, and it never writes the model.
 import type { ObservationRef, RunRef } from '@theorem/runtime'
+import type { AppCompute } from '@/lib/theorem/app-compute'
 import type { ModelView } from '@/lib/blocks/sdk/adapters/contract'
 import { refuse } from '@/lib/blocks/sdk/refusal'
-import { bindingOf, stillBinds } from '@/lib/blocks/sdk/science'
+import { bindingOf, reopenAnalysis, stillBinds } from '@/lib/blocks/sdk/science'
 import type {
   AnalysisReceipt,
   AnalysisRequest,
@@ -419,6 +420,48 @@ const TERMINAL: ReadonlyArray<ScienceState> = [
   'interrupted',
 ]
 
+/** The query parameter a reopened result travels in. */
+export const RECEIPT_PARAM = 'receipt'
+
+/**
+ * A settled result as a link: the receipt, base64url, naming the job, what it was
+ * computed about and the environment it ran in. A page that opens it reads the
+ * job by id and its outputs by reference — nothing of the page that made it is
+ * consulted, and nothing is recomputed.
+ *
+ * The source does not travel: what the job ran is the job's own record, and a
+ * page that opens the link needs no copy of it to show what it answered.
+ */
+export function receiptLink(receipt: AnalysisReceipt): string {
+  const carried: AnalysisReceipt = {
+    ...receipt,
+    recipe: { ...receipt.recipe, source: '' },
+  }
+  const bytes = new TextEncoder().encode(JSON.stringify(carried))
+  let text = ''
+  for (const byte of bytes) text += String.fromCharCode(byte)
+  return btoa(text).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+}
+
+/**
+ * The receipt a page was opened with, when it was opened with one. Its source is
+ * empty on purpose: the link carries references, not code.
+ */
+export function receiptOf(search: string): AnalysisReceipt | undefined {
+  const encoded = new URLSearchParams(search).get(RECEIPT_PARAM)
+  if (!encoded) return undefined
+  try {
+    const text = atob(encoded.replace(/-/g, '+').replace(/_/g, '/'))
+    const bytes = Uint8Array.from(text, (character) => character.charCodeAt(0))
+    const receipt = JSON.parse(
+      new TextDecoder().decode(bytes),
+    ) as AnalysisReceipt
+    return receipt.job ? receipt : undefined
+  } catch {
+    return undefined
+  }
+}
+
 export interface PythonArtifactOptions {
   /** How often to ask a job where it is, in milliseconds. */
   intervalMs?: number
@@ -429,6 +472,11 @@ export interface PythonArtifactOptions {
    * settles its fake job between them, so the loop is exercised as it runs.
    */
   hold?: () => Promise<void>
+  /**
+   * Theorem's computations, for reopening a receipt this page did not make: the
+   * SDK's own `reopenAnalysis` reads the job by id and its outputs by reference.
+   */
+  compute?: AppCompute
 }
 
 /**
@@ -443,6 +491,7 @@ export class PythonArtifact {
   private readonly intervalMs: number
   private readonly settleMs: number
   private readonly hold?: () => Promise<void>
+  private readonly compute?: AppCompute
   private readonly kept = new Map<string, AnalysisReceipt>()
 
   constructor(science: Science, options: PythonArtifactOptions = {}) {
@@ -450,6 +499,7 @@ export class PythonArtifact {
     this.intervalMs = options.intervalMs ?? 400
     this.settleMs = options.settleMs ?? 120_000
     this.hold = options.hold
+    this.compute = options.compute
   }
 
   /** Submits one analysis about the state as it is now, and answers its handle. */
@@ -512,6 +562,44 @@ export class PythonArtifact {
       },
       reading.figure.output,
     )
+  }
+
+  /**
+   * Opens a receipt this page did not make — the one a link carries. The job is
+   * read by id, its outputs by reference, and the environment it names must be
+   * the lock the numbers came from; nothing is re-run, and nothing of the page
+   * that made it is consulted.
+   */
+  async reopen(
+    receipt: AnalysisReceipt,
+    view: ModelView,
+  ): Promise<{
+    reading: AnalysisReading
+    figure?: { bytes: Uint8Array; mediaType: string }
+  }> {
+    const compute = this.compute
+    if (!compute)
+      throw refuse(
+        'reopen-unavailable',
+        'This page reaches no computation interface, so a result kept there cannot be opened.',
+        { job: receipt.job },
+      )
+    const reopened = await reopenAnalysis(receipt, compute)
+    const live: AnalysisReceipt = {
+      ...receipt,
+      state: 'succeeded',
+      ...(reopened.result !== undefined && { result: reopened.result }),
+    }
+    const reading = analysisOf(live, view)
+    const named = reading.figure?.output
+    const found = reopened.outputs.find((output) => output.name === named)
+    this.kept.set(live.job, live)
+    return {
+      reading,
+      ...(found && {
+        figure: { bytes: found.bytes, mediaType: found.mediaType },
+      }),
+    }
   }
 
   /** Stops the analysis in flight, and answers what it left. */

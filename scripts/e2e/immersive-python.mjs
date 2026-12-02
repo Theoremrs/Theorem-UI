@@ -329,7 +329,74 @@ if (environment.lock_digest)
     String(environment.lock_digest),
   )
 
+const link = await page.getAttribute('[data-python-link]', 'href')
+check(
+  'the stage offers the result as a link another page can open',
+  Boolean(link?.includes('receipt=')),
+  (link ?? '').slice(0, 48),
+)
+
 await page.screenshot({ path: join(SHOTS, 'python-artifact.png') })
+
+// --- a page that did not make the result opens it, and runs nothing ---------
+
+const reopened = await browser.newPage({
+  viewport: { width: 1280, height: 900 },
+  deviceScaleFactor: 2,
+})
+const reopenedProblems = []
+const reopenedCalls = []
+reopened.on('pageerror', (error) => reopenedProblems.push(String(error)))
+reopened.on('request', (request) => {
+  const url = request.url()
+  if (!url.includes('/api/compute/v1/calls')) return
+  let action
+  try {
+    action = JSON.parse(request.postData() ?? '{}')?.action
+  } catch {
+    action = undefined
+  }
+  reopenedCalls.push({ method: request.method(), action })
+})
+await reopened.goto(`${ui.url}/story/python-analysis${link ?? ''}`, {
+  waitUntil: 'networkidle',
+  timeout: 120_000,
+})
+await reopened.waitForSelector('[data-python-figure]', { timeout: 120_000 })
+await reopened.waitForTimeout(800)
+const reopenedNumbers = await reopened.evaluate(() =>
+  Object.fromEntries(
+    [...document.querySelectorAll('[data-python-computed]')].map((node) => [
+      node.getAttribute('data-python-computed'),
+      node.textContent?.trim(),
+    ]),
+  ),
+)
+check(
+  'a page that did not run it draws the same figure and numbers from the job',
+  (await reopened.getAttribute('[data-python-stage]', 'data-python-shown')) ===
+    'true' &&
+    near(pair(reopenedNumbers['numpy eigenvalues'])[0], 0.125) &&
+    near(pair(reopenedNumbers['multipliers at η 1.6'])[1], 0.8),
+  JSON.stringify(reopenedNumbers['numpy eigenvalues']),
+)
+check(
+  'opening it submitted nothing: the job was read by id, its figure by reference',
+  !reopenedCalls.some((one) => one.action === 'submit') &&
+    reopenedCalls.every((one) =>
+      ['receipt', 'result'].includes(one.action ?? ''),
+    ),
+  reopenedCalls.map((one) => `${one.action}`).join(' ') || 'no calls',
+)
+check(
+  'the reopened page reached no uncaught error',
+  reopenedProblems.length === 0,
+  reopenedProblems.join(' | '),
+)
+await reopened.screenshot({
+  path: join(SHOTS, 'python-artifact-reopened.png'),
+})
+await reopened.close()
 
 // --- a result about a model that moved on is kept, and not drawn -----------
 

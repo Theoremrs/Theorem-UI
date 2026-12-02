@@ -29,6 +29,8 @@ import {
   PythonArtifact,
   analysisOf,
   analysisRequestOf,
+  receiptLink,
+  receiptOf,
 } from './python-analysis'
 
 // --- the run, the object, and a view of the model --------------------------
@@ -409,6 +411,73 @@ describe('the artifact runs on the computation interface', () => {
     await expect(
       artifact.analyse(view({}), { object: OBJECT, run: RUN }),
     ).rejects.toThrow(/still running/)
+  })
+})
+
+// --- a result a page did not make ------------------------------------------
+
+describe('a result another page made is opened by reference', () => {
+  const open = async () => {
+    const fake = backend()
+    const artifact = new PythonArtifact(
+      new Science({ compute: fake.compute }),
+      {
+        intervalMs: 0,
+        settleMs: 2_000,
+        hold: async () => fake.settle('cj_1'),
+        compute: fake.compute,
+      },
+    )
+    await artifact.analyse(view({}), { object: OBJECT, run: RUN })
+    return { fake, artifact, held: artifact.retained().at(-1)! }
+  }
+
+  test('its link carries the receipt, and a fresh page reads the job by id', async () => {
+    const { fake, held } = await open()
+    const link = receiptLink(held)
+    const carried = receiptOf(`?${'receipt'}=${link}`)
+    expect(carried?.job).toBe(held.job)
+    expect(carried?.binding.revision).toBe(held.binding.revision)
+    // A page that did not make it: its own artifact, the same interface.
+    const other = new PythonArtifact(new Science({ compute: fake.compute }), {
+      compute: fake.compute,
+    })
+    const reopened = await other.reopen(carried!, view({}))
+    expect(reopened.reading.shown).toBe(true)
+    expect(reopened.reading.answer?.numpy_eigenvalues).toEqual([
+      ...ANSWER.numpy_eigenvalues,
+    ] as [number, number])
+    expect(reopened.figure?.mediaType).toBe('image/png')
+    // Read, not re-run: the job was submitted once, by the page that made it.
+    expect(fake.calls.filter((call) => call.action === 'submit')).toHaveLength(
+      1,
+    )
+  })
+
+  test('a receipt whose environment moved is refused instead of drawn', async () => {
+    const { fake, held } = await open()
+    // The host now pins other packages: the same environment id is not the same
+    // numbers.
+    const moved = backend({ lock: 'sha256:another-host' })
+    const page = new PythonArtifact(new Science({ compute: moved.compute }), {
+      compute: moved.compute,
+    })
+    // The job lives where it was made; the page's own interface answers for it.
+    await expect(
+      page.reopen(
+        { ...held, environment: { ...held.environment, lock: 'sha256:stale' } },
+        view({}),
+      ),
+    ).rejects.toThrow()
+    expect(fake.calls.length).toBeGreaterThan(0)
+  })
+
+  test('a page with no interface refuses to pretend it opened one', async () => {
+    const { held } = await open()
+    const page = new PythonArtifact(new Science({}), {})
+    await expect(page.reopen(held, view({}))).rejects.toThrow(
+      /computation interface/,
+    )
   })
 })
 

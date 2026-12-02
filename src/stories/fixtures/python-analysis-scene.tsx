@@ -11,11 +11,15 @@ import { modelView } from '@/lib/blocks/sdk/adapters/contract'
 import { Science } from '@/lib/blocks/sdk/science'
 import type { AnalysisReceipt } from '@/lib/blocks/sdk/science'
 import { appCompute } from '@/lib/theorem/app-compute'
+import type { AppCompute } from '@/lib/theorem/app-compute'
 import {
   PythonArtifact,
+  RECEIPT_PARAM,
   analysisOf,
   bindingLine,
   environmentLine,
+  receiptLink,
+  receiptOf,
 } from './python-analysis'
 import type { AnalysisReading } from './python-analysis'
 import type { RunningDescent } from './reference/descent-scene'
@@ -25,8 +29,8 @@ const STAGE_LABEL =
 
 export interface PythonAnalysisSceneProps {
   scene: RunningDescent
-  /** The computation interface to reach; the page's own by default. */
-  science?: Science
+  /** Theorem's computations to reach; the page's own by default. */
+  compute?: AppCompute
   className?: string
 }
 
@@ -43,20 +47,29 @@ const print = (values: ReadonlyArray<number>) =>
  */
 export function PythonAnalysisScene({
   scene,
-  science,
+  compute,
   className,
 }: PythonAnalysisSceneProps) {
   const { construction, run, id } = scene
   const view = useMemo(() => modelView(construction), [construction])
+  // One interface per page: the analysis is submitted through it, and a result a
+  // link carries is reopened through the same one.
+  const interfaceOf = useMemo(() => compute ?? appCompute(), [compute])
   const artifact = useMemo(
-    () => new PythonArtifact(science ?? new Science({ compute: appCompute() })),
-    [science],
+    () =>
+      new PythonArtifact(new Science({ compute: interfaceOf }), {
+        compute: interfaceOf,
+      }),
+    [interfaceOf],
   )
   const [held, setHeld] = useState<AnalysisReceipt | undefined>()
   const [picture, setPicture] = useState<
     { url: string; bytes: number; width: number } | undefined
   >(undefined)
-  const [busy, setBusy] = useState(false)
+  // A page opened with a result in its address did not make it: what it carries
+  // is read once, at the first render, and the stage starts busy because of it.
+  const [opening] = useState(() => receiptOf(window.location.search))
+  const [busy, setBusy] = useState(() => Boolean(opening))
   const [problem, setProblem] = useState('')
   // Every change the model reports, counted: a step is an intervention, which
   // moves the object's own revision without moving the construction's, so what
@@ -82,6 +95,16 @@ export function PythonAnalysisScene({
     [held, view, changes],
   )
 
+  /** The figure's own bytes, as a blob the <img> can draw. */
+  const draw = useCallback((bytes: Uint8Array, mediaType: string) => {
+    if (held_url.current) URL.revokeObjectURL(held_url.current)
+    const url = URL.createObjectURL(
+      new Blob([bytes as unknown as BlobPart], { type: mediaType }),
+    )
+    held_url.current = url
+    setPicture({ url, bytes: bytes.length, width: 0 })
+  }, [])
+
   const analyse = useCallback(async () => {
     setBusy(true)
     setProblem('')
@@ -91,15 +114,7 @@ export function PythonAnalysisScene({
       if (receipt) setHeld(receipt)
       if (answer.figure) {
         const drawn = await artifact.picture(answer)
-        if (held_url.current) URL.revokeObjectURL(held_url.current)
-        // The output's own bytes, as a blob the <img> can draw.
-        const url = URL.createObjectURL(
-          new Blob([drawn.bytes as unknown as BlobPart], {
-            type: drawn.mediaType,
-          }),
-        )
-        held_url.current = url
-        setPicture({ url, bytes: drawn.bytes.length, width: 0 })
+        draw(drawn.bytes, drawn.mediaType)
       }
       if (!answer.shown) setProblem(answer.why ?? '')
     } catch (error) {
@@ -107,7 +122,32 @@ export function PythonAnalysisScene({
     } finally {
       setBusy(false)
     }
-  }, [artifact, id, run, view])
+  }, [artifact, draw, id, run, view])
+
+  // A result this page was opened with is read back by its job's id, its figure
+  // by reference; nothing is submitted.
+  useEffect(() => {
+    if (!opening) return
+    let live = true
+    void artifact
+      .reopen(opening, view)
+      .then(({ reading: opened, figure }) => {
+        if (!live) return
+        setHeld(artifact.retained().at(-1) ?? opening)
+        if (figure) draw(figure.bytes, figure.mediaType)
+        if (!opened.shown) setProblem(opened.why ?? '')
+      })
+      .catch((error: unknown) => {
+        if (live)
+          setProblem(error instanceof Error ? error.message : String(error))
+      })
+      .finally(() => {
+        if (live) setBusy(false)
+      })
+    return () => {
+      live = false
+    }
+  }, [opening, artifact, draw, view])
 
   /** One step of the run: the model moves on, and the result stops binding it. */
   const step = useCallback(async () => {
@@ -204,6 +244,17 @@ export function PythonAnalysisScene({
             <div data-python-environment="" className="text-white/45">
               {environmentLine(held)}
             </div>
+          )}
+          {held && shown && (
+            <a
+              data-python-link=""
+              className="mt-2 inline-block text-sky-300 underline"
+              href={`?${RECEIPT_PARAM}=${receiptLink(held)}`}
+              target="_blank"
+              rel="noreferrer"
+            >
+              open this result in a new page
+            </a>
           )}
           {(problem || reading.why) && (
             <div data-python-why="" className="mt-1 text-amber-300">
