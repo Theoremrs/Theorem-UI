@@ -1,44 +1,19 @@
-// SOURCING: the versioned appearance store (lib/appearance, the materials the
-// settings write and `glass-compare.tsx` already switches by hand), the real
-// `Thread` (its `concealed` arrangement is what floats the composer) and the real
-// composer float (`composer-float.tsx`).
+// SOURCING: the workspace's own composer material (`useWorkspaceComposerMaterial`
+// in artifacts/artifact-runtime-host.tsx — the rule belongs to whichever surface
+// a focused construction owns, and a story borrows it rather than keeping a
+// second copy), the real `Thread` (its `concealed` arrangement is what floats the
+// composer) and the real composer float (`composer-float.tsx`).
 //
 // A reference story is an artifact workspace and nothing else: the scene is the
 // whole column, the transcript stays behind it, and the shell's one composer
 // element floats over the scene's foot. Every story that draws one lays it out
-// the same way, and the composer's material is the workspace's, not the story's
-// — a scene under glass is the reason the composer floats, so it is set here
-// once rather than left to each story (and to the `calm` preset's opaque flat
-// default, which is what the reference scenes wore before this was shared).
-import { useEffect } from 'react'
+// the same way, so the arrangement is here once rather than repeated — and the
+// composer it draws is made of glass, which is what a scene under the writing
+// surface needs (the `calm` preset's default is an opaque flat card).
 import type { ReactNode } from 'react'
 import { Thread } from '@/components/assistant-ui/elements/thread.aui'
+import { useWorkspaceComposerMaterial } from '@/components/artifacts/artifact-runtime-host'
 import { ComposerFloatHost } from '@/components/shell/composer-float'
-import { useAppearance } from '@/lib/appearance'
-import type { Material } from '@/lib/appearance-policy'
-
-/**
- * What a workspace's composer is made of: the app's glass, so the scene behind
- * it shows through, and the liquid-glass renderer (`useLiquidGlass`, which the
- * composer asks for whenever its material is glass or liquid) draws it.
- */
-export const ARTIFACT_COMPOSER_MATERIAL: Material = 'glass'
-
-/**
- * Puts the composer's material on while the workspace is open, and puts back
- * what the person had when it closes — the same borrow-and-return
- * `glass-compare.tsx` does, over the same store.
- */
-function useArtifactComposerMaterial() {
-  useEffect(() => {
-    const store = useAppearance.getState()
-    const before = store.appearance.materials.composer
-    store.setOverrides({ materials: { composer: ARTIFACT_COMPOSER_MATERIAL } })
-    return () => {
-      useAppearance.getState().setOverrides({ materials: { composer: before } })
-    }
-  }, [])
-}
 
 /**
  * One artifact workspace: the scene as the whole column, the real conversation
@@ -54,7 +29,9 @@ export function ArtifactWorkspace({
   /** Whether this is the bench a person builds on (marks it `data-journey`). */
   journey?: boolean
 }) {
-  useArtifactComposerMaterial()
+  // A workspace is open for as long as this story draws one: the composer it
+  // floats is glass, and the renderer the composer asks for draws it.
+  useWorkspaceComposerMaterial(true)
   return (
     <div
       data-workspace-area=""
