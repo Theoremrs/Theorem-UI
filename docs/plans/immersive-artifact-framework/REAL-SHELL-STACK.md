@@ -7,14 +7,14 @@ editing), against the end-to-end backend, with the machine's own provider keys.
 
 ## What is up
 
-| | |
-| --- | --- |
-| URL | **http://localhost:3108** |
-| Sign in | press *Sign in* → login `claude-e2e` → any password (the local OpenID provider checks none) → *Continue* |
+|            |                                                                                                                                        |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| URL        | **http://localhost:3108**                                                                                                              |
+| Sign in    | press _Sign in_ → login `claude-e2e` → any password (the local OpenID provider checks none) → _Continue_                               |
 | Model keys | `~/.theorem/provider-keys.env` (`OPENROUTER_API_KEY`, `OPENAI_API_KEY`), read by `scripts/e2e/stack.mjs` and passed to the server only |
-| Data | `~/.theorem/e2e-release-live` (store, secrets, logs). Delete it to start clean |
-| Logs | `~/.theorem/e2e-release-live/logs/{server,ui,identity}.log` |
-| Ports | UI 3108, API 8402, identity 8408, Neon stand-in 8407, provider stand-in 8409, scripted model 8406, IDE host 8410 |
+| Data       | `~/.theorem/e2e-release-live` (store, secrets, logs). Delete it to start clean                                                         |
+| Logs       | `~/.theorem/e2e-release-live/logs/{server,ui,identity}.log`                                                                            |
+| Ports      | UI 3108, API 8402, identity 8408, Neon stand-in 8407, provider stand-in 8409, scripted model 8406, IDE host 8410                       |
 
 Verified on this machine: sign-in through the real sign-up flow, a real model
 call (`openrouter/minimax/minimax-m3`, catalog model) answering a prompt, and the
@@ -48,12 +48,12 @@ The binary at `~/.theorem/e2e/bin/rustyred-thg-server` was built **2026-11-17**.
 It is behind this worktree in two ways that matter to the framework, both
 verified from the signed-in shell (`404`):
 
-| Route | Needed for | Answer |
-| --- | --- | --- |
-| `GET/POST /api/apps/v1/artifacts/{runs,blobs,chunks,results}` | durable construction state (AC-16 real-backend save/reopen, durable-ack budget) | 404 |
-| `POST /api/compute/v1/calls` (`discover`, `submit`, …) | AC-09 discovery from a real turn; the scientific-Python half of AC-10/AC-15 | 404 |
-| `GET/PUT /api/artifacts/v1/{capabilities,libraries/*}` | the capability/library records the current UI reads and writes | 404 |
-| `POST /api/chat/v1/threads/*/messages` with `capabilities` | the current UI sends `clientSurface.capabilities`; the old server refuses the field (`422 unknown field capabilities`) and the UI falls back to its legacy send | 422 then retried |
+| Route                                                         | Needed for                                                                                                                                                      | Answer           |
+| ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
+| `GET/POST /api/apps/v1/artifacts/{runs,blobs,chunks,results}` | durable construction state (AC-16 real-backend save/reopen, durable-ack budget)                                                                                 | 404              |
+| `POST /api/compute/v1/calls` (`discover`, `submit`, …)        | AC-09 discovery from a real turn; the scientific-Python half of AC-10/AC-15                                                                                     | 404              |
+| `GET/PUT /api/artifacts/v1/{capabilities,libraries/*}`        | the capability/library records the current UI reads and writes                                                                                                  | 404              |
+| `POST /api/chat/v1/threads/*/messages` with `capabilities`    | the current UI sends `clientSurface.capabilities`; the old server refuses the field (`422 unknown field capabilities`) and the UI falls back to its legacy send | 422 then retried |
 
 So: **prompting, authoring Apps, full-bleed construction presentation, the
 floating composer, manipulation, asking while the scene stays, close/reopen
@@ -85,11 +85,11 @@ and the durable half.
 1. Open http://localhost:3108 and sign in.
 2. Pick a model in the composer's picker (the catalog is OpenRouter's; the
    default is the operator's configured front model).
-3. Ask for an artifact: *“Show me a gradient descent on a loss landscape and let
-   me drag the iterate.”* The agent writes an App with `write_app`; a live main
+3. Ask for an artifact: _“Show me a gradient descent on a loss landscape and let
+   me drag the iterate.”_ The agent writes an App with `write_app`; a live main
    answer's App takes the workspace full-bleed and the composer floats over it.
 4. Keep asking from that composer: the scene stays mounted while the turn runs.
-5. Close the workspace with *Show conversation* and reopen the artifact from the
+5. Close the workspace with _Show conversation_ and reopen the artifact from the
    reply; it is the same runtime, with what it showed.
 
 ## Evidence this stack came from this worktree
