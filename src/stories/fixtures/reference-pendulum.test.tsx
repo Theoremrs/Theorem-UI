@@ -117,6 +117,47 @@ describe('the pendulum experience', () => {
     await settle(500)
     expect(root().dataset.bob).not.toBe(first)
     expect(Number(root().dataset.tick)).toBeGreaterThan(10)
+
+    // And it can be TAKEN: the drags are bound per bob, so a bob an agent hung
+    // after the page loaded has to be bindable too. Paused first, because a hand
+    // takes what it can see.
+    await act(async () =>
+      [...container.querySelectorAll('button')]
+        .find((one) => one.textContent === 'Pause')
+        ?.click(),
+    )
+    await settle(120)
+    const canvas = container.querySelector<HTMLElement>(
+      '[data-pendulum-surface]',
+    )
+    const drawn = await (async () => {
+      const [x, y] = (root().dataset.bob ?? '').split(',').map(Number)
+      return bobScreen({ x: x ?? 0, y: y ?? 0 })
+    })()
+    const before = scene.construction.state('pendulum/bob') as {
+      position: { x: number; y: number }
+    }
+    await act(async () => {
+      canvas?.dispatchEvent(pointer('pointerdown', drawn))
+    })
+    await settle(100)
+    expect(root().dataset.phase).toBe('constrained')
+    await act(async () => {
+      canvas?.dispatchEvent(
+        pointer('pointermove', { x: drawn.x - 80, y: drawn.y + 30 }),
+      )
+    })
+    await settle(150)
+    await act(async () => {
+      canvas?.dispatchEvent(
+        pointer('pointerup', { x: drawn.x - 80, y: drawn.y + 30 }),
+      )
+    })
+    await settle(200)
+    const after = scene.construction.state('pendulum/bob') as {
+      position: { x: number; y: number }
+    }
+    expect(after.position).not.toEqual(before.position)
   })
 
   test('hangs a support, a rod and a bob with no toolbar, and says what it predicts', async () => {
@@ -352,6 +393,7 @@ describe('the pendulum experience', () => {
     expect(scene.construction.objects().length).toBe(5)
     // A second pendulum is a second run: its own gate measures its own swing.
     await settle(3200)
+    console.log('DEBUG two', JSON.stringify({ ...root().dataset }))
     expect(root().dataset.problem).toBe('')
     expect(Number(root().dataset.measured)).toBeGreaterThan(1.5)
     // The same point again is taken, and the scene says by whom.

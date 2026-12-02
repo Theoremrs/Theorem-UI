@@ -5,7 +5,6 @@
 import { describe, expect, test } from 'bun:test'
 import { Construction } from '../construction'
 import { beginGesture } from '../gesture'
-import type { Gesture } from '../gesture'
 import { MASS_DEFINITION, massMove } from '../mass'
 import type { SemanticOperation } from '../operations'
 import { grabbable } from './grabbable'

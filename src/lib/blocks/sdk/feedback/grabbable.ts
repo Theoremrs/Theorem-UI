@@ -13,7 +13,7 @@
 // looks; it does not decide when it is held.
 import type { Construction } from '../construction'
 import type { Gesture, GestureEnd } from '../gesture'
-import type { Entry, Preview } from '../operations'
+import type { Entry } from '../operations'
 import { projectSemantics } from '../semantics'
 import type { SemanticNode, SemanticRelationship } from '../semantics'
 import type { Effect, ObjectRef } from '../types'
@@ -241,18 +241,6 @@ export class GrabFeedback {
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener)
     return () => void this.listeners.delete(listener)
-  }
-
-  /**
-   * The state an open edit would make, when the view is drawing it instead of the
-   * model's. An intervention applies its input as it arrives, so it has none.
-   */
-  private previewOf(
-    gesture: Gesture<unknown> | undefined,
-  ): Preview | undefined {
-    if (!gesture || gesture.closed) return undefined
-    if (this.effect === 'intervention') return undefined
-    return gesture.preview
   }
 
   /** The phase this gesture puts the object in, given where attention is. */

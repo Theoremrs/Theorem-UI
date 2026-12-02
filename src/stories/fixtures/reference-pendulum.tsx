@@ -167,7 +167,12 @@ export function PendulumScene({ scene, className }: PendulumSceneProps) {
     void revision
     return planOf(construction).arms
   }, [construction, revision])
-  const first = arms[0]
+  /**
+   * The arm the scene was built with: the one `scene.id` names. A page that
+   * hangs another pendulum still means THAT bob when it says "the bob", so the
+   * reference arm is named by identity, never by the order the plan lists.
+   */
+  const first = arms.find((one) => one.bob.id === scene.id) ?? arms[0]
   const supports = objects.filter(
     (one) => one.definition.id === 'theorem.example/pendulum-support',
   )
@@ -252,6 +257,8 @@ export function PendulumScene({ scene, className }: PendulumSceneProps) {
   const read = useCallback(
     (opened: ExecutionAdapter, arm: (typeof arms)[number]) => {
       const site = { run: opened, construction }
+      // The instrument watches the scene's first arm: one readout, and the arm
+      // the plan lists first is stable for a page's whole life.
       setMeasured(
         periodInstrument({ bob: arm.bob, pivot: arm.at, hertz: HERTZ }).latest(
           site,
@@ -399,11 +406,16 @@ export function PendulumScene({ scene, className }: PendulumSceneProps) {
           return onArc(at, arm.at, arm.length)
         },
         grab: (at, state) => {
-          if (editing === arm.bob.id) return false
           const held = state as BobState
-          return (
-            Math.hypot(at.x - held.position.x, at.y - held.position.y) <= GRAB
-          )
+          // The bob a press takes is the one the PICTURE shows: the model's state
+          // is where it was last let go, and a swinging bob is somewhere else.
+          const drawn = shownRef.current.get(arm.bob.id) ?? held.position
+          if (Math.hypot(at.x - drawn.x, at.y - drawn.y) > GRAB) return false
+          // A picked rod's lower end is ITS handle: the hand that takes it is
+          // changing the rod, not swinging the bob it holds.
+          if (picked !== arm.rod.id) return true
+          const end = onArc(drawn, arm.at, arm.length)
+          return Math.hypot(at.x - end.x, at.y - end.y) > HANDLE_REACH
         },
       })
       stops.push(() => drag.stop())
@@ -411,7 +423,9 @@ export function PendulumScene({ scene, className }: PendulumSceneProps) {
     return () => {
       for (const stop of stops) stop()
     }
-  }, [construction, grabOf, picked])
+    // `worldKey` is what says the scene gained or lost an arm: a drag is bound per
+    // bob, and a bob an agent hung after the page loaded was not there to bind.
+  }, [construction, grabOf, picked, worldKey])
 
   // A rod a person picked out: dragging its lower end is one construction edit,
   // previewed while the hand moves and committed when it lets go.
@@ -468,7 +482,8 @@ export function PendulumScene({ scene, className }: PendulumSceneProps) {
       },
     })
     return () => drag.stop()
-  }, [construction, picked, rodLength])
+    // And the rod a person picked out is bound to the canvas it is drawn on now.
+  }, [construction, picked, rodLength, worldKey])
 
   // The arrow keys swing a bob while its node has focus.
   useEffect(() => {
@@ -789,6 +804,9 @@ export function PendulumScene({ scene, className }: PendulumSceneProps) {
       data-arms={String(arms.length)}
       data-length={first ? rodLength(first.rod.id) : 0}
       data-bob={first ? pointText(bobAt(first)) : ''}
+      data-bobs={arms
+        .map((arm) => `${arm.bob.id}:${pointText(bobAt(arm))}`)
+        .join(';')}
       data-phase={holding?.phase ?? (near ? 'invited' : 'idle')}
       data-crossings={String(crossingCount)}
       data-measured={measured ? measured.value.toFixed(3) : ''}

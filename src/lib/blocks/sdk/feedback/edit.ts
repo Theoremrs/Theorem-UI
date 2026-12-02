@@ -16,7 +16,7 @@ import type { Entry, Outcome, Receipt, Preview } from '../operations'
 import type { Reason } from '../refusal'
 import { refuse } from '../refusal'
 import { EFFECTS } from '../types'
-import type { Effect, ObjectRef } from '../types'
+import type { ObjectRef } from '../types'
 
 /** What an edit would do, said before anything changes. */
 export interface EditPreview {
