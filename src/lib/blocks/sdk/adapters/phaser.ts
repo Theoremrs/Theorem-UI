@@ -12,27 +12,22 @@ import type { AnchorStore } from '../../annotate/anchors'
 import { anchorStore } from '../../annotate/anchors'
 import type { EngineRef } from '@theorem/runtime'
 import type { MassState, Point } from '../mass'
-import { refuse } from '../refusal'
+import { refuse, refusalReason } from '../refusal'
 import type { ObjectRef } from '../types'
 import { ADAPTER_SCHEMA, objectAnchor, requireCapability } from './contract'
 import { RENDER_LIMITS } from './three'
-import type { ModelView, RendererAdapter } from './contract'
+import type {
+  ModelView,
+  RendererAdapter,
+  RendererHealth,
+  RendererRecovery,
+} from './contract'
+import { gameSurface, loadPhaser } from './phaser-game'
+import type { GameSurface, PhaserKind, PhaserNamespace } from './phaser-game'
 
 /**
- * Phaser's own module, as far as this adapter uses it: the game, its scenes, the
- * events its teardown expects, and which renderer to make.
+ * What a Phaser object can do that this adapter needs: be moved.
  */
-interface PhaserNamespace {
-  Scene: typeof PhaserLib.Scene
-  Game: typeof PhaserLib.Game
-  Core: typeof PhaserLib.Core
-  AUTO: number
-  CANVAS: number
-  WEBGL: number
-  HEADLESS: number
-}
-
-/** What a Phaser object can do that this adapter needs: be moved. */
 export type PhaserDrawable = PhaserLib.GameObjects.GameObject &
   PhaserLib.GameObjects.Components.Transform
 
@@ -68,10 +63,23 @@ export const PHASER_ENGINE: EngineRef = {
  * The reference object drawn by Phaser: a disc where its state says it is, in the
  * colour the page draws it in — a renderer has no opinion about colour.
  */
-export const phaserDisc = (color: number): PhaserShape => ({
-  at: (state) => (state as MassState).position,
-  radius: 0.25,
-  make: (scene) => scene.add.circle(0, 0, 0.25, color),
+export const phaserDisc = (color: number): PhaserShape =>
+  phaserShape({ at: (state) => (state as MassState).position, color })
+
+/**
+ * A shape from a definition's own geometry: where its state puts it, how big it
+ * is, and the colour the page draws it in. A definition with no shape is
+ * refused by `present`, never drawn as something else.
+ */
+export const phaserShape = (given: {
+  at: (state: unknown) => Point
+  /** How far it is drawn from its centre, in metres. Default: a quarter metre. */
+  radius?: number
+  color: number
+}): PhaserShape => ({
+  at: given.at,
+  radius: given.radius ?? 0.25,
+  make: (scene) => scene.add.circle(0, 0, given.radius ?? 0.25, given.color),
 })
 
 /** The reference disc in white, for a dark surface. */
@@ -88,11 +96,7 @@ interface Shown {
 }
 
 /** The pixels Phaser draws through, as this adapter needs them. */
-interface Pixels {
-  canvas: HTMLCanvasElement
-  scale: { resize: (width: number, height: number) => void }
-  destroy: (removeCanvas: boolean) => void
-}
+type Pixels = GameSurface
 
 /**
  * A Phaser game over a model (TR-11/13): one game, one scene, one 2D camera and
@@ -106,9 +110,14 @@ class PhaserRenderer implements RendererAdapter {
   private readonly shapes: Record<string, PhaserShape>
   /** How tall the workspace is drawn, in metres: the framing a resize keeps. */
   private readonly height: number
-  private readonly game: Pixels
-  private readonly scene: PhaserLib.Scene
-  private readonly camera: PhaserLib.Cameras.Scene2D.Camera
+  private game: Pixels
+  private scene: PhaserLib.Scene
+  private camera: PhaserLib.Cameras.Scene2D.Camera
+  private readonly reopen: () => Promise<{
+    game: Pixels
+    scene: PhaserLib.Scene
+    camera: PhaserLib.Cameras.Scene2D.Camera
+  }>
   private readonly nodes = new Map<
     string,
     { object: ObjectRef; node: PhaserDrawable }
@@ -116,6 +125,10 @@ class PhaserRenderer implements RendererAdapter {
   private shown: Array<Shown> = []
   private anchored = new Set<string>()
   private size = { width: 0, height: 0 }
+  private host: HTMLElement | undefined
+  private root: HTMLDivElement | undefined
+  private surfaceHealth: RendererHealth = 'live'
+  private lost: (() => void) | undefined
   private disposed = false
 
   constructor(given: {
@@ -124,15 +137,29 @@ class PhaserRenderer implements RendererAdapter {
     game: Pixels
     scene: PhaserLib.Scene
     camera: PhaserLib.Cameras.Scene2D.Camera
+    /** A second game, made the way the first one was: what a lost context needs. */
+    reopen: () => Promise<{
+      game: Pixels
+      scene: PhaserLib.Scene
+      camera: PhaserLib.Cameras.Scene2D.Camera
+    }>
   }) {
     this.shapes = given.shapes
     this.height = given.height
     this.game = given.game
     this.scene = given.scene
     this.camera = given.camera
+    this.reopen = given.reopen
+  }
+
+  /** Whether its surface still holds its context. */
+  get health(): RendererHealth {
+    return this.surfaceHealth
   }
 
   mount(host: HTMLElement): void {
+    if (this.root) return
+    this.host = host
     const canvas = this.game.canvas
     canvas.style.cssText =
       'position:absolute;inset:0;width:100%;height:100%;display:block;outline:none;touch-action:none'
@@ -143,6 +170,13 @@ class PhaserRenderer implements RendererAdapter {
       'position:relative;width:100%;height:100%;overflow:hidden'
     root.append(canvas)
     host.append(root)
+    this.root = root
+    // A context the page lost is the surface's: the game above it can be made
+    // again from the model, which the renderer never owned.
+    this.lost = () => {
+      this.surfaceHealth = 'lost'
+    }
+    canvas.addEventListener('webglcontextlost', this.lost)
     if (host.clientWidth > 0 && host.clientHeight > 0)
       this.resize(host.clientWidth, host.clientHeight)
   }
@@ -231,16 +265,76 @@ class PhaserRenderer implements RendererAdapter {
     return undefined
   }
 
+  /**
+   * Builds the game again from the model: a lost context cannot be given back,
+   * so a renderer that lost one makes a new game in the host it was mounted in,
+   * draws the model as it now stands, and says what it did. A rebuild it cannot
+   * make answers with the failure instead of starting over silently.
+   */
+  async rebuild(view: ModelView): Promise<RendererRecovery> {
+    if (this.disposed)
+      return {
+        status: 'failed',
+        rebuilt: false,
+        reason: {
+          code: 'disposed',
+          message:
+            'This renderer was taken down; a page that lost it mounts a new one.',
+        },
+      }
+    if (this.surfaceHealth === 'live') return { status: 'live', rebuilt: false }
+    const host = this.host
+    if (!host)
+      return {
+        status: 'failed',
+        rebuilt: false,
+        reason: {
+          code: 'unmounted',
+          message:
+            'A renderer rebuilds after it is mounted, into the element it was given.',
+        },
+      }
+    const { width, height } = this.size
+    try {
+      this.teardownSurface()
+      const opened = await this.reopen()
+      this.game = opened.game
+      this.scene = opened.scene
+      this.camera = opened.camera
+      this.mount(host)
+      if (width > 0 && height > 0) this.resize(width, height)
+      this.present(view)
+      this.surfaceHealth = 'live'
+      return { status: 'live', rebuilt: true }
+    } catch (error) {
+      return {
+        status: 'failed',
+        rebuilt: false,
+        reason: refusalReason(error, 'rebuild-failed'),
+      }
+    }
+  }
+
   dispose(): void {
+    this.teardownSurface()
+    this.shown = []
+    if (this.disposed) return
+    this.disposed = true
+  }
+
+  /** Takes the game and what it drew down, keeping the host it was mounted in. */
+  private teardownSurface(): void {
+    if (this.lost)
+      this.game.canvas.removeEventListener('webglcontextlost', this.lost)
+    this.lost = undefined
     for (const held of this.nodes.values()) held.node.destroy()
     this.nodes.clear()
     for (const id of this.anchored) this.anchors.set(id, undefined)
     this.anchored.clear()
     this.anchors.commit()
-    this.shown = []
-    if (this.disposed) return
-    this.disposed = true
-    this.game.destroy(true)
+    this.game.destroy()
+    this.root?.remove()
+    this.root = undefined
   }
 
   /**
@@ -280,14 +374,6 @@ class PhaserRenderer implements RendererAdapter {
   }
 }
 
-/** Phaser's own module, loaded now: it reads the DOM as it loads. */
-const loadPhaser = async (): Promise<PhaserNamespace> => {
-  const loaded = (await import('phaser')) as unknown as PhaserNamespace & {
-    default?: PhaserNamespace
-  }
-  return loaded.default ?? loaded
-}
-
 /**
  * A Phaser renderer over a model. The game is made and booted here, so a caller
  * mounts a renderer whose scene already exists rather than one that will.
@@ -300,7 +386,7 @@ export async function phaserRenderer(given: {
    * Which of Phaser's renderers the host wants: `AUTO` (or `CANVAS`/`WEBGL`) on a
    * page, `HEADLESS` where there are no pixels to draw into. Default: `AUTO`.
    */
-  renderer?: 'AUTO' | 'CANVAS' | 'WEBGL' | 'HEADLESS'
+  renderer?: PhaserKind
   /** The Phaser module, when the host already has one. Default: loaded here. */
   phaser?: PhaserNamespace
   /**
@@ -316,77 +402,80 @@ export async function phaserRenderer(given: {
   const clear = given.clear ?? 'transparent'
   const transparent = clear === 'transparent'
   const background = transparent ? 'rgba(0,0,0,0)' : clear
-  let booted: () => void = () => {}
-  const up = new Promise<void>((done) => {
-    booted = done
-  })
-  class Stage extends Phaser.Scene {
-    constructor() {
-      super({ key: STAGE })
+  /** A game with one scene, booted; the second call makes the second game. */
+  const open = async (): Promise<Open> => {
+    let booted: () => void = () => {}
+    const up = new Promise<void>((done) => {
+      booted = done
+    })
+    class Stage extends Phaser.Scene {
+      constructor() {
+        super({ key: STAGE })
+      }
+      create(): void {
+        this.cameras.main.setBackgroundColor(background)
+        booted()
+      }
     }
-    create(): void {
-      this.cameras.main.setBackgroundColor(background)
-      booted()
+    const game = new Phaser.Game({
+      type: Phaser[kind],
+      width: 1,
+      height: 1,
+      scene: [Stage],
+      banner: false,
+      audio: { noAudio: true },
+      backgroundColor: background,
+      render: { transparent },
+      // A headless host has no canvas to decode the texture manager's own
+      // placeholder images into, and asking it to try only produces a failed
+      // decode per image. A game with pixels keeps them.
+      ...(kind === 'HEADLESS' && {
+        defaultImage: null,
+        missingImage: null,
+        whiteImage: null,
+      }),
+    })
+    await Promise.race([
+      up,
+      new Promise<never>((_done, fail) =>
+        setTimeout(
+          () =>
+            fail(
+              refuse('boot-timeout', 'Phaser did not boot a scene in time.'),
+            ),
+          10_000,
+        ),
+      ),
+    ])
+    const scene: PhaserLib.Scene | undefined = game.scene.getScene(STAGE)
+    // Phaser types a scene as booted once the game is; a boot that failed reads as
+    // nothing.
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
+    if (!scene)
+      throw refuse(
+        'boot-failed',
+        'Phaser booted without the scene it was given.',
+      )
+    return {
+      game: gameSurface(game, Phaser),
+      scene,
+      camera: scene.cameras.main,
     }
   }
-  const game = new Phaser.Game({
-    type: Phaser[kind],
-    width: 1,
-    height: 1,
-    scene: [Stage],
-    banner: false,
-    audio: { noAudio: true },
-    backgroundColor: background,
-    render: { transparent },
-    // A headless host has no canvas to decode the texture manager's own
-    // placeholder images into, and asking it to try only produces a failed
-    // decode per image. A game with pixels keeps them.
-    ...(kind === 'HEADLESS' && {
-      defaultImage: null,
-      missingImage: null,
-      whiteImage: null,
-    }),
-  })
-  await Promise.race([
-    up,
-    new Promise<never>((_done, fail) =>
-      setTimeout(
-        () =>
-          fail(refuse('boot-timeout', 'Phaser did not boot a scene in time.')),
-        10_000,
-      ),
-    ),
-  ])
-  const scene: PhaserLib.Scene | undefined = game.scene.getScene(STAGE)
-  // Phaser types a scene as booted once the game is; a boot that failed reads as
-  // nothing.
-  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-  if (!scene)
-    throw refuse('boot-failed', 'Phaser booted without the scene it was given.')
+  const first = await open()
   return new PhaserRenderer({
     shapes: given.shapes,
     height,
-    game: {
-      canvas: game.canvas,
-      scale: {
-        resize: (width, pixels) => void game.scale.resize(width, pixels),
-      },
-      destroy: (removeCanvas) => {
-        // Phaser makes the texture manager's dynamic-texture stamp when it
-        // announces SYSTEM_READY, and a headless game boots its plugins in an
-        // order that misses that one event; its own teardown then dereferences
-        // nothing. Ask for what it expected: a game that has it is unaffected.
-        const textures = game.textures as unknown as { stamp?: unknown }
-        if (!textures.stamp)
-          game.events.emit(
-            Phaser.Core.Events.SYSTEM_READY,
-            game.scene.systemScene,
-            game.scene,
-          )
-        game.destroy(removeCanvas)
-      },
-    },
-    scene,
-    camera: scene.cameras.main,
+    game: first.game,
+    scene: first.scene,
+    camera: first.camera,
+    reopen: open,
   })
+}
+
+/** One booted game, as this renderer keeps it: its pixels, its scene, its camera. */
+interface Open {
+  game: Pixels
+  scene: PhaserLib.Scene
+  camera: PhaserLib.Cameras.Scene2D.Camera
 }
