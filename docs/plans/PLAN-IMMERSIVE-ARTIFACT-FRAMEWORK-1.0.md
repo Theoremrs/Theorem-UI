@@ -681,3 +681,19 @@ WP-SciencePython (real compute route) still running.
    load_authenticated_binding (theorem_agent_stream.rs reads where materialization writes). oauth.rs now logs
    the specific failure claim. In-flight api/lib.rs:14673 syntax error ('when') relayed for fix. Final binary
    must carry Apps scope + principal binding; user real-model testing at 3108 blocked until then.
+17. WP-PrincipalBinding COMPLETE (PARENT VERIFIED live, committed b90840a584). Root cause NOT missing
+   project (issuer assigns identity_home_project; token carries it) — every failure was the 500 branch:
+   'connector binding belongs to a different user'. Deployment-wide binding node let first signer own it
+   for all. Fix: principal_binding_node_id(tenant,user,binding_id) + persist/load_principal_binding
+   (owner-filtered legacy fallback) + materialize_principal_inner adopts legacy by owner +
+   load_authenticated_binding for run reads + api require_materialized_principal_binding + oauth logs cause.
+   Tests: one_connector_head_serves_many_people_with_a_binding_each (fails before/passes now),
+   a_deployment_wide_binding_is_adopted_only_by_its_owner; runtime 5/5, api 2/2. LIVE: Claude-e2e (was 500)
+   completed real openrouter/minimax-m3 turn, authored theorem-observable write_app artifact (rev 13247,
+   3 live sliders); claude-e2e also completed. Binary 04:54 md5 d4887f32 carries Apps scope fix too.
+   USER TESTING BLOCKER CLEARED — 3108 up. Backend commits: 917d929db9 (contract), c58883c3ef (Apps scope),
+   b90840a584 (principal binding). NOTE: path-verification artifact was 3 sliders (shallow) — the
+   explanatory-intent contract must still prove it shifts ordinary authoring; the unfamiliar-subject
+   generalization test (user prompts + parent review vs 3 qualities) is the milestone. Supervisor keeps
+   restarting 3108 — don't start a second stack. Follow-up: dead RUSTY_RED_OAUTH_IDENTITY_BINDINGS_JSON neon
+   config; two-people-one-tenant MCP principal.binding_id owner assumption unchanged.
