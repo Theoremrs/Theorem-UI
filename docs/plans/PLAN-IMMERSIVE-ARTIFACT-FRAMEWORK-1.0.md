@@ -434,6 +434,20 @@ safe-area insets on a notched device.
    port). Stack booted for user testing at localhost:3102 (claude-e2e). Pre-landing: strip
    workers' DEBUG console.log + measured-red scaffolding (activation.ts 'false &&', geometry.ts
    connections []).
+21. WP-PublicSurface COMPLETE (4 commits ..61a22ea1, merged db93a9f2): @theorem/sdk entry
+   publishes the orchestration surface (adapters/contract, run RunCoordinator, interaction
+   SharedControl, coupled Coupling/boundaryCounts, science Science/bindingOf/reopenAnalysis,
+   ports ComputePort/PythonRequest). Rule: a served module names only itself + sibling libs
+   (@theorem/annotate) + @theorem/runtime; engine adapters (rapier/three/phaser) + package/*
+   NOT public (deps); contract is the seam. science.ts app-internal imports → structural ports.ts;
+   contract anchors by library name; serving resolves ./ ../ subpaths; declarations keyed by path.
+   Budget 32KiB (3 records 28541B; raised not trimmed, documented). PARENT VERIFIED: 56/0
+   (index/ports/contract/app-check/app-dependencies), engine absent from served map, entry exports
+   confirmed. PASS. Follow-ups: semantics.test operation list (WP-Pendulum connect/disconnect acts),
+   5 typecheck errors in WP-Pendulum feedback/* (in-flight), generated file carries concurrent
+   RendererAdapter.health/rebuild (that worker's commit). WP-Pendulum adding support/attachment
+   points + SMALL_ANGLE_ASSUMPTION prediction label. WP-GlassInput fixed pointer root cause
+   (float layer keepClear) + real glass ArtifactWorkspace + journey ordinary input.
 8. WP1 COMPLETE (4 commits 7fde07b3..3ec5f4a7). (a) WP8's carried design committed as
    the base: one composer element re-parented between the footer slot and a fixed host
    above the z-30 stage, scene `inset-0`. (b) Geometry re-measured once a frame
