@@ -17,7 +17,8 @@ import type {
   ObservationRef,
   SubjectRef,
 } from '@theorem/runtime'
-import type { EvidenceBinding } from '../../annotate/evidence'
+import { assumptionOf } from '../../annotate/evidence'
+import type { Evidence, EvidenceBinding } from '../../annotate/evidence'
 import type { Sample } from '../adapters/contract'
 import type { Construction } from '../construction'
 import { refuse } from '../refusal'
@@ -34,6 +35,13 @@ export interface InstrumentDeclaration<TValue = number> {
   name: string
   /** The unit its readings are in: `s`, `m`, `rad`, `1`. */
   unit: string
+  /**
+   * What this reading is comparable AS, where two instruments measure the same
+   * quantity different ways: a formula's prediction and a run's measurement of a
+   * period are different instruments with one name to compare under
+   * (`compare.ts` pairs sides by this, and by the id when it is absent).
+   */
+  key?: string
   /** The object whose state it reads, by durable identity. */
   subject: ObjectRef
   /**
@@ -44,11 +52,31 @@ export interface InstrumentDeclaration<TValue = number> {
   assumes?: string
   /**
    * Reads one observation of the run, or nothing at that moment (before the
-   * first crossing, a reading does not exist yet — it is not zero).
+   * first crossing, a reading does not exist yet — it is not zero). An
+   * instrument declares this or `series`, never neither and never both.
    */
-  read: (given: { state: unknown; sample: Sample }) => TValue | undefined
+  read?: (given: { state: unknown; sample: Sample }) => TValue | undefined
+  /**
+   * Reads the run's own stretch, for a reading that is a property of SEVERAL
+   * moments: a period is the time between two crossings, so it is not a fact
+   * about any one of them. Each reading it answers names the moment it rests on
+   * (the newest moment it used), so a stretch-measured number is as traceable as
+   * a state-measured one.
+   */
+  series?: (given: {
+    observations: ReadonlyArray<Sample>
+    subject: ObjectRef
+  }) => ReadonlyArray<SeriesReading<TValue>>
   /** An extension a view defines, carried unread. */
   'x-instrument'?: unknown
+}
+
+/** A reading an instrument found in a stretch of the run, and the moment it rests on. */
+export interface SeriesReading<TValue> {
+  value: TValue
+  at: ObservationRef
+  /** The state the moment showed, in canonical JSON. */
+  state: string
 }
 
 /** One reading, with the moment it came from and the state that moment showed. */
@@ -59,6 +87,8 @@ export interface Measurement<TValue = number> {
     name: string
     unit: string
     assumes?: string
+    /** What it is comparable as, where it declares one. */
+    key?: string
   }
   /** The object it read. */
   subject: ObjectRef
@@ -70,13 +100,23 @@ export interface Measurement<TValue = number> {
   /** The state that moment showed, in canonical JSON: what the reading rests on. */
   state: string
   /**
-   * The binding an annotation keeps for it: the moment as the runtime's own
-   * subject, the state as evidence, and the instrument as the derivation. A
-   * claim drawn from it re-reads through the same function this instrument read.
+   * What the reading rests on, as DATA: the moment as the runtime's own subject,
+   * the state as evidence, and the assumption in the instrument's words. The
+   * derivation is the instrument's (`binding`), not copied into every reading, so
+   * a measurement is JSON an agent can be handed.
    */
-  evidence: EvidenceBinding
+  evidence: MeasurementEvidence
   /** An extension a view defines, carried unread. */
   'x-measurement'?: unknown
+}
+
+/** What a reading rests on, as data: the moment, its state, and what it assumes. */
+export interface MeasurementEvidence {
+  /** The moment, as `@theorem/runtime`'s own subject. */
+  subject: SubjectRef
+  evidence: Evidence
+  /** The assumption's own words, when the instrument declares one. */
+  assumption?: { statement: string }
 }
 
 /** How many readings an instrument has, and whether it is still taking them. */
@@ -142,6 +182,11 @@ export class MeasurementInstrument<TValue = number> {
   static check(declaration: InstrumentDeclaration): void {
     if (!declaration.id.trim())
       throw refuse('invalid-instrument', 'An instrument needs an identity.')
+    if (!declaration.read === !declaration.series)
+      throw refuse(
+        'invalid-instrument',
+        `${declaration.id} must read a moment or a stretch, and only one: a number has one origin.`,
+      )
     if (!declaration.unit.trim())
       throw refuse(
         'invalid-instrument',
@@ -171,8 +216,23 @@ export class MeasurementInstrument<TValue = number> {
    * has no period, and says nothing rather than zero.
    */
   observe(site: ReadingSite): Array<Measurement<TValue>> {
+    const observations = site.run.observations()
+    if (this.declaration.series) {
+      const found = this.declaration.series({
+        observations,
+        subject: this.declaration.subject,
+      })
+      return found.map((reading) =>
+        this.measurementOf(
+          reading.value,
+          reading.at,
+          reading.state,
+          site.construction,
+        ),
+      )
+    }
     const readings: Array<Measurement<TValue>> = []
-    for (const sample of site.run.observations()) {
+    for (const sample of observations) {
       const reading = this.readingOf(sample, site.construction)
       if (reading) readings.push(reading)
     }
@@ -181,12 +241,7 @@ export class MeasurementInstrument<TValue = number> {
 
   /** The newest reading the run supports, or nothing when it supports none. */
   latest(site: ReadingSite): Measurement<TValue> | undefined {
-    const observations = site.run.observations()
-    for (let index = observations.length - 1; index >= 0; index--) {
-      const reading = this.readingOf(observations[index]!, site.construction)
-      if (reading) return reading
-    }
-    return undefined
+    return this.observe(site).at(-1)
   }
 
   /**
@@ -223,6 +278,26 @@ export class MeasurementInstrument<TValue = number> {
   }
 
   /**
+   * The binding an annotation keeps for one of this instrument's readings: the
+   * reading's own data, this instrument's derivation (the same read, over the
+   * state as it was written) and the assumption as the annotate layer reads one —
+   * so a note about the number re-reads it the one way it was read.
+   */
+  binding(measurement: Measurement<TValue>): EvidenceBinding {
+    return {
+      subject: measurement.evidence.subject,
+      evidence: measurement.evidence.evidence,
+      derivation: this.derivation(),
+      ...(measurement.evidence.assumption && {
+        assumption: assumptionOf(
+          measurement.evidence.assumption.statement,
+          () => true,
+        ),
+      }),
+    }
+  }
+
+  /**
    * The derivation a claim keeps: the same read, over the state as it was
    * written, so a note about this reading re-reads it the one way it was read.
    */
@@ -235,8 +310,10 @@ export class MeasurementInstrument<TValue = number> {
       name: this.declaration.id,
       version: '1',
       read: (written: unknown) => {
+        const read = this.declaration.read
+        if (!read) return undefined
         try {
-          return this.declaration.read({
+          return read({
             state: written,
             sample: {
               at: {
@@ -262,40 +339,66 @@ export class MeasurementInstrument<TValue = number> {
     sample: Sample,
     construction: Construction,
   ): Measurement<TValue> | undefined {
+    const read = this.declaration.read
+    if (!read) return undefined
     const held = sample.state.objects.find(
       (object) => object.id === this.declaration.subject.id,
     )
     if (!held) return undefined
     let value: TValue | undefined
     try {
-      value = this.declaration.read({ state: held.state, sample })
+      value = read({ state: held.state, sample })
     } catch {
       return undefined
     }
     if (value === undefined) return undefined
-    const state = canonicalJson(held.state)
+    return this.measurementOf(
+      value,
+      sample.at,
+      canonicalJson(held.state),
+      construction,
+    )
+  }
+
+  /**
+   * A reading as a measurement: the instrument's own words, the moment it rests
+   * on, the state that moment showed, and the binding an annotation keeps. Every
+   * reading goes through here — a moment's or a stretch's — so provenance is
+   * written one way.
+   */
+  private measurementOf(
+    value: TValue,
+    at: ObservationRef,
+    state: string,
+    construction: Construction,
+  ): Measurement<TValue> {
+    const { id, name, unit, assumes, key } = this.declaration
     const subject: SubjectRef = {
       kind: 'moment',
-      observation: structuredClone(sample.at),
+      observation: structuredClone(at),
     }
-    const { id, name, unit, assumes } = this.declaration
-    const derivation = this.derivation()
     return {
       schema: MEASUREMENT_SCHEMA,
-      instrument: { id, name, unit, ...(assumes && { assumes }) },
+      instrument: {
+        id,
+        name,
+        unit,
+        ...(assumes && { assumes }),
+        ...(key && { key }),
+      },
       subject: structuredClone(this.declaration.subject),
       value,
-      at: structuredClone(sample.at),
+      at: structuredClone(at),
       construction: construction.revision,
       state,
       evidence: {
         subject,
-        evidence: { observation: structuredClone(sample.at), state },
-        derivation,
-        ...(assumes && {
-          assumption: { statement: assumes, holds: () => true },
-        }),
+        evidence: { observation: structuredClone(at), state },
+        ...(assumes && { assumption: { statement: assumes } }),
       },
+      ...(this.declaration['x-instrument'] !== undefined && {
+        'x-measurement': this.declaration['x-instrument'],
+      }),
     }
   }
 }

@@ -26,7 +26,10 @@ import type {
   RunRef,
 } from '@theorem/runtime'
 import { Construction } from '@/lib/blocks/sdk/construction'
-import { defineConstructionOperations } from '@/lib/blocks/sdk/construction-ops'
+import {
+  CONSTRUCTION_ACTS,
+  defineConstructionOperations,
+} from '@/lib/blocks/sdk/construction-ops'
 import { place } from '@/lib/blocks/sdk/mass'
 import type { Point } from '@/lib/blocks/sdk/mass'
 import type { StateCodec } from '@/lib/blocks/sdk/codec'
@@ -60,6 +63,9 @@ export const PENDULUM_BOB = 'theorem.example/pendulum-bob'
 /** The rod's definition: the length the bob hangs at. */
 export const PENDULUM_ROD = 'theorem.example/pendulum-rod'
 
+/** The support's definition: the beam a rod hangs from, and its two points. */
+export const PENDULUM_SUPPORT = 'theorem.example/pendulum-support'
+
 /** The bob's one act: an input applied inside the run. */
 export const BOB_PLACE = 'bob.place'
 
@@ -73,8 +79,28 @@ export const PENDULUM_BOUNDS = 4
 export const ROD_SHORTEST = 0.6
 export const ROD_LONGEST = 2.4
 
-/** Where the rod hangs from, in the workspace frame (`y` grows up). */
+/** Where the first rod hangs from, in the workspace frame (`y` grows up). */
 export const PIVOT: Point = { x: 0, y: 2.2 }
+
+/** The two points a support offers a rod, by the name a relationship uses. */
+export const PIVOT_POINTS = ['pivot/a', 'pivot/b'] as const
+export type PivotPoint = (typeof PIVOT_POINTS)[number]
+
+/** How wide a support's beam is, in metres: its two points sit at its ends. */
+export const SUPPORT_SPAN = 2.2
+
+/**
+ * Where the reference support stands. Its first point is `PIVOT` exactly, so a
+ * scene built by the reference construction hangs where it always did, and its
+ * second point is the one a second pendulum goes on.
+ */
+export const SUPPORT_AT: Point = { x: PIVOT.x + SUPPORT_SPAN / 2, y: PIVOT.y }
+
+/** How heavy a swing may get, in rad, before it is no longer a small one. */
+export const SMALL_ANGLE = 0.09
+
+/** The radius a bob is drawn and collided at, in metres. */
+export const BOB_RADIUS = 0.09
 
 /** How far the bob starts from straight down, in radians. */
 export const RELEASE = 0.9
@@ -122,20 +148,49 @@ export const rodCodec: StateCodec<RodState> = {
   },
 }
 
-/** Where the bob hangs for a rod of this length, released from `RELEASE`. */
-export function releasedAt(length: number, angle = RELEASE): Point {
+/** Where a bob hangs for a rod of this length, released from `angle`, at `pivot`. */
+export function releasedAt(
+  length: number,
+  angle = RELEASE,
+  pivot: Point = PIVOT,
+): Point {
   return {
-    x: PIVOT.x + length * Math.sin(angle),
-    y: PIVOT.y - length * Math.cos(angle),
+    x: pivot.x + length * Math.sin(angle),
+    y: pivot.y - length * Math.cos(angle),
   }
 }
 
 /** The angle a bob's position is at, from straight down, in radians. */
-export function angleOf(position: Point, length: number): number {
-  const across = position.x - PIVOT.x
-  const down = PIVOT.y - position.y
+export function angleOf(
+  position: Point,
+  length: number,
+  pivot: Point = PIVOT,
+): number {
+  const across = position.x - pivot.x
+  const down = pivot.y - position.y
   return Math.atan2(across, down) * (length > 0 ? 1 : 0)
 }
+
+/**
+ * The rotation a bob's body is given so its joint anchor points at the pivot:
+ * the anchor is `length` from the centre, so the body turns until it does.
+ * Setting it is what makes a bob placed anywhere on its arc a bob at rest there,
+ * rather than one the solver drags onto the arc when the world first steps.
+ */
+export function hangingAngle(
+  position: Point,
+  length: number,
+  pivot: Point = PIVOT,
+): number {
+  return angleOf(position, length, pivot)
+}
+
+/** The period a small swing's formula predicts, for a rod of this length. */
+export const predictionOf = (length: number): number => periodOf(length)
+
+/** What the small-angle prediction assumes, in the instrument's own words. */
+export const SMALL_ANGLE_ASSUMPTION =
+  'small angle: 2π√(L/g) is exact only as the swing approaches 0°'
 
 /** The period of a small swing, in seconds: T = 2π√(L/g). */
 export function periodOf(length: number): number {
@@ -277,6 +332,74 @@ export const ROD_DEFINITION: ComponentDefinition<RodState> = {
   },
 }
 
+// The support: a beam with two attachment points. Its state is where it stands
+// and how wide it is, and the two points are derived from it — so a rod hangs
+// from a point of a support, and no second copy of the geometry exists anywhere.
+export interface SupportState {
+  at: Point
+  span: number
+}
+
+export const supportCodec: StateCodec<SupportState> = {
+  name: PENDULUM_SUPPORT,
+  version: '1',
+  encode: (state) => ({
+    at: { x: state.at.x, y: state.at.y },
+    span: state.span,
+  }),
+  decode: (encoded) => {
+    const held = encoded as Partial<SupportState> | undefined
+    const at = held?.at
+    if (
+      !at ||
+      typeof at.x !== 'number' ||
+      typeof at.y !== 'number' ||
+      typeof held.span !== 'number'
+    )
+      throw new Error('A support state is where it stands and how wide it is.')
+    return { at: { x: at.x, y: at.y }, span: held.span }
+  },
+}
+
+/** Where one of a support's points is, in the workspace frame. */
+export function pivotAt(support: SupportState, point: string): Point {
+  const side = point.endsWith('/b') ? 1 : -1
+  return { x: support.at.x + (side * support.span) / 2, y: support.at.y }
+}
+
+export const SUPPORT_DEFINITION: ComponentDefinition<SupportState> = {
+  id: PENDULUM_SUPPORT,
+  version: '1',
+  state: {
+    schema: 'theorem.example/pendulum-support-state',
+    codec: supportCodec,
+  },
+  operations: [],
+  ports: [],
+  dependencies: { definitions: [] },
+  initial: (args) => {
+    const given = (args ?? {}) as Partial<SupportState>
+    return {
+      at: {
+        x: place(given.at?.x ?? SUPPORT_AT.x),
+        y: place(given.at?.y ?? SUPPORT_AT.y),
+      },
+      span: given.span ?? SUPPORT_SPAN,
+    }
+  },
+  accessibility: {
+    role: 'figure',
+    roleDescription: 'support',
+    label: 'Support',
+    summary:
+      'The beam a pendulum hangs from. It offers two points, and a rod takes one of them.',
+    describe: (state) =>
+      `${state.span.toFixed(2)} m wide at ${state.at.x.toFixed(2)} m right, ${state.at.y.toFixed(2)} m up, with two points for rods`,
+    motion: 'decorative',
+    announce: 'polite',
+  },
+}
+
 /** What one object's body is, and what its state is as the world holds it. */
 interface Bound {
   ref: ObjectRef
@@ -296,19 +419,148 @@ const countsOf = (text: IntegerText): bigint => {
   return BigInt(text)
 }
 
+/** One pendulum: the rod, the bob it holds, and where the rod hangs. */
+export interface PendulumArm {
+  rod: ObjectRef
+  bob: ObjectRef
+  length: number
+  /** Where the rod hangs, in metres: a point of a support, or the default. */
+  at: Point
+  /** The support and the point it took, when the scene says which. */
+  support?: { object: ObjectRef; point: string }
+}
+
+/** Every pendulum a scene holds, as the world binds them. */
+export interface PendulumPlan {
+  arms: ReadonlyArray<PendulumArm>
+}
+
+/** A point a rod may hang from, and the rod already there (if any). */
+export interface FreePivot {
+  support: ObjectRef
+  point: string
+  at: Point
+  /** The rod that took this point, by identity. */
+  taken?: ObjectRef
+}
+
+const isOf = (construction: Construction, ref: ObjectRef, id: string) =>
+  construction.object(ref.id)?.definition.id === id
+
 /**
- * A Rapier world holding a pendulum: a fixed pivot, a dynamic bob, and the
- * revolute joint between them that makes the rod a rod. Bound to the
- * construction's objects by durable identity, stepped by this adapter alone, and
- * reconstructible from the bytes `takeSnapshot` writes.
+ * The scene as a world reads it: every support, every rod, and which bob each
+ * rod holds. It is derived from the construction's own objects and its
+ * relationship graph — a rod hangs from a support's point because a
+ * `physical-constraint` says so, and a bob hangs from a rod the same way — so
+ * there is no second description of the scene anywhere.
+ */
+export function planOf(construction: Construction): PendulumPlan {
+  const supports = new Map<string, { ref: ObjectRef; state: SupportState }>()
+  const rods = new Map<string, { ref: ObjectRef; length: number }>()
+  const bobs = new Map<string, ObjectRef>()
+  for (const instance of construction.objects()) {
+    const ref: ObjectRef = { id: instance.id, definition: instance.definition }
+    if (instance.definition.id === PENDULUM_SUPPORT)
+      supports.set(instance.id, {
+        ref,
+        state: instance.state as SupportState,
+      })
+    else if (instance.definition.id === PENDULUM_ROD)
+      rods.set(instance.id, {
+        ref,
+        length: (instance.state as RodState).length,
+      })
+    else if (instance.definition.id === PENDULUM_BOB) bobs.set(instance.id, ref)
+  }
+  const heldBy = new Map<string, string>()
+  const hang = new Map<string, { support: ObjectRef; point: string }>()
+  for (const constraint of construction.constraints()) {
+    if (constraint.between.length !== 2) continue
+    const [first, second] = constraint.between as [ObjectRef, ObjectRef]
+    const rod = isOf(construction, first, PENDULUM_ROD)
+      ? first
+      : isOf(construction, second, PENDULUM_ROD)
+        ? second
+        : undefined
+    if (!rod) continue
+    const other = rod.id === first.id ? second : first
+    if (isOf(construction, other, PENDULUM_BOB)) heldBy.set(other.id, rod.id)
+    else if (isOf(construction, other, PENDULUM_SUPPORT)) {
+      const point = String(constraint.parameters?.pivot ?? PIVOT_POINTS[0])
+      hang.set(rod.id, { support: structuredClone(other), point })
+    }
+  }
+  const arms: Array<PendulumArm> = []
+  for (const [bobId, rodId] of [...heldBy].sort(([a], [b]) =>
+    a.localeCompare(b),
+  )) {
+    const rod = rods.get(rodId)
+    const bob = bobs.get(bobId)
+    if (!rod || !bob) continue
+    const hangs = hang.get(rodId)
+    const state = hangs ? supports.get(hangs.support.id)?.state : undefined
+    const at = hangs && state ? pivotAt(state, hangs.point) : PIVOT
+    arms.push({
+      rod: rod.ref,
+      bob,
+      length: rod.length,
+      at,
+      ...(hangs && {
+        support: { object: hangs.support, point: hangs.point },
+      }),
+    })
+  }
+  return { arms }
+}
+
+/** Every point a scene's supports offer, with the rod that has taken it. */
+export function freePivots(construction: Construction): Array<FreePivot> {
+  const taken = new Map<string, ObjectRef>()
+  for (const arm of planOf(construction).arms)
+    if (arm.support)
+      taken.set(`${arm.support.object.id}/${arm.support.point}`, arm.rod)
+  const points: Array<FreePivot> = []
+  for (const instance of construction.objects()) {
+    if (instance.definition.id !== PENDULUM_SUPPORT) continue
+    const ref: ObjectRef = { id: instance.id, definition: instance.definition }
+    const state = instance.state as SupportState
+    for (const point of PIVOT_POINTS) {
+      const rod = taken.get(`${instance.id}/${point}`)
+      points.push({
+        support: ref,
+        point,
+        at: pivotAt(state, point),
+        ...(rod && { taken: rod }),
+      })
+    }
+  }
+  return points
+}
+
+/** Where a rod hangs, from the scene as it stands. */
+export function pivotOf(construction: Construction, rod: string): Point {
+  const arm = planOf(construction).arms.find((one) => one.rod.id === rod)
+  return arm?.at ?? PIVOT
+}
+
+/**
+ * A Rapier world holding every pendulum of a scene: one fixed body per place a
+ * rod hangs from, one dynamic bob per arm, and the revolute joint between them
+ * that makes a rod a rod. Bound to the construction's objects by durable
+ * identity, stepped by this adapter alone, and reconstructible from the bytes
+ * `takeSnapshot` writes.
  */
 class PendulumWorld implements ExecutionAdapter {
   readonly engine = RAPIER_ENGINE
   readonly limits = RAPIER_LIMITS
   readonly run: RunRef
-  private readonly pivot: Point
+  private readonly plan: PendulumPlan
   private readonly hertz: number
   private readonly bound = new Map<string, Bound>()
+  /** Each rod's pivot body, by the place it hangs from. */
+  private readonly pivots = new Map<string, RAPIER.RigidBody>()
+  /** Each bob's arm, by the bob's identity: what an input needs. */
+  private readonly arms = new Map<string, PendulumArm>()
   private world: RAPIER.World
   private samples: Array<Sample> = []
   private history: Array<Intervention> = []
@@ -317,22 +569,23 @@ class PendulumWorld implements ExecutionAdapter {
   private next = 0n
 
   private constructor(given: {
-    model: ModelView
+    plan: PendulumPlan
     run: RunRef
-    pivot: Point
     hertz: number
+    /** Where each bob starts, as the model holds it. */
+    starts: ReadonlyMap<string, Point>
   }) {
+    this.plan = given.plan
     this.run = given.run
-    this.pivot = given.pivot
     this.hertz = given.hertz
-    this.world = this.build(given.model)
+    this.world = this.build(given.starts)
   }
 
   static async open(given: {
-    model: ModelView
+    plan: PendulumPlan
     run: RunRef
-    pivot: Point
     hertz: number
+    starts: ReadonlyMap<string, Point>
   }): Promise<PendulumWorld> {
     await RAPIER.init()
     const world = new PendulumWorld(given)
@@ -340,67 +593,65 @@ class PendulumWorld implements ExecutionAdapter {
     return world
   }
 
-  /** A world with the pivot, every bob at the state the model holds, and the rod. */
-  private build(model: ModelView): RAPIER.World {
+  /** A world with every arm at the place its bob starts, joined by its rod. */
+  private build(starts: ReadonlyMap<string, Point>): RAPIER.World {
     const world = new RAPIER.World({ x: 0, y: -GRAVITY })
     world.timestep = 1 / this.hertz
-    const pivot = world.createRigidBody(
-      RAPIER.RigidBodyDesc.fixed().setTranslation(this.pivot.x, this.pivot.y),
-    )
     this.bound.clear()
+    this.pivots.clear()
+    this.arms.clear()
     // Identity order, so two pages binding one scene build one world.
-    const objects = model.objects().sort((a, b) => a.id.localeCompare(b.id))
-    const length = objects
-      .filter((instance) => instance.definition.id === PENDULUM_ROD)
-      .map((instance) => (instance.state as RodState).length)[0]
-    if (length === undefined)
-      throw refuse(
-        'unknown-binding',
-        'This world hangs its bobs from a rod, and the scene holds none.',
-      )
-    for (const instance of objects) {
-      const ref: ObjectRef = { id: instance.id, definition: instance.definition }
-      if (instance.definition.id === PENDULUM_BOB) {
-        const at = (instance.state as BobState).position
-        const bob = world.createRigidBody(
-          RAPIER.RigidBodyDesc.dynamic().setTranslation(at.x, at.y),
+    const arms = [...this.plan.arms].sort((a, b) =>
+      a.rod.id.localeCompare(b.rod.id),
+    )
+    for (const arm of arms) {
+      const key = `${arm.at.x},${arm.at.y}`
+      let pivot = this.pivots.get(key)
+      if (!pivot) {
+        pivot = world.createRigidBody(
+          RAPIER.RigidBodyDesc.fixed().setTranslation(arm.at.x, arm.at.y),
         )
-        world.createCollider(RAPIER.ColliderDesc.ball(0.09), bob)
-        // The rod is the joint's own length: the bob's anchor is where the bob
-        // would be if the rod hung straight down, so every bob hangs at `length`.
-        world.createImpulseJoint(
-          RAPIER.JointData.revolute({ x: 0, y: 0 }, { x: 0, y: length }),
-          pivot,
-          bob,
-          true,
-        )
-        this.bound.set(instance.id, {
-          ref,
-          handle: bob.handle,
-          state: (body) => ({
-            position: {
-              x: place(body.translation().x),
-              y: place(body.translation().y),
-            },
-          }),
-          write: { operation: BOB_PLACE, args: (state) => (state as BobState).position },
-        })
-        continue
+        this.pivots.set(key, pivot)
       }
-      if (instance.definition.id === PENDULUM_ROD) {
-        this.bound.set(instance.id, {
-          ref,
-          handle: pivot.handle,
-          state: () => ({ length }),
-          write: { operation: ROD_LENGTH, args: (state) => state },
-        })
-        continue
-      }
-      throw refuse(
-        'unknown-binding',
-        `${instance.id} is a ${instance.definition.id}, which this world has no binding for.`,
-        { definition: instance.definition },
+      // The rod: the joint's own length, and the pivot it hangs from.
+      this.bound.set(arm.rod.id, {
+        ref: arm.rod,
+        handle: pivot.handle,
+        state: () => ({ length: arm.length }),
+        write: { operation: ROD_LENGTH, args: (state) => state },
+      })
+      const at =
+        starts.get(arm.bob.id) ?? releasedAt(arm.length, RELEASE, arm.at)
+      const bob = world.createRigidBody(
+        RAPIER.RigidBodyDesc.dynamic()
+          .setTranslation(at.x, at.y)
+          // The joint holds the bob by a point `length` from its centre, so the
+          // body turns to face its pivot: a bob placed anywhere on its arc is a
+          // bob at rest there, not one the solver drags onto it.
+          .setRotation(hangingAngle(at, arm.length, arm.at)),
       )
+      world.createCollider(RAPIER.ColliderDesc.ball(BOB_RADIUS), bob)
+      world.createImpulseJoint(
+        RAPIER.JointData.revolute({ x: 0, y: 0 }, { x: 0, y: arm.length }),
+        pivot,
+        bob,
+        true,
+      )
+      this.arms.set(arm.bob.id, arm)
+      this.bound.set(arm.bob.id, {
+        ref: arm.bob,
+        handle: bob.handle,
+        state: (body) => ({
+          position: {
+            x: place(body.translation().x),
+            y: place(body.translation().y),
+          },
+        }),
+        write: {
+          operation: BOB_PLACE,
+          args: (state) => (state as BobState).position,
+        },
+      })
     }
     return world
   }
@@ -428,6 +679,13 @@ class PendulumWorld implements ExecutionAdapter {
 
   async intervene(object: ObjectRef, input: unknown): Promise<Intervention> {
     const bound = this.holder(object)
+    const arm = this.arms.get(object.id)
+    if (!arm)
+      throw refuse(
+        'unbound-object',
+        `${object.id} is not a bob of this world, so there is nothing to place.`,
+        { object },
+      )
     const at = input as Partial<Point>
     if (typeof at.x !== 'number' || typeof at.y !== 'number')
       throw refuse('invalid-input', 'An input is a place in metres.', { input })
@@ -444,6 +702,13 @@ class PendulumWorld implements ExecutionAdapter {
         },
       )
     body.setTranslation({ x: at.x, y: at.y }, true)
+    // The joint holds the bob by a point `length` from its centre, so the body
+    // turns to face the pivot before it is let go: a bob placed anywhere but
+    // straight down is otherwise dragged onto its arc by the solver.
+    body.setRotation(
+      hangingAngle({ x: at.x, y: at.y }, arm.length, arm.at),
+      true,
+    )
     // Let go of the swing: the person put it here, and it starts from rest.
     body.setLinvel({ x: 0, y: 0 }, true)
     const sample = await this.sample()
@@ -458,36 +723,12 @@ class PendulumWorld implements ExecutionAdapter {
 
   async reset(): Promise<Sample> {
     const first = this.samples[0]?.state.objects ?? []
-    this.world.free()
-    this.world = new RAPIER.World({ x: 0, y: -GRAVITY })
-    this.world.timestep = 1 / this.hertz
-    const pivot = this.world.createRigidBody(
-      RAPIER.RigidBodyDesc.fixed().setTranslation(this.pivot.x, this.pivot.y),
-    )
-    let length = 1.6
+    const starts = new Map<string, Point>()
     for (const held of first)
-      if (held.definition.id === PENDULUM_ROD)
-        length = (held.state as RodState).length
-    for (const held of this.bound.values()) {
-      if (held.ref.definition.id === PENDULUM_ROD) {
-        held.handle = pivot.handle
-        continue
-      }
-      const at = (
-        first.find((one) => one.id === held.ref.id)?.state as BobState | undefined
-      )?.position ?? releasedAt(length)
-      const bob = this.world.createRigidBody(
-        RAPIER.RigidBodyDesc.dynamic().setTranslation(at.x, at.y),
-      )
-      this.world.createCollider(RAPIER.ColliderDesc.ball(0.09), bob)
-      this.world.createImpulseJoint(
-        RAPIER.JointData.revolute({ x: 0, y: 0 }, { x: 0, y: length }),
-        pivot,
-        bob,
-        true,
-      )
-      held.handle = bob.handle
-    }
+      if (this.arms.has(held.id))
+        starts.set(held.id, (held.state as BobState).position)
+    this.world.free()
+    this.world = this.build(starts)
     this.samples = []
     this.history = []
     this.inputFrom = null
@@ -585,9 +826,7 @@ class PendulumWorld implements ExecutionAdapter {
       throw refuse(
         'unknown-target',
         `There is no object ${object.id} in this model.`,
-        {
-          object,
-        },
+        { object },
       )
     return model.dispatch(bound.write.operation, {
       target: bound.ref,
@@ -604,6 +843,8 @@ class PendulumWorld implements ExecutionAdapter {
     this.samples = []
     this.history = []
     this.bound.clear()
+    this.arms.clear()
+    this.pivots.clear()
   }
 
   /** Who an object is here, or why it is not: identity and version, never a place. */
@@ -639,9 +880,7 @@ class PendulumWorld implements ExecutionAdapter {
           throw refuse(
             'unbound-object',
             `${held.ref.id} has no body in this world.`,
-            {
-              object: held.ref,
-            },
+            { object: held.ref },
           )
         return {
           id: held.ref.id,
@@ -678,20 +917,36 @@ class PendulumWorld implements ExecutionAdapter {
 }
 
 /**
- * A Rapier world holding one pendulum, bound to the objects a construction
- * holds. The same `ExecutionAdapter` the adapters layer declares, over a scene
- * its binding seam cannot express.
+ * A Rapier world holding a scene's pendulums, bound to the objects a
+ * construction holds. The same `ExecutionAdapter` the adapters layer declares,
+ * over a scene its binding seam cannot express.
  */
 export async function pendulumExecution(given: {
   model: ModelView
   run: Pick<RunRef, 'id'> & Partial<Pick<RunRef, 'source' | 'parent'>>
-  pivot?: Point
+  /** The pendulums to bind, as `planOf` reads them from the scene. */
+  plan: PendulumPlan
   hertz?: number
 }): Promise<ExecutionAdapter> {
-  const pivot = given.pivot ?? PIVOT
   const hertz = given.hertz ?? 60
+  const plan = given.plan
+  // Every bob starts where the model says it is: the scene is the truth, and the
+  // world's first moment is the scene's own.
+  const starts = new Map<string, Point>()
+  for (const arm of plan.arms) {
+    const state = given.model.state(arm.bob.id) as BobState | undefined
+    if (state) starts.set(arm.bob.id, state.position)
+  }
   return PendulumWorld.open({
-    model: given.model,
+    starts,
+    plan: {
+      arms: plan.arms.map((arm) => ({
+        ...arm,
+        length:
+          (given.model.state(arm.rod.id) as RodState | undefined)?.length ??
+          arm.length,
+      })),
+    },
     run: {
       schema: ARTIFACT_RUNTIME_SCHEMA,
       id: given.run.id,
@@ -702,12 +957,11 @@ export async function pendulumExecution(given: {
       axes: { 'physical-time': rapierAxis(hertz) },
       reproducibility: 'deterministic',
     },
-    pivot,
     hertz,
   })
 }
 
-/** The scene a component draws: the construction, its two objects and its run. */
+/** The scene a component draws: the construction, its objects and its run. */
 export interface RunningPendulum {
   construction: Construction
   /** The run, once the world it is reproduced in has been opened. */
@@ -716,30 +970,132 @@ export interface RunningPendulum {
   id: string
   /** The rod, which the length control edits. */
   rod: string
+  /** The support the first rod hangs from. */
+  support: string
   length: number
+  /** Every pendulum the scene holds now, as the world binds them. */
+  arms: () => ReadonlyArray<PendulumArm>
 }
 
-/** Whether the scene has what a pendulum needs: a rod, and at least one bob. */
+/** Whether the scene has what a pendulum needs: a support, a rod and a bob. */
 export function readyToSwing(construction: Construction): boolean {
   const objects = construction.objects()
   return (
-    objects.some((one) => one.definition.id === PENDULUM_ROD) &&
-    objects.some((one) => one.definition.id === PENDULUM_BOB)
+    objects.some((one) => one.definition.id === PENDULUM_SUPPORT) &&
+    planOf(construction).arms.length > 0
   )
 }
 
 /** Where a bob released at `angle` on a rod of `length` starts. */
-export const releasedOn = (length: number, angle: number): Point =>
-  releasedAt(length, angle)
+export const releasedOn = (
+  length: number,
+  angle: number,
+  pivot = PIVOT,
+): Point => releasedAt(length, angle, pivot)
+
+const jointId = (bob: string) => `joint/${bob}`
+const hangId = (rod: string) => `hang/${rod}`
 
 /**
- * Starts the reference construction: a pivot, a rod and a bob, released — or,
+ * Hangs one more pendulum from a support's point: the two acts a person's
+ * attach makes (a rod, a bob), and the two relationships that make them a
+ * pendulum. It refuses a point that already holds a rod, by name, before
+ * anything is created.
+ */
+export async function hangArm(given: {
+  construction: Construction
+  id: string
+  support: ObjectRef
+  point: string
+  length?: number
+  angle?: number
+  /** What the scene calls the acts. */
+  entry?: 'pointer' | 'keyboard' | 'agent' | 'precision' | 'touch'
+}): Promise<{ rod: ObjectRef; bob: ObjectRef }> {
+  const construction = given.construction
+  const length = given.length ?? 1.6
+  const supportAt = freePivots(construction).find(
+    (one) => one.support.id === given.support.id && one.point === given.point,
+  )
+  if (!supportAt)
+    throw refuse(
+      'unknown-point',
+      `${given.support.id} offers no point ${given.point}.`,
+    )
+  if (supportAt.taken)
+    throw refuse(
+      'point-taken',
+      `${given.point} already holds ${supportAt.taken.id}; one rod to a point.`,
+      { taken: supportAt.taken },
+    )
+  const rod: ObjectRef = {
+    id: `${given.id}/rod`,
+    definition: { id: PENDULUM_ROD, version: '1' },
+  }
+  const bob: ObjectRef = {
+    id: `${given.id}/bob`,
+    definition: { id: PENDULUM_BOB, version: '1' },
+  }
+  const at = releasedAt(length, given.angle ?? RELEASE, supportAt.at)
+  const entry = given.entry ?? 'pointer'
+  const madeRod = await construction.dispatch(CONSTRUCTION_ACTS.create, {
+    target: rod,
+    args: { length },
+    entry,
+  })
+  if (madeRod.outcome !== 'accepted')
+    throw refuse(
+      'create-refused',
+      madeRod.refusal?.message ?? 'The rod was not created.',
+    )
+  const madeBob = await construction.dispatch(CONSTRUCTION_ACTS.create, {
+    target: bob,
+    args: { x: at.x, y: at.y },
+    entry,
+  })
+  if (madeBob.outcome !== 'accepted')
+    throw refuse(
+      'create-refused',
+      madeBob.refusal?.message ?? 'The bob was not created.',
+    )
+  // The rod hangs from the point, and the bob from the rod: two relationships,
+  // each its own act of the scene's own graph.
+  for (const relationship of [
+    {
+      kind: 'physical-constraint' as const,
+      id: hangId(rod.id),
+      between: [given.support, rod],
+      parameters: { pivot: given.point },
+    },
+    {
+      kind: 'physical-constraint' as const,
+      id: jointId(bob.id),
+      between: [rod, bob],
+    },
+  ]) {
+    const related = await construction.dispatch(CONSTRUCTION_ACTS.connect, {
+      target: given.support,
+      args: { relationship },
+      entry,
+    })
+    if (related.outcome !== 'accepted')
+      throw refuse(
+        'relate-refused',
+        related.refusal?.message ?? `${relationship.id} was not related.`,
+      )
+  }
+  return { rod, bob }
+}
+
+/**
+ * Starts the reference construction: a support, a rod and a bob, released — or,
  * with `empty`, the scene's definitions and acts and nothing else, which is what
  * a person builds in.
  */
 export function startPendulum(
   given: {
     length?: number
+    angle?: number
     empty?: boolean
     source?: { documentId: string; position: string; contentDigest: string }
   } = {},
@@ -759,50 +1115,65 @@ export function startPendulum(
         contentDigest: 'sha256:reference-pendulum',
       }
   const construction = new Construction({
-    definitions: [BOB_DEFINITION, ROD_DEFINITION],
+    definitions: [BOB_DEFINITION, ROD_DEFINITION, SUPPORT_DEFINITION],
     source,
   })
   construction.define(bobPlace)
   construction.define(rodLength)
   defineConstructionOperations(construction)
-  if (given.empty)
-    return {
-      construction,
-      open: () =>
-        pendulumExecution({
-          model: modelView(construction),
-          run: { id: 'run/pendulum', source },
-        }),
-      id: 'pendulum/bob',
-      rod: 'pendulum/rod',
-      length,
-    }
-  construction.instantiate({
+  const support: ObjectRef = {
+    id: 'pendulum/support',
+    definition: { id: PENDULUM_SUPPORT, version: '1' },
+  }
+  const rod: ObjectRef = {
     id: 'pendulum/rod',
-    definition: {
-      id: ROD_DEFINITION.id,
-      version: ROD_DEFINITION.version,
-    },
-    args: { length },
-  })
-  const start = releasedAt(length)
-  construction.instantiate({
+    definition: { id: PENDULUM_ROD, version: '1' },
+  }
+  const bob: ObjectRef = {
     id: 'pendulum/bob',
-    definition: {
-      id: BOB_DEFINITION.id,
-      version: BOB_DEFINITION.version,
-    },
-    args: { x: start.x, y: start.y },
-  })
+    definition: { id: PENDULUM_BOB, version: '1' },
+  }
+  if (!given.empty) {
+    construction.instantiate({
+      id: support.id,
+      definition: support.definition,
+      args: { at: SUPPORT_AT, span: SUPPORT_SPAN },
+    })
+    construction.instantiate({
+      id: rod.id,
+      definition: rod.definition,
+      args: { length },
+    })
+    const start = releasedAt(length, given.angle ?? RELEASE, PIVOT)
+    construction.instantiate({
+      id: bob.id,
+      definition: bob.definition,
+      args: { x: start.x, y: start.y },
+    })
+    construction.relate({
+      kind: 'physical-constraint',
+      id: hangId(rod.id),
+      between: [support, rod],
+      parameters: { pivot: PIVOT_POINTS[0] },
+    })
+    construction.relate({
+      kind: 'physical-constraint',
+      id: jointId(bob.id),
+      between: [rod, bob],
+    })
+  }
   return {
     construction,
     open: () =>
       pendulumExecution({
         model: modelView(construction),
+        plan: planOf(construction),
         run: { id: 'run/pendulum', source },
       }),
-    id: 'pendulum/bob',
-    rod: 'pendulum/rod',
+    id: bob.id,
+    rod: rod.id,
+    support: support.id,
     length,
+    arms: () => planOf(construction).arms,
   }
 }

@@ -159,15 +159,16 @@ describe('an instrument shows its subject, its sampling and its provenance (TR-1
       ]),
       construction,
     }
-    const reading = instrument<number>({
+    const height = instrument<number>({
       id: 'height',
       name: 'Height',
       unit: 'm',
       subject: OBJECT,
       assumes: 'the mass is not moving',
       read: ({ state }) => (state as { position: { y: number } }).position.y,
-    }).latest(site)!
-    const binding: EvidenceBinding = reading.evidence
+    })
+    const reading = height.latest(site)!
+    const binding: EvidenceBinding = height.binding(reading)
     expect(bindingProblems(binding)).toEqual([])
     const verdict = evaluateClaim(binding, construction)
     expect(verdict.validity).toBe('current')

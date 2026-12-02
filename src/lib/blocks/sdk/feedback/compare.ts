@@ -33,7 +33,16 @@ export interface ComparedSide<TValue = number> {
 
 /** One instrument's two outcomes, and what can be said about them. */
 export interface Difference<TValue = number> {
-  instrument: { id: string; name: string; unit: string; assumes?: string }
+  instrument: {
+    id: string
+    name: string
+    unit: string
+    assumes?: string
+    /** What the two readings are compared as, where they declare one. */
+    key?: string
+  }
+  /** The name the two sides were paired under: the instrument's `key`, or its id. */
+  comparable: string
   left?: Measurement<TValue>
   right?: Measurement<TValue>
   /** Whether both sides read the same value. */
@@ -114,11 +123,11 @@ export class Comparison<TValue = number> {
 
   /** Each instrument's two outcomes, oldest comparison first, by instrument id. */
   differences(): Array<Difference<TValue>> {
-    const ids = new Set<string>()
+    const keys = new Set<string>()
     for (const side of [this.held.left, this.held.right])
       for (const measurement of side?.measurements ?? [])
-        ids.add(measurement.instrument.id)
-    return [...ids].sort().map((id) => this.differenceOf(id))
+        keys.add(comparable(measurement))
+    return [...keys].sort().map((key) => this.differenceOf(key))
   }
 
   look(): ComparisonLook<TValue> {
@@ -136,12 +145,12 @@ export class Comparison<TValue = number> {
     }
   }
 
-  /** One instrument's two sides, with the newest reading of each. */
-  private differenceOf(id: string): Difference<TValue> {
+  /** One comparable quantity's two sides, with the newest reading of each. */
+  private differenceOf(key: string): Difference<TValue> {
     const latest = (side: ComparedSide<TValue> | undefined) =>
       [...(side?.measurements ?? [])]
         .reverse()
-        .find((measurement) => measurement.instrument.id === id)
+        .find((measurement) => comparable(measurement) === key)
     const left = latest(this.held.left)
     const right = latest(this.held.right)
     const instrument = (left ?? right)!.instrument
@@ -157,6 +166,7 @@ export class Comparison<TValue = number> {
     const same = left !== undefined && right !== undefined && delta === 0
     return {
       instrument,
+      comparable: key,
       ...(left && { left }),
       ...(right && { right }),
       same,
@@ -181,6 +191,10 @@ function runsOf<TValue>(
 }
 
 const label = (side: SideName) => (side === 'left' ? 'first' : 'second')
+
+/** The name two readings are comparable under: the instrument's key, or its id. */
+const comparable = (measurement: Measurement<unknown>): string =>
+  measurement.instrument.key ?? measurement.instrument.id
 
 /**
  * One sentence per instrument, naming which construction and which run each
