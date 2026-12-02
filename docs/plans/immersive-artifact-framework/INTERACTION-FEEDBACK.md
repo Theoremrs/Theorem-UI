@@ -177,3 +177,26 @@ it was already making).
   in the fixture (the shell owns it — `reopenConstruction` is tested in
   `durable.test.ts`); damping (a construction parameter the world would read,
   and the scripted turn says so rather than pretending).
+
+## A drag is bound to the scene's shape, not to what was there at mount (2026-12-02)
+
+The five primitives above project over a gesture; this layer's own bindings had
+the defect those projections cannot have. A drag was attached per bob inside an
+effect that read `planOf(construction).arms` once, keyed on
+`[construction, grabOf, picked]`: a bob an agent hung after the page loaded was
+drawn, invited, and never takeable, while the bob the page was built with was. The
+same mistake, one seam over, kept the world shut.
+
+The fix is `sdk/participation.ts`: `bindMembers({ construction, shape,
+signature, bind })` binds a drag (or a key handler, or a look) to every object the
+scene's SHAPE names, takes the binding off an object that leaves, and rebinds when
+the shape moves or when `signature()` — which rod a person picked out, which
+surface it is drawn on — changes. `reference-pendulum.tsx` now declares its three
+shapes (`PENDULUM_WORLD`, `PENDULUM_BOBS`, `PENDULUM_RODS`) beside the plan it
+already reads them from, and binds its world and both drags through them.
+
+The contract that follows, for a primitive or a page built on this layer: an
+object's LOOK is decided by the gesture and the scene (always was), and its
+BINDING is decided by the scene's shape (now also always). The SDK contract
+record carries the rule, what a shape is made of, the five entries
+`participation.test.ts` holds to one result, and what it does not claim.

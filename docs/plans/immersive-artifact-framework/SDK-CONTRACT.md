@@ -963,3 +963,255 @@ it), and an app-internal import left in `science.ts` (the served-module rule).
   import for everyone), and a nominal dependency from the SDK on
   `theorem/app-compute.ts` or `python/runner.ts` (which the declaration generator
   cannot resolve and an App could not either).
+
+## WP-ExplanatoryContract — the requirement an explorable artifact is held to (2026-12-02)
+
+Status: implemented in Theorem-UI
+`src/lib/artifacts/capabilities/{records,records.test,continuation}.ts`, and
+written (not yet compiled or served) in Theorem's
+`crates/agent/src/operations/conversation_app{,.md}/*.md` and
+`crates/agent/CRATE.md`. Source: the plan's REDIRECT 2026-12 (explanatory
+coherence + meaningful agency), where the user named the requirement in one
+sentence.
+
+The contract permitted inline scrolling Apps, called the kits optional, and
+advertised Stage, Dock and conventional controls as what an artifact has. A
+model could follow it and produce a chart beside a parameter panel whose
+strongest invitation was "operate this control panel". The fix is a
+requirement, not a template:
+
+> Give the person a way to investigate the claim the explanation makes.
+
+An artifact that asks for action connects, in this order and before any
+control or layout: the question; the representation that makes the relevant
+relationship visible; what the person changes in the **subject**; the
+consequence that follows, traced through the model; and the explanation tied to
+that consequence. A control is an input to an operation on the subject, never
+the interaction model — a slider, numeric field or timeline scrubber stays a
+valid input to a meaningful operation, and a composition that asks nothing of
+the person stays a valid artifact.
+
+Where it is said, and to whom:
+
+- Theorem `operations/conversation_app.md` — the standing guidance every
+  writing turn reads, so the requirement arrives every turn and points at the
+  section that carries it.
+- Theorem `operations/conversation_app/explorable.md` — the new first
+  `format:html-app` section: the five decisions in order, then the parts that
+  carry an investigation (selection and manipulation with pointer, keyboard and
+  typed/stepped entry; undoable acts on authoritative state; annotations
+  anchored to an object, a run moment, a saved result, a source revision or a
+  place inside them; probes whose readings name their moment and assumption;
+  comparisons that keep each side's construction and runs; a lifecycle no entry
+  owns; persistence that keeps its meaning), and the SDK's feedback layer
+  (`grabbable`, `connection`, `measure`, `compare`, `edit`).
+- Theorem `operations/conversation_app/source.md` — "a kit is optional" became
+  "a kit is a starting point, not the shape of the artifact", and what an App is
+  for decides how it is shown.
+- `library:@theorem/sdk` here — a leading section (`investigate`) with the
+  requirement and one part per decision; the summary says what the layer is
+  *for* (investigated rather than operated); affordances add `investigate a
+  claim`, `measure a run`, `compare two runs`, `annotate an object or a moment`.
+- `library:@theorem/ui` here — the controls are named as inputs to an operation
+  on the subject, the Stage as the room the subject is drawn in and the Dock as
+  the few controls that are always there; `parameter panel` and `controls over a
+  canvas` leave the searched fields.
+- `format:observable` here — the summary asks for a relationship the reader can
+  test, and `investigate a claim` / `what follows a change` join its affordances.
+
+Coverage. `records.test.ts` (bun test, 29 pass in
+`src/lib/artifacts/capabilities/`) holds: the requirement's words are in the
+fields a turn's search reads for all three records; no record's searched fields
+carry `parameter panel`; the SDK section states the decisions in order before
+the controls, keeps the simpler form valid, and names exactly the five modules
+`src/lib/blocks/sdk/feedback/index.ts` exports. `continuation.test.ts` pins
+that the requirement's section now travels in a continuing agent's request and
+still fits the 32 KiB budget with nothing dropped (725 B of slack).
+
+Not proven here: the Theorem side has not been compiled or served. A backend
+rebuild needs a free Cargo slot (the user's decision), so
+`an_explorable_app_is_held_to_the_claim_the_person_can_investigate` — the
+guidance, the record's searched words and its two queries, the section's order
+— is written and unrun. Whether a real turn then authors a coherent artifact is
+the new milestone's evidence, not this change's.
+
+## Participation — the entry does not decide (2026-12-02)
+
+Status: implemented in `src/lib/blocks/sdk/participation.ts` (with
+`participation.test.ts`), served on the SDK's entry, and adopted by the
+reference bench (`stories/fixtures/reference-pendulum.tsx` and its own
+`PENDULUM_WORLD`/`PENDULUM_BOBS`/`PENDULUM_RODS` declarations), which is the
+regression fixture that found the defect. Source: the plan's WP-Pendulum, where
+building the pendulum exposed two defects that were never about the pendulum.
+
+The rule, in one sentence: **the way an object entered the artifact — the
+initial program, a person, an agent, an import, a later revision — must not
+decide whether it takes part.**
+
+### The two defects that named it
+
+1. **The world never opened for a construction built from outside.** The
+   pendulum's open-effect keyed on the object ids and the rod lengths it could
+   see. `construction.connect` — the act that joins a bob to a rod — changes no
+   identity, so an agent hanging an arm one act at a time never re-opened the
+   world. A page that built its scene at mount worked; a page whose scene was
+   BUILT FOR IT did not.
+2. **The drag never bound for a bob hung after page load.** The drag effects
+   keyed on `[construction, grabOf, picked]` — the scene's objects were read
+   inside the effect, so an object that arrived later had no binding, and
+   nothing in the keys said one had arrived.
+
+Both were the same mistake at two seams: a binding made once, from what existed
+when the page mounted. `worldKey` was the fixture's patch; this module is the
+rule.
+
+### What a shape is
+
+`sceneShape(construction, options?)` answers a `SceneShape` — a `key` and the
+`objects` that take part — from the scene as it stands NOW, never from a list
+kept at mount. The key is built from three things:
+
+| Part | Where it comes from | Why |
+| --- | --- | --- |
+| Identity and definition | every object | an object arriving or leaving is a different scene |
+| Relationships | all three graphs (`containment`, `constraints`, `connections`), each with its kind, identity, ends and declared parameters | joining two objects that already exist changes no identity, and is exactly the act an agent performs |
+| Structural state | per definition, declared by the author (`structure`) | a rod's length and a support's place are what a joint reads when it is made; a bob's position is what the RUN writes, and re-opening a world on every step of the world would be the same defect reversed |
+
+The key is the SCENE's, not the caller's: `include` says which objects a
+particular world takes (a world that binds masses, a renderer that draws
+everything), and does not change the key. A change anywhere in the scene
+re-reads every binding, which is what keeps none of them stale.
+
+Determinism: parts and edges are sorted, so two pages that build one scene in
+different orders have one key. `stateDigest`-style digests are not involved; the
+key is a comparison, not a record.
+
+### The two reconcilers
+
+- **`bindWorld({construction, shape?, when?, open, close?, opened?, refused?})`**
+  opens a world for the shape, opens a NEW one when the shape moves (closing the
+  old one first), closes it when `when` says the shape cannot be opened, and
+  closes a world that finishes opening after the page let go. It answers
+  `current()`, `shape()` (the shape the open world was opened for), `settle()`
+  and `dispose()`. `settle` calls are serialized, so two shapes arriving while a
+  world is opening cannot leave two worlds behind; an open that failed is
+  reported through `refused` and is not retried for the same shape.
+- **`bindMembers({construction, shape?, signature?, bind, refused?})`** binds
+  each object the shape names (a drag, a key handler, a look), takes the binding
+  off an object that left, and rebinds every member when the shape moves or
+  `signature()` changes. `signature` is for what the binding itself reads and
+  the shape does not: which rod a person picked out, which surface it is drawn
+  on. It answers `bound()`, `settle()` and `dispose()`.
+
+Neither holds a state, a world or a copy of the scene; the construction stays
+the authority, and both follow it through `Construction.subscribe`.
+
+### How an author relies on it
+
+```ts
+const world = bindWorld<ExecutionAdapter>({
+  construction,
+  shape: { structure: { [ROD]: (state) => (state as RodState).length } },
+  when: () => readyToSwing(construction),
+  open: () => scene.open(),
+  close: () => {},
+  opened: (opened) => { ref.current = opened },
+  refused: (reason) => setProblem(reason.message),
+})
+// and, for what a hand takes:
+const drags = bindMembers({
+  construction,
+  shape: { include: (one) => one.definition.id === BOB },
+  bind: ({ object }) => attachDrag({ /* ... */ }).stop,
+})
+```
+
+Five habits make an artifact entry-independent, and the second also keeps the run
+cheap:
+
+1. **Never key an effect on the ids you saw.** Bind through these reconcilers,
+   or re-read the scene on every notification; a dependency array is not a
+   subscription.
+2. **Declare structural state for every definition whose state a binding reads.**
+   Left out, a state change re-binds nothing — which is right for the state the
+   run writes and wrong for a length, a place or a reach a joint was made from.
+3. **Give an object that arrives a name before it arrives.** Bindings are per
+   durable identity, so a drag exists before the object does and is bound when
+   it does; nothing needs to know which entry created it.
+4. **Let an act bring what arrives.** A shape is read on the scene's own
+   notifications, which are what an accepted act, an undo, `relate` and `retire`
+   raise. `instantiate` is the author's build-time edit and notifies nobody, so a
+   page that builds at runtime (rather than in its program) calls `settle()` on
+   its bindings after it — the same call the reconcilers make on every
+   notification.
+5. **Register the scene's operations on whichever construction a page binds** —
+   a built one and a read-back one alike (`reopenConstruction`/`openPackage`
+   take `register`). An unregistered scene is inspectable and not actable on, by
+   design; the SDK says so rather than pretending.
+
+### What was also fixed, because the rule reached it
+
+- **A save and a fork now carry the scene's three graphs.** `snapshotOf` writes
+  `relationships` when the scene has any (and writes exactly what it always did
+  when it has none), `reopenConstruction` restores them through the new
+  `ConstructionOptions.related`, and `fork` carries them. Before this, an arm a
+  person or an agent joined persisted as two loose objects: participation that
+  survived the page and stopped at the save. `package/write.ts` reads the graphs
+  from one snapshot and `package/open.ts` restores them with the scene, so the
+  package's `state.relationships` and the durable record cannot disagree.
+
+### Evidence
+
+`participation.test.ts` (bun test, 13 tests) measures ONE `Participation` — is
+it in the world and moving, is a real pointer drag bound to it, what does a grab
+say, is it a selectable subject, what does the accessible projection speak, and
+where is a note about it placed — and then requires it to be **identical** for
+an object present at mount and for the same object arriving by each entry:
+
+| Entry | Path in the test |
+| --- | --- |
+| initial | the author's own program, before the page binds |
+| person | `construction.create` + `construction.connect` at `entry: 'pointer'`/`'touch'` |
+| agent | the same acts through `SharedControl.act` (`entry: 'agent'`) |
+| import | a scene saved by another session and reopened; the page swaps the construction it is bound to |
+| revision | one prepared edit that creates and joins, applied whole |
+
+The persistence half runs each entry's scene through `DurableConstruction` and
+`reopenConstruction` and requires `{saved, restored, sameShape}` — the reopened
+scene's shape key equal to the live one, which is what "the import is the same
+world" means. Two further tests hold the rule itself: a relationship joined after
+both its objects changes the key (defect 1), and a run's own motion does not
+(reversing it would re-open a world every frame). The bench is two masses in a
+Rapier world — not the pendulum — so the rule is proven general.
+
+Two further tests hold the member reconciler itself: a member is bound when an act
+brings it (and the members already bound are bound again, because the shape they
+were bound to is not the shape they are in), it is let go when an act takes it out,
+and a `signature` — what the binding reads and the shape does not — rebinds without
+a scene change.
+
+TDD receipt: with the reconcilers' subscription removed (bound once, as the old
+effects were), the entry test and the shape-following tests fail; with it
+restored they pass (13/13). The pendulum's own page test still passes (8/8),
+including "a construction built from outside — an agent's acts — runs by
+itself" and "the moving bob invites a hand, and a press takes it".
+
+### What this does not claim
+
+- **Not a diff.** A binding is remade for the whole shape; there is no
+  per-object delta to get wrong, and nothing to merge.
+- **Not a world that adopts objects mid-run.** A `RapierWorld` still binds the
+  model when it opens; the rule is that it is opened again for the shape, not
+  that a running world grows. A world that could adopt a body mid-run would need
+  its own statement of what a mid-run join means physically.
+- **Not the renderer's rule.** `three.ts` and `phaser.ts` already project the
+  model on every `present`, so an object added later is drawn without a rebuild.
+- **Not a measurement.** `feedback/measure.ts` reads a run's observations, which
+  name objects by identity; an object that arrives has no earlier moment to have
+  been measured at, which is a fact about the run, not an entry.
+- **Not a subtle rebind.** When the shape moves, every member binding is remade,
+  so a gesture open at that moment ends as a cancellation
+  (`gesture.ts`'s own `surface-removed` discipline). That is the conservative
+  side of the trade: a hand that was swinging a bob while the scene was
+  re-arranged under it is asked to take hold again, rather than swinging a bob
+  through a stale arc.

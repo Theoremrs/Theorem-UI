@@ -121,6 +121,22 @@ export type {
   NudgeOptions,
   PointerPoint,
 } from './input'
+export {
+  NO_PARTICIPATION,
+  bindMembers,
+  bindWorld,
+  sceneShape,
+} from './participation'
+export type {
+  MemberOptions,
+  SceneMember,
+  SceneMembers,
+  SceneShape,
+  SceneWorld,
+  ShapeOptions,
+  StructuralState,
+  WorldOptions,
+} from './participation'
 export { checkConnection, connectionVerdict, writerConflicts } from './port'
 export type { PortVerdict, WriterConflict } from './port'
 export { compositionVerdict, projectComposition, stepId } from './composition'

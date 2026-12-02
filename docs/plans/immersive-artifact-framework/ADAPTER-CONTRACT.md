@@ -290,3 +290,30 @@ blank (1).
 - **A copy of three's scene management**: refused. `three.ts` is `spatial/view.ts`
   narrowed — the same scene, camera, resize and projection — not a second way to
   draw a model.
+
+## A world is bound to a SHAPE, not to what was there at mount (2026-12-02)
+
+Every adapter here binds the model when it opens. That is the right seam for the
+engine — a body is made from a state — but it made the PAGE responsible for
+noticing that the scene had changed, and a page that keyed its open-effect on the
+ids it saw never noticed an arm being joined by acts that move no identity. The
+rule is now in `sdk/participation.ts` and in both directions of this layer:
+
+- **Opening**: `bindWorld({ construction, shape, when, open, close, opened,
+  refused })` opens a world for the scene's shape and opens a new one when the
+  shape moves — so `rapierExecution(...)`/`pendulumExecution(...)` are called by
+  a reactive binder rather than once by an effect with a hand-written key.
+  `open(shape)` is handed the shape it is opening for, and `close` is what takes
+  the previous world down; a world that finishes opening after the page let go is
+  closed instead of kept.
+- **What a shape is**: identity and definition of every object, the three
+  relationship graphs with their parameters, and the state each definition
+  declares STRUCTURAL — the part a binding reads when it binds (a rod's length,
+  a support's place), never the part a run writes (a body's position). That
+  distinction is what lets a world re-open for a joint that changed length
+  without re-opening on every step of the world it is running.
+
+Evidence: `participation.test.ts` opens a Rapier world, adds a body by each
+entry (person, agent, revision, import), and requires it to be in the world,
+moving, and intervening-able exactly as one bound at mount; the pendulum's own
+page proves it on a real pointer (`reference-pendulum.test.tsx`, 8/8).

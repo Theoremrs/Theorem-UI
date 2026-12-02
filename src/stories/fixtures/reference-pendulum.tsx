@@ -45,6 +45,7 @@ import type {
   GrabLook,
   Measurement,
 } from '@/lib/blocks/sdk/feedback'
+import { bindMembers, bindWorld } from '@/lib/blocks/sdk/participation'
 import { attachDrag, attachNudge } from '@/lib/blocks/sdk/input'
 import type { Keys } from '@/lib/blocks/sdk/input'
 import type { SemanticNode } from '@/lib/blocks/sdk/semantics'
@@ -53,7 +54,10 @@ import type { PointerEvent as ReactPointerEvent } from 'react'
 import type { ObjectRef } from '@/lib/blocks/sdk/types'
 import {
   BOB_PLACE,
+  PENDULUM_BOBS,
   PENDULUM_ROD,
+  PENDULUM_RODS,
+  PENDULUM_WORLD,
   ROD_LENGTH,
   ROD_LONGEST,
   ROD_SHORTEST,
@@ -213,30 +217,6 @@ export function PendulumScene({ scene, className }: PendulumSceneProps) {
     [construction],
   )
 
-  /**
-   * What the world is bound to, as one string: its objects, the length each rod
-   * holds, and what hangs from what. A relationship is part of the shape — an arm
-   * that is joined after its objects exist (an agent's acts arrive one at a time)
-   * is a different world, and this is what says so.
-   */
-  const worldKey = [
-    objects
-      .map((one) => one.id)
-      .sort()
-      .join(','),
-    objects
-      .filter((one) => one.definition.id === PENDULUM_ROD)
-      .map((one) => rodLength(one.id).toFixed(3))
-      .join(','),
-    planOf(construction)
-      .arms.map(
-        (arm) =>
-          `${arm.rod.id}>${arm.bob.id}@${arm.at.x.toFixed(3)},${arm.at.y.toFixed(3)}:${arm.length.toFixed(3)}`,
-      )
-      .sort()
-      .join(','),
-  ].join('|')
-
   const grabOf = useCallback(
     (bob: ObjectRef): GrabFeedback => {
       const held = grabs.current.get(bob.id)
@@ -301,38 +281,31 @@ export function PendulumScene({ scene, className }: PendulumSceneProps) {
     setTick((count) => count + 1)
   }, [construction, read])
 
-  // The world: opened when the scene has a support and an arm, bound to its
-  // objects, and disposed with the page.
+  // The world: opened when the scene has a support and an arm, closed with the
+  // page, and opened again for the shape it now has. What tells it that an arm
+  // was joined is the scene's own shape (`participation.ts`), never the ids that
+  // were here at mount: an agent's acts arrive one at a time, and a rod a person
+  // lengthened is a different joint.
   useEffect(() => {
-    let disposed = false
-    if (!readyToSwing(construction)) {
-      world.current?.dispose()
-      world.current = null
-      return
-    }
-    void scene
-      .open()
-      .then((opened) => {
-        if (disposed) {
-          opened.dispose()
-          return
-        }
-        world.current?.dispose()
+    const bound = bindWorld<ExecutionAdapter>({
+      construction,
+      shape: PENDULUM_WORLD,
+      when: () => readyToSwing(construction),
+      open: () => scene.open(),
+      close: () => {
+        world.current = null
+      },
+      opened: (opened) => {
         world.current = opened
         gates.current.clear()
         refresh()
-      })
-      .catch((error: unknown) => {
-        // A world that cannot open is said out loud: a scene that looks alive and
-        // is not is worse than one that says why it is still.
-        if (!disposed) setProblem(openProblem(error))
-      })
-    return () => {
-      disposed = true
-      world.current?.dispose()
-      world.current = null
-    }
-  }, [construction, refresh, scene, worldKey])
+      },
+      // A world that cannot open is said out loud: a scene that looks alive and
+      // is not is worse than one that says why it is still.
+      refused: (reason) => setProblem(openProblem(reason)),
+    })
+    return () => bound.dispose()
+  }, [construction, refresh, scene])
 
   // The scene's own clock. A held bob or a carrying hand pauses it: what is being
   // decided is not also running.
@@ -381,109 +354,136 @@ export function PendulumScene({ scene, className }: PendulumSceneProps) {
   }, [construction, refresh])
 
   // A press on a bob takes it; the rod it hangs from still says where it may go.
+  // A drag is bound per bob the scene's shape names (`participation.ts`), so a
+  // bob an agent hung after the page loaded is as takeable as the one it was
+  // built with. A rod a person picked out changes what a press on a bob means,
+  // and is a dependency of this effect rather than a signature: the bindings are
+  // made again when it moves.
   useEffect(() => {
     const element = surface.current?.querySelector<HTMLElement>('canvas')
     if (!element) return
-    const stops: Array<() => void> = []
-    for (const arm of planOf(construction).arms) {
-      const drag = attachDrag<Point>({
-        construction,
-        operation: BOB_PLACE,
-        target: arm.bob.id,
-        surface: element,
-        watch: (gesture) => {
-          const look = grabOf(arm.bob).watch(gesture)
-          setHolding(look)
-          setTick((count) => count + 1)
-        },
-        toArgs: (pointer, where) => {
-          const mapper = pendulumMapper(where.box.width, where.box.height)
-          const at = mapper.toWorld({
-            x: pointer.x - where.box.left,
-            y: pointer.y - where.box.top,
-          })
-          // The rod keeps its length: a drag swings the bob along its arc.
-          return onArc(at, arm.at, arm.length)
-        },
-        grab: (at, state) => {
-          const held = state as BobState
-          // The bob a press takes is the one the PICTURE shows: the model's state
-          // is where it was last let go, and a swinging bob is somewhere else.
-          const drawn = shownRef.current.get(arm.bob.id) ?? held.position
-          if (Math.hypot(at.x - drawn.x, at.y - drawn.y) > GRAB) return false
-          // A picked rod's lower end is ITS handle: the hand that takes it is
-          // changing the rod, not swinging the bob it holds.
-          if (picked !== arm.rod.id) return true
-          const end = onArc(drawn, arm.at, arm.length)
-          return Math.hypot(at.x - end.x, at.y - end.y) > HANDLE_REACH
-        },
-      })
-      stops.push(() => drag.stop())
-    }
-    return () => {
-      for (const stop of stops) stop()
-    }
-    // `worldKey` is what says the scene gained or lost an arm: a drag is bound per
-    // bob, and a bob an agent hung after the page loaded was not there to bind.
-  }, [construction, grabOf, picked, worldKey])
+    const bound = bindMembers({
+      construction,
+      shape: PENDULUM_BOBS,
+      bind: ({ object: bob }) => {
+        const arm = planOf(construction).arms.find(
+          (one) => one.bob.id === bob.id,
+        )
+        if (!arm) return undefined
+        const drag = attachDrag<Point>({
+          construction,
+          operation: BOB_PLACE,
+          target: arm.bob.id,
+          surface: element,
+          watch: (gesture) => {
+            const look = grabOf(arm.bob).watch(gesture)
+            setHolding(look)
+            setTick((count) => count + 1)
+          },
+          toArgs: (pointer, where) => {
+            const mapper = pendulumMapper(where.box.width, where.box.height)
+            const at = mapper.toWorld({
+              x: pointer.x - where.box.left,
+              y: pointer.y - where.box.top,
+            })
+            // The rod keeps its length: a drag swings the bob along its arc.
+            return onArc(at, arm.at, arm.length)
+          },
+          grab: (at, state) => {
+            const held = state as BobState
+            // The bob a press takes is the one the PICTURE shows: the model's
+            // state is where it was last let go, and a swinging bob is somewhere
+            // else.
+            const drawn = shownRef.current.get(arm.bob.id) ?? held.position
+            if (Math.hypot(at.x - drawn.x, at.y - drawn.y) > GRAB) return false
+            // A picked rod's lower end is ITS handle: the hand that takes it is
+            // changing the rod, not swinging the bob it holds.
+            if (picked !== arm.rod.id) return true
+            const end = onArc(drawn, arm.at, arm.length)
+            return Math.hypot(at.x - end.x, at.y - end.y) > HANDLE_REACH
+          },
+        })
+        return () => drag.stop()
+      },
+    })
+    return () => bound.dispose()
+  }, [construction, grabOf, picked])
 
   // A rod a person picked out: dragging its lower end is one construction edit,
-  // previewed while the hand moves and committed when it lets go.
+  // previewed while the hand moves and committed when it lets go. Every rod is
+  // bound by the shape; only the picked one answers a hand, and picking another
+  // makes the bindings again.
   useEffect(() => {
     const element = surface.current?.querySelector<HTMLElement>('canvas')
     if (!element || !picked) return
-    const arm = planOf(construction).arms.find((one) => one.rod.id === picked)
-    if (!arm) return
-    // Where the pointer is in the model, kept from `toArgs`: the handle is a
-    // place on the picture, and an edit's arguments are a length without one.
-    let pointerAt: Point | undefined
-    const drag = attachDrag<{ length: number }>({
+    const bound = bindMembers({
       construction,
-      operation: ROD_LENGTH,
-      target: arm.rod.id,
-      surface: element,
-      watch: (gesture) => {
-        const preview = gesture.preview
-        // What the edit WOULD make, drawn before it commits: the edit feedback's
-        // own preview, read off the transaction rather than guessed.
-        if (preview?.accepted)
-          gestureLength.current = (preview.state as { length: number }).length
-        if (gesture.closed) {
-          gestureLength.current = undefined
-          setEditing(undefined)
-          setUndoWords(`${format(rodLength(arm.rod.id))} m — Undo the length`)
-        } else setEditing(arm.rod.id)
-        setTick((count) => count + 1)
-      },
-      toArgs: (pointer, where) => {
-        const mapper = pendulumMapper(where.box.width, where.box.height)
-        const at = mapper.toWorld({
-          x: pointer.x - where.box.left,
-          y: pointer.y - where.box.top,
-        })
-        pointerAt = at
-        const length = Math.hypot(at.x - arm.at.x, at.y - arm.at.y)
-        return {
-          length: Math.min(ROD_LONGEST, Math.max(ROD_SHORTEST, length)),
-        }
-      },
-      grab: () => {
-        // The handle is the rod's lower end, where its bob is: the state a drag
-        // is handed is the ROD's, so the bob's place comes from the scene.
-        if (!pointerAt) return false
-        const state = construction.object(arm.bob.id)?.state as
-          BobState | undefined
-        const drawn = shownRef.current.get(arm.bob.id) ?? state?.position
-        if (!drawn) return false
-        const end = onArc(drawn, arm.at, arm.length)
-        return (
-          Math.hypot(pointerAt.x - end.x, pointerAt.y - end.y) <= HANDLE_REACH
+      shape: PENDULUM_RODS,
+      bind: ({ object: rod }) => {
+        if (rod.id !== picked) return undefined
+        const arm = planOf(construction).arms.find(
+          (one) => one.rod.id === picked,
         )
+        if (!arm) return undefined
+        // Where the pointer is in the model, kept from `toArgs`: the handle is a
+        // place on the picture, and an edit's arguments are a length without one.
+        let pointerAt: Point | undefined
+        const drag = attachDrag<{ length: number }>({
+          construction,
+          operation: ROD_LENGTH,
+          target: arm.rod.id,
+          surface: element,
+          watch: (gesture) => {
+            const preview = gesture.preview
+            // What the edit WOULD make, drawn before it commits: the edit
+            // feedback's own preview, read off the transaction rather than
+            // guessed.
+            if (preview?.accepted)
+              gestureLength.current = (
+                preview.state as { length: number }
+              ).length
+            if (gesture.closed) {
+              gestureLength.current = undefined
+              setEditing(undefined)
+              setUndoWords(
+                `${format(rodLength(arm.rod.id))} m — Undo the length`,
+              )
+            } else setEditing(arm.rod.id)
+            setTick((count) => count + 1)
+          },
+          toArgs: (pointer, where) => {
+            const mapper = pendulumMapper(where.box.width, where.box.height)
+            const at = mapper.toWorld({
+              x: pointer.x - where.box.left,
+              y: pointer.y - where.box.top,
+            })
+            pointerAt = at
+            const length = Math.hypot(at.x - arm.at.x, at.y - arm.at.y)
+            return {
+              length: Math.min(ROD_LONGEST, Math.max(ROD_SHORTEST, length)),
+            }
+          },
+          grab: () => {
+            // The handle is the rod's lower end, where its bob is: the state a
+            // drag is handed is the ROD's, so the bob's place comes from the
+            // scene.
+            if (!pointerAt) return false
+            const state = construction.object(arm.bob.id)?.state as
+              BobState | undefined
+            const drawn = shownRef.current.get(arm.bob.id) ?? state?.position
+            if (!drawn) return false
+            const end = onArc(drawn, arm.at, arm.length)
+            return (
+              Math.hypot(pointerAt.x - end.x, pointerAt.y - end.y) <=
+              HANDLE_REACH
+            )
+          },
+        })
+        return () => drag.stop()
       },
     })
-    return () => drag.stop()
-    // And the rod a person picked out is bound to the canvas it is drawn on now.
-  }, [construction, picked, rodLength, worldKey])
+    return () => bound.dispose()
+  }, [construction, picked, rodLength])
 
   // The arrow keys swing a bob while its node has focus.
   useEffect(() => {

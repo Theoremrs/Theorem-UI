@@ -308,15 +308,19 @@ export async function exportPackage(
       operations,
     }),
   )
+  // The package's state is the scene as it is written (`snapshotOf`), and the
+  // three graphs where the package's own schema names them. One read, so the two
+  // placements cannot disagree.
+  const scene = snapshotOf(given.construction, artifact.id)
   files.set(
     PACKAGE_PATHS.state,
     jsonBytes({
       schema: PACKAGE_STATE_SCHEMA,
-      construction: snapshotOf(given.construction, artifact.id),
+      construction: scene,
       relationships: {
-        containment: given.construction.containment(),
-        constraints: given.construction.constraints(),
-        connections: given.construction.connections(),
+        containment: scene.relationships?.containment ?? [],
+        constraints: scene.relationships?.constraints ?? [],
+        connections: scene.relationships?.connections ?? [],
       },
       recovery: recoveryOf(runs),
     }),

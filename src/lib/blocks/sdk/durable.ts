@@ -26,7 +26,15 @@ import type {
   ObservationRef,
   RunRef,
 } from '@theorem/runtime'
-import type { AnyDefinition, DefinitionRef, ExtractedDefinition } from './types'
+import type {
+  AnyDefinition,
+  DefinitionRef,
+  ExtractedDefinition,
+  PhysicalConstraint,
+  Relationship,
+  SignalConnection,
+  VisualContainment,
+} from './types'
 import type { StoredState } from './codec'
 import { readState, writeState } from './codec'
 import { Construction } from './construction'
@@ -132,6 +140,17 @@ export interface ConstructionSnapshot {
    * copy of their code.
    */
   definitions?: Array<ExtractedDefinition>
+  /**
+   * The scene's three graphs, kept distinct and written only when it has one: a
+   * tie is what makes two objects one thing, so a save that dropped it would
+   * reopen a scene the person never built. Left out when the scene has none, so
+   * a scene that never joined anything writes what it always did.
+   */
+  relationships?: {
+    containment: Array<VisualContainment>
+    constraints: Array<PhysicalConstraint>
+    connections: Array<SignalConnection>
+  }
 }
 
 /**
@@ -145,6 +164,16 @@ export function snapshotOf(
 ): ConstructionSnapshot {
   const tombstones = construction.tombstones()
   const definitions = construction.extracted()
+  const relationships = {
+    containment: construction.containment(),
+    constraints: construction.constraints(),
+    connections: construction.connections(),
+  }
+  const sceneJoined =
+    relationships.containment.length +
+      relationships.constraints.length +
+      relationships.connections.length >
+    0
   return {
     schema: CONSTRUCTION_SCHEMA,
     artifact,
@@ -152,7 +181,19 @@ export function snapshotOf(
     objects: construction.durableObjects(),
     ...(tombstones.length > 0 && { tombstones }),
     ...(definitions.length > 0 && { definitions }),
+    ...(sceneJoined && { relationships }),
   }
+}
+
+/** A written scene's three graphs, as a scene reads them back: one list, kept distinct. */
+function relationshipsOf(
+  written: NonNullable<ConstructionSnapshot['relationships']>,
+): Array<Relationship> {
+  return [
+    ...written.containment,
+    ...written.constraints,
+    ...written.connections,
+  ]
 }
 
 /** What a reopened scene needs to keep saving where the last page left off. */
@@ -462,6 +503,9 @@ export async function reopenConstruction(given: {
     // reopened scene does not hand an identity to a new object.
     ...(snapshot.tombstones && { retired: snapshot.tombstones }),
     ...(snapshot.definitions && { declare: snapshot.definitions }),
+    ...(snapshot.relationships && {
+      related: relationshipsOf(snapshot.relationships),
+    }),
   })
   given.register?.(construction)
   return {

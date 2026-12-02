@@ -39,6 +39,7 @@ import type {
   SemanticOperation,
 } from '@/lib/blocks/sdk/operations'
 import { refuse } from '@/lib/blocks/sdk/refusal'
+import type { ShapeOptions } from '@/lib/blocks/sdk/participation'
 import type { ComponentDefinition, ObjectRef } from '@/lib/blocks/sdk/types'
 import {
   RAPIER_ENGINE,
@@ -993,6 +994,31 @@ export interface RunningPendulum {
   length: number
   /** Every pendulum the scene holds now, as the world binds them. */
   arms: () => ReadonlyArray<PendulumArm>
+}
+
+/**
+ * What the bench's world is bound to, as the scene's own SHAPE
+ * (`sdk/participation.ts`): every object, and the part of a state a world reads
+ * when it binds — a rod's length, a support's place — never a bob's position,
+ * which is the run's own. A shape rather than a list of identities, because an
+ * arm an agent hangs after the page loaded changes it too: the rod, the bob and
+ * the two relationships that join them arrive one act at a time.
+ */
+export const PENDULUM_WORLD: ShapeOptions = {
+  structure: {
+    [PENDULUM_ROD]: (state) => (state as RodState).length,
+    [PENDULUM_SUPPORT]: (state) => (state as SupportState).at,
+  },
+}
+
+/** The bob of each arm: what a pointer takes and the arrow keys move. */
+export const PENDULUM_BOBS: ShapeOptions = {
+  include: (instance) => instance.definition.id === PENDULUM_BOB,
+}
+
+/** Each rod: the one a person picked out is the one whose end is a handle. */
+export const PENDULUM_RODS: ShapeOptions = {
+  include: (instance) => instance.definition.id === PENDULUM_ROD,
 }
 
 /** Whether the scene has what a pendulum needs: a support, a rod and a bob. */

@@ -79,6 +79,13 @@ export async function openPackage(
       })
     }
 
+    // The scene's three graphs are part of what it is, so they are restored with
+    // it rather than added after: a package that carried a tie reopens joined.
+    const relationships: Array<Relationship> = [
+      ...pkg.state.relationships.containment,
+      ...pkg.state.relationships.constraints,
+      ...pkg.state.relationships.connections,
+    ]
     const construction = new Construction({
       definitions: given.definitions,
       source: given.source,
@@ -93,14 +100,10 @@ export async function openPackage(
       ...(pkg.state.construction.definitions && {
         declare: structuredClone(pkg.state.construction.definitions),
       }),
+      ...(relationships.length > 0 && {
+        related: structuredClone(relationships),
+      }),
     })
-    const relationships: Array<Relationship> = [
-      ...pkg.state.relationships.containment,
-      ...pkg.state.relationships.constraints,
-      ...pkg.state.relationships.connections,
-    ]
-    for (const relationship of relationships)
-      construction.relate(structuredClone(relationship))
     given.register?.(construction)
     return { status: 'opened', construction, migrations }
   } catch (error) {

@@ -126,6 +126,15 @@ export interface ConstructionOptions {
   }>
   /** Definitions an extract act saved, read back with the scene. */
   declare?: ReadonlyArray<ExtractedDefinition>
+  /**
+   * The scene's relationships, read back with it (`reopenConstruction`, a fork,
+   * an opened package): no other path restores one, and building a scene's
+   * composition is the author's rather than an act's — as `instantiate` is for
+   * objects. Read back, a tie is part of what the scene IS, so an object that
+   * arrived by a save or a branch takes part in it exactly as one that was
+   * authored there.
+   */
+  related?: ReadonlyArray<Relationship>
 }
 
 /** One accepted construction edit, and the states it replaced. */
@@ -210,6 +219,8 @@ export class Construction {
     for (const declaration of options.declare ?? []) this.declare(declaration)
     for (const restored of options.restore ?? []) this.restore(restored)
     for (const gone of options.retired ?? []) this.restoreTombstone(gone)
+    for (const relationship of options.related ?? [])
+      this.addRelationship(relationship)
   }
 
   /** Registers one semantic operation on the artifact's operations, and answers it. */
@@ -741,6 +752,14 @@ export class Construction {
         })
         .sort((a, b) => a.id.localeCompare(b.id)),
       retired: this.tombstones(),
+      // A branch is a scene of its own, and the three graphs are part of what it
+      // is: a tie that vanished into a fork would be the path into the scene
+      // deciding, after the fact, that its objects were never joined.
+      related: [
+        ...this.containment(),
+        ...this.constraints(),
+        ...this.connections(),
+      ],
     })
   }
 

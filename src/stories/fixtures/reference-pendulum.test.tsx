@@ -393,7 +393,6 @@ describe('the pendulum experience', () => {
     expect(scene.construction.objects().length).toBe(5)
     // A second pendulum is a second run: its own gate measures its own swing.
     await settle(3200)
-    console.log('DEBUG two', JSON.stringify({ ...root().dataset }))
     expect(root().dataset.problem).toBe('')
     expect(Number(root().dataset.measured)).toBeGreaterThan(1.5)
     // The same point again is taken, and the scene says by whom.

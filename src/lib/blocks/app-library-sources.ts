@@ -36,6 +36,7 @@ import sdkInput from './sdk/input.ts?raw'
 import sdkInteraction from './sdk/interaction.ts?raw'
 import sdkMass from './sdk/mass.ts?raw'
 import sdkOperations from './sdk/operations.ts?raw'
+import sdkParticipation from './sdk/participation.ts?raw'
 import sdkPort from './sdk/port.ts?raw'
 import sdkPorts from './sdk/ports.ts?raw'
 import sdkPrepared from './sdk/prepared.ts?raw'
@@ -113,6 +114,7 @@ export const librarySources: Record<string, Record<string, string>> = {
     'interaction.ts': sdkInteraction,
     'mass.ts': sdkMass,
     'operations.ts': sdkOperations,
+    'participation.ts': sdkParticipation,
     'port.ts': sdkPort,
     'ports.ts': sdkPorts,
     'prepared.ts': sdkPrepared,

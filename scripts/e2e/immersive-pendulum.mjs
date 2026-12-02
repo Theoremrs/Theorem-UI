@@ -94,6 +94,30 @@ const owner = (at) =>
     }
   }, at)
 
+/**
+ * Takes the swinging bob with an ordinary press, as a person does: look, press,
+ * and — because the bob keeps moving — look again and press until it is taken.
+ * The retry is the receipt's, not the experience's: a hand that misses a moving
+ * bob tries again, and what is proven is the press that lands.
+ */
+async function takeBob(tries = 5) {
+  for (let attempt = 0; attempt < tries; attempt++) {
+    const at = await bobBox()
+    await page.mouse.move(at.x, at.y)
+    await page.mouse.down()
+    await pause(160)
+    const phase = await page.evaluate(
+      () =>
+        document.querySelector('[data-reference="pendulum"]')?.dataset?.phase ??
+        '',
+    )
+    if (phase === 'held' || phase === 'constrained') return { at, phase, attempt }
+    await page.mouse.up()
+    await pause(120)
+  }
+  throw new Error(`the bob was never taken in ${tries} presses`)
+}
+
 /** Where the bob is drawn, from the DOM node the projection puts on it. */
 const bobBox = async () => {
   const box = await page.locator('[data-object-id="pendulum/bob"]').boundingBox()
@@ -143,19 +167,16 @@ await page.screenshot({ path: join(SHOTS, 'pendulum-1-invited.png') })
 
 // A person presses where the bob is at that moment, and it is still moving: the
 // press follows it rather than the pointer waiting for it.
-const now = await bobBox()
-await page.mouse.move(now.x, now.y)
-await page.mouse.down()
-await pause(200)
+const taken = await takeBob()
 const held = await scene()
 check(
   'a press takes it, and the rod says it is constrained',
   held.phase === 'constrained' || held.phase === 'held',
-  held.phase,
+  `${held.phase}${taken.attempt > 0 ? ` (on press ${taken.attempt + 1}: the bob had moved)` : ''}`,
 )
 
 // 3. Letting go from another angle: the run follows the state the release made.
-await page.mouse.move(at.x - 90, at.y + 30, { steps: 8 })
+await page.mouse.move(taken.at.x - 90, taken.at.y + 30, { steps: 8 })
 await pause(200)
 await page.mouse.up()
 await pause(400)
@@ -222,11 +243,8 @@ check(
 )
 await page.getByRole('button', { name: 'Play' }).click()
 await pause(400)
-const at2 = await bobBox()
-await page.mouse.move(at2.x, at2.y, { steps: 4 })
-await page.mouse.down()
-await pause(150)
-await page.mouse.move(at2.x - 60, at2.y - 130, { steps: 10 })
+const at2 = await takeBob()
+await page.mouse.move(at2.at.x - 60, at2.at.y - 130, { steps: 10 })
 await pause(150)
 await page.mouse.up()
 // A second swing is a second measurement: wait for the gate to have completed
