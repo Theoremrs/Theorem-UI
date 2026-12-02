@@ -664,4 +664,20 @@ WP-SciencePython (real compute route) still running.
    drawing, close/reopen same runtime+state, agent change reaches shared control, narrow/light hold.
    REMAINING: durable save __bench.save throws http_422 (route exists, payload/schema mismatch) — routed
    to WP-DurableSave (ksQQHYxHP-6HSce5aNe-Ygm8fJLOAh_b0Z). Authoring-path trace to confirm exact model-facing
-   payload. NEXT: unfamiliar-subject generalization test through ordinary authoring (the milestone).
+   NEXT: unfamiliar-subject generalization test through ordinary authoring (the milestone).
+15. WP-DurableSave GREEN (PARENT relayed). Apps scope fix: theorem_apps_api.rs defers to scope_allows
+   (run:* satisfies tenant), keeps boundaries (public/visitor refused, principal required); regression
+   run-only->200, models-only->403. Also fixed: immersive-release 404-probe reads body (artifact_run_not_found
+   = routes exist); workload-bench chunk frame 124 not 32 bytes; domains ['x-construction'] not ['event']
+   (artifact_chunk_invalid); answer() surfaces backend refusal not http_422; post-kill receipt waits <=60s
+   for artifact element (cold replay ~35s). RELEASE JOURNEY ALL CHECKS PASSED (run7, ports 3143): save
+   805725 bytes ack 257ms, reads back digest matches:true, thread reopens after kill on artifact, after-kill
+   coherent, compute discovery 4 targets. Unit theorem_apps_api tests blocked on WP-PrincipalBinding api/lib.rs
+   syntax error (reported not-run). Probes cleaned.
+16. WP-PrincipalBinding ROOT CAUSE (deeper than e2e setup): connector head connector:claude-ai is one id for
+   all signers, so the binding stored at deployment-wide binding_node_id let the FIRST person own it for the
+   whole deployment; later persons' materialization refused as someone else's. Fix: principal_binding_node_id
+   (per tenant/user/head) + persist_principal_binding/load_principal_binding (binding_store.rs) +
+   load_authenticated_binding (theorem_agent_stream.rs reads where materialization writes). oauth.rs now logs
+   the specific failure claim. In-flight api/lib.rs:14673 syntax error ('when') relayed for fix. Final binary
+   must carry Apps scope + principal binding; user real-model testing at 3108 blocked until then.
