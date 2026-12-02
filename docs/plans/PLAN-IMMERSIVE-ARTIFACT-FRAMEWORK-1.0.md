@@ -466,6 +466,18 @@ safe-area insets on a notched device.
    notebook views.param control (two registries, sandbox/views.ts+app-bridge.ts) — needs fix.
    Follow-ups: index/sources export phaser-execution/activation/trust acts; package seed-only-
    digest can't replay seeded run from bytes; trust visual sparse (pendulum is the convincing exp).
+23. WP-RealShell COMPLETE (commits ..5c9ae0b8): TURNKEY STACK at :3108 (production-built UI,
+   real model turn verified; sign in claude-e2e/any pw; REAL-SHELL-STACK.md). Host wiring:
+   useWorkspaceComposerMaterial borrows glass while workspace open, restores on close (verified
+   source). immersive-release.mjs 20/20 signed-in shell (reply→full-bleed host→glass→manipulate→
+   ask-while-present→close/reopen→agent control→narrow/light→kill+reopen). Performance: input
+   p95 0.2/p99 0.3ms, frame p95 16.7ms, 100 cycles +3.7% heap (M1 Max/32GB caveated; soak not run).
+   PARENT VERIFIED: 3108 up (login 307/story 200), host glass borrow source, perf receipt. PASS.
+   BLOCKER: Nov-17 backend binary 404s /api/apps/v1/artifacts + /api/compute/v1/calls → durable
+   ack/reopen + compute discovery/execution + real-route Python BLOCKED; needs rebuild; all Cargo
+   slots leased to live checkouts (parent won't disrupt other lanes). USER DECISIONS: free a
+   Cargo slot (which lease idle); native-vs-App hosting for constructions. Ledger AC-24 🟡.
+   WP-Pendulum building pendulum observations/instrument + ask-about-numbers story.
 8. WP1 COMPLETE (4 commits 7fde07b3..3ec5f4a7). (a) WP8's carried design committed as
    the base: one composer element re-parented between the footer slot and a fixed host
    above the z-30 stage, scene `inset-0`. (b) Geometry re-measured once a frame
