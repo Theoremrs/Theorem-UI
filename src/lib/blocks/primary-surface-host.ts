@@ -7,12 +7,13 @@
 // models a registry of replaceable primary surfaces. The contract mirrors
 // theorem-blocks `surface_registration.rs`, which owns the wire format; the
 // shared vectors in primary-surface-host.test.ts pin the two together.
-import { createElement, useSyncExternalStore } from 'react'
+import { Fragment, createElement, useEffect, useSyncExternalStore } from 'react'
 import type { ComponentType } from 'react'
 import { z } from 'zod'
 import { canonicalJson } from './artifact-runtime/digest'
 import { BridgeDenied } from './bridge'
 import type { BridgeHost, StateCollections } from './bridge'
+import type { SurfaceViewStateOutcome } from './primary-surface-view-state'
 
 // ── Vocabulary ───────────────────────────────────────────────────────────────
 
@@ -695,6 +696,18 @@ export class SurfaceNotRegistered extends Error {
   }
 }
 
+/** The selected default that was refused, when the shipped fallback was placed in its stead. */
+export interface SkippedPlacement {
+  package: SurfacePackage
+  findings: CompatibilityFinding[]
+}
+
+/** Authenticated tenant and principal identity scoping primary-surface preferences and view state. */
+export interface PrimarySurfaceOwner {
+  readonly tenantId: string
+  readonly principalId: string
+}
+
 /** A resolved surface with what mounts it. */
 export interface PlacedSurface<TMount> extends ResolvedSurface {
   mount: TMount
@@ -705,7 +718,7 @@ export type Placement<TMount> =
       ok: true
       surface: PlacedSurface<TMount>
       /** The selected default that was refused, when this is the shipped fallback in its place. */
-      skipped?: { package: SurfacePackage; findings: CompatibilityFinding[] }
+      skipped?: SkippedPlacement
     }
   | { ok: false; findings: CompatibilityFinding[] }
 
@@ -715,7 +728,8 @@ export interface SurfaceSelection {
   package: SurfacePackage
 }
 
-const keyOf = ({ id, version }: SurfacePackage) => `${id}@${version}`
+export const packageKey = ({ id, version }: SurfacePackage) => `${id}@${version}`
+const keyOf = packageKey
 
 /**
  * Every primary surface a page can place, shipping and generated alike, behind
@@ -789,6 +803,46 @@ export class PrimarySurfaces<TMount> {
     return [...this.#entries.values()].map(({ registration }) => registration)
   }
 
+  has(surface: SurfacePackage): boolean {
+    return this.#entries.has(keyOf(surface))
+  }
+
+  registrationOf(surface: SurfacePackage): SurfaceRegistration | undefined {
+    return this.#entries.get(keyOf(surface))?.registration
+  }
+
+  fallbackFor(role: SurfaceRole): SurfaceRegistration | undefined {
+    const key = this.#fallbacks.get(role)
+    return key === undefined ? undefined : this.#entries.get(key)?.registration
+  }
+
+  selectedFor(role: SurfaceRole): SurfacePackage | undefined {
+    const key = this.#selected.get(role)
+    return key === undefined ? undefined : this.#package(key)
+  }
+
+  /**
+   * Removes or revokes a registered package version. If it was selected for
+   * its role, clears that selection so `defaultFor` falls back cleanly to the
+   * shipped surface rather than throwing `SurfaceNotRegistered`.
+   */
+  unregister(surface: SurfacePackage): {
+    removed: boolean
+    wasSelected: boolean
+    role?: SurfaceRole
+  } {
+    const key = keyOf(surface)
+    const entry = this.#entries.get(key)
+    if (!entry) return { removed: false, wasSelected: false }
+    const role = entry.registration.role
+    this.#entries.delete(key)
+    const wasSelected = this.#selected.get(role) === key
+    if (wasSelected) this.#selected.delete(role)
+    if (this.#fallbacks.get(role) === key) this.#fallbacks.delete(role)
+    this.#changed()
+    return { removed: true, wasSelected, role }
+  }
+
   #place(
     key: string,
     resourceType: string,
@@ -853,13 +907,20 @@ export class PrimarySurfaces<TMount> {
   /** Re-applies a saved selection; returns the entries dropped because their surface is no longer registered for that role. */
   restoreSelection(saved: ReadonlyArray<SurfaceSelection>): SurfaceSelection[] {
     const dropped: SurfaceSelection[] = []
+    let mutated = false
     for (const selection of saved) {
-      const entry = this.#entries.get(keyOf(selection.package))
-      if (entry?.registration.role === selection.role)
-        this.#selected.set(selection.role, keyOf(selection.package))
-      else dropped.push(selection)
+      const nextKey = keyOf(selection.package)
+      const entry = this.#entries.get(nextKey)
+      if (entry?.registration.role === selection.role) {
+        if (this.#selected.get(selection.role) !== nextKey) {
+          this.#selected.set(selection.role, nextKey)
+          mutated = true
+        }
+      } else {
+        dropped.push(selection)
+      }
     }
-    this.#changed()
+    if (mutated) this.#changed()
     return dropped
   }
 
@@ -897,6 +958,18 @@ export class PrimarySurfaces<TMount> {
 export interface PrimarySurfaceProps {
   projectId: string
   threadId: string | undefined
+  /** The resolved surface contract handed to this mounted surface. */
+  resolvedSurface?: ResolvedSurface
+  /** Authenticated tenant and principal identity scoping view state and preferences. */
+  identity?: PrimarySurfaceOwner
+  /** Resource type this surface is placed over (defaults to `'project'`). */
+  resourceType?: string
+  /** Reports view-state migration or recovery disclosures without touching project data. */
+  onViewStateEvent?: (event: SurfaceViewStateOutcome) => void
+  /** Reports a runtime compatibility refusal discovered against the live document bridge. */
+  onSkippedPlacement?: (skipped: SkippedPlacement) => void
+  /** Reports an unrecoverable runtime load/frame failure inside the generated surface. */
+  onSurfaceFailure?: (failure: { package: SurfacePackage; message: string }) => void
 }
 
 /** The page's one registry. Surfaces mount as React components over a project. */
@@ -913,6 +986,43 @@ export const primarySurfaces = new PrimarySurfaces<
 export const PAGE_HOST_PROFILE = hostProfile({
   roles: ['primary_workspace', 'shell'],
 })
+
+/**
+ * The profile offered by a live App document bridge (`documentAppHost` +
+ * `DOCUMENT_APP_OFFER`): files, state, artifacts, compute, recording, and
+ * document read/revise operations — never `theorem.runs` (which the page
+ * withholds). Optional `databases`, `dossier`, `capabilities`, and `readOnly`
+ * reflect the exact capabilities wired into that bridge host.
+ */
+export function documentBridgeHostProfile(
+  options: {
+    databases?: boolean
+    dossier?: boolean
+    capabilities?: boolean
+    readOnly?: boolean
+    roles?: ReadonlyArray<SurfaceRole>
+  } = {},
+): HostProfile {
+  return hostProfile({
+    roles: options.roles ?? ['primary_workspace', 'shell'],
+    services: [
+      HOST_SERVICES.files,
+      HOST_SERVICES.state,
+      HOST_SERVICES.artifacts,
+      HOST_SERVICES.compute,
+      HOST_SERVICES.recording,
+      ...(options.databases ? [HOST_SERVICES.databases] : []),
+      ...(options.dossier ? [HOST_SERVICES.dossier] : []),
+      ...(options.capabilities ? [HOST_SERVICES.capabilities] : []),
+    ],
+    operations: options.readOnly
+      ? PINNED_APP_OFFER.operations
+      : DOCUMENT_APP_OFFER.operations,
+  })
+}
+
+/** Default document-backed host profile for primary surfaces hosted in the signed-in shell. */
+export const DOCUMENT_HOST_PROFILE = documentBridgeHostProfile()
 
 /**
  * The shipping shell (`ChatShell`: rail, panel, conversation and artifacts) as
@@ -952,30 +1062,75 @@ export const SHIPPING_SHELL = {
   },
 } satisfies SurfaceRegistrationWire
 
+/** Formats a skipped placement into a clear human-readable disclosure. */
+export function describeSkippedPlacement(skipped: SkippedPlacement): string {
+  const name = `${skipped.package.id}@${skipped.package.version}`
+  const reasons = skipped.findings.map(describeFinding).join('; ')
+  return `Skipped ${name}: ${reasons}. Fell back to the shipping surface; project data was not changed.`
+}
+
 /**
  * Places the default surface for `role` over a project: the selected one, or
  * the shipped fallback. A refusal is thrown with its reasons, so a surface
- * that cannot run is never replaced by a silently different one.
+ * that cannot run is never replaced by a silently different one. When a
+ * selected surface is skipped in favour of the shipped fallback, its findings
+ * are explicitly disclosed rather than silently discarded.
  */
 export function PrimarySurface({
   role,
   resourceType = 'project',
   profile = PAGE_HOST_PROFILE,
   registry = primarySurfaces,
+  onSkipped,
+  suppressSkippedDisclosure = false,
   ...props
 }: PrimarySurfaceProps & {
   role: SurfaceRole
   resourceType?: string
   profile?: HostProfile
   registry?: PrimarySurfaces<ComponentType<PrimarySurfaceProps>>
+  /** Invoked whenever `placement.skipped` changes (or clears to `undefined`). */
+  onSkipped?: (skipped: SkippedPlacement | undefined) => void
+  /** Set only when an enclosing host chrome renders the skipped-placement disclosure itself. */
+  suppressSkippedDisclosure?: boolean
 }) {
   useSyncExternalStore(registry.subscribe, registry.revision)
   const placement = registry.defaultFor(role, resourceType, profile)
+  const skipped = placement?.ok ? placement.skipped : undefined
+  const skippedKey = skipped
+    ? `${packageKey(skipped.package)}:${skipped.findings.map(describeFinding).join('|')}`
+    : ''
+  useEffect(() => {
+    onSkipped?.(skipped)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [skippedKey, onSkipped])
   if (!placement?.ok)
     throw new Error(
       placement
         ? `The ${role} surface is refused: ${placement.findings.map(describeFinding).join('; ')}`
         : `No ${role} surface is registered`,
     )
-  return createElement(placement.surface.mount, props)
+  const mounted = createElement(placement.surface.mount, {
+    ...props,
+    resourceType,
+    resolvedSurface: placement.surface,
+  })
+  if (skipped && !suppressSkippedDisclosure) {
+    return createElement(
+      Fragment,
+      null,
+      createElement(
+        'div',
+        {
+          role: 'alert',
+          'data-slot': 'primary-surface-skipped-notice',
+          className:
+            'border-b border-separator bg-popover px-3 py-1.5 text-xs text-ink',
+        },
+        describeSkippedPlacement(skipped),
+      ),
+      mounted,
+    )
+  }
+  return mounted
 }

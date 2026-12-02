@@ -1,7 +1,7 @@
 // SOURCING: assistant-ui's command-palette element (assistant-ui/elements/command-palette) in coss ui's command dialog backdrop and viewport over a Base UI Dialog, Base UI's glass for menus (glass/menu-glass), @tanstack/react-router (navigation), lib/theorem/models (catalog and pick), lib/theorem/catalog (plugins and skills), lib/theorem/organization (threads across every project)
 import { Dialog } from '@base-ui/react/dialog'
 import { useNavigate } from '@tanstack/react-router'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import type { ComponentType, SVGProps } from 'react'
 import { create } from 'zustand'
 import {
@@ -18,6 +18,17 @@ import {
 import { useMenuGlass } from '@/components/glass/menu-glass'
 import { Icon } from '@/components/icons'
 import { SETTINGS_GROUPS } from '@/components/settings/sections'
+import {
+  DOCUMENT_HOST_PROFILE,
+  packageKey,
+  primarySurfaces,
+  resolveRegistration,
+} from '@/lib/blocks/primary-surface-host'
+import type {
+  HostProfile,
+  PrimarySurfaceProps,
+  PrimarySurfaces,
+} from '@/lib/blocks/primary-surface-host'
 import { useCatalogEntries } from '@/lib/theorem/catalog'
 import { modelCatalogIssue, useModelCatalog, usePickedModels } from '@/lib/theorem/models'
 import {
@@ -25,10 +36,16 @@ import {
   primaryProjectId,
   useOrganization,
 } from '@/lib/theorem/organization'
+import { usePrimarySurfacePreferences } from '@/lib/theorem/primary-surface-preferences'
 import { cn } from '@/lib/utils'
 import { useActivityView } from '@/lib/workbench/activity/arrangement'
 import { useAgentProfileDialog } from '@/components/agent/agent-profile-dialog'
 import { useOrganizationAgentsDialog } from '@/components/agent/agents-dialog-store'
+import {
+  getPrimarySurfaceMeta,
+  usePrimarySurfaceCatalogRevision,
+} from './generated-primary-surface'
+import { useSessionIdentity } from './projects'
 import { useShell } from './shell-state'
 
 type Entry = {
@@ -86,7 +103,13 @@ function useHotkey() {
   }, [])
 }
 
-function useGroups(close: () => void): Group[] {
+type PaletteSurfaceOptions = {
+  projectId?: string
+  registry: PrimarySurfaces<ComponentType<PrimarySurfaceProps>>
+  profile: HostProfile
+}
+
+function useGroups(close: () => void, surface: PaletteSurfaceOptions): Group[] {
   const navigate = useNavigate()
   const { data: catalog = [], list } = useModelCatalog()
   const defaultName = catalog.find((m) => m.ref === list?.defaultRef)?.name
@@ -94,8 +117,18 @@ function useGroups(close: () => void): Group[] {
   const { plugins, skills } = useCatalogEntries()
   const { data: organization } = useOrganization()
   const activityHosted = useActivityView((s) => s.hosts > 0)
+  const identity = useSessionIdentity()
+  const shellProjectId = useShell((s) => s.projectId)
+  const activeProjectId = surface.projectId ?? shellProjectId
+  const registryRevision = useSyncExternalStore(
+    surface.registry.subscribe,
+    surface.registry.revision,
+  )
+  const catalogRevision = usePrimarySurfaceCatalogRevision()
 
   return useMemo(() => {
+    void registryRevision
+    void catalogRevision
     const go = (to: string) => () => {
       close()
       void navigate({ to })
@@ -104,6 +137,80 @@ function useGroups(close: () => void): Group[] {
       select(ref)
       close()
     }
+    const shellRegistrations = surface.registry
+      .registrations()
+      .filter((reg) => reg.role === 'shell')
+    const fallbackReg = surface.registry.fallbackFor('shell')
+    const currentPlacement = surface.registry.defaultFor(
+      'shell',
+      'project',
+      surface.profile,
+    )
+    const activeSurfaceKey = currentPlacement?.ok
+      ? packageKey(currentPlacement.surface.package)
+      : undefined
+    const primarySurfaceItems: Entry[] =
+      shellRegistrations.length > 1
+        ? shellRegistrations
+            .filter(
+              (reg) =>
+                (fallbackReg !== undefined &&
+                  packageKey(reg.package) === packageKey(fallbackReg.package)) ||
+                resolveRegistration(reg, surface.profile, 'project').ok,
+            )
+            .map((reg) => {
+              const key = packageKey(reg.package)
+              const isFallback =
+                fallbackReg !== undefined &&
+                key === packageKey(fallbackReg.package)
+              const meta = getPrimarySurfaceMeta(reg.package)
+              return {
+                id: `surface:${key}`,
+                label: isFallback
+                  ? 'Return to shipping shell'
+                  : (meta?.title ?? reg.package.id),
+                hint: isFallback ? 'Default' : `v${reg.package.version}`,
+                keywords: `surface primary shell ${reg.package.id} ${key}`,
+                Mark: Icon.Apps,
+                active: activeSurfaceKey === key,
+                run: () => {
+                  close()
+                  const scope =
+                    identity && activeProjectId
+                      ? {
+                          tenantId: identity.tenantId,
+                          principalId: identity.principalId,
+                          projectId: activeProjectId,
+                          role: 'shell' as const,
+                        }
+                      : undefined
+                  if (isFallback) {
+                    surface.registry.clearSelection('shell')
+                    if (scope) {
+                      usePrimarySurfacePreferences
+                        .getState()
+                        .clearSelection(scope)
+                    }
+                    return
+                  }
+                  const placed = surface.registry.select(
+                    reg.package,
+                    'project',
+                    surface.profile,
+                  )
+                  if (placed.ok && scope) {
+                    usePrimarySurfacePreferences.getState().setSelection(scope, {
+                      packageId: reg.package.id,
+                      version: reg.package.version,
+                      ...(meta?.documentId !== undefined && {
+                        documentId: meta.documentId,
+                      }),
+                    })
+                  }
+                },
+              }
+            })
+        : []
     // Starred models first, then every other model Theorem serves.
     const starredSet = new Set(starred)
     const models = [
@@ -247,6 +354,10 @@ function useGroups(close: () => void): Group[] {
         })),
       },
       {
+        label: 'Primary surfaces',
+        items: primarySurfaceItems,
+      },
+      {
         label: 'Skills',
         items: skills.map((skill) => ({
           id: `skill:${skill.id}`,
@@ -259,11 +370,37 @@ function useGroups(close: () => void): Group[] {
       },
     ]
     return groups.filter((group) => group.items.length)
-  }, [catalog, defaultName, starred, selected, select, plugins, skills, organization, activityHosted, navigate, close])
+  }, [
+    catalog,
+    defaultName,
+    starred,
+    selected,
+    select,
+    plugins,
+    skills,
+    organization,
+    activityHosted,
+    navigate,
+    close,
+    identity,
+    activeProjectId,
+    surface.registry,
+    surface.profile,
+    registryRevision,
+    catalogRevision,
+  ])
 }
 
-/** The ⌘K palette: places, models, plugins and skills, filtered as the person types. */
-export function CommandPalette() {
+/** The ⌘K palette: places, models, plugins, skills and primary surfaces, filtered as the person types. */
+export function CommandPalette({
+  projectId,
+  registry = primarySurfaces,
+  profile = DOCUMENT_HOST_PROFILE,
+}: {
+  projectId?: string
+  registry?: PrimarySurfaces<ComponentType<PrimarySurfaceProps>>
+  profile?: HostProfile
+} = {}) {
   useHotkey()
   const open = useCommandPalette((s) => s.open)
   const setOpen = useCommandPalette((s) => s.setOpen)
@@ -285,7 +422,12 @@ export function CommandPalette() {
             aria-label="Command palette"
             className="w-full max-w-xl outline-none transition-[scale,opacity] duration-(--duration-snap) ease-snap data-ending-style:scale-98 data-ending-style:opacity-0 data-starting-style:scale-98 data-starting-style:opacity-0"
           >
-            {open && <Palette close={() => setOpen(false)} />}
+            {open && (
+              <Palette
+                close={() => setOpen(false)}
+                surface={{ projectId, registry, profile }}
+              />
+            )}
           </Dialog.Popup>
         </CommandDialogViewport>
       </CommandDialogPortal>
@@ -294,10 +436,16 @@ export function CommandPalette() {
 }
 
 /** The palette's contents, mounted while it is open so each opening starts empty. */
-function Palette({ close }: { close: () => void }) {
+function Palette({
+  close,
+  surface,
+}: {
+  close: () => void
+  surface: PaletteSurfaceOptions
+}) {
   const { list, error } = useModelCatalog()
   const issue = modelCatalogIssue(list, error)
-  const groups = useGroups(close)
+  const groups = useGroups(close, surface)
   const glass = useMenuGlass('navigation')
   const { commands, runs } = useMemo(() => {
     const runs = new Map<string, () => void>()

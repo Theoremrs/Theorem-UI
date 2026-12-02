@@ -54,6 +54,13 @@ import type {
   SurfaceRegistrationCode,
   SurfaceRegistrationWire,
 } from './primary-surface-host'
+import {
+  clearSurfaceViewState,
+  restoreSurfaceViewState,
+  saveSurfaceViewState,
+  viewStateStorageKey,
+} from './primary-surface-view-state'
+import type { SurfaceViewStateStorage } from './primary-surface-view-state'
 import { call, rpcOver } from './sandbox/protocol'
 import type { PageMethods } from './sandbox/protocol'
 
@@ -1271,5 +1278,204 @@ describe('PrimarySurface places the default surface for its role', () => {
     } finally {
       console.error = silence
     }
+  })
+
+  test('PrimarySurface visibly discloses skipped-placement reasons when falling back to shipping', async () => {
+    const registry = new PrimarySurfaces<ComponentType<PrimarySurfaceProps>>()
+    registry.register(SHIPPING_SHELL, Shipping, { fallback: true })
+    registry.register(
+      surface('fixture.needs-camera-shell', {
+        role: 'shell',
+        requiredServices: [FILES, CAMERA],
+        optionalServices: [],
+        operations: [],
+      }),
+      Generated,
+    )
+    const withCamera = hostProfile({
+      roles: ['shell'],
+      services: [FILES, CAMERA],
+    })
+    const withoutCamera = hostProfile({ roles: ['shell'], services: [FILES] })
+    registry.select(pack('fixture.needs-camera-shell'), 'project', withCamera)
+
+    const { container } = await render(
+      createElement(PrimarySurface, {
+        role: 'shell',
+        projectId: 'project-1',
+        threadId: undefined,
+        registry,
+        profile: withoutCamera,
+      }),
+    )
+    expect(placed(container)).toBe('shipping')
+    const notice = container.querySelector('[role="alert"]')
+    expect(notice?.textContent).toContain('fixture.needs-camera-shell@1')
+    expect(notice?.textContent).toContain(
+      `required host service ${CAMERA} is not available`,
+    )
+  })
+
+  test('unregistering a selected package clears the selection and falls back cleanly without throwing', () => {
+    const registry = new PrimarySurfaces<string>()
+    registry.register(SHIPPING_SHELL, 'ChatShell', { fallback: true })
+    registry.register(FIXTURE_GENERATED_SHELL, 'generated')
+    expect(
+      registry.select(
+        pack('fixture.generated-shell'),
+        'project',
+        PAGE_HOST_PROFILE,
+      ).ok,
+    ).toBe(true)
+    expect(registry.has(pack('fixture.generated-shell'))).toBe(true)
+
+    const result = registry.unregister(pack('fixture.generated-shell'))
+    expect(result).toEqual({ removed: true, wasSelected: true, role: 'shell' })
+    expect(registry.has(pack('fixture.generated-shell'))).toBe(false)
+    expect(registry.selectedFor('shell')).toBeUndefined()
+    expect(
+      accepted(registry.defaultFor('shell', 'project', PAGE_HOST_PROFILE)).mount,
+    ).toBe('ChatShell')
+  })
+})
+
+describe('primary-surface-view-state: scoped persistence, admitted migration, and corruption recovery', () => {
+  const { viewState } = parseRegistration(surface('fixture.vs'))
+
+  function memoryStorage(): SurfaceViewStateStorage & {
+    map: Map<string, string>
+  } {
+    const map = new Map<string, string>()
+    return {
+      map,
+      getItem: (k) => map.get(k) ?? null,
+      setItem: (k, v) => {
+        map.set(k, v)
+      },
+      removeItem: (k) => {
+        map.delete(k)
+      },
+    }
+  }
+
+  test('view-state keys isolate tenant, principal, project, and package without collision', () => {
+    const a = viewStateStorageKey({
+      tenantId: 't:1',
+      principalId: 'p1',
+      projectId: 'proj-1',
+      packageId: 'pkg',
+    })
+    const b = viewStateStorageKey({
+      tenantId: 't',
+      principalId: '1:p1',
+      projectId: 'proj-1',
+      packageId: 'pkg',
+    })
+    const otherProject = viewStateStorageKey({
+      tenantId: 't:1',
+      principalId: 'p1',
+      projectId: 'proj-2',
+      packageId: 'pkg',
+    })
+    expect(a).not.toBe(b)
+    expect(a).not.toBe(otherProject)
+  })
+
+  test('admitted migration upgrades v1 saved state to v2, validates schema, and persists upgraded state', () => {
+    const storage = memoryStorage()
+    const key = viewStateStorageKey({
+      tenantId: 't1',
+      principalId: 'p1',
+      projectId: 'proj-1',
+      packageId: 'fixture.vs',
+    })
+    storage.setItem(
+      key,
+      JSON.stringify({ version: 1, state: { legacyFocus: 'doc-42' } }),
+    )
+    const outcome = restoreSurfaceViewState(
+      viewState,
+      key,
+      {
+        migrations: {
+          migrateFromV1: (saved) => ({
+            focus: String((saved as { legacyFocus?: string }).legacyFocus ?? ''),
+          }),
+        },
+        recovery: { recover: () => ({ focus: 'default' }) },
+      },
+      storage,
+    )
+    expect(outcome).toEqual({
+      kind: 'migrated',
+      from: 1,
+      to: 2,
+      entrypoint: 'migrateFromV1',
+      state: { focus: 'doc-42' },
+    })
+    expect(JSON.parse(storage.getItem(key)!)).toEqual({
+      version: 2,
+      state: { focus: 'doc-42' },
+    })
+    // Subsequent restore sees current v2 state with no further migration.
+    expect(restoreSurfaceViewState(viewState, key, undefined, storage)).toEqual({
+      kind: 'current',
+      version: 2,
+      state: { focus: 'doc-42' },
+    })
+  })
+
+  test('corrupted JSON, schema violations, and broken migrations recover cleanly via recovery entrypoint', () => {
+    const storage = memoryStorage()
+    const key = 'k-corrupt'
+
+    storage.setItem(key, '{not-valid-json')
+    const corrupt = restoreSurfaceViewState(
+      viewState,
+      key,
+      { recovery: { recover: () => ({ focus: 'clean' }) } },
+      storage,
+    )
+    expect(corrupt.kind).toBe('recovered')
+    expect(corrupt.state).toEqual({ focus: 'clean' })
+    expect(JSON.parse(storage.getItem(key)!)).toEqual({
+      version: 2,
+      state: { focus: 'clean' },
+    })
+
+    // Schema violation on current version
+    storage.setItem(key, JSON.stringify({ version: 2, state: { focus: 999 } }))
+    const schemaBad = restoreSurfaceViewState(
+      viewState,
+      key,
+      { recovery: { recover: () => ({ focus: 'recovered-schema' }) } },
+      storage,
+    )
+    expect(schemaBad.kind).toBe('recovered')
+    expect(schemaBad.state).toEqual({ focus: 'recovered-schema' })
+
+    // Invalid migration output falls back to recovery rather than persisting bad state
+    storage.setItem(key, JSON.stringify({ version: 1, state: { old: true } }))
+    const badMigration = restoreSurfaceViewState(
+      viewState,
+      key,
+      {
+        migrations: { migrateFromV1: () => ({ wrongField: 123 }) },
+        recovery: { recover: () => ({ focus: 'post-bad-migration' }) },
+      },
+      storage,
+    )
+    expect(badMigration.kind).toBe('recovered')
+    expect(badMigration.state).toEqual({ focus: 'post-bad-migration' })
+
+    // saveSurfaceViewState refuses schema-invalid writes and clearSurfaceViewState removes only view state
+    expect(saveSurfaceViewState(viewState, key, { focus: 7 }, storage).ok).toBe(
+      false,
+    )
+    expect(
+      saveSurfaceViewState(viewState, key, { focus: 'valid' }, storage).ok,
+    ).toBe(true)
+    clearSurfaceViewState(key, storage)
+    expect(storage.getItem(key)).toBeNull()
   })
 })

@@ -110,16 +110,60 @@ export const TERMINAL_RUN_EVENTS: ReadonlySet<string> = new Set([
 ])
 
 let bootstrapPromise: Promise<Theorem.Bootstrap> | undefined
+let bootstrapGeneration = 0
+let lastSessionIdentity: { readonly tenantId: string; readonly principalId: string } | undefined
+const sessionIdentityListeners = new Set<() => void>()
+
+function publishSessionIdentity(session: Theorem.Bootstrap | undefined) {
+  const next =
+    typeof session?.tenantId === 'string' &&
+    session.tenantId.length > 0 &&
+    typeof session?.principalId === 'string' &&
+    session.principalId.length > 0
+      ? { tenantId: session.tenantId, principalId: session.principalId }
+      : undefined
+  if (
+    lastSessionIdentity?.tenantId === next?.tenantId &&
+    lastSessionIdentity?.principalId === next?.principalId
+  )
+    return
+  lastSessionIdentity = next
+  for (const listener of [...sessionIdentityListeners]) listener()
+}
+
+/** The last verified `(tenantId, principalId)` returned by `bootstrap()`, or undefined when absent/unverified. */
+export function currentSessionIdentity():
+  | { readonly tenantId: string; readonly principalId: string }
+  | undefined {
+  return lastSessionIdentity
+}
+
+/** Subscribes to verified `(tenantId, principalId)` transitions from `bootstrap()`. */
+export function subscribeSessionIdentity(listener: () => void): () => void {
+  sessionIdentityListeners.add(listener)
+  return () => {
+    sessionIdentityListeners.delete(listener)
+  }
+}
 
 /** Session bootstrap carries the CSRF token. It lives in server memory, so refresh on 403. */
 export function bootstrap(force = false): Promise<Theorem.Bootstrap> {
   if (force || !bootstrapPromise) {
-    bootstrapPromise = theorem()
+    const generation = ++bootstrapGeneration
+    const request = theorem()
       .session.bootstrap({}, { timeoutInSeconds: 30, maxRetries: 0 })
+      .then((session) => {
+        if (generation === bootstrapGeneration) publishSessionIdentity(session)
+        return session
+      })
       .catch((error: unknown) => {
-        bootstrapPromise = undefined
+        if (generation === bootstrapGeneration) {
+          bootstrapPromise = undefined
+          if (hasStatus(error, 401)) publishSessionIdentity(undefined)
+        }
         throw error
       })
+    bootstrapPromise = request
   }
   return bootstrapPromise
 }

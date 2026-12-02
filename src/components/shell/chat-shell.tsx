@@ -585,7 +585,7 @@ export function ChatShell({
   threadId: string | undefined
 }) {
   return (
-    <div className="flex h-dvh w-full overflow-hidden bg-rail text-ink">
+    <div className="flex h-full w-full overflow-hidden bg-rail text-ink">
       <DesktopShell projectId={projectId} threadId={threadId} />
       {/* The real composer's element moves here (composer-float.tsx) while a
           focused artifact owns the workspace: above the runtime stage, below

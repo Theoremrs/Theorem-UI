@@ -1,6 +1,14 @@
 // SOURCING: @tanstack/react-query (server state for Theorem projects and the session tenant via @theoremharness/sdk)
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { bootstrap, isSignedOut, mutate, theorem } from '@/lib/theorem/client'
+import { useSyncExternalStore } from 'react'
+import {
+  bootstrap,
+  currentSessionIdentity,
+  isSignedOut,
+  mutate,
+  subscribeSessionIdentity,
+  theorem,
+} from '@/lib/theorem/client'
 import type { Theorem } from '@/lib/theorem/client'
 import { inboxOf, organizationKey } from '@/lib/theorem/organization'
 import type { OrganizationRead } from '@/lib/theorem/organization'
@@ -107,6 +115,22 @@ const useBootstrap = () =>
 /** The signed-in tenant, from the session bootstrap the client already holds. */
 export function useTenant() {
   return useBootstrap().data?.tenantId
+}
+
+/**
+ * The verified authenticated `(tenantId, principalId)` from session bootstrap,
+ * or undefined until both fields are confirmed. Reacts immediately whenever
+ * `bootstrap(true)` refreshes the session for a switched principal/tenant.
+ */
+export function useSessionIdentity():
+  | { readonly tenantId: string; readonly principalId: string }
+  | undefined {
+  useBootstrap()
+  return useSyncExternalStore(
+    subscribeSessionIdentity,
+    currentSessionIdentity,
+    () => undefined,
+  )
 }
 
 /**
