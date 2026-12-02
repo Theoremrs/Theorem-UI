@@ -652,3 +652,16 @@ WP-SciencePython (real compute route) still running.
    background term_e4b327e7148d, log ~/.theorem/e2e/logs/server-build.log. On completion: swap into the
    turnkey stack, verify clientSurface.capabilities reaches the model on a real prompt turn, then the
    unfamiliar-subject generalization test (the new milestone).
+14. BACKEND REBUILT + INTEGRATION FIX VERIFIED. First release build filled the disk (slot-1 reconcile
+   lane 388G active; reclaim found 0 stale). User authorized option 1 (trim) or a Linux box; chose the
+   zero-risk path instead: cleared own failed slot-2 partial, rebuilt LEAN (CARGO_PROFILE_RELEASE_DEBUG=0
+   LTO=off STRIP=symbols) -> BUILD_EXIT=0, 542MB binary (vs 1GB). Installed to ~/.theorem/e2e/bin/
+   (old backed up .nov17.bak), rebuilt UI production bundle (bun run build exit 0), restarted stack 3108.
+   Previously-404 routes now exist: capabilities->401, artifacts/runs->400, compute/v1/calls->405; no
+   'unknown field capabilities'. PARENT VERIFIED via immersive-release.mjs (own stack 3133, new binary,
+   E2E_CHROMIUM=system Chrome, ports matched in env): 21 PASS / 0 FAIL — authoring turn mounts full-bleed,
+   glass composer shows scene through, press changes state, run advances, question keeps scene mounted+
+   drawing, close/reopen same runtime+state, agent change reaches shared control, narrow/light hold.
+   REMAINING: durable save __bench.save throws http_422 (route exists, payload/schema mismatch) — routed
+   to WP-DurableSave (ksQQHYxHP-6HSce5aNe-Ygm8fJLOAh_b0Z). Authoring-path trace to confirm exact model-facing
+   payload. NEXT: unfamiliar-subject generalization test through ordinary authoring (the milestone).
