@@ -369,8 +369,8 @@ literal guards), canonical readback via `canonicalOutline` (never Markdown/`edit
 vite source aliases (single instance, packaging alias gate), Notes design parity.
 Orchestrator re-ran `bun test src/components/notes/engine packages/document-engine
 packages/loro-editorjs` **204/0** + `src/components/notes src/lib/theorem` **1216/0**;
-worker full suite 6677 pass / 23 pre-existing fail (verified on baseline). `@` deferred
-(decision D). **Live rows TR-B05/B06/B07/B10/B12: runner `scripts/e2e/document-engine.mjs`
+worker full suite 6677 pass / 23 pre-existing fail (verified on baseline). `@` grammar
+now landed via decision D (see below). **Live rows TR-B05/B06/B07/B10/B12: runner `scripts/e2e/document-engine.mjs`
 DEFINED (gated `THEOREM_RUN_DE2=1`), NOT executed** — no server binary in the UI
 worktree; component tests are not claimed as live. Blocked/deferred honestly: nested
 blocks not drawn (Stage 5), no inbound transport (Stage 3; TR-B07 no-echo/caret blocked),
@@ -391,7 +391,34 @@ insert+render e2e oracle remains open** (needs the UI insert path + alpha.18 re-
 + the B3 runner executed). Follow-ups: snapshot `blocks[].blockKind` classify bucket
 reports an extension as `paragraph` (contract decision; declared kind is in block_in/
 Editor.js); `theorem-sdk-rust` version gate pre-existing. **G2 implementation complete;
-closure awaits live-row execution (server binary + browser) + D (@ grammar).**
+closure awaits live-row execution (server binary + browser). D (@ grammar) landed.**
+
+**D (reference mark + `@` grammar) LANDED** (Theorem `36fe29d1a1`, UI `c33310e0`): the
+registry declares a new valued `reference` mark (`InlineToolKind::Reference`, prose
+kinds, `expand: none`) whose value is the target serialized as a JSON string via
+`MarkValue::Text` — the schema-light path, so **no `MarkValue` structured variant and
+no canonical-schema change** (no stop-and-report fired). A **separate key from
+`mention`**: mention already carries an opaque record handle (`entity:known`) in the
+existing corpora and the Rust readback test, so two payload contracts in one key would
+make each reader wrong about the other. B1 encodes/decodes through
+`MarkConfiguration.referenceValue: 'json'` (`session.referencesOf` is the typed view;
+an undecodable value is left out, not reported as a reference to nowhere); B2's
+`referenceKey` is generated from the projection (fixtures refreshed from the real
+crate, anchored to `36fe29d1a1`); B3's `@` grammar is pure rules + a `FloatingMenu<T>`
+shared with `/`, the lookup composing the **same native verbs Notes reads**
+(`documents.list` + `findRecords` over `useClassRegistry`'s non-native classes, no new
+data plane), one `transact`/undo group per pick, guards (composing / modifier /
+selection / undeclared-kind / escape / mid-word; host with no lookup → literal `@`).
+Failing-first proven at each layer (neutered, observed red, restored). Orchestrator
+re-ran doc-session all targets **0 failed** + block-registry **30/0** (+1 doctest) +
+UI **223/0**. Follow-ups honest: clicking a placed reference to open its target is
+TR-O07 (untouched); `@Class/` narrowing + natural-date entries not ported (would pull
+the Markdown editor's ProseMirror modules into the engine bundle); no JS→Rust replayed
+corpus captured for this mark yet (round-trip proven by the Rust reopen test + the
+exact-string JS test; promoting it into `fixtures/xruntime-1.19.1` is a digest-bearing
+corpus refresh). An older B1 writer storing an **object** under `reference` degrades to
+`Flag` on Rust read and `referencesOf` reports nothing for it (the adapter always
+selects `'json'`).
 
 ## G3 — Synchronization (TR-S01–S10)
 

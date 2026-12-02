@@ -110,12 +110,23 @@ canonical `BlockId`. **The "BlockData.id ↔ TreeID UNKNOWN" is resolved: same v
 - **C. Class identity roster (TR-O01):** Person exists only as a relation target
   string/display shape, not a declared system type; Organization/Project/Meeting
   have no declaration. Somebody must own the roster.
-- **D — APPROVED (owner: pull forward):** declare the reference mark at the registry
-  owner so `mark_runs`/`MarkValue` read a structured target and B3's `@` grammar
-  round-trips. Implementation spawned (D unit): schema-light preferred (a declared
-  valued mark carrying the target as a JSON string, reusing the string-valued mark
-  machinery); stop-and-report if a `MarkValue` structured variant (schema change) is
-  required. Wire B2 adapter `referenceKey` + B3 `@` grammar.
+- **D — LANDED (Theorem `36fe29d1a1`, UI `c33310e0`):** the registry declares a new
+  valued `reference` mark (`InlineToolKind::Reference`, prose kinds, `expand: none`)
+  whose value is the target serialized as a JSON string via `MarkValue::Text` — the
+  schema-light path, so **no `MarkValue` structured variant and no canonical-schema
+  change** (no stop-and-report fired). A **separate key from `mention`**: mention
+  already carries an opaque record handle (`entity:known`) in the existing corpora
+  and the Rust readback test, so two payload contracts in one key would make each
+  reader wrong about the other. B1 encodes/decodes through
+  `MarkConfiguration.referenceValue: 'json'` (`referencesOf` is the typed view);
+  B2's `referenceKey` is generated from the projection; B3's `@` grammar places one
+  in a single `transact`/undo group, looking up through the same native verbs Notes
+  reads. Orchestrator re-run: doc-session all targets 0 failed, block-registry 30/0,
+  UI 223/0. Follow-ups (not dropped): clicking a placed reference to open its target
+  is TR-O07; `@Class/` narrowing + natural-date entries not ported (would pull the
+  Markdown editor's ProseMirror modules into the engine bundle); no JS→Rust replayed
+  corpus captured for this mark yet (round-trip proven by Rust reopen + exact-string
+  JS test).
 - **E. Transclusion pinning + recursion policy** (spec §8.3): `EmbedRef` has no
   revision pin; no recursion guard exists. Product decision.
 - **F. Whether transclusion asserts a relationship** (§8.2: an ordinary mention
