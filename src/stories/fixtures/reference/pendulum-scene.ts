@@ -192,6 +192,23 @@ export const predictionOf = (length: number): number => periodOf(length)
 export const SMALL_ANGLE_ASSUMPTION =
   'small angle: 2π√(L/g) is exact only as the swing approaches 0°'
 
+/**
+ * A place on a rod's own arc: a bob's radius is its rod's length, so a place
+ * handed to the world keeps its ANGLE and takes the rod's reach. It is the rule
+ * that makes shortening a rod move its bob outward on the same line, instead of
+ * leaving the joint over-stretched for the solver to drag.
+ */
+export function onArc(at: Point, pivot: Point, length: number): Point {
+  const across = at.x - pivot.x
+  const down = pivot.y - at.y
+  const reach = Math.hypot(across, down)
+  if (reach < 0.01) return { x: pivot.x, y: pivot.y - length }
+  return {
+    x: pivot.x + (across / reach) * length,
+    y: pivot.y - (down / reach) * length,
+  }
+}
+
 /** The period of a small swing, in seconds: T = 2π√(L/g). */
 export function periodOf(length: number): number {
   return 2 * Math.PI * Math.sqrt(length / GRAVITY)
@@ -701,7 +718,8 @@ class PendulumWorld implements ExecutionAdapter {
           object,
         },
       )
-    body.setTranslation({ x: at.x, y: at.y }, true)
+    const placed = onArc({ x: at.x, y: at.y }, arm.at, arm.length)
+    body.setTranslation(placed, true)
     // The joint holds the bob by a point `length` from its centre, so the body
     // turns to face the pivot before it is let go: a bob placed anywhere but
     // straight down is otherwise dragged onto its arc by the solver.
@@ -715,7 +733,7 @@ class PendulumWorld implements ExecutionAdapter {
     const applied: Intervention = {
       object: bound.ref,
       at: sample.at,
-      input: { x: at.x, y: at.y },
+      input: placed,
     }
     this.history.push(applied)
     return structuredClone(applied)
@@ -1005,8 +1023,9 @@ const hangId = (rod: string) => `hang/${rod}`
 export async function hangArm(given: {
   construction: Construction
   id: string
-  support: ObjectRef
-  point: string
+  /** The support to hang from; a scene with none is given one. */
+  support?: ObjectRef
+  point?: string
   length?: number
   angle?: number
   /** What the scene calls the acts. */
@@ -1014,18 +1033,38 @@ export async function hangArm(given: {
 }): Promise<{ rod: ObjectRef; bob: ObjectRef }> {
   const construction = given.construction
   const length = given.length ?? 1.6
+  const entry = given.entry ?? 'pointer'
+  // A scene with no support yet is given the reference one: the beam comes
+  // first, because a rod hangs from a point and a point belongs to a support.
+  let support = given.support
+  if (!support || !construction.object(support.id)) {
+    support = {
+      id: 'pendulum/support',
+      definition: { id: PENDULUM_SUPPORT, version: '1' },
+    }
+    if (!construction.object(support.id)) {
+      const made = await construction.dispatch(CONSTRUCTION_ACTS.create, {
+        target: support,
+        args: { at: SUPPORT_AT, span: SUPPORT_SPAN },
+        entry,
+      })
+      if (made.outcome !== 'accepted')
+        throw refuse(
+          'create-refused',
+          made.refusal?.message ?? 'The support was not created.',
+        )
+    }
+  }
+  const point = given.point ?? PIVOT_POINTS[0]
   const supportAt = freePivots(construction).find(
-    (one) => one.support.id === given.support.id && one.point === given.point,
+    (one) => one.support.id === support.id && one.point === point,
   )
   if (!supportAt)
-    throw refuse(
-      'unknown-point',
-      `${given.support.id} offers no point ${given.point}.`,
-    )
+    throw refuse('unknown-point', `${support.id} offers no point ${point}.`)
   if (supportAt.taken)
     throw refuse(
       'point-taken',
-      `${given.point} already holds ${supportAt.taken.id}; one rod to a point.`,
+      `${point} already holds ${supportAt.taken.id}; one rod to a point.`,
       { taken: supportAt.taken },
     )
   const rod: ObjectRef = {
@@ -1037,7 +1076,6 @@ export async function hangArm(given: {
     definition: { id: PENDULUM_BOB, version: '1' },
   }
   const at = releasedAt(length, given.angle ?? RELEASE, supportAt.at)
-  const entry = given.entry ?? 'pointer'
   const madeRod = await construction.dispatch(CONSTRUCTION_ACTS.create, {
     target: rod,
     args: { length },
@@ -1064,8 +1102,8 @@ export async function hangArm(given: {
     {
       kind: 'physical-constraint' as const,
       id: hangId(rod.id),
-      between: [given.support, rod],
-      parameters: { pivot: given.point },
+      between: [support, rod],
+      parameters: { pivot: point },
     },
     {
       kind: 'physical-constraint' as const,
@@ -1074,7 +1112,7 @@ export async function hangArm(given: {
     },
   ]) {
     const related = await construction.dispatch(CONSTRUCTION_ACTS.connect, {
-      target: given.support,
+      target: support,
       args: { relationship },
       entry,
     })

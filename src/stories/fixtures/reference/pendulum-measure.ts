@@ -43,6 +43,61 @@ const secondsOf = (time: string, hertz: number): number =>
   Number(time) / (hertz > 0 ? hertz : 60)
 
 /**
+ * The gate as a running instrument: it takes one observation at a time and
+ * answers the pass it made, so a page that advances sixty times a second never
+ * re-reads the whole run to find out whether the bob went through. `crossingsOf`
+ * is the same rule over a whole run, through this class.
+ */
+export class Gate {
+  private readonly found: Array<Crossing> = []
+  private before: Angle | undefined
+  private extent = 0
+
+  constructor(
+    private readonly given: { bob: ObjectRef; pivot: Point; hertz: number },
+  ) {}
+
+  /** One observation: where the bob is, and which moment it was sampled at. */
+  add(at: ObservationRef, position: Point): Array<Crossing> {
+    const now: Angle = {
+      angle: angleOf(position, 1, this.given.pivot),
+      at,
+      seconds: secondsOf(at.time, this.given.hertz),
+    }
+    const made: Array<Crossing> = []
+    const before = this.before
+    this.before = now
+    if (!before) return made
+    this.extent = Math.max(this.extent, Math.abs(before.angle))
+    if (before.angle === 0 || Math.sign(before.angle) === Math.sign(now.angle))
+      return made
+    const share =
+      Math.abs(before.angle) / (Math.abs(before.angle) + Math.abs(now.angle))
+    const crossing: Crossing = {
+      time: before.seconds + (now.seconds - before.seconds) * share,
+      at: now.at,
+      direction: now.angle > 0 ? 1 : -1,
+      amplitude: Math.max(this.extent, Math.abs(now.angle)),
+    }
+    this.found.push(crossing)
+    this.extent = Math.abs(now.angle)
+    made.push(crossing)
+    return made
+  }
+
+  crossings(): ReadonlyArray<Crossing> {
+    return this.found.map((one) => ({ ...one }))
+  }
+
+  /** Starts again from nothing: a new run, or a new rod, is a new gate. */
+  reset(): void {
+    this.found.length = 0
+    this.before = undefined
+    this.extent = 0
+  }
+}
+
+/**
  * Every pass through the gate so far, oldest first. A crossing is found where
  * the angle changes sign between two observations; the instant between them is
  * interpolated, so the measured period is not quantized to the step.

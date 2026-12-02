@@ -52,6 +52,13 @@ export interface DragOptions<TArgs = unknown> {
   grab: (at: TArgs, state: unknown) => boolean
   /** Which entry path this is; a touch surface says `touch`. */
   entry?: 'pointer' | 'touch'
+  /**
+   * Told the gesture this drag opened, once per change: when it opens, after
+   * every update it applied, and when it ends. A view that projects the
+   * transaction into what an object LOOKS like (`feedback/grabbable.ts`) reads
+   * it from here, so the picture and the act are one event rather than two.
+   */
+  watch?: (gesture: Gesture<TArgs>) => void
   /** Where focus, escape and the connection are watched. The page, by default. */
   view?: Window
 }
@@ -112,6 +119,7 @@ export function attachDrag<TArgs>(options: DragOptions<TArgs>): Drag {
     const gesture = open
     open = undefined
     gesture.cancel(reason)
+    options.watch?.(gesture)
   }
 
   const down = (event: PointerEvent) => {
@@ -123,7 +131,7 @@ export function attachDrag<TArgs>(options: DragOptions<TArgs>): Drag {
     // The surface captures the pointer, so a move off it still arrives here;
     // the gesture is what gives the capture back, exactly once.
     surface.setPointerCapture?.(event.pointerId)
-    open = beginGesture({
+    const gesture = beginGesture({
       construction: options.construction,
       operation: options.operation,
       target,
@@ -135,6 +143,8 @@ export function attachDrag<TArgs>(options: DragOptions<TArgs>): Drag {
         pointer = undefined
       },
     })
+    open = gesture
+    options.watch?.(gesture)
   }
 
   const move = (event: PointerEvent) => {
@@ -146,14 +156,22 @@ export function attachDrag<TArgs>(options: DragOptions<TArgs>): Drag {
     }
     const gesture = open
     const at = argsAt(event)
-    later(() => gesture.update(at))
+    later(() =>
+      gesture.update(at).then(() => {
+        options.watch?.(gesture)
+      }),
+    )
   }
 
   const up = (event: PointerEvent) => {
     if (!open || event.pointerId !== pointer) return
     const gesture = open
     open = undefined
-    later(() => gesture.commit())
+    later(() =>
+      gesture.commit().then(() => {
+        options.watch?.(gesture)
+      }),
+    )
   }
 
   const cancelled = (event: PointerEvent) => {

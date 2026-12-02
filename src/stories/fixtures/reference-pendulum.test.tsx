@@ -1,13 +1,13 @@
-// SOURCING: bun:test over the rendered pendulum (TR-05/TR-10/TR-20/TR-22): the
-// Rapier world behind the picture, the bob as a semantic node a pointer drag
-// swings, the rod as a length a person sets, and a checkpoint that puts the world
-// back where it was. happy-dom has no layout and no canvas, so both are stubbed;
-// the browser run is what a screenshot needs.
+// SOURCING: bun:test over the rendered pendulum experience (TR-01/TR-10/TR-20):
+// the bob a hand takes, the gate it crosses, the period measured there beside the
+// small-angle prediction with its assumption, the support that offers a point,
+// the rod that shows its ends and undoes in words. happy-dom has no layout and no
+// canvas, so both are stubbed; the browser run is what a screenshot needs.
 import { afterEach, describe, expect, spyOn, test } from 'bun:test'
 import { act } from 'react'
 import { cleanup, render, waitFor } from '../../../test/blocks/render'
 import { PendulumScene } from './reference-pendulum'
-import { releasedAt, startPendulum } from './reference/pendulum-scene'
+import { PIVOT, periodOf, startPendulum } from './reference/pendulum-scene'
 import { pendulumMapper } from './reference/pendulum-draw'
 
 const FRAME = new DOMRect(0, 0, 600, 600)
@@ -66,114 +66,229 @@ const pointer = (type: string, at: { x: number; y: number }, pointerId = 1) =>
     cancelable: true,
   })
 
-const button = (container: ParentNode, label: string) =>
-  [...container.querySelectorAll('button')].find(
-    (one) => one.textContent === label,
-  )
-
-/** The scene, its story's layout stubbed, mounted and waiting for its world. */
-async function mount() {
+async function mount(given: Parameters<typeof startPendulum>[0] = {}) {
   surfaces()
-  const scene = startPendulum()
+  const scene = startPendulum(given)
   const { container } = await render(<PendulumScene scene={scene} />)
   await waitFor(() => container.querySelector('[data-pendulum-surface]'))
-  await settle()
-  return { scene, container }
+  await settle(200)
+  const canvas = container.querySelector<HTMLElement>('[data-pendulum-surface]')
+  const root = () =>
+    container.querySelector<HTMLElement>('[data-reference="pendulum"]')!
+  return { scene, container, canvas, root }
 }
 
-describe('the pendulum reference construction', () => {
-  test('hangs a bob and a rod as semantic nodes, with the dock over the foot', async () => {
-    const { container } = await mount()
+/** Where the bob is drawn, through the scene's own mapper. */
+const bobScreen = (at: { x: number; y: number }) =>
+  pendulumMapper(600, 600).toScreen(at)
+
+describe('the pendulum experience', () => {
+  test('hangs a support, a rod and a bob with no toolbar, and says what it predicts', async () => {
+    const { container, root } = await mount()
     const bob = container.querySelector<HTMLElement>(
       '[data-object-id="pendulum/bob"]',
     )
     expect(bob?.getAttribute('role')).toBe('figure')
-    expect(bob?.getAttribute('aria-roledescription')).toBe('pendulum bob')
-    expect(bob?.getAttribute('aria-valuetext')).toContain('m right')
     expect(bob?.tabIndex).toBe(0)
-
-    const rod = container.querySelector<HTMLElement>(
-      '[data-object-id="pendulum/rod"]',
+    // The support is an object too: the thing a second rod hangs from.
+    const support = container.querySelector<HTMLElement>(
+      '[data-object-id="pendulum/support"]',
     )
-    expect(rod?.getAttribute('role')).toBe('slider')
-    expect(rod?.getAttribute('aria-valuetext')).toBe('1.60 metres')
-
-    const bar = container.querySelector('[data-slot="dock-bar"]')
-    for (const label of ['Play', 'Keep', 'Reset', 'Checkpoint', 'Restore'])
-      expect(bar?.textContent).toContain(label)
+    expect(support?.getAttribute('aria-label')).toBe('Support')
+    // The prediction and its assumption are on the screen, not in a legend.
+    const prediction = container.querySelector('[data-prediction]')
+    expect(prediction?.textContent).toContain('2π√(L/g)')
+    expect(prediction?.textContent).toContain(periodOf(1.6).toFixed(2))
+    expect(root().dataset.assumption).toContain('small angle')
+    // A nicer-than-button surface: no dock, and nothing that looks like one.
+    expect(container.querySelector('[data-slot="dock-bar"]')).toBeNull()
+    expect(root().dataset.arms).toBe('1')
   })
 
-  test('Play steps the world, and a checkpoint restores the moment it names', async () => {
-    const { container } = await mount()
-    const root = () =>
-      container.querySelector<HTMLElement>('[data-reference="pendulum"]')
-    expect(root()?.dataset.sample).toBeTruthy()
-
-    await act(async () => button(container, 'Play')?.click())
-    await settle(260)
-    await act(async () => button(container, 'Pause')?.click())
-    await settle(60)
-    const swung = root()?.dataset.sample
-    expect(swung).not.toBe('')
-
-    await act(async () => button(container, 'Checkpoint')?.click())
-    await settle(120)
-    const checkpoint = root()?.dataset.checkpoint
-    expect(checkpoint).toBeTruthy()
-    const atCheckpoint = root()?.dataset.sample
-
-    // The world moves on, and goes back: what it shows is the moment named.
-    await act(async () => button(container, 'Play')?.click())
-    await settle(260)
-    await act(async () => button(container, 'Pause')?.click())
-    await settle(60)
-    expect(root()?.dataset.sample).not.toBe(atCheckpoint)
-
-    await act(async () => button(container, 'Restore')?.click())
-    await settle(120)
-    expect(root()?.dataset.sample).toBe(atCheckpoint)
-  })
-
-  test('a drag swings the bob through the one path, and the rod is a control', async () => {
-    const { scene, container } = await mount()
-    const canvas = container.querySelector<HTMLElement>(
-      '[data-pendulum-surface]',
+  test('the moving bob invites a hand, and a press takes it', async () => {
+    const { scene, canvas, root, container } = await mount()
+    const at = bobScreen(
+      (
+        scene.construction.state('pendulum/bob') as {
+          position: { x: number; y: number }
+        }
+      ).position,
     )
-    const before = scene.construction.state(scene.id) as {
-      position: { x: number; y: number }
-    }
-    // The bob hangs a metre and a half below the pivot: press on it where the
-    // picture actually draws it (the real mapper), and let go a hundred pixels
-    // to the left. Using the mapper keeps the press on the bob if the framing changes.
-    const start = releasedAt(1.6)
-    const screen = pendulumMapper(600, 600).toScreen(start)
-    const bx = screen.x
-    const by = screen.y
     await act(async () => {
-      canvas?.dispatchEvent(pointer('pointerdown', { x: bx, y: by }))
-      canvas?.dispatchEvent(pointer('pointermove', { x: bx - 90, y: by + 40 }))
-      canvas?.dispatchEvent(pointer('pointerup', { x: bx - 90, y: by + 40 }))
+      canvas?.dispatchEvent(pointer('pointermove', at))
     })
-    await settle(160)
-    const after = scene.construction.state(scene.id) as {
-      position: { x: number; y: number }
-    }
-    expect(after.position.x).toBeLessThan(before.position.x)
-    // The rod kept its length: a drag swings the bob, it does not stretch it.
-    expect(Math.hypot(after.position.x, 2.2 - after.position.y)).toBeCloseTo(
-      1.6,
-      2,
+    await settle(40)
+    expect(root().dataset.phase).toBe('invited')
+    expect(container.querySelector('[data-invitation]')?.textContent).toContain(
+      'Pull and release',
     )
 
-    // The rod's length is a construction edit, through its own control.
-    const instance = scene.construction.object(scene.rod)!
-    await act(async () =>
-      scene.construction.dispatch('rod.length', {
-        target: { id: scene.rod, definition: instance.definition },
-        args: { length: 2 },
-        entry: 'precision',
-      }),
+    await act(async () => {
+      canvas?.dispatchEvent(pointer('pointerdown', at))
+    })
+    await settle(80)
+    // Held, and the rod still constrains it: both true, and the phase says the
+    // more specific one.
+    expect(root().dataset.phase).toBe('constrained')
+  })
+
+  test('a drag swings the bob through the one path, and letting go starts the run', async () => {
+    const { scene, canvas, root } = await mount()
+    const before = (
+      scene.construction.state('pendulum/bob') as {
+        position: { x: number; y: number }
+      }
+    ).position
+    const start = bobScreen(before)
+    await act(async () => {
+      canvas?.dispatchEvent(pointer('pointerdown', start))
+    })
+    await settle(40)
+    await act(async () => {
+      canvas?.dispatchEvent(
+        pointer('pointermove', { x: start.x - 90, y: start.y + 40 }),
+      )
+    })
+    await settle(120)
+    await act(async () => {
+      canvas?.dispatchEvent(
+        pointer('pointerup', { x: start.x - 90, y: start.y + 40 }),
+      )
+    })
+    await settle(200)
+    const after = (
+      scene.construction.state('pendulum/bob') as {
+        position: { x: number; y: number }
+      }
+    ).position
+    expect(after.x).toBeLessThan(before.x)
+    // The rod kept its length: a drag swings the bob along its arc.
+    expect(Math.hypot(after.x - PIVOT.x, 2.2 - after.y)).toBeCloseTo(1.6, 2)
+    // And the swing goes on by itself: the run is not waiting for a button.
+    const first = root().dataset.sample
+    await settle(240)
+    expect(root().dataset.sample).not.toBe(first)
+  })
+
+  test('the gate measures a period, and it is not the small-angle prediction', async () => {
+    const { root } = await mount()
+    // Two seconds of the scene's own clock: a swing at 0.9 rad is slow enough
+    // that the second pass the same way takes a little longer than this.
+    await settle(2200)
+    const crossings = Number(root().dataset.crossings)
+    expect(crossings).toBeGreaterThanOrEqual(2)
+    await settle(1600)
+    const measuredPeriod = Number(root().dataset.measured)
+    expect(measuredPeriod).toBeGreaterThan(2.4)
+    expect(measuredPeriod).toBeLessThan(3)
+    const predicted = Number(root().dataset.predicted)
+    expect(predicted).toBeCloseTo(periodOf(1.6), 2)
+    // The run is NOT doing what the formula assumes, and the scene says both.
+    expect(measuredPeriod).toBeGreaterThan(predicted * 1.02)
+  })
+
+  test('a picked rod shows its ends, edits its length, and undoes in words', async () => {
+    const { scene, canvas, root, container } = await mount()
+    const bob = (
+      scene.construction.state('pendulum/bob') as {
+        position: { x: number; y: number }
+      }
+    ).position
+    const mapper = pendulumMapper(600, 600)
+    const pivot = mapper.toScreen(PIVOT)
+    const end = mapper.toScreen(bob)
+    // A press on the rod, half way down it: it is picked out, and its ends show.
+    await act(async () => {
+      canvas?.dispatchEvent(
+        pointer('pointerdown', {
+          x: (pivot.x + end.x) / 2,
+          y: (pivot.y + end.y) / 2,
+        }),
+      )
+    })
+    await settle(80)
+    expect(root().dataset.picked).toBe('pendulum/rod')
+
+    // Its lower end is a handle: a drag outward lengthens the rod, once. The
+    // handle is where the picture draws the bob NOW, not where it was.
+    const revision = scene.construction.revision
+    const [bx, by] = (root().dataset.bob ?? '').split(',').map(Number)
+    const handle = bobScreen({ x: bx ?? 0, y: by ?? 0 })
+    await act(async () => {
+      canvas?.dispatchEvent(pointer('pointerdown', handle))
+    })
+    await settle(40)
+    await act(async () => {
+      canvas?.dispatchEvent(
+        pointer('pointermove', { x: handle.x + 60, y: handle.y }),
+      )
+    })
+    await settle(120)
+    await act(async () => {
+      canvas?.dispatchEvent(
+        pointer('pointerup', { x: handle.x + 60, y: handle.y }),
+      )
+    })
+    await settle(200)
+    const length = (
+      scene.construction.state('pendulum/rod') as { length: number }
+    ).length
+    expect(length).toBeGreaterThan(1.6)
+    expect(scene.construction.revision).not.toBe(revision)
+    expect(root().dataset.undoWords).toContain('Undo the length')
+
+    // The undo says what it put back, as a new revision.
+    const undo = container.querySelector<HTMLElement>('[data-undo]')
+    await act(async () => undo?.click())
+    await settle(120)
+    expect(
+      (scene.construction.state('pendulum/rod') as { length: number }).length,
+    ).toBeCloseTo(1.6, 6)
+    expect(container.querySelector('[data-said]')?.textContent).toContain(
+      'rod.length undone',
     )
-    expect(scene.construction.state(scene.rod)).toEqual({ length: 2 })
+  })
+
+  test('a spare arm lands on a free point, and a taken one is refused by name', async () => {
+    const { scene, canvas, root, container } = await mount()
+    const support = container.querySelector<HTMLElement>('[data-spare]')
+    const mapper = pendulumMapper(600, 600)
+    // The free point of the support: pivot/b, one span to the right.
+    const free = mapper.toScreen({ x: PIVOT.x + 2.2, y: PIVOT.y })
+    await act(async () => {
+      support?.dispatchEvent(pointer('pointerdown', { x: 60, y: 540 }))
+    })
+    await settle(40)
+    await act(async () => {
+      container
+        .querySelector('[data-pendulum-surface]')
+        ?.dispatchEvent(pointer('pointermove', free))
+    })
+    await act(async () => {
+      support?.dispatchEvent(pointer('pointermove', { x: free.x, y: free.y }))
+    })
+    await settle(60)
+    await act(async () => {
+      support?.dispatchEvent(pointer('pointerup', { x: free.x, y: free.y }))
+    })
+    await settle(400)
+    expect(root().dataset.arms).toBe('2')
+    expect(scene.construction.objects().length).toBe(5)
+    // The same point again is taken, and the scene says by whom.
+    await act(async () => {
+      support?.dispatchEvent(pointer('pointerdown', { x: 60, y: 540 }))
+    })
+    await settle(30)
+    await act(async () => {
+      support?.dispatchEvent(pointer('pointermove', { x: free.x, y: free.y }))
+    })
+    await settle(30)
+    await act(async () => {
+      support?.dispatchEvent(pointer('pointerup', { x: free.x, y: free.y }))
+    })
+    await settle(200)
+    expect(root().dataset.arms).toBe('2')
+    expect(root().dataset.refusal).toContain('already holds')
+    void canvas
   })
 })

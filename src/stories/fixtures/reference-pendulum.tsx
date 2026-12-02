@@ -1,60 +1,101 @@
-// SOURCING: the presentation work's Stage and canvas, its annotation layer, and
-// the SDK's `ExecutionAdapter` contract, which the pendulum's world implements
-// (`reference/pendulum-scene.ts`). The scene is full-bleed: the pendulum hangs in
-// the page, its few controls float over the foot, and the bob is a semantic node
-// a pointer, a key and an agent all reach.
+// SOURCING: the presentation work's Stage and canvas, its annotation layer
+// (`Claim`, `Label`, the anchor store), the SDK's pointer adapter, and — the
+// point of this file — the feedback layer the SDK now offers
+// (`feedback/grabbable`, `feedback/connection`, `feedback/measure`,
+// `feedback/compare`, `feedback/edit`). There is no toolbar: the bob invites a
+// hand, the gate measures, a support offers its points, a rod shows its ends, and
+// each of those is a projection of an authority that already decides (DR-01).
+//
+// The scene is full-bleed and runs on its own clock — a pendulum swings — and a
+// hand on the bob stops it, because a held bob is a paused world.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Annotation,
   AnnotationLayer,
+  Claim,
   Label,
   anchorStore,
+  evaluateClaim,
+  momentAnchor,
 } from '@/lib/blocks/annotate'
-import {
-  Button,
-  Dock,
-  Slider,
-  Stage,
-  StageCanvas,
-  useStageSize,
-} from '@/lib/blocks/ui'
+import { Stage, StageCanvas, useStageSize } from '@/lib/blocks/ui'
 import type { StageSize } from '@/lib/blocks/ui'
+import { objectAnchor } from '@/lib/blocks/sdk/adapters/contract'
+import type {
+  ExecutionAdapter,
+  Sample,
+} from '@/lib/blocks/sdk/adapters/contract'
+import {
+  comparison,
+  connectionPoint,
+  editable,
+  format,
+  grabbable as grabFeedback,
+} from '@/lib/blocks/sdk/feedback'
+import type {
+  ConnectionCandidate,
+  GrabFeedback,
+  GrabLook,
+  Measurement,
+} from '@/lib/blocks/sdk/feedback'
 import { attachDrag, attachNudge } from '@/lib/blocks/sdk/input'
 import type { Keys } from '@/lib/blocks/sdk/input'
 import type { SemanticNode } from '@/lib/blocks/sdk/semantics'
-import { modelView } from '@/lib/blocks/sdk/adapters/contract'
-import type {
-  Checkpoint,
-  ExecutionAdapter,
-} from '@/lib/blocks/sdk/adapters/contract'
+import type { Point } from '@/lib/blocks/sdk/mass'
+import type { PointerEvent as ReactPointerEvent } from 'react'
+import type { ObjectRef } from '@/lib/blocks/sdk/types'
 import {
   BOB_PLACE,
-  PIVOT,
+  PENDULUM_ROD,
   ROD_LENGTH,
+  ROD_LONGEST,
+  ROD_SHORTEST,
   angleOf,
-  periodOf,
+  freePivots,
+  hangArm,
+  onArc,
+  planOf,
   readyToSwing,
-  releasedOn,
 } from './reference/pendulum-scene'
-import { CONSTRUCTION_ACTS } from '@/lib/blocks/sdk/construction-ops'
 import type { BobState, RunningPendulum } from './reference/pendulum-scene'
+import {
+  Gate,
+  periodInstrument,
+  predictedPeriodInstrument,
+} from './reference/pendulum-measure'
 import { drawPendulum, pendulumMapper } from './reference/pendulum-draw'
-import type { PendulumView } from './reference/pendulum-draw'
+import type {
+  ArmDraw,
+  PendulumView,
+  SupportDraw,
+} from './reference/pendulum-draw'
 import { useProjection, useSceneTokens } from './reference/scene-tokens'
 
-/** Steps one animation frame advances the world by: 60 Hz, three at a time. */
-const STEPS_PER_FRAME = '3'
+/** How often the world is advanced: one declared step, sixty times a second. */
+const FRAME_MS = 1000 / 60
 
-/** How often the world is advanced, in milliseconds. */
-const FRAME_MS = 50
+/** What a second of the run is worth: the rate its axis declares. */
+const HERTZ = 60
 
 /** How near the bob a press has to be to take it, in metres. */
-const GRAB = 0.22
+const GRAB = 0.24
 
-const SCENE_LABEL = 'A pendulum, swinging from its pivot'
+/** How near a rod a press has to be to pick it out, in CSS pixels. */
+const ROD_REACH = 14
 
-/** The bob's definition id, as the acts name it. */
-const BOB_DEFINITION_ID = 'theorem.example/pendulum-bob'
+/** How near a rod's lower end a hand takes its handle, in metres. */
+const HANDLE_REACH = 0.22
+
+/** How near a point a carrying hand has to be to land on it, in metres. */
+const POINT_REACH = 0.45
+
+/** How many trail points the picture keeps. */
+const TRAIL = 90
+
+/** The swing a new arm starts with, and the rod it hangs on. */
+const NEW_ARM = { length: 1.2, angle: 0.7 }
+
+const SCENE_LABEL = 'Pendulums hanging from their support'
 
 export interface PendulumSceneProps {
   scene: RunningPendulum
@@ -62,12 +103,13 @@ export interface PendulumSceneProps {
 }
 
 /**
- * The pendulum reference construction: a Rapier world behind the picture, a
- * draggable bob, a rod length a person sets, and a checkpoint that puts the
- * world back where it was.
+ * The pendulum reference experience: a swinging bob a hand can take and let go,
+ * a gate that measures the period it crosses, the small-angle prediction beside
+ * it, a support that offers a point, a rod that shows its ends, and two swings
+ * kept side by side.
  */
 export function PendulumScene({ scene, className }: PendulumSceneProps) {
-  const { construction, id, rod } = scene
+  const { construction } = scene
   const { projection, announcement, revision } = useProjection(
     construction,
     SCENE_LABEL,
@@ -76,58 +118,161 @@ export function PendulumScene({ scene, className }: PendulumSceneProps) {
   const anchors = useMemo(() => anchorStore(), [])
   const surface = useRef<HTMLDivElement>(null)
   const world = useRef<ExecutionAdapter | null>(null)
-  const [playing, setPlaying] = useState(false)
-  const [focused, setFocused] = useState(false)
-  const [moments, setMoments] = useState(0)
-  const [checkpoint, setCheckpoint] = useState<Checkpoint | null>(null)
-  /** The moment the world shows now: what a checkpoint and a restore are about. */
-  const [sample, setSample] = useState('')
+  const gates = useRef(new Map<string, Gate>())
+  const grabs = useRef(new Map<string, GrabFeedback>())
+  /** The length a rod edit is showing, before it commits: what the view draws. */
+  const gestureLength = useRef<number | undefined>(undefined)
+
+  const [tick, setTick] = useState(0)
+  const [latest, setLatest] = useState<Sample | undefined>(undefined)
+  const [near, setNear] = useState<string | undefined>(undefined)
+  const [holding, setHolding] = useState<GrabLook | undefined>(undefined)
+  const [picked, setPicked] = useState<string | undefined>(undefined)
+  const [editing, setEditing] = useState<string | undefined>(undefined)
+  const [carrying, setCarrying] = useState<Point | undefined>(undefined)
+  const [refusal, setRefusal] = useState('')
+  const [crossingCount, setCrossingCount] = useState(0)
+  const [invitation, setInvitation] = useState<string | undefined>(undefined)
+  const [kept, setKept] = useState<Measurement<number> | undefined>(undefined)
+  const [measured, setMeasured] = useState<Measurement<number> | undefined>(
+    undefined,
+  )
+  const [predicted, setPredicted] = useState<Measurement<number> | undefined>(
+    undefined,
+  )
+  const [undoWords, setUndoWords] = useState('')
   const [problem, setProblem] = useState('')
-  const [kept, setKept] = useState('')
-  // A keep writes the model; that is the run's own write, not an input from
-  // outside, so it is not recorded as one.
-  const keeping = useRef(false)
 
-  /** Where the world shows the first bob: drawn from this, not from a ref. */
-  const [bob, setBob] = useState<{ x: number; y: number } | undefined>()
+  const objects = construction.objects()
+  const arms = useMemo(() => {
+    // The construction is one object that moves in place: `revision` is what says
+    // it did, and what a memo of its scene has to be recomputed by.
+    void revision
+    return planOf(construction).arms
+  }, [construction, revision])
+  const first = arms[0]
+  const supports = objects.filter(
+    (one) => one.definition.id === 'theorem.example/pendulum-support',
+  )
 
-  const rodState = construction.object(rod)?.state as { length: number } | undefined
-  const length = rodState?.length ?? scene.length
-  const bobs = construction
-    .objects()
-    .filter((one) => one.definition.id === 'theorem.example/pendulum-bob')
-    .sort((a, b) => a.id.localeCompare(b.id))
-  const picked = bobs[0]?.id ?? id
-  const node = projection.objects.find((one) => one.id === picked)
-  const rodNode = projection.objects.find((one) => one.id === rod)
-  // The objects the world was built for: a scene that gains or loses one is a
-  // new world, and a scene with no bob yet has none to open.
-  const objectKey = construction
-    .objects()
+  /** Where the run shows each bob now, from its newest observation. */
+  const shown = useMemo(() => {
+    const places = new Map<string, Point>()
+    for (const held of latest?.state.objects ?? []) {
+      const state = held.state as Partial<BobState>
+      if (state.position) places.set(held.id, state.position)
+    }
+    return places
+  }, [latest])
+
+  /**
+   * The picture's own places, for the hit tests the adapters ask for: a drag's
+   * hit test must read where the bob is DRAWN, and a ref keeps that out of the
+   * effect's dependencies — a bound drag is not rebound sixty times a second.
+   */
+  const shownRef = useRef(shown)
+  useEffect(() => {
+    shownRef.current = shown
+  }, [shown])
+
+  const bobAt = useCallback(
+    (arm: (typeof arms)[number]): Point => {
+      const state = construction.object(arm.bob.id)?.state as
+        BobState | undefined
+      return shown.get(arm.bob.id) ?? state?.position ?? arm.at
+    },
+    [construction, shown],
+  )
+
+  const rodLength = useCallback(
+    (rod: string): number =>
+      (construction.object(rod)?.state as { length: number } | undefined)
+        ?.length ?? 1.6,
+    [construction],
+  )
+
+  /** A rod's length is a different world: the run starts again at it. */
+  const worldKey = objects
     .map((one) => one.id)
     .sort()
     .join(',')
+    .concat(
+      '|',
+      objects
+        .filter((one) => one.definition.id === PENDULUM_ROD)
+        .map((one) => rodLength(one.id).toFixed(3))
+        .join(','),
+    )
 
-  /** The world moved: the moment it shows, and the picture that follows it. */
+  const grabOf = useCallback(
+    (bob: ObjectRef): GrabFeedback => {
+      const held = grabs.current.get(bob.id)
+      if (held) return held
+      const made = grabFeedback({
+        construction,
+        target: bob.id,
+        operation: BOB_PLACE,
+        invitation: 'Pull and release',
+      })
+      grabs.current.set(bob.id, made)
+      return made
+    },
+    [construction],
+  )
+
+  /** Reads every instrument from the run as it now stands. */
+  const read = useCallback(
+    (opened: ExecutionAdapter, arm: (typeof arms)[number]) => {
+      const site = { run: opened, construction }
+      setMeasured(
+        periodInstrument({ bob: arm.bob, pivot: arm.at, hertz: HERTZ }).latest(
+          site,
+        ),
+      )
+      // The prediction is an instrument over the rod: what L is now, and the
+      // formula, with the formula's own assumption on every reading.
+      setPredicted(predictedPeriodInstrument(arm.rod).latest(site))
+    },
+    [construction],
+  )
+
+  /** The world moved: the newest moment, and the picture that follows it. */
   const refresh = useCallback(() => {
-    const latest = world.current?.observations().at(-1)
-    setSample(latest?.at.stateDigest ?? '')
-    const held = latest?.state.objects.find((one) => one.id === picked)
-    const at = (held?.state as BobState | undefined)?.position
-    if (at) setBob(at)
-    setMoments((count) => count + 1)
-  }, [picked])
+    const opened = world.current
+    if (!opened) return
+    const newest = opened.observations().at(-1)
+    setLatest(newest)
+    if (newest)
+      for (const arm of planOf(construction).arms) {
+        const held = newest.state.objects.find((one) => one.id === arm.bob.id)
+        if (!held) continue
+        let gate = gates.current.get(arm.bob.id)
+        if (!gate) {
+          gate = new Gate({ bob: arm.bob, pivot: arm.at, hertz: HERTZ })
+          gates.current.set(arm.bob.id, gate)
+        }
+        const seen = gate.crossings().at(-1)?.at.index === newest.at.index
+        if (seen) continue
+        gate.add(newest.at, (held.state as BobState).position)
+      }
+    setCrossingCount(
+      [...gates.current.values()].reduce(
+        (sum, gate) => sum + gate.crossings().length,
+        0,
+      ),
+    )
+    const arm = planOf(construction).arms[0]
+    if (arm) read(opened, arm)
+    setTick((count) => count + 1)
+  }, [construction, read])
 
-  // The world: opened when the scene has a rod and a bob, bound to its objects,
-  // and disposed with the page. It reads the model at bind time and writes it
-  // only through `keep`.
+  // The world: opened when the scene has a support and an arm, bound to its
+  // objects, and disposed with the page.
   useEffect(() => {
     let disposed = false
-    setBob(undefined)
     if (!readyToSwing(construction)) {
       world.current?.dispose()
       world.current = null
-      setSample('')
       return
     }
     void scene.open().then((opened) => {
@@ -137,6 +282,7 @@ export function PendulumScene({ scene, className }: PendulumSceneProps) {
       }
       world.current?.dispose()
       world.current = opened
+      gates.current.clear()
       refresh()
     })
     return () => {
@@ -144,111 +290,195 @@ export function PendulumScene({ scene, className }: PendulumSceneProps) {
       world.current?.dispose()
       world.current = null
     }
-  }, [construction, objectKey, refresh, scene])
+  }, [construction, refresh, scene, worldKey])
 
-  const paint = useCallback(
-    (context: CanvasRenderingContext2D, size: StageSize) => {
-      const drawn = world.current?.observations() ?? []
-      const trail = drawn
-        .map((one) => one.state.objects.find((held) => held.id === id)?.state)
-        .filter((state): state is unknown => state !== undefined)
-        .map((state) => (state as BobState).position)
-      const view: PendulumView = {
-        bob,
-        length,
-        trail,
-        tokens,
-      }
-      drawPendulum(context, size, view, anchors)
-    },
-    [anchors, bob, id, length, tokens],
-  )
+  // The scene's own clock. A held bob or a carrying hand pauses it: what is being
+  // decided is not also running.
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (holding?.held || carrying || editing) return
+      void world.current
+        ?.advance('1')
+        .then(() => refresh())
+        .catch((error: unknown) => setProblem(String(error)))
+    }, FRAME_MS)
+    return () => clearInterval(timer)
+  }, [carrying, editing, holding, refresh])
 
-  // The model moved outside the run — a drag, a key — so the world is told what
-  // was applied, in order, and the run keeps it.
-  const seen = useRef<string>(construction.object(picked)?.revision ?? '0')
+  // A change the construction made outside the run is told to the world in order.
+  const seen = useRef(new Map<string, string>())
   useEffect(() => {
     const stop = construction.subscribe(() => {
-      if (keeping.current) return
-      const instance = construction.object(picked)
-      if (!instance || instance.revision === seen.current) return
-      seen.current = instance.revision
       const opened = world.current
       if (!opened) return
-      void opened
-        .intervene(
-          { id: picked, definition: instance.definition },
-          (instance.state as BobState).position,
-        )
-        .then(() => refresh())
-        .catch((error: unknown) =>
-          setProblem(error instanceof Error ? error.message : String(error)),
-        )
+      for (const arm of planOf(construction).arms) {
+        const instance = construction.object(arm.bob.id)
+        if (!instance) continue
+        if (seen.current.get(arm.bob.id) === instance.revision) continue
+        seen.current.set(arm.bob.id, instance.revision)
+        void opened
+          .intervene(
+            { id: arm.bob.id, definition: instance.definition },
+            (instance.state as BobState).position,
+          )
+          .then(() => refresh())
+          .catch((error: unknown) => setProblem(String(error)))
+      }
     })
     return stop
-  }, [construction, picked, refresh])
+  }, [construction, refresh])
 
-  // One drag on the surface, taken only where the bob is: a press anywhere else
-  // is the page's.
+  // A press on a bob takes it; the rod it hangs from still says where it may go.
   useEffect(() => {
     const element = surface.current?.querySelector<HTMLElement>('canvas')
-    // A bench with no bob yet has nothing to take a drag: the effect waits for
-    // the object the person (or the agent) creates.
-    if (!element || !construction.object(picked)) return
-    const drag = attachDrag<{ x: number; y: number }>({
+    if (!element) return
+    const stops: Array<() => void> = []
+    for (const arm of planOf(construction).arms) {
+      const drag = attachDrag<Point>({
+        construction,
+        operation: BOB_PLACE,
+        target: arm.bob.id,
+        surface: element,
+        watch: (gesture) => {
+          const look = grabOf(arm.bob).watch(gesture)
+          setHolding(look)
+          setTick((count) => count + 1)
+        },
+        toArgs: (pointer, where) => {
+          const mapper = pendulumMapper(where.box.width, where.box.height)
+          const at = mapper.toWorld({
+            x: pointer.x - where.box.left,
+            y: pointer.y - where.box.top,
+          })
+          // The rod keeps its length: a drag swings the bob along its arc.
+          return onArc(at, arm.at, arm.length)
+        },
+        grab: (at, state) => {
+          if (editing === arm.bob.id) return false
+          const held = state as BobState
+          return (
+            Math.hypot(at.x - held.position.x, at.y - held.position.y) <= GRAB
+          )
+        },
+      })
+      stops.push(() => drag.stop())
+    }
+    return () => {
+      for (const stop of stops) stop()
+    }
+  }, [construction, grabOf, picked])
+
+  // A rod a person picked out: dragging its lower end is one construction edit,
+  // previewed while the hand moves and committed when it lets go.
+  useEffect(() => {
+    const element = surface.current?.querySelector<HTMLElement>('canvas')
+    if (!element || !picked) return
+    const arm = planOf(construction).arms.find((one) => one.rod.id === picked)
+    if (!arm) return
+    // Where the pointer is in the model, kept from `toArgs`: the handle is a
+    // place on the picture, and an edit's arguments are a length without one.
+    let pointerAt: Point | undefined
+    const drag = attachDrag<{ length: number }>({
       construction,
-      operation: BOB_PLACE,
-      target: picked,
+      operation: ROD_LENGTH,
+      target: arm.rod.id,
       surface: element,
+      watch: (gesture) => {
+        const preview = gesture.preview
+        // What the edit WOULD make, drawn before it commits: the edit feedback's
+        // own preview, read off the transaction rather than guessed.
+        if (preview?.accepted)
+          gestureLength.current = (preview.state as { length: number }).length
+        if (gesture.closed) {
+          gestureLength.current = undefined
+          setEditing(undefined)
+          setUndoWords(`${format(rodLength(arm.rod.id))} m — Undo the length`)
+        } else setEditing(arm.rod.id)
+        setTick((count) => count + 1)
+      },
       toArgs: (pointer, where) => {
         const mapper = pendulumMapper(where.box.width, where.box.height)
         const at = mapper.toWorld({
           x: pointer.x - where.box.left,
           y: pointer.y - where.box.top,
         })
-        const x = at.x
-        const y = at.y
-        // A drag swings the bob: the rod keeps its length, so the place it is
-        // put at is the rod's reach in that direction.
-        const across = x - PIVOT.x
-        const down = PIVOT.y - y
-        const reach = Math.hypot(across, down) || 1
-        const held = construction.state(picked) as BobState
-        const current = Math.hypot(
-          held.position.x - PIVOT.x,
-          held.position.y - PIVOT.y,
-        )
+        pointerAt = at
+        const length = Math.hypot(at.x - arm.at.x, at.y - arm.at.y)
         return {
-          x: PIVOT.x + (across / reach) * current,
-          y: PIVOT.y - (down / reach) * current,
+          length: Math.min(ROD_LONGEST, Math.max(ROD_SHORTEST, length)),
         }
       },
-      grab: (at, state) => {
-        const held = state as BobState
+      grab: () => {
+        // The handle is the rod's lower end, where its bob is: the state a drag
+        // is handed is the ROD's, so the bob's place comes from the scene.
+        if (!pointerAt) return false
+        const state = construction.object(arm.bob.id)?.state as
+          BobState | undefined
+        const drawn = shownRef.current.get(arm.bob.id) ?? state?.position
+        if (!drawn) return false
+        const end = onArc(drawn, arm.at, arm.length)
         return (
-          Math.hypot(at.x - held.position.x, at.y - held.position.y) <= GRAB
+          Math.hypot(pointerAt.x - end.x, pointerAt.y - end.y) <= HANDLE_REACH
         )
       },
     })
     return () => drag.stop()
-  }, [construction, picked])
+  }, [construction, picked, rodLength])
 
-  // The arrow keys swing the bob while its node has focus.
+  // The arrow keys swing a bob while its node has focus.
   useEffect(() => {
-    if (!focused || !construction.object(picked)) return
+    if (!near) return
+    const arm = planOf(construction).arms.find((one) => one.bob.id === near)
+    if (!arm) return
     const keys: Keys = attachNudge({
       construction,
       operation: BOB_PLACE,
-      target: picked,
+      target: arm.bob.id,
       step: 0.1,
       coarse: 0.4,
-      argsFor: (state, delta) => {
+      argsFor: (state) => {
         const held = state as BobState
-        return { x: held.position.x + delta.x, y: held.position.y + delta.y }
+        const angle = angleOf(held.position, arm.length, arm.at) + 0.1
+        return {
+          x: arm.at.x + arm.length * Math.sin(angle),
+          y: arm.at.y - arm.length * Math.cos(angle),
+        }
       },
     })
     return () => keys.stop()
-  }, [construction, focused, picked])
+  }, [construction, near])
+
+  // A hand carrying a spare arm over a support: what each point takes, now.
+  const offering = useMemo(() => {
+    // A point's state moves with the construction, which moves in place.
+    void revision
+    return connectionPoint({
+      construction,
+      from: {
+        id: `pendulum/arm/${String(arms.length + 1)}/rod`,
+        definition: { id: PENDULUM_ROD, version: '1' },
+      },
+      kind: 'physical-constraint',
+      points: () =>
+        freePivots(construction).map((one) => ({
+          object: one.support,
+          port: one.point,
+        })),
+      name: (point) => `hang/${point.object.id}/${point.port}`,
+      accepts: (point) => {
+        const taken = freePivots(construction).find(
+          (one) =>
+            one.support.id === point.object.id && one.point === point.port,
+        )?.taken
+        return taken
+          ? {
+              code: 'point-taken',
+              message: `${point.port} already holds ${taken.id}`,
+            }
+          : undefined
+      },
+    })
+  }, [arms.length, construction, revision])
 
   const attempt = useCallback(async (act: () => Promise<unknown>) => {
     setProblem('')
@@ -259,157 +489,205 @@ export function PendulumScene({ scene, className }: PendulumSceneProps) {
     }
   }, [])
 
-  // Play is the world's own time: one frame is a few fixed steps.
-  useEffect(() => {
-    if (!playing) return
-    const timer = setInterval(() => {
-      void world.current
-        ?.advance(STEPS_PER_FRAME)
-        .then(() => refresh())
-        .catch(() => setPlaying(false))
-    }, FRAME_MS)
-    return () => clearInterval(timer)
-  }, [playing, refresh])
-
-  /** Keeps what the world shows: the model is written through the one path. */
-  const keep = useCallback(
-    () =>
+  /** The arm lands: the acts that make it, and the relationship that joins it. */
+  const hang = useCallback(
+    (candidate: ConnectionCandidate) =>
       attempt(async () => {
-        const opened = world.current
-        if (!opened) return
-        keeping.current = true
-        try {
-          const source = construction.object(picked)
-          if (!source) return
-          const receipt = await opened.commit(construction, {
-            id: picked,
-            definition: source.definition,
-          })
-          setKept(
-            receipt.outcome === 'accepted'
-              ? `kept at revision ${receipt.revision}`
-              : (receipt.refusal?.message ?? receipt.outcome),
+        await hangArm({
+          construction,
+          id: `pendulum/arm/${String(arms.length + 1)}`,
+          support: candidate.point.object,
+          point: candidate.point.port,
+          length: NEW_ARM.length,
+          angle: NEW_ARM.angle,
+        })
+        setRefusal(candidate.words)
+        setTick((count) => count + 1)
+      }),
+    [arms.length, attempt, construction],
+  )
+
+  /** Holds the swing that was measured, so the next one has a baseline. */
+  const hold = useCallback(() => {
+    if (!measured) return
+    setKept(measured)
+    setRefusal('')
+  }, [measured])
+
+  const prediction = useMemo(
+    () =>
+      predicted
+        ? {
+            seconds: predicted.value,
+            assumption: predicted.instrument.assumes ?? '',
+          }
+        : undefined,
+    [predicted],
+  )
+
+  const difference = useMemo(() => {
+    if (!kept || !measured) return undefined
+    const compare = comparison<number>()
+    compare.hold('left', [kept])
+    compare.keep('left')
+    compare.hold('right', [measured])
+    return compare.look().differences[0]
+  }, [kept, measured])
+
+  const paint = useCallback(
+    (context: CanvasRenderingContext2D, size: StageSize) => {
+      const drawn = world.current?.observations() ?? []
+      const armDraws: Array<ArmDraw> = planOf(construction).arms.map((arm) => {
+        const bob = bobAt(arm)
+        const length =
+          editing === arm.rod.id
+            ? (gestureLength.current ?? rodLength(arm.rod.id))
+            : rodLength(arm.rod.id)
+        const gate = gates.current.get(arm.bob.id)
+        const trail = drawn
+          .map(
+            (one) =>
+              one.state.objects.find((held) => held.id === arm.bob.id)?.state,
           )
-        } finally {
-          keeping.current = false
-          seen.current = construction.object(picked)?.revision ?? seen.current
+          .filter((one): one is unknown => one !== undefined)
+          .map((one) => (one as BobState).position)
+          .slice(-TRAIL)
+        void gate
+        return {
+          bobId: arm.bob.id,
+          rodId: arm.rod.id,
+          bob,
+          pivot: arm.at,
+          length,
+          trail,
+          crossings: [],
+          held: holding?.held === true && holding.object.id === arm.bob.id,
+          selected: picked === arm.rod.id,
+          small: Math.abs(angleOf(bob, length, arm.at)) <= 0.09,
         }
-        refresh()
-      }),
-    [attempt, construction, id, refresh],
-  )
-
-  const reset = useCallback(
-    () =>
-      attempt(async () => {
-        const opened = world.current
-        if (!opened) return
-        keeping.current = true
-        try {
-          await opened.reset()
-          setCheckpoint(null)
-          setKept('')
-        } finally {
-          keeping.current = false
+      })
+      const gateDraws = armDraws.map((arm) => {
+        const gate = gates.current.get(arm.bobId)
+        return gate ? gate.crossings() : []
+      })
+      armDraws.forEach((arm, index) => {
+        arm.crossings = gateDraws[index] ?? []
+      })
+      const supportDraws: Array<SupportDraw> = supports.map((support) => {
+        const state = support.state as { at: Point; span: number }
+        return {
+          id: support.id,
+          at: state.at,
+          span: state.span,
+          points: freePivots(construction)
+            .filter((one) => one.support.id === support.id)
+            .map((one) => ({
+              port: one.point,
+              at: one.at,
+              taken: one.taken !== undefined,
+              offered: carrying !== undefined,
+            })),
         }
-        refresh()
-      }),
-    [attempt, refresh],
+      })
+      const ends = picked
+        ? (() => {
+            const arm = planOf(construction).arms.find(
+              (one) => one.rod.id === picked,
+            )
+            if (!arm) return undefined
+            const length =
+              editing === arm.rod.id
+                ? (gestureLength.current ?? rodLength(arm.rod.id))
+                : rodLength(arm.rod.id)
+            return { from: arm.at, to: onArc(bobAt(arm), arm.at, length) }
+          })()
+        : undefined
+      const view: PendulumView = {
+        supports: supportDraws,
+        arms: armDraws,
+        ...(carrying && { carrying: { at: carrying, length: NEW_ARM.length } }),
+        ...(ends && { ends }),
+        tokens,
+      }
+      drawPendulum(context, size, view, anchors)
+    },
+    [
+      anchors,
+      bobAt,
+      carrying,
+      construction,
+      editing,
+      holding,
+      picked,
+      rodLength,
+      supports,
+      tokens,
+    ],
   )
 
-  const capture = useCallback(
-    () =>
-      attempt(async () => {
-        const opened = world.current
-        if (!opened) return
-        // A checkpoint is coherent with the model it was taken against, so what
-        // the world shows is kept first.
-        await keep()
-        setCheckpoint(await opened.capture(modelView(construction)))
+  /** Where a carrying hand is, from a pointer event on the spare. */
+  const moveCarrying = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const host = event.currentTarget.parentElement?.getBoundingClientRect()
+    if (!host) return
+    const mapper = pendulumMapper(host.width, host.height)
+    setCarrying(
+      mapper.toWorld({
+        x: event.clientX - host.left,
+        y: event.clientY - host.top,
       }),
-    [attempt, construction, keep],
-  )
+    )
+  }
 
-  const restore = useCallback(
-    () =>
-      attempt(async () => {
-        const opened = world.current
-        if (!opened || !checkpoint) return
-        await opened.restore(checkpoint)
-        refresh()
+  const screenOf = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    const box = event.currentTarget.getBoundingClientRect()
+    const mapper = pendulumMapper(box.width, box.height)
+    return {
+      mapper,
+      at: mapper.toWorld({
+        x: event.clientX - box.left,
+        y: event.clientY - box.top,
       }),
-    [attempt, checkpoint, refresh],
-  )
+    }
+  }
 
-  const setLength = useCallback(
-    (next: number) =>
-      attempt(async () => {
-        const instance = construction.object(rod)
-        if (!instance) return
-        const receipt = await construction.dispatch(ROD_LENGTH, {
-          target: { id: rod, definition: instance.definition },
-          args: { length: next },
-          entry: 'precision',
-        })
-        if (receipt.outcome !== 'accepted') return
-        // A rod is a different world: the run starts again at the new length.
-        const opened = world.current
-        if (opened) {
-          opened.dispose()
-          world.current = await scene.open()
-        }
-        setCheckpoint(null)
-        refresh()
-      }),
-    [attempt, construction, refresh, rod, scene],
+  /** Where an offered point is on the stage: the scene's own supports say. */
+  const placeOf = useCallback(
+    (point: { object: ObjectRef; port: string }): Point | undefined =>
+      freePivots(construction).find(
+        (one) => one.support.id === point.object.id && one.point === point.port,
+      )?.at,
+    [construction],
   )
-
-  /** A bob released from a fresh angle: a create act, through the one path. */
-  const addBob = useCallback(
-    () =>
-      attempt(async () => {
-        const id = `pendulum/bob/${String(bobs.length + 1)}`
-        const at = releasedOn(length, 0.6 + 0.2 * bobs.length)
-        await construction.dispatch(CONSTRUCTION_ACTS.create, {
-          target: { id, definition: { id: BOB_DEFINITION_ID, version: '1' } },
-          args: { x: at.x, y: at.y },
-          entry: 'keyboard',
-        })
-        setMoments((count) => count + 1)
-      }),
-    [attempt, bobs.length, construction, length],
-  )
-
-  /** A copy of the picked bob: the same release, a new identity. */
-  const duplicateBob = useCallback(
-    () =>
-      attempt(async () => {
-        const source = construction.object(picked)
-        if (!source) return
-        const id = `pendulum/bob/${String(bobs.length + 1)}`
-        await construction.dispatch(CONSTRUCTION_ACTS.duplicate, {
-          target: { id, definition: { id: BOB_DEFINITION_ID, version: '1' } },
-          args: { from: { id: source.id, definition: source.definition } },
-          entry: 'keyboard',
-        })
-        setMoments((count) => count + 1)
-      }),
-    [attempt, bobs.length, construction, picked],
-  )
-
-  const angle = bob ? angleOf(bob, length) : 0
+  const landing = carrying
+    ? offerAt(offering.look().points, carrying, placeOf)
+    : undefined
 
   return (
     <div
       data-reference="pendulum"
       data-revision={revision}
-      data-moments={moments}
-      data-sample={sample}
-      data-objects={construction.objects().length}
-      data-length={length}
-      data-bob={bob ? `${bob.x.toFixed(3)},${bob.y.toFixed(3)}` : ''}
-      data-checkpoint={checkpoint?.ref.blob ?? ''}
-      data-kept={kept}
+      data-tick={tick}
+      data-sample={latest?.at.stateDigest ?? ''}
+      data-objects={objects.length}
+      data-arms={String(arms.length)}
+      data-length={first ? rodLength(first.rod.id) : 0}
+      data-bob={first ? pointText(bobAt(first)) : ''}
+      data-phase={holding?.phase ?? (near ? 'invited' : 'idle')}
+      data-crossings={String(crossingCount)}
+      data-measured={measured ? measured.value.toFixed(3) : ''}
+      data-predicted={prediction ? prediction.seconds.toFixed(3) : ''}
+      data-assumption={prediction?.assumption ?? ''}
+      data-compared={difference?.words ?? ''}
+      data-picked={picked ?? ''}
+      data-editing={editing ?? ''}
+      data-carrying={carrying ? pointText(carrying) : ''}
+      data-landing={
+        landing
+          ? `${landing.point.port}:${landing.ok ? 'open' : 'refused'}`
+          : ''
+      }
+      data-refusal={refusal}
+      data-undo-words={undoWords}
       data-problem={problem}
       className={className}
       style={{ position: 'relative', width: '100%', height: '100%' }}
@@ -427,112 +705,314 @@ export function PendulumScene({ scene, className }: PendulumSceneProps) {
           <StageCanvas
             data-pendulum-surface=""
             paint={paint}
+            onPointerMove={(event) => {
+              const { at } = screenOf(event)
+              const hit = planOf(construction).arms.find((arm) => {
+                const bob = bobAt(arm)
+                return Math.hypot(at.x - bob.x, at.y - bob.y) <= GRAB
+              })
+              const next = hit?.bob.id
+              setNear(next)
+              const grab = hit ? grabOf(hit.bob) : undefined
+              if (grab) {
+                grab.invite('pointer')
+                setInvitation(grab.invitation)
+                setHolding(grab.look())
+              } else {
+                setInvitation(undefined)
+                setHolding(undefined)
+              }
+            }}
+            onPointerLeave={() => {
+              setNear(undefined)
+              setInvitation(undefined)
+              setHolding(undefined)
+            }}
+            onPointerDown={(event) => {
+              const { at, mapper } = screenOf(event)
+              const arms = planOf(construction).arms
+              const onBob = arms.find(
+                (arm) =>
+                  Math.hypot(at.x - bobAt(arm).x, at.y - bobAt(arm).y) <= GRAB,
+              )
+              const onRod = arms.find(
+                (arm) =>
+                  arm !== onBob &&
+                  distanceToRod(at, arm.at, bobAt(arm)) <=
+                    ROD_REACH / mapper.scale,
+              )
+              // A picked rod keeps its ends while a hand takes one of them: this
+              // press is the handle's drag, not a new selection.
+              const onHandle = arms.find((arm) => {
+                if (arm.rod.id !== picked) return false
+                const end = onArc(bobAt(arm), arm.at, arm.length)
+                return Math.hypot(at.x - end.x, at.y - end.y) <= HANDLE_REACH
+              })
+              if (onHandle || onRod) setPicked(onRod?.rod.id ?? picked)
+              else if (!onBob) {
+                setPicked(undefined)
+                setUndoWords('')
+                setEditing(undefined)
+              }
+            }}
             style={{
               display: 'block',
               width: '100%',
               height: '100%',
-              cursor: 'grab',
+              cursor: near ? 'grab' : picked ? 'ns-resize' : 'default',
               touchAction: 'manipulation',
             }}
           />
         </div>
+
         <AnnotationLayer anchors={anchors}>
-          <Annotation anchor="bob" connector="leader" gap={26} priority={6}>
-            <Label
-              name="Bob"
-              values={[`${((angle * 180) / Math.PI).toFixed(0)}\u00b0`]}
-            />
-          </Annotation>
-          <Annotation anchor="pivot" connector="leader" gap={26} priority={4}>
-            <Label
-              name="Period"
-              values={[`${periodOf(length).toFixed(2)} s`]}
-              emphasis="quiet"
-            />
-          </Annotation>
-          <Annotation anchor="rod" connector="line" gap={18} priority={3}>
-            <Label
-              name="Rod"
-              values={[`${length.toFixed(2)} m`]}
-              emphasis="quiet"
-            />
-          </Annotation>
-        </AnnotationLayer>
-        {node && bob && (
-          <Bob
-            node={node}
-            at={bob}
-            onFocus={() => setFocused(true)}
-            onBlur={() => setFocused(false)}
-          />
-        )}
-        {rodNode && <RodNode node={rodNode} />}
-        <Dock
-          panel={
-            <div style={{ display: 'grid', gap: 12, minWidth: 220 }}>
-              <Slider
-                label="Rod length (m)"
-                control="rod-length"
-                value={length}
-                min={0.6}
-                max={2.4}
-                step={0.1}
-                onChange={(value) => void setLength(value)}
+          {/* The number, at the moment it was measured to: its own evidence. */}
+          {measured && first && (
+            <Annotation
+              anchor={momentAnchor(measured.at)}
+              connector="leader"
+              gap={26}
+              priority={8}
+            >
+              <Claim
+                prose="Period, measured at the gate"
+                verdict={evaluateClaim(
+                  periodInstrument({
+                    bob: first.bob,
+                    pivot: first.at,
+                    hertz: HERTZ,
+                  }).binding(measured),
+                  construction,
+                )}
+                show={(value) =>
+                  `${format(value)} s — ${String(crossingCount)} passes through the gate`
+                }
               />
-              <p style={{ margin: 0, color: tokens.muted, fontSize: 12 }}>
-                T = 2\u03c0\u221a(L/g) = {periodOf(length).toFixed(2)} s. A new
-                length starts the world again.
-              </p>
-            </div>
-          }
-          panelLabel="Parameters"
-          corner="top-end"
+            </Annotation>
+          )}
+          {/* The formula, beside it, with its assumption in the open. */}
+          {prediction && first && (
+            <Annotation
+              anchor={objectAnchor(first.rod.id)}
+              connector="none"
+              gap={0}
+              priority={5}
+            >
+              <Label
+                name="Predicted 2π√(L/g)"
+                values={[`${prediction.seconds.toFixed(2)} s`]}
+                detail={prediction.assumption}
+                surface="box"
+                emphasis="quiet"
+                data-prediction=""
+              />
+            </Annotation>
+          )}
+          {difference && measured && (
+            <Annotation
+              anchor={momentAnchor(measured.at)}
+              connector="leader"
+              gap={64}
+              priority={9}
+            >
+              <Label
+                name="Change of swing"
+                values={[difference.words]}
+                detail="each number keeps its construction revision and its run"
+                emphasis="strong"
+                data-compared={difference.words}
+              />
+            </Annotation>
+          )}
+          {near && !holding?.held && (
+            <Annotation
+              anchor={objectAnchor(near)}
+              connector="leader"
+              gap={18}
+              priority={10}
+            >
+              <Label
+                name={invitation ?? 'Pull and release'}
+                detail="the rod still holds it"
+                data-invitation={near}
+              />
+            </Annotation>
+          )}
+          {carrying && (
+            <Annotation
+              anchor={objectAnchor(
+                offering.look().points[0]?.point.object.id ?? '',
+              )}
+              connector="leader"
+              gap={26}
+              priority={11}
+            >
+              <Label
+                name={
+                  offering.look().open.length > 0
+                    ? 'Release to hang it here'
+                    : 'It cannot go here'
+                }
+                values={offering.look().open.map((one) => one.point.port)}
+                detail={
+                  offering.look().open.length > 0
+                    ? 'a rod takes one point of a support'
+                    : (offering.look().points[0]?.refusals[0]?.message ?? '')
+                }
+                surface="box"
+                data-offering=""
+              />
+            </Annotation>
+          )}
+        </AnnotationLayer>
+
+        {projection.objects.map((node) => {
+          const arm = arms.find((one) => one.bob.id === node.id)
+          if (arm)
+            return (
+              <BobNode
+                key={node.id}
+                node={node}
+                at={bobAt(arm)}
+                onFocus={() => setNear(node.id)}
+                onBlur={() => setNear(undefined)}
+              />
+            )
+          if (supports.some((one) => one.id === node.id))
+            return <DomNode key={node.id} node={node} />
+          return null
+        })}
+
+        {/* The spare arm: an object on the bench, taken by a press. Nothing is
+            created until it lands on a point, and an incompatible point says why. */}
+        <div
+          data-spare=""
+          role="button"
+          aria-label="Another pendulum: drag it to a point of the support"
+          tabIndex={0}
+          onPointerDown={(event) => {
+            event.currentTarget.setPointerCapture(event.pointerId)
+            moveCarrying(event)
+            setRefusal('')
+          }}
+          onPointerMove={(event) => {
+            if (carrying) moveCarrying(event)
+          }}
+          onPointerUp={() => {
+            if (!carrying) return
+            const candidate = offerAt(offering.look().points, carrying, placeOf)
+            setCarrying(undefined)
+            if (!candidate) {
+              setRefusal('Nothing there takes a rod')
+              return
+            }
+            if (!candidate.ok) {
+              setRefusal(candidate.words)
+              return
+            }
+            void hang(candidate)
+          }}
+          style={{
+            position: 'absolute',
+            left: 26,
+            bottom: 26,
+            width: 82,
+            height: 82,
+            borderRadius: 41,
+            background: tokens.background,
+            border: `1.5px dashed ${tokens.quiet}`,
+            color: tokens.muted,
+            display: 'grid',
+            placeItems: 'center',
+            fontSize: 11,
+            lineHeight: 1.2,
+            textAlign: 'center',
+            cursor: 'grab',
+            touchAction: 'none',
+            zIndex: 2,
+          }}
         >
-          <Button
-            label={playing ? 'Pause' : 'Play'}
-            variant="primary"
-            size="sm"
-            control="play"
-            onClick={() => setPlaying(!playing)}
-          />
-          <Button
-            label="Keep"
-            size="sm"
-            control="keep"
-            onClick={() => void keep()}
-          />
-          <Button
-            label="Reset"
-            size="sm"
-            control="reset"
-            onClick={() => void reset()}
-          />
-          <Button
-            label="Add a bob"
-            size="sm"
-            control="add-bob"
-            onClick={() => void addBob()}
-          />
-          <Button
-            label="Duplicate"
-            size="sm"
-            control="duplicate-bob"
-            onClick={() => void duplicateBob()}
-          />
-          <Button
-            label="Checkpoint"
-            size="sm"
-            control="checkpoint"
-            onClick={() => void capture()}
-          />
-          <Button
-            label="Restore"
-            size="sm"
-            control="restore"
-            isDisabled={!checkpoint}
-            onClick={() => void restore()}
-          />
-        </Dock>
+          another
+          <br />
+          pendulum
+        </div>
+
+        {measured && (
+          <div
+            data-hold=""
+            role="button"
+            tabIndex={0}
+            onClick={hold}
+            style={{
+              position: 'absolute',
+              right: 24,
+              top: 20,
+              padding: '6px 10px',
+              borderRadius: 999,
+              border: `1px solid ${tokens.line}`,
+              color: tokens.muted,
+              background: tokens.background,
+              fontSize: 11,
+              cursor: 'pointer',
+              zIndex: 2,
+            }}
+          >
+            Hold this swing to compare
+          </div>
+        )}
+
+        {picked && (
+          <div
+            data-undo=""
+            role="button"
+            tabIndex={0}
+            onClick={() => {
+              void attempt(async () => {
+                const edit = editable({
+                  construction,
+                  operation: ROD_LENGTH,
+                  target: picked,
+                })
+                const undone = edit.undo()
+                setUndoWords(undone?.words ?? 'nothing to undo')
+                setPicked(undefined)
+                setEditing(undefined)
+              })
+            }}
+            style={{
+              position: 'absolute',
+              right: 24,
+              bottom: 26,
+              padding: '6px 10px',
+              borderRadius: 999,
+              border: `1px solid ${tokens.line}`,
+              color: tokens.muted,
+              background: tokens.background,
+              fontSize: 11,
+              cursor: 'pointer',
+              zIndex: 2,
+            }}
+          >
+            Undo the length
+          </div>
+        )}
+
+        {(refusal || undoWords) && (
+          <p
+            data-said=""
+            style={{
+              position: 'absolute',
+              left: 120,
+              bottom: 30,
+              margin: 0,
+              maxWidth: 420,
+              color: tokens.muted,
+              fontSize: 11,
+            }}
+          >
+            {refusal || undoWords}
+          </p>
+        )}
       </Stage>
       <p
         data-reference-live=""
@@ -549,28 +1029,26 @@ export function PendulumScene({ scene, className }: PendulumSceneProps) {
           whiteSpace: 'nowrap',
         }}
       >
-        {announcement}
+        {holding?.announcement ?? announcement}
       </p>
     </div>
   )
 }
 
-/** The bob as the projection describes it, drawn where the world shows it. */
-function Bob({
+/** A bob as the projection describes it, drawn where the run shows it. */
+function BobNode({
   node,
   at,
   onFocus,
   onBlur,
 }: {
   node: SemanticNode
-  at: { x: number; y: number }
+  at: Point
   onFocus: () => void
   onBlur: () => void
 }) {
   const size = useStageSize()
   const screen = pendulumMapper(size.width, size.height).toScreen(at)
-  const x = screen.x
-  const y = screen.y
   return (
     <div
       id={node.focus.domId}
@@ -585,10 +1063,10 @@ function Bob({
       onBlur={onBlur}
       style={{
         position: 'absolute',
-        left: x - 18,
-        top: y - 18,
-        width: 36,
-        height: 36,
+        left: screen.x - 21,
+        top: screen.y - 21,
+        width: 42,
+        height: 42,
         borderRadius: '50%',
         outline: 'none',
         pointerEvents: 'none',
@@ -597,8 +1075,8 @@ function Bob({
   )
 }
 
-/** The rod as the projection describes it: the length a person sets. */
-function RodNode({ node }: { node: SemanticNode }) {
+/** An object with no place of its own on the canvas: focus lands on this box. */
+function DomNode({ node }: { node: SemanticNode }) {
   return (
     <div
       id={node.focus.domId}
@@ -621,4 +1099,42 @@ function RodNode({ node }: { node: SemanticNode }) {
       }}
     />
   )
+}
+
+const pointText = (at: Point) => `${at.x.toFixed(3)},${at.y.toFixed(3)}`
+
+/** How far a place is from the rod between a pivot and its bob, in metres. */
+function distanceToRod(at: Point, pivot: Point, bob: Point): number {
+  const dx = bob.x - pivot.x
+  const dy = bob.y - pivot.y
+  const length = Math.hypot(dx, dy)
+  if (length === 0) return Math.hypot(at.x - pivot.x, at.y - pivot.y)
+  const t = Math.max(
+    0,
+    Math.min(
+      1,
+      ((at.x - pivot.x) * dx + (at.y - pivot.y) * dy) / (length * length),
+    ),
+  )
+  return Math.hypot(at.x - (pivot.x + t * dx), at.y - (pivot.y + t * dy))
+}
+
+/** The point a carrying hand would land on, if it is over one. */
+function offerAt(
+  points: ReadonlyArray<ConnectionCandidate>,
+  at: Point,
+  placeOf: (point: ConnectionCandidate['point']) => Point | undefined,
+): ConnectionCandidate | undefined {
+  let nearest: ConnectionCandidate | undefined
+  let best = POINT_REACH
+  for (const candidate of points) {
+    const place = placeOf(candidate.point)
+    if (!place) continue
+    const away = Math.hypot(at.x - place.x, at.y - place.y)
+    if (away <= best) {
+      best = away
+      nearest = candidate
+    }
+  }
+  return nearest
 }

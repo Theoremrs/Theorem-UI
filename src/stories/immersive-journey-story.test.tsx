@@ -56,13 +56,15 @@ describe('the inspector-hidden journey (TR-21)', () => {
     expect(scene.construction.objects()).toHaveLength(0)
 
     const said = await build(scene.construction, 'Build a pendulum 2 m long')
-    // A rod and a bob, created as acts of the construction.
-    expect(scene.construction.objects().map((one) => one.id).sort()).toEqual([
-      'pendulum/bob/1',
-      'pendulum/rod',
-    ])
+    // A support, a rod and a bob, created as acts of the construction.
+    expect(
+      scene.construction
+        .objects()
+        .map((one) => one.id)
+        .sort(),
+    ).toEqual(['pendulum/bob', 'pendulum/rod', 'pendulum/support'])
     expect(scene.construction.state('pendulum/rod')).toEqual({ length: 2 })
-    const bob = scene.construction.state('pendulum/bob/1') as {
+    const bob = scene.construction.state('pendulum/bob') as {
       position: { x: number; y: number }
     }
     // Released from 0.9 rad on a two metre rod: the geometry the scene draws.
@@ -71,7 +73,7 @@ describe('the inspector-hidden journey (TR-21)', () => {
     expect(said).toContain('2.00 m rod')
     // The second ask moves the rod rather than making a second one.
     await build(scene.construction, 'make it 1.2 m')
-    expect(scene.construction.objects()).toHaveLength(2)
+    expect(scene.construction.objects()).toHaveLength(3)
     expect(scene.construction.state('pendulum/rod')).toEqual({ length: 1.2 })
   })
 

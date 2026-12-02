@@ -16,14 +16,12 @@ import {
 } from '@assistant-ui/react'
 import type { ThreadMessageLike } from '@assistant-ui/react'
 import { TheoremPartRenderers } from '@/components/chat/theorem-parts'
-import { CONSTRUCTION_ACTS } from '@/lib/blocks/sdk/construction-ops'
 import { ArtifactWorkspace } from './artifact-workspace'
 import { PendulumScene } from './fixtures/reference-pendulum'
 import {
-  BOB_DEFINITION,
-  PENDULUM_ROD,
-  releasedOn,
-  rodLength,
+  ROD_LENGTH,
+  hangArm,
+  planOf,
   startPendulum,
 } from './fixtures/reference/pendulum-scene'
 
@@ -56,32 +54,27 @@ export async function build(
   text: string,
 ): Promise<string> {
   const length = lengthIn(text)
-  const rod = construction.object('pendulum/rod')
-  if (!rod)
-    await construction.dispatch(CONSTRUCTION_ACTS.create, {
-      target: {
-        id: 'pendulum/rod',
-        definition: { id: PENDULUM_ROD, version: '1' },
-      },
-      args: { length },
-      entry: 'agent',
-    })
-  else
-    await construction.dispatch(rodLength.name, {
+  const held = planOf(construction).arms[0]
+  if (held) {
+    // A scene that already has one: the ask is a construction edit on its rod,
+    // which is one undo and a new run — the same act the rod's own handle makes.
+    const rod = construction.object(held.rod.id)!
+    await construction.dispatch(ROD_LENGTH, {
       target: { id: rod.id, definition: rod.definition },
       args: { length },
       entry: 'agent',
     })
-  const start = releasedOn(length, 0.9)
-  await construction.dispatch(CONSTRUCTION_ACTS.create, {
-    target: {
-      id: 'pendulum/bob/1',
-      definition: { id: BOB_DEFINITION.id, version: BOB_DEFINITION.version },
-    },
-    args: { x: start.x, y: start.y },
-    entry: 'agent',
-  })
-  return `A pendulum on a ${length.toFixed(2)} m rod, released from 0.9 rad. Its period is ${(2 * Math.PI * Math.sqrt(length / 9.81)).toFixed(2)} s — press Play, drag the bob, or set the length in Parameters.`
+  } else
+    // A pendulum is a support, a rod and a bob joined by what holds them: the
+    // same one act a person's hand makes on the bench (`hangArm`).
+    await hangArm({
+      construction,
+      id: 'pendulum',
+      length,
+      angle: 0.9,
+      entry: 'agent',
+    })
+  return `A pendulum on a ${length.toFixed(2)} m rod, released from 0.9 rad. Its period is ${(2 * Math.PI * Math.sqrt(length / 9.81)).toFixed(2)} s — drag the bob and let go, or pick the rod to change its length. The gate measures the period as it crosses.`
 }
 
 /** The pendulum bench, with the real composer over it and no inspector. */
