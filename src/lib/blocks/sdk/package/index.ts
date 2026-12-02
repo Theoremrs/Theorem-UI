@@ -2,7 +2,9 @@
 // directory (or a ZIP of one). This entry is the package's own surface: what it
 // declares (`schema`), how it is written and read (`write`/`read`), how an older
 // one is migrated (`migrate`), how its scene is opened (`open`), the archive and
-// directory boundaries, and the reference the runner opens.
+// directory boundaries, the reference the runner opens, and the geometry a
+// construction exports as beside the package (`geometry`), with the inventory
+// that says which of its things a package keeps that a geometry document cannot.
 //
 // It is deliberately NOT exported from `@theorem/sdk`: the SDK is served to App
 // builds as source with no npm dependencies, a package is exported and imported
@@ -61,6 +63,26 @@ export type {
 } from './write'
 export { importPackage } from './read'
 export type { ImportOptions, ImportResult } from './read'
+export {
+  DEFAULT_SIDES,
+  EXPORT_CONCERNS,
+  GEOMETRY_RETAINS,
+  GEOMETRY_SCHEMA,
+  GLTF_VERSION,
+  absentFromGeometry,
+  exportInventory,
+  geometryExport,
+} from './geometry'
+export type {
+  ExportConcern,
+  ExportInventory,
+  ExportInventoryRow,
+  GeometryDocument,
+  GeometryExport,
+  GeometrySource,
+  LostByGeometry,
+  Retained,
+} from './geometry'
 export { openPackage } from './open'
 export type { OpenedPackage } from './open'
 export {
