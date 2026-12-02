@@ -7,7 +7,12 @@ import { afterEach, describe, expect, spyOn, test } from 'bun:test'
 import { act } from 'react'
 import { cleanup, render, waitFor } from '../../../test/blocks/render'
 import { PendulumScene } from './reference-pendulum'
-import { PIVOT, periodOf, startPendulum } from './reference/pendulum-scene'
+import {
+  PIVOT,
+  hangArm,
+  periodOf,
+  startPendulum,
+} from './reference/pendulum-scene'
 import { pendulumMapper } from './reference/pendulum-draw'
 
 const FRAME = new DOMRect(0, 0, 600, 600)
@@ -83,6 +88,37 @@ const bobScreen = (at: { x: number; y: number }) =>
   pendulumMapper(600, 600).toScreen(at)
 
 describe('the pendulum experience', () => {
+  test('a construction built from outside — an agent’s acts — runs by itself', async () => {
+    // The promise the bench makes: an agent builds, the person watches it run.
+    // Nothing is pressed here; the acts are dispatched as an agent's entry.
+    surfaces()
+    const scene = startPendulum({ empty: true })
+    const { container } = await render(<PendulumScene scene={scene} />)
+    await waitFor(() => container.querySelector('[data-pendulum-surface]'))
+    const root = () =>
+      container.querySelector<HTMLElement>('[data-reference="pendulum"]')!
+    expect(root().dataset.arms).toBe('0')
+
+    await act(async () => {
+      await hangArm({
+        construction: scene.construction,
+        id: 'pendulum',
+        length: 1.6,
+        angle: 0.6,
+        entry: 'agent',
+      })
+    })
+    await settle(400)
+    expect(root().dataset.arms).toBe('1')
+    // The world opened on its own: it has a moment, and it is moving.
+    expect(root().dataset.problem).toBe('')
+    expect(root().dataset.sample).not.toBe('')
+    const first = root().dataset.bob
+    await settle(500)
+    expect(root().dataset.bob).not.toBe(first)
+    expect(Number(root().dataset.tick)).toBeGreaterThan(10)
+  })
+
   test('hangs a support, a rod and a bob with no toolbar, and says what it predicts', async () => {
     const { container, root } = await mount()
     const bob = container.querySelector<HTMLElement>(
@@ -249,6 +285,46 @@ describe('the pendulum experience', () => {
     )
   })
 
+  test('the discrete commands stay reachable: pause, checkpoint, restore, reset', async () => {
+    const { container, root } = await mount()
+    const button = (label: string) =>
+      [...container.querySelectorAll('button')].find(
+        (one) => one.textContent === label,
+      )
+    // Pause: the run holds still, which is what a person looking at a number
+    // wants; play and it moves again.
+    await act(async () => button('Pause')?.click())
+    await settle(120)
+    const paused = root().dataset.sample
+    expect(root().dataset.playing).toBe('no')
+    await settle(240)
+    expect(root().dataset.sample).toBe(paused)
+    await act(async () => button('Play')?.click())
+    await settle(240)
+    expect(root().dataset.sample).not.toBe(paused)
+
+    // Checkpoint keeps the moment the run stands at, so it is taken while the
+    // run holds still; then it moves on, and restore is that moment again.
+    await act(async () => button('Pause')?.click())
+    await act(async () => button('Checkpoint')?.click())
+    await settle(160)
+    expect(root().dataset.checkpoint).toBeTruthy()
+    const atKept = root().dataset.sample
+    await act(async () => button('Play')?.click())
+    await settle(320)
+    expect(root().dataset.sample).not.toBe(atKept)
+    await act(async () => button('Pause')?.click())
+    await act(async () => button('Restore')?.click())
+    await settle(120)
+    expect(root().dataset.sample).toBe(atKept)
+
+    // Reset starts again from what the scene holds.
+    await act(async () => button('Reset')?.click())
+    await settle(200)
+    expect(root().dataset.crossings).toBe('0')
+    expect(root().dataset.checkpoint).toBe('')
+  })
+
   test('a spare arm lands on a free point, and a taken one is refused by name', async () => {
     const { scene, canvas, root, container } = await mount()
     const support = container.querySelector<HTMLElement>('[data-spare]')
@@ -274,6 +350,10 @@ describe('the pendulum experience', () => {
     await settle(400)
     expect(root().dataset.arms).toBe('2')
     expect(scene.construction.objects().length).toBe(5)
+    // A second pendulum is a second run: its own gate measures its own swing.
+    await settle(3200)
+    expect(root().dataset.problem).toBe('')
+    expect(Number(root().dataset.measured)).toBeGreaterThan(1.5)
     // The same point again is taken, and the scene says by whom.
     await act(async () => {
       support?.dispatchEvent(pointer('pointerdown', { x: 60, y: 540 }))

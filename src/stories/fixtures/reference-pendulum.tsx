@@ -18,10 +18,17 @@ import {
   evaluateClaim,
   momentAnchor,
 } from '@/lib/blocks/annotate'
-import { Stage, StageCanvas, useStageSize } from '@/lib/blocks/ui'
+import {
+  Button,
+  Slider,
+  Stage,
+  StageCanvas,
+  useStageSize,
+} from '@/lib/blocks/ui'
 import type { StageSize } from '@/lib/blocks/ui'
-import { objectAnchor } from '@/lib/blocks/sdk/adapters/contract'
+import { modelView, objectAnchor } from '@/lib/blocks/sdk/adapters/contract'
 import type {
+  Checkpoint,
   ExecutionAdapter,
   Sample,
 } from '@/lib/blocks/sdk/adapters/contract'
@@ -118,6 +125,12 @@ export function PendulumScene({ scene, className }: PendulumSceneProps) {
   const anchors = useMemo(() => anchorStore(), [])
   const surface = useRef<HTMLDivElement>(null)
   const world = useRef<ExecutionAdapter | null>(null)
+  /**
+   * Which run the page is showing. A step already in flight when the run was put
+   * back must not draw the moment after the one that was restored, so each
+   * refresh names the run it belongs to.
+   */
+  const run = useRef(0)
   const gates = useRef(new Map<string, Gate>())
   const grabs = useRef(new Map<string, GrabFeedback>())
   /** The length a rod edit is showing, before it commits: what the view draws. */
@@ -142,6 +155,10 @@ export function PendulumScene({ scene, className }: PendulumSceneProps) {
   )
   const [undoWords, setUndoWords] = useState('')
   const [problem, setProblem] = useState('')
+  /** Always swinging unless a person stopped it: a pendulum's clock is its own. */
+  const [playing, setPlaying] = useState(true)
+  const [checkpoint, setCheckpoint] = useState<Checkpoint | null>(null)
+  const [lengthPanel, setLengthPanel] = useState(false)
 
   const objects = construction.objects()
   const arms = useMemo(() => {
@@ -191,18 +208,29 @@ export function PendulumScene({ scene, className }: PendulumSceneProps) {
     [construction],
   )
 
-  /** A rod's length is a different world: the run starts again at it. */
-  const worldKey = objects
-    .map((one) => one.id)
-    .sort()
-    .join(',')
-    .concat(
-      '|',
-      objects
-        .filter((one) => one.definition.id === PENDULUM_ROD)
-        .map((one) => rodLength(one.id).toFixed(3))
-        .join(','),
-    )
+  /**
+   * What the world is bound to, as one string: its objects, the length each rod
+   * holds, and what hangs from what. A relationship is part of the shape — an arm
+   * that is joined after its objects exist (an agent's acts arrive one at a time)
+   * is a different world, and this is what says so.
+   */
+  const worldKey = [
+    objects
+      .map((one) => one.id)
+      .sort()
+      .join(','),
+    objects
+      .filter((one) => one.definition.id === PENDULUM_ROD)
+      .map((one) => rodLength(one.id).toFixed(3))
+      .join(','),
+    planOf(construction)
+      .arms.map(
+        (arm) =>
+          `${arm.rod.id}>${arm.bob.id}@${arm.at.x.toFixed(3)},${arm.at.y.toFixed(3)}:${arm.length.toFixed(3)}`,
+      )
+      .sort()
+      .join(','),
+  ].join('|')
 
   const grabOf = useCallback(
     (bob: ObjectRef): GrabFeedback => {
@@ -275,16 +303,23 @@ export function PendulumScene({ scene, className }: PendulumSceneProps) {
       world.current = null
       return
     }
-    void scene.open().then((opened) => {
-      if (disposed) {
-        opened.dispose()
-        return
-      }
-      world.current?.dispose()
-      world.current = opened
-      gates.current.clear()
-      refresh()
-    })
+    void scene
+      .open()
+      .then((opened) => {
+        if (disposed) {
+          opened.dispose()
+          return
+        }
+        world.current?.dispose()
+        world.current = opened
+        gates.current.clear()
+        refresh()
+      })
+      .catch((error: unknown) => {
+        // A world that cannot open is said out loud: a scene that looks alive and
+        // is not is worse than one that says why it is still.
+        if (!disposed) setProblem(openProblem(error))
+      })
     return () => {
       disposed = true
       world.current?.dispose()
@@ -296,14 +331,17 @@ export function PendulumScene({ scene, className }: PendulumSceneProps) {
   // decided is not also running.
   useEffect(() => {
     const timer = setInterval(() => {
-      if (holding?.held || carrying || editing) return
+      if (!playing || holding?.held || carrying || editing) return
+      const belongs = run.current
       void world.current
         ?.advance('1')
-        .then(() => refresh())
+        .then(() => {
+          if (run.current === belongs) refresh()
+        })
         .catch((error: unknown) => setProblem(String(error)))
     }, FRAME_MS)
     return () => clearInterval(timer)
-  }, [carrying, editing, holding, refresh])
+  }, [carrying, editing, holding, playing, refresh])
 
   // A change the construction made outside the run is told to the world in order.
   const seen = useRef(new Map<string, string>())
@@ -311,9 +349,16 @@ export function PendulumScene({ scene, className }: PendulumSceneProps) {
     const stop = construction.subscribe(() => {
       const opened = world.current
       if (!opened) return
+      // Only what this world is bound to: an arm that has just been created is
+      // the NEXT world's, and telling this one about it would be a refusal.
+      const bound = new Set(
+        (opened.observations().at(-1)?.state.objects ?? []).map(
+          (one) => one.id,
+        ),
+      )
       for (const arm of planOf(construction).arms) {
         const instance = construction.object(arm.bob.id)
-        if (!instance) continue
+        if (!instance || !bound.has(arm.bob.id)) continue
         if (seen.current.get(arm.bob.id) === instance.revision) continue
         seen.current.set(arm.bob.id, instance.revision)
         void opened
@@ -507,6 +552,78 @@ export function PendulumScene({ scene, className }: PendulumSceneProps) {
     [arms.length, attempt, construction],
   )
 
+  /** The world back where the scene says it starts: the one rewind a run keeps. */
+  const reset = useCallback(
+    () =>
+      attempt(async () => {
+        const opened = world.current
+        if (!opened) return
+        // A checkpoint of the run as it was bound: what a restart returns to.
+        setKept(undefined)
+        setCheckpoint(null)
+        gates.current.clear()
+        run.current += 1
+        await opened.reset()
+        refresh()
+      }),
+    [attempt, refresh],
+  )
+
+  /** Keeps the moment the run stands at, to come back to it. */
+  const keep = useCallback(
+    () =>
+      attempt(async () => {
+        const opened = world.current
+        if (!opened) return
+        setCheckpoint(await opened.capture(modelView(construction)))
+      }),
+    [attempt, construction],
+  )
+
+  /** Back to the kept moment, exactly: its index, its time, its digest. */
+  const restore = useCallback(
+    () =>
+      attempt(async () => {
+        const opened = world.current
+        if (!opened || !checkpoint) return
+        // A person going back wants to look at where they went back to.
+        setPlaying(false)
+        run.current += 1
+        gates.current.clear()
+        await opened.restore(checkpoint)
+        refresh()
+      }),
+    [attempt, checkpoint, refresh],
+  )
+
+  /** A precise length, for a person who would rather type it than drag it. */
+  const setLength = useCallback(
+    (length: number) =>
+      attempt(async () => {
+        if (!first) return
+        await editable({
+          construction,
+          operation: ROD_LENGTH,
+          target: first.rod.id,
+        }).commit({ length })
+        setTick((count) => count + 1)
+      }),
+    [attempt, construction, first],
+  )
+
+  /** Another pendulum, on the first point that would take one. */
+  const another = useCallback(() => {
+    const free = offering.look().open[0]
+    if (!free) {
+      setRefusal(
+        offering.look().points[0]?.refusals[0]?.message ??
+          'every point already holds a rod',
+      )
+      return
+    }
+    void hang(free)
+  }, [hang, offering])
+
   /** Holds the swing that was measured, so the next one has a baseline. */
   const hold = useCallback(() => {
     if (!measured) return
@@ -686,6 +803,8 @@ export function PendulumScene({ scene, className }: PendulumSceneProps) {
           ? `${landing.point.port}:${landing.ok ? 'open' : 'refused'}`
           : ''
       }
+      data-checkpoint={checkpoint?.ref.blob ?? ''}
+      data-playing={playing ? 'yes' : 'no'}
       data-refusal={refusal}
       data-undo-words={undoWords}
       data-problem={problem}
@@ -730,12 +849,12 @@ export function PendulumScene({ scene, className }: PendulumSceneProps) {
             }}
             onPointerDown={(event) => {
               const { at, mapper } = screenOf(event)
-              const arms = planOf(construction).arms
-              const onBob = arms.find(
+              const here = planOf(construction).arms
+              const onBob = here.find(
                 (arm) =>
                   Math.hypot(at.x - bobAt(arm).x, at.y - bobAt(arm).y) <= GRAB,
               )
-              const onRod = arms.find(
+              const onRod = here.find(
                 (arm) =>
                   arm !== onBob &&
                   distanceToRod(at, arm.at, bobAt(arm)) <=
@@ -743,7 +862,7 @@ export function PendulumScene({ scene, className }: PendulumSceneProps) {
               )
               // A picked rod keeps its ends while a hand takes one of them: this
               // press is the handle's drag, not a new selection.
-              const onHandle = arms.find((arm) => {
+              const onHandle = here.find((arm) => {
                 if (arm.rod.id !== picked) return false
                 const end = onArc(bobAt(arm), arm.at, arm.length)
                 return Math.hypot(at.x - end.x, at.y - end.y) <= HANDLE_REACH
@@ -835,6 +954,10 @@ export function PendulumScene({ scene, className }: PendulumSceneProps) {
                 name={invitation ?? 'Pull and release'}
                 detail="the rod still holds it"
                 data-invitation={near}
+                // A hint, not a control: the press it invites belongs to the bob,
+                // so the words must never stand between the hand and it.
+                tabIndex={-1}
+                style={{ pointerEvents: 'none' }}
               />
             </Annotation>
           )}
@@ -866,18 +989,47 @@ export function PendulumScene({ scene, className }: PendulumSceneProps) {
           )}
         </AnnotationLayer>
 
+        {/* The points a carrying hand may land on: markers, so the page (and a
+            person using a screen reader) can name each one. */}
+        {carrying &&
+          freePivots(construction).map((point) => (
+            <PointNode
+              key={`${point.support.id}/${point.point}`}
+              at={point.at}
+              name={point.point}
+              taken={point.taken !== undefined}
+            />
+          ))}
+
         {projection.objects.map((node) => {
-          const arm = arms.find((one) => one.bob.id === node.id)
-          if (arm)
+          const bob = arms.find((one) => one.bob.id === node.id)
+          if (bob)
             return (
               <BobNode
                 key={node.id}
                 node={node}
-                at={bobAt(arm)}
+                at={bobAt(bob)}
                 onFocus={() => setNear(node.id)}
                 onBlur={() => setNear(undefined)}
               />
             )
+          const rod = arms.find((one) => one.rod.id === node.id)
+          if (rod) {
+            // The rod's own node sits halfway down it: what a press picks out,
+            // and where a screen reader's focus lands for the length.
+            const at = bobAt(rod)
+            return (
+              <MarkNode
+                key={node.id}
+                node={node}
+                at={{
+                  x: (rod.at.x + at.x) / 2,
+                  y: (rod.at.y + at.y) / 2,
+                }}
+                onFocus={() => setNear(undefined)}
+              />
+            )
+          }
           if (supports.some((one) => one.id === node.id))
             return <DomNode key={node.id} node={node} />
           return null
@@ -997,6 +1149,94 @@ export function PendulumScene({ scene, className }: PendulumSceneProps) {
           </div>
         )}
 
+        {/* The discrete commands, kept reachable and small: the scene carries the
+            activity, and these are what a person reaches for when they want it
+            to hold still, start again, or come back to a moment. */}
+        <div
+          style={{
+            position: 'absolute',
+            left: 20,
+            top: 16,
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'flex-start',
+            gap: 8,
+            maxWidth: 520,
+            zIndex: 3,
+          }}
+        >
+          <div
+            data-controls=""
+            style={{
+              display: 'flex',
+              gap: 6,
+              alignItems: 'center',
+              flexWrap: 'wrap',
+            }}
+          >
+            <Button
+              label={playing ? 'Pause' : 'Play'}
+              size="sm"
+              control="play"
+              onClick={() => setPlaying(!playing)}
+            />
+            <Button
+              label="Reset"
+              size="sm"
+              control="reset"
+              onClick={() => void reset()}
+            />
+            <Button
+              label="Checkpoint"
+              size="sm"
+              control="checkpoint"
+              onClick={() => void keep()}
+            />
+            <Button
+              label="Restore"
+              size="sm"
+              control="restore"
+              isDisabled={!checkpoint}
+              onClick={() => void restore()}
+            />
+            <Button
+              label="Rod length"
+              size="sm"
+              control="rod-panel"
+              onClick={() => setLengthPanel(!lengthPanel)}
+            />
+            <Button
+              label="Another pendulum"
+              size="sm"
+              control="add-arm"
+              onClick={another}
+            />
+          </div>
+          {lengthPanel && first && (
+            <div
+              data-slot="dock-panel"
+              style={{
+                padding: 12,
+                borderRadius: 12,
+                border: `1px solid ${tokens.line}`,
+                background: tokens.background,
+                minWidth: 210,
+                zIndex: 3,
+              }}
+            >
+              <Slider
+                label="Rod length (m)"
+                control="rod-length"
+                value={rodLength(first.rod.id)}
+                min={ROD_SHORTEST}
+                max={ROD_LONGEST}
+                step={0.05}
+                onChange={(length) => void setLength(length)}
+              />
+            </div>
+          )}
+        </div>
+
         {(refusal || undoWords) && (
           <p
             data-said=""
@@ -1075,6 +1315,73 @@ function BobNode({
   )
 }
 
+/** An object that is a place on the picture but not a thing to take (a rod). */
+function MarkNode({
+  node,
+  at,
+  onFocus,
+}: {
+  node: SemanticNode
+  at: Point
+  onFocus: () => void
+}) {
+  const size = useStageSize()
+  const screen = pendulumMapper(size.width, size.height).toScreen(at)
+  return (
+    <div
+      id={node.focus.domId}
+      data-object-id={node.id}
+      data-motion={node.motion}
+      role={node.role}
+      aria-roledescription={node.roleDescription}
+      aria-label={node.label}
+      aria-valuetext={node.value}
+      tabIndex={node.focus.tabIndex}
+      onFocus={onFocus}
+      style={{
+        position: 'absolute',
+        left: screen.x - 16,
+        top: screen.y - 16,
+        width: 32,
+        height: 32,
+        borderRadius: 16,
+        outline: 'none',
+        pointerEvents: 'none',
+      }}
+    />
+  )
+}
+
+/** One attachment point of a support, while a hand is carrying an arm. */
+function PointNode({
+  at,
+  name,
+  taken,
+}: {
+  at: Point
+  name: string
+  taken: boolean
+}) {
+  const size = useStageSize()
+  const screen = pendulumMapper(size.width, size.height).toScreen(at)
+  return (
+    <div
+      data-point={name}
+      data-taken={taken ? 'yes' : 'no'}
+      aria-label={`${name}, ${taken ? 'taken' : 'free'}`}
+      style={{
+        position: 'absolute',
+        left: screen.x - 14,
+        top: screen.y - 14,
+        width: 28,
+        height: 28,
+        borderRadius: 14,
+        pointerEvents: 'none',
+      }}
+    />
+  )
+}
+
 /** An object with no place of its own on the canvas: focus lands on this box. */
 function DomNode({ node }: { node: SemanticNode }) {
   return (
@@ -1102,6 +1409,10 @@ function DomNode({ node }: { node: SemanticNode }) {
 }
 
 const pointText = (at: Point) => `${at.x.toFixed(3)},${at.y.toFixed(3)}`
+
+/** What an open failure says: the world's own refusal, or the error it threw. */
+const openProblem = (error: unknown): string =>
+  `the world did not open: ${error instanceof Error ? error.message : String(error)}`
 
 /** How far a place is from the rod between a pivot and its bob, in metres. */
 function distanceToRod(at: Point, pivot: Point, bob: Point): number {
