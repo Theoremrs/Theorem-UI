@@ -1,4 +1,4 @@
-// SOURCING: @milkdown/crepe (block handles, slash menu, toolbar, tables, CodeMirror code blocks, LaTeX, image blocks with upload) via @milkdown/react, the document screen's margin owner (handlers/markdown: markupPlugin, the markup host and askKeymap, DocumentMarkup's Notes variant) for a page's marginalia, the context-action registry for its Add a note, the block registry (blocks/registry: the slash menu's Theorem blocks and the shelf's drops) and the shared Markdown round trip in crepe-markdown, @prosemirror-adapter/react for theorem-embed blocks as React node views, Crepe code-block renderPreview for Mermaid (beautiful-mermaid) and data fences (react-dom/server static markup), a Vue shallowRef (the reactivity Crepe's own slash menu computes its groups with) so an installed block rebuilds them, the Notes lanes' ProseMirror plugins (agent edits with the ui Dialog for a review, media paste and highlight blocks, the task live decorations) and the query block's HostObjectContext
+// SOURCING: @milkdown/crepe (block handles, slash menu, toolbar, tables, CodeMirror code blocks, LaTeX, image blocks with upload) via @milkdown/react, the document screen's margin owner (handlers/markdown: markupPlugin, the markup host and askKeymap, DocumentMarkup's Notes variant) for a page's marginalia, the context-action registry for its Add a note, the block registry (blocks/registry: the slash menu's Theorem blocks and the shelf's drops) and the shared Markdown round trip in crepe-markdown, @prosemirror-adapter/react for theorem-embed blocks as React node views, Crepe code-block renderPreview for Mermaid (beautiful-mermaid) and data fences (react-dom/server static markup), a Vue shallowRef (the reactivity Crepe's slash menu computes its groups with) so an installed block rebuilds them, the Notes lanes' ProseMirror plugins (agent edits with the ui Dialog for a review, media paste and highlight blocks, the task live decorations) and the query block's HostObjectContext; and, for a document that is a block tree this editor would flatten, the Document Engine's editor (engine/: Editor.js over the canonical Loro document, engine-note.ts decides which)
 import { Crepe } from '@milkdown/crepe'
 import '@milkdown/crepe/theme/common/style.css'
 import { commandsCtx, editorViewCtx, parserCtx } from '@milkdown/kit/core'
@@ -94,6 +94,8 @@ import { installDefaultBlocks } from './blocks/defaults'
 import { blocksFor, insertBlock, useBlockRegistry } from './blocks/registry'
 import { createNoteTools, registerNoteTools } from './note-tools'
 import type { NoteTools } from './note-tools'
+import { isEngineNote } from './engine/engine-note'
+import { NoteEngineEditor } from './engine/note-engine-editor'
 import { useNoteView } from './note-view'
 
 installDefaultBlocks()
@@ -676,6 +678,13 @@ export function NoteEditor({
   // A query block in the note runs for the object it sits in: the object
   // whose page holds the note, else the note itself.
   const host = useContext(HostObjectContext) ?? noteItem(note.documentId)
+  // A document that is a block tree the Markdown editor would flatten opens in
+  // the block engine instead (engine-note.ts: the one rule).
+  const engine = useMemo(() => isEngineNote(note), [note])
+  if (engine)
+    return (
+      <NoteEngineEditor note={note} className={className} paneKey={toolsKey} />
+    )
   return (
     <HostObjectContext value={host}>
       <MarkdownBlocks

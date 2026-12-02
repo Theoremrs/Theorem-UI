@@ -2419,6 +2419,225 @@
   height: 16px;
 }
 
+/* The Document Engine's editor draws in the page the Markdown editor drew: one
+   centred reading column with the same margins, the same faces and the same
+   scale. Editor.js brings its own 650px column and 50px redactor margins; these
+   take them, and the notes workspace's own type rules follow below. */
+.theorem-note.note-engine .codex-editor__redactor {
+  margin-inline: 0;
+  padding-bottom: 96px;
+}
+.theorem-note.note-engine .ce-block__content,
+.theorem-note.note-engine .ce-toolbar__content {
+  max-width: calc(var(--container-note) + 96px);
+  margin-inline: auto;
+  padding-inline: 48px;
+}
+/* A page in a notes workspace pane: the margins grow with the pane, exactly as
+   the prose column does, so a half-width pane keeps a full reading line. */
+.theorem-note.note-page.note-engine .ce-block__content,
+.theorem-note.note-page.note-engine .ce-toolbar__content {
+  padding-inline: clamp(20px, 8cqi, 72px);
+}
+.theorem-note.note-page.record-page.note-engine .ce-block__content {
+  max-width: none;
+  padding-inline: 0;
+}
+[data-page-width='wide']
+  .theorem-note.note-page.note-engine
+  .ce-block__content {
+  max-width: calc(56rem + 96px);
+}
+[data-page-width='full']
+  .theorem-note.note-page.note-engine
+  .ce-block__content {
+  max-width: none;
+}
+[data-text-size='small'] .theorem-note.note-engine {
+  font-size: 15px;
+}
+[data-text-size='large'] .theorem-note.note-engine {
+  font-size: 18px;
+}
+.theorem-note.note-engine {
+  font-size: 16px;
+  line-height: 1.6;
+}
+/* Paper's faces (artboards 01 and 02): Inter body, Manrope titles. */
+[data-notes-workspace] .theorem-note.note-page.note-engine {
+  color: var(--notes-body);
+  font-family: var(--font-notes-body);
+}
+.theorem-note.note-engine [data-kind='heading'] {
+  color: var(--notes-ink);
+  font-family: var(--font-notes-display);
+  font-weight: 750;
+  letter-spacing: -0.025em;
+  line-height: 1.25;
+}
+.theorem-note.note-engine [data-kind='heading'][data-level='1'] {
+  margin-block: 24px 0;
+  font-size: 2.375em;
+  line-height: 1.184;
+  letter-spacing: -0.04em;
+}
+.theorem-note.note-engine [data-kind='heading'][data-level='2'] {
+  padding-top: 8px;
+  color: var(--notes-strong);
+  font-size: 1.5625em;
+  line-height: 1.28;
+}
+.theorem-note.note-engine [data-kind='heading'][data-level='3'] {
+  color: var(--notes-strong);
+  font-size: 1.25em;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+.theorem-note.note-engine [data-kind='quote'] {
+  margin-block: 8px;
+  border-inline-start: 3px solid var(--line-separator);
+  padding-inline-start: 16px;
+  color: var(--ink-muted);
+}
+.theorem-note.note-engine [data-kind='code'] {
+  white-space: pre-wrap;
+  border-radius: var(--radius-md);
+  background: var(--surface-frame);
+  padding: 12px 14px;
+  font-family: var(--font-mono);
+  font-size: 0.875em;
+}
+.theorem-note.note-engine [data-kind='divider'] {
+  padding-block: 12px;
+}
+.theorem-note.note-engine [data-kind='divider'] hr {
+  border: 0;
+  border-top: 1px solid var(--line-separator);
+}
+/* A list's lines are one block: the newline between items is the model's own
+   line break, and the marker is drawn rather than stored. */
+.theorem-note.note-engine [data-kind='list'],
+.theorem-note.note-engine [data-kind='checklist'] {
+  white-space: pre-wrap;
+}
+.theorem-note.note-engine .note-item {
+  display: inline;
+}
+.theorem-note.note-engine [data-kind='list'] .note-item::before {
+  color: var(--ink-faint);
+  content: '•';
+  margin-inline-end: 0.5em;
+}
+.theorem-note.note-engine [data-kind='list'][data-style='ordered'] {
+  counter-reset: item;
+}
+.theorem-note.note-engine
+  [data-kind='list'][data-style='ordered']
+  .note-item::before {
+  counter-increment: item;
+  content: counter(item) '.';
+}
+.theorem-note.note-engine .note-item input[type='checkbox'] {
+  margin-inline-end: 0.5em;
+  vertical-align: baseline;
+}
+.theorem-note.note-engine
+  [data-kind='checklist']
+  .note-item[data-checked='true']
+  .note-item__text {
+  color: var(--ink-faint);
+  text-decoration: line-through;
+}
+/* A mark is a span; the sheet gives it the weight the registry declares. */
+.theorem-note.note-engine [data-mark~='bold'] {
+  font-weight: 700;
+}
+.theorem-note.note-engine [data-mark~='italic'] {
+  font-style: italic;
+}
+.theorem-note.note-engine [data-mark~='underline'] {
+  text-decoration: underline;
+}
+.theorem-note.note-engine [data-mark~='strike'] {
+  text-decoration: line-through;
+}
+.theorem-note.note-engine [data-mark~='code'] {
+  border-radius: 3px;
+  background: var(--surface-frame);
+  padding: 0.1em 0.3em;
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+}
+.theorem-note.note-engine [data-mark~='highlight'] {
+  border-radius: 3px;
+  background: var(--redwood-container);
+  color: var(--redwood-ink);
+}
+.theorem-note.note-engine [data-mark~='link'] {
+  color: var(--link);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+/* A kind this build does not declare: shown, and plainly not edited. */
+.theorem-note.note-engine [data-kind]:not([contenteditable='true']) {
+  color: var(--ink-muted);
+  font-style: italic;
+}
+/* Where a person starts: the same invitation the Markdown editor gives. */
+.theorem-note.note-engine
+  .ce-block:only-of-type
+  [data-kind='paragraph'][contenteditable]:empty::before {
+  color: var(--ink-faint);
+  content: 'Type / for blocks';
+  pointer-events: none;
+}
+/* The `/` menu: the app's own menu rows, at the app's scale. */
+.note-slash-menu {
+  position: fixed;
+  z-index: 50;
+  display: flex;
+  width: 240px;
+  flex-direction: column;
+  gap: 1px;
+  padding: 4px;
+  border: 1px solid var(--line-separator);
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+  box-shadow: 0 4px 12px rgb(var(--shadow-tint) / 0.22);
+}
+.note-slash-menu__row {
+  display: flex;
+  min-height: 28px;
+  align-items: center;
+  gap: 8px;
+  border-radius: 5px;
+  padding: 4px 8px;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 16px;
+}
+.note-slash-menu__row[aria-selected='true'] {
+  background: var(--surface-hover);
+}
+.note-slash-menu__row > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.note-slash-menu__row > kbd {
+  color: var(--ink-faint);
+  font-family: var(--font-sans);
+  font-size: 11px;
+}
+.note-slash-menu__empty {
+  padding: 8px;
+  color: var(--ink-faint);
+  font-size: 13px;
+}
+
 /* In Notes they are paper, as everything raised there is (Paper reference):
    the palette's popover is a step of the app's frame, not of the page. */
 [data-notes-workspace] .theorem-note .milkdown {

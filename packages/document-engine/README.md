@@ -117,6 +117,19 @@ binding as a `file:` dependency (which is copied, not linked) puts a second copy
 on disk whose location depends on a hoisting heuristic. `test/packaging.test.ts`
 holds both halves: the CRDT and Editor.js stay peers of the binding, the binding
 and the SDK stay peers of this package, and the copy an importer at either
-package's source would load is the same one. Wiring a name-resolved import into
-the app bundle (a vite alias, or making `packages/*` a bun workspace) is the
-mounted-slice unit's decision; it must preserve the single instance.
+package's source would load is the same one.
+
+## How the app bundle finds them
+
+By name, as source: the root `vite.config.ts` aliases `@theorem/document-engine`
+and `@theorem/loro-editorjs` to `packages/*/src/index.ts`, which is the same
+resolution the root `tsconfig.json` `paths` map gives tsc and the tests. Nothing
+in the app imports a path into `packages/`, and `loro-crdt` is deliberately not
+aliased, so it resolves to the one root install. `test/packaging.test.ts` reads
+the vite config and fails if either alias stops pointing at source, or if the
+CRDT ever gains one.
+
+The alternative considered and not taken: making `packages/*` a bun workspace.
+It would work, but it changes how every package in the repository installs to
+solve one resolution, and the alias keeps the single instance with no install
+change.

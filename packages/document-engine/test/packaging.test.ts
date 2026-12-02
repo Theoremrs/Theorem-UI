@@ -85,4 +85,22 @@ describe('packaging', () => {
     expect(engine.peerDependencies?.['loro-crdt']).toBeDefined()
     expect(devAndRuntime(engine)).not.toContain('loro-crdt')
   })
+
+  test('the app bundle resolves both packages to their source, not a copy', () => {
+    // The app imports these by name, so the bundler needs the same answer the
+    // root tsconfig gives tsc: the package's own source. An alias to a path
+    // outside the package would be a second copy of the binding, and a `file:`
+    // dependency would be a second copy of the CRDT.
+    const root = path.resolve(import.meta.dir, '../../..')
+    const config = readFileSync(path.join(root, 'vite.config.ts'), 'utf8')
+    for (const [name, source] of [
+      ['@theorem/document-engine', 'packages/document-engine/src/index.ts'],
+      ['@theorem/loro-editorjs', 'packages/loro-editorjs/src/index.ts'],
+    ] as const) {
+      expect(config).toContain(`find: /^${name.replace('/', '\\/')}$/`)
+      expect(config).toContain(`new URL('./${source}', import.meta.url)`)
+    }
+    // And the CRDT is not aliased anywhere: it must resolve to the one install.
+    expect(config).not.toMatch(/find:\s*\/\^loro-crdt/)
+  })
 })

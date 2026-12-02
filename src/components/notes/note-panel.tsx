@@ -137,8 +137,8 @@ function Banner({
       >
         {readOnlyNotice ?? (
           <span>
-            Read only. This document has a block structure the Markdown editor
-            would flatten, or Theorem marks it read-only.
+            Read only. Theorem marks this document read-only, or an agent wrote
+            it.
           </span>
         )}
       </div>

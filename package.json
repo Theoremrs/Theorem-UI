@@ -16,6 +16,7 @@
     "e2e:keys": "node scripts/e2e/keys.mjs",
     "e2e:notes": "node scripts/e2e/notes.mjs",
     "e2e:notes-port": "node scripts/e2e/notes-port.mjs",
+    "e2e:document-engine": "node scripts/e2e/document-engine.mjs",
     "e2e:composer": "node scripts/e2e/composer.mjs",
     "e2e:plan-graph": "node scripts/e2e/plan-graph.mjs",
     "e2e:sidebar": "node scripts/e2e/sidebar.mjs",

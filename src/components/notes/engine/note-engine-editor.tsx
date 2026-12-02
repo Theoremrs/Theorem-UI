@@ -1,0 +1,187 @@
+// SOURCING: `mountEditorJs` and the binding's session (packages/loro-editorjs),
+// the registry-derived tools of ./tools, the open document of ./document, and
+// the Notes surface's own save status and leave-page flush (lib/theorem/notes).
+//
+// This is the Notes editor mounted on the Document Engine: a real note's blocks,
+// edited through the binding and committed as incremental bytes. It draws in the
+// same place and with the same classes the Markdown editor did (`theorem-note`,
+// the page's own className), so the Notes port's layout is preserved -- the
+// reading column, the margins and the type come from the sheet's
+// `[data-note-engine]` rules, which mirror the prose rules beside them.
+//
+// A pane keeps its place: the block the caret was in, its offset and the page's
+// scroll are remembered per pane key and put back when the note is opened again.
+import EditorJS from '@editorjs/editorjs'
+import { useQueryClient } from '@tanstack/react-query'
+import { useEffect, useRef, useState } from 'react'
+import type { EditorBridge } from '@theorem/loro-editorjs'
+import {
+  caretOffsets,
+  mountEditorJs,
+  setCaretOffset,
+} from '@theorem/loro-editorjs'
+import { noteKey, onLeavePage } from '@/lib/theorem/notes'
+import type { Note } from '@/lib/theorem/notes'
+import { cn } from '@/lib/utils'
+import { openEngineDocument } from './document'
+import type { EngineDocumentDeps } from './document'
+import { nativeToolsFor } from './tools'
+
+/** Where a pane's caret and scroll were, so opening the note again finds them. */
+interface PanePlace {
+  readonly block: string
+  readonly caret: number
+  readonly scrollTop: number
+}
+
+const places = new Map<string, PanePlace>()
+
+/** The scroll container a note is drawn in (note-panel.tsx). */
+function scrollerOf(element: HTMLElement): HTMLElement | null {
+  return element.closest<HTMLElement>('[data-note-scroll]')
+}
+
+/**
+ * The caret inside `holder`, as the block it is in and its offset.
+ *
+ * Read from the selection rather than the focused element: the caret is what a
+ * person returns to, and a block can hold it while the document's focus sits
+ * elsewhere (a menu just closed, a pane was refocused).
+ */
+function placeOf(holder: HTMLElement): PanePlace | null {
+  const selection = holder.ownerDocument.getSelection()
+  if (selection === null || selection.rangeCount === 0) return null
+  const anchor = selection.getRangeAt(0).startContainer
+  const start = anchor.nodeType === 1 ? anchor : anchor.parentElement
+  if (start === null) return null
+  const element = (start as Element).closest<HTMLElement>('[data-block-id]')
+  if (element === null || !holder.contains(element)) return null
+  const block = element.dataset.blockId
+  if (block === undefined) return null
+  const offsets = caretOffsets(element)
+  return {
+    block,
+    caret: offsets?.start ?? 0,
+    scrollTop: scrollerOf(holder)?.scrollTop ?? 0,
+  }
+}
+
+/** Put a pane's caret and scroll back, once the note is drawn. */
+function restore(holder: HTMLElement, place: PanePlace): void {
+  const element = holder.querySelector<HTMLElement>(
+    `[data-block-id="${place.block}"]`,
+  )
+  if (element !== null) {
+    element.focus()
+    setCaretOffset(element, place.caret)
+  }
+  const scroller = scrollerOf(holder)
+  if (scroller !== null) scroller.scrollTop = place.scrollTop
+}
+
+/**
+ * A note's blocks, in Editor.js, over the Document Engine.
+ *
+ * `paneKey` names the workspace pane it is in, so one note open in two panes
+ * keeps two places. `deps` supplies the Documents v2 routes; the app's own are
+ * used unless a caller (a component test) supplies them.
+ */
+export function NoteEngineEditor({
+  note,
+  className,
+  paneKey,
+  deps,
+}: {
+  note: Note
+  className?: string
+  /** The workspace pane this editor answers to, for its place and its session. */
+  paneKey?: string
+  /** The document routes to open over; the app's own by default. */
+  deps?: EngineDocumentDeps
+}) {
+  const holder = useRef<HTMLDivElement>(null)
+  const queryClient = useQueryClient()
+  const [failure, setFailure] = useState<string>()
+  const key = paneKey ?? note.documentId
+
+  useEffect(() => {
+    const element = holder.current
+    if (element === null) return
+    // Read through a call: the cleanup that sets it runs outside this closure,
+    // so a narrowed local (or a narrowed property) would not describe it.
+    const state = { cancelled: false }
+    const abandoned = () => state.cancelled
+    let bridge: EditorBridge | null = null
+    let release: (() => void) | null = null
+    let stopUpdates: (() => void) | null = null
+    let stopLeave: (() => void) | null = null
+    let stopCommitted: (() => void) | null = null
+
+    void (async () => {
+      try {
+        const document = await openEngineDocument(note.documentId, deps)
+        if (abandoned()) return
+        release = document.retain()
+        bridge = await mountEditorJs({
+          session: document.session.editor,
+          holder: element,
+          EditorJS: EditorJS as never,
+          nativeTools: nativeToolsFor(document.session.adapter.registration),
+          editorConfig: { placeholder: 'Type / for blocks' },
+        })
+        if (abandoned()) return
+        setFailure(undefined)
+        // An authored edit is committed once the typing settles.
+        stopUpdates = document.session.editor.subscribeUpdates(() =>
+          document.schedule(),
+        )
+        // Leaving the page saves what the editor holds, as the note surface does.
+        stopLeave = onLeavePage(() => void document.flush())
+        const place = places.get(key)
+        if (place !== undefined) restore(element, place)
+        // The note's own projection and title follow the blocks now committed.
+        stopCommitted = document.onCommitted(() => {
+          void queryClient.invalidateQueries({
+            queryKey: noteKey(note.documentId),
+          })
+        })
+      } catch (error) {
+        if (abandoned()) return
+        setFailure(
+          error instanceof Error
+            ? error.message
+            : 'This note could not be opened.',
+        )
+      }
+    })()
+
+    return () => {
+      state.cancelled = true
+      stopUpdates?.()
+      stopLeave?.()
+      stopCommitted?.()
+      if (bridge !== null) {
+        const place = placeOf(element)
+        if (place !== null) places.set(key, place)
+        bridge.dispose()
+        ;(bridge.editor as unknown as { destroy?: () => void }).destroy?.()
+      }
+      release?.()
+    }
+    // One editor per note per pane; a new note or pane mounts a new one.
+  }, [key, note.documentId, deps, queryClient])
+
+  return (
+    <div
+      className={cn('theorem-note note-engine', className)}
+      data-note-engine=""
+    >
+      <div ref={holder} className="note-engine__holder" />
+      {failure !== undefined && (
+        <p role="alert" className="px-3 py-1 text-xs text-error-ink">
+          {failure}
+        </p>
+      )}
+    </div>
+  )
+}
