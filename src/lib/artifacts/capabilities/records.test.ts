@@ -209,6 +209,17 @@ describe('interface capability records', () => {
       'evaluation receipt',
     ])
       found(term, 'library:@theorem/runtime')
+    // The authoring layer's orchestration: steering a run, taking it from the
+    // agent, an adapter, and an analysis of what the artifact holds.
+    for (const term of [
+      'steer a run',
+      'take control',
+      'execution adapter',
+      'renderer adapter',
+      'couple motion and measurement',
+      'analyse artifact state',
+    ])
+      found(term, 'library:@theorem/sdk')
 
     // Every record that draws inside a frame can be found by where the frame is.
     const framed = [
@@ -268,6 +279,31 @@ describe('interface capability records', () => {
       expect({
         name,
         inRecord: said('library:@theorem/annotate').includes(name),
+      }).toEqual({ name, inRecord: true })
+    // The names src/lib/blocks/sdk/index.ts exports: the authoring layer, and
+    // now the orchestration over it — the run, who has the wheel, the coupling,
+    // the adapter contract and the analysis of artifact state.
+    for (const name of [
+      'Construction',
+      'SemanticOperation',
+      'readState',
+      'discoverOperations',
+      'RunCoordinator',
+      'SharedControl',
+      'Coupling',
+      'CoupledStepper',
+      'ExecutionAdapter',
+      'RendererAdapter',
+      'ModelView',
+      'Checkpoint',
+      'Science',
+      'ScienceBinding',
+      'AnalysisReceipt',
+      'reopenAnalysis',
+    ])
+      expect({
+        name,
+        inRecord: said('library:@theorem/sdk').includes(name),
       }).toEqual({ name, inRecord: true })
     // The names src/lib/blocks/artifact-runtime/index.ts exports.
     for (const name of [

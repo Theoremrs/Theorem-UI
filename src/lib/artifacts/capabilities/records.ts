@@ -657,7 +657,7 @@ const sdk: CapabilityRecord = {
   version: '1',
   title: 'Theorem artifact SDK',
   summary:
-    "The authoring layer for an artifact's objects, at revision `1`: a component's identity, its state as a codec writes it, the semantic operations pointer, keyboard and agent all reach, the four effects that decide persistence and undo, the acts that create, duplicate, delete and extract, gestures and their durable saves, ports and connections, and the accessible model a person without the picture reads. Its durable records are runs, states and packages an artifact is reopened from; an object's identity is never a renderer index, and no state changes outside the one validated path.",
+    "The authoring layer for an artifact's objects: a component's identity, its state as a codec writes it, the semantic operations every input reaches, the acts that create, duplicate, delete and extract, gestures and their saves, ports and connections, the accessible model, and the orchestration over it - the run a person steers, who has the wheel, motion coupled to measurement, the analysis of artifact state, and the adapter contract. Durable records are runs, states and packages; an identity is never a renderer index, and no state changes outside the one validated path.",
   affordances: [
     'artifact sdk',
     'extend a saved artifact',
@@ -685,6 +685,12 @@ const sdk: CapabilityRecord = {
     'single writer',
     'accessible scene',
     'discovery',
+    'steer a run',
+    'take control',
+    'execution adapter',
+    'renderer adapter',
+    'couple motion and measurement',
+    'analyse artifact state',
   ],
   related: [
     'library:@theorem/runtime',
@@ -701,7 +707,7 @@ const sdk: CapabilityRecord = {
       body: [
         'A `ComponentDefinition` is an id and a version, the state codec that writes and reads its state, the operations it offers, its ports and its dependency closure. An `ObjectInstance` is a durable id assigned once, the definition ref and version it was made from, the state slot its domain state belongs to, its revision and its state. `Construction` holds the scene: `instantiate`, `object(id)`, `objects()`, `state(id)`, `subject(id)` (identity, definition and revision with the state it showed), and a revision that every accepted edit advances.',
         '',
-        "`revision` is the construction log's own time: an observation is written at each edit boundary, never per rendered frame. `resolve(id)` answers a held object, a `deleted` tombstone (an identity is never reused), or `unknown` — a deleted id never comes back as a different object.",
+        "`revision` is the construction log's own time: an observation is written at each edit boundary, never per rendered frame. `resolve(id)` answers a held object, a `deleted` tombstone (an identity is never reused), or `unknown` — a deleted id never comes back as a different object. A state is only ever what a codec makes of it: `readState(stored, codec)` refuses what the codec cannot read and `writeState` writes it.",
       ].join('\n'),
     },
     {
@@ -746,6 +752,51 @@ const sdk: CapabilityRecord = {
       title: 'The accessible model',
       body: [
         '`projectSemantics` derives a node per object from the scene, its codecs, its graphs and its registry: identity, `domId` from the identity (never the order), revision, role, label, the sentence its state is spoken as, relationships, operations and focus target. `perform` is `dispatch` with the keyboard as its entry; `announcements(was, now)` says one line per object whose words changed; `focusAfterLoss` walks to the container that survives.',
+      ].join('\n'),
+    },
+    {
+      id: 'run',
+      title: 'Watching and steering a run',
+      body: [
+        'A run is an `ExecutionAdapter`\u2019s world sampled into the artifact store. `RunCoordinator({ adapter, model, open })` is the vocabulary over it: `steps` is the newest observation\u2019s own `time`, in the run\u2019s own domain, so drawing the run never moves it, and `step(count)` is the only thing that advances it. `stop(at)` advances to exactly that count and refuses one already behind; `apply(object, input)` is an intervention kept in the run; `restart()` puts the world back where it was bound; `latest()` and `observations()` read.',
+        '',
+        '`seek(at, { change, branch })` is a fork, never a rewind: `forkRun` records a run whose `parent` names the run and the moment, the branch resumes in a world of its own from that moment\u2019s `Checkpoint` (or by replaying the run\u2019s recorded inputs), and the world it forked from keeps every moment it recorded. A branch that does not show the same index, time and state digest is refused. `supported()` says what the provider keeps (`step`, `input`, `restart`, `checkpoint`, `seek`, `replay`) before a caller asks for it.',
+      ].join('\n'),
+    },
+    {
+      id: 'control',
+      title: 'Who has the wheel',
+      body: [
+        '`SharedControl({ construction })` hands out one hold per subject. `take(subject, { holder })` is a person putting a hand on it or an agent claiming it for a sequence: a person\u2019s hold outranks an agent\u2019s and takes it over, an agent asking while a person holds is refused, and taking it again is the same hold. `end(lease, end)` is how a hold finishes, `holding(subject)` reads it, and a hold taken for a window lapses at the host\u2019s own clock count (`now`), never one of the layer\u2019s.',
+        '',
+        'An interruption outlives the gesture that made it and a disconnect: `interrupted(subject)` still answers, and an agent goes on only through `resume(subject)`. An agent\u2019s step is `step({ operation, request })` \u2014 the entry is set to `agent` here, whatever a caller wrote \u2014 and a step that paused on a person\u2019s hold, or that read an older revision, is refused by `dispatch`\u2019s `expectedRevision` rather than written over. `ask(subject)` and `select(subject)` read and hold nothing.',
+      ].join('\n'),
+    },
+    {
+      id: 'coupling',
+      title: 'Motion and measurement, coupled',
+      body: [
+        '`Coupling({ plan, world, stepper, run, science, instrument, read, analyse })` drives one cross-artifact composition at its declared boundaries. `boundaryCounts(plan, run)` is how many of the run\u2019s own counts make one boundary, refused rather than rounded when it is not a whole number; `step(model)` advances the run by them, reads each source port the sample holds, writes the reading into the instrument, submits the analysis about it, and answers the `Boundary`. It refuses a run something else advanced, because one boundary would otherwise be stepped twice.',
+        '',
+        '`CoupledStepper` is the run\u2019s own stepper (`steps`, `step`, `latest`) structurally, so a coupling cannot become a second run clock. A completed analysis reaches the instrument only when it succeeded, its boundary is not older than the one already applied, and its binding still names what the model shows; either way it is retained under its boundary (`readings()`), so a late or superseded result is kept and changes nothing.',
+      ].join('\n'),
+    },
+    {
+      id: 'adapters',
+      title: 'A running world and a drawn one are projections',
+      body: [
+        '`ExecutionAdapter` owns a simulation and nothing durable: it advances by its own counts to a `Sample`, records the inputs applied inside the run (`intervene`), `reset`s, samples, and captures a coherent `Checkpoint` \u2014 its own bytes named against a construction revision, a run moment and a digest (`AdapterCheckpoint` adds the revision the scene was read at and what its time counts). `commit(model, object)` is how a run\u2019s state becomes the model\u2019s, through `dispatch`; `dispose` stops everything it started.',
+        '',
+        '`RendererAdapter` draws the model (`mount`, `resize` keeping the scene, `present`, `drawn`, `pick`, `dispose`) and reads it through `ModelView` \u2014 a projection with no `dispatch`, no `preview`, no `undo` \u2014 so a renderer cannot set a state even by accident. `keeps(engine, capability)` and `requireCapability` are capability honesty: a method whose capability the adapter does not claim is refused, naming what it keeps, and `AdapterLimits` says what a static export cannot carry. `objectAnchor(id)` is `object:<id>` in every renderer: identity, never draw order. The engine and render libraries behind these interfaces are not part of an App build; an App brings the one it chose.',
+      ].join('\n'),
+    },
+    {
+      id: 'science',
+      title: 'Analysing artifact state',
+      body: [
+        '`Science({ compute, browser })` submits an `AnalysisRequest` about one object at the revision it was read at, in the run and moment it was read in: `bindingOf(view, { object, run, at })` answers the `ScienceBinding`, its inputs and their digest, so a result that arrives after the model moved on belongs to what it was asked about. It runs on `compute` (theorem-compute\u2019s job interface) or in the page\u2019s own Python \u2014 `submit`, `state`, `cancel`, `receipt`, `output` \u2014 and an analysis is submitted at a declared boundary, never per frame.',
+        '',
+        'An `AnalysisReceipt` keeps the binding, the environment identity the receipt itself pinned (`lock_digest`, interpreter), every output by reference, and the recipe that reproduces the value. `SCIENCE_LIMITS` (`ScienceLimits`) says what each target really keeps \u2014 durability, what a cancellation costs, what an interruption leaves \u2014 and `stillBinds(binding, view)` is the guard a late result is applied behind. `reopenAnalysis(receipt, compute)` reads a stored result and its outputs back by reference and refuses a host whose environment moved. Nothing here writes the model: a reading is applied through `Construction.dispatch`. The package reader is the host\u2019s, not this surface\u2019s.',
       ].join('\n'),
     },
     {

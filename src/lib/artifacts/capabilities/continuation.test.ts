@@ -159,6 +159,36 @@ describe('what a continuing agent is given', () => {
     expect(text).toContain('theorem.artifact-package/1')
   })
 
+  test('documents the whole public surface the entry offers', () => {
+    // What an extension may import is what the entry exports. A primitive the
+    // request does not describe is one a second agent has to guess at, so every
+    // module the entry publishes is named in the request, at the default budget,
+    // with nothing dropped.
+    const context = continuationContext(given())
+    const text = continuationText(context)
+    for (const name of [
+      'RunCoordinator',
+      'SharedControl',
+      'Coupling',
+      'boundaryCounts',
+      'ExecutionAdapter',
+      'RendererAdapter',
+      'ModelView',
+      'Checkpoint',
+      'Science',
+      'bindingOf',
+      'stillBinds',
+      'reopenAnalysis',
+      'SCIENCE_LIMITS',
+    ])
+      expect({ name, inRequest: text.includes(name) }).toEqual({
+        name,
+        inRequest: true,
+      })
+    expect(context.budget.dropped).toEqual([])
+    expect(context.budget.bytes).toBeLessThanOrEqual(CONTINUATION_BUDGET)
+  })
+
   test('names what it had to leave out, keeping what a continuation cannot do without', () => {
     const context = continuationContext(given({ limit: 8192 }))
     expect(context.docs[0]?.id).toBe('library:@theorem/sdk')
