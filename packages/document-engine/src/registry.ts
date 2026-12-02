@@ -20,6 +20,15 @@ export const DOCUMENT_SCHEMA = 'theorem-document/2'
 /** The attribute key carrying a checklist's per-line flags. */
 export const CHECKED_ATTR = 'checked'
 
+/**
+ * The Loro mark key a typed inline reference is stored under.
+ *
+ * The registry's own `InlineToolKind::Reference` spells the same string
+ * (`theorem-block-registry`); it is named here so the projection can ask the
+ * registration whether it declares that mark without a client guessing.
+ */
+export const REFERENCE_MARK = 'reference'
+
 /** The effective block registration, as the route serves it. */
 export type BlockRegistration = Theorem.DocumentBlocks
 /** One kind's descriptor: everything a client needs to mount and edit it. */
@@ -110,18 +119,46 @@ export function markKeys(registration: BlockRegistration): string[] {
  * Complete by construction -- it is the union of the registration's inline tools,
  * so a mark the registration declares is a mark this map configures.
  *
- * `referenceKey` is deliberately absent. The canonical registry declares THREE
- * valued string marks (link, mention, citation) and no `reference` key, so there
- * is no document mark a reference payload could be written under; B1's generic
- * object-valued `reference` default would write a mark the canonical read path
- * drops (STAGE-2-B2-ADAPTER.md, "Reference marks (decision D)"). Until the
- * registry declares that mark, `reference-place` is refused by Loro rather than
- * silently stored under an undeclared key.
+ * The typed-reference mark is configured here too, and only when the registration
+ * declares it: `referenceKey` is the key the registration calls a valued
+ * `reference`, and its value is stored as the target's JSON. That encoding is the
+ * canonical read path's constraint rather than a roster fact -- Theorem's marks
+ * are string-valued (`marks::MarkValue::Text` in `theorem-doc-session`), and a
+ * value that is not a scalar is read back as bare presence, so an object would
+ * keep the mark and lose the target. A registration that declares no reference
+ * mark yields no `referenceKey`, and `reference-place` is refused by Loro rather
+ * than silently stored under an undeclared key.
+ *
+ * The key is spelled once, here, because a Loro mark key IS a document contract
+ * (the same reason `CHECKED_ATTR` is spelled once): whether it exists and how it
+ * expands are read from the registration, never assumed.
  */
 export function markConfiguration(
   registration: BlockRegistration,
 ): MarkConfiguration {
-  return { styles: textStyle(registration) }
+  const reference = referenceMark(registration)
+  return {
+    styles: textStyle(registration),
+    ...(reference === undefined
+      ? {}
+      : { referenceKey: reference.key, referenceValue: 'json' as const }),
+  }
+}
+
+/**
+ * The registration's typed-reference mark, when the roster declares one.
+ *
+ * A mark is a reference only if the roster says it is a *valued* mark: a
+ * boolean mark carries no target, so declaring one under this key would be a
+ * roster that cannot hold what the key means.
+ */
+export function referenceMark(
+  registration: BlockRegistration,
+): MarkDefinition | undefined {
+  const declared = markDefinitions(registration).find(
+    (mark) => mark.key === REFERENCE_MARK,
+  )
+  return declared?.isValued === true ? declared : undefined
 }
 
 /**

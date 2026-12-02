@@ -1,23 +1,36 @@
 // SOURCING: the block registration's toolbox rows (`toolboxRows`, DE2 X2b) as
-// the list `/` opens, drawn at the app's own menu scale (the same rows the Notes
-// shelf and text menu use). Plain DOM, because it belongs to the editor's block
-// tool rather than to React: it opens where the caret is, inside Editor.js's own
-// holder, and closes on Escape, a pick or a click elsewhere.
+// the list `/` opens, and the object lookup's own rows as the list `@` opens.
+// Drawn at the app's own menu scale (the same rows the Notes shelf and text menu
+// use). Plain DOM, because it belongs to the editor's block tool rather than to
+// React: it opens where the caret is, inside Editor.js's own holder, and closes
+// on Escape, a pick or a click elsewhere.
 //
-// The rows are whatever the roster declares, in roster order: a kind registered
-// after this build shipped appears here without a code change.
+// The list is generic over what a row means: `/` carries a kind the roster
+// declares, `@` carries a reference target. Both get the same positioning,
+// filtering, keyboard handling and empty state, because they are the same menu.
 
-/** One row `/` offers: a kind the registration lists. */
-export interface SlashMenuRow {
-  readonly kind: string
+/** One row the menu offers: what it says, and what picking it means. */
+export interface FloatingMenuRow<T> {
+  readonly value: T
   readonly title: string
+  /** A second line of context (a class, a folder, a hit count). */
+  readonly detail?: string | undefined
   readonly shortcut?: string | undefined
+  /** Extra text the query narrows by, when the title alone is not the name. */
+  readonly match?: string | undefined
 }
 
-export interface SlashMenuOptions {
+/** One row `/` offers: a kind the registration lists. */
+export type SlashMenuRow = FloatingMenuRow<string>
+
+export interface FloatingMenuOptions<T> {
   readonly doc: Document
+  /** What the list is for, read by a screen reader. */
+  readonly label: string
+  /** Shown when nothing matches, instead of an empty list. */
+  readonly empty: string
   /** A row was picked, or Enter was pressed on the highlighted one. */
-  readonly onChoose: (kind: string) => void
+  readonly onChoose: (value: T) => void
   readonly onClose: () => void
 }
 
@@ -25,20 +38,24 @@ export interface SlashMenuOptions {
 const VISIBLE_ROWS = 8
 
 /**
- * The `/` menu: the roster's insertable kinds, filtered by what was typed after
- * the slash.
+ * The menu `/` and `@` open: a filtered list at the caret.
  */
-export class SlashMenu {
+export class FloatingMenu<T> {
   private readonly doc: Document
-  private readonly onChoose: (kind: string) => void
+  private readonly label: string
+  private readonly empty: string
+  private readonly onChoose: (value: T) => void
   private readonly onClose: () => void
   private element: HTMLElement | null = null
-  private rows: SlashMenuRow[] = []
-  private filtered: SlashMenuRow[] = []
+  private rows: FloatingMenuRow<T>[] = []
+  private filtered: FloatingMenuRow<T>[] = []
   private highlighted = 0
+  private notes = ''
 
-  constructor(options: SlashMenuOptions) {
+  constructor(options: FloatingMenuOptions<T>) {
     this.doc = options.doc
+    this.label = options.label
+    this.empty = options.empty
     this.onChoose = options.onChoose
     this.onClose = options.onClose
   }
@@ -47,28 +64,31 @@ export class SlashMenu {
     return this.element !== null
   }
 
-  /** The kinds the menu is currently offering. */
-  get offered(): readonly SlashMenuRow[] {
+  /** The rows the menu is currently offering. */
+  get offered(): readonly FloatingMenuRow<T>[] {
     return this.filtered
   }
 
   /**
-   * Show the menu with the roster's rows, filtered by `query`.
+   * Show the menu with `rows`, filtered by `query`.
    *
    * `anchor` is the caret's viewport point; the menu opens under it and flips
-   * above it when it would run off the bottom of the window.
+   * above it when it would run off the bottom of the window. `notes` is shown
+   * instead of rows when there is nothing to offer yet (a lookup still asking).
    */
   open(
-    rows: readonly SlashMenuRow[],
+    rows: readonly FloatingMenuRow<T>[],
     anchor: { readonly left: number; readonly top: number },
     query = '',
+    notes = '',
   ): void {
     this.rows = [...rows]
+    this.notes = notes
     if (this.element === null) {
       const element = this.doc.createElement('div')
       element.className = 'note-slash-menu'
       element.setAttribute('role', 'listbox')
-      element.setAttribute('aria-label', 'Insert a block')
+      element.setAttribute('aria-label', this.label)
       element.dataset.noteSlashMenu = ''
       // The editor must not lose the caret to the menu.
       element.addEventListener('mousedown', (event) => event.preventDefault())
@@ -89,7 +109,8 @@ export class SlashMenu {
       ? this.rows.filter(
           (row) =>
             row.title.toLowerCase().includes(needle) ||
-            row.kind.toLowerCase().includes(needle),
+            (row.match ?? '').toLowerCase().includes(needle) ||
+            (row.detail ?? '').toLowerCase().includes(needle),
         )
       : [...this.rows]
     this.highlighted = 0
@@ -109,7 +130,7 @@ export class SlashMenu {
     const row = this.filtered[this.highlighted]
     if (row === undefined) return
     this.close()
-    this.onChoose(row.kind)
+    this.onChoose(row.value)
   }
 
   /**
@@ -151,7 +172,8 @@ export class SlashMenu {
     if (this.filtered.length === 0) {
       const empty = this.doc.createElement('p')
       empty.className = 'note-slash-menu__empty'
-      empty.textContent = 'No block by that name'
+      empty.textContent =
+        this.rows.length > 0 ? this.empty : this.notes || this.empty
       element.appendChild(empty)
       return
     }
@@ -159,11 +181,17 @@ export class SlashMenu {
       const item = this.doc.createElement('div')
       item.className = 'note-slash-menu__row'
       item.setAttribute('role', 'option')
-      item.dataset.kind = row.kind
+      item.dataset.title = row.title
       item.setAttribute('aria-selected', String(index === this.highlighted))
       const title = this.doc.createElement('span')
       title.textContent = row.title
       item.appendChild(title)
+      if (row.detail !== undefined) {
+        const detail = this.doc.createElement('span')
+        detail.className = 'note-slash-menu__detail'
+        detail.textContent = row.detail
+        item.appendChild(detail)
+      }
       if (row.shortcut !== undefined) {
         const shortcut = this.doc.createElement('kbd')
         shortcut.textContent = row.shortcut

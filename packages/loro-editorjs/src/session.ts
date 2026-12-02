@@ -34,7 +34,9 @@ import type {
   Operation,
   ProjectionBatch,
   ProjectionPatch,
+  Reference,
   ReferencePlaceOp,
+  ReferenceRange,
   ReferenceRemoveOp,
   SessionMetrics,
   SessionSnapshot,
@@ -291,6 +293,28 @@ export class LoroEditorSession {
   blockMarks(id: BlockId): MarkRange[] {
     const record = this.require(id)
     return marksFromDelta(this.adapter.text(this.doc, record.tree).toDelta())
+  }
+
+  /**
+   * The typed references in one block, decoded from the configured mark.
+   *
+   * `blockMarks` reports marks as the document stores them, which for a
+   * `referenceValue: 'json'` schema is a string. This is the same spans with the
+   * payload parsed back into a {@link Reference}, so a reader never parses the
+   * schema's encoding itself. A value that does not decode (a document written
+   * by another client, or by an older build) is left out rather than reported as
+   * a reference to nowhere.
+   */
+  referencesOf(id: BlockId): ReferenceRange[] {
+    const key = this.referenceKey()
+    const out: ReferenceRange[] = []
+    for (const mark of this.blockMarks(id)) {
+      if (mark.mark !== key) continue
+      const reference = this.decodeReference(mark.value)
+      if (reference !== null)
+        out.push({ start: mark.start, end: mark.end, reference })
+    }
+    return out
   }
 
   blockAttrs(id: BlockId): Readonly<Record<string, unknown>> {
@@ -1677,9 +1701,11 @@ export class LoroEditorSession {
         { block: record.id },
       )
     }
-    text.mark({ start: span.start, end: span.end }, this.referenceKey(), {
-      ...op.reference,
-    })
+    text.mark(
+      { start: span.start, end: span.end },
+      this.referenceKey(),
+      this.encodeReference(op.reference),
+    )
     affected.add(record.id)
   }
 
@@ -1690,8 +1716,7 @@ export class LoroEditorSession {
     const spans = marksFromDelta(text.toDelta()).filter(
       (mark) =>
         mark.mark === key &&
-        isReferenceValue(mark.value) &&
-        (mark.value as { id?: unknown }).id === op.referenceId,
+        this.decodeReference(mark.value)?.id === op.referenceId,
     )
     if (spans.length === 0) {
       throw new SessionRefusal(
@@ -1748,13 +1773,46 @@ export class LoroEditorSession {
     return this.adapter.marks.referenceKey ?? 'reference'
   }
 
+  /** A reference as the schema stores a mark value, per its configuration. */
+  private encodeReference(reference: Reference): unknown {
+    return this.adapter.marks.referenceValue === 'json'
+      ? JSON.stringify(reference)
+      : { ...reference }
+  }
+
+  /**
+   * A stored mark value back as a reference, or null when it is not one.
+   *
+   * The storage form is the schema's, so this accepts both: the object a
+   * `'object'` schema stores, and the JSON text a `'json'` schema stores. A
+   * reference is an object with a `type` and an `id`, and anything else (a bare
+   * `true` from a mark some other client wrote) is not one.
+   */
+  private decodeReference(value: unknown): Reference | null {
+    const parsed = typeof value === 'string' ? parseJson(value) : value
+    return isReference(parsed) ? parsed : null
+  }
+
   private newBlockId(): BlockId {
     return this.idFactory()
   }
 }
 
-function isReferenceValue(value: unknown): value is { id?: unknown } {
-  return typeof value === 'object' && value !== null
+function isReference(value: unknown): value is Reference {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    typeof (value as { type?: unknown }).type === 'string' &&
+    typeof (value as { id?: unknown }).id === 'string'
+  )
+}
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return null
+  }
 }
 
 function peerIdLabel(doc: LoroDoc): string {

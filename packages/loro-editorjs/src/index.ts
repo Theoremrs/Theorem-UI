@@ -138,6 +138,7 @@ export type {
   ProjectionPatch,
   Reference,
   ReferencePlaceOp,
+  ReferenceRange,
   ReferenceRemoveOp,
   SessionMetrics,
   SessionSnapshot,

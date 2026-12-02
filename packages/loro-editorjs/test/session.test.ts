@@ -326,6 +326,77 @@ describe('LoroEditorSession', () => {
     expect(session.blockText('a')).toBe('see theorem')
   })
 
+  test('stores a reference as JSON when the schema keeps string marks', () => {
+    // The canonical Theorem schema is string-valued: a mark whose value is not a
+    // scalar is read back as bare presence. The adapter says how its schema
+    // stores a reference, and the caller never sees the encoding.
+    const { session } = makeSession({
+      adapter: createPlainSchemaAdapter({
+        kinds: ['paragraph'],
+        marks: {
+          styles: {
+            bold: { expand: 'after' },
+            reference: { expand: 'none' },
+          },
+          referenceKey: 'reference',
+          referenceValue: 'json',
+        },
+      }),
+    })
+    session.addBlock({
+      id: 'a',
+      parent: null,
+      kind: 'paragraph',
+      text: 'see theorem',
+    })
+    const reference = { type: 'note', id: 'n-1', title: 'Theorem' }
+    session.placeReference({
+      block: 'a',
+      range: range(offset(4, 'utf16'), offset(11, 'utf16')),
+      reference,
+    })
+    expect(session.blockMarks('a')).toEqual([
+      {
+        start: 4,
+        end: 11,
+        mark: 'reference',
+        value: JSON.stringify(reference),
+      },
+    ])
+    expect(session.referencesOf('a')).toEqual([
+      { start: 4, end: 11, reference },
+    ])
+    session.removeReference({ block: 'a', referenceId: 'n-1' })
+    expect(session.referencesOf('a')).toEqual([])
+    expect(session.blockText('a')).toBe('see theorem')
+  })
+
+  test('a reference-shaped mark value that is not a reference is not reported', () => {
+    // A peer (or an older build) wrote something else under the key: the mark is
+    // real, the target is not, and the typed view says so instead of inventing one.
+    const { session } = makeSession({
+      adapter: createPlainSchemaAdapter({
+        kinds: ['paragraph'],
+        marks: {
+          styles: { reference: { expand: 'none' } },
+          referenceKey: 'reference',
+          referenceValue: 'json',
+        },
+      }),
+    })
+    session.addBlock({ id: 'a', parent: null, kind: 'paragraph', text: 'abc' })
+    // Straight into the container, as a peer that does not use this binding's
+    // operation vocabulary would: the session refuses `mark` on the reference
+    // key (use reference-place), but the document can still hold anything.
+    const tree = session.adapter.tree(session.doc).roots()[0]
+    if (tree === undefined) throw new Error('no root')
+    session.adapter
+      .text(session.doc, tree.id)
+      .mark({ start: 0, end: 2 }, 'reference', 'not json')
+    expect(session.blockMarks('a')).toHaveLength(1)
+    expect(session.referencesOf('a')).toEqual([])
+  })
+
   test('writes structured fields only for declared fields', () => {
     const { session } = makeSession({
       adapter: createPlainSchemaAdapter({

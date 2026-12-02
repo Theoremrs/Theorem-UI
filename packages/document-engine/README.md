@@ -41,11 +41,14 @@ hand-kept: Loro binds a key to one expansion for a document's life and
 `configTextStyle` REPLACES the whole configuration, so a partial map silently
 disables the marks it forgot.
 
-`referenceKey` is deliberately absent. The registry declares three valued _string_
-marks (link, mention, citation) and no object-valued `reference` mark, so
-`reference-place` is refused by Loro rather than stored under an undeclared key.
-This is owner decision D (STAGE-4-GRAPH.md); declaring the mark is the registry's
-call, not this package's.
+`referenceKey` is the registration's own reference mark. When the roster declares
+a valued `reference` mark (it does: `InlineToolKind::Reference`, added by owner
+decision D, STAGE-4-GRAPH.md), `markConfiguration` configures that key and sets
+`referenceValue: 'json'`, because the canonical read path keeps **string** mark
+values (`marks::MarkValue::Text`): the binding serializes `{type,id,...}` to a
+JSON string for the mark value and `referencesOf` parses it back. A roster that
+declares no reference mark yields no `referenceKey`, and `reference-place` is
+refused by Loro rather than stored under an undeclared key.
 
 ## Opening and committing
 

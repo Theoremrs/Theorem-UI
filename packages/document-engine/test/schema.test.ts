@@ -11,7 +11,7 @@ import { describe, expect, test } from 'bun:test'
 import { LoroDoc } from 'loro-crdt'
 import type { ContainerID, TreeID } from 'loro-crdt'
 import { LoroEditorSession } from '@theorem/loro-editorjs'
-import { capturedRegistration, markKeys } from '../src/index.ts'
+import { REFERENCE_MARK, capturedRegistration, markKeys } from '../src/index.ts'
 import {
   TheoremSchemaAdapter,
   ATTRS_PREFIX,
@@ -282,7 +282,20 @@ describe('the document’s marks', () => {
   test('configure a document well enough that every declared mark applies', () => {
     const { doc, schema, tree } = oneParagraph('marked text')
     const session = new LoroEditorSession({ doc, adapter: schema })
-    for (const key of markKeys(registration))
+    for (const key of markKeys(registration)) {
+      if (key === REFERENCE_MARK) {
+        // A reference is set, not toggled: the schema's own operation, which is
+        // what makes its target survive the canonical read path.
+        session.placeReference({
+          block: tree,
+          range: {
+            start: { index: 0, space: 'scalar' },
+            end: { index: 3, space: 'scalar' },
+          },
+          reference: { type: 'document', id: 'doc-1' },
+        })
+        continue
+      }
       session.mark({
         block: tree,
         range: {
@@ -292,8 +305,16 @@ describe('the document’s marks', () => {
         mark: key,
         value: true,
       })
+    }
     const marks = session.blockMarks(tree).map((mark) => mark.mark)
     for (const key of markKeys(registration)) expect(marks).toContain(key)
+    expect(session.referencesOf(tree)).toEqual([
+      {
+        start: 0,
+        end: 3,
+        reference: { type: 'document', id: 'doc-1' },
+      },
+    ])
     session.dispose()
   })
 
@@ -307,10 +328,29 @@ describe('the document’s marks', () => {
           start: { index: 0, space: 'scalar' },
           end: { index: 2, space: 'scalar' },
         },
-        mark: 'reference',
+        mark: 'transclusion',
         value: { type: 'document', id: 'x' },
       }),
     ).toThrow()
+    session.dispose()
+  })
+
+  test('the reference mark is placed by its own operation, never as a flag', () => {
+    // A `mark` with `true` would say "this text is a reference" and lose which
+    // one; the schema refuses it and points at the operation that carries it.
+    const { doc, schema, tree } = oneParagraph()
+    const session = new LoroEditorSession({ doc, adapter: schema })
+    expect(() =>
+      session.mark({
+        block: tree,
+        range: {
+          start: { index: 0, space: 'scalar' },
+          end: { index: 2, space: 'scalar' },
+        },
+        mark: REFERENCE_MARK,
+        value: true,
+      }),
+    ).toThrow(/reference-place/)
     session.dispose()
   })
 

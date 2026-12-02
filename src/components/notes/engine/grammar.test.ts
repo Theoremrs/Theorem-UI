@@ -4,7 +4,15 @@
 // DOM, a session or the network, so each rule's caret placement, undo group and
 // literal-entry escape is decided (and tested) without a browser.
 import { describe, expect, test } from 'bun:test'
-import { grammarFor, markPairsFor, opensSlashMenu, slashQuery } from './grammar'
+import {
+  grammarFor,
+  markPairsFor,
+  opensReferenceMenu,
+  opensSlashMenu,
+  referencePlan,
+  referenceQuery,
+  slashQuery,
+} from './grammar'
 import type { GrammarContext, GrammarKinds } from './grammar'
 
 /** The roster's kinds, as the grammar may ask about them (fixtures/blocks-registration.json). */
@@ -34,7 +42,7 @@ const ROSTER: GrammarKinds = {
     })[kind] ?? [],
 }
 
-/** The nine marks every text-bearing kind declares. */
+/** The marks every text-bearing kind declares (ten: the registry's own list). */
 const MARKS = [
   'bold',
   'italic',
@@ -45,6 +53,7 @@ const MARKS = [
   'highlight',
   'mention',
   'citation',
+  'reference',
 ]
 
 function context(overrides: Partial<GrammarContext> = {}): GrammarContext {
@@ -294,5 +303,83 @@ describe('the grammar stays out of the way', () => {
 
   test('ordinary typing produces no plan', () => {
     expect(plan('hello', 'o')).toBeNull()
+  })
+})
+
+describe('`@`: the scoped object lookup', () => {
+  test('an at-sign at a word’s start opens the lookup', () => {
+    expect(opensReferenceMenu(context({ typed: '@' }))).toBe(true)
+    expect(
+      opensReferenceMenu(context({ text: 'see ', caret: 4, typed: '@' })),
+    ).toBe(true)
+    // A bracketed or quoted start is still the start of a word.
+    expect(
+      opensReferenceMenu(context({ text: '(', caret: 1, typed: '@' })),
+    ).toBe(true)
+  })
+
+  test('an at-sign inside a word is an address, not a lookup', () => {
+    expect(
+      opensReferenceMenu(context({ text: 'ada', caret: 3, typed: '@' })),
+    ).toBe(false)
+  })
+
+  test('an escaped at-sign stays the character a person typed', () => {
+    expect(
+      opensReferenceMenu(context({ text: '\\', caret: 1, typed: '@' })),
+    ).toBe(false)
+  })
+
+  test('a kind that declares no reference mark gets no lookup', () => {
+    expect(
+      opensReferenceMenu(
+        context({ typed: '@', kind: 'code', marks: ['bold', 'italic'] }),
+      ),
+    ).toBe(false)
+  })
+
+  test('nothing opens while an IME composition runs, or under a modifier', () => {
+    expect(opensReferenceMenu(context({ typed: '@', composing: true }))).toBe(
+      false,
+    )
+    expect(opensReferenceMenu(context({ typed: '@', modified: true }))).toBe(
+      false,
+    )
+  })
+
+  test('a selection replaces text instead of opening the lookup', () => {
+    expect(
+      opensReferenceMenu(context({ typed: '@', caret: 2, selectionEnd: 4 })),
+    ).toBe(false)
+  })
+
+  test('the query is what was typed after the at-sign', () => {
+    expect(referenceQuery('@th', 3)).toEqual({ start: 0, query: 'th' })
+    expect(referenceQuery('see @no', 7)).toEqual({ start: 4, query: 'no' })
+    expect(referenceQuery('@', 1)).toEqual({ start: 0, query: '' })
+    // A `@` that continues a word is not a query the way it was not a trigger.
+    expect(referenceQuery('ada@theorem', 11)).toBeNull()
+    expect(referenceQuery('\\@th', 4)).toBeNull()
+    // A space ends the run, so a sentence after it is prose.
+    expect(referenceQuery('@Theorem now', 12)).toBeNull()
+    expect(referenceQuery('plain', 5)).toBeNull()
+  })
+
+  test('a pick replaces the typed run and carries the target, in one plan', () => {
+    const target = { type: 'document', id: 'doc-1' }
+    expect(referencePlan('see @th', 7, { label: 'Theorem', target })).toEqual({
+      // The typed `@th` leaves the text; the title takes its place.
+      edits: [{ at: 4, remove: 3, insert: 'Theorem' }],
+      reference: { start: 4, length: 7, target },
+      caret: 11,
+    })
+  })
+
+  test('a pick with no run to replace, or no title, places nothing', () => {
+    const target = { type: 'document', id: 'doc-1' }
+    expect(
+      referencePlan('no trigger', 10, { label: 'Theorem', target }),
+    ).toBeNull()
+    expect(referencePlan('@th', 3, { label: '   ', target })).toBeNull()
   })
 })

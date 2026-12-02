@@ -25,6 +25,7 @@ import type { Note } from '@/lib/theorem/notes'
 import { cn } from '@/lib/utils'
 import { openEngineDocument } from './document'
 import type { EngineDocumentDeps } from './document'
+import { useReferenceLookup } from './reference-lookup'
 import { nativeToolsFor } from './tools'
 
 /** Where a pane's caret and scroll were, so opening the note again finds them. */
@@ -101,6 +102,8 @@ export function NoteEngineEditor({
 }) {
   const holder = useRef<HTMLDivElement>(null)
   const queryClient = useQueryClient()
+  // The objects `@` offers: the same search the Notes surface reads.
+  const references = useReferenceLookup()
   const [failure, setFailure] = useState<string>()
   const key = paneKey ?? note.documentId
 
@@ -126,7 +129,9 @@ export function NoteEngineEditor({
           session: document.session.editor,
           holder: element,
           EditorJS: EditorJS as never,
-          nativeTools: nativeToolsFor(document.session.adapter.registration),
+          nativeTools: nativeToolsFor(document.session.adapter.registration, {
+            references,
+          }),
           editorConfig: { placeholder: 'Type / for blocks' },
         })
         if (abandoned()) return
@@ -169,7 +174,7 @@ export function NoteEngineEditor({
       release?.()
     }
     // One editor per note per pane; a new note or pane mounts a new one.
-  }, [key, note.documentId, deps, queryClient])
+  }, [key, note.documentId, deps, queryClient, references])
 
   return (
     <div

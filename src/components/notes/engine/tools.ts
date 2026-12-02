@@ -40,10 +40,18 @@ import type {
   BlockField,
   BlockRegistration,
 } from '@theorem/document-engine'
-import { grammarFor, opensSlashMenu, slashQuery } from './grammar'
+import {
+  grammarFor,
+  opensSlashMenu,
+  slashQuery,
+  opensReferenceMenu,
+  referencePlan,
+  referenceQuery,
+} from './grammar'
 import type { GrammarKinds, GrammarPlan } from './grammar'
-import { SlashMenu } from './slash-menu'
-import type { SlashMenuRow } from './slash-menu'
+import { FloatingMenu } from './slash-menu'
+import type { FloatingMenuRow, SlashMenuRow } from './slash-menu'
+import type { ReferenceCandidate, ReferenceLookup } from './reference-lookup'
 
 /** What the grammar may ask the registration, built once per registration. */
 export function grammarKinds(registration: BlockRegistration): GrammarKinds {
@@ -60,9 +68,10 @@ export function grammarKinds(registration: BlockRegistration): GrammarKinds {
 /** The rows `/` offers: the roster's own insert list, in roster order. */
 export function slashRows(registration: BlockRegistration): SlashMenuRow[] {
   return toolboxRows(registration).map((row) => ({
-    kind: row.kind,
+    value: row.kind,
     title: row.title,
     shortcut: row.shortcut,
+    match: row.kind,
   }))
 }
 
@@ -113,6 +122,19 @@ function operationsFor(block: BlockId, plan: GrammarPlan): Operation[] {
       mark: plan.mark.key,
       // A boolean mark is on; a valued mark's value is placed by its own tool.
       value: true,
+    })
+  if (plan.reference !== undefined)
+    ops.push({
+      type: 'reference-place',
+      block,
+      range: {
+        start: { index: plan.reference.start, space: 'utf16' },
+        end: {
+          index: plan.reference.start + plan.reference.length,
+          space: 'utf16',
+        },
+      },
+      reference: plan.reference.target,
     })
   if (plan.kind !== undefined)
     ops.push({ type: 'block-kind', block, kind: plan.kind })
@@ -170,6 +192,7 @@ function markedRuns(
 export function createBlockTool(
   descriptor: BlockDescriptor,
   registration: BlockRegistration,
+  references?: ReferenceLookup,
 ): NativeToolRegistration['tool'] {
   const kinds = grammarKinds(registration)
   const rows = slashRows(registration)
@@ -186,7 +209,10 @@ export function createBlockTool(
     private composing = false
     /** Where the composition began: its caret, and the block's DOM length then. */
     private composition: { caret: number; length: number } | null = null
-    private menu: SlashMenu | null = null
+    private menu: FloatingMenu<string> | null = null
+    private referenceMenu: FloatingMenu<ReferenceCandidate> | null = null
+    /** Which lookup answer is current: a later keystroke discards an older read. */
+    private referenceAsk = 0
     private unsubscribeModel: (() => void) | null = null
     /**
      * Where this tool's own keystroke leaves the caret.
@@ -438,7 +464,7 @@ export function createBlockTool(
       // After the bridge's own beforeinput listener, which has already applied
       // the edit and projected it: the caret this keystroke leaves goes back.
       element.addEventListener('beforeinput', (event) => this.afterInput(event))
-      element.addEventListener('blur', () => this.menu?.close())
+      element.addEventListener('blur', () => this.closeMenus())
       // The menu follows the block's text, not a DOM event: the bridge applies a
       // typed character itself, so no `input` event is dispatched for it.
       const session = this.bound().bridge.session
@@ -447,6 +473,11 @@ export function createBlockTool(
 
     private onKeyDown(event: KeyboardEvent): void {
       if (this.menu?.handleKey(event) === true) {
+        event.preventDefault()
+        event.stopPropagation()
+        return
+      }
+      if (this.referenceMenu?.handleKey(event) === true) {
         event.preventDefault()
         event.stopPropagation()
         return
@@ -478,6 +509,13 @@ export function createBlockTool(
       }
       if (opensSlashMenu(context)) {
         this.openMenu()
+        return
+      }
+      // `@` opens the object lookup; the character itself is the browser's to
+      // insert, so the model says what the person sees (Escape leaves it as the
+      // literal at-sign they typed).
+      if (opensReferenceMenu(context)) {
+        this.openReferenceMenu()
         return
       }
       // Enter inside a list is another item, not another block.
@@ -515,17 +553,27 @@ export function createBlockTool(
     }
 
     /**
-     * The block's text changed under the menu: narrow it, or close it.
+     * The block's text changed under a menu: narrow it, or close it.
      *
      * The caret is the one this keystroke leaves, not the one the DOM still
      * reports: the model change is projected before the caret is put back.
      */
     private onTyped(): void {
-      const menu = this.menu
-      if (menu === null || !this.isBound) return
+      if (!this.isBound) return
       const text = this.bound().bridge.session.blockText(this.bound().blockId)
       const caret =
         this.keystrokeCaret ?? caretOffsets(this.element)?.start ?? text.length
+      if (this.referenceMenu?.isOpen === true) {
+        const found = referenceQuery(text, caret)
+        if (found === null) {
+          this.referenceMenu.close()
+          return
+        }
+        void this.askReferences(found.query)
+        return
+      }
+      const menu = this.menu
+      if (menu === null) return
       const found = slashQuery(text, caret)
       if (found === null) {
         menu.close()
@@ -597,12 +645,101 @@ export function createBlockTool(
     // ------------------------------------------------------------- slash menu
 
     private openMenu(): void {
-      this.menu ??= new SlashMenu({
+      this.menu ??= new FloatingMenu<string>({
         doc: this.element.ownerDocument,
+        label: 'Insert a block',
+        empty: 'No block by that name',
         onChoose: (kind) => this.convert(kind),
         onClose: () => undefined,
       })
       this.menu.open(rows, this.caretRect())
+    }
+
+    // ------------------------------------------------------- object lookup
+
+    /**
+     * Open the `@` lookup, and ask for the first page of it.
+     *
+     * Nothing to ask (a host with no lookup) means nothing opens: the `@` stays
+     * the character the person typed rather than becoming a menu that cannot
+     * answer.
+     */
+    private openReferenceMenu(): void {
+      if (references === undefined) return
+      this.referenceMenu ??= new FloatingMenu<ReferenceCandidate>({
+        doc: this.element.ownerDocument,
+        label: 'Reference an object',
+        empty: 'No object by that name',
+        onChoose: (candidate) => this.placeReference(candidate),
+        onClose: () => {
+          this.referenceAsk += 1
+        },
+      })
+      this.referenceMenu.open([], this.caretRect(), '', 'Looking…')
+      void this.askReferences('')
+    }
+
+    /**
+     * Ask the host for what the typed query names, and show the answer.
+     *
+     * The `@` is typed by the browser and reaches the model after this keystroke,
+     * so the query is read from the model when the answer is drawn; a later
+     * keystroke's answer is the one that stays (the token, not the order the
+     * reads finish in).
+     */
+    private async askReferences(query: string): Promise<void> {
+      if (references === undefined || this.referenceMenu?.isOpen !== true)
+        return
+      this.referenceAsk += 1
+      const ask = this.referenceAsk
+      let found: readonly ReferenceCandidate[] = []
+      try {
+        found = await references.search(query)
+      } catch {
+        found = []
+      }
+      // A closed menu bumped the token, so the token is the only check needed:
+      // an answer that arrives after the menu closed (or after a later
+      // keystroke) is discarded rather than drawn.
+      if (ask !== this.referenceAsk) return
+      if (!this.isBound) return
+      const menu: FloatingMenuRow<ReferenceCandidate>[] = found.map(
+        (candidate) => ({
+          value: candidate,
+          title: candidate.label,
+          ...(candidate.detail === undefined
+            ? {}
+            : { detail: candidate.detail }),
+        }),
+      )
+      this.referenceMenu.open(menu, this.caretRect(), query)
+    }
+
+    /**
+     * Replace the typed `@query` with the chosen object, in one transaction.
+     *
+     * The plan is the grammar's, so the reference is placed by the same
+     * `reference-place` operation the binding uses for any typed reference: one
+     * commit, one undo step, and a target the canonical read path keeps.
+     */
+    private placeReference(candidate: ReferenceCandidate): void {
+      if (!this.isBound) return
+      const { bridge, blockId } = this.bound()
+      const session = bridge.session
+      const text = session.blockText(blockId)
+      const caret =
+        this.keystrokeCaret ?? caretOffsets(this.element)?.start ?? text.length
+      const plan = referencePlan(text, caret, {
+        label: candidate.label,
+        target: candidate.target,
+      })
+      if (plan === null) return
+      this.applyPlan(plan)
+    }
+
+    private closeMenus(): void {
+      this.menu?.close()
+      this.referenceMenu?.close()
     }
 
     private caretRect(): { left: number; top: number } {
@@ -650,6 +787,8 @@ export function createBlockTool(
     override destroy(): void {
       this.menu?.close()
       this.menu = null
+      this.referenceMenu?.close()
+      this.referenceMenu = null
       this.unsubscribeModel?.()
       this.unsubscribeModel = null
       super.destroy()
@@ -662,12 +801,16 @@ export function createBlockTool(
  *
  * One class per kind, created once per registration, so two editors over the
  * same roster share them (Editor.js copies tool configuration, not classes).
+ *
+ * `options.references` is what `@` looks objects up in; a host that passes none
+ * offers the block menus and no object lookup.
  */
 export function nativeToolsFor(
   registration: BlockRegistration,
+  options: { readonly references?: ReferenceLookup } = {},
 ): NativeToolRegistration[] {
   return registration.blocks.map((descriptor) => ({
     kind: descriptor.kind,
-    tool: createBlockTool(descriptor, registration),
+    tool: createBlockTool(descriptor, registration, options.references),
   }))
 }

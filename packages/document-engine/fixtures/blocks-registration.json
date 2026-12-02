@@ -80,6 +80,13 @@
           "shortcut": null,
           "isValued": true,
           "expand": "none"
+        },
+        {
+          "markKey": "reference",
+          "title": "Reference",
+          "shortcut": null,
+          "isValued": true,
+          "expand": "none"
         }
       ],
       "tunes": [],
@@ -207,6 +214,13 @@
         {
           "markKey": "citation",
           "title": "Citation",
+          "shortcut": null,
+          "isValued": true,
+          "expand": "none"
+        },
+        {
+          "markKey": "reference",
+          "title": "Reference",
           "shortcut": null,
           "isValued": true,
           "expand": "none"
@@ -381,6 +395,13 @@
           "shortcut": null,
           "isValued": true,
           "expand": "none"
+        },
+        {
+          "markKey": "reference",
+          "title": "Reference",
+          "shortcut": null,
+          "isValued": true,
+          "expand": "none"
         }
       ],
       "tunes": [
@@ -536,6 +557,13 @@
           "shortcut": null,
           "isValued": true,
           "expand": "none"
+        },
+        {
+          "markKey": "reference",
+          "title": "Reference",
+          "shortcut": null,
+          "isValued": true,
+          "expand": "none"
         }
       ],
       "tunes": [],
@@ -663,6 +691,13 @@
         {
           "markKey": "citation",
           "title": "Citation",
+          "shortcut": null,
+          "isValued": true,
+          "expand": "none"
+        },
+        {
+          "markKey": "reference",
+          "title": "Reference",
           "shortcut": null,
           "isValued": true,
           "expand": "none"

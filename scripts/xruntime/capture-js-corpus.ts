@@ -168,6 +168,7 @@ function joinBlock(doc: LoroDoc, id: TreeID, sibling: TreeID): void {
     'highlight',
     'mention',
     'citation',
+    'reference',
   ])
     source.unmark({ start: offset, end: offset + suffix.length }, key)
   let cursor = 0

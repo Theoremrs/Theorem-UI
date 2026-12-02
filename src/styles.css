@@ -2578,6 +2578,14 @@
   text-decoration: underline;
   text-underline-offset: 2px;
 }
+/* A typed reference (`@`) reads as a mention rather than a page link: same
+   ink, a tinted span, so it is visibly an object the note points at. */
+.theorem-note.note-engine [data-mark~='reference'] {
+  border-radius: 3px;
+  background: var(--surface-frame);
+  padding: 0.05em 0.25em;
+  color: var(--ink);
+}
 /* A kind this build does not declare: shown, and plainly not edited. */
 .theorem-note.note-engine [data-kind]:not([contenteditable='true']) {
   color: var(--ink-muted);
@@ -2591,7 +2599,7 @@
   content: 'Type / for blocks';
   pointer-events: none;
 }
-/* The `/` menu: the app's own menu rows, at the app's scale. */
+/* The `/` and `@` menus: the app's own menu rows, at the app's scale. */
 .note-slash-menu {
   position: fixed;
   z-index: 50;
@@ -2631,6 +2639,13 @@
   color: var(--ink-faint);
   font-family: var(--font-sans);
   font-size: 11px;
+}
+/* What a row is, beside what it says: `Note`, `Person`. */
+.note-slash-menu__row > .note-slash-menu__detail {
+  flex: 0 0 auto;
+  color: var(--ink-faint);
+  font-size: 11px;
+  font-weight: 400;
 }
 .note-slash-menu__empty {
   padding: 8px;

@@ -28,6 +28,7 @@ export type { EditorJsBlock } from './editorjs.ts'
 export {
   CHECKED_ATTR,
   DOCUMENT_SCHEMA,
+  REFERENCE_MARK,
   attributeKeys,
   blockKinds,
   descriptorFor,
@@ -35,6 +36,7 @@ export {
   markConfiguration,
   markDefinitions,
   markKeys,
+  referenceMark,
   shortcutTargets,
   textStyle,
   toolboxRows,

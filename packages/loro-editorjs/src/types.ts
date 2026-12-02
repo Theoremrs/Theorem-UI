@@ -54,6 +54,13 @@ export interface TextDelta {
   readonly inserted: string
 }
 
+/** One typed reference over a span: the target, and where it is applied. */
+export interface ReferenceRange {
+  readonly start: number
+  readonly end: number
+  readonly reference: Reference
+}
+
 /** A mark range in UTF-16 units. */
 export interface MarkRange {
   readonly start: number
@@ -174,6 +181,19 @@ export interface MarkConfiguration {
   >
   /** Attr key used for typed inline references (default `reference`). */
   readonly referenceKey?: string
+  /**
+   * How a reference's payload is stored in that mark's value.
+   *
+   * `'object'` (the default) stores the reference itself, which is the whole
+   * payload in one Loro mark value. `'json'` stores it serialized as a JSON
+   * string, for a schema whose mark values are scalars: the canonical Theorem
+   * read path keeps string-valued marks and reads any other value as bare
+   * presence, so an object there would keep the mark and lose the target.
+   *
+   * The encoding is the schema's, not the caller's: a caller always hands over
+   * a {@link Reference}, and reads one back through {@link referencesOf}.
+   */
+  readonly referenceValue?: 'object' | 'json'
 }
 
 /** Text edit operations. Offsets always carry their coordinate space. */

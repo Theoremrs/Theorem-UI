@@ -21,7 +21,10 @@ B2 does not re-discover or hand-roll them.
   with a partial map REPLACES it (drift disables canonical marks). B2's
   `marks.styles` must be the registry's nine keys + registry expand values,
   GENERATED from the X2 effective registration. `text-style.ts` is the temporary
-  mirror to delete (scripts/tests only). `referenceKey` omitted until decision D.
+  mirror to delete (scripts/tests only). `referenceKey` is the registration's own
+  valued `reference` mark (decision D, landed): the key is configured with
+  `referenceValue: 'json'` because the canonical read path keeps string mark
+  values.
 - **`^id`/`span:` are a Markdown TEXT namespace, disjoint from TreeID** (TreeID
   contains `@`, the anchor charset excludes it). B2 preserves `^id` as ordinary
   text, never strips/rewrites it, never derives identity from it. Nothing to
@@ -40,7 +43,7 @@ B2 does not re-discover or hand-roll them.
 | `kindOf` | `attrs.get('kind')` else `'paragraph'`; legacy `type` only if owner wants W3 parity | blocks.rs:31,150-152 |
 | `setKind` | `attrs.set('kind', kind)` | blocks.rs:196 |
 | `attrsSnapshot` | mirror `blocks::attr_value` (registry fields only, typed; exclude `kind`); `checked`/`theorem.trash` per decisions | blocks.rs:422-447 |
-| `marks` | nine registry keys + expand, GENERATED; `referenceKey` omitted until D | tools.rs:108-187; marks.rs:87-120 |
+| `marks` | the registry's ten keys + expand, GENERATED; `referenceKey` + `referenceValue: 'json'` from the declared valued `reference` mark (decision D) | tools.rs:108-195; marks.rs:87-130 |
 | `resolveContainer` | `cid:root-text:{TreeID}:Text`→{tree,'text'}; `cid:root-attrs:{TreeID}:Map`→{tree,'attrs'}; else null (probed cids) | schema-adapter.ts:110-119 |
 | `trashRoot(doc)` | resolve-or-create the `theorem.trash` root, return its TreeID; memoize+revalidate (B4 shape, no O(roots) re-scan) | lib.rs:251-303 |
 | `isHidden(doc,tree)` | NEW hook (B1-extension): true for `theorem.trash`-marked nodes; session excludes them + descendants from the visible index | see below |
@@ -79,9 +82,15 @@ B2 implements `isHidden` via the `theorem.trash` marker.
 
 ## Open dependencies / follow-ups
 
-- **Reference marks (decision D, awaits owner):** canonical has THREE valued
-  string marks (link/mention/citation); B1 has ONE object-valued `reference` key.
-  Blocks B3's `@` grammar. Canonical registry declaration needed, not a TS choice.
+- **Reference marks (decision D, LANDED):** the registry declares a valued
+  `reference` mark (`InlineToolKind::Reference`, prose kinds, `expand: none`)
+  whose value is the target serialized as a JSON string, so it reuses the
+  existing string-valued `MarkValue::Text` machinery — no `MarkValue` variant and
+  no canonical-schema change. `@` uses this key rather than `mention`, because a
+  mention's payload is an opaque record handle (`entity:known`) in the existing
+  corpora and in the Rust readback test; two payload contracts in one key would
+  make each reader wrong about the other. B2's `referenceKey` is generated from
+  the projection, and B3's `@` grammar places one.
 - **Park-vs-delete (Rust test needed, do NOT decide from the JS probe):** the
   scout's JS probe showed undo-of-delete restores the SAME TreeID with content,
   contradicting the lib.rs:229-236 comment ("fresh node, comes back empty"). Needs

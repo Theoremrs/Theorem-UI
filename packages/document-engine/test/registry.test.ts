@@ -11,6 +11,7 @@ import { LoroDoc } from 'loro-crdt'
 import {
   CHECKED_ATTR,
   DOCUMENT_SCHEMA,
+  REFERENCE_MARK,
   attributeKeys,
   blockKinds,
   capturedRegistration,
@@ -19,6 +20,7 @@ import {
   markConfiguration,
   markDefinitions,
   markKeys,
+  referenceMark,
   shortcutTargets,
   textStyle,
   toolboxRows,
@@ -141,12 +143,40 @@ describe('the document’s marks', () => {
     expect(() => text.mark({ start: 0, end: 2 }, 'italic', true)).toThrow()
   })
 
-  test('declares no reference key: decision D has not declared a reference mark', () => {
-    // The canonical registry declares link, mention and citation -- three valued
-    // STRING marks -- and no object-valued `reference` mark, so there is nothing
-    // for a reference payload to be written under. Omitted, not invented.
-    expect('referenceKey' in markConfiguration(registration)).toBe(false)
-    expect(markKeys(registration)).not.toContain('reference')
+  test('declares the reference key from the registration’s own valued mark', () => {
+    // Owner decision D (STAGE-4-GRAPH.md): the canonical registry declares a
+    // valued `reference` mark, so a typed `@` reference has a document mark the
+    // canonical read path keeps. It is read from the registration, not assumed.
+    const reference = referenceMark(registration)
+    expect(reference?.key).toBe(REFERENCE_MARK)
+    expect(reference?.isValued).toBe(true)
+    expect(markKeys(registration)).toContain(REFERENCE_MARK)
+    const configuration = markConfiguration(registration)
+    expect(configuration.referenceKey).toBe(REFERENCE_MARK)
+    // The canonical read path keeps STRING mark values, so the target travels
+    // as JSON rather than as an object it would degrade to bare presence.
+    expect(configuration.referenceValue).toBe('json')
+    // And the key is configured like every other, so Loro accepts it.
+    expect(configuration.styles[REFERENCE_MARK]).toEqual({ expand: 'none' })
+  })
+
+  test('a roster that declares no reference mark gets no reference key', () => {
+    // A boolean mark cannot carry a target, so a roster that declared the key
+    // that way is not declaring a reference; the binding then refuses the place
+    // (Loro throws on an unconfigured key) instead of inventing the mark.
+    const boolean = registrationOf([
+      descriptor('paragraph', {
+        inlineTools: [tool('bold', 'after'), tool('reference', 'none')],
+      }),
+    ])
+    expect(referenceMark(boolean)).toBeUndefined()
+    expect('referenceKey' in markConfiguration(boolean)).toBe(false)
+
+    const absent = registrationOf([
+      descriptor('paragraph', { inlineTools: [tool('bold', 'after')] }),
+    ])
+    expect(referenceMark(absent)).toBeUndefined()
+    expect('referenceKey' in markConfiguration(absent)).toBe(false)
   })
 
   test('carries the registry’s titles, shortcuts and valued-ness for the tools', () => {

@@ -3,7 +3,9 @@
 `blocks-registration.json` is a capture of the block registry's own output, not a
 hand-written roster. It is `theorem-block-registry`'s `BlockRegistry::registration()`
 inside the envelope the native route serves it in (`schema`, `origin`), taken from
-**Theorem @ `f2fc6e5c7c`** (X2b, the commit that added the route).
+**Theorem @ `f2fc6e5c7c`** (X2b, the commit that added the route) and refreshed
+for the reference-mark declaration (decision D, `STAGE-4-GRAPH.md`): every prose
+kind now declares `reference` as a valued mark with `expand: none`.
 
 Regenerate it after the roster changes:
 
@@ -38,3 +40,6 @@ Theorem appears here only when someone regenerates it. That is why the derivatio
 lives in `src/registry.ts` (one function, no data) and this file holds the data --
 regenerating is one command, and a mark the capture does not declare is refused
 loudly (Loro throws on an unconfigured key) rather than silently dropped.
+
+The last refresh (the reference mark) belongs to **Theorem @ `36fe29d1a1`**
+(decision D, the commit that declared `InlineToolKind::Reference`).

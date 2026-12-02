@@ -15,11 +15,14 @@
 // and field it would write, so a roster that drops `divider` (or `heading`'s
 // `level`) simply stops offering that transform.
 //
-// `@` -- the scoped object lookup -- is NOT here, and its absence is a decision
-// rather than an omission. The canonical registry declares no object-valued
-// reference mark (owner decision D, STAGE-4-GRAPH.md), so a typed `@` has no
-// mark the canonical read path would keep; a client-invented one would be
-// written and then dropped. The lookup lands when the registry declares it.
+// `@` -- the scoped object lookup -- is here as of owner decision D
+// (STAGE-4-GRAPH.md): the registry declares a valued `reference` mark, so a typed
+// `@` has a mark the canonical read path keeps. The trigger opens a lookup; what
+// a person picks becomes one transaction (delete the typed run, insert the
+// target's title, carry the target on the mark), which is one undo step like
+// every other rule in this file. The lookup itself is the host's: this module
+// decides when `@` means "look something up", never what is looked up.
+import type { Reference } from '@theorem/loro-editorjs'
 
 /** One text replacement inside the block, in the coordinates of the typed text. */
 export interface TextEdit {
@@ -29,6 +32,18 @@ export interface TextEdit {
   readonly remove: number
   readonly insert: string
 }
+
+/** The character that opens the object lookup. */
+export const REFERENCE_TRIGGER = '@'
+
+/**
+ * The mark a placed reference is carried by.
+ *
+ * The registry spells the same string (`InlineToolKind::Reference`,
+ * `theorem-block-registry`); this is the grammar's own copy of one key, not a
+ * roster: whether the block may carry it is read from `context.marks`.
+ */
+export const REFERENCE_MARK = 'reference'
 
 /** Everything one keystroke should do, as one transaction. */
 export interface GrammarPlan {
@@ -42,6 +57,18 @@ export interface GrammarPlan {
     readonly key: string
     readonly start: number
     readonly length: number
+  }
+  /**
+   * A typed reference to place over the resulting text, after the edits.
+   *
+   * Separate from {@link GrammarPlan.mark} because a reference carries its
+   * target: it is placed by `reference-place`, not by a boolean `mark`, and the
+   * value is what makes it survive the canonical read path.
+   */
+  readonly reference?: {
+    readonly start: number
+    readonly length: number
+    readonly target: Reference
   }
   /** A block to add directly after this one (a divider's following line). */
   readonly after?: { readonly kind: string; readonly text: string }
@@ -293,4 +320,97 @@ export function slashQuery(
   const query = before.slice(start + 1)
   if (/\s/.test(query)) return null
   return { start, query }
+}
+
+/**
+ * Whether a typed `@` opens the object lookup.
+ *
+ * The Notes surface's own trigger rule (the Markdown editor's
+ * `NOTE_TRIGGERS`): `@` starts a lookup at the start of a word. `hello@example.com`
+ * is an address, so the character before the trigger decides; `\@` is a literal
+ * at-sign.
+ */
+export function opensReferenceMenu(context: GrammarContext): boolean {
+  if (context.composing === true) return false
+  if (context.modified === true) return false
+  if (context.typed !== REFERENCE_TRIGGER) return false
+  if (
+    context.selectionEnd !== undefined &&
+    context.selectionEnd !== context.caret
+  )
+    return false
+  // A kind that declares no reference mark cannot carry one (code, a divider).
+  if (!context.marks.includes(REFERENCE_MARK)) return false
+  return opensWord(context.text, context.caret)
+}
+
+/**
+ * Whether `index` in `text` is where a trigger starts a word.
+ *
+ * The line's start, or after anything that is not a letter or a digit: a space,
+ * an opening bracket, a dash. A letter or digit before it is the middle of a
+ * word -- an address, an identifier -- and a backslash escapes it.
+ */
+function opensWord(text: string, index: number): boolean {
+  const before = index > 0 ? text[index - 1] : undefined
+  if (before === undefined) return true
+  if (before === '\\') return false
+  return !/[\p{L}\p{N}]/u.test(before)
+}
+
+/**
+ * The lookup's query: the text typed after the `@` the caret sits in.
+ *
+ * Read from the block's own text. A space ends the query, and so does a `@`
+ * that continues a word -- the same rule that decided it was a trigger.
+ */
+export function referenceQuery(
+  text: string,
+  caret: number,
+): { readonly start: number; readonly query: string } | null {
+  const before = text.slice(0, Math.max(0, Math.min(caret, text.length)))
+  const start = before.lastIndexOf(REFERENCE_TRIGGER)
+  if (start < 0) return null
+  if (!opensWord(before, start)) return null
+  const query = before.slice(start + 1)
+  if (/\s/.test(query)) return null
+  return { start, query }
+}
+
+/** What a person picked from the lookup: the text to write, and what it means. */
+export interface ReferenceChoice {
+  /** The text the reference covers (an object's title). */
+  readonly label: string
+  /** The node the reference names. */
+  readonly target: Reference
+}
+
+/**
+ * The plan for picking an object from the `@` lookup.
+ *
+ * One transaction, like every rule here: the typed `@query` run leaves the text,
+ * the chosen object's title takes its place, and the target rides the mark over
+ * that title. The caller applies the plan as one session transaction, so the
+ * edit and the reference are one commit and one undo step -- a reference that
+ * could be undone without its text (or the other way round) would leave a
+ * mark over prose that no longer says what it names.
+ */
+export function referencePlan(
+  text: string,
+  caret: number,
+  choice: ReferenceChoice,
+): GrammarPlan | null {
+  const found = referenceQuery(text, caret)
+  if (found === null) return null
+  const label = choice.label.trim()
+  if (label.length === 0) return null
+  return {
+    edits: [{ at: found.start, remove: caret - found.start, insert: label }],
+    reference: {
+      start: found.start,
+      length: label.length,
+      target: choice.target,
+    },
+    caret: found.start + label.length,
+  }
 }

@@ -23,6 +23,7 @@ import {
 } from '@theorem/loro-editorjs'
 import type { EditorBridge } from '@theorem/loro-editorjs'
 import registrationJson from '../../../../packages/document-engine/fixtures/blocks-registration.json'
+import type { ReferenceCandidate, ReferenceLookup } from './reference-lookup'
 import { nativeToolsFor, slashRows } from './tools'
 
 const REGISTRATION = registrationJson as unknown as BlockRegistration
@@ -39,6 +40,7 @@ const mounted: Harness[] = []
 
 async function mount(
   seed: (session: LoroEditorSession) => void = () => undefined,
+  options: { readonly references?: ReferenceLookup } = {},
 ): Promise<Harness> {
   const doc = new LoroDoc()
   doc.setPeerId('7')
@@ -56,7 +58,7 @@ async function mount(
     session,
     holder,
     EditorJS: EditorJS as never,
-    nativeTools: nativeToolsFor(REGISTRATION),
+    nativeTools: nativeToolsFor(REGISTRATION, options),
   })
   const harness: Harness = {
     doc,
@@ -205,7 +207,7 @@ describe('the roster decides the tooling', () => {
   })
 
   test('the `/` menu offers the roster’s insert list, in roster order', () => {
-    expect(slashRows(REGISTRATION).map((row) => row.kind)).toEqual(
+    expect(slashRows(REGISTRATION).map((row) => row.value)).toEqual(
       REGISTRATION.toolbox.map((row) => row.kind),
     )
   })
@@ -231,7 +233,7 @@ describe('the roster decides the tooling', () => {
     expect(
       nativeToolsFor(extension).some((tool) => tool.kind === 'callout'),
     ).toBe(true)
-    expect(slashRows(extension).some((row) => row.kind === 'callout')).toBe(
+    expect(slashRows(extension).some((row) => row.value === 'callout')).toBe(
       true,
     )
 
@@ -462,5 +464,161 @@ describe('the canonical document, read back independently', () => {
     expect(element.textContent).toBe('kept')
     expect(element.contentEditable).toBe('false')
     expect(outline(harness)[0]?.attrs.kind).toBe('callout')
+  })
+})
+
+describe('`@`, the object lookup', () => {
+  /** Two objects, filtered the way a lookup filters: the host asks, it answers. */
+  const objects: ReferenceCandidate[] = [
+    {
+      label: 'Theorem roadmap',
+      detail: 'Note',
+      target: { type: 'document', id: 'doc-1' },
+    },
+    {
+      label: 'Ada Lovelace',
+      detail: 'Person',
+      target: { type: 'record', id: 'rec-9', class: 'person' },
+    },
+  ]
+  const lookup: ReferenceLookup = {
+    search: async (query) =>
+      objects.filter((object) =>
+        object.label.toLowerCase().includes(query.trim().toLowerCase()),
+      ),
+  }
+
+  /** Let the lookup's own promise settle before the menu is read. */
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+  test('a typed `@` opens the lookup and a pick places one reference', async () => {
+    const harness = await mount(oneParagraph, { references: lookup })
+    const block = blockAt(harness, 0)
+    const element = editableOf(harness, block)
+    caretAt(element, 0)
+    // The at-sign is the person's character: the tool opens the menu and lets
+    // the browser insert it.
+    expect(press(element, '@')).toBe(false)
+    type(element, '@')
+    await settle()
+    const menu = document.querySelector('[data-note-slash-menu]')
+    expect(menu).not.toBeNull()
+    expect(menu?.querySelectorAll('[role="option"]').length).toBe(2)
+
+    typeAll(element, 'theo')
+    await settle()
+    expect(menu?.querySelectorAll('[role="option"]').length).toBe(1)
+    expect(harness.session.blockText(block)).toBe('@theo')
+
+    press(element, 'Enter')
+    expect(document.querySelector('[data-note-slash-menu]')).toBeNull()
+    expect(harness.session.blockText(block)).toBe('Theorem roadmap')
+    expect(harness.session.referencesOf(block)).toEqual([
+      {
+        start: 0,
+        end: 15,
+        reference: { type: 'document', id: 'doc-1' },
+      },
+    ])
+    // What the document stores is a STRING, which is what the canonical Rust
+    // read path keeps: an object there would be read back as bare presence.
+    expect(harness.session.blockMarks(block)).toEqual([
+      {
+        start: 0,
+        end: 15,
+        mark: 'reference',
+        value: JSON.stringify({ type: 'document', id: 'doc-1' }),
+      },
+    ])
+    // And the canonical outline -- the readback the other runtime compares
+    // against -- carries the target on the run it covers.
+    expect(outline(harness)[0]?.delta).toEqual([
+      {
+        insert: 'Theorem roadmap',
+        attributes: {
+          reference: JSON.stringify({ type: 'document', id: 'doc-1' }),
+        },
+      },
+    ])
+    // One gesture, one undo: the text and the reference come back together.
+    expect(harness.session.undo()).toBe(true)
+    expect(harness.session.blockText(block)).toBe('@theo')
+    expect(harness.session.referencesOf(block)).toEqual([])
+    // A redo places the same reference again.
+    expect(harness.session.redo()).toBe(true)
+    expect(harness.session.referencesOf(block)).toEqual([
+      {
+        start: 0,
+        end: 15,
+        reference: { type: 'document', id: 'doc-1' },
+      },
+    ])
+  })
+
+  test('an escaped at-sign stays the characters a person typed', async () => {
+    const harness = await mount(oneParagraph, { references: lookup })
+    const block = blockAt(harness, 0)
+    const element = editableOf(harness, block)
+    typeAll(element, '\\')
+    caretAt(element, 1)
+    expect(press(element, '@')).toBe(false)
+    type(element, '@')
+    await settle()
+    expect(document.querySelector('[data-note-slash-menu]')).toBeNull()
+    expect(harness.session.blockText(block)).toBe('\\@')
+    expect(harness.session.referencesOf(block)).toEqual([])
+  })
+
+  test('an at-sign inside a word is an address, not a lookup', async () => {
+    const harness = await mount(oneParagraph, { references: lookup })
+    const block = blockAt(harness, 0)
+    const element = editableOf(harness, block)
+    typeAll(element, 'ada')
+    caretAt(element, 3)
+    expect(press(element, '@')).toBe(false)
+    type(element, '@')
+    await settle()
+    expect(document.querySelector('[data-note-slash-menu]')).toBeNull()
+    expect(harness.session.blockText(block)).toBe('ada@')
+    expect(harness.session.referencesOf(block)).toEqual([])
+  })
+
+  test('a code block is literal: no lookup inside it', async () => {
+    const harness = await mount((session) => {
+      session.addBlock({ id: 'a', parent: null, kind: 'code', text: '' })
+    })
+    const block = blockAt(harness, 0)
+    const element = editableOf(harness, block)
+    caretAt(element, 0)
+    expect(press(element, '@')).toBe(false)
+    type(element, '@')
+    await settle()
+    expect(document.querySelector('[data-note-slash-menu]')).toBeNull()
+    expect(harness.session.blockText(block)).toBe('@')
+    expect(harness.session.referencesOf(block)).toEqual([])
+  })
+
+  test('an IME composition opens nothing', async () => {
+    const harness = await mount(oneParagraph, { references: lookup })
+    const element = editableOf(harness, blockAt(harness, 0))
+    caretAt(element, 0)
+    element.dispatchEvent(
+      new CompositionEvent('compositionstart', { bubbles: true }),
+    )
+    expect(press(element, '@')).toBe(false)
+    await settle()
+    expect(document.querySelector('[data-note-slash-menu]')).toBeNull()
+  })
+
+  test('a host with no lookup leaves the at-sign as typed text', async () => {
+    const harness = await mount(oneParagraph)
+    const block = blockAt(harness, 0)
+    const element = editableOf(harness, block)
+    caretAt(element, 0)
+    press(element, '@')
+    type(element, '@')
+    await settle()
+    expect(document.querySelector('[data-note-slash-menu]')).toBeNull()
+    expect(harness.session.blockText(block)).toBe('@')
   })
 })
