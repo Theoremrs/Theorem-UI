@@ -1,0 +1,29 @@
+{
+  "at": "2026-12-02T01:24:12.913Z",
+  "stack": {
+    "ui": "http://localhost:3133",
+    "ports": {
+      "E2E_UI_PORT": "3133",
+      "E2E_API_PORT": "8422",
+      "E2E_IDENTITY_PORT": "8423",
+      "E2E_STANDIN_PORT": "8424",
+      "E2E_NEON_PORT": "8425",
+      "E2E_SCRIPTED_PORT": "8426",
+      "E2E_IDE_HOST_PORT": "8427"
+    },
+    "data": "/Users/travisgilbert/.theorem/e2e-release-run4"
+  },
+  "runtimeId": "runtime-1",
+  "receipts": {
+    "surface": "runtime runtime-1, workspace 1153×894",
+    "interaction": "a press inside the scene started and stopped its run",
+    "reopen": "runtime runtime-1 kept boot 8j4fpek0h6f",
+    "revise": "the agent set a control the person also reaches",
+    "themes": "wide and narrow, dark and light, one runtime throughout",
+    "a durable save acknowledged by the backend": "unavailable: the running server has no /api/apps/v1/artifacts routes (404): it was built before 2026-11-23 (theorem_apps_artifacts_api.rs). Rebuild rustyred-thg-server from this fork to prove it.",
+    "after the kill": "unavailable: no moment was acknowledged by this backend, so there is nothing to read back; the thread itself did reopen",
+    "compute discovery": "unavailable: the backend answered /api/compute/v1/calls discover with 404",
+    "a real provider executing the turn": "unavailable: this stack serves scripts/e2e/scripted-model.mjs; a real provider is the user’s to test (see docs/plans/immersive-artifact-framework/REAL-SHELL-STACK.md)",
+    "export and reimport as a package": "unavailable: no shell flow reads or writes theorem.artifact-package/1 yet: export is the artifact’s Download control, and the package round trip is proven by scripts/e2e/immersive-continuation.mjs and the offline runner"
+  }
+}

@@ -1,5 +1,5 @@
 {
-  "ranAt": "2026-12-02T16:57:22.825Z",
+  "ranAt": "2026-12-02T17:04:10.762Z",
   "server": "default build",
   "route": "/api/compute/v1/calls",
   "auth": "deployment token (RUSTY_RED_API_TOKENS), no sign-in",
@@ -13,11 +13,15 @@
       "matplotlib": "3.11.2"
     }
   },
-  "job": "cj_48507e1410e0424e9eb4486a4d76fccf",
+  "job": "cj_a105cc58fc9d482bab21956cca53eece",
   "computeCalls": [
     {
       "status": 200,
       "action": "submit"
+    },
+    {
+      "status": 200,
+      "action": "status"
     },
     {
       "status": 200,
@@ -81,7 +85,7 @@
   },
   "afterStep": {
     "shown": "false",
-    "why": "cj_48507e1410e0424e9eb4486a4d76fccf was computed about descent/point at revision 0; the model is at revision 1 now, so its numbers are about what the model was."
+    "why": "cj_a105cc58fc9d482bab21956cca53eece was computed about descent/point at revision 0; the model is at revision 1 now, so its numbers are about what the model was."
   },
   "screenshots": [
     "docs/plans/evidence/immersive-1.0/python-artifact.png",
@@ -155,7 +159,7 @@
     {
       "name": "the page submitted, polled and read the job on the real compute route",
       "ok": true,
-      "detail": "submit:200 status:200 status:200 status:200 status:200 status:200 status:200 result:200 receipt:200"
+      "detail": "submit:200 status:200 status:200 status:200 status:200 status:200 status:200 status:200 result:200 receipt:200"
     },
     {
       "name": "the lock the page shows is the interface discovery reported",
@@ -185,7 +189,7 @@
     {
       "name": "stepping the model withholds the result instead of drawing numbers about what it was",
       "ok": true,
-      "detail": "cj_48507e1410e0424e9eb4486a4d76fccf was computed about descent/point at revision 0; the model is at revision 1 now, so its numbers are about what the model was."
+      "detail": "cj_a105cc58fc9d482bab21956cca53eece was computed about descent/point at revision 0; the model is at revision 1 now, so its numbers are about what the model was."
     },
     {
       "name": "the withheld result keeps its own record on the stage",
