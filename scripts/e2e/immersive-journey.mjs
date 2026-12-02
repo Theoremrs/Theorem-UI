@@ -2,7 +2,10 @@
 // builds a working pendulum by CONVERSATION (the real composer, a scripted turn),
 // by CONTROLS (the dock's rod length) and by DIRECT acts (create, duplicate,
 // drag) — with no inspector panel anywhere — and the scene stays visible the
-// whole time.
+// whole time. Every press below is an ordinary pointer at the box a person sees:
+// no handler is called on the person's behalf and no event is dispatched in
+// their place, so reaching the control is as much of what passes as what the
+// control then does.
 //
 //   E2E_UI_PORT=3462 node scripts/e2e/immersive-journey.mjs
 //
@@ -57,7 +60,10 @@ const scene = () =>
       bob: root?.dataset.bob,
       length: root?.dataset.length,
       revision: root?.dataset.revision,
-      composer: composer && { x: Math.round(composer.x), y: Math.round(composer.y) },
+      composer: composer && {
+        x: Math.round(composer.x),
+        y: Math.round(composer.y),
+      },
       // No inspector: nothing that looks like a panel of properties.
       inspectors: document.querySelectorAll(
         '[data-inspector], [aria-label*="Inspector"], [aria-label*="Properties"]',
@@ -93,21 +99,22 @@ await page.keyboard.press('Enter')
 const during = await scene()
 check(
   'the scene stays visible while the question is asked',
-  during.canvasConnected &&
-    during.width === 1280 &&
-    Boolean(during.composer),
+  during.canvasConnected && during.width === 1280 && Boolean(during.composer),
   `${during.width}x${during.height}`,
 )
 
 await page.waitForFunction(
-  () => document.querySelector('[data-reference="pendulum"]')?.dataset.objects === '2',
+  () =>
+    document.querySelector('[data-reference="pendulum"]')?.dataset.objects ===
+    '2',
   { timeout: 30_000 },
 )
 await page.waitForTimeout(900)
 const built = await scene()
 check(
   'the question reached the conversation',
-  /pendulum/i.test(built.transcript) && /Build a pendulum/i.test(built.transcript),
+  /pendulum/i.test(built.transcript) &&
+    /Build a pendulum/i.test(built.transcript),
   built.transcript.split('\n').filter(Boolean).slice(0, 3).join(' | '),
 )
 check(
@@ -158,16 +165,13 @@ check(
   added.objects === '3',
   `${built.objects} -> ${added.objects} objects`,
 )
-// The composer float's exclusion overlay in the story harness intercepts the
-// pointer hit-test (the dock button is visibly clear of it by bounds). Fire the
-// button's own handler directly — what proves the duplicate act is the handler
-// running through the one validated path, as the unit test does.
-await page.evaluate(() => {
-  const button = [...document.querySelectorAll('button')].find(
-    (one) => one.textContent === 'Duplicate',
-  )
-  button?.click()
-})
+// The dock had to leave its preferred corner for the Parameters panel and the
+// notes around it, and one of the corners it could take is the foot the composer
+// floats over. Either way an ordinary press on its Duplicate button is the
+// button's: the composer's own box is registered as the overlay it is
+// (composer-float.tsx), so the dock keeps clear of it instead of opening under
+// it and losing the press.
+await page.getByRole('button', { name: 'Duplicate', exact: true }).click()
 await page.waitForTimeout(700)
 const copied = await scene()
 check(
@@ -178,59 +182,50 @@ check(
 
 await page.screenshot({ path: join(SHOTS, 'immersive-journey.png') })
 
-// A press on the bob itself: direct manipulation, the same validated path. The
-// pointer events are dispatched on the canvas (the drag surface) directly, since
-// the story harness's composer overlay intercepts the hit-test; the drag handler
-// is what proves the path, as the pendulum unit test does.
+// A press on the bob itself: direct manipulation, the same validated path, with
+// the browser's own hit-test. The point is checked to be the pendulum's surface
+// before the press, so a composer or a panel over the bob would fail this check
+// rather than be routed around.
 const target = await page.evaluate(() => {
   const root = document.querySelector('[data-reference="pendulum"]')
   const node = document.querySelector('[data-object-id="pendulum/bob/1"]')
   const canvas = document.querySelector('[data-pendulum-surface]')
   const box = node?.getBoundingClientRect()
-  if (box && canvas) {
-    const x = box.x + box.width / 2
-    const y = box.y + box.height / 2
-    canvas.dispatchEvent(
-      new PointerEvent('pointerdown', {
-        clientX: x,
-        clientY: y,
-        pointerId: 1,
-        button: 0,
-        bubbles: true,
-        cancelable: true,
-      }),
-    )
+  if (!box) return { bob: root?.dataset.bob }
+  const at = {
+    x: Math.round(box.x + box.width / 2),
+    y: Math.round(box.y + box.height / 2),
   }
-  return { bob: root?.dataset.bob, box: box && { x: box.x, y: box.y } }
+  const reached = document.elementFromPoint(at.x, at.y)
+  return {
+    bob: root?.dataset.bob,
+    at,
+    reachesScene: reached === canvas,
+    reached: reached
+      ? `${reached.tagName.toLowerCase()} ${String(reached.className)}`
+      : 'nothing',
+  }
 })
-await page.waitForTimeout(120)
-await page.evaluate(({ box }) => {
-  const canvas = document.querySelector('[data-pendulum-surface]')
-  if (!box || !canvas) return
-  const x = box.x + 18
-  const y = box.y + 18
-  const fire = (type, px, py) =>
-    canvas.dispatchEvent(
-      new PointerEvent(type, {
-        clientX: px,
-        clientY: py,
-        pointerId: 1,
-        button: 0,
-        bubbles: true,
-        cancelable: true,
-      }),
-    )
-  fire('pointermove', x - 90, y + 40)
-  fire('pointerup', x - 90, y + 40)
-}, target)
-await page.waitForTimeout(700)
+if (target.at) {
+  await page.mouse.move(target.at.x, target.at.y)
+  await page.mouse.down()
+  await page.mouse.move(target.at.x - 90, target.at.y + 40, { steps: 6 })
+  await page.mouse.up()
+  await page.waitForTimeout(700)
+}
 const dragged = await scene()
 check(
   'a direct drag moves the bob it grabbed',
-  dragged.bob !== target.bob,
-  `${target.bob} -> ${dragged.bob}`,
+  target.reachesScene === true && dragged.bob !== target.bob,
+  `${target.bob} -> ${dragged.bob}${
+    target.reachesScene ? '' : `, but the press reached ${target.reached}`
+  }`,
 )
-check('no uncaught error reached the page', problems.length === 0, problems.join(' | '))
+check(
+  'no uncaught error reached the page',
+  problems.length === 0,
+  problems.join(' | '),
+)
 
 await browser.close()
 server.stop()
