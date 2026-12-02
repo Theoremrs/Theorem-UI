@@ -8,14 +8,28 @@ import {
   ARTIFACT_RUNTIME_SCHEMA,
   canonicalJson,
   digestBytes,
+  hydrateResult as hydrateRuntimeResult,
+  hydrateSource as hydrateRuntimeSource,
+  hydrateUnderScope,
+  isDigest,
+  isIntegerText,
+  readResultRef,
+  resultIdHolds,
 } from '../blocks/artifact-runtime'
 import type {
+  ArtifactSourceRef,
   CheckpointRef,
   Digest,
+  Hydration,
   IntegerText,
   ObservationRef,
+  ResolvedUnder,
+  ResultPointer,
   ResultRef,
   RunRef,
+  ScopeAuthority,
+  ScopeInForce,
+  ScopedProtectedCache,
   SubjectRef,
 } from '../blocks/artifact-runtime'
 
@@ -86,10 +100,40 @@ function retryable(error: unknown): boolean {
 
 type Request = (input: string, init: RequestInit) => Promise<Response>
 
+/** Claim for sealing a mutable staging upload into an immutable artifact generation. */
+export interface StagedBlobClaim {
+  uploadId: string
+  digest: Digest
+  bytes: IntegerText
+}
+
+/** A verified immutable result record together with its digest- and size-checked bytes. */
+export interface OpenedResult {
+  result: ResultRef
+  bytes: Uint8Array
+}
+
+/** Per-call scope and cache bindings for scoped artifact hydration. */
+export interface ScopedHydrationOptions<T = OpenedResult> {
+  authority?: ScopeAuthority
+  inForce?: () => ScopeInForce
+  admittedGeneration?: number
+  cache?: ScopedProtectedCache<string, T>
+}
+
 export interface ArtifactStoreOptions {
   request?: Request
   /** The session's CSRF token; `fresh` asks for a new one after a 403. */
   csrf?: (fresh: boolean) => Promise<string>
+  /**
+   * Active host scope authority. When supplied, any unrecovered HTTP 403 from
+   * the store immediately calls `authority.observeRevocation(...)` without
+   * altering scope strings, purging bound protected caches and blocking
+   * pre-revocation in-flight loads from committing.
+   */
+  authority?: ScopeAuthority
+  /** Optional protected result cache bound to `authority`. Never bypasses service reads. */
+  cache?: ScopedProtectedCache<string, OpenedResult>
 }
 
 async function sessionCsrf(fresh: boolean) {
@@ -128,6 +172,9 @@ export function artifactStore(options: ArtifactStoreOptions = {}) {
       (T & { code?: string; message?: string; error?: string }) | null
     if (!response.ok) {
       const code = body?.code ?? body?.error ?? `http_${response.status}`
+      if (response.status === 403) {
+        options.authority?.observeRevocation(code)
+      }
       throw new ArtifactRefused(response.status, code, body?.message ?? code)
     }
     return body as T
@@ -167,6 +214,38 @@ export function artifactStore(options: ArtifactStoreOptions = {}) {
       }),
     )
 
+  const observeCallRevocation = (
+    error: unknown,
+    callAuthority: ScopeAuthority | undefined,
+  ) => {
+    if (
+      error instanceof ArtifactRefused &&
+      error.status === 403 &&
+      callAuthority &&
+      callAuthority !== options.authority
+    ) {
+      callAuthority.observeRevocation(error.code)
+    }
+  }
+
+  const resolveScopeReader = <T>(
+    hydrateOptions?: ScopedHydrationOptions<T>,
+  ): {
+    authority: ScopeAuthority | undefined
+    inForce: () => ScopeInForce
+  } => {
+    const authority = hydrateOptions?.authority ?? options.authority
+    const inForce = hydrateOptions?.inForce ?? authority?.read
+    if (!inForce) {
+      throw new ArtifactRefused(
+        400,
+        'artifact_scope_required',
+        'Scoped hydration requires an active ScopeAuthority or scope reader.',
+      )
+    }
+    return { authority, inForce }
+  }
+
   const store = {
     async putBlob(
       bytes: Uint8Array,
@@ -177,12 +256,96 @@ export function artifactStore(options: ArtifactStoreOptions = {}) {
           'artifact_blob_invalid',
           `A blob holds 1 to ${MAX_BLOB_BYTES} bytes.`,
         )
-      return write('blobs', { base64: base64Of(bytes) })
+      const expectedDigest = await digestBytes(bytes)
+      const expectedBytes = String(bytes.length)
+      const stored = await write<{ digest?: unknown; bytes?: unknown }>('blobs', {
+        base64: base64Of(bytes),
+      })
+      if (
+        stored.digest !== expectedDigest ||
+        stored.bytes !== expectedBytes
+      )
+        throw new ArtifactRefused(
+          502,
+          'artifact_blob_mismatch',
+          'The stored blob receipt does not match the bytes written.',
+        )
+      return { digest: expectedDigest, bytes: expectedBytes }
     },
-    async blob(digest: Digest): Promise<Uint8Array> {
-      const found = await read<{ base64: string }>('blobs', { digest })
-      const bytes = bytesOf(found.base64)
-      if ((await digestBytes(bytes)) !== digest)
+    /**
+     * Seals a mutable staged upload into an immutable artifact generation and
+     * verifies the returned digest and byte size against the caller's claim.
+     */
+    async putStagedBlob(
+      claim: StagedBlobClaim,
+    ): Promise<{ digest: Digest; bytes: IntegerText }> {
+      if (
+        !claim.uploadId ||
+        claim.uploadId.length > 128 ||
+        !/^[A-Za-z0-9_-]+$/.test(claim.uploadId)
+      )
+        throw new ArtifactRefused(
+          400,
+          'artifact_upload_invalid',
+          'Invalid artifact upload id.',
+        )
+      if (!isDigest(claim.digest) || !isIntegerText(claim.bytes))
+        throw new ArtifactRefused(
+          400,
+          'artifact_blob_invalid',
+          'Staged blob claim requires a canonical sha256 digest and integer byte length.',
+        )
+      const declaredSize = BigInt(claim.bytes)
+      if (declaredSize < 1n || declaredSize > BigInt(MAX_BLOB_BYTES))
+        throw new ArtifactRefused(
+          400,
+          'artifact_blob_invalid',
+          `A blob holds 1 to ${MAX_BLOB_BYTES} bytes.`,
+        )
+      const stored = await write<{ digest?: unknown; bytes?: unknown }>('blobs', {
+        upload_id: claim.uploadId,
+        digest: claim.digest,
+        bytes: claim.bytes,
+      })
+      if (stored.digest !== claim.digest || stored.bytes !== claim.bytes)
+        throw new ArtifactRefused(
+          502,
+          'artifact_blob_mismatch',
+          'The sealed generation receipt does not match the staged upload claim.',
+        )
+      return { digest: claim.digest, bytes: claim.bytes }
+    },
+    async blob(
+      digest: Digest,
+      expectedBytes?: IntegerText,
+    ): Promise<Uint8Array> {
+      const found = await read<{
+        digest?: unknown
+        bytes?: unknown
+        base64?: unknown
+      }>('blobs', { digest })
+      if (typeof found?.base64 !== 'string' || !found.base64.length)
+        throw new ArtifactRefused(
+          502,
+          'artifact_blob_corrupt',
+          'The stored blob response is missing its base64 bytes.',
+        )
+      let bytes: Uint8Array
+      try {
+        bytes = bytesOf(found.base64)
+      } catch {
+        throw new ArtifactRefused(
+          502,
+          'artifact_blob_corrupt',
+          'The stored blob bytes are not valid base64.',
+        )
+      }
+      if (
+        (found.digest !== undefined && found.digest !== digest) ||
+        (found.bytes !== undefined && found.bytes !== String(bytes.length)) ||
+        (expectedBytes !== undefined && String(bytes.length) !== expectedBytes) ||
+        (await digestBytes(bytes)) !== digest
+      )
         throw new ArtifactRefused(
           502,
           'artifact_blob_mismatch',
@@ -226,8 +389,132 @@ export function artifactStore(options: ArtifactStoreOptions = {}) {
         )
       return write('results', result)
     },
-    result: (id: Digest): Promise<ResultRef> =>
-      read('results', { result_id: id }),
+    async result(id: Digest): Promise<ResultRef> {
+      const raw = await read<unknown>('results', { result_id: id })
+      const parsed = readResultRef(raw)
+      if (!parsed)
+        throw new ArtifactRefused(
+          502,
+          'artifact_result_corrupt',
+          `The result read for ${id} is not a valid @theorem/runtime ResultRef.`,
+        )
+      if (parsed.id !== id || !(await resultIdHolds(parsed)))
+        throw new ArtifactRefused(
+          502,
+          'artifact_result_mismatch',
+          `The result read does not match immutable id ${id}.`,
+        )
+      return parsed
+    },
+    /**
+     * Loads a result and its retained bytes, checking immutable result id,
+     * provenance integrity, content digest, and declared byte size with no
+     * silent fallback or substitution.
+     */
+    async openResult(
+      id: Digest,
+      expectedContent?: Digest,
+    ): Promise<OpenedResult> {
+      const result = await store.result(id)
+      if (expectedContent !== undefined && result.content !== expectedContent)
+        throw new ArtifactRefused(
+          502,
+          'artifact_result_mismatch',
+          `The result ${id} names content ${result.content}, not ${expectedContent}.`,
+        )
+      const bytes = await store.blob(result.content, result.bytes)
+      return { result, bytes }
+    },
+    /**
+     * Hydrates a pinned result pointer under its retained scope, performing
+     * scope and authority-generation checks BEFORE and AFTER the async service
+     * read. Matching scope strings never bypass the owner read; any observed
+     * 403 immediately revokes the authority generation and purges caches.
+     */
+    hydrateResult(
+      pointer: ResultPointer,
+      retained: ResolvedUnder | undefined,
+      hydrateOptions?: ScopedHydrationOptions<OpenedResult>,
+    ): Promise<Hydration<OpenedResult>> {
+      const { authority, inForce } = resolveScopeReader(hydrateOptions)
+      return hydrateRuntimeResult(
+        pointer,
+        retained,
+        inForce,
+        async (target) => {
+          try {
+            return await store.openResult(target.id, target.content)
+          } catch (error) {
+            observeCallRevocation(error, authority)
+            throw error
+          }
+        },
+        {
+          admittedGeneration: hydrateOptions?.admittedGeneration,
+          authority,
+          cache: hydrateOptions?.cache ?? options.cache,
+          cacheKey: pointer.id,
+        },
+      )
+    },
+    /** Hydrates a durable run under its retained scope with pre- and post-async checks. */
+    hydrateRun(
+      runId: string,
+      retained: ResolvedUnder | undefined,
+      hydrateOptions?: ScopedHydrationOptions<ReopenedRun>,
+    ): Promise<Hydration<ReopenedRun>> {
+      const { authority, inForce } = resolveScopeReader(hydrateOptions)
+      return hydrateUnderScope(
+        retained,
+        inForce,
+        async () => {
+          try {
+            return await reopenRun(store, runId)
+          } catch (error) {
+            observeCallRevocation(error, authority)
+            throw error
+          }
+        },
+        {
+          admittedGeneration: hydrateOptions?.admittedGeneration,
+          authority,
+          cache: hydrateOptions?.cache,
+          cacheKey: runId,
+        },
+      )
+    },
+    /** Hydrates a source revision under its retained scope with pre- and post-async checks. */
+    hydrateSource<T>(
+      source: ArtifactSourceRef,
+      retained: ResolvedUnder | undefined,
+      load: (source: ArtifactSourceRef) => Promise<T>,
+      hydrateOptions?: ScopedHydrationOptions<T>,
+    ): Promise<Hydration<T>> {
+      const { authority, inForce } = resolveScopeReader(hydrateOptions)
+      const cacheKey =
+        source.kind === 'document'
+          ? `document:${source.documentId}@${source.position}:${source.contentDigest}`
+          : `commit:${source.repository}@${source.commit}:${source.path ?? ''}`
+      return hydrateRuntimeSource(
+        source,
+        retained,
+        inForce,
+        async (target) => {
+          try {
+            return await load(target)
+          } catch (error) {
+            observeCallRevocation(error, authority)
+            throw error
+          }
+        },
+        {
+          admittedGeneration: hydrateOptions?.admittedGeneration,
+          authority,
+          cache: hydrateOptions?.cache,
+          cacheKey,
+        },
+      )
+    },
     resolve: (subject: SubjectRef): Promise<DurableResolution> =>
       query('resolve', { subject }),
     resolveObservation: (

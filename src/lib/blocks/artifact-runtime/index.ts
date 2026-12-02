@@ -173,6 +173,8 @@ export type {
 export {
   RESOLUTION_OPERATIONS,
   SCOPE_AXES,
+  ScopeAuthority,
+  ScopedProtectedCache,
   hydrateResult,
   hydrateSource,
   hydrateUnderScope,
@@ -180,6 +182,10 @@ export {
   recheckScope,
 } from './context'
 export type {
+  AuthorityInvalidationReason,
+  AuthorityListener,
+  AuthoritySnapshot,
+  HydrateScopeOptions,
   Hydration,
   ResolutionOperation,
   ResolutionScope,
@@ -187,4 +193,5 @@ export type {
   ScopeAxis,
   ScopeInForce,
   ScopeRecheck,
+  ScopeTransition,
 } from './context'

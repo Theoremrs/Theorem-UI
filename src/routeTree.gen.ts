@@ -71,6 +71,7 @@ import { Route as ApiLinkPreviewV1SplatRouteImport } from './routes/api/link-pre
 import { Route as ApiObserveV1SplatRouteImport } from './routes/api/observe/v1/$'
 import { Route as ApiPagesV1SplatRouteImport } from './routes/api/pages/v1/$'
 import { Route as ApiProjectFilesV1SplatRouteImport } from './routes/api/project-files/v1/$'
+import { Route as ApiResourcesV1SplatRouteImport } from './routes/api/resources/v1/$'
 import { Route as ApiSceneV1SplatRouteImport } from './routes/api/scene/v1/$'
 import { Route as ApiSpacesV1SplatRouteImport } from './routes/api/spaces/v1/$'
 import { Route as ApiWorkbenchV1SplatRouteImport } from './routes/api/workbench/v1/$'
@@ -413,6 +414,11 @@ const ApiProjectFilesV1SplatRoute = ApiProjectFilesV1SplatRouteImport.update({
   path: '/api/project-files/v1/$',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiResourcesV1SplatRoute = ApiResourcesV1SplatRouteImport.update({
+  id: '/api/resources/v1/$',
+  path: '/api/resources/v1/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiSceneV1SplatRoute = ApiSceneV1SplatRouteImport.update({
   id: '/api/scene/v1/$',
   path: '/api/scene/v1/$',
@@ -653,6 +659,7 @@ export interface FileRoutesByFullPath {
   '/api/observe/v1/$': typeof ApiObserveV1SplatRoute
   '/api/pages/v1/$': typeof ApiPagesV1SplatRoute
   '/api/project-files/v1/$': typeof ApiProjectFilesV1SplatRoute
+  '/api/resources/v1/$': typeof ApiResourcesV1SplatRoute
   '/api/scene/v1/$': typeof ApiSceneV1SplatRoute
   '/api/spaces/v1/$': typeof ApiSpacesV1SplatRoute
   '/api/workbench/v1/$': typeof ApiWorkbenchV1SplatRoute
@@ -745,6 +752,7 @@ export interface FileRoutesByTo {
   '/api/observe/v1/$': typeof ApiObserveV1SplatRoute
   '/api/pages/v1/$': typeof ApiPagesV1SplatRoute
   '/api/project-files/v1/$': typeof ApiProjectFilesV1SplatRoute
+  '/api/resources/v1/$': typeof ApiResourcesV1SplatRoute
   '/api/scene/v1/$': typeof ApiSceneV1SplatRoute
   '/api/spaces/v1/$': typeof ApiSpacesV1SplatRoute
   '/api/workbench/v1/$': typeof ApiWorkbenchV1SplatRoute
@@ -840,6 +848,7 @@ export interface FileRoutesById {
   '/api/observe/v1/$': typeof ApiObserveV1SplatRoute
   '/api/pages/v1/$': typeof ApiPagesV1SplatRoute
   '/api/project-files/v1/$': typeof ApiProjectFilesV1SplatRoute
+  '/api/resources/v1/$': typeof ApiResourcesV1SplatRoute
   '/api/scene/v1/$': typeof ApiSceneV1SplatRoute
   '/api/spaces/v1/$': typeof ApiSpacesV1SplatRoute
   '/api/workbench/v1/$': typeof ApiWorkbenchV1SplatRoute
@@ -935,6 +944,7 @@ export interface FileRouteTypes {
     | '/api/observe/v1/$'
     | '/api/pages/v1/$'
     | '/api/project-files/v1/$'
+    | '/api/resources/v1/$'
     | '/api/scene/v1/$'
     | '/api/spaces/v1/$'
     | '/api/workbench/v1/$'
@@ -1027,6 +1037,7 @@ export interface FileRouteTypes {
     | '/api/observe/v1/$'
     | '/api/pages/v1/$'
     | '/api/project-files/v1/$'
+    | '/api/resources/v1/$'
     | '/api/scene/v1/$'
     | '/api/spaces/v1/$'
     | '/api/workbench/v1/$'
@@ -1121,6 +1132,7 @@ export interface FileRouteTypes {
     | '/api/observe/v1/$'
     | '/api/pages/v1/$'
     | '/api/project-files/v1/$'
+    | '/api/resources/v1/$'
     | '/api/scene/v1/$'
     | '/api/spaces/v1/$'
     | '/api/workbench/v1/$'
@@ -1191,6 +1203,7 @@ export interface RootRouteChildren {
   ApiObserveV1SplatRoute: typeof ApiObserveV1SplatRoute
   ApiPagesV1SplatRoute: typeof ApiPagesV1SplatRoute
   ApiProjectFilesV1SplatRoute: typeof ApiProjectFilesV1SplatRoute
+  ApiResourcesV1SplatRoute: typeof ApiResourcesV1SplatRoute
   ApiSceneV1SplatRoute: typeof ApiSceneV1SplatRoute
   ApiSpacesV1SplatRoute: typeof ApiSpacesV1SplatRoute
   ApiWorkbenchV1SplatRoute: typeof ApiWorkbenchV1SplatRoute
@@ -1658,6 +1671,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiProjectFilesV1SplatRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/resources/v1/$': {
+      id: '/api/resources/v1/$'
+      path: '/api/resources/v1/$'
+      fullPath: '/api/resources/v1/$'
+      preLoaderRoute: typeof ApiResourcesV1SplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/scene/v1/$': {
       id: '/api/scene/v1/$'
       path: '/api/scene/v1/$'
@@ -2000,6 +2020,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiObserveV1SplatRoute: ApiObserveV1SplatRoute,
   ApiPagesV1SplatRoute: ApiPagesV1SplatRoute,
   ApiProjectFilesV1SplatRoute: ApiProjectFilesV1SplatRoute,
+  ApiResourcesV1SplatRoute: ApiResourcesV1SplatRoute,
   ApiSceneV1SplatRoute: ApiSceneV1SplatRoute,
   ApiSpacesV1SplatRoute: ApiSpacesV1SplatRoute,
   ApiWorkbenchV1SplatRoute: ApiWorkbenchV1SplatRoute,
@@ -2044,12 +2065,3 @@ const rootRouteChildren: RootRouteChildren = {
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()
-
-import type { getRouter } from './router.tsx'
-import type { createStart } from '@tanstack/react-start'
-declare module '@tanstack/react-start' {
-  interface Register {
-    ssr: true
-    router: Awaited<ReturnType<typeof getRouter>>
-  }
-}

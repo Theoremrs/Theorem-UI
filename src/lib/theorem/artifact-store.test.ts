@@ -7,14 +7,17 @@
 import { expect, test } from 'bun:test'
 import {
   ARTIFACT_RUNTIME_SCHEMA,
+  ScopeAuthority,
+  ScopedProtectedCache,
   canonicalJson,
   digestBytes,
   resultRef,
 } from '../blocks/artifact-runtime'
-import type { RunRef } from '../blocks/artifact-runtime'
+import type { ResolvedUnder, ResultRef, RunRef } from '../blocks/artifact-runtime'
 import {
   ArtifactRefused,
   RunWriter,
+  artifactStore,
   base64Of,
   bytesOf,
   chunkBytes,
@@ -22,6 +25,7 @@ import {
 import type {
   ArtifactStore,
   ChunkObservation,
+  OpenedResult,
   TraceChunk,
 } from './artifact-store'
 import { backend } from '../../../test/blocks/artifact-backend'
@@ -531,4 +535,152 @@ test('two runs are written side by side, each from its own index 0', async () =>
   expect(
     fake.chunks.map((chunk) => `${chunk.runId} ${chunk.sequence}`),
   ).toEqual(['spatial-heat:1 0', 'spatial-heat:2 0', 'spatial-heat:1 1'])
+})
+
+test('putStagedBlob validates upload ids and receipt integrity; openResult refuses tampered provenance or corrupt bytes', async () => {
+  const bytes = new TextEncoder().encode('immutable-generation-payload')
+  const digest = await digestBytes(bytes)
+  const result = await resultRef({
+    content: digest,
+    bytes: String(bytes.length),
+    mediaType: 'text/plain',
+    provenance: {
+      kind: 'captured',
+      capturedAt: '2026-12-01T00:00:00Z',
+      unknowns: ['producer-build'],
+    },
+  })
+
+  // Staged upload path traversal rejected before any network call.
+  let calls = 0
+  const guarded = artifactStore({
+    csrf: async () => 'current',
+    request: async () => {
+      calls += 1
+      return Response.json({ digest, bytes: String(bytes.length) })
+    },
+  })
+  await expect(
+    guarded.putStagedBlob({
+      uploadId: '../escape',
+      digest,
+      bytes: String(bytes.length),
+    }),
+  ).rejects.toMatchObject({ code: 'artifact_upload_invalid' })
+  expect(calls).toBe(0)
+
+  // Tampered ResultRef provenance (same id, altered unknowns) refused as artifact_result_mismatch.
+  const tampered: ResultRef = {
+    ...result,
+    provenance: {
+      kind: 'captured',
+      capturedAt: '2026-12-01T00:00:00Z',
+      unknowns: ['forged'],
+    },
+  }
+  const tamperedStore = artifactStore({
+    request: async (input) => {
+      const url = new URL(input, 'https://theorem.test')
+      if (url.pathname.endsWith('/results')) return Response.json(tampered)
+      return Response.json({ base64: base64Of(bytes) })
+    },
+  })
+  await expect(tamperedStore.openResult(result.id)).rejects.toMatchObject({
+    name: 'ArtifactRefused',
+    code: 'artifact_result_mismatch',
+  })
+})
+
+test('artifactStore 403 revocation without scope change purges protected cache and rejects in-flight hydrateResult', async () => {
+  const bytes = new TextEncoder().encode('protected-artifact-bytes')
+  const digest = await digestBytes(bytes)
+  const result = await resultRef({
+    content: digest,
+    bytes: String(bytes.length),
+    mediaType: 'application/octet-stream',
+    provenance: {
+      kind: 'captured',
+      capturedAt: '2026-12-01T00:00:00Z',
+      unknowns: ['producer-build'],
+    },
+  })
+  const scope = { tenant: 't1', project: 'p1', agent: 'a1', connection: 'c1' }
+  const retained: ResolvedUnder = {
+    scope,
+    authority: { principal: 'user:ada', operation: 'resolve' },
+  }
+  const authority = new ScopeAuthority({ scope, principal: 'user:ada' })
+  const cache = new ScopedProtectedCache<string, OpenedResult>(authority)
+
+  let holdFirstBlob = false
+  let markBlobEntered!: () => void
+  const blobEntered = new Promise<void>((resolve) => {
+    markBlobEntered = resolve
+  })
+  let releaseBlob!: () => void
+  const blobGate = new Promise<void>((resolve) => {
+    releaseBlob = resolve
+  })
+  let denyNext = false
+
+  const store = artifactStore({
+    authority,
+    cache,
+    request: async (input) => {
+      const url = new URL(input, 'https://theorem.test')
+      if (denyNext) {
+        return Response.json(
+          { code: 'permission_revoked', message: 'revoked' },
+          { status: 403 },
+        )
+      }
+      if (url.pathname.endsWith('/results')) return Response.json(result)
+      if (url.pathname.endsWith('/blobs')) {
+        if (holdFirstBlob) {
+          holdFirstBlob = false
+          markBlobEntered()
+          await blobGate
+        }
+        return Response.json({
+          digest,
+          bytes: String(bytes.length),
+          base64: base64Of(bytes),
+        })
+      }
+      return Response.json({ code: 'route_not_found' }, { status: 404 })
+    },
+  })
+
+  // Initial hydrate populates protected cache.
+  const first = await store.hydrateResult({ id: result.id, content: digest }, retained)
+  expect(first.status).toBe('hydrated')
+  const cached = cache.get(result.id, retained)
+  expect(cached?.bytes).toEqual(bytes)
+  // Mutating returned bytes cannot mutate cached immutable copy.
+  cached!.bytes[0] = (cached!.bytes[0] ?? 0) ^ 0xff
+  expect(cache.get(result.id, retained)?.bytes).toEqual(bytes)
+
+  // Start an in-flight read before revocation, wait until its blob fetch is genuinely in flight,
+  // then observe HTTP 403 with identical scope strings.
+  holdFirstBlob = true
+  const inFlight = store.hydrateResult({ id: result.id, content: digest }, retained)
+  await blobEntered
+
+  denyNext = true
+  await expect(store.result(result.id)).rejects.toMatchObject({
+    status: 403,
+    code: 'permission_revoked',
+  })
+  // Protected cache was purged immediately before the late response arrived.
+  expect(cache.size).toBe(0)
+  expect(cache.get(result.id, retained)).toBeUndefined()
+
+  releaseBlob()
+  const late = await inFlight
+  expect(late).toEqual({
+    status: 'refused',
+    recheck: { status: 'revoked' },
+    loaded: true,
+  })
+  expect(cache.size).toBe(0)
 })

@@ -5,10 +5,13 @@ import { appDocumentFixture } from '../../../test/blocks/app-documents'
 import { backend } from '../../../test/blocks/artifact-backend'
 import {
   ARTIFACT_RUNTIME_SCHEMA,
+  ScopeAuthority,
+  ScopedProtectedCache,
   canonicalJson,
   digestBytes,
   resultRef,
 } from '../blocks/artifact-runtime'
+import type { ResolvedUnder } from '../blocks/artifact-runtime'
 import { serveBridge } from '../blocks/bridge'
 import type { BridgeHost } from '../blocks/bridge'
 import { noCapabilities } from '../blocks/declarations'
@@ -378,4 +381,92 @@ test('a result kept in one App opens in another, naming the revision that made i
     close()
     reader.close()
   }
+})
+
+test('scoped appArtifacts enforces pre/post-async scope & authority generation, purges cache on revocation, and refuses legacy unscoped handles', async () => {
+  const fixture = await appDocumentFixture()
+  const snapshot = await new AppDocument(
+    'app-document',
+    fixture.api,
+    fixture.change,
+  ).load()
+  const fake = backend()
+  const bytes = new TextEncoder().encode('{"pinned":true}')
+  const result = await resultRef({
+    content: await digestBytes(bytes),
+    bytes: String(bytes.length),
+    mediaType: 'application/json',
+    provenance: { kind: 'computed', source: appSourceRef(snapshot) },
+    reproducibility: 'deterministic',
+  })
+  await fake.store.putResult(result, bytes)
+
+  const initialScope = {
+    scope: { tenant: 't1', project: 'p1', agent: 'a1', connection: 'c1' },
+    principal: 'user:ada',
+  }
+  const retained: ResolvedUnder = {
+    scope: initialScope.scope,
+    authority: { principal: initialScope.principal, operation: 'resolve' },
+  }
+  const authority = new ScopeAuthority(structuredClone(initialScope))
+  const cache = new ScopedProtectedCache<
+    string,
+    { result: typeof result; bytes: Uint8Array }
+  >(authority)
+
+  let retainedLookup: ResolvedUnder | undefined = retained
+  const bridge = appArtifacts(snapshot, fake.store, {
+    authority,
+    retainedForResult: (id) => (id === result.id ? retainedLookup : undefined),
+    cache,
+  })
+
+  // Positive control: opens in matching scope and records verified bytes in cache.
+  const opened = await bridge.open(result.id)
+  expect(opened.result).toEqual(result)
+  expect(opened.bytes).toEqual(bytes)
+  expect(cache.get(result.id, retained)).toBeDefined()
+
+  // Legacy unscoped handle (`resolvedUnder` absent) is refused without touching the store.
+  const logsBeforeUnproven = fake.log.length
+  retainedLookup = undefined
+  await expect(bridge.open(result.id)).rejects.toThrow(/scope_unproven/)
+  expect(fake.log.length).toBe(logsBeforeUnproven)
+  retainedLookup = retained
+
+  // Switching an axis purges cache immediately and refuses open without touching the store.
+  authority.setScope({
+    scope: { ...initialScope.scope, connection: 'c2' },
+    principal: 'user:ada',
+  })
+  expect(cache.size).toBe(0)
+  const logsBeforeChanged = fake.log.length
+  await expect(bridge.open(result.id)).rejects.toThrow(/scope_changed/)
+  expect(fake.log.length).toBe(logsBeforeChanged)
+
+  // Return to original scope, start an in-flight open, then observe revocation WITHOUT changing scope strings.
+  authority.setScope(structuredClone(initialScope))
+  let release!: () => void
+  const wait = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const slowStore = {
+    ...fake.store,
+    async openResult(id: `sha256:${string}`, expectedContent?: `sha256:${string}`) {
+      await wait
+      return fake.store.openResult(id, expectedContent)
+    },
+  }
+  const slowBridge = appArtifacts(snapshot, slowStore, {
+    authority,
+    retainedForResult: () => retained,
+    cache,
+  })
+  const inFlight = slowBridge.open(result.id)
+  // Revocation observed with identical scope strings!
+  authority.observeRevocation('owner_403')
+  release()
+  await expect(inFlight).rejects.toThrow(/scope_revoked/)
+  expect(cache.size).toBe(0)
 })

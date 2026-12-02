@@ -1741,6 +1741,13 @@ export interface ResolvedUnder {
 export interface ScopeInForce {
   scope: ResolutionScope
   principal: string
+  /**
+   * Monotonic authority generation for the active host context. Incremented on
+   * any scope-axis change, observed revocation (such as HTTP 403), or explicit
+   * invalidation so an in-flight load started before revocation or across an
+   * ABA scope switch cannot commit even when the scope strings match again.
+   */
+  authorityGeneration?: number
 }
 
 /**
@@ -1782,12 +1789,15 @@ export function readResolvedUnder(value: unknown): ResolvedUnder | undefined {
 /**
  * What comparing a resolution's kept scope with the scope in force found.
  * `changed` names the axes that differ and whether the principal does; it
- * never carries either side's values.
+ * never carries either side's values. `revoked` indicates authority was
+ * invalidated without requiring scope strings to differ (observed 403,
+ * non-disclosing reopen, explicit invalidation, or an ABA scope transition).
  */
 export type ScopeRecheck =
   | { status: 'unchanged' }
   | { status: 'changed'; axes: Array<ScopeAxis>; principalChanged: boolean }
   | { status: 'unproven' }
+  | { status: 'revoked' }
 
 /**
  * Compares what a resolution kept with what is in force now. An axis held on
@@ -1804,49 +1814,303 @@ export function recheckScope(retained: ResolvedUnder | undefined, now: ScopeInFo
     : { status: 'changed', axes, principalChanged }
 }
 
+/** Why a `ScopeAuthority` advanced its monotonic authority generation. */
+export type AuthorityInvalidationReason =
+  | { kind: 'scope_changed'; axes: Array<ScopeAxis>; principalChanged: boolean }
+  | { kind: 'revoked'; detail?: string }
+  | { kind: 'invalidated'; detail?: string }
+
+/** Point-in-time snapshot of active scope axes, principal, and monotonic generation. */
+export interface AuthoritySnapshot extends ScopeInForce {
+  authorityGeneration: number
+}
+
+export type AuthorityListener = (
+  snapshot: AuthoritySnapshot,
+  reason: AuthorityInvalidationReason,
+) => void
+
+export type ScopeTransition =
+  | { changed: false; generation: number }
+  | {
+      changed: true
+      generation: number
+      axes: Array<ScopeAxis>
+      principalChanged: boolean
+    }
+
+const cloneResolutionScope = (scope: ResolutionScope): ResolutionScope => ({
+  tenant: scope.tenant,
+  ...(scope.project !== undefined ? { project: scope.project } : {}),
+  ...(scope.agent !== undefined ? { agent: scope.agent } : {}),
+  ...(scope.connection !== undefined ? { connection: scope.connection } : {}),
+})
+
+/**
+ * Host authority tracker binding the 5 resolution axes (`tenant`, `principal`,
+ * `project`, `agent`, `connection`) to a monotonic `authorityGeneration`.
+ *
+ * Security invariants and honest observation bounds:
+ * - Matching scope strings (and a matching local generation) NEVER substitute
+ *   for owner reauthorization on service reads.
+ * - Changing ANY individual axis (`tenant`, `principal`, `project`, `agent`,
+ *   `connection`) synchronously bumps `authorityGeneration` and notifies
+ *   subscribers so protected caches clear immediately and in-flight loads from
+ *   the prior generation cannot commit.
+ * - Observing a revocation / HTTP 403 / non-disclosing reopen WITHOUT changing
+ *   scope strings synchronously bumps `authorityGeneration` and clears bound
+ *   protected caches before subsequent protected use or render.
+ * - Honest observation bounds: bytes already disclosed to a caller or renderer
+ *   before revocation is observed cannot be recalled once delivered; a
+ *   disconnected client cannot infer an unseen server-side revocation until it
+ *   observes a revocation signal or reauthorizes with the owner on a read.
+ */
+export class ScopeAuthority {
+  private scope: ResolutionScope
+  private principal: string
+  private epoch: number
+  private readonly listeners = new Set<AuthorityListener>()
+
+  constructor(initial: ScopeInForce) {
+    this.scope = cloneResolutionScope(initial.scope)
+    this.principal = initial.principal
+    this.epoch =
+      initial.authorityGeneration !== undefined &&
+      Number.isSafeInteger(initial.authorityGeneration) &&
+      initial.authorityGeneration >= 1
+        ? initial.authorityGeneration
+        : 1
+  }
+
+  get generation(): number {
+    return this.epoch
+  }
+
+  current(): AuthoritySnapshot {
+    return {
+      scope: cloneResolutionScope(this.scope),
+      principal: this.principal,
+      authorityGeneration: this.epoch,
+    }
+  }
+
+  /** Reader callback compatible with `hydrateUnderScope`, `hydrateResult`, and `hydrateSource`. */
+  readonly read = (): AuthoritySnapshot => this.current()
+
+  /**
+   * Updates the active scope and/or principal. Changing any of the 5 axes
+   * immediately advances `generation` and notifies listeners synchronously.
+   */
+  setScope(next: ScopeInForce): ScopeTransition {
+    const axes = SCOPE_AXES.filter((axis) => this.scope[axis] !== next.scope[axis])
+    const principalChanged = this.principal !== next.principal
+    if (axes.length === 0 && !principalChanged) {
+      return { changed: false, generation: this.epoch }
+    }
+    this.scope = cloneResolutionScope(next.scope)
+    this.principal = next.principal
+    this.epoch += 1
+    this.notify({ kind: 'scope_changed', axes, principalChanged })
+    return { changed: true, generation: this.epoch, axes, principalChanged }
+  }
+
+  /**
+   * Records an observed revocation (e.g. HTTP 403 or non-disclosing reopen)
+   * WITHOUT altering the 5 scope strings. Immediately bumps `generation` and
+   * invalidates bound protected caches synchronously.
+   */
+  observeRevocation(detail?: string): number {
+    this.epoch += 1
+    this.notify({ kind: 'revoked', ...(detail !== undefined ? { detail } : {}) })
+    return this.epoch
+  }
+
+  /** Explicitly invalidates protected caches and in-flight generations. */
+  invalidate(detail?: string): number {
+    this.epoch += 1
+    this.notify({ kind: 'invalidated', ...(detail !== undefined ? { detail } : {}) })
+    return this.epoch
+  }
+
+  subscribe(listener: AuthorityListener): () => void {
+    this.listeners.add(listener)
+    return () => {
+      this.listeners.delete(listener)
+    }
+  }
+
+  private notify(reason: AuthorityInvalidationReason): void {
+    const snapshot = this.current()
+    for (const listener of this.listeners) {
+      listener(snapshot, reason)
+    }
+  }
+}
+
+/**
+ * Protected cache bound to a `ScopeAuthority`.
+ *
+ * Every entry is stamped with its admitting `ResolvedUnder` and exact
+ * `authorityGeneration`. Any single-axis scope transition, observed revocation
+ * (even without changing scope strings), or explicit invalidation purges all
+ * cached entries synchronously before subsequent protected use or render.
+ *
+ * Honest observation bounds: this cache prevents stale reuse after an observed
+ * scope change or revocation, but cannot recall bytes already disclosed before
+ * revocation was observed, and cannot detect an unseen server-side revocation
+ * while disconnected.
+ */
+export class ScopedProtectedCache<K, V> {
+  private readonly entries = new Map<
+    K,
+    { value: V; generation: number; retained: ResolvedUnder }
+  >()
+  private readonly unsubscribe: () => void
+
+  constructor(private readonly authority: ScopeAuthority) {
+    this.unsubscribe = authority.subscribe(() => {
+      this.entries.clear()
+    })
+  }
+
+  get size(): number {
+    return this.entries.size
+  }
+
+  get(key: K, retained: ResolvedUnder | undefined): V | undefined {
+    if (!retained) return undefined
+    const now = this.authority.current()
+    if (recheckScope(retained, now).status !== 'unchanged') {
+      this.entries.delete(key)
+      return undefined
+    }
+    const entry = this.entries.get(key)
+    if (!entry) return undefined
+    if (
+      entry.generation !== now.authorityGeneration ||
+      recheckScope(entry.retained, now).status !== 'unchanged'
+    ) {
+      this.entries.delete(key)
+      return undefined
+    }
+    return structuredClone(entry.value)
+  }
+
+  /**
+   * Admits `value` only when `retained` matches the active scope and
+   * `admittedGeneration` still equals the authority's current generation.
+   */
+  set(
+    key: K,
+    value: V,
+    retained: ResolvedUnder | undefined,
+    admittedGeneration: number,
+  ): boolean {
+    if (!retained) return false
+    const now = this.authority.current()
+    if (
+      admittedGeneration !== now.authorityGeneration ||
+      recheckScope(retained, now).status !== 'unchanged'
+    ) {
+      return false
+    }
+    this.entries.set(key, {
+      value: structuredClone(value),
+      generation: admittedGeneration,
+      retained: structuredClone(retained),
+    })
+    return true
+  }
+
+  delete(key: K): boolean {
+    return this.entries.delete(key)
+  }
+
+  clear(): void {
+    this.entries.clear()
+  }
+
+  dispose(): void {
+    this.unsubscribe()
+    this.entries.clear()
+  }
+}
+
+/** Optional authority-generation and protected-cache hooks for `hydrateUnderScope`. */
+export interface HydrateScopeOptions<T = unknown, K = string> {
+  /** Generation under which the handle was admitted; mismatches refuse pre-load as `revoked`. */
+  admittedGeneration?: number
+  /** Protected cache populated ONLY after pre- and post-async checks succeed. */
+  cache?: ScopedProtectedCache<K, T>
+  cacheKey?: K
+  authority?: ScopeAuthority
+}
+
 /** What hydrating under a kept scope did. */
 export type Hydration<T> =
   | { status: 'hydrated'; value: T }
   | {
       status: 'refused'
       recheck: Exclude<ScopeRecheck, { status: 'unchanged' }>
-      /** Whether the loader ran: a scope that changed while it ran drops what it returned. */
+      /** Whether the loader ran: a scope or generation that changed while it ran drops what it returned. */
       loaded: boolean
     }
 
 /**
  * Runs `load` only while the scope the resolution was given in is the scope in
- * force, and returns its value only if that is still so when it finishes. The
- * scope is read again after the load, because the principal or project can be
- * switched while a fetch is in flight, and what was fetched for the old one is
- * not for the new one. A load that throws throws: that is not a scope refusal.
+ * force, and returns its value only if that scope AND authority generation are
+ * still unchanged when it finishes. The scope is read again after the load,
+ * because the principal, project, agent, connection, tenant, or revocation
+ * state can change while a fetch is in flight, and what was fetched before that
+ * transition must never commit. A load that throws throws: that is not a scope
+ * refusal.
  */
-export async function hydrateUnderScope<T>(
+export async function hydrateUnderScope<T, K = string>(
   retained: ResolvedUnder | undefined,
   inForce: () => ScopeInForce,
   load: () => Promise<T>,
+  options?: HydrateScopeOptions<T, K>,
 ): Promise<Hydration<T>> {
-  const before = recheckScope(retained, inForce())
+  const start = inForce()
+  const before = recheckScope(retained, start)
   if (before.status !== 'unchanged') return { status: 'refused', recheck: before, loaded: false }
+  if (
+    options?.admittedGeneration !== undefined &&
+    start.authorityGeneration !== undefined &&
+    start.authorityGeneration !== options.admittedGeneration
+  ) {
+    return { status: 'refused', recheck: { status: 'revoked' }, loaded: false }
+  }
   const value = await load()
-  const after = recheckScope(retained, inForce())
-  return after.status === 'unchanged'
-    ? { status: 'hydrated', value }
-    : { status: 'refused', recheck: after, loaded: true }
+  const end = inForce()
+  const after = recheckScope(retained, end)
+  if (after.status !== 'unchanged') return { status: 'refused', recheck: after, loaded: true }
+  if (start.authorityGeneration !== end.authorityGeneration) {
+    return { status: 'refused', recheck: { status: 'revoked' }, loaded: true }
+  }
+  if (options?.cache !== undefined && options.cacheKey !== undefined) {
+    const generation = end.authorityGeneration ?? options.authority?.generation
+    if (generation !== undefined) {
+      options.cache.set(options.cacheKey, value, retained, generation)
+    }
+  }
+  return { status: 'hydrated', value }
 }
 
 /** The result a pointer names, hydrated under the scope its resolution was given in. */
-export const hydrateResult = (
+export const hydrateResult = <T = ResultRef, K = string>(
   pointer: ResultPointer,
   retained: ResolvedUnder | undefined,
   inForce: () => ScopeInForce,
-  load: (pointer: ResultPointer) => Promise<ResultRef>,
-): Promise<Hydration<ResultRef>> => hydrateUnderScope(retained, inForce, () => load(pointer))
+  load: (pointer: ResultPointer) => Promise<T>,
+  options?: HydrateScopeOptions<T, K>,
+): Promise<Hydration<T>> => hydrateUnderScope(retained, inForce, () => load(pointer), options)
 
 /** The source revision a reference names, hydrated under the scope its resolution was given in. */
-export const hydrateSource = <T>(
+export const hydrateSource = <T, K = string>(
   source: ArtifactSourceRef,
   retained: ResolvedUnder | undefined,
   inForce: () => ScopeInForce,
   load: (source: ArtifactSourceRef) => Promise<T>,
-): Promise<Hydration<T>> => hydrateUnderScope(retained, inForce, () => load(source))
+  options?: HydrateScopeOptions<T, K>,
+): Promise<Hydration<T>> => hydrateUnderScope(retained, inForce, () => load(source), options)

@@ -14,6 +14,8 @@
 // hydrates.
 import { describe, expect, test } from 'bun:test'
 import {
+  ScopeAuthority,
+  ScopedProtectedCache,
   digestOf,
   hydrateResult,
   hydrateSource,
@@ -339,5 +341,90 @@ describe('the guard itself', () => {
     expect(outcome).toEqual({ status: 'hydrated', value: 'loaded' })
     // Once before the load and once after it.
     expect(reads).toBe(2)
+  })
+
+  test('revocation without changing scope strings bumps authorityGeneration, purges protected cache, and discards in-flight loads', async () => {
+    const fixture = await owner()
+    const authority = new ScopeAuthority(structuredClone(IN_P1))
+    const cache = new ScopedProtectedCache<string, ResultRef>(authority)
+    const pointer = pointerOf(fixture.result)
+
+    const first = await hydrateResult(pointer, kept(), authority.read, (p) => fixture.loadResult(p), {
+      authority,
+      cache,
+      cacheKey: pointer.id,
+    })
+    expect(first).toEqual({ status: 'hydrated', value: fixture.result })
+    expect(cache.get(pointer.id, kept())).toEqual(fixture.result)
+
+    // Revoke WITHOUT changing scope strings while a load is in flight.
+    fixture.duringLoad = () => {
+      authority.observeRevocation('owner_403')
+    }
+    const revokedInFlight = await hydrateResult(
+      pointer,
+      kept(),
+      authority.read,
+      (p) => fixture.loadResult(p),
+      { authority, cache, cacheKey: pointer.id },
+    )
+    expect(revokedInFlight).toEqual({
+      status: 'refused',
+      recheck: { status: 'revoked' },
+      loaded: true,
+    })
+    expect('value' in revokedInFlight).toBe(false)
+    expect(cache.size).toBe(0)
+    expect(cache.get(pointer.id, kept())).toBeUndefined()
+  })
+
+  test('an ABA scope switch (p1 -> p2 -> p1) while a load is in flight is rejected by authorityGeneration', async () => {
+    const fixture = await owner()
+    const authority = new ScopeAuthority(structuredClone(IN_P1))
+    const pointer = pointerOf(fixture.result)
+
+    fixture.duringLoad = () => {
+      authority.setScope({ ...IN_P1, scope: { ...IN_P1.scope, project: 'p2' } })
+      authority.setScope(structuredClone(IN_P1))
+    }
+    const aba = await hydrateResult(pointer, kept(), authority.read, (p) => fixture.loadResult(p))
+    expect(aba).toEqual({
+      status: 'refused',
+      recheck: { status: 'revoked' },
+      loaded: true,
+    })
+    expect('value' in aba).toBe(false)
+  })
+
+  test('changing any individual axis immediately purges protected cache and refuses older-generation admission', async () => {
+    const fullInForce: ScopeInForce = {
+      scope: { tenant: 't1', project: 'p1', agent: 'a1', connection: 'c1' },
+      principal: 'user:ada',
+    }
+    const fullRetained: ResolvedUnder = {
+      scope: fullInForce.scope,
+      authority: { principal: fullInForce.principal, operation: 'resolve' },
+    }
+    const mutations: Array<ScopeInForce> = [
+      { ...fullInForce, scope: { ...fullInForce.scope, tenant: 't2' } },
+      { ...fullInForce, principal: 'user:bob' },
+      { ...fullInForce, scope: { ...fullInForce.scope, project: 'p2' } },
+      { ...fullInForce, scope: { ...fullInForce.scope, agent: 'a2' } },
+      { ...fullInForce, scope: { ...fullInForce.scope, connection: 'c2' } },
+    ]
+    for (const next of mutations) {
+      const authority = new ScopeAuthority(structuredClone(fullInForce))
+      const cache = new ScopedProtectedCache<string, string>(authority)
+      const gen = authority.generation
+      expect(cache.set('k', 'protected-value', fullRetained, gen)).toBe(true)
+      expect(cache.get('k', fullRetained)).toBe('protected-value')
+
+      authority.setScope(next)
+      expect(cache.size).toBe(0)
+      expect(cache.get('k', fullRetained)).toBeUndefined()
+      // Attempting to admit with stale generation or stale scope is refused.
+      expect(cache.set('k', 'late-value', fullRetained, gen)).toBe(false)
+      expect(cache.size).toBe(0)
+    }
   })
 })
