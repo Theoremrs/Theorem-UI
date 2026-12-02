@@ -416,6 +416,24 @@ safe-area insets on a notched device.
    notebook host journey (AC-14); instantiate-twice independence (AC-04); geometry-vs-experiment
    export (AC-13); context-loss/resource-growth (AC-06); real assistive tech (AC-22); runtime
    migration/activation (AC-08).
+20. USER REDIRECT (governing decision): preserve the framework; next iteration = ONE deeply
+   convincing PENDULUM experience establishing the interaction language. Key findings accepted:
+   (a) glass composer is FLAT in reference scenes (stories never call appearance .setComposer;
+   default flat) — overstated; fix real material + verify scene content transmits. (b) journey
+   12/12 used direct-dispatch bypass of a REAL composer pointer obstruction — proves handlers,
+   not reachability; fix the obstruction, require ordinary mouse/touch (5-link chain). (c)
+   references test mechanics not experience (trust toy lost the consequential-choice loop;
+   object counts ≠ changed behavior). (d) labels must become accountable instruments (pendulum
+   Period = small-angle prediction 2π√(L/g) needs assumption label + measured crossings;
+   literal-Unicode bug). (e) framework needs reusable interaction FEEDBACK primitives (grabbable
+   states/connection points/instruments/comparison), not just operations. (f) cautious framing:
+   'promising foundation, product journey still integrating', NOT proven.
+   DISPATCHED: WP-GlassInput (real glass + pointer fix, real-mouse journey), WP-Pendulum
+   (complete experience + feedback primitives). Aligned WP-AdapterIntegration (trust consequential
+   loop), WP-Python (real route), WP-PublicSurface (exports), WP-RealShell (capstone, distinct
+   port). Stack booted for user testing at localhost:3102 (claude-e2e). Pre-landing: strip
+   workers' DEBUG console.log + measured-red scaffolding (activation.ts 'false &&', geometry.ts
+   connections []).
 8. WP1 COMPLETE (4 commits 7fde07b3..3ec5f4a7). (a) WP8's carried design committed as
    the base: one composer element re-parented between the footer slot and a fixed host
    above the z-30 stage, scene `inset-0`. (b) Geometry re-measured once a frame
