@@ -129,11 +129,21 @@ export type MutationHeaders = {
   'Idempotency-Key': string
 }
 
+export type MutateOptions = {
+  /** Caller-owned operation key to preserve across retries instead of minting a new UUID. */
+  idempotencyKey?: string
+}
+
 /** Runs one mutation with fresh CSRF and a stable idempotency key, re-bootstrapping once on 403. */
 export async function mutate<T>(
   run: (headers: MutationHeaders) => Promise<T>,
+  options?: MutateOptions,
 ): Promise<T> {
-  const key = crypto.randomUUID()
+  const key =
+    options?.idempotencyKey !== undefined
+      ? options.idempotencyKey.trim()
+      : crypto.randomUUID()
+  if (!key) throw new Error('Mutation idempotency key must not be empty')
   const session = await bootstrap()
   try {
     return await run({

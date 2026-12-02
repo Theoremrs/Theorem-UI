@@ -354,6 +354,29 @@ describe('AT-COR-013-01 an agent prepares an edit, a person changes the document
     expect((await fenceEdit(owner, proposal)).disposition.kind).toBe('applied')
   })
 
+  test('fenceEdit forwards a caller-owned idempotencyKey to owner.commit and rejects blank keys', async () => {
+    const owner = documentOf()
+    const proposal = await preparedByAgent(owner, { a: 'agent text' })
+    const seenKeys: Array<string | undefined> = []
+    const tracked: EditOwner<FixtureEdit> = {
+      document: owner.document,
+      head: () => owner.head(),
+      regions: (locations) => owner.regions(locations),
+      cursorAt: (revision) => owner.cursorAt(revision),
+      commit: (edit, expected, actor, options) => {
+        seenKeys.push(options?.idempotencyKey)
+        return owner.commit(edit, expected, actor)
+      },
+    }
+    await expect(
+      fenceEdit(tracked, { ...proposal, idempotencyKey: '   ' }),
+    ).rejects.toThrow('idempotency key must not be empty')
+    expect(seenKeys).toEqual([])
+    const receipt = await fenceEdit(tracked, { ...proposal, idempotencyKey: '  op-fence-key-1  ' })
+    expect(receipt.disposition.kind).toBe('applied')
+    expect(seenKeys).toEqual(['op-fence-key-1'])
+  })
+
   test('a proposal that is not bound to a pinned native revision of the document is not a proposal', async () => {
     const owner = documentOf()
     const proposal = await preparedByAgent(owner, { a: 'agent text' })

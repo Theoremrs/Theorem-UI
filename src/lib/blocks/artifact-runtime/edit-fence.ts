@@ -35,12 +35,22 @@ export class OwnerConflict extends Error {
   }
 }
 
-/** The owner read the edit and said no for its own reason: permission, a read-only document, an invalid body. */
+/** The owner read the edit and said no for its own reason: permission, a read-only document, an invalid body, or an idempotency conflict. */
 export class OwnerRefusal extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    /** Owner-reported refusal code, when the native contract named one (e.g. `idempotency_conflict`, `tenant_scope`). */
+    readonly code?: string,
+  ) {
     super(message)
     this.name = 'OwnerRefusal'
   }
+}
+
+/** Caller-owned options forwarded to an owner commit. */
+export interface CommitOptions {
+  /** Stable operation key preserved across retries without minting a new mutation ID. */
+  idempotencyKey?: string
 }
 
 /** What a commit made. */
@@ -57,7 +67,7 @@ export interface OwnerCommit {
  * One native document and the owner that decides edits to it, as the fence
  * sees it. Anything that is not a definite answer (a dropped connection, a
  * 5xx) is thrown as it is and never turned into a refusal: the edit may have
- * committed, and only the owner's feed says whether it did.
+ * committed, and only the owner's feed or original operation key says whether it did.
  */
 export interface EditOwner<TEdit> {
   readonly document: ReferenceResource
@@ -68,7 +78,12 @@ export interface EditOwner<TEdit> {
   /** The feed position after which everything since `revision` can be read. */
   cursorAt(revision: ReferenceLocation): EventCursor
   /** Commits `edit` if the head is still `expected`; throws OwnerConflict if not, OwnerRefusal if the owner refuses it. */
-  commit(edit: TEdit, expected: ReferenceLocation, actor: ActorRef): Promise<OwnerCommit>
+  commit(
+    edit: TEdit,
+    expected: ReferenceLocation,
+    actor: ActorRef,
+    options?: CommitOptions,
+  ): Promise<OwnerCommit>
 }
 
 /** What a rebinder is asked: the selection, the revision it was made in, and the one the document is at. */
@@ -103,6 +118,8 @@ export interface EditProposal<TEdit> {
   /** How a stale proposal may still land. Absent or `none`: it may not. */
   reconcile?: ReconciliationPolicy
   boundary?: TransactionBoundary
+  /** Stable operation key preserved across retries without minting a new mutation ID. */
+  idempotencyKey?: string
 }
 
 /** More commits than this against a document that keeps moving is a refusal, not a loop. */
@@ -115,6 +132,8 @@ function checkProposal<TEdit>(owner: EditOwner<TEdit>, proposal: EditProposal<TE
     proposal.expectedRevision,
     proposal.selection,
   )
+  if (proposal.idempotencyKey !== undefined && !proposal.idempotencyKey.trim())
+    throw new Error('The edit idempotency key must not be empty')
   for (const read of proposal.reads ?? [])
     if (resourceIdentity(read.resource) !== resourceIdentity(owner.document))
       throw new Error('A region the proposal read is in another document than the one it edits')
@@ -241,11 +260,15 @@ export async function fenceEdit<TEdit>(
       cursor,
     })
 
+  const commitOptions =
+    proposal.idempotencyKey !== undefined
+      ? { idempotencyKey: proposal.idempotencyKey.trim() }
+      : undefined
   let against = expected
   for (let round = 0; ; round++) {
     let commit: OwnerCommit
     try {
-      commit = await owner.commit(proposal.edit, against, actor)
+      commit = await owner.commit(proposal.edit, against, actor, commitOptions)
     } catch (error) {
       if (error instanceof OwnerRefusal)
         return refused(await owner.head(), { code: 'owner_refused', detail: error.message }, [])

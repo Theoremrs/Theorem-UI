@@ -195,3 +195,93 @@ test('App saves show the public problem detail and reference instead of the SDK 
   )
   expect(app.getSnapshot()?.saveError).not.toContain('Status code:')
 })
+
+test('saveSource preserves original Idempotency-Key and canonical digest across uncertain retries even with a 1-arg change wrapper', async () => {
+  const server = await fixture()
+  const sent: Array<{ headerKey: string; bodyKey: string; digest: string }> = []
+  const originalRevise = server.api.revise
+  let failOnce = true
+  server.api.revise = async (request) => {
+    sent.push({
+      headerKey: request['Idempotency-Key'],
+      bodyKey: request.idempotencyKey,
+      digest: request.body.canonical.digest,
+    })
+    if (failOnce) {
+      failOnce = false
+      throw new Error('connection reset')
+    }
+    return originalRevise(request)
+  }
+  // 1-arg change wrapper (like nativeChange) that ignores MutateOptions and mints a fresh UUID.
+  const oneArgChange = async <T>(
+    run: (headers: { 'X-CSRF-Token': string; 'Idempotency-Key': string }) => Promise<T>,
+  ): Promise<T> =>
+    run({ 'X-CSRF-Token': 'test-csrf', 'Idempotency-Key': crypto.randomUUID() })
+
+  const app = new AppDocument('app-document', server.api, oneArgChange)
+  const original = await app.load()
+  await expect(
+    app.saveSource('<p>Saved once</p>', original.revision),
+  ).rejects.toThrow('connection reset')
+  const receipt = await app.saveSource('<p>Saved once</p>', original.revision)
+  expect(receipt.document.revision.position).toBe(2)
+  expect(sent).toHaveLength(2)
+  expect(sent[0]?.headerKey).toBe(sent[0]?.bodyKey)
+  expect(sent[1]).toEqual(sent[0])
+})
+
+test('state flush preserves original Idempotency-Key across uncertain failure and does not retry 409 idempotency_conflict', async () => {
+  const server = await fixture()
+  const sent: Array<{ key: string; digest: string }> = []
+  const originalRevise = server.api.revise
+  let failOnce = true
+  server.api.revise = async (request) => {
+    sent.push({
+      key: request['Idempotency-Key'],
+      digest: request.body.canonical.digest,
+    })
+    if (failOnce) {
+      failOnce = false
+      throw new Error('connection reset')
+    }
+    return originalRevise(request)
+  }
+  const app = new AppDocument('app-document', server.api, server.change)
+  const original = await app.load()
+  const local = LoroDoc.fromSnapshot(original.canonical)
+  const before = local.oplogVersion()
+  local.getMap('app-state:rows').set('k', 'v')
+  local.commit()
+  await expect(
+    app.pushState(local.export({ mode: 'update', from: before })),
+  ).rejects.toThrow('connection reset')
+  await app.flush()
+  expect(sent).toHaveLength(2)
+  expect(sent[1]).toEqual(sent[0])
+
+  // 409 idempotency_conflict must NOT trigger the revision-conflict retry loop.
+  let attempts = 0
+  server.api.revise = async () => {
+    attempts += 1
+    throw new TheoremError({
+      statusCode: 409,
+      body: {
+        schema: 'theorem-document/2',
+        code: 'idempotency_conflict',
+        status: 409,
+        title: 'Idempotency conflict',
+        detail: 'the idempotency key is already bound to another operation',
+        correlationId: 'corr-1',
+      },
+    })
+  }
+  const second = LoroDoc.fromSnapshot((await app.load()).canonical)
+  const beforeSecond = second.oplogVersion()
+  second.getMap('app-state:rows').set('k2', 'v2')
+  second.commit()
+  await expect(
+    app.pushState(second.export({ mode: 'update', from: beforeSecond })),
+  ).rejects.toThrow()
+  expect(attempts).toBe(1)
+})

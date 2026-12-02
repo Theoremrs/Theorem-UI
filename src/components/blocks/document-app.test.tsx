@@ -161,8 +161,10 @@ for (const failed of [false, true]) {
           key: 'row',
           value: 'Unsaved row',
         }).catch(() => undefined)
-        await new Promise((resolve) => setTimeout(resolve, 10))
       })
+      await waitFor(
+        () => buttonNamed(container, 'Ask about selection') === undefined,
+      )
       expect(buttonNamed(container, 'Ask about selection')).toBeUndefined()
       await select('Unsaved row')
       if (failed) {

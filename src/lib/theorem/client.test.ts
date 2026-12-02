@@ -1,6 +1,12 @@
-import { expect, test } from 'bun:test'
+import { expect, spyOn, test } from 'bun:test'
 import { TheoremError } from '@theoremharness/sdk'
-import { describeError, describeRunFailure } from './client'
+import {
+  bootstrap,
+  describeError,
+  describeRunFailure,
+  mutate,
+} from './client'
+import type { MutationHeaders } from './client'
 
 test('an API refusal shows its explanation and reference, not the SDK dump', () => {
   const error = new TheoremError({
@@ -144,3 +150,51 @@ test.each(['chat_store_unavailable', 'store_unavailable'] as const)(
     )
   },
 )
+
+test('mutate preserves an explicit idempotencyKey across initial attempt and 403 CSRF refresh', async () => {
+  const page = (
+    window as unknown as { happyDOM?: { setURL: (url: string) => void } }
+  ).happyDOM
+  const previousUrl = window.location.href
+  page?.setURL('http://localhost:3000/')
+  let csrfRound = 0
+  const fetchSpy = spyOn(window, 'fetch').mockImplementation((async (
+    input,
+    init,
+  ) => {
+    const url = new URL(new Request(input, init).url)
+    if (url.pathname.endsWith('/bootstrap')) {
+      csrfRound += 1
+      return Response.json({
+        csrfToken: `csrf-${csrfRound}`,
+        tenantId: 'tenant-a',
+      })
+    }
+    return new Response('unexpected', { status: 404 })
+  }) as typeof fetch)
+  try {
+    await bootstrap(true)
+    const seen: MutationHeaders[] = []
+    const result = await mutate(
+      async (headers) => {
+        seen.push(headers)
+        if (seen.length === 1) {
+          throw new TheoremError({ statusCode: 403, message: 'CSRF expired' })
+        }
+        return headers['Idempotency-Key']
+      },
+      { idempotencyKey: '  op-fixed-key-1  ' },
+    )
+    expect(result).toBe('op-fixed-key-1')
+    expect(seen).toEqual([
+      { 'X-CSRF-Token': 'csrf-1', 'Idempotency-Key': 'op-fixed-key-1' },
+      { 'X-CSRF-Token': 'csrf-2', 'Idempotency-Key': 'op-fixed-key-1' },
+    ])
+    await expect(
+      mutate(async () => 'never', { idempotencyKey: '   ' }),
+    ).rejects.toThrow('idempotency key must not be empty')
+  } finally {
+    fetchSpy.mockRestore()
+    if (previousUrl) page?.setURL(previousUrl)
+  }
+})

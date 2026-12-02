@@ -1,8 +1,16 @@
 // SOURCING: loro-crdt through StateReplica (state collections) and the existing sandbox bridge; no library models an App document's bridge host
 // Adapt the existing sandbox bridge to one revisioned Documents SDK owner.
 import { useEffect, useState } from 'react'
+import {
+  AppRevisionConflictError,
+  AppSourceRefusalError,
+  documentConflictRevision,
+  documentProblemCode,
+  isDocumentOwnerRefusal,
+  isDocumentRevisionConflict,
+} from '../theorem/apps'
 import type { AppDocument, AppSnapshot } from '../theorem/apps'
-import { describeError, hasStatus } from '../theorem/client'
+import { describeError } from '../theorem/client'
 import type { Theorem } from '../theorem/client'
 import { appArtifacts } from '../theorem/app-artifacts'
 import { appCompute } from '../theorem/app-compute'
@@ -226,11 +234,16 @@ export async function appSourceRegion(
  * One App document as the edit fence's owner. Its head and regions are read
  * from the Documents owner (a read, not the host's cached snapshot); a commit
  * is `saveSource` against the exact revision it is given, so nothing here
- * substitutes a newer one. A refusal that is definitely the owner's (a 4xx
- * other than a stale revision) is an OwnerRefusal; one that may or may not
- * have landed (a 5xx, a dropped connection) is thrown as it came.
+ * substitutes a newer one. ONLY a definite owner stale-revision refusal maps to
+ * `OwnerConflict` and ONLY a definite owner refusal (e.g. 403 permission,
+ * 409 idempotency_conflict, non-html-app form) maps to `OwnerRefusal`; an
+ * uncertain failure (a 5xx, timeout, or dropped connection) is thrown as it
+ * came without probing head to fabricate a conflict or commit.
  */
-export function appDocumentOwner(app: AppDocument): EditOwner<AppEdit> {
+export function appDocumentOwner(
+  app: AppDocument,
+  inspected?: AppSnapshot,
+): EditOwner<AppEdit> {
   const document = documentResource(app.documentId)
   return {
     document,
@@ -251,44 +264,48 @@ export function appDocumentOwner(app: AppDocument): EditOwner<AppEdit> {
     // A document's revision position is the position of its change event
     // (theorem-doc-store, product.rs): the feed after it holds what followed.
     cursorAt: (revision) => ({ feed: DOCUMENTS_FEED, after: String(revision.revision) }),
-    async commit(edit, expected, actor) {
+    async commit(edit, expected, actor, options) {
       if (typeof expected.contentDigest !== 'string')
         throw new Error('An App edit is expected against a revision that states its content digest')
       const expectedRevision: Theorem.DocumentRevision = {
         position: typeof expected.revision === 'string' ? BigInt(expected.revision) : expected.revision!,
         contentDigest: expected.contentDigest,
       }
-      const form = (await app.load()).form
-      if (form !== 'html-app')
-        throw new OwnerRefusal(`This App is saved as ${form}; its source is revised as that form, not as a page.`)
+      let receipt: Theorem.DocumentCommitReceipt
       try {
-        await app.saveSource(edit.html, expectedRevision)
+        receipt = await app.saveSource(edit.html, expectedRevision, {
+          ...(options?.idempotencyKey !== undefined && {
+            idempotencyKey: options.idempotencyKey,
+          }),
+          ...(inspected && { base: inspected }),
+        })
       } catch (error) {
-        const head = await app.load().then(
-          (loaded) => loaded.revision,
-          () => undefined,
-        )
-        if (
-          head &&
-          (String(head.position) !== String(expectedRevision.position) ||
-            head.contentDigest !== expectedRevision.contentDigest)
-        )
-          throw new OwnerConflict(appRevision(app.documentId, head))
-        if (hasStatus(error, 400, 403, 404, 422)) throw new OwnerRefusal(describeError(error, 'document'))
+        if (error instanceof AppRevisionConflictError)
+          throw new OwnerConflict(appRevision(app.documentId, error.currentRevision))
+        if (isDocumentRevisionConflict(error)) {
+          const current = documentConflictRevision(error)
+          throw new OwnerConflict(
+            current ? appRevision(app.documentId, current) : undefined,
+            describeError(error, 'document'),
+          )
+        }
+        if (error instanceof AppSourceRefusalError)
+          throw new OwnerRefusal(error.message)
+        if (isDocumentOwnerRefusal(error))
+          throw new OwnerRefusal(
+            describeError(error, 'document'),
+            documentProblemCode(error),
+          )
         throw error
       }
-      // Read in the same turn the save settled in: no other save can publish between them.
-      const saved = app.getSnapshot()
-      if (!saved || saved.html !== edit.html)
-        throw new Error('The saved App source could not be read back after the owner committed it')
-      const revision = appRevision(app.documentId, saved.revision)
-      const changed = [await appSourceRegion(app.documentId, saved.revision, saved.html)]
+      const revision = appRevision(app.documentId, receipt.document.revision)
+      const changed = [await appSourceRegion(app.documentId, receipt.document.revision, edit.html)]
       return {
         revision,
         changed,
         event: {
           feed: DOCUMENTS_FEED,
-          sequence: String(saved.revision.position),
+          sequence: String(receipt.document.revision.position),
           actor,
           document,
           revision,
@@ -311,15 +328,22 @@ export async function editAppSource(
   app: AppDocument,
   inspected: AppSnapshot,
   html: string,
-  options: { actor: ActorRef; reconcile?: ReconciliationPolicy },
+  options: {
+    actor: ActorRef
+    reconcile?: ReconciliationPolicy
+    idempotencyKey?: string
+  },
 ): Promise<EditAndSelectionReceipt> {
   const reconcile = options.reconcile ?? 'none'
-  return fenceEdit(appDocumentOwner(app), {
+  return fenceEdit(appDocumentOwner(app, inspected), {
     actor: options.actor,
     edit: { html },
     expectedRevision: appRevision(app.documentId, inspected.revision),
     reconcile,
     reads: [await appSourceRegion(app.documentId, inspected.revision, inspected.html)],
+    ...(options.idempotencyKey !== undefined && {
+      idempotencyKey: options.idempotencyKey,
+    }),
   })
 }
 
@@ -431,6 +455,8 @@ export function documentOwnerFeed(documents: {
 export interface DocumentAppEdits {
   actor?: ActorRef
   onReceipt?: (receipt: EditAndSelectionReceipt) => void
+  /** Optional caller-owned idempotency key (or supplier) forwarded to source saves. */
+  idempotencyKey?: string | (() => string)
 }
 
 export function documentAppHost(
@@ -474,11 +500,16 @@ export function documentAppHost(
         onlySource(path)
         const html =
           typeof data === 'string' ? data : new TextDecoder().decode(data)
+        const idempotencyKey =
+          typeof edits.idempotencyKey === 'function'
+            ? edits.idempotencyKey()
+            : edits.idempotencyKey
         // The App read this snapshot's page and nothing else of the document, so its
         // edit lands on a newer revision only when the page is still what it read.
         const receipt = await editAppSource(app, snapshot, html, {
           actor: edits.actor ?? APP_SANDBOX_ACTOR,
           reconcile: 'read_set_untouched',
+          ...(idempotencyKey !== undefined && { idempotencyKey }),
         })
         edits.onReceipt?.(receipt)
         if (!editCommitted(receipt)) throw new AppEditRefused(receipt)

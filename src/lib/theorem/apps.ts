@@ -1,5 +1,6 @@
 // SOURCING: @theoremharness/sdk documents (Theorem Documents v2), loro-crdt (the canonical body), async-mutex (one save queue per App), zod through notebooks/forms (a saved notebook's form)
 // Revision coordination over the existing Documents SDK and canonical Loro body.
+import { TheoremError } from '@theoremharness/sdk'
 import type { Theorem } from './client'
 import { Mutex } from 'async-mutex'
 import { LoroDoc } from 'loro-crdt/base64'
@@ -126,6 +127,140 @@ export type AppSnapshot = {
   pendingState?: boolean
 }
 
+export interface SaveSourceOptions {
+  /** Caller-owned operation key preserved across retries and 403 CSRF refresh. */
+  idempotencyKey?: string
+  /** The base snapshot inspected by the caller for `revision`, when already held. */
+  base?: AppSnapshot
+}
+
+/**
+ * Thrown before any write is sent when the caller requested a revision that was
+ * never loaded and the current owner head is already at a different revision.
+ */
+export class AppRevisionConflictError extends Error {
+  constructor(
+    readonly currentRevision: Theorem.DocumentRevision,
+    message = 'This App changed since you started editing. Reload its current source before saving.',
+  ) {
+    super(message)
+    this.name = 'AppRevisionConflictError'
+  }
+}
+
+/** Definite refusal before mutation when the saved App is not an HTML page. */
+export class AppSourceRefusalError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'AppSourceRefusalError'
+  }
+}
+
+function documentProblemBody(
+  error: unknown,
+): Record<string, unknown> | undefined {
+  if (!(error instanceof TheoremError)) return undefined
+  return error.body && typeof error.body === 'object'
+    ? (error.body as Record<string, unknown>)
+    : undefined
+}
+
+/** The `DocumentProblem.code` from a structured Documents API refusal, if any. */
+export function documentProblemCode(error: unknown): string | undefined {
+  const code = documentProblemBody(error)?.code
+  return typeof code === 'string' && code.trim() ? code.trim() : undefined
+}
+
+/** The `DocumentProblem.currentRevision` from a revision-conflict refusal, if valid. */
+export function documentConflictRevision(
+  error: unknown,
+): Theorem.DocumentRevision | undefined {
+  const revision = documentProblemBody(error)?.currentRevision
+  if (!revision || typeof revision !== 'object') return undefined
+  const { position, contentDigest: digest } = revision as Record<string, unknown>
+  if (
+    (typeof position === 'number' || typeof position === 'bigint') &&
+    typeof digest === 'string' &&
+    digest.length > 0
+  ) {
+    return { position, contentDigest: digest }
+  }
+  return undefined
+}
+
+/**
+ * True ONLY for a definite owner stale-revision refusal (409/412 revision
+ * conflict, never 409 idempotency_conflict, 409 agent_source_read_only, 5xx,
+ * or transport errors).
+ */
+export function isDocumentRevisionConflict(error: unknown): boolean {
+  if (error instanceof AppRevisionConflictError) return true
+  if (!hasStatus(error, 409, 412)) return false
+  const code = documentProblemCode(error)
+  if (code !== undefined) {
+    return code === 'revision_conflict' || code === 'document_revision_conflict'
+  }
+  const body = (error as TheoremError).body
+  return body === undefined || (typeof body === 'object' && body !== null)
+}
+
+/**
+ * True ONLY for a definite owner refusal (permission 403, invalid request 400/422,
+ * missing 404, too large 413, or structured non-revision 409/412 such as
+ * `idempotency_conflict` / `agent_source_read_only`). Never true for 5xx or
+ * transport errors.
+ */
+export function isDocumentOwnerRefusal(error: unknown): boolean {
+  if (error instanceof AppSourceRefusalError) return true
+  if (hasStatus(error, 400, 403, 404, 413, 422)) return true
+  if (hasStatus(error, 409, 412) && !isDocumentRevisionConflict(error)) {
+    return documentProblemCode(error) !== undefined
+  }
+  return false
+}
+
+const sameRevision = (
+  a: Theorem.DocumentRevision,
+  b: Theorem.DocumentRevision,
+): boolean =>
+  String(a.position) === String(b.position) &&
+  a.contentDigest === b.contentDigest
+
+const revisionKey = (revision: Theorem.DocumentRevision): string =>
+  `${String(revision.position)}:${revision.contentDigest}`
+
+const sourceIntentKey = (
+  revision: Theorem.DocumentRevision,
+  html: string,
+): string => `${revisionKey(revision)}\0${html}`
+
+function rememberBounded<K, V>(
+  map: Map<K, V>,
+  key: K,
+  value: V,
+  max = 32,
+): void {
+  if (map.has(key)) map.delete(key)
+  map.set(key, value)
+  while (map.size > max) {
+    const oldest = map.keys().next().value
+    if (oldest === undefined) break
+    map.delete(oldest)
+  }
+}
+
+type PreparedDocumentWrite = {
+  idempotencyKey: string
+  expectedRevision: Theorem.DocumentRevision
+  html: string
+  title: string
+  form: AppSnapshot['form']
+  markdownProjection: string
+  canonical: Uint8Array
+  body: Theorem.ReviseDocumentRequest['body']
+  committed: boolean
+}
+
 export class AppDocument {
   constructor(
     readonly documentId: string,
@@ -141,6 +276,12 @@ export class AppDocument {
   private readonly listeners = new Set<() => void>()
   private readonly lock = new Mutex()
   private readonly pending: Uint8Array[] = []
+  private readonly snapshotsByRevision = new Map<string, AppSnapshot>()
+  private readonly preparedByKey = new Map<string, PreparedDocumentWrite>()
+  private readonly unresolvedSources = new Map<string, PreparedDocumentWrite>()
+  private unresolvedState:
+    | { batch: Uint8Array[]; prepared: PreparedDocumentWrite }
+    | undefined
 
   hasPendingState = (): boolean => this.pending.length > 0
 
@@ -150,6 +291,14 @@ export class AppDocument {
     return () => {
       this.listeners.delete(listener)
     }
+  }
+
+  private rememberSnapshot(snapshot: AppSnapshot): void {
+    rememberBounded(
+      this.snapshotsByRevision,
+      revisionKey(snapshot.revision),
+      snapshot,
+    )
   }
 
   private publish(snapshot: AppSnapshot): AppSnapshot {
@@ -188,7 +337,7 @@ export class AppDocument {
       throw new Error('This App uses an unsupported document layout')
     const source = noteMarkdown(canonical)!
     const form = noteAttribute(canonical, FORM_ATTR) ?? 'html-app'
-    return {
+    const loaded: AppSnapshot = {
       documentId: this.documentId,
       title: snapshot.summary.title,
       canonical,
@@ -198,6 +347,8 @@ export class AppDocument {
       markdownProjection: snapshot.markdownProjection,
       revision: snapshot.summary.revision,
     }
+    this.rememberSnapshot(loaded)
+    return loaded
   }
 
   load(): Promise<AppSnapshot> {
@@ -209,10 +360,14 @@ export class AppDocument {
     )
   }
 
-  private async write(base: AppSnapshot, canonical: Uint8Array): Promise<void> {
+  private async prepareWrite(
+    base: AppSnapshot,
+    canonical: Uint8Array,
+    idempotencyKey: string,
+  ): Promise<PreparedDocumentWrite> {
     const html = noteMarkdown(canonical)
     if (html === undefined) throw new Error('The App source layout changed')
-    const body = {
+    const body: Theorem.ReviseDocumentRequest['body'] = {
       title: base.title,
       documentKind: 'theorem.app',
       // An HTML App's page is its projection. Another form's projection is
@@ -226,27 +381,64 @@ export class AppDocument {
         digest: await contentDigest(canonical),
       },
     }
-    const receipt = await this.change((headers) =>
-      this.api.revise({
-        ...headers,
-        'If-Match': String(base.revision.position),
-        documentIdPath: this.documentId,
-        documentId: this.documentId,
-        schema: 'theorem-document/2',
-        idempotencyKey: headers['Idempotency-Key'],
-        expectedRevision: base.revision,
-        body,
-      }),
-    )
-    this.publish({
-      ...base,
+    return {
+      idempotencyKey,
+      expectedRevision: {
+        position: base.revision.position,
+        contentDigest: base.revision.contentDigest,
+      },
       html,
-      ...sourceAs(base.form, html, base.title),
+      title: base.title,
+      form: base.form,
       markdownProjection: body.markdownProjection,
       canonical,
+      body,
+      committed: false,
+    }
+  }
+
+  private async writePrepared(
+    prepared: PreparedDocumentWrite,
+  ): Promise<Theorem.DocumentCommitReceipt> {
+    const key = prepared.idempotencyKey
+    const receipt = await this.change(
+      (headers) =>
+        this.api.revise({
+          ...headers,
+          'Idempotency-Key': key,
+          'If-Match': String(prepared.expectedRevision.position),
+          documentIdPath: this.documentId,
+          documentId: this.documentId,
+          schema: 'theorem-document/2',
+          idempotencyKey: key,
+          expectedRevision: prepared.expectedRevision,
+          body: prepared.body,
+        }),
+      { idempotencyKey: key },
+    )
+    prepared.committed = true
+    const committed: AppSnapshot = {
+      documentId: this.documentId,
+      title: prepared.title,
+      html: prepared.html,
+      form: prepared.form,
+      ...sourceAs(prepared.form, prepared.html, prepared.title),
+      markdownProjection: prepared.markdownProjection,
+      canonical: prepared.canonical,
       revision: receipt.document.revision,
       saveError: undefined,
-    })
+    }
+    this.rememberSnapshot(committed)
+    if (
+      !this.current ||
+      BigInt(receipt.document.revision.position) >=
+        BigInt(this.current.revision.position)
+    ) {
+      this.publish(committed)
+    } else {
+      this.publish({ ...this.current, saveError: undefined })
+    }
+    return receipt
   }
 
   private failed(error: unknown): never {
@@ -261,22 +453,90 @@ export class AppDocument {
   async saveSource(
     html: string,
     revision: Theorem.DocumentRevision,
-  ): Promise<void> {
+    options?: SaveSourceOptions,
+  ): Promise<Theorem.DocumentCommitReceipt> {
     return this.lock.runExclusive(async () => {
       try {
-        const base = await this.read()
-        if (base.form !== 'html-app')
-          throw new Error(
-            `This App is saved as ${base.form}; its source is revised as that form, not as a page.`,
+        const explicitKey =
+          options?.idempotencyKey !== undefined
+            ? options.idempotencyKey.trim()
+            : undefined
+        if (options?.idempotencyKey !== undefined && !explicitKey) {
+          throw new Error('Mutation idempotency key must not be empty')
+        }
+        const intentKey = sourceIntentKey(revision, html)
+
+        let prepared: PreparedDocumentWrite | undefined
+        let tracksExplicitKey = false
+
+        if (explicitKey !== undefined) {
+          const prior = this.preparedByKey.get(explicitKey)
+          if (
+            prior &&
+            prior.html === html &&
+            sameRevision(prior.expectedRevision, revision)
+          ) {
+            prepared = prior
+          } else if (!prior) {
+            tracksExplicitKey = true
+          }
+        } else {
+          prepared = this.unresolvedSources.get(intentKey)
+        }
+
+        if (!prepared) {
+          const base =
+            (options?.base && sameRevision(options.base.revision, revision)
+              ? options.base
+              : undefined) ??
+            this.snapshotsByRevision.get(revisionKey(revision)) ??
+            (await this.read())
+          if (base.form !== 'html-app') {
+            throw new AppSourceRefusalError(
+              `This App is saved as ${base.form}; its source is revised as that form, not as a page.`,
+            )
+          }
+          if (!sameRevision(base.revision, revision)) {
+            throw new AppRevisionConflictError(base.revision)
+          }
+          const key = explicitKey ?? crypto.randomUUID()
+          prepared = await this.prepareWrite(
+            base,
+            reviseNote(base.canonical, html),
+            key,
           )
-        if (
-          String(base.revision.position) !== String(revision.position) ||
-          base.revision.contentDigest !== revision.contentDigest
-        )
-          throw new Error(
-            'This App changed since you started editing. Reload its current source before saving.',
-          )
-        await this.write(base, reviseNote(base.canonical, html))
+          if (explicitKey !== undefined) {
+            if (tracksExplicitKey) {
+              rememberBounded(this.preparedByKey, explicitKey, prepared)
+            }
+          } else {
+            rememberBounded(this.unresolvedSources, intentKey, prepared)
+            rememberBounded(this.preparedByKey, key, prepared)
+          }
+        }
+
+        try {
+          const receipt = await this.writePrepared(prepared)
+          if (this.unresolvedSources.get(intentKey) === prepared) {
+            this.unresolvedSources.delete(intentKey)
+          }
+          return receipt
+        } catch (error) {
+          const isIdempotencyConflict =
+            documentProblemCode(error) === 'idempotency_conflict'
+          const definiteNonCommit =
+            !isIdempotencyConflict &&
+            (isDocumentRevisionConflict(error) || isDocumentOwnerRefusal(error))
+          if (definiteNonCommit && !prepared.committed) {
+            if (this.unresolvedSources.get(intentKey) === prepared) {
+              this.unresolvedSources.delete(intentKey)
+            }
+            if (this.preparedByKey.get(prepared.idempotencyKey) === prepared) {
+              this.preparedByKey.delete(prepared.idempotencyKey)
+            }
+          }
+          throw error
+        }
       } catch (error) {
         this.failed(error)
       }
@@ -294,16 +554,39 @@ export class AppDocument {
       if (!this.pending.length) return
       const batch = this.pending.slice()
       for (let attempt = 0; ; attempt++) {
+        const reusing =
+          this.unresolvedState &&
+          this.unresolvedState.batch.length === batch.length &&
+          this.unresolvedState.batch.every((item, index) => item === batch[index])
+            ? this.unresolvedState
+            : undefined
         try {
-          const base = await this.read()
-          const doc = LoroDoc.fromSnapshot(base.canonical)
-          for (const update of batch) doc.import(update)
-          await this.write(base, doc.export({ mode: 'snapshot' }))
+          let prepared = reusing?.prepared
+          if (!prepared) {
+            const base = await this.read()
+            const doc = LoroDoc.fromSnapshot(base.canonical)
+            for (const update of batch) doc.import(update)
+            prepared = await this.prepareWrite(
+              base,
+              doc.export({ mode: 'snapshot' }),
+              crypto.randomUUID(),
+            )
+            this.unresolvedState = { batch, prepared }
+          }
+          await this.writePrepared(prepared)
+          this.unresolvedState = undefined
           this.pending.splice(0, batch.length)
           this.publish(this.current!)
           return
         } catch (error) {
-          if (hasStatus(error, 409, 412) && attempt < 2) continue
+          const isIdempotencyConflict =
+            documentProblemCode(error) === 'idempotency_conflict'
+          if (isDocumentRevisionConflict(error)) {
+            this.unresolvedState = undefined
+            if (attempt < 2) continue
+          } else if (isDocumentOwnerRefusal(error) && !isIdempotencyConflict) {
+            this.unresolvedState = undefined
+          }
           this.failed(error)
         }
       }
