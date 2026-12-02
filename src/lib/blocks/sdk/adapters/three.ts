@@ -14,13 +14,15 @@ import type { AnchorStore } from '../../annotate/anchors'
 import { anchorStore } from '../../annotate/anchors'
 import type { EngineRef } from '@theorem/runtime'
 import type { MassState, Point } from '../mass'
-import { refuse } from '../refusal'
+import { refuse, refusalReason } from '../refusal'
 import type { ObjectRef } from '../types'
 import { ADAPTER_SCHEMA, objectAnchor, requireCapability } from './contract'
 import type {
   AdapterLimits,
   ModelView,
   RendererAdapter,
+  RendererHealth,
+  RendererRecovery,
   Shape,
 } from './contract'
 
@@ -133,6 +135,8 @@ class ThreeRenderer implements RendererAdapter {
   >()
   private shown: Array<Shown> = []
   private anchored = new Set<string>()
+  private surfaceHealth: RendererHealth = 'live'
+  private lost: ((event: Event) => void) | undefined
 
   constructor(given: {
     shapes: Record<string, ThreeShape>
@@ -142,6 +146,11 @@ class ThreeRenderer implements RendererAdapter {
     this.shapes = given.shapes
     this.height = given.height
     this.makeSurface = given.makeSurface
+  }
+
+  /** Whether its surface still holds its context. */
+  get health(): RendererHealth {
+    return this.surfaceHealth
   }
 
   mount(host: HTMLElement): void {
@@ -169,6 +178,12 @@ class ThreeRenderer implements RendererAdapter {
     this.scene = scene
     this.camera = camera
     this.root = root
+    // A context the page lost is the SURFACE's; the scene above it is still the
+    // model's, so what is left to do is build the surface again.
+    this.lost = () => {
+      this.surfaceHealth = 'lost'
+    }
+    canvas.addEventListener('webglcontextlost', this.lost)
     // A host that already has layout gives its size; one that does not (a
     // headless host) is resized by whoever mounts it.
     if (host.clientWidth > 0 && host.clientHeight > 0)
@@ -278,7 +293,52 @@ class ThreeRenderer implements RendererAdapter {
     return undefined
   }
 
+  /**
+   * Builds the surface again from the model: a context the page took away cannot
+   * be given back, so a renderer that lost one makes a new surface, mounts it
+   * where the old one was, and draws the model as it now stands. What it never
+   * does is start over silently from nothing: a rebuild that cannot be made
+   * answers with the failure, which is the caller's to show.
+   */
+  async rebuild(view: ModelView): Promise<RendererRecovery> {
+    if (this.surfaceHealth === 'live') return { status: 'live', rebuilt: false }
+    const host = this.root?.parentElement
+    if (!host || !this.root)
+      return {
+        status: 'failed',
+        rebuilt: false,
+        reason: {
+          code: 'unmounted',
+          message:
+            'A renderer rebuilds after it is mounted, into the element it was given.',
+        },
+      }
+    const { width, height } = this.size
+    try {
+      this.teardown()
+      this.mount(host)
+      if (width > 0 && height > 0) this.resize(width, height)
+      this.present(view)
+      this.surfaceHealth = 'live'
+      return { status: 'live', rebuilt: true }
+    } catch (error) {
+      return {
+        status: 'failed',
+        rebuilt: false,
+        reason: refusalReason(error, 'rebuild-failed'),
+      }
+    }
+  }
+
   dispose(): void {
+    this.teardown()
+  }
+
+  /** Takes the surface and the scene down, keeping the host it was mounted in. */
+  private teardown(): void {
+    if (this.lost && this.surface)
+      this.surface.domElement.removeEventListener('webglcontextlost', this.lost)
+    this.lost = undefined
     for (const held of this.nodes.values()) disposeNode(held.node)
     this.nodes.clear()
     for (const id of this.anchored) this.anchors.set(id, undefined)
@@ -291,6 +351,7 @@ class ThreeRenderer implements RendererAdapter {
     this.scene = undefined
     this.camera = undefined
     this.root = undefined
+    this.surfaceHealth = 'live'
   }
 
   /** One point of the model, as the camera projects it: CSS pixels from the surface's top left. */

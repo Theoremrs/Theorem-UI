@@ -35,6 +35,8 @@ import type { Construction } from '../construction'
 import type { Point } from '../mass'
 import type { Receipt } from '../operations'
 import { refuse } from '../refusal'
+import type { Reason } from '../refusal'
+
 import type {
   AnyDefinition,
   DefinitionRef,
@@ -209,6 +211,19 @@ export interface Shape<TDrawable> {
 }
 
 /**
+ * Whether a renderer's surface still holds the context it draws through
+ * (TR-06). A page can lose a WebGL context — a driver reset, a tab the GPU
+ * reclaimed — and what is lost is the SURFACE, never the scene: the model it
+ * was drawing is the construction's.
+ */
+export type RendererHealth = 'live' | 'lost'
+
+/** What a renderer did when it was asked to build its surface again (TR-06). */
+export type RendererRecovery =
+  | { status: 'live'; rebuilt: boolean }
+  | { status: 'failed'; rebuilt: false; reason: Reason }
+
+/**
  * A renderer (TR-11/13): it projects model state onto a surface, resizes that
  * surface while keeping the scene it has, projects semantic anchors through its
  * camera, and reads the model — never writes it.
@@ -222,6 +237,8 @@ export interface RendererAdapter {
   readonly id: string
   /** Where the page's annotations read what it drew, by object identity. */
   readonly anchors: Anchors
+  /** Whether its surface still holds its context. */
+  readonly health: RendererHealth
   /** Creates the surface in `host`; called once, before `present`. */
   mount: (host: HTMLElement) => void
   /** Resizes the viewport, keeping the scene: no reload, and no new identity. */
@@ -232,6 +249,13 @@ export interface RendererAdapter {
   drawn: () => ReadonlyArray<ObjectRef>
   /** The object under a point of the surface, in CSS pixels; none when nothing is. */
   pick: (x: number, y: number) => ObjectRef | undefined
+  /**
+   * Builds the surface again after the page's context went, from the model it is
+   * handed, and says what it did: the scene it rebuilt, or the failure it could
+   * not get past. A surface that never lost anything answers without rebuilding,
+   * so this is safe to call before anything is wrong.
+   */
+  rebuild: (view: ModelView) => Promise<RendererRecovery>
   /** Takes the surface down. The model is untouched: it was never the renderer's. */
   dispose: () => void
 }
