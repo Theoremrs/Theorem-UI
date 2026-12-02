@@ -710,3 +710,17 @@ WP-SciencePython (real compute route) still running.
    with AP-11. Gaps named: signed-in shell (AC-24), backend from fork HEAD, UI-control cancel, first-use
    uv sync, App-sandbox embedding. fixup! 057281ae left as-is (no history rewrite). USER PREREQUISITE MET
    (scientific Python working properly, real route, accountable).
+20. GENERALIZATION MILESTONE — REAL AGENT (PARENT VERIFIED, committed 3421d9af). scripts/e2e/immersive-
+   generalization.mjs drives a REAL turn on the running 3108 stack (no scripted model): openrouter/
+   minimax-m3 authored a Hopfield-network artifact from the user's own prompt through the ordinary
+   write_app route. Turn completed, artifact mounted (runtime-1). CAPTURED model-facing body (172KB,
+   100 tools, model-requests/{requestId}) VERIFIED carries the contract: 'investigate the claim' excerpt
+   verbatim, capabilities:true, explorable:true, write_app:true, @theorem/sdk:true. (Earlier 'markers
+   absent' was a parent capture-loop bug overwriting the body with a 404 — corrected.) ARTIFACT QUALITY:
+   explanatory coherence STRONG (energy landscape shows minima=retrieval, classical/modern formulas,
+   capacity limits); meaningful agency STRONG (click landscape to drop state, Play/Step convergence,
+   mode/temperature/noise act on the subject). GAP: still titled-explainer-with-panels layout, not
+   full-bleed 'subject owns the screen'; close/reopen continuity not yet verified for it. Evidence:
+   generalization-real-agent.png + generalization-model-request.json. The contract shifts ordinary
+   authoring toward explanation+agency (vs shallow sliders); immersive composition remains the next bar.
+   NOTE: catalog pick name had a provider-undefined bug; run used the configured front model (minimax-m3).
