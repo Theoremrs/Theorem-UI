@@ -18,6 +18,7 @@ import { reason as readableReason } from '../workbench/environment/workspace-rec
 import type { LocalStore, StoreWrite } from '../workbench/layout/checkpoint'
 import type {
   SyncDomainAdapter,
+  SyncPending,
   SyncPull,
   SyncPushResult,
   SyncRefusal,
@@ -29,6 +30,7 @@ import type {
   SyncKey,
   SyncRefused,
   SyncSegment,
+  SyncSegmentRef,
   SyncStatus,
 } from './records'
 import {
@@ -83,6 +85,16 @@ export interface SyncCoalesce {
   bytes?: number
 }
 
+/**
+ * How long a cycle waits before trying again after an answer it could not read (a lost reply, a server that
+ * could not answer). The first wait is `baseMs`, each later one doubles up to `maxMs`, and a cycle that is
+ * answered clears the wait: a server that comes back is not kept at arm's length by an old failure.
+ */
+export interface SyncBackoff {
+  baseMs?: number
+  maxMs?: number
+}
+
 export interface SyncOptions<T = unknown> {
   /** The account's store, given by the host: this module never opens a database of its own. */
   store: LocalStore
@@ -92,6 +104,7 @@ export interface SyncOptions<T = unknown> {
   coalesce?: SyncCoalesce
   /** Pull-and-retry rounds one flush may spend on head conflicts. */
   attempts?: number
+  backoff?: SyncBackoff
 }
 
 export interface Sync {
@@ -110,7 +123,10 @@ export interface Sync {
    * restored bytes are still unpushed, and only an explicit `flush` sends them.
    */
   restore: () => Promise<Outcome<SyncState>>
-  /** One protocol cycle: pull where the head says it must, freeze, push once, record the answer. */
+  /**
+   * One protocol cycle: pull where the head says it must, freeze, push once, record the answer. A cycle that
+   * follows an answer it could not read waits out the backoff first, and answers without sending anything.
+   */
   flush: () => Promise<Outcome<SyncState>>
   /** One atomic mutate: fold the held segments into the base, leaving none. */
   coalesce: () => Promise<Outcome<SyncState>>
@@ -123,6 +139,8 @@ export interface Sync {
 const DEFAULT_SEGMENTS = 64
 const DEFAULT_BYTES = 1 << 20
 const DEFAULT_ATTEMPTS = 3
+const DEFAULT_BACKOFF_MS = 500
+const DEFAULT_MAX_BACKOFF_MS = 30_000
 
 export function createSync<T>(options: SyncOptions<T>): Sync {
   const { store, adapter } = options
@@ -131,6 +149,8 @@ export function createSync<T>(options: SyncOptions<T>): Sync {
   const maxSegments = options.coalesce?.segments ?? DEFAULT_SEGMENTS
   const maxBytes = options.coalesce?.bytes ?? DEFAULT_BYTES
   const attempts = options.attempts ?? DEFAULT_ATTEMPTS
+  const backoffBaseMs = options.backoff?.baseMs ?? DEFAULT_BACKOFF_MS
+  const backoffMaxMs = options.backoff?.maxMs ?? DEFAULT_MAX_BACKOFF_MS
   const key: SyncKey = {
     tenant: adapter.scope.tenant,
     kind: adapter.kind,
@@ -145,6 +165,9 @@ export function createSync<T>(options: SyncOptions<T>): Sync {
   /** Why this device stopped taking writes for its account, once a commit said the account is gone. */
   let stopped: string | undefined
   let queue: Promise<unknown> = Promise.resolve()
+  /** When this device may try again after an answer it could not read, and how many such answers it has had. */
+  let retryAtMs = 0
+  let lost = 0
 
   /** One operation at a time per core: a second append waits rather than preparing bytes the first changed. */
   function serial<TResult>(task: () => Promise<TResult>): Promise<TResult> {
@@ -237,10 +260,12 @@ export function createSync<T>(options: SyncOptions<T>): Sync {
     return done
   }
 
-  /** Every segment the head lists, in the order it lists them: a missing one is a gap, not an empty list. */
-  async function readSegments(held: SyncHead): Promise<Outcome<SyncSegment[]>> {
+  /** Every segment of one list, in its order: a missing one is a gap, not an empty list. */
+  async function readSegments(
+    refs: SyncSegmentRef[],
+  ): Promise<Outcome<SyncSegment[]>> {
     const segments: SyncSegment[] = []
-    for (const ref of held.segments) {
+    for (const ref of refs) {
       const done = await readRecord(store, segmentIdOf(ref.id), (properties) =>
         decodeSegment(properties, ref.id),
       )
@@ -284,7 +309,7 @@ export function createSync<T>(options: SyncOptions<T>): Sync {
       const done = await load()
       if (done.outcome !== 'accepted') return done
       if (!done.value) return here()
-      const segments = await readSegments(done.value)
+      const segments = await readSegments(done.value.segments)
       if (segments.outcome !== 'accepted') return segments
       return here()
     })
@@ -355,7 +380,7 @@ export function createSync<T>(options: SyncOptions<T>): Sync {
       if (done.outcome !== 'accepted') return done
       const held = head
       if (!held) return here()
-      const segments = await readSegments(held)
+      const segments = await readSegments(held.segments)
       if (segments.outcome !== 'accepted') return segments
       if (held.baseB64 === undefined && segments.value.length === 0)
         return here()
@@ -401,15 +426,16 @@ export function createSync<T>(options: SyncOptions<T>): Sync {
     // Nothing is folded under a frozen push: its bytes cover the segments listed when it was frozen and no
     // others, so a fold here would leave the base holding bytes the frozen payload cannot account for.
     if (held.inflight !== undefined) return here()
-    const segments = await readSegments(held)
+    const segments = await readSegments(held.segments)
     if (segments.outcome !== 'accepted') return segments
+    // Everything the fold takes, oldest first: the pulled bytes, then the batches this device committed.
+    // The base is only ever what `fold` answered - never the payload as it arrived - so a base is a whole
+    // state (a snapshot) whatever the wire carried.
     const parts = [
-      ...(update.payload !== undefined && held.baseB64 !== undefined
-        ? [update.payload]
-        : []),
+      ...(update.payload !== undefined ? [update.payload] : []),
       ...segments.value.map((segment) => segment.payload),
     ]
-    let base = held.baseB64 !== undefined ? held.baseB64 : update.payload
+    let base = held.baseB64
     if (parts.length > 0) {
       try {
         base = await adapter.fold(base, parts)
@@ -521,9 +547,24 @@ export function createSync<T>(options: SyncOptions<T>): Sync {
       dropped = at + 1
     }
     const kept = held.segments.slice(dropped)
+    // What the copy gains is the segments the push covered, folded into the base in the same commit that
+    // retires them: the frozen bytes are what went on the wire — for a CRDT, the delta from the cursor they
+    // were exported from — and hold only what this device did not already have.
+    let base = held.baseB64
+    if (dropped > 0) {
+      const covered = await readSegments(held.segments.slice(0, dropped))
+      if (covered.outcome !== 'accepted') return covered
+      try {
+        base = await adapter.fold(
+          base,
+          covered.value.map((segment) => segment.payload),
+        )
+      } catch (error) {
+        return { outcome: 'failed', reason: readableReason(error) }
+      }
+    }
     const next: SyncHead = {
-      // The frozen bytes now hold what the folded segments held, so the copy only grows.
-      baseB64: inflight.payload,
+      ...(base !== undefined ? { baseB64: base } : {}),
       acceptedCursor: answered.cursor,
       status: kept.length > 0 ? 'pending' : 'idle',
       segments: kept,
@@ -567,6 +608,13 @@ export function createSync<T>(options: SyncOptions<T>): Sync {
     if (why.class === 'conflict' || why.class === 'stale_cursor') {
       const next: SyncHead = { ...held, status: 'conflicted', savedAtMs: now() }
       delete next.inflight
+      if (why.class === 'stale_cursor') {
+        // A cursor the server no longer holds is not a cursor: forgetting it makes the next pull a
+        // bootstrap, which answers with both the state and the revision pair the retry has to name.
+        delete next.acceptedCursor
+        delete next.revisionPosition
+        delete next.revisionDigest
+      }
       return await commit(next).then((done) =>
         done.outcome === 'accepted' ? here() : done,
       )
@@ -605,16 +653,19 @@ export function createSync<T>(options: SyncOptions<T>): Sync {
    */
   async function prepare(held: SyncHead): Promise<Outcome<SyncInflight>> {
     if (held.inflight) return { outcome: 'accepted', value: held.inflight }
-    let payload: string
+    let carried: SyncPending
     try {
-      payload = await adapter.pending(held.acceptedCursor)
+      carried = await adapter.pending(held.acceptedCursor)
     } catch (error) {
       return { outcome: 'failed', reason: readableReason(error) }
     }
     const through = held.segments.at(-1)?.id
     const inflight: SyncInflight = {
       key: newKey(),
-      payload,
+      payload: carried.payload,
+      ...(carried.cursorAfter !== undefined
+        ? { cursorAfter: carried.cursorAfter }
+        : {}),
       ...(held.revisionPosition !== undefined &&
       held.revisionDigest !== undefined
         ? {
@@ -674,13 +725,20 @@ export function createSync<T>(options: SyncOptions<T>): Sync {
   async function flushOnce(): Promise<Outcome<SyncState>> {
     for (let round = 0; round < attempts; round++) {
       const step = await serial(prepareStep)
-      if (step.kind === 'done') return step.answer
+      if (step.kind === 'done') {
+        // Nothing was sent: whatever was lost before does not hold this cycle back any longer.
+        settled()
+        return step.answer
+      }
       const { inflight } = step
       let answered: SyncPushResult
       try {
         answered = await adapter.push({
           key: inflight.key,
           payload: inflight.payload,
+          ...(inflight.cursorAfter !== undefined
+            ? { cursorAfter: inflight.cursorAfter }
+            : {}),
           ...(inflight.expectedPosition !== undefined &&
           inflight.expectedDigest !== undefined
             ? {
@@ -697,19 +755,37 @@ export function createSync<T>(options: SyncOptions<T>): Sync {
         if (kept.outcome !== 'accepted') return kept
         // A conflict is answered by pulling to the head and retrying under a new key.
         if (why.class === 'conflict' || why.class === 'stale_cursor') continue
+        // The bytes may be on the server already: wait before sending the same key and bytes again.
+        if (why.class === 'uncertain' || why.class === 'retry') holdOff()
         return kept
       }
+      settled()
       return await serial(() => accept(inflight, answered))
     }
     // Every round was spent on conflicts: the head says so, and the next flush pulls again.
+    settled()
     return here()
   }
 
   let flushing: Promise<Outcome<SyncState>> | undefined
 
+  /** A cycle was answered: the next one may try at once, however many were lost before it. */
+  function settled(): void {
+    lost = 0
+    retryAtMs = 0
+  }
+
+  /** An answer may be lost: wait before sending the same bytes under the same key again. */
+  function holdOff(): void {
+    retryAtMs = now() + Math.min(backoffMaxMs, backoffBaseMs * 2 ** lost)
+    lost += 1
+  }
+
   /** One cycle at a time: a second caller joins the one running rather than starting another. */
   function flush(): Promise<Outcome<SyncState>> {
     if (flushing) return flushing
+    // Nothing is sent while a lost answer is still recent: the frozen key stays, and so does the wait.
+    if (retryAtMs > now()) return Promise.resolve(here())
     const cycle = flushOnce().finally(() => {
       if (flushing === cycle) flushing = undefined
     })

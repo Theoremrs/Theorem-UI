@@ -353,8 +353,8 @@ B5 (dynamic registration overlay) follows X2a/X2b.
 
 ## G3 — Synchronization (TR-S01–S10)
 
-_Prerequisite X1 LANDED; S1 durability foundation LANDED; the live transport (S2)
-and TR-S live rows not started._ **S1** (UI `e2dd0c1e`): `src/lib/sync/` domain-
+_Prerequisite X1 LANDED; S1 durability foundation LANDED; S2 live transport + Loro adapter LANDED
+(component + contract level); TR-S live rows not started._ **S1** (UI `e2dd0c1e`): `src/lib/sync/` domain-
 agnostic durability core (SyncHead/SyncSegment/SyncRefused records, createSync state
 machine, SyncDomainAdapter<T> + SyncTransport seam) + `LocalStore.writeBatch` atomic
 pass-through. Orchestrator re-ran `bun test src/lib/sync` + `local-store-batch`
@@ -367,6 +367,54 @@ shared-owner test fails identically with S1 stashed (unchanged test, Web-Locks s
 — not weakened. Replication gap fixed (new dir git-added). S1 is component-level
 (fake store/transport); the db_backed/live TR-S oracles (S2/S3) remain open. Gaps
 for S2: time-based backoff, snapshot/cursor bootstrap, D1 revision pair.
+**S2** (UI, reviewed by the orchestrator): the live transport and the Loro
+domain adapter, `src/lib/sync/loro/` — `session.ts` (the seam onto B1's
+`exportUpdate`/`importRemote`/`versionVector`/`doc`, plus the base64 and
+version-vector conversions), `transport.ts` (`createDocumentTransport` over
+`documents.updates` / `documents.snapshot` / `documents.transact`, and the
+refusal classification) and `adapter.ts` (`createLoroAdapter`, composed with
+`withTransport`). Protocol: `since` is only ever the stored cursor; a pull
+without one, or after a refusal that means the cursor cannot be placed
+(`stale_update_cursor`, `projection_mismatch`, `pending_dependency`), reads the
+whole head from `documents.snapshot` and names what the snapshot's own bytes
+produce; the push is `exportUpdate(acceptedCursor)` with `expectedRevision`
+taken verbatim from the pull (position as `BigInt`, `If-Match` as the decimal
+string) and the frozen key in both the header and the body; `revision_conflict`
+and `idempotency_conflict` pull, fold and retry under a new key; 401/403 is
+`refused:signed_out`; 5xx and a connection with no answer are `uncertain`,
+retried with the same key and bytes after a doubling wait (500 ms → 30 s) that a
+successful cycle clears. Inbound bytes reach the document only through
+`session.importRemote`; a pull whose import still waits for history is completed
+from the snapshot, and one that is still waiting after that is reported, never
+half-applied (D8 territory, not decided here). Four core rules S2 had to state,
+because a CRDT payload is a delta where S1's fake supplied its whole state: (1)
+an accepted push folds the segments it covered into the base instead of
+replacing the base with the frozen bytes — otherwise a reload after a push
+restores a bare delta and loses the server's history; (2) `pending()` also
+answers the cursor the server holds once its bytes land, frozen as
+`inflight.cursorAfter`, because a transaction receipt carries no version vector
+and a delta's own version vector cannot be read back from bytes whose history is
+missing; (3) `foldHeld` folds a pulled payload like any other part, so a stored
+base is always a state; (4) `SyncBackoff` on `flush` (`SyncOptions.backoff`).
+Evidence: `bun test src/lib/sync` **62/62** — the 21 crash-matrix tests and 7 of
+the 8 record tests unchanged (one round-trip added for the frozen cursor), 13 in
+`loro/protocol.test.ts` (real LoroDocs and a server answering the SDK's own
+request/answer types: pull→push closure with the D1 revision,
+live-VV-never-as-`since`, conflict retry, duplicate delivery under a lost
+answer, refused-cursor and projection-mismatch bootstrap,
+restored-never-auto-sent, delta-after-reload reconstruct, 2^53+1 position,
+pending-history completion) and 20 in `loro/transport.test.ts` (the request
+shape the SDK's own types accept, one key in header and body, CSRF refresh under
+the same key, and every refusal code/status mapped). Four properties
+mutation-checked: revert the accept fold → the reload-restores-everything test
+red; revert the cursor forget → the projection-mismatch bootstrap red; remove
+the backoff guard → the uncertain-retry red; the fake server refusing a
+per-keystroke segment as `pending_dependency` passes only with the coalesced
+delta. `tsc --noEmit` adds nothing over the 21-error baseline; eslint and
+prettier clean over `src/lib/sync`. Still open: the TR-S db_backed/live rows
+(S3), a host wiring the adapter into the editor (S2 is component + contract
+level), and D8's divergent-history policy.
+
 X1 update-byte
 readback (Theorem `9ebdbc8d32`): `GET /api/documents/v2/documents/:id/updates?since=
 <base64 VV>` → `{schema, documentId, updateBase64, versionVectorBase64}`.

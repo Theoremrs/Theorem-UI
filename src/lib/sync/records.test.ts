@@ -65,6 +65,30 @@ describe('a head is one record and reads back as it was written', () => {
     expect(segmentId(KEY, 's1')).toBe('theorem-sync:seg:t1:crdt:doc:s1')
   })
 
+  test('a frozen push keeps the cursor its bytes leave the server at', () => {
+    const head: SyncHead = {
+      status: 'inflight',
+      segments: [],
+      segmentCount: 0,
+      segmentBytes: 0,
+      acceptedCursor: 'vv:4',
+      revisionPosition: '9007199254740993',
+      revisionDigest: 'd1',
+      inflight: {
+        key: 'key-1',
+        payload: 'AAAA',
+        cursorAfter: 'vv:5',
+        expectedPosition: '9007199254740993',
+        expectedDigest: 'd1',
+        startedAtMs: 12,
+      },
+      savedAtMs: 13,
+    }
+    const read = decodeHead(encodeHead(head))
+    expect(read).toEqual(head)
+    expect(read.inflight?.cursorAfter).toBe('vv:5')
+  })
+
   test('counts that disagree with the list are refused, not patched', () => {
     const written = encodeHead({
       status: 'pending',

@@ -203,7 +203,7 @@ export function memoryAdapter<T = string[]>(
     },
     cursor: () => domain.cursor,
     async pending() {
-      return encodeTokens(domain.tokens)
+      return { payload: encodeTokens(domain.tokens) }
     },
     async fold(base, payloads) {
       const folded = base === undefined ? [] : decodeTokens(base)

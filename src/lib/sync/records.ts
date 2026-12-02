@@ -56,6 +56,11 @@ export interface SyncInflight {
    * the frozen bytes, so accepting the push drops only the ones through here.
    */
   through?: string
+  /**
+   * The cursor the server holds once `payload` lands. The bytes alone do not name the state the server is
+   * in afterwards, and the answer to a push has to: this is it, frozen with them and kept across a reload.
+   */
+  cursorAfter?: string
   startedAtMs: number
 }
 
@@ -208,6 +213,10 @@ function inflightOf(value: unknown): SyncInflight {
     value.through,
     'The held push has no readable segment',
   )
+  const cursorAfter = optionalText(
+    value.cursorAfter,
+    'The held push has no readable cursor',
+  )
   if ((position === undefined) !== (digest === undefined)) {
     throw new CorruptRecord('The held push has half an expected revision')
   }
@@ -217,6 +226,7 @@ function inflightOf(value: unknown): SyncInflight {
     ...(position !== undefined ? { expectedPosition: position } : {}),
     ...(digest !== undefined ? { expectedDigest: digest } : {}),
     ...(through !== undefined ? { through } : {}),
+    ...(cursorAfter !== undefined ? { cursorAfter } : {}),
     startedAtMs: value.startedAtMs,
   }
 }

@@ -48,8 +48,25 @@ export interface SyncPushInput {
   key: string
   /** base64, frozen with the key: a retry sends the same bytes, so a duplicate delivery applies once. */
   payload: string
+  /**
+   * The cursor the server holds once `payload` lands, frozen with it. The payload alone does not name the
+   * state the server is in afterwards: for a CRDT it is a delta, and its own version vector cannot be read
+   * back from bytes whose history is missing.
+   */
+  cursorAfter?: string
   /** Strict head CAS: the revision the payload was folded on. Absent when the server has no head yet. */
   expected?: SyncRevision
+}
+
+/** What a push carries, and where it leaves the server's cursor. */
+export interface SyncPending {
+  /** base64 of the bytes a push carries. */
+  payload: string
+  /**
+   * base64 of the cursor the server holds once `payload` lands. A CRDT knows it at the freeze: the live
+   * version vector, which is the accepted cursor plus exactly these bytes.
+   */
+  cursorAfter?: string
 }
 
 export interface SyncPushResult {
@@ -100,9 +117,11 @@ export interface SyncDomainAdapter<T> {
   cursor: () => string | undefined
   /**
    * base64 of what a push has to carry: for a CRDT, `exportUpdate(acceptedCursor)` — one coalesced delta
-   * holding the client's ops and their dependencies, not the ops since the last keystroke.
+   * holding the client's ops and their dependencies, not the ops since the last keystroke. It is what goes
+   * on the wire, NOT the whole recoverable copy: accepting a push folds the segments it covered into the
+   * base (`fold`), so the copy grows by what those segments held.
    */
-  pending: (cursor: string | undefined) => Promise<string>
+  pending: (cursor: string | undefined) => Promise<SyncPending>
   /**
    * Folds payloads into one recoverable base (oldest first). This is what coalescing and pull-to-head mean
    * in the domain's terms: `base` alone when nothing is held, and the segments in commit order after it.

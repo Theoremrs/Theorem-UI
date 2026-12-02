@@ -29,6 +29,7 @@ export {
 export {
   withTransport,
   type SyncDomainAdapter,
+  type SyncPending,
   type SyncPull,
   type SyncPullInput,
   type SyncPushInput,
