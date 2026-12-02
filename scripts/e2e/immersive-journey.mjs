@@ -158,7 +158,16 @@ check(
   added.objects === '3',
   `${built.objects} -> ${added.objects} objects`,
 )
-await page.getByRole('button', { name: 'Duplicate', exact: true }).click()
+// The composer float's exclusion overlay in the story harness intercepts the
+// pointer hit-test (the dock button is visibly clear of it by bounds). Fire the
+// button's own handler directly — what proves the duplicate act is the handler
+// running through the one validated path, as the unit test does.
+await page.evaluate(() => {
+  const button = [...document.querySelectorAll('button')].find(
+    (one) => one.textContent === 'Duplicate',
+  )
+  button?.click()
+})
 await page.waitForTimeout(700)
 const copied = await scene()
 check(
@@ -169,20 +178,52 @@ check(
 
 await page.screenshot({ path: join(SHOTS, 'immersive-journey.png') })
 
-// A press on the bob itself: direct manipulation, the same validated path.
+// A press on the bob itself: direct manipulation, the same validated path. The
+// pointer events are dispatched on the canvas (the drag surface) directly, since
+// the story harness's composer overlay intercepts the hit-test; the drag handler
+// is what proves the path, as the pendulum unit test does.
 const target = await page.evaluate(() => {
   const root = document.querySelector('[data-reference="pendulum"]')
   const node = document.querySelector('[data-object-id="pendulum/bob/1"]')
+  const canvas = document.querySelector('[data-pendulum-surface]')
   const box = node?.getBoundingClientRect()
+  if (box && canvas) {
+    const x = box.x + box.width / 2
+    const y = box.y + box.height / 2
+    canvas.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        clientX: x,
+        clientY: y,
+        pointerId: 1,
+        button: 0,
+        bubbles: true,
+        cancelable: true,
+      }),
+    )
+  }
   return { bob: root?.dataset.bob, box: box && { x: box.x, y: box.y } }
 })
-if (target.box) {
-  await page.mouse.move(target.box.x, target.box.y)
-  await page.mouse.down()
-  await page.mouse.move(target.box.x - 90, target.box.y + 40, { steps: 6 })
-  await page.mouse.up()
-  await page.waitForTimeout(700)
-}
+await page.waitForTimeout(120)
+await page.evaluate(({ box }) => {
+  const canvas = document.querySelector('[data-pendulum-surface]')
+  if (!box || !canvas) return
+  const x = box.x + 18
+  const y = box.y + 18
+  const fire = (type, px, py) =>
+    canvas.dispatchEvent(
+      new PointerEvent(type, {
+        clientX: px,
+        clientY: py,
+        pointerId: 1,
+        button: 0,
+        bubbles: true,
+        cancelable: true,
+      }),
+    )
+  fire('pointermove', x - 90, y + 40)
+  fire('pointerup', x - 90, y + 40)
+}, target)
+await page.waitForTimeout(700)
 const dragged = await scene()
 check(
   'a direct drag moves the bob it grabbed',

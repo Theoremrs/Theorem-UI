@@ -176,7 +176,10 @@ export function PendulumScene({ scene, className }: PendulumSceneProps) {
       const opened = world.current
       if (!opened) return
       void opened
-        .intervene({ id: picked, definition: instance.definition }, instance.state)
+        .intervene(
+          { id: picked, definition: instance.definition },
+          (instance.state as BobState).position,
+        )
         .then(() => refresh())
         .catch((error: unknown) =>
           setProblem(error instanceof Error ? error.message : String(error)),

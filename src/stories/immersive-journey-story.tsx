@@ -97,7 +97,6 @@ export function ImmersiveJourneyStory() {
       const asked: ThreadMessageLike = {
         ...message,
         role: 'user',
-        status: { type: 'complete', reason: 'stop' },
       }
       setMessages((held) => [...held, asked])
       setRunning(true)
