@@ -77,9 +77,9 @@ function outlineOf(doc) {
         text: value,
         delta: text.toDelta(),
       })
-    for (const child of node.children()) walk(child)
+    for (const child of node.children() ?? []) walk(child)
   }
-  for (const root of doc.getTree('blocks').roots()) walk(root)
+  for (const root of doc.getTree('blocks').roots() ?? []) walk(root)
   return blocks
 }
 

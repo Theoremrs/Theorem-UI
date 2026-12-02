@@ -11,7 +11,11 @@
 // contract -- a hand-kept list that drifts from the roster silently disables the
 // marks it forgot. So they read this file, which nothing hand-writes: it is the
 // owner's output, and regenerating it is one command.
-import { readFileSync } from 'node:fs'
+// A native JSON import, not `node:fs.readFileSync`: this module is re-exported
+// by the package barrel the browser app imports, and a `node:fs` binding is
+// externalized by Vite and throws on access in client code. The JSON import is
+// browser-safe and tree-shakes away when the app does not call the capture.
+import capturedJson from '../fixtures/blocks-registration.json'
 import { DOCUMENT_SCHEMA } from './registry.ts'
 import type { BlockRegistration } from './registry.ts'
 
@@ -32,16 +36,7 @@ let cached: BlockRegistration | null = null
  */
 export function capturedRegistration(): BlockRegistration {
   if (cached !== null) return cached
-  const text = readFileSync(CAPTURED_REGISTRATION_PATH, 'utf8')
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(text)
-  } catch (error) {
-    throw new Error(
-      `fixtures/blocks-registration.json is not JSON: ${error instanceof Error ? error.message : String(error)}`,
-    )
-  }
-  cached = checked(parsed)
+  cached = checked(capturedJson)
   return cached
 }
 
