@@ -5,6 +5,11 @@ import { liftedFrame } from '@/components/assistant-ui/elements/surfaces'
 import { Icon } from '@/components/icons'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { cn } from '@/lib/utils'
+import {
+  useWorkspaceOrigin,
+  workIdentityKey,
+} from '@/lib/workbench/command-binding'
+import type { CommandWorkBinding } from '@/lib/workbench/command-binding'
 import type { CommandHandle } from '@/terminal-wasm/theorem_terminal'
 import type { CallState } from '@/components/chat/theorem-parts'
 import { CellProbe, loadWasm, rowHeight } from './terminal-screen'
@@ -124,6 +129,15 @@ export function readHostCommand(call: unknown): CommandRun | undefined {
 
 export interface CommandTerminalProps extends CommandRun {
   state: CallState
+  /** Canonical binding to the originating command call, run, and session (PRES-03). */
+  binding?: CommandWorkBinding
+  /** Optional custom handler when the user activates Open in workspace (PRES-02). */
+  onOpenWorkspace?: (
+    binding: CommandWorkBinding | undefined,
+    origin: HTMLElement | null,
+  ) => void
+  /** Optional stable design-feedback identifier for framework fixtures. */
+  designId?: string
   className?: string
 }
 
@@ -242,6 +256,9 @@ export function CommandTerminal({
   stdout,
   stderr,
   exitCode,
+  binding,
+  onOpenWorkspace,
+  designId,
   className,
 }: CommandTerminalProps) {
   const id = useId()
@@ -255,10 +272,25 @@ export function CommandTerminal({
   const open = outputShows(state, { printed, cut, exitCode }, chosen)
   // Whether the prompt's line opens the terminal: there is something to show.
   const opens = printed || cut
+  const expandable = Boolean(binding || onOpenWorkspace)
   const [failed, setFailed] = useState(false)
   const { isCopied, copyToClipboard } = useCopyToClipboard({
     copiedDuration: 1500,
   })
+  // Keep any expanded workspace view synced with this canonical command call.
+  useEffect(() => {
+    if (binding) useWorkspaceOrigin.getState().syncOriginatingWork(binding)
+  }, [binding])
+
+  const openWorkspace = (origin: HTMLElement | null) => {
+    if (onOpenWorkspace) {
+      onOpenWorkspace(binding, origin)
+      return
+    }
+    if (binding) {
+      void useWorkspaceOrigin.getState().openFromInline(binding, { origin })
+    }
+  }
   // The crate counts the time from the first state it sees running.
   const [timed, setTimed] = useState(false)
   if (state === 'running' && !timed) setTimed(true)
@@ -372,24 +404,57 @@ export function CommandTerminal({
       data-terminal-type=""
       data-state={open ? 'open' : 'closed'}
       data-opens={opens || undefined}
+      data-expandable={expandable || undefined}
+      data-command-call-id={binding?.commandCallId}
+      data-work-identity={binding ? workIdentityKey(binding) : undefined}
+      data-design-id={designId}
       className={cn(
         liftedFrame,
         wide ? 'w-full' : 'w-fit max-w-full',
         className,
       )}
     >
-      <div className="bg-term-canvas py-1.5">
+      <div className="group/command relative bg-term-canvas py-1.5">
         {failed ? (
-          <pre className="px-[1ch] break-all whitespace-pre-wrap text-term-ink">
-            <span className="text-term-muted">❯ </span>
-            {command}
-            {stdout && `\n${stdout.replace(ESCAPES, '').trimEnd()}`}
-            {stderr && (
-              <span className="text-term-error">
-                {`\n${stderr.replace(ESCAPES, '').trimEnd()}`}
-              </span>
+          <div className="relative">
+            <pre
+              id={id}
+              data-terminal-grid=""
+              role="region"
+              aria-label={`Output of ${command}`}
+              className={cn(
+                'px-[1ch] break-all whitespace-pre-wrap text-term-ink',
+                expandable ? 'pr-[6ch]' : 'pr-[3ch]',
+              )}
+            >
+              <span className="text-term-muted">❯ </span>
+              {command}
+              {open && stdout && `\n${stdout.replace(ESCAPES, '').trimEnd()}`}
+              {open && stderr && (
+                <span className="text-term-error">
+                  {`\n${stderr.replace(ESCAPES, '').trimEnd()}`}
+                </span>
+              )}
+            </pre>
+            {opens && (
+              <button
+                type="button"
+                aria-expanded={open}
+                aria-controls={id}
+                aria-label={
+                  open ? `Fold output of ${command}` : `Show output of ${command}`
+                }
+                onClick={() => {
+                  setByReader(true)
+                  setChosen(!open)
+                }}
+                className={cn(
+                  'absolute top-0 left-0 h-[1lh] cursor-pointer focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus',
+                  expandable ? 'right-[6ch]' : 'right-[3ch]',
+                )}
+              />
             )}
-          </pre>
+          </div>
         ) : (
           <div
             onTransitionEnd={(event) => {
@@ -397,9 +462,10 @@ export function CommandTerminal({
             }}
             style={{ height: `${open ? rows : 1}lh` }}
             className={cn(
-              // The right gutter is the copy's, so it covers neither the
-              // chevron nor the clock and exit at the line's end.
-              'group/command relative overflow-hidden pr-[3ch] transition-[height] motion-reduce:transition-none',
+              // Reserve the right gutter for Copy (and Open workspace when bound)
+              // so controls never cover the chevron, clock, or exit status.
+              'relative overflow-hidden transition-[height] motion-reduce:transition-none',
+              expandable ? 'pr-[6ch]' : 'pr-[3ch]',
               byReader
                 ? open
                   ? 'duration-(--duration-snap) ease-glide'
@@ -431,45 +497,64 @@ export function CommandTerminal({
                 type="button"
                 aria-expanded={open}
                 aria-controls={id}
-                aria-label={command}
+                aria-label={
+                  open ? `Fold output of ${command}` : `Show output of ${command}`
+                }
                 onClick={() => {
                   setByReader(true)
                   setChosen(!open)
                 }}
-                className="absolute top-0 right-[3ch] left-0 h-[1lh] cursor-pointer focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
+                className={cn(
+                  'absolute top-0 left-0 h-[1lh] cursor-pointer focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus',
+                  expandable ? 'right-[6ch]' : 'right-[3ch]',
+                )}
               />
             )}
-            <button
-              type="button"
-              aria-label={
-                isCopied
-                  ? 'Copied'
-                  : printed
-                    ? 'Copy command and output'
-                    : 'Copy command'
-              }
-              onClick={() =>
-                void copyToClipboard(copiedText({ command, stdout, stderr }))
-              }
-              className={cn(
-                // In the top right gutter while the terminal is pointed at or the copy has
-                // focus; a finger, which cannot point, finds it once the terminal is open,
-                // or at once when there is nothing to open.
-                'absolute top-0 right-0 flex h-[1lh] w-[3ch] items-center justify-center bg-term-canvas text-term-muted opacity-0 transition-opacity group-hover/command:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus motion-reduce:transition-none',
-                open || isCopied || !opens
-                  ? 'pointer-coarse:opacity-100'
-                  : 'pointer-coarse:pointer-events-none',
-                isCopied && 'opacity-100',
-              )}
-            >
-              {isCopied ? (
-                <Icon.Copied className="size-3" />
-              ) : (
-                <Icon.Copy className="size-3" />
-              )}
-            </button>
           </div>
         )}
+        {expandable && (
+          <button
+            type="button"
+            data-command-expand=""
+            aria-label={`Open ${command} in workspace`}
+            title="Open in workspace"
+            onClick={(event) => openWorkspace(event.currentTarget)}
+            className={cn(
+              'absolute top-0.5 right-6 flex size-6 cursor-pointer items-center justify-center rounded-sm bg-term-canvas text-term-muted opacity-65 transition-opacity hover:text-term-ink group-hover/command:opacity-100 focus-visible:text-term-ink focus-visible:opacity-100 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus pointer-coarse:opacity-100 motion-reduce:transition-none',
+            )}
+          >
+            <Icon.Expand className="size-3" />
+          </button>
+        )}
+        <button
+          type="button"
+          aria-label={
+            isCopied
+              ? 'Copied'
+              : printed
+                ? 'Copy command and output'
+                : 'Copy command'
+          }
+          onClick={() =>
+            void copyToClipboard(copiedText({ command, stdout, stderr }))
+          }
+          className={cn(
+            // In the top right gutter while the terminal is pointed at or the copy has
+            // focus; a finger, which cannot point, finds it once the terminal is open,
+            // or at once when there is nothing to open.
+            'absolute top-0.5 right-0 flex size-6 cursor-pointer items-center justify-center rounded-sm bg-term-canvas text-term-muted opacity-0 transition-opacity hover:text-term-ink group-hover/command:opacity-100 focus-visible:text-term-ink focus-visible:opacity-100 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus motion-reduce:transition-none',
+            open || isCopied || !opens
+              ? 'pointer-coarse:opacity-100'
+              : 'pointer-coarse:pointer-events-none',
+            isCopied && 'opacity-100',
+          )}
+        >
+          {isCopied ? (
+            <Icon.Copied className="size-3" />
+          ) : (
+            <Icon.Copy className="size-3" />
+          )}
+        </button>
       </div>
     </div>
   )

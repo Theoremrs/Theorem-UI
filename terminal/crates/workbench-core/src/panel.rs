@@ -538,6 +538,12 @@ pub struct Ctx<'a> {
 }
 
 impl Ctx<'_> {
+    /// True while the root is delivering a silent synchronization message that
+    /// may not emit host effects (such as `replay_retained` or `Resize`).
+    pub fn is_silent(&self) -> bool {
+        matches!(self.mode, Mode::Silent)
+    }
+
     /// What the host offers now. It reads the root's own set when called, so
     /// a panel built after `CapabilitiesChanged` (or restored from a layout)
     /// sees the current set, and one that asks again later sees a change.

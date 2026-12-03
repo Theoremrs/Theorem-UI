@@ -76,6 +76,7 @@ function rounded({ left, top, right, bottom }: Box, r: number): string {
 export function WorkbenchSeams({
   host,
   palette,
+  active = true,
 }: {
   host: Pick<
     WorkbenchHandle,
@@ -83,8 +84,9 @@ export function WorkbenchSeams({
   >
   /** The workspace's own terminal palette, when the person restyled it (WorkbenchAppearance). */
   palette?: Pick<TerminalPalette, 'deep' | 'line' | 'focus'>
+  active?: boolean
 }) {
-  const { geometry, cell } = useLayoutGeometry(host)
+  const { geometry, cell } = useLayoutGeometry(host, active)
   const roles = useTerminalTheme((state) => state.roles.chrome)
   const chrome = palette
     ? { deep: palette.deep, line: palette.line, focus: palette.focus }

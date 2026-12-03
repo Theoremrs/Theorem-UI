@@ -76,6 +76,9 @@ pub struct ProcessPanel {
     /// current state, but a process that started is said so.
     abandoned: BTreeSet<EffectId>,
     pending_focus: Option<bool>,
+    /// Start the configured default shell profile automatically as soon as the
+    /// workspace identity and profile catalog are ready, skipping the chooser wall.
+    auto_start: bool,
 }
 
 fn plain_char(key: &KeyInput) -> Option<char> {
@@ -98,6 +101,8 @@ impl ProcessPanel {
             }),
             _ => Stage::Choosing,
         };
+        let auto_start = matches!(stage, Stage::Choosing)
+            && state["autoStart"].as_bool().unwrap_or(false);
         Self {
             seen: catalog.version(),
             catalog,
@@ -114,7 +119,72 @@ impl ProcessPanel {
             deferred: vec![],
             abandoned: BTreeSet::new(),
             pending_focus: None,
+            auto_start,
         }
+    }
+
+    /// Resolves the default interactive shell profile for immediate start:
+    /// prefers an available Herdr shell profile, falling back to any available
+    /// non-coding shell profile.
+    fn try_auto_start(&mut self, cx: &mut Ctx) {
+        if cx.is_silent()
+            || !self.auto_start
+            || !matches!(self.stage, Stage::Choosing)
+            || !self.identity.is_set()
+        {
+            return;
+        }
+        let data = self.catalog.snapshot(&self.identity.workspace);
+        if data.profiles.is_empty() {
+            return;
+        }
+        let is_shell = |p: &crate::catalog::ProcessProfile| {
+            !CODING_PROFILES.iter().any(|(option, label)| {
+                p.id.eq_ignore_ascii_case(option) || p.id == *label || p.label == *label
+            })
+        };
+        let picked = data
+            .profiles
+            .iter()
+            .find(|p| is_shell(p) && p.available && p.backend == TerminalBackend::Herdr)
+            .or_else(|| data.profiles.iter().find(|p| is_shell(p) && p.available));
+        if let Some(p) = picked {
+            self.auto_start = false;
+            self.open(
+                cx,
+                Choice {
+                    id: p.id.clone(),
+                    label: p.label.clone(),
+                    backend: p.backend,
+                    argv: p.argv.clone(),
+                },
+                None,
+                None,
+            );
+            return;
+        }
+        self.auto_start = false;
+        let first = data
+            .profiles
+            .iter()
+            .find(|p| is_shell(p))
+            .unwrap_or(&data.profiles[0]);
+        let reason = first
+            .unavailable_reason
+            .clone()
+            .unwrap_or_else(|| "No interactive shell profile is available in this workspace.".into());
+        self.stage = Stage::Failed(Failure {
+            kind: FailureKind::Unavailable,
+            reason,
+            code: Some("terminal_backend_unavailable".into()),
+            intent: Intent::Open(Choice {
+                id: first.id.clone(),
+                label: first.label.clone(),
+                backend: first.backend,
+                argv: first.argv.clone(),
+            }),
+        });
+        cx.invalidate();
     }
 
     fn rows(&self) -> Vec<Row> {
@@ -954,6 +1024,7 @@ impl ProcessPanel {
                     b.listed(&data);
                 }
                 self.catalog.replace(data);
+                self.try_auto_start(cx);
                 cx.invalidate();
             }
             return;
@@ -976,6 +1047,10 @@ impl ProcessPanel {
             },
             "shell.reconnect" if self.connection_lost() => self.attach_again(cx),
             "shell.attach" => self.choose_session(cx),
+            "shell.profiles" => {
+                self.auto_start = false;
+                self.back_to_chooser(cx, None);
+            }
             "shell.resend" => {
                 if let Some(b) = self.bound_mut() {
                     b.resend(cx);
@@ -1214,6 +1289,7 @@ impl ProcessPanel {
 
     fn on_tick(&mut self, cx: &mut Ctx) {
         self.flush_deferred(cx);
+        self.try_auto_start(cx);
         if let Stage::Restoring(saved) = &self.stage
             && self.identity.is_set()
         {

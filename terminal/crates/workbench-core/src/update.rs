@@ -642,11 +642,19 @@ impl Model {
             .panels
             .iter()
             .filter_map(|(id, e)| {
-                let label = e.panel.tab_label()?;
+                let title = if e.kind.as_str() == crate::panels::SHELL_KIND {
+                    let registered = self
+                        .registry
+                        .get(&e.kind)
+                        .map_or("Terminal", |d| d.title.as_str());
+                    self.tab_label(id, registered).title
+                } else {
+                    e.panel.tab_label()?.title
+                };
                 Some((
                     theorem_workbench_dock::PanelId(id.as_str().to_owned()),
                     // The width of the title as the tab draws it, spelled out.
-                    visible(&label.title),
+                    visible(&title),
                 ))
             })
             .collect();
@@ -928,6 +936,7 @@ impl Model {
     }
 
     pub(crate) fn on_tick(&mut self) -> Vec<Effect> {
+        self.tick_transient_notice();
         let mut effects = self.drain_pty_within(PTY_TICK_BUDGET);
         let ids: Vec<PanelInstanceId> = self.panels.keys().cloned().collect();
         effects.extend(ids.iter().flat_map(|id| self.send(id, PanelMsg::Tick)));
@@ -1021,6 +1030,47 @@ impl Model {
         }
         if kind.as_str() == crate::panels::CODING_KIND {
             return self.coding_action(id, on);
+        }
+        // Direct terminal entry actions: `shell.open` reveals an existing terminal or
+        // starts one immediately with the default profile; `shell.new` always starts a
+        // new independent terminal; `shell.choose` opens the deliberate profile/session chooser.
+        if id.as_str() == "shell.open" {
+            let existing = self
+                .panels
+                .iter()
+                .find(|(_, e)| e.available && e.kind == kind)
+                .map(|(panel_id, _)| panel_id.clone());
+            if let Some(panel_id) = existing {
+                self.rest_picker_for_focus(&panel_id);
+                let r = self.dock.focus_panel(&Self::dock_id(&panel_id));
+                self.dock_result(r);
+                self.note_acted(&panel_id);
+            } else if let Some(opened) =
+                self.open_panel_with(&kind, &serde_json::json!({ "autoStart": true }), None)
+            {
+                self.rest_picker_for_focus(&opened);
+                self.note_acted(&opened);
+            }
+            return vec![];
+        }
+        if id.as_str() == "shell.new" {
+            if let Some(opened) =
+                self.open_panel_with(&kind, &serde_json::json!({ "autoStart": true }), None)
+            {
+                self.rest_picker_for_focus(&opened);
+                self.note_acted(&opened);
+            }
+            return vec![];
+        }
+        if id.as_str() == "ide.open" {
+            self.focus_or_open(&kind);
+            if let Some(owner) = self.focus_owner()
+                && self.panels.get(&owner).is_some_and(|e| e.kind == kind)
+            {
+                self.rest_picker_for_focus(&owner);
+                self.note_acted(&owner);
+            }
+            return vec![];
         }
         match intent {
             ActionIntent::Focus => {

@@ -47,6 +47,7 @@ import { ChromeMenuPopup, menuItem } from './chrome-menu'
 import { Link } from '@tanstack/react-router'
 import { useCommandPalette } from './command-palette'
 import { WORKBENCH_LABEL } from '@/components/workbench/label'
+import { useWorkspaceOrigin } from '@/lib/workbench/command-binding'
 
 /** The rail's square controls: destinations and the account. */
 const railButton =
@@ -467,7 +468,14 @@ export function Rail({
                     // A destination reveals its own list when Files or
                     // the full workspace covers it; a later press can
                     // collapse that list.
-                    if (workspaceFull) shell.setWorkbench('closed')
+                    if (shell.sideDrawer !== undefined) {
+                      shell.setSideDrawer(undefined)
+                    }
+                    if (workspaceFull) {
+                      const origin = useWorkspaceOrigin.getState()
+                      if (origin.originatingWork) origin.returnToConversation()
+                      else shell.setWorkbench('closed')
+                    }
                     if (returning) {
                       shell.setFilesShown(false)
                       shell.setPanelOpen(navigatorMode(value), true)

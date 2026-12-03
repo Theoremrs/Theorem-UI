@@ -712,6 +712,30 @@ export const STORIES: readonly StoryMeta[] = [
     viewport: { width: 1280, height: 800 },
   },
   {
+    id: 'presence-inline-journey',
+    title: 'Agent presence redesign: inline command terminals in conversation with direct immersive workspace expansion',
+    lane: 'original',
+    viewport: { width: 1280, height: 800 },
+  },
+  {
+    id: 'presence-expanded-single',
+    title: 'Agent presence redesign: originating work expanded into the single-pane immersive Pi workspace',
+    lane: 'original',
+    viewport: { width: 1280, height: 800 },
+  },
+  {
+    id: 'presence-expanded-split',
+    title: 'Agent presence redesign: originating work with a second tightly joined pane and human input fencing',
+    lane: 'original',
+    viewport: { width: 1280, height: 800 },
+  },
+  {
+    id: 'presence-two-agents-task',
+    title: 'Agent presence redesign: continuous 7-step two-agent task with file diff, interactive artifact, human intervention, and optional drawer',
+    lane: 'original',
+    viewport: { width: 1280, height: 800 },
+  },
+  {
     id: 'tool-calls-check',
     title: 'Tool calls: an App check with its problems',
     lane: 'original',

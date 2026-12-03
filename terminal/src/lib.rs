@@ -3076,7 +3076,7 @@ fn clipboard_reason(error: &JsValue) -> String {
 /// The mounted terminal. React calls these from its own event handlers.
 #[wasm_bindgen]
 pub struct TerminalHandle {
-    _frames: Rc<FrameLoop>,
+    frames: Rc<FrameLoop>,
     app: Rc<RefCell<App>>,
     cell: Rc<Cell<(f32, f32)>>,
     on_action: js_sys::Function,
@@ -3084,6 +3084,11 @@ pub struct TerminalHandle {
 
 #[wasm_bindgen]
 impl TerminalHandle {
+    /// Pauses animation frames while hidden so off-screen terminals do not poll layout.
+    pub fn set_visible(&self, visible: bool) {
+        self.frames.set_visible(visible);
+    }
+
     /// The measured cell in CSS pixels as JSON `{width, height}`, once a frame has measured it.
     pub fn cell_size(&self) -> Option<String> {
         let (width, height) = self.cell.get();
@@ -3217,6 +3222,10 @@ struct Screen {
     window: web_sys::Window,
     /// The parent's size in cells at the last frame.
     measured: (u16, u16),
+    /// Set whenever the parent box, window, or visibility changes so layout is measured only when needed.
+    size_dirty: Rc<Cell<bool>>,
+    resize_observer: Option<web_sys::ResizeObserver>,
+    _on_parent_resize: Option<Closure<dyn FnMut()>>,
     /// Set by the window's resize event, on which the backend rebuilds its grid blank.
     rebuilt: Rc<Cell<bool>>,
     _on_resize: Closure<dyn FnMut()>,
@@ -3250,14 +3259,29 @@ impl Screen {
         )
         .map_err(|e| error(&e))?;
         let rebuilt = Rc::new(Cell::new(true));
+        let size_dirty = Rc::new(Cell::new(true));
         let flag = rebuilt.clone();
-        let on_resize = Closure::<dyn FnMut()>::new(move || flag.set(true));
+        let window_size_flag = size_dirty.clone();
+        let on_resize = Closure::<dyn FnMut()>::new(move || {
+            flag.set(true);
+            window_size_flag.set(true);
+        });
         window.add_event_listener_with_callback("resize", on_resize.as_ref().unchecked_ref())?;
+        let parent_size_flag = size_dirty.clone();
+        let on_parent_resize = Closure::<dyn FnMut()>::new(move || parent_size_flag.set(true));
+        let resize_observer =
+            web_sys::ResizeObserver::new(on_parent_resize.as_ref().unchecked_ref()).ok();
+        if let Some(observer) = &resize_observer {
+            observer.observe(&parent);
+        }
         Ok(Self {
             terminal,
             parent,
             window,
             measured: (0, 0),
+            size_dirty,
+            resize_observer,
+            _on_parent_resize: Some(on_parent_resize),
             rebuilt,
             _on_resize: on_resize,
             cursor,
@@ -3286,21 +3310,26 @@ impl Screen {
 
     fn frame<D: Drawn>(&mut self, app: &mut D) -> std::io::Result<()> {
         let (cell_w, cell_h) = self.terminal.backend().cell_size_css_px();
-        let rect = self.parent.get_bounding_client_rect();
-        let measured = (
-            (rect.width() / f64::from(cell_w)) as u16,
-            (rect.height() / f64::from(cell_h)) as u16,
-        );
-        // A closed drawer is display: none; nothing to draw until it opens.
-        if measured.0 == 0 || measured.1 == 0 {
-            self.measured = measured;
-            return Ok(());
-        }
-        if measured != self.measured {
-            self.measured = measured;
-            // The drawer resized without the window; the backend only
-            // rebuilds its grid on the window's resize event.
-            self.send_resize();
+        // Only force a DOM layout measurement when the parent box or window actually resized
+        // (or before the first non-zero measurement). Polling getBoundingClientRect every 16ms
+        // forces synchronous full-document style/layout recalculation on every animation frame.
+        if self.size_dirty.replace(false) || self.measured.0 == 0 || self.measured.1 == 0 {
+            let rect = self.parent.get_bounding_client_rect();
+            let measured = (
+                (rect.width() / f64::from(cell_w)) as u16,
+                (rect.height() / f64::from(cell_h)) as u16,
+            );
+            // A closed drawer is display: none; nothing to draw until it opens.
+            if measured.0 == 0 || measured.1 == 0 {
+                self.measured = measured;
+                return Ok(());
+            }
+            if measured != self.measured {
+                self.measured = measured;
+                // The drawer resized without the window; the backend only
+                // rebuilds its grid on the window's resize event.
+                self.send_resize();
+            }
         }
         if self.rebuilt.replace(false) {
             // An empty draw lets the backend rebuild and measure its grid;
@@ -3404,6 +3433,9 @@ impl Screen {
 impl Drop for Screen {
     /// The window outlives the screen; its listener must not call a freed closure.
     fn drop(&mut self) {
+        if let Some(observer) = &self.resize_observer {
+            observer.disconnect();
+        }
         let _ = self.window.remove_event_listener_with_callback(
             "resize",
             self._on_resize.as_ref().unchecked_ref(),
@@ -3417,6 +3449,7 @@ struct FrameLoop {
     callback: Closure<dyn FnMut()>,
     pending: Cell<Option<i32>>,
     visible: Cell<bool>,
+    size_dirty: Rc<Cell<bool>>,
 }
 
 impl FrameLoop {
@@ -3434,6 +3467,7 @@ impl FrameLoop {
     fn set_visible(&self, visible: bool) {
         self.visible.set(visible);
         if visible {
+            self.size_dirty.set(true);
             self.schedule();
         } else if let Some(id) = self.pending.take() {
             let _ = self.window.cancel_animation_frame(id);
@@ -3449,6 +3483,7 @@ impl Drop for FrameLoop {
 
 fn run_frames<D: Drawn + 'static>(mut screen: Screen, app: Rc<RefCell<D>>) -> Rc<FrameLoop> {
     let window = screen.window.clone();
+    let size_dirty = screen.size_dirty.clone();
     let frames = Rc::new_cyclic(|frames: &std::rc::Weak<FrameLoop>| {
         let weak = frames.clone();
         let callback = Closure::new(move || {
@@ -3467,6 +3502,7 @@ fn run_frames<D: Drawn + 'static>(mut screen: Screen, app: Rc<RefCell<D>>) -> Rc
             callback,
             pending: Cell::new(None),
             visible: Cell::new(true),
+            size_dirty,
         }
     });
     frames.schedule();
@@ -3493,7 +3529,7 @@ pub fn mount(
     let app = Rc::new(RefCell::new(app));
     let frames = run_frames(screen, app.clone());
     Ok(TerminalHandle {
-        _frames: frames,
+        frames,
         app,
         cell,
         on_action,

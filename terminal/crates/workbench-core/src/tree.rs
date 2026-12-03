@@ -79,7 +79,7 @@ pub fn semantics(model: &Model) -> SemanticTree {
     for (id, why) in &frame.suppressed {
         // What a companion leaves out is the conversation beside it, not a
         // group to find and show.
-        if model.companion_hidden() == Some(*id) {
+        if model.is_companion_hidden(*id) {
             continue;
         }
         let reason = match why {

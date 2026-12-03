@@ -428,6 +428,9 @@ pub struct Model {
     /// The conversation panel's group a companion hid, and the focus history
     /// from before, so the saved layout and the whole sheet get both back.
     pub(crate) companion_hid: Option<CompanionHold>,
+    /// The threads-only group hidden in companion mode so the drawer keeps one
+    /// clean row of open-work tabs instead of splitting beside chat.
+    pub(crate) companion_hid_threads: Option<GroupId>,
     /// The highest panel number minted, so a closed panel's id is not reused.
     pub(crate) panel_seq: u64,
     /// The account's saved arrangements, and the layout effects the root has
@@ -448,8 +451,10 @@ pub struct Model {
     pub(crate) notices: std::collections::VecDeque<Notice>,
     /// How many were pushed out of a full queue, told by a `Notice::Overflow`.
     pub(crate) notices_overflowed: u32,
-    /// The notice the row shows until the next key press or notice.
+    /// The notice the row shows until the next key press, expiry, or notice.
     pub(crate) transient: Option<crate::notice::NoticeLine>,
+    /// Remaining ticks before a routine Info/Success transient notice clears automatically.
+    pub(crate) transient_ttl: u16,
     /// Queue notices for `take_notice` (the default).
     pub(crate) queue_notices: bool,
     /// Every notice raised while an agent entry runs, for its answer.
@@ -516,6 +521,7 @@ impl Model {
             companion: false,
             immersive: false,
             companion_hid: None,
+            companion_hid_threads: None,
             panel_seq: 0,
             arrangements: Default::default(),
             layout_pending: BTreeMap::new(),
@@ -527,6 +533,7 @@ impl Model {
             notices: std::collections::VecDeque::new(),
             notices_overflowed: 0,
             transient: None,
+            transient_ttl: 0,
             queue_notices: true,
             captured: None,
             dirty: true,
@@ -548,23 +555,66 @@ impl Model {
     }
 
     /// The title and modified mark a panel's tab shows: what it names itself
-    /// with, else `registered`, the title the dock holds for it.
+    /// with, else `registered`, the title the dock holds for it. Multiple open
+    /// terminals without custom names are numbered (`Terminal`, `Terminal 2`, …).
     pub fn tab_label(&self, panel: &PanelInstanceId, registered: &str) -> crate::panel::TabLabel {
         let mut label = self
             .panels
             .get(panel)
             .and_then(|e| e.panel.tab_label())
-            .unwrap_or_else(|| crate::panel::TabLabel {
-                title: registered.to_owned(),
-                modified: false,
+            .unwrap_or_else(|| {
+                let is_shell = self
+                    .panels
+                    .get(panel)
+                    .is_some_and(|e| e.kind.as_str() == crate::panels::SHELL_KIND);
+                let default_title = if is_shell || registered == "Shell" {
+                    "Terminal"
+                } else {
+                    registered
+                };
+                crate::panel::TabLabel {
+                    title: default_title.to_owned(),
+                    modified: false,
+                }
             });
+        // Give multiple independent terminals distinguishable tab names when the
+        // person has not explicitly renamed the tab.
+        let custom_name = self.dock.tab_name(&Self::dock_id(panel));
+        if custom_name.is_none()
+            && self
+                .panels
+                .get(panel)
+                .is_some_and(|e| e.kind.as_str() == crate::panels::SHELL_KIND)
+        {
+            let shells: Vec<&PanelInstanceId> = self
+                .panels
+                .iter()
+                .filter(|(_, e)| e.kind.as_str() == crate::panels::SHELL_KIND)
+                .map(|(id, _)| id)
+                .collect();
+            if let Some(index) = shells.iter().position(|id| *id == panel)
+                && index > 0
+            {
+                label.title = format!("{} {}", label.title, index + 1);
+            }
+        }
         // The person's own name for the tab comes first; the modified mark stays the panel's.
-        if let Some(name) = self.dock.tab_name(&Self::dock_id(panel)) {
+        if let Some(name) = custom_name {
             name.clone_into(&mut label.title);
         }
         // A title is a file name or a host's word: it is shown, never typed.
         label.title = visible(&label.title);
         label
+    }
+
+    /// Whether the workbench is currently presented in companion (drawer) mode.
+    pub fn is_companion(&self) -> bool {
+        self.companion
+    }
+
+    /// Whether any panel of `kind` is currently open in the workbench.
+    pub fn has_panel_kind(&self, kind: &str) -> bool {
+        self.panels.values().any(|e| e.kind.as_str() == kind)
     }
 
     pub fn capabilities(&self) -> &Capabilities {
@@ -879,6 +929,12 @@ impl Model {
         std::mem::take(&mut self.dirty)
     }
 
+    /// Whether `group` is currently hidden by companion mode (not by the user).
+    pub fn is_companion_hidden(&self, group: GroupId) -> bool {
+        self.companion_hid.as_ref().is_some_and(|h| h.group == group)
+            || self.companion_hid_threads == Some(group)
+    }
+
     /// The group a companion hid, if it holds one.
     pub fn companion_hidden(&self) -> Option<GroupId> {
         self.companion_hid.as_ref().map(|h| h.group)
@@ -896,31 +952,72 @@ impl Model {
             let hidden = self.dock.group(hold.group).is_some_and(|g| g.is_hidden());
             if self.companion && theo == Some(hold.group) && hidden {
                 self.companion_hid = Some(hold);
-                return;
-            }
-            if hidden {
+            } else if hidden {
                 let _ = self.dock.show_group(hold.group);
                 if !self.companion && self.dock.focused() == hold.moved_to {
                     self.dock.restore_focus_history(hold.focus, hold.prev);
                 }
             }
         }
-        let Some(group) = theo.filter(|_| self.companion) else {
-            return;
+        if self.companion_hid.is_none()
+            && let Some(group) = theo.filter(|_| self.companion)
+            && !self.dock.group(group).is_some_and(|g| g.is_hidden())
+        {
+            let (focus, prev) = self.dock.focus_history();
+            if self.dock.hide_group(group).is_ok() {
+                self.companion_hid = Some(CompanionHold {
+                    group,
+                    focus,
+                    prev,
+                    moved_to: self.dock.focused(),
+                });
+            }
+        }
+        // In companion drawer mode, also hide a Threads-only left column so the drawer
+        // presents one clean row of open-work tabs instead of a duplicate chat thread list.
+        let threads = self.threads_alone();
+        if let Some(group) = self.companion_hid_threads.take() {
+            let hidden = self.dock.group(group).is_some_and(|g| g.is_hidden());
+            if self.companion && threads == Some(group) && hidden {
+                self.companion_hid_threads = Some(group);
+            } else if hidden {
+                let _ = self.dock.show_group(group);
+            }
+        }
+        if self.companion_hid_threads.is_none()
+            && let Some(group) = threads.filter(|_| self.companion)
+            && !self.dock.group(group).is_some_and(|g| g.is_hidden())
+            && self.dock.hide_group(group).is_ok()
+        {
+            self.companion_hid_threads = Some(group);
+            if let Some(hold) = &mut self.companion_hid {
+                hold.moved_to = self.dock.focused();
+            }
+        }
+    }
+
+    /// A group holding only chat chrome (Threads, Theo, or both) or no panels at all while
+    /// another group already has open work (so companion mode never shows a duplicate chat
+    /// column or empty "No panels" gutter beside the active working view).
+    fn threads_alone(&self) -> Option<GroupId> {
+        let is_chat_only = |tabs: &[theorem_workbench_dock::Tab]| {
+            !tabs.is_empty()
+                && tabs.iter().all(|tab| {
+                    tab.kind.name == crate::panels::THEO_KIND
+                        || tab.kind.name == crate::panels::THREADS_KIND
+                })
         };
-        if self.dock.group(group).is_some_and(|g| g.is_hidden()) {
-            // Hidden by the person; not this companion's to show again.
-            return;
-        }
-        let (focus, prev) = self.dock.focus_history();
-        if self.dock.hide_group(group).is_ok() {
-            self.companion_hid = Some(CompanionHold {
-                group,
-                focus,
-                prev,
-                moved_to: self.dock.focused(),
-            });
-        }
+        let has_other_work = self.dock.group_ids().into_iter().any(|id| {
+            self.dock.group(id).is_some_and(|g| {
+                !g.is_hidden() && !g.tabs().is_empty() && !is_chat_only(g.tabs())
+            })
+        });
+        self.dock.group_ids().into_iter().find(|id| {
+            self.dock.group(*id).is_some_and(|g| {
+                matches!(g.tabs(), [tab] if tab.kind.name == crate::panels::THREADS_KIND)
+                    || (has_other_work && (g.tabs().is_empty() || is_chat_only(g.tabs())))
+            })
+        })
     }
 
     /// The group holding Theo as its only tab.
@@ -1046,6 +1143,11 @@ impl Model {
                 dock.layout.prev_focus = hold.prev;
             }
         }
+        if let Some(group_id) = self.companion_hid_threads
+            && let Some(group) = dock.groups.get_mut(&group_id)
+        {
+            group.hidden = false;
+        }
         for group in dock.groups.values_mut() {
             for tab in &mut group.tabs {
                 let Some(entry) = self.panels.get(&PanelInstanceId::new(tab.panel.0.clone()))
@@ -1147,6 +1249,7 @@ impl Model {
         self.dock = dock;
         // A new dock holds nothing a companion hid; settle looks again.
         self.companion_hid = None;
+        self.companion_hid_threads = None;
         self.panels = panels;
         self.in_flight = InFlight::new(IN_FLIGHT_LIMIT);
         self.origins.clear();

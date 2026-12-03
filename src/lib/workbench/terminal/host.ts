@@ -22,6 +22,7 @@ import type {
   TerminalLiveEvent,
   WriteClaim,
 } from './wire'
+import type { TerminalStreamTransport } from './stream'
 
 type SdkTerminal = TheoremClient['ide']['terminal']
 
@@ -58,6 +59,8 @@ export interface TerminalDeps {
    * workspace is open). Without it nothing identifies a Herdr core, so Herdr terminals are not opened.
    */
   backend?: (name: string) => Promise<unknown>
+  /** Optional persistent pipelined WebSocket channel for interactive input/resize/paste. */
+  stream?: TerminalStreamTransport
 }
 
 /** The host's listing, each row with the program's report read defensively (`unavailable` when the row carries none). */
@@ -94,6 +97,8 @@ export type InputBody = { bytes: string } | { bytes_base64: string }
 
 /** What the session talks to: one method per host operation, bodies as the contract defines them. */
 export interface TerminalHost {
+  /** Optional persistent pipelined WebSocket channel; HTTP/SSE remains the fallback. */
+  stream?: TerminalStreamTransport
   agentOperation?: (
     operation: 'terminal.control' | 'terminal.input',
     body: Record<string, unknown>,
@@ -154,6 +159,7 @@ export function terminalHost(deps: TerminalDeps): TerminalHost {
   const offers = (operation: string) =>
     deps.offers ? deps.offers(operation) : Promise.resolve(false)
   return {
+    ...(deps.stream ? { stream: deps.stream } : {}),
     async agentOperation(operation, body, requestId) {
       const answers = { workspaceId: deps.workspaceId, requestId }
       if (!(await offers('terminal.control'))) {
@@ -192,15 +198,26 @@ export function terminalHost(deps: TerminalDeps): TerminalHost {
     attach: async (request) =>
       terminal.attach({ ...(await headers()), ...request }),
     async input(request) {
+      if (deps.stream?.isOpen() && request.kind === 'human') {
+        return await deps.stream.input(request)
+      }
       const sent = { ...(await headers(request.input_id)), ...request }
       return await ('bytes_base64' in request
         ? terminal.inputBytes(sent)
         : terminal.input(sent))
     },
-    resize: async (request) =>
-      terminal.resize({ ...(await headers()), body: { ...request } }),
-    paste: async (request) =>
-      terminal.paste({ ...(await headers()), body: { ...request } }),
+    resize: async (request) => {
+      if (deps.stream?.isOpen()) {
+        return await deps.stream.resize(request)
+      }
+      return terminal.resize({ ...(await headers()), body: { ...request } })
+    },
+    paste: async (request) => {
+      if (deps.stream?.isOpen()) {
+        return await deps.stream.paste(request)
+      }
+      return terminal.paste({ ...(await headers()), body: { ...request } })
+    },
     close: async (request) =>
       terminal.close({ ...(await headers()), body: { ...request } }),
     async kill(session) {
