@@ -698,8 +698,12 @@ const sdk: CapabilityRecord = {
     'annotate an object or a moment',
   ],
   related: [
+    'library:@theorem/scenery',
     'library:@theorem/runtime',
     'library:@theorem/annotate',
+    'library:@theorem/rapier',
+    'library:@theorem/three',
+    'library:@theorem/phaser',
     OBSERVABLE,
     'format:html-app',
   ],
@@ -1422,6 +1426,151 @@ const a2ui: CapabilityRecord = {
   examples: [present('An RSVP with a live button', a2uiSurface)],
 }
 
+const sceneryLib: CapabilityRecord = {
+  id: 'library:@theorem/scenery',
+  kind: 'library',
+  version: '1',
+  title: 'Theorem Scenery 2D interactive authoring layer',
+  summary:
+    'The first-party 2D interactive foundation built directly on pinned scenerystack@3.0.0 and @theorem/sdk. Provides ScenerySurface, bindScenerySubject, reconcileScenerySubjects, and six complete rendered interaction components (SceneryGrabHandle, SceneryVectorHandle, SceneryRegionBrush, SceneryConnection, SceneryProbeGate, SceneryCompareKeep, SceneryStructuralEdit). New explorable artifacts fill the entire workspace behind the floating composer with the represented subject and MUST NOT use visible slider widgets.',
+  affordances: [
+    '2D explorable artifact',
+    'direct subject manipulation',
+    'grab handle',
+    'vector handle',
+    'paint cells',
+    'region brush',
+    'connect ports',
+    'probe gate',
+    'compare outcomes',
+    'structural edit',
+    'scenery display',
+    'full-bleed stage',
+    'no sliders',
+  ],
+  related: [
+    'library:@theorem/sdk',
+    'library:@theorem/runtime',
+    'library:@theorem/annotate',
+    'library:@theorem/rapier',
+    'format:html-app',
+  ],
+  import: '@theorem/scenery',
+  formats: ['format:html-app'],
+  sections: [
+    {
+      id: 'api',
+      title: 'Public API reference (@theorem/scenery + scenerystack@3.0.0)',
+      body: [
+        'Import `@theorem/scenery` alongside `@theorem/sdk` (and direct `scenerystack/scenery`, `scenerystack/axon`, `scenerystack/dot`, `scenerystack/kite`, `scenerystack/tandem` whenever custom geometry or listeners are needed):',
+        '- `ScenerySurface` / `mountSceneryDisplay`: mounts a real Scenery `Display` edge-to-edge behind the floating composer with owned `ResizeObserver`, composer-safe input routing, single realm UI `stepTimer`, and full disposal.',
+        '- `bindScenerySubject` / `reconcileScenerySubjects`: binds canonical `Construction` subject IDs to Scenery `Node`s across program, person, agent, import, and revision entries without creating a second canonical store.',
+        '- `SceneryGrabHandle` / `SceneryVectorHandle`: pointer + keyboard (`RichDragListener`) direct manipulation with domain constraints, SI-02 Escape/interrupt cancel fence, and single undo commit.',
+        '- `SceneryRegionBrush`: direct cell/region stroke painting on a Scenery grid with live preview and single canonical commit.',
+        '- `SceneryConnection`: visible port handles, live compatibility preview, named refusal on invalid targets, and validated connect/disconnect.',
+        '- `SceneryProbeGate`: draggable measurement gate/probe displaying canonical readings, units, and explicit model assumptions.',
+        '- `SceneryCompareKeep`: preserves an outcome with construction revision and run identity and shows correspondence and differences against a second outcome.',
+        '- `SceneryStructuralEdit`: stage-level create/delete/undo with preview and stale-revision protection.',
+        '',
+        'Composition rules: the subject fills the full workspace (no default title header, article column, or control sidebar). New first-party explorable artifacts MUST NOT render visible slider widgets; use direct handles, brushes, ports, probes, discrete commands, contextual numeric entry, and keyboard actions.',
+      ].join('\n'),
+    },
+    {
+      id: 'example',
+      title: 'Executable full-bleed Scenery example',
+      body: [
+        '```tsx',
+        "import { Bounds2 } from 'scenerystack/dot'",
+        "import { Circle, Path } from 'scenerystack/scenery'",
+        "import { Construction, MASS_DEFINITION, massMove } from '@theorem/sdk'",
+        "import { ScenerySurface, createSceneryGrabHandle } from '@theorem/scenery'",
+        '',
+        'export function App({ construction }: { construction: Construction }) {',
+        '  return (',
+        '    <ScenerySurface',
+        '      artifactId="explorable-2d"',
+        '      domainBounds={new Bounds2(-4, -4, 4, 4)}',
+        '      onMount={(surface) => {',
+        '        const handle = createSceneryGrabHandle({',
+        '          surface,',
+        '          construction,',
+        '          subjectId: "point:1",',
+        '          operation: massMove.name,',
+        '          readPosition: (s) => (s as { position: { x: number; y: number } }).position,',
+        '          toArgs: (p) => ({ x: p.x, y: p.y }),',
+        '          label: "Draggable subject point",',
+        '        })',
+        '        return () => handle.dispose()',
+        '      }}',
+        '    />',
+        '  )',
+        '}',
+        '```',
+      ].join('\n'),
+    },
+  ],
+}
+
+const rapierLib: CapabilityRecord = {
+  id: 'library:@theorem/rapier',
+  kind: 'library',
+  version: '1',
+  title: 'Theorem Rapier 2D physics adapter',
+  summary:
+    'Optional Rapier 2D rigid-body execution adapter (`rapierExecution`, `rapierMass`, `RAPIER_ENGINE`) pinned to `@dimforge/rapier2d-compat@0.21.0` with isolated worlds, checkpoints, and physical interventions.',
+  affordances: ['2D physics simulation', 'rigid body', 'pendulum', 'rapier world'],
+  related: ['library:@theorem/sdk', 'library:@theorem/scenery', 'format:html-app'],
+  import: '@theorem/rapier',
+  formats: ['format:html-app'],
+  sections: [
+    {
+      id: 'use',
+      title: 'Using @theorem/rapier',
+      body: 'Import `rapierExecution` from `@theorem/rapier` and pass it to `RunCoordinator` from `@theorem/sdk`. Each artifact owns an isolated Rapier world with explicit fixed-step advancement and checkpoint/restore.',
+    },
+  ],
+}
+
+const threeLib: CapabilityRecord = {
+  id: 'library:@theorem/three',
+  kind: 'library',
+  version: '1',
+  title: 'Theorem Three.js 3D renderer adapter',
+  summary:
+    'Optional Three.js WebGL renderer adapter (`threeRenderer`, `webglSurface`, `threeDisc`) pinned to `three@0.187.0` for 3D constructions with anchor projection and WebGL context-loss recovery.',
+  affordances: ['3D scene', 'WebGL renderer', 'three.js'],
+  related: ['library:@theorem/sdk', 'library:@theorem/annotate', 'format:html-app'],
+  import: '@theorem/three',
+  formats: ['format:html-app'],
+  sections: [
+    {
+      id: 'use',
+      title: 'Using @theorem/three',
+      body: 'Import `threeRenderer` and `webglSurface` from `@theorem/three` to project a `@theorem/sdk` `ModelView` onto a 3D WebGL surface while keeping canonical state in `Construction`.',
+    },
+  ],
+}
+
+const phaserLib: CapabilityRecord = {
+  id: 'library:@theorem/phaser',
+  kind: 'library',
+  version: '1',
+  title: 'Theorem Phaser game runtime and renderer adapter',
+  summary:
+    'Optional Phaser 4 execution and renderer adapter (`phaserExecution`, `phaserRenderer`, `gameSurface`) pinned to `phaser@4.2.1` for rule-based and consequential-choice games.',
+  affordances: ['game runtime', 'consequential choice', 'phaser scene', 'discrete rules'],
+  related: ['library:@theorem/sdk', 'library:@theorem/annotate', 'format:html-app'],
+  import: '@theorem/phaser',
+  formats: ['format:html-app'],
+  sections: [
+    {
+      id: 'use',
+      title: 'Using @theorem/phaser',
+      body: 'Import `phaserExecution` or `phaserRenderer` from `@theorem/phaser` to build rule-based and game-loop artifacts with deterministic seeds, checkpoints, and clean scene replacement.',
+    },
+  ],
+}
+
 /** Every record this interface publishes. */
 export const INTERFACE_RECORDS: ReadonlyArray<CapabilityRecord> = [
   observable,
@@ -1433,7 +1582,11 @@ export const INTERFACE_RECORDS: ReadonlyArray<CapabilityRecord> = [
   htl,
   ui,
   annotate,
+  sceneryLib,
   sdk,
+  rapierLib,
+  threeLib,
+  phaserLib,
   runtimeReferences,
   ...viewsComponents,
   ...vocabulary,

@@ -763,6 +763,27 @@ export const STORIES: readonly StoryMeta[] = [
     lane: 'original',
     viewport: { width: 1280, height: 900 },
   },
+  {
+    id: 'scenery-hopfield',
+    title:
+      'SceneryStack 1.1: Hopfield associative memory — 8×8 binary neuron grid over the 2D overlap energy landscape',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
+  },
+  {
+    id: 'scenery-gradient-descent',
+    title:
+      'SceneryStack 1.1: Gradient descent on a rotated quadratic bowl with direct-manipulation iterate and step vector',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
+  },
+  {
+    id: 'scenery-workbench',
+    title:
+      'SceneryStack 1.1: Acceptance & multi-view live workbench across all fixtures and rendered primitives',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
+  },
   ...ARTIFACT_STORIES.map(({ id, title }): StoryMeta => ({
     id,
     title: `Artifact: ${title}`,

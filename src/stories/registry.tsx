@@ -149,6 +149,9 @@ import { ReferenceTrustToyStory } from './reference-trust-toy-story'
 import { ImmersiveJourneyStory } from './immersive-journey-story'
 import { ImmersiveAdaptersStory } from './immersive-adapters-story'
 import { ReferenceTrustRuleStory } from './reference-trust-rule-story'
+import { SceneryHopfieldStory } from './scenery-hopfield-story'
+import { SceneryGradientDescentStory } from './scenery-gradient-descent-story'
+import { SceneryWorkbenchStory } from './scenery-workbench-story'
 import type { ArtifactStory } from './fixtures/artifacts'
 import {
   ResponseDetailsStory,
@@ -1811,6 +1814,9 @@ export const REGISTRY: Readonly<Record<string, ComponentType>> = {
   'immersive-journey': ImmersiveJourneyStory,
   'immersive-adapters': ImmersiveAdaptersStory,
   'reference-trust-rule': ReferenceTrustRuleStory,
+  'scenery-hopfield': SceneryHopfieldStory,
+  'scenery-gradient-descent': SceneryGradientDescentStory,
+  'scenery-workbench': SceneryWorkbenchStory,
   'activity-approval-high': threadStory(
     'approval',
     activityMessages('approval', 'high'),
