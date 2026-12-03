@@ -392,17 +392,68 @@ single paragraph (Milkdown, not the engine) — now a block tree. Results:
   draws heading + bold-marked paragraph + list with the Notes chrome).
 - **TR-B05 split/order steps pass; row BLOCKED** by its honest deferrals (nested block
   draw → Stage 5 `scope`; concurrent moves → Stage 3 inbound transport).
-- **TR-B10 / TR-B06 / TR-B07 NOT passed (open integration gaps, not claimed):** B10's
-  code-fence transform does not fire under live keystrokes (`timed out waiting for a
-  code block`) though it passes in happy-dom; B06's synthetic `ClipboardEvent` paste
-  does not reach canonical; B07's second-client engine mount times out. These are
-  live caret/keystroke/clipboard integration gaps between the component harness and
-  real Editor.js, carried as follow-ups. Environmental noise observed (404 dictation,
-  503 terminals, 404 publish/site, 422 files/suggestions) is unrelated to the engine.
+- **TR-B10 / TR-B06 / TR-B07 were NOT passed in that execution** (B10's code-fence
+  transform did not fire live — `timed out waiting for a code block` — though it
+  passes in happy-dom; B06's synthetic `ClipboardEvent` paste did not reach
+  canonical; B07's second-client engine mount timed out).
+  **Re-executed 2026-12-02 (same stack, a fresh `E2E_DATA_DIR`): green at the rule.**
+  The three gaps were five defects, none of them in the tests:
+
+  1. **A hidden pane took the caret.** The notes dock mounts every open note
+     (`defaultRenderer="always"`) and hides the ones behind; `NoteEngineEditor`
+     restored a pane's remembered caret on mount regardless, so a pane nobody was
+     looking at put the document's one selection into itself — typing then landed in
+     another note. Fixed: `paneOnScreen` gates the restore (a pane keeps its place;
+     it does not take the caret). `bun test` covers the decision table.
+  2. **Enter was split twice, by two owners.** Editor.js's own Enter handler splits
+     `BlockManager.currentBlock` and moves the caret; the tool also applied
+     `insertParagraph` through the bridge. Result: two blocks per Enter, one adopted
+     from Editor.js asynchronously (identity bound after the projection it caused),
+     so DOM order drifted from the model and a following line landed in the wrong
+     block. Fixed at the binding: `NativeTool` declares `enableLineBreaks` (Editor.js
+     keeps out of Enter) and the engine tool owns the gesture — split through the
+     session, caret carried into the line it made; a list's Enter is another item,
+     and Enter on an empty last item leaves the list.
+  3. **An empty block had no caret line.** A contenteditable with no child node draws
+     no caret and cannot be clicked into (the click landed past the last block, where
+     Editor.js adds a block of its own), and `setCaretOffset` did nothing with no
+     text node. Fixed: one `<br>` in an empty text-bearing block (`textContent` stays
+     empty) and a caret placed in the block itself. This is what let the third
+     backtick land in an empty line at all.
+  4. **Bytes typed during a commit were dropped** (`packages/document-engine`
+     `commit`): `pendingUpdates` was cleared *after* the `await`, so a keystroke
+     authored while the authority was reading (and while the CSRF token was fetched)
+     was discarded — the undo after the fence showed in the DOM and never reached
+     storage. Fixed: the queue is taken when the commit is sent, and a refusal puts
+     the bytes back in front. Failing-first test: "keeps what is typed while a commit
+     is in flight for the next one" (fails on the unfixed `commit`).
+  5. **The row drove the wrong pane and the wrong caret.** `[data-note-engine]`
+     matched every open note, so `:visible` now selects the focused pane; the caret
+     is placed and read back before a keystroke; every assertion waits on canonical
+     storage instead of a fixed sleep (the 400 ms reads raced the 800 ms save
+     debounce). Not weakened: the keys are real keydown/beforeinput/composition
+     events, and a keystroke that lands in another block fails the row.
+
+  Re-run results (real stack, `E2E_CHROMIUM` = installed Chrome): **TR-B12 PASS (7
+  steps)**, **TR-B10 PASS (14 steps: fence, one undo, divider, `## `, list,
+  checklist, bold, escape, code-literal)**, **TR-B06 PASS (4 steps)**, **TR-B05
+  BLOCKED** on its two deferrals only, **TR-B07 BLOCKED** on its Stage 3 step only
+  (its open claims pass: the second client is not pushed the edit, and reads the
+  committed work on reopen). Command:
+  `THEOREM_RUN_DE2=1 bun scripts/e2e/document-engine.mjs` (all rows), with
+  `E2E_DATA_DIR` naming a fresh stack data directory. Environmental noise observed
+  in both runs (404 dictation, 503 terminals, 404 publish/site, 422
+  files/suggestions) is unrelated to the engine.
 Blocked/deferred honestly: nested blocks not drawn (Stage 5), no inbound transport
 (Stage 3), conflict report-only (Stage 3 rebase), Notes chrome (Milkdown toolbox/
-marginalia) not merged. Follow-ups: B1 bridge cursor-anchor left-sticky quirk; the
-live grammar/paste/second-client gaps above.
+marginalia) not merged. Follow-ups: B1 bridge cursor-anchor left-sticky quirk; a
+multi-item list keeps its items when its empty last line ends the list; the older
+`~/.theorem/e2e` store had grown a 1.9 GB journal (a `/api/documents/v2/documents`
+read took 33 s), which is store hygiene rather than an engine matter and is why the
+re-run used a fresh data directory; `packages/loro-editorjs/examples/
+independent-consumer` now imports `loro-crdt/base64` like the package (the bare
+entry loaded a second WASM build and the tarball consumer refused with `expected
+instance of LoroDoc`).
 TR-B01 contract oracle met (B1 generic + B2 uses public API).
 **B5 (overlay) + B6 (insert/render integration) LANDED** (Theorem `1d09544e65`,
 `6eb9519fee`): B5 content-addressed extension store + `effective_registration` +

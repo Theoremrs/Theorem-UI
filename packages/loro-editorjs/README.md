@@ -107,6 +107,14 @@ session.insertText({ block: 'intro', at: offset(5, 'utf16'), text: '!' })
 7. **Nesting.** The canonical tree is authoritative; a nested view is another
    `mountEditorJs({ session, scope })` over the same session, with the same undo
    history and no child snapshot.
+8. **The tool owns the whole typed gesture.** A native tool applies every typed
+   change itself, so Editor.js is kept out of the keys it would otherwise act on:
+   `enableLineBreaks` makes Editor.js skip its own Enter (which splits
+   `BlockManager.currentBlock` and moves the caret from a module that never saw
+   the model — a second, unauthored block beside the tool's own). An empty
+   text-bearing block renders one `<br>` so a caret has a line to sit on and
+   `setCaretOffset` can put it there, and a gesture that adds a block (a split, a
+   divider's following line) moves the caret into the block it made.
 
 ## Instrumentation
 
@@ -121,7 +129,7 @@ review opinion.
 ## Commands
 
 ```sh
-bun test                 # 72 component tests (DOM via happy-dom)
+bun test                 # 74 component tests (DOM via happy-dom)
 tsc --noEmit             # strict typecheck of src + tests
 node scripts/check-dependency-boundary.mjs
 node scripts/prepare-example.mjs   # pack + install the independent consumer
@@ -130,7 +138,9 @@ bun run --cwd examples/independent-consumer start
 
 Run these from this directory with the repository root already installed
 (`bun install` there). `loro-crdt` and `@editorjs/editorjs` are PEERS: the root
-install provides them, and the package has no node_modules of its own. Do not run
+install provides them, and the package has no node_modules of its own. Both the
+source and the independent consumer import `loro-crdt/base64` — the same entry the
+host app uses — because the bare entry loads a second WASM build beside it. Do not run
 `bun install` in this directory inside the repository — it would install a
 package-local `loro-crdt`, and the WASM CRDT keeps state per module instance, so
 the second copy makes every document operation refuse (the root's tests and this

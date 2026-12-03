@@ -22,7 +22,7 @@ import type { Note } from '@/lib/theorem/notes'
 import registrationJson from '../../../../packages/document-engine/fixtures/blocks-registration.json'
 import { closeEngineDocuments, openEngineDocument } from './document'
 import type { EngineDocumentDeps } from './document'
-import { NoteEngineEditor } from './note-engine-editor'
+import { NoteEngineEditor, paneOnScreen } from './note-engine-editor'
 
 const REGISTRATION = registrationJson as unknown as BlockRegistration
 const DOCUMENT = 'note-engine-1'
@@ -309,6 +309,23 @@ describe('the Notes editor on the Document Engine', () => {
     const selection = document.getSelection()
     expect(selection?.rangeCount).toBe(1)
     expect(selection?.getRangeAt(0).startOffset).toBe(2)
+  })
+
+  test('a pane is on screen only when the dock shows it', () => {
+    // The dock mounts every open note and hides the ones behind: the pane that is
+    // not shown keeps its place without taking the document's one caret.
+    expect(paneOnScreen({ visibility: 'visible', display: 'block' }, 1)).toBe(
+      true,
+    )
+    expect(paneOnScreen({ visibility: 'hidden', display: 'block' }, 1)).toBe(
+      false,
+    )
+    expect(paneOnScreen({ visibility: 'visible', display: 'none' }, 1)).toBe(
+      false,
+    )
+    expect(paneOnScreen({ visibility: 'visible', display: 'block' }, 0)).toBe(
+      false,
+    )
   })
 
   test('a note this build cannot declare still opens, read-only, with its text', async () => {

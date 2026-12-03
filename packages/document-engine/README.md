@@ -64,6 +64,11 @@ position}` carried verbatim and the position also stated as `If-Match`. A commit
 with nothing authored is refused here; the bytes are kept if the authority
 refuses, so a retry sends the work rather than losing it.
 
+The bytes a commit sends leave that queue when it is sent, not when the answer
+arrives: a person types through a save (and a commit waits for a CSRF token
+first), so a keystroke that lands while the authority is reading is the _next_
+commit's work. A refusal puts the sent bytes back in front of that work.
+
 A revision position is a u64. `exactPosition` is the one place the wire's
 `number | bigint` meets an API typed as `number`, and it refuses a value this
 runtime cannot hold exactly rather than rounding it (`apps.ts:170`'s

@@ -312,6 +312,66 @@ describe('committing', () => {
     session.dispose()
   })
 
+  test('keeps what is typed while a commit is in flight for the next one', async () => {
+    const { bytes, digest, ids } = await canonicalDocument(2)
+    const recorder = recordingTransport({
+      bytes,
+      digest,
+      position: 5,
+      nextPosition: 6,
+    })
+    // Hold the first commit open, so a keystroke can land while the authority is
+    // still reading: a person types through a save, they do not wait for it.
+    let release: (() => void) | undefined
+    let attempt = 0
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const transport: TheoremDocumentsTransport = {
+      ...recorder.transport,
+      transact: async (request) => {
+        attempt += 1
+        recorder.transactions.push(request)
+        if (attempt === 1) await gate
+        return receiptOf(6 + attempt - 1, digest, request.idempotencyKey)
+      },
+    }
+    const session = await TheoremDocumentSession.open({
+      transport,
+      registration,
+      documentId: DOCUMENT_ID,
+      csrfToken: () => 'csrf-token',
+      peer: 'peer-1',
+    })
+    session.editor.insertText({
+      block: ids[0]!,
+      at: { index: 0, space: 'scalar' },
+      text: 'first ',
+    })
+    const inFlight = session.commit('commit-1')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    // Typed while the first commit is being read.
+    session.editor.insertText({
+      block: ids[0]!,
+      at: { index: 0, space: 'scalar' },
+      text: 'second ',
+    })
+    release?.()
+    await inFlight
+
+    // The work authored during the request is the next commit's, not lost.
+    expect(session.pending()).toBe(1)
+    await session.commit('commit-2')
+    expect(recorder.transactions).toHaveLength(2)
+
+    const base = LoroDoc.fromSnapshot(bytes)
+    for (const sent of recorder.transactions)
+      for (const update of sent.updatesBase64) base.import(fromBase64(update))
+    const { canonicalOutline } = await import('../src/index.ts')
+    expect(canonicalOutline(base)[0]?.text).toBe('second first block 0')
+    session.dispose()
+  })
+
   test('refuses a commit with nothing authored, and sends nothing', async () => {
     const { bytes, digest } = await canonicalDocument(1)
     const recorder = recordingTransport({ bytes, digest, position: 4 })

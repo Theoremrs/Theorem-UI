@@ -96,10 +96,15 @@ function markedRuns(delta, mark) {
 
 // ------------------------------------------------------------------ the app
 
-/** The engine's editor inside the open note. */
-const engine = (page) => page.locator('[data-note-engine]')
-const blockElements = (page) =>
-  page.locator('[data-note-engine] [data-block-id]')
+/**
+ * The engine's editor inside the open note.
+ *
+ * The notes workspace keeps every open note mounted (`defaultRenderer` on the
+ * dock) and shows one: the focused pane, the route's note. The rows drive that
+ * one -- typing into a hidden pane would test a note nobody is looking at.
+ */
+const engine = (page) => page.locator('[data-note-engine]:visible')
+const blockElements = (page) => engine(page).locator('[data-block-id]')
 
 /** Open a note by id and wait for the engine's editor. */
 async function openEngine(t, documentId, page = t.page) {
@@ -111,6 +116,28 @@ async function openEngine(t, documentId, page = t.page) {
   await until(async () => (await blockElements(page).count()) > 0, {
     what: 'the note’s blocks',
   })
+  await panesSettled(page)
+}
+
+/**
+ * Wait until the workspace has stopped opening the panes its layout holds.
+ *
+ * The notes workspace restores every note a person left open, and each pane
+ * opens its own document and draws its own editor. A row may only start typing
+ * once that is over: the document has one selection, so a pane still arriving
+ * can move it (that is a defect of its own, but a row that types through it
+ * measures the race, not the grammar).
+ */
+async function panesSettled(page, quiet = 400) {
+  let seen = -1
+  for (;;) {
+    const count = await page.locator('[data-note-engine]').count()
+    if (count === seen) return count
+    seen = count
+    await page.waitForTimeout(quiet)
+    if ((await page.locator('[data-note-engine]').count()) !== seen) continue
+    return count
+  }
 }
 
 /** The kinds the editor is drawing, in order. */
@@ -120,12 +147,77 @@ async function drawnKinds(page) {
   )
 }
 
-/** Put the caret at the end of the last block and type. */
+/**
+ * The caret inside one block, as UTF-16 offsets and the block's length.
+ *
+ * `null` when the document's selection is not in that block: a keystroke then
+ * lands somewhere else, which is what these rows must never do silently.
+ */
+function caretOf(block) {
+  return block.evaluate((element) => {
+    const selection = element.ownerDocument.getSelection()
+    if (selection === null || selection.rangeCount === 0) return null
+    const range = selection.getRangeAt(0)
+    if (!element.contains(range.startContainer)) return null
+    if (!element.contains(range.endContainer)) return null
+    const upTo = (node, offset) => {
+      const measure = element.ownerDocument.createRange()
+      measure.selectNodeContents(element)
+      measure.setEnd(node, offset)
+      return measure.toString().length
+    }
+    return {
+      start: upTo(range.startContainer, range.startOffset),
+      end: upTo(range.endContainer, range.endOffset),
+      length: (element.textContent ?? '').length,
+    }
+  })
+}
+
+/**
+ * Put the caret at the end of the last block, and type.
+ *
+ * The caret is placed rather than clicked into existence. A pointer click is the
+ * browser's to interpret -- on an empty line it can land below the last block,
+ * where Editor.js adds a block of its own that no model block answers for -- and
+ * what these rows claim is that the grammar runs on real keystrokes, not that a
+ * click lands true. The keys below are real: the same keydown/beforeinput/
+ * composition sequence a person's keyboard sends.
+ *
+ * The caret is read back before a character is typed. A keystroke that lands in
+ * another line (or another pane's note) fails the row here instead of measuring
+ * something nobody asked about.
+ */
 async function typeAtEnd(page, text) {
   const last = blockElements(page).last()
-  await last.click()
-  await page.keyboard.press('Control+End')
-  await page.keyboard.type(text)
+  // An editor that is still opening rebuilds its block under the caret: the
+  // caret is placed, then read back after the page has had a frame to settle,
+  // and placed again when the block was rebuilt. A keystroke that lands in
+  // another line (or another pane's note) fails the row rather than measuring
+  // something nobody asked about.
+  let caret = null
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    await last.evaluate((element) => {
+      element.focus()
+      const range = element.ownerDocument.createRange()
+      range.selectNodeContents(element)
+      range.collapse(false)
+      const selection = element.ownerDocument.getSelection()
+      if (selection === null) return
+      selection.removeAllRanges()
+      selection.addRange(range)
+    })
+    await page.waitForTimeout(120)
+    caret = await caretOf(last)
+    if (caret !== null && caret.start === caret.length) {
+      await page.keyboard.type(text)
+      return
+    }
+  }
+  throw new Error(
+    'the caret did not reach the end of the last block: ' +
+      JSON.stringify(caret),
+  )
 }
 
 /** Wait until the canonical document holds `text` in a block. */
@@ -256,12 +348,29 @@ define(
     )
     await openEngine(t, documentId)
 
+    const blockCount = async () => (await outline(t, documentId)).length
+    const blockArrives = (count) =>
+      until(async () => (await blockCount()) === count, {
+        what: 'a new block to type in',
+        timeout: 6000,
+      }).catch(() => null)
+
     // A fresh, empty block to type markers into.
     const newBlock = async () => {
+      const before = await blockCount()
       await typeAtEnd(t.page, '')
       await t.page.keyboard.press('Enter')
-      await t.sleep(150)
-      return (await outline(t, documentId)).length
+      // Enter ends the line. On a list's empty last line it is the person leaving
+      // the list -- that block becomes the paragraph they write on -- and the
+      // next Enter makes the block after it.
+      if ((await blockArrives(before + 1)) === null) {
+        await typeAtEnd(t.page, '')
+        await t.page.keyboard.press('Enter')
+        await until(async () => (await blockCount()) === before + 1, {
+          what: 'a new block to type in',
+        })
+      }
+      return before + 1
     }
 
     // The third backtick: a code block, caret inside.
@@ -366,7 +475,13 @@ define(
 
     await newBlock()
     await typeAtEnd(t.page, '\\# ')
-    await t.sleep(400)
+    // The literal reaches canonical storage as typed: the backslash, the hash,
+    // and a space -- no heading.
+    await until(
+      async () =>
+        (await outline(t, documentId)).some((block) => block.text === '\\# '),
+      { what: 'a literal escaped marker' },
+    )
     const escaped = (await outline(t, documentId)).filter(
       (block) => block.text === '\\# ',
     )
@@ -385,7 +500,15 @@ define(
       { what: 'a code block to type into' },
     )
     await typeAtEnd(t.page, '## ')
-    await t.sleep(400)
+    // Inside a code block no marker fires: the hashes are stored as the text
+    // they are, in the block the fence made.
+    await until(
+      async () =>
+        (await outline(t, documentId)).some(
+          (block) => block.kind === 'code' && block.text.includes('##'),
+        ),
+      { what: 'the hashes inside the code block' },
+    )
     const inCode = (await outline(t, documentId)).filter(
       (block) => block.kind === 'code' && block.text.includes('##'),
     )

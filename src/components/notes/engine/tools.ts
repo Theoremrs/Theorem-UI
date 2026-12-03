@@ -518,15 +518,21 @@ export function createBlockTool(
         this.openReferenceMenu()
         return
       }
-      // Enter inside a list is another item, not another block.
-      if (
-        event.key === 'Enter' &&
-        !event.shiftKey &&
-        current !== undefined &&
-        fieldOfType(current, 'items') !== undefined
-      ) {
+      // Enter ends the line: another item in a list, a new block anywhere else.
+      //
+      // Editor.js's own block events never see this keystroke -- the tool applies
+      // every typed change itself, on the element -- so Editor.js's idea of the
+      // current block can be any block the pointer last touched. The split is the
+      // tool's to make, through the session, with the caret carried to the line it
+      // made.
+      if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
         event.preventDefault()
-        this.newItem(offsets.start)
+        if (
+          current !== undefined &&
+          fieldOfType(current, 'items') !== undefined
+        )
+          this.enterItem(offsets.start)
+        else this.splitAt(offsets.start)
         return
       }
       const plan = grammarFor(context)
@@ -616,6 +622,59 @@ export function createBlockTool(
       setCaretOffset(this.element, plan.caret)
     }
 
+    /**
+     * Enter inside a list: one more line, in the same transaction.
+     *
+     * On an empty last line it is the person leaving the list instead: the empty
+     * line goes, and a list left with none of its own becomes the paragraph they
+     * are now writing. That is what makes a list stop: without it, every Enter
+     * adds another empty bullet with no way out but the menu.
+     */
+    private enterItem(caret: number): void {
+      if (!this.isBound) return
+      const { bridge, blockId } = this.bound()
+      const session = bridge.session
+      const text = session.blockText(blockId)
+      const before = text.slice(0, Math.max(0, Math.min(caret, text.length)))
+      const lastLine =
+        text === '' || before.split('\n').length === text.split('\n').length
+      const empty = /(^|\n)$/.test(before)
+      if (!lastLine || !empty) {
+        this.newItem(caret)
+        return
+      }
+      if (text === '') {
+        try {
+          session.transact(
+            [{ type: 'block-kind', block: blockId, kind: 'paragraph' }],
+            { group: `item-end:${blockId}` },
+          )
+        } catch {
+          return
+        }
+        return
+      }
+      // The empty trailing line goes; the list keeps the lines above it. (The
+      // caret is after that line's break, which is why the break is at caret-1.)
+      const at = Math.max(0, caret - 1)
+      try {
+        session.transact(
+          [
+            {
+              type: 'text-delete',
+              block: blockId,
+              at: { index: at, space: 'utf16' },
+              length: { index: 1, space: 'utf16' },
+            },
+          ],
+          { group: `item-end:${blockId}` },
+        )
+      } catch {
+        return
+      }
+      setCaretOffset(this.element, at)
+    }
+
     /** Enter inside a list: one more line, in the same transaction. */
     private newItem(caret: number): void {
       if (!this.isBound) return
@@ -631,10 +690,42 @@ export function createBlockTool(
       setCaretOffset(this.element, caret + 1)
     }
 
+    /**
+     * Enter: this block becomes two, and the caret goes to the line it made.
+     *
+     * One session transaction, like every other gesture here, so the split is
+     * one undo step. The caret moves to the start of the second block -- a person
+     * pressing Enter types on the line they just made, not back where they were.
+     */
+    private splitAt(caret: number): void {
+      if (!this.isBound) return
+      const { bridge, blockId } = this.bound()
+      const session = bridge.session
+      const parent = session.parentOf(blockId)
+      const index = session.childIds(parent).indexOf(blockId)
+      try {
+        session.splitBlock(
+          { block: blockId, at: { index: caret, space: 'utf16' } },
+          { group: `split:${blockId}` },
+        )
+      } catch {
+        return
+      }
+      this.focusBlock(session.childIds(parent)[index + 1] ?? null)
+    }
+
     /** Put the caret at the start of a sibling block, by its durable id. */
     private focusBlock(block: BlockId | null): void {
       if (block === null) return
-      const element = this.element.ownerDocument.querySelector<HTMLElement>(
+      // Searched within this editor: the same note can be open in two panes, and
+      // the same block id then names two elements. The one this tool draws is the
+      // one the caret belongs in. (`codex-editor` is Editor.js's own wrapper --
+      // the element the sheet's note-engine rules are written against.)
+      const root =
+        this.element.closest('.codex-editor') ??
+        this.element.closest('[data-note-engine]') ??
+        this.element.ownerDocument
+      const element = root.querySelector<HTMLElement>(
         `[data-block-id="${block}"]`,
       )
       if (element === null) return

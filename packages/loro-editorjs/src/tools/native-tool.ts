@@ -35,6 +35,20 @@ export abstract class NativeTool<
     return true
   }
 
+  /**
+   * The tool owns Enter.
+   *
+   * Editor.js reads this to keep its own paragraph-break gesture out of the
+   * block: otherwise it splits `BlockManager.currentBlock` on every Enter and
+   * moves the caret there itself. A native tool applies its own edits through the
+   * session, so that split is a block nobody authored (the document gains a
+   * second, empty one beside the tool's own) and a caret placed by a module that
+   * never saw the model. The key is the tool's, as every other typed gesture is.
+   */
+  static get enableLineBreaks(): boolean {
+    return true
+  }
+
   protected readonly bridge: EditorBridge | null
   protected readonly blockId: BlockId | null
   protected readonly element: HTMLElement
@@ -92,6 +106,7 @@ export abstract class NativeTool<
   // --------------------------------------------------------------- Editor.js
 
   render(): HTMLElement {
+    this.ensureCaretLine()
     return this.element
   }
 
@@ -124,19 +139,35 @@ export abstract class NativeTool<
     switch (patch.type) {
       case 'text':
         this.setText(patch.text)
-        return
+        break
       case 'marks':
         this.onMarks(patch.marks)
-        return
+        break
       case 'kind':
         this.onKind(patch.kind)
-        return
+        break
       case 'attrs':
         this.onAttrs(patch.attrs)
-        return
+        break
       default:
         return
     }
+    this.ensureCaretLine()
+  }
+
+  /**
+   * Give an empty editable a line for the caret to sit on.
+   *
+   * A contenteditable with no child node has no line: the browser draws no caret
+   * in it and a click on it lands on whatever is beside it. A `<br>` is the line
+   * -- it adds no text (`textContent` stays empty, so the block is still empty to
+   * the model), and `setCaretOffset` puts the caret before it.
+   */
+  private ensureCaretLine(): void {
+    if (this.readOnly) return
+    if (this.element.isContentEditable !== true) return
+    if (this.element.childNodes.length > 0) return
+    this.element.appendChild(this.element.ownerDocument.createElement('br'))
   }
 
   private caret(): number | null {

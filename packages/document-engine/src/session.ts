@@ -211,36 +211,47 @@ export class TheoremDocumentSession {
         'no-local-updates',
         'session is disposed; reopen the document to commit',
       )
-    const updates = this.pendingUpdates
-    if (updates.length === 0)
+    if (this.pendingUpdates.length === 0)
       throw new DocumentEngineRefusal(
         'no-local-updates',
         'this session has authored nothing since the last accepted revision',
       )
-    const csrfToken = await this.csrfToken()
-    const receipt = await this.transport.transact({
-      documentIdPath: this.documentId,
-      documentId: this.documentId,
-      schema: DOCUMENT_SCHEMA,
-      // Verbatim, never re-derived: the value the authority stated is the value
-      // it is asked to accept.
-      expectedRevision: {
-        contentDigest: this.revision.contentDigest,
-        position: this.revision.position,
-      },
-      updatesBase64: updates.map((bytes) => toBase64(bytes)),
-      idempotencyKey,
-      'If-Match': positionHeader(this.revision.position),
-      'X-CSRF-Token': csrfToken,
-      'Idempotency-Key': idempotencyKey,
-    })
+    // The bytes leave the queue now, not when the answer arrives: a person keeps
+    // typing while the authority reads (and this commit waits for a CSRF token
+    // first), and those characters are the next commit's work rather than this
+    // one's to throw away.
+    const updates = this.pendingUpdates
     this.pendingUpdates = []
-    this.acknowledged = this.editor.versionVector()
-    this.revision = receipt.document.revision
-    return {
-      revision: receipt.document.revision,
-      receipt,
-      updates: updates.length,
+    try {
+      const csrfToken = await this.csrfToken()
+      const receipt = await this.transport.transact({
+        documentIdPath: this.documentId,
+        documentId: this.documentId,
+        schema: DOCUMENT_SCHEMA,
+        // Verbatim, never re-derived: the value the authority stated is the
+        // value it is asked to accept.
+        expectedRevision: {
+          contentDigest: this.revision.contentDigest,
+          position: this.revision.position,
+        },
+        updatesBase64: updates.map((bytes) => toBase64(bytes)),
+        idempotencyKey,
+        'If-Match': positionHeader(this.revision.position),
+        'X-CSRF-Token': csrfToken,
+        'Idempotency-Key': idempotencyKey,
+      })
+      this.acknowledged = this.editor.versionVector()
+      this.revision = receipt.document.revision
+      return {
+        revision: receipt.document.revision,
+        receipt,
+        updates: updates.length,
+      }
+    } catch (error) {
+      // A refusal keeps the work: what this commit took goes back in front of
+      // anything authored while it was in flight.
+      this.pendingUpdates = [...updates, ...this.pendingUpdates]
+      throw error
     }
   }
 

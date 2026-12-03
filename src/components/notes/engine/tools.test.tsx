@@ -396,6 +396,75 @@ describe('the grammar, through the editor’s own keys', () => {
     expect(caretOffsets(element)).toEqual({ start: 3, end: 3 })
   })
 
+  test('Enter splits the block and carries the caret to the line it made', async () => {
+    const harness = await mount((session) => {
+      session.addBlock({
+        id: 'a',
+        parent: null,
+        kind: 'paragraph',
+        text: 'one',
+      })
+    })
+    const block = blockAt(harness, 0)
+    const element = editableOf(harness, block)
+    caretAt(element, 3)
+    expect(press(element, 'Enter')).toBe(true)
+
+    // One block became two, in one transaction, and the text stayed in order.
+    expect(harness.session.childIds(null)).toHaveLength(2)
+    const following = harness.session.childIds(null)[1]
+    if (following === undefined) throw new Error('no following block')
+    expect(harness.session.blockText(block)).toBe('one')
+    expect(harness.session.blockText(following)).toBe('')
+    // A person types on the line they just made, not back where they were.
+    const next = editableOf(harness, following)
+    expect(caretOffsets(next)).toEqual({ start: 0, end: 0 })
+    expect(document.activeElement).toBe(next)
+  })
+
+  test('Editor.js does not split the block on its own: the tool owns Enter', () => {
+    // Editor.js reads this to keep its own paragraph break out of the block. The
+    // tool applies every typed change through the session, so Editor.js splitting
+    // `currentBlock` would be a second, unauthored block beside the tool's own.
+    for (const registration of nativeToolsFor(REGISTRATION))
+      expect(
+        (registration.tool as unknown as { enableLineBreaks?: boolean })
+          .enableLineBreaks,
+      ).toBe(true)
+  })
+
+  test('Enter on an empty list line leaves the list', async () => {
+    const harness = await mount((session) => {
+      session.addBlock({ id: 'a', parent: null, kind: 'list', text: '' })
+    })
+    const block = blockAt(harness, 0)
+    const element = editableOf(harness, block)
+    caretAt(element, 0)
+    expect(press(element, 'Enter')).toBe(true)
+    // The block the person is now writing on is a paragraph, not another bullet.
+    expect(harness.session.blockKind(block)).toBe('paragraph')
+    expect(harness.session.childIds(null)).toHaveLength(1)
+  })
+
+  test('Enter on an empty line below a list keeps the items and drops the line', async () => {
+    const harness = await mount((session) => {
+      session.addBlock({
+        id: 'a',
+        parent: null,
+        kind: 'list',
+        text: 'one\ntwo',
+      })
+    })
+    const block = blockAt(harness, 0)
+    const element = editableOf(harness, block)
+    caretAt(element, 7)
+    expect(press(element, 'Enter')).toBe(true)
+    expect(harness.session.blockText(block)).toBe('one\ntwo\n')
+    press(element, 'Enter')
+    expect(harness.session.blockText(block)).toBe('one\ntwo')
+    expect(harness.session.blockKind(block)).toBe('list')
+  })
+
   test('a list takes another item on Enter, in the same block', async () => {
     const harness = await mount((session) => {
       session.addBlock({ id: 'a', parent: null, kind: 'list', text: 'one' })

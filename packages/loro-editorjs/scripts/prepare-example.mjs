@@ -4,13 +4,7 @@
  * `loro-crdt` module instance (the WASM CRDT requires a single copy).
  */
 import { execFileSync } from 'node:child_process'
-import {
-  copyFileSync,
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  rmSync,
-} from 'node:fs'
+import { copyFileSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -30,7 +24,17 @@ export function packAndInstall({ install = true } = {}) {
   const destination = join(exampleDir, 'loro-editorjs.tgz')
   copyFileSync(join(stagingDir, tarball), destination)
   rmSync(stagingDir, { recursive: true, force: true })
-  if (install && !existsSync(join(exampleDir, 'node_modules', '@theorem'))) {
+  if (install) {
+    // The tarball is re-packed on every run, so the installed copy must be too:
+    // a stale `node_modules/@theorem` from an earlier pack would keep an old dist
+    // (e.g. one importing bare `loro-crdt`) beside the example's `loro-crdt/base64`,
+    // giving two WASM instances and `expected instance of LoroDoc`. Drop the
+    // extracted package so `bun install` uses the tarball just packed; other deps
+    // stay cached.
+    rmSync(join(exampleDir, 'node_modules', '@theorem'), {
+      recursive: true,
+      force: true,
+    })
     execFileSync('bun', ['install'], { cwd: exampleDir, stdio: 'inherit' })
   }
   return destination

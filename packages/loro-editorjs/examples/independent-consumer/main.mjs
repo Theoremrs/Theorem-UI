@@ -13,7 +13,9 @@ globalThis.requestIdleCallback ??= (callback) =>
   setTimeout(() => callback({ didTimeout: false, timeRemaining: () => 50 }), 0)
 
 const { default: EditorJS } = await import('@editorjs/editorjs')
-const { LoroDoc } = await import('loro-crdt')
+// The base64 entry, as the binding itself imports it: one Loro instance for the
+// doc and the session (the bare entry loads a second WASM build beside it).
+const { LoroDoc } = await import('loro-crdt/base64')
 const {
   LoroEditorSession,
   ParagraphTool,

@@ -72,8 +72,21 @@ export function setCaretOffset(root: HTMLElement, offset: number): void {
   const doc = root.ownerDocument
   const selection = doc.getSelection?.() ?? null
   if (selection === null) return
+  const nodes = textNodes(root)
+  // A block with no text yet has no text node to put a caret in: the caret goes
+  // at the start of the block itself, which is where its first character will
+  // land. Without this the caret stays wherever it was, and the next keystroke
+  // belongs to another line.
+  if (nodes.length === 0) {
+    const range = doc.createRange()
+    range.setStart(root, 0)
+    range.collapse(true)
+    selection.removeAllRanges()
+    selection.addRange(range)
+    return
+  }
   let remaining = Math.max(0, offset)
-  for (const textNode of textNodes(root)) {
+  for (const textNode of nodes) {
     const length = textNode.data.length
     if (remaining <= length) {
       const range = doc.createRange()

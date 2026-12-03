@@ -81,6 +81,30 @@ function restore(holder: HTMLElement, place: PanePlace): void {
 }
 
 /**
+ * Whether this pane is the one on screen.
+ *
+ * The notes workspace and the shell's dock both render every open pane and hide
+ * the ones that are not in front (dockview's `defaultRenderer`), so a pane can
+ * mount while nobody is looking at it. The document has one selection, so a
+ * pane that is not on screen must not put the caret in itself: it would take the
+ * caret from the note the person is typing in. It keeps its place for when it is
+ * shown (the dock keeps these panes mounted, so nothing re-reads it on the way
+ * back).
+ */
+export function paneOnScreen(
+  style: { readonly visibility: string; readonly display: string },
+  rects: number,
+): boolean {
+  return style.visibility !== 'hidden' && style.display !== 'none' && rects > 0
+}
+
+function onScreen(element: HTMLElement): boolean {
+  const style = element.ownerDocument.defaultView?.getComputedStyle(element)
+  if (style === undefined) return true
+  return paneOnScreen(style, element.getClientRects().length)
+}
+
+/**
  * A note's blocks, in Editor.js, over the Document Engine.
  *
  * `paneKey` names the workspace pane it is in, so one note open in two panes
@@ -143,7 +167,7 @@ export function NoteEngineEditor({
         // Leaving the page saves what the editor holds, as the note surface does.
         stopLeave = onLeavePage(() => void document.flush())
         const place = places.get(key)
-        if (place !== undefined) restore(element, place)
+        if (place !== undefined && onScreen(element)) restore(element, place)
         // The note's own projection and title follow the blocks now committed.
         stopCommitted = document.onCommitted(() => {
           void queryClient.invalidateQueries({
