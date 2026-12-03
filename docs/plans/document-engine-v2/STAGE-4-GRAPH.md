@@ -175,7 +175,7 @@ All A–H resolved by the owner; B/F/H adopted as recommended (engineering trio)
 | Unit | Scope | Depends on |
 |---|---|---|
 | S4-1 | **Class system** (`rustyred-thg-schema` notes_classes): notes as objects; generic ObjectType declaration; Person/Org/Project/Meeting system types + custom types uniform (same ownership/validation/edges). TR-O01. | — |
-| S4-2 | **Edges + occurrences**: extend `theorem-linked-to/1` support set + Authored justification (A migration); `OccurrenceRecord` TreeID locator (B); reference/backlink edges via `commit_with_head` one batch; native references/backlinks routes. TR-O02/O03/O04. | S4-1 |
+| S4-2 | **LANDED** (Theorem `bf5d545a4b`; decision-D schema fixture `bb65910c40`). **Edges + occurrences**: `theorem-linked-to/1` support set + Authored justification (A, additive — no second edge type, no stored record rewritten); `OccurrenceRecord` TreeID locator (B); reference/backlink edges via `commit_with_head` one batch; native references/backlinks routes (D). TR-O02/O03/O04 substrate+routes green at focused tests; **live TR-O oracles unbuilt → not_run**; TR-O02 relation-field edge unification deferred (non-additive stored-data migration at schema owner). See EVIDENCE.md G4. | S4-1 |
 | S4-3 | **Transclusion + collection-view blocks**: registry `FieldType::Reference{target}` + `blk.transclusion.v1`/`blk.collection-view.v1` (Projection ReadOnly, FencedReference); pinned+live (E); recursion guard; embed does not assert edge (F). TR-O05/O06. | S4-2, X2a |
 | S4-4 | **Collections many-cardinality**: membership-assert verb; many collections per object (G); resolve duplicate IN_COLLECTION authority (migration); collection-view source. TR-O07/O08. | S4-1, S4-2 |
 

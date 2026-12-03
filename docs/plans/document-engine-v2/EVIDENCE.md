@@ -581,7 +581,8 @@ filled (ENOSPC); cleaned 150G rebuildable incremental cache to run the server te
 
 ## G4 — Object graph (TR-O01–O09)
 
-_Seam frozen (STAGE-4-GRAPH.md); owner ruled A–H; S4-1 (class system) delivered._
+_Seam frozen (STAGE-4-GRAPH.md); owner ruled A–H; S4-1 (class system) and S4-2
+(edges/occurrences) delivered._
 The Stage 4 scout mapped the owners (note_links occurrence evidence, link edge
 identity, commonplace collections, filing placement, schema classes) and the
 single-batch commit seam (`commit_with_head`); resolved the Stage 2 identity
@@ -621,8 +622,62 @@ pre-registry CRM install keeps its declaration (no `theorem.notes` mark → defa
 icon/tone) until the tenant edits it (a bootstrap declaration-upgrade is the remedy,
 deliberately not executed since it touches every tenant's class on first bootstrap).
 **TR-O01 uniformity proven at unit/in-memory level; the live native-register oracle
-stays open** (no TR-O row claimed from unit tests). S4-2 (edges/occurrences), S4-3
-(transclusion/collection-view), S4-4 (many-cardinality collections) queued behind it.
+stays open** (no TR-O row claimed from unit tests).
+
+**S4-2 (multi-support edges + TreeID occurrences, TR-O02/O03/O04) — LANDED**
+(Theorem `bf5d545a4b`; decision-D schema fixture completed in `bb65910c40`).
+- **A (edge record, additive):** `LinkedToRecord<V> = Scored(ScoredLinkRecord<V>) |
+  Authored(AuthoredLinkRecord)`. The authored arm structurally carries no
+  score/generator/model_version/receipt/endpoint-policy (`deny_unknown_fields`), so a
+  fake scored payload cannot be stored; `ScoredLinkRecord::validate` refuses
+  `Authored`. Deserialize keys off the existing `justification` field, so records
+  written before this change read as scored with an empty support set — **no stored
+  record rewritten, no edge id moved, no second edge type**. Both arms carry a
+  canonical support set (`doc_id`, `revision_position`, `occurrence_id`); a commit
+  rewrites only its own document's supports, retires an authored edge only when its
+  last support is gone, and a negative learned decision never deletes an authored
+  edge. `linked_to_edge_id` lives once in core; the writer gate is arm-aware.
+- **B (occurrence locator):** `OccurrenceRecord.block_tree_id` beside the Markdown
+  `^id` anchor; `block_occurrence_node_id` stays location-derived (replay-upsert);
+  `projection_version` unchanged (optional field, no mass re-projection implied).
+- **C (one batch):** `CommitInput.reference_intents` planned by `note_links` into
+  occurrence + asserted resolution + edge, appended to the same `commit_with_head`
+  augmentation batch. Backlinks are `NeighborQuery::in_` over `LINKED_TO`; the
+  per-head `all_current_authored_links` scan is deleted. Refusals before persist:
+  `invalid_reference`, `not_a_note`, `not_found`.
+- **D (native routes):** `GET /api/documents/v2/documents/:id/references` and
+  `?targetId=` backlinks (`theorem-document-references/1`); `referenceIntents` are
+  part of the write fingerprint so a replay reproduces its evidence. Reference kind
+  is `inline` only — an embed/view asserts nothing (F), a typed relation field is
+  another owner's assertion (both refused).
+
+Worker validation: surface-contracts lib **376/0**, link lib **14/0**, doc-store
+`--test references` **10/0**, server `--test theorem_document_references` **4/0**.
+Orchestrator independently re-ran all four (pooled slot-1, `--locked`) — matches —
+and surface-contracts all-targets **402/0** after the schema fix. Class uniformity
+proven for documents (preinstalled `page` vs tenant-declared `vendor`, name-erased
+logs equal, each target held by its own class via `notes_classes::holds_document`).
+
+**Honest limits (no live TR-O claim):** the named live oracles
+(`de2_object_edges`, `de2_object_evidence`, `de2_edge_support`,
+`THEOREM_RUN_DE2_LIVE=1`) do not exist and were not invented; TR-O02/O03/O04 stay
+`open`/`not_run` at the live class — evidence is the focused substrate + route tests
+above. **TR-O02's "a typed relation field reads and writes that same edge" is NOT
+yet true:** `rustyred-thg-schema::relation_edge_writes` still writes an edge labelled
+with the field key, not `LINKED_TO`. Unifying them is a **non-additive stored-data
+migration** at the schema owner (a stop-and-report item), deliberately deferred; the
+support set is the shape that migration should write into. Targets are documents; a
+CRM *record* target needs a typed object target and rides with that migration.
+
+Pre-existing branch failures confirmed **not** caused by S4-2 (whole-diff grep touches
+no recall/memory-projection/embedding/fulltext code): two MCP recall-sidecar tests
+(`theorem_document_projection_is_recalled_*`, recall call returns `Null`), and the
+`kit_operations_export_is_current` binding key-order fragility under feature
+unification (standalone generation path is green). The `block_registration`
+reference-mark schema fixture (decision `36fe29d1a1` declared the mark without
+updating the checked-in enum) was fixed in `bb65910c40`.
+
+S4-3 (transclusion/collection-view), S4-4 (many-cardinality collections) queued behind it.
 
 ## G5 — Product migration (TR-U01–U08, TR-P01–P08)
 
