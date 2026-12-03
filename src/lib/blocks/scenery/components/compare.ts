@@ -1,18 +1,22 @@
 /**
  * Direct-manipulation outcome comparison & baseline-keep component over real
  * `scenerystack@3.0.0` (`Node`, `Rectangle`, `Text`, `FireListener`,
- * `KeyboardListener`, `Property`, `Tandem`).
+ * `KeyboardListener`, `Property`, `BooleanProperty`, `Tandem`) and shared
+ * screen-sized `RectangularPushButton` controls.
  *
- * Satisfies TR-26 / AC-26 / P-08:
- * - Renders a real interactive Scenery comparison bar/panel with Keep, Compare,
- *   and Clear buttons (each wired to real `FireListener` + `KeyboardListener`)
- *   and visible correspondence/delta rows showing signed difference, construction
- *   revision, and run identity.
- * - Backed strictly by `Comparison` (`@theorem/sdk`): kept historical outcomes
- *   retain their construction revision & runId even as the person keeps editing.
+ * Satisfies TR-26 / AC-26 / P-08 and Immersive 1.1 progressive disclosure:
+ * - Keep-first default: before any outcome is kept, renders a single compact
+ *   `Keep Outcome` button instead of an empty 3-button panel.
+ * - Once a baseline is kept, exposes screen-sized `Keep`, `Compare`, and
+ *   `Clear` controls plus expandable, viewport-clamped delta rows with
+ *   construction revision and run identity intact.
+ * - Exclusion-aware placement via `placeSceneryOverlay` + `surface.exclusions`
+ *   so expanding comparison never covers the active subject or composer.
+ * - Backed strictly by `Comparison` (`@theorem/sdk`).
  */
+import '../init'
 import { useEffect } from 'react'
-import { Property } from 'scenerystack/axon'
+import { BooleanProperty, Property } from 'scenerystack/axon'
 import {
   FireListener,
   KeyboardListener,
@@ -31,6 +35,13 @@ import type {
   SideName,
 } from '@theorem/sdk'
 import {
+  SCENERY_CONTROL_TOKENS,
+  controlTargetHeight,
+  detectSurfaceDarkTheme,
+  placeSceneryOverlay,
+} from '../layout'
+import type { SceneryOverlayAnchor, SceneryRect } from '../layout'
+import {
   detachNodeFromDisplay,
   markInstanceDisposed,
   registerInputListenerInstance,
@@ -41,6 +52,7 @@ import {
 } from '../registry'
 import { useScenerySurface } from '../surface'
 import type { ScenerySurfaceHandle } from '../surface'
+import { createSceneryActionButton } from './controls'
 
 export interface SceneryCompareKeepOptions<TValue = number> {
   surface: ScenerySurfaceHandle
@@ -51,8 +63,14 @@ export interface SceneryCompareKeepOptions<TValue = number> {
   comparison?: Comparison<TValue>
   /** Reads current live measurements from canonical instruments/run when Keep or Compare is pressed. */
   readCurrentMeasurements: () => ReadonlyArray<Measurement<TValue>>
-  /** Top-left panel position in CSS pixels (default: `{ x: 16, y: 16 }`). */
+  /** Optional explicit starting position in CSS pixels; if omitted, uses `placeSceneryOverlay`. */
   position?: { x: number; y: number }
+  /** Whether detailed comparison rows start expanded (default: false — Keep-first progressive disclosure). */
+  initiallyExpanded?: boolean
+  /** Optional stage-space obstacles (e.g. subject board, memory choices) to avoid. */
+  avoidRects?: () => ReadonlyArray<SceneryRect>
+  /** Preferred overlay anchor when auto-placed (default: `'bottom-start'`). */
+  preferredAnchor?: SceneryOverlayAnchor
   /** Panel heading text (default: 'Compare Outcomes'). */
   title?: string
   onChange?: (look: ComparisonLook<TValue>) => void
@@ -66,10 +84,18 @@ export interface SceneryCompareKeepInstance<TValue = number> {
   readonly keepListener: FireListener
   readonly compareListener: FireListener
   readonly clearListener: FireListener
-  readonly keyboardListener: KeyboardListener<readonly ['k', 'c', 'x', 'enter']>
+  readonly keyboardListener: KeyboardListener<
+    readonly ['k', 'c', 'x', 'enter', 'escape']
+  >
   readonly listenerInstanceIds: ReadonlyArray<string>
   /** Human-readable summary line of the current comparison. */
   readonly summaryProperty: Property<string>
+  /** Whether detailed comparison rows are expanded (presentation-only). */
+  readonly expandedProperty: BooleanProperty
+  /** Opens or collapses detailed comparison rows without mutating kept outcomes or provenance. */
+  setExpanded: (expanded: boolean) => void
+  /** Current stage-space bounding box of the compare button/panel. */
+  boundsRect: () => SceneryRect
   /** Current SDK `ComparisonLook`. */
   look: () => ComparisonLook<TValue>
   /** Captures measurements as baseline (`left`) and marks `left` as kept. */
@@ -89,50 +115,6 @@ export interface SceneryCompareKeepInstance<TValue = number> {
   ) => ComparedSide<TValue>
   sync: () => void
   dispose: () => void
-}
-
-function isDarkSurface(): boolean {
-  if (typeof document === 'undefined') return false
-  const root = document.documentElement
-  return (
-    root.classList.contains('dark') ||
-    root.dataset.theme === 'dark' ||
-    (typeof window !== 'undefined' &&
-      typeof window.matchMedia === 'function' &&
-      !root.classList.contains('light') &&
-      root.dataset.theme !== 'light' &&
-      window.matchMedia('(prefers-color-scheme: dark)').matches)
-  )
-}
-
-function makeButton(
-  label: string,
-  fill: string,
-  textColor: string,
-  accessibleName: string,
-  stroke = 'rgba(15, 23, 42, 0.16)',
-): { node: Node; bg: Rectangle; text: Text } {
-  const text = new Text(label, {
-    font: '600 11px ui-sans-serif, system-ui, sans-serif',
-    fill: textColor,
-    left: 10,
-    top: 6,
-  })
-  const width = Math.max(64, text.width + 20)
-  const bg = new Rectangle(0, 0, width, 24, 5, 5, {
-    fill,
-    stroke,
-    lineWidth: 1,
-  })
-  text.centerX = width / 2
-  text.centerY = 12
-  const node = new Node({
-    children: [bg, text],
-    cursor: 'pointer',
-    tagName: 'button',
-    accessibleName,
-  })
-  return { node, bg, text }
 }
 
 function formatDifferenceRow<TValue>(diff: Difference<TValue>): string {
@@ -163,7 +145,10 @@ export function createSceneryCompareKeep<TValue = number>(
     surface,
     subjectId,
     readCurrentMeasurements,
-    position = { x: 16, y: 16 },
+    position,
+    initiallyExpanded = false,
+    avoidRects,
+    preferredAnchor = 'bottom-start',
     title = 'Compare Outcomes',
     onChange,
   } = options
@@ -172,58 +157,29 @@ export function createSceneryCompareKeep<TValue = number>(
   const comp = options.comparison ?? comparison<TValue>()
 
   const summaryProperty = new Property<string>('No outcome kept yet.')
-  const propId = registerOwnedResource('property', surface.artifactId)
+  const expandedProperty = new BooleanProperty(initiallyExpanded)
+  const propIds = [
+    registerOwnedResource('property', surface.artifactId),
+    registerOwnedResource('property', surface.artifactId),
+  ]
 
-  const dark = isDarkSurface()
-  const btnStroke = dark ? 'rgba(148, 163, 184, 0.25)' : 'rgba(15, 23, 42, 0.16)'
-  const headerText = new Text(title, {
-    font: '700 12px ui-sans-serif, system-ui, sans-serif',
-    fill: dark ? '#f1f5f9' : '#0f172a',
-    left: 12,
-    top: 10,
-  })
-  const statusText = new Text('Baseline: —   |   Current: —', {
-    font: '500 10px ui-monospace, SFMono-Regular, Menlo, monospace',
-    fill: dark ? '#94a3b8' : '#475569',
-    left: 12,
-    top: 28,
-  })
+  const dark = detectSurfaceDarkTheme()
+  const initialTargetH = controlTargetHeight(surface.transform.viewport.width)
 
-  const keepBtn = makeButton(
-    'Keep Baseline',
-    dark ? 'rgba(59, 130, 246, 0.22)' : '#dbeafe',
-    dark ? '#93c5fd' : '#1e3a8a',
-    'Keep current outcome as baseline',
-    btnStroke,
-  )
-  const compareBtn = makeButton(
-    'Compare',
-    dark ? 'rgba(16, 185, 129, 0.22)' : '#dcfce7',
-    dark ? '#6ee7b7' : '#14532d',
-    'Compare current outcome against baseline',
-    btnStroke,
-  )
-  const clearBtn = makeButton(
-    'Clear',
-    dark ? 'rgba(148, 163, 184, 0.14)' : '#f1f5f9',
-    dark ? '#cbd5e1' : '#334155',
-    'Clear unkept comparison side',
-    btnStroke,
-  )
-
-  keepBtn.node.left = 12
-  keepBtn.node.top = 46
-  compareBtn.node.left = keepBtn.node.right + 8
-  compareBtn.node.top = 46
-  clearBtn.node.left = compareBtn.node.right + 8
-  clearBtn.node.top = 46
-
-  const rowsLayer = new Node({ x: 12, y: 80 })
-  const panelBg = new Rectangle(0, 0, 320, 108, 8, 8, {
-    fill: dark ? 'rgba(20, 23, 30, 0.88)' : 'rgba(255, 255, 255, 0.92)',
-    stroke: dark ? 'rgba(148, 163, 184, 0.22)' : '#cbd5e1',
+  const panelBg = new Rectangle(0, 0, 152, initialTargetH + 12, 12, 12, {
+    fill: dark ? 'rgba(15, 23, 42, 0.90)' : 'rgba(255, 255, 255, 0.94)',
+    stroke: dark ? 'rgba(148, 163, 184, 0.28)' : 'rgba(148, 163, 184, 0.48)',
     lineWidth: 1.25,
+    pickable: false,
   })
+  const statusText = new Text('', {
+    font: `500 ${SCENERY_CONTROL_TOKENS.metaFontPx}px ui-monospace, SFMono-Regular, Menlo, monospace`,
+    fill: dark ? '#94a3b8' : '#475569',
+    pickable: false,
+    visible: false,
+  })
+  const rowsLayer = new Node({ visible: false })
+  const buttonsLayer = new Node()
 
   const statusPdomNode = new Node({
     tagName: 'p',
@@ -232,18 +188,9 @@ export function createSceneryCompareKeep<TValue = number>(
   })
 
   const rootNode = new Node({
-    children: [
-      panelBg,
-      headerText,
-      statusText,
-      keepBtn.node,
-      compareBtn.node,
-      clearBtn.node,
-      rowsLayer,
-      statusPdomNode,
-    ],
-    x: position.x,
-    y: position.y,
+    children: [panelBg, buttonsLayer, statusText, rowsLayer, statusPdomNode],
+    x: position?.x ?? SCENERY_CONTROL_TOKENS.edgeInsetPx,
+    y: position?.y ?? SCENERY_CONTROL_TOKENS.edgeInsetPx,
     tagName: 'div',
     focusable: true,
     ariaRole: 'region',
@@ -255,25 +202,95 @@ export function createSceneryCompareKeep<TValue = number>(
     subjectId,
     displayInstanceId: surface.displayInstanceId,
   })
-  const keepNodeId = registerNodeInstance(keepBtn.node, surface.artifactId, {
-    subjectId,
-    displayInstanceId: surface.displayInstanceId,
-  })
-  const compareNodeId = registerNodeInstance(
-    compareBtn.node,
-    surface.artifactId,
-    {
-      subjectId,
-      displayInstanceId: surface.displayInstanceId,
-    },
-  )
-  const clearNodeId = registerNodeInstance(clearBtn.node, surface.artifactId, {
-    subjectId,
-    displayInstanceId: surface.displayInstanceId,
-  })
 
   let disposed = false
   const rowNodes: Array<Text> = []
+  let panelWidth = 152
+  let panelHeight = initialTargetH + 12
+  let lastPlacement: { x: number; y: number } | null = position
+    ? { x: position.x, y: position.y }
+    : null
+
+  const keepListener = new FireListener({
+    tandem: Tandem.OPT_OUT,
+    fire: () => {
+      if (!disposed) keepBaseline()
+    },
+  })
+  const compareListener = new FireListener({
+    tandem: Tandem.OPT_OUT,
+    fire: () => {
+      if (!disposed) compareCurrent()
+    },
+  })
+  const clearListener = new FireListener({
+    tandem: Tandem.OPT_OUT,
+    fire: () => {
+      if (!disposed) clearUnkept()
+    },
+  })
+
+  const keepBtn = createSceneryActionButton({
+    surface,
+    parent: buttonsLayer,
+    label: 'Keep Outcome',
+    accessibleName: 'Keep current outcome as baseline',
+    emphasis: 'secondary',
+    icon: 'spark',
+    fontSize: SCENERY_CONTROL_TOKENS.secondaryFontPx,
+    minHeight: initialTargetH,
+    subjectId,
+    onPress: () => {
+      if (!disposed) keepListener.fire(null)
+    },
+  })
+  const compareBtn = createSceneryActionButton({
+    surface,
+    parent: buttonsLayer,
+    label: 'Compare',
+    accessibleName: 'Compare current outcome against baseline',
+    emphasis: 'primary',
+    fontSize: SCENERY_CONTROL_TOKENS.secondaryFontPx,
+    minHeight: initialTargetH,
+    visible: false,
+    subjectId,
+    onPress: () => {
+      if (!disposed) compareListener.fire(null)
+    },
+  })
+  const clearBtn = createSceneryActionButton({
+    surface,
+    parent: buttonsLayer,
+    label: 'Clear',
+    accessibleName: 'Clear unkept comparison side',
+    emphasis: 'ghost',
+    fontSize: SCENERY_CONTROL_TOKENS.secondaryFontPx,
+    minHeight: initialTargetH,
+    visible: false,
+    subjectId,
+    onPress: () => {
+      if (!disposed) clearListener.fire(null)
+    },
+  })
+  const detailsBtn = createSceneryActionButton({
+    surface,
+    parent: buttonsLayer,
+    label: 'Details',
+    accessibleName: 'Toggle detailed comparison differences',
+    emphasis: 'ghost',
+    icon: 'chevron-down',
+    fontSize: SCENERY_CONTROL_TOKENS.secondaryFontPx,
+    minHeight: initialTargetH,
+    visible: false,
+    subjectId,
+    onPress: () => {
+      if (!disposed) {
+        const next = !expandedProperty.value
+        setExpanded(next)
+        if (!next) detailsBtn.focus()
+      }
+    },
+  })
 
   const clearRows = () => {
     for (const r of rowNodes) {
@@ -287,55 +304,155 @@ export function createSceneryCompareKeep<TValue = number>(
     rowsLayer.removeAllChildren()
   }
 
+  const placePanel = (resetSticky = false) => {
+    if (disposed || surface.disposed) return
+    const vp = surface.transform.viewport
+    const placed = placeSceneryOverlay({
+      viewport: vp,
+      size: { width: panelWidth, height: panelHeight },
+      exclusions: surface.exclusions,
+      obstacles: avoidRects?.() ?? [],
+      composerRect: surface.composerRect,
+      preferredAnchor,
+      previous: resetSticky ? null : lastPlacement,
+    })
+    lastPlacement = { x: placed.x, y: placed.y }
+    rootNode.setTranslation(placed.x, placed.y)
+  }
+
+  const layoutPanel = (
+    currentLook: ComparisonLook<TValue>,
+    resetSticky = false,
+  ) => {
+    if (disposed || surface.disposed) return
+    const vp = surface.transform.viewport
+    const targetH = controlTargetHeight(vp.width)
+    const pad = 8
+    const gap = SCENERY_CONTROL_TOKENS.gapPx
+    const maxPanelWidth = Math.max(
+      180,
+      Math.min(440, vp.width - SCENERY_CONTROL_TOKENS.edgeInsetPx * 2),
+    )
+    const maxRowWidth = Math.max(120, Math.min(360, vp.width - 52))
+
+    keepBtn.setMinHeight(targetH)
+    compareBtn.setMinHeight(targetH)
+    clearBtn.setMinHeight(targetH)
+    detailsBtn.setMinHeight(targetH)
+
+    const left = currentLook.sides.left
+    const right = currentLook.sides.right
+    const hasBaseline = Boolean(left || right)
+    const hasDiffs = currentLook.differences.length > 0
+
+    // Keep-first mode: before any outcome is kept (and not explicitly forced open),
+    // show only a single clean `Keep Outcome` button.
+    const compactKeepOnly = !hasBaseline && !expandedProperty.value
+    const wasCompareFocused = compareBtn.node.focused
+    const wasClearFocused = clearBtn.node.focused
+    const wasDetailsFocused = detailsBtn.node.focused
+
+    keepBtn.setLabel(compactKeepOnly ? 'Keep Outcome' : 'Keep')
+    keepBtn.setIcon(compactKeepOnly ? 'spark' : null)
+    keepBtn.setVisible(true)
+    compareBtn.setVisible(!compactKeepOnly)
+    clearBtn.setVisible(!compactKeepOnly && hasBaseline)
+    detailsBtn.setVisible(!compactKeepOnly && hasDiffs)
+    detailsBtn.setLabel(expandedProperty.value ? 'Hide' : 'Details')
+    detailsBtn.setIcon(expandedProperty.value ? 'chevron-up' : 'chevron-down')
+
+    // Focus recovery when a focused button becomes hidden.
+    if (
+      (wasCompareFocused && !compareBtn.node.visible) ||
+      (wasClearFocused && !clearBtn.node.visible) ||
+      (wasDetailsFocused && !detailsBtn.node.visible)
+    ) {
+      keepBtn.focus()
+    }
+
+    const visibleBtns = [keepBtn, compareBtn, clearBtn, detailsBtn].filter(
+      (b) => b.node.visible,
+    )
+    let curX = pad
+    let curY = pad
+    let rowMaxH = targetH
+    let maxBtnRight = pad
+    for (const btn of visibleBtns) {
+      const bw = Math.ceil(btn.node.width)
+      const bh = Math.ceil(btn.node.height)
+      if (curX > pad && curX + bw > maxPanelWidth - pad) {
+        curX = pad
+        curY += rowMaxH + gap
+        rowMaxH = bh
+      }
+      btn.node.left = curX
+      btn.node.top = curY
+      curX += bw + gap
+      rowMaxH = Math.max(rowMaxH, bh)
+      maxBtnRight = Math.max(maxBtnRight, curX - gap)
+    }
+
+    let contentBottom = curY + rowMaxH
+    let contentMaxW = maxBtnRight + pad
+
+    clearRows()
+
+    if (compactKeepOnly) {
+      statusText.visible = false
+      rowsLayer.visible = false
+    } else {
+      const leftMeta = left
+        ? `rev ${left.construction.revision} (${left.runs.map((r) => r.id).join(', ')})${currentLook.kept === 'left' ? ' ★' : ''}`
+        : '—'
+      const rightMeta = right
+        ? `rev ${right.construction.revision} (${right.runs.map((r) => r.id).join(', ')})${currentLook.kept === 'right' ? ' ★' : ''}`
+        : '—'
+      statusText.string = `Baseline: ${leftMeta} | Current: ${rightMeta}`
+      statusText.maxWidth = maxRowWidth
+      statusText.left = pad
+      statusText.top = contentBottom + 8
+      statusText.visible = true
+      contentBottom = Math.ceil(statusText.bottom)
+      contentMaxW = Math.max(contentMaxW, Math.ceil(statusText.width) + pad * 2)
+
+      if (hasDiffs && expandedProperty.value) {
+        rowsLayer.visible = true
+        rowsLayer.x = pad
+        rowsLayer.y = contentBottom + 8
+        let yOffset = 0
+        for (const diff of currentLook.differences) {
+          const line = new Text(formatDifferenceRow(diff), {
+            font: `500 ${SCENERY_CONTROL_TOKENS.metaFontPx}px ui-monospace, SFMono-Regular, Menlo, monospace`,
+            fill: dark ? '#e2e8f0' : '#0f172a',
+            maxWidth: maxRowWidth,
+            left: 0,
+            top: yOffset,
+            pickable: false,
+          })
+          rowsLayer.addChild(line)
+          rowNodes.push(line)
+          contentMaxW = Math.max(contentMaxW, Math.ceil(line.width) + pad * 2)
+          yOffset += 20
+        }
+        contentBottom = rowsLayer.y + yOffset
+      } else {
+        rowsLayer.visible = false
+      }
+    }
+
+    panelWidth = Math.min(maxPanelWidth, Math.max(120, contentMaxW))
+    panelHeight = Math.max(targetH + pad * 2, contentBottom + pad)
+    panelBg.setRect(0, 0, panelWidth, panelHeight, 12, 12)
+    placePanel(resetSticky)
+  }
+
   const sync = () => {
     if (disposed || surface.disposed) return
     const currentLook = comp.look()
     const left = currentLook.sides.left
     const right = currentLook.sides.right
 
-    const leftMeta = left
-      ? `rev ${left.construction.revision} (${left.runs.map((r) => r.id).join(', ')})${currentLook.kept === 'left' ? ' ★' : ''}`
-      : '—'
-    const rightMeta = right
-      ? `rev ${right.construction.revision} (${right.runs.map((r) => r.id).join(', ')})${currentLook.kept === 'right' ? ' ★' : ''}`
-      : '—'
-    statusText.string = `Baseline: ${leftMeta}   |   Current: ${rightMeta}`
-
-    clearRows()
-    let maxW = Math.max(
-      320,
-      statusText.width + 24,
-      clearBtn.node.right + 12,
-    )
-    let yOffset = 0
-    if (currentLook.differences.length === 0) {
-      const empty = new Text('Press Keep Baseline to capture an outcome.', {
-        font: '500 11px ui-sans-serif, system-ui, sans-serif',
-        fill: dark ? '#94a3b8' : '#64748b',
-        left: 0,
-        top: 0,
-      })
-      rowsLayer.addChild(empty)
-      rowNodes.push(empty)
-      maxW = Math.max(maxW, empty.width + 24)
-      yOffset = 18
-    } else {
-      for (const diff of currentLook.differences) {
-        const line = new Text(formatDifferenceRow(diff), {
-          font: '500 11px ui-monospace, SFMono-Regular, Menlo, monospace',
-          fill: dark ? '#e2e8f0' : '#0f172a',
-          left: 0,
-          top: yOffset,
-        })
-        rowsLayer.addChild(line)
-        rowNodes.push(line)
-        maxW = Math.max(maxW, line.width + 24)
-        yOffset += 18
-      }
-    }
-
-    const totalH = Math.max(108, 86 + yOffset + 8)
-    panelBg.setRect(0, 0, maxW, totalH, 8, 8)
+    layoutPanel(currentLook, false)
 
     const summary = currentLook.words ?? 'No outcome kept yet.'
     summaryProperty.value = summary
@@ -343,6 +460,7 @@ export function createSceneryCompareKeep<TValue = number>(
 
     updateBindingFeedback(rootNodeInstanceId, {
       kept: currentLook.kept ?? null,
+      expanded: expandedProperty.value,
       leftRevision: left?.construction.revision ?? null,
       leftRuns: left?.runs ?? [],
       rightRevision: right?.construction.revision ?? null,
@@ -355,6 +473,14 @@ export function createSceneryCompareKeep<TValue = number>(
       })),
     })
     onChange?.(currentLook)
+    surface.renderNow()
+  }
+
+  const setExpanded = (expanded: boolean) => {
+    if (disposed) return
+    if (expandedProperty.value === expanded) return
+    expandedProperty.value = expanded
+    layoutPanel(comp.look(), true)
     surface.renderNow()
   }
 
@@ -384,6 +510,9 @@ export function createSceneryCompareKeep<TValue = number>(
     const list = measurements ?? readCurrentMeasurements()
     if (list.length === 0) return undefined
     const held = comp.hold('right', list)
+    if (comp.look().differences.length > 0) {
+      expandedProperty.value = true
+    }
     sync()
     return held
   }
@@ -391,30 +520,14 @@ export function createSceneryCompareKeep<TValue = number>(
   const clearUnkept = (): boolean => {
     const releasedRight = comp.release('right')
     const releasedLeft = releasedRight ? false : comp.release('left')
+    if (comp.look().differences.length === 0) {
+      expandedProperty.value = false
+    }
     sync()
     return releasedRight || releasedLeft
   }
 
-  const keepListener = new FireListener({
-    tandem: Tandem.OPT_OUT,
-    fire: () => {
-      if (!disposed) keepBaseline()
-    },
-  })
-  const compareListener = new FireListener({
-    tandem: Tandem.OPT_OUT,
-    fire: () => {
-      if (!disposed) compareCurrent()
-    },
-  })
-  const clearListener = new FireListener({
-    tandem: Tandem.OPT_OUT,
-    fire: () => {
-      if (!disposed) clearUnkept()
-    },
-  })
-
-  const keyList = ['k', 'c', 'x', 'enter'] as const
+  const keyList = ['k', 'c', 'x', 'enter', 'escape'] as const
   const keyboardListener = new KeyboardListener({
     keys: keyList,
     fire: (_event, keysPressed) => {
@@ -422,28 +535,29 @@ export function createSceneryCompareKeep<TValue = number>(
       if (keysPressed === 'k') keepBaseline()
       else if (keysPressed === 'c' || keysPressed === 'enter') compareCurrent()
       else if (keysPressed === 'x') clearUnkept()
+      else if (keysPressed === 'escape' && expandedProperty.value) {
+        setExpanded(false)
+        if (detailsBtn.node.visible) detailsBtn.focus()
+        else keepBtn.focus()
+      }
     },
   })
-
-  keepBtn.node.addInputListener(keepListener)
-  compareBtn.node.addInputListener(compareListener)
-  clearBtn.node.addInputListener(clearListener)
   rootNode.addInputListener(keyboardListener)
 
   const keepListenerId = registerInputListenerInstance(
     keepListener,
     surface.artifactId,
-    keepNodeId,
+    keepBtn.nodeInstanceId,
   )
   const compareListenerId = registerInputListenerInstance(
     compareListener,
     surface.artifactId,
-    compareNodeId,
+    compareBtn.nodeInstanceId,
   )
   const clearListenerId = registerInputListenerInstance(
     clearListener,
     surface.artifactId,
-    clearNodeId,
+    clearBtn.nodeInstanceId,
   )
   const keyListenerId = registerInputListenerInstance(
     keyboardListener,
@@ -468,23 +582,30 @@ export function createSceneryCompareKeep<TValue = number>(
     })
   }
 
+  const subIds = [
+    registerOwnedResource('subscription', surface.artifactId),
+    registerOwnedResource('subscription', surface.artifactId),
+  ]
+  const unsubTransform = surface.transform.subscribe(() => {
+    layoutPanel(comp.look(), false)
+    surface.renderNow()
+  })
+  const unsubExclusions = surface.subscribeExclusions(() => {
+    layoutPanel(comp.look(), false)
+    surface.renderNow()
+  })
+
   sync()
 
   const dispose = () => {
     if (disposed) return
     disposed = true
     unregisterCleanup()
+    unsubTransform()
+    unsubExclusions()
+    for (const id of subIds) markInstanceDisposed(id)
     clearRows()
 
-    if (keepBtn.node.hasInputListener(keepListener)) {
-      keepBtn.node.removeInputListener(keepListener)
-    }
-    if (compareBtn.node.hasInputListener(compareListener)) {
-      compareBtn.node.removeInputListener(compareListener)
-    }
-    if (clearBtn.node.hasInputListener(clearListener)) {
-      clearBtn.node.removeInputListener(clearListener)
-    }
     if (rootNode.hasInputListener(keyboardListener)) {
       rootNode.removeInputListener(keyboardListener)
     }
@@ -501,16 +622,19 @@ export function createSceneryCompareKeep<TValue = number>(
     markInstanceDisposed(clearListenerId)
     markInstanceDisposed(keyListenerId)
 
+    keepBtn.dispose()
+    compareBtn.dispose()
+    clearBtn.dispose()
+    detailsBtn.dispose()
+
     try {
+      expandedProperty.dispose()
       summaryProperty.dispose()
     } catch {
       // Ignore already disposed property.
     }
-    markInstanceDisposed(propId)
+    for (const id of propIds) markInstanceDisposed(id)
 
-    detachNodeFromDisplay(surface.displayInstanceId, keepNodeId)
-    detachNodeFromDisplay(surface.displayInstanceId, compareNodeId)
-    detachNodeFromDisplay(surface.displayInstanceId, clearNodeId)
     detachNodeFromDisplay(surface.displayInstanceId, rootNodeInstanceId)
     if (parent.hasChild(rootNode)) {
       parent.removeChild(rootNode)
@@ -520,9 +644,6 @@ export function createSceneryCompareKeep<TValue = number>(
     } catch {
       // Ignore already disposed subtree.
     }
-    markInstanceDisposed(keepNodeId)
-    markInstanceDisposed(compareNodeId)
-    markInstanceDisposed(clearNodeId)
     markInstanceDisposed(rootNodeInstanceId)
     surface.renderNow()
   }
@@ -545,6 +666,14 @@ export function createSceneryCompareKeep<TValue = number>(
       keyListenerId,
     ],
     summaryProperty,
+    expandedProperty,
+    setExpanded,
+    boundsRect: () => ({
+      x: rootNode.x,
+      y: rootNode.y,
+      width: panelWidth,
+      height: panelHeight,
+    }),
     look: () => comp.look(),
     keepBaseline,
     compareCurrent,

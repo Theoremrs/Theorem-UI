@@ -2,19 +2,24 @@
  * Direct-manipulation probe / gate instrument component over real
  * `scenerystack@3.0.0` (`Node`, `Circle`, `Path`, `Rectangle`, `Text`,
  * `RichDragListener`, `FireListener`, `KeyboardListener`, `Property`,
- * `DerivedProperty`, `Bounds2`, `Vector2`, `Shape`, `Tandem`).
+ * `BooleanProperty`, `DerivedProperty`, `Bounds2`, `Vector2`, `Shape`,
+ * `Tandem`) and shared screen-sized `RectangularPushButton` controls.
  *
- * Satisfies TR-26 / AC-26 / P-08:
- * - Renders a real draggable Scenery gate/crosshair + live readout card displaying
- *   canonical value, unit, sampling state, and explicit model assumption.
- * - Reads strictly from `MeasurementInstrument` + `ReadingSite` (canonical model/run
- *   observations, NEVER fabricated from pixels).
- * - Uses real `RichDragListener` to position the gate in domain space, `FireListener`
- *   to toggle `instrument.arm()` / `instrument.stop(site)`, and `KeyboardListener`
- *   to step through historical moments and toggle sampling from the keyboard.
+ * Satisfies TR-26 / AC-26 / P-08 and Immersive 1.1 framing/controls:
+ * - Compact by default: shows a clean screen-sized pill (`name + value + unit`)
+ *   anchored near the measured subject without competing with the workspace.
+ * - Expands via click, touch, or keyboard to reveal sampling state, explicit
+ *   model assumption, and Freeze/Arm + Hide controls built on real
+ *   `scenerystack/sun` `RectangularPushButton`s.
+ * - Exclusion-aware placement via `placeSceneryOverlay` + `surface.exclusions`
+ *   so neither the compact pill nor expanded card covers the active subject,
+ *   memory choices, or floating composer.
+ * - Reads strictly from `MeasurementInstrument` + `ReadingSite` (canonical
+ *   model/run observations, NEVER fabricated from pixels).
  */
+import '../init'
 import { useEffect } from 'react'
-import { DerivedProperty, Property } from 'scenerystack/axon'
+import { BooleanProperty, DerivedProperty, Property } from 'scenerystack/axon'
 import { Bounds2, Vector2 } from 'scenerystack/dot'
 import { Shape } from 'scenerystack/kite'
 import {
@@ -37,6 +42,13 @@ import type {
   SamplingState,
 } from '@theorem/sdk'
 import {
+  SCENERY_CONTROL_TOKENS,
+  controlTargetHeight,
+  detectSurfaceDarkTheme,
+  placeSceneryOverlay,
+} from '../layout'
+import type { SceneryOverlayAnchor, SceneryRect } from '../layout'
+import {
   detachNodeFromDisplay,
   markInstanceDisposed,
   registerInputListenerInstance,
@@ -47,6 +59,7 @@ import {
 } from '../registry'
 import { useScenerySurface } from '../surface'
 import type { ScenerySurfaceHandle } from '../surface'
+import { createSceneryActionButton } from './controls'
 
 export interface ProbePosition {
   x: number
@@ -64,6 +77,12 @@ export interface SceneryProbeGateOptions<TValue = number> {
   initialPosition?: ProbePosition
   /** Optional model-space drag bounds for positioning the probe gate. */
   dragBounds?: Bounds2 | null
+  /** Whether the full instrument details card starts open (default: false — compact pill). */
+  initiallyExpanded?: boolean
+  /** Optional stage-space obstacles (e.g. subject board, memory choices) to avoid. */
+  avoidRects?: () => ReadonlyArray<SceneryRect>
+  /** Preferred overlay anchor relative to the probe gate (default: `'subject-right'`). */
+  preferredAnchor?: SceneryOverlayAnchor
   /** Optional callback whenever the gate is repositioned in domain space. */
   onPositionChange?: (position: ProbePosition) => void
   /** Called whenever sampling state or displayed measurement changes. */
@@ -82,15 +101,23 @@ export interface SceneryProbeGateInstance<TValue = number> {
   readonly dragListener: RichDragListener
   readonly toggleListener: FireListener
   readonly keyboardListener: KeyboardListener<
-    readonly ['space', 'enter', 'pageUp', 'pageDown', 'home', 'end']
+    readonly ['space', 'enter', 'pageUp', 'pageDown', 'home', 'end', 'escape']
   >
   readonly listenerInstanceIds: ReadonlyArray<string>
   /** Gate placement in domain coordinates (view/placement projection). */
   readonly positionProperty: Property<Vector2>
-  /** Current readout line text (`value unit (assumption)`). */
+  /** Current readout line text (`value unit`). */
   readonly readoutProperty: Property<string>
   /** Current sampling state (`sampling | reading | stopped | idle`). */
   readonly samplingStateProperty: Property<SamplingState>
+  /** Whether the detailed probe instrument card is expanded (presentation-only). */
+  readonly expandedProperty: BooleanProperty
+  /** Opens or collapses the detailed probe instrument card without mutating canonical state. */
+  setExpanded: (expanded: boolean) => void
+  /** Toggles between compact pill and expanded probe card. */
+  toggleExpanded: () => void
+  /** Current stage-space bounding box of the visible probe pill or card. */
+  boundsRect: () => SceneryRect
   /** Current `InstrumentLook` read strictly from `MeasurementInstrument`. */
   look: () => InstrumentLook<TValue>
   /** All canonical measurements supported by the run right now. */
@@ -120,18 +147,14 @@ const STATE_BADGE_COLORS: Record<SamplingState, string> = {
   idle: '#64748b',
 }
 
-function isDarkSurface(): boolean {
-  if (typeof document === 'undefined') return false
-  const root = document.documentElement
-  return (
-    root.classList.contains('dark') ||
-    root.dataset.theme === 'dark' ||
-    (typeof window !== 'undefined' &&
-      typeof window.matchMedia === 'function' &&
-      !root.classList.contains('light') &&
-      root.dataset.theme !== 'light' &&
-      window.matchMedia('(prefers-color-scheme: dark)').matches)
-  )
+function tryFocus(node: Node): void {
+  try {
+    if (node.visible && node.focusable && typeof node.focus === 'function') {
+      node.focus()
+    }
+  } catch {
+    // Safe no-op in headless environments.
+  }
 }
 
 export function createSceneryProbeGate<TValue = number>(
@@ -143,6 +166,9 @@ export function createSceneryProbeGate<TValue = number>(
     site: siteOrGetter,
     initialPosition = { x: 0, y: 0 },
     dragBounds = null,
+    initiallyExpanded = false,
+    avoidRects,
+    preferredAnchor = 'subject-right',
     onPositionChange,
     onLookChange,
     gateHalfHeight = 44,
@@ -160,6 +186,7 @@ export function createSceneryProbeGate<TValue = number>(
   const readoutProperty = new Property<string>('—')
   const samplingStateProperty = new Property<SamplingState>('idle')
   const inspectedIndexProperty = new Property<number | null>(null)
+  const expandedProperty = new BooleanProperty(initiallyExpanded)
   const statusLabelProperty = new DerivedProperty(
     [samplingStateProperty],
     (s: SamplingState) => (s === 'stopped' || s === 'idle' ? 'Arm' : 'Freeze'),
@@ -172,9 +199,10 @@ export function createSceneryProbeGate<TValue = number>(
     registerOwnedResource('property', surface.artifactId),
     registerOwnedResource('property', surface.artifactId),
     registerOwnedResource('property', surface.artifactId),
+    registerOwnedResource('property', surface.artifactId),
   ]
 
-  // Build real Scenery probe gate + readout card + toggle button.
+  // Build real Scenery probe gate crosshair.
   const gateShape = new Shape()
     .moveTo(0, -gateHalfHeight)
     .lineTo(0, gateHalfHeight)
@@ -194,72 +222,90 @@ export function createSceneryProbeGate<TValue = number>(
     cursor: 'grab',
   })
 
-  const dark = isDarkSurface()
+  const dark = detectSurfaceDarkTheme()
+  const surfaceFill = dark
+    ? 'rgba(15, 23, 42, 0.90)'
+    : 'rgba(255, 255, 255, 0.94)'
+  const surfaceStroke = dark
+    ? 'rgba(148, 163, 184, 0.28)'
+    : 'rgba(148, 163, 184, 0.48)'
+
+  // Compact live reading pill (default presentation).
+  const initialTargetH = controlTargetHeight(surface.transform.viewport.width)
+  const pillBg = new Rectangle(0, 0, 156, initialTargetH, 19, 19, {
+    fill: surfaceFill,
+    stroke: surfaceStroke,
+    lineWidth: 1.25,
+  })
+  const pillStatusDot = new Circle(4.5, {
+    fill: STATE_BADGE_COLORS.idle,
+    pickable: false,
+  })
+  const pillNameText = new Text(inst.declaration.name, {
+    font: `600 ${SCENERY_CONTROL_TOKENS.metaFontPx}px ui-sans-serif, system-ui, sans-serif`,
+    fill: dark ? '#94a3b8' : '#475569',
+    pickable: false,
+  })
+  const pillValueText = new Text('—', {
+    font: `700 ${SCENERY_CONTROL_TOKENS.readoutFontPx}px ui-monospace, SFMono-Regular, Menlo, monospace`,
+    fill: dark ? '#f8fafc' : '#0f172a',
+    pickable: false,
+  })
+  const pillNode = new Node({
+    children: [pillBg, pillStatusDot, pillNameText, pillValueText],
+    cursor: 'pointer',
+    tagName: 'button',
+    accessibleName: `${inst.declaration.name} reading. Activate to inspect details.`,
+  })
+
+  // Expanded probe instrument details card.
+  const cardBg = new Rectangle(0, 0, 260, 156, 12, 12, {
+    fill: surfaceFill,
+    stroke: surfaceStroke,
+    lineWidth: 1.25,
+    pickable: false,
+  })
   const titleText = new Text(inst.declaration.name, {
-    font: '700 11px ui-sans-serif, system-ui, sans-serif',
+    font: `700 ${SCENERY_CONTROL_TOKENS.secondaryFontPx}px ui-sans-serif, system-ui, sans-serif`,
     fill: dark ? '#f1f5f9' : '#0f172a',
-    left: 10,
-    top: 8,
+    left: 14,
+    top: 12,
+    pickable: false,
   })
   const stateBadge = new Text('idle', {
-    font: '600 10px ui-monospace, SFMono-Regular, Menlo, monospace',
+    font: `600 ${SCENERY_CONTROL_TOKENS.metaFontPx}px ui-monospace, SFMono-Regular, Menlo, monospace`,
     fill: dark ? '#94a3b8' : '#64748b',
-    left: 10,
-    top: 24,
+    left: 14,
+    top: 32,
+    pickable: false,
   })
   const valueText = new Text('—', {
-    font: '700 13px ui-monospace, SFMono-Regular, Menlo, monospace',
+    font: `700 ${SCENERY_CONTROL_TOKENS.readoutFontPx}px ui-monospace, SFMono-Regular, Menlo, monospace`,
     fill: dark ? '#f8fafc' : '#0f172a',
-    left: 10,
-    top: 38,
+    left: 14,
+    top: 52,
+    pickable: false,
   })
   const assumptionText = new Text(
     inst.declaration.assumes ? `Assumes: ${inst.declaration.assumes}` : '',
     {
-      font: '500 10px ui-sans-serif, system-ui, sans-serif',
+      font: `500 ${SCENERY_CONTROL_TOKENS.metaFontPx}px ui-sans-serif, system-ui, sans-serif`,
       fill: dark ? '#94a3b8' : '#475569',
-      maxWidth: 236,
-      left: 10,
-      top: 56,
+      left: 14,
+      top: 74,
+      pickable: false,
     },
   )
 
-  const toggleBtnBg = new Rectangle(0, 0, 56, 22, 5, 5, {
-    fill: dark ? 'rgba(148, 163, 184, 0.16)' : '#e2e8f0',
-    stroke: dark ? 'rgba(148, 163, 184, 0.3)' : '#94a3b8',
-    lineWidth: 1,
-  })
-  const toggleBtnLabel = new Text(statusLabelProperty.value, {
-    font: '600 10px ui-sans-serif, system-ui, sans-serif',
-    fill: dark ? '#e2e8f0' : '#0f172a',
-    centerX: 28,
-    centerY: 11,
-  })
-  const toggleButton = new Node({
-    children: [toggleBtnBg, toggleBtnLabel],
-    cursor: 'pointer',
-    tagName: 'button',
-    accessibleName: `Toggle sampling for ${inst.declaration.name}`,
-    left: 10,
-    top: 74,
+  const expandedCardNode = new Node({
+    children: [cardBg, titleText, stateBadge, valueText, assumptionText],
+    visible: initiallyExpanded,
   })
 
-  const cardBg = new Rectangle(0, 0, 210, 104, 8, 8, {
-    fill: dark ? 'rgba(20, 23, 30, 0.88)' : 'rgba(255, 255, 255, 0.92)',
-    stroke: dark ? 'rgba(148, 163, 184, 0.22)' : '#cbd5e1',
-    lineWidth: 1.25,
-  })
   const cardNode = new Node({
-    children: [
-      cardBg,
-      titleText,
-      stateBadge,
-      valueText,
-      assumptionText,
-      toggleButton,
-    ],
+    children: [pillNode, expandedCardNode],
     left: 16,
-    top: -52,
+    top: -19,
   })
 
   const statusPdomNode = new Node({
@@ -281,44 +327,180 @@ export function createSceneryProbeGate<TValue = number>(
     subjectId: inst.declaration.subject.id,
     displayInstanceId: surface.displayInstanceId,
   })
-  const toggleNodeInstanceId = registerNodeInstance(
-    toggleButton,
-    surface.artifactId,
-    {
-      subjectId: inst.declaration.subject.id,
-      displayInstanceId: surface.displayInstanceId,
-    },
-  )
+  const pillNodeInstanceId = registerNodeInstance(pillNode, surface.artifactId, {
+    subjectId: inst.declaration.subject.id,
+    displayInstanceId: surface.displayInstanceId,
+  })
 
   let disposed = false
+  let currentCardW = 156
+  let currentCardH = initialTargetH
+  let lastCardStagePos: { x: number; y: number } | null = null
 
-  const positionCardInsideViewport = (cardWidth: number) => {
+  const toggleListener = new FireListener({
+    tandem: Tandem.OPT_OUT,
+    fire: () => {
+      if (!disposed) toggleSampling()
+    },
+  })
+
+  const freezeBtn = createSceneryActionButton({
+    surface,
+    parent: expandedCardNode,
+    label: statusLabelProperty.value,
+    accessibleName: `Toggle sampling for ${inst.declaration.name}`,
+    emphasis: 'secondary',
+    fontSize: SCENERY_CONTROL_TOKENS.secondaryFontPx,
+    minHeight: initialTargetH,
+    subjectId: inst.declaration.subject.id,
+    onPress: () => {
+      if (!disposed) toggleListener.fire(null)
+    },
+  })
+
+  const collapseBtn = createSceneryActionButton({
+    surface,
+    parent: expandedCardNode,
+    label: 'Hide',
+    accessibleName: `Collapse ${inst.declaration.name} details`,
+    emphasis: 'ghost',
+    icon: 'close',
+    fontSize: SCENERY_CONTROL_TOKENS.secondaryFontPx,
+    minHeight: initialTargetH,
+    subjectId: inst.declaration.subject.id,
+    onPress: () => {
+      if (!disposed) {
+        setExpanded(false)
+        tryFocus(pillNode)
+      }
+    },
+  })
+
+  const pillExpandListener = new FireListener({
+    tandem: Tandem.OPT_OUT,
+    fire: () => {
+      if (!disposed) {
+        setExpanded(true)
+        freezeBtn.focus()
+      }
+    },
+  })
+  pillNode.addInputListener(pillExpandListener)
+
+  const placeOverlayCard = (resetSticky = false) => {
+    if (disposed || surface.disposed) return
     const vp = surface.transform.viewport
-    const preferredRightX = rootNode.x + 16
-    const maxLocalX = vp.width - cardWidth - 12 - rootNode.x
-    const minLocalX = 12 - rootNode.x
-    let localX = 16
-    if (preferredRightX + cardWidth > vp.width - 12) {
-      // Flip to the left of the gate if room, otherwise clamp within viewport
-      const flipLeftX = -16 - cardWidth
-      localX =
-        rootNode.x + flipLeftX >= 12
-          ? flipLeftX
-          : Math.max(minLocalX, Math.min(maxLocalX, localX))
+    const gateSubjectRect: SceneryRect = {
+      x: rootNode.x - 16,
+      y: rootNode.y - 16,
+      width: 32,
+      height: 32,
     }
-    const minLocalY = 12 - rootNode.y
-    const maxLocalY = vp.height - 116 - rootNode.y
-    const localY = Math.max(minLocalY, Math.min(maxLocalY, -52))
-    cardNode.x = localX
-    cardNode.y = localY
+    const placed = placeSceneryOverlay({
+      viewport: vp,
+      size: { width: currentCardW, height: currentCardH },
+      exclusions: surface.exclusions,
+      obstacles: avoidRects?.() ?? [],
+      subjectRect: gateSubjectRect,
+      composerRect: surface.composerRect,
+      preferredAnchor,
+      previous: resetSticky ? null : lastCardStagePos,
+    })
+    lastCardStagePos = { x: placed.x, y: placed.y }
+    cardNode.x = placed.x - rootNode.x
+    cardNode.y = placed.y - rootNode.y
+  }
+
+  const layoutPresentation = (resetSticky = false) => {
+    if (disposed || surface.disposed) return
+    const vp = surface.transform.viewport
+    const targetH = controlTargetHeight(vp.width)
+    const maxCardWidth = Math.max(
+      180,
+      Math.min(320, vp.width - SCENERY_CONTROL_TOKENS.edgeInsetPx * 2),
+    )
+    const expanded = expandedProperty.value
+
+    pillNode.visible = !expanded
+    expandedCardNode.visible = expanded
+
+    freezeBtn.setMinHeight(targetH)
+    collapseBtn.setMinHeight(targetH)
+    freezeBtn.setLabel(statusLabelProperty.value)
+
+    if (!expanded) {
+      const innerMaxW = Math.max(100, maxCardWidth - 36)
+      pillNameText.maxWidth = Math.max(56, Math.floor(innerMaxW * 0.48))
+      pillValueText.maxWidth = Math.max(64, Math.floor(innerMaxW * 0.56))
+      pillStatusDot.centerX = 14
+      pillStatusDot.centerY = targetH / 2
+      pillNameText.left = 24
+      pillNameText.centerY = targetH / 2
+      pillValueText.left = pillNameText.right + 8
+      pillValueText.centerY = targetH / 2
+      currentCardW = Math.min(
+        maxCardWidth,
+        Math.max(120, Math.ceil(pillValueText.right + 14)),
+      )
+      currentCardH = targetH
+      pillBg.setRect(
+        0,
+        0,
+        currentCardW,
+        currentCardH,
+        Math.round(targetH / 2),
+        Math.round(targetH / 2),
+      )
+    } else {
+      const padX = 14
+      const innerMaxW = Math.max(150, maxCardWidth - padX * 2)
+      titleText.maxWidth = innerMaxW
+      stateBadge.maxWidth = innerMaxW
+      valueText.maxWidth = innerMaxW
+      assumptionText.maxWidth = innerMaxW
+
+      const hasAssumes = assumptionText.string.length > 0
+      assumptionText.visible = hasAssumes
+      const btnTop = hasAssumes ? 98 : 80
+      freezeBtn.node.left = padX
+      freezeBtn.node.top = btnTop
+      collapseBtn.node.left = freezeBtn.node.right + SCENERY_CONTROL_TOKENS.gapPx
+      collapseBtn.node.top = btnTop
+
+      // Reflow second button onto next line if card would exceed viewport max width.
+      let buttonsBottom = btnTop + Math.ceil(freezeBtn.node.height)
+      let buttonsRight = collapseBtn.node.right
+      if (collapseBtn.node.right + padX > maxCardWidth) {
+        collapseBtn.node.left = padX
+        collapseBtn.node.top = buttonsBottom + 8
+        buttonsBottom = collapseBtn.node.top + Math.ceil(collapseBtn.node.height)
+        buttonsRight = Math.max(freezeBtn.node.right, collapseBtn.node.right)
+      }
+
+      currentCardW = Math.min(
+        maxCardWidth,
+        Math.max(
+          212,
+          Math.ceil(titleText.width) + padX * 2,
+          Math.ceil(stateBadge.width) + padX * 2,
+          Math.ceil(valueText.width) + padX * 2,
+          hasAssumes ? Math.ceil(assumptionText.width) + padX * 2 : 0,
+          Math.ceil(buttonsRight) + padX,
+        ),
+      )
+      currentCardH = buttonsBottom + 12
+      cardBg.setRect(0, 0, currentCardW, currentCardH, 12, 12)
+    }
+
+    placeOverlayCard(resetSticky)
+    surface.renderNow()
   }
 
   const updateGateTranslation = (pos: Vector2) => {
     if (disposed || surface.disposed) return
     const viewPt = surface.transform.modelToView(pos)
     rootNode.setTranslation(viewPt.x, viewPt.y)
-    positionCardInsideViewport(cardBg.rectWidth)
-    surface.renderNow()
+    layoutPresentation(false)
   }
 
   const sync = (): InstrumentLook<TValue> => {
@@ -343,26 +525,19 @@ export function createSceneryProbeGate<TValue = number>(
       : `— ${currentLook.unit}`
     readoutProperty.value = readout
 
+    const stateColor = STATE_BADGE_COLORS[currentLook.sampling]
+    pillStatusDot.fill = stateColor
+    pillValueText.string = readout
+    pillNode.accessibleName = `${currentLook.name}: ${readout} (${currentLook.sampling}). Activate to inspect details.`
+
     stateBadge.string = `${currentLook.sampling} (${currentLook.readings} readings)`
-    stateBadge.fill = STATE_BADGE_COLORS[currentLook.sampling]
+    stateBadge.fill = stateColor
     valueText.string = readout
     assumptionText.string = currentLook.assumes
       ? `Assumes: ${currentLook.assumes}`
       : ''
 
-    const cardWidth = Math.min(
-      Math.max(204, surface.transform.viewport.width - 24),
-      Math.max(
-        196,
-        titleText.width + 20,
-        valueText.width + 20,
-        assumptionText.width + 20,
-      ),
-    )
-    cardBg.setRect(0, 0, cardWidth, 104, 8, 8)
-    positionCardInsideViewport(cardWidth)
-    toggleBtnLabel.string = statusLabelProperty.value
-    toggleBtnLabel.centerX = 28
+    layoutPresentation(false)
 
     const accessibleSummary = currentLook.words
       ? `${currentLook.name}: ${currentLook.words} [${currentLook.sampling}]`
@@ -376,11 +551,23 @@ export function createSceneryProbeGate<TValue = number>(
       latestValue: displayed?.value,
       unit: currentLook.unit,
       assumes: currentLook.assumes,
+      expanded: expandedProperty.value,
       position: { x: positionProperty.value.x, y: positionProperty.value.y },
     })
     onLookChange?.(currentLook)
     surface.renderNow()
     return currentLook
+  }
+
+  const setExpanded = (expanded: boolean) => {
+    if (disposed) return
+    if (expandedProperty.value === expanded) return
+    expandedProperty.value = expanded
+    layoutPresentation(true)
+  }
+
+  const toggleExpanded = () => {
+    setExpanded(!expandedProperty.value)
   }
 
   const posLink = (pos: Vector2) => {
@@ -437,13 +624,6 @@ export function createSceneryProbeGate<TValue = number>(
     },
   })
 
-  const toggleListener = new FireListener({
-    tandem: Tandem.OPT_OUT,
-    fire: () => {
-      if (!disposed) toggleSampling()
-    },
-  })
-
   const keyList = [
     'space',
     'enter',
@@ -451,12 +631,20 @@ export function createSceneryProbeGate<TValue = number>(
     'pageDown',
     'home',
     'end',
+    'escape',
   ] as const
 
   const keyboardListener = new KeyboardListener({
     keys: keyList,
     fire: (_event, keysPressed) => {
       if (disposed) return
+      if (keysPressed === 'escape') {
+        if (expandedProperty.value) {
+          setExpanded(false)
+          tryFocus(pillNode)
+        }
+        return
+      }
       if (keysPressed === 'space' || keysPressed === 'enter') {
         toggleSampling()
         return
@@ -472,7 +660,6 @@ export function createSceneryProbeGate<TValue = number>(
   })
 
   crosshairHandle.addInputListener(dragListener)
-  toggleButton.addInputListener(toggleListener)
   rootNode.addInputListener(keyboardListener)
 
   const dragListenerId = registerInputListenerInstance(
@@ -483,7 +670,12 @@ export function createSceneryProbeGate<TValue = number>(
   const toggleListenerId = registerInputListenerInstance(
     toggleListener,
     surface.artifactId,
-    toggleNodeInstanceId,
+    freezeBtn.nodeInstanceId,
+  )
+  const pillListenerId = registerInputListenerInstance(
+    pillExpandListener,
+    surface.artifactId,
+    pillNodeInstanceId,
   )
   const keyListenerId = registerInputListenerInstance(
     keyboardListener,
@@ -491,7 +683,12 @@ export function createSceneryProbeGate<TValue = number>(
     rootNodeInstanceId,
   )
 
-  for (const listenerId of [dragListenerId, toggleListenerId, keyListenerId]) {
+  for (const listenerId of [
+    dragListenerId,
+    toggleListenerId,
+    pillListenerId,
+    keyListenerId,
+  ]) {
     registerSceneryBinding({
       artifactId: surface.artifactId,
       subjectId: inst.declaration.subject.id,
@@ -506,10 +703,14 @@ export function createSceneryProbeGate<TValue = number>(
   const subIds = [
     registerOwnedResource('subscription', surface.artifactId),
     registerOwnedResource('subscription', surface.artifactId),
+    registerOwnedResource('subscription', surface.artifactId),
   ]
   const unsubConstruction = resolveSite().construction.subscribe(() => sync())
   const unsubTransform = surface.transform.subscribe(() =>
     updateGateTranslation(positionProperty.value),
+  )
+  const unsubExclusions = surface.subscribeExclusions(() =>
+    layoutPresentation(false),
   )
 
   updateGateTranslation(positionProperty.value)
@@ -521,13 +722,14 @@ export function createSceneryProbeGate<TValue = number>(
     unregisterCleanup()
     unsubConstruction()
     unsubTransform()
+    unsubExclusions()
     for (const id of subIds) markInstanceDisposed(id)
 
     if (crosshairHandle.hasInputListener(dragListener)) {
       crosshairHandle.removeInputListener(dragListener)
     }
-    if (toggleButton.hasInputListener(toggleListener)) {
-      toggleButton.removeInputListener(toggleListener)
+    if (pillNode.hasInputListener(pillExpandListener)) {
+      pillNode.removeInputListener(pillExpandListener)
     }
     if (rootNode.hasInputListener(keyboardListener)) {
       rootNode.removeInputListener(keyboardListener)
@@ -535,17 +737,23 @@ export function createSceneryProbeGate<TValue = number>(
     try {
       dragListener.dispose()
       toggleListener.dispose()
+      pillExpandListener.dispose()
       keyboardListener.dispose()
     } catch {
       // Ignore partial disposal errors.
     }
     markInstanceDisposed(dragListenerId)
     markInstanceDisposed(toggleListenerId)
+    markInstanceDisposed(pillListenerId)
     markInstanceDisposed(keyListenerId)
+
+    freezeBtn.dispose()
+    collapseBtn.dispose()
 
     positionProperty.unlink(posLink)
     try {
       statusLabelProperty.dispose()
+      expandedProperty.dispose()
       inspectedIndexProperty.dispose()
       samplingStateProperty.dispose()
       readoutProperty.dispose()
@@ -556,7 +764,7 @@ export function createSceneryProbeGate<TValue = number>(
     }
     for (const id of propIds) markInstanceDisposed(id)
 
-    detachNodeFromDisplay(surface.displayInstanceId, toggleNodeInstanceId)
+    detachNodeFromDisplay(surface.displayInstanceId, pillNodeInstanceId)
     detachNodeFromDisplay(surface.displayInstanceId, rootNodeInstanceId)
     if (parent.hasChild(rootNode)) {
       parent.removeChild(rootNode)
@@ -566,7 +774,7 @@ export function createSceneryProbeGate<TValue = number>(
     } catch {
       // Ignore already disposed children.
     }
-    markInstanceDisposed(toggleNodeInstanceId)
+    markInstanceDisposed(pillNodeInstanceId)
     markInstanceDisposed(rootNodeInstanceId)
     surface.renderNow()
   }
@@ -581,10 +789,24 @@ export function createSceneryProbeGate<TValue = number>(
     dragListener,
     toggleListener,
     keyboardListener,
-    listenerInstanceIds: [dragListenerId, toggleListenerId, keyListenerId],
+    listenerInstanceIds: [
+      dragListenerId,
+      toggleListenerId,
+      pillListenerId,
+      keyListenerId,
+    ],
     positionProperty,
     readoutProperty,
     samplingStateProperty,
+    expandedProperty,
+    setExpanded,
+    toggleExpanded,
+    boundsRect: () => ({
+      x: rootNode.x + cardNode.x,
+      y: rootNode.y + cardNode.y,
+      width: currentCardW,
+      height: currentCardH,
+    }),
     look: () => inst.look(resolveSite()),
     readings: () => inst.observe(resolveSite()),
     inspectedReading: () => {

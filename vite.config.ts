@@ -109,6 +109,7 @@ export const RichDragListener = noop;
 export const KeyboardListener = noop;
 export const FireListener = noop;
 export const Property = noop;
+export const BooleanProperty = noop;
 export const DerivedProperty = noop;
 export const stepTimer = { emit() {}, addListener() {}, removeListener() {} };
 export const Vector2 = noop;
@@ -116,6 +117,9 @@ export const Bounds2 = noop;
 export const Matrix3 = noop;
 export const Transform3 = noop;
 export const Shape = noop;
+export const RectangularPushButton = noop;
+export const FlatAppearanceStrategy = noop;
+export const nullSoundPlayer = { play() {}, stop() {} };
 export const Tandem = { OPT_OUT: {} };
 export default {};
 `

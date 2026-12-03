@@ -7,7 +7,15 @@
 export interface SceneryRecipe {
   readonly id: string
   readonly title: string
-  readonly role: 'grab' | 'paint' | 'connect' | 'probe' | 'compare' | 'edit' | 'scene'
+  readonly role:
+    | 'grab'
+    | 'paint'
+    | 'connect'
+    | 'probe'
+    | 'compare'
+    | 'edit'
+    | 'controls'
+    | 'scene'
   readonly summary: string
   readonly code: string
 }
@@ -93,10 +101,10 @@ const wiring = createSceneryConnection({
   },
   {
     id: 'probe-gate',
-    title: 'Draggable canonical measurement probe',
+    title: 'Compact-by-default draggable canonical measurement probe',
     role: 'probe',
     summary:
-      'Read canonical MeasurementInstrument observations with unit, explicit assumption, freeze/arm toggle, and keyboard moment stepping.',
+      'Starts as a compact screen-sized live reading pill near the measured subject; expands via click, touch, or keyboard for assumptions and Freeze/Arm while avoiding the subject and floating composer.',
     code: `import { createSceneryProbeGate } from '@theorem/scenery'
 import { instrument } from '@theorem/sdk'
 
@@ -114,20 +122,52 @@ const gate = createSceneryProbeGate({
   instrument: speedProbe,
   site: { run, construction },
   initialPosition: { x: 1.5, y: 0 },
+  avoidRects: () => [subjectStageRect()],
 })`,
   },
   {
     id: 'compare-keep',
-    title: 'Keep baseline & compare outcome deltas',
+    title: 'Keep-first outcome comparison & baseline delta disclosure',
     role: 'compare',
     summary:
-      'Keep a historical outcome with construction revision and runId intact while testing subsequent edits.',
+      'Starts as a single Keep Outcome button; once kept, reveals screen-sized Compare/Clear controls and expandable, exclusion-aware delta rows with construction revision and run identity intact.',
     code: `import { createSceneryCompareKeep } from '@theorem/scenery'
 
 const panel = createSceneryCompareKeep({
   surface,
   subjectId: 'obj:bob',
   readCurrentMeasurements: () => speedProbe.observe({ run, construction }),
+  avoidRects: () => [subjectStageRect()],
+})`,
+  },
+  {
+    id: 'contextual-action-bar',
+    title: 'Contextual screen-sized action bar & subject framing',
+    role: 'controls',
+    summary:
+      'Frame the active subject with transform.fitSubject + surface.exclusions and present one primary action, quiet undo, and contextual disclosure using real RectangularPushButton controls (never down-scaled on mobile).',
+    code: `import { Bounds2 } from 'scenerystack/dot'
+import { createSceneryActionBar } from '@theorem/scenery'
+
+const frame = () => {
+  surface.transform.fitSubject(new Bounds2(-3, -3, 3, 3), {
+    padding: 20,
+    exclusions: surface.exclusions,
+  })
+}
+frame()
+
+const actions = createSceneryActionBar({
+  surface,
+  primary: { id: 'run', label: 'Run', icon: 'play', onPress: toggleRun },
+  secondary: [{ id: 'step', label: 'Step', icon: 'step', onPress: stepOnce }],
+  undo: { enabled: construction.canUndo, count: construction.undoDepth, onUndo: undoLast },
+  disclosure: {
+    label: 'More',
+    items: [{ id: 'reset', label: 'Reset', icon: 'reset', onPress: resetScene }],
+  },
+  preferredAnchor: 'subject-below',
+  subjectRect: () => activeSubjectStageRect(),
 })`,
   },
   {

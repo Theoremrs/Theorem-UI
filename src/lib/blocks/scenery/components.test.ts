@@ -1135,4 +1135,287 @@ describe('@theorem/scenery rendered interaction components (TR-26 / AC-26 / P-08
     expect(readUiTimerStats().activeSubscribers).toBe(0)
     expect(activeCounts()).toEqual(baseline)
   })
+
+  test('8. Shared Controls (ActionButton & ActionBar): RectangularPushButton screen-size heights, contextual disclosure, focus recovery, and exact disposal', async () => {
+    const { Bounds2 } = await import('scenerystack/dot')
+    const {
+      mountSceneryDisplay,
+      createSceneryActionButton,
+      createSceneryActionBar,
+      readSceneryResources,
+      rectOverlapArea,
+    } = await import('./index')
+
+    const activeCounts = () =>
+      readSceneryResources()
+        .resources.filter((r) => !r.disposed)
+        .reduce<Record<string, number>>((acc, r) => {
+          acc[r.type] = (acc[r.type] ?? 0) + 1
+          return acc
+        }, {})
+
+    const baseline = activeCounts()
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const surface = mountSceneryDisplay(container, {
+      artifactId: 'art:controls-test',
+      domainBounds: new Bounds2(-4, -4, 4, 4),
+      initialWidth: 1024,
+      initialHeight: 768,
+    })
+
+    // 1. ActionButton uses real RectangularPushButton, fires cleanly, respects screen-sized height
+    let buttonClicks = 0
+    const standalone = createSceneryActionButton({
+      surface,
+      parent: surface.root,
+      label: 'Retrieve',
+      emphasis: 'primary',
+      icon: 'play',
+      onPress: () => {
+        buttonClicks += 1
+      },
+    })
+    expect(standalone.node.constructor.name).toBe('RectangularPushButton')
+    expect(standalone.fontSize).toBe(14)
+    expect(standalone.node.height).toBeGreaterThanOrEqual(38)
+    standalone.fire()
+    expect(buttonClicks).toBe(1)
+    standalone.setDisabled(true)
+    standalone.fire()
+    expect(buttonClicks).toBe(1)
+    standalone.dispose()
+
+    // 2. ActionBar places clear of composer & subject, toggles disclosure cleanly, and grows touch height on phone without scale shrink
+    const composer = { x: 212, y: 676, width: 600, height: 76 }
+    const subject = { x: 312, y: 180, width: 400, height: 360 }
+    surface.setExclusionsOverride([composer])
+
+    let primaryRuns = 0
+    let undoRuns = 0
+    let presetRuns = 0
+    const bar = createSceneryActionBar({
+      surface,
+      primary: {
+        id: 'run',
+        label: 'Run',
+        icon: 'play',
+        onPress: () => {
+          primaryRuns += 1
+        },
+      },
+      secondary: [
+        {
+          id: 'step',
+          label: 'Step',
+          icon: 'step',
+          onPress: () => {},
+        },
+      ],
+      undo: {
+        enabled: true,
+        count: 2,
+        onUndo: () => {
+          undoRuns += 1
+        },
+      },
+      disclosure: {
+        label: 'Presets',
+        items: [
+          {
+            id: 'small-step',
+            label: 'Small Step (0.05)',
+            onPress: () => {
+              presetRuns += 1
+            },
+          },
+        ],
+      },
+      preferredAnchor: 'subject-below',
+      subjectRect: () => subject,
+      avoidRects: () => [subject],
+    })
+
+    const desktopRect = bar.boundsRect()
+    expect(rectOverlapArea(desktopRect, composer)).toBe(0)
+    expect(rectOverlapArea(desktopRect, subject)).toBe(0)
+    expect(bar.primaryButton.node.height).toBeGreaterThanOrEqual(38)
+
+    bar.primaryButton.fire()
+    expect(primaryRuns).toBe(1)
+
+    // Open & close disclosure via trigger button & API
+    expect(bar.disclosureOpenProperty.value).toBe(false)
+    bar.disclosureButton!.fire()
+    expect(bar.disclosureOpenProperty.value).toBe(true)
+    bar.setDisclosureOpen(false)
+    expect(bar.disclosureOpenProperty.value).toBe(false)
+
+    // Resize to phone viewport (390×844): touch height >= 44px and NEVER scale-shrunk
+    const phoneComposer = { x: 12, y: 748, width: 366, height: 80 }
+    surface.transform.setViewport(390, 844)
+    surface.setExclusionsOverride([phoneComposer])
+    expect(bar.primaryButton.node.height).toBeGreaterThanOrEqual(44)
+    expect(bar.node.getScaleVector().x).toBe(1)
+    expect(bar.node.getScaleVector().y).toBe(1)
+    const phoneRect = bar.boundsRect()
+    expect(phoneRect.x + phoneRect.width).toBeLessThanOrEqual(390)
+    expect(rectOverlapArea(phoneRect, phoneComposer)).toBe(0)
+
+    // Suppress unused counter warning while confirming state
+    expect(undoRuns).toBe(0)
+    expect(presetRuns).toBe(0)
+
+    bar.dispose()
+    surface.dispose()
+    container.remove()
+    expect(activeCounts()).toEqual(baseline)
+  })
+
+  test('9. Progressive Disclosure & Exclusion Avoidance: Probe compact->expand and Compare keep-first->delta preserve canonical state', async () => {
+    const { Bounds2 } = await import('scenerystack/dot')
+    const { Construction, MASS_DEFINITION, massMove, instrument } =
+      await import('@theorem/sdk')
+    const {
+      mountSceneryDisplay,
+      createSceneryProbeGate,
+      createSceneryCompareKeep,
+      rectOverlapArea,
+    } = await import('./index')
+
+    const construction = new Construction({
+      definitions: [MASS_DEFINITION],
+      source: TEST_SOURCE,
+    })
+    construction.define(massMove)
+    const bob = construction.instantiate({
+      id: 'obj:bob',
+      definition: { id: MASS_DEFINITION.id, version: MASS_DEFINITION.version },
+      args: { x: 1, y: 0 },
+    })
+
+    let samples: Array<Sample> = [
+      {
+        at: {
+          schema: 'theorem.artifact-runtime/1' as const,
+          runId: 'run:pd-1',
+          index: '1',
+          domain: 'physical-time' as const,
+          time: '0.1',
+          stateDigest: 'sha256:pd1',
+        },
+        state: { objects: [{ id: bob.id, state: { position: { x: 1.5, y: 0 } } }] },
+      },
+    ]
+    const probeInst = instrument({
+      id: 'energy',
+      name: 'System Energy',
+      unit: 'J',
+      subject: { id: bob.id, definition: bob.definition },
+      assumes: 'symmetric zero-diagonal Hopfield coupling weights',
+      read: ({ state }) => (state as { position: { x: number } }).position.x,
+    })
+
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const surface = mountSceneryDisplay(container, {
+      artifactId: 'art:progressive-disclosure',
+      domainBounds: new Bounds2(-4, -4, 4, 4),
+      initialWidth: 390,
+      initialHeight: 844,
+    })
+
+    const phoneComposer = { x: 12, y: 748, width: 366, height: 80 }
+    const subjectObstacle = { x: 45, y: 180, width: 300, height: 300 }
+    surface.setExclusionsOverride([phoneComposer])
+
+    const gate = createSceneryProbeGate({
+      surface,
+      instrument: probeInst,
+      site: { run: { observations: () => samples }, construction },
+      initialPosition: { x: 0, y: 0 },
+      avoidRects: () => [subjectObstacle],
+    })
+
+    // Probe starts compact (pill) with height >= 44 on phone, never covering composer or subject
+    expect(gate.expandedProperty.value).toBe(false)
+    const compactBounds = gate.boundsRect()
+    expect(compactBounds.height).toBeGreaterThanOrEqual(44)
+    expect(compactBounds.height).toBeLessThan(64)
+    expect(rectOverlapArea(compactBounds, phoneComposer)).toBe(0)
+
+    const revBefore = construction.revision
+    const readingBefore = gate.look().latest?.value
+
+    // Expanding & collapsing probe never mutates construction or readings and stays within viewport
+    gate.setExpanded(true)
+    expect(gate.expandedProperty.value).toBe(true)
+    const expandedBounds = gate.boundsRect()
+    expect(expandedBounds.height).toBeGreaterThan(compactBounds.height)
+    expect(expandedBounds.x + expandedBounds.width).toBeLessThanOrEqual(390)
+    expect(rectOverlapArea(expandedBounds, phoneComposer)).toBe(0)
+    expect(construction.revision).toBe(revBefore)
+    expect(gate.look().latest?.value).toBe(readingBefore)
+
+    gate.setExpanded(false)
+    expect(gate.expandedProperty.value).toBe(false)
+    expect(construction.revision).toBe(revBefore)
+
+    // Compare starts Keep-first (compact single Keep Outcome button, not expanded)
+    const compare = createSceneryCompareKeep({
+      surface,
+      subjectId: bob.id,
+      readCurrentMeasurements: () =>
+        probeInst.observe({
+          run: { observations: () => samples },
+          construction,
+        }),
+      avoidRects: () => [subjectObstacle],
+    })
+
+    expect(compare.expandedProperty.value).toBe(false)
+    const initialCompareBounds = compare.boundsRect()
+    expect(initialCompareBounds.height).toBeLessThan(70)
+    expect(rectOverlapArea(initialCompareBounds, phoneComposer)).toBe(0)
+
+    // Keep baseline -> update sample -> Compare -> expands delta rows cleanly inside 390px viewport
+    compare.keepBaseline()
+    expect(compare.look().kept).toBe('left')
+    const keptRev = compare.look().sides.left?.construction.revision
+
+    samples = [
+      {
+        at: {
+          schema: 'theorem.artifact-runtime/1' as const,
+          runId: 'run:pd-2',
+          index: '1',
+          domain: 'physical-time' as const,
+          time: '0.2',
+          stateDigest: 'sha256:pd2',
+        },
+        state: { objects: [{ id: bob.id, state: { position: { x: 2.75, y: 0 } } }] },
+      },
+    ]
+    compare.compareCurrent()
+    expect(compare.expandedProperty.value).toBe(true)
+    const expandedCompareBounds = compare.boundsRect()
+    expect(
+      expandedCompareBounds.x + expandedCompareBounds.width,
+    ).toBeLessThanOrEqual(390)
+    expect(rectOverlapArea(expandedCompareBounds, phoneComposer)).toBe(0)
+
+    // Collapsing delta rows preserves kept outcomes and provenance intact!
+    compare.setExpanded(false)
+    expect(compare.expandedProperty.value).toBe(false)
+    expect(compare.look().kept).toBe('left')
+    expect(compare.look().sides.left?.construction.revision).toBe(keptRev)
+    expect(compare.look().sides.left?.runs[0]?.id).toBe('run:pd-1')
+    expect(compare.look().sides.right?.runs[0]?.id).toBe('run:pd-2')
+    expect(compare.look().differences[0]?.delta).toBeCloseTo(1.25, 6)
+
+    compare.dispose()
+    gate.dispose()
+    surface.dispose()
+    container.remove()
+  })
 })

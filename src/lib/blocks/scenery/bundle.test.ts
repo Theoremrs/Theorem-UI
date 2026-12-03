@@ -45,6 +45,8 @@ describe('@theorem/scenery App compiler & capability integration', () => {
 
   test('librarySources serves all @theorem/scenery and engine adapter modules cleanly', () => {
     expect(Object.keys(librarySources['@theorem/scenery'] ?? {})).toContain('index.ts')
+    expect(Object.keys(librarySources['@theorem/scenery'] ?? {})).toContain('layout.ts')
+    expect(Object.keys(librarySources['@theorem/scenery'] ?? {})).toContain('components/controls.ts')
     expect(Object.keys(librarySources['@theorem/scenery'] ?? {})).toContain('components/grab.ts')
     expect(Object.keys(librarySources['@theorem/scenery'] ?? {})).toContain('components/paint.ts')
     expect(Object.keys(librarySources['@theorem/scenery'] ?? {})).toContain('components/connect.ts')
@@ -61,6 +63,7 @@ describe('@theorem/scenery App compiler & capability integration', () => {
     expect(rec).toBeDefined()
     expect(rec?.import).toBe('@theorem/scenery')
     expect(rec?.sections?.some((s) => s.body.includes('ScenerySurface') && s.body.includes('SceneryGrabHandle'))).toBe(true)
+    expect(rec?.sections?.some((s) => s.body.includes('SceneryActionBar') && s.body.includes('fitSubject') && s.body.includes('surface.exclusions'))).toBe(true)
     expect(rec?.sections?.some((s) => /\bimport\b/.test(s.body) && s.body.includes('@theorem/scenery'))).toBe(true)
     expect(rec?.summary.toLowerCase()).toContain('slider')
     expect(INTERFACE_RECORDS.some((r) => r.id === 'library:@theorem/rapier')).toBe(true)

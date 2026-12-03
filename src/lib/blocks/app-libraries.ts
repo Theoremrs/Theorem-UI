@@ -66,6 +66,7 @@ const scenery: AppLibrary = {
     'scenerystack/axon',
     'scenerystack/dot',
     'scenerystack/scenery',
+    'scenerystack/sun',
   ],
 }
 

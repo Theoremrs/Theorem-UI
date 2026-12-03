@@ -1,18 +1,20 @@
 /**
  * Direct-manipulation structural edit controls component over real
  * `scenerystack@3.0.0` (`Node`, `Circle`, `Rectangle`, `Text`, `FireListener`,
- * `KeyboardListener`, `Property`, `Tandem`).
+ * `KeyboardListener`, `Property`, `Tandem`) and shared screen-sized
+ * `RectangularPushButton` controls.
  *
- * Satisfies TR-26 / AC-26 / P-08:
- * - Renders real interactive Scenery stage controls: Add Subject (+ live preview ghost),
- *   Delete Selected, and Undo (showing `construction.canUndo` and last undone words),
- *   each wired to real `FireListener` + `KeyboardListener`.
+ * Satisfies TR-26 / AC-26 / P-08 and Immersive 1.1 framing/controls:
+ * - Renders screen-sized Scenery stage controls (`+ Add Subject`, contextual
+ *   `Delete Selected`, and quiet `Undo`) built on real `scenerystack/sun`
+ *   `RectangularPushButton`s.
+ * - Exclusion-aware placement via `placeSceneryOverlay` + `surface.exclusions`
+ *   when `position` is omitted (and clamps/avoids exclusions even when given).
  * - Backed strictly by `editable` (`@theorem/sdk`) and `CONSTRUCTION_ACTS`
- *   (`create`, `delete`, `connect`, `disconnect`), passing `expectedRevision` for
- *   stale-revision protection.
- * - Newly created subjects are reconciled automatically by `reconcileScenerySubjects`
- *   without duplicating canonical state.
+ *   (`create`, `delete`, `connect`, `disconnect`), passing `expectedRevision`
+ *   for stale-revision protection.
  */
+import '../init'
 import { useEffect } from 'react'
 import { Property } from 'scenerystack/axon'
 import {
@@ -37,6 +39,13 @@ import type {
   Receipt,
 } from '@theorem/sdk'
 import {
+  SCENERY_CONTROL_TOKENS,
+  controlTargetHeight,
+  detectSurfaceDarkTheme,
+  placeSceneryOverlay,
+} from '../layout'
+import type { SceneryOverlayAnchor, SceneryRect } from '../layout'
+import {
   detachNodeFromDisplay,
   markInstanceDisposed,
   registerInputListenerInstance,
@@ -47,6 +56,7 @@ import {
 } from '../registry'
 import { useScenerySurface } from '../surface'
 import type { ScenerySurfaceHandle } from '../surface'
+import { createSceneryActionButton } from './controls'
 
 export interface StructuralCreateSpec {
   id: string
@@ -66,8 +76,12 @@ export interface SceneryStructuralEditOptions {
   nextCreateSpec: () => StructuralCreateSpec
   /** Initially selected subject ID for Delete Selected. */
   initialSelectedId?: string | null
-  /** Top-left toolbar position in CSS pixels (default: `{ x: 16, y: 16 }`). */
+  /** Optional top-left toolbar position in CSS pixels; auto-placed via `placeSceneryOverlay` if omitted. */
   position?: { x: number; y: number }
+  /** Optional stage-space obstacles (e.g. subject board, memory choices) to avoid. */
+  avoidRects?: () => ReadonlyArray<SceneryRect>
+  /** Preferred overlay anchor when auto-placed (default: `'top-start'`). */
+  preferredAnchor?: SceneryOverlayAnchor
   /** Optional declared consequence callback forwarded to `editable(...)`. */
   consequence?: (given: {
     before: unknown
@@ -131,50 +145,6 @@ export interface SceneryStructuralEditInstance {
   dispose: () => void
 }
 
-function isDarkSurface(): boolean {
-  if (typeof document === 'undefined') return false
-  const root = document.documentElement
-  return (
-    root.classList.contains('dark') ||
-    root.dataset.theme === 'dark' ||
-    (typeof window !== 'undefined' &&
-      typeof window.matchMedia === 'function' &&
-      !root.classList.contains('light') &&
-      root.dataset.theme !== 'light' &&
-      window.matchMedia('(prefers-color-scheme: dark)').matches)
-  )
-}
-
-function makeControlButton(
-  label: string,
-  fill: string,
-  textColor: string,
-  accessibleName: string,
-  stroke = 'rgba(15, 23, 42, 0.16)',
-): { node: Node; bg: Rectangle; text: Text } {
-  const text = new Text(label, {
-    font: '600 11px ui-sans-serif, system-ui, sans-serif',
-    fill: textColor,
-    left: 10,
-    top: 6,
-  })
-  const width = Math.max(76, text.width + 20)
-  const bg = new Rectangle(0, 0, width, 24, 5, 5, {
-    fill,
-    stroke,
-    lineWidth: 1,
-  })
-  text.centerX = width / 2
-  text.centerY = 12
-  const node = new Node({
-    children: [bg, text],
-    cursor: 'pointer',
-    tagName: 'button',
-    accessibleName,
-  })
-  return { node, bg, text }
-}
-
 export function createSceneryStructuralEdit(
   options: SceneryStructuralEditOptions,
 ): SceneryStructuralEditInstance {
@@ -184,7 +154,9 @@ export function createSceneryStructuralEdit(
     subjectId = 'construction',
     nextCreateSpec,
     initialSelectedId = null,
-    position = { x: 16, y: 16 },
+    position,
+    avoidRects,
+    preferredAnchor = 'top-start',
     consequence,
     onCreate,
     onDelete,
@@ -221,47 +193,29 @@ export function createSceneryStructuralEdit(
     },
   )
 
-  const dark = isDarkSurface()
-  const btnStroke = dark ? 'rgba(148, 163, 184, 0.25)' : 'rgba(15, 23, 42, 0.16)'
-  const addBtn = makeControlButton(
-    '+ Add Subject',
-    dark ? 'rgba(16, 185, 129, 0.22)' : '#dcfce7',
-    dark ? '#6ee7b7' : '#14532d',
-    'Add new subject to construction',
-    btnStroke,
-  )
-  const deleteBtn = makeControlButton(
-    'Delete Selected',
-    dark ? 'rgba(239, 68, 68, 0.22)' : '#fee2e2',
-    dark ? '#fca5a5' : '#991b1b',
-    'Delete selected subject',
-    btnStroke,
-  )
-  const undoBtn = makeControlButton(
-    'Undo (0)',
-    dark ? 'rgba(148, 163, 184, 0.14)' : '#f1f5f9',
-    dark ? '#cbd5e1' : '#334155',
-    'Undo latest edit',
-    btnStroke,
-  )
+  const dark = detectSurfaceDarkTheme()
+  const initialTargetH = controlTargetHeight(surface.transform.viewport.width)
 
-  addBtn.node.left = 10
-  addBtn.node.top = 10
-  deleteBtn.node.left = addBtn.node.right + 8
-  deleteBtn.node.top = 10
-  undoBtn.node.left = deleteBtn.node.right + 8
-  undoBtn.node.top = 10
+  let disposed = false
+  let activePreviewPosition: { x: number; y: number } | null = null
+  let lastPending: Promise<unknown> = Promise.resolve(undefined)
+  let lastPlacement: { x: number; y: number } | null = position
+    ? { x: position.x, y: position.y }
+    : null
 
+  const buttonsLayer = new Node()
   const statusText = new Text(statusWordsProperty.value, {
-    font: '500 11px ui-sans-serif, system-ui, sans-serif',
+    font: `500 ${SCENERY_CONTROL_TOKENS.metaFontPx}px ui-sans-serif, system-ui, sans-serif`,
     fill: dark ? '#cbd5e1' : '#334155',
     left: 10,
-    top: 42,
+    top: initialTargetH + 18,
+    pickable: false,
   })
-  const barBg = new Rectangle(0, 0, Math.max(320, undoBtn.node.right + 10), 66, 8, 8, {
-    fill: dark ? 'rgba(20, 23, 30, 0.88)' : 'rgba(255, 255, 255, 0.92)',
-    stroke: dark ? 'rgba(148, 163, 184, 0.22)' : '#cbd5e1',
+  const barBg = new Rectangle(0, 0, 320, initialTargetH + 40, 12, 12, {
+    fill: dark ? 'rgba(15, 23, 42, 0.90)' : 'rgba(255, 255, 255, 0.94)',
+    stroke: dark ? 'rgba(148, 163, 184, 0.28)' : 'rgba(148, 163, 184, 0.48)',
     lineWidth: 1.25,
+    pickable: false,
   })
 
   const statusPdomNode = new Node({
@@ -271,16 +225,9 @@ export function createSceneryStructuralEdit(
   })
 
   const rootNode = new Node({
-    children: [
-      barBg,
-      addBtn.node,
-      deleteBtn.node,
-      undoBtn.node,
-      statusText,
-      statusPdomNode,
-    ],
-    x: position.x,
-    y: position.y,
+    children: [barBg, buttonsLayer, statusText, statusPdomNode],
+    x: position?.x ?? SCENERY_CONTROL_TOKENS.edgeInsetPx,
+    y: position?.y ?? SCENERY_CONTROL_TOKENS.edgeInsetPx,
     tagName: 'div',
     focusable: true,
     ariaRole: 'toolbar',
@@ -292,30 +239,142 @@ export function createSceneryStructuralEdit(
     subjectId,
     displayInstanceId: surface.displayInstanceId,
   })
-  const addNodeId = registerNodeInstance(addBtn.node, surface.artifactId, {
-    subjectId,
-    displayInstanceId: surface.displayInstanceId,
+
+  const addListener = new FireListener({
+    tandem: Tandem.OPT_OUT,
+    fire: () => {
+      if (!disposed) {
+        lastPending = createSubject(undefined, { entry: 'pointer' })
+      }
+    },
   })
-  const deleteNodeId = registerNodeInstance(deleteBtn.node, surface.artifactId, {
-    subjectId,
-    displayInstanceId: surface.displayInstanceId,
+  const deleteListener = new FireListener({
+    tandem: Tandem.OPT_OUT,
+    fire: () => {
+      if (!disposed) {
+        lastPending = deleteSubject(undefined, { entry: 'pointer' })
+      }
+    },
   })
-  const undoNodeId = registerNodeInstance(undoBtn.node, surface.artifactId, {
-    subjectId,
-    displayInstanceId: surface.displayInstanceId,
+  const undoListener = new FireListener({
+    tandem: Tandem.OPT_OUT,
+    fire: () => {
+      if (!disposed) undo()
+    },
   })
 
-  let disposed = false
-  let activePreviewPosition: { x: number; y: number } | null = null
-  let lastPending: Promise<unknown> = Promise.resolve(undefined)
+  const addBtn = createSceneryActionButton({
+    surface,
+    parent: buttonsLayer,
+    label: 'Add Subject',
+    accessibleName: 'Add new subject to construction',
+    emphasis: 'secondary',
+    icon: 'plus',
+    fontSize: SCENERY_CONTROL_TOKENS.secondaryFontPx,
+    minHeight: initialTargetH,
+    subjectId,
+    onPress: () => {
+      if (!disposed) addListener.fire(null)
+    },
+  })
+  const deleteBtn = createSceneryActionButton({
+    surface,
+    parent: buttonsLayer,
+    label: 'Delete Selected',
+    accessibleName: 'Delete selected subject',
+    emphasis: 'ghost',
+    fontSize: SCENERY_CONTROL_TOKENS.secondaryFontPx,
+    minHeight: initialTargetH,
+    disabled: true,
+    subjectId,
+    onPress: () => {
+      if (!disposed) deleteListener.fire(null)
+    },
+  })
+  const undoBtn = createSceneryActionButton({
+    surface,
+    parent: buttonsLayer,
+    label: 'Undo (0)',
+    accessibleName: 'Undo latest edit',
+    emphasis: 'ghost',
+    icon: 'undo',
+    fontSize: SCENERY_CONTROL_TOKENS.secondaryFontPx,
+    minHeight: initialTargetH,
+    disabled: true,
+    subjectId,
+    onPress: () => {
+      if (!disposed) undoListener.fire(null)
+    },
+  })
+
+  const layoutToolbar = () => {
+    if (disposed || surface.disposed) return
+    const vp = surface.transform.viewport
+    const targetH = controlTargetHeight(vp.width)
+    const pad = 8
+    const gap = SCENERY_CONTROL_TOKENS.gapPx
+    const maxToolbarW = Math.max(
+      180,
+      Math.min(460, vp.width - SCENERY_CONTROL_TOKENS.edgeInsetPx * 2),
+    )
+
+    addBtn.setMinHeight(targetH)
+    deleteBtn.setMinHeight(targetH)
+    undoBtn.setMinHeight(targetH)
+
+    let curX = pad
+    let curY = pad
+    let rowMaxH = targetH
+    let maxBtnRight = pad
+    for (const btn of [addBtn, deleteBtn, undoBtn]) {
+      const bw = Math.ceil(btn.node.width)
+      const bh = Math.ceil(btn.node.height)
+      if (curX > pad && curX + bw > maxToolbarW - pad) {
+        curX = pad
+        curY += rowMaxH + gap
+        rowMaxH = bh
+      }
+      btn.node.left = curX
+      btn.node.top = curY
+      curX += bw + gap
+      rowMaxH = Math.max(rowMaxH, bh)
+      maxBtnRight = Math.max(maxBtnRight, curX - gap)
+    }
+
+    statusText.maxWidth = Math.max(120, maxToolbarW - pad * 2)
+    statusText.left = pad
+    statusText.top = curY + rowMaxH + 8
+
+    const w = Math.min(
+      maxToolbarW,
+      Math.max(
+        220,
+        maxBtnRight + pad,
+        Math.ceil(statusText.width) + pad * 2,
+      ),
+    )
+    const h = Math.ceil(statusText.bottom) + pad
+    barBg.setRect(0, 0, w, h, 12, 12)
+
+    const placed = placeSceneryOverlay({
+      viewport: vp,
+      size: { width: w, height: h },
+      exclusions: surface.exclusions,
+      obstacles: avoidRects?.() ?? [],
+      composerRect: surface.composerRect,
+      preferredAnchor,
+      previous: lastPlacement,
+    })
+    lastPlacement = { x: placed.x, y: placed.y }
+    rootNode.setTranslation(placed.x, placed.y)
+  }
 
   const setStatus = (words: string) => {
     if (disposed) return
     statusWordsProperty.value = words
     statusText.string = words
     statusPdomNode.innerContent = words
-    const w = Math.max(320, undoBtn.node.right + 10, statusText.width + 20)
-    barBg.setRect(0, 0, w, 66, 8, 8)
+    layoutToolbar()
     surface.renderNow()
   }
 
@@ -332,19 +391,28 @@ export function createSceneryStructuralEdit(
     if (disposed || surface.disposed) return
     const depth = construction.undoDepth
     const canUndo = construction.canUndo
-    undoBtn.text.string = `Undo (${depth})`
-    undoBtn.bg.fill = canUndo ? '#dbeafe' : '#f1f5f9'
-    undoBtn.text.fill = canUndo ? '#1e3a8a' : '#94a3b8'
-    undoBtn.node.opacity = canUndo ? 1 : 0.65
+    const objectCount = construction.objects().length
+
+    addBtn.setEmphasis(objectCount === 0 ? 'primary' : 'secondary')
+
+    undoBtn.setLabel(`Undo (${depth})`)
+    undoBtn.setEmphasis(canUndo ? 'secondary' : 'ghost')
+    undoBtn.setDisabled(!canUndo)
 
     const selected = selectedSubjectIdProperty.value
     const hasSelected = Boolean(selected && construction.object(selected))
-    deleteBtn.node.opacity = hasSelected ? 1 : 0.55
+    const wasDeleteFocused = deleteBtn.node.focused
+    deleteBtn.setEmphasis(hasSelected ? 'danger' : 'ghost')
+    deleteBtn.setDisabled(!hasSelected)
+    if (wasDeleteFocused && !hasSelected) {
+      addBtn.focus()
+    }
 
+    layoutToolbar()
     updateGhostPosition()
     updateBindingFeedback(rootNodeInstanceId, {
       revision: construction.revision,
-      objectCount: construction.objects().length,
+      objectCount,
       canUndo,
       undoDepth: depth,
       selectedSubjectId: selected,
@@ -591,29 +659,6 @@ export function createSceneryStructuralEdit(
     return undone
   }
 
-  const addListener = new FireListener({
-    tandem: Tandem.OPT_OUT,
-    fire: () => {
-      if (!disposed) {
-        lastPending = createSubject(undefined, { entry: 'pointer' })
-      }
-    },
-  })
-  const deleteListener = new FireListener({
-    tandem: Tandem.OPT_OUT,
-    fire: () => {
-      if (!disposed) {
-        lastPending = deleteSubject(undefined, { entry: 'pointer' })
-      }
-    },
-  })
-  const undoListener = new FireListener({
-    tandem: Tandem.OPT_OUT,
-    fire: () => {
-      if (!disposed) undo()
-    },
-  })
-
   const keyList = ['a', 'delete', 'backspace', 'z', 'escape'] as const
   const keyboardListener = new KeyboardListener({
     keys: keyList,
@@ -630,26 +675,22 @@ export function createSceneryStructuralEdit(
       }
     },
   })
-
-  addBtn.node.addInputListener(addListener)
-  deleteBtn.node.addInputListener(deleteListener)
-  undoBtn.node.addInputListener(undoListener)
   rootNode.addInputListener(keyboardListener)
 
   const addListenerId = registerInputListenerInstance(
     addListener,
     surface.artifactId,
-    addNodeId,
+    addBtn.nodeInstanceId,
   )
   const deleteListenerId = registerInputListenerInstance(
     deleteListener,
     surface.artifactId,
-    deleteNodeId,
+    deleteBtn.nodeInstanceId,
   )
   const undoListenerId = registerInputListenerInstance(
     undoListener,
     surface.artifactId,
-    undoNodeId,
+    undoBtn.nodeInstanceId,
   )
   const keyListenerId = registerInputListenerInstance(
     keyboardListener,
@@ -697,9 +738,18 @@ export function createSceneryStructuralEdit(
   const subIds = [
     registerOwnedResource('subscription', surface.artifactId),
     registerOwnedResource('subscription', surface.artifactId),
+    registerOwnedResource('subscription', surface.artifactId),
   ]
   const unsubConstruction = construction.subscribe(() => sync())
-  const unsubTransform = surface.transform.subscribe(() => updateGhostPosition())
+  const unsubTransform = surface.transform.subscribe(() => {
+    layoutToolbar()
+    updateGhostPosition()
+    surface.renderNow()
+  })
+  const unsubExclusions = surface.subscribeExclusions(() => {
+    layoutToolbar()
+    surface.renderNow()
+  })
 
   sync()
 
@@ -709,17 +759,9 @@ export function createSceneryStructuralEdit(
     unregisterCleanup()
     unsubConstruction()
     unsubTransform()
+    unsubExclusions()
     for (const id of subIds) markInstanceDisposed(id)
 
-    if (addBtn.node.hasInputListener(addListener)) {
-      addBtn.node.removeInputListener(addListener)
-    }
-    if (deleteBtn.node.hasInputListener(deleteListener)) {
-      deleteBtn.node.removeInputListener(deleteListener)
-    }
-    if (undoBtn.node.hasInputListener(undoListener)) {
-      undoBtn.node.removeInputListener(undoListener)
-    }
     if (rootNode.hasInputListener(keyboardListener)) {
       rootNode.removeInputListener(keyboardListener)
     }
@@ -736,6 +778,10 @@ export function createSceneryStructuralEdit(
     markInstanceDisposed(undoListenerId)
     markInstanceDisposed(keyListenerId)
 
+    addBtn.dispose()
+    deleteBtn.dispose()
+    undoBtn.dispose()
+
     try {
       selectedSubjectIdProperty.dispose()
       statusWordsProperty.dispose()
@@ -745,9 +791,6 @@ export function createSceneryStructuralEdit(
     for (const id of propIds) markInstanceDisposed(id)
 
     detachNodeFromDisplay(surface.displayInstanceId, ghostNodeInstanceId)
-    detachNodeFromDisplay(surface.displayInstanceId, addNodeId)
-    detachNodeFromDisplay(surface.displayInstanceId, deleteNodeId)
-    detachNodeFromDisplay(surface.displayInstanceId, undoNodeId)
     detachNodeFromDisplay(surface.displayInstanceId, rootNodeInstanceId)
 
     if (parent.hasChild(ghostNode)) parent.removeChild(ghostNode)
@@ -759,9 +802,6 @@ export function createSceneryStructuralEdit(
       // Ignore already disposed nodes.
     }
     markInstanceDisposed(ghostNodeInstanceId)
-    markInstanceDisposed(addNodeId)
-    markInstanceDisposed(deleteNodeId)
-    markInstanceDisposed(undoNodeId)
     markInstanceDisposed(rootNodeInstanceId)
     surface.renderNow()
   }

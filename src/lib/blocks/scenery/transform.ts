@@ -6,6 +6,23 @@
  * cleanly separated from canonical domain coordinates (TR-03 / TR-25).
  */
 import { Bounds2, Matrix3, Transform3, Vector2 } from 'scenerystack/dot'
+import { computeClearFrameRect } from './layout'
+import type { SceneryRect } from './layout'
+
+export interface SceneFitSubjectOptions {
+  /** Minimum margin around the fitted subject in CSS pixels. */
+  padding?: number
+  /** Stage-local host exclusion boxes (e.g., floating composer) to frame clear of. */
+  exclusions?: ReadonlyArray<SceneryRect>
+  /** Extra top framing inset in CSS pixels. */
+  insetTop?: number
+  /** Extra bottom framing inset in CSS pixels. */
+  insetBottom?: number
+  /** Extra left framing inset in CSS pixels. */
+  insetLeft?: number
+  /** Extra right framing inset in CSS pixels. */
+  insetRight?: number
+}
 
 export interface SceneTransformOptions {
   /** Domain rectangle shown in the viewport, e.g. `new Bounds2(-4, -4, 4, 4)`. */
@@ -41,6 +58,10 @@ export class SceneTransform {
   private yUp: boolean
   private cameraRotationRadians: number
   private padding: number
+  private insetLeft: number
+  private insetRight: number
+  private insetTop: number
+  private insetBottom: number
   private zoom: number
   private panX: number
   private panY: number
@@ -54,23 +75,47 @@ export class SceneTransform {
     this.yUp = options.yUp ?? true
     this.cameraRotationRadians = options.cameraRotationRadians ?? 0
     this.padding = Math.max(0, options.padding ?? 32)
+    this.insetLeft = this.padding
+    this.insetRight = this.padding
+    this.insetTop = this.padding
+    this.insetBottom = this.padding
     this.zoom = options.zoom ?? 1
     this.panX = options.pan?.x ?? 0
     this.panY = options.pan?.y ?? 0
     this.transform3 = new Transform3(this.computeMatrix())
   }
 
-  private computeMatrix(): Matrix3 {
-    const availW = Math.max(1, this.width - this.padding * 2)
-    const availH = Math.max(1, this.height - this.padding * 2)
+  private computeFrameMetrics(): {
+    availW: number
+    availH: number
+    vx: number
+    vy: number
+    scale: number
+  } {
+    const clampedLeft = Math.min(this.insetLeft, Math.max(0, this.width - 2))
+    const clampedRight = Math.min(
+      this.insetRight,
+      Math.max(0, this.width - clampedLeft - 1),
+    )
+    const clampedTop = Math.min(this.insetTop, Math.max(0, this.height - 2))
+    const clampedBottom = Math.min(
+      this.insetBottom,
+      Math.max(0, this.height - clampedTop - 1),
+    )
+    const availW = Math.max(1, this.width - clampedLeft - clampedRight)
+    const availH = Math.max(1, this.height - clampedTop - clampedBottom)
     const domW = Math.max(1e-6, this.domainBounds.width)
     const domH = Math.max(1e-6, this.domainBounds.height)
     const scale = Math.min(availW / domW, availH / domH) * this.zoom
+    const vx = clampedLeft + availW / 2
+    const vy = clampedTop + availH / 2
+    return { availW, availH, vx, vy, scale }
+  }
 
+  private computeMatrix(): Matrix3 {
+    const { vx, vy, scale } = this.computeFrameMetrics()
     const cx = this.domainBounds.centerX + this.panX
     const cy = this.domainBounds.centerY + this.panY
-    const vx = this.width / 2
-    const vy = this.height / 2
 
     // Model -> translate to origin -> rotate by camera -> scale (with optional y-flip) -> translate to view center
     const toOrigin = Matrix3.translation(-cx, -cy)
@@ -98,14 +143,56 @@ export class SceneTransform {
   }
 
   get pixelsPerUnit(): number {
-    const availW = Math.max(1, this.width - this.padding * 2)
-    const availH = Math.max(1, this.height - this.padding * 2)
-    return (
-      Math.min(
-        availW / Math.max(1e-6, this.domainBounds.width),
-        availH / Math.max(1e-6, this.domainBounds.height),
-      ) * this.zoom
+    return this.computeFrameMetrics().scale
+  }
+
+  /**
+   * Frames `subjectBounds` cleanly into the clear viewport area while
+   * preserving exact 1:1 mathematical aspect ratio and rendering the full
+   * stage edge-to-edge behind any floating composer.
+   *
+   * Presentation-only: resets pan/zoom to fit the requested subject without
+   * mutating canonical construction or simulation state.
+   */
+  fitSubject(
+    subjectBounds: Bounds2,
+    options: SceneFitSubjectOptions = {},
+  ): void {
+    const pad = Math.max(0, options.padding ?? this.padding)
+    const clear: SceneryRect =
+      options.exclusions && options.exclusions.length > 0
+        ? computeClearFrameRect(
+            { width: this.width, height: this.height },
+            options.exclusions,
+            pad,
+          )
+        : {
+            x: pad,
+            y: pad,
+            width: Math.max(1, this.width - pad * 2),
+            height: Math.max(1, this.height - pad * 2),
+          }
+
+    const left = Math.max(0, clear.x + Math.max(0, options.insetLeft ?? 0))
+    const top = Math.max(0, clear.y + Math.max(0, options.insetTop ?? 0))
+    const right = Math.max(
+      left + 1,
+      Math.min(this.width, clear.x + clear.width - Math.max(0, options.insetRight ?? 0)),
     )
+    const bottom = Math.max(
+      top + 1,
+      Math.min(this.height, clear.y + clear.height - Math.max(0, options.insetBottom ?? 0)),
+    )
+
+    this.domainBounds = subjectBounds
+    this.insetLeft = left
+    this.insetTop = top
+    this.insetRight = Math.max(0, this.width - right)
+    this.insetBottom = Math.max(0, this.height - bottom)
+    this.zoom = 1
+    this.panX = 0
+    this.panY = 0
+    this.rebuild()
   }
 
   /** Returns the underlying `scenerystack/dot` Transform3 (model -> view). */

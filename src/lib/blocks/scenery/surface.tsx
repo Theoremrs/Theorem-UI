@@ -22,6 +22,8 @@ import type { ReactNode } from 'react'
 import { Bounds2 } from 'scenerystack/dot'
 import { Display, Node } from 'scenerystack/scenery'
 import { ensureSceneryRealm, incrementRealmDisplayCount } from './init'
+import { findComposerRect } from './layout'
+import type { SceneryRect } from './layout'
 import {
   markInstanceDisposed,
   registerDisplayInstance,
@@ -32,6 +34,87 @@ import { acquireUiTimer } from './timer'
 import type { UiTimerHandle } from './timer'
 import { SceneTransform } from './transform'
 import type { ScreenToWorldMatrix } from './transform'
+
+interface PresentationBridge {
+  presentation?: {
+    now: () => { exclusions?: ReadonlyArray<SceneryRect> } | undefined
+    onChange: (
+      listener: (presentation: {
+        exclusions?: ReadonlyArray<SceneryRect>
+      }) => void,
+    ) => () => void
+  }
+}
+
+const RUNTIME_EXCLUSION_ATTR = 'data-runtime-exclusion'
+const RUNTIME_SLOT_SELECTOR = '[data-slot="artifact-runtime"]'
+
+function readPresentationBridge() {
+  return (globalThis as { theorem?: PresentationBridge }).theorem?.presentation
+}
+
+function queryHostExclusionElements(container: HTMLElement): Array<HTMLElement> {
+  if (typeof document === 'undefined') return []
+  const own = container.closest(RUNTIME_SLOT_SELECTOR)
+  const overlays: Array<HTMLElement> = []
+  for (const overlay of document.querySelectorAll<HTMLElement>(
+    `[${RUNTIME_EXCLUSION_ATTR}]`,
+  )) {
+    if (
+      overlay === container ||
+      overlay.contains(container) ||
+      container.contains(overlay)
+    ) {
+      continue
+    }
+    const owner = overlay.closest(RUNTIME_SLOT_SELECTOR)
+    if (owner && owner !== own) continue
+    if (overlay.closest('[inert], [hidden]')) continue
+    overlays.push(overlay)
+  }
+  return overlays
+}
+
+function measureDomExclusions(
+  container: HTMLElement,
+  overlays: ReadonlyArray<HTMLElement>,
+): Array<SceneryRect> {
+  if (overlays.length === 0) return []
+  const origin = container.getBoundingClientRect()
+  const boxes: Array<SceneryRect> = []
+  for (const overlay of overlays) {
+    const rect = overlay.getBoundingClientRect()
+    if (!rect.width || !rect.height) continue
+    boxes.push({
+      x: Math.round(rect.left - origin.left),
+      y: Math.round(rect.top - origin.top),
+      width: Math.round(rect.width),
+      height: Math.round(rect.height),
+    })
+  }
+  return boxes
+}
+
+function normalizeExclusions(
+  boxes: ReadonlyArray<SceneryRect> | undefined,
+): ReadonlyArray<SceneryRect> {
+  if (!boxes || boxes.length === 0) return []
+  const out: Array<SceneryRect> = []
+  for (const b of boxes) {
+    if (b.width <= 0 || b.height <= 0) continue
+    out.push({
+      x: Math.round(b.x),
+      y: Math.round(b.y),
+      width: Math.round(b.width),
+      height: Math.round(b.height),
+    })
+  }
+  return out
+}
+
+function exclusionSignature(boxes: ReadonlyArray<SceneryRect>): string {
+  return boxes.map((b) => `${b.x},${b.y},${b.width},${b.height}`).join(';')
+}
 
 export interface ScenerySurfaceOptions {
   /** Durable artifact identity for resource/instance provenance. */
@@ -63,6 +146,16 @@ export interface ScenerySurfaceHandle {
   readonly container: HTMLElement
   readonly transform: SceneTransform
   readonly disposed: boolean
+  /** Stage-local CSS-pixel rectangles occupied by host overlays (e.g. composer). */
+  readonly exclusions: ReadonlyArray<SceneryRect>
+  /** Convenience rect for the primary bottom-half floating composer, if present. */
+  readonly composerRect: SceneryRect | null
+  /** Subscribes to stage-local exclusion updates without resetting the Display or gestures. */
+  subscribeExclusions: (
+    listener: (exclusions: ReadonlyArray<SceneryRect>) => void,
+  ) => () => void
+  /** Explicit seam for testing or host override of exclusion geometry. Pass `null` to restore live observation. */
+  setExclusionsOverride: (exclusions: ReadonlyArray<SceneryRect> | null) => void
   /** Forces an immediate Scenery display update if mounted and non-zero. */
   renderNow: () => void
   /** Exact 2D affine matrix from browser `(clientX, clientY)` to domain `(x, y)`. */
@@ -143,6 +236,129 @@ export function mountSceneryDisplay(
   const activeGestures = new Set<
     (reason: 'escape' | 'focus-lost' | 'surface-removed') => void
   >()
+  const exclusionListeners = new Set<
+    (exclusions: ReadonlyArray<SceneryRect>) => void
+  >()
+
+  let exclusionsOverride: ReadonlyArray<SceneryRect> | null = null
+  let bridgeExclusions: ReadonlyArray<SceneryRect> | undefined =
+    readPresentationBridge()?.now()?.exclusions
+  let currentExclusions: ReadonlyArray<SceneryRect> = []
+  let currentExclusionsKey = ''
+  let watchedOverlayElements: Array<HTMLElement> = []
+  let scrollFrameId = 0
+
+  let overlayResizeObserver: ResizeObserver | null = null
+  let overlayResizeResourceId: string | null = null
+  let overlayMutationObserver: MutationObserver | null = null
+  let overlayMutationResourceId: string | null = null
+  let bridgeUnsubscribe: (() => void) | null = null
+  let bridgeSubResourceId: string | null = null
+
+  const syncObservedOverlays = (next: Array<HTMLElement>) => {
+    if (!overlayResizeObserver) return
+    if (
+      next.length === watchedOverlayElements.length &&
+      next.every((el, idx) => el === watchedOverlayElements[idx])
+    ) {
+      return
+    }
+    watchedOverlayElements = next
+    overlayResizeObserver.disconnect()
+    for (const el of watchedOverlayElements) {
+      overlayResizeObserver.observe(el)
+    }
+  }
+
+  const computeEffectiveExclusions = (): ReadonlyArray<SceneryRect> => {
+    if (exclusionsOverride !== null) {
+      return exclusionsOverride
+    }
+    const fromBridge = normalizeExclusions(bridgeExclusions)
+    if (fromBridge.length > 0) {
+      return fromBridge
+    }
+    const overlayEls = queryHostExclusionElements(container)
+    syncObservedOverlays(overlayEls)
+    return measureDomExclusions(container, overlayEls)
+  }
+
+  const refreshExclusions = (notify = true) => {
+    if (isDisposed) return
+    const next = computeEffectiveExclusions()
+    const nextKey = exclusionSignature(next)
+    if (nextKey === currentExclusionsKey) return
+    currentExclusions = next
+    currentExclusionsKey = nextKey
+    if (notify) {
+      for (const listener of [...exclusionListeners]) {
+        try {
+          listener(currentExclusions)
+        } catch {
+          // Keep notifying remaining listeners cleanly.
+        }
+      }
+    }
+  }
+
+  const onWindowResizeForExclusions = () => {
+    refreshExclusions(true)
+  }
+  const onWindowScrollForExclusions = () => {
+    if (isDisposed || scrollFrameId) return
+    if (typeof requestAnimationFrame === 'function') {
+      scrollFrameId = requestAnimationFrame(() => {
+        scrollFrameId = 0
+        refreshExclusions(true)
+      })
+    } else {
+      refreshExclusions(true)
+    }
+  }
+
+  if (typeof ResizeObserver !== 'undefined') {
+    overlayResizeResourceId = registerOwnedResource('observer', options.artifactId)
+    overlayResizeObserver = new ResizeObserver(() => {
+      refreshExclusions(true)
+    })
+  }
+  if (typeof MutationObserver !== 'undefined' && document.body) {
+    overlayMutationResourceId = registerOwnedResource('observer', options.artifactId)
+    overlayMutationObserver = new MutationObserver((records) => {
+      if (isDisposed) return
+      // Ignore Scenery's own internal DOM/PDOM mutations inside container.
+      const hasExternalChange = records.some(
+        (rec) => !container.contains(rec.target),
+      )
+      if (hasExternalChange) {
+        refreshExclusions(true)
+      }
+    })
+    overlayMutationObserver.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: [
+        RUNTIME_EXCLUSION_ATTR,
+        'hidden',
+        'inert',
+        'style',
+        'class',
+      ],
+    })
+  }
+
+  const presBridge = readPresentationBridge()
+  if (presBridge) {
+    bridgeSubResourceId = registerOwnedResource('subscription', options.artifactId)
+    bridgeUnsubscribe = presBridge.onChange((pres) => {
+      bridgeExclusions = pres.exclusions
+      refreshExclusions(true)
+    })
+  }
+  window.addEventListener('resize', onWindowResizeForExclusions)
+  window.addEventListener('scroll', onWindowScrollForExclusions, true)
+  refreshExclusions(false)
 
   const renderNow = () => {
     if (isDisposed || suspendedZeroSize) return
@@ -207,6 +423,7 @@ export function mountSceneryDisplay(
         display.setWidthHeight(w, h)
       }
       transform.setViewport(w, h)
+      refreshExclusions(true)
       display.updateDisplay()
     })
     observer.observe(container)
@@ -226,6 +443,45 @@ export function mountSceneryDisplay(
     window.removeEventListener('keydown', onWindowKeyDown, true)
     window.removeEventListener('blur', onWindowBlur)
     window.removeEventListener('pointercancel', onWindowPointerCancel)
+    window.removeEventListener('resize', onWindowResizeForExclusions)
+    window.removeEventListener('scroll', onWindowScrollForExclusions, true)
+    if (scrollFrameId && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(scrollFrameId)
+      scrollFrameId = 0
+    }
+
+    if (bridgeUnsubscribe) {
+      try {
+        bridgeUnsubscribe()
+      } catch {
+        // Ignore bridge cleanup error.
+      }
+      bridgeUnsubscribe = null
+    }
+    if (bridgeSubResourceId) {
+      markInstanceDisposed(bridgeSubResourceId)
+      bridgeSubResourceId = null
+    }
+
+    if (overlayResizeObserver) {
+      overlayResizeObserver.disconnect()
+      overlayResizeObserver = null
+    }
+    if (overlayResizeResourceId) {
+      markInstanceDisposed(overlayResizeResourceId)
+      overlayResizeResourceId = null
+    }
+    watchedOverlayElements = []
+
+    if (overlayMutationObserver) {
+      overlayMutationObserver.disconnect()
+      overlayMutationObserver = null
+    }
+    if (overlayMutationResourceId) {
+      markInstanceDisposed(overlayMutationResourceId)
+      overlayMutationResourceId = null
+    }
+    exclusionListeners.clear()
 
     if (observer) {
       observer.disconnect()
@@ -286,6 +542,23 @@ export function mountSceneryDisplay(
     transform,
     get disposed() {
       return isDisposed
+    },
+    get exclusions() {
+      return currentExclusions
+    },
+    get composerRect() {
+      return findComposerRect(transform.viewport, currentExclusions)
+    },
+    subscribeExclusions: (listener) => {
+      exclusionListeners.add(listener)
+      return () => {
+        exclusionListeners.delete(listener)
+      }
+    },
+    setExclusionsOverride: (exclusions) => {
+      exclusionsOverride =
+        exclusions === null ? null : normalizeExclusions(exclusions)
+      refreshExclusions(true)
     },
     renderNow,
     screenToWorldMatrix: () => {

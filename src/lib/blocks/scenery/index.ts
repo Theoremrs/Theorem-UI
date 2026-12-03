@@ -9,8 +9,29 @@ export {
   SCENERY_DEPENDENCY_VERSION,
   SCENERY_MODULE_IDS,
   ensureSceneryRealm,
+  ensureSilentAudioContextFallback,
 } from './init'
 export type { SceneryRealmState } from './init'
+
+export {
+  SCENERY_CONTROL_TOKENS,
+  computeClearFrameRect,
+  controlTargetHeight,
+  detectSurfaceDarkTheme,
+  findComposerRect,
+  placeSceneryOverlay,
+  rectOverlapArea,
+  rectsOverlap,
+  sceneryBreakpoint,
+} from './layout'
+export type {
+  PlaceSceneryOverlayOptions,
+  PlacedSceneryOverlay,
+  SceneryBreakpoint,
+  SceneryControlTokens,
+  SceneryOverlayAnchor,
+  SceneryRect,
+} from './layout'
 
 export {
   attachNodeToDisplay,
@@ -39,7 +60,11 @@ export { acquireUiTimer, readUiTimerStats, tickUiTimerForTest } from './timer'
 export type { UiTimerHandle } from './timer'
 
 export { SceneTransform } from './transform'
-export type { SceneTransformOptions, ScreenToWorldMatrix } from './transform'
+export type {
+  SceneFitSubjectOptions,
+  SceneTransformOptions,
+  ScreenToWorldMatrix,
+} from './transform'
 
 export {
   ScenerySurface,
@@ -132,6 +157,26 @@ export type {
   SceneryStructuralEditProps,
   StructuralCreateSpec,
 } from './components/edit'
+
+// 7. Shared screen-sized controls & contextual action bar
+export {
+  SceneryActionBar,
+  createSceneryActionBar,
+  createSceneryActionButton,
+} from './components/controls'
+export type {
+  SceneryActionBarDisclosureSpec,
+  SceneryActionBarInstance,
+  SceneryActionBarOptions,
+  SceneryActionBarProps,
+  SceneryActionBarUndoSpec,
+  SceneryActionBarUpdate,
+  SceneryActionButtonInstance,
+  SceneryActionButtonOptions,
+  SceneryActionSpec,
+  SceneryButtonEmphasis,
+  SceneryButtonIcon,
+} from './components/controls'
 
 // Author recipes
 export { SCENERY_RECIPES } from './recipes'

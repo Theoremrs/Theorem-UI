@@ -17,7 +17,170 @@ export const SCENERY_MODULE_IDS = {
   dot: 'scenerystack@3.0.0/dot',
   kite: 'scenerystack@3.0.0/kite',
   tandem: 'scenerystack@3.0.0/tandem',
+  sun: 'scenerystack@3.0.0/sun',
+  tambo: 'scenerystack@3.0.0/tambo',
 } as const
+
+interface SilentAudioParam {
+  value: number
+  setValueAtTime: (value: number, startTime: number) => SilentAudioParam
+  linearRampToValueAtTime: (value: number, endTime: number) => SilentAudioParam
+  exponentialRampToValueAtTime: (value: number, endTime: number) => SilentAudioParam
+  setTargetAtTime: (target: number, startTime: number, timeConstant: number) => SilentAudioParam
+}
+
+function makeSilentParam(initial = 0): SilentAudioParam {
+  const param: SilentAudioParam = {
+    value: initial,
+    setValueAtTime(value: number) {
+      param.value = value
+      return param
+    },
+    linearRampToValueAtTime(value: number) {
+      param.value = value
+      return param
+    },
+    exponentialRampToValueAtTime(value: number) {
+      param.value = value
+      return param
+    },
+    setTargetAtTime(target: number) {
+      param.value = target
+      return param
+    },
+  }
+  return param
+}
+
+function makeSilentAudioNode() {
+  const node = {
+    connect() {
+      return node
+    },
+    disconnect() {},
+    gain: makeSilentParam(1),
+    frequency: makeSilentParam(350),
+    Q: makeSilentParam(1),
+    threshold: makeSilentParam(-24),
+    knee: makeSilentParam(30),
+    ratio: makeSilentParam(12),
+    attack: makeSilentParam(0.003),
+    release: makeSilentParam(0.25),
+    buffer: null as unknown,
+    loop: false,
+    playbackRate: makeSilentParam(1),
+    start() {},
+    stop() {},
+    addEventListener() {},
+    removeEventListener() {},
+  }
+  return node
+}
+
+class SilentAudioContextFallback {
+  readonly sampleRate = 44100
+  readonly currentTime = 0
+  readonly state: AudioContextState = 'suspended'
+  readonly destination = makeSilentAudioNode()
+
+  createGain() {
+    return makeSilentAudioNode()
+  }
+
+  createDynamicsCompressor() {
+    return makeSilentAudioNode()
+  }
+
+  createBiquadFilter() {
+    return makeSilentAudioNode()
+  }
+
+  createBuffer(
+    numberOfChannels: number,
+    length: number,
+    sampleRate = 44100,
+  ) {
+    const channels = Math.max(1, numberOfChannels)
+    const frames = Math.max(1, length)
+    const rate = sampleRate || 44100
+    const data = Array.from({ length: channels }, () => new Float32Array(frames))
+    return {
+      numberOfChannels: channels,
+      length: frames,
+      sampleRate: rate,
+      duration: frames / rate,
+      getChannelData: (channel: number) => data[channel] ?? data[0]!,
+    }
+  }
+
+  createBufferSource() {
+    return makeSilentAudioNode()
+  }
+
+  decodeAudioData(
+    _audioData: ArrayBuffer,
+    successCallback?: (buffer: unknown) => void,
+  ) {
+    const buffer = this.createBuffer(1, 1, this.sampleRate)
+    if (typeof successCallback === 'function') {
+      successCallback(buffer)
+    }
+    return Promise.resolve(buffer)
+  }
+
+  resume() {
+    return Promise.resolve()
+  }
+
+  suspend() {
+    return Promise.resolve()
+  }
+
+  close() {
+    return Promise.resolve()
+  }
+}
+
+/**
+ * Installs a tiny silent `AudioContext` fallback in headless / happy-dom
+ * environments where Web Audio is absent so `scenerystack/sun` and
+ * `scenerystack/tambo` load cleanly. Real browsers already define
+ * `AudioContext` and are left untouched.
+ */
+export function ensureSilentAudioContextFallback(): void {
+  if (typeof globalThis === 'undefined') return
+  const g = globalThis as unknown as {
+    AudioContext?: unknown
+    webkitAudioContext?: unknown
+  }
+  if (typeof g.AudioContext === 'undefined' && typeof g.webkitAudioContext === 'undefined') {
+    g.AudioContext = SilentAudioContextFallback
+  }
+  if (typeof self !== 'undefined') {
+    const s = self as unknown as {
+      AudioContext?: unknown
+      webkitAudioContext?: unknown
+    }
+    if (typeof s.AudioContext === 'undefined' && typeof s.webkitAudioContext === 'undefined') {
+      s.AudioContext = g.AudioContext ?? SilentAudioContextFallback
+    }
+  }
+  if (typeof window !== 'undefined') {
+    const w = window as unknown as {
+      AudioContext?: unknown
+      webkitAudioContext?: unknown
+    }
+    if (typeof w.AudioContext === 'undefined' && typeof w.webkitAudioContext === 'undefined') {
+      w.AudioContext = g.AudioContext ?? SilentAudioContextFallback
+    }
+  }
+}
+
+// Install proactively in DOM/headless realms before `scenerystack/sun` or
+// `scenerystack/tambo` evaluate `phetAudioContext` at module load time.
+if (typeof window !== 'undefined' || typeof document !== 'undefined') {
+  ensureSilentAudioContextFallback()
+}
 
 export interface SceneryRealmState {
   readonly initializedAt: number
@@ -42,6 +205,7 @@ export function ensureSceneryRealm(): SceneryRealmState {
       '@theorem/scenery requires a browser DOM environment (document/window).',
     )
   }
+  ensureSilentAudioContextFallback()
   const holder = globalThis as unknown as RealmGlobal
   if (!holder[REALM_KEY]) {
     holder[REALM_KEY] = {

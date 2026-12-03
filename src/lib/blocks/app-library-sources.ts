@@ -73,12 +73,14 @@ import rapierIndex from './rapier/index.ts?raw'
 import sceneryBinding from './scenery/binding.ts?raw'
 import sceneryCompare from './scenery/components/compare.ts?raw'
 import sceneryConnect from './scenery/components/connect.ts?raw'
+import sceneryControls from './scenery/components/controls.ts?raw'
 import sceneryEdit from './scenery/components/edit.ts?raw'
 import sceneryGrab from './scenery/components/grab.ts?raw'
 import sceneryPaint from './scenery/components/paint.ts?raw'
 import sceneryProbe from './scenery/components/probe.ts?raw'
 import sceneryIndex from './scenery/index.ts?raw'
 import sceneryInit from './scenery/init.ts?raw'
+import sceneryLayout from './scenery/layout.ts?raw'
 import sceneryRecipes from './scenery/recipes.ts?raw'
 import sceneryRegistry from './scenery/registry.ts?raw'
 import scenerySurface from './scenery/surface.tsx?raw'
@@ -137,12 +139,14 @@ export const librarySources: Record<string, Record<string, string>> = {
     'binding.ts': sceneryBinding,
     'components/compare.ts': sceneryCompare,
     'components/connect.ts': sceneryConnect,
+    'components/controls.ts': sceneryControls,
     'components/edit.ts': sceneryEdit,
     'components/grab.ts': sceneryGrab,
     'components/paint.ts': sceneryPaint,
     'components/probe.ts': sceneryProbe,
     'index.ts': sceneryIndex,
     'init.ts': sceneryInit,
+    'layout.ts': sceneryLayout,
     'recipes.ts': sceneryRecipes,
     'registry.ts': sceneryRegistry,
     'surface.tsx': scenerySurface,

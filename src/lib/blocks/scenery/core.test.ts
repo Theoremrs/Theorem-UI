@@ -227,4 +227,177 @@ describe('@theorem/scenery core (Display, Transform, Timer, Binding, Disposal)',
     stageHost.remove()
     composer.remove()
   })
+
+  test('SceneTransform.fitSubject frames subject tightly with exact 1:1 aspect ratio across desktop, tablet, and phone viewports', async () => {
+    const { Bounds2, Vector2 } = await import('scenerystack/dot')
+    const { SceneTransform } = await import('./transform')
+
+    const subject = new Bounds2(-2.9, -2.9, 2.9, 2.9) // 5.8 × 5.8 board
+    const viewports = [
+      {
+        name: 'desktop',
+        width: 1440,
+        height: 900,
+        composer: { x: 420, y: 796, width: 600, height: 84 },
+      },
+      {
+        name: 'tablet',
+        width: 768,
+        height: 1024,
+        composer: { x: 104, y: 910, width: 560, height: 94 },
+      },
+      {
+        name: 'phone',
+        width: 390,
+        height: 844,
+        composer: { x: 12, y: 748, width: 366, height: 80 },
+      },
+    ] as const
+
+    for (const vp of viewports) {
+      const transform = new SceneTransform({
+        domainBounds: new Bounds2(-8.2, -5.8, 8.2, 5.8),
+        width: vp.width,
+        height: vp.height,
+        padding: 20,
+      })
+      const beforeScale = transform.pixelsPerUnit
+      transform.fitSubject(subject, {
+        padding: 20,
+        exclusions: [vp.composer],
+      })
+
+      // Fitting the active subject enlarges scale substantially vs full world
+      expect(transform.pixelsPerUnit).toBeGreaterThan(beforeScale * 1.4)
+
+      // Exact 1:1 mathematical aspect ratio (|dx| === |dy| for unit steps)
+      const o = transform.modelToView(new Vector2(0, 0))
+      const ux = transform.modelToView(new Vector2(1, 0))
+      const uy = transform.modelToView(new Vector2(0, 1))
+      const pxPerUnitX = Math.hypot(ux.x - o.x, ux.y - o.y)
+      const pxPerUnitY = Math.hypot(uy.x - o.x, uy.y - o.y)
+      expect(Math.abs(pxPerUnitX - pxPerUnitY)).toBeLessThan(1e-8)
+      expect(Math.abs(pxPerUnitX - transform.pixelsPerUnit)).toBeLessThan(1e-8)
+
+      // Subject corners remain cleanly above the floating composer & inside viewport
+      const topLeft = transform.modelToViewXY(subject.minX, subject.maxY)
+      const bottomRight = transform.modelToViewXY(subject.maxX, subject.minY)
+      expect(topLeft.x).toBeGreaterThanOrEqual(19)
+      expect(topLeft.y).toBeGreaterThanOrEqual(19)
+      expect(bottomRight.x).toBeLessThanOrEqual(vp.width - 19)
+      expect(bottomRight.y).toBeLessThanOrEqual(vp.composer.y - 9)
+    }
+  })
+
+  test('placeSceneryOverlay avoids composer exclusions & subject obstacles, stays sticky, and relocates on composer growth', async () => {
+    const { placeSceneryOverlay, rectOverlapArea } = await import('./layout')
+
+    const viewport = { width: 1024, height: 768 }
+    const composer = { x: 212, y: 676, width: 600, height: 76 }
+    const subject = { x: 312, y: 180, width: 400, height: 400 }
+    const memoryStrip = { x: 740, y: 180, width: 220, height: 400 }
+
+    // Initial placement prefers subject-below, clears subject + composer
+    const first = placeSceneryOverlay({
+      viewport,
+      size: { width: 220, height: 44 },
+      exclusions: [composer],
+      obstacles: [subject, memoryStrip],
+      subjectRect: subject,
+      composerRect: composer,
+      preferredAnchor: 'subject-below',
+    })
+    const firstRect = { x: first.x, y: first.y, width: 220, height: 44 }
+    expect(rectOverlapArea(firstRect, composer)).toBe(0)
+    expect(rectOverlapArea(firstRect, subject)).toBe(0)
+    expect(rectOverlapArea(firstRect, memoryStrip)).toBe(0)
+    expect(first.collisionArea).toBe(0)
+
+    // Sticky stability: re-running with previous keeps exact coordinates
+    const sticky = placeSceneryOverlay({
+      viewport,
+      size: { width: 220, height: 44 },
+      exclusions: [composer],
+      obstacles: [subject, memoryStrip],
+      subjectRect: subject,
+      composerRect: composer,
+      preferredAnchor: 'top-start',
+      previous: { x: first.x, y: first.y },
+    })
+    expect(sticky.x).toBe(first.x)
+    expect(sticky.y).toBe(first.y)
+
+    // Composer expands vertically to cover previous slot -> relocates cleanly
+    const expandedComposer = { x: 212, y: first.y - 10, width: 600, height: 220 }
+    const relocated = placeSceneryOverlay({
+      viewport,
+      size: { width: 220, height: 44 },
+      exclusions: [expandedComposer],
+      obstacles: [subject, memoryStrip],
+      subjectRect: subject,
+      composerRect: expandedComposer,
+      preferredAnchor: 'subject-below',
+      previous: { x: first.x, y: first.y },
+    })
+    const relocatedRect = {
+      x: relocated.x,
+      y: relocated.y,
+      width: 220,
+      height: 44,
+    }
+    expect(rectOverlapArea(relocatedRect, expandedComposer)).toBe(0)
+    expect(rectOverlapArea(relocatedRect, subject)).toBe(0)
+    expect(relocated.y !== first.y || relocated.x !== first.x).toBe(true)
+  })
+
+  test('ScenerySurface observes exclusion updates without resetting Display or active gestures and cleans up to baseline', async () => {
+    const { mountSceneryDisplay } = await import('./surface')
+    const { readSceneryResources } = await import('./registry')
+
+    const activeCounts = () =>
+      readSceneryResources().resources
+        .filter((r) => !r.disposed)
+        .reduce<Record<string, number>>((acc, r) => {
+          acc[r.type] = (acc[r.type] ?? 0) + 1
+          return acc
+        }, {})
+
+    const baseline = activeCounts()
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const surface = mountSceneryDisplay(container, {
+      artifactId: 'art:exclusions-surface',
+      initialWidth: 1024,
+      initialHeight: 768,
+    })
+
+    let gestureCancelled = 0
+    surface.registerActiveGesture(() => {
+      gestureCancelled += 1
+    })
+
+    const observed: Array<number> = []
+    const unsub = surface.subscribeExclusions((boxes) => {
+      observed.push(boxes.length)
+    })
+
+    surface.setExclusionsOverride([
+      { x: 200, y: 680, width: 624, height: 72 },
+    ])
+    expect(surface.exclusions).toHaveLength(1)
+    expect(surface.composerRect).toEqual({
+      x: 200,
+      y: 680,
+      width: 624,
+      height: 72,
+    })
+    expect(observed).toEqual([1])
+    expect(gestureCancelled).toBe(0)
+    expect(surface.disposed).toBe(false)
+
+    unsub()
+    surface.dispose()
+    container.remove()
+    expect(activeCounts()).toEqual(baseline)
+  })
 })
