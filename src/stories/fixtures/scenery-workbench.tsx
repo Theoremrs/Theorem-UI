@@ -27,6 +27,7 @@ import type {
 } from '@theorem/runtime'
 import {
   ScenerySurface,
+  cellsCoveredBySegment,
   createSceneryCompareKeep,
   createSceneryConnection,
   createSceneryGrabHandle,
@@ -98,19 +99,56 @@ export interface WorkbenchConfig {
   theme: 'light' | 'dark' | null
   surface: WorkbenchSurfaceMode
   views: Array<WorkbenchViewKind>
+  extensions: Record<string, unknown>
 }
 
 export interface JournalEntry {
   seq: number
   kind: 'dispatch' | 'undo' | 'execute'
+  phase: 'commit' | 'cancel' | 'rejected' | 'conflict' | 'duplicate'
   operation: string
+  operationId: string
+  subjectId?: string
   targetId?: string
+  actor?: string
   entry?: string
+  requestId?: string
   outcome: string
   revision: IntegerText
   expectedRevision?: IntegerText
   refusal?: { code: string; message: string }
   timestamp: number
+}
+
+export interface WorkbenchComputationRecord {
+  id: string
+  inputRevision: IntegerText
+  input: { point: [number, number] }
+  value: number | null
+  status: 'pending' | 'completed' | 'failed'
+}
+
+export interface WorkbenchPortableSnapshot {
+  identity: {
+    artifactId: string
+    definitionId: string
+    runId: string
+    parentRunId?: string
+  }
+  fixture: WorkbenchFixtureName
+  revision: IntegerText
+  definitionRevision: IntegerText
+  step: number
+  extensions: Record<string, unknown>
+  objects: Array<{
+    id: string
+    definition: { id: string; version: string }
+    revision: IntegerText
+    state: unknown
+  }>
+  connections: Array<Relationship>
+  computations: Array<WorkbenchComputationRecord>
+  activeComputationId: string | null
 }
 
 const VALID_FIXTURES: ReadonlySet<string> = new Set([
@@ -155,6 +193,19 @@ export function parseWorkbenchSearch(search: string): WorkbenchConfig {
     : ['scene']
   if (views.length === 0) views.push('scene')
 
+  let extensions: Record<string, unknown> = {}
+  const rawExtensions = params.get('extensions')
+  if (rawExtensions) {
+    try {
+      const parsed = JSON.parse(rawExtensions)
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        extensions = parsed as Record<string, unknown>
+      }
+    } catch {
+      // ignore malformed extensions query param
+    }
+  }
+
   return {
     fixture,
     alpha,
@@ -163,6 +214,7 @@ export function parseWorkbenchSearch(search: string): WorkbenchConfig {
     theme,
     surface,
     views,
+    extensions,
   }
 }
 
@@ -230,6 +282,8 @@ export interface GraphNodeState {
   position: Point2D
   weight: number
   note: string
+  kind?: string
+  properties?: Record<string, unknown>
   extensions?: Record<string, unknown>
 }
 
@@ -544,7 +598,9 @@ const FIELD_DEF: ComponentDefinition<PaintFieldState> = {
 }
 
 const FIELD_PAINT_OP: SemanticOperation<{
-  cells: ReadonlyArray<GridCell>
+  cells?: ReadonlyArray<GridCell>
+  points?: ReadonlyArray<readonly [number, number]>
+  radius?: number
   value: number
 }> = {
   name: 'field.paint',
@@ -557,12 +613,44 @@ const FIELD_PAINT_OP: SemanticOperation<{
   representation: { schema: `${FIELD_DEF_ID}/paint`, version: '1' },
   reproducibility: 'deterministic',
   recovery: ['rerun', 'reopen'],
-  accepts: (input): input is SemanticCall<{ cells: ReadonlyArray<GridCell>; value: number }> =>
-    typeof input === 'object' && input !== null && 'args' in input,
+  accepts: (
+    input,
+  ): input is SemanticCall<{
+    cells?: ReadonlyArray<GridCell>
+    points?: ReadonlyArray<readonly [number, number]>
+    radius?: number
+    value: number
+  }> => typeof input === 'object' && input !== null && 'args' in input,
   run: (call) => {
     const prev = call.state as PaintFieldState
     const nextCells = prev.cells.map((r) => [...r])
-    for (const c of call.args.cells) {
+    let touched: Array<GridCell> = []
+    if (Array.isArray(call.args.cells)) {
+      touched = [...call.args.cells]
+    } else if (Array.isArray(call.args.points) && call.args.points.length >= 2) {
+      const r = typeof call.args.radius === 'number' ? call.args.radius : 0.45
+      const bounds = new Bounds2(0, 0, prev.width, prev.height)
+      const seen = new Set<string>()
+      for (let i = 1; i < call.args.points.length; i++) {
+        const a = call.args.points[i - 1]!
+        const b = call.args.points[i]!
+        for (const hit of cellsCoveredBySegment(
+          { x: a[0], y: a[1] },
+          { x: b[0], y: b[1] },
+          r,
+          prev.width,
+          prev.height,
+          bounds,
+        )) {
+          const k = `${hit.col},${hit.row}`
+          if (!seen.has(k)) {
+            seen.add(k)
+            touched.push(hit)
+          }
+        }
+      }
+    }
+    for (const c of touched) {
       if (c.row >= 0 && c.row < prev.height && c.col >= 0 && c.col < prev.width) {
         nextCells[c.row]![c.col] = call.args.value
       }
@@ -578,15 +666,35 @@ const NODE_CODEC: StateCodec<GraphNodeState> = {
     position: { x: s.position.x, y: s.position.y },
     weight: s.weight,
     note: s.note,
+    ...(s.kind !== undefined && { kind: s.kind }),
+    ...(s.properties !== undefined && { properties: structuredClone(s.properties) }),
     ...(s.extensions !== undefined && { extensions: structuredClone(s.extensions) }),
   }),
   decode: (encoded) => {
     const raw = (encoded ?? {}) as Partial<GraphNodeState>
     const pos = raw.position ?? { x: 0, y: 0 }
+    const props =
+      raw.properties && typeof raw.properties === 'object'
+        ? structuredClone(raw.properties)
+        : undefined
+    const weight =
+      typeof raw.weight === 'number' && Number.isFinite(raw.weight)
+        ? raw.weight
+        : typeof props?.weight === 'number' && Number.isFinite(props.weight)
+          ? props.weight
+          : 1
+    const note =
+      typeof raw.note === 'string'
+        ? raw.note
+        : typeof props?.note === 'string'
+          ? props.note
+          : ''
     return {
       position: { x: clamp4(pos.x), y: clamp4(pos.y) },
-      weight: typeof raw.weight === 'number' && Number.isFinite(raw.weight) ? raw.weight : 1,
-      note: typeof raw.note === 'string' ? raw.note : '',
+      weight,
+      note,
+      ...(typeof raw.kind === 'string' && { kind: raw.kind }),
+      ...(props !== undefined && { properties: props }),
       ...(raw.extensions !== undefined && {
         extensions: structuredClone(raw.extensions),
       }),
@@ -632,13 +740,31 @@ const NODE_DEF: ComponentDefinition<GraphNodeState> = {
   dependencies: { definitions: [] },
   initial: (args) => {
     const g = (args ?? {}) as Partial<GraphNodeState> & Partial<Point2D>
+    const props =
+      g.properties && typeof g.properties === 'object'
+        ? structuredClone(g.properties)
+        : undefined
+    const weight =
+      typeof g.weight === 'number'
+        ? g.weight
+        : typeof props?.weight === 'number'
+          ? props.weight
+          : 1
+    const note =
+      typeof g.note === 'string'
+        ? g.note
+        : typeof props?.note === 'string'
+          ? props.note
+          : ''
     return {
       position: {
         x: clamp4(g.position?.x ?? g.x ?? 0),
         y: clamp4(g.position?.y ?? g.y ?? 0),
       },
-      weight: typeof g.weight === 'number' ? g.weight : 1,
-      note: typeof g.note === 'string' ? g.note : '',
+      weight,
+      note,
+      ...(typeof g.kind === 'string' && { kind: g.kind }),
+      ...(props !== undefined && { properties: props }),
       ...(g.extensions !== undefined && { extensions: structuredClone(g.extensions) }),
     }
   },
@@ -888,6 +1014,15 @@ function createWorkbenchAdapter(
 interface WorkbenchBundle {
   fixture: WorkbenchFixtureName
   config: WorkbenchConfig
+  artifactId: string
+  definitionId: string
+  runId: string
+  parentRunId?: string
+  runtimeId: string
+  extensions: Record<string, unknown>
+  definitionRevision: () => IntegerText
+  stepCount: () => number
+  incrementStep: (n?: number) => void
   source: ArtifactSourceRef
   construction: Construction
   control: SharedControl
@@ -896,11 +1031,68 @@ interface WorkbenchBundle {
   primarySubjectId: string
   primaryInstrument: MeasurementInstrument<number>
   journal: Array<JournalEntry>
-  recordJournal: (entry: Omit<JournalEntry, 'seq' | 'timestamp'>) => void
+  recordJournal: (entry: Omit<JournalEntry, 'seq' | 'timestamp' | 'operationId'> & { operationId?: string }) => JournalEntry
+  dispatchCanonical: (req: {
+    actor: string
+    operation: string
+    args?: Record<string, unknown>
+    expectedRevision?: IntegerText
+    requestId?: string
+  }) => Promise<{
+    status: 'applied' | 'committed' | 'duplicate' | 'rejected' | 'conflict'
+    operationId: string
+    revision: IntegerText
+    receipt?: unknown
+    refusal?: { code: string; message: string }
+  }>
+  computations: Array<WorkbenchComputationRecord>
+  activeComputationId: () => string | null
+  registerComputeJob: (job: {
+    id: string
+    inputRevision: IntegerText
+    input: { point: [number, number] }
+  }) => void
+  deliverComputeResult: (result: {
+    id: string
+    inputRevision: IntegerText
+    input: { point: [number, number] }
+    value: number
+    status: 'completed' | 'failed'
+  }) => void
+  historicalRuns: Map<string, WorkbenchPortableSnapshot>
+  exportSnapshot: () => WorkbenchPortableSnapshot
   evaluateMetrics: () => Record<string, number>
 }
 
-function buildWorkbenchBundle(config: WorkbenchConfig): WorkbenchBundle {
+let bundleSerial = 0
+function nextUid(prefix: string): string {
+  bundleSerial += 1
+  const rand =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID().slice(0, 8)
+      : Math.random().toString(36).slice(2, 10)
+  return `${prefix}:${bundleSerial}:${rand}`
+}
+
+function buildWorkbenchBundle(
+  config: WorkbenchConfig,
+  restored?: {
+    snapshot: WorkbenchPortableSnapshot
+    runtimeId?: string
+    historicalRuns?: Map<string, WorkbenchPortableSnapshot>
+  },
+): WorkbenchBundle {
+  const artifactId = restored?.snapshot.identity.artifactId ?? nextUid(`art:workbench:${config.fixture}`)
+  const definitionId = restored?.snapshot.identity.definitionId ?? `def:workbench:${config.fixture}`
+  const runId = restored?.snapshot.identity.runId ?? nextUid(`run:${config.fixture}`)
+  const parentRunId = restored?.snapshot.identity.parentRunId
+  const runtimeId = restored?.runtimeId ?? nextUid(`runtime:${config.fixture}`)
+  const extensions: Record<string, unknown> = structuredClone(
+    restored?.snapshot.extensions ?? config.extensions ?? {},
+  )
+  let defRevCount = restored ? BigInt(restored.snapshot.definitionRevision || '0') : 0n
+  let stepCounter = restored ? restored.snapshot.step : 0
+
   const source: ArtifactSourceRef = {
     kind: 'document',
     documentId: `scenery-workbench:${config.fixture}`,
@@ -908,10 +1100,23 @@ function buildWorkbenchBundle(config: WorkbenchConfig): WorkbenchBundle {
     contentDigest: `sha256:scenery-workbench-${config.fixture}`,
   }
 
-  const construction = new Construction({
-    definitions: [POINT_DEF, BOB_DEF, FIELD_DEF, NODE_DEF],
-    source,
-  })
+  const construction = restored
+    ? new Construction({
+        definitions: [POINT_DEF, BOB_DEF, FIELD_DEF, NODE_DEF],
+        source,
+        revision: restored.snapshot.revision,
+        restore: restored.snapshot.objects.map((o) => ({
+          id: o.id,
+          definition: o.definition,
+          revision: o.revision,
+          state: o.state,
+        })),
+        related: restored.snapshot.connections,
+      })
+    : new Construction({
+        definitions: [POINT_DEF, BOB_DEF, FIELD_DEF, NODE_DEF],
+        source,
+      })
   defineConstructionOperations(construction)
   construction.define(POINT_MOVE_OP)
   construction.define(POINT_STEP_OP)
@@ -925,15 +1130,17 @@ function buildWorkbenchBundle(config: WorkbenchConfig): WorkbenchBundle {
   let primaryInstrument: MeasurementInstrument<number>
 
   if (config.fixture === 'quadratic-point') {
-    const inst = construction.instantiate({
-      id: POINT_ID,
-      definition: { id: POINT_DEF.id, version: POINT_DEF.version },
-      args: {
-        position: { x: 2, y: 4 },
-        alpha: config.alpha,
-        rotationRadians: config.rotationRadians,
-      },
-    })
+    const inst =
+      construction.object(POINT_ID) ??
+      construction.instantiate({
+        id: POINT_ID,
+        definition: { id: POINT_DEF.id, version: POINT_DEF.version },
+        args: {
+          position: { x: 2, y: 4 },
+          alpha: config.alpha,
+          rotationRadians: config.rotationRadians,
+        },
+      })
     primarySubjectId = inst.id
     primaryInstrument = instrument<number>({
       id: 'quadratic-energy',
@@ -947,15 +1154,17 @@ function buildWorkbenchBundle(config: WorkbenchConfig): WorkbenchBundle {
       },
     })
   } else if (config.fixture === 'constrained-pendulum') {
-    const inst = construction.instantiate({
-      id: BOB_ID,
-      definition: { id: BOB_DEF.id, version: BOB_DEF.version },
-      args: {
-        position: { x: 2, y: 0 },
-        pivot: { x: 0, y: 0 },
-        length: 2,
-      },
-    })
+    const inst =
+      construction.object(BOB_ID) ??
+      construction.instantiate({
+        id: BOB_ID,
+        definition: { id: BOB_DEF.id, version: BOB_DEF.version },
+        args: {
+          position: { x: 2, y: 0 },
+          pivot: { x: 0, y: 0 },
+          length: 2,
+        },
+      })
     primarySubjectId = inst.id
     primaryInstrument = instrument<number>({
       id: 'pendulum-radius',
@@ -969,11 +1178,13 @@ function buildWorkbenchBundle(config: WorkbenchConfig): WorkbenchBundle {
       },
     })
   } else if (config.fixture === 'paint-field') {
-    const inst = construction.instantiate({
-      id: FIELD_ID,
-      definition: { id: FIELD_DEF.id, version: FIELD_DEF.version },
-      args: {},
-    })
+    const inst =
+      construction.object(FIELD_ID) ??
+      construction.instantiate({
+        id: FIELD_ID,
+        definition: { id: FIELD_DEF.id, version: FIELD_DEF.version },
+        args: {},
+      })
     primarySubjectId = inst.id
     primaryInstrument = instrument<number>({
       id: 'field-total',
@@ -984,39 +1195,48 @@ function buildWorkbenchBundle(config: WorkbenchConfig): WorkbenchBundle {
       read: ({ state }) => fieldTotal(state as PaintFieldState),
     })
   } else if (config.fixture === 'editable-construction') {
-    const alphaNode = construction.instantiate({
-      id: NODE_ALPHA_ID,
-      definition: { id: NODE_DEF.id, version: NODE_DEF.version },
-      args: {
-        position: { x: -1.8, y: 0.3 },
-        weight: 2,
-        note: 'preserve me',
-        extensions: { note: 'preserve me', tag: 'alpha', preserved: true },
-      },
-    })
-    const betaNode = construction.instantiate({
-      id: NODE_BETA_ID,
-      definition: { id: NODE_DEF.id, version: NODE_DEF.version },
-      args: {
-        position: { x: 1.8, y: 0.3 },
-        weight: 3,
-        note: '',
-        extensions: { tag: 'beta' },
-      },
-    })
-    // Establish canonical edge:αβ relationship cleanly
-    construction.relate({
-      kind: 'signal-connection',
-      id: EDGE_ALPHA_BETA_ID,
-      from: {
-        object: { id: alphaNode.id, definition: alphaNode.definition },
-        port: 'out',
-      },
-      to: {
-        object: { id: betaNode.id, definition: betaNode.definition },
-        port: 'in',
-      },
-    })
+    let alphaNode = construction.object(NODE_ALPHA_ID)
+    if (!alphaNode) {
+      alphaNode = construction.instantiate({
+        id: NODE_ALPHA_ID,
+        definition: { id: NODE_DEF.id, version: NODE_DEF.version },
+        args: {
+          position: { x: 1, y: 1 },
+          weight: 2,
+          note: 'preserve me',
+          kind: 'weighted-node',
+          properties: { weight: 2, note: 'preserve me' },
+        },
+      })
+    }
+    let betaNode = construction.object(NODE_BETA_ID)
+    if (!betaNode) {
+      betaNode = construction.instantiate({
+        id: NODE_BETA_ID,
+        definition: { id: NODE_DEF.id, version: NODE_DEF.version },
+        args: {
+          position: { x: 3, y: 1 },
+          weight: 3,
+          note: '',
+          kind: 'weighted-node',
+          properties: { weight: 3 },
+        },
+      })
+    }
+    if (!construction.connections().some((c) => c.id === EDGE_ALPHA_BETA_ID)) {
+      construction.relate({
+        kind: 'signal-connection',
+        id: EDGE_ALPHA_BETA_ID,
+        from: {
+          object: { id: alphaNode.id, definition: alphaNode.definition },
+          port: 'out',
+        },
+        to: {
+          object: { id: betaNode.id, definition: betaNode.definition },
+          port: 'in',
+        },
+      })
+    }
     primarySubjectId = alphaNode.id
     primaryInstrument = instrument<number>({
       id: 'construction-total',
@@ -1028,51 +1248,64 @@ function buildWorkbenchBundle(config: WorkbenchConfig): WorkbenchBundle {
     })
   } else {
     // 'primitives': all 6 Scenery primitive roles mounted live on one stage!
-    const pt = construction.instantiate({
-      id: POINT_ID,
-      definition: { id: POINT_DEF.id, version: POINT_DEF.version },
-      args: {
-        position: { x: -2.6, y: 1.6 },
-        alpha: config.alpha,
-        rotationRadians: config.rotationRadians,
-      },
-    })
-    construction.instantiate({
-      id: FIELD_ID,
-      definition: { id: FIELD_DEF.id, version: FIELD_DEF.version },
-      args: {},
-    })
-    const nAlpha = construction.instantiate({
-      id: NODE_ALPHA_ID,
-      definition: { id: NODE_DEF.id, version: NODE_DEF.version },
-      args: {
-        position: { x: -3.2, y: -1.8 },
-        weight: 2,
-        note: 'preserve me',
-        extensions: { note: 'preserve me' },
-      },
-    })
-    const nBeta = construction.instantiate({
-      id: NODE_BETA_ID,
-      definition: { id: NODE_DEF.id, version: NODE_DEF.version },
-      args: {
-        position: { x: -0.6, y: -1.8 },
-        weight: 3,
-        note: '',
-      },
-    })
-    construction.relate({
-      kind: 'signal-connection',
-      id: EDGE_ALPHA_BETA_ID,
-      from: {
-        object: { id: nAlpha.id, definition: nAlpha.definition },
-        port: 'out',
-      },
-      to: {
-        object: { id: nBeta.id, definition: nBeta.definition },
-        port: 'in',
-      },
-    })
+    const pt =
+      construction.object(POINT_ID) ??
+      construction.instantiate({
+        id: POINT_ID,
+        definition: { id: POINT_DEF.id, version: POINT_DEF.version },
+        args: {
+          position: { x: -2.6, y: 1.6 },
+          alpha: config.alpha,
+          rotationRadians: config.rotationRadians,
+        },
+      })
+    if (!construction.object(FIELD_ID)) {
+      construction.instantiate({
+        id: FIELD_ID,
+        definition: { id: FIELD_DEF.id, version: FIELD_DEF.version },
+        args: {},
+      })
+    }
+    const nAlpha =
+      construction.object(NODE_ALPHA_ID) ??
+      construction.instantiate({
+        id: NODE_ALPHA_ID,
+        definition: { id: NODE_DEF.id, version: NODE_DEF.version },
+        args: {
+          position: { x: -3.2, y: -1.8 },
+          weight: 2,
+          note: 'preserve me',
+          kind: 'weighted-node',
+          properties: { weight: 2, note: 'preserve me' },
+        },
+      })
+    const nBeta =
+      construction.object(NODE_BETA_ID) ??
+      construction.instantiate({
+        id: NODE_BETA_ID,
+        definition: { id: NODE_DEF.id, version: NODE_DEF.version },
+        args: {
+          position: { x: -0.6, y: -1.8 },
+          weight: 3,
+          note: '',
+          kind: 'weighted-node',
+          properties: { weight: 3 },
+        },
+      })
+    if (!construction.connections().some((c) => c.id === EDGE_ALPHA_BETA_ID)) {
+      construction.relate({
+        kind: 'signal-connection',
+        id: EDGE_ALPHA_BETA_ID,
+        from: {
+          object: { id: nAlpha.id, definition: nAlpha.definition },
+          port: 'out',
+        },
+        to: {
+          object: { id: nBeta.id, definition: nBeta.definition },
+          port: 'in',
+        },
+      })
+    }
     primarySubjectId = pt.id
     primaryInstrument = instrument<number>({
       id: 'primitives-energy',
@@ -1098,7 +1331,7 @@ function buildWorkbenchBundle(config: WorkbenchConfig): WorkbenchBundle {
     construction,
     config.fixture,
     config,
-    `run:${config.fixture}:1`,
+    runId,
     source,
   )
   const run = new RunCoordinator({
@@ -1110,30 +1343,77 @@ function buildWorkbenchBundle(config: WorkbenchConfig): WorkbenchBundle {
 
   const journal: Array<JournalEntry> = []
   let seq = 0
-  const recordJournal = (entry: Omit<JournalEntry, 'seq' | 'timestamp'>) => {
+  let opSeq = 0
+  let suppressInnerJournal = false
+  const seenRequests = new Map<
+    string,
+    {
+      operationId: string
+      status: 'applied' | 'committed' | 'rejected' | 'conflict'
+      revision: IntegerText
+      receipt?: unknown
+    }
+  >()
+
+  const recordJournal = (
+    entry: Omit<JournalEntry, 'seq' | 'timestamp' | 'operationId'> & {
+      operationId?: string
+    },
+  ): JournalEntry => {
     seq += 1
-    journal.push({ ...entry, seq, timestamp: Date.now() })
+    const opId = entry.operationId ?? `op:${++opSeq}`
+    const full: JournalEntry = {
+      ...entry,
+      operationId: opId,
+      seq,
+      timestamp: Date.now(),
+    }
+    journal.push(full)
+    return full
   }
 
-  // Wrap construction.dispatch so EVERY canonical dispatch (pointer, keyboard, agent) is journaled!
+  // Wrap construction.dispatch so EVERY direct pointer/keyboard/agent dispatch is journaled
   const origDispatch = construction.dispatch.bind(construction)
   construction.dispatch = (async <TArgs = unknown>(
     name: string,
     request: SemanticRequest<TArgs>,
   ): Promise<Receipt> => {
+    const revBefore = construction.revision
     const receipt = await origDispatch(name, request)
-    recordJournal({
-      kind: 'dispatch',
-      operation: name,
-      targetId: request.target.id,
-      entry: request.entry,
-      outcome: receipt.outcome,
-      revision: receipt.revision,
-      ...(request.expectedRevision !== undefined && {
-        expectedRevision: request.expectedRevision,
-      }),
-      ...(receipt.refusal && { refusal: receipt.refusal }),
-    })
+    if (
+      receipt.outcome === 'accepted' &&
+      (name === CONSTRUCTION_ACTS.create ||
+        name === CONSTRUCTION_ACTS.delete ||
+        name === CONSTRUCTION_ACTS.connect ||
+        name === CONSTRUCTION_ACTS.disconnect)
+    ) {
+      defRevCount += 1n
+    }
+    if (!suppressInnerJournal) {
+      const phase: JournalEntry['phase'] =
+        receipt.outcome === 'accepted'
+          ? construction.revision === revBefore
+            ? 'duplicate'
+            : 'commit'
+          : receipt.outcome === 'superseded'
+            ? 'conflict'
+            : 'rejected'
+      recordJournal({
+        kind: 'dispatch',
+        phase,
+        operation: name,
+        subjectId: request.target.id,
+        targetId: request.target.id,
+        actor: request.entry,
+        entry: request.entry,
+        outcome: receipt.outcome,
+        revision: construction.revision,
+        ...(request.expectedRevision !== undefined && {
+          expectedRevision: request.expectedRevision,
+        }),
+        ...(receipt.refusal && { refusal: receipt.refusal }),
+      })
+    }
     return receipt
   }) as typeof construction.dispatch
 
@@ -1141,15 +1421,398 @@ function buildWorkbenchBundle(config: WorkbenchConfig): WorkbenchBundle {
   construction.undo = ((): UndoResult | undefined => {
     const result = origUndo()
     if (result) {
-      recordJournal({
-        kind: 'undo',
-        operation: `undo:${result.operation.name}`,
-        outcome: 'accepted',
-        revision: result.revision,
-      })
+      if (
+        result.removed.length > 0 ||
+        result.returned.length > 0 ||
+        result.operation.name === CONSTRUCTION_ACTS.create ||
+        result.operation.name === CONSTRUCTION_ACTS.delete ||
+        result.operation.name === CONSTRUCTION_ACTS.connect ||
+        result.operation.name === CONSTRUCTION_ACTS.disconnect
+      ) {
+        defRevCount += 1n
+      }
+      if (!suppressInnerJournal) {
+        recordJournal({
+          kind: 'undo',
+          phase: 'commit',
+          operation: `undo:${result.operation.name}`,
+          subjectId: result.restored[0]?.object.id ?? result.removed[0]?.id,
+          actor: 'person',
+          outcome: 'accepted',
+          revision: construction.revision,
+        })
+      }
     }
     return result
   }) as typeof construction.undo
+
+  const dispatchCanonical: WorkbenchBundle['dispatchCanonical'] = async (req) => {
+    const actor = req.actor || 'agent'
+    const entryMap = (actor === 'person' ? 'pointer' : actor === 'keyboard' ? 'keyboard' : 'agent') as
+      | 'pointer'
+      | 'keyboard'
+      | 'agent'
+    if (req.requestId && seenRequests.has(req.requestId)) {
+      const prev = seenRequests.get(req.requestId)!
+      return {
+        status: 'duplicate',
+        operationId: prev.operationId,
+        revision: prev.revision,
+        receipt: prev.receipt,
+      }
+    }
+
+    if (
+      req.expectedRevision !== undefined &&
+      String(req.expectedRevision) !== construction.revision
+    ) {
+      const refusal = {
+        code: 'stale-revision',
+        message: `Construction is at revision ${construction.revision}, not expected ${req.expectedRevision}.`,
+      }
+      const j = recordJournal({
+        kind: 'dispatch',
+        phase: 'conflict',
+        operation: req.operation,
+        subjectId: String(req.args?.subjectId ?? primarySubjectId),
+        actor,
+        entry: entryMap,
+        ...(req.requestId !== undefined && { requestId: req.requestId }),
+        outcome: 'superseded',
+        revision: construction.revision,
+        expectedRevision: String(req.expectedRevision),
+        refusal,
+      })
+      return {
+        status: 'conflict',
+        operationId: j.operationId,
+        revision: construction.revision,
+        refusal,
+      }
+    }
+
+    suppressInnerJournal = true
+    try {
+      const args = req.args ?? {}
+      if (req.operation === 'undo') {
+        const res = construction.undo()
+        if (!res) {
+          const refusal = { code: 'nothing-to-undo', message: 'Undo stack is empty.' }
+          const j = recordJournal({
+            kind: 'undo',
+            phase: 'rejected',
+            operation: 'undo',
+            actor,
+            ...(req.requestId !== undefined && { requestId: req.requestId }),
+            outcome: 'rejected',
+            revision: construction.revision,
+            refusal,
+          })
+          return {
+            status: 'rejected',
+            operationId: j.operationId,
+            revision: construction.revision,
+            refusal,
+          }
+        }
+        const j = recordJournal({
+          kind: 'undo',
+          phase: 'commit',
+          operation: 'undo',
+          subjectId: res.restored[0]?.object.id ?? res.removed[0]?.id,
+          actor,
+          ...(req.requestId !== undefined && { requestId: req.requestId }),
+          outcome: 'accepted',
+          revision: construction.revision,
+        })
+        if (req.requestId) {
+          seenRequests.set(req.requestId, {
+            operationId: j.operationId,
+            status: 'committed',
+            revision: construction.revision,
+            receipt: res,
+          })
+        }
+        return {
+          status: 'committed',
+          operationId: j.operationId,
+          revision: construction.revision,
+          receipt: res,
+        }
+      }
+
+      if (req.operation === 'move') {
+        const subjectId = String(args.subjectId ?? primarySubjectId)
+        const point = args.point as [number, number]
+        const obj = construction.object(subjectId)
+        if (!obj) {
+          const refusal = { code: 'unknown-target', message: `Unknown subject ${subjectId}` }
+          const j = recordJournal({
+            kind: 'dispatch',
+            phase: 'rejected',
+            operation: 'move',
+            subjectId,
+            actor,
+            ...(req.requestId !== undefined && { requestId: req.requestId }),
+            outcome: 'rejected',
+            revision: construction.revision,
+            refusal,
+          })
+          return { status: 'rejected', operationId: j.operationId, revision: construction.revision, refusal }
+        }
+        const opName =
+          obj.definition.id === BOB_DEF_ID
+            ? 'bob.move'
+            : obj.definition.id === NODE_DEF_ID
+              ? 'node.move'
+              : 'point.move'
+        const receipt = await construction.dispatch(opName, {
+          target: { id: obj.id, definition: obj.definition },
+          args: { x: point[0], y: point[1] },
+          expectedRevision: obj.revision,
+          entry: entryMap,
+        })
+        const status =
+          receipt.outcome === 'accepted'
+            ? 'committed'
+            : receipt.outcome === 'superseded'
+              ? 'conflict'
+              : 'rejected'
+        const j = recordJournal({
+          kind: 'dispatch',
+          phase: status === 'committed' ? 'commit' : status,
+          operation: opName,
+          subjectId: obj.id,
+          targetId: obj.id,
+          actor,
+          entry: entryMap,
+          ...(req.requestId !== undefined && { requestId: req.requestId }),
+          outcome: receipt.outcome,
+          revision: construction.revision,
+          ...(req.expectedRevision !== undefined && { expectedRevision: String(req.expectedRevision) }),
+          ...(receipt.refusal && { refusal: receipt.refusal }),
+        })
+        if (req.requestId && status === 'committed') {
+          seenRequests.set(req.requestId, {
+            operationId: j.operationId,
+            status: 'committed',
+            revision: construction.revision,
+            receipt,
+          })
+        }
+        return {
+          status,
+          operationId: j.operationId,
+          revision: construction.revision,
+          receipt,
+          ...(receipt.refusal && { refusal: receipt.refusal }),
+        }
+      }
+
+      if (req.operation === 'paint') {
+        const subjectId = String(args.subjectId ?? FIELD_ID)
+        const obj = construction.object(subjectId)
+        if (!obj) {
+          const refusal = { code: 'unknown-target', message: `Unknown field ${subjectId}` }
+          const j = recordJournal({
+            kind: 'dispatch',
+            phase: 'rejected',
+            operation: 'field.paint',
+            subjectId,
+            actor,
+            ...(req.requestId !== undefined && { requestId: req.requestId }),
+            outcome: 'rejected',
+            revision: construction.revision,
+            refusal,
+          })
+          return { status: 'rejected', operationId: j.operationId, revision: construction.revision, refusal }
+        }
+        const receipt = await construction.dispatch('field.paint', {
+          target: { id: obj.id, definition: obj.definition },
+          args: {
+            ...(Array.isArray(args.cells) ? { cells: args.cells } : {}),
+            ...(Array.isArray(args.points) ? { points: args.points } : {}),
+            ...(typeof args.radius === 'number' ? { radius: args.radius } : {}),
+            value: typeof args.value === 'number' ? args.value : 2,
+          },
+          expectedRevision: obj.revision,
+          entry: entryMap,
+        })
+        const status = receipt.outcome === 'accepted' ? 'committed' : 'rejected'
+        const j = recordJournal({
+          kind: 'dispatch',
+          phase: status === 'committed' ? 'commit' : 'rejected',
+          operation: 'field.paint',
+          subjectId: obj.id,
+          targetId: obj.id,
+          actor,
+          entry: entryMap,
+          ...(req.requestId !== undefined && { requestId: req.requestId }),
+          outcome: receipt.outcome,
+          revision: construction.revision,
+          ...(receipt.refusal && { refusal: receipt.refusal }),
+        })
+        if (req.requestId && status === 'committed') {
+          seenRequests.set(req.requestId, {
+            operationId: j.operationId,
+            status: 'committed',
+            revision: construction.revision,
+            receipt,
+          })
+        }
+        return { status, operationId: j.operationId, revision: construction.revision, receipt }
+      }
+
+      if (req.operation === 'construct') {
+        const subj = args.subject as {
+          id: string
+          kind?: string
+          properties?: Record<string, unknown>
+          position?: [number, number]
+        }
+        const pos = subj.position ?? [0, 0]
+        const receipt = await construction.dispatch(CONSTRUCTION_ACTS.create, {
+          target: { id: subj.id, definition: { id: NODE_DEF.id, version: NODE_DEF.version } },
+          args: {
+            position: { x: pos[0], y: pos[1] },
+            weight: typeof subj.properties?.weight === 'number' ? subj.properties.weight : 1,
+            note: typeof subj.properties?.note === 'string' ? subj.properties.note : '',
+            kind: subj.kind ?? 'weighted-node',
+            properties: subj.properties ? structuredClone(subj.properties) : { weight: 1 },
+          },
+          entry: entryMap,
+        })
+        const status = receipt.outcome === 'accepted' ? 'committed' : 'rejected'
+        const j = recordJournal({
+          kind: 'dispatch',
+          phase: status === 'committed' ? 'commit' : 'rejected',
+          operation: CONSTRUCTION_ACTS.create,
+          subjectId: subj.id,
+          targetId: subj.id,
+          actor,
+          entry: entryMap,
+          ...(req.requestId !== undefined && { requestId: req.requestId }),
+          outcome: receipt.outcome,
+          revision: construction.revision,
+          ...(receipt.refusal && { refusal: receipt.refusal }),
+        })
+        if (req.requestId && status === 'committed') {
+          seenRequests.set(req.requestId, {
+            operationId: j.operationId,
+            status: 'committed',
+            revision: construction.revision,
+            receipt,
+          })
+        }
+        return { status, operationId: j.operationId, revision: construction.revision, receipt }
+      }
+
+      if (req.operation === 'remove') {
+        const subjectId = String(args.subjectId ?? '')
+        const obj = construction.object(subjectId)
+        if (!obj) {
+          const refusal = { code: 'unknown-target', message: `Unknown subject ${subjectId}` }
+          const j = recordJournal({
+            kind: 'dispatch',
+            phase: 'rejected',
+            operation: CONSTRUCTION_ACTS.delete,
+            subjectId,
+            actor,
+            ...(req.requestId !== undefined && { requestId: req.requestId }),
+            outcome: 'rejected',
+            revision: construction.revision,
+            refusal,
+          })
+          return { status: 'rejected', operationId: j.operationId, revision: construction.revision, refusal }
+        }
+        const receipt = await construction.dispatch(CONSTRUCTION_ACTS.delete, {
+          target: { id: obj.id, definition: obj.definition },
+          args: {},
+          expectedRevision: obj.revision,
+          entry: entryMap,
+        })
+        const status = receipt.outcome === 'accepted' ? 'committed' : 'rejected'
+        const j = recordJournal({
+          kind: 'dispatch',
+          phase: status === 'committed' ? 'commit' : 'rejected',
+          operation: CONSTRUCTION_ACTS.delete,
+          subjectId: obj.id,
+          targetId: obj.id,
+          actor,
+          entry: entryMap,
+          ...(req.requestId !== undefined && { requestId: req.requestId }),
+          outcome: receipt.outcome,
+          revision: construction.revision,
+          ...(receipt.refusal && { refusal: receipt.refusal }),
+        })
+        if (req.requestId && status === 'committed') {
+          seenRequests.set(req.requestId, {
+            operationId: j.operationId,
+            status: 'committed',
+            revision: construction.revision,
+            receipt,
+          })
+        }
+        return { status, operationId: j.operationId, revision: construction.revision, receipt }
+      }
+
+      const refusal = { code: 'unknown-operation', message: `Unsupported canonical op: ${req.operation}` }
+      const j = recordJournal({
+        kind: 'dispatch',
+        phase: 'rejected',
+        operation: req.operation,
+        actor,
+        ...(req.requestId !== undefined && { requestId: req.requestId }),
+        outcome: 'rejected',
+        revision: construction.revision,
+        refusal,
+      })
+      return { status: 'rejected', operationId: j.operationId, revision: construction.revision, refusal }
+    } finally {
+      suppressInnerJournal = false
+    }
+  }
+
+  const computations: Array<WorkbenchComputationRecord> = restored
+    ? structuredClone(restored.snapshot.computations ?? [])
+    : []
+  let activeCompId: string | null = restored ? restored.snapshot.activeComputationId ?? null : null
+  const historicalRuns = restored?.historicalRuns ?? new Map<string, WorkbenchPortableSnapshot>()
+
+  const registerComputeJob: WorkbenchBundle['registerComputeJob'] = (job) => {
+    const existing = computations.find((c) => c.id === job.id)
+    if (existing) return
+    computations.push({
+      id: job.id,
+      inputRevision: job.inputRevision,
+      input: structuredClone(job.input),
+      value: null,
+      status: 'pending',
+    })
+  }
+
+  const deliverComputeResult: WorkbenchBundle['deliverComputeResult'] = (result) => {
+    const idx = computations.findIndex((c) => c.id === result.id)
+    const record: WorkbenchComputationRecord = {
+      id: result.id,
+      inputRevision: result.inputRevision,
+      input: structuredClone(result.input),
+      value: result.value,
+      status: result.status,
+    }
+    if (idx >= 0) computations[idx] = record
+    else computations.push(record)
+
+    // Only promote to activeComputationId if this job's inputRevision is >= the currently active job's inputRevision!
+    const currentActive = activeCompId
+      ? computations.find((c) => c.id === activeCompId)
+      : undefined
+    const incomingRev = BigInt(result.inputRevision)
+    const activeRev = currentActive ? BigInt(currentActive.inputRevision) : -1n
+    if (incomingRev >= activeRev) {
+      activeCompId = result.id
+    }
+  }
 
   const evaluateMetrics = (): Record<string, number> => {
     const out: Record<string, number> = {}
@@ -1181,9 +1844,46 @@ function buildWorkbenchBundle(config: WorkbenchConfig): WorkbenchBundle {
     return out
   }
 
+  const exportSnapshot = (): WorkbenchPortableSnapshot => ({
+    identity: {
+      artifactId,
+      definitionId,
+      runId,
+      ...(parentRunId !== undefined && { parentRunId }),
+    },
+    fixture: config.fixture,
+    revision: construction.revision,
+    definitionRevision: String(defRevCount),
+    step: stepCounter,
+    extensions: structuredClone(extensions),
+    objects: construction
+      .objects()
+      .sort((a, b) => a.id.localeCompare(b.id))
+      .map((o) => ({
+        id: o.id,
+        definition: { ...o.definition },
+        revision: o.revision,
+        state: structuredClone(o.state),
+      })),
+    connections: construction.connections(),
+    computations: structuredClone(computations),
+    activeComputationId: activeCompId,
+  })
+
   return {
     fixture: config.fixture,
     config,
+    artifactId,
+    definitionId,
+    runId,
+    ...(parentRunId !== undefined && { parentRunId }),
+    runtimeId,
+    extensions,
+    definitionRevision: () => String(defRevCount),
+    stepCount: () => stepCounter,
+    incrementStep: (n = 1) => {
+      stepCounter += n
+    },
     source,
     construction,
     control,
@@ -1193,6 +1893,13 @@ function buildWorkbenchBundle(config: WorkbenchConfig): WorkbenchBundle {
     primaryInstrument,
     journal,
     recordJournal,
+    dispatchCanonical,
+    computations,
+    activeComputationId: () => activeCompId,
+    registerComputeJob,
+    deliverComputeResult,
+    historicalRuns,
+    exportSnapshot,
     evaluateMetrics,
   }
 }
@@ -1258,9 +1965,19 @@ export interface TheoremWorkbenchBridge {
   readonly control: SharedControl
   readonly context: ContextSession
   readonly run: RunCoordinator
+  identity: () => {
+    artifactId: string
+    definitionId: string
+    runId: string
+    parentRunId?: string
+  }
+  runtimeId: () => string
   state: () => {
     fixture: WorkbenchFixtureName
     revision: IntegerText
+    definitionRevision: IntegerText
+    step: number
+    extensions: Record<string, unknown>
     canUndo: boolean
     undoDepth: number
     objects: ReturnType<Construction['objects']>
@@ -1269,6 +1986,8 @@ export interface TheoremWorkbenchBridge {
     containment: ReturnType<Construction['containment']>
     tombstones: ReturnType<Construction['tombstones']>
     evaluations: Record<string, number>
+    computations: ReadonlyArray<WorkbenchComputationRecord>
+    activeComputationId: string | null
   }
   journal: () => ReadonlyArray<JournalEntry>
   integration: () => {
@@ -1277,10 +1996,27 @@ export interface TheoremWorkbenchBridge {
   }
   screenToWorldMatrix: () => ScreenToWorldMatrix | null
   worldToScreen: (x: number, y: number) => { clientX: number; clientY: number } | null
+  readRenderedPositions: () => Record<string, [number, number]>
+  activeEditLeases: () => ReadonlyArray<unknown>
+  getAddButtonScreenCenter: () => { clientX: number; clientY: number } | null
+  setPendingAddition: (
+    addition: {
+      subject: {
+        id: string
+        kind: string
+        properties: Record<string, unknown>
+        position: [number, number]
+      }
+      connection?: { id: string; from: string; to: string }
+    } | null,
+  ) => void
+  focusSubjectHandle: (subjectId: string) => boolean
+  waitForSettled: () => Promise<void>
   dispatch: <TArgs = unknown>(
     name: string,
     request: SemanticRequest<TArgs>,
   ) => Promise<Receipt>
+  dispatchCanonical: WorkbenchBundle['dispatchCanonical']
   execute: (steps?: number) => Promise<{
     sample: Sample
     evaluations: Record<string, number>
@@ -1293,9 +2029,28 @@ export interface TheoremWorkbenchBridge {
     args?: unknown
     expectedRevision?: IntegerText
     relationship?: Relationship
+    entry?: 'pointer' | 'keyboard' | 'agent'
   }) => Promise<Receipt | UndoResult | undefined>
+  exportSnapshot: () => WorkbenchPortableSnapshot
+  restoreSnapshot: (snapshot: WorkbenchPortableSnapshot) => void
+  importPortablePackage: (snapshot: WorkbenchPortableSnapshot) => void
+  activateRevision: (addition: {
+    subject: {
+      id: string
+      kind: string
+      properties: Record<string, unknown>
+      position: [number, number]
+    }
+    connection?: { id: string; from: string; to: string }
+  }) => Promise<{ parentRunId: string; runId: string }>
+  readHistoricalRun: (runId: string) => WorkbenchPortableSnapshot | null
+  registerComputeJob: WorkbenchBundle['registerComputeJob']
+  deliverComputeResult: WorkbenchBundle['deliverComputeResult']
   openView: (view: WorkbenchViewKind) => ReadonlyArray<WorkbenchViewKind>
-  present: (mode: WorkbenchSurfaceMode) => {
+  present: (
+    mode: WorkbenchSurfaceMode,
+    theme?: 'light' | 'dark',
+  ) => {
     mode: WorkbenchSurfaceMode
     composer: ReturnType<TheoremWorkbenchBridge['composerState']>
   }
@@ -1317,6 +2072,7 @@ export interface TheoremWorkbenchBridge {
     sceneRect: { left: number; top: number; width: number; height: number } | null
     stageCoversWorkspace: boolean
   }
+  disposeSurface: () => void
   selectFixture: (fixture: WorkbenchFixtureName) => void
   undo: () => UndoResult | undefined
 }
@@ -1366,11 +2122,19 @@ function readComposerSnapshot(stageHost: HTMLElement | null) {
       end: editable.selectionEnd ?? 0,
     }
   } else if (editable) {
-    draft = (editable.textContent ?? '').replace(/\u200b/g, '')
+    draft = (editable.textContent ?? '').replace(/\u200b/g, '').replace(/\u00a0/g, ' ')
     const sel = window.getSelection()
     if (sel && sel.rangeCount > 0 && editable.contains(sel.anchorNode)) {
       const range = sel.getRangeAt(0)
-      selection = { start: range.startOffset, end: range.endOffset }
+      const preStart = document.createRange()
+      preStart.selectNodeContents(editable)
+      preStart.setEnd(range.startContainer, range.startOffset)
+      const preEnd = document.createRange()
+      preEnd.selectNodeContents(editable)
+      preEnd.setEnd(range.endContainer, range.endOffset)
+      const start = preStart.toString().replace(/\u200b/g, '').length
+      const end = preEnd.toString().replace(/\u200b/g, '').length
+      selection = { start, end }
     }
   }
 
@@ -1432,6 +2196,11 @@ export function SceneryWorkbenchScene() {
   const [surfaceMode, setSurfaceMode] = useState<WorkbenchSurfaceMode>(initialConfig.surface)
   const [openViews, setOpenViews] = useState<Array<WorkbenchViewKind>>(initialConfig.views)
   const [rev, setRev] = useState(0)
+  const [stageMounted, setStageMounted] = useState(true)
+  const [bundleOverride, setBundleOverride] = useState<WorkbenchBundle | null>(null)
+  const [bundleEpoch, setBundleEpoch] = useState(0)
+  const [coordEntry, setCoordEntry] = useState<{ subjectId: string; text: string } | null>(null)
+  const coordInputRef = useRef<HTMLInputElement | null>(null)
 
   const activeConfig = useMemo<WorkbenchConfig>(
     () => ({
@@ -1443,7 +2212,7 @@ export function SceneryWorkbenchScene() {
     [initialConfig, fixture, surfaceMode, openViews],
   )
 
-  const bundle = useMemo(
+  const baseBundle = useMemo(
     () => buildWorkbenchBundle(activeConfig),
     [
       activeConfig.fixture,
@@ -1451,6 +2220,7 @@ export function SceneryWorkbenchScene() {
       activeConfig.rotationRadians,
     ],
   )
+  const bundle = bundleOverride ?? baseBundle
 
   // Apply explicit ?theme=light|dark query param cleanly
   useEffect(() => {
@@ -1494,7 +2264,46 @@ export function SceneryWorkbenchScene() {
   const probeRef = useRef<SceneryProbeGateInstance<number> | null>(null)
   const compareRef = useRef<SceneryCompareKeepInstance<number> | null>(null)
   const editRef = useRef<SceneryStructuralEditInstance | null>(null)
+  const brushRef = useRef<SceneryRegionBrushInstance<number> | null>(null)
+  const grabHandlesRef = useRef<Map<string, SceneryGrabHandleInstance>>(new Map())
+  const pendingAdditionRef = useRef<{
+    subject: {
+      id: string
+      kind: string
+      properties: Record<string, unknown>
+      position: [number, number]
+    }
+    connection?: { id: string; from: string; to: string }
+  } | null>(null)
   const redrawRef = useRef<(() => void) | null>(null)
+
+  // Keyboard precision coordinate entry affordance: press 'g' while a Scenery subject is focused
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'g' && event.key !== 'G') return
+      const active = document.activeElement
+      if (
+        active instanceof HTMLTextAreaElement ||
+        active instanceof HTMLInputElement ||
+        (active instanceof HTMLElement && active.isContentEditable)
+      ) {
+        return
+      }
+      const primaryId = bundle.primarySubjectId
+      if (!grabHandlesRef.current.has(primaryId)) return
+      event.preventDefault()
+      setCoordEntry({ subjectId: primaryId, text: '' })
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [bundle])
+
+  useEffect(() => {
+    if (coordEntry && coordInputRef.current) {
+      coordInputRef.current.focus()
+    }
+  }, [coordEntry?.subjectId])
 
   // Keep React & instruments synced with canonical Construction
   useEffect(() => {
@@ -1565,10 +2374,28 @@ export function SceneryWorkbenchScene() {
               fill: inst.id === POINT_ID ? paletteRef.current.accent : paletteRef.current.teal,
               stroke: '#fffdf9',
               label: inst.id,
+              applyOffset: false,
               keyboardStep: 0.25,
               keyboardPrecisionStep: 0.05,
+              onCancel: (reason) => {
+                bundle.recordJournal({
+                  kind: 'dispatch',
+                  phase: 'cancel',
+                  operation: 'point.move',
+                  subjectId: inst.id,
+                  targetId: inst.id,
+                  actor: 'person',
+                  entry: 'pointer',
+                  outcome: `cancelled:${reason}`,
+                  revision: bundle.construction.revision,
+                })
+              },
             })
-            return () => h.dispose()
+            grabHandlesRef.current.set(inst.id, h)
+            return () => {
+              grabHandlesRef.current.delete(inst.id)
+              h.dispose()
+            }
           },
         })
         disposers.push(() => reconciler.dispose())
@@ -1650,10 +2477,28 @@ export function SceneryWorkbenchScene() {
           fill: paletteRef.current.accent,
           stroke: '#fffdf9',
           label: BOB_ID,
+          applyOffset: false,
           keyboardStep: 0.25,
           keyboardPrecisionStep: 0.05,
+          onCancel: (reason) => {
+            bundle.recordJournal({
+              kind: 'dispatch',
+              phase: 'cancel',
+              operation: 'bob.move',
+              subjectId: BOB_ID,
+              targetId: BOB_ID,
+              actor: 'person',
+              entry: 'pointer',
+              outcome: `cancelled:${reason}`,
+              revision: bundle.construction.revision,
+            })
+          },
         })
-        disposers.push(() => handle.dispose())
+        grabHandlesRef.current.set(BOB_ID, handle)
+        disposers.push(() => {
+          grabHandlesRef.current.delete(BOB_ID)
+          handle.dispose()
+        })
 
         const probe = createSceneryProbeGate<number>({
           surface,
@@ -1693,7 +2538,11 @@ export function SceneryWorkbenchScene() {
             return val > 0 ? p.accent : p.cellOff
           },
         })
-        disposers.push(() => brush.dispose())
+        brushRef.current = brush
+        disposers.push(() => {
+          brushRef.current = null
+          brush.dispose()
+        })
 
         const probe = createSceneryProbeGate<number>({
           surface,
@@ -1737,7 +2586,11 @@ export function SceneryWorkbenchScene() {
                 return `${inst.id} w=${st?.weight ?? 0} (${pt.x.toFixed(1)}, ${pt.y.toFixed(1)})`
               },
             })
-            return () => h.dispose()
+            grabHandlesRef.current.set(inst.id, h)
+            return () => {
+              grabHandlesRef.current.delete(inst.id)
+              h.dispose()
+            }
           },
         })
         disposers.push(() => reconciler.dispose())
@@ -1799,6 +2652,26 @@ export function SceneryWorkbenchScene() {
           initialSelectedId: NODE_BETA_ID,
           position: { x: 16, y: 16 },
           nextCreateSpec: () => {
+            const pending = pendingAdditionRef.current
+            if (pending) {
+              const s = pending.subject
+              return {
+                id: s.id,
+                definition: { id: NODE_DEF.id, version: NODE_DEF.version },
+                args: {
+                  position: { x: s.position[0], y: s.position[1] },
+                  weight:
+                    typeof s.properties.weight === 'number'
+                      ? s.properties.weight
+                      : 1,
+                  note:
+                    typeof s.properties.note === 'string' ? s.properties.note : '',
+                  kind: s.kind,
+                  properties: structuredClone(s.properties),
+                },
+                previewPosition: { x: s.position[0], y: s.position[1] },
+              }
+            }
             createdCounter += 1
             const px = -1.2 + createdCounter * 1.1
             const py = -1.2
@@ -1809,9 +2682,40 @@ export function SceneryWorkbenchScene() {
                 position: { x: clamp4(px), y: py },
                 weight: 4,
                 note: `created #${createdCounter}`,
+                kind: 'weighted-node',
+                properties: { weight: 4, note: `created #${createdCounter}` },
                 extensions: { createdIndex: createdCounter },
               },
               previewPosition: { x: clamp4(px), y: py },
+            }
+          },
+          onCreate: (receipt) => {
+            const pending = pendingAdditionRef.current
+            if (receipt.outcome === 'accepted' && pending?.connection) {
+              const conn = pending.connection
+              pendingAdditionRef.current = null
+              const fromObj = bundle.construction.object(conn.from)
+              const toObj = bundle.construction.object(conn.to)
+              if (fromObj && toObj) {
+                void bundle.construction.dispatch(CONSTRUCTION_ACTS.connect, {
+                  target: { id: fromObj.id, definition: fromObj.definition },
+                  args: {
+                    relationship: {
+                      kind: 'signal-connection',
+                      id: conn.id,
+                      from: {
+                        object: { id: fromObj.id, definition: fromObj.definition },
+                        port: 'out',
+                      },
+                      to: {
+                        object: { id: toObj.id, definition: toObj.definition },
+                        port: 'in',
+                      },
+                    },
+                  },
+                  entry: 'pointer',
+                })
+              }
             }
           },
         })
@@ -1852,8 +2756,13 @@ export function SceneryWorkbenchScene() {
           stroke: '#fffdf9',
           vectorStroke: paletteRef.current.gold,
           label: 'Grab/Vector',
+          applyOffset: false,
         })
-        disposers.push(() => vec.dispose())
+        grabHandlesRef.current.set(POINT_ID, vec)
+        disposers.push(() => {
+          grabHandlesRef.current.delete(POINT_ID)
+          vec.dispose()
+        })
 
         // 2. paint (SceneryRegionBrush)
         const brush = createSceneryRegionBrush<
@@ -2187,9 +3096,19 @@ export function SceneryWorkbenchScene() {
       control: bundle.control,
       context: bundle.context,
       run: bundle.run,
+      identity: () => ({
+        artifactId: bundle.artifactId,
+        definitionId: bundle.definitionId,
+        runId: bundle.runId,
+        ...(bundle.parentRunId !== undefined && { parentRunId: bundle.parentRunId }),
+      }),
+      runtimeId: () => bundle.runtimeId,
       state: () => ({
         fixture,
         revision: bundle.construction.revision,
+        definitionRevision: bundle.definitionRevision(),
+        step: bundle.stepCount(),
+        extensions: structuredClone(bundle.extensions),
         canUndo: bundle.construction.canUndo,
         undoDepth: bundle.construction.undoDepth,
         objects: bundle.construction.objects(),
@@ -2198,10 +3117,12 @@ export function SceneryWorkbenchScene() {
         containment: bundle.construction.containment(),
         tombstones: bundle.construction.tombstones(),
         evaluations: bundle.evaluateMetrics(),
+        computations: structuredClone(bundle.computations),
+        activeComputationId: bundle.activeComputationId(),
       }),
       journal: () => [...bundle.journal],
       integration: () => ({
-        integration: readSceneryIntegration(),
+        integration: readSceneryIntegration(bundle.artifactId),
         resources: readSceneryResources(),
       }),
       screenToWorldMatrix: () => surfaceRef.current?.screenToWorldMatrix() ?? null,
@@ -2212,12 +3133,70 @@ export function SceneryWorkbenchScene() {
         const viewPt = s.transform.modelToViewXY(x, y)
         return { clientX: box.left + viewPt.x, clientY: box.top + viewPt.y }
       },
+      readRenderedPositions: () => {
+        const s = surfaceRef.current
+        if (!s || s.disposed) return {}
+        const out: Record<string, [number, number]> = {}
+        for (const [id, handle] of grabHandlesRef.current.entries()) {
+          const domPt = s.transform.viewToModelXY(handle.node.x, handle.node.y)
+          out[id] = [domPt.x, domPt.y]
+        }
+        return out
+      },
+      activeEditLeases: () =>
+        bundle.construction
+          .objects()
+          .map((o) => bundle.control.holding({ id: o.id, definition: o.definition }))
+          .filter((l): l is NonNullable<typeof l> => Boolean(l)),
+      getAddButtonScreenCenter: () => {
+        const s = surfaceRef.current
+        const ed = editRef.current
+        if (!s || s.disposed || !ed) return null
+        const addBtnNode = ed.node.children[1]
+        if (!addBtnNode) return null
+        const box = s.display.domElement.getBoundingClientRect()
+        const gb = addBtnNode.getGlobalBounds()
+        if (!gb.isFinite()) return null
+        return {
+          clientX: box.left + gb.centerX,
+          clientY: box.top + gb.centerY,
+        }
+      },
+      setPendingAddition: (addition) => {
+        pendingAdditionRef.current = addition ? structuredClone(addition) : null
+      },
+      focusSubjectHandle: (subjectId) => {
+        const stage = surfaceRef.current?.display.domElement
+        if (!stage) return false
+        const handle = grabHandlesRef.current.get(subjectId)
+        if (!handle) return false
+        const pdom = stage.querySelector<HTMLElement>('[role="application"][tabindex]')
+        if (pdom) {
+          pdom.focus()
+          return true
+        }
+        return false
+      },
+      waitForSettled: async () => {
+        const pending: Array<Promise<unknown>> = []
+        for (const h of grabHandlesRef.current.values()) {
+          pending.push(h.whenSettled())
+        }
+        if (brushRef.current) pending.push(brushRef.current.whenSettled())
+        if (editRef.current) pending.push(editRef.current.whenSettled())
+        await Promise.all(pending)
+      },
       dispatch: (name, request) => bundle.construction.dispatch(name, request),
+      dispatchCanonical: (req) => bundle.dispatchCanonical(req),
       execute: async (steps = 1) => {
-        const sample = await bundle.run.step(String(Math.max(1, Math.trunc(steps))))
+        const count = Math.max(1, Math.trunc(steps))
+        const sample = await bundle.run.step(String(count))
+        bundle.incrementStep(count)
         bundle.recordJournal({
           kind: 'execute',
-          operation: `run.step(${steps})`,
+          phase: 'commit',
+          operation: `run.step(${count})`,
+          actor: 'agent',
           outcome: 'accepted',
           revision: bundle.construction.revision,
         })
@@ -2227,6 +3206,7 @@ export function SceneryWorkbenchScene() {
         return { sample, evaluations: bundle.evaluateMetrics() }
       },
       enterStructure: async (action) => {
+        const entry = action.entry ?? 'pointer'
         if (action.kind === 'undo') {
           return bundle.construction.undo()
         }
@@ -2241,7 +3221,7 @@ export function SceneryWorkbenchScene() {
             ...(action.expectedRevision !== undefined && {
               expectedRevision: action.expectedRevision,
             }),
-            entry: 'pointer',
+            entry,
           })
         }
         if (action.kind === 'delete') {
@@ -2256,7 +3236,7 @@ export function SceneryWorkbenchScene() {
             ...(action.expectedRevision !== undefined && {
               expectedRevision: action.expectedRevision,
             }),
-            entry: 'pointer',
+            entry,
           })
         }
         if (action.kind === 'connect' && action.relationship) {
@@ -2269,7 +3249,7 @@ export function SceneryWorkbenchScene() {
             ...(action.expectedRevision !== undefined && {
               expectedRevision: action.expectedRevision,
             }),
-            entry: 'pointer',
+            entry,
           })
         }
         if (action.kind === 'disconnect' && action.relationship) {
@@ -2282,7 +3262,7 @@ export function SceneryWorkbenchScene() {
             ...(action.expectedRevision !== undefined && {
               expectedRevision: action.expectedRevision,
             }),
-            entry: 'pointer',
+            entry,
           })
         }
         const targetId = action.id ?? bundle.primarySubjectId
@@ -2296,8 +3276,98 @@ export function SceneryWorkbenchScene() {
           ...(action.expectedRevision !== undefined && {
             expectedRevision: action.expectedRevision,
           }),
-          entry: 'pointer',
+          entry,
         })
+      },
+      exportSnapshot: () => bundle.exportSnapshot(),
+      restoreSnapshot: (snapshot) => {
+        const next = buildWorkbenchBundle(
+          { ...activeConfig, fixture: snapshot.fixture, extensions: snapshot.extensions },
+          { snapshot, historicalRuns: new Map(bundle.historicalRuns) },
+        )
+        setBundleOverride(next)
+        setBundleEpoch((e) => e + 1)
+      },
+      importPortablePackage: (snapshot) => {
+        const next = buildWorkbenchBundle(
+          { ...activeConfig, fixture: snapshot.fixture, extensions: snapshot.extensions },
+          {
+            snapshot,
+            runtimeId: bundle.runtimeId,
+            historicalRuns: new Map(bundle.historicalRuns),
+          },
+        )
+        setBundleOverride(next)
+        setBundleEpoch((e) => e + 1)
+      },
+      activateRevision: async (addition) => {
+        const parentSnap = bundle.exportSnapshot()
+        const parentRunId = parentSnap.identity.runId
+        const nextHistory = new Map(bundle.historicalRuns)
+        nextHistory.set(parentRunId, parentSnap)
+        const nextRunId = nextUid(`run:${fixture}:rev`)
+        const successorSnap: WorkbenchPortableSnapshot = structuredClone(parentSnap)
+        successorSnap.identity.runId = nextRunId
+        successorSnap.identity.parentRunId = parentRunId
+        const next = buildWorkbenchBundle(
+          { ...activeConfig, extensions: parentSnap.extensions },
+          {
+            snapshot: successorSnap,
+            runtimeId: bundle.runtimeId,
+            historicalRuns: nextHistory,
+          },
+        )
+        const s = addition.subject
+        await next.construction.dispatch(CONSTRUCTION_ACTS.create, {
+          target: { id: s.id, definition: { id: NODE_DEF.id, version: NODE_DEF.version } },
+          args: {
+            position: { x: s.position[0], y: s.position[1] },
+            weight: typeof s.properties.weight === 'number' ? s.properties.weight : 1,
+            note: typeof s.properties.note === 'string' ? s.properties.note : '',
+            kind: s.kind,
+            properties: structuredClone(s.properties),
+          },
+          entry: 'agent',
+        })
+        if (addition.connection) {
+          const fromObj = next.construction.object(addition.connection.from)
+          const toObj = next.construction.object(addition.connection.to)
+          if (fromObj && toObj) {
+            await next.construction.dispatch(CONSTRUCTION_ACTS.connect, {
+              target: { id: fromObj.id, definition: fromObj.definition },
+              args: {
+                relationship: {
+                  kind: 'signal-connection',
+                  id: addition.connection.id,
+                  from: {
+                    object: { id: fromObj.id, definition: fromObj.definition },
+                    port: 'out',
+                  },
+                  to: {
+                    object: { id: toObj.id, definition: toObj.definition },
+                    port: 'in',
+                  },
+                },
+              },
+              entry: 'agent',
+            })
+          }
+        }
+        setBundleOverride(next)
+        setBundleEpoch((e) => e + 1)
+        return { parentRunId, runId: nextRunId }
+      },
+      readHistoricalRun: (runId) => {
+        const found = bundle.historicalRuns.get(runId)
+        return found ? structuredClone(found) : null
+      },
+      registerComputeJob: (job) => {
+        bundle.registerComputeJob(job)
+        setRev((r) => r + 1)
+      },
+      deliverComputeResult: (result) => {
+        bundle.deliverComputeResult(result)
+        setRev((r) => r + 1)
       },
       openView: (view) => {
         let next: Array<WorkbenchViewKind> = openViews
@@ -2307,7 +3377,11 @@ export function SceneryWorkbenchScene() {
         }
         return next
       },
-      present: (mode) => {
+      present: (mode, theme) => {
+        if (theme && typeof document !== 'undefined') {
+          document.documentElement.classList.toggle('dark', theme === 'dark')
+          document.documentElement.setAttribute('data-theme', theme)
+        }
         setSurfaceMode(mode)
         return {
           mode,
@@ -2336,7 +3410,13 @@ export function SceneryWorkbenchScene() {
         }
       },
       composerState: () => readComposerSnapshot(stageWrapRef.current),
-      selectFixture: (next) => setFixture(next),
+      disposeSurface: () => {
+        setStageMounted(false)
+      },
+      selectFixture: (next) => {
+        setBundleOverride(null)
+        setFixture(next)
+      },
       undo: () => bundle.construction.undo(),
     }
 
@@ -2419,16 +3499,80 @@ export function SceneryWorkbenchScene() {
         data-workbench-stage={fixture}
         style={stageStyle}
       >
-        <ScenerySurface
-          key={`${fixture}:${activeConfig.alpha}:${activeConfig.rotationRadians}`}
-          artifactId={`art:workbench:${fixture}`}
-          domainBounds={domainBounds}
-          cameraRotationRadians={activeConfig.cameraRotationRadians}
-          padding={28}
-          backgroundColor="transparent"
-          onMount={handleMount}
-        />
+        {stageMounted && (
+          <ScenerySurface
+            key={`${fixture}:${activeConfig.alpha}:${activeConfig.rotationRadians}:${bundleEpoch}`}
+            artifactId={bundle.artifactId}
+            domainBounds={domainBounds}
+            cameraRotationRadians={activeConfig.cameraRotationRadians}
+            padding={28}
+            backgroundColor="transparent"
+            onMount={handleMount}
+          />
+        )}
       </div>
+
+      {/* Hidden-until-invoked keyboard precision coordinate entry (press 'g' on focused subject; zero sliders) */}
+      {coordEntry && (
+        <div
+          data-keyboard-coord-popover={coordEntry.subjectId}
+          style={{
+            position: 'absolute',
+            top: 16,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 25,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            padding: '6px 10px',
+            borderRadius: 10,
+            background: palette.surfaceAlpha,
+            border: `1px solid ${palette.accent}`,
+            color: palette.ink,
+            fontFamily: palette.mono,
+            fontSize: 12,
+          }}
+        >
+          <span>Move {coordEntry.subjectId}:</span>
+          <input
+            ref={coordInputRef}
+            type="text"
+            data-keyboard-coord-input=""
+            aria-label={`Coordinates for ${coordEntry.subjectId}`}
+            value={coordEntry.text}
+            placeholder="x, y"
+            onChange={(e) =>
+              setCoordEntry((prev) => (prev ? { ...prev, text: e.target.value } : null))
+            }
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.preventDefault()
+                setCoordEntry(null)
+              } else if (e.key === 'Enter') {
+                e.preventDefault()
+                const parts = coordEntry.text.split(/[,\s]+/).filter(Boolean).map(Number)
+                const handle = grabHandlesRef.current.get(coordEntry.subjectId)
+                if (handle && parts.length >= 2 && Number.isFinite(parts[0]) && Number.isFinite(parts[1])) {
+                  void handle.moveTo(parts[0]!, parts[1]!, 'keyboard')
+                }
+                setCoordEntry(null)
+              }
+            }}
+            style={{
+              width: 180,
+              background: 'transparent',
+              border: `1px solid ${palette.border}`,
+              borderRadius: 6,
+              padding: '3px 6px',
+              color: palette.ink,
+              fontFamily: palette.mono,
+              fontSize: 12,
+              outline: 'none',
+            }}
+          />
+        </div>
+      )}
 
       {/* Compact fixture & view switcher pills in top-right safe corner (ZERO sliders) */}
       <div

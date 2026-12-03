@@ -533,6 +533,7 @@ export function createSceneryRegionBrush<
   const dragListener = new DragListener({
     transform: surface.transform.toTransform3(),
     translateNode: false,
+    applyOffset: false,
     tandem: Tandem.OPT_OUT,
     start: (_event, listener) => {
       const pt = listener.modelPoint

@@ -92,6 +92,8 @@ export interface SceneryGrabHandleOptions<TState = unknown, TArgs = unknown> {
   invitation?: string
   /** Formats compact readout text beside the handle. */
   formatReadout?: (point: GrabPoint, phase: GrabPhase) => string
+  /** Whether pointer drags preserve grab-point offset (default: true; set false for center-locked handles). */
+  applyOffset?: boolean
   /** Domain-unit step for standard keyboard arrow moves (default: 0.25). */
   keyboardStep?: number
   /** Domain-unit step for precision Shift+arrow moves (default: 0.05). */
@@ -171,6 +173,7 @@ export function createSceneryGrabHandle<TState = unknown, TArgs = unknown>(
     label,
     invitation,
     formatReadout,
+    applyOffset = true,
     keyboardStep = 0.25,
     keyboardPrecisionStep = 0.05,
     onLookChange,
@@ -406,6 +409,9 @@ export function createSceneryGrabHandle<TState = unknown, TArgs = unknown>(
     mapPosition: mapPosition ?? null,
     translateNode: false,
     tandem: Tandem.OPT_OUT,
+    dragListenerOptions: {
+      applyOffset,
+    },
     keyboardDragListenerOptions: {
       dragDelta: viewStepForDomain(keyboardStep),
       shiftDragDelta: viewStepForDomain(keyboardPrecisionStep),

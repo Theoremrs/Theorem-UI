@@ -1,0 +1,76 @@
+TAP version 13
+# Subtest: P-01 Equivalent direct input and independent mathematical consequence
+ok 1 - P-01 Equivalent direct input and independent mathematical consequence
+  ---
+  duration_ms: 101823.139417
+  type: 'test'
+  ...
+# Subtest: P-02 Cancel, one-action undo and request deduplication
+ok 2 - P-02 Cancel, one-action undo and request deduplication
+  ---
+  duration_ms: 10271.955834
+  type: 'test'
+  ...
+# Subtest: P-03 Painting changes the canonical field and its computed total
+ok 3 - P-03 Painting changes the canonical field and its computed total
+  ---
+  duration_ms: 14715.230167
+  type: 'test'
+  ...
+# Subtest: P-04 Structural entry through person, agent, program, import and revision
+ok 4 - P-04 Structural entry through person, agent, program, import and revision
+  ---
+  duration_ms: 28898.764291
+  type: 'test'
+  ...
+# Subtest: P-05 Shared views, stable runtime and disposal of owned resources
+ok 5 - P-05 Shared views, stable runtime and disposal of owned resources
+  ---
+  duration_ms: 22861.793833
+  type: 'test'
+  ...
+# Subtest: P-06 Acknowledged persistence survives loss of the owning process
+ok 6 - P-06 Acknowledged persistence survives loss of the owning process
+  ---
+  duration_ms: 15591.037792
+  type: 'test'
+  ...
+# Subtest: P-07 Out-of-order compute results remain bound to their actual inputs
+ok 7 - P-07 Out-of-order compute results remain bound to their actual inputs
+  ---
+  duration_ms: 8755.519208
+  type: 'test'
+  ...
+# Subtest: P-08 Scenery imports, resolution and live primitive consumers
+ok 8 - P-08 Scenery imports, resolution and live primitive consumers
+  ---
+  duration_ms: 10579.041041
+  type: 'test'
+  ...
+# Subtest: P-09 Full workspace, original composer, real input routing and no visible sliders
+ok 9 - P-09 Full workspace, original composer, real input routing and no visible sliders
+  ---
+  duration_ms: 14243.56125
+  type: 'test'
+  ...
+# Subtest: P-10 Generated operation sequences with replay and precondition-preserving shrinking
+ok 10 - P-10 Generated operation sequences with replay and precondition-preserving shrinking
+  ---
+  duration_ms: 56238.020209
+  type: 'test'
+  ...
+# Subtest: P-11 Ordinary authoring reaches the framework in two subject families
+ok 11 - P-11 Ordinary authoring reaches the framework in two subject families # SKIP BLOCKED: Adapter does not expose authoring; the corresponding product behavior has not been observed.
+  ---
+  duration_ms: 230.503708
+  type: 'test'
+  ...
+1..11
+# tests 11
+# suites 0
+# pass 10
+# fail 0
+# cancelled 0
+# skipped 1
+# todo 0
+# duration_ms 284647.585208
