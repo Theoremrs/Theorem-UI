@@ -218,6 +218,7 @@ export type { MassState, Point } from './mass'
 // The adapter CONTRACT, not the engines behind it.
 export {
   ADAPTER_SCHEMA,
+  RENDER_LIMITS,
   keeps,
   modelView,
   objectAnchor,
@@ -231,6 +232,8 @@ export type {
   Intervention,
   ModelView,
   RendererAdapter,
+  RendererHealth,
+  RendererRecovery,
   Sample,
   SampledState,
   Shape,

@@ -52,11 +52,66 @@ const runtime: AppLibrary = { dependencies: {}, types: [] }
  */
 const sdk: AppLibrary = { dependencies: {}, types: [] }
 
+/**
+ * Direct SceneryStack 2D interactive authoring facade (TR-25 / TR-26).
+ * Pins exact `scenerystack@3.0.0` (verified SHA-512) without leaking into
+ * Apps that do not import it.
+ */
+const scenery: AppLibrary = {
+  dependencies: {
+    scenerystack: '3.0.0',
+  },
+  types: [
+    'react',
+    'scenerystack/axon',
+    'scenerystack/dot',
+    'scenerystack/scenery',
+  ],
+}
+
+/** Optional Rapier 2D physics execution adapter (TR-11 / D-03). */
+const rapier: AppLibrary = {
+  dependencies: {
+    '@dimforge/rapier2d-compat': '0.21.0',
+  },
+  types: ['@dimforge/rapier2d-compat'],
+}
+
+/** Optional Three.js 3D renderer adapter (TR-13 / D-03). */
+const threeAdapter: AppLibrary = {
+  dependencies: {
+    ...annotate.dependencies,
+    three: '0.187.0',
+  },
+  types: ['three'],
+}
+
+/** Optional Phaser game execution & renderer adapter (TR-12 / D-03). */
+const phaserAdapter: AppLibrary = {
+  dependencies: {
+    ...annotate.dependencies,
+    phaser: '4.2.1',
+  },
+  types: ['phaser'],
+}
+
+/**
+ * Exact default pins for direct third-party imports required to never resolve
+ * to an unbounded `latest` tag (TR-25 / D-01).
+ */
+export const DEFAULT_PINNED_PACKAGES: Record<string, string> = {
+  scenerystack: '3.0.0',
+}
+
 /** Each library an App can import by name. */
 export const APP_LIBRARIES: Record<string, AppLibrary> = {
   '@theorem/annotate': annotate,
+  '@theorem/phaser': phaserAdapter,
+  '@theorem/rapier': rapier,
   '@theorem/runtime': runtime,
+  '@theorem/scenery': scenery,
   '@theorem/sdk': sdk,
+  '@theorem/three': threeAdapter,
   '@theorem/ui': ui,
   '@theorem/spatial': {
     dependencies: {

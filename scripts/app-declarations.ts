@@ -142,11 +142,19 @@ export function libraryDeclarations(): Record<string, Record<string, string>> {
     const annotate = write('@theorem/annotate', libraryFiles('@theorem/annotate', 'annotate', { ...written }))
     // The SDK is written over the runtime's declarations, as annotate is over ui.
     const sdk = write('@theorem/sdk', libraryFiles('@theorem/sdk', 'sdk', { ...written }))
+    const scenery = write('@theorem/scenery', libraryFiles('@theorem/scenery', 'scenery', { ...written }))
+    const rapier = write('@theorem/rapier', libraryFiles('@theorem/rapier', 'rapier', { ...written }))
+    const three = write('@theorem/three', libraryFiles('@theorem/three', 'three', { ...written }))
+    const phaser = write('@theorem/phaser', libraryFiles('@theorem/phaser', 'phaser', { ...written }))
     return {
       '@theorem/annotate': annotate,
+      '@theorem/phaser': phaser,
+      '@theorem/rapier': rapier,
       '@theorem/runtime': runtime,
+      '@theorem/scenery': scenery,
       '@theorem/sdk': sdk,
       '@theorem/spatial': libraryFiles('@theorem/spatial', 'spatial', { ...written }),
+      '@theorem/three': three,
       '@theorem/ui': ui,
     }
   } finally {

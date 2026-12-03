@@ -22,8 +22,12 @@
       "#/*": ["./src/*"],
       "@/*": ["./src/*"],
       "@theorem/annotate": ["./src/lib/blocks/annotate/index.ts"],
+      "@theorem/phaser": ["./src/lib/blocks/phaser/index.ts"],
+      "@theorem/rapier": ["./src/lib/blocks/rapier/index.ts"],
       "@theorem/runtime": ["./src/lib/blocks/artifact-runtime/index.ts"],
+      "@theorem/scenery": ["./src/lib/blocks/scenery/index.ts"],
       "@theorem/sdk": ["./src/lib/blocks/sdk/index.ts"],
+      "@theorem/three": ["./src/lib/blocks/three/index.ts"],
       "@theorem/ui": ["./src/lib/blocks/ui/index.ts"]
     },
     "lib": ["ES2023", "DOM", "DOM.Iterable"],

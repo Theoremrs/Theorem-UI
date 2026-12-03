@@ -65,6 +65,26 @@ import spatialRoute from './spatial/route.ts?raw'
 import spatialTimeline from './spatial/timeline.ts?raw'
 import spatialTrace from './spatial/trace.ts?raw'
 import spatialView from './spatial/view.ts?raw'
+import phaserExecution from './phaser/execution.ts?raw'
+import phaserGame from './phaser/game.ts?raw'
+import phaserIndex from './phaser/index.ts?raw'
+import phaserRenderer from './phaser/renderer.ts?raw'
+import rapierIndex from './rapier/index.ts?raw'
+import sceneryBinding from './scenery/binding.ts?raw'
+import sceneryCompare from './scenery/components/compare.ts?raw'
+import sceneryConnect from './scenery/components/connect.ts?raw'
+import sceneryEdit from './scenery/components/edit.ts?raw'
+import sceneryGrab from './scenery/components/grab.ts?raw'
+import sceneryPaint from './scenery/components/paint.ts?raw'
+import sceneryProbe from './scenery/components/probe.ts?raw'
+import sceneryIndex from './scenery/index.ts?raw'
+import sceneryInit from './scenery/init.ts?raw'
+import sceneryRecipes from './scenery/recipes.ts?raw'
+import sceneryRegistry from './scenery/registry.ts?raw'
+import scenerySurface from './scenery/surface.tsx?raw'
+import sceneryTimer from './scenery/timer.ts?raw'
+import sceneryTransform from './scenery/transform.ts?raw'
+import threeIndex from './three/index.ts?raw'
 import uiCanvas from './ui/canvas.tsx?raw'
 import uiControls from './ui/controls.tsx?raw'
 import uiDock from './ui/dock.ts?raw'
@@ -94,6 +114,15 @@ export const librarySources: Record<string, Record<string, string>> = {
     'paths.ts': annotatePaths,
     'place.ts': annotatePlace,
   },
+  '@theorem/phaser': {
+    'execution.ts': phaserExecution,
+    'game.ts': phaserGame,
+    'index.ts': phaserIndex,
+    'renderer.ts': phaserRenderer,
+  },
+  '@theorem/rapier': {
+    'index.ts': rapierIndex,
+  },
   '@theorem/runtime': {
     'context.ts': runtimeContext,
     'digest.ts': runtimeDigest,
@@ -103,6 +132,22 @@ export const librarySources: Record<string, Record<string, string>> = {
     'session.ts': runtimeSession,
     'types.ts': runtimeTypes,
     'values.ts': runtimeValues,
+  },
+  '@theorem/scenery': {
+    'binding.ts': sceneryBinding,
+    'components/compare.ts': sceneryCompare,
+    'components/connect.ts': sceneryConnect,
+    'components/edit.ts': sceneryEdit,
+    'components/grab.ts': sceneryGrab,
+    'components/paint.ts': sceneryPaint,
+    'components/probe.ts': sceneryProbe,
+    'index.ts': sceneryIndex,
+    'init.ts': sceneryInit,
+    'recipes.ts': sceneryRecipes,
+    'registry.ts': sceneryRegistry,
+    'surface.tsx': scenerySurface,
+    'timer.ts': sceneryTimer,
+    'transform.ts': sceneryTransform,
   },
   '@theorem/sdk': {
     // The adapter CONTRACT only: the engines its implementations need
@@ -154,6 +199,9 @@ export const librarySources: Record<string, Record<string, string>> = {
     'timeline.ts': spatialTimeline,
     'trace.ts': spatialTrace,
     'view.ts': spatialView,
+  },
+  '@theorem/three': {
+    'index.ts': threeIndex,
   },
   '@theorem/ui': {
     'canvas.tsx': uiCanvas,

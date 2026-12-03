@@ -12,7 +12,7 @@
  */
 import { Property } from 'scenerystack/axon'
 import type { Node } from 'scenerystack/scenery'
-import { ARTIFACT_RUNTIME_SCHEMA } from '@theorem/runtime'
+import { ARTIFACT_RUNTIME_SCHEMA, ENTITY_SELECTOR } from '@theorem/runtime'
 import type { ArtifactSourceRef, ContextSession } from '@theorem/runtime'
 import type {
   Construction,
@@ -202,7 +202,11 @@ export function bindScenerySubject<TState = unknown>(
       const subject = construction.subject(subjectId)
       if (!subject) return
       context.focus(subject)
-      context.select({ subject })
+      context.select({
+        ...ENTITY_SELECTOR,
+        value: { id: subjectId },
+        label: subjectId,
+      })
     },
     dispose: () => {
       unregisterCleanup()
