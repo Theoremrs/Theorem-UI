@@ -3,9 +3,14 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import type { CallState } from '@/components/chat/theorem-parts'
+import { resolveCommandWorkMode } from '@/lib/workbench/command-binding'
+import type { CommandWorkBinding } from '@/lib/workbench/command-binding'
 import { CommandTerminal } from './command-terminal'
 
 interface Script {
+  callId: string
+  runId: string
+  terminalSessionId?: string
   command: string
   stdout: readonly string[]
   stderr: readonly string[]
@@ -13,6 +18,9 @@ interface Script {
 }
 
 const PASSES: Script = {
+  callId: 'cmd_tiles_test',
+  runId: 'run_tiles_verify',
+  terminalSessionId: 'story-workspace/sh-1',
   command: 'bun test src/tiles',
   stdout: [
     'bun test v1.3.3',
@@ -36,6 +44,8 @@ const PASSES: Script = {
 }
 
 const FAILS: Script = {
+  callId: 'cmd_tiles_cargo',
+  runId: 'run_tiles_verify',
   command: 'cargo build -p tiles-cache',
   stdout: [],
   stderr: [
@@ -53,6 +63,8 @@ const FAILS: Script = {
 }
 
 const QUIET: Script = {
+  callId: 'cmd_tiles_mkdir',
+  runId: 'run_tiles_verify',
   command: 'mkdir -p dist/tiles',
   stdout: [],
   stderr: [],
@@ -60,7 +72,15 @@ const QUIET: Script = {
 }
 
 /** One round: the lines arrive one by one, the command ends, and the round hands on. */
-function Round({ script, onEnd }: { script: Script; onEnd: () => void }) {
+function Round({
+  script,
+  onEnd,
+  onOpen,
+}: {
+  script: Script
+  onEnd: () => void
+  onOpen?: (binding: CommandWorkBinding | undefined) => void
+}) {
   const [shown, setShown] = useState(0)
   const total = script.stdout.length + script.stderr.length
   const ended = shown > total
@@ -76,32 +96,88 @@ function Round({ script, onEnd }: { script: Script; onEnd: () => void }) {
       ? 'done'
       : 'failed'
     : 'running'
+  const stdout = script.stdout.slice(0, shown).join('\n')
+  const stderr = script.stderr
+    .slice(0, Math.max(0, shown - script.stdout.length))
+    .join('\n')
+  const exitCode = ended ? script.exitCode : undefined
+  const binding: CommandWorkBinding = {
+    commandCallId: script.callId,
+    runId: script.runId,
+    ...(script.terminalSessionId
+      ? { terminalSessionId: script.terminalSessionId }
+      : {}),
+    workspaceId: 'story-workspace',
+    threadId: 'story-thread-tiles',
+    projectId: 'project-theorem',
+    mode: resolveCommandWorkMode({
+      state,
+      terminalSessionId: script.terminalSessionId,
+    }),
+    command: script.command,
+    stdout,
+    stderr,
+    ...(exitCode !== undefined ? { exitCode } : {}),
+    state,
+  }
   return (
     <CommandTerminal
       command={script.command}
       state={state}
-      stdout={script.stdout.slice(0, shown).join('\n')}
-      stderr={script.stderr
-        .slice(0, Math.max(0, shown - script.stdout.length))
-        .join('\n')}
-      exitCode={ended ? script.exitCode : undefined}
+      stdout={stdout}
+      stderr={stderr}
+      exitCode={exitCode}
+      binding={binding}
+      designId={`command-${script.callId}`}
+      onOpenWorkspace={onOpen}
     />
   )
 }
 
-function Replay({ script }: { script: Script }) {
+function Replay({
+  script,
+  onOpen,
+}: {
+  script: Script
+  onOpen?: (binding: CommandWorkBinding | undefined) => void
+}) {
   const [round, setRound] = useState(0)
   const next = useCallback(() => setRound((count) => count + 1), [])
-  return <Round key={round} script={script} onEnd={next} />
+  return <Round key={round} script={script} onEnd={next} onOpen={onOpen} />
 }
 
 /** Three commands running over and over: one ends well and closes, one fails and stays open, one prints nothing. */
 export function CommandTerminalLiveStory() {
+  const [opened, setOpened] = useState<string | null>(null)
   return (
     <div className="mx-auto flex max-w-2xl flex-col items-start gap-6 p-8">
-      <Replay script={PASSES} />
-      <Replay script={FAILS} />
-      <Replay script={QUIET} />
+      <Replay
+        script={PASSES}
+        onOpen={(binding) =>
+          setOpened(binding ? `${binding.commandCallId} (${binding.mode})` : null)
+        }
+      />
+      <Replay
+        script={FAILS}
+        onOpen={(binding) =>
+          setOpened(binding ? `${binding.commandCallId} (${binding.mode})` : null)
+        }
+      />
+      <Replay
+        script={QUIET}
+        onOpen={(binding) =>
+          setOpened(binding ? `${binding.commandCallId} (${binding.mode})` : null)
+        }
+      />
+      {opened && (
+        <p
+          role="status"
+          data-command-opened={opened}
+          className="text-xs text-ink-muted"
+        >
+          Opened in workspace: {opened}
+        </p>
+      )}
     </div>
   )
 }

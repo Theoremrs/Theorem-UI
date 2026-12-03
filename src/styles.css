@@ -52,6 +52,12 @@
   --glow-to: transparent;
 
   --shadow-tint: 36 41 46;
+  --shadow-terminal-lift:
+    0 1px 2px rgb(var(--shadow-tint) / 0.14),
+    0 4px 12px rgb(var(--shadow-tint) / 0.13);
+  --filter-terminal-lift:
+    drop-shadow(0 1px 2px rgb(var(--shadow-tint) / 0.16))
+    drop-shadow(0 4px 10px rgb(var(--shadow-tint) / 0.14));
 
   /* The ground a code block sits on, the editor's own where the palette
      follows one: GitHub's code ground in light. */
@@ -112,6 +118,12 @@
   --glow-to: rgb(53 132 185 / 0.38);
 
   --shadow-tint: 0 0 0;
+  --shadow-terminal-lift:
+    0 1px 2px rgb(0 0 0 / 0.42),
+    0 3px 8px rgb(0 0 0 / 0.34);
+  --filter-terminal-lift:
+    drop-shadow(0 1px 2px rgb(0 0 0 / 0.46))
+    drop-shadow(0 3px 7px rgb(0 0 0 / 0.34));
 
   /* The near-black of the rail, so code reads as an editor set into the sheet. */
   --surface-code: var(--surface-frame);
@@ -148,6 +160,12 @@
   --glow-to: rgb(25 142 169 / 0.36);
 
   --shadow-tint: 0 0 0;
+  --shadow-terminal-lift:
+    0 1px 2px rgb(0 0 0 / 0.42),
+    0 3px 8px rgb(0 0 0 / 0.34);
+  --filter-terminal-lift:
+    drop-shadow(0 1px 2px rgb(0 0 0 / 0.46))
+    drop-shadow(0 3px 7px rgb(0 0 0 / 0.34));
 }
 
 /* Vitesse (Anthony Fu's, MIT): Vitesse Light's white and its ink #393a34
@@ -175,6 +193,12 @@
   --glow-to: rgb(99 148 191 / 0.3);
 
   --shadow-tint: 0 0 0;
+  --shadow-terminal-lift:
+    0 1px 2px rgb(0 0 0 / 0.42),
+    0 3px 8px rgb(0 0 0 / 0.34);
+  --filter-terminal-lift:
+    drop-shadow(0 1px 2px rgb(0 0 0 / 0.46))
+    drop-shadow(0 3px 7px rgb(0 0 0 / 0.34));
 
   /* Vitesse Dark's editor, the ground its code colours were drawn on. */
   --surface-code: #121212;

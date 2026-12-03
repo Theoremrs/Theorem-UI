@@ -219,8 +219,10 @@ export const useShell = create<ShellState>()(
       setWorkbench: (workbench) =>
         set(
           workbench === 'side' || workbench === 'bottom'
-            ? { workbench, lastCompanion: workbench }
-            : { workbench },
+            ? { workbench, lastCompanion: workbench, sideDrawer: undefined }
+            : workbench === 'full'
+              ? { workbench, sideDrawer: undefined }
+              : { workbench },
         ),
       setWorkbenchAttachment: (workbenchAttachment) =>
         set({ workbenchAttachment }),

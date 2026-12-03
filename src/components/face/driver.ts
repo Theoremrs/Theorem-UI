@@ -147,6 +147,29 @@ export class FaceDriver {
   private marked = ''
   /** The form it has emits arcs past its sides, so it stands clear of the words by that much. */
   private emits = false
+  /** Timestamp of the most recent keyboard input so typing gets main-thread priority. */
+  private lastTypedAt = 0
+  /** Short-lived layout cache so 60fps frames do not force synchronous reflows across large DOM grids while typing. */
+  private rectCache = new Map<string, { at: number; rect: DOMRect | undefined }>()
+  private terminalPerchCache:
+    | {
+        at: number
+        value:
+          | {
+              rect: DOMRect
+              appearance: TerminalFace
+              pass: boolean
+              hide: boolean
+              cap: number
+            }
+          | undefined
+      }
+    | undefined
+
+  private invalidateLayoutCache() {
+    this.rectCache.clear()
+    this.terminalPerchCache = undefined
+  }
 
   constructor(
     private readonly face: Face,
@@ -279,6 +302,7 @@ export class FaceDriver {
   go(place: Place, size: number | undefined, over = 620) {
     // The person has it: nothing else moves it until they let go.
     if (this.press?.carried) return
+    this.invalidateLayoutCache()
     forget()
     // Nothing on the page by that name (a saved performance, played on another page): it stays where it is.
     if (isThing(place) && !locate(place)) return
@@ -317,11 +341,18 @@ export class FaceDriver {
   }
 
   private rectOf(selector: string) {
+    const now = performance.now()
+    const cached = this.rectCache.get(selector)
+    if (cached && now - cached.at < 80) return cached.rect
     const element = document.querySelector<HTMLElement>(selector)
-    if (!element) return undefined
+    if (!element) {
+      this.rectCache.set(selector, { at: now, rect: undefined })
+      return undefined
+    }
     const rect = element.getBoundingClientRect()
-    if (rect.width === 0 && rect.height === 0) return undefined
-    return rect
+    const result = rect.width === 0 && rect.height === 0 ? undefined : rect
+    this.rectCache.set(selector, { at: now, rect: result })
+    return result
   }
 
   /**
@@ -332,12 +363,19 @@ export class FaceDriver {
    */
   private terminalPerch() {
     if (this.place !== 'home' || this.free) return undefined
+    const now = performance.now()
+    if (this.terminalPerchCache && now - this.terminalPerchCache.at < 80) {
+      return this.terminalPerchCache.value
+    }
     // The immersive workspace's presence layer, when it is up, is where Theo
     // lives in the workspace; a Theo panel's reserved cells otherwise.
     const element =
       document.querySelector<HTMLElement>('[data-face-perch="workspace"]') ??
       document.querySelector<HTMLElement>('[data-face-perch="terminal"]')
-    if (!element) return undefined
+    if (!element) {
+      this.terminalPerchCache = { at: now, value: undefined }
+      return undefined
+    }
     const rect = element.getBoundingClientRect()
     const {
       faceSurface: surface,
@@ -346,8 +384,10 @@ export class FaceDriver {
       faceCap: cap,
       faceHide: hide,
     } = element.dataset
-    if ((rect.width === 0 && rect.height === 0) || !surface || !ink)
+    if ((rect.width === 0 && rect.height === 0) || !surface || !ink) {
+      this.terminalPerchCache = { at: now, value: undefined }
       return undefined
+    }
     // Read several times a frame: the colours are worked out once for a surface.
     const key = `${surface}|${ink}|${this.face.hue}`
     if (this.dressed?.key !== key) {
@@ -357,10 +397,11 @@ export class FaceDriver {
           appearance: terminalFace(surface, ink, this.face.hue),
         }
       } catch {
+        this.terminalPerchCache = { at: now, value: undefined }
         return undefined
       }
     }
-    return {
+    const value = {
       rect,
       appearance: this.dressed.appearance,
       // A perch that says so lets every press through to what is under it:
@@ -370,6 +411,8 @@ export class FaceDriver {
       hide: hide !== undefined,
       cap: Number(cap) > 0 ? Number(cap) : 1,
     }
+    this.terminalPerchCache = { at: now, value }
+    return value
   }
 
   /** The live message's gutter slot, when it is on screen below the thread's header. */
@@ -874,8 +917,14 @@ export class FaceDriver {
   private readonly frame = (now: number) => {
     this.frameId = requestAnimationFrame(this.frame)
     const { face } = this
-    // Asleep, a few frames a second is plenty.
-    if (face.asleep && now - this.lastDraw < 80) return
+    // Asleep, a few frames a second is plenty; while the person is actively typing and the
+    // face is resting, pace rendering to ~20fps so keystrokes keep main-thread headroom.
+    const typingBurst =
+      !this.press?.carried &&
+      !face.player.active('performance') &&
+      now - this.lastTypedAt < 350
+    const minInterval = face.asleep ? 80 : typingBurst ? 50 : 0
+    if (minInterval > 0 && now - this.lastDraw < minInterval) return
     const dt = Math.min(0.1, this.lastDraw ? (now - this.lastDraw) / 1000 : 0)
     this.lastDraw = now
 
@@ -988,6 +1037,13 @@ export class FaceDriver {
 
   private listen() {
     const { face, holder } = this
+    const resetLayout = () => this.invalidateLayoutCache()
+    const markTyping = () => {
+      this.lastTypedAt = performance.now()
+    }
+    this.on(window, 'resize', resetLayout, { passive: true })
+    this.on(window, 'scroll', resetLayout, { passive: true, capture: true })
+    this.on(document, 'keydown', markTyping, { passive: true, capture: true })
     const throttled = (kind: string, every: number) => {
       let last = -Infinity
       return () => {

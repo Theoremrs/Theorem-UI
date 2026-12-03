@@ -63,6 +63,11 @@ import {
   readCommand,
   readHostCommand,
 } from '@/components/terminal/command-terminal'
+import {
+  readHostCommandBinding,
+  readToolCommandBinding,
+} from '@/lib/workbench/command-binding'
+import { useShell } from '@/components/shell/shell-state'
 import type { Open } from '@/components/terminal/terminal-code'
 import { readScene, SCENE_PART } from '@/components/chat/scene-model'
 import { SceneInReply } from '@/components/chat/scene-part'
@@ -325,6 +330,14 @@ const HostCallPart: DataMessagePartComponent = ({ data }) => {
   const call = object(data)
   const name = str(call.name) ?? 'host call'
   const running = useAuiState((s) => s.message.status?.type === 'running')
+  const runId = useAuiState((s) => {
+    const custom = s.message.metadata.custom as
+      | { theoremRunId?: unknown }
+      | undefined
+    return str(custom?.theoremRunId)
+  })
+  const projectId = useShell((s) => s.projectId)
+  const threadId = useShell((s) => s.chatThreadId)
   // The agent retries a failed artifact call; once one lands, the miss is noise.
   const produced = useAuiState((s) =>
     s.message.content.some(
@@ -333,7 +346,16 @@ const HostCallPart: DataMessagePartComponent = ({ data }) => {
   )
   const state = hostCallState(str(call.state), running)
   const command = readHostCommand(call)
-  if (command) return <CommandTerminal {...command} state={state} />
+  if (command) {
+    const binding = readHostCommandBinding(call, {
+      ...command,
+      state,
+      runId,
+      threadId,
+      projectId,
+    })
+    return <CommandTerminal {...command} state={state} binding={binding} />
+  }
   if (!ARTIFACT_TOOLS.has(name)) return null
   if (state === 'running') return <ArtifactPendingCard toolName={name} />
   if (state === 'failed' && !produced)
@@ -658,6 +680,40 @@ export const toolCallState = (
   isError?: boolean,
 ): CallState => CALL_STATES[toolState(status, isError) ?? 'running']
 
+function BoundCommandToolCall({
+  toolCallId,
+  args,
+  result,
+  command,
+  state,
+}: {
+  toolCallId?: string
+  args: unknown
+  result: unknown
+  command: NonNullable<ReturnType<typeof readCommand>>
+  state: CallState
+}) {
+  const runId = useAuiState((s) => {
+    const custom = s.message.metadata.custom as
+      | { theoremRunId?: unknown }
+      | undefined
+    return str(custom?.theoremRunId)
+  })
+  const projectId = useShell((s) => s.projectId)
+  const threadId = useShell((s) => s.chatThreadId)
+  const binding = readToolCommandBinding({
+    toolCallId,
+    args,
+    result,
+    ...command,
+    state,
+    runId,
+    threadId,
+    projectId,
+  })
+  return <CommandTerminal {...command} state={state} binding={binding} />
+}
+
 /** ToolFallback slot: artifact tools, plans, Theorem approvals, commands, then the generic tool card. */
 export const TheoremToolCall: ToolCallMessagePartComponent = (props) => {
   if (ARTIFACT_TOOLS.has(props.toolName)) return <ArtifactToolCall {...props} />
@@ -668,8 +724,11 @@ export const TheoremToolCall: ToolCallMessagePartComponent = (props) => {
   const command = readCommand(props.args, props.result)
   if (command)
     return (
-      <CommandTerminal
-        {...command}
+      <BoundCommandToolCall
+        toolCallId={props.toolCallId}
+        args={props.args}
+        result={props.result}
+        command={command}
         state={toolCallState(props.status, props.isError)}
       />
     )

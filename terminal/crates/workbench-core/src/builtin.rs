@@ -86,9 +86,11 @@ pub fn registry() -> Registry {
             requires: &["files"],
         }
         .build(vec![
+            ActionDescriptor::new("ide.open", "IDE", Focus)
+                .row(2)
+                .glyph("\u{25a1}"),
             ActionDescriptor::new("files.focus", "Files", Focus)
-                .row(3)
-                .glyph("\u{25a1}")
+                .more()
                 .key("Mod+Alt+E", KeyScope::Global),
         ]),
         Spec {
@@ -186,13 +188,13 @@ pub fn registry() -> Registry {
         }
         .build(vec![
             ActionDescriptor::new("changes.open", "Changes", Focus)
-                .row(1)
+                .row(4)
                 .glyph("\u{00b1}")
                 .key("Mod+Alt+G", KeyScope::Global),
         ]),
         Spec {
             kind: "shell",
-            title: "Shell",
+            title: "Terminal",
             icon: "terminal",
             binding: R::Terminal,
             placement: Tools,
@@ -202,13 +204,18 @@ pub fn registry() -> Registry {
             requires: &["environment"],
         }
         .build(vec![
-            // The row opens the chooser of profiles and existing sessions;
-            // nothing starts until a profile is chosen in it.
-            ActionDescriptor::new("shell.choose", "Shell", Open)
-                .starts("process")
-                .row(2)
-                .glyph("\u{203a}")
+            // Reveals an existing terminal, or starts one immediately with the default profile.
+            ActionDescriptor::new("shell.open", "Terminal", Focus)
                 .key("Mod+Alt+S", KeyScope::Global),
+            // Starts a second, independent terminal session with the default profile.
+            ActionDescriptor::new("shell.new", "New terminal", Open)
+                .starts("process")
+                .row(1)
+                .glyph("\u{203a}"),
+            // Deliberate profile/session chooser (moved behind settings / More tools).
+            ActionDescriptor::new("shell.choose", "Change profile / Attach session", Open)
+                .starts("process")
+                .more(),
             ActionDescriptor::new("shell.start", "Start shell", Start)
                 .emits(EffectKind::TerminalOpen),
             ActionDescriptor::new("shell.end", "End process", Destroy)
@@ -227,7 +234,7 @@ pub fn registry() -> Registry {
         }
         .build(vec![
             ActionDescriptor::new("side-chat.choose", "Side chat", Open)
-                .row(4)
+                .row(5)
                 .glyph("\u{2295}")
                 .key("Mod+Alt+L", KeyScope::Global),
             ActionDescriptor::new("side-chat.create", "New side chat", Create)
@@ -249,15 +256,14 @@ pub fn registry() -> Registry {
             // so cancelling leaves no orphan.
             ActionDescriptor::new("page.new", "New page", Open)
                 .creates("document")
-                .row(5)
-                .glyph("\u{2261}")
+                .more()
                 .key("Mod+Alt+N", KeyScope::Global),
             ActionDescriptor::new("page.create", "Create page", Create)
                 .emits(EffectKind::DocumentCreate),
         ]),
         Spec {
             kind: "cabinet",
-            title: "Artifacts",
+            title: "Gallery",
             icon: "archive",
             binding: R::Project,
             placement: Tools,
@@ -267,7 +273,9 @@ pub fn registry() -> Registry {
             requires: &["artifacts"],
         }
         .build(vec![
-            ActionDescriptor::new("cabinet.open", "Artifacts", Focus).more(),
+            ActionDescriptor::new("cabinet.open", "Gallery", Focus)
+                .row(3)
+                .glyph("\u{25a6}"),
         ]),
         Spec {
             kind: "diagnostics",
