@@ -513,6 +513,16 @@ export class Construction {
     }
   }
 
+  /** Whether at least one construction edit can be undone. */
+  get canUndo(): boolean {
+    return this.undoable.length > 0
+  }
+
+  /** Number of undoable construction edits currently on the stack. */
+  get undoDepth(): number {
+    return this.undoable.length
+  }
+
   /**
    * Undoes the last construction edit as a new revision, never as a rewind
    * (SPEC 4.3: undo-edit is not seek-run). An intervention's samples are not

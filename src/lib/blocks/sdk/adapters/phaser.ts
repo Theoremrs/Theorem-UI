@@ -14,8 +14,7 @@ import type { EngineRef } from '@theorem/runtime'
 import type { MassState, Point } from '../mass'
 import { refuse, refusalReason } from '../refusal'
 import type { ObjectRef } from '../types'
-import { ADAPTER_SCHEMA, objectAnchor, requireCapability } from './contract'
-import { RENDER_LIMITS } from './three'
+import { ADAPTER_SCHEMA, RENDER_LIMITS, objectAnchor, requireCapability } from './contract'
 import type {
   ModelView,
   RendererAdapter,

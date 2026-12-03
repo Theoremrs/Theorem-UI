@@ -22,6 +22,7 @@ import type {
   PortDescriptor,
   Relationship,
   SignalConnection,
+  VisualContainment,
 } from '../types'
 
 /** One place a relationship could go: an object and the point on it. */
@@ -160,11 +161,13 @@ export class ConnectionPoint {
           'x-connect': this.options['x-connect'],
         }),
       }
+    const targetRev = this.construction.object(this.options.from.id)?.revision
     const receipt = await this.construction.dispatch(
       CONSTRUCTION_ACTS.connect,
       {
         target: structuredClone(this.options.from),
         args: { relationship: candidate.relationship },
+        ...(targetRev !== undefined && { expectedRevision: targetRev }),
         entry: this.options.entry ?? 'pointer',
       },
     )
@@ -187,6 +190,45 @@ export class ConnectionPoint {
       relationship: candidate.relationship,
       receipt,
       words: this.said(candidate.relationship),
+      ...(this.options['x-connect'] !== undefined && {
+        'x-connect': this.options['x-connect'],
+      }),
+    }
+  }
+
+  /**
+   * Removes an existing relationship through the scene's own `construction.disconnect` act.
+   */
+  async disconnect(relationship: Relationship): Promise<ConnectionCommit> {
+    const targetRev = this.construction.object(this.options.from.id)?.revision
+    const receipt = await this.construction.dispatch(
+      CONSTRUCTION_ACTS.disconnect,
+      {
+        target: structuredClone(this.options.from),
+        args: { relationship },
+        ...(targetRev !== undefined && { expectedRevision: targetRev }),
+        entry: this.options.entry ?? 'pointer',
+      },
+    )
+    if (receipt.outcome !== 'accepted')
+      return {
+        committed: false,
+        refusal: receipt.refusal ?? {
+          code: receipt.outcome,
+          message: `${named(relationship)} could not be disconnected (${receipt.outcome}).`,
+        },
+        words:
+          receipt.refusal?.message ??
+          `${named(relationship)} could not be disconnected (${receipt.outcome}).`,
+        ...(this.options['x-connect'] !== undefined && {
+          'x-connect': this.options['x-connect'],
+        }),
+      }
+    return {
+      committed: true,
+      relationship,
+      receipt,
+      words: `Disconnected ${named(relationship)}.`,
       ...(this.options['x-connect'] !== undefined && {
         'x-connect': this.options['x-connect'],
       }),
@@ -255,7 +297,15 @@ export class ConnectionPoint {
   private relationshipTo(point: Attachment): Relationship {
     const id = this.options.name(point)
     const from = structuredClone(this.options.from)
-    if (this.options.kind !== 'signal-connection') {
+    if (this.options.kind === 'visual-containment') {
+      const containment: VisualContainment = {
+        kind: 'visual-containment',
+        parent: from,
+        child: structuredClone(point.object),
+      }
+      return containment
+    }
+    if (this.options.kind === 'physical-constraint') {
       const parameters = this.options.parameters?.(point)
       const constraint: PhysicalConstraint = {
         kind: 'physical-constraint',

@@ -226,6 +226,7 @@
     "remark-gfm": "^4.0.1",
     "remark-math": "^6.0.0",
     "remark-parse": "^11.0.0",
+    "scenerystack": "3.0.0",
     "shiki": "^4.5.0",
     "sucrase": "3.35.1",
     "tailwind-merge": "^3.7.0",

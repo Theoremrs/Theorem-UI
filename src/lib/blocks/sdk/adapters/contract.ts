@@ -200,6 +200,13 @@ export interface AdapterLimits {
   readonly sessionOnly: ReadonlyArray<EngineCapability>
 }
 
+/** What a static export of a renderer cannot carry (TR-13). */
+export const RENDER_LIMITS: AdapterLimits = {
+  staticExport:
+    'A picture carries no camera, no anchors and no picking. A reopened artifact draws again from the model, never from the frame it exported.',
+  sessionOnly: ['x-resize', 'x-anchors', 'x-pick'],
+}
+
 /** What a renderer draws one object as, decided by the object's definition. */
 export interface Shape<TDrawable> {
   /** Where its state puts it, in metres in the workspace frame `y` grows up in. */

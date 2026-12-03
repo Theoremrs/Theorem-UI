@@ -169,6 +169,10 @@ export class MeasurementInstrument<TValue = number> {
   private armed: boolean
   /** Whether it has ever watched: an instrument never armed is idle, not stopped. */
   private sampled: boolean
+  /** Snapshot frozen when `stop()` is called, so later run moments are not added. */
+  private frozen: Array<Measurement<TValue>> | undefined
+  /** Most recent live readings taken while armed, for zero-arg `stop()`. */
+  private lastObserved: Array<Measurement<TValue>> = []
 
   constructor(
     readonly declaration: InstrumentDeclaration<TValue>,
@@ -203,10 +207,18 @@ export class MeasurementInstrument<TValue = number> {
   arm(): void {
     this.armed = true
     this.sampled = true
+    this.frozen = undefined
   }
 
   /** Puts it down: the readings it took stay readable, and none is added. */
-  stop(): void {
+  stop(site?: ReadingSite): void {
+    if (this.armed) {
+      this.frozen = site
+        ? this.readLive(site)
+        : this.lastObserved.length > 0
+          ? structuredClone(this.lastObserved)
+          : undefined
+    }
     this.armed = false
   }
 
@@ -216,6 +228,13 @@ export class MeasurementInstrument<TValue = number> {
    * has no period, and says nothing rather than zero.
    */
   observe(site: ReadingSite): Array<Measurement<TValue>> {
+    if (!this.armed && this.frozen !== undefined) return structuredClone(this.frozen)
+    const readings = this.readLive(site)
+    if (this.armed) this.lastObserved = readings
+    return readings
+  }
+
+  private readLive(site: ReadingSite): Array<Measurement<TValue>> {
     const observations = site.run.observations()
     if (this.declaration.series) {
       const found = this.declaration.series({

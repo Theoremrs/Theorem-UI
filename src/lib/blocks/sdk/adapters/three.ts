@@ -16,7 +16,8 @@ import type { EngineRef } from '@theorem/runtime'
 import type { MassState, Point } from '../mass'
 import { refuse, refusalReason } from '../refusal'
 import type { ObjectRef } from '../types'
-import { ADAPTER_SCHEMA, objectAnchor, requireCapability } from './contract'
+import { ADAPTER_SCHEMA, RENDER_LIMITS, objectAnchor, requireCapability } from './contract'
+export { RENDER_LIMITS }
 import type {
   AdapterLimits,
   ModelView,
@@ -75,13 +76,6 @@ export const THREE_ENGINE: EngineRef = {
   // What it produces is its projection: what it drew, and where.
   observation: { schema: 'theorem.render-projection/1', version: '1' },
   capabilities: [...THREE_CAPABILITIES],
-}
-
-/** What a static export of a renderer cannot carry (TR-13). */
-export const RENDER_LIMITS: AdapterLimits = {
-  staticExport:
-    'A picture carries no camera, no anchors and no picking. A reopened artifact draws again from the model, never from the frame it exported.',
-  sessionOnly: ['x-resize', 'x-anchors', 'x-pick'],
 }
 
 /** The reference object drawn by three: a disc where its state says it is. */
