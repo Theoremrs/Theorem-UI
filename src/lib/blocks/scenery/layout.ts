@@ -441,18 +441,13 @@ export function placeSceneryOverlay(
     collisionArea: number
   } | null = null
 
-  let preferenceIndex = 0
-  for (const anchor of orderedAnchors) {
-    const raw = candidatePositionForAnchor(
-      anchor,
-      viewport,
-      { width: w, height: h },
-      gap,
-      subjectRect,
-      composerRect,
-    )
-    if (!raw) continue
-    const clamped = clampXY(raw.x, raw.y)
+  const considerCandidate = (
+    rawX: number,
+    rawY: number,
+    anchor: SceneryOverlayAnchor,
+    prefIdx: number,
+  ) => {
+    const clamped = clampXY(rawX, rawY)
     const rect: SceneryRect = {
       x: clamped.x,
       y: clamped.y,
@@ -467,7 +462,7 @@ export function placeSceneryOverlay(
       exclusionOverlap * 120 +
       obstacleOverlap * 70 +
       clipArea * 400 +
-      preferenceIndex * 0.5
+      prefIdx * 0.5
 
     if (!best || score < best.score) {
       best = {
@@ -478,7 +473,38 @@ export function placeSceneryOverlay(
         collisionArea: exclusionOverlap + obstacleOverlap,
       }
     }
+  }
+
+  let preferenceIndex = 0
+  for (const anchor of orderedAnchors) {
+    const raw = candidatePositionForAnchor(
+      anchor,
+      viewport,
+      { width: w, height: h },
+      gap,
+      subjectRect,
+      composerRect,
+    )
+    if (!raw) continue
+    considerCandidate(raw.x, raw.y, anchor, preferenceIndex)
     preferenceIndex += 1
+  }
+
+  // If every standard anchor collides (common on narrow phones when two tools open),
+  // try stacking cleanly right below or above existing obstacles so tools never overlap.
+  if (best && best.collisionArea > 0) {
+    const fallbackAnchor = preferredAnchor ?? 'top-end'
+    const xAligns = [gap, Math.round((viewport.width - w) / 2), viewport.width - gap - w]
+    for (const obs of [...obstacles, ...exclusions]) {
+      if (obs.width <= 0 || obs.height <= 0) continue
+      const yCandidates = [obs.y + obs.height + gap, obs.y - h - gap]
+      for (const y of yCandidates) {
+        for (const x of xAligns) {
+          considerCandidate(x, y, fallbackAnchor, preferenceIndex)
+          preferenceIndex += 1
+        }
+      }
+    }
   }
 
   if (!best) {

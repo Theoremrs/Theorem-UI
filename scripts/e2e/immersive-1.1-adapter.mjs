@@ -28,6 +28,28 @@ export const ADAPTER_ENTRY_PATH = fileURLToPath(import.meta.url)
 
 const CONTRACT = 'theorem.immersive.adapter/1'
 
+export const DIAGNOSTIC_BOUNDARY = Object.freeze({
+  scope: 'diagnostic-integration-adapter',
+  officialAcceptance: false,
+  p06Persistence: {
+    mechanism: 'local-standalone-store-daemon',
+    script: 'scripts/e2e/immersive-1.1-store-daemon.mjs',
+    boundary:
+      'Exercises real OS-level SIGKILL process loss and disk-backed reopen through the local adapter store daemon, not the production Theorem backend artifact save/reopen API.',
+  },
+  p07AsyncCompute: {
+    mechanism: 'local-python3-subprocess',
+    boundary:
+      'Exercises real local Python 3 subprocess execution with held out-of-order delivery and stale-revision rejection through adapter orchestration, not the production Theorem scientific-compute API.',
+  },
+  p11OrdinaryAuthoring: {
+    mechanism: 'signed-in-turnkey-shell-route',
+    gatedByEnv: 'E2E_ENABLE_LIVE_AUTHORING=1',
+    boundary:
+      'When enabled, drives the real signed-in turnkey Theorem shell composer and captures verbatim /api/chat/v1/runs/<id>/model-requests payloads; when disabled, throws BlockedError per EVIDENCE-POLICY.md.',
+  },
+})
+
 class BlockedError extends Error {
   constructor(message) {
     super(message)
@@ -223,6 +245,7 @@ export async function observeConnectedCandidate({
       envManifestPath: resolve(envManifestPath),
       nodeVersion: process.version,
       platform: `${process.platform}-${process.arch}`,
+      diagnosticBoundary: DIAGNOSTIC_BOUNDARY,
     },
   }
 }
@@ -1304,6 +1327,764 @@ export async function createAdapter({ candidate, runDir, caseId, seed }) {
     return { context, page }
   }
 
+  function collectPayloadStrings(value, out = []) {
+    if (typeof value === 'string') out.push(value)
+    else if (Array.isArray(value)) value.forEach((v) => collectPayloadStrings(v, out))
+    else if (value && typeof value === 'object') {
+      Object.values(value).forEach((v) => collectPayloadStrings(v, out))
+    }
+    return out
+  }
+
+  function extractContextSnippetsFromPayload(payload) {
+    const strings = collectPayloadStrings(payload)
+    const snippets = []
+
+    const apiHost = strings.find(
+      (s) => s.includes('ScenerySurface') && s.includes('SceneryGrabHandle'),
+    )
+    if (apiHost) {
+      const idxA = apiHost.indexOf('ScenerySurface')
+      const idxB = apiHost.indexOf('SceneryGrabHandle')
+      const lo = Math.max(0, Math.min(idxA, idxB) - 40)
+      const hi = Math.min(
+        apiHost.length,
+        Math.max(idxA + 'ScenerySurface'.length, idxB + 'SceneryGrabHandle'.length) + 120,
+      )
+      let text = apiHost.slice(lo, hi)
+      if (text.length < 20) {
+        text = apiHost.slice(0, Math.min(apiHost.length, 240))
+      }
+      if (text.length >= 20 && apiHost.includes(text)) {
+        snippets.push({ kind: 'api-reference', text })
+      }
+    }
+
+    const exactImport = "import { ScenerySurface, SceneryGrabHandle } from '@theorem/scenery'"
+    const exampleHost = strings.find((s) => s.includes(exactImport))
+    if (exampleHost) {
+      const idx = exampleHost.indexOf(exactImport)
+      const start = Math.max(0, exampleHost.lastIndexOf('\n', idx) + 1)
+      const end = Math.min(exampleHost.length, idx + exactImport.length + 120)
+      const text = exampleHost.slice(start, end)
+      if (text.length >= 20 && /\bimport\b/.test(text) && exampleHost.includes(text)) {
+        snippets.push({ kind: 'executable-example', text })
+      }
+    }
+
+    return snippets
+  }
+
+  function extractWriteAppFromRun(runDetail) {
+    const found = []
+    const seen = new Set()
+    const walk = (node) => {
+      if (!node || typeof node !== 'object') return
+      if (Array.isArray(node)) {
+        node.forEach(walk)
+        return
+      }
+      const name = node.name ?? node.toolName ?? node.tool ?? node.function?.name
+      if (name === 'write_app') {
+        const args = node.arguments ?? node.input ?? node.args ?? node.function?.arguments
+        const parsed =
+          typeof args === 'string'
+            ? (() => {
+                try {
+                  return JSON.parse(args)
+                } catch {
+                  return args
+                }
+              })()
+            : args
+        if (parsed && typeof parsed === 'object') {
+          const html =
+            parsed.html ??
+            parsed.source ??
+            parsed.code ??
+            parsed.artifact?.html ??
+            parsed.artifact?.source ??
+            (typeof parsed.artifact === 'string' ? parsed.artifact : null)
+          if (typeof html === 'string' && html.length > 0 && !seen.has(html)) {
+            seen.add(html)
+            found.push({
+              title: parsed.title ?? parsed.artifact?.title ?? null,
+              documentId: parsed.documentId ?? null,
+              html,
+            })
+          }
+        }
+      }
+      for (const v of Object.values(node)) walk(v)
+    }
+    walk(runDetail)
+    return found
+  }
+
+  async function installRecorderOnTarget(target) {
+    await target
+      .evaluate(() => {
+        if (window.__acceptanceRecorder) return
+        const state = {
+          active: false,
+          events: [],
+          capturedPointers: new Set(),
+        }
+        const record = (event) => {
+          if (event.type === 'gotpointercapture' && typeof event.pointerId === 'number') {
+            state.capturedPointers.add(event.pointerId)
+          } else if (
+            (event.type === 'lostpointercapture' ||
+              event.type === 'pointerup' ||
+              event.type === 'pointercancel') &&
+            typeof event.pointerId === 'number'
+          ) {
+            state.capturedPointers.delete(event.pointerId)
+          }
+          if (!state.active) return
+          const el = event.target instanceof Element ? event.target : null
+          const entry = {
+            type: event.type,
+            isTrusted: event.isTrusted,
+            timeStamp: event.timeStamp,
+            targetTag: el?.tagName ?? null,
+            targetRole: el?.getAttribute?.('role') ?? null,
+          }
+          if ('clientX' in event && typeof event.clientX === 'number') {
+            entry.clientX = event.clientX
+            entry.clientY = event.clientY
+          }
+          if ('pointerId' in event && typeof event.pointerId === 'number') {
+            entry.pointerId = event.pointerId
+          }
+          if ('key' in event && typeof event.key === 'string') {
+            entry.key = event.key
+          }
+          state.events.push(entry)
+        }
+        for (const type of [
+          'pointerdown',
+          'pointermove',
+          'pointerup',
+          'pointercancel',
+          'keydown',
+          'keyup',
+          'gotpointercapture',
+          'lostpointercapture',
+        ]) {
+          window.addEventListener(type, record, true)
+        }
+        window.__acceptanceRecorder = {
+          start() {
+            state.events = []
+            state.active = true
+          },
+          stop() {
+            state.active = false
+            return state.events.slice()
+          },
+          capturedPointers() {
+            return [...state.capturedPointers]
+          },
+        }
+      })
+      .catch(() => {})
+  }
+
+  async function waitForAuthoredArtifactFrame(page) {
+    const focused = page.locator('[data-slot="artifact-runtime-focused"]').first()
+    if (!(await focused.isVisible().catch(() => false))) {
+      const expand = page.getByRole('button', { name: 'Expand' }).first()
+      if (await expand.isVisible().catch(() => false)) {
+        await expand.click().catch(() => {})
+        await focused.waitFor({ state: 'visible', timeout: 15_000 }).catch(() => {})
+      }
+    }
+
+    const mountDeadline = Date.now() + 25_000
+    while (Date.now() < mountDeadline) {
+      for (const f of page.frames()) {
+        if (f === page.mainFrame()) continue
+        const ready = await f
+          .evaluate(() => {
+            const hasStage =
+              document.querySelectorAll('[data-theorem-scenery-stage], canvas, svg').length > 0
+            const hasErr = Boolean(document.querySelector('[data-theorem-app-error]'))
+            const hasRoot = (document.body?.innerHTML?.length ?? 0) > 120
+            return hasStage || hasErr || hasRoot
+          })
+          .catch(() => false)
+        if (ready) {
+          await page.waitForTimeout(1000)
+          return f
+        }
+      }
+      await page.waitForTimeout(500)
+    }
+
+    const childFrames = page.frames().filter((f) => f !== page.mainFrame())
+    return (
+      childFrames.find((f) => f.url().startsWith('blob:') || f.url().startsWith('about:srcdoc')) ??
+      childFrames.find((f) => f.url() !== 'about:blank') ??
+      null
+    )
+  }
+
+  function createLiveAuthoredSession({
+    liveBrowser,
+    context,
+    page,
+    getAppFrame,
+    runId,
+    authoredApps,
+    promptId,
+  }) {
+    let isClosed = false
+
+    const resolveFrame = async () => {
+      let frame = getAppFrame()
+      if (!frame || frame.isDetached()) {
+        frame = await waitForAuthoredArtifactFrame(page)
+      }
+      if (frame) await installRecorderOnTarget(frame)
+      return frame
+    }
+
+    const session = {
+      _page: page,
+      _context: context,
+      _liveBrowser: liveBrowser,
+
+      async readModel() {
+        const frame = await resolveFrame()
+        const hostDataset = await page
+          .evaluate(() => {
+            const runtimeEl = document.querySelector('[data-slot="artifact-runtime"]')
+            return runtimeEl ? { ...runtimeEl.dataset } : {}
+          })
+          .catch(() => ({}))
+
+        if (!frame) {
+          return {
+            identity: {
+              artifactId: hostDataset.artifactId ?? null,
+              definitionId: hostDataset.definitionId ?? null,
+              runId: runId ?? null,
+            },
+            definition: { revision: null, subjects: [], connections: [], extensions: {} },
+            state: { revision: null, step: 0, subjects: {} },
+            observations: { iframeMounted: false },
+          }
+        }
+
+        const raw = await frame
+          .evaluate(({ fallbackRunId, hostMeta }) => {
+            if (typeof window.__theoremArtifactModel === 'function') {
+              return { kind: 'direct', model: window.__theoremArtifactModel() }
+            }
+            if (window.__theoremArtifactModel && typeof window.__theoremArtifactModel === 'object') {
+              return { kind: 'direct', model: window.__theoremArtifactModel }
+            }
+            if (typeof window.__theoremWorkbench?.exportSnapshot === 'function') {
+              return { kind: 'workbench-snapshot', snap: window.__theoremWorkbench.exportSnapshot() }
+            }
+            const reg = window.__theoremSceneryRegistry?.readIntegration?.() ?? null
+            const liveInstances = (reg?.instances ?? []).filter((i) => !i.disposed)
+            const subjectIds = [
+              ...new Set([
+                ...(reg?.bindings ?? []).map((b) => b.subjectId).filter(Boolean),
+                ...liveInstances.map((i) => i.subjectId).filter(Boolean),
+              ]),
+            ]
+            const artifactId =
+              reg?.artifactId ??
+              liveInstances.find((i) => i.artifactId)?.artifactId ??
+              hostMeta.artifactId ??
+              document.querySelector('[data-artifact-id]')?.getAttribute('data-artifact-id') ??
+              null
+            return {
+              kind: 'registry-only',
+              model: {
+                identity: {
+                  artifactId,
+                  definitionId: hostMeta.definitionId ?? artifactId ?? null,
+                  runId: fallbackRunId ?? null,
+                },
+                definition: {
+                  revision:
+                    document.querySelector('[data-revision]')?.getAttribute('data-revision') ?? null,
+                  subjects: subjectIds.map((sid) => ({ id: sid, kind: 'observed-subject', properties: {} })),
+                  connections: [],
+                  extensions: {},
+                },
+                state: {
+                  revision:
+                    document.querySelector('[data-revision]')?.getAttribute('data-revision') ?? null,
+                  step: Number(document.querySelector('[data-steps]')?.getAttribute('data-steps') ?? 0),
+                  subjects: Object.fromEntries(subjectIds.map((sid) => [sid, {}])),
+                },
+                observations: {
+                  iframeMounted: true,
+                  liveDisplays: liveInstances.filter((i) => i.category === 'display').length,
+                  liveNodes: liveInstances.filter((i) => i.category === 'node').length,
+                  liveListeners: liveInstances.filter((i) => i.category === 'input-listener').length,
+                },
+              },
+            }
+          }, { fallbackRunId: runId, hostMeta: hostDataset })
+          .catch((err) => ({ kind: 'error', error: String(err) }))
+
+        if (raw.kind === 'workbench-snapshot' && raw.snap) {
+          return projectSnapshotToModel(raw.snap)
+        }
+        if (raw.kind === 'direct' || raw.kind === 'registry-only') {
+          return raw.model
+        }
+        throw new Error(`Failed to read canonical model from authored artifact iframe: ${raw.error}`)
+      },
+
+      async readView() {
+        const frame = await resolveFrame()
+        const hostView = await page.evaluate(() => {
+          const toXY = (r) =>
+            r ? { x: r.left, y: r.top, width: r.width, height: r.height } : null
+          const ws = document.querySelector('[data-workspace-surface], [data-workspace-area]')
+          const runtimeEl = document.querySelector('[data-slot="artifact-runtime"]')
+          const iframeEl = runtimeEl?.querySelector('iframe') ?? document.querySelector('iframe')
+          const composerEl = document.querySelector(
+            '[data-composer-float] [data-appearance-part="composer"], [data-appearance-part="composer"][data-runtime-exclusion], [data-runtime-exclusion]',
+          )
+          const editable =
+            composerEl?.querySelector('textarea, [contenteditable="true"], [role="textbox"]') ??
+            document.querySelector('[aria-label="Message input"], [role="textbox"]')
+          let draft = ''
+          let selection = { start: 0, end: 0 }
+          if (editable instanceof HTMLTextAreaElement || editable instanceof HTMLInputElement) {
+            draft = editable.value
+            selection = {
+              start: editable.selectionStart ?? 0,
+              end: editable.selectionEnd ?? 0,
+            }
+          } else if (editable) {
+            draft = editable.textContent ?? ''
+            const sel = window.getSelection()
+            if (sel && sel.rangeCount > 0 && editable.contains(sel.anchorNode)) {
+              selection = { start: sel.anchorOffset, end: sel.focusOffset }
+            }
+          }
+          const exclusions = [...document.querySelectorAll('[data-runtime-exclusion]')]
+            .map((el) => el.getBoundingClientRect())
+            .filter((r) => r.width > 0 && r.height > 0)
+            .map((r) => ({ x: r.left, y: r.top, width: r.width, height: r.height }))
+
+          const overlays = [
+            ...document.querySelectorAll('[role="dialog"], [role="menu"], [data-composer-float]'),
+          ]
+            .map((el) => {
+              const r = el.getBoundingClientRect()
+              return r.width > 0 && r.height > 0
+                ? {
+                    role: el.getAttribute('role') ?? 'overlay',
+                    rect: { x: r.left, y: r.top, width: r.width, height: r.height },
+                  }
+                : null
+            })
+            .filter(Boolean)
+
+          return {
+            workspaceRect: toXY(ws?.getBoundingClientRect() ?? null),
+            sceneRect: toXY((iframeEl ?? runtimeEl)?.getBoundingClientRect() ?? null),
+            composer: {
+              instanceId:
+                composerEl?.getAttribute('data-composer-instance-id') ??
+                composerEl?.id ??
+                (composerEl ? 'live-shell-composer' : null),
+              rect: toXY(composerEl?.getBoundingClientRect() ?? null),
+              draft,
+              selection,
+            },
+            exclusions,
+            overlays,
+            pointerCaptures: window.__acceptanceRecorder?.capturedPointers?.() ?? [],
+          }
+        })
+
+        let frameView = {
+          sliderWidgets: [],
+          pointerCaptures: [],
+          activeEditLeases: [],
+          overlays: [],
+          views: [],
+        }
+        if (frame) {
+          frameView = await frame
+            .evaluate(() => {
+              const sliderWidgets = []
+              for (const el of document.querySelectorAll('input[type="range"], [role="slider"]')) {
+                const rect = el.getBoundingClientRect()
+                const style = getComputedStyle(el)
+                const visible =
+                  rect.width > 0 &&
+                  rect.height > 0 &&
+                  style.display !== 'none' &&
+                  style.visibility !== 'hidden' &&
+                  Number(style.opacity) > 0
+                sliderWidgets.push({
+                  visible,
+                  kind: el.tagName === 'INPUT' ? 'native-range' : 'aria-slider',
+                  scope: 'artifact',
+                  targetId:
+                    el.getAttribute('data-subject-id') ?? el.getAttribute('aria-label') ?? null,
+                  objectAttached: Boolean(el.closest('[data-theorem-scenery-stage]')),
+                  semanticOnly: !visible,
+                  canonicalOperation: el.getAttribute('data-canonical-operation') ?? null,
+                })
+              }
+              const overlays = [
+                ...document.querySelectorAll('[role="dialog"], [role="menu"], [role="region"]'),
+              ]
+                .map((el) => {
+                  const r = el.getBoundingClientRect()
+                  return r.width > 0 && r.height > 0
+                    ? {
+                        role: el.getAttribute('role') ?? 'overlay',
+                        label: el.getAttribute('aria-label') ?? null,
+                        rect: { x: r.left, y: r.top, width: r.width, height: r.height },
+                      }
+                    : null
+                })
+                .filter(Boolean)
+              const activeEditLeases =
+                typeof window.__theoremWorkbench?.activeEditLeases === 'function'
+                  ? window.__theoremWorkbench.activeEditLeases()
+                  : []
+              return {
+                sliderWidgets,
+                pointerCaptures: window.__acceptanceRecorder?.capturedPointers?.() ?? [],
+                activeEditLeases,
+                overlays,
+                views: [],
+              }
+            })
+            .catch(() => frameView)
+        }
+
+        return {
+          workspaceRect: hostView.workspaceRect,
+          sceneRect: hostView.sceneRect,
+          composer: hostView.composer,
+          exclusions: hostView.exclusions,
+          pointerCaptures: [
+            ...new Set([...hostView.pointerCaptures, ...frameView.pointerCaptures]),
+          ],
+          activeEditLeases: frameView.activeEditLeases,
+          views: frameView.views,
+          overlays: [...hostView.overlays, ...frameView.overlays],
+          sliderWidgets: frameView.sliderWidgets,
+        }
+      },
+
+      async readIntegration() {
+        const frame = await resolveFrame()
+        const reg = frame
+          ? await frame
+              .evaluate(() => window.__theoremSceneryRegistry?.readIntegration?.() ?? null)
+              .catch(() => null)
+          : null
+
+        const build = await resolveSceneryBuildEvidence(WORKTREE_ROOT)
+        const latestApp = authoredApps.at(-1) ?? null
+        const authoredPath = `authored/${promptId ?? 'artifact'}.html`
+        const authoredFiles = latestApp
+          ? [
+              {
+                path: authoredPath,
+                text: latestApp.html,
+                sha256: sha256Hex(Buffer.from(latestApp.html, 'utf8')),
+                bytes: Buffer.byteLength(latestApp.html, 'utf8'),
+              },
+            ]
+          : []
+
+        // If the live authored artifact imports @theorem/scenery or scenerystack, record that importer honestly
+        const modules = build.modules.map((m) => ({
+          ...m,
+          importers: latestApp ? [authoredPath, ...m.importers] : m.importers,
+        }))
+
+        const liveInstances = reg?.instances ?? []
+        const artifactId =
+          reg?.artifactId ??
+          liveInstances.find((i) => !i.disposed && i.artifactId)?.artifactId ??
+          null
+
+        return {
+          artifactId,
+          authoredFiles,
+          modules,
+          instances: liveInstances,
+          bindings: reg?.bindings ?? [],
+        }
+      },
+
+      async driveInput(action) {
+        const frame = await resolveFrame()
+        await installRecorderOnTarget(page)
+        if (frame) await installRecorderOnTarget(frame)
+
+        const startRecording = async () => {
+          await page.evaluate(() => window.__acceptanceRecorder?.start?.()).catch(() => {})
+          if (frame) {
+            await frame.evaluate(() => window.__acceptanceRecorder?.start?.()).catch(() => {})
+          }
+        }
+        const stopRecording = async () => {
+          const frameEvents = frame
+            ? await frame.evaluate(() => window.__acceptanceRecorder?.stop?.() ?? []).catch(() => [])
+            : []
+          const pageEvents = await page
+            .evaluate(() => window.__acceptanceRecorder?.stop?.() ?? [])
+            .catch(() => [])
+          return frameEvents.length > 0 ? frameEvents : pageEvents
+        }
+
+        const iframeBox = await page
+          .locator('[data-slot="artifact-runtime"] iframe, iframe')
+          .first()
+          .boundingBox()
+          .catch(() => null)
+
+        if (action.kind === 'composer-typing-and-selection') {
+          const editable = page
+            .getByRole('textbox', { name: 'Message input', exact: true })
+            .or(
+              page.locator(
+                '[data-composer-float] textarea, [data-composer-float] [contenteditable="true"], [data-runtime-exclusion] [role="textbox"]',
+              ),
+            )
+            .first()
+          await editable.waitFor({ state: 'visible', timeout: 10_000 })
+          const box = await editable.boundingBox()
+          if (!box) throw new Error('Live composer editable box unavailable')
+          await startRecording()
+          await page.mouse.click(box.x + Math.min(box.width - 12, 48), box.y + box.height / 2)
+          if (action.appendText) await page.keyboard.type(action.appendText)
+          await page.waitForTimeout(100)
+          const events = await stopRecording()
+          return { device: 'pointer', kind: action.kind, events }
+        }
+
+        if (action.kind === 'move-object' && action.device === 'pointer') {
+          let startPt = null
+          let endPt = null
+          let screenToWorld = null
+          if (frame && iframeBox) {
+            const mapped = await frame
+              .evaluate(
+                ({ targetId, targetPt }) => {
+                  const wb = window.__theoremWorkbench
+                  if (wb && typeof wb.worldToScreen === 'function') {
+                    const obj = wb.construction?.object?.(targetId)
+                    const pos = obj?.state?.position ?? { x: 0, y: 0 }
+                    return {
+                      startLocal: wb.worldToScreen(pos.x, pos.y),
+                      endLocal: wb.worldToScreen(targetPt[0], targetPt[1]),
+                      screenToWorld: wb.screenToWorldMatrix?.() ?? null,
+                    }
+                  }
+                  if (typeof window.__theoremArtifactWorldToScreen === 'function') {
+                    return window.__theoremArtifactWorldToScreen(targetId, targetPt)
+                  }
+                  return null
+                },
+                { targetId: action.targetId, targetPt: action.point },
+              )
+              .catch(() => null)
+            if (mapped?.startLocal && mapped?.endLocal) {
+              startPt = {
+                x: iframeBox.x + mapped.startLocal.clientX,
+                y: iframeBox.y + mapped.startLocal.clientY,
+              }
+              endPt = {
+                x: iframeBox.x + mapped.endLocal.clientX,
+                y: iframeBox.y + mapped.endLocal.clientY,
+              }
+              screenToWorld = mapped.screenToWorld ?? null
+            }
+          }
+          if (!startPt && iframeBox) {
+            startPt = {
+              x: iframeBox.x + iframeBox.width * 0.5,
+              y: iframeBox.y + iframeBox.height * 0.42,
+            }
+            endPt = {
+              x: iframeBox.x + iframeBox.width * 0.5 + 60,
+              y: iframeBox.y + iframeBox.height * 0.42 - 35,
+            }
+          }
+          if (!startPt || !endPt) {
+            throw new Error('Authored artifact iframe bounding box unavailable for pointer drag')
+          }
+          await startRecording()
+          await page.mouse.move(startPt.x, startPt.y)
+          await page.mouse.down()
+          await page.mouse.move(endPt.x, endPt.y, { steps: 10 })
+          if (action.commit === false) {
+            await page.keyboard.press('Escape')
+            await page.waitForTimeout(80)
+          }
+          await page.mouse.up()
+          await page.waitForTimeout(200)
+          const events = await stopRecording()
+          return {
+            device: 'pointer',
+            kind: action.kind,
+            subjectId: action.targetId,
+            ...(screenToWorld ? { screenToWorld } : {}),
+            events,
+          }
+        }
+
+        if (action.kind === 'paint') {
+          if (!iframeBox) {
+            throw new Error('Authored artifact iframe bounding box unavailable for paint stroke')
+          }
+          let screenPts = null
+          if (frame && Array.isArray(action.points)) {
+            const localPts = await frame
+              .evaluate((pts) => {
+                if (typeof window.__theoremWorkbench?.worldToScreen === 'function') {
+                  return pts.map(([x, y]) => window.__theoremWorkbench.worldToScreen(x, y))
+                }
+                return null
+              }, action.points)
+              .catch(() => null)
+            if (Array.isArray(localPts) && localPts.every(Boolean)) {
+              screenPts = localPts.map((p) => ({
+                x: iframeBox.x + p.clientX,
+                y: iframeBox.y + p.clientY,
+              }))
+            }
+          }
+          if (!screenPts) {
+            const cx = iframeBox.x + iframeBox.width * 0.45
+            const cy = iframeBox.y + iframeBox.height * 0.45
+            screenPts = [
+              { x: cx - 40, y: cy },
+              { x: cx + 40, y: cy },
+            ]
+          }
+          await startRecording()
+          await page.mouse.move(screenPts[0].x, screenPts[0].y)
+          await page.mouse.down()
+          for (let i = 1; i < screenPts.length; i++) {
+            await page.mouse.move(screenPts[i].x, screenPts[i].y, { steps: 12 })
+          }
+          await page.mouse.up()
+          await page.waitForTimeout(200)
+          const events = await stopRecording()
+          return { device: 'pointer', kind: action.kind, subjectId: action.targetId, events }
+        }
+
+        if (action.device === 'keyboard' || action.key || action.text) {
+          await startRecording()
+          if (action.key) await page.keyboard.press(action.key)
+          if (action.text) await page.keyboard.type(action.text)
+          await page.waitForTimeout(120)
+          const events = await stopRecording()
+          return { device: 'keyboard', kind: action.kind ?? 'keyboard', events }
+        }
+
+        if (iframeBox) {
+          const cx = action.clientX ?? iframeBox.x + iframeBox.width * 0.5
+          const cy = action.clientY ?? iframeBox.y + iframeBox.height * 0.42
+          await startRecording()
+          await page.mouse.click(cx, cy)
+          await page.waitForTimeout(120)
+          const events = await stopRecording()
+          return { device: 'pointer', kind: action.kind ?? 'click', events }
+        }
+
+        throw new Error(`Unsupported live authored input action: ${JSON.stringify(action)}`)
+      },
+
+      input(action) {
+        return session.driveInput(action)
+      },
+
+      async execute(command) {
+        const frame = await resolveFrame()
+        if (!frame) throw new Error('Authored artifact iframe is not mounted')
+        const executed = await frame
+          .evaluate((cmd) => {
+            if (cmd.kind === 'step' && typeof window.__theoremWorkbench?.execute === 'function') {
+              window.__theoremWorkbench.execute(cmd.count ?? 1)
+              return true
+            }
+            if (typeof window.__theoremArtifactExecute === 'function') {
+              window.__theoremArtifactExecute(cmd)
+              return true
+            }
+            return false
+          }, command)
+          .catch(() => false)
+        if (!executed && command.kind === 'step') {
+          const stepBtn = frame.getByRole('button', { name: /step/i }).first()
+          if (await stepBtn.isVisible().catch(() => false)) {
+            await stepBtn.click()
+            await page.waitForTimeout(150)
+            return
+          }
+        }
+        if (!executed) {
+          throw new Error(
+            `Authored artifact does not expose canonical execute(${command.kind}) hook`,
+          )
+        }
+        await page.waitForTimeout(150)
+      },
+
+      async dispatch(request) {
+        const frame = await resolveFrame()
+        if (!frame) return { status: 'rejected', reason: 'Authored artifact iframe not mounted' }
+        return frame
+          .evaluate((req) => {
+            if (typeof window.__theoremWorkbench?.dispatchCanonical === 'function') {
+              return window.__theoremWorkbench.dispatchCanonical(req)
+            }
+            if (typeof window.__theoremArtifactDispatch === 'function') {
+              return window.__theoremArtifactDispatch(req)
+            }
+            return {
+              status: 'unsupported',
+              reason: 'Authored artifact does not expose canonical dispatch hook',
+            }
+          }, request)
+          .catch((err) => ({ status: 'error', reason: String(err) }))
+      },
+
+      async capture(nameOrOpts) {
+        const label =
+          typeof nameOrOpts === 'string' ? nameOrOpts : (nameOrOpts?.label ?? 'authoring-capture')
+        return writeScreenshotPng(page, label)
+      },
+
+      async close() {
+        if (isClosed) return
+        isClosed = true
+        activeSessions.delete(session)
+        try {
+          if (liveBrowser) await liveBrowser.close()
+        } catch {
+          // ignore already-closed browser
+        }
+      },
+    }
+
+    activeSessions.add(session)
+    return session
+  }
+
   const capabilities = [
     'canonical-read',
     'real-input',
@@ -1336,10 +2117,16 @@ export async function createAdapter({ candidate, runDir, caseId, seed }) {
       storeDaemonPath: STORE_DAEMON_PATH,
       observedBinding: observation.observedBinding,
       identityEvidence,
-      knownUnobservableBoundaries:
-        process.env.E2E_ENABLE_LIVE_AUTHORING === '1'
+      diagnosticBoundary: DIAGNOSTIC_BOUNDARY,
+      knownUnobservableBoundaries: [
+        'P-06 exercises real SIGKILL process loss and disk recovery via the local adapter store daemon (scripts/e2e/immersive-1.1-store-daemon.mjs), not the production Theorem backend artifact save/reopen API.',
+        'P-07 exercises real local Python 3 subprocess execution with held out-of-order delivery via adapter orchestration, not the production Theorem scientific-compute API.',
+        ...(process.env.E2E_ENABLE_LIVE_AUTHORING === '1'
           ? []
-          : ['Live ordinary LLM authoring (P-11) is disabled unless E2E_ENABLE_LIVE_AUTHORING=1 with a configured live model provider.'],
+          : [
+              'Live ordinary LLM authoring (P-11) is disabled unless E2E_ENABLE_LIVE_AUTHORING=1 with a configured live model provider.',
+            ]),
+      ],
     },
 
     async openCase({ fixture }) {
@@ -1612,10 +2399,158 @@ export async function createAdapter({ candidate, runDir, caseId, seed }) {
       return { integrations: [integration], consumers }
     },
 
-    async author() {
-      throw new BlockedError(
-        'Live ordinary LLM authoring (P-11) is not enabled in this offline verification run (set E2E_ENABLE_LIVE_AUTHORING=1 with a live provider). Per EVIDENCE-POLICY.md, no fixture may substitute for ordinary authoring.',
-      )
+    async author({ id, family, prompt, seed } = {}) {
+      if (process.env.E2E_ENABLE_LIVE_AUTHORING !== '1') {
+        throw new BlockedError(
+          'Live ordinary LLM authoring (P-11) is not enabled in this offline verification run (set E2E_ENABLE_LIVE_AUTHORING=1 with a live provider). Per EVIDENCE-POLICY.md, no fixture may substitute for ordinary authoring.',
+        )
+      }
+
+      const [{ open }, { turns }, { UI }] = await Promise.all([
+        import('./lib.mjs'),
+        import('./turns.mjs'),
+        import('./config.mjs'),
+      ])
+
+      let liveSession = null
+      try {
+        liveSession = await open('/')
+      } catch (error) {
+        throw new BlockedError(
+          `Signed-in turnkey stack at ${UI} is unreachable for live authoring (P-11): ${error?.message ?? error}`,
+        )
+      }
+
+      try {
+        const { browser: liveBrowser, context, page } = liveSession
+        const thread = turns(liveSession)
+
+        // Pick a real non-fixture model from the live catalog (honoring COHORT_MODEL if set)
+        const catalog = await thread.json('/models').catch(() => ({}))
+        const models = catalog.models ?? catalog.catalog ?? []
+        const realModels = models.filter((m) => (m.provider ?? m.id?.split('/')[0]) !== 'fixture')
+        const preferred = process.env.COHORT_MODEL ?? ''
+        const pref = await thread.json('/preferences').catch(() => ({}))
+        const selected =
+          (preferred &&
+            realModels.find((m) => `${m.provider}/${m.model ?? m.id}` === preferred)) ||
+          realModels.find((m) => `${m.provider}/${m.model ?? m.id}` === pref.defaultModel) ||
+          realModels.find((m) =>
+            /claude|gpt-5|gpt-4|gemini|minimax/i.test(`${m.provider}/${m.model ?? m.id}`),
+          ) ||
+          realModels[0]
+
+        if (!selected) {
+          throw new BlockedError(
+            `No real non-fixture model available in live catalog at ${UI}/api/chat/v1/models (set COHORT_MODEL or configure a live provider).`,
+          )
+        }
+
+        const modelName = `${selected.provider}/${selected.model ?? selected.id}`
+        await thread.setPreferences([modelName], modelName)
+
+        // Fresh independent thread at ${UI}/
+        await page.goto(`${UI}/`, { waitUntil: 'domcontentloaded', timeout: 60_000 })
+        await page.waitForTimeout(800)
+
+        const composer = page.getByRole('textbox', { name: 'Message input', exact: true })
+        await composer.waitFor({ state: 'visible', timeout: 30_000 })
+
+        const sent = await thread.send(prompt, { box: composer, keys: 'ControlOrMeta+Enter' })
+        const sentRunId = sent.run?.runId
+        const outcome = await thread.ended({ looks: 140 })
+        const finalRunId = outcome?.runId ?? sentRunId
+        if (!finalRunId) {
+          throw new Error(
+            `Live authoring run for ${id ?? family ?? 'prompt'} did not produce a runId (outcome=${JSON.stringify(outcome)})`,
+          )
+        }
+
+        const actualModelId = sent.acting?.model
+          ? `${sent.acting.provider}/${sent.acting.model}`
+          : modelName
+
+        // Capture exact outgoing /runs/${finalRunId}/model-requests payload to disk
+        const modelRequests = await thread.json(
+          `/runs/${encodeURIComponent(finalRunId)}/model-requests`,
+        )
+        const reqBytes = Buffer.from(JSON.stringify(modelRequests, null, 2) + '\n', 'utf8')
+        const reqSha256 = sha256Hex(reqBytes)
+        const safeId = String(id ?? family ?? finalRunId).replace(/[^A-Za-z0-9._-]/g, '-')
+        const relEvidencePath = `P-11-live/${safeId}-model-requests.json`
+        const caseLiveDir = resolve(runDir, 'P-11-live')
+        await mkdir(caseLiveDir, { recursive: true })
+        await writeFile(resolve(caseLiveDir, `${safeId}-model-requests.json`), reqBytes)
+
+        // Also mirror byte-identically under ${THEOREM_ACCEPTANCE_OUT}/P-11-live/ when configured
+        if (process.env.THEOREM_ACCEPTANCE_OUT) {
+          const outLiveDir = resolve(process.env.THEOREM_ACCEPTANCE_OUT, 'P-11-live')
+          if (outLiveDir !== caseLiveDir) {
+            await mkdir(outLiveDir, { recursive: true })
+            await writeFile(resolve(outLiveDir, `${safeId}-model-requests.json`), reqBytes)
+          }
+        }
+
+        // Extract verbatim context snippets actually present in the captured payload (never fabricated)
+        const snippets = extractContextSnippetsFromPayload(modelRequests)
+
+        // Extract real authored write_app HTML from the run detail (falling back to modelRequests)
+        let authoredApps = []
+        const runDetail = await thread
+          .json(`/runs/${encodeURIComponent(finalRunId)}`)
+          .catch(() => null)
+        if (runDetail) {
+          authoredApps = extractWriteAppFromRun(runDetail)
+        }
+        if (authoredApps.length === 0) {
+          authoredApps = extractWriteAppFromRun(modelRequests)
+        }
+
+        // Wait for rendered artifact iframe inside the signed-in shell
+        let appFrame = await waitForAuthoredArtifactFrame(page)
+        await installRecorderOnTarget(page)
+        if (appFrame) await installRecorderOnTarget(appFrame)
+
+        const session = createLiveAuthoredSession({
+          liveBrowser,
+          context,
+          page,
+          getAppFrame: () => appFrame,
+          runId: finalRunId,
+          authoredApps,
+          promptId: safeId,
+        })
+
+        return {
+          route: {
+            requestId: finalRunId,
+            modelId: actualModelId,
+            endpoint: `${UI}/api/chat/v1/runs/${encodeURIComponent(finalRunId)}`,
+          },
+          requestEvidence: {
+            path: relEvidencePath,
+            sha256: reqSha256,
+            mediaType: 'application/json',
+          },
+          contextEvidence: {
+            snippets,
+          },
+          metadata: {
+            id: id ?? null,
+            family: family ?? null,
+            seed: seed ?? null,
+            outcome: outcome?.outcome ?? null,
+          },
+          session,
+        }
+      } catch (error) {
+        try {
+          await liveSession?.browser?.close?.()
+        } catch {
+          // ignore cleanup failure
+        }
+        throw error
+      }
     },
 
     async close() {

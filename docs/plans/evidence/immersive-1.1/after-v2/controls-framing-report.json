@@ -1,0 +1,1920 @@
+{
+  "schema": "theorem.immersive.controls-framing-check/1",
+  "specVersion": "1.1",
+  "startedAt": "2026-12-03T18:42:43.349Z",
+  "finishedAt": "2026-12-03T18:45:32.193Z",
+  "sceneryBaseUrl": "http://127.0.0.1:3481",
+  "liveStackUrl": null,
+  "outDir": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/after-v2",
+  "status": "passed",
+  "summary": {
+    "totalChecks": 6,
+    "passedChecks": 6,
+    "failedChecks": 0,
+    "totalAssertions": 132,
+    "passedAssertions": 132,
+    "failedAssertions": 0,
+    "screenshotsCaptured": 22
+  },
+  "checks": [
+    {
+      "id": "CHECK-1",
+      "title": "Useful subject framing across Desktop, Tablet, and Phone",
+      "status": "passed",
+      "passedCount": 60,
+      "failedCount": 0,
+      "assertions": [
+        {
+          "name": "scenery-hopfield/desktop/dark: zero console/page errors",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "scenery-hopfield/desktop/dark: zero visible sliders",
+          "passed": true,
+          "detail": "visibleSliders=0"
+        },
+        {
+          "name": "scenery-hopfield/desktop/dark: Hopfield board bounds reported",
+          "passed": true,
+          "detail": "{\"x\":462,\"y\":85,\"width\":498,\"height\":498}"
+        },
+        {
+          "name": "scenery-hopfield/desktop/dark: Hopfield 8x8 cell width >= 48px",
+          "passed": true,
+          "detail": "cellWidth=62.3px"
+        },
+        {
+          "name": "scenery-hopfield/desktop/dark: Hopfield board occupies substantial clear viewport",
+          "passed": true,
+          "detail": "width=498.0px (34.6% vw), height=498.0px (63.8% clearH)"
+        },
+        {
+          "name": "scenery-hopfield/desktop/dark: Hopfield board does not overlap composer",
+          "passed": true,
+          "detail": "overlapArea=0.0px²"
+        },
+        {
+          "name": "scenery-hopfield/desktop/light: zero console/page errors",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "scenery-hopfield/desktop/light: zero visible sliders",
+          "passed": true,
+          "detail": "visibleSliders=0"
+        },
+        {
+          "name": "scenery-hopfield/desktop/light: Hopfield board bounds reported",
+          "passed": true,
+          "detail": "{\"x\":462,\"y\":85,\"width\":498,\"height\":498}"
+        },
+        {
+          "name": "scenery-hopfield/desktop/light: Hopfield 8x8 cell width >= 48px",
+          "passed": true,
+          "detail": "cellWidth=62.3px"
+        },
+        {
+          "name": "scenery-hopfield/desktop/light: Hopfield board occupies substantial clear viewport",
+          "passed": true,
+          "detail": "width=498.0px (34.6% vw), height=498.0px (63.8% clearH)"
+        },
+        {
+          "name": "scenery-hopfield/desktop/light: Hopfield board does not overlap composer",
+          "passed": true,
+          "detail": "overlapArea=0.0px²"
+        },
+        {
+          "name": "scenery-hopfield/tablet/dark: zero console/page errors",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "scenery-hopfield/tablet/dark: zero visible sliders",
+          "passed": true,
+          "detail": "visibleSliders=0"
+        },
+        {
+          "name": "scenery-hopfield/tablet/dark: Hopfield board bounds reported",
+          "passed": true,
+          "detail": "{\"x\":161,\"y\":269,\"width\":445,\"height\":445}"
+        },
+        {
+          "name": "scenery-hopfield/tablet/dark: Hopfield 8x8 cell width >= 42px",
+          "passed": true,
+          "detail": "cellWidth=55.6px"
+        },
+        {
+          "name": "scenery-hopfield/tablet/dark: Hopfield board occupies substantial clear viewport",
+          "passed": true,
+          "detail": "width=445.0px (57.9% vw), height=445.0px (49.2% clearH)"
+        },
+        {
+          "name": "scenery-hopfield/tablet/dark: Hopfield board does not overlap composer",
+          "passed": true,
+          "detail": "overlapArea=0.0px²"
+        },
+        {
+          "name": "scenery-hopfield/tablet/light: zero console/page errors",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "scenery-hopfield/tablet/light: zero visible sliders",
+          "passed": true,
+          "detail": "visibleSliders=0"
+        },
+        {
+          "name": "scenery-hopfield/tablet/light: Hopfield board bounds reported",
+          "passed": true,
+          "detail": "{\"x\":161,\"y\":269,\"width\":445,\"height\":445}"
+        },
+        {
+          "name": "scenery-hopfield/tablet/light: Hopfield 8x8 cell width >= 42px",
+          "passed": true,
+          "detail": "cellWidth=55.6px"
+        },
+        {
+          "name": "scenery-hopfield/tablet/light: Hopfield board occupies substantial clear viewport",
+          "passed": true,
+          "detail": "width=445.0px (57.9% vw), height=445.0px (49.2% clearH)"
+        },
+        {
+          "name": "scenery-hopfield/tablet/light: Hopfield board does not overlap composer",
+          "passed": true,
+          "detail": "overlapArea=0.0px²"
+        },
+        {
+          "name": "scenery-hopfield/phone/dark: zero console/page errors",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "scenery-hopfield/phone/dark: zero visible sliders",
+          "passed": true,
+          "detail": "visibleSliders=0"
+        },
+        {
+          "name": "scenery-hopfield/phone/dark: Hopfield board bounds reported",
+          "passed": true,
+          "detail": "{\"x\":63,\"y\":270,\"width\":264,\"height\":264}"
+        },
+        {
+          "name": "scenery-hopfield/phone/dark: Hopfield 8x8 cell width >= 30px",
+          "passed": true,
+          "detail": "cellWidth=33.0px"
+        },
+        {
+          "name": "scenery-hopfield/phone/dark: Hopfield board occupies substantial clear viewport",
+          "passed": true,
+          "detail": "width=264.0px (67.7% vw), height=264.0px (38.8% clearH)"
+        },
+        {
+          "name": "scenery-hopfield/phone/dark: Hopfield board does not overlap composer",
+          "passed": true,
+          "detail": "overlapArea=0.0px²"
+        },
+        {
+          "name": "scenery-hopfield/phone/light: zero console/page errors",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "scenery-hopfield/phone/light: zero visible sliders",
+          "passed": true,
+          "detail": "visibleSliders=0"
+        },
+        {
+          "name": "scenery-hopfield/phone/light: Hopfield board bounds reported",
+          "passed": true,
+          "detail": "{\"x\":63,\"y\":270,\"width\":264,\"height\":264}"
+        },
+        {
+          "name": "scenery-hopfield/phone/light: Hopfield 8x8 cell width >= 30px",
+          "passed": true,
+          "detail": "cellWidth=33.0px"
+        },
+        {
+          "name": "scenery-hopfield/phone/light: Hopfield board occupies substantial clear viewport",
+          "passed": true,
+          "detail": "width=264.0px (67.7% vw), height=264.0px (38.8% clearH)"
+        },
+        {
+          "name": "scenery-hopfield/phone/light: Hopfield board does not overlap composer",
+          "passed": true,
+          "detail": "overlapArea=0.0px²"
+        },
+        {
+          "name": "scenery-gradient-descent/desktop/dark: zero console/page errors",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "scenery-gradient-descent/desktop/dark: zero visible sliders",
+          "passed": true,
+          "detail": "visibleSliders=0"
+        },
+        {
+          "name": "scenery-gradient-descent/desktop/dark: Gradient Descent subject bounds reported",
+          "passed": true,
+          "detail": "{\"x\":394,\"y\":72,\"width\":651,\"height\":588}"
+        },
+        {
+          "name": "scenery-gradient-descent/desktop/dark: Gradient Descent subject fills useful workspace",
+          "passed": true,
+          "detail": "width=651.0px (45.2% vw), height=588.0px (75.4% clearH)"
+        },
+        {
+          "name": "scenery-gradient-descent/desktop/light: zero console/page errors",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "scenery-gradient-descent/desktop/light: zero visible sliders",
+          "passed": true,
+          "detail": "visibleSliders=0"
+        },
+        {
+          "name": "scenery-gradient-descent/desktop/light: Gradient Descent subject bounds reported",
+          "passed": true,
+          "detail": "{\"x\":394,\"y\":72,\"width\":651,\"height\":588}"
+        },
+        {
+          "name": "scenery-gradient-descent/desktop/light: Gradient Descent subject fills useful workspace",
+          "passed": true,
+          "detail": "width=651.0px (45.2% vw), height=588.0px (75.4% clearH)"
+        },
+        {
+          "name": "scenery-gradient-descent/tablet/dark: zero console/page errors",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "scenery-gradient-descent/tablet/dark: zero visible sliders",
+          "passed": true,
+          "detail": "visibleSliders=0"
+        },
+        {
+          "name": "scenery-gradient-descent/tablet/dark: Gradient Descent subject bounds reported",
+          "passed": true,
+          "detail": "{\"x\":129,\"y\":188,\"width\":510,\"height\":490}"
+        },
+        {
+          "name": "scenery-gradient-descent/tablet/dark: Gradient Descent subject fills useful workspace",
+          "passed": true,
+          "detail": "width=510.0px (66.4% vw), height=490.0px (54.2% clearH)"
+        },
+        {
+          "name": "scenery-gradient-descent/tablet/light: zero console/page errors",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "scenery-gradient-descent/tablet/light: zero visible sliders",
+          "passed": true,
+          "detail": "visibleSliders=0"
+        },
+        {
+          "name": "scenery-gradient-descent/tablet/light: Gradient Descent subject bounds reported",
+          "passed": true,
+          "detail": "{\"x\":129,\"y\":188,\"width\":510,\"height\":490}"
+        },
+        {
+          "name": "scenery-gradient-descent/tablet/light: Gradient Descent subject fills useful workspace",
+          "passed": true,
+          "detail": "width=510.0px (66.4% vw), height=490.0px (54.2% clearH)"
+        },
+        {
+          "name": "scenery-gradient-descent/phone/dark: zero console/page errors",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "scenery-gradient-descent/phone/dark: zero visible sliders",
+          "passed": true,
+          "detail": "visibleSliders=0"
+        },
+        {
+          "name": "scenery-gradient-descent/phone/dark: Gradient Descent subject bounds reported",
+          "passed": true,
+          "detail": "{\"x\":29,\"y\":182,\"width\":333,\"height\":348}"
+        },
+        {
+          "name": "scenery-gradient-descent/phone/dark: Gradient Descent subject fills useful workspace",
+          "passed": true,
+          "detail": "width=333.0px (85.4% vw), height=348.0px (51.2% clearH)"
+        },
+        {
+          "name": "scenery-gradient-descent/phone/light: zero console/page errors",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "scenery-gradient-descent/phone/light: zero visible sliders",
+          "passed": true,
+          "detail": "visibleSliders=0"
+        },
+        {
+          "name": "scenery-gradient-descent/phone/light: Gradient Descent subject bounds reported",
+          "passed": true,
+          "detail": "{\"x\":29,\"y\":182,\"width\":333,\"height\":348}"
+        },
+        {
+          "name": "scenery-gradient-descent/phone/light: Gradient Descent subject fills useful workspace",
+          "passed": true,
+          "detail": "width=333.0px (85.4% vw), height=348.0px (51.2% clearH)"
+        }
+      ],
+      "screenshots": [
+        {
+          "name": "scenery-hopfield-desktop-dark",
+          "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/after-v2/scenery-hopfield-desktop-dark.png",
+          "sha256": "7c27bbe7222704c8664052906d0583efc7dac75409974f297c9ed0c05de59d10",
+          "bytes": 107470
+        },
+        {
+          "name": "scenery-hopfield-desktop-light",
+          "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/after-v2/scenery-hopfield-desktop-light.png",
+          "sha256": "6bda3c3a6c27806c79806375cef32224ec8329877f674b0971a65774e849d075",
+          "bytes": 111156
+        },
+        {
+          "name": "scenery-hopfield-tablet-dark",
+          "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/after-v2/scenery-hopfield-tablet-dark.png",
+          "sha256": "41cbd1e922e3d914abda63e73160380f22313269c2eb491212f876c62f544ec8",
+          "bytes": 82362
+        },
+        {
+          "name": "scenery-hopfield-tablet-light",
+          "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/after-v2/scenery-hopfield-tablet-light.png",
+          "sha256": "73d70e2728584fb0daa6118d69918a8f0fb755cc4c6dfd51d665ac5ffc29a1aa",
+          "bytes": 85012
+        },
+        {
+          "name": "scenery-hopfield-phone-dark",
+          "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/after-v2/scenery-hopfield-phone-dark.png",
+          "sha256": "bf364009a992d7372426fe9872aec3cf0e12d0a611163a32bd87ccc1734ad8e3",
+          "bytes": 51075
+        },
+        {
+          "name": "scenery-hopfield-phone-light",
+          "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/after-v2/scenery-hopfield-phone-light.png",
+          "sha256": "7a3a0ea78aae8e7f97a57babd422faf44b7a0127192f07caf7cd3223bd7c7b82",
+          "bytes": 52110
+        },
+        {
+          "name": "scenery-gradient-descent-desktop-dark",
+          "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/after-v2/scenery-gradient-descent-desktop-dark.png",
+          "sha256": "221563d9f42fa0039602946db9a3c17a74f941ad7363159b5f72f603b7407476",
+          "bytes": 150037
+        },
+        {
+          "name": "scenery-gradient-descent-desktop-light",
+          "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/after-v2/scenery-gradient-descent-desktop-light.png",
+          "sha256": "003dd098e8dfc8ae2e9ec8e9658a1986b3e9200b7ddf587dfdccb6dc3b797e75",
+          "bytes": 150713
+        },
+        {
+          "name": "scenery-gradient-descent-tablet-dark",
+          "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/after-v2/scenery-gradient-descent-tablet-dark.png",
+          "sha256": "821f8047d3c558c9fbdc82090976909c77244590863246aa2d80106861142e4f",
+          "bytes": 123906
+        },
+        {
+          "name": "scenery-gradient-descent-tablet-light",
+          "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/after-v2/scenery-gradient-descent-tablet-light.png",
+          "sha256": "8abc13af6c0f9709376adebc04385332ec6942e8006ce10dd57ae7622ff2ffe2",
+          "bytes": 122720
+        },
+        {
+          "name": "scenery-gradient-descent-phone-dark",
+          "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/after-v2/scenery-gradient-descent-phone-dark.png",
+          "sha256": "0aecfc94f01f4a5b409c1829aa21ab68701f00e363039a8308389ba8e7d931b6",
+          "bytes": 82801
+        },
+        {
+          "name": "scenery-gradient-descent-phone-light",
+          "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/after-v2/scenery-gradient-descent-phone-light.png",
+          "sha256": "0707bd69654bb321a9edeeb30c8fa3a1ef9f37faf71fe432b97b6b3b9029af51",
+          "bytes": 80222
+        }
+      ],
+      "notes": [],
+      "measurements": {
+        "scenery-hopfield/desktop/dark": {
+          "viewport": {
+            "name": "desktop",
+            "width": 1440,
+            "height": 900
+          },
+          "stageRect": {
+            "x": 0,
+            "y": 0,
+            "width": 1440,
+            "height": 900
+          },
+          "subjectRect": {
+            "x": 462,
+            "y": 85,
+            "width": 498,
+            "height": 498
+          },
+          "boardRect": {
+            "x": 462,
+            "y": 85,
+            "width": 498,
+            "height": 498
+          },
+          "cellWidth": 62.25,
+          "composerExclusionRect": {
+            "x": 371,
+            "y": 756,
+            "width": 697,
+            "height": 120
+          },
+          "visibleSliders": 0,
+          "errors": []
+        },
+        "scenery-hopfield/desktop/light": {
+          "viewport": {
+            "name": "desktop",
+            "width": 1440,
+            "height": 900
+          },
+          "stageRect": {
+            "x": 0,
+            "y": 0,
+            "width": 1440,
+            "height": 900
+          },
+          "subjectRect": {
+            "x": 462,
+            "y": 85,
+            "width": 498,
+            "height": 498
+          },
+          "boardRect": {
+            "x": 462,
+            "y": 85,
+            "width": 498,
+            "height": 498
+          },
+          "cellWidth": 62.25,
+          "composerExclusionRect": {
+            "x": 371,
+            "y": 756,
+            "width": 697,
+            "height": 120
+          },
+          "visibleSliders": 0,
+          "errors": []
+        },
+        "scenery-hopfield/tablet/dark": {
+          "viewport": {
+            "name": "tablet",
+            "width": 768,
+            "height": 1024
+          },
+          "stageRect": {
+            "x": 0,
+            "y": 0,
+            "width": 768,
+            "height": 1024
+          },
+          "subjectRect": {
+            "x": 161,
+            "y": 269,
+            "width": 445,
+            "height": 445
+          },
+          "boardRect": {
+            "x": 161,
+            "y": 269,
+            "width": 445,
+            "height": 445
+          },
+          "cellWidth": 55.63,
+          "composerExclusionRect": {
+            "x": 35,
+            "y": 880,
+            "width": 697,
+            "height": 120
+          },
+          "visibleSliders": 0,
+          "errors": []
+        },
+        "scenery-hopfield/tablet/light": {
+          "viewport": {
+            "name": "tablet",
+            "width": 768,
+            "height": 1024
+          },
+          "stageRect": {
+            "x": 0,
+            "y": 0,
+            "width": 768,
+            "height": 1024
+          },
+          "subjectRect": {
+            "x": 161,
+            "y": 269,
+            "width": 445,
+            "height": 445
+          },
+          "boardRect": {
+            "x": 161,
+            "y": 269,
+            "width": 445,
+            "height": 445
+          },
+          "cellWidth": 55.63,
+          "composerExclusionRect": {
+            "x": 35,
+            "y": 880,
+            "width": 697,
+            "height": 120
+          },
+          "visibleSliders": 0,
+          "errors": []
+        },
+        "scenery-hopfield/phone/dark": {
+          "viewport": {
+            "name": "phone",
+            "width": 390,
+            "height": 844
+          },
+          "stageRect": {
+            "x": 0,
+            "y": 0,
+            "width": 390,
+            "height": 844
+          },
+          "subjectRect": {
+            "x": 63,
+            "y": 270,
+            "width": 264,
+            "height": 264
+          },
+          "boardRect": {
+            "x": 63,
+            "y": 270,
+            "width": 264,
+            "height": 264
+          },
+          "cellWidth": 33,
+          "composerExclusionRect": {
+            "x": 8,
+            "y": 664,
+            "width": 374,
+            "height": 164
+          },
+          "visibleSliders": 0,
+          "errors": []
+        },
+        "scenery-hopfield/phone/light": {
+          "viewport": {
+            "name": "phone",
+            "width": 390,
+            "height": 844
+          },
+          "stageRect": {
+            "x": 0,
+            "y": 0,
+            "width": 390,
+            "height": 844
+          },
+          "subjectRect": {
+            "x": 63,
+            "y": 270,
+            "width": 264,
+            "height": 264
+          },
+          "boardRect": {
+            "x": 63,
+            "y": 270,
+            "width": 264,
+            "height": 264
+          },
+          "cellWidth": 33,
+          "composerExclusionRect": {
+            "x": 8,
+            "y": 664,
+            "width": 374,
+            "height": 164
+          },
+          "visibleSliders": 0,
+          "errors": []
+        },
+        "scenery-gradient-descent/desktop/dark": {
+          "viewport": {
+            "name": "desktop",
+            "width": 1440,
+            "height": 900
+          },
+          "stageRect": {
+            "x": 0,
+            "y": 0,
+            "width": 1440,
+            "height": 900
+          },
+          "subjectRect": {
+            "x": 394,
+            "y": 72,
+            "width": 651,
+            "height": 588
+          },
+          "boardRect": null,
+          "cellWidth": null,
+          "composerExclusionRect": {
+            "x": 371,
+            "y": 756,
+            "width": 697,
+            "height": 120
+          },
+          "visibleSliders": 0,
+          "errors": []
+        },
+        "scenery-gradient-descent/desktop/light": {
+          "viewport": {
+            "name": "desktop",
+            "width": 1440,
+            "height": 900
+          },
+          "stageRect": {
+            "x": 0,
+            "y": 0,
+            "width": 1440,
+            "height": 900
+          },
+          "subjectRect": {
+            "x": 394,
+            "y": 72,
+            "width": 651,
+            "height": 588
+          },
+          "boardRect": null,
+          "cellWidth": null,
+          "composerExclusionRect": {
+            "x": 371,
+            "y": 756,
+            "width": 697,
+            "height": 120
+          },
+          "visibleSliders": 0,
+          "errors": []
+        },
+        "scenery-gradient-descent/tablet/dark": {
+          "viewport": {
+            "name": "tablet",
+            "width": 768,
+            "height": 1024
+          },
+          "stageRect": {
+            "x": 0,
+            "y": 0,
+            "width": 768,
+            "height": 1024
+          },
+          "subjectRect": {
+            "x": 129,
+            "y": 188,
+            "width": 510,
+            "height": 490
+          },
+          "boardRect": null,
+          "cellWidth": null,
+          "composerExclusionRect": {
+            "x": 35,
+            "y": 880,
+            "width": 697,
+            "height": 120
+          },
+          "visibleSliders": 0,
+          "errors": []
+        },
+        "scenery-gradient-descent/tablet/light": {
+          "viewport": {
+            "name": "tablet",
+            "width": 768,
+            "height": 1024
+          },
+          "stageRect": {
+            "x": 0,
+            "y": 0,
+            "width": 768,
+            "height": 1024
+          },
+          "subjectRect": {
+            "x": 129,
+            "y": 188,
+            "width": 510,
+            "height": 490
+          },
+          "boardRect": null,
+          "cellWidth": null,
+          "composerExclusionRect": {
+            "x": 35,
+            "y": 880,
+            "width": 697,
+            "height": 120
+          },
+          "visibleSliders": 0,
+          "errors": []
+        },
+        "scenery-gradient-descent/phone/dark": {
+          "viewport": {
+            "name": "phone",
+            "width": 390,
+            "height": 844
+          },
+          "stageRect": {
+            "x": 0,
+            "y": 0,
+            "width": 390,
+            "height": 844
+          },
+          "subjectRect": {
+            "x": 29,
+            "y": 182,
+            "width": 333,
+            "height": 348
+          },
+          "boardRect": null,
+          "cellWidth": null,
+          "composerExclusionRect": {
+            "x": 8,
+            "y": 664,
+            "width": 374,
+            "height": 164
+          },
+          "visibleSliders": 0,
+          "errors": []
+        },
+        "scenery-gradient-descent/phone/light": {
+          "viewport": {
+            "name": "phone",
+            "width": 390,
+            "height": 844
+          },
+          "stageRect": {
+            "x": 0,
+            "y": 0,
+            "width": 390,
+            "height": 844
+          },
+          "subjectRect": {
+            "x": 29,
+            "y": 182,
+            "width": 333,
+            "height": 348
+          },
+          "boardRect": null,
+          "cellWidth": null,
+          "composerExclusionRect": {
+            "x": 8,
+            "y": 664,
+            "width": 374,
+            "height": 164
+          },
+          "visibleSliders": 0,
+          "errors": []
+        }
+      }
+    },
+    {
+      "id": "CHECK-2",
+      "title": "Stable control size across resize & zoom",
+      "status": "passed",
+      "passedCount": 20,
+      "failedCount": 0,
+      "assertions": [
+        {
+          "name": "scenery-hopfield/desktop: no shrinking scale transform (< 0.99) on controls",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "scenery-hopfield/desktop: control button heights >= 34px",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "scenery-hopfield/desktop: no control text shrinks below 12px",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "scenery-hopfield/tablet: no shrinking scale transform (< 0.99) on controls",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "scenery-hopfield/tablet: control button heights >= 34px",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "scenery-hopfield/tablet: no control text shrinks below 12px",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "scenery-hopfield/phone: no shrinking scale transform (< 0.99) on controls",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "scenery-hopfield/phone: control button heights >= 40px",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "scenery-hopfield/phone: no control text shrinks below 12px",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "scenery-hopfield/zoom: control heights stay stable under wheel zoom",
+          "passed": true,
+          "detail": "probe=38.0->38.0, compare=55.0->55.0"
+        },
+        {
+          "name": "scenery-gradient-descent/desktop: no shrinking scale transform (< 0.99) on controls",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "scenery-gradient-descent/desktop: control button heights >= 34px",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "scenery-gradient-descent/desktop: no control text shrinks below 12px",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "scenery-gradient-descent/tablet: no shrinking scale transform (< 0.99) on controls",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "scenery-gradient-descent/tablet: control button heights >= 34px",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "scenery-gradient-descent/tablet: no control text shrinks below 12px",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "scenery-gradient-descent/phone: no shrinking scale transform (< 0.99) on controls",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "scenery-gradient-descent/phone: control button heights >= 40px",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "scenery-gradient-descent/phone: no control text shrinks below 12px",
+          "passed": true,
+          "detail": ""
+        },
+        {
+          "name": "scenery-gradient-descent/zoom: control heights stay stable under wheel zoom",
+          "passed": true,
+          "detail": "probe=38.0->38.0, compare=55.0->55.0"
+        }
+      ],
+      "screenshots": [],
+      "notes": [],
+      "measurements": {
+        "scenery-hopfield/desktop": {
+          "actionBarRect": {
+            "x": 488,
+            "y": 691,
+            "width": 463,
+            "height": 51
+          },
+          "probeRect": {
+            "x": 264,
+            "y": 176,
+            "width": 155,
+            "height": 38
+          },
+          "compareRect": {
+            "x": 14,
+            "y": 14,
+            "width": 149,
+            "height": 55
+          },
+          "controlScales": {
+            "actionBar": 1,
+            "probe": 1,
+            "compare": 1,
+            "storeButton": 1
+          },
+          "buttonCount": 4,
+          "minButtonHeight": 38,
+          "scaleViolations": [],
+          "shortButtons": [],
+          "smallTexts": []
+        },
+        "scenery-hopfield/tablet": {
+          "actionBarRect": {
+            "x": 152,
+            "y": 815,
+            "width": 463,
+            "height": 51
+          },
+          "probeRect": {
+            "x": 599,
+            "y": 14,
+            "width": 155,
+            "height": 38
+          },
+          "compareRect": {
+            "x": 14,
+            "y": 14,
+            "width": 149,
+            "height": 55
+          },
+          "controlScales": {
+            "actionBar": 1,
+            "probe": 1,
+            "compare": 1,
+            "storeButton": 1
+          },
+          "buttonCount": 4,
+          "minButtonHeight": 38,
+          "scaleViolations": [],
+          "shortButtons": [],
+          "smallTexts": []
+        },
+        "scenery-hopfield/phone": {
+          "actionBarRect": {
+            "x": 70,
+            "y": 594,
+            "width": 251,
+            "height": 56
+          },
+          "probeRect": {
+            "x": 221,
+            "y": 14,
+            "width": 155,
+            "height": 44
+          },
+          "compareRect": {
+            "x": 14,
+            "y": 14,
+            "width": 149,
+            "height": 60
+          },
+          "controlScales": {
+            "actionBar": 1,
+            "probe": 1,
+            "compare": 1,
+            "storeButton": 1
+          },
+          "buttonCount": 4,
+          "minButtonHeight": 44,
+          "scaleViolations": [],
+          "shortButtons": [],
+          "smallTexts": []
+        },
+        "scenery-hopfield/desktop-baseline": {
+          "probeRect": {
+            "x": 264,
+            "y": 176,
+            "width": 155,
+            "height": 38
+          },
+          "compareRect": {
+            "x": 14,
+            "y": 14,
+            "width": 149,
+            "height": 55
+          },
+          "actionBarRect": {
+            "x": 488,
+            "y": 691,
+            "width": 463,
+            "height": 51
+          }
+        },
+        "scenery-gradient-descent/desktop": {
+          "actionBarRect": {
+            "x": 1076,
+            "y": 365,
+            "width": 350,
+            "height": 51
+          },
+          "probeRect": {
+            "x": 1302,
+            "y": 14,
+            "width": 124,
+            "height": 38
+          },
+          "compareRect": {
+            "x": 14,
+            "y": 14,
+            "width": 149,
+            "height": 55
+          },
+          "controlScales": {
+            "actionBar": 1,
+            "probe": 1,
+            "compare": 1
+          },
+          "buttonCount": 3,
+          "minButtonHeight": 38,
+          "scaleViolations": [],
+          "shortButtons": [],
+          "smallTexts": []
+        },
+        "scenery-gradient-descent/tablet": {
+          "actionBarRect": {
+            "x": 219,
+            "y": 781,
+            "width": 350,
+            "height": 51
+          },
+          "probeRect": {
+            "x": 630,
+            "y": 14,
+            "width": 124,
+            "height": 38
+          },
+          "compareRect": {
+            "x": 14,
+            "y": 14,
+            "width": 149,
+            "height": 55
+          },
+          "controlScales": {
+            "actionBar": 1,
+            "probe": 1,
+            "compare": 1
+          },
+          "buttonCount": 3,
+          "minButtonHeight": 38,
+          "scaleViolations": [],
+          "shortButtons": [],
+          "smallTexts": []
+        },
+        "scenery-gradient-descent/phone": {
+          "actionBarRect": {
+            "x": 21,
+            "y": 544,
+            "width": 317,
+            "height": 56
+          },
+          "probeRect": {
+            "x": 252,
+            "y": 14,
+            "width": 124,
+            "height": 44
+          },
+          "compareRect": {
+            "x": 14,
+            "y": 14,
+            "width": 149,
+            "height": 60
+          },
+          "controlScales": {
+            "actionBar": 1,
+            "probe": 1,
+            "compare": 1
+          },
+          "buttonCount": 3,
+          "minButtonHeight": 44,
+          "scaleViolations": [],
+          "shortButtons": [],
+          "smallTexts": []
+        },
+        "scenery-gradient-descent/desktop-baseline": {
+          "probeRect": {
+            "x": 1302,
+            "y": 14,
+            "width": 124,
+            "height": 38
+          },
+          "compareRect": {
+            "x": 14,
+            "y": 14,
+            "width": 149,
+            "height": 55
+          },
+          "actionBarRect": {
+            "x": 1076,
+            "y": 365,
+            "width": 350,
+            "height": 51
+          }
+        }
+      }
+    },
+    {
+      "id": "CHECK-3",
+      "title": "Composer coexistence (story overlay + optional live stack)",
+      "status": "passed",
+      "passedCount": 16,
+      "failedCount": 0,
+      "assertions": [
+        {
+          "name": "scenery-hopfield/desktop: composer expands on multi-line input",
+          "passed": true,
+          "detail": "height 120.4px -> 192.4px"
+        },
+        {
+          "name": "scenery-hopfield/desktop: keyboard text selection works inside composer",
+          "passed": true,
+          "detail": "{\"len\":246,\"selectedLen\":14}"
+        },
+        {
+          "name": "scenery-hopfield/desktop: zero overlap between expanded composer and active subject/controls",
+          "passed": true,
+          "detail": "subject=0.0, action=0.0, probe=0.0, compare=0.0"
+        },
+        {
+          "name": "scenery-hopfield/desktop: zero unintended constructionRevision mutation while typing/selecting",
+          "passed": true,
+          "detail": "revision 0 -> 0"
+        },
+        {
+          "name": "scenery-hopfield/phone: composer expands on multi-line input",
+          "passed": true,
+          "detail": "height 164.3px -> 284.3px"
+        },
+        {
+          "name": "scenery-hopfield/phone: keyboard text selection works inside composer",
+          "passed": true,
+          "detail": "{\"len\":246,\"selectedLen\":14}"
+        },
+        {
+          "name": "scenery-hopfield/phone: zero overlap between expanded composer and active subject/controls",
+          "passed": true,
+          "detail": "subject=0.0, action=0.0, probe=0.0, compare=0.0"
+        },
+        {
+          "name": "scenery-hopfield/phone: zero unintended constructionRevision mutation while typing/selecting",
+          "passed": true,
+          "detail": "revision 0 -> 0"
+        },
+        {
+          "name": "scenery-gradient-descent/desktop: composer expands on multi-line input",
+          "passed": true,
+          "detail": "height 120.4px -> 192.4px"
+        },
+        {
+          "name": "scenery-gradient-descent/desktop: keyboard text selection works inside composer",
+          "passed": true,
+          "detail": "{\"len\":246,\"selectedLen\":14}"
+        },
+        {
+          "name": "scenery-gradient-descent/desktop: zero overlap between expanded composer and active subject/controls",
+          "passed": true,
+          "detail": "subject=0.0, action=0.0, probe=0.0, compare=0.0"
+        },
+        {
+          "name": "scenery-gradient-descent/desktop: zero unintended constructionRevision mutation while typing/selecting",
+          "passed": true,
+          "detail": "revision 0 -> 0"
+        },
+        {
+          "name": "scenery-gradient-descent/phone: composer expands on multi-line input",
+          "passed": true,
+          "detail": "height 164.3px -> 284.3px"
+        },
+        {
+          "name": "scenery-gradient-descent/phone: keyboard text selection works inside composer",
+          "passed": true,
+          "detail": "{\"len\":246,\"selectedLen\":14}"
+        },
+        {
+          "name": "scenery-gradient-descent/phone: zero overlap between expanded composer and active subject/controls",
+          "passed": true,
+          "detail": "subject=0.0, action=0.0, probe=0.0, compare=0.0"
+        },
+        {
+          "name": "scenery-gradient-descent/phone: zero unintended constructionRevision mutation while typing/selecting",
+          "passed": true,
+          "detail": "revision 0 -> 0"
+        }
+      ],
+      "screenshots": [
+        {
+          "name": "scenery-hopfield-desktop-composer-expanded",
+          "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/after-v2/scenery-hopfield-desktop-composer-expanded.png",
+          "sha256": "280d32c65a3b0907037e3f905061be337ebdca72322b66cc1aae5fbc1ce6beb3",
+          "bytes": 133477
+        },
+        {
+          "name": "scenery-hopfield-phone-composer-expanded",
+          "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/after-v2/scenery-hopfield-phone-composer-expanded.png",
+          "sha256": "e8727c9e11361f99c1eae0623c718ea67632bdf4be8f7e6aa0f8254189747d05",
+          "bytes": 83225
+        },
+        {
+          "name": "scenery-gradient-descent-desktop-composer-expanded",
+          "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/after-v2/scenery-gradient-descent-desktop-composer-expanded.png",
+          "sha256": "8a1d67e212678c63b3fef9a751d56d5f394e55988d8ae9f4690b1bf2a9b67b25",
+          "bytes": 177427
+        },
+        {
+          "name": "scenery-gradient-descent-phone-composer-expanded",
+          "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/after-v2/scenery-gradient-descent-phone-composer-expanded.png",
+          "sha256": "c5470687e4dfdf3bbd56f298e91fa8a47d8d876fb2365a75802e1b2e5591af9d",
+          "bytes": 114627
+        }
+      ],
+      "notes": [
+        "Signed-in live stack route skipped (set LIVE_STACK_URL or E2E_UI_URL to enable)."
+      ],
+      "measurements": {
+        "scenery-hopfield/desktop": {
+          "beforeComposerBox": {
+            "x": 371.4375,
+            "y": 755.640625,
+            "width": 697.125,
+            "height": 120.359375
+          },
+          "afterComposerBox": {
+            "x": 371.4375,
+            "y": 683.640625,
+            "width": 697.125,
+            "height": 192.359375
+          },
+          "selection": {
+            "len": 246,
+            "selectedLen": 14
+          },
+          "beforeRevision": "0",
+          "afterRevision": "0",
+          "overlaps": {
+            "subjectOverlap": 0,
+            "actionOverlap": 0,
+            "probeOverlap": 0,
+            "compareOverlap": 0
+          }
+        },
+        "scenery-hopfield/phone": {
+          "beforeComposerBox": {
+            "x": 8,
+            "y": 663.65625,
+            "width": 374,
+            "height": 164.34375
+          },
+          "afterComposerBox": {
+            "x": 8,
+            "y": 543.65625,
+            "width": 374,
+            "height": 284.34375
+          },
+          "selection": {
+            "len": 246,
+            "selectedLen": 14
+          },
+          "beforeRevision": "0",
+          "afterRevision": "0",
+          "overlaps": {
+            "subjectOverlap": 0,
+            "actionOverlap": 0,
+            "probeOverlap": 0,
+            "compareOverlap": 0
+          }
+        },
+        "scenery-gradient-descent/desktop": {
+          "beforeComposerBox": {
+            "x": 371.4375,
+            "y": 755.640625,
+            "width": 697.125,
+            "height": 120.359375
+          },
+          "afterComposerBox": {
+            "x": 371.4375,
+            "y": 683.640625,
+            "width": 697.125,
+            "height": 192.359375
+          },
+          "selection": {
+            "len": 246,
+            "selectedLen": 14
+          },
+          "beforeRevision": "0",
+          "afterRevision": "0",
+          "overlaps": {
+            "subjectOverlap": 0,
+            "actionOverlap": 0,
+            "probeOverlap": 0,
+            "compareOverlap": 0
+          }
+        },
+        "scenery-gradient-descent/phone": {
+          "beforeComposerBox": {
+            "x": 8,
+            "y": 663.65625,
+            "width": 374,
+            "height": 164.34375
+          },
+          "afterComposerBox": {
+            "x": 8,
+            "y": 543.65625,
+            "width": 374,
+            "height": 284.34375
+          },
+          "selection": {
+            "len": 246,
+            "selectedLen": 14
+          },
+          "beforeRevision": "0",
+          "afterRevision": "0",
+          "overlaps": {
+            "subjectOverlap": 0,
+            "actionOverlap": 0,
+            "probeOverlap": 0,
+            "compareOverlap": 0
+          }
+        }
+      }
+    },
+    {
+      "id": "CHECK-4",
+      "title": "Contextual actions & disclosure (pointer + keyboard)",
+      "status": "passed",
+      "passedCount": 12,
+      "failedCount": 0,
+      "assertions": [
+        {
+          "name": "hopfield: compact Probe pill shown initially (not expanded)",
+          "passed": true,
+          "detail": "probeExpanded=false, probeRect={\"x\":264,\"y\":176,\"width\":155,\"height\":38}"
+        },
+        {
+          "name": "hopfield: single Keep Outcome pill shown initially (not 3-button panel)",
+          "passed": true,
+          "detail": "compareExpanded=false, compareRect={\"x\":14,\"y\":14,\"width\":149,\"height\":55}"
+        },
+        {
+          "name": "hopfield: Retrieve is exposed as primary action without a 5-button top-right bar",
+          "passed": true,
+          "detail": "hasRetrieve=true, topRightDomButtons=0"
+        },
+        {
+          "name": "hopfield: Store Memory is positioned near the memory strip (not top-right bar)",
+          "passed": true,
+          "detail": "hasStoreMemory=true, storeNearMemories=true"
+        },
+        {
+          "name": "hopfield: Probe expands on pointer activation",
+          "passed": true,
+          "detail": "method=pointer:metric-rect, expanded=true"
+        },
+        {
+          "name": "hopfield: Probe closes on Escape with valid focus",
+          "passed": true,
+          "detail": "probeExpanded=false, activeElement={\"tag\":\"BUTTON\",\"role\":null,\"label\":\"Energy: -12.09 E (reading). Activate to inspect details.\",\"isBody\":false,\"isConnected\":true}"
+        },
+        {
+          "name": "gradient-descent: compact Probe pill & single Keep Outcome pill initially",
+          "passed": true,
+          "detail": "probeExpanded=false, compareExpanded=false"
+        },
+        {
+          "name": "gradient-descent: Run/Pause primary action & Step exposed while paused",
+          "passed": true,
+          "detail": "hasRunOrPlay=true, hasStepPaused=true"
+        },
+        {
+          "name": "gradient-descent: fixed step-size presets live in contextual Presets disclosure (not top bar)",
+          "passed": true,
+          "detail": "hasPresetsDisclosure=true, hasTopBarHardcodedPresets=false"
+        },
+        {
+          "name": "gradient-descent: Presets disclosure opens via pointer",
+          "passed": true,
+          "detail": "method=pointer:svg-text, presetsVisible=true"
+        },
+        {
+          "name": "gradient-descent: Presets disclosure opens via keyboard Enter",
+          "passed": true,
+          "detail": "method=keyboard:Enter, activeElement={\"tag\":\"BUTTON\",\"role\":null,\"label\":\"Set step size η = 0.08 (slow creep)\",\"isBody\":false,\"isConnected\":true}"
+        },
+        {
+          "name": "gradient-descent: Presets disclosure closes via Escape with valid focus",
+          "passed": true,
+          "detail": "activeElement={\"tag\":\"BUTTON\",\"role\":null,\"label\":\"Step size presets and view options\",\"isBody\":false,\"isConnected\":true}"
+        }
+      ],
+      "screenshots": [],
+      "notes": [],
+      "measurements": {
+        "hopfield-initial": {
+          "probeExpanded": false,
+          "probeRect": {
+            "x": 264,
+            "y": 176,
+            "width": 155,
+            "height": 38
+          },
+          "compareExpanded": false,
+          "compareRect": {
+            "x": 14,
+            "y": 14,
+            "width": 149,
+            "height": 55
+          },
+          "topRightDomButtonCount": 0,
+          "storeRect": null,
+          "memoriesRect": {
+            "x": 986,
+            "y": 75,
+            "width": 184,
+            "height": 267
+          }
+        },
+        "gradient-initial": {
+          "probeExpanded": false,
+          "compareExpanded": false,
+          "hasRunOrPlay": true,
+          "hasStepPaused": true,
+          "hasTopBarHardcodedPresets": false,
+          "hasPresetsDisclosure": true,
+          "labels": [
+            "Run continuous gradient descent",
+            "Take one gradient descent step with η=0.35",
+            "Undo last change",
+            "Step size presets and view options",
+            "Loss: 5.30 E (reading). Activate to inspect details.",
+            "Keep current outcome as baseline"
+          ]
+        }
+      }
+    },
+    {
+      "id": "CHECK-5",
+      "title": "Probe & Compare expanded placement & zero collision",
+      "status": "passed",
+      "passedCount": 18,
+      "failedCount": 0,
+      "assertions": [
+        {
+          "name": "scenery-hopfield/desktop: expanded Probe stays inside viewport (zero clipping)",
+          "passed": true,
+          "detail": "probeRect={\"x\":1082,\"y\":727,\"width\":320,\"height\":149}"
+        },
+        {
+          "name": "scenery-hopfield/desktop: expanded Compare stays inside viewport (zero clipping)",
+          "passed": true,
+          "detail": "compareRect={\"x\":14,\"y\":14,\"width\":376,\"height\":145}"
+        },
+        {
+          "name": "scenery-hopfield/desktop: expanded Probe & Compare have zero collision with subject, memories, composer, and each other",
+          "passed": true,
+          "detail": "probeVsSubj=0.0, cmpVsSubj=0.0, probeVsMem=0.0, cmpVsMem=0.0, probeVsComp=0.0, cmpVsComp=0.0, probeVsCmp=0.0"
+        },
+        {
+          "name": "scenery-hopfield/tablet: expanded Probe stays inside viewport (zero clipping)",
+          "passed": true,
+          "detail": "probeRect={\"x\":434,\"y\":14,\"width\":320,\"height\":149}"
+        },
+        {
+          "name": "scenery-hopfield/tablet: expanded Compare stays inside viewport (zero clipping)",
+          "passed": true,
+          "detail": "compareRect={\"x\":14,\"y\":14,\"width\":376,\"height\":145}"
+        },
+        {
+          "name": "scenery-hopfield/tablet: expanded Probe & Compare have zero collision with subject, memories, composer, and each other",
+          "passed": true,
+          "detail": "probeVsSubj=0.0, cmpVsSubj=0.0, probeVsMem=0.0, cmpVsMem=0.0, probeVsComp=0.0, cmpVsComp=0.0, probeVsCmp=0.0"
+        },
+        {
+          "name": "scenery-hopfield/phone: expanded Probe stays inside viewport (zero clipping)",
+          "passed": true,
+          "detail": "probeRect={\"x\":14,\"y\":560,\"width\":155,\"height\":44}"
+        },
+        {
+          "name": "scenery-hopfield/phone: expanded Compare stays inside viewport (zero clipping)",
+          "passed": true,
+          "detail": "compareRect={\"x\":14,\"y\":14,\"width\":354,\"height\":83}"
+        },
+        {
+          "name": "scenery-hopfield/phone: expanded Probe & Compare have zero collision with subject, memories, composer, and each other",
+          "passed": true,
+          "detail": "probeVsSubj=0.0, cmpVsSubj=0.0, probeVsMem=0.0, cmpVsMem=0.0, probeVsComp=0.0, cmpVsComp=0.0, probeVsCmp=0.0"
+        },
+        {
+          "name": "scenery-gradient-descent/desktop: expanded Probe stays inside viewport (zero clipping)",
+          "passed": true,
+          "detail": "probeRect={\"x\":1106,\"y\":14,\"width\":320,\"height\":149}"
+        },
+        {
+          "name": "scenery-gradient-descent/desktop: expanded Compare stays inside viewport (zero clipping)",
+          "passed": true,
+          "detail": "compareRect={\"x\":14,\"y\":14,\"width\":376,\"height\":145}"
+        },
+        {
+          "name": "scenery-gradient-descent/desktop: expanded Probe & Compare have zero collision with subject, memories, composer, and each other",
+          "passed": true,
+          "detail": "probeVsSubj=0.0, cmpVsSubj=0.0, probeVsMem=0.0, cmpVsMem=0.0, probeVsComp=0.0, cmpVsComp=0.0, probeVsCmp=0.0"
+        },
+        {
+          "name": "scenery-gradient-descent/tablet: expanded Probe stays inside viewport (zero clipping)",
+          "passed": true,
+          "detail": "probeRect={\"x\":434,\"y\":14,\"width\":320,\"height\":149}"
+        },
+        {
+          "name": "scenery-gradient-descent/tablet: expanded Compare stays inside viewport (zero clipping)",
+          "passed": true,
+          "detail": "compareRect={\"x\":14,\"y\":14,\"width\":376,\"height\":145}"
+        },
+        {
+          "name": "scenery-gradient-descent/tablet: expanded Probe & Compare have zero collision with subject, memories, composer, and each other",
+          "passed": true,
+          "detail": "probeVsSubj=0.0, cmpVsSubj=0.0, probeVsMem=0.0, cmpVsMem=0.0, probeVsComp=0.0, cmpVsComp=0.0, probeVsCmp=0.0"
+        },
+        {
+          "name": "scenery-gradient-descent/phone: expanded Probe stays inside viewport (zero clipping)",
+          "passed": true,
+          "detail": "probeRect={\"x\":14,\"y\":544,\"width\":124,\"height\":44}"
+        },
+        {
+          "name": "scenery-gradient-descent/phone: expanded Compare stays inside viewport (zero clipping)",
+          "passed": true,
+          "detail": "compareRect={\"x\":14,\"y\":14,\"width\":354,\"height\":82}"
+        },
+        {
+          "name": "scenery-gradient-descent/phone: expanded Probe & Compare have zero collision with subject, memories, composer, and each other",
+          "passed": true,
+          "detail": "probeVsSubj=0.0, cmpVsSubj=0.0, probeVsMem=0.0, cmpVsMem=0.0, probeVsComp=0.0, cmpVsComp=0.0, probeVsCmp=0.0"
+        }
+      ],
+      "screenshots": [
+        {
+          "name": "scenery-hopfield-desktop-tools-expanded",
+          "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/after-v2/scenery-hopfield-desktop-tools-expanded.png",
+          "sha256": "df5ae97026e51df1474fb7ecdd72173c4fffbc01c7380325ee4e84842bb0f230",
+          "bytes": 133136
+        },
+        {
+          "name": "scenery-hopfield-tablet-tools-expanded",
+          "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/after-v2/scenery-hopfield-tablet-tools-expanded.png",
+          "sha256": "7983f2ad262a1e7cb09b6f03b140c489bb00c41acd965bb58d1e1b69203e9ed4",
+          "bytes": 102980
+        },
+        {
+          "name": "scenery-hopfield-phone-tools-expanded",
+          "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/after-v2/scenery-hopfield-phone-tools-expanded.png",
+          "sha256": "445e2a2228ba807352b0c03df69af4130c4bfc6ea5048abcc626a58d2cdeb504",
+          "bytes": 57240
+        },
+        {
+          "name": "scenery-gradient-descent-desktop-tools-expanded",
+          "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/after-v2/scenery-gradient-descent-desktop-tools-expanded.png",
+          "sha256": "1840a9466c50439b4490501641fc9fcf4c62e5e8b7008e710c19774d8551f8fd",
+          "bytes": 177819
+        },
+        {
+          "name": "scenery-gradient-descent-tablet-tools-expanded",
+          "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/after-v2/scenery-gradient-descent-tablet-tools-expanded.png",
+          "sha256": "2ab98fd82c88dc0e3abdd295b1742a6461e4100a4c189c001795164cbfaf2ca4",
+          "bytes": 146217
+        },
+        {
+          "name": "scenery-gradient-descent-phone-tools-expanded",
+          "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/after-v2/scenery-gradient-descent-phone-tools-expanded.png",
+          "sha256": "d428b8c1079ff37db818b57b464a6756f3619f53771061a3727eabd3e3799fb4",
+          "bytes": 88644
+        }
+      ],
+      "notes": [],
+      "measurements": {
+        "scenery-hopfield/desktop": {
+          "probeExpanded": true,
+          "compareExpanded": true,
+          "probeRect": {
+            "x": 1082,
+            "y": 727,
+            "width": 320,
+            "height": 149
+          },
+          "compareRect": {
+            "x": 14,
+            "y": 14,
+            "width": 376,
+            "height": 145
+          },
+          "subjectRect": {
+            "x": 462,
+            "y": 85,
+            "width": 498,
+            "height": 498
+          },
+          "memoriesRect": {
+            "x": 986,
+            "y": 75,
+            "width": 184,
+            "height": 267
+          },
+          "composerExclusionRect": {
+            "x": 371,
+            "y": 756,
+            "width": 697,
+            "height": 120
+          },
+          "overlaps": {
+            "probeVsSubject": 0,
+            "compareVsSubject": 0,
+            "probeVsMemories": 0,
+            "compareVsMemories": 0,
+            "probeVsComposer": 0,
+            "compareVsComposer": 0,
+            "probeVsCompare": 0
+          }
+        },
+        "scenery-hopfield/tablet": {
+          "probeExpanded": true,
+          "compareExpanded": true,
+          "probeRect": {
+            "x": 434,
+            "y": 14,
+            "width": 320,
+            "height": 149
+          },
+          "compareRect": {
+            "x": 14,
+            "y": 14,
+            "width": 376,
+            "height": 145
+          },
+          "subjectRect": {
+            "x": 161,
+            "y": 269,
+            "width": 445,
+            "height": 445
+          },
+          "memoriesRect": {
+            "x": 193,
+            "y": 168,
+            "width": 382,
+            "height": 72
+          },
+          "composerExclusionRect": {
+            "x": 35,
+            "y": 880,
+            "width": 697,
+            "height": 120
+          },
+          "overlaps": {
+            "probeVsSubject": 0,
+            "compareVsSubject": 0,
+            "probeVsMemories": 0,
+            "compareVsMemories": 0,
+            "probeVsComposer": 0,
+            "compareVsComposer": 0,
+            "probeVsCompare": 0
+          }
+        },
+        "scenery-hopfield/phone": {
+          "probeExpanded": false,
+          "compareExpanded": false,
+          "probeRect": {
+            "x": 14,
+            "y": 560,
+            "width": 155,
+            "height": 44
+          },
+          "compareRect": {
+            "x": 14,
+            "y": 14,
+            "width": 354,
+            "height": 83
+          },
+          "subjectRect": {
+            "x": 63,
+            "y": 270,
+            "width": 264,
+            "height": 264
+          },
+          "memoriesRect": {
+            "x": 61,
+            "y": 172,
+            "width": 268,
+            "height": 64
+          },
+          "composerExclusionRect": {
+            "x": 8,
+            "y": 664,
+            "width": 374,
+            "height": 164
+          },
+          "overlaps": {
+            "probeVsSubject": 0,
+            "compareVsSubject": 0,
+            "probeVsMemories": 0,
+            "compareVsMemories": 0,
+            "probeVsComposer": 0,
+            "compareVsComposer": 0,
+            "probeVsCompare": 0
+          }
+        },
+        "scenery-gradient-descent/desktop": {
+          "probeExpanded": true,
+          "compareExpanded": true,
+          "probeRect": {
+            "x": 1106,
+            "y": 14,
+            "width": 320,
+            "height": 149
+          },
+          "compareRect": {
+            "x": 14,
+            "y": 14,
+            "width": 376,
+            "height": 145
+          },
+          "subjectRect": {
+            "x": 394,
+            "y": 72,
+            "width": 651,
+            "height": 588
+          },
+          "memoriesRect": null,
+          "composerExclusionRect": {
+            "x": 371,
+            "y": 756,
+            "width": 697,
+            "height": 120
+          },
+          "overlaps": {
+            "probeVsSubject": 0,
+            "compareVsSubject": 0,
+            "probeVsMemories": 0,
+            "compareVsMemories": 0,
+            "probeVsComposer": 0,
+            "compareVsComposer": 0,
+            "probeVsCompare": 0
+          }
+        },
+        "scenery-gradient-descent/tablet": {
+          "probeExpanded": true,
+          "compareExpanded": true,
+          "probeRect": {
+            "x": 434,
+            "y": 14,
+            "width": 320,
+            "height": 149
+          },
+          "compareRect": {
+            "x": 14,
+            "y": 14,
+            "width": 376,
+            "height": 145
+          },
+          "subjectRect": {
+            "x": 129,
+            "y": 188,
+            "width": 510,
+            "height": 490
+          },
+          "memoriesRect": null,
+          "composerExclusionRect": {
+            "x": 35,
+            "y": 880,
+            "width": 697,
+            "height": 120
+          },
+          "overlaps": {
+            "probeVsSubject": 0,
+            "compareVsSubject": 0,
+            "probeVsMemories": 0,
+            "compareVsMemories": 0,
+            "probeVsComposer": 0,
+            "compareVsComposer": 0,
+            "probeVsCompare": 0
+          }
+        },
+        "scenery-gradient-descent/phone": {
+          "probeExpanded": false,
+          "compareExpanded": false,
+          "probeRect": {
+            "x": 14,
+            "y": 544,
+            "width": 124,
+            "height": 44
+          },
+          "compareRect": {
+            "x": 14,
+            "y": 14,
+            "width": 354,
+            "height": 82
+          },
+          "subjectRect": {
+            "x": 29,
+            "y": 182,
+            "width": 333,
+            "height": 348
+          },
+          "memoriesRect": null,
+          "composerExclusionRect": {
+            "x": 8,
+            "y": 664,
+            "width": 374,
+            "height": 164
+          },
+          "overlaps": {
+            "probeVsSubject": 0,
+            "compareVsSubject": 0,
+            "probeVsMemories": 0,
+            "compareVsMemories": 0,
+            "probeVsComposer": 0,
+            "compareVsComposer": 0,
+            "probeVsCompare": 0
+          }
+        }
+      }
+    },
+    {
+      "id": "CHECK-6",
+      "title": "Unchanged semantics across framing & tool toggles",
+      "status": "passed",
+      "passedCount": 6,
+      "failedCount": 0,
+      "assertions": [
+        {
+          "name": "scenery-hopfield: constructionRevision strictly preserved across tool toggles & resizes",
+          "passed": true,
+          "detail": "revision 0 -> 0"
+        },
+        {
+          "name": "scenery-hopfield: keptOutcome strictly preserved across tool toggles & resizes",
+          "passed": true,
+          "detail": "keptOutcome null -> null"
+        },
+        {
+          "name": "scenery-hopfield: canonical scene observables strictly preserved",
+          "passed": true,
+          "detail": "state {\"energy\":\"-12.094\",\"overlap\":\"0.594\",\"alpha\":null,\"steps\":null} -> {\"energy\":\"-12.094\",\"overlap\":\"0.594\",\"alpha\":null,\"steps\":null}"
+        },
+        {
+          "name": "scenery-gradient-descent: constructionRevision strictly preserved across tool toggles & resizes",
+          "passed": true,
+          "detail": "revision 0 -> 0"
+        },
+        {
+          "name": "scenery-gradient-descent: keptOutcome strictly preserved across tool toggles & resizes",
+          "passed": true,
+          "detail": "keptOutcome null -> null"
+        },
+        {
+          "name": "scenery-gradient-descent: canonical scene observables strictly preserved",
+          "passed": true,
+          "detail": "state {\"energy\":\"5.3047\",\"overlap\":null,\"alpha\":\"0.35\",\"steps\":\"0\"} -> {\"energy\":\"5.3047\",\"overlap\":null,\"alpha\":\"0.35\",\"steps\":\"0\"}"
+        }
+      ],
+      "screenshots": [],
+      "notes": [],
+      "measurements": {
+        "scenery-hopfield": {
+          "beforeRev": "0",
+          "afterRev": "0",
+          "beforeKept": null,
+          "afterKept": null,
+          "beforeState": {
+            "energy": "-12.094",
+            "overlap": "0.594",
+            "alpha": null,
+            "steps": null
+          },
+          "afterState": {
+            "energy": "-12.094",
+            "overlap": "0.594",
+            "alpha": null,
+            "steps": null
+          }
+        },
+        "scenery-gradient-descent": {
+          "beforeRev": "0",
+          "afterRev": "0",
+          "beforeKept": null,
+          "afterKept": null,
+          "beforeState": {
+            "energy": "5.3047",
+            "overlap": null,
+            "alpha": "0.35",
+            "steps": "0"
+          },
+          "afterState": {
+            "energy": "5.3047",
+            "overlap": null,
+            "alpha": "0.35",
+            "steps": "0"
+          }
+        }
+      }
+    }
+  ]
+}

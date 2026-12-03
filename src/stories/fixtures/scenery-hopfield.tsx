@@ -26,14 +26,22 @@ import {
 import type { ArtifactSourceRef } from '@theorem/runtime'
 import {
   ScenerySurface,
+  controlTargetHeight,
+  createSceneryActionBar,
+  createSceneryActionButton,
   createSceneryCompareKeep,
   createSceneryProbeGate,
   createSceneryRegionBrush,
+  sceneryBreakpoint,
 } from '@theorem/scenery'
 import type {
   GridCell,
+  SceneryActionBarInstance,
+  SceneryActionButtonInstance,
+  SceneryActionSpec,
   SceneryCompareKeepInstance,
   SceneryProbeGateInstance,
+  SceneryRect,
   SceneryRegionBrushInstance,
   ScenerySurfaceHandle,
 } from '@theorem/scenery'
@@ -769,7 +777,7 @@ function createHopfieldController(): HopfieldSceneController {
 
   const energyInstrument = instrument<number>({
     id: 'hopfield-energy',
-    name: 'Hopfield Energy E',
+    name: 'Energy',
     unit: 'E',
     key: 'energy',
     subject: subjectRef,
@@ -818,6 +826,22 @@ function createHopfieldController(): HopfieldSceneController {
   }
 }
 
+function hasFrustratedNeuron(
+  bits: ReadonlyArray<Spin>,
+  memories: ReadonlyArray<StoredPattern>,
+): boolean {
+  return stepAsynchronous(bits, memories, 1).flipped > 0
+}
+
+function padRect(rect: SceneryRect, margin: number): SceneryRect {
+  return {
+    x: rect.x - margin,
+    y: rect.y - margin,
+    width: rect.width + margin * 2,
+    height: rect.height + margin * 2,
+  }
+}
+
 /**
  * Full-bleed Scenery Hopfield Associative Memory interactive scene.
  */
@@ -830,12 +854,16 @@ export function SceneryHopfieldScene() {
   const [rev, setRev] = useState(0)
   const [selectedContext, setSelectedContext] =
     useState<SelectedContextInfo | null>(null)
+  const [composerInset, setComposerInset] = useState(112)
 
   const surfaceRef = useRef<ScenerySurfaceHandle | null>(null)
   const brushRef = useRef<SceneryRegionBrushInstance<0 | 1 | -1> | null>(null)
   const probeRef = useRef<SceneryProbeGateInstance<number> | null>(null)
   const compareRef = useRef<SceneryCompareKeepInstance<number> | null>(null)
+  const actionBarRef = useRef<SceneryActionBarInstance | null>(null)
+  const storeBtnRef = useRef<SceneryActionButtonInstance | null>(null)
   const redrawBackdropRef = useRef<(() => void) | null>(null)
+  const syncActionBarRef = useRef<(() => void) | null>(null)
 
   const state = ctrl.construction.state(HOPFIELD_SUBJECT_ID) as HopfieldState
   const energy = useMemo(
@@ -843,16 +871,17 @@ export function SceneryHopfieldScene() {
     [state.bits, state.memories],
   )
   const best = useMemo(() => bestOverlap(state), [state])
-  const canUndo = ctrl.construction.canUndo
 
   // Subscribe to canonical Construction changes to sample observations & sync instruments
   useEffect(() => {
     const unsub = ctrl.construction.subscribe(() => {
       setRev((r) => r + 1)
+      syncActionBarRef.current?.()
       void ctrl.sampleCurrent().then(() => {
         probeRef.current?.sync()
         compareRef.current?.sync()
         redrawBackdropRef.current?.()
+        syncActionBarRef.current?.()
       })
     })
     return unsub
@@ -865,17 +894,54 @@ export function SceneryHopfieldScene() {
     surfaceRef.current?.renderNow()
   }, [palette])
 
-  const domainBounds = useMemo(() => new Bounds2(-8.2, -5.8, 8.2, 5.8), [])
-  const gridBounds = useMemo(() => new Bounds2(-2.9, -2.2, 2.9, 3.6), [])
+  const gridBounds = useMemo(() => new Bounds2(-3.0, -3.0, 3.0, 3.0), [])
+  const activeFocusBounds = useMemo(() => new Bounds2(-3.18, -3.18, 3.18, 3.18), [])
+
+  const onPerturb = useCallback(() => {
+    ctrl.resetRunId()
+    void ctrl.construction.dispatch('hopfield.perturb', {
+      target: ctrl.subjectRef,
+      args: { flipCount: 12 },
+      entry: 'pointer',
+    })
+  }, [ctrl])
+
+  const onStep = useCallback(() => {
+    void ctrl.construction.dispatch('hopfield.step', {
+      target: ctrl.subjectRef,
+      args: { maxFlips: 6 },
+      entry: 'pointer',
+    })
+  }, [ctrl])
+
+  const onRetrieve = useCallback(() => {
+    void ctrl.construction.dispatch('hopfield.retrieve', {
+      target: ctrl.subjectRef,
+      args: {},
+      entry: 'pointer',
+    })
+  }, [ctrl])
+
+  const onStore = useCallback(() => {
+    void ctrl.construction.dispatch('hopfield.store', {
+      target: ctrl.subjectRef,
+      args: {},
+      entry: 'pointer',
+    })
+  }, [ctrl])
+
+  const onUndo = useCallback(() => {
+    ctrl.construction.undo()
+  }, [ctrl])
 
   const handleMount = useCallback(
     (surface: ScenerySurfaceHandle) => {
       surfaceRef.current = surface
 
       const backdropLayer = new Node({ pickable: false })
+      const brushLayer = new Node()
       const thumbsLayer = new Node()
       const overlayLayer = new Node({ pickable: false })
-      const brushLayer = new Node()
       const instrumentsLayer = new Node()
 
       surface.root.addChild(backdropLayer)
@@ -884,8 +950,106 @@ export function SceneryHopfieldScene() {
       surface.root.addChild(overlayLayer)
       surface.root.addChild(instrumentsLayer)
 
+      let lastFitKey = ''
+      let memoriesRect: SceneryRect = { x: 0, y: 0, width: 0, height: 0 }
+      let storeButtonRect: SceneryRect = { x: 0, y: 0, width: 0, height: 0 }
+
+      const isSideRailLayout = (vw: number, vh: number) =>
+        vw >= 1024 || (vw >= 600 && vh < 720)
+
+      const boardScreenRect = (): SceneryRect => {
+        const tl = surface.transform.modelToViewXY(gridBounds.minX, gridBounds.maxY)
+        const br = surface.transform.modelToViewXY(gridBounds.maxX, gridBounds.minY)
+        const x = Math.min(tl.x, br.x)
+        const y = Math.min(tl.y, br.y)
+        return {
+          x: Math.round(x),
+          y: Math.round(y),
+          width: Math.max(1, Math.round(Math.abs(br.x - tl.x))),
+          height: Math.max(1, Math.round(Math.abs(br.y - tl.y))),
+        }
+      }
+
+      const boardFrameRect = (): SceneryRect => padRect(boardScreenRect(), 12)
+
+      const memoriesAvoidRect = (): SceneryRect => {
+        if (memoriesRect.width <= 0 || memoriesRect.height <= 0) {
+          return { x: 0, y: 0, width: 0, height: 0 }
+        }
+        return padRect(memoriesRect, 8)
+      }
+
+      const applyFraming = (force = false): boolean => {
+        if (surface.disposed) return false
+        const { width: vw, height: vh } = surface.transform.viewport
+        const exSig = surface.exclusions
+          .map((r) => `${r.x},${r.y},${r.width},${r.height}`)
+          .join(';')
+        const nextKey = `${vw}x${vh}|${exSig}`
+        if (!force && nextKey === lastFitKey) return false
+        lastFitKey = nextKey
+
+        const comp = surface.composerRect
+        setComposerInset(comp ? Math.max(24, vh - comp.y + 12) : 24)
+
+        const bp = sceneryBreakpoint(vw)
+        const sideRail = isSideRailLayout(vw, vh)
+
+        if (bp === 'desktop') {
+          surface.transform.fitSubject(activeFocusBounds, {
+            padding: 14,
+            exclusions: surface.exclusions,
+            insetLeft: Math.round(Math.max(196, Math.min(260, vw * 0.16))),
+            insetRight: 248,
+            insetTop: 56,
+            insetBottom: 148,
+          })
+        } else if (sideRail) {
+          // Landscape tablet: keep memories on right rail so board maximizes vertical room
+          surface.transform.fitSubject(activeFocusBounds, {
+            padding: 14,
+            exclusions: surface.exclusions,
+            insetLeft: 20,
+            insetRight: 206,
+            insetTop: 50,
+            insetBottom: 136,
+          })
+        } else if (bp === 'tablet') {
+          // Portrait tablet: top tools + horizontal memory strip cleanly above large board
+          const memTop = vh >= 840 ? 158 : 88
+          surface.transform.fitSubject(activeFocusBounds, {
+            padding: 14,
+            exclusions: surface.exclusions,
+            insetLeft: 32,
+            insetRight: 32,
+            insetTop: memTop + 84,
+            insetBottom: 142,
+          })
+        } else {
+          // Phone (< 600px): top band clears expanded single tool (168px) -> compact memory strip -> caption -> dominant 8×8 board -> action bar above composer
+          // Note: `exclusions` already trims the floating composer height, so `insetBottom` only reserves action bar + sibling pill room.
+          const memTop = vh >= 780 ? 172 : Math.max(76, Math.round(vh * 0.12))
+          surface.transform.fitSubject(activeFocusBounds, {
+            padding: 8,
+            exclusions: surface.exclusions,
+            insetLeft: 8,
+            insetRight: 8,
+            insetTop: memTop + 82,
+            insetBottom: 112,
+          })
+        }
+        return true
+      }
+
+      // Frame the active subject immediately before building dependent overlays
+      applyFraming(true)
+
       // 1. Hero 8×8 binary neuron grid via real SceneryRegionBrush
-      const brush = createSceneryRegionBrush<HopfieldState, 0 | 1 | -1, { cells: ReadonlyArray<GridCell>; value: 0 | 1 | -1 }>({
+      const brush = createSceneryRegionBrush<
+        HopfieldState,
+        0 | 1 | -1,
+        { cells: ReadonlyArray<GridCell>; value: 0 | 1 | -1 }
+      >({
         surface,
         parent: brushLayer,
         construction: ctrl.construction,
@@ -933,7 +1097,117 @@ export function SceneryHopfieldScene() {
       })
       brushRef.current = brush
 
-      // 2. Live SceneryProbeGate for Energy E = -1/2 s^T W s
+      // 2. Store Memory button placed directly beside the memory collection
+      const storeBtn = createSceneryActionButton({
+        surface,
+        parent: instrumentsLayer,
+        label:
+          surface.transform.viewport.width < 600 ? 'Store' : 'Store Memory',
+        accessibleName: 'Store Memory — save current 8×8 pattern as a Hopfield memory',
+        emphasis: 'secondary',
+        icon: 'plus',
+        minHeight: controlTargetHeight(surface.transform.viewport.width),
+        subjectId: HOPFIELD_SUBJECT_ID,
+        onPress: onStore,
+      })
+      storeBtnRef.current = storeBtn
+
+      // Forward-declared handles so avoidRects closures can reference siblings safely
+      let probeHandle: SceneryProbeGateInstance<number> | null = null
+      let compareHandle: SceneryCompareKeepInstance<number> | null = null
+      let actionBarHandle: SceneryActionBarInstance | null = null
+
+      const buildActionBarSpec = () => {
+        const vw = surface.transform.viewport.width
+        const isPhone = sceneryBreakpoint(vw) === 'phone'
+        const cur = ctrl.construction.state(HOPFIELD_SUBJECT_ID) as HopfieldState
+        const unsettled = hasFrustratedNeuron(cur.bits, cur.memories)
+        const inspectingRetrieval = unsettled || cur.stepCount > 0
+
+        const stepAction: SceneryActionSpec = {
+          id: 'step',
+          label: 'Step',
+          accessibleName: 'Apply one asynchronous Hopfield retrieval step',
+          emphasis: 'secondary',
+          icon: 'step',
+          disabled: !unsettled,
+          onPress: onStep,
+        }
+        const perturbAction: SceneryActionSpec = {
+          id: 'perturb',
+          label: 'Perturb',
+          accessibleName: 'Perturb cue by flipping 12 deterministic neurons',
+          emphasis: 'secondary',
+          icon: 'spark',
+          onPress: onPerturb,
+        }
+        const fitAction: SceneryActionSpec = {
+          id: 'fit',
+          label: 'Fit View',
+          accessibleName: 'Reframe the Hopfield cue board in clear space',
+          emphasis: 'ghost',
+          icon: 'reset',
+          onPress: () => applyFraming(true),
+        }
+
+        const secondary: Array<SceneryActionSpec> = isPhone
+          ? []
+          : [
+              ...(inspectingRetrieval ? [stepAction] : []),
+              perturbAction,
+            ]
+
+        const disclosureItems: Array<SceneryActionSpec> = isPhone
+          ? [stepAction, perturbAction, fitAction]
+          : [...(!inspectingRetrieval ? [stepAction] : []), fitAction]
+
+        return {
+          primary: {
+            id: 'retrieve',
+            label: 'Retrieve',
+            accessibleName: 'Retrieve nearest stored attractor',
+            emphasis: 'primary' as const,
+            icon: 'play' as const,
+            onPress: onRetrieve,
+          },
+          secondary,
+          undo: {
+            visible: true,
+            enabled: ctrl.construction.canUndo,
+            label: isPhone ? '' : 'Undo',
+            onUndo,
+          },
+          disclosure: {
+            label: 'More',
+            accessibleName: 'Additional cue and framing actions',
+            items: disclosureItems,
+          },
+        }
+      }
+
+      // 3. Shared contextual action bar anchored cleanly above composer / below the 8×8 board
+      const initialBarSpec = buildActionBarSpec()
+      const actionBar = createSceneryActionBar({
+        surface,
+        parent: instrumentsLayer,
+        subjectId: HOPFIELD_SUBJECT_ID,
+        accessibleName: 'Hopfield cue actions',
+        ...initialBarSpec,
+        preferredAnchor: 'composer-above',
+        subjectRect: boardFrameRect,
+        avoidRects: () => {
+          const boxes: Array<SceneryRect> = [boardFrameRect()]
+          const memBox = memoriesAvoidRect()
+          if (memBox.width > 0) boxes.push(memBox)
+          if (compareHandle) boxes.push(padRect(compareHandle.boundsRect(), 6))
+          return boxes
+        },
+      })
+      actionBarHandle = actionBar
+      actionBarRef.current = actionBar
+
+      // 4. Compact-by-default Energy Probe with exclusion + obstacle avoidance
+      const initialBp = sceneryBreakpoint(surface.transform.viewport.width)
       const probe = createSceneryProbeGate<number>({
         surface,
         parent: instrumentsLayer,
@@ -942,20 +1216,41 @@ export function SceneryHopfieldScene() {
           run: { observations: ctrl.observations },
           construction: ctrl.construction,
         }),
-        initialPosition: { x: 3.45, y: 1.8 },
-        dragBounds: new Bounds2(-7.2, -4.6, 5.2, 4.4),
-        gateHalfHeight: 36,
+        initialPosition:
+          initialBp === 'desktop' ? { x: -3.28, y: 1.8 } : { x: 2.85, y: 3.1 },
+        dragBounds: new Bounds2(-5.2, -4.4, 5.2, 4.4),
+        initiallyExpanded: false,
+        preferredAnchor: initialBp === 'desktop' ? 'subject-left' : 'top-end',
+        avoidRects: () => {
+          const boxes: Array<SceneryRect> = [boardFrameRect()]
+          const memBox = memoriesAvoidRect()
+          if (memBox.width > 0) boxes.push(memBox)
+          if (actionBarHandle) boxes.push(padRect(actionBarHandle.boundsRect(), 6))
+          if (compareHandle) boxes.push(padRect(compareHandle.boundsRect(), 6))
+          return boxes
+        },
+        gateHalfHeight: 26,
         accent: paletteRef.current.teal,
       })
+      probeHandle = probe
       probeRef.current = probe
 
-      // 3. Live SceneryCompareKeep for keeping retrieved outcomes vs perturbed cues
+      // 5. Keep-first SceneryCompareKeep with exclusion + obstacle avoidance
       const compare = createSceneryCompareKeep<number>({
         surface,
         parent: instrumentsLayer,
         subjectId: HOPFIELD_SUBJECT_ID,
         title: 'Outcome Compare',
-        position: { x: 18, y: 18 },
+        initiallyExpanded: false,
+        preferredAnchor: 'top-start',
+        avoidRects: () => {
+          const boxes: Array<SceneryRect> = [boardFrameRect()]
+          const memBox = memoriesAvoidRect()
+          if (memBox.width > 0) boxes.push(memBox)
+          if (actionBarHandle) boxes.push(padRect(actionBarHandle.boundsRect(), 6))
+          if (probeHandle) boxes.push(padRect(probeHandle.boundsRect(), 6))
+          return boxes
+        },
         readCurrentMeasurements: () => {
           const site = {
             run: { observations: ctrl.observations },
@@ -967,7 +1262,35 @@ export function SceneryHopfieldScene() {
           return [e, m, s].filter((x): x is NonNullable<typeof x> => x !== undefined)
         },
       })
+      compareHandle = compare
       compareRef.current = compare
+
+      // Re-coordinate sibling overlay placement whenever Probe or Compare expands/collapses.
+      // On narrow phones (< 600px), keep only one expanded tool open at a time so the board stays clear.
+      const onCompareExpandChange = (expanded: boolean) => {
+        if (surface.disposed) return
+        if (expanded && sceneryBreakpoint(surface.transform.viewport.width) === 'phone' && probe.expandedProperty.value) {
+          probe.setExpanded(false)
+        }
+        probe.sync()
+        actionBar.sync()
+      }
+      const onProbeExpandChange = (expanded: boolean) => {
+        if (surface.disposed) return
+        if (expanded && sceneryBreakpoint(surface.transform.viewport.width) === 'phone' && compare.expandedProperty.value) {
+          compare.setExpanded(false)
+        }
+        compare.sync()
+        actionBar.sync()
+      }
+      compare.expandedProperty.lazyLink(onCompareExpandChange)
+      probe.expandedProperty.lazyLink(onProbeExpandChange)
+
+      const syncActionBar = () => {
+        if (surface.disposed) return
+        actionBar.update(buildActionBarSpec())
+      }
+      syncActionBarRef.current = syncActionBar
 
       // Track dynamic FireListeners on memory thumbnails for clean disposal
       const thumbCleanups: Array<() => void> = []
@@ -977,16 +1300,15 @@ export function SceneryHopfieldScene() {
         const p = paletteRef.current
         const cur = ctrl.construction.state(HOPFIELD_SUBJECT_ID) as HopfieldState
         const { width: vw, height: vh } = surface.transform.viewport
+        const bp = sceneryBreakpoint(vw)
+        const isPhone = bp === 'phone'
+        const sideRail = isSideRailLayout(vw, vh)
 
-        // Responsive positioning for SceneryCompareKeep & SceneryProbeGate
-        const isCompact = vw < 700
-        const isNarrow = vw < 480
-        compare.node.setScaleMagnitude(isNarrow ? 0.78 : isCompact ? 0.88 : 1)
-        compare.node.setTranslation(14, isNarrow ? 58 : 16)
-        probe.node.setScaleMagnitude(isNarrow ? 0.78 : isCompact ? 0.88 : 1)
-        if (isNarrow) {
-          probe.moveGateTo(-2.8, -3.5)
-        }
+        // Never shrink control trees on narrow screens — always keep scale = 1
+        compare.node.setScaleMagnitude(1)
+        probe.node.setScaleMagnitude(1)
+        actionBar.node.setScaleMagnitude(1)
+        storeBtn.node.setScaleMagnitude(1)
 
         // Clear old dynamic nodes cleanly
         backdropLayer.removeAllChildren()
@@ -1018,11 +1340,15 @@ export function SceneryHopfieldScene() {
           }),
         )
 
-        // Concentric attractor basin rings projected across the whole stage
-        // Map (m1, m2) ∈ [-1.2, 1.2]^2 to full-bleed stage coordinates
+        // Peripheral concentric attractor basin rings rendered softly behind/around the board
+        const boardRect = boardScreenRect()
+        const boardCx = boardRect.x + boardRect.width / 2
+        const boardCy = boardRect.y + boardRect.height / 2
+        const ringSpreadX = Math.max(boardRect.width * 0.64, vw * 0.32)
+        const ringSpreadY = Math.max(boardRect.height * 0.56, vh * 0.28)
         const mToView = (m1: number, m2: number) => ({
-          x: vw * (0.5 + m1 * 0.36),
-          y: vh * (0.46 - m2 * 0.32),
+          x: boardCx + m1 * ringSpreadX,
+          y: boardCy - m2 * ringSpreadY,
         })
 
         const attractorCenters = [
@@ -1032,12 +1358,11 @@ export function SceneryHopfieldScene() {
           { m1: 0, m2: -1, label: '−ξ² (0, −1)', color: p.muted },
         ]
 
-        // Axes for (m1, m2) overlap space
         const axisShape = new Shape()
-        const leftAx = mToView(-1.18, 0)
-        const rightAx = mToView(1.18, 0)
-        const botAx = mToView(0, -1.12)
-        const topAx = mToView(0, 1.12)
+        const leftAx = mToView(-1.15, 0)
+        const rightAx = mToView(1.15, 0)
+        const botAx = mToView(0, -1.1)
+        const topAx = mToView(0, 1.1)
         axisShape
           .moveTo(leftAx.x, leftAx.y)
           .lineTo(rightAx.x, rightAx.y)
@@ -1045,25 +1370,24 @@ export function SceneryHopfieldScene() {
           .lineTo(topAx.x, topAx.y)
         backdropLayer.addChild(
           new Path(axisShape, {
-            stroke: p.isDark ? 'rgba(236,231,221,0.14)' : 'rgba(27,25,23,0.13)',
+            stroke: p.isDark ? 'rgba(236,231,221,0.12)' : 'rgba(27,25,23,0.12)',
             lineWidth: 1,
             lineDash: [4, 6],
             pickable: false,
           }),
         )
 
-        // Attractor contour rings around (1,0), (0,1), (-1,0), (0,-1)
         for (const att of attractorCenters) {
           const c = mToView(att.m1, att.m2)
           for (let ring = 1; ring <= 4; ring++) {
-            const r = ring * Math.min(vw, vh) * 0.052
+            const r = ring * Math.min(vw, vh) * 0.05
             backdropLayer.addChild(
               new Circle(r, {
                 x: c.x,
                 y: c.y,
                 fill: null,
                 stroke: att.color,
-                opacity: 0.24 - ring * 0.045,
+                opacity: (isPhone ? 0.16 : 0.22) - ring * 0.036,
                 lineWidth: ring === 1 ? 1.5 : 1,
                 pickable: false,
               }),
@@ -1074,18 +1398,18 @@ export function SceneryHopfieldScene() {
               x: c.x,
               y: c.y,
               fill: att.color,
-              opacity: 0.72,
+              opacity: 0.65,
               pickable: false,
             }),
           )
-          if (!isNarrow) {
+          if (bp === 'desktop') {
             backdropLayer.addChild(
               new Text(att.label, {
-                font: `600 10px ${p.mono}`,
+                font: `600 12px ${p.mono}`,
                 fill: p.muted,
                 centerX: c.x,
                 top: c.y + 8,
-                opacity: 0.78,
+                opacity: 0.72,
                 pickable: false,
               }),
             )
@@ -1106,14 +1430,14 @@ export function SceneryHopfieldScene() {
               lineWidth: 2.25,
               lineCap: 'round',
               lineJoin: 'round',
-              opacity: 0.85,
+              opacity: 0.8,
               pickable: false,
             }),
           )
           const head = cur.trajectory[cur.trajectory.length - 1]!
           const hv = mToView(head.m1, head.m2)
           backdropLayer.addChild(
-            new Circle(11, {
+            new Circle(10, {
               x: hv.x,
               y: hv.y,
               fill: p.accentSoft,
@@ -1132,24 +1456,13 @@ export function SceneryHopfieldScene() {
               pickable: false,
             }),
           )
-          backdropLayer.addChild(
-            new Text(`(m₁=${head.m1.toFixed(2)}, m₂=${head.m2.toFixed(2)})`, {
-              font: `600 10px ${p.mono}`,
-              fill: p.gold,
-              left: hv.x + 14,
-              centerY: hv.y,
-              pickable: false,
-            }),
-          )
         }
 
         // B. Architectural frame around the 8×8 hero neuron grid
-        const tl = surface.transform.modelToViewXY(gridBounds.minX, gridBounds.maxY)
-        const br = surface.transform.modelToViewXY(gridBounds.maxX, gridBounds.minY)
-        const gx = Math.min(tl.x, br.x)
-        const gy = Math.min(tl.y, br.y)
-        const gw = Math.abs(br.x - tl.x)
-        const gh = Math.abs(br.y - tl.y)
+        const gx = boardRect.x
+        const gy = boardRect.y
+        const gw = boardRect.width
+        const gh = boardRect.height
 
         backdropLayer.addChild(
           new Rectangle(gx - 10, gy - 10, gw + 20, gh + 20, 12, 12, {
@@ -1160,193 +1473,394 @@ export function SceneryHopfieldScene() {
           }),
         )
 
-        // Subtle live telemetry bar right above the 8×8 grid frame
-        const curE = hopfieldEnergy(cur.bits, cur.memories)
+        // Crisp screen-sized live telemetry line right above the 8×8 board
         const curBest = bestOverlap(cur)
-        const statusLine = `E = ${curE.toFixed(2)}   ·   max |m_μ| = ${curBest.absOverlap.toFixed(2)}${curBest.memory ? ` (${curBest.memory.name})` : ''}   ·   Steps ${cur.stepCount}   ·   P = ${cur.memories.length}`
+        const statusLine = isPhone
+          ? `max |m| = ${curBest.absOverlap.toFixed(2)}${curBest.memory ? ` (${curBest.memory.name})` : ''} · Steps ${cur.stepCount}`
+          : `max |m_μ| = ${curBest.absOverlap.toFixed(2)}${curBest.memory ? ` (${curBest.memory.name})` : ''}   ·   Steps ${cur.stepCount}   ·   P = ${cur.memories.length}`
         overlayLayer.addChild(
           new Text(statusLine, {
-            font: `600 ${isNarrow ? 10 : 11}px ${p.mono}`,
+            font: `600 12px ${p.mono}`,
             fill: p.ink,
             centerX: gx + gw / 2,
             bottom: gy - 16,
+            maxWidth: Math.max(180, vw - 28),
             pickable: false,
           }),
         )
 
-        // C. Floating in-canvas stored-pattern thumbnails (rendered directly in Scenery!)
-        const thumbSize = isNarrow ? 36 : 44
-        const cellPx = thumbSize / HOPFIELD_GRID
-        const thumbGap = isNarrow ? 10 : 14
-        const totalThumbsW =
-          cur.memories.length * (thumbSize + 18) +
-          Math.max(0, cur.memories.length - 1) * thumbGap
-        const startX = gx + gw / 2 - totalThumbsW / 2
-        const thumbY = gy + gh + 24
+        // C. Stored-pattern memory collection + adjacent Store Memory button
+        const targetH = controlTargetHeight(vw)
+        storeBtn.setMinHeight(targetH)
+        storeBtn.setLabel(isPhone ? 'Store' : 'Store Memory')
 
-        cur.memories.forEach((mem, idx) => {
-          const mVal = patternOverlap(cur.bits, mem.bits)
-          const isBest = curBest.memory?.id === mem.id && curBest.absOverlap > 0.5
-          const cardW = thumbSize + 18
-          const cardH = thumbSize + 36
-          const tx = startX + idx * (cardW + thumbGap)
+        if (sideRail) {
+          // Desktop / landscape tablet: clean vertical memory rail directly right of board
+          const railW = bp === 'desktop' ? 184 : 168
+          const railX = Math.min(vw - railW - 14, gx + gw + 26)
+          const railTop = Math.max(18, gy - 10)
+          const thumbSize = 42
+          const cellPx = thumbSize / HOPFIELD_GRID
+          const cardH = 58
+          const cardGap = 10
 
-          const cardBg = new Rectangle(0, 0, cardW, cardH, 8, 8, {
-            fill: p.surfaceAlpha,
-            stroke: isBest ? p.teal : p.cellStroke,
-            lineWidth: isBest ? 2 : 1,
+          const headerLbl = new Text(`Stored Memories (${cur.memories.length})`, {
+            font: `600 12px ${p.sans}`,
+            fill: p.muted,
+            left: railX,
+            top: railTop,
+            pickable: false,
+          })
+          thumbsLayer.addChild(headerLbl)
+
+          const cardsStartY = railTop + 22
+          let maxCardBottom = cardsStartY
+          cur.memories.forEach((mem, idx) => {
+            const mVal = patternOverlap(cur.bits, mem.bits)
+            const isBest = curBest.memory?.id === mem.id && curBest.absOverlap > 0.5
+            const ty = cardsStartY + idx * (cardH + cardGap)
+
+            const cardBg = new Rectangle(0, 0, railW, cardH, 10, 10, {
+              fill: p.surfaceAlpha,
+              stroke: isBest ? p.teal : p.cellStroke,
+              lineWidth: isBest ? 2 : 1,
+            })
+
+            const miniGrid = new Node({ left: 8, top: 8, pickable: false })
+            for (let row = 0; row < HOPFIELD_GRID; row++) {
+              for (let col = 0; col < HOPFIELD_GRID; col++) {
+                const spin = mem.bits[row * HOPFIELD_GRID + col] ?? -1
+                const visualY = (HOPFIELD_GRID - 1 - row) * cellPx
+                miniGrid.addChild(
+                  new Rectangle(col * cellPx, visualY, cellPx - 0.35, cellPx - 0.35, {
+                    fill: spin === 1 ? (isBest ? p.teal : p.accent) : p.cellOff,
+                  }),
+                )
+              }
+            }
+
+            const nameLbl = new Text(mem.name, {
+              font: `600 12px ${p.sans}`,
+              fill: p.ink,
+              left: 58,
+              top: 12,
+              maxWidth: railW - 66,
+              pickable: false,
+            })
+            const mLbl = new Text(`m = ${mVal >= 0 ? '+' : ''}${mVal.toFixed(2)}`, {
+              font: `500 12px ${p.mono}`,
+              fill: isBest ? p.teal : p.muted,
+              left: 58,
+              top: 32,
+              maxWidth: railW - 66,
+              pickable: false,
+            })
+
+            const thumbNode = new Node({
+              children: [cardBg, miniGrid, nameLbl, mLbl],
+              x: railX,
+              y: ty,
+              cursor: 'pointer',
+              tagName: 'button',
+              accessibleName: `Load stored pattern ${mem.name} (overlap ${mVal.toFixed(2)})`,
+            })
+
+            const fireListener = new FireListener({
+              tandem: Tandem.OPT_OUT,
+              fire: () => {
+                ctrl.context.select({
+                  ...ENTITY_SELECTOR,
+                  value: { id: mem.id },
+                  label: mem.name,
+                })
+                const memEnergy = hopfieldEnergy(mem.bits, cur.memories)
+                setSelectedContext({
+                  kind: 'memory',
+                  id: mem.id,
+                  title: `${mem.name} · Stored Hebbian Attractor`,
+                  detail:
+                    'Loaded onto the 8×8 grid. Paint cells or press Perturb, then Retrieve to test basin recovery.',
+                  metric: `Attractor E = ${memEnergy.toFixed(2)} · Prior m = ${mVal >= 0 ? '+' : ''}${mVal.toFixed(2)}`,
+                })
+                void ctrl.construction.dispatch('hopfield.load', {
+                  target: ctrl.subjectRef,
+                  args: { memoryId: mem.id },
+                  entry: 'pointer',
+                })
+              },
+            })
+            thumbNode.addInputListener(fireListener)
+            thumbsLayer.addChild(thumbNode)
+            thumbCleanups.push(() => {
+              if (thumbNode.hasInputListener(fireListener)) {
+                thumbNode.removeInputListener(fireListener)
+              }
+              try {
+                fireListener.dispose()
+              } catch {
+                // Ignore already disposed listener.
+              }
+            })
+            maxCardBottom = Math.max(maxCardBottom, ty + cardH)
           })
 
-          const miniGrid = new Node({ left: 9, top: 8, pickable: false })
-          for (let row = 0; row < HOPFIELD_GRID; row++) {
-            for (let col = 0; col < HOPFIELD_GRID; col++) {
-              const spin = mem.bits[row * HOPFIELD_GRID + col] ?? -1
-              const visualY = (HOPFIELD_GRID - 1 - row) * cellPx
-              miniGrid.addChild(
-                new Rectangle(col * cellPx, visualY, cellPx - 0.4, cellPx - 0.4, {
-                  fill: spin === 1 ? (isBest ? p.teal : p.accent) : p.cellOff,
-                }),
-              )
-            }
+          storeBtn.setMinWidth(railW)
+          storeBtn.node.left = railX
+          storeBtn.node.top = maxCardBottom + 12
+          storeButtonRect = {
+            x: Math.round(storeBtn.node.left),
+            y: Math.round(storeBtn.node.top),
+            width: Math.ceil(storeBtn.node.width),
+            height: Math.ceil(storeBtn.node.height),
           }
+          memoriesRect = {
+            x: Math.round(railX),
+            y: Math.round(railTop),
+            width: Math.max(railW, storeButtonRect.width),
+            height: Math.round(
+              storeButtonRect.y + storeButtonRect.height - railTop,
+            ),
+          }
+        } else {
+          // Portrait tablet & phone: compact horizontal memory strip right ABOVE the 8×8 board
+          storeBtn.setMinWidth(0)
+          const storeW = Math.ceil(storeBtn.node.width)
+          const storeH = Math.ceil(storeBtn.node.height)
+          const thumbGap = isPhone ? 6 : 10
+          const availableStripW = Math.max(240, vw - 28)
+          const maxThumbsW = Math.max(120, availableStripW - storeW - thumbGap)
+          const visibleCount = Math.min(cur.memories.length, isPhone ? 4 : 6)
+          const visibleMemories = cur.memories.slice(-visibleCount)
+          const cardW = Math.min(
+            isPhone ? 58 : 74,
+            Math.max(
+              44,
+              Math.floor(
+                (maxThumbsW - thumbGap * Math.max(0, visibleMemories.length - 1)) /
+                  Math.max(1, visibleMemories.length),
+              ),
+            ),
+          )
+          const thumbSize = Math.min(isPhone ? 34 : 42, cardW - 14)
+          const cellPx = thumbSize / HOPFIELD_GRID
+          const cardH = thumbSize + 30
 
-          const nameLbl = new Text(mem.name, {
-            font: `600 9.5px ${p.sans}`,
-            fill: p.ink,
-            centerX: cardW / 2,
-            top: thumbSize + 12,
-            pickable: false,
-          })
-          const mLbl = new Text(`m=${mVal >= 0 ? '+' : ''}${mVal.toFixed(2)}`, {
-            font: `500 9px ${p.mono}`,
-            fill: isBest ? p.teal : p.muted,
-            centerX: cardW / 2,
-            top: thumbSize + 24,
-            pickable: false,
-          })
+          const thumbsTotalW =
+            visibleMemories.length * cardW +
+            Math.max(0, visibleMemories.length - 1) * thumbGap
+          const combinedW = thumbsTotalW + thumbGap + storeW
+          const startX = Math.max(14, Math.round((vw - combinedW) / 2))
+          // Anchor cleanly above the board's status caption while preserving top room for expanded tool
+          const stripY = Math.max(
+            isPhone ? (vh >= 780 ? 172 : 76) : vh >= 840 ? 168 : 84,
+            gy - 38 - cardH,
+          )
 
-          const thumbNode = new Node({
-            children: [cardBg, miniGrid, nameLbl, mLbl],
-            x: tx,
-            y: thumbY,
-            cursor: 'pointer',
-            tagName: 'button',
-            accessibleName: `Load stored pattern ${mem.name} (overlap ${mVal.toFixed(2)})`,
-          })
+          visibleMemories.forEach((mem, idx) => {
+            const mVal = patternOverlap(cur.bits, mem.bits)
+            const isBest = curBest.memory?.id === mem.id && curBest.absOverlap > 0.5
+            const tx = startX + idx * (cardW + thumbGap)
 
-          const fireListener = new FireListener({
-            tandem: Tandem.OPT_OUT,
-            fire: () => {
-              ctrl.context.select({
-                ...ENTITY_SELECTOR,
-                value: { id: mem.id },
-                label: mem.name,
-              })
-              const memEnergy = hopfieldEnergy(mem.bits, cur.memories)
-              setSelectedContext({
-                kind: 'memory',
-                id: mem.id,
-                title: `${mem.name} · Stored Hebbian Attractor`,
-                detail:
-                  'Loaded onto the 8×8 grid. Click Perturb to test basin of attraction recovery.',
-                metric: `Attractor E = ${memEnergy.toFixed(2)} · Prior m = ${mVal >= 0 ? '+' : ''}${mVal.toFixed(2)}`,
-              })
-              void ctrl.construction.dispatch('hopfield.load', {
-                target: ctrl.subjectRef,
-                args: { memoryId: mem.id },
-                entry: 'pointer',
-              })
-            },
-          })
-          thumbNode.addInputListener(fireListener)
-          thumbsLayer.addChild(thumbNode)
-          thumbCleanups.push(() => {
-            if (thumbNode.hasInputListener(fireListener)) {
-              thumbNode.removeInputListener(fireListener)
+            const cardBg = new Rectangle(0, 0, cardW, cardH, 8, 8, {
+              fill: p.surfaceAlpha,
+              stroke: isBest ? p.teal : p.cellStroke,
+              lineWidth: isBest ? 2 : 1,
+            })
+
+            const miniGrid = new Node({
+              left: Math.round((cardW - thumbSize) / 2),
+              top: 6,
+              pickable: false,
+            })
+            for (let row = 0; row < HOPFIELD_GRID; row++) {
+              for (let col = 0; col < HOPFIELD_GRID; col++) {
+                const spin = mem.bits[row * HOPFIELD_GRID + col] ?? -1
+                const visualY = (HOPFIELD_GRID - 1 - row) * cellPx
+                miniGrid.addChild(
+                  new Rectangle(col * cellPx, visualY, cellPx - 0.35, cellPx - 0.35, {
+                    fill: spin === 1 ? (isBest ? p.teal : p.accent) : p.cellOff,
+                  }),
+                )
+              }
             }
-            try {
-              fireListener.dispose()
-            } catch {
-              // Ignore already disposed listener.
-            }
-          })
-        })
 
+            const shortName = mem.name.split(' ')[0] ?? mem.name
+            const nameLbl = new Text(isPhone ? shortName : mem.name, {
+              font: `600 12px ${p.sans}`,
+              fill: isBest ? p.teal : p.ink,
+              centerX: cardW / 2,
+              top: thumbSize + 10,
+              maxWidth: cardW - 6,
+              pickable: false,
+            })
+
+            const thumbNode = new Node({
+              children: [cardBg, miniGrid, nameLbl],
+              x: tx,
+              y: stripY,
+              cursor: 'pointer',
+              tagName: 'button',
+              accessibleName: `Load stored pattern ${mem.name} (overlap ${mVal.toFixed(2)})`,
+            })
+
+            const fireListener = new FireListener({
+              tandem: Tandem.OPT_OUT,
+              fire: () => {
+                ctrl.context.select({
+                  ...ENTITY_SELECTOR,
+                  value: { id: mem.id },
+                  label: mem.name,
+                })
+                const memEnergy = hopfieldEnergy(mem.bits, cur.memories)
+                setSelectedContext({
+                  kind: 'memory',
+                  id: mem.id,
+                  title: `${mem.name} · Stored Hebbian Attractor`,
+                  detail:
+                    'Loaded onto the 8×8 grid. Paint cells or press Perturb, then Retrieve to test basin recovery.',
+                  metric: `Attractor E = ${memEnergy.toFixed(2)} · Prior m = ${mVal >= 0 ? '+' : ''}${mVal.toFixed(2)}`,
+                })
+                void ctrl.construction.dispatch('hopfield.load', {
+                  target: ctrl.subjectRef,
+                  args: { memoryId: mem.id },
+                  entry: 'pointer',
+                })
+              },
+            })
+            thumbNode.addInputListener(fireListener)
+            thumbsLayer.addChild(thumbNode)
+            thumbCleanups.push(() => {
+              if (thumbNode.hasInputListener(fireListener)) {
+                thumbNode.removeInputListener(fireListener)
+              }
+              try {
+                fireListener.dispose()
+              } catch {
+                // Ignore already disposed listener.
+              }
+            })
+          })
+
+          storeBtn.node.left = startX + thumbsTotalW + thumbGap
+          storeBtn.node.top = Math.round(stripY + (cardH - storeH) / 2)
+          storeButtonRect = {
+            x: Math.round(storeBtn.node.left),
+            y: Math.round(storeBtn.node.top),
+            width: storeW,
+            height: storeH,
+          }
+          memoriesRect = {
+            x: startX,
+            y: Math.min(stripY, storeButtonRect.y),
+            width: combinedW,
+            height: Math.max(cardH, storeH),
+          }
+        }
+
+        // Keep probe gate anchor near the working board edge when breakpoint switches
+        const gatePos = probe.positionProperty.value
+        if (bp === 'desktop' && gatePos.x > 0 && gatePos.y > 2.8) {
+          probe.moveGateTo(-3.28, 1.8)
+        } else if (bp !== 'desktop' && gatePos.x < -3.1) {
+          probe.moveGateTo(2.85, 3.1)
+        }
+
+        // Re-sync overlays with freshly computed board + memory rects
+        actionBar.sync()
+        compare.sync()
+        probe.sync()
         surface.renderNow()
       }
 
       redrawBackdropRef.current = redrawBackdrop
-      const unsubTransform = surface.transform.subscribe(redrawBackdrop)
+
+      const handleTransformOrExclusionChange = () => {
+        if (applyFraming(false)) return
+        syncActionBar()
+        redrawBackdrop()
+      }
+
+      const unsubTransform = surface.transform.subscribe(
+        handleTransformOrExclusionChange,
+      )
+      const unsubExclusions = surface.subscribeExclusions(
+        handleTransformOrExclusionChange,
+      )
+
       redrawBackdrop()
 
+      // Expose read-only diagnostic metrics hook for automated framing/collision verification
+      const metricsGetter = () => {
+        const subjectRect = boardScreenRect()
+        return {
+          scene: 'scenery-hopfield',
+          viewport: surface.transform.viewport,
+          breakpoint: sceneryBreakpoint(surface.transform.viewport.width),
+          subjectRect,
+          cellWidthPx: Number((subjectRect.width / HOPFIELD_GRID).toFixed(2)),
+          memoriesRect,
+          storeButtonRect,
+          actionBarRect: actionBar.boundsRect(),
+          probeRect: probe.boundsRect(),
+          compareRect: compare.boundsRect(),
+          exclusions: surface.exclusions,
+          composerRect: surface.composerRect,
+          constructionRevision: ctrl.construction.revision,
+          canUndo: ctrl.construction.canUndo,
+          isExpandedProbe: probe.expandedProperty.value,
+          isExpandedCompare: compare.expandedProperty.value,
+          isDisclosureOpen: actionBar.disclosureOpenProperty.value,
+          scaleFactors: {
+            actionBar: actionBar.node.getScaleVector().x,
+            probe: probe.node.getScaleVector().x,
+            compare: compare.node.getScaleVector().x,
+            storeButton: storeBtn.node.getScaleVector().x,
+          },
+        }
+      }
+      if (typeof window !== 'undefined') {
+        Object.defineProperty(window, '__theoremStoryMetrics', {
+          configurable: true,
+          enumerable: false,
+          get: metricsGetter,
+        })
+      }
+
       return () => {
+        if (typeof window !== 'undefined') {
+          delete (window as unknown as Record<string, unknown>).__theoremStoryMetrics
+        }
         unsubTransform()
+        unsubExclusions()
         for (const fn of thumbCleanups.splice(0)) fn()
         redrawBackdropRef.current = null
+        syncActionBarRef.current = null
+        compare.expandedProperty.unlink(onCompareExpandChange)
+        probe.expandedProperty.unlink(onProbeExpandChange)
         compare.dispose()
         probe.dispose()
+        actionBar.dispose()
+        storeBtn.dispose()
         brush.dispose()
         compareRef.current = null
         probeRef.current = null
+        actionBarRef.current = null
+        storeBtnRef.current = null
         brushRef.current = null
         surfaceRef.current = null
       }
     },
-    [ctrl, gridBounds],
+    [
+      activeFocusBounds,
+      ctrl,
+      gridBounds,
+      onPerturb,
+      onRetrieve,
+      onStep,
+      onStore,
+      onUndo,
+    ],
   )
-
-  const onPerturb = useCallback(() => {
-    ctrl.resetRunId()
-    void ctrl.construction.dispatch('hopfield.perturb', {
-      target: ctrl.subjectRef,
-      args: { flipCount: 12 },
-      entry: 'pointer',
-    })
-  }, [ctrl])
-
-  const onStep = useCallback(() => {
-    void ctrl.construction.dispatch('hopfield.step', {
-      target: ctrl.subjectRef,
-      args: { maxFlips: 6 },
-      entry: 'pointer',
-    })
-  }, [ctrl])
-
-  const onRetrieve = useCallback(() => {
-    void ctrl.construction.dispatch('hopfield.retrieve', {
-      target: ctrl.subjectRef,
-      args: {},
-      entry: 'pointer',
-    })
-  }, [ctrl])
-
-  const onStore = useCallback(() => {
-    void ctrl.construction.dispatch('hopfield.store', {
-      target: ctrl.subjectRef,
-      args: {},
-      entry: 'pointer',
-    })
-  }, [ctrl])
-
-  const onUndo = useCallback(() => {
-    ctrl.construction.undo()
-  }, [ctrl])
-
-  const pillStyle: React.CSSProperties = {
-    border: `1px solid ${palette.cellStroke}`,
-    background: palette.surfaceAlpha,
-    color: palette.ink,
-    backdropFilter: 'blur(12px)',
-    WebkitBackdropFilter: 'blur(12px)',
-    borderRadius: 999,
-    padding: '6px 12px',
-    fontSize: 12,
-    fontWeight: 600,
-    fontFamily: palette.sans,
-    cursor: 'pointer',
-    lineHeight: 1.2,
-    whiteSpace: 'nowrap',
-  }
 
   return (
     <div
@@ -1364,61 +1878,10 @@ export function SceneryHopfieldScene() {
     >
       <ScenerySurface
         artifactId="art:scenery-hopfield"
-        domainBounds={domainBounds}
-        padding={24}
+        padding={14}
         backgroundColor="transparent"
         onMount={handleMount}
       />
-
-      {/* Discrete crisp pill actions in the top-right safe corner (ZERO sliders) */}
-      <div
-        data-scenery-actions="hopfield"
-        style={{
-          position: 'absolute',
-          top: 14,
-          right: 14,
-          zIndex: 10,
-          display: 'flex',
-          flexWrap: 'wrap',
-          justifyContent: 'flex-end',
-          gap: 6,
-          maxWidth: 'min(92vw, 520px)',
-        }}
-      >
-        <button type="button" style={pillStyle} onClick={onPerturb}>
-          Perturb
-        </button>
-        <button type="button" style={pillStyle} onClick={onStep}>
-          Step
-        </button>
-        <button
-          type="button"
-          style={{
-            ...pillStyle,
-            background: palette.accent,
-            color: '#fffdf9',
-            borderColor: palette.accent,
-          }}
-          onClick={onRetrieve}
-        >
-          Retrieve
-        </button>
-        <button type="button" style={pillStyle} onClick={onStore}>
-          Store Memory
-        </button>
-        <button
-          type="button"
-          disabled={!canUndo}
-          style={{
-            ...pillStyle,
-            opacity: canUndo ? 1 : 0.45,
-            cursor: canUndo ? 'pointer' : 'not-allowed',
-          }}
-          onClick={onUndo}
-        >
-          Undo
-        </button>
-      </div>
 
       {/* Compact contextual annotation card shown only when a cell or memory is selected */}
       {selectedContext && (
@@ -1427,7 +1890,7 @@ export function SceneryHopfieldScene() {
           style={{
             position: 'absolute',
             left: 16,
-            bottom: 112,
+            bottom: composerInset,
             zIndex: 10,
             maxWidth: 'min(320px, calc(100vw - 32px))',
             padding: '10px 12px',
@@ -1475,7 +1938,7 @@ export function SceneryHopfieldScene() {
           <div
             style={{
               fontFamily: palette.mono,
-              fontSize: 11,
+              fontSize: 12,
               color: palette.teal,
             }}
           >

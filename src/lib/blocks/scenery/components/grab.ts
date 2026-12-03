@@ -245,7 +245,7 @@ export function createSceneryGrabHandle<TState = unknown, TArgs = unknown>(
     (document.documentElement.classList.contains('dark') ||
       document.documentElement.dataset.theme === 'dark')
   const readoutText = new Text(readoutProperty.value, {
-    font: '600 11px ui-monospace, SFMono-Regular, Menlo, monospace',
+    font: '600 12px ui-monospace, SFMono-Regular, Menlo, monospace',
     fill: isDark ? '#f1f5f9' : '#0f172a',
     left: radius + 8,
     centerY: 0,
@@ -288,6 +288,14 @@ export function createSceneryGrabHandle<TState = unknown, TArgs = unknown>(
     if (disposed || surface.disposed) return
     const viewPt = surface.transform.modelToView(pos)
     rootNode.setTranslation(viewPt.x, viewPt.y)
+    // Flip readout to the left side of the handle when near the right viewport edge
+    const vpWidth = surface.transform.viewport.width
+    const rightOverflow = viewPt.x + radius + 8 + readoutText.width > vpWidth - 12
+    if (rightOverflow && viewPt.x - (radius + 8) - readoutText.width >= 12) {
+      readoutText.right = -(radius + 8)
+    } else {
+      readoutText.left = radius + 8
+    }
     surface.renderNow()
   }
 
