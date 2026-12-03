@@ -125,6 +125,7 @@ export function mountSceneryDisplay(
   dom.style.inset = '0'
   dom.style.width = '100%'
   dom.style.height = '100%'
+  dom.style.zIndex = '0'
   dom.style.touchAction = 'none'
   dom.dataset.theoremSceneryStage = options.artifactId
   container.appendChild(dom)
@@ -392,6 +393,8 @@ export function ScenerySurface({
           width: '100%',
           height: '100%',
           overflow: 'hidden',
+          isolation: 'isolate',
+          zIndex: 0,
           ...style,
         }}
       >

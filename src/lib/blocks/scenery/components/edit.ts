@@ -131,11 +131,26 @@ export interface SceneryStructuralEditInstance {
   dispose: () => void
 }
 
+function isDarkSurface(): boolean {
+  if (typeof document === 'undefined') return false
+  const root = document.documentElement
+  return (
+    root.classList.contains('dark') ||
+    root.dataset.theme === 'dark' ||
+    (typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      !root.classList.contains('light') &&
+      root.dataset.theme !== 'light' &&
+      window.matchMedia('(prefers-color-scheme: dark)').matches)
+  )
+}
+
 function makeControlButton(
   label: string,
   fill: string,
   textColor: string,
   accessibleName: string,
+  stroke = 'rgba(15, 23, 42, 0.16)',
 ): { node: Node; bg: Rectangle; text: Text } {
   const text = new Text(label, {
     font: '600 11px ui-sans-serif, system-ui, sans-serif',
@@ -146,7 +161,7 @@ function makeControlButton(
   const width = Math.max(76, text.width + 20)
   const bg = new Rectangle(0, 0, width, 24, 5, 5, {
     fill,
-    stroke: 'rgba(15, 23, 42, 0.16)',
+    stroke,
     lineWidth: 1,
   })
   text.centerX = width / 2
@@ -206,23 +221,28 @@ export function createSceneryStructuralEdit(
     },
   )
 
+  const dark = isDarkSurface()
+  const btnStroke = dark ? 'rgba(148, 163, 184, 0.25)' : 'rgba(15, 23, 42, 0.16)'
   const addBtn = makeControlButton(
     '+ Add Subject',
-    '#dcfce7',
-    '#14532d',
+    dark ? 'rgba(16, 185, 129, 0.22)' : '#dcfce7',
+    dark ? '#6ee7b7' : '#14532d',
     'Add new subject to construction',
+    btnStroke,
   )
   const deleteBtn = makeControlButton(
     'Delete Selected',
-    '#fee2e2',
-    '#991b1b',
+    dark ? 'rgba(239, 68, 68, 0.22)' : '#fee2e2',
+    dark ? '#fca5a5' : '#991b1b',
     'Delete selected subject',
+    btnStroke,
   )
   const undoBtn = makeControlButton(
     'Undo (0)',
-    '#f1f5f9',
-    '#334155',
+    dark ? 'rgba(148, 163, 184, 0.14)' : '#f1f5f9',
+    dark ? '#cbd5e1' : '#334155',
     'Undo latest edit',
+    btnStroke,
   )
 
   addBtn.node.left = 10
@@ -234,14 +254,14 @@ export function createSceneryStructuralEdit(
 
   const statusText = new Text(statusWordsProperty.value, {
     font: '500 11px ui-sans-serif, system-ui, sans-serif',
-    fill: '#334155',
+    fill: dark ? '#cbd5e1' : '#334155',
     left: 10,
     top: 42,
   })
   const barBg = new Rectangle(0, 0, Math.max(320, undoBtn.node.right + 10), 66, 8, 8, {
-    fill: 'rgba(255, 255, 255, 0.95)',
-    stroke: '#cbd5e1',
-    lineWidth: 1.5,
+    fill: dark ? 'rgba(20, 23, 30, 0.88)' : 'rgba(255, 255, 255, 0.92)',
+    stroke: dark ? 'rgba(148, 163, 184, 0.22)' : '#cbd5e1',
+    lineWidth: 1.25,
   })
 
   const statusPdomNode = new Node({

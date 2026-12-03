@@ -120,6 +120,20 @@ const STATE_BADGE_COLORS: Record<SamplingState, string> = {
   idle: '#64748b',
 }
 
+function isDarkSurface(): boolean {
+  if (typeof document === 'undefined') return false
+  const root = document.documentElement
+  return (
+    root.classList.contains('dark') ||
+    root.dataset.theme === 'dark' ||
+    (typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      !root.classList.contains('light') &&
+      root.dataset.theme !== 'light' &&
+      window.matchMedia('(prefers-color-scheme: dark)').matches)
+  )
+}
+
 export function createSceneryProbeGate<TValue = number>(
   options: SceneryProbeGateOptions<TValue>,
 ): SceneryProbeGateInstance<TValue> {
@@ -180,21 +194,22 @@ export function createSceneryProbeGate<TValue = number>(
     cursor: 'grab',
   })
 
+  const dark = isDarkSurface()
   const titleText = new Text(inst.declaration.name, {
     font: '700 11px ui-sans-serif, system-ui, sans-serif',
-    fill: '#0f172a',
+    fill: dark ? '#f1f5f9' : '#0f172a',
     left: 10,
     top: 8,
   })
   const stateBadge = new Text('idle', {
     font: '600 10px ui-monospace, SFMono-Regular, Menlo, monospace',
-    fill: '#64748b',
+    fill: dark ? '#94a3b8' : '#64748b',
     left: 10,
     top: 24,
   })
   const valueText = new Text('—', {
     font: '700 13px ui-monospace, SFMono-Regular, Menlo, monospace',
-    fill: '#0f172a',
+    fill: dark ? '#f8fafc' : '#0f172a',
     left: 10,
     top: 38,
   })
@@ -202,20 +217,21 @@ export function createSceneryProbeGate<TValue = number>(
     inst.declaration.assumes ? `Assumes: ${inst.declaration.assumes}` : '',
     {
       font: '500 10px ui-sans-serif, system-ui, sans-serif',
-      fill: '#475569',
+      fill: dark ? '#94a3b8' : '#475569',
+      maxWidth: 236,
       left: 10,
       top: 56,
     },
   )
 
   const toggleBtnBg = new Rectangle(0, 0, 56, 22, 5, 5, {
-    fill: '#e2e8f0',
-    stroke: '#94a3b8',
+    fill: dark ? 'rgba(148, 163, 184, 0.16)' : '#e2e8f0',
+    stroke: dark ? 'rgba(148, 163, 184, 0.3)' : '#94a3b8',
     lineWidth: 1,
   })
   const toggleBtnLabel = new Text(statusLabelProperty.value, {
     font: '600 10px ui-sans-serif, system-ui, sans-serif',
-    fill: '#0f172a',
+    fill: dark ? '#e2e8f0' : '#0f172a',
     centerX: 28,
     centerY: 11,
   })
@@ -229,9 +245,9 @@ export function createSceneryProbeGate<TValue = number>(
   })
 
   const cardBg = new Rectangle(0, 0, 210, 104, 8, 8, {
-    fill: 'rgba(255, 255, 255, 0.94)',
-    stroke: '#cbd5e1',
-    lineWidth: 1.5,
+    fill: dark ? 'rgba(20, 23, 30, 0.88)' : 'rgba(255, 255, 255, 0.92)',
+    stroke: dark ? 'rgba(148, 163, 184, 0.22)' : '#cbd5e1',
+    lineWidth: 1.25,
   })
   const cardNode = new Node({
     children: [
@@ -276,10 +292,32 @@ export function createSceneryProbeGate<TValue = number>(
 
   let disposed = false
 
+  const positionCardInsideViewport = (cardWidth: number) => {
+    const vp = surface.transform.viewport
+    const preferredRightX = rootNode.x + 16
+    const maxLocalX = vp.width - cardWidth - 12 - rootNode.x
+    const minLocalX = 12 - rootNode.x
+    let localX = 16
+    if (preferredRightX + cardWidth > vp.width - 12) {
+      // Flip to the left of the gate if room, otherwise clamp within viewport
+      const flipLeftX = -16 - cardWidth
+      localX =
+        rootNode.x + flipLeftX >= 12
+          ? flipLeftX
+          : Math.max(minLocalX, Math.min(maxLocalX, localX))
+    }
+    const minLocalY = 12 - rootNode.y
+    const maxLocalY = vp.height - 116 - rootNode.y
+    const localY = Math.max(minLocalY, Math.min(maxLocalY, -52))
+    cardNode.x = localX
+    cardNode.y = localY
+  }
+
   const updateGateTranslation = (pos: Vector2) => {
     if (disposed || surface.disposed) return
     const viewPt = surface.transform.modelToView(pos)
     rootNode.setTranslation(viewPt.x, viewPt.y)
+    positionCardInsideViewport(cardBg.rectWidth)
     surface.renderNow()
   }
 
@@ -312,13 +350,17 @@ export function createSceneryProbeGate<TValue = number>(
       ? `Assumes: ${currentLook.assumes}`
       : ''
 
-    const cardWidth = Math.max(
-      196,
-      titleText.width + 20,
-      valueText.width + 20,
-      assumptionText.width + 20,
+    const cardWidth = Math.min(
+      Math.max(204, surface.transform.viewport.width - 24),
+      Math.max(
+        196,
+        titleText.width + 20,
+        valueText.width + 20,
+        assumptionText.width + 20,
+      ),
     )
     cardBg.setRect(0, 0, cardWidth, 104, 8, 8)
+    positionCardInsideViewport(cardWidth)
     toggleBtnLabel.string = statusLabelProperty.value
     toggleBtnLabel.centerX = 28
 

@@ -91,11 +91,26 @@ export interface SceneryCompareKeepInstance<TValue = number> {
   dispose: () => void
 }
 
+function isDarkSurface(): boolean {
+  if (typeof document === 'undefined') return false
+  const root = document.documentElement
+  return (
+    root.classList.contains('dark') ||
+    root.dataset.theme === 'dark' ||
+    (typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      !root.classList.contains('light') &&
+      root.dataset.theme !== 'light' &&
+      window.matchMedia('(prefers-color-scheme: dark)').matches)
+  )
+}
+
 function makeButton(
   label: string,
   fill: string,
   textColor: string,
   accessibleName: string,
+  stroke = 'rgba(15, 23, 42, 0.16)',
 ): { node: Node; bg: Rectangle; text: Text } {
   const text = new Text(label, {
     font: '600 11px ui-sans-serif, system-ui, sans-serif',
@@ -106,7 +121,7 @@ function makeButton(
   const width = Math.max(64, text.width + 20)
   const bg = new Rectangle(0, 0, width, 24, 5, 5, {
     fill,
-    stroke: 'rgba(15, 23, 42, 0.16)',
+    stroke,
     lineWidth: 1,
   })
   text.centerX = width / 2
@@ -159,36 +174,41 @@ export function createSceneryCompareKeep<TValue = number>(
   const summaryProperty = new Property<string>('No outcome kept yet.')
   const propId = registerOwnedResource('property', surface.artifactId)
 
+  const dark = isDarkSurface()
+  const btnStroke = dark ? 'rgba(148, 163, 184, 0.25)' : 'rgba(15, 23, 42, 0.16)'
   const headerText = new Text(title, {
     font: '700 12px ui-sans-serif, system-ui, sans-serif',
-    fill: '#0f172a',
+    fill: dark ? '#f1f5f9' : '#0f172a',
     left: 12,
     top: 10,
   })
   const statusText = new Text('Baseline: —   |   Current: —', {
     font: '500 10px ui-monospace, SFMono-Regular, Menlo, monospace',
-    fill: '#475569',
+    fill: dark ? '#94a3b8' : '#475569',
     left: 12,
     top: 28,
   })
 
   const keepBtn = makeButton(
     'Keep Baseline',
-    '#dbeafe',
-    '#1e3a8a',
+    dark ? 'rgba(59, 130, 246, 0.22)' : '#dbeafe',
+    dark ? '#93c5fd' : '#1e3a8a',
     'Keep current outcome as baseline',
+    btnStroke,
   )
   const compareBtn = makeButton(
     'Compare',
-    '#dcfce7',
-    '#14532d',
+    dark ? 'rgba(16, 185, 129, 0.22)' : '#dcfce7',
+    dark ? '#6ee7b7' : '#14532d',
     'Compare current outcome against baseline',
+    btnStroke,
   )
   const clearBtn = makeButton(
     'Clear',
-    '#f1f5f9',
-    '#334155',
+    dark ? 'rgba(148, 163, 184, 0.14)' : '#f1f5f9',
+    dark ? '#cbd5e1' : '#334155',
     'Clear unkept comparison side',
+    btnStroke,
   )
 
   keepBtn.node.left = 12
@@ -198,11 +218,11 @@ export function createSceneryCompareKeep<TValue = number>(
   clearBtn.node.left = compareBtn.node.right + 8
   clearBtn.node.top = 46
 
-  const rowsLayer = new Node({ left: 12, top: 80 })
+  const rowsLayer = new Node({ x: 12, y: 80 })
   const panelBg = new Rectangle(0, 0, 320, 108, 8, 8, {
-    fill: 'rgba(255, 255, 255, 0.95)',
-    stroke: '#cbd5e1',
-    lineWidth: 1.5,
+    fill: dark ? 'rgba(20, 23, 30, 0.88)' : 'rgba(255, 255, 255, 0.92)',
+    stroke: dark ? 'rgba(148, 163, 184, 0.22)' : '#cbd5e1',
+    lineWidth: 1.25,
   })
 
   const statusPdomNode = new Node({
@@ -291,7 +311,7 @@ export function createSceneryCompareKeep<TValue = number>(
     if (currentLook.differences.length === 0) {
       const empty = new Text('Press Keep Baseline to capture an outcome.', {
         font: '500 11px ui-sans-serif, system-ui, sans-serif',
-        fill: '#64748b',
+        fill: dark ? '#94a3b8' : '#64748b',
         left: 0,
         top: 0,
       })
@@ -303,7 +323,7 @@ export function createSceneryCompareKeep<TValue = number>(
       for (const diff of currentLook.differences) {
         const line = new Text(formatDifferenceRow(diff), {
           font: '500 11px ui-monospace, SFMono-Regular, Menlo, monospace',
-          fill: '#0f172a',
+          fill: dark ? '#e2e8f0' : '#0f172a',
           left: 0,
           top: yOffset,
         })

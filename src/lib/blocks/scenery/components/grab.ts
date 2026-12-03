@@ -237,9 +237,13 @@ export function createSceneryGrabHandle<TState = unknown, TArgs = unknown>(
     lineWidth: 2,
     cursor: 'grab',
   })
+  const isDark =
+    typeof document !== 'undefined' &&
+    (document.documentElement.classList.contains('dark') ||
+      document.documentElement.dataset.theme === 'dark')
   const readoutText = new Text(readoutProperty.value, {
     font: '600 11px ui-monospace, SFMono-Regular, Menlo, monospace',
-    fill: '#0f172a',
+    fill: isDark ? '#f1f5f9' : '#0f172a',
     left: radius + 8,
     centerY: 0,
     pickable: false,

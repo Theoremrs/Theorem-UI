@@ -2103,8 +2103,8 @@ export function SceneryWorkbenchScene() {
             new Text('pivot (0, 0) · L = 2', {
               font: `600 10.5px ${p.mono}`,
               fill: p.muted,
-              left: pivotV.x + 12,
-              centerY: pivotV.y,
+              centerX: pivotV.x,
+              top: pivotV.y + 14,
               pickable: false,
             }),
           )
