@@ -141,3 +141,50 @@ test('text under a passage or a comment that changed is quoted again as it now r
     },
   ])
 })
+
+test('a note the person wrote shows its passage as theirs, with nothing of the agent’s', () => {
+  const note: Ask = {
+    id: 'mine',
+    question: '',
+    passage: { exact: 'We saw teh results.' },
+    part: 'selected paragraph',
+    reply: 'Check this against the logs.',
+    marks: [],
+    edits: {},
+    status: 'done',
+    author: 'person',
+    at: 1,
+  }
+  expect(markupItems([note])).toEqual([
+    {
+      id: 'mine',
+      kind: 'passage',
+      quote: { exact: 'We saw teh results.' },
+      person: true,
+    },
+  ])
+})
+
+test('a connection marks its words as a comment does, and counts as a connection', () => {
+  const connected: Ask = {
+    ...ask,
+    marks: [
+      {
+        markId: 'k',
+        kind: 'connection',
+        quote: { exact: 'results' },
+        object: { type: 'book', id: 'rec_42' },
+        body: 'The book reports the same.',
+      },
+    ],
+    edits: {},
+  }
+  expect(markupItems([connected])[1]).toEqual({
+    id: 'k',
+    kind: 'comment',
+    quote: { exact: 'results' },
+    near: 'ask',
+    label: 'The book reports the same.',
+  })
+  expect(markSummary(connected, new Set(['k']))).toBe('1 connection')
+})

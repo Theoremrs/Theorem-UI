@@ -57,11 +57,13 @@ async function signIn(page, account) {
 
 /**
  * `browser: 'firefox'` is the Firefox installed on this machine, for what only
- * Gecko does. `account` signs in as someone other than the test account.
+ * Gecko does, and E2E_BROWSER=firefox runs any scenario there where
+ * Playwright's Chromium is not installed. `account` signs in as someone other
+ * than the test account.
  */
 export async function open(
   path = '/',
-  { browser: name = 'chromium', account = ACCOUNT } = {},
+  { browser: name = process.env.E2E_BROWSER ?? 'chromium', account = ACCOUNT } = {},
 ) {
   const BROWSER_STATE = browserState(account)
   mkdirSync(SHOTS, { recursive: true })

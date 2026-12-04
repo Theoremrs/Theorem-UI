@@ -57,7 +57,9 @@ import { Route as AuthNeonSplatRouteImport } from './routes/auth/neon.$'
 import { Route as DesktopBlocksIndexRouteImport } from './routes/desktop/blocks/index'
 import { Route as DesktopBlocksAppTokenRouteImport } from './routes/desktop/blocks/app-token'
 import { Route as DesktopWorkspaceIndexRouteImport } from './routes/desktop/workspace/index'
+import { Route as SShareIdEntryIdRouteImport } from './routes/s.$shareId.$entryId'
 import { Route as SettingsObserveIndexRouteImport } from './routes/settings/observe/index'
+import { Route as SiteSlugSplatRouteImport } from './routes/site.$slug.$'
 import { Route as ApiAppsV1SplatRouteImport } from './routes/api/apps/v1/$'
 import { Route as ApiArtifactsV1SplatRouteImport } from './routes/api/artifacts/v1/$'
 import { Route as ApiCapabilitiesV1SplatRouteImport } from './routes/api/capabilities/v1/$'
@@ -70,6 +72,7 @@ import { Route as ApiLinkPreviewV1SplatRouteImport } from './routes/api/link-pre
 import { Route as ApiObserveV1SplatRouteImport } from './routes/api/observe/v1/$'
 import { Route as ApiPagesV1SplatRouteImport } from './routes/api/pages/v1/$'
 import { Route as ApiProjectFilesV1SplatRouteImport } from './routes/api/project-files/v1/$'
+import { Route as ApiPublishV1SplatRouteImport } from './routes/api/publish/v1/$'
 import { Route as ApiSceneV1SplatRouteImport } from './routes/api/scene/v1/$'
 import { Route as ApiSpacesV1SplatRouteImport } from './routes/api/spaces/v1/$'
 import { Route as ApiWorkbenchV1SplatRouteImport } from './routes/api/workbench/v1/$'
@@ -342,10 +345,20 @@ const DesktopWorkspaceIndexRoute = DesktopWorkspaceIndexRouteImport.update({
   path: '/desktop/workspace/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SShareIdEntryIdRoute = SShareIdEntryIdRouteImport.update({
+  id: '/s/$shareId/$entryId',
+  path: '/s/$shareId/$entryId',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SettingsObserveIndexRoute = SettingsObserveIndexRouteImport.update({
   id: '/observe/',
   path: '/observe/',
   getParentRoute: () => SettingsRoute,
+} as any)
+const SiteSlugSplatRoute = SiteSlugSplatRouteImport.update({
+  id: '/site/$slug/$',
+  path: '/site/$slug/$',
+  getParentRoute: () => rootRouteImport,
 } as any)
 const ApiAppsV1SplatRoute = ApiAppsV1SplatRouteImport.update({
   id: '/api/apps/v1/$',
@@ -405,6 +418,11 @@ const ApiPagesV1SplatRoute = ApiPagesV1SplatRouteImport.update({
 const ApiProjectFilesV1SplatRoute = ApiProjectFilesV1SplatRouteImport.update({
   id: '/api/project-files/v1/$',
   path: '/api/project-files/v1/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiPublishV1SplatRoute = ApiPublishV1SplatRouteImport.update({
+  id: '/api/publish/v1/$',
+  path: '/api/publish/v1/$',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiSceneV1SplatRoute = ApiSceneV1SplatRouteImport.update({
@@ -631,6 +649,8 @@ export interface FileRoutesByFullPath {
   '/api/work/$': typeof ApiWorkSplatRoute
   '/auth/neon/$': typeof AuthNeonSplatRoute
   '/desktop/blocks/app-token': typeof DesktopBlocksAppTokenRoute
+  '/s/$shareId/$entryId': typeof SShareIdEntryIdRoute
+  '/site/$slug/$': typeof SiteSlugSplatRoute
   '/desktop/blocks/': typeof DesktopBlocksIndexRoute
   '/desktop/workspace/': typeof DesktopWorkspaceIndexRoute
   '/settings/observe/': typeof SettingsObserveIndexRoute
@@ -646,6 +666,7 @@ export interface FileRoutesByFullPath {
   '/api/observe/v1/$': typeof ApiObserveV1SplatRoute
   '/api/pages/v1/$': typeof ApiPagesV1SplatRoute
   '/api/project-files/v1/$': typeof ApiProjectFilesV1SplatRoute
+  '/api/publish/v1/$': typeof ApiPublishV1SplatRoute
   '/api/scene/v1/$': typeof ApiSceneV1SplatRoute
   '/api/spaces/v1/$': typeof ApiSpacesV1SplatRoute
   '/api/workbench/v1/$': typeof ApiWorkbenchV1SplatRoute
@@ -722,6 +743,8 @@ export interface FileRoutesByTo {
   '/api/work/$': typeof ApiWorkSplatRoute
   '/auth/neon/$': typeof AuthNeonSplatRoute
   '/desktop/blocks/app-token': typeof DesktopBlocksAppTokenRoute
+  '/s/$shareId/$entryId': typeof SShareIdEntryIdRoute
+  '/site/$slug/$': typeof SiteSlugSplatRoute
   '/desktop/blocks': typeof DesktopBlocksIndexRoute
   '/desktop/workspace': typeof DesktopWorkspaceIndexRoute
   '/settings/observe': typeof SettingsObserveIndexRoute
@@ -737,6 +760,7 @@ export interface FileRoutesByTo {
   '/api/observe/v1/$': typeof ApiObserveV1SplatRoute
   '/api/pages/v1/$': typeof ApiPagesV1SplatRoute
   '/api/project-files/v1/$': typeof ApiProjectFilesV1SplatRoute
+  '/api/publish/v1/$': typeof ApiPublishV1SplatRoute
   '/api/scene/v1/$': typeof ApiSceneV1SplatRoute
   '/api/spaces/v1/$': typeof ApiSpacesV1SplatRoute
   '/api/workbench/v1/$': typeof ApiWorkbenchV1SplatRoute
@@ -816,6 +840,8 @@ export interface FileRoutesById {
   '/api/work/$': typeof ApiWorkSplatRoute
   '/auth/neon/$': typeof AuthNeonSplatRoute
   '/desktop/blocks/app-token': typeof DesktopBlocksAppTokenRoute
+  '/s/$shareId/$entryId': typeof SShareIdEntryIdRoute
+  '/site/$slug/$': typeof SiteSlugSplatRoute
   '/desktop/blocks/': typeof DesktopBlocksIndexRoute
   '/desktop/workspace/': typeof DesktopWorkspaceIndexRoute
   '/settings/observe/': typeof SettingsObserveIndexRoute
@@ -831,6 +857,7 @@ export interface FileRoutesById {
   '/api/observe/v1/$': typeof ApiObserveV1SplatRoute
   '/api/pages/v1/$': typeof ApiPagesV1SplatRoute
   '/api/project-files/v1/$': typeof ApiProjectFilesV1SplatRoute
+  '/api/publish/v1/$': typeof ApiPublishV1SplatRoute
   '/api/scene/v1/$': typeof ApiSceneV1SplatRoute
   '/api/spaces/v1/$': typeof ApiSpacesV1SplatRoute
   '/api/workbench/v1/$': typeof ApiWorkbenchV1SplatRoute
@@ -910,6 +937,8 @@ export interface FileRouteTypes {
     | '/api/work/$'
     | '/auth/neon/$'
     | '/desktop/blocks/app-token'
+    | '/s/$shareId/$entryId'
+    | '/site/$slug/$'
     | '/desktop/blocks/'
     | '/desktop/workspace/'
     | '/settings/observe/'
@@ -925,6 +954,7 @@ export interface FileRouteTypes {
     | '/api/observe/v1/$'
     | '/api/pages/v1/$'
     | '/api/project-files/v1/$'
+    | '/api/publish/v1/$'
     | '/api/scene/v1/$'
     | '/api/spaces/v1/$'
     | '/api/workbench/v1/$'
@@ -1001,6 +1031,8 @@ export interface FileRouteTypes {
     | '/api/work/$'
     | '/auth/neon/$'
     | '/desktop/blocks/app-token'
+    | '/s/$shareId/$entryId'
+    | '/site/$slug/$'
     | '/desktop/blocks'
     | '/desktop/workspace'
     | '/settings/observe'
@@ -1016,6 +1048,7 @@ export interface FileRouteTypes {
     | '/api/observe/v1/$'
     | '/api/pages/v1/$'
     | '/api/project-files/v1/$'
+    | '/api/publish/v1/$'
     | '/api/scene/v1/$'
     | '/api/spaces/v1/$'
     | '/api/workbench/v1/$'
@@ -1094,6 +1127,8 @@ export interface FileRouteTypes {
     | '/api/work/$'
     | '/auth/neon/$'
     | '/desktop/blocks/app-token'
+    | '/s/$shareId/$entryId'
+    | '/site/$slug/$'
     | '/desktop/blocks/'
     | '/desktop/workspace/'
     | '/settings/observe/'
@@ -1109,6 +1144,7 @@ export interface FileRouteTypes {
     | '/api/observe/v1/$'
     | '/api/pages/v1/$'
     | '/api/project-files/v1/$'
+    | '/api/publish/v1/$'
     | '/api/scene/v1/$'
     | '/api/spaces/v1/$'
     | '/api/workbench/v1/$'
@@ -1164,6 +1200,8 @@ export interface RootRouteChildren {
   ApiWorkSplatRoute: typeof ApiWorkSplatRoute
   AuthNeonSplatRoute: typeof AuthNeonSplatRoute
   DesktopBlocksAppTokenRoute: typeof DesktopBlocksAppTokenRoute
+  SShareIdEntryIdRoute: typeof SShareIdEntryIdRoute
+  SiteSlugSplatRoute: typeof SiteSlugSplatRoute
   DesktopBlocksIndexRoute: typeof DesktopBlocksIndexRoute
   DesktopWorkspaceIndexRoute: typeof DesktopWorkspaceIndexRoute
   ApiAppsV1SplatRoute: typeof ApiAppsV1SplatRoute
@@ -1178,6 +1216,7 @@ export interface RootRouteChildren {
   ApiObserveV1SplatRoute: typeof ApiObserveV1SplatRoute
   ApiPagesV1SplatRoute: typeof ApiPagesV1SplatRoute
   ApiProjectFilesV1SplatRoute: typeof ApiProjectFilesV1SplatRoute
+  ApiPublishV1SplatRoute: typeof ApiPublishV1SplatRoute
   ApiSceneV1SplatRoute: typeof ApiSceneV1SplatRoute
   ApiSpacesV1SplatRoute: typeof ApiSpacesV1SplatRoute
   ApiWorkbenchV1SplatRoute: typeof ApiWorkbenchV1SplatRoute
@@ -1547,12 +1586,26 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof DesktopWorkspaceIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/s/$shareId/$entryId': {
+      id: '/s/$shareId/$entryId'
+      path: '/s/$shareId/$entryId'
+      fullPath: '/s/$shareId/$entryId'
+      preLoaderRoute: typeof SShareIdEntryIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/settings/observe/': {
       id: '/settings/observe/'
       path: '/observe'
       fullPath: '/settings/observe/'
       preLoaderRoute: typeof SettingsObserveIndexRouteImport
       parentRoute: typeof SettingsRoute
+    }
+    '/site/$slug/$': {
+      id: '/site/$slug/$'
+      path: '/site/$slug/$'
+      fullPath: '/site/$slug/$'
+      preLoaderRoute: typeof SiteSlugSplatRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/api/apps/v1/$': {
       id: '/api/apps/v1/$'
@@ -1636,6 +1689,13 @@ declare module '@tanstack/react-router' {
       path: '/api/project-files/v1/$'
       fullPath: '/api/project-files/v1/$'
       preLoaderRoute: typeof ApiProjectFilesV1SplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/publish/v1/$': {
+      id: '/api/publish/v1/$'
+      path: '/api/publish/v1/$'
+      fullPath: '/api/publish/v1/$'
+      preLoaderRoute: typeof ApiPublishV1SplatRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/scene/v1/$': {
@@ -1965,6 +2025,8 @@ const rootRouteChildren: RootRouteChildren = {
   ApiWorkSplatRoute: ApiWorkSplatRoute,
   AuthNeonSplatRoute: AuthNeonSplatRoute,
   DesktopBlocksAppTokenRoute: DesktopBlocksAppTokenRoute,
+  SShareIdEntryIdRoute: SShareIdEntryIdRoute,
+  SiteSlugSplatRoute: SiteSlugSplatRoute,
   DesktopBlocksIndexRoute: DesktopBlocksIndexRoute,
   DesktopWorkspaceIndexRoute: DesktopWorkspaceIndexRoute,
   ApiAppsV1SplatRoute: ApiAppsV1SplatRoute,
@@ -1979,6 +2041,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiObserveV1SplatRoute: ApiObserveV1SplatRoute,
   ApiPagesV1SplatRoute: ApiPagesV1SplatRoute,
   ApiProjectFilesV1SplatRoute: ApiProjectFilesV1SplatRoute,
+  ApiPublishV1SplatRoute: ApiPublishV1SplatRoute,
   ApiSceneV1SplatRoute: ApiSceneV1SplatRoute,
   ApiSpacesV1SplatRoute: ApiSpacesV1SplatRoute,
   ApiWorkbenchV1SplatRoute: ApiWorkbenchV1SplatRoute,

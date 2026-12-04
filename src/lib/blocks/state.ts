@@ -31,7 +31,10 @@ type Listener = (value: Record<string, unknown>) => void
  */
 export class StateReplica implements StateCollections {
   readonly doc = new LoroDoc()
-  /** Resolves once the workspace's document has been loaded. */
+  /**
+   * Resolves once the workspace's document has been loaded, and rejects if it
+   * could not be read or opened (the failure is logged either way).
+   */
   readonly ready: Promise<void>
   private readonly listeners = new Map<string, Set<Listener>>()
   private readonly seen = new Map<string, string>()
@@ -48,16 +51,46 @@ export class StateReplica implements StateCollections {
     )
     this.stop.push(
       transport.subscribe(
-        (update) => this.doc.import(update),
-        () => void this.load(),
+        (update) => this.applyRemote(update),
+        () => this.resync(),
       ),
     )
     this.ready = this.load()
+    // A view that never awaits `ready` must not turn a failed load into an
+    // unhandled rejection; a caller that does await it still gets the failure.
+    this.ready.catch(() => {})
+  }
+
+  /**
+   * Merges a change the stream brought. A change the document refuses is logged
+   * and answered with a reload: what the stream skipped cannot be replayed from
+   * it, so the replica reconverges on the document's own snapshot instead of
+   * quietly holding a state the document does not have.
+   */
+  private applyRemote(update: Uint8Array): void {
+    try {
+      this.doc.import(update)
+    } catch (error) {
+      console.error('[blocks] merging a remote change failed', error)
+      this.resync()
+    }
+  }
+
+  /** Reads the whole document again: after a refused change, or a reconnected stream. */
+  private resync(): void {
+    this.load().catch(() => {
+      // `load` logged it; the next reconnect asks again.
+    })
   }
 
   private async load(): Promise<void> {
-    const snapshot = await this.transport.load()
-    if (snapshot) this.doc.import(snapshot)
+    try {
+      const snapshot = await this.transport.load()
+      if (snapshot) this.doc.import(snapshot)
+    } catch (error) {
+      console.error('[blocks] loading block state failed', error)
+      throw error
+    }
   }
 
   private notify(): void {

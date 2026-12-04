@@ -9,6 +9,12 @@ const tools = (): NoteTools => ({
   insertImage: () => undefined,
   openBlocks: () => undefined,
   surface: () => null,
+  insertMarkdown: () => undefined,
+  openLine: () => undefined,
+  insertImageBlock: () => undefined,
+  request: () => undefined,
+  active: () => ({ marks: [], range: false }),
+  placeAt: () => false,
 })
 
 const editorOf = (key: string) => useNoteTools.getState().tools[key]

@@ -113,16 +113,22 @@ interface View {
   lastFit: number
 }
 
-function GraphCanvas({
+export function GraphCanvas({
   model,
   focus,
   onPick,
+  onContext,
+  positionsRef,
   controls,
 }: {
   model: GraphModel
   /** The id of the node to ring: the open note. */
   focus: string | undefined
   onPick: (node: GraphNode) => void
+  /** A right-click on a node, at the pointer. */
+  onContext?: (node: GraphNode, at: { x: number; y: number }) => void
+  /** Filled with a reader of the layout's current positions (x, y per node), for an export. */
+  positionsRef?: React.RefObject<(() => ArrayLike<number>) | undefined>
   /** The filters, in the row the fit button ends. */
   controls: React.ReactNode
 }) {
@@ -260,6 +266,7 @@ function GraphCanvas({
       following: true,
       lastFit: 0,
     }
+    if (positionsRef) positionsRef.current = () => graph.getPointPositions()
     let live = true
     void graph.ready.then(() => live && setReady(true))
     // A resized panel refits once the dragging stops, unless the person has moved the view.
@@ -278,7 +285,7 @@ function GraphCanvas({
       labels.destroy()
       graph.destroy()
     }
-  }, [])
+  }, [positionsRef])
 
   // New data starts a new layout; the camera follows it while it settles.
   useEffect(() => {
@@ -319,7 +326,16 @@ function GraphCanvas({
   }, [model, focusIndex, resolvedTheme, ready])
 
   return (
-    <div ref={frame} className="vault-graph absolute inset-0">
+    <div
+      ref={frame}
+      className="vault-graph absolute inset-0"
+      onContextMenu={(event) => {
+        const node = onContext && model.nodes[hovered.current?.index ?? -1]
+        if (!node) return
+        event.preventDefault()
+        onContext(node, { x: event.clientX, y: event.clientY })
+      }}
+    >
       <div ref={canvasHost} className="absolute inset-0" />
       <div ref={labelHost} className="pointer-events-none absolute inset-0" />
       <div className="pointer-events-none absolute inset-x-2 top-2 flex items-start justify-between gap-2">

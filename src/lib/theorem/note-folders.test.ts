@@ -128,17 +128,11 @@ describe('folderName', () => {
 describe('requests', () => {
   test('a new folder is a manual collection', () => {
     expect(folderRequest('Garden', 'manual', headers)).toEqual({
-      path: '/api/documents/v2/collections',
-      init: {
-        method: 'POST',
-        headers,
-        body: {
-          schema: 'theorem-document/2',
-          idempotencyKey: 'key-1',
-          name: 'Garden',
-          kind: 'manual',
-        },
-      },
+      ...headers,
+      schema: 'theorem-document/2',
+      idempotencyKey: 'key-1',
+      name: 'Garden',
+      kind: 'manual',
     })
   })
 
@@ -148,33 +142,24 @@ describe('requests', () => {
       revision: { position: 12, contentDigest: 'sha256:c' },
     }
     expect(fileRequest(summary, headers)).toEqual({
-      path: '/api/documents/v2/documents/note%3A1/filings',
-      init: {
-        method: 'POST',
-        headers: { ...headers, 'If-Match': '12' },
-        body: {
-          schema: 'theorem-document/2',
-          idempotencyKey: 'key-1',
-          documentId: 'note:1',
-          expectedRevision: summary.revision,
-        },
-      },
+      ...headers,
+      'If-Match': '12',
+      documentIdPathParam: 'note:1',
+      schema: 'theorem-document/2',
+      idempotencyKey: 'key-1',
+      documentId: 'note:1',
+      expectedRevision: summary.revision,
     })
   })
 
   test('a move corrects the latest filing to the folder', () => {
     expect(correctionRequest('receipt:1', 'coll:a', headers)).toEqual({
-      path: '/api/documents/v2/filings/receipt%3A1/corrections',
-      init: {
-        method: 'POST',
-        headers,
-        body: {
-          schema: 'theorem-document/2',
-          idempotencyKey: 'key-1',
-          receiptId: 'receipt:1',
-          destinationCollectionId: 'coll:a',
-        },
-      },
+      ...headers,
+      receiptIdPathParam: 'receipt:1',
+      schema: 'theorem-document/2',
+      idempotencyKey: 'key-1',
+      receiptId: 'receipt:1',
+      destinationCollectionId: 'coll:a',
     })
   })
 })
@@ -231,9 +216,8 @@ describe('nested folders', () => {
 
 describe('folder edits', () => {
   test('a new folder inside another names its parent', () => {
-    expect(
-      folderRequest('Rome', 'manual', headers, 'coll:trips').init.body,
-    ).toEqual({
+    expect(folderRequest('Rome', 'manual', headers, 'coll:trips')).toEqual({
+      ...headers,
       schema: 'theorem-document/2',
       idempotencyKey: 'key-1',
       name: 'Rome',
@@ -244,33 +228,28 @@ describe('folder edits', () => {
 
   test('a rename sends only the name', () => {
     expect(updateRequest('coll:1', { name: 'Garden' }, headers)).toEqual({
-      path: '/api/documents/v2/collections/coll%3A1',
-      init: {
-        method: 'PATCH',
-        headers,
-        body: {
-          schema: 'theorem-document/2',
-          idempotencyKey: 'key-1',
-          name: 'Garden',
-        },
-      },
+      ...headers,
+      collectionId: 'coll:1',
+      schema: 'theorem-document/2',
+      idempotencyKey: 'key-1',
+      name: 'Garden',
     })
   })
 
   test('a move to the top level sends a null parent', () => {
-    expect(
-      updateRequest('coll:1', { parentId: null }, headers).init.body,
-    ).toEqual({
+    expect(updateRequest('coll:1', { parentId: null }, headers)).toEqual({
+      ...headers,
+      collectionId: 'coll:1',
       schema: 'theorem-document/2',
       idempotencyKey: 'key-1',
       parentId: null,
     })
   })
 
-  test('a delete has no body', () => {
+  test('a delete names only the folder', () => {
     expect(deleteRequest('coll:1', headers)).toEqual({
-      path: '/api/documents/v2/collections/coll%3A1',
-      init: { method: 'DELETE', headers },
+      ...headers,
+      collectionId: 'coll:1',
     })
   })
 })

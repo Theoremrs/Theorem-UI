@@ -96,5 +96,30 @@ export function turns({ context, page }) {
 
   const ranOn = ({ acting }) => `${acting.provider}/${acting.model} (${acting.model_source})`
 
-  return { api, ended, json, lastRunOf, pick, picker, pickerOn, ranOn, send, setPreferences, threadId, writing, written }
+  /** What a run did, in order: each program the agent wrote and each call's outcome. */
+  async function steps(runId) {
+    const snapshot = await json(`/runs/${encodeURIComponent(runId)}`)
+    const out = []
+    for (const event of snapshot.events ?? []) {
+      const part = event.payload?.part
+      if (event.kind === 'program' && part?.source) out.push(`program: ${part.source.replace(/\s+/g, ' ').slice(0, 240)}`)
+      if (event.kind === 'host-call' && part?.outcome)
+        out.push(
+          `${part.name}: ${part.outcome.kind}${part.outcome.error_class ? ` (${part.outcome.error_class})` : ''} ${(part.outcome.reason ?? '').slice(0, 240)}`.trim(),
+        )
+    }
+    return out
+  }
+
+  /** The text of the thread's last assistant message, as Theorem stored it. */
+  async function lastReply() {
+    const { messages = [] } = await json(`/threads/${encodeURIComponent(threadId())}`)
+    const last = [...messages].reverse().find((m) => m.role === 'assistant')
+    return (last?.parts ?? [])
+      .filter((p) => p.type === 'text' && typeof p.payload?.text === 'string')
+      .map((p) => p.payload.text)
+      .join('\n')
+  }
+
+  return { api, ended, json, lastReply, lastRunOf, pick, picker, pickerOn, ranOn, send, setPreferences, steps, threadId, writing, written }
 }

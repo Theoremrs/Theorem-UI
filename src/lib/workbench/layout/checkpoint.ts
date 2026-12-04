@@ -133,9 +133,26 @@ export function storageOutcome(error: unknown): Outcome<never> {
 /** One record in the account's local database. `properties` are what the node carries beside the account. */
 export type StoredRecord = Record<string, string | number | boolean>
 
+/** One record of a batch: what `write` writes, named so that several can commit together. */
+export interface StoreWrite {
+  label: string
+  id: string
+  properties: StoredRecord
+}
+
 /**
- * The account's database, opened once and shared (see `openInBrowser`): reads, writes and clears of
- * one node each, every one answered with an `Outcome`, so no caller can mistake a thrown error for a save.
+ * Several records for one commit. The database applies deletes before upserts, whatever the order of the
+ * lists, so a batch can retire a record and replace it in the same commit.
+ */
+export interface StoreBatch {
+  delete?: string[]
+  upsert?: StoreWrite[]
+}
+
+/**
+ * The account's database, opened once and shared (see `openInBrowser`): reads of one node and writes of one
+ * record or of one batch, every one answered with an `Outcome`, so no caller can mistake a thrown error
+ * for a save.
  */
 export interface LocalStore {
   read: (id: string) => Promise<Outcome<StoredRecord | undefined>>
@@ -145,6 +162,13 @@ export interface LocalStore {
     id: string,
     properties: StoredRecord,
   ) => Promise<Outcome<undefined>>
+  /**
+   * Several records in one commit: every one of them is written or none is. A caller that must not leave
+   * half a decision on the device — a checkpoint and the outbox entry that covers it, a removed set of
+   * folds and the record that replaces them — writes it here instead of in two calls. `accepted` means the
+   * database committed the batch; the failures are the ones `write` states.
+   */
+  writeBatch: (batch: StoreBatch) => Promise<Outcome<undefined>>
   clear: (id: string) => Promise<Outcome<undefined>>
   /**
    * The account that owned this store is gone: close the database and refuse every later call as
@@ -198,7 +222,7 @@ export function createLocalStore(options: {
     }
   }
 
-  return {
+  const store: LocalStore = {
     async read(id) {
       const stopped = gone()
       if (stopped) return stopped
@@ -219,22 +243,30 @@ export function createLocalStore(options: {
       }
     },
 
-    async write(label, id, properties) {
+    async writeBatch(batch) {
       const stopped = gone()
       if (stopped) return stopped
+      const deleteNodes = batch.delete ?? []
+      const writes = batch.upsert ?? []
+      if (deleteNodes.length === 0 && writes.length === 0) {
+        return { outcome: 'accepted', value: undefined }
+      }
       try {
         const db = await opened()
         await db.mutate({
-          upsertNodes: [
-            {
-              id,
-              labels: [label],
-              properties: {
-                ...properties,
-                ...(account !== undefined ? { accountId: account } : {}),
-              },
-            },
-          ],
+          ...(deleteNodes.length > 0 ? { deleteNodes } : {}),
+          ...(writes.length > 0
+            ? {
+                upsertNodes: writes.map(({ label, id, properties }) => ({
+                  id,
+                  labels: [label],
+                  properties: {
+                    ...properties,
+                    ...(account !== undefined ? { accountId: account } : {}),
+                  },
+                })),
+              }
+            : {}),
         })
         return { outcome: 'accepted', value: undefined }
       } catch (error) {
@@ -242,16 +274,10 @@ export function createLocalStore(options: {
       }
     },
 
-    async clear(id) {
-      const stopped = gone()
-      if (stopped) return stopped
-      try {
-        await (await opened()).mutate({ deleteNodes: [id] })
-        return { outcome: 'accepted', value: undefined }
-      } catch (error) {
-        return storageOutcome(error)
-      }
-    },
+    write: (label, id, properties) =>
+      store.writeBatch({ upsert: [{ label, id, properties }] }),
+
+    clear: (id) => store.writeBatch({ delete: [id] }),
 
     async retire(reason) {
       retired = reason
@@ -260,6 +286,7 @@ export function createLocalStore(options: {
 
     dispose,
   }
+  return store
 }
 
 export function createCheckpoints(options: {

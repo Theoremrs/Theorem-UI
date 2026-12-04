@@ -12,6 +12,8 @@ import {
   collide,
   dragNames,
   dropSteps,
+  importMarkdownFiles,
+  readMarkdownFile,
   stepToward,
 } from './note-drop'
 import { AGENTS_ITEM, START_LAYOUT } from './note-sections'
@@ -245,5 +247,45 @@ describe('stepToward', () => {
 
   test('other keys do not move it', () => {
     expect(stepToward('ArrowLeft', box(150, 10), places)).toBeUndefined()
+  })
+})
+
+describe('dropped Markdown files', () => {
+  test('frontmatter stays at the head and is read as properties', () => {
+    const file = readMarkdownFile(
+      'trip.md',
+      '---\ntitle: Lisbon\ntags: [travel]\n---\nBody text.\n',
+    )
+    expect(file.title).toBe('Lisbon')
+    expect(file.properties).toEqual({ title: 'Lisbon', tags: ['travel'] })
+    expect(file.markdown).toBe(
+      '---\ntitle: Lisbon\ntags: [travel]\n---\n# Lisbon\n\nBody text.\n',
+    )
+  })
+
+  test('a file with its own heading is kept as written; one with none is named for its file', () => {
+    expect(readMarkdownFile('a.md', '# Mine\n\ntext').markdown).toBe(
+      '# Mine\n\ntext',
+    )
+    expect(readMarkdownFile('Loose thought.md', 'text').markdown).toBe(
+      '# Loose thought\n\ntext',
+    )
+  })
+
+  test('three files make three notes, each with its frontmatter', async () => {
+    const files = ['a', 'b', 'c'].map(
+      (n) => new File([`---\nkind: ${n}\n---\n# ${n}\n`], `${n}.md`),
+    )
+    const made: string[] = []
+    const notes = await importMarkdownFiles(files, async (markdown) => {
+      made.push(markdown)
+      return made.length
+    })
+    expect(notes).toEqual([1, 2, 3])
+    expect(made.map((m) => m.split('\n')[1])).toEqual([
+      'kind: a',
+      'kind: b',
+      'kind: c',
+    ])
   })
 })

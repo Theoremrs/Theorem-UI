@@ -1,0 +1,141 @@
+{
+  "capturedAt": "2026-12-01T06:07:04.484Z",
+  "loroCrdt": "1.16.4",
+  "bun": "1.4.3",
+  "platform": "darwin arm64",
+  "command": "bun scripts/fixtures/loro-js-fixtures.ts --theorem <Theorem checkout>",
+  "purpose": "Documents one pinned loro-crdt wrote, for the DE2 upgrade to prove it still opens them unchanged (TR-L02). Do not regenerate a capture to make a failing test pass: a failure is the finding.",
+  "rustFixtures": {
+    "repository": "Theorem",
+    "path": "rustyredcore_THG/crates/theorem-doc-session/fixtures",
+    "commit": "1835cd5b96d7a10184643bd2d23abe9d4b31ed09"
+  },
+  "files": [
+    {
+      "path": "note-canonical/note.snapshot.loro",
+      "bytes": 1007,
+      "sha256": "85bcaa70e4a4f4e793336af8dcc4bd9e6bcfe20c3807038c637eebb975913efe",
+      "description": "lib/theorem/note-canonical encodeNote(): one paragraph block holding the note Markdown (Unicode, emoji, CJK, Markdown marks)."
+    },
+    {
+      "path": "note-canonical/note.revised.snapshot.loro",
+      "bytes": 1171,
+      "sha256": "bbab5a7c8b647cc4e366080bd649d996780699d904f748c18c412251f703afc4",
+      "description": "reviseNote() over the same note: a second canonical revision that keeps the first revision as history."
+    },
+    {
+      "path": "note-canonical/expected.json",
+      "bytes": 535,
+      "sha256": "8f35c03a0d648a4b53a74e47361b5988b164dd6b215d1403529e610580872815",
+      "description": "The Markdown the two note snapshots must still read as."
+    },
+    {
+      "path": "workspace-state/updates/01.bin",
+      "bytes": 115,
+      "sha256": "a1d46489d771e4e2c99921ea2f0644fa08cf9d7a4f267fe3f7201cafc8539ba3",
+      "description": "Local change 1 of 4: the update StateReplica pushes to POST /desktop/workspace/:id/state (lib/blocks/state.ts)."
+    },
+    {
+      "path": "workspace-state/updates/02.bin",
+      "bytes": 116,
+      "sha256": "ccb583e18ecba1ded25310790370089dd6ef08310159384658d254d80b8e4ed8",
+      "description": "Local change 2 of 4: the update StateReplica pushes to POST /desktop/workspace/:id/state (lib/blocks/state.ts)."
+    },
+    {
+      "path": "workspace-state/updates/03.bin",
+      "bytes": 110,
+      "sha256": "3013163997732f7791e4682711a95d13b606f72e24f2344c01eb87fcae00f996",
+      "description": "Local change 3 of 4: the update StateReplica pushes to POST /desktop/workspace/:id/state (lib/blocks/state.ts)."
+    },
+    {
+      "path": "workspace-state/updates/04.bin",
+      "bytes": 106,
+      "sha256": "f3bce7dddfbe79705195373bee92c4f7e01e8c42bedb897b502019627d7a6cd4",
+      "description": "Local change 4 of 4: the update StateReplica pushes to POST /desktop/workspace/:id/state (lib/blocks/state.ts)."
+    },
+    {
+      "path": "workspace-state/state.snapshot.loro",
+      "bytes": 524,
+      "sha256": "c90a1f3838a07a8c23b883337b6d57471fb0659f788a3d371fef83d7206af0b7",
+      "description": "StateDocument.snapshot() after applying those updates: the bytes of <dataDir>/state.loro (src/server/desktop/blocks/state-document.ts)."
+    },
+    {
+      "path": "workspace-state/expected.json",
+      "bytes": 283,
+      "sha256": "9397611d57f5532b2a8c116061bf1972488530635e30ddedfd185d571d6ceb3e",
+      "description": "The collections both workspace-state captures must still read as."
+    },
+    {
+      "path": "block-sequence/base.snapshot.loro",
+      "bytes": 1251,
+      "sha256": "562b00ddda933cc20ccaf5c355a8ed59dcf57722bcc5bc92ef4b8d86cff91054",
+      "description": "The canonical starting document: a blocks tree with paragraph, heading, checklist and code blocks, one paragraph carrying Peritext marks."
+    },
+    {
+      "path": "block-sequence/updates/01-text-insert.bin",
+      "bytes": 94,
+      "sha256": "caa7a7745f1394aacb1557bec2fef7dc37263993e4818e39543618477f8b9d55",
+      "description": "Incremental update: text insert."
+    },
+    {
+      "path": "block-sequence/updates/02-mark.bin",
+      "bytes": 102,
+      "sha256": "ecb479e2f572f7cd31ee424b7e32c01195f54156f8adf1ec7896dd41dc0befb2",
+      "description": "Incremental update: mark."
+    },
+    {
+      "path": "block-sequence/updates/03-attribute.bin",
+      "bytes": 127,
+      "sha256": "c74c96ed657805f4e902e9141a6ea7d748849956d5ed55202bacff9040890003",
+      "description": "Incremental update: attribute."
+    },
+    {
+      "path": "block-sequence/updates/04-move.bin",
+      "bytes": 101,
+      "sha256": "0258c2a90ca8ebcf5926d6dc528709cec406bb4fa7203e3bd237d67fed5f5dd1",
+      "description": "Incremental update: move."
+    },
+    {
+      "path": "block-sequence/updates/05-text-delete.bin",
+      "bytes": 98,
+      "sha256": "b2ab2b881d7c0f86473c74b19402d364456d56b6d8a368724d89dd6c788ae28f",
+      "description": "Incremental update: text delete."
+    },
+    {
+      "path": "block-sequence/updates/06-unmark.bin",
+      "bytes": 98,
+      "sha256": "929a8e3ff4179e86d10b96a94b8c7ee6e9e3588e13fd84d69a18411a7682df47",
+      "description": "Incremental update: unmark."
+    },
+    {
+      "path": "block-sequence/final.snapshot.loro",
+      "bytes": 1380,
+      "sha256": "86b0d68d160b28d262d4a77bbd5e7acdc9fa504276216eb8bacf1b0264a7009e",
+      "description": "The snapshot after all six steps: block identities, order and marks as the upgraded runtime must still read them."
+    },
+    {
+      "path": "block-sequence/expected-outline.json",
+      "bytes": 1403,
+      "sha256": "662c923b1cd249883b071e98154cc1e655b0cc2c07f666b98dd005583edc3b65",
+      "description": "The semantic outline (id, attributes, text, mark runs in order) both the base plus the updates and the final snapshot must read as."
+    },
+    {
+      "path": "rust-doc-session/document.loro",
+      "bytes": 2690,
+      "sha256": "9eddfa5ffd5c6e2e13c6014b849377499f2d6b085a9370cd865509080dcf4a8e",
+      "description": "Byte-identical copy of theorem-doc-session fixtures/document.loro: a canonical snapshot written by Rust loro 1.13.9."
+    },
+    {
+      "path": "rust-doc-session/document.editorjs.json",
+      "bytes": 3172,
+      "sha256": "1b99b5fe92714146379d35411bcc9c5ad4896cacfa2b3408195247a92fd4e3eb",
+      "description": "Byte-identical copy of theorem-doc-session fixtures/document.editorjs.json: the Editor.js projection of that snapshot, the outline it must still read as."
+    },
+    {
+      "path": "rust-doc-session/document.md",
+      "bytes": 488,
+      "sha256": "2602ccb3c0fcc4b87935cd6eeacbbee82e4e1b3c3a1124a49a5aefe4226fb05d",
+      "description": "Byte-identical copy of theorem-doc-session fixtures/document.md: the Markdown projection of that snapshot."
+    }
+  ]
+}

@@ -1,0 +1,183 @@
+{
+  "blocks": [
+    {
+      "data": {
+        "text": "The registry is the only authority."
+      },
+      "id": "0@1",
+      "marks": [
+        {
+          "end": 3,
+          "start": 0,
+          "tool": "link",
+          "value": {
+            "mark": "text",
+            "value": "https://theoremharness.com"
+          }
+        },
+        {
+          "end": 12,
+          "start": 4,
+          "tool": "bold",
+          "value": {
+            "mark": "flag"
+          }
+        },
+        {
+          "end": 24,
+          "start": 20,
+          "tool": "italic",
+          "value": {
+            "mark": "flag"
+          }
+        },
+        {
+          "end": 34,
+          "start": 25,
+          "tool": "underline",
+          "value": {
+            "mark": "flag"
+          }
+        }
+      ],
+      "type": "paragraph"
+    },
+    {
+      "data": {
+        "level": 2,
+        "text": "Block tools"
+      },
+      "id": "45@1",
+      "type": "heading"
+    },
+    {
+      "data": {
+        "items": [
+          "one",
+          "two"
+        ],
+        "style": "unordered"
+      },
+      "id": "59@1",
+      "marks": [
+        {
+          "end": 7,
+          "start": 4,
+          "tool": "bold",
+          "value": {
+            "mark": "flag"
+          }
+        }
+      ],
+      "type": "list"
+    },
+    {
+      "data": {
+        "items": [
+          {
+            "checked": true,
+            "text": "done"
+          },
+          {
+            "checked": false,
+            "text": "open"
+          }
+        ]
+      },
+      "id": "71@1",
+      "type": "checklist"
+    },
+    {
+      "data": {
+        "text": "One declaration derives every consumer."
+      },
+      "id": "83@1",
+      "marks": [
+        {
+          "end": 38,
+          "start": 30,
+          "tool": "code",
+          "value": {
+            "mark": "flag"
+          }
+        }
+      ],
+      "type": "quote"
+    },
+    {
+      "data": {
+        "language": "rust",
+        "text": "fn main() {}"
+      },
+      "id": "126@1",
+      "type": "code"
+    },
+    {
+      "data": {},
+      "id": "141@1",
+      "type": "divider"
+    },
+    {
+      "data": {
+        "caption": "A page",
+        "upload_id": "img-1"
+      },
+      "id": "143@1",
+      "type": "image"
+    },
+    {
+      "data": {
+        "provider": "vimeo",
+        "url": "https://vimeo.com/12345"
+      },
+      "id": "147@1",
+      "type": "embed"
+    },
+    {
+      "data": {
+        "source": "records:v1"
+      },
+      "id": "151@1",
+      "type": "record_table"
+    },
+    {
+      "data": {
+        "source": "encode:v1"
+      },
+      "id": "154@1",
+      "type": "encode_view"
+    },
+    {
+      "data": {
+        "source": "canvas:v1"
+      },
+      "id": "157@1",
+      "type": "canvas"
+    },
+    {
+      "data": {
+        "source": "thread:v1"
+      },
+      "id": "160@1",
+      "type": "thread"
+    },
+    {
+      "data": {
+        "rows": [
+          [
+            "Heading",
+            "Other"
+          ],
+          [
+            "a",
+            "b"
+          ]
+        ],
+        "with_headings": true
+      },
+      "id": "163@1",
+      "type": "table"
+    }
+  ],
+  "version": "theorem.blocks.v1"
+}

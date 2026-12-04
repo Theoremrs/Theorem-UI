@@ -4,6 +4,7 @@
 @import '@fontsource-variable/ibm-plex-sans';
 @import '@fontsource-variable/ibm-plex-sans/wght-italic.css';
 @import '@fontsource-variable/manrope';
+@import '@fontsource-variable/inter';
 @import 'dockview-react/dist/styles/dockview.css';
 @import 'katex/dist/katex.min.css';
 @import './palettes.css';
@@ -289,57 +290,171 @@
   background: var(--sheet-from);
 }
 
-/* Notes mode's workspace (notes-workspace.tsx): each pane is a card, and its
-   tab bar floats over the card's top edge as pills, the note scrolling under
-   them. The bar itself takes no clicks, so the page beneath it stays live. */
-.notes-dock,
-[data-notes-workspace] {
-  --notes-pane-radius: 14px;
-  /* The panes are raised a step off the sheet, so the gap between them reads. */
-  --notes-pane: var(--surface-raised);
+/* A class's tone as Paper paints it: `--notes-tone-*` for a glyph and its
+   tinted tile (navigation, Explore), `--notes-fill-*` for a solid mark (the
+   graph). Paper has no blue; action is its graph's grey-teal. Dark takes each
+   tone's ink from the palette. Kept on the root so the navigation, outside
+   the workspace, wears the same marks. */
+:root {
+  --notes-tone-neutral: #817b74;
+  --notes-tone-ochre: #a17b43;
+  --notes-tone-insight: #8e70a7;
+  --notes-tone-teal: #638d78;
+  --notes-tone-redwood: #b08058;
+  --notes-tone-action: #6a8f95;
+  --notes-fill-neutral: #817b74;
+  --notes-fill-ochre: #b18d4e;
+  --notes-fill-insight: #8c75ab;
+  --notes-fill-teal: #6b9981;
+  --notes-fill-redwood: #b08058;
+  --notes-fill-action: #749ba1;
+}
+.dark {
+  --notes-tone-neutral: var(--ink-muted);
+  --notes-tone-ochre: var(--ochre-ink);
+  --notes-tone-insight: var(--insight-ink);
+  --notes-tone-teal: var(--teal-ink);
+  --notes-tone-redwood: var(--redwood-ink);
+  --notes-tone-action: var(--action-ink);
+  --notes-fill-neutral: var(--ink-muted);
+  --notes-fill-ochre: var(--ochre-ink);
+  --notes-fill-insight: var(--insight-ink);
+  --notes-fill-teal: var(--teal-ink);
+  --notes-fill-redwood: var(--redwood-ink);
+  --notes-fill-action: var(--action-ink);
+}
+
+/* Notes mode's workspace (notes-workspace.tsx), to the owner's Paper
+   reference (docs/plans/notes-redesign/PAPER-REFERENCE-2026-11-28.md): the
+   navigation, the tab rows and the gaps sit on the ground; each group is a
+   sheet of paper raised off it by shadow and a step of material, never an
+   outline. Paper draws light only; dark takes the same roles from the
+   palette's own steps. Inter and Manrope are the file's faces, kept to Notes. */
+[data-notes-workspace],
+[data-notes-nav],
+.notes-dock {
+  --notes-ground: #f1f0ed;
+  --notes-paper: #fffefc;
+  --notes-ink: #292826;
+  --notes-strong: #000000;
+  --notes-body: #393735;
+  --notes-muted: #77736e;
+  --notes-quiet: #a19b94;
+  --notes-tile: #f1efeb;
+  --notes-row: #f5f3ef;
+  --notes-chip: #f1eee7;
+  --notes-chip-ink: #87662f;
+  --notes-rule: #ece8e2;
+  --notes-edge: #c9c3bd;
+  --notes-agent: #796398;
+  --notes-label: #615c55;
+  --notes-halo: #eee7f5;
+  --notes-margin-head: #69645e;
+  --notes-class-chip: #f2e8d5;
+  --notes-human-note: #faf6ed;
+  /* object-board's columns, in a page or the library: a tile on the paper. */
+  --board-column: var(--notes-tile);
+  --notes-human-rule: #b49a61;
+  --notes-human-ink: #87662f;
+  --notes-human-text: #51483a;
+  --notes-human-mark: #f6eedb;
+  --notes-agent-note: #f4f0f8;
+  --notes-agent-rule: #9c84bc;
+  --notes-agent-text: #51475e;
+  --notes-agent-mark: #eee8f5;
+  --notes-shadow-one: 0 2px 5px #302a2110, 0 10px 32px #302a210b;
+  --notes-shadow-two: 0 2px 12px #302a2110;
+  --notes-pane-radius: 12px;
+  --notes-pane: var(--notes-paper);
+  --font-notes-display:
+    'Manrope Variable', 'Manrope', ui-sans-serif, system-ui, sans-serif;
+  --font-notes-body:
+    'Inter Variable', 'Inter', ui-sans-serif, system-ui, sans-serif;
+  --dv-tabs-and-actions-container-height: 48px;
+}
+/* Dockview colours a tab by group and visibility; in Notes the tab showing
+   is a pill of paper in every group, and the rest are labels on the ground. */
+.notes-dock {
+  --dv-activegroup-visiblepanel-tab-background-color: var(--notes-paper);
+  --dv-inactivegroup-visiblepanel-tab-background-color: var(--notes-paper);
+  --dv-activegroup-visiblepanel-tab-color: var(--notes-strong);
+  --dv-inactivegroup-visiblepanel-tab-color: var(--notes-strong);
+  --dv-activegroup-hiddenpanel-tab-color: var(--notes-muted);
+  --dv-inactivegroup-hiddenpanel-tab-color: var(--notes-muted);
+  /* Groups are papers on the ground with the ground between them, never a rule. */
+  --dv-separator-border: transparent;
+}
+.dark [data-notes-workspace],
+.dark [data-notes-nav],
+.dark .notes-dock {
+  --notes-ground: var(--surface-sidebar);
+  --notes-paper: var(--surface-raised);
+  --notes-ink: var(--ink);
+  --notes-strong: var(--ink);
+  --notes-body: var(--ink);
+  --notes-muted: var(--ink-muted);
+  --notes-quiet: var(--ink-faint);
+  --notes-tile: color-mix(in oklab, var(--ink) 6%, var(--surface-raised));
+  --notes-row: color-mix(in oklab, var(--ink) 4%, var(--surface-raised));
+  --notes-chip: color-mix(in oklab, var(--ink) 8%, var(--surface-raised));
+  --notes-chip-ink: var(--ink-muted);
+  --notes-rule: var(--line-separator);
+  --notes-edge: color-mix(in oklab, var(--ink) 30%, transparent);
+  --notes-agent: color-mix(in oklab, #9c84bc 80%, var(--ink));
+  --notes-label: var(--ink-muted);
+  --notes-halo: color-mix(in oklab, #9c84bc 22%, var(--surface-raised));
+  --notes-margin-head: var(--ink-muted);
+  --notes-class-chip: color-mix(in oklab, #b49a61 18%, var(--surface-raised));
+  --notes-human-note: color-mix(in oklab, #b49a61 12%, var(--surface-raised));
+  --notes-human-ink: color-mix(in oklab, #b49a61 75%, var(--ink));
+  --notes-human-text: var(--ink);
+  --notes-human-mark: color-mix(in oklab, #b49a61 24%, transparent);
+  --notes-agent-note: color-mix(in oklab, #9c84bc 12%, var(--surface-raised));
+  --notes-agent-text: var(--ink);
+  --notes-agent-mark: color-mix(in oklab, #9c84bc 26%, transparent);
+  --notes-shadow-one: 0 0 0 1px rgb(255 255 255 / 0.04);
+  --notes-shadow-two: 0 0 0 1px rgb(255 255 255 / 0.04);
 }
 .notes-dock .dv-groupview {
-  position: relative;
-  overflow: hidden;
-  border: 1px solid var(--line-separator);
-  border-radius: var(--notes-pane-radius);
-  background: var(--notes-pane);
+  container-type: inline-size;
 }
 .notes-dock .dv-groupview > .dv-tabs-and-actions-container {
-  position: absolute;
-  inset: 0 0 auto;
-  z-index: 2;
-  height: 48px;
   align-items: center;
-  pointer-events: none;
+  padding-inline: 8px;
+  background: transparent;
 }
 .notes-dock .dv-groupview > .dv-content-container {
-  height: 100%;
+  border-radius: var(--notes-pane-radius);
+  background: var(--notes-pane);
+  box-shadow: var(--notes-shadow-one);
+}
+/* Two groups side by side: each its own sheet, a little flatter. */
+[data-groups='many'] .notes-dock .dv-groupview > .dv-content-container {
+  border-radius: 10px;
+  box-shadow: var(--notes-shadow-two);
 }
 .notes-dock .dv-tabs-container {
-  gap: 6px;
-  padding-inline-start: 10px;
-  pointer-events: auto;
+  gap: 14px;
 }
-.notes-dock .dv-left-actions-container,
-.notes-dock .dv-right-actions-container {
-  pointer-events: auto;
-}
-.notes-dock .dv-tab,
-.notes-pill {
-  border: 1px solid var(--line-separator);
-  border-radius: 9999px;
-  /* Solid: the page scrolls under the pills and must not read through them. */
-  background: var(--notes-pane);
-  box-shadow: 0 1px 2px color-mix(in oklab, var(--ink) 6%, transparent);
-}
+/* A tab is its label on the ground; the one showing is a pill of its paper. */
 .notes-dock .dv-tab {
-  height: 32px;
+  height: 34px;
   padding: 0;
-  color: var(--ink-muted);
+  border-radius: 6px;
+  color: var(--notes-muted);
+  font-family: var(--font-notes-display);
+  font-size: 13px;
+  line-height: 16px;
+}
+.notes-dock .dv-tab:hover {
+  color: var(--notes-ink);
 }
 .notes-dock .dv-tab.dv-active-tab {
-  color: var(--ink);
+  font-weight: 650;
+}
+/* A tool's name is a step softer than a document's title (Paper: #292826). */
+.notes-dock .dv-tab.dv-active-tab:has([data-tool-tab]) {
+  color: var(--notes-ink);
 }
 .notes-dock .dv-tab::after,
 .notes-dock .dv-tab .dv-default-tab-action {
@@ -348,19 +463,103 @@
 .notes-dock .dv-tabs-container > .dv-tab:not(:first-child)::before {
   display: none;
 }
-/* A title gives way before the tools do: it shortens to an ellipsis, and in a
-   pane too narrow for both the tools step aside (`/` still opens the blocks). */
-.notes-dock .dv-groupview {
-  container-type: inline-size;
+.notes-pill {
+  border-radius: 6px;
 }
+/* The navigation (notes-panel.tsx) on the ground, to Paper's artboard 01:
+   the open row sits on a step of the ground; search rests as a square of
+   paper beside + New and springs open across the row, New stepping aside
+   until it folds back. */
+[data-notes-nav] {
+  --notes-nav-active: #e4e1dc;
+  --notes-nav-hover: color-mix(
+    in oklab,
+    var(--notes-nav-active) 55%,
+    var(--notes-ground)
+  );
+}
+.dark [data-notes-nav] {
+  --notes-nav-active: color-mix(in oklab, var(--ink) 10%, var(--notes-ground));
+}
+[data-notes-nav] [data-notes-search] {
+  flex: none;
+}
+[data-notes-nav] [data-notes-search]:has([data-open]) {
+  flex: 1 1 0%;
+}
+[data-notes-nav] [data-slot='aui_thread-list-search'] {
+  width: 36px;
+}
+[data-notes-nav] [data-slot='aui_thread-list-search'][data-open] {
+  width: 100%;
+}
+[data-notes-nav] [data-slot='aui_thread-list-search'] input {
+  height: 34px;
+  border-radius: 7px;
+  background: var(--notes-paper);
+  font-family: var(--font-notes-body);
+  font-size: 13px;
+}
+[data-notes-nav] [data-slot='aui_thread-list-search-icon'] {
+  inset-inline-start: 10px;
+  color: var(--notes-muted);
+}
+[data-notes-nav]
+  [role='toolbar']:has([data-slot='aui_thread-list-search'][data-open])
+  [data-new-button] {
+  display: none;
+}
+/* The empty workspace's controls float over its library sheet. */
+.notes-pill[data-floating] {
+  background: var(--notes-paper);
+  box-shadow: 0 1px 3px #0000000a;
+}
+
+/* Notes, writing or browsing (design amendment 1.2 §1, Paper reference): the
+   rail, the navigation, the tab rows and the gaps between them are one
+   ground, and only paper rises. Everything that paints the sheet's field (the
+   sheet, the rail's tab, the glass renderer) paints the ground instead, and
+   the sheet itself lies flat on it: no corner, no shadow, no band around it. */
+.appearance-shell[data-workspace-role] {
+  --notes-ground: #f1f0ed;
+  --sheet-top: var(--notes-ground);
+  --sheet-shade: var(--notes-ground);
+  --sheet-field: linear-gradient(var(--notes-ground), var(--notes-ground));
+  background: var(--notes-ground);
+}
+.dark .appearance-shell[data-workspace-role],
+.appearance-shell.dark[data-workspace-role] {
+  --notes-ground: var(--surface-sidebar);
+}
+.appearance-shell[data-workspace-role] .sheet {
+  border-radius: 0;
+  box-shadow: none;
+}
+.appearance-shell[data-workspace-role] .lift-glow {
+  display: none;
+}
+[data-elevation='ground'] {
+  --appearance-surface-fill: transparent;
+}
+
+/* A long title shortens to an ellipsis before the tab row scrolls. */
 .notes-dock .dv-tab {
   flex: 0 1 auto;
-  min-width: 84px;
+  min-width: 2.5rem;
 }
-@container (width < 480px) {
-  .notes-pane-tools {
-    display: none;
-  }
+/* A tool's name is a word; it keeps it, and the ones that do not fit go to
+   the group's overflow list. */
+.notes-dock .dv-tab:has([data-tool-tab]) {
+  flex-shrink: 0;
+}
+/* A tab not showing is its label alone (Paper: 14px between labels); the
+   one showing is a pill with its menu and close. */
+.notes-dock .dv-tab:not(.dv-active-tab) [data-tab] {
+  padding-inline: 0;
+}
+.notes-dock .dv-tab:not(.dv-active-tab) [data-tab-close],
+.notes-dock .dv-tab:not(.dv-active-tab) [data-tab-menu] {
+  display: none;
 }
 /* Host actions over an App the answer draws itself (chromeless-artifacts study
    C): the icon row and the App's toolbar sit over the frame's top corner, shown
@@ -386,12 +585,14 @@
   > [data-host-actions][data-floating] {
   right: 8px;
 }
-[data-slot='inline-artifact'][data-layout='inline'] [data-slot='app-toolbar']:not([data-attention]) {
+[data-slot='inline-artifact'][data-layout='inline']
+  [data-slot='app-toolbar']:not([data-attention]) {
   right: 120px;
   flex-wrap: nowrap;
   white-space: nowrap;
 }
-[data-slot='inline-artifact'][data-layout='inline'] [data-slot='app-toolbar'][data-attention] {
+[data-slot='inline-artifact'][data-layout='inline']
+  [data-slot='app-toolbar'][data-attention] {
   padding-right: 120px;
 }
 @media (hover: hover) {
@@ -403,7 +604,8 @@
   }
 }
 @container artifact (width < 640px) {
-  [data-slot='inline-artifact'][data-layout='inline'] [data-slot='app-toolbar']:not([data-attention]) {
+  [data-slot='inline-artifact'][data-layout='inline']
+    [data-slot='app-toolbar']:not([data-attention]) {
     right: 8px;
     top: 56px;
   }
@@ -414,13 +616,23 @@
    the flow above the frame ([data-host-actions][data-floating] is for a view in
    place), and the two never share a corner. */
 /* The block menu opens inside the page, and dockview sets a pane's page in an
-   overlay under the pills. While the menu is open that page stands over
-   them, so the menu is never cut by a pill. */
+   overlay. While the menu is open that page stands over the tab strips, so
+   the menu is never cut by a tab. */
 .notes-dock .dv-render-overlay:has(.milkdown-slash-menu[data-show='true']) {
   z-index: 3;
 }
-.notes-dock .dv-groupview.dv-active-group {
-  border-color: color-mix(in oklab, var(--ink) 18%, var(--line-separator));
+/* A page column can be narrower than the menu. The column scrolls, so it
+   would cut the menu off; instead the menu fits the column (its scroller is
+   the size container), the tabs scroll and the rows give up their width. */
+.notes-dock .milkdown .milkdown-slash-menu {
+  max-width: calc(100cqi - 2rem);
+}
+.notes-dock .milkdown .milkdown-slash-menu .tab-group ul {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.notes-dock .milkdown .milkdown-slash-menu .menu-groups .menu-group li {
+  min-width: 0;
 }
 
 /* The sheet's split (chat-shell.tsx) draws no divider: the side panel is a
@@ -2144,6 +2356,370 @@
   fill: var(--ink-muted);
 }
 
+/* Crepe draws its slash menu, selection toolbar and block handle at its own
+   Material scale (52px rows, 24px marks, 44px buttons). They take the scale of
+   the app's own menus (coss Menu): 28px rows of 13px text, 16px marks, a 4px
+   inset, a 240px column. */
+.theorem-note .milkdown .milkdown-slash-menu {
+  border-radius: var(--radius-lg);
+  box-shadow: var(--crepe-shadow-2);
+}
+.theorem-note .milkdown .milkdown-slash-menu .tab-group {
+  padding: 4px 4px 0;
+}
+.theorem-note .milkdown .milkdown-slash-menu .tab-group ul {
+  gap: 2px;
+  padding: 0 0 4px;
+}
+.theorem-note .milkdown .milkdown-slash-menu .tab-group ul li {
+  padding: 4px 8px;
+  border-radius: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+}
+.theorem-note .milkdown .milkdown-slash-menu .menu-groups {
+  max-height: 320px;
+  padding: 0 4px 4px;
+}
+.theorem-note .milkdown .milkdown-slash-menu .menu-groups .menu-group h6 {
+  padding: 8px 8px 4px;
+  font-size: 11px;
+  line-height: 14px;
+  letter-spacing: 0.02em;
+}
+.theorem-note .milkdown .milkdown-slash-menu .menu-groups .menu-group li {
+  min-height: 28px;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: 5px;
+}
+.theorem-note .milkdown .milkdown-slash-menu .menu-groups .menu-group li svg {
+  width: 16px;
+  height: 16px;
+}
+.theorem-note
+  .milkdown
+  .milkdown-slash-menu
+  .menu-groups
+  .menu-group
+  li
+  > span {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 16px;
+}
+.theorem-note
+  .milkdown
+  .milkdown-slash-menu
+  .menu-groups
+  .menu-group
+  + .menu-group::before {
+  margin: 4px 8px;
+}
+.theorem-note .milkdown .milkdown-toolbar {
+  padding: 3px;
+  gap: 1px;
+  border-radius: var(--radius-lg);
+  box-shadow: var(--crepe-shadow-2);
+}
+.theorem-note .milkdown .milkdown-toolbar .toolbar-item {
+  width: 28px;
+  height: 28px;
+  margin: 0;
+  padding: 6px;
+  border-radius: 5px;
+}
+.theorem-note .milkdown .milkdown-toolbar .toolbar-item svg {
+  width: 16px;
+  height: 16px;
+}
+.theorem-note .milkdown .milkdown-toolbar .divider {
+  height: 16px;
+  margin: 6px 4px;
+}
+.theorem-note .milkdown .milkdown-block-handle .operation-item {
+  width: 24px;
+  height: 24px;
+  padding: 4px;
+  border-radius: 5px;
+}
+.theorem-note .milkdown .milkdown-block-handle .operation-item svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* The Document Engine's editor draws in the page the Markdown editor drew: one
+   centred reading column with the same margins, the same faces and the same
+   scale. Editor.js brings its own 650px column and 50px redactor margins; these
+   take them, and the notes workspace's own type rules follow below. */
+.theorem-note.note-engine .codex-editor__redactor {
+  margin-inline: 0;
+  padding-bottom: 96px;
+}
+.theorem-note.note-engine .ce-block__content,
+.theorem-note.note-engine .ce-toolbar__content {
+  max-width: calc(var(--container-note) + 96px);
+  margin-inline: auto;
+  padding-inline: 48px;
+}
+/* A page in a notes workspace pane: the margins grow with the pane, exactly as
+   the prose column does, so a half-width pane keeps a full reading line. */
+.theorem-note.note-page.note-engine .ce-block__content,
+.theorem-note.note-page.note-engine .ce-toolbar__content {
+  padding-inline: clamp(20px, 8cqi, 72px);
+}
+.theorem-note.note-page.record-page.note-engine .ce-block__content {
+  max-width: none;
+  padding-inline: 0;
+}
+[data-page-width='wide']
+  .theorem-note.note-page.note-engine
+  .ce-block__content {
+  max-width: calc(56rem + 96px);
+}
+[data-page-width='full']
+  .theorem-note.note-page.note-engine
+  .ce-block__content {
+  max-width: none;
+}
+[data-text-size='small'] .theorem-note.note-engine {
+  font-size: 15px;
+}
+[data-text-size='large'] .theorem-note.note-engine {
+  font-size: 18px;
+}
+.theorem-note.note-engine {
+  font-size: 16px;
+  line-height: 1.6;
+}
+/* Paper's faces (artboards 01 and 02): Inter body, Manrope titles. */
+[data-notes-workspace] .theorem-note.note-page.note-engine {
+  color: var(--notes-body);
+  font-family: var(--font-notes-body);
+}
+.theorem-note.note-engine [data-kind='heading'] {
+  color: var(--notes-ink);
+  font-family: var(--font-notes-display);
+  font-weight: 750;
+  letter-spacing: -0.025em;
+  line-height: 1.25;
+}
+.theorem-note.note-engine [data-kind='heading'][data-level='1'] {
+  margin-block: 24px 0;
+  font-size: 2.375em;
+  line-height: 1.184;
+  letter-spacing: -0.04em;
+}
+.theorem-note.note-engine [data-kind='heading'][data-level='2'] {
+  padding-top: 8px;
+  color: var(--notes-strong);
+  font-size: 1.5625em;
+  line-height: 1.28;
+}
+.theorem-note.note-engine [data-kind='heading'][data-level='3'] {
+  color: var(--notes-strong);
+  font-size: 1.25em;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+.theorem-note.note-engine [data-kind='quote'] {
+  margin-block: 8px;
+  border-inline-start: 3px solid var(--line-separator);
+  padding-inline-start: 16px;
+  color: var(--ink-muted);
+}
+.theorem-note.note-engine [data-kind='code'] {
+  white-space: pre-wrap;
+  border-radius: var(--radius-md);
+  background: var(--surface-frame);
+  padding: 12px 14px;
+  font-family: var(--font-mono);
+  font-size: 0.875em;
+}
+.theorem-note.note-engine [data-kind='divider'] {
+  padding-block: 12px;
+}
+.theorem-note.note-engine [data-kind='divider'] hr {
+  border: 0;
+  border-top: 1px solid var(--line-separator);
+}
+/* A list's lines are one block: the newline between items is the model's own
+   line break, and the marker is drawn rather than stored. */
+.theorem-note.note-engine [data-kind='list'],
+.theorem-note.note-engine [data-kind='checklist'] {
+  white-space: pre-wrap;
+}
+.theorem-note.note-engine .note-item {
+  display: inline;
+}
+.theorem-note.note-engine [data-kind='list'] .note-item::before {
+  color: var(--ink-faint);
+  content: '•';
+  margin-inline-end: 0.5em;
+}
+.theorem-note.note-engine [data-kind='list'][data-style='ordered'] {
+  counter-reset: item;
+}
+.theorem-note.note-engine
+  [data-kind='list'][data-style='ordered']
+  .note-item::before {
+  counter-increment: item;
+  content: counter(item) '.';
+}
+.theorem-note.note-engine .note-item input[type='checkbox'] {
+  margin-inline-end: 0.5em;
+  vertical-align: baseline;
+}
+.theorem-note.note-engine
+  [data-kind='checklist']
+  .note-item[data-checked='true']
+  .note-item__text {
+  color: var(--ink-faint);
+  text-decoration: line-through;
+}
+/* A mark is a span; the sheet gives it the weight the registry declares. */
+.theorem-note.note-engine [data-mark~='bold'] {
+  font-weight: 700;
+}
+.theorem-note.note-engine [data-mark~='italic'] {
+  font-style: italic;
+}
+.theorem-note.note-engine [data-mark~='underline'] {
+  text-decoration: underline;
+}
+.theorem-note.note-engine [data-mark~='strike'] {
+  text-decoration: line-through;
+}
+.theorem-note.note-engine [data-mark~='code'] {
+  border-radius: 3px;
+  background: var(--surface-frame);
+  padding: 0.1em 0.3em;
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+}
+.theorem-note.note-engine [data-mark~='highlight'] {
+  border-radius: 3px;
+  background: var(--redwood-container);
+  color: var(--redwood-ink);
+}
+.theorem-note.note-engine [data-mark~='link'] {
+  color: var(--link);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+/* A typed reference (`@`) reads as a mention rather than a page link: same
+   ink, a tinted span, so it is visibly an object the note points at. */
+.theorem-note.note-engine [data-mark~='reference'] {
+  border-radius: 3px;
+  background: var(--surface-frame);
+  padding: 0.05em 0.25em;
+  color: var(--ink);
+}
+/* A kind this build does not declare: shown, and plainly not edited. */
+.theorem-note.note-engine [data-kind]:not([contenteditable='true']) {
+  color: var(--ink-muted);
+  font-style: italic;
+}
+/* Where a person starts: the same invitation the Markdown editor gives. */
+.theorem-note.note-engine
+  .ce-block:only-of-type
+  [data-kind='paragraph'][contenteditable]:empty::before {
+  color: var(--ink-faint);
+  content: 'Type / for blocks';
+  pointer-events: none;
+}
+/* The `/` and `@` menus: the app's own menu rows, at the app's scale. */
+.note-slash-menu {
+  position: fixed;
+  z-index: 50;
+  display: flex;
+  width: 240px;
+  flex-direction: column;
+  gap: 1px;
+  padding: 4px;
+  border: 1px solid var(--line-separator);
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+  box-shadow: 0 4px 12px rgb(var(--shadow-tint) / 0.22);
+}
+.note-slash-menu__row {
+  display: flex;
+  min-height: 28px;
+  align-items: center;
+  gap: 8px;
+  border-radius: 5px;
+  padding: 4px 8px;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 16px;
+}
+.note-slash-menu__row[aria-selected='true'] {
+  background: var(--surface-hover);
+}
+.note-slash-menu__row > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.note-slash-menu__row > kbd {
+  color: var(--ink-faint);
+  font-family: var(--font-sans);
+  font-size: 11px;
+}
+/* What a row is, beside what it says: `Note`, `Person`. */
+.note-slash-menu__row > .note-slash-menu__detail {
+  flex: 0 0 auto;
+  color: var(--ink-faint);
+  font-size: 11px;
+  font-weight: 400;
+}
+.note-slash-menu__empty {
+  padding: 8px;
+  color: var(--ink-faint);
+  font-size: 13px;
+}
+
+/* In Notes they are paper, as everything raised there is (Paper reference):
+   the palette's popover is a step of the app's frame, not of the page. */
+[data-notes-workspace] .theorem-note .milkdown {
+  --crepe-color-surface: var(--notes-paper);
+  --crepe-color-on-surface: var(--notes-ink);
+  --crepe-color-on-surface-variant: var(--notes-muted);
+  --crepe-color-outline: var(--notes-quiet);
+  --crepe-color-hover: var(--notes-row);
+  --crepe-color-selected: var(--notes-tile);
+  --crepe-shadow-1: var(--notes-shadow-two);
+  --crepe-shadow-2: 0 0 0 1px #302a210d, var(--notes-shadow-one);
+}
+[data-notes-workspace]
+  .theorem-note
+  .milkdown
+  .milkdown-toolbar
+  .toolbar-item:not(.active)
+  svg {
+  color: var(--notes-muted);
+  fill: var(--notes-muted);
+}
+/* Scrollers on the paper (a board's columns, the tools, the slash menu) draw
+   a thin quiet bar; the app's own bar reads as a hard line on paper. */
+:is([data-notes-workspace], .notes-dock),
+:is([data-notes-workspace], .notes-dock) * {
+  scrollbar-width: thin;
+  scrollbar-color: var(--notes-quiet) transparent;
+}
+/* Segmented controls in Notes (the Style tool, a collection's view switch)
+   take the paper's own steps: a track of row, a pressed item of paper. */
+:is([data-notes-workspace], .notes-dock) [data-slot='segmented-control'] {
+  --muted: var(--notes-tile);
+  --background: var(--notes-paper);
+  --foreground: var(--notes-ink);
+  --muted-foreground: var(--notes-muted);
+}
+
 /* A page of prose: one centred reading column at the panel's width, with
    room below the last line. Cards set their own padding below. */
 .theorem-note .milkdown .ProseMirror {
@@ -2158,6 +2734,121 @@
    keeps a full reading line. The pane's scroller is the container. */
 .theorem-note.note-page .milkdown .ProseMirror {
   padding: 12px clamp(20px, 8cqi, 72px) 120px;
+}
+/* An object's page (object-page.tsx) writes in the column its title and
+   properties already set, so its prose takes no margins of its own. */
+.theorem-note.note-page.record-page .milkdown .ProseMirror {
+  max-width: none;
+  padding: 0 0 96px;
+}
+/* The shelf's Style (notes-shelf.tsx, page-style.ts): how wide the page's
+   measure runs and the size of its text, on this device only. Prose is the
+   note's own measure; wide and full let the page use more of the pane. */
+[data-page-width='wide'] .theorem-note.note-page .milkdown .ProseMirror {
+  max-width: calc(56rem + 96px);
+}
+[data-page-width='full'] .theorem-note.note-page .milkdown .ProseMirror {
+  max-width: none;
+}
+/* On .milkdown itself, where `.theorem-note .milkdown` sets the default. */
+[data-text-size='small'] .theorem-note .milkdown {
+  --crepe-base-font-size: 15px;
+}
+[data-text-size='large'] .theorem-note .milkdown {
+  --crepe-base-font-size: 18px;
+}
+/* The rows around a page's prose (page-context.tsx) keep its column: the
+   same measure and lead as the ProseMirror beside them, and Paper's lead of
+   60px once the page shows its marginalia. */
+.notes-page-aside {
+  box-sizing: border-box;
+  max-width: calc(var(--container-note) + 96px);
+  margin-inline: auto;
+  padding-inline: clamp(20px, 8cqi, 72px);
+  font-family: var(--font-notes-body);
+}
+[data-page-width='wide'] .notes-page-aside {
+  max-width: calc(56rem + 96px);
+}
+[data-page-width='full'] .notes-page-aside {
+  max-width: none;
+}
+[data-note-scroll]:has(.is-notes.has-margin) .notes-page-aside {
+  max-width: 710px;
+  margin-inline: 0;
+  padding-inline: 60px 0;
+}
+[data-page-width='wide'][data-note-scroll]:has(.is-notes.has-margin)
+  .notes-page-aside {
+  max-width: calc(56rem + 60px);
+}
+.notes-page-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-top: 24px;
+  color: var(--notes-muted);
+  font-size: 12px;
+  line-height: 16px;
+}
+.notes-page-chip {
+  padding: 4px 8px;
+  border-radius: 4px;
+  background: var(--notes-class-chip);
+  color: var(--notes-chip-ink);
+  font-weight: 600;
+}
+/* The meta row stands where the page's top padding was. */
+[data-note-scroll]:has(.notes-page-meta) .theorem-note.note-page {
+  padding-top: 0;
+}
+/* It rises into the editor's bottom padding, so it stacks above the editor:
+   its chips take the click, not the prose beneath them. */
+.notes-page-related {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: -88px;
+  padding-bottom: 64px;
+}
+.notes-page-related h2 {
+  margin: 0;
+  color: var(--notes-muted);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+}
+.notes-page-related ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.notes-page-related button {
+  padding: 5px 8px;
+  border-radius: 5px;
+  background: var(--notes-chip);
+  color: var(--notes-chip-ink);
+  font-size: 12px;
+  line-height: 16px;
+}
+.notes-page-related button:hover {
+  background: color-mix(in oklab, var(--notes-chip-ink) 12%, var(--notes-chip));
+}
+.notes-page-related button:focus-visible {
+  outline: 2px solid var(--focus);
+}
+/* Where a block dragged from the shelf will land (blocks/block-drop.ts). */
+.theorem-note .theorem-drop-line {
+  height: 2px;
+  margin-block: -1px;
+  border-radius: 1px;
+  background: var(--focus);
+  pointer-events: none;
 }
 
 .theorem-note .milkdown .ProseMirror :is(p, li) {
@@ -2189,6 +2880,63 @@
   font-size: 1.0625em;
   line-height: 1.5;
   margin-top: 20px;
+}
+
+/* A page in Notes' workspace sets its prose in the Paper reference's faces
+   (artboards 01 and 02): Inter 16/26 body, Manrope titles, tight and heavy.
+   Sizes are in em so the Style's text size scales them together. */
+[data-notes-workspace] .theorem-note.note-page {
+  --crepe-font-default: var(--font-notes-body);
+  --crepe-font-title: var(--font-notes-display);
+  --crepe-color-on-background: var(--notes-body);
+}
+[data-notes-workspace] .theorem-note.note-page .milkdown .ProseMirror {
+  color: var(--notes-body);
+  font-family: var(--font-notes-body);
+}
+[data-notes-workspace]
+  .theorem-note.note-page
+  .milkdown
+  .ProseMirror
+  h1:not(.theorem-block *) {
+  color: var(--notes-ink);
+  font-family: var(--font-notes-display);
+  font-size: 2.375em;
+  font-weight: 750;
+  line-height: 1.184;
+  letter-spacing: -0.04em;
+}
+/* Paper artboards 02 to 04: 32/38 beside a second group, where the page is too narrow for its margin. */
+[data-notes-workspace]
+  .theorem-markup-frame.is-notes[data-narrow]
+  .milkdown
+  .ProseMirror
+  h1:not(.theorem-block *) {
+  font-size: 2em;
+  line-height: 1.1875;
+}
+[data-notes-workspace]
+  .theorem-note.note-page
+  .milkdown
+  .ProseMirror
+  h2:not(.theorem-block *) {
+  padding-top: 8px;
+  color: var(--notes-strong);
+  font-family: var(--font-notes-display);
+  font-size: 1.5625em;
+  font-weight: 750;
+  line-height: 1.28;
+  letter-spacing: -0.025em;
+}
+[data-notes-workspace]
+  .theorem-note.note-page
+  .milkdown
+  .ProseMirror
+  :is(h3, h4, h5, h6):not(.theorem-block *) {
+  color: var(--notes-strong);
+  font-family: var(--font-notes-display);
+  font-weight: 700;
+  letter-spacing: -0.015em;
 }
 
 /* A heading that opens the note already has the editor's padding above it.
@@ -2384,7 +3132,41 @@
 }
 
 .theorem-note .milkdown .theorem-block a {
+  color: revert-layer;
   text-decoration: none;
+}
+
+/* Crepe's reset zeroes every element's spacing and strips buttons and inputs.
+   It is unlayered, so inside the editor it beats a block's utilities; within a
+   block it gives way to them. Kept at two classes so the block rules here that
+   set their own spacing (cards, data tables) still win. */
+.milkdown .theorem-block :where(*) {
+  margin: revert-layer;
+  padding: revert-layer;
+}
+
+.milkdown .theorem-block :where(button, input, select, textarea) {
+  border: revert-layer;
+  background: revert-layer;
+  box-shadow: revert-layer;
+}
+
+.milkdown .theorem-block :where(button, input):focus,
+.milkdown .theorem-block :focus-visible {
+  outline: revert-layer;
+}
+
+/* A block's own interface (a board's columns, a gallery's cards) is not prose.
+   Crepe's reset and the heading rules above are unlayered, so inside the
+   editor they outrank its utilities; here they stop at the block's edge. */
+.theorem-note
+  .milkdown
+  .ProseMirror
+  .theorem-block
+  :is(h1, h2, h3, h4, h5, h6, p, li) {
+  all: revert-layer;
+  /* In the page's face, not the app's heading face. */
+  font-family: inherit;
 }
 
 .theorem-data-table table {
@@ -2394,7 +3176,8 @@
   line-height: 1.25rem;
 }
 
-.theorem-data-table :is(th, td) {
+.theorem-data-table :is(th, td),
+.milkdown .theorem-data-table :is(th, td) {
   padding: 4px 8px;
   border: 1px solid var(--line-separator);
   text-align: start;
@@ -2418,6 +3201,20 @@
 .theorem-note .milkdown .theorem-wikilink[data-unresolved] {
   opacity: 0.65;
   text-decoration-style: dashed;
+}
+
+.theorem-note .milkdown .note-tag {
+  color: var(--link);
+}
+
+.theorem-note .milkdown .note-tag[data-selected] {
+  border-radius: 3px;
+  background: var(--crepe-color-selected);
+}
+
+.theorem-note .milkdown .note-embed-body {
+  display: inline-block;
+  max-width: 100%;
 }
 
 .theorem-note .milkdown .theorem-wikilink[data-selected] {
@@ -2657,6 +3454,19 @@
 .theorem-margin-note .theorem-note-summary {
   color: var(--ink-muted);
 }
+.theorem-margin-note .theorem-note-link {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--link);
+  font-size: 12px;
+  line-height: 16px;
+}
+.theorem-margin-note .theorem-note-link:disabled {
+  color: var(--ink-faint);
+}
 .theorem-margin-note .theorem-note-actions {
   display: flex;
   align-items: center;
@@ -2676,6 +3486,189 @@
 }
 .theorem-note .milkdown .ProseMirror .theorem-margin-note h3 {
   font-weight: 600;
+}
+
+/* A Notes page's marginalia, to the Paper reference (artboard 01): the prose
+   column keeps a 60px lead and 650px measure, and the Marginalia column sits
+   36px past it. A person's notes are paper-gold, Theorem's lavender, each a
+   tinted card with a rule down its leading edge; their passages take the same
+   tints. Sizes are the ones margin-layout.ts PAPER_NOTE measures. */
+.theorem-markup-frame.is-notes.has-margin .milkdown .ProseMirror {
+  max-width: 710px;
+  margin-inline: 0;
+  padding-inline: 60px 0;
+}
+[data-page-width='wide']
+  .theorem-markup-frame.is-notes.has-margin
+  .milkdown
+  .ProseMirror {
+  max-width: calc(56rem + 60px);
+}
+[data-page-width='full']
+  .theorem-markup-frame.is-notes.has-margin
+  .milkdown
+  .ProseMirror {
+  max-width: none;
+}
+.theorem-markup-frame.is-notes .theorem-margin {
+  right: auto;
+}
+.notes-margin-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 8px;
+}
+.notes-margin-head h2 {
+  margin: 0;
+  color: var(--notes-margin-head);
+  font: 700 13px / 16px var(--font-notes-display);
+}
+.notes-margin-head span {
+  color: var(--notes-muted);
+  font: 400 12px / 16px var(--font-notes-body);
+}
+.notes-margin-head button {
+  padding-inline: 2px;
+  border-radius: 3px;
+  color: var(--notes-muted);
+  font: 600 13px / 16px var(--font-notes-body);
+}
+.notes-margin-head button:hover {
+  color: var(--notes-ink);
+}
+.notes-margin-head button:focus-visible {
+  outline: 2px solid var(--focus);
+}
+.notes-margin-note {
+  --note-fill: var(--notes-agent-note);
+  --note-rule: var(--notes-agent-rule);
+  --note-ink: var(--notes-agent);
+  --note-text: var(--notes-agent-text);
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  border-style: solid;
+  border-width: 0;
+  border-color: var(--note-rule);
+  border-radius: 5px;
+  background: var(--note-fill);
+  color: var(--note-text);
+  font: 400 14px / 21px var(--font-notes-body);
+  letter-spacing: normal;
+  overflow-wrap: break-word;
+  cursor: default;
+}
+.notes-margin-note[data-author='person'] {
+  --note-fill: var(--notes-human-note);
+  --note-rule: var(--notes-human-rule);
+  --note-ink: var(--notes-human-ink);
+  --note-text: var(--notes-human-text);
+}
+.notes-margin-note[data-active] {
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--note-rule) 45%, transparent);
+}
+.theorem-note .notes-margin-note h3,
+.notes-margin-note h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  color: var(--note-ink);
+  font: 700 12px / 16px var(--font-notes-display);
+  letter-spacing: normal;
+}
+.notes-margin-note-body {
+  display: flex;
+  flex-direction: column;
+}
+.theorem-note .notes-margin-note p,
+.notes-margin-note p {
+  margin: 0;
+  padding: 0;
+  font: inherit;
+  letter-spacing: normal;
+}
+.theorem-note .notes-margin-note p.is-status,
+.notes-margin-note p.is-status {
+  color: var(--notes-muted);
+}
+.theorem-note .notes-margin-note .notes-margin-note-kind,
+.notes-margin-note .notes-margin-note-kind {
+  color: var(--note-ink);
+  font: 400 11px / 14px var(--font-notes-body);
+}
+/* "↗ Social infrastructure": the object a note links to, one line. */
+.theorem-note .notes-margin-note .notes-margin-note-link,
+.notes-margin-note .notes-margin-note-link {
+  display: flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  border-radius: 3px;
+  color: var(--note-ink);
+  font: 650 12px / 16px var(--font-notes-display);
+}
+.notes-margin-note-link:enabled:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.notes-margin-note-link:focus-visible {
+  outline: 2px solid var(--focus);
+}
+.notes-margin-note-link:disabled {
+  color: var(--notes-quiet);
+}
+.notes-margin-note-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.notes-margin-note-actions button {
+  border-radius: 3px;
+  color: var(--note-ink);
+  font: 400 12px / 16px var(--font-notes-body);
+}
+.notes-margin-note-actions button:first-child {
+  font-weight: 650;
+}
+.notes-margin-note-actions button:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.notes-margin-note-actions button:focus-visible {
+  outline: 2px solid var(--focus);
+}
+/* Under the block it is about, when the page has no room for its margin. */
+.theorem-note .milkdown .theorem-inline-note:has(.notes-margin-note) {
+  margin-block: 8px 20px;
+}
+.theorem-markup-frame.is-notes .milkdown .theorem-ask-passage,
+.theorem-markup-frame.is-notes .milkdown .theorem-mark-highlight {
+  padding: 3px 0;
+  border-bottom: 0;
+  border-radius: 3px;
+  background: var(--notes-agent-mark);
+  box-decoration-break: clone;
+}
+.theorem-markup-frame.is-notes .milkdown .theorem-ask-passage.is-person {
+  background: var(--notes-human-mark);
+}
+.theorem-markup-frame.is-notes .milkdown .theorem-ask-passage.is-active {
+  background: color-mix(in oklab, var(--notes-agent-rule) 30%, transparent);
+}
+.theorem-markup-frame.is-notes
+  .milkdown
+  .theorem-ask-passage.is-person.is-active {
+  background: color-mix(in oklab, var(--notes-human-rule) 30%, transparent);
+}
+.theorem-markup-frame.is-notes .milkdown .theorem-mark-comment {
+  border-bottom-color: var(--notes-agent-rule);
 }
 
 /* The canvas draws its lines and dots to be read, as Obsidian Canvas does. */
@@ -2714,6 +3707,12 @@
   --xy-controls-button-border-color: var(--line-separator);
   --xy-controls-box-shadow: 0 1px 3px rgb(var(--shadow-tint) / 0.18);
   --xy-attribution-background-color: transparent;
+}
+/* In Notes a graph is drawn on the paper it sits in (Paper reference,
+   artboard 02), not on a block of its own. */
+:is([data-notes-workspace], .notes-dock) .react-flow {
+  --xy-background-color: var(--notes-paper);
+  --xy-background-pattern-color: var(--notes-tile);
 }
 
 /* Servo 0.7 parses pointer-events only as auto or none, so React Flow's
@@ -2845,4 +3844,96 @@
 }
 .face-mark-eye[data-ink] {
   fill: color-mix(in srgb, var(--face-eye) 20%, black);
+}
+
+/* Blocks other notes link to, and how a link to a note shows (NP-BLOCK-03,
+   NP-BLOCK-04). Crepe's reset outranks utilities inside the editor. */
+.theorem-note .milkdown .note-block-id {
+  color: var(--ink-faint);
+  font-size: 0.85em;
+}
+
+.theorem-note .milkdown .note-block-count {
+  margin-inline-start: 6px;
+  padding: 0 6px;
+  border: 1px solid var(--line-separator);
+  border-radius: 999px;
+  background: var(--surface-raised);
+  color: var(--ink-muted);
+  font: inherit;
+  font-size: 11px;
+  line-height: 16px;
+  cursor: pointer;
+}
+
+.theorem-note .milkdown .note-block-count:hover {
+  background: var(--surface-hover);
+}
+
+.theorem-note .milkdown .note-link-block {
+  position: relative;
+}
+
+.theorem-note
+  .milkdown
+  .note-link-block[data-view='card']
+  > [data-theorem-embed] {
+  max-width: 24rem;
+}
+
+.theorem-note
+  .milkdown
+  .note-link-block[data-view='wide']
+  > [data-theorem-embed] {
+  width: 100%;
+  padding-block: 20px;
+}
+
+.theorem-note .milkdown .note-link-views {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line-separator);
+  border-radius: calc(var(--radius) + 2px);
+  background: var(--surface-raised);
+}
+
+.theorem-note .milkdown .note-link-block > .note-link-views {
+  position: absolute;
+  inset-block-start: 6px;
+  inset-inline-end: 6px;
+  z-index: 1;
+  opacity: 0;
+}
+
+.theorem-note .milkdown .note-link-block:hover > .note-link-views,
+.theorem-note .milkdown .note-link-block:focus-within > .note-link-views {
+  opacity: 1;
+}
+
+.theorem-note .milkdown .note-link-views button {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+
+.theorem-note .milkdown .note-link-views button[aria-pressed='true'] {
+  background: var(--surface-hover);
+  color: var(--ink);
+}
+
+.theorem-note .milkdown .note-transclusion {
+  display: block;
+  padding-inline-start: 12px;
+  border-inline-start: 2px solid var(--line-separator);
+}
+
+.theorem-note .milkdown .note-transclusion-source {
+  color: var(--ink-faint);
+  font-size: 12px;
+  cursor: pointer;
 }

@@ -1,0 +1,215 @@
+{
+  "measuredAt": "2026-12-01T06:02:32.143Z",
+  "loroCrdt": "1.16.4",
+  "bun": "1.4.3",
+  "platform": "darwin arm64 27.0.0",
+  "cpu": "Apple M1 Max",
+  "memoryGiB": 32,
+  "coldStartMs": 1,
+  "workload": {
+    "textStyle": {
+      "bold": {
+        "expand": "after"
+      },
+      "italic": {
+        "expand": "after"
+      },
+      "underline": {
+        "expand": "after"
+      },
+      "strike": {
+        "expand": "after"
+      },
+      "code": {
+        "expand": "none"
+      },
+      "link": {
+        "expand": "none"
+      },
+      "highlight": {
+        "expand": "after"
+      },
+      "mention": {
+        "expand": "none"
+      },
+      "citation": {
+        "expand": "none"
+      }
+    },
+    "kinds": [
+      "paragraph",
+      "heading",
+      "list",
+      "checklist",
+      "quote",
+      "code"
+    ],
+    "seed": 1,
+    "peerId": 1,
+    "fractionalIndexJitter": 0
+  },
+  "sizes": [
+    {
+      "blocks": 100,
+      "buildMs": {
+        "median": 11.84,
+        "min": 7.95,
+        "max": 12.98,
+        "runs": 5
+      },
+      "snapshotExportMs": {
+        "median": 0.16,
+        "min": 0.09,
+        "max": 0.33,
+        "runs": 9
+      },
+      "snapshotKiB": 31.7,
+      "snapshotImportMs": {
+        "median": 0.37,
+        "min": 0.2,
+        "max": 0.82,
+        "runs": 9
+      },
+      "readOutlineMs": {
+        "median": 1.67,
+        "min": 1.28,
+        "max": 1.82,
+        "runs": 4
+      },
+      "editMs": {
+        "median": 0.06,
+        "min": 0.03,
+        "max": 0.3,
+        "runs": 9
+      },
+      "updateEncodeMs": {
+        "median": 0.09,
+        "min": 0.06,
+        "max": 0.16,
+        "runs": 9
+      },
+      "updateBytes": 109,
+      "updateMergeMs": {
+        "median": 0.83,
+        "min": 0.3,
+        "max": 1.16,
+        "runs": 9
+      },
+      "concurrentMergeMs": {
+        "median": 1.31,
+        "min": 0.87,
+        "max": 1.52,
+        "runs": 4
+      },
+      "rssMiB": 76.52
+    },
+    {
+      "blocks": 1000,
+      "buildMs": {
+        "median": 75.17,
+        "min": 68.08,
+        "max": 84.21,
+        "runs": 3
+      },
+      "snapshotExportMs": {
+        "median": 0.5,
+        "min": 0.46,
+        "max": 0.52,
+        "runs": 5
+      },
+      "snapshotKiB": 303.8,
+      "snapshotImportMs": {
+        "median": 0.33,
+        "min": 0.29,
+        "max": 0.77,
+        "runs": 5
+      },
+      "readOutlineMs": {
+        "median": 14.08,
+        "min": 11.36,
+        "max": 14.08,
+        "runs": 2
+      },
+      "editMs": {
+        "median": 0.06,
+        "min": 0.03,
+        "max": 1.23,
+        "runs": 5
+      },
+      "updateEncodeMs": {
+        "median": 0.07,
+        "min": 0.03,
+        "max": 0.1,
+        "runs": 5
+      },
+      "updateBytes": 110,
+      "updateMergeMs": {
+        "median": 0.85,
+        "min": 0.72,
+        "max": 1.2,
+        "runs": 5
+      },
+      "concurrentMergeMs": {
+        "median": 4.73,
+        "min": 2.09,
+        "max": 4.73,
+        "runs": 2
+      },
+      "rssMiB": 141.25
+    },
+    {
+      "blocks": 10000,
+      "buildMs": {
+        "median": 537.7,
+        "min": 537.7,
+        "max": 537.7,
+        "runs": 1
+      },
+      "snapshotExportMs": {
+        "median": 7.77,
+        "min": 6.01,
+        "max": 11.22,
+        "runs": 3
+      },
+      "snapshotKiB": 3032.6,
+      "snapshotImportMs": {
+        "median": 5.52,
+        "min": 1.75,
+        "max": 6.71,
+        "runs": 3
+      },
+      "readOutlineMs": {
+        "median": 118.13,
+        "min": 118.13,
+        "max": 118.13,
+        "runs": 1
+      },
+      "editMs": {
+        "median": 0.06,
+        "min": 0.05,
+        "max": 0.09,
+        "runs": 3
+      },
+      "updateEncodeMs": {
+        "median": 0.09,
+        "min": 0.06,
+        "max": 0.5,
+        "runs": 3
+      },
+      "updateBytes": 111,
+      "updateMergeMs": {
+        "median": 5.42,
+        "min": 5.2,
+        "max": 6.08,
+        "runs": 3
+      },
+      "concurrentMergeMs": {
+        "median": 16.75,
+        "min": 16.75,
+        "max": 16.75,
+        "runs": 1
+      },
+      "rssMiB": 536.09
+    }
+  ]
+}
