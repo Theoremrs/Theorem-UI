@@ -74,8 +74,31 @@ export interface DurableStore {
     observations: Array<SavedObservation>,
   ) => Promise<{ through: string | null }>
   run: (id: string) => Promise<{
+    run?: unknown
     observations: Array<SavedObservation & { domain: string }>
   }>
+  /** The running revision's immutable ArtifactSourceRef, when provided by the bridge. */
+  source?: () => unknown
+}
+
+/**
+ * Parent-child provenance linking a new revision-scoped run to the prior run
+ * whose acknowledged state migrated into it, keeping one logical construction
+ * identity without mutating an immutable run's `ArtifactSourceRef`.
+ */
+export interface ConstructionLineage {
+  /** Shared logical construction identity across source revisions. */
+  artifact: string
+  /** Prior run whose last acknowledged observation seeded this run. */
+  parentRunId: string
+  /** Local observation index in `parentRunId` that seeded this run. */
+  parentObservationIndex: IntegerText
+  /** Digest of the state migrated from `parentRunId`. */
+  parentStateDigest: Digest
+  /** Total logical observations accumulated before this child run started. */
+  logicalObservationOffset: IntegerText
+  /** Immutable source revision of the parent run, when known. */
+  parentSource?: ArtifactSourceRef
 }
 
 /** Whether the scene as it stands is known to be kept. */
@@ -87,15 +110,58 @@ export interface SaveReceipt {
   at: ObservationRef
   /** The construction revision that was written. */
   revision: IntegerText
+  /** Monotonic logical observation index across parent-child revision runs. */
+  logicalIndex?: IntegerText
+  /** Lineage metadata when this save belongs to a revision-scoped child run. */
+  lineage?: ConstructionLineage
+}
+
+function sameSourceRef(
+  a: ArtifactSourceRef | undefined,
+  b: ArtifactSourceRef | undefined,
+): boolean {
+  if (!a || !b) return false
+  return canonicalJson(a) === canonicalJson(b)
+}
+
+function shortSourceTag(source: ArtifactSourceRef): string {
+  if (source.kind === 'document') {
+    const digest = source.contentDigest.replace(/^sha256:/, '').slice(0, 12)
+    const pos = source.position.replace(/[^A-Za-z0-9_-]/g, '')
+    return `rev-${pos}:${digest}`
+  }
+  return `commit-${source.commit.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 12)}`
+}
+
+function readStoredSource(run: unknown): ArtifactSourceRef | undefined {
+  if (!run || typeof run !== 'object') return undefined
+  const src = (run as { source?: unknown }).source
+  if (!src || typeof src !== 'object') return undefined
+  const kind = (src as { kind?: unknown }).kind
+  if (kind === 'document' || kind === 'commit') return src as ArtifactSourceRef
+  return undefined
+}
+
+/** Deterministic run id for a revision-scoped child construction run. */
+export function constructionRunId(
+  artifact: string,
+  source?: ArtifactSourceRef,
+): string {
+  return source
+    ? `construction:${artifact}:${shortSourceTag(source)}`
+    : `construction:${artifact}`
 }
 
 /**
- * The run one construction is recorded in. It is a log, not an execution: it
- * claims no engine capability and no reproducibility beyond `recorded`, and it
- * names no source — the artifact revision that runs reads it names that, so a
- * presentation revision does not make this record a different one.
+ * The run one construction is recorded in. Without `source`, returns the root
+ * run id `construction:${artifact}`; when `source` is provided for a new
+ * revision-scoped child run, binds the run's immutable `ArtifactSourceRef` and
+ * revision-scoped id.
  */
-export function constructionRun(given: { artifact: string }): RunRef {
+export function constructionRun(given: {
+  artifact: string
+  source?: ArtifactSourceRef
+}): RunRef {
   const engine: EngineRef = {
     kind: 'theorem.construction-log',
     version: '1',
@@ -105,7 +171,8 @@ export function constructionRun(given: { artifact: string }): RunRef {
   }
   return {
     schema: ARTIFACT_RUNTIME_SCHEMA,
-    id: `construction:${given.artifact}`,
+    id: constructionRunId(given.artifact, given.source),
+    ...(given.source && { source: given.source }),
     engine,
     domains: [CONSTRUCTION_DOMAIN],
     reproducibility: 'recorded',
@@ -151,6 +218,11 @@ export interface ConstructionSnapshot {
     constraints: Array<PhysicalConstraint>
     connections: Array<SignalConnection>
   }
+  /**
+   * Parent-run provenance carried when a new source revision continues a
+   * logical construction in its own immutable revision-scoped run.
+   */
+  lineage?: ConstructionLineage
 }
 
 /**
@@ -161,6 +233,7 @@ export interface ConstructionSnapshot {
 export function snapshotOf(
   construction: Construction,
   artifact: string,
+  lineage?: ConstructionLineage,
 ): ConstructionSnapshot {
   const tombstones = construction.tombstones()
   const definitions = construction.extracted()
@@ -182,6 +255,7 @@ export function snapshotOf(
     ...(tombstones.length > 0 && { tombstones }),
     ...(definitions.length > 0 && { definitions }),
     ...(sceneJoined && { relationships }),
+    ...(lineage && { lineage }),
   }
 }
 
@@ -198,10 +272,26 @@ function relationshipsOf(
 
 /** What a reopened scene needs to keep saving where the last page left off. */
 export interface ResumePoint {
-  /** How many observations the run already holds. */
+  /** How many local observations the reopened run already holds. */
   observations: IntegerText
   /** The newest acknowledged construction revision. */
   revision: IntegerText
+  /** Run id that was reopened. */
+  runId?: string
+  /** Last local observation index held by `runId`. */
+  lastObservationIndex?: IntegerText
+  /** Digest of the reopened state at `lastObservationIndex`. */
+  stateDigest?: Digest
+  /** Total logical observations accumulated across the lineage chain so far. */
+  logicalObservations?: IntegerText
+  /** Immutable source revision of the reopened run, when stored. */
+  source?: ArtifactSourceRef
+  /** Source revision of the activating artifact that reopened the scene. */
+  nextSource?: ArtifactSourceRef
+  /** True when `nextSource` differs from `source` and must fork a linked child run. */
+  requiresChildRun?: boolean
+  /** Existing lineage of the reopened run, when it is itself a child run. */
+  lineage?: ConstructionLineage
 }
 
 /**
@@ -212,6 +302,8 @@ export interface ResumePoint {
  */
 export class DurableConstruction {
   private readonly run: RunRef
+  private readonly logicalOffset: bigint
+  private readonly lineageInfo: ConstructionLineage | undefined
   private next: bigint
   private written: Digest | undefined
   private acknowledgedRevision: IntegerText | undefined
@@ -225,15 +317,72 @@ export class DurableConstruction {
     private readonly given: {
       construction: Construction
       store: DurableStore
-      /** The artifact the construction belongs to: the run's identity. */
+      /** The artifact the construction belongs to: the logical identity. */
       artifact: string
       /** Where an earlier page left the log (`reopenConstruction` answers it). */
       resume?: ResumePoint
+      /** Active artifact source revision; creates a linked child run when it differs from `resume.source`. */
+      source?: ArtifactSourceRef
     },
   ) {
-    this.run = constructionRun({ artifact: given.artifact })
-    this.next = given.resume ? BigInt(given.resume.observations) : 0n
-    this.acknowledgedRevision = given.resume?.revision
+    const resume = given.resume
+    const storeSource = given.store.source?.() as ArtifactSourceRef | undefined
+    const targetSource = given.source ?? storeSource
+    const forksChildRun = Boolean(
+      resume &&
+        targetSource &&
+        resume.source &&
+        !sameSourceRef(resume.source, targetSource),
+    )
+
+    if (forksChildRun && resume && targetSource) {
+      const logicalOffset = BigInt(
+        resume.logicalObservations ?? resume.observations,
+      )
+      const parentCount = BigInt(resume.observations)
+      const parentLast =
+        resume.lastObservationIndex ??
+        String(parentCount > 0n ? parentCount - 1n : 0n)
+      this.run = constructionRun({
+        artifact: given.artifact,
+        source: targetSource,
+      })
+      this.next = 0n
+      this.logicalOffset = logicalOffset
+      this.lineageInfo = {
+        artifact: given.artifact,
+        parentRunId:
+          resume.runId ?? constructionRun({ artifact: given.artifact }).id,
+        parentObservationIndex: parentLast,
+        parentStateDigest: (resume.stateDigest ??
+          'sha256:0000000000000000000000000000000000000000000000000000000000000000') as Digest,
+        logicalObservationOffset: String(logicalOffset),
+        ...(resume.source && { parentSource: resume.source }),
+      }
+      this.acknowledgedRevision = resume.revision
+    } else if (resume) {
+      const baseRun = constructionRun({ artifact: given.artifact })
+      this.run = {
+        ...baseRun,
+        ...(resume.runId && { id: resume.runId }),
+        ...(resume.source && { source: resume.source }),
+      }
+      this.next = BigInt(resume.observations)
+      const logicalTotal = BigInt(
+        resume.logicalObservations ?? resume.observations,
+      )
+      this.logicalOffset =
+        logicalTotal >= this.next ? logicalTotal - this.next : 0n
+      this.lineageInfo = resume.lineage
+      this.acknowledgedRevision = resume.revision
+    } else {
+      this.run = constructionRun({ artifact: given.artifact })
+      this.next = 0n
+      this.logicalOffset = 0n
+      this.lineageInfo = undefined
+      this.acknowledgedRevision = undefined
+    }
+
     // A construction commit is a meaningful boundary (SPEC 10.1): each accepted
     // edit is written, and a gesture's previews never are, because they are not
     // edits at all.
@@ -244,18 +393,41 @@ export class DurableConstruction {
         () => undefined,
       )
     })
-    if (given.resume) {
-      // The scene was read from this log: what it is at is already acknowledged.
+    if (resume && !forksChildRun) {
+      // The scene was read from this same run: what it is at is already acknowledged.
       this.statusNow = 'committed'
     } else {
-      // A scene that was acted on before this writer existed still has to be
-      // kept: what has not been written is pending until it is.
+      // Either a brand-new root construction or a revision-scoped child run
+      // anchoring its migrated seed state + parent provenance at local index 0.
       this.statusNow = 'pending'
       this.settledNow = this.commit().then(
         () => undefined,
         () => undefined,
       )
     }
+  }
+
+  /** Durable run id this writer appends to. */
+  get runId(): string {
+    return this.run.id
+  }
+
+  /** Parent provenance when this writer forked a revision-scoped child run. */
+  get lineage(): ConstructionLineage | undefined {
+    return this.lineageInfo
+  }
+
+  /** Map a local observation index in this run to the logical construction index. */
+  logicalIndexOf(localIndex: bigint | IntegerText): IntegerText {
+    return String(this.logicalOffset + BigInt(localIndex))
+  }
+
+  /** Map a logical construction index to this run's local index, or undefined if in an ancestor run. */
+  localIndexOf(logicalIndex: bigint | IntegerText): IntegerText | undefined {
+    const value = BigInt(logicalIndex)
+    return value >= this.logicalOffset
+      ? String(value - this.logicalOffset)
+      : undefined
   }
 
   /** Whether the scene as it stands is kept, waiting to be, or failed to be. */
@@ -282,7 +454,11 @@ export class DurableConstruction {
    * two edits in a burst are two observations and never a merged one.
    */
   commit(): Promise<SaveReceipt> {
-    const snapshot = snapshotOf(this.given.construction, this.given.artifact)
+    const snapshot = snapshotOf(
+      this.given.construction,
+      this.given.artifact,
+      this.lineageInfo,
+    )
     const write = this.serial.then(
       () => this.writeNow(snapshot),
       () => this.writeNow(snapshot),
@@ -322,6 +498,7 @@ export class DurableConstruction {
       this.statusNow = 'failed'
       throw error
     }
+    const logicalIndex = this.logicalIndexOf(this.next)
     this.next += 1n
     this.written = stateDigest
     this.acknowledgedRevision = time
@@ -337,6 +514,8 @@ export class DurableConstruction {
         stateDigest,
       },
       revision: time,
+      logicalIndex,
+      ...(this.lineageInfo && { lineage: this.lineageInfo }),
     }
     return this.last
   }
@@ -508,6 +687,18 @@ export async function reopenConstruction(given: {
     }),
   })
   given.register?.(construction)
+  const storedSource = readStoredSource(held.run)
+  const storeSource = given.store.source?.() as ArtifactSourceRef | undefined
+  const activeSource = storeSource ?? given.source
+  const priorLogicalOffset = snapshot.lineage
+    ? BigInt(snapshot.lineage.logicalObservationOffset)
+    : 0n
+  const logicalObservations = String(
+    priorLogicalOffset + BigInt(held.observations.length),
+  )
+  const requiresChildRun = Boolean(
+    storedSource && !sameSourceRef(storedSource, activeSource),
+  )
   return {
     status: 'opened',
     construction,
@@ -516,6 +707,14 @@ export async function reopenConstruction(given: {
     resume: {
       observations: String(held.observations.length),
       revision: snapshot.revision,
+      runId: given.runId,
+      lastObservationIndex: newest.index,
+      stateDigest: at.stateDigest,
+      logicalObservations,
+      ...(storedSource && { source: storedSource }),
+      nextSource: activeSource,
+      requiresChildRun,
+      ...(snapshot.lineage && { lineage: snapshot.lineage }),
     },
   }
 }

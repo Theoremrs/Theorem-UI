@@ -34,6 +34,7 @@ import type {
   DossierState,
   FileFormat,
   FrameError,
+  FrameReadySignal,
   ListedFile,
   ModelTrace,
   PageMethods,
@@ -134,6 +135,8 @@ export interface BridgeHost {
   onError?: (error: FrameError) => void
   /** A notebook cell first showed its value or its failure. */
   onStatus?: (status: CellStatus) => void
+  /** The frame explicitly signalled that state is hydrated and interaction is ready. */
+  onReady?: (signal: FrameReadySignal) => void
   /** A static copy of the frame, unsanitized: snapshots.ts cleans it before showing it. */
   onSnapshot?: (html: string, outline?: string) => void
   /** The page's conversation, where questions asked from inside the App go. */
@@ -247,6 +250,12 @@ const params = {
     stage: z.enum(['ready', 'failed']),
     error: z.string().max(MAX_CELL_ERROR).optional(),
     shows: z.string().max(MAX_CELL_SHOWS).optional(),
+  }),
+  ready: z.object({
+    hydrated: z.boolean().optional(),
+    subjectRendered: z.boolean().optional(),
+    interactionReady: z.boolean().optional(),
+    stateSchemaVersion: z.string().max(120).optional(),
   }),
   resize: z.object({
     height: z.number().finite().nonnegative(),
@@ -571,6 +580,11 @@ export function serveBridge(rpc: Rpc, host: BridgeHost): () => void {
     return null
   })
 
+  serve<PageMethods, 'frame.ready'>(rpc, 'frame.ready', (raw) => {
+    host.onReady?.(params.ready.parse(raw))
+    return null
+  })
+
   serve<PageMethods, 'frame.resize'>(rpc, 'frame.resize', (raw) => {
     const { height, fills } = params.resize.parse(raw)
     host.onResize?.(Math.min(height, MAX_HEIGHT), fills)
@@ -681,5 +695,151 @@ export function serveBridge(rpc: Rpc, host: BridgeHost): () => void {
     subscriptions.clear()
     for (const stop of reads.values()) stop()
     reads.clear()
+  }
+}
+
+/**
+ * Single-owner authority gate for a live frame bridge.
+ *
+ * Putting `inert` on a standby iframe prevents focus, pointer, and
+ * accessibility leaks, but does NOT stop standby JavaScript from writing shared
+ * state or invoking external host effects. Wrapping `BridgeHost` with
+ * `createAuthoritativeHost` enforces host-side write/effect fencing while a
+ * standby candidate prepares AND immediately revokes the outgoing revision's
+ * write authority at atomic swap or cancellation time.
+ */
+export interface AuthorityGate {
+  isAuthoritative: () => boolean
+  reason?: () => string
+}
+
+const READ_ONLY_COMPUTE_ACTIONS = new Set([
+  'list',
+  'status',
+  'inspect',
+  'targets',
+  'capabilities',
+  'get',
+  'read',
+])
+
+function isComputeReadOnly(request: unknown): boolean {
+  if (!request || typeof request !== 'object') return false
+  const action = (request as { action?: unknown }).action
+  return typeof action === 'string' && READ_ONLY_COMPUTE_ACTIONS.has(action)
+}
+
+export function createAuthoritativeHost(
+  host: BridgeHost,
+  gate: AuthorityGate,
+): BridgeHost {
+  const requireAuthority = (operation: string) => {
+    if (!gate.isAuthoritative()) {
+      const why =
+        gate.reason?.() ??
+        'This frame is not the active authoritative owner for this artifact.'
+      throw new BridgeDenied(`${operation} fenced: ${why}`)
+    }
+  }
+
+  return {
+    ...host,
+    client: {
+      read: (path) => host.client.read(path),
+      tree: () => host.client.tree(),
+      write: (path, text) => {
+        requireAuthority('files.write')
+        return host.client.write(path, text)
+      },
+    },
+    state: {
+      snapshot: (collectionName) => host.state.snapshot(collectionName),
+      subscribe: (collectionName, listener) =>
+        host.state.subscribe(collectionName, listener),
+      set: (collectionName, key, value) => {
+        requireAuthority('state.set')
+        return host.state.set(collectionName, key, value)
+      },
+      delete: (collectionName, key) => {
+        requireAuthority('state.delete')
+        return host.state.delete(collectionName, key)
+      },
+    },
+    ...(host.db && {
+      db: {
+        call: (dbName, method, args) => {
+          if (method === 'mutate') requireAuthority('db.mutate')
+          return host.db!.call(dbName, method, args)
+        },
+        subscribe: (dbName, read, next, error) =>
+          host.db!.subscribe(dbName, read, next, error),
+      },
+    }),
+    run: (target) => {
+      requireAuthority('run.request')
+      return host.run(target)
+    },
+    ...(host.dossier && {
+      dossier: {
+        state: () => host.dossier!.state(),
+        subscribe: (listener) => host.dossier!.subscribe(listener),
+        source: (sourceName) => host.dossier!.source(sourceName),
+        ask: (text, context) => {
+          requireAuthority('dossier.ask')
+          return host.dossier!.ask(text, context)
+        },
+      },
+    }),
+    ...(host.recording && {
+      recording: (trace) => {
+        requireAuthority('trace.recording')
+        return host.recording!(trace)
+      },
+    }),
+    ...(host.artifacts && {
+      artifacts: {
+        source: () => host.artifacts!.source(),
+        open: (id) => host.artifacts!.open(id),
+        run: (id) => host.artifacts!.run(id),
+        resolve: (subject) => host.artifacts!.resolve(subject),
+        record: (run, domain, observations) => {
+          requireAuthority('artifacts.record')
+          return host.artifacts!.record(run, domain, observations)
+        },
+        result: (result, bytes) => {
+          requireAuthority('artifacts.result')
+          return host.artifacts!.result(result, bytes)
+        },
+      },
+    }),
+    ...(host.capability && {
+      capability: {
+        scope: host.capability.scope,
+        describe: (instanceId) => host.capability!.describe(instanceId),
+        query: (request) => host.capability!.query(request),
+        invoke: (request) => {
+          requireAuthority('capability.invoke')
+          return host.capability!.invoke(request)
+        },
+      },
+    }),
+    ...(host.compute && {
+      compute: {
+        ...host.compute,
+        call: (request) => {
+          if (!isComputeReadOnly(request)) requireAuthority('compute.call')
+          return host.compute!.call(request)
+        },
+        output: (job, outputName) => host.compute!.output(job, outputName),
+      },
+    }),
+    onSelection: (selection) => {
+      if (!gate.isAuthoritative()) return
+      host.onSelection?.(selection)
+    },
+    onSnapshot: (html, outline) => {
+      if (!gate.isAuthoritative()) return
+      host.onSnapshot?.(html, outline)
+    },
   }
 }

@@ -135,6 +135,18 @@ export interface FrameError {
   stack?: string
 }
 
+/**
+ * Explicit interactive-readiness signal sent by an App once its state is
+ * hydrated and its main subject/controls are rendered and ready for input.
+ * Distinct from `window.theorem.ready` (which resolves when the bridge opens).
+ */
+export interface FrameReadySignal {
+  hydrated?: boolean
+  subjectRendered?: boolean
+  interactionReady?: boolean
+  stateSchemaVersion?: string
+}
+
 /** The most uncaught errors one load of a frame reports. */
 export const MAX_FRAME_ERRORS = 20
 
@@ -200,6 +212,8 @@ export interface PageMethods {
   'frame.error': { params: FrameError; result: null }
   /** A notebook cell first showed its value or its failure. */
   'frame.status': { params: CellStatus; result: null }
+  /** Explicit interactive-readiness signal distinct from bridge connection. */
+  'frame.ready': { params: FrameReadySignal; result: null }
   /** `fills`: the page is laid out by its viewport and has no height of its own. */
   'frame.resize': { params: { height: number; fills?: boolean }; result: null }
   /** A static copy of the frame, for where a live frame would cost too much. */

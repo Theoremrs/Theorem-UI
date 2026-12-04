@@ -10,8 +10,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { BlockFrame, SnapshotFrame } from '@/components/blocks/block-frame'
+import type {
+  StandbyFailure,
+  VisibleActivationReceipt,
+} from '@/components/blocks/block-frame'
 import { BlockMessage } from '@/components/blocks/block-status'
 import { appDeclarations } from '@/components/blocks/html-app-handler'
+import { SOURCE_TYPE } from '@/lib/blocks/app-source'
 import { digestBytes } from '@/lib/blocks/artifact-runtime'
 import type { FrameConnection } from '@/lib/blocks/executor'
 import type { AppSelection } from '@/lib/blocks/sandbox/protocol'
@@ -71,16 +76,23 @@ function usePage(html: string) {
     contentDigest?: string
     error?: string
   }>({})
+  const urls = useRef<Array<string>>([])
   useEffect(() => {
     let active = true
-    let url: string | undefined
     void Promise.all([
       hostedAppDocument(html),
       digestBytes(new TextEncoder().encode(html)),
     ]).then(
       ([document, contentDigest]) => {
         if (!active) return
-        url = URL.createObjectURL(new Blob([document], { type: 'text/html' }))
+        const url = URL.createObjectURL(
+          new Blob([document], { type: 'text/html' }),
+        )
+        urls.current.push(url)
+        while (urls.current.length > 2) {
+          const retired = urls.current.shift()
+          if (retired) URL.revokeObjectURL(retired)
+        }
         setPage({ src: url, contentDigest })
       },
       (failure) => {
@@ -89,9 +101,14 @@ function usePage(html: string) {
     )
     return () => {
       active = false
-      if (url) URL.revokeObjectURL(url)
     }
   }, [html])
+  useEffect(() => {
+    return () => {
+      for (const url of urls.current) URL.revokeObjectURL(url)
+      urls.current = []
+    }
+  }, [])
   return page
 }
 
@@ -100,11 +117,17 @@ export function PinnedAppFrame({
   artifact,
   interactive,
   onSelection,
+  onActivated,
+  onStandbyFailed,
+  doubleBuffer,
   className,
 }: {
   artifact: TheoremArtifact
   interactive: boolean
   onSelection?: (selection: AppSelection) => void
+  onActivated?: (receipt: VisibleActivationReceipt) => void
+  onStandbyFailed?: (failure: StandbyFailure) => void
+  doubleBuffer?: boolean
   className?: string
 }) {
   const seed = useSeed(artifact)
@@ -188,6 +211,8 @@ export function PinnedAppFrame({
         Loading App…
       </p>
     )
+  const useStandby =
+    doubleBuffer ?? (interactive && artifact.content.includes(SOURCE_TYPE))
   return (
     <div inert={!interactive} className={className}>
       <BlockFrame
@@ -195,6 +220,12 @@ export function PinnedAppFrame({
         host={host}
         title={artifact.title}
         snapshotKey={previewKey(artifact)}
+        doubleBuffer={useStandby}
+        documentId={documentId}
+        artifactId={artifact.artifactId}
+        candidateRevision={Number(artifact.documentPosition ?? artifact.revision ?? 1)}
+        onActivated={onActivated}
+        onStandbyFailed={onStandbyFailed}
         // Keep the host look current and register interactive frames with runningApps (`app.control`).
         onConnection={onConnection}
       />

@@ -27,6 +27,7 @@ import type {
   DossierContext,
   DossierState,
   FrameError,
+  FrameReadySignal,
   ModelTrace,
   ModuleValues,
   PageMethods,
@@ -418,6 +419,25 @@ const theorem = {
     now: presentationNow,
     /** Calls `listener` with the presentation now, if any, and after each change. */
     onChange: onPresentation,
+  },
+  /**
+   * Announce that this App revision has hydrated state and rendered its
+   * interactive subject. Distinct from `window.theorem.ready`, which resolves
+   * as soon as the bridge connects.
+   */
+  readyForInteraction: async (detail: FrameReadySignal = {}): Promise<void> => {
+    await call<PageMethods, 'frame.ready'>(
+      (await context).cells.rpc,
+      'frame.ready',
+      {
+        hydrated: detail.hydrated ?? true,
+        subjectRendered: detail.subjectRendered ?? true,
+        interactionReady: detail.interactionReady ?? true,
+        ...(detail.stateSchemaVersion !== undefined && {
+          stateSchemaVersion: detail.stateSchemaVersion,
+        }),
+      },
+    )
   },
   files: {
     text: files('text'),

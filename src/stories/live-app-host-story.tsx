@@ -16,7 +16,7 @@
  * for dual-artifact focus/instance-isolation testing (`AIC-06`), with ZERO domain-
  * or demo-specific code.
  */
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AssistantRuntimeProvider,
   useExternalStoreRuntime,
@@ -24,6 +24,10 @@ import {
 import type { ThreadMessageLike } from '@assistant-ui/react'
 import { TheoremPartRenderers } from '@/components/chat/theorem-parts'
 import { PinnedAppFrame } from '@/components/artifacts/app-revision-frame'
+import type {
+  StandbyFailure,
+  VisibleActivationReceipt,
+} from '@/components/blocks/block-frame'
 import type { TheoremArtifact } from '@/components/artifacts/artifact-model'
 import { answerAppRequest, APP_CONTROL } from '@/lib/blocks/app-operations'
 import { FramePresentation } from '@/lib/blocks/presentation'
@@ -51,6 +55,14 @@ export function LiveAppHostStory() {
     error: null,
   })
   const [activeSlot, setActiveSlot] = useState<'a' | 'b'>('a')
+  const activationReceiptsRef = useRef<Array<VisibleActivationReceipt>>([])
+  const standbyFailuresRef = useRef<Array<StandbyFailure>>([])
+  const onActivatedA = useCallback((receipt: VisibleActivationReceipt) => {
+    activationReceiptsRef.current.push(receipt)
+  }, [])
+  const onStandbyFailedA = useCallback((failure: StandbyFailure) => {
+    standbyFailuresRef.current.push(failure)
+  }, [])
 
   useEffect(() => {
     const win = window as unknown as Record<string, unknown>
@@ -75,6 +87,8 @@ export function LiveAppHostStory() {
     }
     win.__THEOREM_HOST_INSPECT__ = {
       runningApps: () => runningApps(),
+      activationReceipts: () => [...activationReceiptsRef.current],
+      standbyFailures: () => [...standbyFailuresRef.current],
       control: (args: Record<string, unknown>) =>
         answerAppRequest({
           runId: 'host-inspect',
@@ -135,7 +149,7 @@ export function LiveAppHostStory() {
   const artifactA = useMemo<TheoremArtifact | null>(() => {
     if (!slotA.html) return null
     return {
-      artifactId: `live-app-host-a:${slotA.revision}`,
+      artifactId: `live-app-host-a`,
       documentId: `live-app-host-a`,
       title: slotA.title,
       format: 'html-app',
@@ -215,6 +229,8 @@ export function LiveAppHostStory() {
                   <PinnedAppFrame
                     artifact={artifactA}
                     interactive={activeSlot === 'a'}
+                    onActivated={onActivatedA}
+                    onStandbyFailed={onStandbyFailedA}
                     className="h-dvh w-full border-0 [&_iframe]:!h-dvh [&_iframe]:!w-full"
                   />
                 </div>
