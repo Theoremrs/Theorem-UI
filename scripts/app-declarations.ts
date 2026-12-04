@@ -146,8 +146,17 @@ export function libraryDeclarations(): Record<string, Record<string, string>> {
     const rapier = write('@theorem/rapier', libraryFiles('@theorem/rapier', 'rapier', { ...written }))
     const three = write('@theorem/three', libraryFiles('@theorem/three', 'three', { ...written }))
     const phaser = write('@theorem/phaser', libraryFiles('@theorem/phaser', 'phaser', { ...written }))
+    const closurePaths = {
+      ...written,
+      '@theorem/luma-v10-closure': [path.join(ROOT, 'packages/luma-v10/dist/luma-v10.d.ts')],
+      '@theorem/cables-runtime-closure': [path.join(ROOT, 'packages/cables-runtime/dist/cables-core.d.ts')],
+    }
+    const luma = write('@theorem/luma', libraryFiles('@theorem/luma', 'luma', closurePaths))
+    const cables = write('@theorem/cables', libraryFiles('@theorem/cables', 'cables', closurePaths))
     return {
       '@theorem/annotate': annotate,
+      '@theorem/cables': cables,
+      '@theorem/luma': luma,
       '@theorem/phaser': phaser,
       '@theorem/rapier': rapier,
       '@theorem/runtime': runtime,

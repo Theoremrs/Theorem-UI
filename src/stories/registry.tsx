@@ -152,6 +152,7 @@ import { ReferenceTrustRuleStory } from './reference-trust-rule-story'
 import { SceneryHopfieldStory } from './scenery-hopfield-story'
 import { SceneryGradientDescentStory } from './scenery-gradient-descent-story'
 import { SceneryWorkbenchStory } from './scenery-workbench-story'
+import { LiveComputationWorkbenchStory } from './live-computation-workbench-story'
 import type { ArtifactStory } from './fixtures/artifacts'
 import {
   ResponseDetailsStory,
@@ -1817,6 +1818,7 @@ export const REGISTRY: Readonly<Record<string, ComponentType>> = {
   'scenery-hopfield': SceneryHopfieldStory,
   'scenery-gradient-descent': SceneryGradientDescentStory,
   'scenery-workbench': SceneryWorkbenchStory,
+  'live-computation-workbench': LiveComputationWorkbenchStory,
   'activity-approval-high': threadStory(
     'approval',
     activityMessages('approval', 'high'),

@@ -96,6 +96,23 @@ const phaserAdapter: AppLibrary = {
   types: ['phaser'],
 }
 
+/** Optional luma.gl 10.0.0 WebGPU compute & Slice D library (LC-AC-02, LC-D-04). */
+const lumaCompute: AppLibrary = {
+  dependencies: {
+    '@luma.gl/core': '10.0.0',
+    '@luma.gl/engine': '10.0.0',
+    '@luma.gl/graph': '10.0.0',
+    '@luma.gl/shaders': '10.0.0',
+  },
+  types: [],
+}
+
+/** Optional pinned cables.gl core runtime & custom-op library (LC-AC-03, LC-D-01). */
+const cablesRuntime: AppLibrary = {
+  dependencies: {},
+  types: [],
+}
+
 /**
  * Exact default pins for direct third-party imports required to never resolve
  * to an unbounded `latest` tag (TR-25 / D-01).
@@ -107,6 +124,8 @@ export const DEFAULT_PINNED_PACKAGES: Record<string, string> = {
 /** Each library an App can import by name. */
 export const APP_LIBRARIES: Record<string, AppLibrary> = {
   '@theorem/annotate': annotate,
+  '@theorem/cables': cablesRuntime,
+  '@theorem/luma': lumaCompute,
   '@theorem/phaser': phaserAdapter,
   '@theorem/rapier': rapier,
   '@theorem/runtime': runtime,

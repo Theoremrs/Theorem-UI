@@ -235,6 +235,10 @@ export interface SignalConnection {
   id: string
   from: PortAddress
   to: PortAddress
+  /** Optional explicit converter registered for unit/frame/dtype conversion (LC-AC-04). */
+  converter?: string
+  /** Explicit delay boundary required for feedback cycles (LC-AC-04). */
+  delay?: { modelTicks: number }
 }
 
 /** The three relationship graphs over object refs, kept distinct (SPEC 3.3, TR-04). */
@@ -328,11 +332,21 @@ export type PortWriter =
   /** One connection writes this input; two would be two writers. */
   | { kind: 'connection' }
 
+/** Numeric element dtype for typed vector/tensor ports (LC-AC-04). */
+export type PortDtype = 'f32' | 'f64' | 'i32' | 'u32' | 'bool'
+
+/** Freshness / temporal validity of values on a port (LC-AC-04). */
+export type PortFreshness = 'current' | 'historical' | 'stale'
+
+/** Effect classification declared by a port or operation boundary (LC-AC-04). */
+export type PortEffectClass = 'pure' | 'read' | 'write' | 'external'
+
 /**
  * A port, in `ProgramPort`'s terms (`shapeId`, `scalar`) plus what a connection
- * must validate (TR-15, SPEC 9.1): direction, value or event, coordinate
- * frame, sampling, and who writes it. `ProgramPort` and its `ScalarContract`
- * stay the authority for what a program's port means.
+ * must validate (TR-15, SPEC 9.1, LC-AC-04): direction, value or event,
+ * dtype/shape, coordinate frame, sampling, freshness, effects, and who writes it.
+ * `ProgramPort` and its `ScalarContract` stay the authority for what a program's
+ * port means.
  */
 export interface PortDescriptor {
   /** Stable within the definition: `position`, `velocity`. */
@@ -341,6 +355,18 @@ export interface PortDescriptor {
   shapeId: string
   /** The scalar semantics, for a scalar port (`ProgramPort.scalar_contract`). */
   scalar?: ScalarContract
+  /** Optional explicit element dtype for typed vector/tensor ports (LC-AC-04). */
+  dtype?: PortDtype
+  /** Optional explicit tensor/vector shape dimensions (LC-AC-04). */
+  shape?: ReadonlyArray<number>
+  /** Optional explicit unit when not carried solely via `scalar.unit`. */
+  unit?: string
+  /** Optional explicit clock domain when not carried solely via `scalar.clock`. */
+  clock?: string
+  /** Optional temporal freshness contract (LC-AC-04). */
+  freshness?: PortFreshness
+  /** Optional effect boundary contract (LC-AC-04). */
+  effects?: PortEffectClass
   direction: 'in' | 'out'
   carries: 'value' | 'event'
   /** The coordinate frame a spatial value is in, when it has one. */

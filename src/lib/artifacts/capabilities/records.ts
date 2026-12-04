@@ -1614,6 +1614,59 @@ const phaserLib: CapabilityRecord = {
   ],
 }
 
+const lumaLib: CapabilityRecord = {
+  id: 'library:@theorem/luma',
+  kind: 'library',
+  version: '1',
+  title: 'Theorem luma.gl 10.0.0 WebGPU live computation library',
+  summary:
+    'Qualified luma.gl 10.0.0 WebGPU compute library (`LumaGradientDescentEngine`, `createLumaWebGpuDevice`, `probeLumaWebGpuReadiness`, `runLumaTabularReduction`, `runLumaPointCloudTransform`) with resident GPU buffers, explicit readback, device identity, and honest unavailability reporting.',
+  affordances: [
+    'WebGPU compute',
+    'luma.gl v10',
+    'WGSL shader',
+    'resident GPU state',
+    'tabular GPU reduction',
+    'point cloud GPU transform',
+  ],
+  related: ['library:@theorem/sdk', 'library:@theorem/scenery', 'library:@theorem/cables', 'format:html-app'],
+  import: '@theorem/luma',
+  formats: ['format:html-app'],
+  sections: [
+    {
+      id: 'use',
+      title: 'Using @theorem/luma',
+      body: 'Import `LumaGradientDescentEngine`, `runLumaTabularReduction`, or `runLumaPointCloudTransform` from `@theorem/luma` (pinned to `@luma.gl/{core,engine,graph,shaders}@10.0.0`, MIT). Always check `probeLumaWebGpuReadiness()` first; CPU fallback is never labelled WebGPU.',
+    },
+  ],
+}
+
+const cablesLib: CapabilityRecord = {
+  id: 'library:@theorem/cables',
+  kind: 'library',
+  version: '1',
+  title: 'Theorem cables.gl embedded runtime library',
+  summary:
+    'Locally packaged pinned cables.gl core runtime (`CablesPatchHost`, `CABLES`, `Patch`, `Op`, `CABLES_RUNTIME_PIN`) supporting real custom operator compilation, typed semantic ports, native patch export/reopen/import, and reusable SubPatchOp extraction.',
+  affordances: [
+    'cables.gl patch',
+    'custom operator',
+    'SubPatchOp',
+    'native patch export',
+    'live signal graph',
+  ],
+  related: ['library:@theorem/sdk', 'library:@theorem/luma', 'library:@theorem/scenery', 'format:html-app'],
+  import: '@theorem/cables',
+  formats: ['format:html-app'],
+  sections: [
+    {
+      id: 'use',
+      title: 'Using @theorem/cables',
+      body: 'Import `CablesPatchHost` from `@theorem/cables` to instantiate a real `CABLES.Patch`, compile custom operators with `registerCustomOp`, expose typed ports via `setPort`/`readPort`, extract reusable `SubPatchOp` definitions, and export/import the native patch closure.',
+    },
+  ],
+}
+
 /** Every record this interface publishes. */
 export const INTERFACE_RECORDS: ReadonlyArray<CapabilityRecord> = [
   observable,
@@ -1627,6 +1680,8 @@ export const INTERFACE_RECORDS: ReadonlyArray<CapabilityRecord> = [
   annotate,
   sceneryLib,
   sdk,
+  lumaLib,
+  cablesLib,
   rapierLib,
   threeLib,
   phaserLib,

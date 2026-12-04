@@ -1,0 +1,16 @@
+{
+  "name": "@theorem/cables-runtime-closure",
+  "version": "1.0.0-cables.8b26a411",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "description": "Pinned cables.gl core runtime closure built from cables-gl/cables and cables-gl/cables_dev.",
+  "main": "./dist/cables-core.mjs",
+  "types": "./dist/cables-core.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/cables-core.d.ts",
+      "import": "./dist/cables-core.mjs"
+    }
+  }
+}

@@ -433,13 +433,15 @@ export function placeSceneryOverlay(
     height: Math.max(1, viewport.height),
   }
 
-  let best: {
-    x: number
-    y: number
-    anchor: SceneryOverlayAnchor
-    score: number
-    collisionArea: number
-  } | null = null
+  const bestRef: {
+    current: {
+      x: number
+      y: number
+      anchor: SceneryOverlayAnchor
+      score: number
+      collisionArea: number
+    } | null
+  } = { current: null }
 
   const considerCandidate = (
     rawX: number,
@@ -464,8 +466,8 @@ export function placeSceneryOverlay(
       clipArea * 400 +
       prefIdx * 0.5
 
-    if (!best || score < best.score) {
-      best = {
+    if (!bestRef.current || score < bestRef.current.score) {
+      bestRef.current = {
         x: clamped.x,
         y: clamped.y,
         anchor,
@@ -492,7 +494,7 @@ export function placeSceneryOverlay(
 
   // If every standard anchor collides (common on narrow phones when two tools open),
   // try stacking cleanly right below or above existing obstacles so tools never overlap.
-  if (best && best.collisionArea > 0) {
+  if (bestRef.current && bestRef.current.collisionArea > 0) {
     const fallbackAnchor = preferredAnchor ?? 'top-end'
     const xAligns = [gap, Math.round((viewport.width - w) / 2), viewport.width - gap - w]
     for (const obs of [...obstacles, ...exclusions]) {
@@ -507,6 +509,7 @@ export function placeSceneryOverlay(
     }
   }
 
+  const best = bestRef.current
   if (!best) {
     const fallback = clampXY(gap, gap)
     return {

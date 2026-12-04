@@ -164,8 +164,14 @@ export type {
   StructuralState,
   WorldOptions,
 } from './participation'
-export { checkConnection, connectionVerdict, writerConflicts } from './port'
-export type { PortVerdict, WriterConflict } from './port'
+export {
+  BUILTIN_PORT_CONVERTERS,
+  checkConnection,
+  connectionVerdict,
+  hasInstantaneousCycle,
+  writerConflicts,
+} from './port'
+export type { PortConverter, PortVerdict, WriterConflict } from './port'
 export { compositionVerdict, projectComposition, stepId } from './composition'
 export type {
   AppOperationKind,
@@ -353,3 +359,69 @@ export type {
   PythonOutcome,
   PythonRequest,
 } from './ports'
+// Live Computation 1.0 orchestration over existing Construction / Run / Port /
+// Activation / Science / Durable owners (LC-AC-01, 04-12, 15-16).
+export {
+  AsyncComputationCoordinator,
+  CPU_QUADRATIC_CAPABILITIES,
+  CPU_QUADRATIC_ENGINE,
+  CPU_QUADRATIC_LIMITS,
+  CpuQuadraticExecution,
+  DurableAssetEffectLedger,
+  LIVE_COMPUTE_SCHEMA,
+  MultiViewWorldHost,
+  PreparedActivationCoordinator,
+  QUADRATIC_DEF_ID,
+  QUADRATIC_RESET_OP,
+  QUADRATIC_SET_ALPHA_OP,
+  QUADRATIC_SET_POSITION_OP,
+  QUADRATIC_STEP_OP,
+  TypedPortGraph,
+  compileReusableMeasurement,
+  createLiveConstruction,
+  createQuadraticDefinition,
+  evaluateQuadraticGradient,
+  evaluateQuadraticObjective,
+  registerQuadraticOperations,
+  stepQuadraticCpu,
+  validateQuadraticProblem,
+} from './live-compute'
+export type {
+  ActivateBuildResult,
+  BoundComputationRecord,
+  CapabilityReadiness,
+  ComputationEvidenceRef,
+  DurableAssetRecord,
+  LiveCapabilityDescriptor,
+  LiveViewProjection,
+  OwnedResourceEntry,
+  PrepareBuildRequest,
+  PrepareBuildResult,
+  PreparedObserverSlot,
+  QuadraticProblem,
+  QuadraticWorldState,
+  ReusableComponentEntry,
+  SettledEffectRecord,
+  TypedConnectOutcome,
+  TypedConnectRequest,
+  TypedPortEdge,
+  TypedPortSpec,
+} from './live-compute'
+export {
+  GEOMETRY_SCHEMA,
+  convertLength,
+  createCantileverBeamSpecimen,
+  createSmilodonStudySpecimen,
+  deriveBinaryGlb,
+  measureBoundingExtent,
+  measureLandmarkDistance,
+  measureThreePointAngle,
+  packageNativeGeometry,
+} from './geometry'
+export type {
+  GeometricLandmark,
+  GeometricMeasurementReceipt,
+  LengthUnit,
+  NativeGeometrySpecimen,
+  Vec3,
+} from './geometry'

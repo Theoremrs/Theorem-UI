@@ -784,6 +784,13 @@ export const STORIES: readonly StoryMeta[] = [
     lane: 'original',
     viewport: { width: 1440, height: 900 },
   },
+  {
+    id: 'live-computation-workbench',
+    title:
+      'Live Computation 1.0: SceneryStack 3.0 direct-manipulation gradient descent with luma.gl 10.0.0 WebGPU compute, embedded cables.gl patch, live observer activation, and Slice C/D checks',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
+  },
   ...ARTIFACT_STORIES.map(({ id, title }): StoryMeta => ({
     id,
     title: `Artifact: ${title}`,

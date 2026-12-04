@@ -36,10 +36,12 @@ import sdkConnection from './sdk/feedback/connection.ts?raw'
 import sdkEdit from './sdk/feedback/edit.ts?raw'
 import sdkGrabbable from './sdk/feedback/grabbable.ts?raw'
 import sdkMeasure from './sdk/feedback/measure.ts?raw'
+import sdkGeometry from './sdk/geometry.ts?raw'
 import sdkGesture from './sdk/gesture.ts?raw'
 import sdkIndex from './sdk/index.ts?raw'
 import sdkInput from './sdk/input.ts?raw'
 import sdkInteraction from './sdk/interaction.ts?raw'
+import sdkLiveCompute from './sdk/live-compute.ts?raw'
 import sdkMass from './sdk/mass.ts?raw'
 import sdkOperations from './sdk/operations.ts?raw'
 import sdkParticipation from './sdk/participation.ts?raw'
@@ -65,6 +67,10 @@ import spatialRoute from './spatial/route.ts?raw'
 import spatialTimeline from './spatial/timeline.ts?raw'
 import spatialTrace from './spatial/trace.ts?raw'
 import spatialView from './spatial/view.ts?raw'
+import cablesCoreBundle from '../../../packages/cables-runtime/dist/cables-core.mjs?raw'
+import cablesIndex from './cables/index.ts?raw'
+import lumaIndex from './luma/index.ts?raw'
+import lumaSliceD from './luma/slice-d.ts?raw'
 import phaserExecution from './phaser/execution.ts?raw'
 import phaserGame from './phaser/game.ts?raw'
 import phaserIndex from './phaser/index.ts?raw'
@@ -100,6 +106,42 @@ import uiStage from './ui/stage.tsx?raw'
 import uiThemeCss from './ui/theme.css?raw'
 import uiTheme from './ui/theme.tsx?raw'
 
+const lumaAppV10Bridge = `export {
+  luma,
+  Buffer,
+  Device,
+  Shader,
+  ComputePipeline,
+  CommandEncoder,
+} from '@luma.gl/core'
+export { webgpuAdapter } from '@luma.gl/core/webgpu'
+export { webgl2Adapter } from '@luma.gl/core/webgl'
+export { Computation } from '@luma.gl/engine'
+export {
+  GPUGraph,
+  CompiledGPUGraph,
+  PreparedGPUGraphExecution,
+  GPUCommandGraph,
+  gpuGraph,
+  GPUGraphReduction,
+  GPUGraphGroupAggregation,
+  validateGPUGraph,
+  inspectGPUGraphCompilation,
+} from '@luma.gl/graph'
+export { GPUGraphState, GPUCopyOperation, GPUExpressionOperation } from '@luma.gl/graph/gpu-core'
+export {
+  GPUVector,
+  GPUData,
+  CPUData,
+  CPUVector,
+  makeGPUVectorFromCPUVector,
+  makeCPUVectorFromGPUVector,
+} from '@luma.gl/graph/gpu-data'
+`
+
+const cablesAppRuntimeBridge = `export { default, CABLES, Op, Patch } from './cables-core.mjs'
+`
+
 /** Each library's modules by file name, with a subdirectory a path (`adapters/contract.ts`). */
 export const librarySources: Record<string, Record<string, string>> = {
   '@theorem/annotate': {
@@ -115,6 +157,16 @@ export const librarySources: Record<string, Record<string, string>> = {
     'note.tsx': annotateNote,
     'paths.ts': annotatePaths,
     'place.ts': annotatePlace,
+  },
+  '@theorem/cables': {
+    'cables-core.mjs': cablesCoreBundle,
+    'index.ts': cablesIndex,
+    'runtime.ts': cablesAppRuntimeBridge,
+  },
+  '@theorem/luma': {
+    'index.ts': lumaIndex,
+    'slice-d.ts': lumaSliceD,
+    'v10.ts': lumaAppV10Bridge,
   },
   '@theorem/phaser': {
     'execution.ts': phaserExecution,
@@ -172,10 +224,12 @@ export const librarySources: Record<string, Record<string, string>> = {
     'feedback/edit.ts': sdkEdit,
     'feedback/grabbable.ts': sdkGrabbable,
     'feedback/measure.ts': sdkMeasure,
+    'geometry.ts': sdkGeometry,
     'gesture.ts': sdkGesture,
     'index.ts': sdkIndex,
     'input.ts': sdkInput,
     'interaction.ts': sdkInteraction,
+    'live-compute.ts': sdkLiveCompute,
     'mass.ts': sdkMass,
     'operations.ts': sdkOperations,
     'participation.ts': sdkParticipation,
