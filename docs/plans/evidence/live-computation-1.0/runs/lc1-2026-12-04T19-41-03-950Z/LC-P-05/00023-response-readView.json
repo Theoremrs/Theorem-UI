@@ -1,0 +1,13 @@
+{
+  "viewId": "view-3-canvas-2",
+  "kind": "scene",
+  "canvasId": "canvas-2",
+  "worldId": "world-sess-LC-P-05-1",
+  "runId": "run-sess-LC-P-05-1",
+  "position": [
+    1.2288000000000001,
+    0.0031999999999999963
+  ],
+  "step": 4,
+  "renderFramesObserved": 121
+}

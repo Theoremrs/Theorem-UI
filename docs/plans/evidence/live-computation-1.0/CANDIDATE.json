@@ -5,7 +5,7 @@
     "version": "1.0",
     "sha256": "53076e942d3f521de9be2d37c2e685af44d218f242bdd087b3f9bdc64427a8cf"
   },
-  "recordedAt": "2026-12-04T17:26:00.000Z",
+  "recordedAt": "2026-12-04T19:45:00.000Z",
   "officialAcceptance": false,
   "featureConformance": "not-established",
   "humanAcceptance": "not-assessed",
@@ -16,14 +16,16 @@
       "baseCommit": "e779578fd68c0d22888c09226210a5e521747c2a",
       "branch": "feat/live-computation-1.0",
       "foundationCommit": "2fc0dc4d450b939ddfa75bf56abfdafd1cc3b56c",
-      "frozenHostCommit": "a9410eccfb641e5411fd04051312d70f1366f3c4"
+      "frozenProceduralHostCommit": "a9410eccfb641e5411fd04051312d70f1366f3c4",
+      "frozenInteractionProfileHostCommit": "4ae5254b3015513c34ffafaeafd0a45b47add6fc"
     },
     "backend": {
       "repo": "travis-gilbert/theorem",
       "baseBranch": "feat/immersive-artifact-framework-1.1",
       "baseCommit": "c42d9d3b381b0975c0e18d2ffba2b33dcbc0e77d",
       "branch": "feat/live-computation-1.0",
-      "foundationCommit": "70d457b8fd456e289621f47898a622fc61fbf7f8"
+      "foundationCommit": "70d457b8fd456e289621f47898a622fc61fbf7f8",
+      "latestCommit": "609d9ef7a79cdd62dbfec58319adb4f3d06de2b7"
     }
   },
   "dependencies": {
@@ -86,8 +88,33 @@
       "reportJson": "docs/plans/evidence/live-computation-1.0/recovery/proof3/proof3-report.json"
     }
   },
+  "interactionProfileEvidence": {
+    "profile": "THEOREM-ARTIFACT-INTERACTION-PROFILE-0.1",
+    "frozenHostCommit": "4ae5254b3015513c34ffafaeafd0a45b47add6fc",
+    "hostDiffBytes": 0,
+    "report": "docs/plans/evidence/live-computation-1.0/INTERACTION-PROFILE-0.1-REPORT.md",
+    "aicReportJson": "docs/plans/evidence/live-computation-1.0/interaction-profile/aic-report.json",
+    "verifyScript": "scripts/e2e/live-computation-aic-verify.mjs",
+    "luminousTrailField": {
+      "appHtml": "docs/plans/evidence/live-computation-1.0/apps/luminous-trail-field.app.html",
+      "packageJson": "docs/plans/evidence/live-computation-1.0/apps/luminous-trail-field.package.json",
+      "mp4": "docs/plans/evidence/live-computation-1.0/interaction-profile/luminous-trail-field.mp4",
+      "mp4Sha256": "da63c86f5994832b3e02b0fb73da001a305d1b5778039d415f8623850d303d30",
+      "fourUpCollage": "docs/plans/evidence/live-computation-1.0/interaction-profile/luminous-trail-field-4up.png"
+    },
+    "aic02OpenContribution": {
+      "appHtml": "docs/plans/evidence/live-computation-1.0/apps/luminous-trail-field-contributed.app.html",
+      "manifestJson": "docs/plans/evidence/live-computation-1.0/apps/agent-aic02-contribution.json"
+    },
+    "collages": {
+      "sharedControlsDesktop": "docs/plans/evidence/live-computation-1.0/interaction-profile/shared-controls-3up-desktop.png",
+      "themesComparison": "docs/plans/evidence/live-computation-1.0/interaction-profile/themes-3up-comparison.png",
+      "phoneResponsive": "docs/plans/evidence/live-computation-1.0/interaction-profile/phone-3up-responsive.png"
+    }
+  },
   "foundationEvidence": {
-    "sealedDiagnosticRunLatest": "docs/plans/evidence/live-computation-1.0/runs/lc1-2026-12-04T17-23-27-558Z/report.json",
+    "sealedDiagnosticRunLatest": "docs/plans/evidence/live-computation-1.0/runs/lc1-2026-12-04T19-41-03-950Z/report.json",
+    "sealedDiagnosticRunPrior": "docs/plans/evidence/live-computation-1.0/runs/lc1-2026-12-04T17-23-27-558Z/report.json",
     "sealedDiagnosticRunInitial": "docs/plans/evidence/live-computation-1.0/runs/lc1-2026-12-04T16-10-51-950Z/report.json",
     "sliceDAndPerf": "docs/plans/evidence/live-computation-1.0/slice-d-and-perf.json",
     "mutationReport": "docs/plans/evidence/live-computation-1.0/mutation-report.json",

@@ -1,0 +1,21 @@
+{
+  "kind": "diagonal-quadratic",
+  "name": "seed-439041101-case-5",
+  "generationSeed": 439041101,
+  "coefficients": [
+    2,
+    1
+  ],
+  "center": [
+    2,
+    -1
+  ],
+  "initial": [
+    -2,
+    -4
+  ],
+  "alpha": 0.2,
+  "steps": 11,
+  "backend": "cpu",
+  "paused": true
+}
