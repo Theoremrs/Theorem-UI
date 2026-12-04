@@ -1,0 +1,27 @@
+{
+  "jobId": "sci-job-3",
+  "runId": "run-sess-LC-P-07-1",
+  "constructionRevision": "0",
+  "activeBindingRevision": "binding-1",
+  "inputDigest": "f09d7b77c898bd6e70efc60e4399c82d50ac014f1a1dddd40ae554803e5d11ce",
+  "environmentDigest": "191be4e97ab51712b998dbc043b2923e04ba9e481835c7c008b901c9a9f7fc3a",
+  "input": {
+    "coefficients": [
+      1,
+      4
+    ],
+    "center": [
+      0,
+      0
+    ],
+    "position": [
+      2.4,
+      0.3999999999999999
+    ]
+  },
+  "providerOutput": {
+    "value": 6.3999999999999995,
+    "python_version": "3.15.0",
+    "executable": "/opt/homebrew/opt/python@3.15/bin/python3.15"
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "from": "sink",
+  "to": "source",
+  "delay": {
+    "modelTicks": 1
+  }
+}

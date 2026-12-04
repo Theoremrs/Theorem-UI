@@ -1,0 +1,70 @@
+{
+  "contract": "theorem.live-computation.adapter/1",
+  "capabilities": [
+    "canonical-read",
+    "cpu-step",
+    "gpu-step",
+    "gpu-observation",
+    "cables-runtime",
+    "native-export",
+    "process-loss",
+    "typed-connect",
+    "views",
+    "controlled-clock",
+    "resource-observation",
+    "prepare-activate",
+    "scientific-route",
+    "controlled-delivery",
+    "persistence",
+    "effect-observation",
+    "native-assets",
+    "author-extension",
+    "catalog-reuse",
+    "public-app-route"
+  ],
+  "observedBinding": {
+    "candidate": {
+      "ui": {
+        "commit": "2fc0dc4d450b939ddfa75bf56abfdafd1cc3b56c",
+        "buildSha256": "b5c45811a2fa1f8f97a91ff7e0fd60bf0e2454128893a58373a8fe1c3ed3ce19",
+        "dirty": false,
+        "patchSha256": null,
+        "execution": "executed"
+      },
+      "backend": {
+        "commit": "70d457b8fd456e289621f47898a622fc61fbf7f8",
+        "buildSha256": "20a47f15cdfa973aa04133a04ff15435b4dfd25d2b9b8bfc99ee7024770bb52c",
+        "dirty": false,
+        "patchSha256": null,
+        "execution": "executed"
+      }
+    },
+    "dependencies": {
+      "lockSha256": "6123b29a2d1fb4854723df25ae767ef42a942596dbf2f0249244b23c8a35ce39",
+      "scenery": {
+        "version": "3.0.0",
+        "sha256": "175da96483a43b9376f336d462dcb12135e2759cdd8633d2c3284dcadf864c3f",
+        "execution": "executed"
+      },
+      "luma": {
+        "version": "10.0.0",
+        "sha256": "4eab1c6842edcca5f7588a07dae77291c3daf241cfbc5013c9ee78a870bb77c4",
+        "execution": "executed"
+      },
+      "cables": {
+        "version": "1.0.0+cables.8b26a411.dev.388aec4e",
+        "sha256": "6fa9b949d5f93b8afbfad2745377c0bed4b3a7668896d4aa14c844660bcbf334",
+        "execution": "executed"
+      }
+    },
+    "environment": {
+      "id": "macos-arm64-27.0.0-chrome-webgpu-metal3",
+      "sha256": "e68becc3c853b04f20a7b1d33d59869024ff7e573cc721d9feaa976226aac459"
+    }
+  },
+  "identityEvidence": {
+    "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/live-computation-1.0/docs/plans/evidence/live-computation-1.0/runs/lc1-2026-12-04T16-10-51-950Z/LC-P-05/adapter-evidence/001-identity-evidence.json",
+    "sha256": "88ff0eaa451d129fc88425e43e8a96b61ebd85bd719f9f29e71c37f4e19563e9",
+    "mediaType": "application/json"
+  }
+}

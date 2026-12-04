@@ -1,0 +1,10 @@
+{
+  "status": "rejected",
+  "operationId": "connect-op-5",
+  "reasons": [
+    {
+      "code": "frame-mismatch",
+      "message": "incompatible-source is in the camera frame; sink is in the world frame."
+    }
+  ]
+}
