@@ -9,7 +9,9 @@
 mod draw;
 mod tree;
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use crate::clip::{FieldClip, Settled, finish_cut, not_done};
 use keybinds::{Key, KeyInput, Mods};
@@ -110,6 +112,8 @@ pub struct FilesPanel {
     files_ok: bool,
     /// The root says the panel holds the keyboard.
     focused: bool,
+    /// Cached flattened rows for read-only navigation, type-ahead, draw, and semantics.
+    rows_cache: RefCell<Option<Rc<Vec<Row>>>>,
 }
 
 fn plain_char(key: &KeyInput) -> Option<char> {
@@ -147,7 +151,12 @@ impl FilesPanel {
             connection: None,
             files_ok: true,
             focused: false,
+            rows_cache: RefCell::new(None),
         }
+    }
+
+    fn invalidate_rows(&self) {
+        self.rows_cache.borrow_mut().take();
     }
 
     fn ready(&self) -> bool {
@@ -173,6 +182,7 @@ impl FilesPanel {
             self.connection = None;
         }
         self.identity = identity.clone();
+        self.invalidate_rows();
     }
 
     fn overlay(&self) -> Overlay<'_> {
@@ -216,22 +226,28 @@ impl FilesPanel {
         o
     }
 
-    fn rows(&self) -> Vec<Row> {
-        if !self.files_ok {
-            return vec![Row::Status {
+    fn rows(&self) -> Rc<Vec<Row>> {
+        if let Some(cached) = self.rows_cache.borrow().as_ref() {
+            return Rc::clone(cached);
+        }
+        let built = if !self.files_ok {
+            vec![Row::Status {
                 depth: 0,
                 text: "the files service is unavailable".to_owned(),
                 tone: Tone::Error,
-            }];
-        }
-        if !self.identity.is_set() {
-            return vec![Row::Status {
+            }]
+        } else if !self.identity.is_set() {
+            vec![Row::Status {
                 depth: 0,
                 text: "no workspace connected".to_owned(),
                 tone: Tone::Plain,
-            }];
-        }
-        self.tree.rows(&self.overlay())
+            }]
+        } else {
+            self.tree.rows(&self.overlay())
+        };
+        let rc = Rc::new(built);
+        *self.rows_cache.borrow_mut() = Some(Rc::clone(&rc));
+        rc
     }
 
     /// A line above the rows when the live connection is not open.
@@ -530,32 +546,62 @@ impl FilesPanel {
     fn type_ahead(&mut self, c: char) {
         self.ahead.push(c);
         self.ahead_idle = 0;
-        let needle = self.ahead.to_lowercase();
         let rows = self.rows();
-        let names: Vec<(&str, String)> = rows
-            .iter()
-            .filter_map(|r| match r {
-                Row::Entry { path, name, .. } => Some((path.as_str(), name.to_lowercase())),
-                _ => None,
-            })
-            .collect();
-        let at = self
-            .selected
-            .as_deref()
-            .and_then(|s| names.iter().position(|(p, _)| *p == s));
+        let ascii = self.ahead.is_ascii();
+        let needle_bytes = self.ahead.as_bytes();
+        let needle_lower = if ascii {
+            String::new()
+        } else {
+            self.ahead.to_lowercase()
+        };
+        let selected = self.selected.as_deref();
+        let mut entry_count = 0usize;
+        let mut selected_idx = None;
+        for row in rows.iter() {
+            if let Row::Entry { path, .. } = row {
+                if selected == Some(path.as_str()) {
+                    selected_idx = Some(entry_count);
+                }
+                entry_count += 1;
+            }
+        }
+        if entry_count == 0 {
+            return;
+        }
         // One character moves on from the current row; more refine it.
-        let start = match at {
-            Some(i) if self.ahead.chars().count() == 1 => i + 1,
+        let start = match selected_idx {
+            Some(i) if self.ahead.chars().count() == 1 => (i + 1) % entry_count,
             Some(i) => i,
             None => 0,
         };
-        let n = names.len();
-        let hit = (0..n)
-            .map(|k| (start + k) % n.max(1))
-            .find(|i| names[*i].1.starts_with(&needle));
-        if let Some(i) = hit {
-            let path = names[i].0.to_owned();
-            self.select(Some(path));
+        let matches_name = |name: &str| -> bool {
+            if ascii {
+                name.len() >= needle_bytes.len()
+                    && name.as_bytes()[..needle_bytes.len()].eq_ignore_ascii_case(needle_bytes)
+            } else {
+                name.to_lowercase().starts_with(&needle_lower)
+            }
+        };
+        let mut first_before_start: Option<&str> = None;
+        let mut hit_from_start: Option<&str> = None;
+        let mut idx = 0usize;
+        for row in rows.iter() {
+            if let Row::Entry { path, name, .. } = row {
+                if matches_name(name) {
+                    if idx >= start {
+                        hit_from_start = Some(path.as_str());
+                        break;
+                    } else if first_before_start.is_none() {
+                        first_before_start = Some(path.as_str());
+                    }
+                }
+                idx += 1;
+            }
+        }
+        if let Some(path) = hit_from_start.or(first_before_start) {
+            let owned = path.to_owned();
+            drop(rows);
+            self.select(Some(owned));
         }
     }
 
@@ -693,7 +739,7 @@ impl FilesPanel {
         if i < 0 {
             return None;
         }
-        self.rows().into_iter().nth(self.scroll + i as usize)
+        self.rows().get(self.scroll + i as usize).cloned()
     }
 
     fn on_pointer(&mut self, p: PanelPointer, cx: &mut Ctx) {
@@ -1154,6 +1200,32 @@ impl Panel for FilesPanel {
                 | PanelMsg::Cached(_)
                 | PanelMsg::Workspace(_)
         );
+        let preserves_rows = match &msg {
+            PanelMsg::Resize { .. }
+            | PanelMsg::Focus(_)
+            | PanelMsg::Tick
+            | PanelMsg::Cached(_) => true,
+            PanelMsg::Pointer(PanelPointer {
+                kind: PointerKind::Wheel { .. },
+                ..
+            }) => true,
+            PanelMsg::Key(key) if matches!(self.mode, Mode::Browse) => {
+                plain_char(key).is_some()
+                    || matches!(
+                        key.key(),
+                        Key::Up
+                            | Key::Down
+                            | Key::Home
+                            | Key::End
+                            | Key::PageUp
+                            | Key::PageDown
+                    )
+            }
+            _ => false,
+        };
+        if !preserves_rows {
+            self.invalidate_rows();
+        }
         match msg {
             PanelMsg::Key(key) => self.on_key(key, cx),
             PanelMsg::Text(text) | PanelMsg::Paste(text) => self.insert_text(&text),
@@ -1200,6 +1272,9 @@ impl Panel for FilesPanel {
         }
         if !quiet {
             self.pump(cx);
+        }
+        if !preserves_rows {
+            self.invalidate_rows();
         }
     }
 

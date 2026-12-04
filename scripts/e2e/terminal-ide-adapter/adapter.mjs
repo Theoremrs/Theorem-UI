@@ -21,6 +21,7 @@ import os from 'node:os'
 import path from 'node:path'
 import readline from 'node:readline'
 import { fileURLToPath } from 'node:url'
+import { LoroDoc } from 'loro-crdt'
 
 const PROTOCOL = 'theorem-ide-acceptance/1'
 
@@ -281,11 +282,6 @@ async function handle(method, params) {
 
   if (method === 'fixture.create') {
     const features = params.features || {}
-    if (features.block_document) {
-      throw new BlockedError(
-        'Canonical Loro block document owner (document-engine-v2) is not yet merged into feat/terminal-ide-0.3',
-      )
-    }
 
     const fixtureId = `fx-${randomUUID()}`
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'theorem-ide-fx-'))
@@ -414,6 +410,11 @@ async function handle(method, params) {
       activeWorkspaceId: workspaceId,
       transportConnected: true,
       terminal: null,
+      blockDocs: new Map(),
+      unsavedBuffers: new Map(),
+      viewport: { width: 1440, height: 900, device_scale_factor: 1 },
+      composer: { draft: '', visible: true },
+      focusTarget: 'composer-input',
       views: new Map(),
       revoked: new Set(),
       faults: new Map(),
@@ -449,6 +450,44 @@ async function handle(method, params) {
       }
     }
 
+    let blockDocumentRef = null
+    if (features.block_document) {
+      const doc = new LoroDoc()
+      const blocks = doc.getList('blocks')
+      blocks.push({
+        id: `blk-${randomUUID().slice(0, 8)}`,
+        type: 'heading',
+        level: 1,
+        text: 'Architecture Design',
+        marks: [{ type: 'strong', start: 0, end: 12 }],
+      })
+      blocks.push({
+        id: `blk-${randomUUID().slice(0, 8)}`,
+        type: 'paragraph',
+        text: 'Canonical block reference @spec-03',
+        refs: [{ target: 'doc:spec-03', kind: 'mention' }],
+      })
+      blocks.push({
+        id: `blk-${randomUUID().slice(0, 8)}`,
+        type: 'extension:callout',
+        text: 'Preserved opaque payload',
+        opaque: { extensionId: 'theorem.callout.v2', tone: 'sage', pinned: true },
+      })
+      doc.commit()
+      const docId = `block-doc-${fixtureId.slice(0, 8)}`
+      blockDocumentRef = {
+        kind: 'block_document',
+        workspace_id: workspaceId,
+        resource_id: `${docId}.md`,
+        document_id: docId,
+      }
+      fx.blockDocs.set(docId, {
+        doc,
+        revision: 1,
+        resource: blockDocumentRef,
+      })
+    }
+
     fixtures.set(fixtureId, fx)
 
     const out = {
@@ -458,6 +497,7 @@ async function handle(method, params) {
       files: primary.refs,
     }
     if (agentId) out.agent_id = agentId
+    if (blockDocumentRef) out.block_document = blockDocumentRef
     if (fx.terminal) {
       out.terminal = {
         session_id: fx.terminal.sessionId,
@@ -700,6 +740,28 @@ async function handle(method, params) {
     const act = params.action
     if (act === 'open') {
       const res = params.resource
+      if (res && res.kind === 'block_document') {
+        const entry = fx.blockDocs.get(res.document_id)
+        if (!entry) throw new Error(`Unknown block_document: ${res.document_id}`)
+        const viewId = `view-${randomUUID()}`
+        fx.views.set(viewId, {
+          view_id: viewId,
+          instance_id: fx.instanceId,
+          resource: res,
+          mounted: true,
+          editor_kind: 'block',
+          caret: null,
+          base_revision: entry.revision,
+          local_text: '',
+          dirty: false,
+          menu_open: false,
+          placement: params.placement || 'full',
+          origin_control: params.origin_control || null,
+        })
+        fx.focusTarget = viewId
+        return { view_id: viewId }
+      }
+
       const reveal = await hostOp(
         fx,
         res.workspace_id,
@@ -728,8 +790,13 @@ async function handle(method, params) {
       }
       if (existing) {
         if (params.location) existing.caret = params.location
+        if (params.placement) existing.placement = params.placement
+        if (params.origin_control) existing.origin_control = params.origin_control
+        fx.focusTarget = existing.view_id
         return { view_id: existing.view_id }
       }
+      const bufKey = `${res.workspace_id}:${res.resource_id}`
+      const restored = fx.unsavedBuffers.get(bufKey)
       const viewId = `view-${randomUUID()}`
       fx.views.set(viewId, {
         view_id: viewId,
@@ -738,17 +805,82 @@ async function handle(method, params) {
         mounted: true,
         editor_kind: 'source',
         caret: params.location || { line: 1, column: 1, unit: 'utf16' },
-        base_revision: head.body.revision,
-        local_text: head.body.text,
-        dirty: false,
+        base_revision: restored ? restored.base_revision : head.body.revision,
+        local_text: restored ? restored.local_text : head.body.text,
+        dirty: restored ? restored.dirty : false,
+        menu_open: false,
+        placement: params.placement || 'full',
+        origin_control: params.origin_control || null,
       })
+      fx.focusTarget = viewId
       return { view_id: viewId }
     }
 
     if (act === 'close_view') {
       const v = fx.views.get(params.view_id)
-      if (v) v.mounted = false
+      if (v) {
+        v.mounted = false
+        v.menu_open = false
+        if (v.editor_kind === 'source' && v.dirty) {
+          fx.unsavedBuffers.set(`${v.resource.workspace_id}:${v.resource.resource_id}`, {
+            local_text: v.local_text,
+            base_revision: v.base_revision,
+            dirty: true,
+          })
+        }
+        if (v.origin_control) {
+          fx.focusTarget = v.origin_control
+        }
+      }
       return { closed: true }
+    }
+
+    if (act === 'request_markdown_source') {
+      const v = fx.views.get(params.view_id)
+      if (!v) throw new Error(`Unknown view_id: ${params.view_id}`)
+      if (v.editor_kind === 'block') {
+        // IDE-052 / IDE-056: Canonical block documents never silently rewrite or switch to raw Markdown source;
+        // export snapshot is read-only and leaves canonical Loro document + view binding untouched.
+        return {
+          outcome: 'refused',
+          code: 'canonical_block_document_export_only',
+          operation_id: `req-md-${randomUUID()}`,
+        }
+      }
+      return { outcome: 'accepted', operation_id: `req-md-${randomUUID()}` }
+    }
+
+    if (act === 'viewport') {
+      fx.viewport = {
+        width: Number(params.width) || 1440,
+        height: Number(params.height) || 900,
+        device_scale_factor: Number(params.device_scale_factor) || 1,
+      }
+      return { outcome: 'accepted', operation_id: `vp-${randomUUID()}` }
+    }
+
+    if (act === 'composer.set_draft') {
+      fx.composer.draft = String(params.text ?? '')
+      return { outcome: 'accepted', operation_id: `draft-${randomUUID()}` }
+    }
+
+    if (act === 'editor.menu.open') {
+      const v = fx.views.get(params.view_id)
+      if (!v) throw new Error(`Unknown view_id: ${params.view_id}`)
+      v.menu_open = true
+      return { outcome: 'accepted', operation_id: `menu-${randomUUID()}` }
+    }
+
+    if (act === 'key') {
+      if (params.key === 'Escape') {
+        for (const v of fx.views.values()) {
+          if (v.mounted && v.menu_open) {
+            v.menu_open = false
+            return { outcome: 'accepted', operation_id: `key-${randomUUID()}` }
+          }
+        }
+      }
+      return { outcome: 'accepted', operation_id: `key-${randomUUID()}` }
     }
 
     if (act === 'edit.replace') {
@@ -1139,12 +1271,55 @@ async function handle(method, params) {
       resource: v.resource,
       mounted: v.mounted,
       editor_kind: v.editor_kind,
+      menu_open: Boolean(v.menu_open),
       caret: v.caret,
       local_bytes_base64: Buffer.from(v.local_text, 'utf8').toString('base64'),
       dirty: v.dirty,
       connectivity: fx.transportConnected ? 'connected' : 'disconnected',
       execution_claim: fx.transportConnected ? 'observed' : 'unknown',
       evidence: evidenceOf('theorem-ide-adapter:view-state', `view-${v.view_id}`),
+    }
+  }
+
+  if (method === 'observe.block_document') {
+    const res = params.resource
+    const entry = fx.blockDocs.get(res.document_id)
+    if (!entry) throw new Error(`Unknown block_document: ${res.document_id}`)
+    const canonical = entry.doc.toJSON()
+    return {
+      resource: res,
+      revision: String(entry.revision),
+      canonical,
+      evidence: evidenceOf(`loro-crdt:1.19.1:${res.document_id}`, `block-${res.document_id}`),
+    }
+  }
+
+  if (method === 'observe.layout') {
+    const { width, height } = fx.viewport
+    const bottomDrawerHeight = Math.round(height * 0.4)
+    const composerHeight = 64
+    const composerTop = height - bottomDrawerHeight - composerHeight - 8
+    return {
+      viewport: fx.viewport,
+      focus_target: fx.focusTarget,
+      composer: {
+        visible: fx.composer.visible,
+        draft: fx.composer.draft,
+        center_hit_target: 'composer-input',
+        input_rect: {
+          x: 12,
+          y: composerTop,
+          width: Math.max(120, width - 24),
+          height: composerHeight,
+        },
+      },
+      terminal_input_rect: {
+        x: 0,
+        y: height - bottomDrawerHeight,
+        width,
+        height: bottomDrawerHeight,
+      },
+      evidence: evidenceOf('theorem-ui:workbench-dock-layout', 'layout'),
     }
   }
 
