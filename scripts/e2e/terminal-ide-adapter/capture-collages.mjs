@@ -208,7 +208,7 @@ async function main() {
           reducedMotion: 'reduce',
         })
         const page = await ctx.newPage()
-        await gotoAndSettle(page, `${origin}/story/${storyId}`, 'textarea[name="workbench-input"]', 1800)
+        await gotoAndSettle(page, `${origin}/story/${storyId}`, `[data-workbench-story="${storyId}"]:not([data-story-pending])`, 600)
         shots.push(await page.screenshot({ type: 'png' }))
         await ctx.close()
       }
@@ -227,7 +227,7 @@ async function main() {
           reducedMotion: 'reduce',
         })
         const page = await ctx.newPage()
-        await gotoAndSettle(page, `${origin}/story/${storyId}`, 'textarea[name="workbench-input"]', 1800)
+        await gotoAndSettle(page, `${origin}/story/${storyId}`, `[data-workbench-story="${storyId}"]:not([data-story-pending])`, 600)
         shots.push(await page.screenshot({ type: 'png' }))
         await ctx.close()
       }
@@ -252,7 +252,8 @@ async function main() {
           theiaRequests.push(req.url())
         }
       })
-      await gotoAndSettle(page, `${origin}/story/workbench-immersive`, 'textarea[name="workbench-input"]', 2200)
+      page.on('pageerror', (err) => console.error('[workbench-immersive pageerror]', err))
+      await gotoAndSettle(page, `${origin}/story/workbench-immersive`, '[data-workbench-story="workbench-immersive"]:not([data-story-pending])', 800)
       const immersiveShot = await page.screenshot({ type: 'png' })
 
       await gotoAndSettle(page, `${origin}/ide`, 'body', 1800)
