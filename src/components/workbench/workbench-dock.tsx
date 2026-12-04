@@ -539,9 +539,11 @@ export function WorkbenchDock({
           drawer && 'absolute',
           bottom &&
             'inset-x-(--sheet-inset) bottom-[calc(var(--workbench-occluded,0px)+max(var(--sheet-inset),env(safe-area-inset-bottom)))] h-(--dock-height) max-h-[calc(100%-var(--workbench-occluded,0px)-var(--workbench-composer-clearance,10rem)-env(safe-area-inset-bottom))] pt-3',
-          // On the right: full sheet height, softened truncated-circle silhouette & tight lifted shadow.
+          // On the right: full sheet height, softened truncated-circle silhouette & tight lifted shadow
+          // (the drop-shadow filter lives on an empty static backdrop sibling so live terminal mutations
+          // never trigger offscreen filter re-rasterization in Firefox/Gecko).
           sideDrawer &&
-            'top-(--wb-top) right-(--wb-right) bottom-(--wb-bottom) w-[min(var(--dock-width),var(--wb-room-x))] [filter:var(--filter-terminal-lift)]',
+            'top-(--wb-top) right-(--wb-right) bottom-(--wb-bottom) w-[min(var(--dock-width),var(--wb-room-x))]',
           // A drawer slides in over everything on the sheet.
           drawer &&
             'z-30 transition-[translate] duration-(--duration-glide) ease-glide motion-reduce:transition-none',
@@ -550,6 +552,20 @@ export function WorkbenchDock({
           sideDrawer && 'starting:translate-x-[calc(100%+var(--wb-right))]',
         )}
       >
+        {sideDrawer && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 [filter:var(--filter-terminal-lift)]"
+          >
+            <div
+              style={{
+                background: ground,
+                ...(drawerClipPath ? { clipPath: drawerClipPath } : {}),
+              }}
+              className={cn('h-full w-full', !drawerClipPath && 'rounded-xl')}
+            />
+          </div>
+        )}
         <div
           ref={clippedSurface}
           data-truncated-circle={sideDrawer ? '' : undefined}

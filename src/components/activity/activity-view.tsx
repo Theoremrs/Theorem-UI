@@ -1020,12 +1020,25 @@ export function ActivityView({
         placement !== 'right' &&
           'overflow-hidden bg-term-canvas shadow-(--shadow-terminal-lift)',
         placement === 'bottom' && 'inset-x-(--sheet-inset) rounded-xl',
-        placement === 'right' &&
-          'top-(--sheet-inset) end-(--sheet-inset) [filter:var(--filter-terminal-lift)]',
+        placement === 'right' && 'top-(--sheet-inset) end-(--sheet-inset)',
         placement === 'full' &&
           'top-(--sheet-inset) inset-x-(--sheet-inset) rounded-lg',
       )}
     >
+      {placement === 'right' && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 [filter:var(--filter-terminal-lift)]"
+        >
+          <div
+            style={rightClipPath ? { clipPath: rightClipPath } : undefined}
+            className={cn(
+              'h-full w-full bg-term-canvas',
+              !rightClipPath && 'rounded-xl',
+            )}
+          />
+        </div>
+      )}
       <div
         ref={rightSurfaceRef}
         data-truncated-circle={placement === 'right' ? '' : undefined}

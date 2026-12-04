@@ -777,15 +777,22 @@ impl Core {
     }
 
     fn update(&mut self, msg: Msg) -> Vec<Effect> {
-        self.touched = true;
-        if matches!(
-            msg,
-            Msg::Key(_) | Msg::Text(_) | Msg::Paste(_) | Msg::Composition(_)
-        ) {
-            self.typed_at = now();
+        let is_tick = matches!(msg, Msg::Tick);
+        if !is_tick {
+            self.touched = true;
+            if matches!(
+                msg,
+                Msg::Key(_) | Msg::Text(_) | Msg::Paste(_) | Msg::Composition(_)
+            ) {
+                self.typed_at = now();
+            }
+            self.conversations.observe(&msg);
         }
-        self.conversations.observe(&msg);
-        update(&mut self.model, msg)
+        let effects = update(&mut self.model, msg);
+        if is_tick && !effects.is_empty() {
+            self.touched = true;
+        }
+        effects
     }
 
     fn receive(&mut self, msg: Msg, visible: bool) -> Vec<Effect> {

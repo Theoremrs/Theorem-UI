@@ -376,4 +376,20 @@ describe('the drawer keeps only its edge handle around the terminal', () => {
     // The seams' colour shows wherever the panes do not reach.
     expect((region as HTMLElement).style.background).not.toBe('')
   })
+
+  test('the side drawer isolates the drop-shadow filter onto a static sibling backdrop, never an ancestor of the live workspace', async () => {
+    const { frame, workspace } = await open('side')
+    const region = frame.querySelector('[data-workbench-placement="side"]')!
+    expect(region.className).not.toContain('filter-terminal-lift')
+    const backdrop = region.querySelector(
+      '[aria-hidden="true"][class*="filter-terminal-lift"]',
+    )
+    expect(backdrop).not.toBeNull()
+    expect(backdrop!.contains(workspace)).toBe(false)
+    let ancestor: HTMLElement | null = workspace
+    while (ancestor) {
+      expect(ancestor.className).not.toContain('filter-terminal-lift')
+      ancestor = ancestor.parentElement
+    }
+  })
 })
