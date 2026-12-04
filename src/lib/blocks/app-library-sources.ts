@@ -75,6 +75,13 @@ import phaserExecution from './phaser/execution.ts?raw'
 import phaserGame from './phaser/game.ts?raw'
 import phaserIndex from './phaser/index.ts?raw'
 import phaserRenderer from './phaser/renderer.ts?raw'
+import proceduralGeometryOps from './procedural/geometry-ops.ts?raw'
+import proceduralIndex from './procedural/index.ts?raw'
+import proceduralOperators from './procedural/operators.ts?raw'
+import proceduralTypes from './procedural/types.ts?raw'
+import proceduralWebglRenderer from './procedural/webgl-renderer.ts?raw'
+import proceduralWorkspaceUi from './procedural/workspace-ui.tsx?raw'
+import proceduralWorld from './procedural/world.ts?raw'
 import rapierIndex from './rapier/index.ts?raw'
 import sceneryBinding from './scenery/binding.ts?raw'
 import sceneryCompare from './scenery/components/compare.ts?raw'
@@ -173,6 +180,15 @@ export const librarySources: Record<string, Record<string, string>> = {
     'game.ts': phaserGame,
     'index.ts': phaserIndex,
     'renderer.ts': phaserRenderer,
+  },
+  '@theorem/procedural': {
+    'geometry-ops.ts': proceduralGeometryOps,
+    'index.ts': proceduralIndex,
+    'operators.ts': proceduralOperators,
+    'types.ts': proceduralTypes,
+    'webgl-renderer.ts': proceduralWebglRenderer,
+    'workspace-ui.tsx': proceduralWorkspaceUi,
+    'world.ts': proceduralWorld,
   },
   '@theorem/rapier': {
     'index.ts': rapierIndex,

@@ -46,7 +46,7 @@ export const APP_OPERATIONS = [
     // One operation for both, since a send admits sixteen and Kit, the face,
     // the workbench and the present one take the rest (client-surface.ts).
     description:
-      "Builds and checks an App in the browser (`html`, `artifact`, or `documentId`). Returns build/type/runtime diagnostics, text, and `outline`. `design: true` checks light/dark layout; `picture: true` adds an image. Pass `library` to read declarations: window.theorem, @theorem/scenery, @theorem/sdk, @theorem/luma, @theorem/cables, @theorem/ui, @theorem/runtime, @theorem/annotate, @theorem/rapier, @theorem/three, @theorem/phaser, @theorem/spatial.",
+      "Builds and checks an App in the browser (`html`, `artifact`, or `documentId`). Returns build/type/runtime diagnostics, text, and `outline`. `design: true` checks light/dark layout; `picture: true` adds an image. Pass `library` to read declarations: window.theorem, @theorem/procedural, @theorem/scenery, @theorem/sdk, @theorem/luma, @theorem/cables, @theorem/ui, @theorem/runtime, @theorem/annotate, @theorem/rapier, @theorem/three, @theorem/phaser, @theorem/spatial.",
     effect: 'read',
     inputSchema: {
       type: 'object',
@@ -92,7 +92,7 @@ export const APP_OPERATIONS = [
           minLength: 1,
           maxLength: 100,
           description:
-            'Read declarations instead of checking: window.theorem, @theorem/scenery, @theorem/sdk, @theorem/luma, @theorem/cables, @theorem/ui, @theorem/runtime, @theorem/annotate, @theorem/rapier, @theorem/three, @theorem/phaser, or @theorem/spatial.',
+            'Read declarations instead of checking: window.theorem, @theorem/procedural, @theorem/scenery, @theorem/sdk, @theorem/luma, @theorem/cables, @theorem/ui, @theorem/runtime, @theorem/annotate, @theorem/rapier, @theorem/three, @theorem/phaser, or @theorem/spatial.',
         },
         file: {
           type: 'string',

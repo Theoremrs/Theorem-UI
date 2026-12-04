@@ -153,11 +153,13 @@ export function libraryDeclarations(): Record<string, Record<string, string>> {
     }
     const luma = write('@theorem/luma', libraryFiles('@theorem/luma', 'luma', closurePaths))
     const cables = write('@theorem/cables', libraryFiles('@theorem/cables', 'cables', closurePaths))
+    const procedural = write('@theorem/procedural', libraryFiles('@theorem/procedural', 'procedural', { ...written }))
     return {
       '@theorem/annotate': annotate,
       '@theorem/cables': cables,
       '@theorem/luma': luma,
       '@theorem/phaser': phaser,
+      '@theorem/procedural': procedural,
       '@theorem/rapier': rapier,
       '@theorem/runtime': runtime,
       '@theorem/scenery': scenery,

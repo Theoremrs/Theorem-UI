@@ -27,6 +27,7 @@
       "@theorem/luma": ["./src/lib/blocks/luma/index.ts"],
       "@theorem/luma-v10-closure": ["./packages/luma-v10/dist/luma-v10.mjs"],
       "@theorem/phaser": ["./src/lib/blocks/phaser/index.ts"],
+      "@theorem/procedural": ["./src/lib/blocks/procedural/index.ts"],
       "@theorem/rapier": ["./src/lib/blocks/rapier/index.ts"],
       "@theorem/runtime": ["./src/lib/blocks/artifact-runtime/index.ts"],
       "@theorem/scenery": ["./src/lib/blocks/scenery/index.ts"],

@@ -113,6 +113,12 @@ const cablesRuntime: AppLibrary = {
   types: [],
 }
 
+/** Optional TouchDesigner-style live procedural graph, WebGL2 depth-occluded renderer & stage UI. */
+const procedural: AppLibrary = {
+  dependencies: {},
+  types: ['react'],
+}
+
 /**
  * Exact default pins for direct third-party imports required to never resolve
  * to an unbounded `latest` tag (TR-25 / D-01).
@@ -127,6 +133,7 @@ export const APP_LIBRARIES: Record<string, AppLibrary> = {
   '@theorem/cables': cablesRuntime,
   '@theorem/luma': lumaCompute,
   '@theorem/phaser': phaserAdapter,
+  '@theorem/procedural': procedural,
   '@theorem/rapier': rapier,
   '@theorem/runtime': runtime,
   '@theorem/scenery': scenery,

@@ -1667,6 +1667,42 @@ const cablesLib: CapabilityRecord = {
   ],
 }
 
+const proceduralLib: CapabilityRecord = {
+  id: 'library:@theorem/procedural',
+  kind: 'library',
+  version: '1',
+  title: 'Theorem live procedural operator graph and 3D line/point renderer',
+  summary:
+    'Domain-independent TouchDesigner-inspired procedural construction runtime (`ProceduralWorld`, `ProceduralStageView`, `ProceduralWebGLRenderer`) with causal operator networks (TIMING, SIGNAL/cables.gl, GEOMETRY, CAMERA, RENDER, COMP), hardware WebGL2 depth-occluded rendering, dual-fence live authored operators, reusable component extraction, and durable package export/import.',
+  affordances: [
+    'procedural scene graph',
+    'operator network',
+    'depth-occluded line rendering',
+    '3D point field',
+    'waypoint camera rig',
+    'scene-to-image composite',
+    'authored custom operator',
+    'reusable subpatch component',
+    'deterministic time seek',
+  ],
+  related: [
+    'library:@theorem/sdk',
+    'library:@theorem/cables',
+    'library:@theorem/luma',
+    'library:@theorem/scenery',
+    'format:html-app',
+  ],
+  import: '@theorem/procedural',
+  formats: ['format:html-app'],
+  sections: [
+    {
+      id: 'use',
+      title: 'Using @theorem/procedural',
+      body: 'Import `ProceduralWorld` and `ProceduralStageView` from `@theorem/procedural` to build causally graph-driven 3D scenes, architectural sequences, or point fields. Author missing operators via `world.prepareExtension` / `world.activateExtension` (`compileAuthoredOperator`), extract reusable components with `world.extractReusableComponent`, and persist/reopen full packages via `world.exportPackage` / `ProceduralWorld.fromPackage`.',
+    },
+  ],
+}
+
 /** Every record this interface publishes. */
 export const INTERFACE_RECORDS: ReadonlyArray<CapabilityRecord> = [
   observable,
@@ -1680,6 +1716,7 @@ export const INTERFACE_RECORDS: ReadonlyArray<CapabilityRecord> = [
   annotate,
   sceneryLib,
   sdk,
+  proceduralLib,
   lumaLib,
   cablesLib,
   rapierLib,

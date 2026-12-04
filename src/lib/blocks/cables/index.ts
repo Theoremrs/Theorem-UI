@@ -192,6 +192,36 @@ export class CablesPatchHost {
     return spec
   }
 
+  /**
+   * Synchronous custom-op registration for deterministic procedural graph
+   * evaluation cycles where awaiting Web Crypto is unnecessary.
+   */
+  registerCustomOpSync(given: {
+    opName: string
+    source: string
+    opId?: string
+    license?: string
+  }): CablesCustomOpSpec {
+    if (this.disposed) throw refuse('disposed', 'CablesPatchHost is disposed.')
+    let hash = 2166136261
+    for (let i = 0; i < given.source.length; i++) {
+      hash ^= given.source.charCodeAt(i)
+      hash = Math.imul(hash, 16777619)
+    }
+    const hex = (hash >>> 0).toString(16).padStart(8, '0')
+    const opId = given.opId ?? `theorem-op-sync-${hex}`
+    const spec: CablesCustomOpSpec = {
+      opId,
+      opName: given.opName,
+      source: given.source,
+      sourceSha256: `fnv1a32:${hex}`,
+      license: given.license ?? 'MIT',
+    }
+    compileAndRegisterOp(spec)
+    this.customOps.set(opId, spec)
+    return spec
+  }
+
   /** Adds a registered op to the real `CABLES.Patch` and returns its live `Op` instance. */
   addOp(opId: string, instanceId?: string): Op {
     if (this.disposed) throw refuse('disposed', 'CablesPatchHost is disposed.')

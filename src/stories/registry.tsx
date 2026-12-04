@@ -153,6 +153,7 @@ import { SceneryHopfieldStory } from './scenery-hopfield-story'
 import { SceneryGradientDescentStory } from './scenery-gradient-descent-story'
 import { SceneryWorkbenchStory } from './scenery-workbench-story'
 import { LiveComputationWorkbenchStory } from './live-computation-workbench-story'
+import { LiveAppHostStory } from './live-app-host-story'
 import type { ArtifactStory } from './fixtures/artifacts'
 import {
   ResponseDetailsStory,
@@ -1819,6 +1820,7 @@ export const REGISTRY: Readonly<Record<string, ComponentType>> = {
   'scenery-gradient-descent': SceneryGradientDescentStory,
   'scenery-workbench': SceneryWorkbenchStory,
   'live-computation-workbench': LiveComputationWorkbenchStory,
+  'live-app-host': LiveAppHostStory,
   'activity-approval-high': threadStory(
     'approval',
     activityMessages('approval', 'high'),
