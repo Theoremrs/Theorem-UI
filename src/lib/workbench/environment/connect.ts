@@ -7,6 +7,7 @@ import { workspaceIdOf } from '@/components/ide/follow'
 import { bootstrap } from '@/lib/theorem/client'
 import { terminalHost } from '../terminal/host'
 import type { TerminalHost } from '../terminal/host'
+import { createTerminalStream } from '../terminal/stream'
 import { createEnvironment } from './environment'
 import type { Environment } from './environment'
 
@@ -45,11 +46,16 @@ export function connectTerminalHost(environment: Environment<TheoremClient>): {
   const { workspaceId } = environment
   const live = new WorkspaceLive({ client: environment.client, workspaceId })
   void live.start()
+  const stream =
+    typeof WebSocket === 'function'
+      ? createTerminalStream({ workspaceId })
+      : undefined
   return {
     host: terminalHost({
       client: environment.client,
       live,
       workspaceId,
+      stream,
       csrfToken: async () => (await bootstrap()).csrfToken,
       offers: async (operation) => {
         await environment.settled()
@@ -60,6 +66,9 @@ export function connectTerminalHost(environment: Environment<TheoremClient>): {
         return environment.backend(name)
       },
     }),
-    stop: () => live.close(),
+    stop: () => {
+      stream?.close()
+      live.close()
+    },
   }
 }

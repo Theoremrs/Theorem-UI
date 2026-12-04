@@ -24,6 +24,10 @@ import type { Placement } from './placement'
 import { dockPresentation } from './placement'
 import { dockMaxWidth, dockMinWidth } from './dock-geometry'
 import { WORKBENCH_LABEL } from './label'
+import {
+  DRAWER_TRUNCATED_CIRCLE_CUT_PX,
+  useTruncatedCircleClip,
+} from '@/components/activity/truncated-circle'
 
 /** The shortest and tallest it gets under the sheet, as shares of the window. */
 const MIN_SHARE = 0.2
@@ -289,11 +293,17 @@ function useColumnEdges(
     const element = region.current
     const column = box?.querySelector<HTMLElement>('[data-workbench-anchor]')
     if (!active || !box || !element || !column) return
+    const sheet = box.querySelector<HTMLElement>(
+      '[data-appearance-part="sheet-frame"]',
+    )
     let frameId = 0
     const measure = () => {
       frameId = 0
       const outer = box.getBoundingClientRect()
       const inner = column.getBoundingClientRect()
+      // Span the full sheet height (including over a compact chat header) while
+      // still respecting the conversation column's horizontal edge beside the sidebar.
+      const vertical = (sheet ?? column).getBoundingClientRect()
       const gap =
         parseFloat(getComputedStyle(box).getPropertyValue('--panel-float')) || 8
       // The side panel's card keeps its gutter on the column's side already;
@@ -306,10 +316,10 @@ function useColumnEdges(
       const edges = {
         '--wb-left': inner.left - outer.left + (panelBeside ? 0 : gap),
         '--wb-right': outer.right - inner.right + gap,
-        '--wb-top': inner.top - outer.top + gap,
-        '--wb-bottom': outer.bottom - inner.bottom + gap,
+        '--wb-top': vertical.top - outer.top + gap,
+        '--wb-bottom': outer.bottom - vertical.bottom + gap,
         '--wb-room-x': inner.width - (panelBeside ? 1 : 2) * gap,
-        '--wb-room-y': inner.height - 2 * gap,
+        '--wb-room-y': vertical.height - 2 * gap,
       }
       for (const [name, value] of Object.entries(edges))
         element.style.setProperty(name, `${Math.max(0, value)}px`)
@@ -322,6 +332,7 @@ function useColumnEdges(
             if (!frameId) frameId = requestAnimationFrame(measure)
           })
     observer?.observe(column)
+    if (sheet) observer?.observe(sheet)
     observer?.observe(box)
     window.addEventListener('resize', measure)
     return () => {
@@ -461,6 +472,8 @@ export function WorkbenchDock({
   // The immersive workspace has no sheet of its own: its panes meet the rail and the window's
   // edges across the same seam they meet each other across.
   const immersive = drawn === 'full'
+  const { ref: clippedSurface, clipPath: drawerClipPath } =
+    useTruncatedCircleClip(sideDrawer, DRAWER_TRUNCATED_CIRCLE_CUT_PX)
 
   useCloseOnOutsideDoubleClick(drawer, closeWorkbench)
   useColumnEdges(sideDrawer, frame, region)
@@ -507,16 +520,17 @@ export function WorkbenchDock({
         data-terminal-drawer={drawer ? '' : undefined}
         hidden={dockPlacement === undefined}
         style={
-          drawer
+          bottom
             ? { background: ground }
             : immersive
               ? { background: seam }
               : undefined
         }
         className={cn(
-          'min-h-0 min-w-0 flex-col overflow-hidden',
+          'min-h-0 min-w-0 flex-col',
+          !sideDrawer && 'overflow-hidden',
           drawn && 'flex',
-          !immersive && 'rounded-xl',
+          !immersive && !sideDrawer && 'rounded-xl',
           !drawer && 'relative',
           !drawer && !immersive && 'bg-sheet shadow-sheet',
           immersive && 'flex-1',
@@ -525,29 +539,46 @@ export function WorkbenchDock({
           drawer && 'absolute',
           bottom &&
             'inset-x-(--sheet-inset) bottom-[calc(var(--workbench-occluded,0px)+max(var(--sheet-inset),env(safe-area-inset-bottom)))] h-(--dock-height) max-h-[calc(100%-var(--workbench-occluded,0px)-var(--workbench-composer-clearance,10rem)-env(safe-area-inset-bottom))] pt-3',
-          // On the right: the column's height, its grip on the left.
+          // On the right: full sheet height, softened truncated-circle silhouette & tight lifted shadow.
           sideDrawer &&
-            'top-(--wb-top) right-(--wb-right) bottom-(--wb-bottom) w-[min(var(--dock-width),var(--wb-room-x))] ps-3',
+            'top-(--wb-top) right-(--wb-right) bottom-(--wb-bottom) w-[min(var(--dock-width),var(--wb-room-x))] [filter:var(--filter-terminal-lift)]',
           // A drawer slides in over everything on the sheet.
           drawer &&
             'z-30 transition-[translate] duration-(--duration-glide) ease-glide motion-reduce:transition-none',
           bottom &&
-            'shadow-[0_-8px_32px_rgb(0_0_0/0.28)] starting:translate-y-full',
-          sideDrawer &&
-            'shadow-[-8px_0_32px_rgb(0_0_0/0.28)] starting:translate-x-[calc(100%+var(--wb-right))]',
+            'shadow-(--shadow-terminal-lift) starting:translate-y-full',
+          sideDrawer && 'starting:translate-x-[calc(100%+var(--wb-right))]',
         )}
       >
-        {drawer && (
-          <EdgeHandle
-            key={drawn}
-            axis={drawn === 'side' ? 'x' : 'y'}
-            target={frame}
-            grip
-            controls={regionId}
-            onClose={closeWorkbench}
-          />
-        )}
-        <div ref={parked} className="min-h-0 flex-1" />
+        <div
+          ref={clippedSurface}
+          data-truncated-circle={sideDrawer ? '' : undefined}
+          style={
+            sideDrawer
+              ? {
+                  background: ground,
+                  ...(drawerClipPath ? { clipPath: drawerClipPath } : {}),
+                }
+              : undefined
+          }
+          className={cn(
+            'relative flex min-h-0 flex-1 flex-col',
+            sideDrawer && 'overflow-hidden ps-3',
+            sideDrawer && !drawerClipPath && 'rounded-xl',
+          )}
+        >
+          {drawer && (
+            <EdgeHandle
+              key={drawn}
+              axis={drawn === 'side' ? 'x' : 'y'}
+              target={frame}
+              grip
+              controls={regionId}
+              onClose={closeWorkbench}
+            />
+          )}
+          <div ref={parked} className="min-h-0 flex-1" />
+        </div>
       </div>
       {surface &&
         createPortal(

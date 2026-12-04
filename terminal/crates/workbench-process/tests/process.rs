@@ -1175,7 +1175,18 @@ fn a_host_restart_reattaches_the_same_herdr_session_without_relaunching() {
     assert_eq!(attach.resource, terminal());
     assert!(r.typed("while awaiting the host").is_empty());
     r.accept_attach(&attach, opened(2, 1, 80, 24, "reattached"));
-    assert!(r.screen().contains("epoch 2"));
+    let status = r
+        .valid_tree()
+        .nodes
+        .into_iter()
+        .find(|n| n.id.as_str() == "status")
+        .expect("status node");
+    assert!(status.name.contains("epoch 2"), "{}", status.name);
+    assert!(
+        !r.screen().contains("epoch 2"),
+        "normal running header stays quiet without epoch noise: {}",
+        r.screen()
+    );
 }
 
 #[test]
@@ -2711,12 +2722,18 @@ fn a_host_that_lists_the_bound_session_as_lost_or_exited_ends_the_pane_s_running
         (TerminalSessionState::Exited, "exited"),
     ] {
         let mut r = bound();
-        assert!(r.screen().contains("Herdr | epoch 1"), "{}", r.screen());
+        assert!(
+            r.screen().contains("Terminal")
+                && !r.screen().contains("lost")
+                && !r.screen().contains("exited"),
+            "{}",
+            r.screen()
+        );
         let mut row = session("s1", TerminalBackend::Herdr);
         row.state = state;
         r.send(listing("w", vec![row]));
         let s = r.screen();
-        assert!(!s.contains("Herdr | epoch 1") && s.contains(word), "{s}");
+        assert!(s.contains(word), "{s}");
         assert!(
             r.typed("z").is_empty(),
             "input went to a program the host calls {word}"
@@ -3585,7 +3602,14 @@ fn a_lost_connection_says_it_is_the_connection_and_running_in_the_same_epoch_rec
     r.host(link(1, ConnectivityState::Running, None));
     let s = one_line(&r.screen());
     assert!(!s.contains("Connection to the terminal lost"), "{s}");
-    assert!(s.contains("Herdr | epoch 1"), "{s}");
+    assert!(s.contains("Terminal"), "{s}");
+    let status = r
+        .valid_tree()
+        .nodes
+        .into_iter()
+        .find(|n| n.id.as_str() == "status")
+        .expect("status node");
+    assert!(status.name.contains("Herdr | epoch 1"), "{}", status.name);
     assert!(notice_text(&r).is_empty() || !notice_text(&r).contains("lost"));
 }
 
@@ -4806,4 +4830,169 @@ fn choosing_a_session_another_pane_shows_focuses_that_pane_instead_of_a_second_v
     );
     assert_eq!(shells(&r.m), vec![first.clone()]);
     assert_eq!(r.m.focus().panel, Some(first));
+}
+
+#[test]
+fn auto_start_launches_default_herdr_shell_without_chooser_wall_and_draws_clean_header() {
+    let mut r = rig();
+    // Replace the default chooser pane with one opened through `shell.open` (autoStart: true).
+    let fx = update(
+        &mut r.m,
+        Msg::Action {
+            id: ActionId::new("shell.new"),
+            actor: Actor::Human,
+        },
+    );
+    assert!(fx.is_empty(), "waits for profile inventory before opening");
+    let auto_id = r
+        .m
+        .panel_ids()
+        .filter(|(_, k)| k.as_str() == "shell")
+        .map(|(id, _)| id.clone())
+        .find(|id| *id != r.id)
+        .expect("auto-start terminal pane");
+    r.id = auto_id;
+
+    // Host delivers profiles (coding CLI first, then Herdr shell, then Native shell).
+    let fx = update(
+        &mut r.m,
+        Msg::Host(HostMessage::TerminalSessions {
+            workspace: "w".into(),
+            profiles: vec![
+                profile("claude", TerminalBackend::Herdr, true),
+                profile("herdr-shell", TerminalBackend::Herdr, true),
+                profile("native-shell", TerminalBackend::Native, true),
+            ],
+            sessions: vec![],
+            adoption: None,
+        }),
+    );
+    let open = fx
+        .iter()
+        .find(|e| matches!(e.body, EffectBody::TerminalOpen(_)))
+        .expect("auto-start emits TerminalOpen immediately");
+    match &open.body {
+        EffectBody::TerminalOpen(req) => {
+            assert!(
+                req.name.as_deref().is_some_and(|n| n.contains("herdr-shell")),
+                "skips coding CLI and picks Herdr shell: {:?}",
+                req.name
+            );
+            assert_eq!(req.backend, TerminalBackend::Herdr);
+        }
+        other => panic!("unexpected effect: {other:?}"),
+    }
+
+    let fx = r.accept_attach(open, opened(1, 1, 80, 24, "created"));
+    r.settle_resize(fx);
+
+    let rows = r.grid();
+    assert!(
+        rows[0].trim_start().starts_with("Terminal"),
+        "normal running header stays quiet (no UUID, no Herdr | epoch 1): {:?}",
+        rows[0]
+    );
+    assert!(!rows[0].contains("Herdr"), "{:?}", rows[0]);
+    assert!(!rows[0].contains("epoch"), "{:?}", rows[0]);
+    let screen = r.screen();
+    assert!(!screen.contains("epoch 1"), "{screen}");
+    assert!(!screen.contains("Start a shell"), "{screen}");
+
+    // Deliberately invoking `shell.profiles` returns to the chooser.
+    let _ = update(
+        &mut r.m,
+        Msg::Action {
+            id: ActionId::new("shell.profiles"),
+            actor: Actor::Human,
+        },
+    );
+    assert!(
+        r.screen().contains("Start a shell") || r.screen().contains("herdr-shell"),
+        "chooser stays available on deliberate request: {}",
+        r.screen()
+    );
+}
+
+#[test]
+fn auto_start_falls_back_to_native_shell_or_shows_concise_error() {
+    let mut r = rig();
+    let _ = update(
+        &mut r.m,
+        Msg::Action {
+            id: ActionId::new("shell.new"),
+            actor: Actor::Human,
+        },
+    );
+    let auto_id = r
+        .m
+        .panel_ids()
+        .filter(|(_, k)| k.as_str() == "shell")
+        .map(|(id, _)| id.clone())
+        .find(|id| *id != r.id)
+        .expect("auto-start terminal pane");
+    r.id = auto_id;
+
+    let fx = update(
+        &mut r.m,
+        Msg::Host(HostMessage::TerminalSessions {
+            workspace: "w".into(),
+            profiles: vec![
+                profile("herdr-shell", TerminalBackend::Herdr, false),
+                profile("native-shell", TerminalBackend::Native, true),
+            ],
+            sessions: vec![],
+            adoption: None,
+        }),
+    );
+    let open = fx
+        .iter()
+        .find(|e| matches!(e.body, EffectBody::TerminalOpen(_)))
+        .expect("falls back to available native shell");
+    match &open.body {
+        EffectBody::TerminalOpen(req) => {
+            assert!(
+                req.name.as_deref().is_some_and(|n| n.contains("native-shell")),
+                "{:?}",
+                req.name
+            );
+            assert_eq!(req.backend, TerminalBackend::Native);
+        }
+        other => panic!("unexpected effect: {other:?}"),
+    }
+
+    // When no shell profile is available at all, shows concise actionable error (no chooser essay).
+    let mut r2 = rig();
+    let _ = update(
+        &mut r2.m,
+        Msg::Action {
+            id: ActionId::new("shell.new"),
+            actor: Actor::Human,
+        },
+    );
+    let auto_id2 = r2
+        .m
+        .panel_ids()
+        .filter(|(_, k)| k.as_str() == "shell")
+        .map(|(id, _)| id.clone())
+        .find(|id| *id != r2.id)
+        .expect("auto-start terminal pane");
+    r2.id = auto_id2;
+    let fx2 = update(
+        &mut r2.m,
+        Msg::Host(HostMessage::TerminalSessions {
+            workspace: "w".into(),
+            profiles: vec![profile("herdr-shell", TerminalBackend::Herdr, false)],
+            sessions: vec![],
+            adoption: None,
+        }),
+    );
+    assert!(
+        !fx2.iter().any(|e| matches!(e.body, EffectBody::TerminalOpen(_))),
+        "does not emit open when unavailable"
+    );
+    assert!(
+        r2.screen().contains("herdr is not running") || r2.screen().contains("No terminal profile"),
+        "concise actionable reason shown: {}",
+        r2.screen()
+    );
 }

@@ -45,6 +45,8 @@ import {
 import type { CSSProperties } from 'react'
 
 import { ActivityView } from '@/components/activity/activity-view'
+import { useActivityView } from '@/lib/workbench/activity/arrangement'
+import { WorkspaceOriginHeader } from '@/components/workbench/originating-work-bar'
 import { useAgentIdentityControl } from '@/components/agent/agent-profile-dialog'
 import { ModePage } from '@/components/pages/mode-page'
 import { IdePageShown, OnIdePage } from '@/components/ide/ide-page'
@@ -86,7 +88,7 @@ function ChatHeader({ onOpenSidebar }: { onOpenSidebar: () => void }) {
       <h1 className="min-w-0 truncate px-2 text-sm text-ink-muted">
         {mode === 'chat' ? title || 'New chat' : modeLabel(mode)}
       </h1>
-      <div className="ms-auto">
+      <div className="appearance-compact-theme ms-auto">
         <ThemeToggle />
       </div>
     </header>
@@ -399,9 +401,13 @@ function DesktopShell(route: DockRoute) {
   } = useWorkbenchPlacement()
   useWorkbenchShortcut(toggleWorkbench)
   const full = requestedPlacement === 'full'
+  const activityOpen = useActivityView((s) => s.open)
   // Only the docked right placement takes space in the frame's row.
   const dockedSide = useShell(
-    (s) => placement === 'side' && s.workbenchAttachment === 'docked',
+    (s) =>
+      placement === 'side' &&
+      !activityOpen &&
+      s.workbenchAttachment === 'docked',
   )
   // The row the workbench writes its sizes to (workbench-dock.tsx), kept as
   // the element so the workbench has it in its first layout effects.
@@ -546,28 +552,33 @@ function DesktopShell(route: DockRoute) {
         </div>
         {workbenchMounted && (
           <WorkbenchDock
-            placement={requestedPlacement}
+            placement={activityOpen && !full ? undefined : requestedPlacement}
             frame={frame}
             activityHost={activitySlot?.host}
             activityShown={activitySlot?.shown}
           >
             {({ shown, companion, immersive }) => (
-              <Suspense
-                fallback={
-                  <p role="status" className="p-3 text-sm">
-                    Opening workspace…
-                  </p>
-                }
-              >
-                <Workbench
-                  key={route.projectId}
-                  projectId={route.projectId}
-                  shown={shown}
-                  companion={companion}
-                  immersive={immersive}
-                  focusOnMount={!activitySlot}
-                />
-              </Suspense>
+              <div className="flex h-full min-h-0 flex-col">
+                {!activitySlot && <WorkspaceOriginHeader />}
+                <div className="min-h-0 flex-1">
+                  <Suspense
+                    fallback={
+                      <p role="status" className="p-3 text-sm">
+                        Opening workspace…
+                      </p>
+                    }
+                  >
+                    <Workbench
+                      key={route.projectId}
+                      projectId={route.projectId}
+                      shown={shown}
+                      companion={companion}
+                      immersive={immersive}
+                      focusOnMount={!activitySlot}
+                    />
+                  </Suspense>
+                </div>
+              </div>
             )}
           </WorkbenchDock>
         )}

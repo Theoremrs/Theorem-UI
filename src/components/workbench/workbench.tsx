@@ -71,6 +71,7 @@ import { isMac, isPasteChord } from './paste-chord'
 import { WorkbenchCabinet } from '@/components/cabinet/workbench-cabinet'
 import { WorkbenchFace } from './workbench-face'
 import { WorkbenchAppearance } from './workbench-appearance'
+import { WorkbenchLauncher } from './workbench-launcher'
 import type { TerminalPalette } from '@/lib/workbench/terminal-appearance'
 import { IconLayer } from './icon-layer'
 import { WorkspacePresence } from './workbench-presence'
@@ -101,6 +102,8 @@ export interface SurfaceHost {
     conversation: string,
     reopen?: string,
   ) => boolean
+  /** Run a human-initiated built-in action on the mounted core (same path as the semantic overlay). */
+  act: (action: string, panel?: string) => string
   /** The person's key overrides (the core's `Overrides`, JSON): what the key table is rebuilt from. */
   setKeys: (overridesJson: string) => void
 }
@@ -291,6 +294,14 @@ export function WorkbenchSurface({
           revealSideChat: (project, conversation, reopen) =>
             !disposed &&
             mounted.reveal_side_chat(project, conversation, reopen),
+          act: (action, panel) =>
+            disposed
+              ? JSON.stringify({
+                  outcome: 'refused',
+                  code: 'unavailable',
+                  reason: 'Workbench is disposed.',
+                })
+              : mounted.act(action, panel),
           setKeys: (json) => {
             if (!disposed) mounted.set_keys(json)
           },
@@ -399,7 +410,7 @@ export function WorkbenchSurface({
             handle.current?.pointer(pointerJson('move', event))
           }
           onContextMenu={(event) => event.preventDefault()}
-          className="relative min-h-0 flex-1 cursor-default touch-none overflow-hidden bg-term whitespace-pre text-term-ink outline-none"
+          className="relative min-h-0 flex-1 cursor-default touch-none overflow-hidden [contain:layout_style_paint] bg-term whitespace-pre text-term-ink outline-none"
         />
         {/* The host-input service (ARCHITECTURE section 8): the one real text control. It takes
             IME composition, typed text and paste, and forwards what was committed. It sits
@@ -469,7 +480,18 @@ export function WorkbenchSurface({
         <IconLayer store={icons} handle={mountedHandle} />
         {/* The seams, under the icons' layer in order but never over a cell the core drew. */}
         {mountedHandle ? (
-          <WorkbenchSeams host={mountedHandle} palette={workspacePalette} />
+          <WorkbenchSeams
+            host={mountedHandle}
+            palette={workspacePalette}
+            active={shown}
+          />
+        ) : null}
+        {mountedHandle && shown ? (
+          <WorkbenchLauncher
+            host={mountedHandle}
+            immersive={immersive}
+            focusInput={() => input.current?.focus({ preventScroll: true })}
+          />
         ) : null}
         {mountedHandle && project ? (
           <WorkbenchCabinet
@@ -477,19 +499,23 @@ export function WorkbenchSurface({
             overlay={root}
             projectId={project.id}
             projectTitle={project.title}
+            active={shown}
           />
         ) : null}
-        {mountedHandle ? <WorkbenchFace host={mountedHandle} /> : null}
+        {mountedHandle ? (
+          <WorkbenchFace host={mountedHandle} active={shown} />
+        ) : null}
         {/* The look the layout records for the workspace and each pane, and its editor. */}
         {mountedHandle ? (
           <WorkbenchAppearance
             host={mountedHandle}
             root={root}
+            active={shown}
             onWorkspacePalette={setWorkspacePalette}
           />
         ) : null}
         {/* Theo loose in the immersive workspace; the layer reads the core's frame and renders nothing elsewhere. */}
-        {mountedHandle && immersive ? (
+        {mountedHandle && immersive && shown ? (
           <WorkspacePresence host={mountedHandle} />
         ) : null}
         {children?.(feed, {
@@ -702,6 +728,7 @@ export function Workbench({
               ...(chat.threadId ? { threadId: chat.threadId } : {}),
               ...(chat.detached ? { detached: true } : {}),
             })),
+          act: (action, panel) => surface.act(action, panel),
         })
         const refresh = () => void watch.refresh()
         window.addEventListener('focus', refresh)

@@ -643,6 +643,9 @@ struct Core {
     /// Theo, the main region's principal panel, has been asked for (or a saved
     /// layout replaced the default).
     theo_opened: bool,
+    /// The companion drawer's initial usable terminal has been opened (or a saved
+    /// layout / explicit reveal replaced the first-entry default).
+    shell_opened: bool,
     /// The newest conversation snapshot the model was given, for the panels the
     /// core has not bound to a conversation yet.
     conversations: Directory,
@@ -761,6 +764,7 @@ impl Core {
             changes_opened: false,
             threads_opened: false,
             theo_opened: false,
+            shell_opened: false,
             conversations,
             cabinet,
             typed_at: 0.0,
@@ -801,6 +805,7 @@ impl Core {
         self.changes_opened = true;
         self.threads_opened = true;
         self.theo_opened = true;
+        self.shell_opened = true;
         self.model.restore(value).map(|_| ())
     }
 
@@ -933,53 +938,60 @@ impl Core {
     fn step(&mut self, area: Rect, cell: CellMetrics, theme: Theme) -> Step {
         let mut effects = self.resize(area, cell);
         let has = |core: &Self, name: &str| core.model.capabilities().has(&Capability::new(name));
-        // The default arrangement: Threads alone in the first group; Changes with Files beside
-        // it in the last, Changes showing. Each opens as soon as the host grants what it needs
-        // (the focus action is the core's own and is refused until then). All are asked for in
-        // one step when the host serves them together, so Changes is the first tab whichever
-        // answer reached the page first.
-        let threads = !self.threads_opened && has(self, "threads");
-        let changes = !self.changes_opened && has(self, "scm");
-        let files = !self.files_opened && has(self, "files");
-        let opening_defaults = !self.theo_opened || threads || changes || files;
-        let selected = opening_defaults.then(|| self.model.focus().panel).flatten();
-        if !self.theo_opened {
-            self.theo_opened = true;
-            effects.extend(self.focus("theo.focus"));
-            // A fresh workbench (a restored layout sets `theo_opened`) whose last group has
-            // nothing to show rests the picker there without taking keys, so it is never a dead
-            // end: the composer keeps the focus.
-            if !(changes || files) {
-                self.model.rest_picker();
+        if self.model.is_companion() {
+            // Opening the drawer for the first time starts one usable terminal using the
+            // configured default profile — no Threads column, no resting "Add tool" page,
+            // and no duplicate processes on reopen. An explicit reveal (e.g. expanding an
+            // inline agent terminal) takes precedence and stays focused.
+            let selected = self.model.focus().panel;
+            if selected.is_some() || self.model.has_panel_kind("shell") {
+                self.shell_opened = true;
             }
-        }
-        if threads {
-            self.threads_opened = true;
-            effects.extend(self.focus("threads.focus"));
-        }
-        if changes {
-            self.changes_opened = true;
-            effects.extend(self.focus("changes.open"));
-        }
-        if files {
-            self.files_opened = true;
-            effects.extend(self.focus("files.focus"));
+            if !self.shell_opened && has(self, "environment") {
+                self.shell_opened = true;
+                effects.extend(self.focus("shell.open"));
+            }
+            if !self.theo_opened {
+                self.theo_opened = true;
+                effects.extend(self.focus("theo.focus"));
+                if let Some(panel) = selected {
+                    effects.extend(self.update(Msg::Dock(DockMsg::FocusPanel(panel))));
+                } else if self.model.has_panel_kind("shell") {
+                    effects.extend(self.focus("shell.open"));
+                }
+            }
+        } else {
+            // The default full-workspace arrangement: Threads in Left, Theo in Main,
+            // Changes and Files in Tools. Never leaves a resting "Add tool" explanation page.
+            let threads = !self.threads_opened && has(self, "threads");
+            let changes = !self.changes_opened && has(self, "scm");
+            let files = !self.files_opened && has(self, "files");
+            let opening_defaults = !self.theo_opened || threads || changes || files;
+            let selected = opening_defaults.then(|| self.model.focus().panel).flatten();
+            if !self.theo_opened {
+                self.theo_opened = true;
+                effects.extend(self.focus("theo.focus"));
+            }
+            if threads {
+                self.threads_opened = true;
+                effects.extend(self.focus("threads.focus"));
+            }
             if changes {
+                self.changes_opened = true;
                 effects.extend(self.focus("changes.open"));
             }
-        }
-        if threads || changes || files {
-            if changes || files {
-                // Real tools stand where the picker waited.
-                self.model.dismiss_resting_picker();
+            if files {
+                self.files_opened = true;
+                effects.extend(self.focus("files.focus"));
+                if changes {
+                    effects.extend(self.focus("changes.open"));
+                }
             }
-        }
-        // An explicit reveal can select a pane before the first draw. Opening
-        // default tabs or adding tools after host admission keeps that selection.
-        if let Some(panel) = selected {
-            effects.extend(self.update(Msg::Dock(DockMsg::FocusPanel(panel))));
-        } else if threads || changes || files {
-            effects.extend(self.focus("theo.focus"));
+            if let Some(panel) = selected {
+                effects.extend(self.update(Msg::Dock(DockMsg::FocusPanel(panel))));
+            } else if threads || changes || files {
+                effects.extend(self.focus("theo.focus"));
+            }
         }
         effects.extend(self.update(Msg::Tick));
         if theme != self.theme {
@@ -2190,16 +2202,13 @@ mod tests {
     }
 
     #[test]
-    fn the_picker_rests_in_the_last_group_when_neither_changes_nor_files_can_open() {
+    fn no_resting_picker_tab_is_left_when_neither_changes_nor_files_can_open() {
         let mut core = core();
         granted(&mut core, &["threads", "conversation"]);
         core.step(AREA, CELL, Theme::plain());
         assert_eq!(groups(&core)[0].1, vec!["threads"]);
-        assert_eq!(
-            tools_of(&core),
-            (vec!["picker".to_owned()], Some("picker".to_owned()))
-        );
-        assert!(core.model.picker().is_resting());
+        assert_eq!(tools_of(&core), (vec![], None));
+        assert!(!core.model.picker().is_open());
         assert_eq!(focused_kind(&core).as_deref(), Some("theo"));
     }
 
@@ -2357,7 +2366,8 @@ mod tests {
         core.step(WIDE, CELL, Theme::plain());
         let shown = shown_kinds(&core);
         assert!(!shown.contains(&"theo".to_owned()), "{shown:?}");
-        assert!(shown.contains(&"threads".to_owned()), "{shown:?}");
+        assert!(!shown.contains(&"threads".to_owned()), "{shown:?}");
+        assert!(shown.contains(&"files".to_owned()), "{shown:?}");
         assert_ne!(focused_kind(&core).as_deref(), Some("theo"));
         // Nor does the tree the agent reads list it, shown or not.
         let tree = semantics(&core.model);
@@ -4073,5 +4083,254 @@ mod tests {
             let wire: Value = serde_json::from_str(&effect_json(effect).unwrap()).unwrap();
             assert!(wire.get("actor").is_none(), "{wire}");
         }
+    }
+
+    #[test]
+    fn first_drawer_open_starts_one_usable_terminal_with_no_add_tool_or_threads_and_reopen_does_not_duplicate() {
+        let mut core = core();
+        granted(
+            &mut core,
+            &[
+                "conversation",
+                "threads",
+                "files",
+                "artifacts",
+                "environment",
+                "terminal.herdr",
+                "terminal.native",
+            ],
+        );
+        core.update(Msg::Companion(true));
+        core.step(WIDE, CELL, Theme::plain());
+
+        let shown = shown_kinds(&core);
+        assert!(
+            shown.iter().any(|k| k == "shell"),
+            "first companion drawer open starts a terminal: {shown:?}"
+        );
+        assert_eq!(
+            shown.iter().filter(|k| k.as_str() == "shell").count(),
+            1,
+            "starts exactly one terminal: {shown:?}"
+        );
+        assert!(
+            !shown.iter().any(|k| k == "picker"),
+            "no resting Add tool tab: {shown:?}"
+        );
+        assert!(
+            !shown.iter().any(|k| k == "threads"),
+            "Threads hidden in companion drawer: {shown:?}"
+        );
+        assert!(
+            !shown.iter().any(|k| k == "theo"),
+            "Theo hidden in companion drawer: {shown:?}"
+        );
+
+        // Close/leave companion and reopen: must NOT create a second terminal.
+        core.update(Msg::Companion(false));
+        core.step(WIDE, CELL, Theme::plain());
+        core.update(Msg::Companion(true));
+        core.step(WIDE, CELL, Theme::plain());
+        let shell_count = core
+            .model
+            .panel_ids()
+            .filter(|(_, k)| k.as_str() == "shell")
+            .count();
+        assert_eq!(shell_count, 1, "reopening drawer must not duplicate terminals");
+    }
+
+    #[test]
+    fn new_terminal_numbers_tabs_and_gallery_opens_without_starting_a_shell() {
+        let mut core = core();
+        granted(&mut core, &["artifacts", "environment", "terminal.herdr"]);
+        core.step(WIDE, CELL, Theme::plain());
+
+        // Opening Gallery does not create any shell process.
+        let (said, _) = core.person_act("cabinet.open", None);
+        assert_eq!(serde_json::to_value(&said).unwrap()["outcome"], "accepted");
+        core.step(WIDE, CELL, Theme::plain());
+        assert!(
+            shown_kinds(&core).iter().any(|k| k == "cabinet"),
+            "Gallery tab opened"
+        );
+        assert_eq!(
+            core.model
+                .panel_ids()
+                .filter(|(_, k)| k.as_str() == "shell")
+                .count(),
+            0,
+            "opening Gallery must never spawn a shell"
+        );
+        assert!(
+            drawn(&core).contains("Gallery"),
+            "consistent Gallery tab title: {}",
+            drawn(&core)
+        );
+
+        // Two independent terminals get distinguishable tab labels: Terminal, Terminal 2.
+        core.person_act("shell.new", None);
+        core.person_act("shell.new", None);
+        core.step(WIDE, CELL, Theme::plain());
+        let screen = drawn(&core);
+        assert!(screen.contains("Terminal 2"), "numbered second terminal tab: {screen}");
+    }
+
+    #[test]
+    fn routine_layout_notice_expires_on_tick() {
+        let mut core = core();
+        granted(&mut core, &["conversation", "files", "terminal.herdr"]);
+        core.step(WIDE, CELL, Theme::plain());
+        core.person_act("workbench.layout.default", None);
+        core.step(WIDE, CELL, Theme::plain());
+        assert!(
+            drawn(&core).contains("Layout:"),
+            "layout confirmation shows briefly: {}",
+            drawn(&core)
+        );
+        for _ in 0..250 {
+            core.update(Msg::Tick);
+        }
+        assert!(
+            !drawn(&core).contains("Layout:"),
+            "routine layout notice must auto-expire: {}",
+            drawn(&core)
+        );
+    }
+
+    #[test]
+    fn files_panel_opens_actual_file_without_changing_theos_active_conversation() {
+        let (mut core, open_effect) = opening_from_files("cache.ts", false);
+        assert!(
+            shown_kinds(&core).iter().any(|k| k == "document"),
+            "workspace file opens in document editor: {:?}",
+            shown_kinds(&core)
+        );
+        assert_eq!(
+            open_effect.resource,
+            theorem_workbench_core::ResourceRef::Document {
+                workspace: "w".into(),
+                resource_id: "cache.ts".into(),
+            },
+            "file open targets the exact workspace file, never a chat thread"
+        );
+        // Bind Theo to an active conversation thread, open a second file, and verify
+        // Theo's active conversation thread never changes.
+        let snapshot = serde_json::json!({
+            "conversationId": "thread-keep",
+            "loading": false,
+            "revision": 1,
+            "messages": [],
+            "run": {"state": "idle"},
+            "queued": []
+        });
+        core.update(
+            inbound(
+                &serde_json::json!({
+                    "channel": "host",
+                    "type": "conversationSnapshot",
+                    "resource": {"type": "conversation", "project": "p1", "thread": "thread-keep"},
+                    "revision": {"scheme": "seq", "value": 1},
+                    "conversationId": "thread-keep",
+                    "snapshot": snapshot.to_string()
+                })
+                .to_string(),
+            )
+            .unwrap(),
+        );
+        core.step(WIDE, CELL, Theme::plain());
+        let theo_id = core
+            .model
+            .panel_ids()
+            .find(|(_, k)| k.as_str() == "theo")
+            .map(|(id, _)| id.clone())
+            .unwrap();
+        let before_binding = core.model.panel(&theo_id).unwrap().binding();
+        core.person_act("files.focus", None);
+        core.step(WIDE, CELL, Theme::plain());
+        let after_binding = core.model.panel(&theo_id).unwrap().binding();
+        assert_eq!(
+            after_binding, before_binding,
+            "interacting with Files must never change the active chat thread"
+        );
+    }
+
+    #[test]
+    fn switching_off_gallery_to_terminal_and_ide_in_companion_drawer() {
+        let focused_kind = |c: &Core| {
+            let panel = c.model.focus().panel?;
+            c.model
+                .panel_ids()
+                .find(|(id, _)| **id == panel)
+                .map(|(_, k)| k.as_str().to_owned())
+        };
+        let mut core = core();
+        core.update(Msg::Companion(true));
+        granted(
+            &mut core,
+            &["artifacts", "environment", "files", "terminal.herdr"],
+        );
+        core.step(WIDE, CELL, Theme::plain());
+        assert_eq!(focused_kind(&core).as_deref(), Some("shell"));
+
+        // Turn on Gallery tab in companion drawer.
+        let (said, _) = core.person_act("cabinet.open", None);
+        assert_eq!(serde_json::to_value(&said).unwrap()["outcome"], "accepted");
+        core.step(WIDE, CELL, Theme::plain());
+        assert_eq!(focused_kind(&core).as_deref(), Some("cabinet"));
+        let _ = drawn(&core);
+        core.cabinet.frame_end();
+        let cab_json = core.cabinet.geometry_json(0).expect("cabinet published");
+        assert!(
+            !serde_json::from_str::<Value>(&cab_json).unwrap()["geometry"].is_null(),
+            "Gallery geometry published while active"
+        );
+        let cab_epoch = serde_json::from_str::<Value>(&cab_json).unwrap()["epoch"]
+            .as_u64()
+            .unwrap();
+
+        // Switching off Gallery to Terminal reveals the existing shell and clears cabinet geometry.
+        let (said, _) = core.person_act("shell.open", None);
+        assert_eq!(serde_json::to_value(&said).unwrap()["outcome"], "accepted");
+        core.step(WIDE, CELL, Theme::plain());
+        assert_eq!(focused_kind(&core).as_deref(), Some("shell"));
+        let _ = drawn(&core);
+        core.cabinet.frame_end();
+        let after_term = core
+            .cabinet
+            .geometry_json(cab_epoch)
+            .expect("cabinet cleared after switching to Terminal");
+        assert!(
+            serde_json::from_str::<Value>(&after_term).unwrap()["geometry"].is_null(),
+            "Gallery geometry must clear on switch to Terminal"
+        );
+
+        // Return to Gallery, then switch off Gallery to IDE (`files`).
+        core.person_act("cabinet.open", None);
+        core.step(WIDE, CELL, Theme::plain());
+        assert_eq!(focused_kind(&core).as_deref(), Some("cabinet"));
+
+        let (said, _) = core.person_act("ide.open", None);
+        assert_eq!(serde_json::to_value(&said).unwrap()["outcome"], "accepted");
+        core.step(WIDE, CELL, Theme::plain());
+        assert_eq!(focused_kind(&core).as_deref(), Some("files"));
+
+        // Return to Gallery, then start a second terminal and verify non-duplicated numbering.
+        core.person_act("cabinet.open", None);
+        core.step(WIDE, CELL, Theme::plain());
+        let (said, _) = core.person_act("shell.new", None);
+        assert_eq!(serde_json::to_value(&said).unwrap()["outcome"], "accepted");
+        core.step(WIDE, CELL, Theme::plain());
+        assert_eq!(focused_kind(&core).as_deref(), Some("shell"));
+        let screen = drawn(&core);
+        assert!(screen.contains("Terminal 2"), "second terminal numbered: {screen}");
+        assert!(
+            !screen.contains("Terminal 2 2"),
+            "second terminal must not double-number: {screen}"
+        );
+        let tree = serde_json::to_string(&semantics(&core.model)).unwrap();
+        assert!(
+            !tree.contains("Terminal 2 2"),
+            "semantic tree must not double-number Terminal 2: {tree}"
+        );
     }
 }

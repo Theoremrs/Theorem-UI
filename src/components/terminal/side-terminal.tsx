@@ -313,6 +313,8 @@ export function SideTerminal() {
   const cabinetWidth = useShell((s) => s.cabinetWidth)
   const desktop = useMediaQuery('(min-width: 768px)', { noSsr: true })
   const popup = useRef<HTMLDivElement>(null)
+  const [terminalMounted, setTerminalMounted] = useState(open && !cabinet)
+  if (open && !cabinet && !terminalMounted) setTerminalMounted(true)
   const { project, tabs, active, onAction } = useTerminalTabs(open, () =>
     setSideDrawer(undefined),
   )
@@ -436,13 +438,16 @@ export function SideTerminal() {
                     data-hidden={cabinet || undefined}
                     inert={cabinet}
                   >
-                    <TerminalScreen
-                      hostId={HOST_ID}
-                      tabbed
-                      tabs={tabs}
-                      active={active}
-                      onAction={onAction}
-                    />
+                    {terminalMounted && (
+                      <TerminalScreen
+                        hostId={HOST_ID}
+                        tabbed
+                        tabs={tabs}
+                        active={active}
+                        shown={open && !cabinet}
+                        onAction={onAction}
+                      />
+                    )}
                   </div>
                   {cabinet && (
                     <div className="absolute inset-0 flex flex-col">

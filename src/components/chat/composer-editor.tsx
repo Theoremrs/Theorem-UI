@@ -230,6 +230,11 @@ function Editor({
           [Crepe.Feature.Latex]: false,
         },
         featureConfigs: {
+          // prosemirror-virtual-cursor listens to document `selectionchange` and calls
+          // `element.offsetWidth` to restart its CSS animation on every keystroke, forcing
+          // synchronous full-document reflows even while the chat sheet is hidden under the
+          // workbench. Keep gap/drop cursors and drop the virtual cursor.
+          [Crepe.Feature.Cursor]: { virtual: false },
           [Crepe.Feature.Placeholder]: { text: placeholder ?? '', mode: 'doc' },
           [Crepe.Feature.CodeMirror]: {
             theme: composerCodeTheme,
