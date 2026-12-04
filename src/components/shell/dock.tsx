@@ -58,7 +58,7 @@ import { useShell } from './shell-state'
 import { ChromeMenuPopup, menuItem } from './chrome-menu'
 import { adaptDock } from './responsive-dock'
 
-import { IdeFrame } from '@/components/ide/ide-frame'
+import { TerminalIdeSurface } from '@/components/ide/terminal-ide-surface'
 import { flyGhost, popIn } from '@/lib/motion'
 import { sheetShown } from '@/components/workbench/placement'
 import { useWorkbenchPlacement } from '@/components/workbench/use-workbench-placement'
@@ -356,8 +356,8 @@ const components = {
   outline: inspector(OutlinePanel),
   links: inspector(LinksPanel),
   graph: inspector(GraphPanel),
-  // Layouts saved while the IDE was a dock panel name it; restoreLayout drops it.
-  ide: () => <IdeFrame />,
+  // Legacy saved layouts naming the old IDE dock panel render the native Terminal IDE surface.
+  ide: () => <TerminalIdeSurface />,
   artifact: ArtifactDockPanel,
   note: NoteDockPanel,
   [WORKSPACE_FILE_COMPONENT]: WorkspaceFileDockPanel,

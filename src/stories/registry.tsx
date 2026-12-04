@@ -94,6 +94,7 @@ import {
 } from '@/components/workbench/workbench-story'
 import { WorkbenchTerminalProgramReportStory } from '@/components/workbench/workbench-program-report-story'
 import { WorkbenchAppearanceStory } from '@/components/workbench/workbench-appearance-story'
+import { WorkbenchDockA11yStory } from '@/components/workbench/workbench-dock-a11y-story'
 import { WorkbenchSemanticOverlayStory } from '@/components/workbench/workbench-semantic-overlay-story'
 import {
   WorkbenchChangesBinaryConflictStory,
@@ -1732,6 +1733,7 @@ export const REGISTRY: Readonly<Record<string, ComponentType>> = {
   'workbench-keyboard-journey': WorkbenchKeyboardJourneyStory,
   'workbench-studio-fractal': WorkbenchStudioFractalStory,
   'workbench-appearance': WorkbenchAppearanceStory,
+  'workbench-dock-a11y': WorkbenchDockA11yStory,
   'workbench-markdown-visual': WorkbenchMarkdownVisualStory,
   'workbench-markdown-source': WorkbenchMarkdownSourceStory,
   'workbench-markdown-split': WorkbenchMarkdownSplitStory,

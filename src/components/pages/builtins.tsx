@@ -21,7 +21,7 @@ import { ArtifactPlacement } from '@/components/artifacts/artifact-view'
 import { Thread } from '@/components/assistant-ui/elements/thread.aui'
 import { DocumentApp } from '@/components/blocks/document-app'
 import { useComposerReferences } from '@/components/chat/composer-references'
-import { IdeFrame } from '@/components/ide/ide-frame'
+import { TerminalIdeSurface } from '@/components/ide/terminal-ide-surface'
 import { IdePageShown } from '@/components/ide/ide-page'
 import { LifeBackdrop } from '@/components/life/life-backdrop'
 import type { Scope as IndexScope } from '@/components/index/contract'
@@ -409,11 +409,11 @@ function IdeModule({ settings, emit, arranging, path }: ModuleViewProps) {
   const { mine, take } = useOwner(useIdeOwner, path, !arranging)
   const { project } = useActiveProject()
   if (arranging)
-    return <Empty>Theia opens here while the page is in use.</Empty>
+    return <Empty>Theorem Terminal IDE opens here while the page is in use.</Empty>
   if (!mine) return <Elsewhere what="The IDE" onTake={take} />
   return (
     <div className="h-full">
-      <IdeFrame
+      <TerminalIdeSurface
         docked={settings.chat !== 'own'}
         follows={
           settings.chat === 'page' || settings.chat === 'terminal'
@@ -629,14 +629,14 @@ export const BUILTIN_MODULES: ReadonlyArray<ModuleDefinition> = [
     id: 'theorem.ide',
     label: 'IDE',
     description:
-      'Theia, for the active project. Add to chat sends the selection on.',
+      'Theorem Terminal IDE, for the active project. Add to chat sends the selection on.',
     settings: [
       {
         name: 'chat',
         label: 'Its chat',
         kind: 'select',
         options: [
-          { label: "Theia's own", value: 'own' },
+          { label: "IDE's own", value: 'own' },
           {
             label: "The page's conversation, through Added",
             value: 'conversation',

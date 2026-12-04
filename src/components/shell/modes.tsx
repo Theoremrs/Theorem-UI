@@ -31,9 +31,9 @@ const ProgramSurface = lazy(() =>
     default: module.ProgramSurface,
   })),
 )
-const IdeFrame = lazy(() =>
-  import('@/components/ide/ide-frame').then((module) => ({
-    default: module.IdeFrame,
+const TerminalIdeSurface = lazy(() =>
+  import('@/components/ide/terminal-ide-surface').then((module) => ({
+    default: module.TerminalIdeSurface,
   })),
 )
 const VaultPhone = lazy(() =>
@@ -151,7 +151,7 @@ export function ModeView({
           </p>
         }
       >
-        {mode === 'ide' && !docked && <IdeFrame />}
+        {mode === 'ide' && !docked && <TerminalIdeSurface />}
         {mode === 'vault' && !docked && <VaultPhone />}
         {mode === 'index' && <IndexMode />}
         {mode === 'notes' && <NotesView docked={docked} actions={actions} />}

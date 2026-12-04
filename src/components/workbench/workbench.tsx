@@ -357,7 +357,7 @@ export function WorkbenchSurface({
       <div
         ref={setRoot}
         data-terminal-type=""
-        className="relative flex h-full min-h-0 w-full flex-1 flex-col"
+        className="relative flex h-full min-h-0 w-full flex-1 flex-col focus-within:ring-1 focus-within:ring-inset focus-within:ring-term-sage/60"
         onKeyDown={(event) => {
           // Keys pressed during an IME composition belong to the composition, never to the
           // workbench; some browsers report them only as keyCode 229.
@@ -409,6 +409,7 @@ export function WorkbenchSurface({
             input.current = element
             setInputElement(element)
           }}
+          name="workbench-input"
           aria-label={`${WORKBENCH_LABEL} input`}
           autoCapitalize="off"
           autoComplete="off"

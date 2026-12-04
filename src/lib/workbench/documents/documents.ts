@@ -950,7 +950,15 @@ export function createDocuments(
           const revision = session.revision
           const done = await run(requestId, 'documents.save', true, (headers) =>
             docs().save(
-              { ...headers, body: { resource_id: session.path, revision } },
+              {
+                ...headers,
+                body: {
+                  resource_id: session.path,
+                  revision,
+                  expected_revision: revision,
+                  operation_id: requestId,
+                } as { resource_id: string; revision?: number },
+              },
               once,
             ),
           )

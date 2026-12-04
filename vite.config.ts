@@ -203,28 +203,6 @@ const config = defineConfig({
               })),
             ]
           : []),
-        // The page a webview (the markdown preview) runs in, which Theia's
-        // build puts beside the frontend for a backend to serve at /webview.
-        // It comes before /theia, which dev otherwise answers with a 404.
-        {
-          baseURL: '/theia/webview',
-          dir: fileURLToPath(
-            new URL(
-              './ide/applications/browser/lib/webview/pre',
-              import.meta.url,
-            ),
-          ),
-          maxAge: 0,
-        },
-        {
-          baseURL: '/theia',
-          dir: fileURLToPath(
-            new URL('./ide/applications/browser/lib/frontend', import.meta.url),
-          ),
-          maxAge: 0,
-          // Workers cap a static asset at 25 MiB; Theia's source maps exceed it.
-          ignore: cloudflare ? ['**/*.map', '**/*.map.gz'] : undefined,
-        },
       ],
       // Desktop mode (docs/desktop/local-server.md) lives in the Bun server
       // only: it loads native addons a Worker cannot run. The plugin and every

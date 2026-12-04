@@ -4,7 +4,7 @@
 // status bar and its file tree. The frame reports both here.
 import { createContext } from 'react'
 import { create } from 'zustand'
-import type { StatusBarItems } from '../../../ide/theia-extensions/theorem-workspace/src/common/ide-bridge'
+import type { StatusBarItems } from './ide-contract'
 
 /** True inside the IDE mode's page, whose sidebar and status bar take over from Theia's. */
 export const OnIdePage = createContext(false)

@@ -220,6 +220,7 @@ export const STORIES: readonly StoryMeta[] = [
   { id: 'workbench-arrangements', title: 'Workbench: presets applied by key and a saved arrangement kept across a reload', lane: 'original', viewport: { width: 1280, height: 640 } },
   { id: 'workbench-changes-binary-conflict', title: 'Workbench: Changes with a conflicted binary file, sides not shown as text', lane: 'original', viewport: { width: 1280, height: 640 } },
   { id: 'workbench-appearance', title: 'Workbench: a saved layout carries its theme; applying it restores the theme, a preset does not', lane: 'original', viewport: { width: 1280, height: 640 } },
+  { id: 'workbench-dock-a11y', title: 'Workbench: Dock accessibility, focus-within/focus-visible indicators, ARIA controls, live status, and reduced-motion parity', lane: 'original', viewport: { width: 1440, height: 900 } },
   { id: 'workbench-layouts-page',title: 'Workbench: the Layouts page of the picker: save, apply, rename and delete a layout by key', lane: 'original', viewport: { width: 1280, height: 640 } },
   { id: 'workbench-agent-operations', title: 'Workbench: the agent reads the workbench and acts on it through two client operations', lane: 'original', viewport: { width: 1600, height: 640 } },
   { id: 'workbench-add-selection', title: 'Workbench: Add Selection to chat from the editor and the Markdown panel, a reference in the composer and on the send', lane: 'original', viewport: { width: 1280, height: 640 } },

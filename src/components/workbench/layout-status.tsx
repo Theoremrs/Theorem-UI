@@ -38,7 +38,9 @@ export function WorkspaceLayoutStatus({
   }
   return (
     <div className="flex shrink-0 flex-wrap items-center gap-x-2 border-b border-term-line bg-term px-2 py-0.5 font-mono text-xs text-term-muted">
-      <span role="status">{label}</span>
+      <span role="status" aria-live="polite" aria-atomic="true">
+        {label}
+      </span>
       <Button
         type="button"
         size="xs"
@@ -50,7 +52,9 @@ export function WorkspaceLayoutStatus({
       </Button>
       {'diagnostic' in status && (
         <details>
-          <summary className="cursor-pointer">Details</summary>
+          <summary className="cursor-pointer rounded-xs focus-visible:outline-2 focus-visible:outline-focus">
+            Details
+          </summary>
           <dl className="grid grid-cols-[auto_1fr] gap-x-2 break-all">
             {[
               ['Route', status.diagnostic.route],

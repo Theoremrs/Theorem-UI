@@ -18,7 +18,7 @@ import { workingRuns } from '@/lib/theorem/working-runs'
 import type {
   DelegationChanges,
   IdeFrameMethods,
-} from '../../../ide/theia-extensions/theorem-workspace/src/common/ide-bridge'
+} from './ide-contract'
 
 type Ide = RemoteProxy<IdeFrameMethods>
 

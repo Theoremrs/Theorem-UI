@@ -36,7 +36,7 @@ import {
   FilesystemMarks,
 } from '@/components/ui/filesystem-item'
 import { cn } from '@/lib/utils'
-import type { IdeFileEntry } from '../../../ide/theia-extensions/theorem-workspace/src/common/ide-bridge'
+import type { IdeFileEntry } from './ide-contract'
 import { useFollow } from './follow'
 import { useIdePage } from './ide-page'
 

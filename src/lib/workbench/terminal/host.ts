@@ -92,6 +92,15 @@ export interface AttachRequest {
 /** Exactly one wire form of the input: UTF-8 text, or the standard base64 of the exact bytes. */
 export type InputBody = { bytes: string } | { bytes_base64: string }
 
+/** Structured reveal payload published by `workbench.reveal` (`IDE-055`). */
+export interface WorkbenchRevealEvent {
+  workspace_id?: string
+  resource_id: string
+  resource_kind?: string
+  location?: { line?: number; column?: number; unit?: string } | null
+  request_id?: string
+}
+
 /** What the session talks to: one method per host operation, bodies as the contract defines them. */
 export interface TerminalHost {
   agentOperation?: (
@@ -99,6 +108,26 @@ export interface TerminalHost {
     body: Record<string, unknown>,
     requestId: string,
   ) => Promise<Completion<{ control_id?: string; accepted?: boolean }>>
+  /** Parent-authenticated in-place execution-context rebind for a living terminal (`IDE-065`). */
+  rebindContext?: (
+    session: string,
+    requestId?: string,
+  ) => Promise<
+    Completion<{
+      rebound: boolean
+      session: string
+      epoch: string
+      expires_at_ms: number
+      actor?: string | null
+    }>
+  >
+  canRebindContext?: () => Promise<boolean>
+  /** Structured reveal request routed through the workspace host (`IDE-055`). */
+  requestReveal?: (
+    reveal: WorkbenchRevealEvent,
+    requestId?: string,
+  ) => Promise<Completion<{ revealed: boolean; resource_id: string }>>
+  onReveal?: (listener: (event: WorkbenchRevealEvent) => void) => () => void
   /** `body` carries the launch's `operation_id`; the host returns the first reply for a repeat of it. */
   open: (
     body: TerminalOpenRequest & { operation_id?: string },
@@ -180,6 +209,87 @@ export function terminalHost(deps: TerminalDeps): TerminalHost {
       } catch (error) {
         return failure(answers, error, true)
       }
+    },
+    async rebindContext(session, requestId = crypto.randomUUID()) {
+      const answers = { workspaceId: deps.workspaceId, requestId }
+      if (!(await offers('terminal.rebind_context'))) {
+        return refused(
+          answers,
+          'terminal_rebind_unavailable',
+          'The host does not offer in-place execution-context rebind.',
+        )
+      }
+      try {
+        const path = `/api/environment/v1/workspaces/${encodeURIComponent(deps.workspaceId)}/operations/terminal.rebind_context`
+        const result = await theoremJson<{
+          rebound: boolean
+          session: string
+          epoch: string
+          expires_at_ms: number
+          actor?: string | null
+        }>(path, {
+          method: 'POST',
+          body: { session },
+          headers: {
+            'X-CSRF-Token': await deps.csrfToken(),
+            'Idempotency-Key': requestId,
+          },
+        })
+        return accepted(answers, result)
+      } catch (error) {
+        return failure(answers, error, true)
+      }
+    },
+    canRebindContext: () => offers('terminal.rebind_context'),
+    async requestReveal(reveal, requestId = crypto.randomUUID()) {
+      const answers = { workspaceId: deps.workspaceId, requestId }
+      if (!(await offers('workbench.reveal'))) {
+        return refused(
+          answers,
+          'workbench_reveal_unavailable',
+          'The host does not offer structured workbench reveal.',
+        )
+      }
+      try {
+        const path = `/api/environment/v1/workspaces/${encodeURIComponent(deps.workspaceId)}/operations/workbench.reveal`
+        const result = await theoremJson<{
+          revealed: boolean
+          resource_id: string
+        }>(path, {
+          method: 'POST',
+          body: {
+            resource_id: reveal.resource_id,
+            resource_kind: reveal.resource_kind ?? 'file',
+            location: reveal.location ?? null,
+            request_id: reveal.request_id ?? requestId,
+          },
+          headers: {
+            'X-CSRF-Token': await deps.csrfToken(),
+            'Idempotency-Key': requestId,
+          },
+        })
+        return accepted(answers, result)
+      } catch (error) {
+        return failure(answers, error, true)
+      }
+    },
+    onReveal(listener) {
+      return deps.live.onAny((event) => {
+        if ((event as { kind: string }).kind === 'workbench.reveal') {
+          const payload = (
+            event as { payload?: Partial<WorkbenchRevealEvent> }
+          ).payload
+          if (payload && typeof payload.resource_id === 'string') {
+            listener({
+              workspace_id: payload.workspace_id,
+              resource_id: payload.resource_id,
+              resource_kind: payload.resource_kind,
+              location: payload.location ?? null,
+              request_id: payload.request_id,
+            })
+          }
+        }
+      })
     },
     // The generated `open`, `resize`, `paste`, `close`, `kill` and `list` take the body as a free
     // record; `input`, `inputBytes`, `attach` and `admit` are flat and typed.

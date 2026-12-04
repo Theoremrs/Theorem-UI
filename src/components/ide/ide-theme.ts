@@ -6,8 +6,8 @@
 // switch or a person's own colours reach Theia as they reach the page.
 import { formatHex } from 'culori'
 import { useSyncExternalStore } from 'react'
-import { IDE_TOKENS } from '../../../ide/theia-extensions/theorem-workspace/src/common/ide-theme'
-import type { IdeTheme } from '../../../ide/theia-extensions/theorem-workspace/src/common/ide-theme'
+import { IDE_TOKENS } from './ide-contract'
+import type { IdeTheme } from './ide-contract'
 
 let look: IdeTheme | undefined
 let lookKey = ''

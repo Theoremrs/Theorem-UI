@@ -4,6 +4,7 @@
 import { createDraggable } from 'animejs'
 import {
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -55,12 +56,15 @@ function EdgeHandle({
   axis,
   target,
   grip,
+  controls,
   onClose,
 }: {
   axis: 'x' | 'y'
   target: HTMLElement | null
   /** On the card's own edge, with the grip showing; otherwise the gap beside it. */
   grip: boolean
+  /** Element id of the workbench region this handle resizes or closes. */
+  controls?: string
   onClose?: () => void
 }) {
   const handle = useRef<HTMLDivElement>(null)
@@ -202,6 +206,7 @@ function EdgeHandle({
     <div
       ref={handle}
       role="separator"
+      aria-controls={controls}
       aria-orientation={axis === 'x' ? 'vertical' : 'horizontal'}
       aria-label={
         axis === 'x' ? `${WORKBENCH_LABEL} width` : `${WORKBENCH_LABEL} height`
@@ -256,7 +261,7 @@ function EdgeHandle({
     >
       <span
         className={cn(
-          'rounded-full bg-term-line transition-[opacity,background-color] duration-(--duration-snap) ease-snap',
+          'rounded-full bg-term-line transition-[opacity,background-color] duration-(--duration-snap) ease-snap motion-reduce:transition-none',
           // A card's grip shows, as the drawer's always did; the gap between
           // two sheets shows its grip only when reached.
           grip
@@ -428,6 +433,7 @@ export function WorkbenchDock({
   }) => ReactNode
 }) {
   const region = useRef<HTMLDivElement>(null)
+  const regionId = useId()
   const parked = useRef<HTMLDivElement>(null)
   const [surface, setSurface] = useState<HTMLDivElement>()
   useLayoutEffect(() => {
@@ -480,9 +486,16 @@ export function WorkbenchDock({
   return (
     <>
       {dockedSide && (
-        <EdgeHandle key="side" axis="x" target={frame} grip={false} />
+        <EdgeHandle
+          key="side"
+          axis="x"
+          target={frame}
+          grip={false}
+          controls={regionId}
+        />
       )}
       <div
+        id={regionId}
         ref={region}
         data-workbench-placement={drawn ?? 'closed'}
         data-workbench-requested-placement={placement ?? 'closed'}
@@ -530,6 +543,7 @@ export function WorkbenchDock({
             axis={drawn === 'side' ? 'x' : 'y'}
             target={frame}
             grip
+            controls={regionId}
             onClose={closeWorkbench}
           />
         )}

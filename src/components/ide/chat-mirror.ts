@@ -13,7 +13,7 @@ import type {
   ChatMessage,
   ChatPart,
   IdeFrameMethods,
-} from '../../../ide/theia-extensions/theorem-workspace/src/common/ide-bridge'
+} from './ide-contract'
 
 type Ide = RemoteProxy<IdeFrameMethods>
 

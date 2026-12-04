@@ -272,7 +272,7 @@ function AppearancePopover({
       aria-label={title}
       tabIndex={-1}
       data-workbench-appearance=""
-      className="absolute z-30 flex flex-col gap-3 overflow-y-auto rounded-lg border border-separator bg-popover p-3 font-sans leading-normal font-normal tracking-normal text-ink shadow-lg outline-none [font-feature-settings:normal] [font-variant-ligatures:normal]"
+      className="absolute z-30 flex flex-col gap-3 overflow-y-auto rounded-lg border border-separator bg-popover p-3 font-sans leading-normal font-normal tracking-normal text-ink shadow-lg outline-none focus-visible:outline-2 focus-visible:outline-focus [font-feature-settings:normal] [font-variant-ligatures:normal]"
       style={{
         left: anchor.left,
         top: anchor.top,

@@ -45,7 +45,6 @@ import { Route as SettingsStylesRouteImport } from './routes/settings/styles'
 import { Route as SettingsWorkRouteImport } from './routes/settings/work'
 import { Route as StoryAssetsSceneHostDothtmlRouteImport } from './routes/story-assets.scene-host[.]html'
 import { Route as StoryIdRouteImport } from './routes/story.$id'
-import { Route as TheiaSplatRouteImport } from './routes/theia/$'
 import { Route as ChatCThreadIdRouteImport } from './routes/_chat/c.$threadId'
 import { Route as ChatNotesDocumentIdRouteImport } from './routes/_chat/notes.$documentId'
 import { Route as ChatPagesPageIdRouteImport } from './routes/_chat/pages.$pageId'
@@ -281,11 +280,6 @@ const StoryAssetsSceneHostDothtmlRoute =
 const StoryIdRoute = StoryIdRouteImport.update({
   id: '/story/$id',
   path: '/story/$id',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const TheiaSplatRoute = TheiaSplatRouteImport.update({
-  id: '/theia/$',
-  path: '/theia/$',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ChatCThreadIdRoute = ChatCThreadIdRouteImport.update({
@@ -626,7 +620,6 @@ export interface FileRoutesByFullPath {
   '/settings/work': typeof SettingsWorkRoute
   '/story-assets/scene-host.html': typeof StoryAssetsSceneHostDothtmlRoute
   '/story/$id': typeof StoryIdRoute
-  '/theia/$': typeof TheiaSplatRoute
   '/settings/': typeof SettingsIndexRoute
   '/c/$threadId': typeof ChatCThreadIdRoute
   '/notes/$documentId': typeof ChatNotesDocumentIdRoute
@@ -717,7 +710,6 @@ export interface FileRoutesByTo {
   '/settings/work': typeof SettingsWorkRoute
   '/story-assets/scene-host.html': typeof StoryAssetsSceneHostDothtmlRoute
   '/story/$id': typeof StoryIdRoute
-  '/theia/$': typeof TheiaSplatRoute
   '/': typeof ChatIndexRoute
   '/settings': typeof SettingsIndexRoute
   '/c/$threadId': typeof ChatCThreadIdRoute
@@ -812,7 +804,6 @@ export interface FileRoutesById {
   '/settings/work': typeof SettingsWorkRoute
   '/story-assets/scene-host.html': typeof StoryAssetsSceneHostDothtmlRoute
   '/story/$id': typeof StoryIdRoute
-  '/theia/$': typeof TheiaSplatRoute
   '/_chat/': typeof ChatIndexRoute
   '/settings/': typeof SettingsIndexRoute
   '/_chat/c/$threadId': typeof ChatCThreadIdRoute
@@ -908,7 +899,6 @@ export interface FileRouteTypes {
     | '/settings/work'
     | '/story-assets/scene-host.html'
     | '/story/$id'
-    | '/theia/$'
     | '/settings/'
     | '/c/$threadId'
     | '/notes/$documentId'
@@ -999,7 +989,6 @@ export interface FileRouteTypes {
     | '/settings/work'
     | '/story-assets/scene-host.html'
     | '/story/$id'
-    | '/theia/$'
     | '/'
     | '/settings'
     | '/c/$threadId'
@@ -1093,7 +1082,6 @@ export interface FileRouteTypes {
     | '/settings/work'
     | '/story-assets/scene-host.html'
     | '/story/$id'
-    | '/theia/$'
     | '/_chat/'
     | '/settings/'
     | '/_chat/c/$threadId'
@@ -1170,7 +1158,6 @@ export interface RootRouteChildren {
   LoginCodeRoute: typeof LoginCodeRoute
   StoryAssetsSceneHostDothtmlRoute: typeof StoryAssetsSceneHostDothtmlRoute
   StoryIdRoute: typeof StoryIdRoute
-  TheiaSplatRoute: typeof TheiaSplatRoute
   ApiArtifactsSplatRoute: typeof ApiArtifactsSplatRoute
   ApiConnectionsSplatRoute: typeof ApiConnectionsSplatRoute
   ApiIndexSplatRoute: typeof ApiIndexSplatRoute
@@ -1474,13 +1461,6 @@ declare module '@tanstack/react-router' {
       path: '/story/$id'
       fullPath: '/story/$id'
       preLoaderRoute: typeof StoryIdRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/theia/$': {
-      id: '/theia/$'
-      path: '/theia/$'
-      fullPath: '/theia/$'
-      preLoaderRoute: typeof TheiaSplatRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_chat/c/$threadId': {
@@ -1979,7 +1959,6 @@ const rootRouteChildren: RootRouteChildren = {
   LoginCodeRoute: LoginCodeRoute,
   StoryAssetsSceneHostDothtmlRoute: StoryAssetsSceneHostDothtmlRoute,
   StoryIdRoute: StoryIdRoute,
-  TheiaSplatRoute: TheiaSplatRoute,
   ApiArtifactsSplatRoute: ApiArtifactsSplatRoute,
   ApiConnectionsSplatRoute: ApiConnectionsSplatRoute,
   ApiIndexSplatRoute: ApiIndexSplatRoute,
