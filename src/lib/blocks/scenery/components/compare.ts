@@ -141,6 +141,17 @@ function formatDifferenceRow<TValue>(diff: Difference<TValue>): string {
 export function createSceneryCompareKeep<TValue = number>(
   options: SceneryCompareKeepOptions<TValue>,
 ): SceneryCompareKeepInstance<TValue> {
+  if (!options?.surface) {
+    throw new Error('createSceneryCompareKeep requires `surface` (a ScenerySurfaceHandle).')
+  }
+  if (!options.subjectId) {
+    throw new Error('createSceneryCompareKeep requires `subjectId` (string).')
+  }
+  if (typeof options.readCurrentMeasurements !== 'function') {
+    throw new Error(
+      'createSceneryCompareKeep requires `readCurrentMeasurements: () => Measurement[]` returning canonical measurements.',
+    )
+  }
   const {
     surface,
     subjectId,

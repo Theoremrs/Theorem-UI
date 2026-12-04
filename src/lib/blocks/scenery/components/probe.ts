@@ -160,6 +160,19 @@ function tryFocus(node: Node): void {
 export function createSceneryProbeGate<TValue = number>(
   options: SceneryProbeGateOptions<TValue>,
 ): SceneryProbeGateInstance<TValue> {
+  if (!options?.surface) {
+    throw new Error('createSceneryProbeGate requires `surface` (a ScenerySurfaceHandle).')
+  }
+  if (!options.instrument || typeof options.instrument.look !== 'function') {
+    throw new Error(
+      'createSceneryProbeGate requires `instrument` (a MeasurementInstrument from @theorem/sdk `instrument(...)`).',
+    )
+  }
+  if (!options.site) {
+    throw new Error(
+      'createSceneryProbeGate requires `site` (`{ construction }` or `() => ({ construction })`).',
+    )
+  }
   const {
     surface,
     instrument: inst,

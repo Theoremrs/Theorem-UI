@@ -483,9 +483,11 @@ for (const trial of trials) {
       const strings = collectStrings(modelRequests)
       contractMarkers = {
         actualPromptInRequest: strings.some((s) => s.includes(trial.prompt)),
-        sceneryApiReference: strings.some((s) => s.includes('ScenerySurface') && s.includes('SceneryGrabHandle')),
+        sceneryApiReference: strings.some(
+          (s) => s.includes('ScenerySurface') && (s.includes('SceneryGrabHandle') || s.includes('createSceneryGrabHandle')),
+        ),
         executableImportExample: strings.some(
-          (s) => s.includes("import { ScenerySurface, SceneryGrabHandle } from '@theorem/scenery'"),
+          (s) => s.includes("from '@theorem/scenery'") && s.includes('createRoot'),
         ),
         sharedControlPreset: strings.some(
           (s) => s.includes('createSceneryActionBar') && s.includes('fitSubject'),
