@@ -540,8 +540,8 @@ export function WorkbenchDock({
           bottom &&
             'inset-x-(--sheet-inset) bottom-[calc(var(--workbench-occluded,0px)+max(var(--sheet-inset),env(safe-area-inset-bottom)))] h-(--dock-height) max-h-[calc(100%-var(--workbench-occluded,0px)-var(--workbench-composer-clearance,10rem)-env(safe-area-inset-bottom))] pt-3',
           // On the right: full sheet height, softened truncated-circle silhouette & tight lifted shadow
-          // (the drop-shadow filter lives on an empty static backdrop sibling so live terminal mutations
-          // never trigger offscreen filter re-rasterization in Firefox/Gecko).
+          // (uses native GPU box-shadow on a static backdrop sibling instead of CSS filter: drop-shadow()
+          // so Firefox WebRender never runs full-height Gaussian blur passes during live terminal frames).
           sideDrawer &&
             'top-(--wb-top) right-(--wb-right) bottom-(--wb-bottom) w-[min(var(--dock-width),var(--wb-room-x))]',
           // A drawer slides in over everything on the sheet.
@@ -555,16 +555,9 @@ export function WorkbenchDock({
         {sideDrawer && (
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-0 [filter:var(--filter-terminal-lift)]"
-          >
-            <div
-              style={{
-                background: ground,
-                ...(drawerClipPath ? { clipPath: drawerClipPath } : {}),
-              }}
-              className={cn('h-full w-full', !drawerClipPath && 'rounded-xl')}
-            />
-          </div>
+            style={{ background: ground }}
+            className="pointer-events-none absolute inset-0 rounded-[14px] shadow-(--shadow-terminal-lift)"
+          />
         )}
         <div
           ref={clippedSurface}

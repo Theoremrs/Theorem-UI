@@ -377,12 +377,15 @@ describe('the drawer keeps only its edge handle around the terminal', () => {
     expect((region as HTMLElement).style.background).not.toBe('')
   })
 
-  test('the side drawer isolates the drop-shadow filter onto a static sibling backdrop, never an ancestor of the live workspace', async () => {
+  test('the side drawer uses a static box-shadow backdrop and never places a CSS drop-shadow filter on the live workspace', async () => {
     const { frame, workspace } = await open('side')
     const region = frame.querySelector('[data-workbench-placement="side"]')!
     expect(region.className).not.toContain('filter-terminal-lift')
+    expect(
+      region.querySelector('[class*="filter-terminal-lift"]'),
+    ).toBeNull()
     const backdrop = region.querySelector(
-      '[aria-hidden="true"][class*="filter-terminal-lift"]',
+      '[aria-hidden="true"][class*="shadow-(--shadow-terminal-lift)"]',
     )
     expect(backdrop).not.toBeNull()
     expect(backdrop!.contains(workspace)).toBe(false)

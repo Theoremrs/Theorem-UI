@@ -1028,16 +1028,8 @@ export function ActivityView({
       {placement === 'right' && (
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 [filter:var(--filter-terminal-lift)]"
-        >
-          <div
-            style={rightClipPath ? { clipPath: rightClipPath } : undefined}
-            className={cn(
-              'h-full w-full bg-term-canvas',
-              !rightClipPath && 'rounded-xl',
-            )}
-          />
-        </div>
+          className="pointer-events-none absolute inset-0 rounded-[14px] bg-term-canvas shadow-(--shadow-terminal-lift)"
+        />
       )}
       <div
         ref={rightSurfaceRef}

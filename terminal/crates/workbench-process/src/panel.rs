@@ -824,10 +824,23 @@ impl ProcessPanel {
         // The program asked for the mouse and this view may answer it.
         if wants_mouse && can_send {
             let kind = match p.kind {
-                PointerKind::Down(button) => Some(MouseEventKind::Down(map_button(button))),
-                PointerKind::Up(button) => Some(MouseEventKind::Up(map_button(button))),
+                PointerKind::Down(button) => {
+                    b.last_mouse_cell = None;
+                    Some(MouseEventKind::Down(map_button(button)))
+                }
+                PointerKind::Up(button) => {
+                    b.last_mouse_cell = None;
+                    Some(MouseEventKind::Up(map_button(button)))
+                }
                 PointerKind::Move if b.selecting => None,
-                PointerKind::Move => Some(MouseEventKind::Moved),
+                PointerKind::Move => {
+                    if !inside || b.last_mouse_cell == Some((col, row)) {
+                        None
+                    } else {
+                        b.last_mouse_cell = Some((col, row));
+                        Some(MouseEventKind::Moved)
+                    }
+                }
                 PointerKind::Wheel { .. } => None,
             };
             if let (Some(kind), true) = (kind, inside) {

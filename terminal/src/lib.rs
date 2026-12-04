@@ -56,6 +56,7 @@ mod cabinet_panel;
 mod cells;
 mod command;
 pub mod preview;
+mod row_backend;
 mod theo;
 mod workbench;
 
@@ -3216,8 +3217,8 @@ impl TerminalHandle {
 }
 
 /// The Ratatui terminal on the backend's grid, kept the grid's size.
-struct Screen {
-    terminal: Terminal<DomBackend>,
+struct Screen<B: Backend + CellSized = DomBackend> {
+    terminal: Terminal<B>,
     parent: web_sys::Element,
     window: web_sys::Window,
     /// The parent's size in cells at the last frame.
@@ -3240,8 +3241,33 @@ struct Screen {
     field_style: String,
 }
 
-impl Screen {
+impl Screen<DomBackend> {
     fn new(parent_id: &str) -> Result<Self, JsValue> {
+        let error = |e: &dyn std::fmt::Display| JsValue::from_str(&e.to_string());
+        let backend = DomBackend::new_by_id(parent_id).map_err(|e| error(&e))?;
+        Self::with_backend(parent_id, backend)
+    }
+
+    /// A screen whose hidden input field, beside the grid, is the textarea labelled `label`.
+    fn with_field(parent_id: &str, label: &str) -> Result<Self, JsValue> {
+        let mut screen = Self::new(parent_id)?;
+        screen.field_label = label.to_owned();
+        Ok(screen)
+    }
+}
+
+impl Screen<row_backend::RowDomBackend> {
+    /// Run-length-encoded DOM backend for large interactive workspaces: keeps
+    /// the exact `<pre><span>` grid contract with ~30x fewer DOM nodes and zero
+    /// HTML re-parsing on updates.
+    fn new_fast(parent_id: &str) -> Result<Self, JsValue> {
+        let backend = row_backend::RowDomBackend::new_by_id(parent_id)?;
+        Self::with_backend(parent_id, backend)
+    }
+}
+
+impl<B: Backend + CellSized> Screen<B> {
+    fn with_backend(parent_id: &str, backend: B) -> Result<Self, JsValue> {
         let error = |e: &dyn std::fmt::Display| JsValue::from_str(&e.to_string());
         let window = web_sys::window().ok_or("no window")?;
         let document = window.document().ok_or("no document")?;
@@ -3250,7 +3276,6 @@ impl Screen {
             .ok_or("no terminal element")?;
         let cursor = document.create_element("div")?;
         cursor.set_attribute("aria-hidden", "true")?;
-        let backend = DomBackend::new_by_id(parent_id).map_err(|e| error(&e))?;
         let terminal = Terminal::with_options(
             backend,
             TerminalOptions {
@@ -3295,20 +3320,13 @@ impl Screen {
         })
     }
 
-    /// A screen whose hidden input field, beside the grid, is the textarea labelled `label`.
-    fn with_field(parent_id: &str, label: &str) -> Result<Self, JsValue> {
-        let mut screen = Self::new(parent_id)?;
-        screen.field_label = label.to_owned();
-        Ok(screen)
-    }
-
     fn send_resize(&self) {
         if let Ok(event) = Event::new("resize") {
             let _ = self.window.dispatch_event(&event);
         }
     }
 
-    fn frame<D: Drawn>(&mut self, app: &mut D) -> std::io::Result<()> {
+    fn frame<D: Drawn>(&mut self, app: &mut D) -> Result<(), B::Error> {
         let (cell_w, cell_h) = self.terminal.backend().cell_size_css_px();
         // Only force a DOM layout measurement when the parent box or window actually resized
         // (or before the first non-zero measurement). Polling getBoundingClientRect every 16ms
@@ -3402,7 +3420,7 @@ impl Screen {
     }
 }
 
-impl Screen {
+impl<B: Backend + CellSized> Screen<B> {
     /// Moves the hidden input field to the caret's cell.
     fn place_field(&mut self, style: &str) {
         if style == self.field_style {
@@ -3430,7 +3448,7 @@ impl Screen {
     }
 }
 
-impl Drop for Screen {
+impl<B: Backend + CellSized> Drop for Screen<B> {
     /// The window outlives the screen; its listener must not call a freed closure.
     fn drop(&mut self) {
         if let Some(observer) = &self.resize_observer {
@@ -3481,7 +3499,10 @@ impl Drop for FrameLoop {
     }
 }
 
-fn run_frames<D: Drawn + 'static>(mut screen: Screen, app: Rc<RefCell<D>>) -> Rc<FrameLoop> {
+fn run_frames<B: Backend + CellSized + 'static, D: Drawn + 'static>(
+    mut screen: Screen<B>,
+    app: Rc<RefCell<D>>,
+) -> Rc<FrameLoop> {
     let window = screen.window.clone();
     let size_dirty = screen.size_dirty.clone();
     let frames = Rc::new_cyclic(|frames: &std::rc::Weak<FrameLoop>| {

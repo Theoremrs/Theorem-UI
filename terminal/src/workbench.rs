@@ -656,6 +656,9 @@ struct Core {
     /// The layout geometry last handed to the page and its epoch, so a page
     /// layer polling each frame is told only when the panes moved.
     geometry: (u64, String),
+    /// Set when model or layout state changes so idle `layout_geometry` polls
+    /// return `None` in O(1) without recomputing or serializing JSON.
+    geometry_dirty: bool,
     /// Which cells of the last frame hold something to read, kept only while a
     /// presence layer asks (`set_presence`): the layer prefers empty cells.
     occupancy: Option<Occupancy>,
@@ -769,6 +772,7 @@ impl Core {
             cabinet,
             typed_at: 0.0,
             geometry: (0, String::new()),
+            geometry_dirty: true,
             occupancy: None,
             workspace_palette: None,
             pane_palettes: Default::default(),
@@ -778,8 +782,13 @@ impl Core {
 
     fn update(&mut self, msg: Msg) -> Vec<Effect> {
         let is_tick = matches!(msg, Msg::Tick);
-        if !is_tick {
+        let is_pointer_move = matches!(
+            &msg,
+            Msg::Pointer(p) if matches!(p.kind, PointerKind::Move)
+        );
+        if !is_tick && !is_pointer_move {
             self.touched = true;
+            self.geometry_dirty = true;
             if matches!(
                 msg,
                 Msg::Key(_) | Msg::Text(_) | Msg::Paste(_) | Msg::Composition(_)
@@ -789,8 +798,9 @@ impl Core {
             self.conversations.observe(&msg);
         }
         let effects = update(&mut self.model, msg);
-        if is_tick && !effects.is_empty() {
+        if (is_tick || is_pointer_move) && !effects.is_empty() {
             self.touched = true;
+            self.geometry_dirty = true;
         }
         effects
     }
@@ -808,6 +818,7 @@ impl Core {
     /// A saved layout replaces the default arrangement, which is then never opened.
     fn restore(&mut self, value: Value) -> Result<(), RestoreError> {
         self.touched = true;
+        self.geometry_dirty = true;
         self.files_opened = true;
         self.changes_opened = true;
         self.threads_opened = true;
@@ -1006,6 +1017,9 @@ impl Core {
             self.repaint = true;
         }
         let redraw = self.model.take_dirty() | std::mem::take(&mut self.repaint);
+        if redraw {
+            self.geometry_dirty = true;
+        }
         let semantics = (redraw || self.touched).then(|| self.publish()).flatten();
         self.touched = false;
         Step {
@@ -1266,6 +1280,9 @@ pub struct WorkbenchHandle {
     frames: Rc<crate::FrameLoop>,
     core: Rc<RefCell<Core>>,
     parent: web_sys::Element,
+    /// Cached `(left, top, measured_at_ms)` of `parent` so `pointermove` does not
+    /// trigger synchronous layout reflows (`getBoundingClientRect`) on every pixel.
+    parent_origin: std::cell::Cell<Option<(f64, f64, f64)>>,
     on_effect: js_sys::Function,
     on_semantics: js_sys::Function,
     first_frame: Rc<RefCell<FirstFrame<js_sys::Function>>>,
@@ -1314,7 +1331,21 @@ impl WorkbenchHandle {
     /// cell is worked out here from the grid's position and the measured cell.
     pub fn pointer(&self, json: &str) -> Result<(), JsValue> {
         let input: PointerInput = serde_json::from_str(json).map_err(js_error)?;
-        let rect = self.parent.get_bounding_client_rect();
+        let now_ms = now();
+        let origin = match self.parent_origin.get() {
+            Some((left, top, at))
+                if matches!(input.kind, PointerType::Move) && now_ms - at < 250.0 =>
+            {
+                (left, top)
+            }
+            _ => {
+                let rect = self.parent.get_bounding_client_rect();
+                let measured = (rect.left(), rect.top());
+                self.parent_origin
+                    .set(Some((measured.0, measured.1, now_ms)));
+                measured
+            }
+        };
         let (cell, rows, platform) = {
             let core = self.core.borrow();
             let rows = core.model.viewport().map_or(0, |v| v.area.height);
@@ -1324,13 +1355,7 @@ impl WorkbenchHandle {
         let Some(cell) = cell else {
             return Ok(());
         };
-        self.send(pointer_msg(
-            &input,
-            (rect.left(), rect.top()),
-            cell,
-            rows,
-            platform,
-        ));
+        self.send(pointer_msg(&input, origin, cell, rows, platform));
         Ok(())
     }
 
@@ -1399,6 +1424,12 @@ impl WorkbenchHandle {
     /// handles and presence layer read it; none of them lay anything out.
     pub fn layout_geometry(&self, since: f64) -> Option<String> {
         let mut core = self.core.borrow_mut();
+        if !core.geometry_dirty {
+            let (epoch, json) = &core.geometry;
+            return (*epoch > 0 && *epoch as f64 != since)
+                .then(|| format!("{{\"epoch\":{epoch},\"geometry\":{json}}}"));
+        }
+        core.geometry_dirty = false;
         let geometry = theorem_workbench_core::geometry::layout_geometry(&core.model)?;
         let json = serde_json::to_string(&geometry).ok()?;
         if json != core.geometry.1 {
@@ -1731,7 +1762,7 @@ pub fn mount_workbench(
     on_semantics: js_sys::Function,
     on_icons: js_sys::Function,
 ) -> Result<WorkbenchHandle, JsValue> {
-    let screen = Screen::new(parent_id)?;
+    let screen = Screen::new_fast(parent_id)?;
     let platform = platform_of(&web_sys::window().ok_or("no window")?);
     let core = Rc::new(RefCell::new(Core::new(platform)));
     let parent = screen.parent.clone();
@@ -1752,6 +1783,7 @@ pub fn mount_workbench(
         frames,
         core,
         parent,
+        parent_origin: std::cell::Cell::new(None),
         on_effect,
         on_semantics,
         first_frame,

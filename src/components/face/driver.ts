@@ -149,6 +149,8 @@ export class FaceDriver {
   private emits = false
   /** Timestamp of the most recent keyboard input so typing gets main-thread priority. */
   private lastTypedAt = 0
+  private lastHolderTransform = ''
+  private lastHeadTransform = ''
   /** Short-lived layout cache so 60fps frames do not force synchronous reflows across large DOM grids while typing. */
   private rectCache = new Map<string, { at: number; rect: DOMRect | undefined }>()
   private terminalPerchCache:
@@ -918,12 +920,18 @@ export class FaceDriver {
     this.frameId = requestAnimationFrame(this.frame)
     const { face } = this
     // Asleep, a few frames a second is plenty; while the person is actively typing and the
-    // face is resting, pace rendering to ~20fps so keystrokes keep main-thread headroom.
-    const typingBurst =
-      !this.press?.carried &&
-      !face.player.active('performance') &&
-      now - this.lastTypedAt < 350
-    const minInterval = face.asleep ? 80 : typingBurst ? 50 : 0
+    // face is resting, pace rendering to ~20fps so keystrokes keep main-thread headroom;
+    // at rest on 120Hz displays, cap to ~60fps so WebGL + DOM never starve interactive input.
+    const resting =
+      !this.press?.carried && !face.player.active('performance')
+    const typingBurst = resting && now - this.lastTypedAt < 350
+    const minInterval = face.asleep
+      ? 80
+      : typingBurst
+        ? 50
+        : resting
+          ? 16
+          : 0
     if (minInterval > 0 && now - this.lastDraw < minInterval) return
     const dt = Math.min(0.1, this.lastDraw ? (now - this.lastDraw) / 1000 : 0)
     this.lastDraw = now
@@ -1003,12 +1011,19 @@ export class FaceDriver {
     const half = VISOR_PX / 2
     const halfHeight =
       (VISOR_PX * face.identity.height) / face.identity.width / 2
-    this.holder.style.transform = `translate3d(${(x - half).toFixed(2)}px, ${(y - halfHeight).toFixed(2)}px, 0) scale(${scale.toFixed(4)})`
+    const holderTransform = `translate3d(${(x - half).toFixed(2)}px, ${(y - halfHeight).toFixed(2)}px, 0) scale(${scale.toFixed(4)})`
+    if (holderTransform !== this.lastHolderTransform) {
+      this.lastHolderTransform = holderTransform
+      this.holder.style.transform = holderTransform
+    }
     const headTransform = `translate(${(head.dx * unit).toFixed(2)}px, ${(head.dy * unit).toFixed(2)}px) rotate(${head.tilt.toFixed(2)}deg) scale(${(head.scale * (1 + head.squash)).toFixed(4)}, ${(head.scale * (1 - head.squash)).toFixed(4)})`
-    this.plate.style.transform = headTransform
-    // The arcs leave the head, so they lean and nod with it.
-    const sheet = this.waves[0]?.ownerSVGElement
-    if (sheet) sheet.style.transform = headTransform
+    if (headTransform !== this.lastHeadTransform) {
+      this.lastHeadTransform = headTransform
+      this.plate.style.transform = headTransform
+      // The arcs leave the head, so they lean and nod with it.
+      const sheet = this.waves[0]?.ownerSVGElement
+      if (sheet) sheet.style.transform = headTransform
+    }
     this.emit(now, still)
 
     if (now - this.wordsAt > 300) {

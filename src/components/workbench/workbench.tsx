@@ -255,6 +255,22 @@ export function WorkbenchSurface({
 
   const [feed] = useState(createFeed)
   const [icons] = useState(createIconStore)
+  const pendingMove = useRef<{ json: string; frame: number } | null>(null)
+  const flushMove = useCallback(() => {
+    const pending = pendingMove.current
+    if (!pending) return
+    pendingMove.current = null
+    if (pending.frame) cancelAnimationFrame(pending.frame)
+    handle.current?.pointer(pending.json)
+  }, [])
+  useEffect(
+    () => () => {
+      if (pendingMove.current?.frame)
+        cancelAnimationFrame(pendingMove.current.frame)
+      pendingMove.current = null
+    },
+    [],
+  )
 
   useEffect(() => {
     const element = host.current
@@ -398,17 +414,32 @@ export function WorkbenchSurface({
           onMouseDown={(event) => {
             event.preventDefault()
             input.current?.focus({ preventScroll: true })
+            flushMove()
             handle.current?.pointer(pointerJson('down', event))
           }}
           onPointerDown={(event) =>
             event.currentTarget.setPointerCapture(event.pointerId)
           }
-          onPointerUp={(event) =>
+          onPointerUp={(event) => {
+            flushMove()
             handle.current?.pointer(pointerJson('up', event))
-          }
-          onPointerMove={(event) =>
-            handle.current?.pointer(pointerJson('move', event))
-          }
+          }}
+          onPointerMove={(event) => {
+            const json = pointerJson('move', event)
+            if (pendingMove.current) {
+              pendingMove.current.json = json
+              return
+            }
+            const entry = {
+              json,
+              frame: requestAnimationFrame(() => {
+                const current = pendingMove.current
+                pendingMove.current = null
+                if (current) handle.current?.pointer(current.json)
+              }),
+            }
+            pendingMove.current = entry
+          }}
           onContextMenu={(event) => event.preventDefault()}
           className="relative min-h-0 flex-1 cursor-default touch-none overflow-hidden [contain:layout_style_paint] bg-term whitespace-pre text-term-ink outline-none"
         />
