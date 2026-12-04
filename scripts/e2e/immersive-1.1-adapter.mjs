@@ -1501,11 +1501,31 @@ export async function createAdapter({ candidate, runDir, caseId, seed }) {
       }
     }
 
+    const findLatestFrame = async () => {
+      const visibleHandle = await page
+        .locator(
+          '[data-slot="artifact-runtime"][data-visible="true"] iframe, [data-slot="artifact-runtime-focused"] iframe',
+        )
+        .last()
+        .elementHandle()
+        .catch(() => null)
+      if (visibleHandle) {
+        const cf = await visibleHandle.contentFrame().catch(() => null)
+        if (cf) return cf
+      }
+      const reversed = [...page.frames().filter((f) => f !== page.mainFrame())].reverse()
+      return (
+        reversed.find((f) => f.url().startsWith('blob:') || f.url().startsWith('about:srcdoc')) ??
+        reversed.find((f) => f.url() !== 'about:blank') ??
+        null
+      )
+    }
+
     const mountDeadline = Date.now() + 25_000
     while (Date.now() < mountDeadline) {
-      for (const f of page.frames()) {
-        if (f === page.mainFrame()) continue
-        const ready = await f
+      const candidate = await findLatestFrame()
+      if (candidate) {
+        const ready = await candidate
           .evaluate(() => {
             const hasStage =
               document.querySelectorAll('[data-theorem-scenery-stage], canvas, svg').length > 0
@@ -1516,18 +1536,13 @@ export async function createAdapter({ candidate, runDir, caseId, seed }) {
           .catch(() => false)
         if (ready) {
           await page.waitForTimeout(1000)
-          return f
+          return candidate
         }
       }
       await page.waitForTimeout(500)
     }
 
-    const childFrames = page.frames().filter((f) => f !== page.mainFrame())
-    return (
-      childFrames.find((f) => f.url().startsWith('blob:') || f.url().startsWith('about:srcdoc')) ??
-      childFrames.find((f) => f.url() !== 'about:blank') ??
-      null
-    )
+    return findLatestFrame()
   }
 
   function createLiveAuthoredSession({
@@ -2425,20 +2440,28 @@ export async function createAdapter({ candidate, runDir, caseId, seed }) {
         const { browser: liveBrowser, context, page } = liveSession
         const thread = turns(liveSession)
 
-        // Pick a real non-fixture model from the live catalog (honoring COHORT_MODEL if set)
+        // Pick a real non-fixture tool-capable model from the live catalog (honoring COHORT_MODEL if set)
+        const modelRefOf = (m) =>
+          m?.ref ?? (m?.provider ? `${m.provider}/${m.model ?? m.id}` : (m?.id ?? m?.model ?? ''))
         const catalog = await thread.json('/models').catch(() => ({}))
         const models = catalog.models ?? catalog.catalog ?? []
-        const realModels = models.filter((m) => (m.provider ?? m.id?.split('/')[0]) !== 'fixture')
+        const realModels = models.filter((m) => {
+          const ref = modelRefOf(m)
+          return Boolean(ref) && !ref.startsWith('fixture/') && m.provider !== 'fixture'
+        })
+        const toolModels = realModels.filter(
+          (m) => !Array.isArray(m.supported_parameters) || m.supported_parameters.includes('tools'),
+        )
+        const pool = toolModels.length > 0 ? toolModels : realModels
         const preferred = process.env.COHORT_MODEL ?? ''
         const pref = await thread.json('/preferences').catch(() => ({}))
         const selected =
-          (preferred &&
-            realModels.find((m) => `${m.provider}/${m.model ?? m.id}` === preferred)) ||
-          realModels.find((m) => `${m.provider}/${m.model ?? m.id}` === pref.defaultModel) ||
-          realModels.find((m) =>
-            /claude|gpt-5|gpt-4|gemini|minimax/i.test(`${m.provider}/${m.model ?? m.id}`),
+          (preferred && pool.find((m) => modelRefOf(m) === preferred || m.id === preferred)) ||
+          pool.find((m) => modelRefOf(m) === pref.defaultModel) ||
+          pool.find((m) =>
+            /deepseek-v4-pro|claude|gpt-5|gpt-4|gemini|minimax/i.test(modelRefOf(m)),
           ) ||
-          realModels[0]
+          pool[0]
 
         if (!selected) {
           throw new BlockedError(
@@ -2446,7 +2469,7 @@ export async function createAdapter({ candidate, runDir, caseId, seed }) {
           )
         }
 
-        const modelName = `${selected.provider}/${selected.model ?? selected.id}`
+        const modelName = modelRefOf(selected)
         await thread.setPreferences([modelName], modelName)
 
         // Fresh independent thread at ${UI}/
@@ -2470,10 +2493,33 @@ export async function createAdapter({ candidate, runDir, caseId, seed }) {
           ? `${sent.acting.provider}/${sent.acting.model}`
           : modelName
 
-        // Capture exact outgoing /runs/${finalRunId}/model-requests payload to disk
-        const modelRequests = await thread.json(
+        // Capture exact outgoing /runs/${finalRunId}/model-requests payload (hydrating full request bodies)
+        const reqSummary = await thread.json(
           `/runs/${encodeURIComponent(finalRunId)}/model-requests`,
         )
+        const hydratedReqs = []
+        for (const req of reqSummary?.requests ?? []) {
+          if (!req?.requestId) continue
+          const bodyRes = await thread
+            .api(
+              `/runs/${encodeURIComponent(finalRunId)}/model-requests/${encodeURIComponent(req.requestId)}`,
+            )
+            .catch(() => null)
+          let body = null
+          if (bodyRes?.ok()) {
+            const raw = await bodyRes.text()
+            try {
+              body = JSON.parse(raw)
+            } catch {
+              body = raw
+            }
+          }
+          hydratedReqs.push({ ...req, body })
+        }
+        const modelRequests = {
+          ...reqSummary,
+          requests: hydratedReqs.length ? hydratedReqs : (reqSummary?.requests ?? []),
+        }
         const reqBytes = Buffer.from(JSON.stringify(modelRequests, null, 2) + '\n', 'utf8')
         const reqSha256 = sha256Hex(reqBytes)
         const safeId = String(id ?? family ?? finalRunId).replace(/[^A-Za-z0-9._-]/g, '-')

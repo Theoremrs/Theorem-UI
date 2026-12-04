@@ -35,7 +35,7 @@ function describe(body) {
   }
 }
 
-createServer(async (req, res) => {
+const server = createServer(async (req, res) => {
   if (req.url === '/__calls') return answer(res, 200, calls)
 
   const chunks = []
@@ -63,4 +63,7 @@ createServer(async (req, res) => {
   res.writeHead(up.status, headers)
   if (up.body) Readable.fromWeb(up.body).pipe(res)
   else res.end()
-}).listen(PORT, '127.0.0.1', () => console.log(`provider stand-in on ${PORT}`))
+})
+server.requestTimeout = 0
+server.headersTimeout = 0
+server.listen(PORT, '127.0.0.1', () => console.log(`provider stand-in on ${PORT}`))

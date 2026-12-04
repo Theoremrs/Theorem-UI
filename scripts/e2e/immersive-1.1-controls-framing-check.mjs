@@ -958,18 +958,33 @@ async function runCheck3(browser) {
 
       const targetPath = process.env.LIVE_ARTIFACT_THREAD_PATH ?? '/'
       await page.goto(`${LIVE_STACK_URL}${targetPath}`, { waitUntil: 'domcontentloaded', timeout: 60_000 })
-      await waitSettle(page, 600)
-
-      const composer = page
-        .getByRole('textbox', { name: 'Message input', exact: true })
-        .or(page.locator('[data-composer-float] textarea, [data-composer-float] [contenteditable="true"]'))
+      // Wait for the thread messages / artifact card to finish hydrating before expanding
+      await page
+        .locator('button:has-text("Expand"), [data-slot="artifact-runtime"]')
         .first()
+        .waitFor({ state: 'visible', timeout: 20_000 })
+        .catch(() => {})
+
+      // If this thread has an artifact, open its focused workspace so the live artifact sits behind the floating composer
+      const focusedSlot = page.locator('[data-slot="artifact-runtime-focused"]').first()
+      if (!(await focusedSlot.isVisible().catch(() => false))) {
+        const expandBtn = page.getByRole('button', { name: 'Expand' }).first()
+        if (await expandBtn.isVisible().catch(() => false)) {
+          await expandBtn.click().catch(() => {})
+          await focusedSlot.waitFor({ state: 'visible', timeout: 15_000 }).catch(() => {})
+          await waitSettle(page, 1200)
+        }
+      }
+
+      const composer = page.getByRole('textbox', { name: 'Message input', exact: true }).first()
       await composer.waitFor({ state: 'visible', timeout: 30_000 })
 
       const beforeBox = normalizeRect(await composer.boundingBox())
       const runtimeBefore = await page
         .evaluate(() => {
-          const el = document.querySelector('[data-slot="artifact-runtime"]')
+          const el =
+            document.querySelector('[data-slot="artifact-runtime"][data-visible="true"]') ??
+            document.querySelector('[data-slot="artifact-runtime"]')
           return el ? { present: true, dataset: { ...el.dataset } } : { present: false }
         })
         .catch(() => ({ present: false }))
@@ -980,20 +995,41 @@ async function runCheck3(browser) {
       await page.keyboard.type('Live composer coexistence line 2 with wrapped text')
       await page.keyboard.press('Shift+Enter')
       await page.keyboard.type('Line 3 check.')
+      await page.keyboard.press('Shift+Enter')
+      await page.keyboard.type('Line 4 check.')
       for (let i = 0; i < 6; i++) {
         await page.keyboard.press('Shift+ArrowLeft')
       }
-      await waitSettle(page, 200)
+      await waitSettle(page, 250)
 
       const afterBox = normalizeRect(await composer.boundingBox())
+      const selectionInfo = await composer
+        .evaluate((el) => {
+          if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) {
+            return {
+              len: el.value.length,
+              selectedLen: Math.abs((el.selectionEnd ?? 0) - (el.selectionStart ?? 0)),
+            }
+          }
+          const sel = window.getSelection()?.toString() ?? ''
+          return { len: (el.textContent ?? '').length, selectedLen: sel.length }
+        })
+        .catch(() => ({ len: 0, selectedLen: 0 }))
       const runtimeAfter = await page
         .evaluate(() => {
-          const el = document.querySelector('[data-slot="artifact-runtime"]')
+          const el =
+            document.querySelector('[data-slot="artifact-runtime"][data-visible="true"]') ??
+            document.querySelector('[data-slot="artifact-runtime"]')
           return el ? { present: true, dataset: { ...el.dataset } } : { present: false }
         })
         .catch(() => ({ present: false }))
 
-      // Send the real message through the signed-in route and observe the real /api/chat/v1 run request
+      // Capture screenshot while expanded multi-line composer floats over the active artifact
+      const shot = await saveScreenshot(page, 'live-stack-composer-coexistence')
+      rec.addScreenshot(shot)
+
+      // Move cursor to end and send the real message through the signed-in route
+      await page.keyboard.press('ArrowRight')
       const runResponsePromise = page
         .waitForResponse(
           (res) =>
@@ -1003,17 +1039,15 @@ async function runCheck3(browser) {
           { timeout: 25_000 },
         )
         .catch(() => null)
-      await page.keyboard.press('ControlOrMeta+Enter')
+      await page.keyboard.press('Enter')
       const runRes = await runResponsePromise
       await waitSettle(page, 300)
-
-      const shot = await saveScreenshot(page, 'live-stack-composer-coexistence')
-      rec.addScreenshot(shot)
 
       rec.measure('live-stack', {
         url: `${LIVE_STACK_URL}${targetPath}`,
         beforeBox,
         afterBox,
+        selectionInfo,
         runtimeBefore,
         runtimeAfter,
         sendResponse: runRes ? { status: runRes.status(), url: runRes.url() } : null,
@@ -1023,6 +1057,11 @@ async function runCheck3(browser) {
         'live-stack: floating composer expands on multi-line text',
         Boolean(beforeBox && afterBox && afterBox.height > beforeBox.height),
         `height ${beforeBox?.height?.toFixed?.(1)}px -> ${afterBox?.height?.toFixed?.(1)}px`,
+      )
+      rec.assert(
+        'live-stack: keyboard text selection works in live signed-in composer',
+        selectionInfo.len >= 40 && selectionInfo.selectedLen >= 4,
+        JSON.stringify(selectionInfo),
       )
       rec.assert(
         'live-stack: active artifact runtime does not reset while typing/expanding',

@@ -300,18 +300,25 @@ if (process.env.E2E_KEY_STANDIN) {
   })
   await ready('standin', `${STANDIN}/__calls`)
   const endpoint = { endpoint: `${STANDIN}/api/v1` }
+  const standinModels = process.env.E2E_STANDIN_MODELS
+    ? process.env.E2E_STANDIN_MODELS.split(',').map((model) => model.trim())
+    : STANDIN_MODELS
   serverEnv.THEOREM_MODELS_JSON = join(DATA_DIR, 'standin-models.json')
   writeFileSync(
     serverEnv.THEOREM_MODELS_JSON,
     JSON.stringify({
       models: {
         openrouter: Object.fromEntries(
-          STANDIN_MODELS.map((model) => [model, endpoint]),
+          standinModels.map((model) => [model, endpoint]),
         ),
       },
     }),
   )
-  delete serverEnv.OPENROUTER_API_KEY
+  if (process.env.E2E_KEY_STANDIN_PRELOAD) {
+    serverEnv.OPENROUTER_API_KEY = secret.testProviderKey
+  } else {
+    delete serverEnv.OPENROUTER_API_KEY
+  }
 }
 
 // For scripts/e2e/crm-context.mjs: every OpenRouter model answers from
