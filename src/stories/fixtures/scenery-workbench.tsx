@@ -3152,7 +3152,17 @@ export function SceneryWorkbenchScene() {
         const s = surfaceRef.current
         const ed = editRef.current
         if (!s || s.disposed || !ed) return null
-        const addBtnNode = ed.node.children[1]
+        const findAddBtn = (node: Node): Node | null => {
+          if (typeof node.accessibleName === 'string' && /add new subject/i.test(node.accessibleName)) {
+            return node
+          }
+          for (const child of node.children) {
+            const found = findAddBtn(child)
+            if (found) return found
+          }
+          return null
+        }
+        const addBtnNode = findAddBtn(ed.node) ?? ed.node.children[1]?.children?.[0] ?? ed.node.children[1]
         if (!addBtnNode) return null
         const box = s.display.domElement.getBoundingClientRect()
         const gb = addBtnNode.getGlobalBounds()

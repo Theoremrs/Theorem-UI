@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { appDependencies, AppDependencies } from '../app-dependencies'
 import { APP_LIBRARIES } from '../app-libraries'
+import { APP_OPERATIONS } from '../app-operations'
 import { librarySources } from '../app-library-sources'
 import { INTERFACE_RECORDS } from '../../artifacts/capabilities/records'
 import {
@@ -69,6 +70,14 @@ describe('@theorem/scenery App compiler & capability integration', () => {
     expect(INTERFACE_RECORDS.some((r) => r.id === 'library:@theorem/rapier')).toBe(true)
     expect(INTERFACE_RECORDS.some((r) => r.id === 'library:@theorem/three')).toBe(true)
     expect(INTERFACE_RECORDS.some((r) => r.id === 'library:@theorem/phaser')).toBe(true)
+  })
+
+  test('APP_OPERATIONS descriptions stay within the backend 1024-byte client_operation limit', () => {
+    for (const op of APP_OPERATIONS) {
+      expect(Buffer.byteLength(op.description, 'utf8')).toBeLessThanOrEqual(1024)
+    }
+    const checkOp = APP_OPERATIONS.find((op) => op.name === 'app.check')
+    expect(checkOp?.description).toContain('@theorem/scenery')
   })
 
   test('send-recovery degradation tracker starts clean and can be inspected/cleared', () => {
