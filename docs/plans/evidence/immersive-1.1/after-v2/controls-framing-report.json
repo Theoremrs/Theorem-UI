@@ -1,20 +1,20 @@
 {
   "schema": "theorem.immersive.controls-framing-check/1",
   "specVersion": "1.1",
-  "startedAt": "2026-12-03T18:42:43.349Z",
-  "finishedAt": "2026-12-03T18:45:32.193Z",
+  "startedAt": "2026-12-03T22:22:01.584Z",
+  "finishedAt": "2026-12-03T22:25:24.407Z",
   "sceneryBaseUrl": "http://127.0.0.1:3481",
-  "liveStackUrl": null,
+  "liveStackUrl": "http://localhost:3109",
   "outDir": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/after-v2",
   "status": "passed",
   "summary": {
     "totalChecks": 6,
     "passedChecks": 6,
     "failedChecks": 0,
-    "totalAssertions": 132,
-    "passedAssertions": 132,
+    "totalAssertions": 136,
+    "passedAssertions": 136,
     "failedAssertions": 0,
-    "screenshotsCaptured": 22
+    "screenshotsCaptured": 23
   },
   "checks": [
     {
@@ -1121,7 +1121,7 @@
       "id": "CHECK-3",
       "title": "Composer coexistence (story overlay + optional live stack)",
       "status": "passed",
-      "passedCount": 16,
+      "passedCount": 20,
       "failedCount": 0,
       "assertions": [
         {
@@ -1203,6 +1203,26 @@
           "name": "scenery-gradient-descent/phone: zero unintended constructionRevision mutation while typing/selecting",
           "passed": true,
           "detail": "revision 0 -> 0"
+        },
+        {
+          "name": "live-stack: floating composer expands on multi-line text",
+          "passed": true,
+          "detail": "height 48.0px -> 96.0px"
+        },
+        {
+          "name": "live-stack: keyboard text selection works in live signed-in composer",
+          "passed": true,
+          "detail": "{\"len\":108,\"selectedLen\":6}"
+        },
+        {
+          "name": "live-stack: active artifact runtime does not reset while typing/expanding",
+          "passed": true,
+          "detail": "{\"runtimeBefore\":{\"present\":true,\"dataset\":{\"slot\":\"artifact-runtime\",\"runtimeId\":\"runtime-1\",\"visible\":\"true\"}},\"runtimeAfter\":{\"present\":true,\"dataset\":{\"slot\":\"artifact-runtime\",\"runtimeId\":\"runtime-1\",\"visible\":\"true\"}}}"
+        },
+        {
+          "name": "live-stack: real message sent through signed-in route",
+          "passed": true,
+          "detail": "201 http://localhost:3109/api/chat/v1/threads/chatthread_sha256%3A98209c3e46526caedd44e175d/messages"
         }
       ],
       "screenshots": [
@@ -1229,11 +1249,15 @@
           "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/after-v2/scenery-gradient-descent-phone-composer-expanded.png",
           "sha256": "c5470687e4dfdf3bbd56f298e91fa8a47d8d876fb2365a75802e1b2e5591af9d",
           "bytes": 114627
+        },
+        {
+          "name": "live-stack-composer-coexistence",
+          "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/after-v2/live-stack-composer-coexistence.png",
+          "sha256": "3db659e99a218eecc07569f30441c764b1471ec709299230b121c6831784a0dc",
+          "bytes": 77724
         }
       ],
-      "notes": [
-        "Signed-in live stack route skipped (set LIVE_STACK_URL or E2E_UI_URL to enable)."
-      ],
+      "notes": [],
       "measurements": {
         "scenery-hopfield/desktop": {
           "beforeComposerBox": {
@@ -1337,6 +1361,45 @@
             "actionOverlap": 0,
             "probeOverlap": 0,
             "compareOverlap": 0
+          }
+        },
+        "live-stack": {
+          "url": "http://localhost:3109/c/chatthread_sha256%3A98209c3e46526caedd44e175d",
+          "beforeBox": {
+            "x": 556.625,
+            "y": 766.828125,
+            "width": 607.75,
+            "height": 48
+          },
+          "afterBox": {
+            "x": 556.625,
+            "y": 718.828125,
+            "width": 607.75,
+            "height": 96
+          },
+          "selectionInfo": {
+            "len": 108,
+            "selectedLen": 6
+          },
+          "runtimeBefore": {
+            "present": true,
+            "dataset": {
+              "slot": "artifact-runtime",
+              "runtimeId": "runtime-1",
+              "visible": "true"
+            }
+          },
+          "runtimeAfter": {
+            "present": true,
+            "dataset": {
+              "slot": "artifact-runtime",
+              "runtimeId": "runtime-1",
+              "visible": "true"
+            }
+          },
+          "sendResponse": {
+            "status": 201,
+            "url": "http://localhost:3109/api/chat/v1/threads/chatthread_sha256%3A98209c3e46526caedd44e175d/messages"
           }
         }
       }
