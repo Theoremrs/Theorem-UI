@@ -1,4 +1,12 @@
-import { afterAll, afterEach, beforeAll, beforeEach, expect, spyOn, test } from 'bun:test'
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  expect,
+  spyOn,
+  test,
+} from 'bun:test'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import * as esbuild from 'esbuild-wasm'
 import { LoroDoc } from 'loro-crdt/base64'
@@ -7,10 +15,18 @@ import type { ReactNode } from 'react'
 import * as bundles from '@/lib/blocks/export'
 import { BLOCK_SANDBOX } from '@/lib/blocks/executor'
 import * as hosted from '@/lib/blocks/hosted-app'
+import { inlineFillHeight } from '@/lib/blocks/presentation'
 import { fromBase64 } from '@/lib/blocks/state'
-import { call } from '@/lib/blocks/sandbox/protocol'
-import type { PageMethods } from '@/lib/blocks/sandbox/protocol'
-import { documentViewKey, useViewInstances } from '@/lib/generative/view-instances'
+import { call, serve as serveCall } from '@/lib/blocks/sandbox/protocol'
+import type {
+  PageMethods,
+  Presentation,
+  SandboxMethods,
+} from '@/lib/blocks/sandbox/protocol'
+import {
+  documentViewKey,
+  useViewInstances,
+} from '@/lib/generative/view-instances'
 import type { NotebookForm, RetainedOutputs } from '@/lib/notebooks/forms'
 import { BROWSER_RUN_HOSTS } from '@/lib/notebooks/marimo'
 import { encodeNote } from '@/lib/theorem/note-canonical'
@@ -51,6 +67,13 @@ import {
 } from './artifact-registry'
 import { ArtifactView } from './artifact-renderers'
 import { NotePanel } from '../notes/note-panel'
+import { useArtifactRuntimes } from './artifact-runtime'
+import type { RuntimeSurface } from './artifact-runtime'
+import {
+  ArtifactRuntimeHost,
+  RuntimeSurfaceContext,
+} from './artifact-runtime-host'
+import { WorkspaceSurface } from '@/components/shell/workspace-surface'
 
 const MARIMO_SOURCE = `import marimo
 
@@ -76,7 +99,10 @@ const RUN: RetainedOutputs = {
   inputs: { run: true },
   cells: [
     { id: 'Hbol', outputs: [] },
-    { id: 'MJUe', outputs: [{ mime: 'text/html', data: '<h1>Recorded timings</h1>' }] },
+    {
+      id: 'MJUe',
+      outputs: [{ mime: 'text/html', data: '<h1>Recorded timings</h1>' }],
+    },
   ],
   execution: {
     host: 'gpu-host-1',
@@ -88,8 +114,9 @@ const RUN: RetainedOutputs = {
 
 // The SDK resolves routes against the page's origin, which a bare happy-dom
 // page does not have.
-const happyDOM = (window as unknown as { happyDOM: { setURL: (url: string) => void } })
-  .happyDOM
+const happyDOM = (
+  window as unknown as { happyDOM: { setURL: (url: string) => void } }
+).happyDOM
 beforeAll(() => happyDOM.setURL('http://localhost:3000/'))
 afterAll(() => happyDOM.setURL('about:blank'))
 
@@ -111,12 +138,17 @@ function fakeTheorem({
   documents?: Parameters<typeof documentRoutes>[0]
 } = {}) {
   let release = () => {}
-  const gate = held ? new Promise<void>((resolve) => (release = resolve)) : undefined
+  const gate = held
+    ? new Promise<void>((resolve) => (release = resolve))
+    : undefined
   const reads: Array<string> = []
   const restore = installFakeTheorem({
     ...documentRoutes(documents),
     'GET /api/artifacts/v1/host': () => artifactHost(execute),
-    'GET /api/artifacts/v1/documents/:documentId/outputs': async (_params, request) => {
+    'GET /api/artifacts/v1/documents/:documentId/outputs': async (
+      _params,
+      request,
+    ) => {
       reads.push(new URL(request.url).search)
       await gate
       return outputsAnswer(SOURCE_REVISION, runs, request)
@@ -139,14 +171,22 @@ afterEach(() => theorem.restore())
 const render = (node: ReactNode) =>
   mount(
     <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      client={
+        new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      }
     >
       {node}
     </QueryClientProvider>,
   )
 
-const part = (documentId: string, notebook: NotebookForm, sourceRevision?: string) =>
-  readArtifact(notebookPart(documentId, notebook, { position: 3, sourceRevision }))!
+const part = (
+  documentId: string,
+  notebook: NotebookForm,
+  sourceRevision?: string,
+) =>
+  readArtifact(
+    notebookPart(documentId, notebook, { position: 3, sourceRevision }),
+  )!
 
 const observable = (position = 3) =>
   readArtifact(
@@ -166,7 +206,9 @@ const observable = (position = 3) =>
   )!
 
 /** A stored marimo part: it names where its outputs are and carries none. */
-const marimo = (extra: Partial<Extract<NotebookForm, { form: 'marimo' }>> = {}) =>
+const marimo = (
+  extra: Partial<Extract<NotebookForm, { form: 'marimo' }>> = {},
+) =>
   part(
     'timings',
     {
@@ -193,8 +235,8 @@ function captureDocuments() {
       return document
     },
   )
-  const runtime = spyOn(bundles, 'bundleNotebookRuntime').mockImplementation(() =>
-    originalRuntime(esbuild),
+  const runtime = spyOn(bundles, 'bundleNotebookRuntime').mockImplementation(
+    () => originalRuntime(esbuild),
   )
   return {
     documents,
@@ -205,18 +247,25 @@ function captureDocuments() {
   }
 }
 
-afterEach(cleanup)
+afterEach(async () => {
+  await cleanup()
+  useArtifactRuntimes.getState().reset()
+})
 
 const status = (container: HTMLElement) =>
   container.querySelector('[role="status"]')!.textContent
 
 test('notebooks resolve by their form to the contract renderers, at every distance, with no live session', () => {
   for (const distance of ['preview', 'thing', 'interactive'] as const) {
-    expect(representationOf(observable(), distance).renderer).toBe('theorem-observable')
+    expect(representationOf(observable(), distance).renderer).toBe(
+      'theorem-observable',
+    )
     expect(representationOf(marimo(), distance).renderer).toBe('theorem-marimo')
     expect(isLive(marimo(), distance)).toBe(false)
   }
-  expect(representationOf(marimo(), 'thing').locators).toContain('notebook_cell')
+  expect(representationOf(marimo(), 'thing').locators).toContain(
+    'notebook_cell',
+  )
   expect(marimo().kind).toBe('marimo')
   expect(marimo().documentId).toBe('timings')
 })
@@ -227,7 +276,10 @@ test('a notebook in a newer form version reaches its renderer, which says it can
     title: 'Later',
     cells: [],
   })
-  const newer = readArtifact({ ...stored, payload: { ...stored.payload, formVersion: 2 } })!
+  const newer = readArtifact({
+    ...stored,
+    payload: { ...stored.payload, formVersion: 2 },
+  })!
   expect(newer.notebook).toBeUndefined()
   expect(representationOf(newer, 'thing').renderer).toBe('theorem-observable')
   const { container } = await render(
@@ -253,7 +305,11 @@ const RENTS = {
   form: 'observable',
   title: 'Rents',
   cells: [
-    { id: 'rent', kind: 'js', source: 'views.param(Inputs.range([500, 4000], { value: 1200 }), "rent")' },
+    {
+      id: 'rent',
+      kind: 'js',
+      source: 'views.param(Inputs.range([500, 4000], { value: 1200 }), "rent")',
+    },
     { id: 'share', kind: 'js', source: 'rent / 3000' },
   ],
   data: {},
@@ -272,7 +328,13 @@ const rents = (documentId: string) =>
 async function savedHead(
   documentId: string,
   publication: { form: string; title: string },
-  { position = 5, state = {} }: { position?: number; state?: Record<string, Record<string, unknown>> } = {},
+  {
+    position = 5,
+    state = {},
+  }: {
+    position?: number
+    state?: Record<string, Record<string, unknown>>
+  } = {},
 ) {
   const doc = LoroDoc.fromSnapshot(savedArtifactBody(publication))
   for (const [name, records] of Object.entries(state))
@@ -290,7 +352,8 @@ async function savedHead(
 /** A state collection of the document as it is saved now. */
 function savedState(head: Awaited<ReturnType<typeof savedHead>>, name: string) {
   const { canonical } = head.saved()
-  if (canonical.placement !== 'inline') throw new Error('fixture must be inline')
+  if (canonical.placement !== 'inline')
+    throw new Error('fixture must be inline')
   return LoroDoc.fromSnapshot(fromBase64(canonical.bytesBase64))
     .getMap(`app-state:${name}`)
     .toJSON() as Record<string, unknown>
@@ -306,7 +369,7 @@ test('Copy and Download read the newest revision from its document, and an older
   expect(pinned).not.toContain('rent * 12')
 })
 
-test('the newest revision runs its document\'s head, starts from where its views were left, and saves where they are left', async () => {
+test("the newest revision runs its document's head, starts from where its views were left, and saves where they are left", async () => {
   const head = await savedHead('rents-head', RENTS_HEAD, {
     state: { notebook: { saved: { params: { rent: 1800 } } } },
   })
@@ -346,7 +409,11 @@ test('the newest revision runs its document\'s head, starts from where its views
         } as never),
       )
     await waitFor(
-      () => (savedState(head, 'notebook').saved as { params?: { rent?: number } } | undefined)?.params?.rent === 2100,
+      () =>
+        (
+          savedState(head, 'notebook').saved as
+            { params?: { rent?: number } } | undefined
+        )?.params?.rent === 2100,
       3000,
     )
     expect(head.writes.length).toBe(writes + 1)
@@ -368,8 +435,13 @@ test('the newest revision runs its document\'s head, starts from where its views
 
   // A view opened later starts from where the last one left its views.
   try {
-    await render(<ArtifactView artifact={rents('rents-head')} distance="thing" latest />)
-    await waitFor(() => capture.documents.at(-1)!.includes('"params":{"rent":2100}'), 10_000)
+    await render(
+      <ArtifactView artifact={rents('rents-head')} distance="thing" latest />,
+    )
+    await waitFor(
+      () => capture.documents.at(-1)!.includes('"params":{"rent":2100}'),
+      10_000,
+    )
   } finally {
     capture.restore()
   }
@@ -384,7 +456,11 @@ test('an older revision runs as its message pinned it, and keeps what changes in
   let close = () => {}
   try {
     const { container } = await render(
-      <ArtifactView artifact={rents('rents-pinned')} distance="thing" latest={false} />,
+      <ArtifactView
+        artifact={rents('rents-pinned')}
+        distance="thing"
+        latest={false}
+      />,
     )
     const frame = await connectAppFrame(container)
     close = frame.close
@@ -393,11 +469,17 @@ test('an older revision runs as its message pinned it, and keeps what changes in
     expect(built).not.toContain('rent * 12')
     // Revision 3 is not the document's current one, so its views start where the message left them.
     expect(built).not.toContain('"rent":1800')
-    expect(status(container)).toContain('Saved revision 3. Changes you make here are not saved.')
+    expect(status(container)).toContain(
+      'Saved revision 3. Changes you make here are not saved.',
+    )
     expect(buttonNamed(container, 'Open latest')).toBeDefined()
 
     await act(() =>
-      call<PageMethods, 'state.set'>(frame.rpc, 'state.set', { name: 'picks', key: 'austin', value: 1 }),
+      call<PageMethods, 'state.set'>(frame.rpc, 'state.set', {
+        name: 'picks',
+        key: 'austin',
+        value: 1,
+      }),
     )
     await act(() =>
       call<PageMethods, 'frame.selection'>(frame.rpc, 'frame.selection', {
@@ -447,28 +529,37 @@ test('an open view of the newest revision reports how its cells settle, under it
   expect(view()).toBeUndefined()
 }, 20_000)
 
-test('an older revision reports nothing as its document\'s open view', async () => {
+test("an older revision reports nothing as its document's open view", async () => {
   const head = await savedHead('rents-old-open', RENTS_HEAD)
   serve({ documents: [head] })
   const capture = captureDocuments()
   let close = () => {}
   try {
     const { container } = await render(
-      <ArtifactView artifact={rents('rents-old-open')} distance="thing" latest={false} />,
+      <ArtifactView
+        artifact={rents('rents-old-open')}
+        distance="thing"
+        latest={false}
+      />,
     )
     const frame = await connectAppFrame(container)
     close = frame.close
     await act(() =>
-      call<PageMethods, 'frame.status'>(frame.rpc, 'frame.status', { cell: 'share', stage: 'ready' }),
+      call<PageMethods, 'frame.status'>(frame.rpc, 'frame.status', {
+        cell: 'share',
+        stage: 'ready',
+      }),
     )
-    expect(useViewInstances.getState().byKey[documentViewKey('rents-old-open')]).toBeUndefined()
+    expect(
+      useViewInstances.getState().byKey[documentViewKey('rents-old-open')],
+    ).toBeUndefined()
   } finally {
     close()
     capture.restore()
   }
 }, 20_000)
 
-test('an Observable notebook runs in an App frame with no policy of the host\'s', async () => {
+test("an Observable notebook runs in an App frame with no policy of the host's", async () => {
   const capture = captureDocuments()
   try {
     const { container } = await render(
@@ -483,9 +574,261 @@ test('an Observable notebook runs in an App frame with no policy of the host\'s'
   }
 }, 20_000)
 
+/**
+ * The shell around a notebook: the runtime host the shell mounts once, the
+ * workspace column a focused artifact takes, and the notebook drawn on each
+ * `surface` a view of it is on.
+ */
+function shellOf(
+  artifact: TheoremArtifact,
+  client: QueryClient,
+  ...surfaces: Array<RuntimeSurface>
+) {
+  return (
+    <QueryClientProvider client={client}>
+      <ArtifactRuntimeHost />
+      <div data-workspace-area="">
+        <WorkspaceSurface />
+        {surfaces.map((surface, index) => (
+          <RuntimeSurfaceContext key={index} value={surface}>
+            <ArtifactView artifact={artifact} distance="thing" latest />
+          </RuntimeSurfaceContext>
+        ))}
+      </div>
+    </QueryClientProvider>
+  )
+}
+
+const runtimeElementOf = (frame: Element) =>
+  frame.closest<HTMLElement>('[data-slot="artifact-runtime"]')!
+
+/**
+ * Gives every element a 600×400 box: happy-dom lays nothing out, and the host
+ * places a runtime only where its slot has a rectangle. These properties are
+ * the page's, not this test's, so the returned `restore` puts the prototype
+ * back: left in place they would hand every suite that runs after this one in
+ * the same process a layout it did not ask for.
+ */
+function sizedPage() {
+  const saved = (
+    ['clientWidth', 'clientHeight', 'offsetWidth', 'offsetHeight'] as const
+  ).map((name) => {
+    const descriptor = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      name,
+    )
+    Object.defineProperty(HTMLElement.prototype, name, {
+      configurable: true,
+      get: () => (/Width$/.test(name) ? 600 : 400),
+    })
+    return [name, descriptor] as const
+  })
+  return () => {
+    for (const [name, descriptor] of saved)
+      if (descriptor)
+        Object.defineProperty(HTMLElement.prototype, name, descriptor)
+      else Reflect.deleteProperty(HTMLElement.prototype, name)
+  }
+}
+
+/** Opens the runtime the views hold as the shell's focused workspace. */
+async function openWorkspace() {
+  const state = useArtifactRuntimes.getState()
+  const holder = Object.values(state.runtimes)[0]?.holder
+  await act(() => useArtifactRuntimes.getState().expand(holder!))
+  return waitFor(() =>
+    document.querySelector('[data-slot="artifact-runtime-focused"]'),
+  )
+}
+
+test('a notebook keeps one frame, and one run of its cells, across the answer, a panel and the workspace (AP-03)', async () => {
+  const head = await savedHead('rents-hosted', RENTS_HEAD)
+  serve({ documents: [head] })
+  const capture = captureDocuments()
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  const notebook = rents('rents-hosted')
+  let close = () => {}
+  try {
+    const { rerender } = await mount(shellOf(notebook, client, 'inline'))
+    const iframe = await waitFor(() => document.querySelector('iframe'), 10_000)
+    const element = runtimeElementOf(iframe)
+    const runtimeId = element.dataset.runtimeId
+    const frame = await connectAppFrame(document.body)
+    close = frame.close
+    // The head's page, built once: the cells run in this frame.
+    await waitFor(() => capture.documents.length === 1, 10_000)
+    expect(capture.documents[0]).toContain('rent * 12')
+
+    // The panel takes the runtime: the answer's frame is what shows there.
+    await rerender(shellOf(notebook, client, 'inline', 'docked'))
+    const passive = await waitFor(() =>
+      document.querySelector('[data-slot="artifact-runtime-passive"]'),
+    )
+    await click(buttonNamed(passive, 'Move here')!)
+    await waitFor(() =>
+      document
+        .querySelector<HTMLElement>(
+          '[data-slot="artifact-runtime-view"][data-interactive]',
+        )
+        ?.dataset.viewId?.startsWith('docked:'),
+    )
+
+    // The workspace takes it, and gives it back to the panel.
+    await openWorkspace()
+    await click(buttonNamed(document.body, 'Show conversation')!)
+
+    // Back in the answer, the same frame draws the same notebook.
+    await rerender(shellOf(notebook, client, 'inline'))
+    await waitFor(() =>
+      document.querySelector<HTMLElement>(
+        '[data-slot="artifact-runtime-view"][data-interactive]',
+      ),
+    )
+    expect(runtimeElementOf(iframe)).toBe(element)
+    expect(element.dataset.runtimeId).toBe(runtimeId)
+    expect(document.querySelector('iframe')).toBe(iframe)
+    // Nothing built a second page: no cell ran twice, and no second runtime
+    // started where the first one was moved.
+    expect(capture.documents).toHaveLength(1)
+  } finally {
+    close()
+    capture.restore()
+  }
+}, 40_000)
+
+test("a hosted notebook's frame is told where its holder shows it (AP-04, D1)", async () => {
+  const head = await savedHead('rents-presented', RENTS_HEAD)
+  serve({ documents: [head] })
+  const capture = captureDocuments()
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  const notebook = rents('rents-presented')
+  const told: Array<Presentation> = []
+  let close = () => {}
+  // A page with a size: happy-dom lays nothing out, and the host places a
+  // runtime only where its slot has a rectangle.
+  const rects = spyOn(
+    HTMLElement.prototype,
+    'getBoundingClientRect',
+  ).mockImplementation(function (this: HTMLElement) {
+    if (this.dataset.runtimeExclusion === undefined)
+      return new DOMRect(0, 0, 600, 400)
+    // Two things stand over the focused frame, neither inside its rectangle:
+    // the host's own control, in the scene's start corner, and the band along
+    // its foot where the workspace says what the runtime reports (D4). The page
+    // is told about both, from the frame's own top left (D5).
+    return this.querySelector('button')
+      ? new DOMRect(8, 8, 120, 36)
+      : new DOMRect(0, 360, 600, 40)
+  })
+  const unsize = sizedPage()
+  try {
+    const { rerender } = await mount(shellOf(notebook, client, 'inline'))
+    const iframe = await waitFor(() => document.querySelector('iframe'), 10_000)
+    const frame = await connectAppFrame(document.body)
+    close = frame.close
+    serveCall<SandboxMethods, 'presentation.changed'>(
+      frame.rpc,
+      'presentation.changed',
+      (presentation: Presentation) => {
+        told.push(presentation)
+        return null
+      },
+    )
+    const toldOnScreen = (mode: Presentation['mode']) =>
+      told.find((one) => one.mode === mode && one.visible)
+
+    // The panel takes the runtime, and the frame hears it, on the same frame:
+    // the mode its holder's surface has, and the room the notebook's document
+    // gets below its own line.
+    await rerender(shellOf(notebook, client, 'inline', 'docked'))
+    const passive = await waitFor(() =>
+      document.querySelector('[data-slot="artifact-runtime-passive"]'),
+    )
+    await click(buttonNamed(passive, 'Move here')!)
+    const panel = await waitFor(() => toldOnScreen('panel'), 10_000)
+    expect(panel.height).toBe(400)
+    expect(panel.dpr).toBeGreaterThan(0)
+
+    // The workspace is the expanded surface, and the host's own control stands
+    // over the frame: the environment carries it as an exclusion (D5). A quiet
+    // runtime reports no status band — the band is gated on having something to
+    // say, and its own exclusion is proven in the host's focused-status test —
+    // so only the host control is told here.
+    await openWorkspace()
+    const expanded = await waitFor(() => toldOnScreen('expanded'), 10_000)
+    expect(expanded.height).toBe(400)
+    // The host control, and it did not reach inside the frame's own rectangle.
+    expect(
+      [...(expanded.exclusions ?? [])].sort((one, two) => one.y - two.y),
+    ).toEqual([{ x: 8, y: 8, width: 120, height: 36 }])
+
+    // Back in the answer, the same frame is told it is inline again, and takes
+    // the height an answer's frame has (D2).
+    await click(buttonNamed(document.body, 'Show conversation')!)
+    await rerender(shellOf(notebook, client, 'inline'))
+    const inline = await waitFor(() => toldOnScreen('inline'), 10_000)
+    expect(inline.height).toBe(inlineFillHeight())
+    expect(document.querySelector('iframe')).toBe(iframe)
+    expect(capture.documents).toHaveLength(1)
+  } finally {
+    close()
+    capture.restore()
+    rects.mockRestore()
+    unsize()
+  }
+}, 40_000)
+
+test('a hosted marimo notebook keeps its one frame and its recorded outputs as a panel takes it (AP-03)', async () => {
+  serve({ runs: [RUN] })
+  const capture = captureDocuments()
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  const notebook = marimo()
+  let close = () => {}
+  try {
+    const { rerender } = await mount(shellOf(notebook, client, 'inline'))
+    const iframe = await waitFor(() => document.querySelector('iframe'), 10_000)
+    const element = runtimeElementOf(iframe)
+    const frame = await connectAppFrame(document.body)
+    close = frame.close
+    // The recorded run is what the runtime draws, not a live page.
+    await waitFor(() => capture.documents.length === 1, 10_000)
+    expect(capture.documents[0]).toContain('<h1>Recorded timings</h1>')
+    expect(capture.documents[0]).not.toContain('marimo-team/islands')
+    // The panel takes the runtime; the frame and its document stay.
+    await rerender(shellOf(notebook, client, 'inline', 'docked'))
+    const passive = await waitFor(() =>
+      document.querySelector('[data-slot="artifact-runtime-passive"]'),
+    )
+    await click(buttonNamed(passive, 'Move here')!)
+    await waitFor(
+      () =>
+        document
+          .querySelector<HTMLElement>(
+            '[data-slot="artifact-runtime-view"][data-interactive]',
+          )
+          ?.dataset.viewId?.startsWith('docked:'),
+      10_000,
+    )
+    expect(runtimeElementOf(iframe)).toBe(element)
+    expect(document.querySelector('iframe')).toBe(iframe)
+    expect(capture.documents).toHaveLength(1)
+  } finally {
+    close()
+    capture.restore()
+  }
+}, 40_000)
+
 test('a selection belongs to the revision it was made in', async () => {
   const capture = captureDocuments()
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
   const view = (artifact: TheoremArtifact) => (
     <QueryClientProvider client={client}>
       <ArtifactView artifact={artifact} distance="thing" latest />
@@ -519,7 +862,9 @@ test('a GPU notebook reads its recorded outputs from the href its part names, na
     const { container } = await render(
       <ArtifactView artifact={marimo(gpu)} distance="thing" latest />,
     )
-    await waitFor(() => status(container).includes('Opening the recorded outputs'))
+    await waitFor(() =>
+      status(container).includes('Opening the recorded outputs'),
+    )
     theorem.release()
     await waitFor(() => container.querySelector('iframe'), 10_000)
     expect(theorem.reads).toEqual([`?revision=${SOURCE_REVISION}`])
@@ -537,6 +882,34 @@ test('a GPU notebook reads its recorded outputs from the href its part names, na
   }
 }, 20_000)
 
+test('a recording says what it cannot do: nothing in a still picture is picked, moved or recomputed (AP-11)', async () => {
+  serve({ runs: [RUN] })
+  const capture = captureDocuments()
+  try {
+    const { container } = await render(
+      <ArtifactView artifact={marimo()} distance="thing" latest />,
+    )
+    await waitFor(() => container.querySelector('iframe'), 10_000)
+    const line = status(container)
+    // What it says it can do: a note may point at what the picture shows.
+    expect(line).toContain('a note can point at what they show')
+    // What it says it cannot, and does not pretend to: live picking, controls
+    // and recomputation need a page running the notebook.
+    expect(line).toContain('needs a page running the notebook')
+    // And a page running it here offers exactly that, so it says nothing of a
+    // recording.
+    const run = await waitFor(() => buttonNamed(container, 'Run notebook'))
+    await click(run)
+    await waitFor(
+      () => status(container).includes('Running in this page'),
+      10_000,
+    )
+    expect(status(container)).not.toContain('a recording')
+  } finally {
+    capture.restore()
+  }
+}, 30_000)
+
 test('a GPU host is connected only when the host executes marimo on a GPU', async () => {
   for (const [execute, connected] of [
     ['native', false],
@@ -546,8 +919,13 @@ test('a GPU host is connected only when the host executes marimo on a GPU', asyn
     const { container } = await render(
       <ArtifactView artifact={marimo(gpu)} distance="thing" latest />,
     )
-    await waitFor(() => status(container).includes('From a recorded run'), 10_000)
-    await waitFor(() => !connected || !status(container).includes('none is connected'))
+    await waitFor(
+      () => status(container).includes('From a recorded run'),
+      10_000,
+    )
+    await waitFor(
+      () => !connected || !status(container).includes('none is connected'),
+    )
     expect(status(container).includes('none is connected')).toBe(!connected)
     // "Run on host" has no route to start a host run yet, so it is not drawn.
     expect(buttonNamed(container, 'Run on host')).toBeUndefined()
@@ -561,7 +939,10 @@ test('a GPU notebook that has not run says it is awaiting a GPU host and shows n
     const { container } = await render(
       <ArtifactView artifact={marimo(gpu)} distance="thing" latest />,
     )
-    await waitFor(() => status(container).includes('Awaiting a GPU host'), 10_000)
+    await waitFor(
+      () => status(container).includes('Awaiting a GPU host'),
+      10_000,
+    )
     // The exact revision has no run, and neither has the document.
     expect(theorem.reads).toEqual([`?revision=${SOURCE_REVISION}`, ''])
     expect(container.querySelector('iframe')).toBeNull()
@@ -639,7 +1020,7 @@ test('a part that names no App document offers no reference to it', async () => 
   expect(buttonNamed(container, 'Ask about this')).toBeUndefined()
 })
 
-test('a notebook opened from Notes runs as its form from its document\'s head, never in the Markdown editor', async () => {
+test("a notebook opened from Notes runs as its form from its document's head, never in the Markdown editor", async () => {
   const head = await savedHead('rents-note', RENTS_HEAD, {
     state: { notebook: { saved: { params: { rent: 1600 } } } },
   })
@@ -666,9 +1047,12 @@ test('a note save that meets a revision saved as an App stops instead of filing 
   // notebook: one history, so Loro would merge the two.
   const typed = encodeNote('Rents')
   const doc = LoroDoc.fromSnapshot(typed)
-  const [block] = doc.getTree('blocks').getNodes().filter(
-    (node) => doc.getMap(`attrs:${node.id}`).get('kind') === 'paragraph',
-  )
+  const [block] = doc
+    .getTree('blocks')
+    .getNodes()
+    .filter(
+      (node) => doc.getMap(`attrs:${node.id}`).get('kind') === 'paragraph',
+    )
   doc.getMap(`attrs:${block!.id}`).set('artifactForm', 'observable')
   doc.getText(`text:${block!.id}`).update(JSON.stringify(RENTS_HEAD))
   doc.commit()
@@ -687,7 +1071,11 @@ test('a note save that meets a revision saved as an App stops instead of filing 
     canonical: typed,
     documentKind: 'authored',
     editable: true,
-    origin: { kind: 'user_authored', actorId: 'person:test', originSurface: 'test' },
+    origin: {
+      kind: 'user_authored',
+      actorId: 'person:test',
+      originSurface: 'test',
+    },
     retired: false,
   }
   const queryClient = new QueryClient()

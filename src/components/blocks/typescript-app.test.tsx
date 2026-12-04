@@ -28,6 +28,8 @@ import { DocumentAppView } from './document-app'
 const originalHosted = hosted.hostedAppDocument
 const library = checkLibraryFromDisk()
 let stubs: Array<{ mockRestore: () => void }> = []
+/** The styles the page already had: what this file's editors add, it takes back. */
+const preset = new Set(document.head.querySelectorAll('style'))
 
 beforeEach(() => {
   useComposerReferences.getState().take()
@@ -43,6 +45,12 @@ beforeEach(() => {
 afterEach(async () => {
   await cleanup()
   for (const stub of stubs) stub.mockRestore()
+  // CodeMirror mounts its stylesheet in <head> the first time an editor
+  // exists, and a copy of a page carries every style the document holds
+  // (`snapshotHtml`): one left behind changes what a later suite reads.
+  // display.test.ts's copy gained the editor's rules before this line existed.
+  for (const style of document.head.querySelectorAll('style'))
+    if (!preset.has(style)) style.remove()
 })
 
 const GOOD = typescriptApp({

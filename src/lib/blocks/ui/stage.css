@@ -1,8 +1,15 @@
 /*
  * Study C's overlay (docs/plans/chromeless-artifacts.md) on Theorem's tokens.
- * The Dock starts 56px down, and 104px at 520px wide and under, to stay clear
- * of the host's actions over the frame's top corner (styles.css, "Host
- * actions"): one row of them wide, two when narrow.
+ * Inline the Stage is the picture's own shape: one figure in a reply. Where the
+ * page allocates the rectangle (panel, expanded) the Stage is that rectangle
+ * and nothing else — no aspect, no padding, no cap — which its own style sets
+ * from --theorem-available-width/height.
+ *
+ * The Dock floats in a corner of the stage. Which corner is measured, against
+ * the page's overlays and the App's own (`exclusions` and `KeepClear`, dock.ts);
+ * this stylesheet only puts it where it was placed, the way `aspect-ratio` only
+ * gives the Stage its shape. Nothing here shrinks text to fit: the bar wraps,
+ * and a panel with no room beside the picture takes the picture instead.
  */
 .tu-stage {
   position: relative;
@@ -17,18 +24,38 @@
   width: 100%;
   height: 100%;
 }
+/* Nobody is looking: hold what the picture is doing instead of spending frames on it. */
+.tu-stage[data-paused],
+.tu-stage[data-paused] * {
+  animation-play-state: paused;
+}
 .tu-dock {
   position: absolute;
-  inset: 56px 10px 10px;
+  inset: var(--tu-dock-gap, 10px);
   display: flex;
   flex-direction: column;
-  justify-content: flex-end;
-  align-items: flex-start;
   gap: 8px;
   pointer-events: none;
 }
 .tu-dock > * {
   pointer-events: auto;
+}
+/* The corner the Dock was placed in: the bar (and the panel above it) sit there. */
+.tu-dock[data-corner='bottom-start'] {
+  justify-content: flex-end;
+  align-items: flex-start;
+}
+.tu-dock[data-corner='bottom-end'] {
+  justify-content: flex-end;
+  align-items: flex-end;
+}
+.tu-dock[data-corner='top-start'] {
+  justify-content: flex-start;
+  align-items: flex-start;
+}
+.tu-dock[data-corner='top-end'] {
+  justify-content: flex-start;
+  align-items: flex-end;
 }
 .tu-dock-bar,
 .tu-dock-panel {
@@ -37,9 +64,15 @@
 }
 .tu-dock-bar {
   display: flex;
+  flex-wrap: wrap;
+  max-width: 100%;
   gap: 4px;
   padding: 4px;
-  background: color-mix(in srgb, var(--theorem-surface, Canvas) 82%, transparent);
+  background: color-mix(
+    in srgb,
+    var(--theorem-surface, Canvas) 82%,
+    transparent
+  );
 }
 .tu-dock-panel {
   display: grid;
@@ -49,7 +82,24 @@
   min-height: 0;
   overflow: auto;
   padding: 12px;
-  background: color-mix(in srgb, var(--theorem-surface, Canvas) 88%, transparent);
+  background: color-mix(
+    in srgb,
+    var(--theorem-surface, Canvas) 88%,
+    transparent
+  );
+}
+/* The panel opens away from the edge the dock took: under a bar at the top of
+   the stage, over one at the bottom. */
+.tu-dock[data-corner^='top'] .tu-dock-panel {
+  order: 1;
+}
+/* No room beside the picture for a panel: it takes the picture instead, from the
+   bar to the far edge, and scrolls in that. Nothing in it shrinks to fit. */
+.tu-dock[data-sheet] .tu-dock-panel {
+  flex: 1;
+  align-self: stretch;
+  width: auto;
+  max-height: none;
 }
 .tu-dock-row {
   grid-column: 1 / -1;
@@ -60,9 +110,6 @@
 @media (max-width: 520px) {
   .tu-stage {
     aspect-ratio: var(--tu-narrow-aspect);
-  }
-  .tu-dock {
-    top: 104px;
   }
   .tu-dock-panel {
     grid-template-columns: 1fr;

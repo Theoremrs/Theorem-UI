@@ -1,8 +1,8 @@
 // SOURCING: React createPortal (a runtime's subtree rendered by the host into
-// an element the host made once), the native <dialog> top layer for the
-// expanded view (the same close()/showModal() switch inline-artifact.tsx uses,
-// which keeps its children in place), ResizeObserver and requestAnimationFrame
-// for placement, ui/button for the passive view's choices.
+// an element the host made once), a native <dialog> kept open without
+// showModal() as the stage (the page, its composer with it, keeps working:
+// dialog guide Rule 2), ResizeObserver and requestAnimationFrame for placement,
+// ui/button for the passive view's choices.
 //
 // AR-08 to AR-12. The host is mounted once in the signed-in shell. Each live
 // runtime's subtree renders, by portal, into one element that the host makes
@@ -14,10 +14,10 @@
 // only geometry; the runtime's frame, its React state and its identity stay.
 //
 // What the guarantee rests on, and what a browser still has to show: the
-// element's parent never changes (tested), and a frame whose ancestor switches
-// between a non-modal and a modal dialog keeps its document, as the inline
-// answer already relies on. Dockview's panels are never a runtime's parent, so
-// how Dockview retains or hides them only changes whether a slot is visible.
+// element's parent never changes (tested), and a frame whose ancestor is a
+// dialog that never goes modal keeps its document, as the inline answer already
+// relies on. Dockview's panels are never a runtime's parent, so how Dockview
+// retains or hides them only changes whether a slot is visible.
 import {
   createContext,
   useCallback,
@@ -31,9 +31,10 @@ import {
 } from 'react'
 import type { FC, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { useComposerReferences } from '@/components/chat/composer-references'
 import { Icon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
+import { useWorkspaceSurface } from '@/components/shell/workspace-surface'
+import type { PresentationMode } from '@/lib/blocks/sandbox/protocol'
 import { cn } from '@/lib/utils'
 import type { TheoremArtifact } from './artifact-model'
 import { useArtifactView } from './artifact-view'
@@ -50,12 +51,21 @@ import {
   persistenceReceipts,
   revisionStatus,
 } from './artifact-runtime-revisions'
-import type { SourceDraft } from './artifact-runtime-revisions'
+import type { RevisionStatus, SourceDraft } from './artifact-runtime-revisions'
+import { SavedReceipts } from './saved-receipts'
 
 /** What a renderer that runs in the host supplies. */
 export type HostedRenderer = {
-  /** The runtime itself, rendered once by the host for as long as it runs. */
-  Runtime: FC<{ runtime: RuntimeRecord }>
+  /**
+   * The runtime itself, rendered once by the host for as long as it runs, with
+   * where its holder shows it.
+   */
+  Runtime: FC<{
+    runtime: RuntimeRecord
+    /** The revision the runtime runs, as the view that started it showed it. */
+    artifact: TheoremArtifact
+    presentation?: RuntimePresentation
+  }>
   /**
    * Present only for a renderer that implements several interactive views
    * over one runtime (AR-09): each view draws this in its own slot instead of
@@ -75,6 +85,31 @@ export function mountRuntimes(table: Record<string, HostedRenderer>) {
 
 export const isHostedRenderer = (renderer: string | undefined) =>
   renderer !== undefined && renderers.has(renderer)
+
+/**
+ * Whether a runtime belongs to a conversation other than the one on screen
+ * (AR-09): its own chat is known and is not this one, or the chat on screen
+ * does not hold the artifact it runs.
+ */
+export function runtimeElsewhere(
+  runtime: RuntimeRecord,
+  onScreen: string | undefined,
+  held: boolean,
+): boolean {
+  return runtime.conversation !== undefined
+    ? onScreen !== runtime.conversation
+    : !held
+}
+
+/**
+ * The same question for a renderer the host draws, which has no conversation
+ * context around it: what the runtime recorded when its view attached is what
+ * it has, and the chat on screen is read from the view store.
+ */
+export function useRuntimeElsewhere(runtime: RuntimeRecord): boolean {
+  const onScreen = useArtifactView((s) => s.threadId)
+  return runtime.conversation !== undefined && onScreen !== runtime.conversation
+}
 
 /** Whether a runtime host is mounted, so live views attach instead of running in place. */
 export function useRuntimeHostPresent(): boolean {
@@ -103,6 +138,8 @@ const slots = new Map<string, Slot>()
 const elements = new Map<string, HTMLDivElement>()
 const heights = new Map<string, number>()
 const heightListeners = new Map<string, Set<() => void>>()
+const presentations = new Map<string, RuntimePresentation>()
+const presentationListeners = new Map<string, Set<() => void>>()
 
 /** The element a runtime renders into, made once. */
 function elementFor(runtimeId: string): HTMLDivElement {
@@ -141,6 +178,73 @@ function useRuntimeHeight(runtimeId: string | undefined): number | undefined {
       [runtimeId],
     ),
     () => (runtimeId ? heights.get(runtimeId) : undefined),
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Where the holder shows a runtime
+
+/**
+ * What the host tells a persistent runtime about where it is shown (D1): the
+ * wire mode of its holder's surface, the element whose rectangle its frame
+ * fills, and whether that rectangle is fixed.
+ */
+export type RuntimePresentation = {
+  mode: PresentationMode
+  /** The holder's slot; null while the holder has not registered one yet. */
+  room: HTMLElement | null
+  /** The slot allocates a fixed rectangle rather than following the content. */
+  fill: boolean
+}
+
+/** The wire mode of each surface a view is drawn on. No other mapping exists. */
+const PRESENTATION_MODES: Record<RuntimeSurface, PresentationMode> = {
+  inline: 'inline',
+  docked: 'panel',
+  expanded: 'expanded',
+  cabinet: 'inline',
+}
+
+export const presentationModeOf = (surface: RuntimeSurface): PresentationMode =>
+  PRESENTATION_MODES[surface]
+
+const samePresentation = (
+  before: RuntimePresentation | undefined,
+  next: RuntimePresentation | undefined,
+) =>
+  before === next ||
+  (before !== undefined &&
+    next !== undefined &&
+    before.mode === next.mode &&
+    before.room === next.room &&
+    before.fill === next.fill)
+
+function setPresentation(
+  runtimeId: string,
+  next: RuntimePresentation | undefined,
+) {
+  if (samePresentation(presentations.get(runtimeId), next)) return
+  if (next) presentations.set(runtimeId, next)
+  else presentations.delete(runtimeId)
+  for (const listener of presentationListeners.get(runtimeId) ?? []) listener()
+}
+
+/** Where the active holder of `runtimeId` shows it, once it has one. */
+export function useRuntimePresentation(
+  runtimeId: string | undefined,
+): RuntimePresentation | undefined {
+  return useSyncExternalStore(
+    useCallback(
+      (listener) => {
+        if (!runtimeId) return () => {}
+        const set = presentationListeners.get(runtimeId) ?? new Set()
+        set.add(listener)
+        presentationListeners.set(runtimeId, set)
+        return () => set.delete(listener)
+      },
+      [runtimeId],
+    ),
+    () => (runtimeId ? presentations.get(runtimeId) : undefined),
   )
 }
 
@@ -240,6 +344,17 @@ function usePlacement(stage: React.RefObject<HTMLDialogElement | null>) {
         if (!element) continue
         const holder = record.shared ? undefined : record.holder
         const slot = holder ? slots.get(holder) : undefined
+        // What the holder shows the runtime as (D1): its surface's wire mode
+        // and the slot whose rectangle the frame fills.
+        const surface = holder ? surfaceOf(record, holder) : undefined
+        setPresentation(
+          record.id,
+          surface && {
+            mode: presentationModeOf(surface),
+            room: slot?.element ?? null,
+            fill: slot?.fill ?? surface !== 'inline',
+          },
+        )
         const before = placed.get(record.id)
         const state: Placed =
           before && before.slot === slot?.element && before.age < 60
@@ -251,7 +366,8 @@ function usePlacement(stage: React.RefObject<HTMLDialogElement | null>) {
                 style: before?.style ?? '',
               }
         let style = 'hidden'
-        // While one runtime is expanded the stage is modal: only it shows.
+        // While one runtime is expanded it is the scene: the others are covered
+        // by it rather than shown under it.
         const covered = expanded !== undefined && expanded !== record.id
         if (slot && !covered && shown(slot.element)) {
           const rect = slot.element.getBoundingClientRect()
@@ -318,7 +434,8 @@ function apply(element: HTMLDivElement, style: string) {
   element.style.transform = `translate(${left}px, ${top}px)`
   element.style.width = `${width}px`
   element.style.height = height === -1 ? '' : `${height}px`
-  element.style.overflow = height === -1 ? '' : 'auto'
+  // A slot with a fixed rectangle shows one scroll owner: the frame inside it.
+  element.style.overflow = height === -1 ? '' : 'hidden'
   element.style.clipPath =
     clipTop || clipRight || clipBottom || clipLeft
       ? `inset(${clipTop}px ${clipRight}px ${clipBottom}px ${clipLeft}px)`
@@ -352,8 +469,7 @@ function neighbour(
   slot: HTMLElement,
   forward: boolean,
 ): HTMLElement | undefined {
-  const scope = slot.closest('dialog[data-runtime-stage]') ?? document
-  const all = tabbables(scope).filter(
+  const all = tabbables(document).filter(
     (one) => one !== slot && !slot.contains(one),
   )
   const after = all.filter(
@@ -364,9 +480,6 @@ function neighbour(
     (one) =>
       slot.compareDocumentPosition(one) & Node.DOCUMENT_POSITION_PRECEDING,
   )
-  // In the expanded view the order wraps within it, as a modal's does.
-  if (scope !== document)
-    return forward ? (after[0] ?? before[0]) : (before.at(-1) ?? after.at(-1))
   return forward ? after[0] : before.at(-1)
 }
 
@@ -397,7 +510,14 @@ function RuntimeGuards({
         className="sr-only"
         onFocus={(event) => leave(false, event.relatedTarget)}
       />
-      <div ref={content}>{children}</div>
+      {/* No box of its own: the runtime's root must resolve its height against
+          the element the host sizes (D2), not against a wrapper whose height
+          is its content. A hosted notebook's surface asked for the room and
+          got its own content instead, so a filling view scrolled inside a
+          frame taller than the room. */}
+      <div ref={content} className="contents">
+        {children}
+      </div>
       <span
         tabIndex={0}
         data-runtime-guard=""
@@ -428,6 +548,7 @@ export function ArtifactRuntimeHost() {
         for (const element of elements.values()) element.remove()
         elements.clear()
         heights.clear()
+        presentations.clear()
         useArtifactRuntimes.getState().reset()
       })
     }
@@ -436,10 +557,13 @@ export function ArtifactRuntimeHost() {
   const expanded = useArtifactRuntimes((s) => s.expanded)
   const stage = useRef<HTMLDialogElement>(null)
   const layer = useRef<HTMLDivElement>(null)
-  const modal = useRef(false)
-  const opener = useRef<HTMLElement | null>(null)
+  const chrome = useRef<HTMLDivElement>(null)
   const restoreButton = useRef<HTMLButtonElement>(null)
-  const switching = useRef(false)
+  /** What the open workspace took focus from, to give it back. */
+  const opener = useRef<HTMLElement | null>(null)
+  const tookFocus = useRef(false)
+  /** The workspace the shell keeps for a focused artifact (D3). */
+  const workspace = useWorkspaceSurface()
 
   // Each runtime's element joins the stage once, and leaves only when the
   // runtime ends. React never places it, so a re-render never moves it.
@@ -455,6 +579,7 @@ export function ArtifactRuntimeHost() {
         element.remove()
         elements.delete(id)
         heights.delete(id)
+        setPresentation(id, undefined)
       }
   }, [runtimes])
 
@@ -474,87 +599,90 @@ export function ArtifactRuntimeHost() {
 
   usePlacement(stage)
 
+  // The stage is a non-modal overlay for as long as the host is mounted: what a
+  // view shows is laid over the page, and the page — its composer with it —
+  // keeps working (dialog guide, Rule 2). Nothing here takes the top layer or
+  // makes the page inert.
   useLayoutEffect(() => {
     const node = stage.current
-    if (!node) return
-    if (!node.open && !modal.current) node.setAttribute('open', '')
-    const wantModal = expanded !== undefined
-    if (wantModal === modal.current) return
-    switching.current = true
-    try {
-      if (wantModal) {
-        opener.current =
-          document.activeElement instanceof HTMLElement
-            ? document.activeElement
-            : null
-        if (node.open) node.close()
-        node.showModal()
-        modal.current = true
-        restoreButton.current?.focus()
-      } else {
-        if (node.open) node.close()
-        node.setAttribute('open', '')
-        modal.current = false
-        const back = opener.current
-        opener.current = null
-        if (back?.isConnected) back.focus()
-      }
-    } finally {
-      switching.current = false
-    }
-  }, [expanded])
-
-  useEffect(() => {
-    const node = stage.current
-    if (!node) return
-    const cancel = (event: Event) => {
-      event.preventDefault()
-      useArtifactRuntimes.getState().restore()
-    }
-    const close = () => {
-      if (switching.current || node.open) return
-      // Closed by the browser: the stage itself must stay open to keep showing runtimes.
-      node.setAttribute('open', '')
-      modal.current = false
-      useArtifactRuntimes.getState().restore()
-    }
-    node.addEventListener('cancel', cancel)
-    node.addEventListener('close', close)
-    return () => {
-      node.removeEventListener('cancel', cancel)
-      node.removeEventListener('close', close)
-    }
+    if (node && !node.open) node.setAttribute('open', '')
   }, [])
 
-  // Asking about the expanded App collapses it first, so the composer it
-  // focuses is not behind the modal view (as inline-artifact does).
-  useEffect(
-    () =>
-      useComposerReferences.subscribe((next, previous) => {
-        if (
-          useArtifactRuntimes.getState().expanded === undefined ||
-          !next.references.some((ref) => !previous.references.includes(ref))
-        )
-          return
-        // The composer is focused as soon as this returns, before React
-        // commits the collapse, so the stage leaves modal mode here and the
-        // layout effect neither re-traps focus nor sends it to the opener.
-        const node = stage.current
-        if (node && modal.current) {
-          switching.current = true
-          try {
-            node.close()
-            node.setAttribute('open', '')
-          } finally {
-            switching.current = false
-          }
-          modal.current = false
-        }
-        opener.current = null
-        useArtifactRuntimes.getState().restore()
-      }),
-    [],
-  )
+  // Opening the workspace takes focus only from what it covers (WCAG 2.4.11):
+  // the answer it was opened from, never the composer, which stands clear of
+  // the scene and keeps the person where they are writing.
+  useLayoutEffect(() => {
+    if (expanded === undefined || !workspace) return
+    const covered =
+      workspace.closest<HTMLElement>('[data-workspace-area]') ?? workspace
+    const active = document.activeElement
+    if (!(active instanceof HTMLElement) || active === document.body) return
+    if (!covered.contains(active)) return
+    if (active.closest('[data-runtime-exclusion]')) return
+    opener.current = active
+    tookFocus.current = true
+    restoreButton.current?.focus()
+  }, [expanded, workspace])
+
+  // Showing the conversation again puts the person back where they were.
+  useLayoutEffect(() => {
+    if (expanded !== undefined || !tookFocus.current) return
+    tookFocus.current = false
+    const back = opener.current
+    opener.current = null
+    if (back?.isConnected && !back.closest('[inert]'))
+      back.focus({ preventScroll: true })
+  }, [expanded])
+
+  // The workspace's own control floats at its top corner, over the runtime's
+  // element, so the scene keeps its whole rectangle and the frame is told to
+  // keep clear of the control instead (D3). The width the control takes is
+  // published on the stage, which every runtime element inside it inherits: an
+  // App's own chrome over the same scene starts after it (document-app, D2), so
+  // the two cannot cover each other however wide that chrome gets.
+  useLayoutEffect(() => {
+    const node = chrome.current
+    const stageNode = stage.current
+    if (!node || !workspace || !stageNode) return
+    const place = () => {
+      const rect = workspace.getBoundingClientRect()
+      node.style.transform = `translate(${rect.left}px, ${rect.top}px)`
+      stageNode.style.setProperty(
+        '--artifact-host-chrome-inline-size',
+        `${node.getBoundingClientRect().width}px`,
+      )
+    }
+    place()
+    const observer =
+      typeof ResizeObserver === 'undefined'
+        ? undefined
+        : new ResizeObserver(place)
+    observer?.observe(workspace)
+    observer?.observe(node)
+    window.addEventListener('resize', place)
+    return () => {
+      observer?.disconnect()
+      window.removeEventListener('resize', place)
+      stageNode.style.removeProperty('--artifact-host-chrome-inline-size')
+    }
+  }, [expanded, workspace])
+
+  // Escape is the host's policy, not a modal dialog's default (D3): a panel or
+  // a menu the scene opened closes first, and marks the event handled; with
+  // nothing of its own open, Escape leaves the workspace. Read on the window,
+  // so every panel's own handler has already run.
+  useEffect(() => {
+    if (expanded === undefined) return
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      // Escape that ends an IME's composition cancels the composition, not the
+      // workspace.
+      if (event.isComposing) return
+      useArtifactRuntimes.getState().restore()
+    }
+    window.addEventListener('keydown', escape)
+    return () => window.removeEventListener('keydown', escape)
+  }, [expanded])
 
   const shownExpanded = expanded ? runtimes[expanded] : undefined
   return createPortal(
@@ -563,21 +691,44 @@ export function ArtifactRuntimeHost() {
       data-runtime-stage=""
       data-appearance-part="runtime-stage"
       aria-label="Running artifacts"
-      className={cn(
-        'pointer-events-none fixed inset-0 z-30 m-0 block size-full max-h-none max-w-none border-0 bg-transparent p-0 text-ink',
-        'backdrop:bg-black/40 supports-backdrop-filter:backdrop:backdrop-blur-xs',
-      )}
+      className="pointer-events-none fixed inset-0 z-30 m-0 block size-full max-h-none max-w-none border-0 bg-transparent p-0 text-ink"
     >
-      {shownExpanded && (
-        <ExpandedView runtime={shownExpanded} restoreRef={restoreButton} />
-      )}
       <div ref={layer} data-slot="artifact-runtime-layer" />
+      {/* The focused workspace's one standing control: over the scene, so the
+          stage is edge to edge, and marked as an overlay so the frame keeps
+          what it draws out of it. */}
+      {shownExpanded && (
+        <div
+          ref={chrome}
+          data-slot="artifact-runtime-chrome"
+          className="pointer-events-none absolute top-0 left-0 flex p-2"
+        >
+          <div data-runtime-exclusion="" className="pointer-events-auto">
+            <Button
+              ref={restoreButton}
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() =>
+                useArtifactRuntimes.getState().restore(shownExpanded.id)
+              }
+              className="text-ink-muted hover:text-ink pointer-coarse:h-11"
+            >
+              <Icon.ChevronLeft aria-hidden className="size-4" />
+              Show conversation
+            </Button>
+          </div>
+        </div>
+      )}
+      {shownExpanded &&
+        workspace &&
+        createPortal(<FocusedWorkspace runtime={shownExpanded} />, workspace)}
       {Object.values(runtimes).map((record) => {
         const entry = renderers.get(record.renderer)
         if (!entry) return null
         return createPortal(
           <RuntimeGuards runtime={record}>
-            <entry.Runtime runtime={record} />
+            <RuntimeEntry entry={entry} runtime={record} />
           </RuntimeGuards>,
           elementFor(record.id),
           record.id,
@@ -588,41 +739,89 @@ export function ArtifactRuntimeHost() {
   )
 }
 
-function ExpandedView({
+/**
+ * One runtime, rendered with the environment its holder publishes. It is its
+ * own component so that a change of holder re-renders the runtime and nothing
+ * else in the stage.
+ */
+function RuntimeEntry({
+  entry,
   runtime,
-  restoreRef,
 }: {
+  entry: HostedRenderer
   runtime: RuntimeRecord
-  restoreRef: React.RefObject<HTMLButtonElement | null>
 }) {
+  const presentation = useRuntimePresentation(runtime.id)
+  return (
+    <entry.Runtime
+      runtime={runtime}
+      artifact={runtime.artifact}
+      presentation={presentation}
+    />
+  )
+}
+
+function FocusedWorkspace({ runtime }: { runtime: RuntimeRecord }) {
   const viewId = expandedViewId(runtime.id)
+  // What the runtime has to report is said here too (D4): the view it was
+  // opened from is behind the scene, which marks the covered transcript inert,
+  // so a build that failed, a revision still arriving or a saved one waiting
+  // for a restart would be invisible while the person works.
+  const { lifecycle, documentPosition } = runtime.artifact
+  const draft = isDraftLifecycle(lifecycle)
+    ? {
+        ...(documentPosition !== undefined && {
+          position: String(documentPosition),
+        }),
+      }
+    : undefined
   return (
     <section
       aria-label={runtime.title}
-      data-slot="artifact-runtime-expanded"
-      className="pointer-events-auto absolute inset-2 flex flex-col gap-2 rounded-artifact bg-artifact p-3 sm:inset-6"
+      data-slot="artifact-runtime-focused"
+      className="pointer-events-auto absolute inset-0 flex min-h-0 flex-col bg-artifact"
     >
-      <div className="flex shrink-0 items-center gap-2">
-        <h2 className="min-w-0 flex-1 truncate font-heading text-sm font-semibold">
-          {runtime.title}
-        </h2>
-        <Button
-          ref={restoreRef}
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Restore"
-          onClick={() => useArtifactRuntimes.getState().restore(runtime.id)}
-          className="text-ink-muted hover:text-ink pointer-coarse:size-11"
-        >
-          <Icon.Close aria-hidden />
-        </Button>
-      </div>
-      <RuntimeStatus runtime={runtime} surface="expanded" />
+      {/* No title bar, and nothing at all while the runtime is quiet: the
+          scene is the whole rectangle (D3, D4). */}
       <RuntimeSlot runtime={runtime} viewId={viewId} fill />
+      <NamesContext value={focusedRevision}>
+        <DraftContext value={draft}>
+          <WorkspaceStatus runtime={runtime} />
+        </DraftContext>
+      </NamesContext>
     </section>
   )
 }
+
+/**
+ * What the focused workspace has to say about the runtime it shows: the same
+ * row a view in place draws, floating over the scene's foot so the scene keeps
+ * its whole rectangle (D3, D4). A quiet runtime says nothing at all — no band,
+ * and no overlay the frame is told to keep clear of (D5): what the frame is
+ * told about is only ever something that is on screen.
+ */
+function WorkspaceStatus({ runtime }: { runtime: RuntimeRecord }) {
+  const draft = useContext(DraftContext)
+  const name = useContext(NamesContext)
+  if (!statusOf(runtime, draft, name)) return null
+  return (
+    <div className="pointer-events-none absolute inset-x-0 bottom-0 z-2 flex p-2">
+      <div
+        data-runtime-exclusion=""
+        className="pointer-events-auto rounded-artifact border border-separator bg-raised px-2.5 py-1.5"
+      >
+        <RuntimeStatus runtime={runtime} surface="expanded" />
+      </div>
+    </div>
+  )
+}
+
+/**
+ * How the focused workspace names a revision: by the App document's own
+ * position, which is what a runtime reports. The answer and the panel name it
+ * with the thread's version numbers; the shell's workspace cannot see those.
+ */
+const focusedRevision = (position: string) => `revision ${position}`
 
 // ---------------------------------------------------------------------------
 // Views
@@ -684,7 +883,9 @@ const WHERE: Record<RuntimeSurface, string> = {
 }
 
 /** A view of a runtime this build names by thread versions where it can. */
-function versionName(versions: ReadonlyArray<TheoremArtifact> | undefined) {
+export function versionName(
+  versions: ReadonlyArray<TheoremArtifact> | undefined,
+) {
   return (position: string) => {
     const index = versions
       ? versions.findLastIndex(
@@ -702,6 +903,32 @@ const NamesContext = createContext<(position: string) => string | undefined>(
 )
 const DraftContext = createContext<SourceDraft | undefined>(undefined)
 
+/**
+ * A view shows a status row only when the runtime has something to say (D4):
+ * quiet and healthy, the row is not there at all, and what it would have said
+ * is in the App's own menu. Lineage and a restart are news even when quiet.
+ */
+function statusNeeded(runtime: RuntimeRecord, status: RevisionStatus): boolean {
+  return (
+    status.tone !== 'quiet' ||
+    runtime.lineage !== undefined ||
+    runtime.restartedAfterRelease
+  )
+}
+
+/**
+ * What a runtime has to say, or nothing at all: the one gate a view draws a
+ * status row by, whether it holds the runtime in place or over a filled frame.
+ */
+function statusOf(
+  runtime: RuntimeRecord,
+  draft: SourceDraft | undefined,
+  name: (position: string) => string | undefined,
+): RevisionStatus | undefined {
+  const status = revisionStatus(runtime.revisions, draft, name)
+  return statusNeeded(runtime, status) ? status : undefined
+}
+
 function RuntimeStatus({
   runtime,
   surface,
@@ -712,7 +939,7 @@ function RuntimeStatus({
   const name = useContext(NamesContext)
   const draft = useContext(DraftContext)
   const [open, setOpen] = useState(false)
-  const status = revisionStatus(runtime.revisions, draft, name)
+  const status = statusOf(runtime, draft, name)
   const receipts = persistenceReceipts(
     runtime.revisions,
     surface,
@@ -724,6 +951,7 @@ function RuntimeStatus({
     ? useArtifactRuntimes.getState().runtimes[lineage.from]
     : undefined
   const id = useId()
+  if (!status) return null
   return (
     <div
       data-slot="artifact-runtime-status"
@@ -766,23 +994,7 @@ function RuntimeStatus({
           What’s saved
         </Button>
       </div>
-      {open && (
-        <dl
-          id={id}
-          className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 rounded-lg border border-separator bg-raised p-2"
-        >
-          {receipts.map((receipt) => (
-            <div
-              key={receipt.label}
-              data-receipt={receipt.state}
-              className="contents"
-            >
-              <dt className="font-medium text-ink">{receipt.label}</dt>
-              <dd className="text-ink-muted">{receipt.text}</dd>
-            </div>
-          ))}
-        </dl>
-      )}
+      {open && <SavedReceipts id={id} receipts={receipts} />}
     </div>
   )
 }
@@ -904,13 +1116,27 @@ export function HostedArtifact({
       ? inlineViewId(artifact.partId)
       : `${surface}:${generated}`
   const entry = renderers.get(renderer)
-  const { artifactId, title, documentPosition } = artifact
+  const { artifactId, title, documentPosition, partId, revision, lifecycle } =
+    artifact
+  const patchSequence = artifact.patchSequence
+  // The part that carries an artifact builds it again, with the same values,
+  // every time the reply around it draws (`readArtifact`), and a streaming
+  // reply draws it on every token. What a runtime is told changes only when the
+  // revision its view shows does (AR-10): the part, its revision, its patches,
+  // whether it is still a draft, and where the document had it. So the view
+  // hands the store the artifact it has now, and tells it again when one of
+  // those changes — not on every draw of the same one.
+  const shown = useRef(artifact)
+  useLayoutEffect(() => {
+    shown.current = artifact
+  })
   useLayoutEffect(() => {
     useArtifactRuntimes.getState().attach({
       viewId,
       surface,
       artifactId,
       documentId,
+      artifact: shown.current,
       renderer,
       title,
       shared: Boolean(entry?.shared),
@@ -922,6 +1148,10 @@ export function HostedArtifact({
     surface,
     artifactId,
     documentId,
+    partId,
+    revision,
+    patchSequence,
+    lifecycle,
     renderer,
     title,
     entry,
@@ -954,10 +1184,7 @@ export function HostedArtifact({
           data-view-id={viewId}
           data-runtime-id={runtime.id}
           data-interactive={interactive || undefined}
-          className={cn(
-            'flex w-full flex-col gap-2',
-            fill && 'min-h-0 flex-1 p-3',
-          )}
+          className={cn('flex w-full flex-col gap-2', fill && 'min-h-0 flex-1')}
         >
           <RuntimeStatus runtime={runtime} surface={surface} />
           {interactive && runtime.shared && entry?.shared ? (

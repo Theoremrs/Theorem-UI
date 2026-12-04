@@ -31,7 +31,7 @@ import type { TheoremArtifact } from './artifact-model'
 import { AppPreview } from './app-revision-frame'
 import { DocumentCard } from './document-card'
 import { AppRevision } from './app-history'
-import { NotebookArtifact } from './notebook-artifact'
+import { NotebookArtifact, NotebookRuntime } from './notebook-artifact'
 import { OpenUIArtifact } from './openui/renderer'
 import {
   SceneFromElsewhere,
@@ -45,13 +45,16 @@ import {
 } from './artifact-registry'
 import type { RendererProps } from './artifact-registry'
 import { ArtifactElsewhere, useArtifactView } from './artifact-view'
-import { useArtifactRuntimes } from './artifact-runtime'
+import { surfaceOf, useArtifactRuntimes } from './artifact-runtime'
 import type { RuntimeRecord } from './artifact-runtime'
 import {
   HostedArtifact,
   mountRuntimes,
+  runtimeElsewhere,
   useRuntimeHostPresent,
+  versionName,
 } from './artifact-runtime-host'
+import type { RuntimePresentation } from './artifact-runtime-host'
 
 /** A fenced block inside a document: the child of <pre> is <code class="language-x">. */
 function fencedCode(
@@ -207,27 +210,38 @@ const InPlaceApp: FC<{ artifact: TheoremArtifact }> = ({ artifact }) =>
  * the runtime lives, whichever view shows it. It tells the host each startup
  * and what runs, and it asks nothing of a conversation other than its own.
  */
-const AppRuntime: FC<{ runtime: RuntimeRecord }> = ({ runtime }) => {
+const AppRuntime: FC<{
+  runtime: RuntimeRecord
+  /** Where the holder shows its frame (artifact-runtime-host, D1). */
+  presentation?: RuntimePresentation
+}> = ({ runtime, presentation }) => {
   const { id, documentId, conversation, pinnedPosition } = runtime
   const app = useMemo(() => appDocumentFor(documentId), [documentId])
   const onScreen = useArtifactView((s) => s.threadId)
   // The chat on screen holds this App: only then may a runtime started
   // before its chat had an id take that chat as its own (as the dock does).
   const found = Boolean(useThreadArtifacts().get(runtime.artifactId)?.length)
+  // What this App's chrome calls a revision: the versions on screen.
+  const versions = useThreadArtifacts().get(runtime.artifactId)
+  const names = useMemo(() => versionName(versions), [versions])
+  const surface = surfaceOf(runtime, runtime.holder)
   useEffect(() => {
     if (conversation === undefined && onScreen && found)
       useArtifactRuntimes.getState().adopt(id, onScreen)
   }, [id, conversation, onScreen, found])
   // A runtime with a known chat is elsewhere in any other chat, unsaved ones
   // included; one without is elsewhere wherever the chat on screen lacks it.
-  const elsewhere =
-    conversation !== undefined ? onScreen !== conversation : !found
+  const elsewhere = runtimeElsewhere(runtime, onScreen, found)
   return (
     <DocumentAppView
       app={app}
       pinnedPosition={pinnedPosition}
       initiallyRunning
       elsewhere={elsewhere}
+      presentation={presentation}
+      hosted
+      {...(surface && { surface })}
+      names={names}
       onStart={() => useArtifactRuntimes.getState().started(id)}
       onRevisions={(revisions) =>
         useArtifactRuntimes.getState().report(id, revisions)
@@ -236,7 +250,13 @@ const AppRuntime: FC<{ runtime: RuntimeRecord }> = ({ runtime }) => {
   )
 }
 
-mountRuntimes({ 'theorem-app': { Runtime: AppRuntime } })
+// A notebook's cells are its runtime too (D7): one frame per saved notebook,
+// which the answer, a panel and the workspace each show in their own slot.
+mountRuntimes({
+  'theorem-app': { Runtime: AppRuntime },
+  'theorem-observable': { Runtime: NotebookRuntime },
+  'theorem-marimo': { Runtime: NotebookRuntime },
+})
 
 const AppPreviewArtifact: FC<RendererProps> = ({ artifact, latest }) => (
   <AppPreview artifact={artifact} latest={latest} />

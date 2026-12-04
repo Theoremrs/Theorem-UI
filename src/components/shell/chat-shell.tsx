@@ -10,11 +10,13 @@ import { Icon } from '@/components/icons'
 import { ThemeToggle } from '@/components/settings/theme-toggle'
 import { LifeSheet } from '@/components/life/life-backdrop'
 import { FloatingCard, FLOATING_CARD_VARS } from './floating-card'
+import { ComposerFloatHost } from './composer-float'
 import './chat-shell.css'
 import { LayoutPriority, Orientation, SplitviewReact } from 'dockview-react'
 import { modeLabel, navigatorMode, useShellMode } from './modes'
 import { useProjectHomeTitle } from '@/components/projects/project-home'
 import { PANEL_WIDTH, useShell } from './shell-state'
+import { WorkspaceSurface } from './workspace-surface'
 import { Rail } from './rail'
 import {
   SideTerminal,
@@ -159,6 +161,7 @@ function DockView() {
     // composer above it while the sidebar retains its full height.
     <div
       data-workbench-anchor=""
+      data-workspace-area=""
       className="relative h-full pb-(--workbench-reserve,0px)"
     >
       {/* Dockview layers its panels with z-index; isolate keeps them under the page. */}
@@ -180,6 +183,9 @@ function DockView() {
           </OnIdePage>
         </div>
       )}
+      {/* Last, so the scene a focused artifact opens stands over the
+          conversation it took the workspace from (workspace-surface.tsx). */}
+      <WorkspaceSurface />
     </div>
   )
 }
@@ -581,6 +587,11 @@ export function ChatShell({
   return (
     <div className="flex h-dvh w-full overflow-hidden bg-rail text-ink">
       <DesktopShell projectId={projectId} threadId={threadId} />
+      {/* The real composer's element moves here (composer-float.tsx) while a
+          focused artifact owns the workspace: above the runtime stage, below
+          menus and drawers, at the workspace's foot. Outside the conversation's
+          isolated column, which is what traps the composer under the scene. */}
+      <ComposerFloatHost />
       <AgentComposer projectId={projectId} />
       <WorkspaceCommands />
       <SideTerminal />
