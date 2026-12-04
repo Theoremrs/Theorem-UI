@@ -220,6 +220,18 @@ export function followPresentation(
     marked && typeof MutationObserver !== 'undefined'
       ? new MutationObserver(() => send())
       : undefined
+  // When the floating composer repositions (mobile keyboard / visualViewport)
+  // or teleports into [data-composer-float], its size may stay the same while
+  // its box moves. Observe style/child changes on [data-composer-float] so the
+  // frame immediately receives updated exclusions.
+  const floatHost =
+    environment.exclusions && typeof document !== 'undefined'
+      ? document.querySelector<HTMLElement>('[data-composer-float]')
+      : null
+  const floatObserver =
+    floatHost && typeof MutationObserver !== 'undefined'
+      ? new MutationObserver(() => scrolled())
+      : undefined
   void connection.connected.then(
     (rpc) => {
       if (!active) return
@@ -244,8 +256,16 @@ export function followPresentation(
         attributes: true,
         attributeFilter: ['data-visible'],
       })
+      floatObserver?.observe(floatHost!, {
+        attributes: true,
+        attributeFilter: ['style', 'class'],
+        childList: true,
+        subtree: true,
+      })
       window.addEventListener('resize', send)
       window.addEventListener('scroll', scrolled, true)
+      window.visualViewport?.addEventListener('resize', scrolled)
+      window.visualViewport?.addEventListener('scroll', scrolled)
     },
     () => {},
   )
@@ -256,9 +276,12 @@ export function followPresentation(
       observer.disconnect()
       overlaySizes?.disconnect()
       marking?.disconnect()
+      floatObserver?.disconnect()
       if (waiting) cancelAnimationFrame(waiting)
       window.removeEventListener('resize', send)
       window.removeEventListener('scroll', scrolled, true)
+      window.visualViewport?.removeEventListener('resize', scrolled)
+      window.visualViewport?.removeEventListener('scroll', scrolled)
     },
   }
 }

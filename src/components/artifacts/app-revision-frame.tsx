@@ -7,15 +7,17 @@
 // frames run exactly that source. Its state starts from the saved document when
 // the revision is still the current one, and edits stay in the frame: a pinned
 // revision is never a write path to the App.
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { BlockFrame, SnapshotFrame } from '@/components/blocks/block-frame'
 import { BlockMessage } from '@/components/blocks/block-status'
 import { appDeclarations } from '@/components/blocks/html-app-handler'
+import type { FrameConnection } from '@/lib/blocks/executor'
 import type { AppSelection } from '@/lib/blocks/sandbox/protocol'
 import { documentAppDatabases } from '@/lib/blocks/app-db'
 import { pinnedAppHost, pinnedAppState } from '@/lib/blocks/document-app'
 import { followTheme, hostedAppDocument } from '@/lib/blocks/hosted-app'
+import { trackRunningApp } from '@/lib/blocks/running-apps'
 import { useSnapshot } from '@/lib/blocks/snapshots'
 import { appDocumentFor } from '@/lib/theorem/apps'
 import { describeError } from '@/lib/theorem/client'
@@ -150,6 +152,19 @@ export function PinnedAppFrame({
       onSelection,
     ],
   )
+  const onConnection = useCallback(
+    (connection: FrameConnection) => {
+      const unfollow = followTheme(connection)
+      const untrack = interactive
+        ? trackRunningApp(documentId, artifact.title, connection)
+        : () => {}
+      return () => {
+        untrack()
+        unfollow()
+      }
+    },
+    [interactive, documentId, artifact.title],
+  )
   if (page.error) return <BlockMessage tone="error">{page.error}</BlockMessage>
   if (!page.src || !host)
     return (
@@ -164,8 +179,8 @@ export function PinnedAppFrame({
         host={host}
         title={artifact.title}
         snapshotKey={previewKey(artifact)}
-        // The page is built with the look it had then; this keeps it current.
-        onConnection={followTheme}
+        // Keep the host look current and register interactive frames with runningApps (`app.control`).
+        onConnection={onConnection}
       />
     </div>
   )

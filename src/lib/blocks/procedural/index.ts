@@ -49,3 +49,33 @@ export type {
   ProceduralStageViewProps,
   StageDirectHandle,
 } from './workspace-ui'
+export {
+  ARTIFACT_THEMES,
+  DEFAULT_LAYOUT_COMPOSITION,
+  computeStageLayout,
+  formatTimecode,
+  relativeLuminanceHex,
+  resolveContributionPlacement,
+  resolveThemeTokens,
+  wcagContrastHex,
+} from './interaction-profile'
+export type {
+  ArtifactAppearanceState,
+  ArtifactCompatiblePresenter,
+  ArtifactContributionChoiceOption,
+  ArtifactContributionDescriptor,
+  ArtifactContributionKind,
+  ArtifactContributionSchema,
+  ArtifactContributionSurface,
+  ArtifactDeclarativeField,
+  ArtifactDispatchContext,
+  ArtifactDispatchOutcome,
+  ArtifactLayoutComposition,
+  ArtifactPresenterContext,
+  ArtifactThemeId,
+  ArtifactThemeTokens,
+  ContributionPlacementDecision,
+  ContributionPlacementReport,
+  ExclusionBox,
+  StageLayoutMetrics,
+} from './interaction-profile'

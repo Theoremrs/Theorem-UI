@@ -7,8 +7,14 @@
  * real `PinnedAppFrame` inside `ArtifactWorkspace` behind the stable floating
  * glass composer.
  *
- * Contains ZERO domain- or demo-specific scene code: the loaded App HTML owns
- * its own procedural construction, operators, assets, and presentation.
+ * Supplies `FramePresentation.Provider value="expanded"` + `data-presentation-room`
+ * so `BlockFrame` measures and delivers live composer exclusions (`hostExclusions`)
+ * over the real App bridge without hardcoded offsets, and registers interactive
+ * frames with `runningApps` so `app.control` reaches them directly.
+ *
+ * Supports optional secondary App slot (`?app2=…` or `__LOAD_SECOND_THEOREM_APP_HTML__`)
+ * for dual-artifact focus/instance-isolation testing (`AIC-06`), with ZERO domain-
+ * or demo-specific code.
  */
 import { useEffect, useMemo, useState } from 'react'
 import {
@@ -19,68 +25,142 @@ import type { ThreadMessageLike } from '@assistant-ui/react'
 import { TheoremPartRenderers } from '@/components/chat/theorem-parts'
 import { PinnedAppFrame } from '@/components/artifacts/app-revision-frame'
 import type { TheoremArtifact } from '@/components/artifacts/artifact-model'
+import { answerAppRequest, APP_CONTROL } from '@/lib/blocks/app-operations'
+import { FramePresentation } from '@/lib/blocks/presentation'
+import { runningApps } from '@/lib/blocks/running-apps'
 import { ArtifactWorkspace } from './artifact-workspace'
 
+interface AppSlotState {
+  html: string | null
+  title: string
+  revision: number
+  error: string | null
+}
+
 export function LiveAppHostStory() {
-  const [appHtml, setAppHtml] = useState<string | null>(null)
-  const [appTitle, setAppTitle] = useState<string>('Theorem Live App')
-  const [loadError, setLoadError] = useState<string | null>(null)
-  const [revision, setRevision] = useState(1)
+  const [slotA, setSlotA] = useState<AppSlotState>({
+    html: null,
+    title: 'Theorem Live App',
+    revision: 1,
+    error: null,
+  })
+  const [slotB, setSlotB] = useState<AppSlotState>({
+    html: null,
+    title: 'Theorem Secondary App',
+    revision: 1,
+    error: null,
+  })
+  const [activeSlot, setActiveSlot] = useState<'a' | 'b'>('a')
 
   useEffect(() => {
     const win = window as unknown as Record<string, unknown>
     win.__LOAD_THEOREM_APP_HTML__ = (html: string, title?: string) => {
-      setLoadError(null)
-      if (title) setAppTitle(title)
-      setAppHtml(html)
-      setRevision((r) => r + 1)
+      setSlotA((prev) => ({
+        html,
+        title: title ?? prev.title,
+        revision: prev.revision + 1,
+        error: null,
+      }))
+    }
+    win.__LOAD_SECOND_THEOREM_APP_HTML__ = (html: string, title?: string) => {
+      setSlotB((prev) => ({
+        html,
+        title: title ?? prev.title,
+        revision: prev.revision + 1,
+        error: null,
+      }))
+    }
+    win.__SET_ACTIVE_APP_SLOT__ = (slot: 'a' | 'b') => {
+      setActiveSlot(slot)
+    }
+    win.__THEOREM_HOST_INSPECT__ = {
+      runningApps: () => runningApps(),
+      control: (args: Record<string, unknown>) =>
+        answerAppRequest({
+          runId: 'host-inspect',
+          requestRef: `req-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          operation: APP_CONTROL,
+          args,
+          expectedRevision: 1,
+        }),
     }
 
     const params = new URLSearchParams(window.location.search)
     const src = params.get('app')
+    const src2 = params.get('app2')
     const titleParam = params.get('title')
-    if (titleParam) setAppTitle(titleParam)
-    if (src) {
-      let cancelled = false
-      void fetch(src)
+    const title2Param = params.get('title2')
+    if (titleParam) setSlotA((prev) => ({ ...prev, title: titleParam }))
+    if (title2Param) setSlotB((prev) => ({ ...prev, title: title2Param }))
+
+    let cancelled = false
+    const loadUrl = (url: string, setter: typeof setSlotA) => {
+      void fetch(url)
         .then(async (res) => {
-          if (!res.ok) throw new Error(`HTTP ${res.status} fetching ${src}`)
+          if (!res.ok) throw new Error(`HTTP ${res.status} fetching ${url}`)
           return res.text()
         })
         .then((text) => {
           if (!cancelled) {
-            setAppHtml(text)
-            setRevision((r) => r + 1)
+            setter((prev) => ({
+              ...prev,
+              html: text,
+              revision: prev.revision + 1,
+              error: null,
+            }))
           }
         })
         .catch((err) => {
           if (!cancelled) {
-            setLoadError(err instanceof Error ? err.message : String(err))
+            setter((prev) => ({
+              ...prev,
+              error: err instanceof Error ? err.message : String(err),
+            }))
           }
         })
-      return () => {
-        cancelled = true
-        delete win.__LOAD_THEOREM_APP_HTML__
-      }
     }
+
+    if (src) loadUrl(src, setSlotA)
+    if (src2) loadUrl(src2, setSlotB)
+
     return () => {
+      cancelled = true
       delete win.__LOAD_THEOREM_APP_HTML__
+      delete win.__LOAD_SECOND_THEOREM_APP_HTML__
+      delete win.__SET_ACTIVE_APP_SLOT__
+      delete win.__THEOREM_HOST_INSPECT__
     }
   }, [])
 
-  const artifact = useMemo<TheoremArtifact | null>(() => {
-    if (!appHtml) return null
+  const artifactA = useMemo<TheoremArtifact | null>(() => {
+    if (!slotA.html) return null
     return {
-      artifactId: `live-app-host:${revision}`,
-      title: appTitle,
+      artifactId: `live-app-host-a:${slotA.revision}`,
+      documentId: `live-app-host-a`,
+      title: slotA.title,
       format: 'html-app',
-      content: appHtml,
-      revision,
+      content: slotA.html,
+      revision: slotA.revision,
       kind: 'html-app',
       status: 'ready',
     } as unknown as TheoremArtifact
-  }, [appHtml, appTitle, revision])
+  }, [slotA])
 
+  const artifactB = useMemo<TheoremArtifact | null>(() => {
+    if (!slotB.html) return null
+    return {
+      artifactId: `live-app-host-b:${slotB.revision}`,
+      documentId: `live-app-host-b`,
+      title: slotB.title,
+      format: 'html-app',
+      content: slotB.html,
+      revision: slotB.revision,
+      kind: 'html-app',
+      status: 'ready',
+    } as unknown as TheoremArtifact
+  }, [slotB])
+
+  const activeTitle = activeSlot === 'a' ? slotA.title : slotB.title
   const messages = useMemo<Array<ThreadMessageLike>>(
     () => [
       {
@@ -90,12 +170,12 @@ export function LiveAppHostStory() {
         content: [
           {
             type: 'text',
-            text: appTitle,
+            text: activeTitle,
           },
         ],
       },
     ],
-    [appTitle],
+    [activeTitle],
   )
 
   const runtime = useExternalStoreRuntime({
@@ -108,27 +188,64 @@ export function LiveAppHostStory() {
   return (
     <AssistantRuntimeProvider runtime={runtime}>
       <TheoremPartRenderers />
-      <ArtifactWorkspace
-        scene={
-          <div className="relative h-full w-full bg-[#050507]" data-live-app-host="ready">
-            {loadError ? (
-              <div className="flex h-full items-center justify-center p-6 text-sm text-rose-400">
-                App load error: {loadError}
-              </div>
-            ) : artifact ? (
-              <PinnedAppFrame
-                artifact={artifact}
-                interactive
-                className="h-dvh w-full border-0 [&_iframe]:!h-dvh [&_iframe]:!w-full"
-              />
-            ) : (
-              <div className="flex h-full items-center justify-center p-6 text-xs text-zinc-400">
-                Waiting for ordinary Theorem App document (?app=… or __LOAD_THEOREM_APP_HTML__)…
-              </div>
-            )}
-          </div>
-        }
-      />
+      <FramePresentation.Provider value="expanded">
+        <ArtifactWorkspace
+          scene={
+            <div
+              data-presentation-room=""
+              data-live-app-host="ready"
+              data-active-slot={activeSlot}
+              className="relative h-full w-full bg-[#050507]"
+            >
+              {slotA.error ? (
+                <div className="flex h-full items-center justify-center p-6 text-sm text-rose-400">
+                  App load error: {slotA.error}
+                </div>
+              ) : artifactA ? (
+                <div
+                  data-app-slot="a"
+                  data-visible={activeSlot === 'a' ? 'true' : 'false'}
+                  style={{
+                    position: 'absolute',
+                    inset: 0,
+                    visibility: activeSlot === 'a' ? 'visible' : 'hidden',
+                    pointerEvents: activeSlot === 'a' ? 'auto' : 'none',
+                  }}
+                >
+                  <PinnedAppFrame
+                    artifact={artifactA}
+                    interactive={activeSlot === 'a'}
+                    className="h-dvh w-full border-0 [&_iframe]:!h-dvh [&_iframe]:!w-full"
+                  />
+                </div>
+              ) : (
+                <div className="flex h-full items-center justify-center p-6 text-xs text-zinc-400">
+                  Waiting for ordinary Theorem App document (?app=… or __LOAD_THEOREM_APP_HTML__)…
+                </div>
+              )}
+
+              {artifactB && (
+                <div
+                  data-app-slot="b"
+                  data-visible={activeSlot === 'b' ? 'true' : 'false'}
+                  style={{
+                    position: 'absolute',
+                    inset: 0,
+                    visibility: activeSlot === 'b' ? 'visible' : 'hidden',
+                    pointerEvents: activeSlot === 'b' ? 'auto' : 'none',
+                  }}
+                >
+                  <PinnedAppFrame
+                    artifact={artifactB}
+                    interactive={activeSlot === 'b'}
+                    className="h-dvh w-full border-0 [&_iframe]:!h-dvh [&_iframe]:!w-full"
+                  />
+                </div>
+              )}
+            </div>
+          }
+        />
+      </FramePresentation.Provider>
     </AssistantRuntimeProvider>
   )
 }

@@ -22,6 +22,14 @@ import {
   createBuiltinOperators,
   createOperatorContext,
 } from './operators'
+import { resolveContributionPlacement } from './interaction-profile'
+import type {
+  ArtifactCompatiblePresenter,
+  ArtifactContributionDescriptor,
+  ArtifactDispatchContext,
+  ArtifactDispatchOutcome,
+  ContributionPlacementReport,
+} from './interaction-profile'
 import type {
   AuthoredOperatorSpec,
   CameraPose,
@@ -88,12 +96,16 @@ interface UndoSnapshot {
   readonly label: string
 }
 
+let nextWorldInstanceSeq = 0
+
 export class ProceduralWorld {
   readonly id: string
   title: string
   description: string
   readonly worldId: string
   readonly runId: string
+  /** Unique live instance identity for instance-scoped control/bridge isolation (`AIC-06`). */
+  readonly instanceId: string
 
   private _revision = 1
   private _bindingBase = 0
@@ -114,6 +126,10 @@ export class ProceduralWorld {
   private readonly undoStack: Array<UndoSnapshot> = []
   private readonly listeners = new Set<() => void>()
   private readonly mountedViews = new Set<string>()
+  private readonly contributions = new Map<string, ArtifactContributionDescriptor>()
+  private readonly presenters = new Map<string, ArtifactCompatiblePresenter>()
+  private readonly pendingContributions = new Map<string, number>()
+  private dispatchSeq = 0
   private lastEvaluation: GraphEvaluationResult | null = null
   private disposed = false
 
@@ -137,12 +153,14 @@ export class ProceduralWorld {
     this.description = init.description ?? ''
     this.worldId = init.worldId ?? `world:${init.id}`
     this.runId = init.runId ?? `run:${init.id}:1`
+    this.instanceId = `${this.worldId}#inst-${++nextWorldInstanceSeq}`
     this.timeline = {
       duration: init.timeline?.duration ?? 16,
       fps: init.timeline?.fps ?? 30,
       seed: init.timeline?.seed ?? 42,
       currentTime: init.timeline?.currentTime ?? 0,
       playing: init.timeline?.playing ?? false,
+      ...(init.timeline?.continuous !== undefined ? { continuous: init.timeline.continuous } : {}),
     }
     this.shots = (init.shots ?? []).map((s) => ({ ...s }))
     this.outputNodeId = init.outputNodeId
@@ -246,6 +264,181 @@ export class ProceduralWorld {
 
   mountedViewCount(): number {
     return this.mountedViews.size
+  }
+
+  get isDisposed(): boolean {
+    return this.disposed
+  }
+
+  /**
+   * Register an open control contribution (action, property, or compatible presenter)
+   * on this canonical world instance (`AIC-02`, `AIC-03`, `AIC-06`).
+   * Host source need not know the role or operation at build time.
+   */
+  registerContribution(descriptor: ArtifactContributionDescriptor): () => void {
+    if (!descriptor.id || !descriptor.label) {
+      throw refuse('invalid-contribution', 'Contribution requires non-empty id and label.')
+    }
+    this.contributions.set(descriptor.id, descriptor)
+    this.notify()
+    return () => {
+      if (this.contributions.get(descriptor.id) === descriptor) {
+        this.contributions.delete(descriptor.id)
+        this.notify()
+      }
+    }
+  }
+
+  unregisterContribution(id: string): boolean {
+    const removed = this.contributions.delete(id)
+    if (removed) this.notify()
+    return removed
+  }
+
+  /** Attach or override a compatible presenter slot for an existing or future contribution (`AIC-02`). */
+  registerPresenter(contributionId: string, presenter: ArtifactCompatiblePresenter): () => void {
+    this.presenters.set(contributionId, presenter)
+    this.notify()
+    return () => {
+      if (this.presenters.get(contributionId) === presenter) {
+        this.presenters.delete(contributionId)
+        this.notify()
+      }
+    }
+  }
+
+  listContributions(): Array<ArtifactContributionDescriptor> {
+    return [...this.contributions.values()].map((c) => {
+      const override = this.presenters.get(c.id)
+      return override ? { ...c, presenter: override } : c
+    })
+  }
+
+  getContribution(id: string): ArtifactContributionDescriptor | undefined {
+    const c = this.contributions.get(id)
+    if (!c) return undefined
+    const override = this.presenters.get(id)
+    return override ? { ...c, presenter: override } : c
+  }
+
+  getPlacementReport(options?: {
+    readonly compact?: boolean
+    readonly maxCustomDockItems?: number
+  }): ContributionPlacementReport {
+    return resolveContributionPlacement(this.listContributions(), options)
+  }
+
+  isContributionBusy(id: string): boolean {
+    const desc = this.contributions.get(id)
+    return (this.pendingContributions.get(id) ?? 0) > 0 || Boolean(desc?.busy?.())
+  }
+
+  /**
+   * Dispatch a contributed action/property with strict instance-scope and
+   * optional revision fencing (`AIC-03`, `AIC-06`).
+   */
+  async dispatchContribution(
+    id: string,
+    payload?: unknown,
+    options?: {
+      readonly expectedInstanceId?: string
+      readonly expectedRevision?: number
+      readonly source?: ArtifactDispatchContext['source']
+      readonly notify?: (message: string) => void
+    },
+  ): Promise<ArtifactDispatchOutcome> {
+    const seq = ++this.dispatchSeq
+    if (this.disposed) {
+      return {
+        status: 'stale-instance',
+        contributionId: id,
+        instanceId: this.instanceId,
+        dispatchSeq: seq,
+        reason: `Artifact instance "${this.instanceId}" has been disposed.`,
+      }
+    }
+    if (options?.expectedInstanceId && options.expectedInstanceId !== this.instanceId) {
+      return {
+        status: 'stale-instance',
+        contributionId: id,
+        instanceId: this.instanceId,
+        dispatchSeq: seq,
+        reason: `Instance mismatch: expected "${options.expectedInstanceId}", received "${this.instanceId}".`,
+      }
+    }
+    if (options?.expectedRevision !== undefined && options.expectedRevision !== this._revision) {
+      return {
+        status: 'refused',
+        contributionId: id,
+        instanceId: this.instanceId,
+        dispatchSeq: seq,
+        reason: `Revision mismatch: expected ${options.expectedRevision}, current is ${this._revision}.`,
+      }
+    }
+    const desc = this.getContribution(id)
+    if (!desc) {
+      return {
+        status: 'refused',
+        contributionId: id,
+        instanceId: this.instanceId,
+        dispatchSeq: seq,
+        reason: `No contribution registered with id "${id}".`,
+      }
+    }
+    if (desc.available && !desc.available()) {
+      return {
+        status: 'refused',
+        contributionId: id,
+        instanceId: this.instanceId,
+        dispatchSeq: seq,
+        reason: desc.unavailableReason?.() ?? `Contribution "${desc.label}" is currently unavailable.`,
+      }
+    }
+
+    const ctx: ArtifactDispatchContext = {
+      instanceId: this.instanceId,
+      worldId: this.worldId,
+      runId: this.runId,
+      expectedRevision: options?.expectedRevision,
+      source: options?.source ?? 'menu',
+      dispatchSeq: seq,
+      notify: options?.notify ?? (() => {}),
+    }
+
+    this.pendingContributions.set(id, (this.pendingContributions.get(id) ?? 0) + 1)
+    this.notify()
+    try {
+      const value = await desc.run(payload, ctx)
+      if (this.disposed) {
+        return {
+          status: 'stale-instance',
+          contributionId: id,
+          instanceId: this.instanceId,
+          dispatchSeq: seq,
+          reason: `Artifact instance "${this.instanceId}" was disposed while "${id}" was pending.`,
+        }
+      }
+      return {
+        status: 'applied',
+        contributionId: id,
+        instanceId: this.instanceId,
+        dispatchSeq: seq,
+        value: value !== undefined ? value : desc.read?.(),
+      }
+    } catch (err) {
+      return {
+        status: 'error',
+        contributionId: id,
+        instanceId: this.instanceId,
+        dispatchSeq: seq,
+        reason: err instanceof Error ? err.message : String(err),
+      }
+    } finally {
+      const cur = (this.pendingContributions.get(id) ?? 1) - 1
+      if (cur <= 0) this.pendingContributions.delete(id)
+      else this.pendingContributions.set(id, cur)
+      if (!this.disposed) this.notify()
+    }
   }
 
   subscribe(listener: () => void): () => void {
@@ -840,6 +1033,9 @@ export class ProceduralWorld {
     this.cablesPool.dispose()
     this.listeners.clear()
     this.mountedViews.clear()
+    this.contributions.clear()
+    this.presenters.clear()
+    this.pendingContributions.clear()
   }
 }
 

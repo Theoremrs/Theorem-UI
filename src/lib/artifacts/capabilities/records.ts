@@ -1671,9 +1671,9 @@ const proceduralLib: CapabilityRecord = {
   id: 'library:@theorem/procedural',
   kind: 'library',
   version: '1',
-  title: 'Theorem live procedural operator graph and 3D line/point renderer',
+  title: 'Theorem live procedural operator graph, shared interaction profile, and 3D line/point renderer',
   summary:
-    'Domain-independent TouchDesigner-inspired procedural construction runtime (`ProceduralWorld`, `ProceduralStageView`, `ProceduralWebGLRenderer`) with causal operator networks (TIMING, SIGNAL/cables.gl, GEOMETRY, CAMERA, RENDER, COMP), hardware WebGL2 depth-occluded rendering, dual-fence live authored operators, reusable component extraction, and durable package export/import.',
+    'Domain-independent TouchDesigner-inspired procedural construction runtime (`ProceduralWorld`, `ProceduralStageView`, `ProceduralWebGLRenderer`) with causal operator networks (TIMING, SIGNAL/cables.gl, GEOMETRY, CAMERA, RENDER, COMP), hardware WebGL2 depth-occluded rendering, shared Artifact Interaction Profile 0.1 controls (quiet measured dock above the composer, contextual handles, exact inspector, open contribution & compatible presenter slots, Dusk/Graphite/Pearl themes), dual-fence live authored operators, reusable component extraction, and durable package export/import.',
   affordances: [
     'procedural scene graph',
     'operator network',
@@ -1684,6 +1684,9 @@ const proceduralLib: CapabilityRecord = {
     'authored custom operator',
     'reusable subpatch component',
     'deterministic time seek',
+    'shared artifact dock',
+    'open control contribution',
+    'compatible presenter slot',
   ],
   related: [
     'library:@theorem/sdk',
@@ -1697,8 +1700,8 @@ const proceduralLib: CapabilityRecord = {
   sections: [
     {
       id: 'use',
-      title: 'Using @theorem/procedural',
-      body: 'Import `ProceduralWorld` and `ProceduralStageView` from `@theorem/procedural` to build causally graph-driven 3D scenes, architectural sequences, or point fields. Author missing operators via `world.prepareExtension` / `world.activateExtension` (`compileAuthoredOperator`), extract reusable components with `world.extractReusableComponent`, and persist/reopen full packages via `world.exportPackage` / `ProceduralWorld.fromPackage`.',
+      title: 'Using @theorem/procedural and Artifact Interaction Profile 0.1',
+      body: 'Import `ProceduralWorld` and `ProceduralStageView` from `@theorem/procedural` to build causally graph-driven 3D scenes, architectural sequences, or continuous swirling point/trail fields. `ProceduralStageView` provides the shared Artifact Interaction Profile 0.1 automatically (no permanent default top toolbar; one quiet frosted-glass dock dynamically placed above the measured floating composer via host exclusions; contextual spatial handles shown on selection; exact-value Selection Inspector; Construction network; and Dusk/Graphite/Pearl appearance roles). Register unfamiliar domain actions or compatible presenters through `world.registerContribution` / `world.registerPresenter` without editing host code; author missing operators via `world.prepareExtension` / `world.activateExtension`, extract reusable components with `world.extractReusableComponent`, and persist/reopen full packages via `world.exportPackage` / `ProceduralWorld.fromPackage`.',
     },
   ],
 }

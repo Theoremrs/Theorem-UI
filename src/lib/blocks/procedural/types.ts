@@ -225,6 +225,8 @@ export interface ProceduralTimelineConfig {
   readonly seed: number
   readonly currentTime: number
   readonly playing: boolean
+  /** When true, the artifact is a continuous field (Run/Pause) rather than a finite seekable sequence. */
+  readonly continuous?: boolean
 }
 
 export interface ProceduralPackage {

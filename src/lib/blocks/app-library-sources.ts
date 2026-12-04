@@ -77,6 +77,7 @@ import phaserIndex from './phaser/index.ts?raw'
 import phaserRenderer from './phaser/renderer.ts?raw'
 import proceduralGeometryOps from './procedural/geometry-ops.ts?raw'
 import proceduralIndex from './procedural/index.ts?raw'
+import proceduralInteractionProfile from './procedural/interaction-profile.ts?raw'
 import proceduralOperators from './procedural/operators.ts?raw'
 import proceduralTypes from './procedural/types.ts?raw'
 import proceduralWebglRenderer from './procedural/webgl-renderer.ts?raw'
@@ -184,6 +185,7 @@ export const librarySources: Record<string, Record<string, string>> = {
   '@theorem/procedural': {
     'geometry-ops.ts': proceduralGeometryOps,
     'index.ts': proceduralIndex,
+    'interaction-profile.ts': proceduralInteractionProfile,
     'operators.ts': proceduralOperators,
     'types.ts': proceduralTypes,
     'webgl-renderer.ts': proceduralWebglRenderer,
