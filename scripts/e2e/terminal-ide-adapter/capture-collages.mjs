@@ -93,9 +93,33 @@ async function composeHorizontalCollage(pngBuffers, outPath, targetHeight = 640)
   return sha256File(outPath)
 }
 
+async function gotoAndSettle(page, url, readySelector, waitMs = 1500) {
+  await page.goto(url, { waitUntil: 'load', timeout: 60000 })
+  if (readySelector) {
+    await page.waitForSelector(readySelector, { state: 'attached', timeout: 45000 })
+  }
+  await page.waitForTimeout(waitMs)
+  await page.waitForLoadState('load', { timeout: 30000 }).catch(() => {})
+}
+
+async function evaluateWithRetry(page, fn) {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      return await page.evaluate(fn)
+    } catch (err) {
+      if (!String(err).includes('Execution context was destroyed') || attempt === 2) {
+        throw err
+      }
+      await page.waitForLoadState('load', { timeout: 30000 }).catch(() => {})
+      await page.waitForTimeout(1000)
+    }
+  }
+}
+
 async function main() {
-  const port = await freePort()
-  const origin = `http://127.0.0.1:${port}`
+  const externalOrigin = process.env.THEOREM_UI_ORIGIN?.trim()
+  const port = externalOrigin ? null : await freePort()
+  const origin = externalOrigin || `http://127.0.0.1:${port}`
   const serverEnv = {
     ...process.env,
     NO_PROXY: '127.0.0.1,localhost',
@@ -104,18 +128,22 @@ async function main() {
   delete serverEnv.HTTP_PROXY
   delete serverEnv.HTTPS_PROXY
 
-  const server = spawn('node', ['node_modules/vite/bin/vite.js', 'dev', '--host', '127.0.0.1', '--port', String(port)], {
-    cwd: ROOT,
-    env: serverEnv,
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
+  const server = externalOrigin
+    ? null
+    : spawn('node', ['node_modules/vite/bin/vite.js', 'dev', '--host', '127.0.0.1', '--port', String(port)], {
+        cwd: ROOT,
+        env: serverEnv,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
   let serverLogs = ''
-  server.stdout.on('data', (c) => {
-    serverLogs += c.toString()
-  })
-  server.stderr.on('data', (c) => {
-    serverLogs += c.toString()
-  })
+  if (server) {
+    server.stdout.on('data', (c) => {
+      serverLogs += c.toString()
+    })
+    server.stderr.on('data', (c) => {
+      serverLogs += c.toString()
+    })
+  }
 
   let browser
   try {
@@ -147,9 +175,8 @@ async function main() {
           reducedMotion: 'reduce',
         })
         const page = await ctx.newPage()
-        await page.goto(`${origin}/story/workbench-dock-a11y`, { waitUntil: 'networkidle' })
-        await page.waitForTimeout(1200)
-        const metrics = await page.evaluate(() => {
+        await gotoAndSettle(page, `${origin}/story/workbench-dock-a11y`, 'textarea[name="workbench-input"]', 1800)
+        const metrics = await evaluateWithRetry(page, () => {
           const live = document.querySelector('[role="status"][aria-live="polite"]')
           const sep = document.querySelector('[role="separator"][aria-controls]')
           const textarea = document.querySelector('textarea[name="workbench-input"]')
@@ -181,8 +208,7 @@ async function main() {
           reducedMotion: 'reduce',
         })
         const page = await ctx.newPage()
-        await page.goto(`${origin}/story/${storyId}`, { waitUntil: 'networkidle' })
-        await page.waitForTimeout(1200)
+        await gotoAndSettle(page, `${origin}/story/${storyId}`, 'textarea[name="workbench-input"]', 1800)
         shots.push(await page.screenshot({ type: 'png' }))
         await ctx.close()
       }
@@ -201,8 +227,7 @@ async function main() {
           reducedMotion: 'reduce',
         })
         const page = await ctx.newPage()
-        await page.goto(`${origin}/story/${storyId}`, { waitUntil: 'networkidle' })
-        await page.waitForTimeout(1200)
+        await gotoAndSettle(page, `${origin}/story/${storyId}`, 'textarea[name="workbench-input"]', 1800)
         shots.push(await page.screenshot({ type: 'png' }))
         await ctx.close()
       }
@@ -227,13 +252,11 @@ async function main() {
           theiaRequests.push(req.url())
         }
       })
-      await page.goto(`${origin}/story/workbench-immersive`, { waitUntil: 'domcontentloaded' })
-      await page.waitForTimeout(2000)
+      await gotoAndSettle(page, `${origin}/story/workbench-immersive`, 'textarea[name="workbench-input"]', 2200)
       const immersiveShot = await page.screenshot({ type: 'png' })
 
-      await page.goto(`${origin}/ide`, { waitUntil: 'domcontentloaded' })
-      await page.waitForTimeout(1200)
-      const domCheck = await page.evaluate(() => {
+      await gotoAndSettle(page, `${origin}/ide`, 'body', 1800)
+      const domCheck = await evaluateWithRetry(page, () => {
         const iframes = [...document.querySelectorAll('iframe')].map((f) => f.src)
         const html = document.documentElement.outerHTML.toLowerCase()
         return {
@@ -259,7 +282,7 @@ async function main() {
     console.log(JSON.stringify(report, null, 2))
   } finally {
     if (browser) await browser.close()
-    server.kill('SIGTERM')
+    if (server) server.kill('SIGTERM')
   }
 }
 
