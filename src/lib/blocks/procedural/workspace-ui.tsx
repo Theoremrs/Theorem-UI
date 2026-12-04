@@ -155,6 +155,17 @@ function shortShotLabel(label: string): string {
   return trimmed || label
 }
 
+function formatContributionBadge(val: unknown): string | null {
+  if (val === null || val === undefined) return null
+  if (typeof val === 'number') return Number.isFinite(val) ? String(Number(val.toFixed(2))) : null
+  if (typeof val === 'boolean') return val ? 'On' : 'Off'
+  if (typeof val === 'string') {
+    const trimmed = val.trim()
+    return trimmed.length > 0 && trimmed.length <= 24 ? trimmed : null
+  }
+  return null
+}
+
 function renderIcon(name: string, size = 18) {
   const props = {
     width: size,
@@ -1754,6 +1765,7 @@ export function ProceduralStageView({
                   const isBusy = world.isContributionBusy(c.id)
                   const isAvailable = c.available ? c.available() : true
                   const reason = !isAvailable ? c.unavailableReason?.() : undefined
+                  const badgeText = !isBusy && c.read ? formatContributionBadge(c.read()) : null
                   return (
                     <button
                       key={c.id}
@@ -1780,7 +1792,7 @@ export function ProceduralStageView({
                         <span style={{ marginLeft: 'auto', fontSize: 11, color: tokens.accent }}>
                           Working…
                         </span>
-                      ) : c.read ? (
+                      ) : badgeText ? (
                         <span
                           style={{
                             marginLeft: 'auto',
@@ -1789,7 +1801,7 @@ export function ProceduralStageView({
                             fontVariantNumeric: 'tabular-nums',
                           }}
                         >
-                          {String(c.read() ?? '')}
+                          {badgeText}
                         </span>
                       ) : null}
                     </button>
