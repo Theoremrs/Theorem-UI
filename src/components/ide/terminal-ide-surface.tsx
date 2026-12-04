@@ -20,8 +20,18 @@ export function TerminalIdeSurface({
   docked = false,
 }: TerminalIdeSurfaceProps) {
   const { project } = useActiveProject()
-  const projectId = project?.projectId ?? 'default'
-  const projectTitle = project?.title ?? 'Theorem Workspace'
+  if (!project?.projectId) {
+    return (
+      <div
+        data-ide-surface="terminal-ide"
+        data-ide-docked={docked ? 'true' : 'false'}
+        role="status"
+        className="flex h-full min-h-0 min-w-0 flex-1 items-center justify-center p-3 text-sm text-ink-muted"
+      >
+        Opening workspace…
+      </div>
+    )
+  }
 
   return (
     <div
@@ -30,8 +40,9 @@ export function TerminalIdeSurface({
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
     >
       <Workbench
-        projectId={projectId}
-        projectTitle={projectTitle}
+        key={project.projectId}
+        projectId={project.projectId}
+        projectTitle={project.title}
         shown
         companion={docked}
         immersive={!docked}
