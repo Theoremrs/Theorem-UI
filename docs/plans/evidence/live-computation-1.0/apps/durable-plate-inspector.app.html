@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Durable Media Provenance Inspector (Surface B)</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0d1016;
+      color: #eef1f6;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+    }
+    #root {
+      width: 100%;
+      height: 100%;
+      padding: 20px 24px 92px;
+      display: grid;
+      grid-template-columns: 1.15fr 1fr;
+      gap: 20px;
+      background: linear-gradient(160deg, #121722 0%, #0a0c11 100%);
+    }
+    .panel {
+      border-radius: 14px;
+      background: rgba(16, 20, 29, 0.88);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      overflow: hidden;
+    }
+    .head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+    }
+    h1 { margin: 0; font-size: 15px; font-weight: 600; }
+    .badge {
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 11px;
+      background: rgba(102, 224, 168, 0.14);
+      border: 1px solid rgba(102, 224, 168, 0.42);
+      color: #9bf2c7;
+    }
+    .img-wrap {
+      flex: 1;
+      min-height: 0;
+      border-radius: 10px;
+      background: #080a0f;
+      border: 1px solid rgba(255, 255, 255, 0.07);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+    #native-img {
+      max-width: 100%;
+      max-height: 100%;
+      object-fit: contain;
+      display: none;
+    }
+    #hist-canvas {
+      width: 100%;
+      height: 112px;
+      border-radius: 10px;
+      background: #080a0f;
+      border: 1px solid rgba(255, 255, 255, 0.07);
+    }
+    .table {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      overflow-y: auto;
+    }
+    .row {
+      display: grid;
+      grid-template-columns: 132px 1fr;
+      gap: 8px;
+      font-size: 12px;
+      padding-bottom: 7px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    }
+    .row .k { color: #8c98b0; }
+    .row .v {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: #edf2fb;
+      word-break: break-all;
+      font-size: 11px;
+    }
+  </style>
+</head>
+<body>
+  <div id="root" data-plate-inspector data-loaded="false">
+    <section class="panel">
+      <div class="head">
+        <h1>Surface B · Cross-Surface Asset Inspector</h1>
+        <span id="status-badge" class="badge">awaiting ResultRef</span>
+      </div>
+      <div class="img-wrap">
+        <img id="native-img" alt="Native durable image bytes reopened by canonical ResultRef" />
+      </div>
+      <canvas id="hist-canvas" width="512" height="112"></canvas>
+    </section>
+    <section class="panel">
+      <div class="head">
+        <h1>Verified Durable Provenance</h1>
+        <span id="resolve-badge" class="badge">resolve: —</span>
+      </div>
+      <div class="table">
+        <div class="row"><span class="k">Canonical Result ID</span><span class="v" id="i-id">—</span></div>
+        <div class="row"><span class="k">Content Digest</span><span class="v" id="i-content">—</span></div>
+        <div class="row"><span class="k">Independent SHA-256</span><span class="v" id="i-local">—</span></div>
+        <div class="row"><span class="k">Exact Byte Match</span><span class="v" id="i-match">—</span></div>
+        <div class="row"><span class="k">Media Type &amp; Size</span><span class="v" id="i-size">—</span></div>
+        <div class="row"><span class="k">Resolution Status</span><span class="v" id="i-resolve">—</span></div>
+        <div class="row"><span class="k">Origin System</span><span class="v" id="i-system">—</span></div>
+        <div class="row"><span class="k">Model / Request ID</span><span class="v" id="i-model">—</span></div>
+        <div class="row"><span class="k">Input Manifest Digest</span><span class="v" id="i-input">—</span></div>
+        <div class="row"><span class="k">Captured At</span><span class="v" id="i-captured">—</span></div>
+        <div class="row"><span class="k">Reproducibility</span><span class="v" id="i-repro">—</span></div>
+        <div class="row"><span class="k">Declared Unknowns</span><span class="v" id="i-unknowns">—</span></div>
+      </div>
+    </section>
+  </div>
+
+  <script type="text/theorem-source" data-path="main.js">
+    const state = {
+      resultId: null,
+      resultRef: null,
+      localSha256: null,
+      bytesLength: 0,
+      resolveStatus: null,
+      loaded: false,
+      error: null,
+    }
+
+    async function sha256Hex(bytes) {
+      const buf = await crypto.subtle.digest('SHA-256', bytes)
+      return 'sha256:' + [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('')
+    }
+
+    function drawHistogram(img) {
+      const sample = document.createElement('canvas')
+      sample.width = 160
+      sample.height = 160
+      const sctx = sample.getContext('2d')
+      sctx.drawImage(img, 0, 0, 160, 160)
+      const data = sctx.getImageData(0, 0, 160, 160).data
+      const binsR = new Uint32Array(64)
+      const binsG = new Uint32Array(64)
+      const binsB = new Uint32Array(64)
+      for (let i = 0; i < data.length; i += 4) {
+        binsR[data[i] >> 2]++
+        binsG[data[i + 1] >> 2]++
+        binsB[data[i + 2] >> 2]++
+      }
+      let peak = 1
+      for (let i = 0; i < 64; i++) peak = Math.max(peak, binsR[i], binsG[i], binsB[i])
+
+      const hc = document.getElementById('hist-canvas')
+      const hctx = hc.getContext('2d')
+      hctx.clearRect(0, 0, hc.width, hc.height)
+      const drawChannel = (bins, color) => {
+        hctx.beginPath()
+        hctx.moveTo(0, hc.height)
+        for (let i = 0; i < 64; i++) {
+          const x = (i / 63) * hc.width
+          const y = hc.height - (bins[i] / peak) * (hc.height - 14) - 6
+          hctx.lineTo(x, y)
+        }
+        hctx.lineTo(hc.width, hc.height)
+        hctx.closePath()
+        hctx.fillStyle = color
+        hctx.fill()
+      }
+      drawChannel(binsR, 'rgba(245, 128, 96, 0.35)')
+      drawChannel(binsG, 'rgba(128, 224, 176, 0.30)')
+      drawChannel(binsB, 'rgba(116, 178, 250, 0.35)')
+    }
+
+    function publish() {
+      window.__PLATE_INSPECTOR_STATE__ = {
+        resultId: state.resultId,
+        contentDigest: state.resultRef?.content ?? null,
+        localSha256: state.localSha256,
+        digestMatched: Boolean(state.localSha256 && state.localSha256 === state.resultRef?.content),
+        bytesLength: state.bytesLength,
+        resolveStatus: state.resolveStatus,
+        loaded: state.loaded,
+        error: state.error,
+      }
+    }
+
+    async function inspectResult(resultId) {
+      state.error = null
+      try {
+        const opened = await window.theorem.artifacts.open(resultId)
+        const bytes = opened.bytes instanceof Uint8Array ? opened.bytes : new Uint8Array(opened.bytes)
+        const localDigest = await sha256Hex(bytes)
+        const resolved = await window.theorem.artifacts.resolve({
+          kind: 'result',
+          result: opened.result,
+        })
+
+        const imgEl = document.getElementById('native-img')
+        const url = URL.createObjectURL(new Blob([bytes], { type: opened.result.mediaType || 'image/webp' }))
+        imgEl.src = url
+        imgEl.style.display = 'block'
+        await new Promise((resolve, reject) => {
+          imgEl.onload = () => resolve()
+          imgEl.onerror = () => reject(new Error('Failed to decode durable image'))
+        })
+        drawHistogram(imgEl)
+
+        state.resultId = resultId
+        state.resultRef = opened.result
+        state.localSha256 = localDigest
+        state.bytesLength = bytes.length
+        state.resolveStatus = resolved?.status ?? 'unknown'
+        state.loaded = true
+
+        const prov = opened.result.provenance ?? {}
+        const prod = prov.producer ?? {}
+        document.getElementById('i-id').textContent = resultId
+        document.getElementById('i-content').textContent = opened.result.content
+        document.getElementById('i-local').textContent = localDigest
+        document.getElementById('i-match').textContent = localDigest === opened.result.content ? 'EXACT MATCH ✓' : 'MISMATCH'
+        document.getElementById('i-size').textContent = `${opened.result.mediaType} · ${bytes.length.toLocaleString()} bytes (${imgEl.naturalWidth}×${imgEl.naturalHeight})`
+        document.getElementById('i-resolve').textContent = state.resolveStatus
+        document.getElementById('i-system').textContent = `${prov.from?.system ?? '?'} (${prov.from?.version ?? '?'})`
+        document.getElementById('i-model').textContent = `${prod.model ?? '?'} · ${prod.requestId ?? '—'}`
+        document.getElementById('i-input').textContent = String(prod.inputDigest ?? '—')
+        document.getElementById('i-captured').textContent = String(prov.capturedAt ?? '—')
+        document.getElementById('i-repro').textContent = String(opened.result.reproducibility ?? '—')
+        document.getElementById('i-unknowns').textContent = Array.isArray(prov.unknowns) ? prov.unknowns.join(', ') : '—'
+
+        document.getElementById('status-badge').textContent = `verified · ${bytes.length.toLocaleString()} B`
+        document.getElementById('resolve-badge').textContent = `resolve: ${state.resolveStatus}`
+        document.getElementById('root').setAttribute('data-loaded', 'true')
+        publish()
+      } catch (err) {
+        state.error = err instanceof Error ? err.message : String(err)
+        document.getElementById('status-badge').textContent = `error: ${state.error.slice(0, 40)}`
+        publish()
+      }
+    }
+
+    window.theorem.controls.register({
+      name: 'resultId',
+      label: 'Canonical ResultRef ID',
+      kind: 'text',
+      read: () => state.resultId ?? '',
+      set: (v) => {
+        if (typeof v === 'string' && v.trim()) {
+          void inspectResult(v.trim())
+        }
+      },
+    })
+
+    void (async () => {
+      await window.theorem.ready
+      publish()
+    })()
+  </script>
+</body>
+</html>

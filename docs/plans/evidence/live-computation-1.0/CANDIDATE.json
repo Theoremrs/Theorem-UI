@@ -5,7 +5,7 @@
     "version": "1.0",
     "sha256": "53076e942d3f521de9be2d37c2e685af44d218f242bdd087b3f9bdc64427a8cf"
   },
-  "recordedAt": "2026-12-04T19:45:00.000Z",
+  "recordedAt": "2026-12-04T22:10:00.000Z",
   "officialAcceptance": false,
   "featureConformance": "not-established",
   "humanAcceptance": "not-assessed",
@@ -110,6 +110,44 @@
       "sharedControlsDesktop": "docs/plans/evidence/live-computation-1.0/interaction-profile/shared-controls-3up-desktop.png",
       "themesComparison": "docs/plans/evidence/live-computation-1.0/interaction-profile/themes-3up-comparison.png",
       "phoneResponsive": "docs/plans/evidence/live-computation-1.0/interaction-profile/phone-3up-responsive.png"
+    }
+  },
+  "liveGatesEvidence": {
+    "report": "docs/plans/evidence/live-computation-1.0/LIVE-GATES-REPORT.md",
+    "reportJson": "docs/plans/evidence/live-computation-1.0/live-gates/live-gates-report.json",
+    "verifyScript": "scripts/e2e/live-computation-live-gates.mjs",
+    "authorityMode": "local-live-diagnostic",
+    "summary": {
+      "passed": 38,
+      "total": 38,
+      "allPassed": true
+    },
+    "lcAc10": {
+      "environment": "scientific (CPython 3.13.12, lock sha256:1016677e06a19fec389b7bfc7d5d5a7f4fffb1354d484712ac77eb4e54ed3730)",
+      "appHtml": "docs/plans/evidence/live-computation-1.0/apps/scientific-python-procedural.app.html",
+      "storyJobId": "cj_dfcf339963fc42a396426a73ca2e88ef",
+      "appJobId": "cj_238af37fd3e141da8789f3d5874f4c5c",
+      "outputSha256": "sha256:aa36416cdd9c6c9ad674709c90d5a1c015623cbf07559a9a900e087fcc853d8c",
+      "remoteGpuTargets": "runpod/runpod_pod/sprite honestly reported unavailable (THEOREM_OFFLOAD_URL/THEOREM_OFFLOAD_KEY not configured)"
+    },
+    "lcAc11": {
+      "provider": "openai",
+      "model": "gpt-image-2",
+      "requestId": "req_cc9652446a994339a350e981277d20ef",
+      "totalPaidInvocations": 1,
+      "resultId": "sha256:e55593eb250c8eba43c301208cd0c8b0ad9174401844a43888f6f41d07e31588",
+      "contentDigest": "sha256:d60d23299b24b22968825e2a82797dd795ea1135e619ecdbc7c82a78f920219e",
+      "bytes": 116600,
+      "hardRestartByteEqual": true,
+      "nativeImage": "docs/plans/evidence/live-computation-1.0/live-gates/lc-ac-11-generated-native.webp",
+      "studioAppHtml": "docs/plans/evidence/live-computation-1.0/apps/durable-plate-studio.app.html",
+      "inspectorAppHtml": "docs/plans/evidence/live-computation-1.0/apps/durable-plate-inspector.app.html"
+    },
+    "lcAc14": {
+      "principalsTested": 6,
+      "serverBinary": "rustyred-thg-server-1.1",
+      "officialAcceptance": false,
+      "humanAcceptance": "not-assessed"
     }
   },
   "foundationEvidence": {

@@ -12,6 +12,7 @@ import type { ReactNode } from 'react'
 import { BlockFrame, SnapshotFrame } from '@/components/blocks/block-frame'
 import { BlockMessage } from '@/components/blocks/block-status'
 import { appDeclarations } from '@/components/blocks/html-app-handler'
+import { digestBytes } from '@/lib/blocks/artifact-runtime'
 import type { FrameConnection } from '@/lib/blocks/executor'
 import type { AppSelection } from '@/lib/blocks/sandbox/protocol'
 import { documentAppDatabases } from '@/lib/blocks/app-db'
@@ -65,15 +66,22 @@ export function useSeed(artifact: TheoremArtifact) {
 const NO_SEED = { bytes: null }
 
 function usePage(html: string) {
-  const [page, setPage] = useState<{ src?: string; error?: string }>({})
+  const [page, setPage] = useState<{
+    src?: string
+    contentDigest?: string
+    error?: string
+  }>({})
   useEffect(() => {
     let active = true
     let url: string | undefined
-    void hostedAppDocument(html).then(
-      (document) => {
+    void Promise.all([
+      hostedAppDocument(html),
+      digestBytes(new TextEncoder().encode(html)),
+    ]).then(
+      ([document, contentDigest]) => {
         if (!active) return
         url = URL.createObjectURL(new Blob([document], { type: 'text/html' }))
-        setPage({ src: url })
+        setPage({ src: url, contentDigest })
       },
       (failure) => {
         if (active) setPage({ error: describeError(failure, 'document') })
@@ -133,12 +141,17 @@ export function PinnedAppFrame({
   useEffect(() => () => databases.dispose(), [databases])
   const host = useMemo(
     () =>
-      state && {
+      state &&
+      page.contentDigest && {
         ...pinnedAppHost(
           artifact.content,
           artifact.documentId ?? artifact.artifactId,
           state.state,
           databases,
+          {
+            position: Number(artifact.documentPosition ?? artifact.revision ?? 1),
+            contentDigest: page.contentDigest,
+          },
         ),
         onSelection,
       },
@@ -146,25 +159,28 @@ export function PinnedAppFrame({
       artifact.content,
       artifact.documentId,
       artifact.artifactId,
+      artifact.documentPosition,
+      artifact.revision,
       declarations,
+      page.contentDigest,
       state,
       databases,
       onSelection,
     ],
   )
-  const onConnection = useCallback(
-    (connection: FrameConnection) => {
-      const unfollow = followTheme(connection)
-      const untrack = interactive
-        ? trackRunningApp(documentId, artifact.title, connection)
-        : () => {}
-      return () => {
-        untrack()
-        unfollow()
-      }
-    },
-    [interactive, documentId, artifact.title],
-  )
+  const [connection, setConnection] = useState<FrameConnection | null>(null)
+  const onConnection = useCallback((conn: FrameConnection) => {
+    const unfollow = followTheme(conn)
+    setConnection(conn)
+    return () => {
+      setConnection((prev) => (prev === conn ? null : prev))
+      unfollow()
+    }
+  }, [])
+  useEffect(() => {
+    if (!interactive || !connection) return
+    return trackRunningApp(documentId, artifact.title, connection)
+  }, [interactive, connection, documentId, artifact.title])
   if (page.error) return <BlockMessage tone="error">{page.error}</BlockMessage>
   if (!page.src || !host)
     return (

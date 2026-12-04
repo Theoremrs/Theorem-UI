@@ -797,6 +797,12 @@ export const STORIES: readonly StoryMeta[] = [
       'Ordinary Theorem App Host: compiles and mounts any ordinary Theorem App HTML document inside PinnedAppFrame behind the floating glass composer',
     lane: 'original',
     viewport: { width: 1440, height: 900 },
+    live: [
+      '/api/compute/v1',
+      '/api/apps/v1/artifacts',
+      '/api/media/v1',
+      '/api/chat/v1/bootstrap',
+    ],
   },
   ...ARTIFACT_STORIES.map(({ id, title }): StoryMeta => ({
     id,
