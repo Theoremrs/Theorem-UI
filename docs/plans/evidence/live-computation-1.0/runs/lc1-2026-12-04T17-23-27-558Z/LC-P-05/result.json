@@ -1,0 +1,216 @@
+{
+  "id": "LC-P-05",
+  "title": "One world across views with explicit clocks and disposal",
+  "criteria": [
+    "LC-AC-05",
+    "LC-AC-15"
+  ],
+  "capabilities": [
+    "canonical-read",
+    "views",
+    "controlled-clock",
+    "resource-observation"
+  ],
+  "candidateLanes": [
+    "ui"
+  ],
+  "dependencyLanes": [],
+  "status": "passed",
+  "startedAt": "2026-12-04T17:24:08.371Z",
+  "evidence": [
+    {
+      "path": "LC-P-05/00001-adapter-manifest.json",
+      "sha256": "0f726f955f7ea995258730c4e06ac1669a96ede6b54cad95ee6bc4f4ecca5207",
+      "mediaType": "application/json",
+      "byteLength": 2406
+    },
+    {
+      "path": "LC-P-05/adapter-evidence/001-identity-evidence.json",
+      "sha256": "a0867cbdeec4a4719b9414c4f7786a821c2d6e7acc7a5fdd9c71344dd33c21d8",
+      "mediaType": "application/json",
+      "byteLength": 4543
+    },
+    {
+      "path": "LC-P-05/00002-fixture-request.json",
+      "sha256": "f10889b13fd12aa6df262aab6cc70444070cd2a630c37dbadb695a754f68be8e",
+      "mediaType": "application/json",
+      "byteLength": 389
+    },
+    {
+      "path": "LC-P-05/00003-request-readResources.json",
+      "sha256": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356",
+      "mediaType": "application/json",
+      "byteLength": 3
+    },
+    {
+      "path": "LC-P-05/00004-response-readResources.json",
+      "sha256": "b2ea3659dd6cf42e4232257f294860c845ac034085158a42397a00dd2987bad1",
+      "mediaType": "application/json",
+      "byteLength": 31
+    },
+    {
+      "path": "LC-P-05/00005-initial.json",
+      "sha256": "7905ad1c39742ac406dbc709b816cee28d05d3d18814775e01340eeeceecf328",
+      "mediaType": "application/json",
+      "byteLength": 847
+    },
+    {
+      "path": "LC-P-05/00006-request-openView.json",
+      "sha256": "4fd9a80854f790fbfd688098aba416bba9dcfa7f1618019a27692c8c89253196",
+      "mediaType": "application/json",
+      "byteLength": 48
+    },
+    {
+      "path": "LC-P-05/00007-response-openView.json",
+      "sha256": "a2f7ef02f8d5ccbe1a490040634aa76d85310ee633eaea59d96fd024b058fb79",
+      "mediaType": "application/json",
+      "byteLength": 34
+    },
+    {
+      "path": "LC-P-05/00008-request-openView.json",
+      "sha256": "3e9c1566d649ab1fb81064c5de114021eca74956de556f00a020f65d5f8b7d93",
+      "mediaType": "application/json",
+      "byteLength": 48
+    },
+    {
+      "path": "LC-P-05/00009-response-openView.json",
+      "sha256": "e4540fa21d3e0392b2059e0ff0ec1b203af0148d7b4cb602abc189223f14af32",
+      "mediaType": "application/json",
+      "byteLength": 34
+    },
+    {
+      "path": "LC-P-05/00010-request-openView.json",
+      "sha256": "28c3bfff8482f9d300dfbfbdaead46a6acf62bc837e3cb66b34e10489083a7f0",
+      "mediaType": "application/json",
+      "byteLength": 48
+    },
+    {
+      "path": "LC-P-05/00011-response-openView.json",
+      "sha256": "ecfe1913fe99969c0b6cfa2619e0fd54eb05652df3545dc4a1b0ff265f873efc",
+      "mediaType": "application/json",
+      "byteLength": 34
+    },
+    {
+      "path": "LC-P-05/00012-request-advanceClock.json",
+      "sha256": "3758420f2b07be4dd0bdbacdf16ea37cdd21f20fbc11e8b0ad0fce9cfc2a5c26",
+      "mediaType": "application/json",
+      "byteLength": 45
+    },
+    {
+      "path": "LC-P-05/00013-response-advanceClock.json",
+      "sha256": "9ba5f4b5c4e9937c0c45e80f598603e394fb6f8a270f5e028c840dc3ad63ef9d",
+      "mediaType": "application/json",
+      "byteLength": 58
+    },
+    {
+      "path": "LC-P-05/00014-render-only.json",
+      "sha256": "7905ad1c39742ac406dbc709b816cee28d05d3d18814775e01340eeeceecf328",
+      "mediaType": "application/json",
+      "byteLength": 847
+    },
+    {
+      "path": "LC-P-05/00015-request-advanceClock.json",
+      "sha256": "62e08808c1e1fc86f71c3b3e70eeccd395e04113b3c64d0f4c6ce1f463121c1b",
+      "mediaType": "application/json",
+      "byteLength": 43
+    },
+    {
+      "path": "LC-P-05/00016-response-advanceClock.json",
+      "sha256": "b5b15b3d6436a9a1b54cdf7dbb982234eb5266e106d50789ec0dbb1179a884a6",
+      "mediaType": "application/json",
+      "byteLength": 56
+    },
+    {
+      "path": "LC-P-05/00017-four-ticks.json",
+      "sha256": "ac0789ba0857277afeda52c9dd7ac10965a36ae2efc514a459dee434b95a2927",
+      "mediaType": "application/json",
+      "byteLength": 918
+    },
+    {
+      "path": "LC-P-05/00018-request-readView.json",
+      "sha256": "a2f7ef02f8d5ccbe1a490040634aa76d85310ee633eaea59d96fd024b058fb79",
+      "mediaType": "application/json",
+      "byteLength": 34
+    },
+    {
+      "path": "LC-P-05/00019-response-readView.json",
+      "sha256": "10d1ddee32048b506040ba8b96da29fcc78d37170d6d4d28471b3c3c65849a23",
+      "mediaType": "application/json",
+      "byteLength": 264
+    },
+    {
+      "path": "LC-P-05/00020-request-readView.json",
+      "sha256": "e4540fa21d3e0392b2059e0ff0ec1b203af0148d7b4cb602abc189223f14af32",
+      "mediaType": "application/json",
+      "byteLength": 34
+    },
+    {
+      "path": "LC-P-05/00021-response-readView.json",
+      "sha256": "161bf62f17918e3280676fed054878269b2fc5602f031c8884257b673734ad67",
+      "mediaType": "application/json",
+      "byteLength": 264
+    },
+    {
+      "path": "LC-P-05/00022-request-readView.json",
+      "sha256": "ecfe1913fe99969c0b6cfa2619e0fd54eb05652df3545dc4a1b0ff265f873efc",
+      "mediaType": "application/json",
+      "byteLength": 34
+    },
+    {
+      "path": "LC-P-05/00023-response-readView.json",
+      "sha256": "9cc6026c11fd5094a6d7236d3d1c4c7b0c1eceaec68516556d714fc9dff5c220",
+      "mediaType": "application/json",
+      "byteLength": 264
+    },
+    {
+      "path": "LC-P-05/00024-request-closeView.json",
+      "sha256": "a2f7ef02f8d5ccbe1a490040634aa76d85310ee633eaea59d96fd024b058fb79",
+      "mediaType": "application/json",
+      "byteLength": 34
+    },
+    {
+      "path": "LC-P-05/00025-response-closeView.json",
+      "sha256": "874e16cb0d5ac3a0ce3866fe869f1cd7868e02afde1911037db707838d01cb2a",
+      "mediaType": "application/json",
+      "byteLength": 52
+    },
+    {
+      "path": "LC-P-05/00026-request-closeView.json",
+      "sha256": "e4540fa21d3e0392b2059e0ff0ec1b203af0148d7b4cb602abc189223f14af32",
+      "mediaType": "application/json",
+      "byteLength": 34
+    },
+    {
+      "path": "LC-P-05/00027-response-closeView.json",
+      "sha256": "cd9630f1862a0ecaa21994e67b4ad578c22c1a7008ff69a23886c0904d7e89a7",
+      "mediaType": "application/json",
+      "byteLength": 52
+    },
+    {
+      "path": "LC-P-05/00028-request-closeView.json",
+      "sha256": "ecfe1913fe99969c0b6cfa2619e0fd54eb05652df3545dc4a1b0ff265f873efc",
+      "mediaType": "application/json",
+      "byteLength": 34
+    },
+    {
+      "path": "LC-P-05/00029-response-closeView.json",
+      "sha256": "1938ef92fa4df991f84d6de7f18fcb31bd49bd8104af4e60ddbbc0acc1d58105",
+      "mediaType": "application/json",
+      "byteLength": 52
+    },
+    {
+      "path": "LC-P-05/00030-request-readResources.json",
+      "sha256": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356",
+      "mediaType": "application/json",
+      "byteLength": 3
+    },
+    {
+      "path": "LC-P-05/00031-response-readResources.json",
+      "sha256": "b2ea3659dd6cf42e4232257f294860c845ac034085158a42397a00dd2987bad1",
+      "mediaType": "application/json",
+      "byteLength": 31
+    }
+  ],
+  "finishedAt": "2026-12-04T17:24:14.066Z",
+  "officialAcceptance": false
+}

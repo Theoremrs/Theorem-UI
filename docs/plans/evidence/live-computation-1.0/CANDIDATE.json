@@ -5,7 +5,7 @@
     "version": "1.0",
     "sha256": "53076e942d3f521de9be2d37c2e685af44d218f242bdd087b3f9bdc64427a8cf"
   },
-  "recordedAt": "2026-12-04T16:12:00.000Z",
+  "recordedAt": "2026-12-04T17:26:00.000Z",
   "officialAcceptance": false,
   "featureConformance": "not-established",
   "humanAcceptance": "not-assessed",
@@ -15,16 +15,15 @@
       "baseBranch": "feat/immersive-artifact-framework-1.1",
       "baseCommit": "e779578fd68c0d22888c09226210a5e521747c2a",
       "branch": "feat/live-computation-1.0",
-      "productCommit": "2fc0dc4d450b939ddfa75bf56abfdafd1cc3b56c",
-      "dirtyAtRun": false
+      "foundationCommit": "2fc0dc4d450b939ddfa75bf56abfdafd1cc3b56c",
+      "frozenHostCommit": "a9410eccfb641e5411fd04051312d70f1366f3c4"
     },
     "backend": {
       "repo": "travis-gilbert/theorem",
       "baseBranch": "feat/immersive-artifact-framework-1.1",
       "baseCommit": "c42d9d3b381b0975c0e18d2ffba2b33dcbc0e77d",
       "branch": "feat/live-computation-1.0",
-      "productCommit": "70d457b8fd456e289621f47898a622fc61fbf7f8",
-      "dirtyAtRun": false
+      "foundationCommit": "70d457b8fd456e289621f47898a622fc61fbf7f8"
     }
   },
   "dependencies": {
@@ -59,12 +58,40 @@
       "packageJsonSha256": "175da96483a43b9376f336d462dcb12135e2759cdd8633d2c3284dcadf864c3f"
     }
   },
-  "evidence": {
-    "sealedDiagnosticRun": "docs/plans/evidence/live-computation-1.0/runs/lc1-2026-12-04T16-10-51-950Z/report.json",
+  "recoveryEvidence": {
+    "report": "docs/plans/evidence/live-computation-1.0/RECOVERY-REPORT.md",
+    "proof1": {
+      "appHtml": "docs/plans/evidence/live-computation-1.0/apps/architectural-sequence.app.html",
+      "packageJson": "docs/plans/evidence/live-computation-1.0/apps/architectural-sequence.package.json",
+      "mp4": "docs/plans/evidence/live-computation-1.0/recovery/proof1/proof1-architectural-sequence.mp4",
+      "mp4Sha256": "17f441bed923fa1163a95cfdf201e7de92db95090442fb922774260b45b96013",
+      "filmstrip": "docs/plans/evidence/live-computation-1.0/recovery/proof1/proof1-filmstrip-6up.png",
+      "reportJson": "docs/plans/evidence/live-computation-1.0/recovery/proof1/proof1-report.json"
+    },
+    "proof2": {
+      "authoredExtension": "docs/plans/evidence/live-computation-1.0/apps/agent1-authored-reveal.json",
+      "extractedComponent": "docs/plans/evidence/live-computation-1.0/apps/extracted-proximity-reveal.component.json",
+      "extendedPackage": "docs/plans/evidence/live-computation-1.0/apps/architectural-sequence-with-reveal.package.json",
+      "mp4": "docs/plans/evidence/live-computation-1.0/recovery/proof2/proof2-architectural-reveal.mp4",
+      "mp4Sha256": "c361f2937ba24ff019bd858c19e10eeb6c7280a1796e3818da0da9614f4b7545",
+      "collage": "docs/plans/evidence/live-computation-1.0/recovery/proof2/proof2-reveal-progression-4up.png",
+      "reportJson": "docs/plans/evidence/live-computation-1.0/recovery/proof2/proof2-report.json"
+    },
+    "proof3": {
+      "appHtml": "docs/plans/evidence/live-computation-1.0/apps/helical-field-observatory.app.html",
+      "packageJson": "docs/plans/evidence/live-computation-1.0/apps/helical-field-observatory.package.json",
+      "mp4": "docs/plans/evidence/live-computation-1.0/recovery/proof3/proof3-helical-observatory.mp4",
+      "mp4Sha256": "5d8f1bb7be17c92ff5f2dc7934f896cde06cb7cbbe8545d826bad9761f0f8bba",
+      "collage": "docs/plans/evidence/live-computation-1.0/recovery/proof3/proof3-observatory-4up.png",
+      "reportJson": "docs/plans/evidence/live-computation-1.0/recovery/proof3/proof3-report.json"
+    }
+  },
+  "foundationEvidence": {
+    "sealedDiagnosticRunLatest": "docs/plans/evidence/live-computation-1.0/runs/lc1-2026-12-04T17-23-27-558Z/report.json",
+    "sealedDiagnosticRunInitial": "docs/plans/evidence/live-computation-1.0/runs/lc1-2026-12-04T16-10-51-950Z/report.json",
     "sliceDAndPerf": "docs/plans/evidence/live-computation-1.0/slice-d-and-perf.json",
     "mutationReport": "docs/plans/evidence/live-computation-1.0/mutation-report.json",
     "environmentManifest": "docs/plans/evidence/live-computation-1.0/environment-manifest.json",
-    "visualSummary": "docs/plans/evidence/live-computation-1.0/visual/summary.json",
     "visualCollage": "docs/plans/evidence/live-computation-1.0/visual/collage-live-computation-1.0.png"
   }
 }

@@ -1,7 +1,7 @@
 {
   "schema": "theorem.live-computation.environment-manifest/1",
   "id": "macos-arm64-27.0.0-chrome-webgpu-metal3",
-  "recordedAt": "2026-12-04T16:10:51.770Z",
+  "recordedAt": "2026-12-04T17:23:27.076Z",
   "platform": "darwin",
   "arch": "arm64",
   "osRelease": "27.0.0",

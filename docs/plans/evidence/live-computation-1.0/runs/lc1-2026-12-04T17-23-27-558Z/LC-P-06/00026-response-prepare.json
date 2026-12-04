@@ -1,0 +1,6 @@
+{
+  "status": "rejected",
+  "reason": "Stateful mathematical kernel change without declared migration requires successorRun: true to preserve scientific history.",
+  "capturedConstructionRevision": "1",
+  "capturedActiveBindingRevision": "binding-2"
+}

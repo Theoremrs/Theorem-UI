@@ -1,0 +1,10 @@
+{
+  "from": "incompatible-source",
+  "to": "sink",
+  "sourceOverride": {
+    "shape": [
+      2
+    ]
+  },
+  "replace": true
+}

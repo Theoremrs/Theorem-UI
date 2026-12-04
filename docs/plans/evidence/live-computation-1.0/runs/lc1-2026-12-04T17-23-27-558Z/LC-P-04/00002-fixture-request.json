@@ -1,0 +1,28 @@
+{
+  "kind": "typed-vector-connections",
+  "ports": {
+    "source": {
+      "dtype": "f32",
+      "shape": [
+        3
+      ],
+      "unit": "m",
+      "frame": "world",
+      "clock": "model"
+    },
+    "sink": {
+      "dtype": "f32",
+      "shape": [
+        3
+      ],
+      "unit": "m",
+      "frame": "world",
+      "clock": "model"
+    }
+  },
+  "initial": [
+    1,
+    2,
+    3
+  ]
+}

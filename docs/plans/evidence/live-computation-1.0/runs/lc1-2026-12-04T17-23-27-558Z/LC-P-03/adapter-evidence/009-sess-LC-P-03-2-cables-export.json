@@ -1,0 +1,60 @@
+{
+  "schema": "theorem.cables-native/1",
+  "runtimePackage": "cables",
+  "runtimePin": {
+    "runtimePackage": "cables",
+    "version": "1.0.0+cables.8b26a411.dev.388aec4e",
+    "cablesCommit": "8b26a411f43405e5f7a5b205eee07f599baaaf27",
+    "cablesDevCommit": "388aec4ed2dcda7981282e7b3d79afe691fd6b81",
+    "license": "MIT"
+  },
+  "patch": {
+    "ops": [
+      {
+        "opId": "theorem-op-d23651e988e67446",
+        "id": "cables-inst-sess-LC-P-03-1",
+        "attribs": {},
+        "uiAttribs": {
+          "subPatch": "0"
+        },
+        "portsIn": [
+          {
+            "name": "x",
+            "value": 1.25
+          },
+          {
+            "name": "gain",
+            "value": -2
+          },
+          {
+            "name": "bias",
+            "value": 0.5
+          }
+        ],
+        "portsOut": [
+          {
+            "name": "result",
+            "value": -2
+          }
+        ]
+      }
+    ],
+    "settings": {}
+  },
+  "customOps": [
+    {
+      "opId": "theorem-op-d23651e988e67446",
+      "opName": "Ops.Theorem.Acceptance.Affine_439041101",
+      "source": "const x=op.inFloat(\"x\",0);\nconst gain=op.inFloat(\"gain\",1);\nconst bias=op.inFloat(\"bias\",0);\nconst result=op.outNumber(\"result\");\nfunction update(){result.set(gain.get()*x.get()+bias.get());}\nx.onChange=update;gain.onChange=update;bias.onChange=update;update();\n",
+      "sourceSha256": "d23651e988e67446125be25026eb4a7983ab9a64f111a4c78f2c8fd839ff7df2",
+      "license": "MIT"
+    }
+  ],
+  "subPatchOps": [],
+  "primaryOpInstanceId": "cables-inst-sess-LC-P-03-1",
+  "opInstanceIds": [
+    "cables-inst-sess-LC-P-03-1"
+  ],
+  "exposedPorts": {},
+  "exportedAt": "2026-12-04T17:23:58.346Z"
+}

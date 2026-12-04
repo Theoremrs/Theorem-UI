@@ -1,0 +1,15 @@
+{
+  "receipt": {
+    "recordId": "sess-LC-P-03-1",
+    "kind": "cables-custom-op",
+    "sha256": "ac010b76dc16d39e779bdfd8b60dd25096706afc6ca9a5a4f226ea354602b746",
+    "savedByPid": 84173
+  },
+  "evidenceRefs": [
+    {
+      "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/live-computation-1.0/docs/plans/evidence/live-computation-1.0/runs/lc1-2026-12-04T17-23-27-558Z/LC-P-03/adapter-evidence/005-sess-LC-P-03-1-save-ack.json",
+      "sha256": "cf8c97a64da378a6a331b3007ad586bdbd760956e3a41c426f286e91735526a0",
+      "mediaType": "application/json"
+    }
+  ]
+}
