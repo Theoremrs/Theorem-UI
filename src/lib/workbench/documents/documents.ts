@@ -232,6 +232,8 @@ interface Session {
   saveUncertain: boolean
   retired: boolean
   pending: Map<string, PendingEdit>
+  /** Originating handle listeners for in-flight operations so sibling views receive `changed`. */
+  senders: Map<string, Set<(event: DocumentEvent) => void>>
   /**
    * Edits the editor holds back behind an uncertain or unsent one: never sent from here, but kept on the device in
    * order so a reload offers them. The editor says the whole queue each time ({@link DocumentHandle.keep}).
@@ -326,6 +328,34 @@ export function createDocuments(
 
   function emit(session: Session, event: DocumentEvent) {
     for (const listener of [...session.listeners]) {
+      try {
+        listener(event)
+      } catch (error) {
+        console.warn('A document listener failed', error)
+      }
+    }
+  }
+
+  function emitOnly(
+    listeners: ReadonlySet<(event: DocumentEvent) => void>,
+    event: DocumentEvent,
+  ) {
+    for (const listener of [...listeners]) {
+      try {
+        listener(event)
+      } catch (error) {
+        console.warn('A document listener failed', error)
+      }
+    }
+  }
+
+  function emitExcept(
+    session: Session,
+    excluded: ReadonlySet<(event: DocumentEvent) => void>,
+    event: DocumentEvent,
+  ) {
+    for (const listener of [...session.listeners]) {
+      if (excluded.has(listener)) continue
       try {
         listener(event)
       } catch (error) {
@@ -604,13 +634,29 @@ export function createDocuments(
     const own = session.pending.get(record.operation_id)
     if (own && (own.state === 'inflight' || own.state === 'uncertain')) {
       session.pending.delete(record.operation_id)
+      const sender = session.senders.get(record.operation_id)
+      session.senders.delete(record.operation_id)
       remember(session)
-      emit(session, {
+      const ack: DocumentEvent = {
         kind: 'acknowledged',
         resource: resourceOf(session),
         revision: seq(record.revision),
         operationId: record.operation_id,
-      })
+      }
+      if (sender) {
+        emitOnly(sender, ack)
+        emitExcept(session, sender, {
+          kind: 'changed',
+          resource: resourceOf(session),
+          revision: seq(record.revision),
+          actor: record.actor,
+          operationId: record.operation_id,
+          unit: 'utf16',
+          edits,
+        })
+      } else {
+        emit(session, ack)
+      }
       return
     }
     emit(session, {
@@ -712,6 +758,7 @@ export function createDocuments(
       saveUncertain: false,
       retired: false,
       pending: new Map(),
+      senders: new Map(),
       behind: new Map(),
       known: new Set(),
       local: { state: 'accepted' },
@@ -814,6 +861,7 @@ export function createDocuments(
           )
         }
         hold('inflight')
+        session.senders.set(operationId, own)
         const done = await run(
           requestId,
           'documents.edit',
@@ -841,6 +889,16 @@ export function createDocuments(
             if (head.revision === base + 1) {
               session.text = applyEdits(session.text, checked.edits)
               session.revision = head.revision
+              // Broadcast accepted edit to sibling views holding the same session (e.g. split editors).
+              emitExcept(session, own, {
+                kind: 'changed',
+                resource: resourceOf(session),
+                revision: seq(session.revision),
+                actor: 'local',
+                operationId,
+                unit: 'utf16',
+                edits: checked.edits.map((change) => ({ ...change })),
+              })
             } else {
               // Someone else's revision sits between: take the host's text, and the edit is not applied as sent.
               adopt(session, head)
@@ -851,6 +909,7 @@ export function createDocuments(
                 text: session.text,
               })
               const reason = `The host is at revision ${head.revision}`
+              session.senders.delete(operationId)
               hold('conflicted', reason)
               return conflict(
                 session,
@@ -861,12 +920,14 @@ export function createDocuments(
               )
             }
           }
+          session.senders.delete(operationId)
           session.pending.delete(operationId)
           remember(session)
           return accepted(answers, { revision: seq(session.revision) })
         }
         if (done.outcome === 'refused' && STALE.has(done.code)) {
           // The host's answer was a stale-revision refusal: re-read, so the conflict carries the real head.
+          session.senders.delete(operationId)
           await refreshQuietly(session)
           hold('conflicted', done.reason)
           return conflict(
@@ -878,11 +939,13 @@ export function createDocuments(
           )
         }
         if (done.outcome === 'refused') {
+          session.senders.delete(operationId)
           hold('refused', done.reason)
         } else if (done.outcome === 'uncertain') {
           // Kept as sent: it may have been applied. A live event for this operation settles it.
           hold('uncertain', done.reason)
         } else {
+          session.senders.delete(operationId)
           hold('refused', done.reason)
         }
         return done
@@ -957,7 +1020,7 @@ export function createDocuments(
                   revision,
                   expected_revision: revision,
                   operation_id: requestId,
-                } as { resource_id: string; revision?: number },
+                },
               },
               once,
             ),
@@ -985,6 +1048,7 @@ export function createDocuments(
       reconcile: ({ requestId, keep }) => resolveWith(requestId, keep, false),
       revert: ({ requestId }) => resolveWith(requestId, 'disk', true),
       settle: (operationId) => {
+        session.senders.delete(operationId)
         session.pending.delete(operationId)
         session.behind.delete(operationId)
         remember(session)

@@ -10,7 +10,7 @@ import {
 } from 'react'
 import type { ReactNode } from 'react'
 import { CellProbe, loadWasm } from '@/components/terminal/terminal-screen'
-import { bootstrap, mutate, mutateThread, theorem } from '@/lib/theorem/client'
+import { mutate, mutateThread, theorem } from '@/lib/theorem/client'
 import { readOrganization } from '@/lib/theorem/organization'
 import { createAdapter } from '@/lib/workbench/adapter'
 import { setWorkbenchHandle } from '@/lib/workbench/agent/store'
@@ -21,12 +21,7 @@ import {
 } from '@/lib/workbench/appearance/appearance'
 import type { AccountAdapter, Adapter } from '@/lib/workbench/adapter'
 import { SignIn } from '@/components/auth/sign-in'
-import { accountKey, createAccountWatch } from '@/lib/workbench/account'
 import { statusOf } from '@/lib/workbench/environment/result'
-import {
-  connectEnvironment,
-  connectTerminalHost,
-} from '@/lib/workbench/environment/connect'
 import { createConversation } from '@/lib/workbench/conversation/conversation'
 import { createConversationPort } from '@/lib/workbench/conversation/port'
 import { createThreadsPort } from '@/lib/workbench/threads/port'
@@ -36,28 +31,14 @@ import { createSideChatModel } from '@/lib/workbench/conversation/side-chat-mode
 import { createSideChats } from '@/lib/workbench/conversation/side-chats'
 import { registerActivitySource } from '@/lib/workbench/activity/sources'
 import { useConversationRuntime } from '@/lib/workbench/conversation/use-conversation-runtime'
-import { createLanguage } from '@/lib/workbench/language/language'
 import { deliverReducedMotion, languagePortFor } from './mount-wiring'
-import { createRunner } from '@/lib/workbench/run/run'
 import { createRunPort } from '@/lib/workbench/run/port'
-import { createSearch } from '@/lib/workbench/search/search'
 import { createSearchPort } from '@/lib/workbench/search/port'
-import { createDocuments } from '@/lib/workbench/documents/documents'
-import { createDraftStore } from '@/lib/workbench/documents/local'
 import { createDocumentsPort } from '@/lib/workbench/documents/port'
 import { createHistory } from '@/lib/workbench/documents/history'
-import { createDelegations } from '@/lib/workbench/delegations/delegations'
 import { createDelegationsPort } from '@/lib/workbench/delegations/port'
-import { createFiles } from '@/lib/workbench/files/files'
-import {
-  checkpointDirectory,
-  createCheckpoints,
-  createLayout,
-  createLocalStore,
-} from '@/lib/workbench/layout'
-import { createScm } from '@/lib/workbench/scm/scm'
 import { createScmPort } from '@/lib/workbench/scm/port'
-import { TerminalSession } from '@/lib/workbench/terminal'
+import { acquireWorkspaceRuntime } from '@/lib/workbench/workspace-runtime'
 import type {
   ArrangementMsg,
   Effect,
@@ -96,6 +77,12 @@ export interface SurfaceHost {
     workspace: string,
     session: string,
     backend: TerminalBackend,
+  ) => boolean
+  revealFile: (
+    workspace: string,
+    path: string,
+    line?: number,
+    column?: number,
   ) => boolean
   revealSideChat: (
     project: string,
@@ -307,6 +294,8 @@ export function WorkbenchSurface({
           },
           revealTerminal: (workspace, session, backend) =>
             !disposed && mounted.reveal_terminal(workspace, session, backend),
+          revealFile: (workspace, path, line, column) =>
+            !disposed && mounted.reveal_file(workspace, path, line, column),
           revealSideChat: (project, conversation, reopen) =>
             !disposed &&
             mounted.reveal_side_chat(project, conversation, reopen),
@@ -585,6 +574,7 @@ export function Workbench({
   companion = false,
   immersive = false,
   focusOnMount = true,
+  onSurfaceHost,
   children,
 }: {
   projectId: string
@@ -596,6 +586,8 @@ export function Workbench({
   /** The immersive workspace (WorkbenchSurface). */
   immersive?: boolean
   focusOnMount?: boolean
+  /** Receives the live SurfaceHost once WASM is mounted, and undefined on dispose. */
+  onSurfaceHost?: (host: SurfaceHost | undefined) => void
   children?: (feed: SemanticsFeed) => ReactNode
 }) {
   const runtime = useConversationRuntime()
@@ -613,6 +605,10 @@ export function Workbench({
   if (side.projectId !== projectId) setSide(ownSideChats())
   const sideChats = side.chats
   const surfaceHost = useRef<SurfaceHost>(undefined)
+  const onSurfaceHostRef = useRef(onSurfaceHost)
+  useEffect(() => {
+    onSurfaceHostRef.current = onSurfaceHost
+  }, [onSurfaceHost])
   const [layoutStatus, setLayoutStatus] = useState<LayoutStatus>({
     kind: 'pending',
     operation: 'restore',
@@ -625,6 +621,7 @@ export function Workbench({
     (dispatch: Dispatch, surface: SurfaceHost): Adapter => {
       let disposed = false
       surfaceHost.current = surface
+      onSurfaceHostRef.current?.(surface)
       let current: Owners | undefined
       /** Effects asked for while no adapter serves (before the account is known, or between accounts). */
       let waiting: Effect[] = []
@@ -635,11 +632,29 @@ export function Workbench({
       )
 
       async function build(force: boolean): Promise<Owners> {
-        const identity = await bootstrap(force)
-        const account = accountKey(identity)
-        const directory = checkpointDirectory(account)
-        const environment = connectEnvironment(projectId)
-        const workspaceId = environment.workspaceId
+        // Acquire the single shared account- and workspace-scoped runtime so
+        // standalone Workbench and independently placed panels share one
+        // Environment, Documents, Files, SCM, Delegations, and TerminalHost.
+        const shared = await acquireWorkspaceRuntime(projectId, {
+          forceBootstrap: force,
+        })
+        const {
+          account,
+          environment,
+          workspaceId,
+          layout,
+          terminalHost: host,
+          files,
+          language,
+          runner,
+          search,
+          documents: documentOwner,
+          scm,
+          delegations,
+          watch,
+          store,
+          createTerminalSession,
+        } = shared
         // The core is told which workspace it shows as soon as it is known, and again when the
         // host's environment (its epoch) changes.
         let announced: string | undefined
@@ -657,23 +672,10 @@ export function Workbench({
         }
         announce()
         const unsubscribe = environment.subscribe(announce)
-        // One store per account: the layout checkpoint and the document drafts share it.
-        const store = createLocalStore({ directory, account })
-        const checkpoints = createCheckpoints({ directory, account, store })
         let stopped = false
-        const layout = createLayout({
-          environment,
-          checkpoints,
-          onStatus: (status) => {
-            if (!disposed && !stopped) setLayoutStatus(status)
-          },
+        const stopLayoutStatus = shared.onLayoutStatus((status) => {
+          if (!disposed && !stopped) setLayoutStatus(status)
         })
-        // The terminal owner and its live stream come from the environment's own SDK build.
-        const { host, stop: stopTerminal } = connectTerminalHost(environment)
-        const files = createFiles(environment)
-        const language = createLanguage(environment)
-        const runner = createRunner(environment)
-        const search = createSearch(environment)
         const conversation = createConversation({
           runtime,
           sideChats: sideChats.sideChats,
@@ -697,21 +699,10 @@ export function Workbench({
           openThread = snapshot.conversationId
           threads.refresh()
         })
-        const drafts = createDraftStore({ store, workspaceId })
-        const documentOwner = createDocuments(environment, { drafts })
         const documents = createDocumentsPort({
           documents: documentOwner,
           files,
           history: (flush) => createHistory(environment, { flush }),
-        })
-        const watch = createAccountWatch({
-          identify: () => bootstrap(true),
-          initial: identity,
-        })
-        const delegations = createDelegations({
-          workspaceId,
-          client: theorem(),
-          onAccountChange: (listener) => watch.onChange(() => listener()),
         })
         // The drawer and compact preview read these owners' listings.
         const stopActivity = registerActivitySource(projectId, {
@@ -761,8 +752,6 @@ export function Workbench({
             })),
           act: (action, panel) => surface.act(action, panel),
         })
-        const refresh = () => void watch.refresh()
-        window.addEventListener('focus', refresh)
         const terminalKey = `theorem-terminal-views.1:${JSON.stringify([account, workspaceId])}`
         let loadingLayout: Effect['id'] | null | undefined
         const saveTerminalViews = () => {
@@ -778,10 +767,10 @@ export function Workbench({
         const adapter = createAdapter({
           environment,
           files,
-          terminal: { create: () => new TerminalSession(host), host },
+          terminal: { create: createTerminalSession, host },
           layout,
           documents,
-          scm: createScmPort(createScm(environment)),
+          scm: createScmPort(scm),
           language: languagePortFor(language, documents),
           run: createRunPort(runner),
           search: createSearchPort(search),
@@ -828,7 +817,7 @@ export function Workbench({
             }
           },
           account: watch,
-          retiring: [store, { retire: () => documentOwner.dispose() }],
+          retiring: [store],
         })
         return {
           adapter,
@@ -839,21 +828,14 @@ export function Workbench({
           },
           stop() {
             stopped = true
+            stopLayoutStatus()
             stopActivity()
-            window.removeEventListener('focus', refresh)
             window.removeEventListener('pagehide', saveTerminalViews)
-            watch.dispose()
             unsubscribe()
             adapter.dispose()
-            language.dispose()
-            delegations.dispose()
-            runner.dispose()
-            search.dispose()
             stopFollowing()
             conversation.dispose()
-            stopTerminal()
-            void checkpoints.dispose()
-            environment.dispose()
+            shared.release()
           },
         }
       }
@@ -899,7 +881,10 @@ export function Workbench({
         },
         dispose() {
           disposed = true
-          if (surfaceHost.current === surface) surfaceHost.current = undefined
+          if (surfaceHost.current === surface) {
+            surfaceHost.current = undefined
+            onSurfaceHostRef.current?.(undefined)
+          }
           stopTelling()
           waiting = []
           current?.stop()

@@ -893,3 +893,111 @@ describe('IDE-022: the disk changes under an unsaved draft (a branch switch or a
     expect(doc.state.pending).toEqual([])
   })
 })
+
+describe('shared document session across split editor views', () => {
+  test('broadcasts an accepted edit to sibling handles without double-applying on later SSE', async () => {
+    const { environment, live, record } = await setup()
+    const documents = createDocuments(environment)
+    const first = await documents.open({ requestId: 'open-1', path: 'a.txt' })
+    const second = await documents.open({ requestId: 'open-2', path: 'a.txt' })
+    if (first.outcome !== 'accepted' || second.outcome !== 'accepted')
+      throw new Error('open failed')
+
+    const firstEvents: DocumentEvent[] = []
+    const secondEvents: DocumentEvent[] = []
+    first.value.on((event) => firstEvents.push(event))
+    second.value.on((event) => secondEvents.push(event))
+
+    const edit = await first.value.edit({
+      requestId: 'edit-1',
+      operationId: 'op-1',
+      baseRevision: seq(1),
+      edits: [{ start: 5, end: 5, insert: ' world' }],
+    })
+    expect(edit).toMatchObject({ outcome: 'accepted', value: { revision: seq(2) } })
+    expect(first.value.state.text).toBe('hello world')
+    expect(second.value.state.text).toBe('hello world')
+    expect(firstEvents.some((e) => e.kind === 'changed')).toBe(false)
+    expect(secondEvents.filter((e) => e.kind !== 'local')).toEqual([
+      expect.objectContaining({
+        kind: 'changed',
+        revision: seq(2),
+        operationId: 'op-1',
+        edits: [{ start: 5, end: 5, insert: ' world' }],
+      }),
+    ])
+
+    // Late SSE for the same revision does not double-emit.
+    live.emit(
+      'document.changed',
+      record(2, [{ start: 5, end: 5, insert: ' world', removed: '' }], {
+        operation_id: 'op-1',
+      }),
+    )
+    expect(secondEvents.filter((e) => e.kind === 'changed')).toHaveLength(1)
+
+    // Closing the first view keeps the shared session alive for the second.
+    await first.value.close({ requestId: 'close-1' })
+    expect(second.value.state.text).toBe('hello world')
+    const secondEdit = await second.value.edit({
+      requestId: 'edit-2',
+      operationId: 'op-2',
+      baseRevision: seq(2),
+      edits: [{ start: 11, end: 11, insert: '!' }],
+    })
+    expect(secondEdit).toMatchObject({
+      outcome: 'accepted',
+      value: { revision: seq(3) },
+    })
+    expect(second.value.state.text).toBe('hello world!')
+  })
+
+  test('routes early SSE ack to originating handle and changed event to sibling handle', async () => {
+    const { environment, live, record, on } = await setup()
+    const documents = createDocuments(environment)
+    const first = await documents.open({ requestId: 'open-1', path: 'a.txt' })
+    const second = await documents.open({ requestId: 'open-2', path: 'a.txt' })
+    if (first.outcome !== 'accepted' || second.outcome !== 'accepted')
+      throw new Error('open failed')
+
+    const firstEvents: DocumentEvent[] = []
+    const secondEvents: DocumentEvent[] = []
+    first.value.on((event) => firstEvents.push(event))
+    second.value.on((event) => secondEvents.push(event))
+
+    let finishHttp!: () => void
+    on('edit', () => new Promise((resolve) => {
+      finishHttp = () => resolve({ document_id: 'd1', revision: 2 })
+    }))
+
+    const pendingEdit = first.value.edit({
+      requestId: 'edit-1',
+      operationId: 'op-sse',
+      baseRevision: seq(1),
+      edits: [{ start: 0, end: 0, insert: 'hi ' }],
+    })
+    await Promise.resolve()
+    await Promise.resolve()
+
+    // SSE arrives before HTTP reply settles.
+    live.emit(
+      'document.changed',
+      record(2, [{ start: 0, end: 0, insert: 'hi ', removed: '' }], {
+        operation_id: 'op-sse',
+      }),
+    )
+    finishHttp()
+    const done = await pendingEdit
+    expect(done).toMatchObject({ outcome: 'accepted', value: { revision: seq(2) } })
+    expect(firstEvents.filter((e) => e.kind !== 'local')).toEqual([
+      expect.objectContaining({ kind: 'acknowledged', operationId: 'op-sse' }),
+    ])
+    expect(secondEvents.filter((e) => e.kind !== 'local')).toEqual([
+      expect.objectContaining({
+        kind: 'changed',
+        operationId: 'op-sse',
+        edits: [{ start: 0, end: 0, insert: 'hi ' }],
+      }),
+    ])
+  })
+})
