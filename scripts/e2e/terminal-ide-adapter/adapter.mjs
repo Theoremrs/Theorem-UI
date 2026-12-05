@@ -1,16 +1,19 @@
 #!/usr/bin/env node
 /**
- * Real-product NDJSON acceptance adapter for SPEC-THEOREM-IDE-0.1 rev 0.3 (`N-S1-ADAPTER`).
+ * Real-product NDJSON acceptance adapter for SPEC-THEOREM-IDE-0.1 (`N-S1-ADAPTER`, rev 0.4 TR-I04-04).
  *
  * Connects `acceptance/test_contract.py` to:
- * - real compiled `theorem-ide-host` HTTP server on ephemeral localhost port
- * - real compiled adapted `termide` binary
- * - real isolated temp checkouts + real `git` repositories
- * - independent owner readback (`documents.head` / `documents.history`) and
- *   independent filesystem readback (`fs.readFileSync`)
+ * - real compiled `theorem-ide-host` HTTP server (an ephemeral one per fixture, or, with a mounted
+ *   browser, the host the stack's server is bound to)
+ * - the mounted /code page in a real browser (THEOREM_IDE_UI_ORIGIN), read through DOM geometry,
+ *   document.elementFromPoint and Chrome's accessibility tree (mounted.mjs)
+ * - the native document owner (/api/documents/v2) for canonical block documents
+ * - real isolated checkouts, real `git` repositories and a real Herdr PTY recorder process
  *
- * Any boundary not yet wired (browser DOM / block-engine / full Theia cutover / Herdr host-restart)
- * responds honestly with `{"error":{"kind":"blocked","reason":"..."}}`.
+ * Every observe.* answer carries `evidence.readback_class` (readback.mjs). An observation with no
+ * real consumer wired, or whose class is unknown or synthetic, is refused as
+ * `{"error":{"kind":"blocked","reason":"..."}}` and never answered from adapter bookkeeping.
+ * Adapter-held handles (`fx.handles`, `fx.issuedViews`) route actions only; no observation reads them.
  */
 
 import { execFileSync, spawn } from 'node:child_process'
@@ -22,6 +25,14 @@ import path from 'node:path'
 import readline from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import { LoroDoc } from 'loro-crdt'
+import { connectMounted } from './mounted.mjs'
+import {
+  BlockedError,
+  OBSERVATION_READBACK,
+  admitObservation,
+  classifiedEvidence,
+  requireReal,
+} from './readback.mjs'
 
 const PROTOCOL = 'theorem-ide-acceptance/1'
 
@@ -35,6 +46,17 @@ const EVIDENCE_ROOT =
   process.env.THEOREM_EVIDENCE_ROOT ||
   path.join(os.tmpdir(), 'theorem-ide-03-evidence')
 const RECORDER_SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), 'pty-recorder.py')
+
+// The mounted browser connection. Without THEOREM_IDE_UI_ORIGIN every mounted readback is blocked.
+const UI_ORIGIN = process.env.THEOREM_IDE_UI_ORIGIN
+const UI_ACCOUNT = process.env.THEOREM_IDE_UI_ACCOUNT || 'claude-e2e'
+const UI_HOSTS_FILE = process.env.THEOREM_IDE_UI_HOSTS_FILE
+const UI_HOST_ROOT = process.env.THEOREM_IDE_UI_HOST_ROOT
+const UI_STATE = process.env.THEOREM_IDE_UI_STATE
+const UI_ISOLATED = process.env.THEOREM_IDE_UI_ISOLATED === '1'
+const CHROME = process.env.THEOREM_IDE_CHROME
+const FAULT = process.env.THEOREM_IDE_ADAPTER_FAULT || null
+let mounted = null
 
 let herdrSeq = 0
 
@@ -165,27 +187,30 @@ async function waitForHost(origin, token, tenant, timeoutMs = 15000) {
   throw new Error(`theorem-ide-host did not become ready at ${origin}`)
 }
 
-class BlockedError extends Error {
-  constructor(reason) {
-    super(reason)
-    this.isBlocked = true
-  }
-}
-
 let sessionMeta = {
   run_id: null,
   runtime_target: null,
   candidate_sha256: null,
 }
 
-function evidenceOf(source, label) {
-  return {
-    source,
-    uri: `file://${path.join(EVIDENCE_ROOT, `${sessionMeta.run_id}-${label}.json`)}`,
-    run_id: sessionMeta.run_id,
-    runtime_target: sessionMeta.runtime_target,
-    candidate_sha256: sessionMeta.candidate_sha256,
-  }
+let evidenceSeq = 0
+
+/**
+ * Evidence for one observation: its readback classes, its source, and a retained file holding the
+ * raw readback (what the page, owner, process or filesystem returned) beside the answer.
+ */
+function evidenceOf(classes, source, label, raw) {
+  evidenceSeq += 1
+  const file = path.join(
+    EVIDENCE_ROOT,
+    `${sessionMeta.run_id}-${String(evidenceSeq).padStart(4, '0')}-${label.replace(/[^A-Za-z0-9._-]/g, '_')}.json`,
+  )
+  const evidence = classifiedEvidence(sessionMeta, classes, source, `file://${file}`)
+  fs.writeFileSync(
+    file,
+    `${JSON.stringify({ observed_at: new Date().toISOString(), readback_class: classes, source, raw: raw ?? null }, null, 2)}\n`,
+  )
+  return evidence
 }
 
 const fixtures = new Map()
@@ -214,10 +239,6 @@ async function hostOp(fx, workspaceId, operation, body, actor, bearerOverride) {
   return { status: res.status, ok: res.ok, body: parsed }
 }
 
-function utf16SliceReplace(str, start, end, insert) {
-  return str.slice(0, start) + insert + str.slice(end)
-}
-
 function runGit(cwd, args) {
   return execFileSync('git', args, {
     cwd,
@@ -230,6 +251,32 @@ function runGit(cwd, args) {
       GIT_COMMITTER_EMAIL: 'acceptance@theorem.local',
     },
   }).trim()
+}
+
+/** The host the stack's server is bound to, from its hosts file: the one the mounted page reaches. */
+function stackHost() {
+  if (!UI_HOSTS_FILE || !fs.existsSync(UI_HOSTS_FILE)) {
+    throw new BlockedError(`THEOREM_IDE_UI_HOSTS_FILE (${UI_HOSTS_FILE}) does not name the stack's environment-hosts.json`)
+  }
+  if (!UI_HOST_ROOT || !fs.existsSync(UI_HOST_ROOT)) {
+    throw new BlockedError(`THEOREM_IDE_UI_HOST_ROOT (${UI_HOST_ROOT}) does not name the stack host's checkout root`)
+  }
+  const binding = JSON.parse(fs.readFileSync(UI_HOSTS_FILE, 'utf8'))[UI_ACCOUNT]
+  if (!binding?.url) throw new BlockedError(`The hosts file binds no host for ${UI_ACCOUNT}`)
+  const token = binding.token ?? fs.readFileSync(binding.token_file, 'utf8').trim()
+  return { origin: binding.url, token }
+}
+
+const MOUNT_ONLY = 'needs the mounted /code page (set THEOREM_IDE_UI_ORIGIN); the adapter keeps no view model to answer from'
+
+/** A view this adapter returned that names a mounted Code module (`code:<module instance>`). */
+function mountedView(fx, viewId) {
+  if (!fx.mounted) throw new BlockedError(`view ${viewId} ${MOUNT_ONLY}`)
+  if (typeof viewId !== 'string' || !viewId.startsWith('code:')) {
+    throw new BlockedError(`view ${viewId} is not a mounted view id (code:<module instance>); it has no mounted readback`)
+  }
+  if (!fx.issuedViews.has(viewId)) throw new Error(`Unknown view_id: ${viewId}`)
+  return viewId.slice('code:'.length)
 }
 
 async function handle(method, params) {
@@ -258,8 +305,19 @@ async function handle(method, params) {
       runtime_target: params.runtime_target,
       candidate_sha256: canonicalCandidateSha(candidate),
     }
-    return {
-      isolated_test_environment: true,
+    if (UI_ORIGIN && !mounted) {
+      stackHost()
+      mounted = await connectMounted({
+        ui: UI_ORIGIN,
+        account: UI_ACCOUNT,
+        stateFile: UI_STATE,
+        chrome: CHROME,
+        fault: FAULT,
+      })
+    }
+    const out = {
+      // Per-fixture hosts are isolated by construction; a shared stack only when declared so.
+      isolated_test_environment: mounted ? UI_ISOLATED : true,
       candidate,
       adapter_sha256: sha256File(fileURLToPath(import.meta.url)),
       runtime_target: params.runtime_target,
@@ -271,64 +329,106 @@ async function handle(method, params) {
         host_bin: HOST_BIN,
         termide_bin: TERMIDE_BIN,
         wasm_path: UI_WASM,
+        mounted_ui: mounted
+          ? {
+              origin: UI_ORIGIN,
+              route: '/code',
+              workspace_id: mounted.workspaceId,
+              browser: mounted.browser.version(),
+              fault_injected: mounted.fault,
+            }
+          : null,
+        readback_classes: Object.fromEntries(
+          Object.entries(OBSERVATION_READBACK).map(([m, d]) => [m, d.classes]),
+        ),
       },
-      authentication: {
-        mode: 'isolated-per-fixture-host-token',
-        tenant_prefix: 'acc-tenant-',
-      },
+      authentication: mounted
+        ? { mode: 'stack-host-token-file-and-browser-session', principal_ref: UI_ACCOUNT }
+        : { mode: 'isolated-per-fixture-host-token', tenant_prefix: 'acc-tenant-' },
       evidence_root: EVIDENCE_ROOT,
     }
+    // Declared only when the mounted page answers UI readbacks; anything still unwired is blocked
+    // per request (readback.mjs), never answered from adapter state.
+    if (mounted) out.observation_contract = 'real-product-readback/0.4'
+    return out
   }
 
   if (method === 'fixture.create') {
     const features = params.features || {}
+    if (features.block_document && !mounted) {
+      throw new BlockedError('block_document needs the native document owner, reached through the signed-in mounted page; no adapter-local block store is used')
+    }
 
     const fixtureId = `fx-${randomUUID()}`
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'theorem-ide-fx-'))
-    const port = await freePort()
-    const origin = `http://127.0.0.1:${port}`
-    const tenant = `acc-tenant-${fixtureId.slice(0, 8)}`
-    const hostToken = randomBytes(32).toString('hex')
-    const workspaceId = `ws-${fixtureId.slice(0, 8)}`
     const principalId = `human:${fixtureId.slice(0, 8)}`
     const agentId = features.agent || features.harness_agent ? `agent:${fixtureId.slice(0, 8)}` : undefined
-    const herdr = features.terminal_recorder ? createHerdrEnv() : null
 
-    const tokenFile = path.join(root, '.host-token')
-    fs.writeFileSync(tokenFile, `${hostToken}\n`, { mode: 0o600 })
+    let port = null
+    let origin
+    let tenant
+    let hostToken
+    let hostEnv = null
+    let hostProc = null
+    let herdr = null
+    let workspaceId
+    let checkoutRoot
 
-    const hostEnv = {
-      ...process.env,
-      ...(herdr ? herdr.env : {}),
-      NO_PROXY: '127.0.0.1,localhost',
-      no_proxy: '127.0.0.1,localhost',
-      THEOREM_ENVIRONMENT_LISTEN: `127.0.0.1:${port}`,
-      THEOREM_ENVIRONMENT_ROOT: root,
-      THEOREM_ENVIRONMENT_TENANT: tenant,
-      THEOREM_ENVIRONMENT_TOKEN_FILE: tokenFile,
-      THEOREM_ENVIRONMENT_HOST_ORIGIN: origin,
+    if (mounted) {
+      // The mounted page reaches only the host its server is bound to, so the fixture lives in the
+      // workspace the mounted /code modules name (read from the page, not chosen here).
+      const host = stackHost()
+      origin = host.origin
+      hostToken = host.token
+      tenant = UI_ACCOUNT
+      workspaceId = mounted.workspaceId
+      checkoutRoot = UI_HOST_ROOT
+    } else {
+      port = await freePort()
+      origin = `http://127.0.0.1:${port}`
+      tenant = `acc-tenant-${fixtureId.slice(0, 8)}`
+      hostToken = randomBytes(32).toString('hex')
+      workspaceId = `ws-${fixtureId.slice(0, 8)}`
+      checkoutRoot = root
+      herdr = features.terminal_recorder ? createHerdrEnv() : null
+
+      const tokenFile = path.join(root, '.host-token')
+      fs.writeFileSync(tokenFile, `${hostToken}\n`, { mode: 0o600 })
+
+      hostEnv = {
+        ...process.env,
+        ...(herdr ? herdr.env : {}),
+        NO_PROXY: '127.0.0.1,localhost',
+        no_proxy: '127.0.0.1,localhost',
+        THEOREM_ENVIRONMENT_LISTEN: `127.0.0.1:${port}`,
+        THEOREM_ENVIRONMENT_ROOT: root,
+        THEOREM_ENVIRONMENT_TENANT: tenant,
+        THEOREM_ENVIRONMENT_TOKEN_FILE: tokenFile,
+        THEOREM_ENVIRONMENT_HOST_ORIGIN: origin,
+      }
+      delete hostEnv.HTTP_PROXY
+      delete hostEnv.HTTPS_PROXY
+      delete hostEnv.http_proxy
+      delete hostEnv.https_proxy
+
+      hostProc = spawn(HOST_BIN, ['--http'], {
+        env: hostEnv,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+      let hostStderr = ''
+      hostProc.stderr.on('data', (chunk) => {
+        hostStderr += chunk.toString()
+      })
+
+      try {
+        await waitForHost(origin, hostToken, tenant)
+      } catch (err) {
+        hostProc.kill('SIGKILL')
+        throw new Error(`${err.message}\nstderr: ${hostStderr}`)
+      }
     }
-    delete hostEnv.HTTP_PROXY
-    delete hostEnv.HTTPS_PROXY
-    delete hostEnv.http_proxy
-    delete hostEnv.https_proxy
 
-    const hostProc = spawn(HOST_BIN, ['--http'], {
-      env: hostEnv,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    })
-    let hostStderr = ''
-    hostProc.stderr.on('data', (chunk) => {
-      hostStderr += chunk.toString()
-    })
-
-    try {
-      await waitForHost(origin, hostToken, tenant)
-    } catch (err) {
-      hostProc.kill('SIGKILL')
-      throw new Error(`${err.message}\nstderr: ${hostStderr}`)
-    }
-
+    const createdPaths = []
     const openWs = async (wsId, filesMap) => {
       const res = await fetch(`${origin}/api/environment/v1/workspaces`, {
         method: 'POST',
@@ -343,12 +443,16 @@ async function handle(method, params) {
       if (!res.ok) {
         throw new Error(`Failed to open workspace ${wsId}: ${res.status} ${await res.text()}`)
       }
-      const checkout = path.join(root, wsId, 'checkout')
+      const checkout = path.join(checkoutRoot, wsId, 'checkout')
       const refs = {}
       for (const [name, b64Str] of Object.entries(filesMap)) {
         const dest = path.join(checkout, name)
+        if (mounted && fs.existsSync(dest)) {
+          throw new Error(`Refusing to overwrite ${dest} in the shared stack workspace; release the earlier fixture`)
+        }
         fs.mkdirSync(path.dirname(dest), { recursive: true })
         fs.writeFileSync(dest, Buffer.from(b64Str, 'base64'))
+        createdPaths.push(dest)
         refs[name] = {
           kind: 'file',
           workspace_id: wsId,
@@ -357,8 +461,12 @@ async function handle(method, params) {
         }
       }
       if (features.git && wsId === workspaceId) {
+        if (fs.existsSync(path.join(checkout, '.git'))) {
+          throw new BlockedError(`The workspace checkout ${checkout} already has a repository; the git fixture needs its own`)
+        }
         runGit(checkout, ['init'])
-        runGit(checkout, ['add', '.'])
+        createdPaths.push(path.join(checkout, '.git'))
+        runGit(checkout, ['add', ...Object.keys(filesMap)])
         runGit(checkout, ['commit', '-m', 'initial fixture'])
       }
       for (const name of Object.keys(filesMap)) {
@@ -393,6 +501,7 @@ async function handle(method, params) {
     const fx = {
       fixtureId,
       root,
+      checkoutRoot,
       port,
       origin,
       tenant,
@@ -406,21 +515,14 @@ async function handle(method, params) {
       agentId,
       files: primary.refs,
       secondWorkspace,
-      instanceId: `inst-${workspaceId}`,
-      activeWorkspaceId: workspaceId,
-      transportConnected: true,
+      mounted,
+      createdPaths,
       terminal: null,
-      blockDocs: new Map(),
-      unsavedBuffers: new Map(),
-      viewport: { width: 1440, height: 900, device_scale_factor: 1 },
-      composer: { draft: '', visible: true },
-      focusTarget: 'composer-input',
-      views: new Map(),
-      revoked: new Set(),
-      faults: new Map(),
-      saveEffects: new Map(),
+      blockDocument: null,
+      // Routing only: which handles this adapter issued. No observation reads these.
+      issuedViews: new Set(),
+      handles: new Map(),
       gitPlans: new Map(),
-      humanUndo: new Map(),
     }
 
     if (features.terminal_recorder) {
@@ -438,7 +540,7 @@ async function handle(method, params) {
         principalId,
       )
       if (!openedTerm.ok) {
-        hostProc.kill('SIGKILL')
+        if (hostProc) hostProc.kill('SIGKILL')
         stopHerdr(herdr)
         throw new Error(`Herdr terminal.open failed: ${JSON.stringify(openedTerm.body)}`)
       }
@@ -452,40 +554,30 @@ async function handle(method, params) {
 
     let blockDocumentRef = null
     if (features.block_document) {
-      const doc = new LoroDoc()
-      const blocks = doc.getList('blocks')
-      blocks.push({
-        id: `blk-${randomUUID().slice(0, 8)}`,
-        type: 'heading',
-        level: 1,
-        text: 'Architecture Design',
-        marks: [{ type: 'strong', start: 0, end: 12 }],
-      })
-      blocks.push({
-        id: `blk-${randomUUID().slice(0, 8)}`,
-        type: 'paragraph',
-        text: 'Canonical block reference @spec-03',
-        refs: [{ target: 'doc:spec-03', kind: 'mention' }],
-      })
-      blocks.push({
-        id: `blk-${randomUUID().slice(0, 8)}`,
-        type: 'extension:callout',
-        text: 'Preserved opaque payload',
-        opaque: { extensionId: 'theorem.callout.v2', tone: 'sage', pinned: true },
-      })
-      doc.commit()
-      const docId = `block-doc-${fixtureId.slice(0, 8)}`
+      // Created through the product's own note owner client (Documents v2), which encodes the
+      // canonical Loro block tree; the adapter builds no canonical bytes of its own.
+      const markdown = [
+        '# Architecture Design',
+        '',
+        `Canonical **block** reference to [spec 03](https://theorem.local/spec-03) (${fixtureId.slice(0, 8)}).`,
+        '',
+        '::: theorem-callout {tone=sage pinned=true}',
+        'Preserved opaque payload',
+        ':::',
+        '',
+      ].join('\n')
+      const created = await mounted.page.evaluate(async (md) => {
+        const notes = await import('/src/lib/theorem/notes.ts')
+        const note = await notes.createNote(md)
+        return { documentId: note.documentId, revision: note.revision }
+      }, markdown)
       blockDocumentRef = {
         kind: 'block_document',
         workspace_id: workspaceId,
-        resource_id: `${docId}.md`,
-        document_id: docId,
+        resource_id: created.documentId,
+        document_id: created.documentId,
       }
-      fx.blockDocs.set(docId, {
-        doc,
-        revision: 1,
-        resource: blockDocumentRef,
-      })
+      fx.blockDocument = blockDocumentRef
     }
 
     fixtures.set(fixtureId, fx)
@@ -516,10 +608,22 @@ async function handle(method, params) {
   if (method === 'fixture.release') {
     const fx = fixtures.get(params.fixture_id)
     if (fx) {
-      try {
-        fx.hostProc.kill('SIGTERM')
-      } catch {}
-      stopHerdr(fx.herdr)
+      if (fx.hostProc) {
+        try {
+          fx.hostProc.kill('SIGTERM')
+        } catch {}
+        stopHerdr(fx.herdr)
+      } else {
+        // Shared stack: remove only what this fixture made.
+        if (fx.terminal) {
+          await hostOp(fx, fx.workspaceId, 'terminal.kill', { session: fx.terminal.sessionId }, fx.principalId).catch(() => {})
+        }
+        for (const p of fx.createdPaths.reverse()) {
+          try {
+            fs.rmSync(p, { recursive: true, force: true })
+          } catch {}
+        }
+      }
       try {
         fs.rmSync(fx.root, { recursive: true, force: true })
       } catch {}
@@ -531,23 +635,32 @@ async function handle(method, params) {
   const fx = fixtures.get(params.fixture_id)
   if (!fx) throw new Error(`Unknown fixture_id: ${params.fixture_id}`)
 
+  if (method.startsWith('observe.')) {
+    requireReal(method, {
+      host: true,
+      browser: Boolean(fx.mounted),
+      terminal: Boolean(fx.terminal),
+      build: true,
+    })
+  }
+
   if (method === 'fault.arm') {
-    fx.faults.set(`${params.boundary}:${params.operation_id}`, params)
-    return { armed: true }
+    throw new BlockedError(`fault.arm (${params.boundary}) needs the save path through the mounted editor, which is not wired`)
   }
 
   if (method === 'fault.trigger') {
-    if (params.boundary === 'browser-transport' && params.mode === 'disconnect') {
-      fx.transportConnected = false
-      return { triggered: true }
-    }
-    if (params.boundary === 'browser-transport' && params.mode === 'reconnect') {
-      fx.transportConnected = true
-      return { triggered: true }
+    if (params.boundary === 'browser-transport') {
+      if (!fx.mounted) throw new BlockedError(`browser-transport ${MOUNT_ONLY}`)
+      // A real transport cut of the mounted page: the browser context goes offline.
+      await fx.mounted.context.setOffline(params.mode === 'disconnect')
+      return { triggered: true, path: 'mounted:browser-context.setOffline' }
     }
     if (params.boundary === 'workspace-host' && params.mode === 'restart-with-surviving-core') {
       if (!fx.terminal) {
         throw new BlockedError('restart-with-surviving-core requires a Herdr terminal fixture')
+      }
+      if (!fx.hostProc) {
+        throw new BlockedError('restart-with-surviving-core restarts only a host this adapter started; the shared stack host is not restarted here')
       }
       const beforeInfo = await fetchTerminalEpoch(fx, fx.terminal.sessionId)
       const prevEpoch = beforeInfo ? beforeInfo.epoch : 0
@@ -602,16 +715,12 @@ async function handle(method, params) {
   }
 
   if (method === 'capture.start') {
-    if (params.kind === 'network') {
-      fx.networkCaptureStarted = true
-      return { started: true }
-    }
-    throw new BlockedError(`capture.start (${params.kind}) is not wired`)
+    throw new BlockedError(`capture.start (${params.kind}) is not wired: no request capture of the current run exists`)
   }
 
   if (method === 'fixture.external_write') {
     const res = params.resource
-    const abs = path.join(fx.root, res.workspace_id, 'checkout', res.resource_id)
+    const abs = path.join(fx.checkoutRoot, res.workspace_id, 'checkout', res.resource_id)
     const before = fs.statSync(abs, { bigint: true })
     const data = Buffer.from(params.bytes_base64, 'base64')
     fs.writeFileSync(abs, data)
@@ -634,8 +743,7 @@ async function handle(method, params) {
   }
 
   if (method === 'fixture.revoke') {
-    fx.revoked.add(`${params.principal_id}:${params.workspace_id}:${params.capability}`)
-    return { revoked: true }
+    throw new BlockedError('fixture.revoke needs the actual authorization owner; an adapter-side revocation list is not authority')
   }
 
   if (method === 'fixture.concurrent_git_stage') {
@@ -724,15 +832,6 @@ async function handle(method, params) {
       params.actor_id,
     )
     if (!edited.ok) return { outcome: 'refused', reason: JSON.stringify(edited.body) }
-    // Transform any stored human undo entries past this concurrent remote edit (`IDE-008`)
-    const entries = fx.humanUndo.get(res.resource_id) || []
-    for (const entry of entries) {
-      const delta = params.text.length - (params.range.end - params.range.start)
-      if (params.range.end <= entry.start) {
-        entry.start += delta
-        entry.end += delta
-      }
-    }
     return { outcome: 'accepted', operation_id: opId, revision: String(edited.body.revision) }
   }
 
@@ -740,309 +839,97 @@ async function handle(method, params) {
     const act = params.action
     if (act === 'open') {
       const res = params.resource
-      if (res && res.kind === 'block_document') {
-        const entry = fx.blockDocs.get(res.document_id)
-        if (!entry) throw new Error(`Unknown block_document: ${res.document_id}`)
-        const viewId = `view-${randomUUID()}`
-        fx.views.set(viewId, {
-          view_id: viewId,
-          instance_id: fx.instanceId,
-          resource: res,
-          mounted: true,
-          editor_kind: 'block',
-          caret: null,
-          base_revision: entry.revision,
-          local_text: '',
-          dirty: false,
-          menu_open: false,
-          placement: params.placement || 'full',
-          origin_control: params.origin_control || null,
-        })
-        fx.focusTarget = viewId
-        return { view_id: viewId }
+      if (!fx.mounted) throw new BlockedError(`ui.action open ${MOUNT_ONLY}`)
+      if (res?.kind === 'block_document') {
+        throw new BlockedError('ui.action open of a native block document: /code mounts no block document view to open it in')
       }
-
-      const reveal = await hostOp(
-        fx,
-        res.workspace_id,
-        'workbench.reveal',
-        {
-          resource_id: res.resource_id,
-          resource_kind: res.kind || 'file',
-          location: params.location || null,
-          request_id: `open-${randomUUID()}`,
-        },
-        fx.principalId,
+      if (res?.workspace_id !== fx.mounted.workspaceId) {
+        throw new BlockedError(`ui.action open: ${res?.workspace_id} is not the workspace the mounted /code page is bound to (${fx.mounted.workspaceId})`)
+      }
+      for (const [key, why] of [
+        ['location', 'no mounted control opens a file at a typed location'],
+        ['new_view', 'no mounted control places a second Editor for this request'],
+        ['origin_control', 'no mounted origin control is wired for this request'],
+      ]) {
+        if (params[key]) throw new BlockedError(`ui.action open with ${key}: ${why}`)
+      }
+      if (params.placement && params.placement !== 'full') {
+        throw new BlockedError(`ui.action open with placement ${params.placement}: no mounted placement control is wired`)
+      }
+      if (res.resource_id.includes('/')) {
+        throw new BlockedError('ui.action open of a nested path: expanding Files folders is not wired')
+      }
+      await fx.mounted.openFromFiles(res.resource_id)
+      const editors = (await fx.mounted.mounts()).filter(
+        (m) => m.module === 'editor' && m.shown && m.editor_path === res.resource_id,
       )
-      if (!reveal.ok) throw new Error(`workbench.reveal failed: ${JSON.stringify(reveal.body)}`)
-
-      const head = await hostOp(fx, res.workspace_id, 'documents.head', { resource_id: res.resource_id }, fx.principalId)
-      if (!head.ok) throw new Error(`documents.head failed: ${JSON.stringify(head.body)}`)
-
-      let existing = null
-      if (!params.new_view) {
-        for (const v of fx.views.values()) {
-          if (v.mounted && v.resource.workspace_id === res.workspace_id && v.resource.resource_id === res.resource_id) {
-            existing = v
-            break
-          }
-        }
-      }
-      if (existing) {
-        if (params.location) existing.caret = params.location
-        if (params.placement) existing.placement = params.placement
-        if (params.origin_control) existing.origin_control = params.origin_control
-        fx.focusTarget = existing.view_id
-        return { view_id: existing.view_id }
-      }
-      const bufKey = `${res.workspace_id}:${res.resource_id}`
-      const restored = fx.unsavedBuffers.get(bufKey)
-      const viewId = `view-${randomUUID()}`
-      fx.views.set(viewId, {
+      if (editors.length === 0) throw new Error(`No mounted Editor shows ${res.resource_id} after opening it from Files`)
+      const viewId = `code:${editors[0].instance}`
+      fx.issuedViews.add(viewId)
+      return {
+        outcome: 'accepted',
+        operation_id: `open-${randomUUID()}`,
         view_id: viewId,
-        instance_id: fx.instanceId,
-        resource: res,
-        mounted: true,
-        editor_kind: 'source',
-        caret: params.location || { line: 1, column: 1, unit: 'utf16' },
-        base_revision: restored ? restored.base_revision : head.body.revision,
-        local_text: restored ? restored.local_text : head.body.text,
-        dirty: restored ? restored.dirty : false,
-        menu_open: false,
-        placement: params.placement || 'full',
-        origin_control: params.origin_control || null,
-      })
-      fx.focusTarget = viewId
-      return { view_id: viewId }
-    }
-
-    if (act === 'close_view') {
-      const v = fx.views.get(params.view_id)
-      if (v) {
-        v.mounted = false
-        v.menu_open = false
-        if (v.editor_kind === 'source' && v.dirty) {
-          fx.unsavedBuffers.set(`${v.resource.workspace_id}:${v.resource.resource_id}`, {
-            local_text: v.local_text,
-            base_revision: v.base_revision,
-            dirty: true,
-          })
-        }
-        if (v.origin_control) {
-          fx.focusTarget = v.origin_control
-        }
+        path: 'mounted:/code Files row double press',
       }
-      return { closed: true }
     }
 
-    if (act === 'request_markdown_source') {
-      const v = fx.views.get(params.view_id)
-      if (!v) throw new Error(`Unknown view_id: ${params.view_id}`)
-      if (v.editor_kind === 'block') {
-        // IDE-052 / IDE-056: Canonical block documents never silently rewrite or switch to raw Markdown source;
-        // export snapshot is read-only and leaves canonical Loro document + view binding untouched.
-        return {
-          outcome: 'refused',
-          code: 'canonical_block_document_export_only',
-          operation_id: `req-md-${randomUUID()}`,
-        }
-      }
-      return { outcome: 'accepted', operation_id: `req-md-${randomUUID()}` }
-    }
-
-    if (act === 'viewport') {
-      fx.viewport = {
-        width: Number(params.width) || 1440,
-        height: Number(params.height) || 900,
-        device_scale_factor: Number(params.device_scale_factor) || 1,
-      }
-      return { outcome: 'accepted', operation_id: `vp-${randomUUID()}` }
-    }
-
-    if (act === 'composer.set_draft') {
-      fx.composer.draft = String(params.text ?? '')
-      return { outcome: 'accepted', operation_id: `draft-${randomUUID()}` }
-    }
-
-    if (act === 'editor.menu.open') {
-      const v = fx.views.get(params.view_id)
-      if (!v) throw new Error(`Unknown view_id: ${params.view_id}`)
-      v.menu_open = true
-      return { outcome: 'accepted', operation_id: `menu-${randomUUID()}` }
+    // Adapter extension (not a contract action): a pointer press on a mounted view, the gesture a
+    // person uses to put focus into it. The focus that results is read back, never assumed.
+    if (act === 'press_view') {
+      const instance = mountedView(fx, params.view_id)
+      await fx.mounted.pressModule(instance)
+      return { outcome: 'accepted', operation_id: `press-${randomUUID()}`, path: 'mounted:pointer press at the view centre' }
     }
 
     if (act === 'key') {
-      if (params.key === 'Escape') {
-        for (const v of fx.views.values()) {
-          if (v.mounted && v.menu_open) {
-            v.menu_open = false
-            return { outcome: 'accepted', operation_id: `key-${randomUUID()}` }
-          }
-        }
-      }
-      return { outcome: 'accepted', operation_id: `key-${randomUUID()}` }
+      if (!fx.mounted) throw new BlockedError(`ui.action key ${MOUNT_ONLY}`)
+      await fx.mounted.page.keyboard.press(params.key)
+      return { outcome: 'accepted', operation_id: `key-${randomUUID()}`, path: 'mounted:keyboard to the focused control' }
     }
 
-    if (act === 'edit.replace') {
-      const v = fx.views.get(params.view_id)
-      const prevSlice = v.local_text.slice(params.range.start, params.range.end)
-      v.local_text = utf16SliceReplace(v.local_text, params.range.start, params.range.end, params.text)
-      v.dirty = true
-      const undoList = fx.humanUndo.get(v.resource.resource_id) || []
-      undoList.push({
-        start: params.range.start,
-        end: params.range.start + params.text.length,
-        restore: prevSlice,
-      })
-      fx.humanUndo.set(v.resource.resource_id, undoList)
-      return { outcome: 'accepted' }
+    if (act === 'composer.set_draft') {
+      if (!fx.mounted) throw new BlockedError(`ui.action composer.set_draft ${MOUNT_ONLY}`)
+      await fx.mounted.setComposerDraft(String(params.text ?? ''))
+      return { outcome: 'accepted', operation_id: `draft-${randomUUID()}`, path: 'mounted:typing into Message input' }
     }
 
-    if (act === 'undo') {
-      const v = fx.views.get(params.view_id)
-      const head = await hostOp(fx, v.resource.workspace_id, 'documents.head', { resource_id: v.resource.resource_id }, fx.principalId)
-      const undoList = fx.humanUndo.get(v.resource.resource_id) || []
-      const last = undoList.pop()
-      if (!last) return { outcome: 'accepted' }
-      const currentText = head.body.text
-      v.local_text = utf16SliceReplace(currentText, last.start, last.end, last.restore)
-      v.base_revision = head.body.revision
-      v.dirty = true
-      return { outcome: 'accepted' }
+    if (act === 'viewport') {
+      if (!fx.mounted) throw new BlockedError(`ui.action viewport ${MOUNT_ONLY}`)
+      const dpr = await fx.mounted.page.evaluate(() => window.devicePixelRatio)
+      if (params.device_scale_factor && Number(params.device_scale_factor) !== dpr) {
+        throw new BlockedError(`ui.action viewport: device_scale_factor ${params.device_scale_factor} needs a new browser context; the mounted page runs at ${dpr}`)
+      }
+      await fx.mounted.page.setViewportSize({ width: Number(params.width), height: Number(params.height) })
+      return { outcome: 'accepted', operation_id: `vp-${randomUUID()}`, path: 'mounted:page.setViewportSize' }
     }
 
-    if (act === 'save' || act === 'retry_save') {
-      const v = fx.views.get(params.view_id)
-      const opId = params.operation_id
-      const revokedKey = `${fx.principalId}:${v.resource.workspace_id}:document.write`
-      if (fx.revoked.has(revokedKey)) {
-        return { outcome: 'refused', operation_id: opId, code: 'capability_revoked' }
-      }
-      // If we already committed this logical operation_id (e.g. response dropped after commit),
-      // replay ONLY documents.save with the same operation_id (idempotent deduplication!).
-      const existing = fx.saveEffects.get(opId)
-      if (existing) {
-        const replayed = await hostOp(
-          fx,
-          v.resource.workspace_id,
-          'documents.save',
-          {
-            resource_id: v.resource.resource_id,
-            operation_id: opId,
-            expected_revision: existing.revision,
-          },
-          fx.principalId,
-        )
-        if (!replayed.ok) {
-          return { outcome: 'refused', operation_id: opId, code: replayed.body?.code || 'refused' }
-        }
-        v.dirty = false
-        v.base_revision = existing.revision
-        return { outcome: 'accepted', operation_id: opId, revision: String(existing.revision) }
-      }
-
-      // Check current head & disk via real theorem-ide-host owner
-      const editResp = await hostOp(
-        fx,
-        v.resource.workspace_id,
-        'documents.edit',
-        {
-          resource_id: v.resource.resource_id,
-          operation_id: `${opId}:edit`,
-          base_revision: v.base_revision,
-          text: v.local_text,
-        },
-        fx.principalId,
+    if (
+      [
+        'close_view',
+        'edit.replace',
+        'save',
+        'retry_save',
+        'undo',
+        'preview.open',
+        'request_markdown_source',
+        'editor.menu.open',
+        'workspace.rebind',
+      ].includes(act)
+    ) {
+      throw new BlockedError(
+        `ui.action "${act}" must run through the mounted editor; that interaction is not wired, and the adapter's former buffer emulation was removed (TR-I04-04)`,
       )
-      if (!editResp.ok) {
-        const code = editResp.body?.code || 'conflict'
-        return {
-          outcome: code === 'stale_revision' ? 'conflict' : 'refused',
-          operation_id: opId,
-          code,
-        }
-      }
-      const newRev = editResp.body.revision
-      const saveResp = await hostOp(
-        fx,
-        v.resource.workspace_id,
-        'documents.save',
-        {
-          resource_id: v.resource.resource_id,
-          operation_id: opId,
-          expected_revision: newRev,
-        },
-        fx.principalId,
-      )
-      if (!saveResp.ok) {
-        const code = saveResp.body?.code || 'refused'
-        return {
-          outcome: code === 'disk_conflict' || code === 'stale_revision' ? 'conflict' : 'refused',
-          operation_id: opId,
-          code,
-        }
-      }
-      fx.saveEffects.set(opId, {
-        operation_id: opId,
-        outcome: 'accepted',
-        resource_id: v.resource.resource_id,
-        actor_id: saveResp.body.actor || fx.principalId,
-        accepted_revision: String(newRev),
-        revision: newRev,
-      })
-
-      const faultKey = `save-response:${opId}`
-      if (fx.faults.has(faultKey)) {
-        fx.faults.delete(faultKey)
-        return { outcome: 'uncertain', operation_id: opId }
-      }
-      v.base_revision = newRev
-      v.dirty = false
-      return { outcome: 'accepted', operation_id: opId, revision: String(newRev) }
-    }
-
-    if (act === 'workspace.rebind') {
-      fx.activeWorkspaceId = params.workspace_id
-      return { rebound: true, workspace_id: params.workspace_id }
     }
 
     if (act === 'agent.edit') {
-      const v = fx.views.get(params.view_id)
-      const revokedKey = `${params.actor_id}:${v.resource.workspace_id}:document.write`
-      if (fx.revoked.has(revokedKey)) {
-        return { outcome: 'refused', operation_id: params.operation_id, code: 'capability_revoked' }
-      }
-      const head = await hostOp(fx, v.resource.workspace_id, 'documents.head', { resource_id: v.resource.resource_id }, params.actor_id)
-      const edited = await hostOp(
-        fx,
-        v.resource.workspace_id,
-        'documents.edit',
-        {
-          resource_id: v.resource.resource_id,
-          operation_id: params.operation_id,
-          base_revision: head.body.revision,
-          edits: [{ start: params.range.start, end: params.range.end, insert: params.text }],
-        },
-        params.actor_id,
-      )
-      if (!edited.ok) {
-        return { outcome: 'refused', operation_id: params.operation_id, code: edited.body?.code || 'refused' }
-      }
-      fx.saveEffects.set(params.operation_id, {
-        operation_id: params.operation_id,
-        outcome: 'accepted',
-        resource_id: v.resource.resource_id,
-        actor_id: params.actor_id,
-        accepted_revision: String(edited.body.revision),
-        revision: edited.body.revision,
-      })
-      return { outcome: 'accepted', operation_id: params.operation_id, revision: String(edited.body.revision) }
+      throw new BlockedError('ui.action agent.edit needs the genuine TermIDE-to-harness capability path; direct owner edits do not stand in for it')
     }
 
     if (act === 'git.stage') {
       const paths = (params.resources || []).map((r) => r.resource_id)
       runGit(fx.checkout, ['add', ...paths])
-      return { outcome: 'accepted', operation_id: `git-stage-${randomUUID()}` }
+      return { outcome: 'accepted', operation_id: `git-stage-${randomUUID()}`, path: 'git-cli' }
     }
 
     if (act === 'git.prepare_commit') {
@@ -1050,7 +937,7 @@ async function handle(method, params) {
       const indexTree = runGit(fx.checkout, ['write-tree'])
       const planId = `git-plan-${randomUUID()}`
       fx.gitPlans.set(planId, { head, indexTree, message: params.message })
-      return { plan_id: planId, head, index_tree: indexTree }
+      return { plan_id: planId, head, index_tree: indexTree, path: 'git-cli' }
     }
 
     if (act === 'git.commit') {
@@ -1063,7 +950,7 @@ async function handle(method, params) {
       }
       runGit(fx.checkout, ['commit', '-m', plan.message])
       fx.gitPlans.delete(params.plan_id)
-      return { outcome: 'accepted', operation_id: `git-commit-${randomUUID()}` }
+      return { outcome: 'accepted', operation_id: `git-commit-${randomUUID()}`, path: 'git-cli' }
     }
 
     if (act === 'terminal.attach') {
@@ -1075,24 +962,20 @@ async function handle(method, params) {
         fx.principalId,
       )
       if (!att.ok) throw new Error(`terminal.attach failed: ${JSON.stringify(att.body)}`)
-      const viewId = `term-view-${randomUUID()}`
-      fx.views.set(viewId, {
-        view_id: viewId,
-        instance_id: fx.instanceId,
-        resource: { kind: 'terminal', workspace_id: fx.workspaceId, resource_id: params.session_id },
-        session_id: params.session_id,
-        attachment: att.body.attachment,
-        mounted: true,
-        editor_kind: 'terminal',
-        caret: null,
-        local_text: '',
-        dirty: false,
-      })
-      return { view_id: viewId, attachment: att.body.attachment }
+      // A host attachment handle, not a mounted view: observe.view refuses it as blocked.
+      const viewId = `attachment:${att.body.attachment}`
+      fx.handles.set(viewId, { session_id: params.session_id, attachment: att.body.attachment })
+      return { view_id: viewId, attachment: att.body.attachment, path: 'owner-api:host terminal.attach' }
+    }
+
+    const handle = (viewId) => {
+      const h = fx.handles.get(viewId)
+      if (!h) throw new BlockedError(`view ${viewId} is not a host terminal attachment this adapter made`)
+      return h
     }
 
     if (act === 'terminal.input') {
-      const v = fx.views.get(params.view_id)
+      const v = handle(params.view_id)
       const info = await fetchTerminalEpoch(fx, v.session_id)
       if (!info) throw new Error(`Unknown terminal session ${v.session_id}`)
       const opId = params.operation_id || `term-in-${randomUUID()}`
@@ -1121,11 +1004,11 @@ async function handle(method, params) {
           5000,
         )
       }
-      return { outcome: 'accepted', operation_id: opId }
+      return { outcome: 'accepted', operation_id: opId, path: 'owner-api:host terminal.input' }
     }
 
     if (act === 'terminal.resize') {
-      const v = fx.views.get(params.view_id)
+      const v = handle(params.view_id)
       const info = await fetchTerminalEpoch(fx, v.session_id)
       if (!info) throw new Error(`Unknown terminal session ${v.session_id}`)
       const opId = params.operation_id || `term-resize-${randomUUID()}`
@@ -1150,11 +1033,11 @@ async function handle(method, params) {
           5000,
         )
       }
-      return { outcome: 'accepted', operation_id: opId }
+      return { outcome: 'accepted', operation_id: opId, path: 'owner-api:host terminal.resize' }
     }
 
     if (act === 'terminal.hand_back') {
-      const v = fx.views.get(params.view_id)
+      const v = handle(params.view_id)
       const info = await fetchTerminalEpoch(fx, v.session_id)
       if (!info) throw new Error(`Unknown terminal session ${v.session_id}`)
       const opId = params.operation_id || `term-handback-${randomUUID()}`
@@ -1170,35 +1053,10 @@ async function handle(method, params) {
         fx.principalId,
       )
       if (!resp.ok) return { outcome: 'refused', operation_id: opId, code: resp.body?.code || 'refused' }
-      return { outcome: 'accepted', operation_id: opId }
+      return { outcome: 'accepted', operation_id: opId, path: 'owner-api:host terminal.control' }
     }
 
-    if (act === 'preview.open') {
-      const v = fx.views.get(params.view_id)
-      const head = await hostOp(
-        fx,
-        v.resource.workspace_id,
-        'documents.head',
-        { resource_id: v.resource.resource_id },
-        fx.principalId,
-      )
-      if (!head.ok) throw new Error(`preview.open head failed: ${JSON.stringify(head.body)}`)
-      const sourceText = head.body.text || ''
-      const sourceBytes = Buffer.from(sourceText, 'utf8')
-      // Strip YAML frontmatter and HTML comments (matching workbench-markdown-panel preview rendering)
-      const stripped = sourceText
-        .replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, '')
-        .replace(/<!--[\s\S]*?-->/g, '')
-      v.preview = {
-        resource_id: v.resource.resource_id,
-        revision: String(head.body.revision),
-        source_sha256: sha256Bytes(sourceBytes),
-        rendered_text: stripped,
-      }
-      return { outcome: 'accepted', operation_id: `preview-${randomUUID()}` }
-    }
-
-    throw new BlockedError(`ui.action "${act}" requires mounted browser/Ratzilla or TermIDE preview surface`)
+    throw new BlockedError(`ui.action "${act}" is not wired to a mounted interaction`)
   }
 
   if (method === 'observe.file') {
@@ -1212,13 +1070,13 @@ async function handle(method, params) {
       revision: String(head.body.revision),
       bytes_base64: bytes.toString('base64'),
       sha256: sha256Bytes(bytes),
-      evidence: evidenceOf('theorem-ide-host:documents.head', `file-${res.resource_id}`),
+      evidence: evidenceOf(['owner'], 'theorem-ide-host:documents.head', `file-${res.resource_id}`, head),
     }
   }
 
   if (method === 'observe.disk') {
     const res = params.resource
-    const abs = path.join(fx.root, res.workspace_id, 'checkout', res.resource_id)
+    const abs = path.join(fx.checkoutRoot, res.workspace_id, 'checkout', res.resource_id)
     const bytes = fs.readFileSync(abs)
     return {
       workspace_id: res.workspace_id,
@@ -1226,25 +1084,19 @@ async function handle(method, params) {
       readback_kind: 'filesystem',
       bytes_base64: bytes.toString('base64'),
       sha256: sha256Bytes(bytes),
-      evidence: evidenceOf(`filesystem:${abs}`, `disk-${res.resource_id}`),
+      evidence: evidenceOf(['fs'], `filesystem:${abs}`, `disk-${res.resource_id}`, {
+        path: abs,
+        bytes_base64: bytes.toString('base64'),
+      }),
     }
   }
 
   if (method === 'observe.operations') {
     const res = params.resource
     const hist = await hostOp(fx, res.workspace_id, 'documents.history', { resource_id: res.resource_id }, fx.principalId)
+    if (!hist.ok) throw new Error(`documents.history failed: ${JSON.stringify(hist.body)}`)
+    // One event per committed owner revision carrying an operation identity; nothing from adapter receipts.
     const events = []
-    for (const ev of fx.saveEffects.values()) {
-      if (ev.resource_id === res.resource_id) {
-        events.push({
-          operation_id: ev.operation_id,
-          outcome: ev.outcome,
-          resource_id: ev.resource_id,
-          actor_id: ev.actor_id,
-          accepted_revision: ev.accepted_revision,
-        })
-      }
-    }
     for (const rev of hist.body?.revisions || []) {
       if (rev.operation_id && !events.some((e) => e.operation_id === rev.operation_id)) {
         events.push({
@@ -1258,84 +1110,128 @@ async function handle(method, params) {
     }
     return {
       events,
-      evidence: evidenceOf('theorem-ide-host:documents.history+receipts', `ops-${res.resource_id}`),
+      evidence: evidenceOf(['owner'], 'theorem-ide-host:documents.history', `ops-${res.resource_id}`, hist),
     }
   }
 
   if (method === 'observe.view') {
-    const v = fx.views.get(params.view_id)
-    if (!v) throw new Error(`Unknown view_id: ${params.view_id}`)
+    const instance = mountedView(fx, params.view_id)
+    const all = await fx.mounted.mounts()
+    const matches = all.filter((m) => m.instance === instance)
+    const accessible = await fx.mounted.focusedAccessible()
+    const raw = { mounts: all, focused_accessible: accessible }
+    const base = {
+      view_id: params.view_id,
+      // How many mounted elements carry this view identity; more than one is a duplicate mount.
+      mounted_elements: matches.length,
+      unavailable: {
+        caret: 'the mounted editor exposes no caret readback',
+        local_bytes_base64: 'the mounted editor exposes its rendered cells, not its buffer bytes',
+        menu_open: 'no mounted editor menu readback is wired',
+        connectivity: 'no mounted connectivity indicator readback is wired',
+        execution_claim: 'no mounted execution claim readback is wired',
+      },
+    }
+    if (matches.length === 0) {
+      return {
+        ...base,
+        mounted: false,
+        evidence: evidenceOf(['dom', 'a11y'], `mounted:${UI_ORIGIN}/code`, `view-${instance}`, raw),
+      }
+    }
+    const m = matches.find((x) => x.shown) ?? matches[0]
+    const editorKind =
+      m.panel_kind === 'document'
+        ? m.editor_historical === 'true'
+          ? 'historical'
+          : 'source'
+        : m.panel_kind === 'shell'
+          ? 'terminal'
+          : m.panel_kind ?? m.module
     return {
-      view_id: v.view_id,
-      instance_id: v.instance_id,
-      resource: v.resource,
-      mounted: v.mounted,
-      editor_kind: v.editor_kind,
-      menu_open: Boolean(v.menu_open),
-      caret: v.caret,
-      local_bytes_base64: Buffer.from(v.local_text, 'utf8').toString('base64'),
-      dirty: v.dirty,
-      connectivity: fx.transportConnected ? 'connected' : 'disconnected',
-      execution_claim: fx.transportConnected ? 'observed' : 'unknown',
-      evidence: evidenceOf('theorem-ide-adapter:view-state', `view-${v.view_id}`),
+      ...base,
+      instance_id: m.runtime,
+      resource: m.editor_path
+        ? { kind: 'file', workspace_id: m.workspace_id, resource_id: m.editor_path, path: m.editor_path }
+        : null,
+      mounted: true,
+      visible: m.shown,
+      focused: m.focused,
+      focused_accessible: m.focused ? accessible : null,
+      editor_kind: editorKind,
+      dirty: m.editor_modified === 'true',
+      accessible_input: m.input_label,
+      rect: m.rect,
+      rendered_text: m.rendered_text,
+      evidence: evidenceOf(['dom', 'a11y'], `mounted:${UI_ORIGIN}/code`, `view-${instance}`, raw),
+    }
+  }
+
+  if (method === 'observe.instances') {
+    const all = await fx.mounted.mounts()
+    const seen = new Map()
+    for (const m of all) {
+      if (m.runtime && !seen.has(m.runtime)) seen.set(m.runtime, m.workspace_id)
+    }
+    return {
+      instances: [...seen].map(([instance_id, workspace_id]) => ({ instance_id, workspace_id })),
+      evidence: evidenceOf(['dom'], `mounted:${UI_ORIGIN}/code data-workspace-runtime`, 'instances', { mounts: all }),
+    }
+  }
+
+  if (method === 'observe.layout') {
+    const layout = await fx.mounted.layout()
+    return {
+      ...layout,
+      evidence: evidenceOf(['dom', 'hit_test', 'a11y'], `mounted:${UI_ORIGIN}/code`, 'layout', layout),
     }
   }
 
   if (method === 'observe.block_document') {
     const res = params.resource
-    const entry = fx.blockDocs.get(res.document_id)
-    if (!entry) throw new Error(`Unknown block_document: ${res.document_id}`)
-    const canonical = entry.doc.toJSON()
+    const documentId = res?.document_id ?? res?.resource_id
+    const read = await fx.mounted.page.evaluate(async (id) => {
+      const response = await fetch(
+        `/api/documents/v2/documents/${encodeURIComponent(id)}?schema=${encodeURIComponent('theorem-document/2')}`,
+        { headers: { Accept: 'application/json' } },
+      )
+      return { status: response.status, body: await response.text() }
+    }, documentId)
+    if (read.status !== 200) {
+      throw new Error(`Document owner refused ${documentId}: ${read.status} ${read.body.slice(0, 300)}`)
+    }
+    const owner = JSON.parse(read.body)
+    const snapshot = owner.document ?? owner
+    let canonical = null
+    if (snapshot.canonical?.placement === 'inline' && snapshot.canonical.bytesBase64) {
+      const doc = new LoroDoc()
+      doc.import(Buffer.from(snapshot.canonical.bytesBase64, 'base64'))
+      canonical = doc.toJSON()
+    }
+    if (!canonical) {
+      throw new BlockedError(`observe.block_document: the owner returned ${snapshot.canonical?.placement ?? 'no'} canonical placement; only inline canonical bytes are read`)
+    }
     return {
       resource: res,
-      revision: String(entry.revision),
+      document_id: snapshot.documentId ?? documentId,
+      revision: typeof snapshot.revision === 'string' ? snapshot.revision : JSON.stringify(snapshot.revision),
       canonical,
-      evidence: evidenceOf(`loro-crdt:1.19.1:${res.document_id}`, `block-${res.document_id}`),
-    }
-  }
-
-  if (method === 'observe.layout') {
-    const { width, height } = fx.viewport
-    const bottomDrawerHeight = Math.round(height * 0.4)
-    const composerHeight = 64
-    const composerTop = height - bottomDrawerHeight - composerHeight - 8
-    return {
-      viewport: fx.viewport,
-      focus_target: fx.focusTarget,
-      composer: {
-        visible: fx.composer.visible,
-        draft: fx.composer.draft,
-        center_hit_target: 'composer-input',
-        input_rect: {
-          x: 12,
-          y: composerTop,
-          width: Math.max(120, width - 24),
-          height: composerHeight,
-        },
-      },
-      terminal_input_rect: {
-        x: 0,
-        y: height - bottomDrawerHeight,
-        width,
-        height: bottomDrawerHeight,
-      },
-      evidence: evidenceOf('theorem-ui:workbench-dock-layout', 'layout'),
+      canonical_sha256: sha256Bytes(Buffer.from(snapshot.canonical.bytesBase64, 'base64')),
+      evidence: evidenceOf(['owner'], `owner:${UI_ORIGIN}/api/documents/v2/documents/${documentId}`, `block-${documentId}`, owner),
     }
   }
 
   if (method === 'observe.terminal_recorder') {
-    if (!fx.terminal) throw new BlockedError('No terminal recorder in fixture')
     const st = readRecorderState(fx.terminal.recorderStatePath)
     return {
       session_id: params.session_id,
       lines: st.lines,
       size: st.size,
-      evidence: evidenceOf(`pty-recorder:${fx.terminal.recorderStatePath}`, 'terminal-recorder'),
+      evidence: evidenceOf(['pty'], `pty-recorder:${fx.terminal.recorderStatePath}`, 'terminal-recorder', st),
     }
   }
 
   if (method === 'observe.process') {
-    if (!fx.terminal) throw new BlockedError('No terminal process in fixture')
     const st = readRecorderState(fx.terminal.recorderStatePath)
     const info = await fetchTerminalEpoch(fx, params.session_id)
     return {
@@ -1343,23 +1239,10 @@ async function handle(method, params) {
       process_id: st.process_id,
       incarnation: st.incarnation,
       binding_epoch: info ? info.epoch : null,
-      evidence: evidenceOf(`process:${st.process_id}@herdr`, 'process'),
-    }
-  }
-
-  if (method === 'observe.instances') {
-    return {
-      instances: [{ instance_id: fx.instanceId, workspace_id: fx.workspaceId }],
-      evidence: evidenceOf('theorem-ide-host:workspace-inventory', 'instances'),
-    }
-  }
-
-  if (method === 'observe.preview') {
-    const v = fx.views.get(params.view_id)
-    if (!v || !v.preview) throw new BlockedError('Preview has not been opened for this view')
-    return {
-      ...v.preview,
-      evidence: evidenceOf('theorem-ide-host:markdown-preview', `preview-${v.view_id}`),
+      evidence: evidenceOf(['process', 'owner'], `process:${st.process_id}@herdr`, 'process', {
+        recorder: st,
+        host_terminal_row: info?.row ?? null,
+      }),
     }
   }
 
@@ -1380,25 +1263,17 @@ async function handle(method, params) {
     }
     const assetPaths = walk(outPublic, outPublic)
     const moduleNames = walk(outServer, outServer)
+    // The server entry modules the build actually emitted, not a remembered list.
+    const runtimeEntrypoints = fs
+      .readdirSync(outServer, { withFileTypes: true })
+      .filter((e) => e.isFile() && /\.m?js$/.test(e.name))
+      .map((e) => path.join('.output/server', e.name))
     return {
       build_digest: sha256File(UI_WASM),
       asset_paths: assetPaths,
       module_names: moduleNames,
-      runtime_entrypoints: ['src/components/ide/terminal-ide-surface.tsx', 'src/routes/_chat/ide.tsx'],
-      evidence: evidenceOf(`build:${outPublic}`, 'build-inventory'),
-    }
-  }
-
-  if (method === 'observe.network') {
-    const visualReportPath = path.join(path.dirname(EVIDENCE_ROOT), 'browser-visual-report.json')
-    if (!fs.existsSync(visualReportPath)) {
-      throw new BlockedError(`Browser visual/network report missing at ${visualReportPath}`)
-    }
-    const visual = JSON.parse(fs.readFileSync(visualReportPath, 'utf8'))
-    const reqs = visual.checks?.theia_cutover?.observedRequestUrls || []
-    return {
-      requests: reqs,
-      evidence: evidenceOf(`chrome-network:${visualReportPath}`, 'network-capture'),
+      runtime_entrypoints: runtimeEntrypoints,
+      evidence: evidenceOf(['fs'], `build:${outPublic}`, 'build-inventory', { assetPaths, moduleNames, runtimeEntrypoints }),
     }
   }
 
@@ -1414,15 +1289,25 @@ async function handle(method, params) {
       head,
       index,
       head_files: headFiles,
-      evidence: evidenceOf(`git:${fx.checkout}`, 'git'),
+      evidence: evidenceOf(['fs'], `git:${fx.checkout}`, 'git', { head, index, head_files: headFiles }),
     }
   }
 
-  throw new BlockedError(`Observation "${method}" requires browser/Herdr/cutover surface`)
+  throw new BlockedError(`Observation "${method}" has no real readback wired`)
+}
+
+async function dispatch(method, params) {
+  const result = await handle(method, params)
+  return method.startsWith('observe.') ? admitObservation(method, result) : result
 }
 
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity })
-rl.on('line', async (line) => {
+const inflight = new Set()
+rl.on('line', (line) => {
+  const work = answer(line).finally(() => inflight.delete(work))
+  inflight.add(work)
+})
+async function answer(line) {
   if (!line.trim()) return
   let req
   try {
@@ -1432,7 +1317,7 @@ rl.on('line', async (line) => {
   }
   const reply = { protocol: PROTOCOL, request_id: req.request_id }
   try {
-    reply.result = await handle(req.method, req.params || {})
+    reply.result = await dispatch(req.method, req.params || {})
   } catch (err) {
     reply.error = {
       kind: err && err.isBlocked ? 'blocked' : 'infrastructure',
@@ -1440,4 +1325,14 @@ rl.on('line', async (line) => {
     }
   }
   process.stdout.write(`${JSON.stringify(reply)}\n`)
+}
+rl.on('close', async () => {
+  await Promise.allSettled([...inflight])
+  // The runner is gone: stop what this adapter started so no host or Herdr outlives it.
+  for (const fx of fixtures.values()) {
+    if (fx.hostProc) fx.hostProc.kill('SIGTERM')
+    stopHerdr(fx.herdr)
+  }
+  if (mounted) await mounted.close()
+  process.exit(0)
 })

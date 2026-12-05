@@ -473,6 +473,13 @@ function EditorModule({
     <div
       data-code-module="editor"
       data-module-instance={instancePath}
+      data-workspace-id={workspaceId}
+      data-workspace-runtime={runtime.key}
+      data-editor-path={historicalTarget?.path ?? activePath}
+      data-editor-modified={
+        !historicalTarget && tabInfo.modified ? 'true' : 'false'
+      }
+      data-editor-historical={historicalTarget ? 'true' : 'false'}
       className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-sheet"
     >
       <div
@@ -787,6 +794,8 @@ function ReviewModule({
     <div
       data-code-module="review"
       data-module-instance={instancePath}
+      data-workspace-id={workspaceId}
+      data-workspace-runtime={runtime.key}
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-sheet"
     >
       <CodeReviewPanel
@@ -871,6 +880,8 @@ function FilesModule({
     <div
       data-code-module="files"
       data-module-instance={instancePath}
+      data-workspace-id={workspaceId}
+      data-workspace-runtime={runtime.key}
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-sheet"
     >
       <PanelSurface
@@ -954,6 +965,8 @@ function TerminalPanelModule({
     <div
       data-code-module="terminal"
       data-module-instance={instancePath}
+      data-workspace-id={workspaceId}
+      data-workspace-runtime={runtime.key}
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-term"
     >
       <PanelSurface
@@ -1021,6 +1034,8 @@ function DiagnosticsModule({
     <div
       data-code-module="diagnostics"
       data-module-instance={instancePath}
+      data-workspace-id={workspaceId}
+      data-workspace-runtime={runtime.key}
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-sheet"
     >
       <PanelSurface
