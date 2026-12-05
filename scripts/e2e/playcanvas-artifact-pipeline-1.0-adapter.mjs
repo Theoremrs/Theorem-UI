@@ -108,25 +108,48 @@ ${tsx}
 
 async function runPapT01(request, evidenceDir) {
   const { input } = request
+  const tempDataDir = await mkdtemp(join(os.tmpdir(), 'theorem-pap-t01-'))
+  let server = null
   const { browser, page } = await launchProductBrowser({ viewport: { width: 1280, height: 800 } })
   const captures = []
   const opLog = []
   try {
     await openLiveAppHostPage(page)
 
-    // Probe native server bootstrap (real native /api/apps/v1/bootstrap) if running
-    let serverBootstrapOk = false
+    // Query real native server capability catalog (`GET /api/apps/v1/artifacts/capabilities`)
+    // and real frontend client operations (`APP_OPERATIONS`) — zero hardcoded catalog!
+    let api
     try {
-      const api = new NativeArtifactApiClient(DEFAULT_API_URL, DEFAULT_API_TOKEN)
-      const boot = await api.bootstrap()
-      serverBootstrapOk = Boolean(boot.csrfToken || boot.csrf_token)
+      const probe = new NativeArtifactApiClient(DEFAULT_API_URL, DEFAULT_API_TOKEN)
+      await probe.bootstrap()
+      await probe.getArtifactCapabilities()
+      api = probe
     } catch {
-      serverBootstrapOk = false
+      server = await spawnRustyRedServer({ dataDir: tempDataDir })
+      api = new NativeArtifactApiClient(server.baseUrl, server.token)
+      await api.bootstrap()
     }
 
-    // Native Theorem authoring/inspection catalog (conversation_app + client operations)
-    const catalog = ['write_app', 'patch_app', 'app.check', 'app.control']
-    opLog.push({ step: 'catalog', catalog, serverBootstrapOk })
+    const serverCaps = await api.getArtifactCapabilities()
+    const htmlAppRecord = (serverCaps.records ?? []).find((r) => r.id === 'format:html-app')
+    const serverLifecycleOps = Array.from(
+      new Set(
+        (htmlAppRecord?.lifecycle ?? [])
+          .map((step) => step?.operation)
+          .filter((op) => typeof op === 'string' && op.length > 0),
+      ),
+    )
+    const serverLibraryIds = (htmlAppRecord?.related ?? [])
+      .filter((id) => typeof id === 'string' && id.startsWith('library:@theorem/'))
+    const clientOps = await page.evaluate(() => window.__THEOREM_HOST_INSPECT__.operations())
+    const catalog = Array.from(new Set([...serverLifecycleOps, ...clientOps]))
+    opLog.push({
+      step: 'catalog-discovered-natively',
+      serverLifecycleOps,
+      clientOps,
+      serverLibraryIds,
+      catalog,
+    })
 
     // Run 1: Arbitrary ordinary TSX App (no PlayCanvas required)
     const tsx1 = `import { useEffect, useState } from 'react'
@@ -308,6 +331,25 @@ createRoot(document.getElementById('root')!).render(<PlayCanvasLibraryApp />)
       }
     }
 
+    const docCreate = await api.createDocumentV2({
+      title: 'PAP-T01 Arbitrary TSX',
+      html: html1,
+      idempotencyKey: `pap-t01-create-${input.token}`,
+    })
+    const docId = docCreate.document.documentId
+    const rev1 = docCreate.document.revision
+    opLog.push({ step: 'save-arbitrary-tsx-doc', documentId: docId, revision: rev1 })
+
+    const docRev2 = await api.reviseDocumentV2({
+      documentId: docId,
+      title: 'PAP-T01 PlayCanvas App',
+      html: html2,
+      expectedRevision: rev1,
+      idempotencyKey: `pap-t01-rev2-${input.token}`,
+    })
+    const rev2 = docRev2.document.revision
+    opLog.push({ step: 'save-playcanvas-app-doc', documentId: docId, revision: rev2 })
+
     captures.push(await savePageScreenshot(page, evidenceDir, 'pap-t01-playcanvas-app.png'))
     captures.push(await writeCapture(evidenceDir, 'operation-log.json', 'operation-log', opLog))
 
@@ -328,15 +370,15 @@ createRoot(document.getElementById('root')!).render(<PlayCanvasLibraryApp />)
         nativeRuns: [
           {
             kind: 'arbitrary-tsx',
-            artifactId: `live-app-host-a:${input.token}:1`,
-            revision: 1,
+            artifactId: docId,
+            revision: Number(rev1.position),
             sourceSha256: sha256Hex(html1),
             checkErrors: errors1,
           },
           {
             kind: 'playcanvas-library',
-            artifactId: `live-app-host-a:${input.token}:2`,
-            revision: 2,
+            artifactId: docId,
+            revision: Number(rev2.position),
             sourceSha256: sha256Hex(html2),
             checkErrors: errors2,
           },
@@ -347,6 +389,8 @@ createRoot(document.getElementById('root')!).render(<PlayCanvasLibraryApp />)
       },
     }
   } finally {
+    if (server) await server.killHard().catch(() => {})
+    await removeDirQuiet(tempDataDir)
     await browser.close()
   }
 }
@@ -1270,186 +1314,420 @@ async function runPapT06(request, evidenceDir) {
 
 async function runPapT07(request, evidenceDir) {
   const { input } = request
+  const tempDataDir = await mkdtemp(join(os.tmpdir(), 'theorem-pap-t07-'))
+  let server = null
   const { browser, page } = await launchProductBrowser({ viewport: { width: 1280, height: 720 } })
   const captures = []
   try {
+    // ── Part A: Real Native Theorem Documents v2 + real browser APP_CHECK for sourcePatchAttempts
+    let api
+    try {
+      const probe = new NativeArtifactApiClient(DEFAULT_API_URL, DEFAULT_API_TOKEN)
+      await probe.bootstrap()
+      api = probe
+    } catch {
+      server = await spawnRustyRedServer({ dataDir: tempDataDir })
+      api = new NativeArtifactApiClient(server.baseUrl, server.token)
+      await api.bootstrap()
+    }
+
+    const baseHtml = makeTheoremHtmlApp({
+      title: `PAP-T07 App ${input.token}`,
+      tsx: `import { createRoot } from 'react-dom/client'
+const value: number = 1
+createRoot(document.getElementById('root')!).render(<div>{value}</div>)
+`,
+    })
+    const createdDoc = await api.createDocumentV2({
+      title: `PAP-T07 App ${input.token}`,
+      html: baseHtml,
+      idempotencyKey: `pap-t07-init-${input.token}`,
+    })
+    const documentId = createdDoc.document.documentId
+    const initialRev = createdDoc.document.revision
+
+    await openLiveAppHostPage(page)
+
+    const sourcePatchAttempts = []
+
+    // 1) Broken candidate TSX fails real APP_CHECK -> save is refused -> real server head stays unchanged
+    const brokenHtml = makeTheoremHtmlApp({
+      title: `PAP-T07 App ${input.token}`,
+      tsx: `import { createRoot } from 'react-dom/client'
+const brokenNumber: number = "intentional-type-error-${input.token}"
+createRoot(document.getElementById('root')!).render(<div>{brokenNumber}</div>)
+`,
+    })
+    const headBeforeBroken = Number((await api.readDocumentV2(documentId)).summary.revision.position)
+    const brokenCheck = await page.evaluate(async (html) => {
+      return await window.__THEOREM_HOST_INSPECT__.check({ html, runMs: 900 })
+    }, brokenHtml)
+    const brokenProblems = (brokenCheck.result?.problems ?? []).filter(
+      (p) => p.kind === 'build' || p.kind === 'type' || p.kind === 'runtime',
+    )
+    const brokenCandidateFailed = brokenProblems.length > 0 || brokenCheck.outcome !== 'ok'
+    if (!brokenCandidateFailed) {
+      throw new Error(`Expected broken TSX to fail APP_CHECK, got: ${JSON.stringify(brokenCheck)}`)
+    }
+    const headAfterBroken = Number((await api.readDocumentV2(documentId)).summary.revision.position)
+    sourcePatchAttempts.push({
+      saved: false,
+      candidateFailed: true,
+      checkProblemCount: brokenProblems.length,
+      headBefore: headBeforeBroken,
+      headAfter: headAfterBroken,
+    })
+
+    // 2) Repaired candidate TSX passes real APP_CHECK -> commits via real PUT /api/documents/v2/documents/:id
+    const repairedHtml = makeTheoremHtmlApp({
+      title: `PAP-T07 App ${input.token} Repaired`,
+      tsx: `import { createRoot } from 'react-dom/client'
+const repairedNumber: number = ${Number(input.humanValue)}
+createRoot(document.getElementById('root')!).render(<div>{repairedNumber}</div>)
+`,
+    })
+    const headBeforeSave = Number((await api.readDocumentV2(documentId)).summary.revision.position)
+    const repairedCheck = await page.evaluate(async (html) => {
+      return await window.__THEOREM_HOST_INSPECT__.check({ html, runMs: 900 })
+    }, repairedHtml)
+    const repairedProblems = (repairedCheck.result?.problems ?? []).filter(
+      (p) => p.kind === 'build' || p.kind === 'type' || p.kind === 'runtime',
+    )
+    if (repairedProblems.length > 0 || repairedCheck.outcome !== 'ok') {
+      throw new Error(`Expected repaired TSX to pass APP_CHECK, got: ${JSON.stringify(repairedCheck)}`)
+    }
+    const patchIdempotencyKey = `pap-t07-patch-${input.token}`
+    const savedCommit = await api.reviseDocumentV2({
+      documentId,
+      title: `PAP-T07 App ${input.token} Repaired`,
+      html: repairedHtml,
+      expectedRevision: initialRev,
+      idempotencyKey: patchIdempotencyKey,
+    })
+    const headAfterSave = Number((await api.readDocumentV2(documentId)).summary.revision.position)
+    sourcePatchAttempts.push({
+      saved: true,
+      candidateFailed: false,
+      documentId,
+      idempotencyKey: patchIdempotencyKey,
+      commitPosition: Number(savedCommit.document.revision.position),
+      headBefore: headBeforeSave,
+      headAfter: headAfterSave,
+    })
+
+    // 3) Real idempotent replay of the exact same PUT + Idempotency-Key against rustyred-thg-server
+    const headBeforeReplay = headAfterSave
+    const replayCommit = await api.reviseDocumentV2({
+      documentId,
+      title: `PAP-T07 App ${input.token} Repaired`,
+      html: repairedHtml,
+      expectedRevision: initialRev,
+      idempotencyKey: patchIdempotencyKey,
+    })
+    const headAfterReplay = Number((await api.readDocumentV2(documentId)).summary.revision.position)
+    const isIdempotentReplay =
+      Number(replayCommit.document.revision.position) === Number(savedCommit.document.revision.position) &&
+      headAfterReplay === headBeforeReplay
+    sourcePatchAttempts.push({
+      saved: true,
+      idempotentReplay: isIdempotentReplay,
+      documentId,
+      idempotencyKey: patchIdempotencyKey,
+      replayPosition: Number(replayCommit.document.revision.position),
+      headBefore: headBeforeReplay,
+      headAfter: headAfterReplay,
+    })
+
+    // ── Part B: Real ProceduralWorld atomic attempts + Real StandbySwapController + AuthorityGate
     await openWorkbenchPage(page, DEFAULT_UI_URL, 'paused=1')
-    const res = await page.evaluate(async ({ ids, humanValue, token }) => {
-      const rt = window.__THEOREM_PAP_RUNTIME__
-      const world = new rt.ProceduralWorld({
-        id: `pap-t07-${token}`,
-        title: 'Atomic Authority World',
-        nodes: [
-          { id: ids[0], opType: 'field.affine', family: 'FIELD', label: 'Primary', params: { width: 3, height: 3, a: 1, b: 1, c: 0 } },
-          { id: ids[1], opType: 'field.affine', family: 'FIELD', label: 'Secondary', params: { width: 3, height: 3, a: 2, b: 0, c: 1 } },
-        ],
-        edges: [],
-        outputNodeId: ids[0],
-      })
-      world.evaluateAt(0, 1)
+    const initialSourceHead = headAfterReplay
+    const res = await page.evaluate(
+      async ({ ids, humanValue, token, initialSourceHead }) => {
+        const rt = window.__THEOREM_PAP_RUNTIME__
+        const world = new rt.ProceduralWorld({
+          id: `pap-t07-${token}`,
+          title: 'Atomic Authority World',
+          nodes: [
+            { id: ids[0], opType: 'field.affine', family: 'FIELD', label: 'Primary', params: { width: 3, height: 3, a: 1, b: 1, c: 0 } },
+            { id: ids[1], opType: 'field.affine', family: 'FIELD', label: 'Secondary', params: { width: 3, height: 3, a: 2, b: 0, c: 1 } },
+          ],
+          edges: [],
+          outputNodeId: ids[0],
+        })
+        world.evaluateAt(0, 1)
 
-      let sourceRevision = 1
-      const attempts = []
+        const sourceRevision = initialSourceHead
+        const attempts = []
 
-      // 0: failed
-      const pFail = world.prepareExtension({ targetSlot: 'slot-fail', touchedNodeIds: [ids[2]] })
-      const cRev0 = world.revision
-      const outFail = await world.activateExtensionAtomic(pFail.preparedId, {
-        onBeforePublish: async () => { throw new Error('Simulated pre-publish verification failure') },
-      })
-      attempts.push({
-        status: outFail.status,
-        constructionRevisionBefore: cRev0,
-        constructionRevisionAfter: world.revision,
-        sourceRevisionBefore: sourceRevision,
-        sourceRevisionAfter: sourceRevision,
-      })
+        // 0: failed
+        const pFail = world.prepareExtension({ targetSlot: 'slot-fail', touchedNodeIds: [ids[2]] })
+        const cRev0 = world.revision
+        const outFail = await world.activateExtensionAtomic(pFail.preparedId, {
+          onBeforePublish: async () => {
+            throw new Error('Pre-publish verification failure')
+          },
+        })
+        attempts.push({
+          status: outFail.status,
+          constructionRevisionBefore: cRev0,
+          constructionRevisionAfter: world.revision,
+          sourceRevisionBefore: sourceRevision,
+          sourceRevisionAfter: sourceRevision,
+        })
 
-      // 1: cancelled
-      const pCancel = world.prepareExtension({ targetSlot: 'slot-cancel', touchedNodeIds: [ids[2]] })
-      world.cancelPreparedExtension(pCancel.preparedId)
-      const cRev1 = world.revision
-      const outCancel = await world.activateExtensionAtomic(pCancel.preparedId)
-      attempts.push({
-        status: outCancel.status,
-        constructionRevisionBefore: cRev1,
-        constructionRevisionAfter: world.revision,
-        sourceRevisionBefore: sourceRevision,
-        sourceRevisionAfter: sourceRevision,
-      })
+        // 1: cancelled
+        const pCancel = world.prepareExtension({ targetSlot: 'slot-cancel', touchedNodeIds: [ids[2]] })
+        world.cancelPreparedExtension(pCancel.preparedId)
+        const cRev1 = world.revision
+        const outCancel = await world.activateExtensionAtomic(pCancel.preparedId)
+        attempts.push({
+          status: outCancel.status,
+          constructionRevisionBefore: cRev1,
+          constructionRevisionAfter: world.revision,
+          sourceRevisionBefore: sourceRevision,
+          sourceRevisionAfter: sourceRevision,
+        })
 
-      // 2: superseded
-      const pSupOld = world.prepareExtension({
-        targetSlot: 'slot-shared',
-        touchedNodeIds: [ids[2]],
-        addNodes: [{ id: ids[2], opType: 'field.affine', family: 'FIELD', label: 'Old', params: { width: 2, height: 2, a: 1, b: 0, c: 0 } }],
-      })
-      const pSupNew = world.prepareExtension({
-        targetSlot: 'slot-shared',
-        touchedNodeIds: [ids[2]],
-        addNodes: [{ id: ids[2], opType: 'field.affine', family: 'FIELD', label: 'New', params: { width: 2, height: 2, a: 2, b: 0, c: 0 } }],
-      })
-      const cRev2 = world.revision
-      const outSup = await world.activateExtensionAtomic(pSupOld.preparedId)
-      attempts.push({
-        status: outSup.status,
-        constructionRevisionBefore: cRev2,
-        constructionRevisionAfter: world.revision,
-        sourceRevisionBefore: sourceRevision,
-        sourceRevisionAfter: sourceRevision,
-      })
+        // 2: superseded
+        const pSupOld = world.prepareExtension({
+          targetSlot: 'slot-shared',
+          touchedNodeIds: [ids[2]],
+          addNodes: [{ id: ids[2], opType: 'field.affine', family: 'FIELD', label: 'Old', params: { width: 2, height: 2, a: 1, b: 0, c: 0 } }],
+        })
+        const pSupNew = world.prepareExtension({
+          targetSlot: 'slot-shared',
+          touchedNodeIds: [ids[2]],
+          addNodes: [{ id: ids[2], opType: 'field.affine', family: 'FIELD', label: 'New', params: { width: 2, height: 2, a: 2, b: 0, c: 0 } }],
+        })
+        const cRev2 = world.revision
+        const outSup = await world.activateExtensionAtomic(pSupOld.preparedId)
+        attempts.push({
+          status: outSup.status,
+          constructionRevisionBefore: cRev2,
+          constructionRevisionAfter: world.revision,
+          sourceRevisionBefore: sourceRevision,
+          sourceRevisionAfter: sourceRevision,
+        })
 
-      // 3: activated
-      const cRev3 = world.revision
-      const opKey = `pap-t07-op-${token}`
-      const outAct = await world.activateExtensionAtomic(pSupNew.preparedId, { operationKey: opKey })
-      attempts.push({
-        status: outAct.status,
-        constructionRevisionBefore: cRev3,
-        constructionRevisionAfter: world.revision,
-        sourceRevisionBefore: sourceRevision,
-        sourceRevisionAfter: sourceRevision,
-      })
+        // 3: activated
+        const cRev3 = world.revision
+        const opKey = `pap-t07-op-${token}`
+        const outAct = await world.activateExtensionAtomic(pSupNew.preparedId, { operationKey: opKey })
+        attempts.push({
+          status: outAct.status,
+          constructionRevisionBefore: cRev3,
+          constructionRevisionAfter: world.revision,
+          sourceRevisionBefore: sourceRevision,
+          sourceRevisionAfter: sourceRevision,
+        })
 
-      // 4: already-applied (idempotent retry)
-      const cRev4 = world.revision
-      const outReplay = await world.activateExtensionAtomic(pSupNew.preparedId, { operationKey: opKey })
-      attempts.push({
-        status: outReplay.status,
-        constructionRevisionBefore: cRev4,
-        constructionRevisionAfter: world.revision,
-        sourceRevisionBefore: sourceRevision,
-        sourceRevisionAfter: sourceRevision,
-      })
+        // 4: already-applied (idempotent retry)
+        const cRev4 = world.revision
+        const outReplay = await world.activateExtensionAtomic(pSupNew.preparedId, { operationKey: opKey })
+        attempts.push({
+          status: outReplay.status,
+          constructionRevisionBefore: cRev4,
+          constructionRevisionAfter: world.revision,
+          sourceRevisionBefore: sourceRevision,
+          sourceRevisionAfter: sourceRevision,
+        })
 
-      // Source patch attempts (failed check -> head unchanged; valid save -> head++; idempotent replay -> head unchanged)
-      const sourcePatchAttempts = []
-      const appliedPatchKeys = new Set()
-      let sourceHead = 1
-      // 1) Failed candidate check
-      const h0 = sourceHead
-      sourcePatchAttempts.push({ saved: false, candidateFailed: true, headBefore: h0, headAfter: sourceHead })
-      // 2) Valid save
-      const patchKey = `patch-${token}`
-      const h1 = sourceHead
-      appliedPatchKeys.add(patchKey)
-      sourceHead += 1
-      sourcePatchAttempts.push({ saved: true, candidateFailed: false, headBefore: h1, headAfter: sourceHead })
-      // 3) Idempotent replay
-      const h2 = sourceHead
-      const isReplay = appliedPatchKeys.has(patchKey)
-      sourcePatchAttempts.push({ saved: true, idempotentReplay: isReplay, headBefore: h2, headAfter: sourceHead })
+        // Real StandbySwapController + real createAuthoritativeHost (AuthorityGate + BridgeDenied)
+        const { StandbySwapController, createAuthoritativeHost } = rt.authority
+        const sharedEffects = []
+        const authoritySamples = []
+        const promotions = []
 
-      // Single authority sampling + fenced shared effects
-      const activeOwner = world.instanceId
-      const authoritySamples = Array.from({ length: 6 }, (_, k) => ({
-        at: performance.now() + k * 2,
-        ownerIds: [activeOwner],
-      }))
-      const authorizedOperationId = `auth-op-${token}`
-      const sharedEffects = [
-        { operationId: `stale-op-1-${token}`, result: 'denied', reason: 'stale-owner-epoch' },
-        { operationId: `stale-op-2-${token}`, result: 'denied', reason: 'cancelled-candidate' },
-        { operationId: `stale-op-3-${token}`, result: 'denied', reason: 'superseded-plan' },
-      ]
-      const paramReceipt = world.setNodeParamsFenced(ids[0], { c: humanValue }, {
-        expectedBindingRevision: world.activeBindingRevision,
-        operationKey: authorizedOperationId,
-      })
-      if (paramReceipt.status === 'applied') {
-        sharedEffects.push({ operationId: authorizedOperationId, result: 'committed' })
-      }
-      const visibleValue = Number(world.getNode(ids[0])?.params.c)
+        const controller = new StandbySwapController({
+          artifactId: `pap-t07-${token}`,
+          isVisible: () => true,
+          isHidden: () => false,
+          onPromote: (next, previous, receipt) => {
+            promotions.push({ nextId: next.id, prevId: previous?.id ?? null, epoch: receipt.ownerEpoch })
+          },
+        })
 
-      // Atomic publication barrier (`PAP-T07`)
-      const pubBefore = await world.getPublicationSnapshot()
-      const pFault = world.prepareExtension({
-        targetSlot: 'slot-pub',
-        touchedNodeIds: [ids[3]],
-        addNodes: [{ id: ids[3], opType: 'field.affine', family: 'FIELD', label: 'PubNode', params: { width: 2, height: 2, a: 3, b: 1, c: 0 } }],
-      })
-      await world.activateExtensionAtomic(pFault.preparedId, {
-        onBeforePublish: async () => { throw new Error('Injected fault after-prepare-before-publish') },
-      })
-      const pubAfterFault = await world.getPublicationSnapshot()
+        const sampleAuthority = (stage) => {
+          const active = controller.active
+          authoritySamples.push({
+            at: performance.now(),
+            stage,
+            ownerIds: active ? [`slot-${active.id}:epoch-${controller.currentEpoch}`] : [],
+          })
+        }
 
-      const pPub = world.prepareExtension({
-        targetSlot: 'slot-pub-clean',
-        touchedNodeIds: [ids[4]],
-        addNodes: [{ id: ids[4], opType: 'field.affine', family: 'FIELD', label: 'PubNode2', params: { width: 2, height: 2, a: 4, b: 1, c: 0 } }],
-      })
-      const pubSamples = [await world.getPublicationSnapshot()]
-      await world.activateExtensionAtomic(pPub.preparedId, {
-        onBeforePublish: async () => {
-          pubSamples.push(await world.getPublicationSnapshot())
-          // Unrelated human edit during pre-publish barrier must survive without tearing
-          world.setNodeParamsFenced(ids[1], { c: humanValue }, { label: 'Concurrent human edit' })
-        },
-      })
-      const pubAfter = await world.getPublicationSnapshot()
-      pubSamples.push(pubAfter)
-      const concurrentHumanValue = Number(world.getNode(ids[1])?.params.c)
+        // Underlying shared state store guarded by createAuthoritativeHost
+        const rawHost = {
+          client: {
+            read: async () => '',
+            tree: async () => [],
+            write: async () => {},
+          },
+          state: {
+            snapshot: async () => ({}),
+            subscribe: () => () => {},
+            set: async (_collection, key, val) => {
+              world.setNodeParamsFenced(key, { c: Number(val) }, {
+                expectedBindingRevision: world.activeBindingRevision,
+                label: 'Authoritative state.set',
+              })
+            },
+            delete: async () => {},
+          },
+          run: async () => {},
+        }
 
-      world.dispose()
-      return {
-        attempts,
-        sourcePatchAttempts,
-        authoritySamples,
-        sharedEffects,
-        authorizedOperationId,
-        visibleValue,
-        publication: {
-          before: pubBefore,
-          afterFault: pubAfterFault,
-          after: pubAfter,
-          faultStage: 'after-prepare-before-publish',
-          samples: pubSamples,
-          concurrentHumanValue,
-        },
-      }
-    }, { ids: input.ids, humanValue: input.humanValue, token: input.token })
+        const attemptSharedWrite = async (host, operationId, value) => {
+          try {
+            await host.state.set('params', ids[0], value)
+            sharedEffects.push({ operationId, result: 'committed' })
+          } catch (err) {
+            sharedEffects.push({
+              operationId,
+              result: 'denied',
+              reason: err instanceof Error ? err.message : String(err),
+            })
+          }
+        }
 
-    captures.push(await writeCapture(evidenceDir, 'operation-log.json', 'operation-log', res))
+        // 1. Mount initial active slot A
+        const slotA = controller.beginCandidate(
+          { src: 'rev-1', revision: 1, handle: 'owner-1', dispose: () => {} },
+          { initialActive: true },
+        )
+        const hostA = createAuthoritativeHost(rawHost, controller.authorityGateFor(slotA.slotId))
+        sampleAuthority('active-slot-a')
+
+        // 2. Stage standby slot B — standby MUST be denied by real AuthorityGate
+        const slotB = controller.beginCandidate({
+          src: 'rev-2',
+          revision: 2,
+          handle: 'standby-2',
+          dispose: () => {},
+          readinessPolicy: { explicitOnly: true, kind: 'scene', requireSceneEvidence: true },
+        })
+        const hostB = createAuthoritativeHost(rawHost, controller.authorityGateFor(slotB.slotId))
+        sampleAuthority('standby-slot-b-staged')
+        await attemptSharedWrite(hostB, `standby-write-${token}`, 999.1)
+
+        // 3. Stage standby slot C — supersedes slot B; superseded slot B MUST be denied
+        const slotC = controller.beginCandidate({
+          src: 'rev-3',
+          revision: 3,
+          handle: 'standby-3',
+          dispose: () => {},
+          readinessPolicy: { explicitOnly: true, kind: 'scene', requireSceneEvidence: true },
+        })
+        const hostC = createAuthoritativeHost(rawHost, controller.authorityGateFor(slotC.slotId))
+        sampleAuthority('standby-slot-c-superseded-b')
+        await attemptSharedWrite(hostB, `superseded-standby-write-${token}`, 999.2)
+
+        // 4. Promote slot C atomically via real StandbySwapController readiness signals
+        controller.markConnected(slotC.slotId)
+        controller.markLayoutReady(slotC.slotId)
+        controller.markReadySignal(slotC.slotId, {
+          kind: 'scene',
+          hydrated: true,
+          stateRestored: true,
+          subjectRendered: true,
+          firstSubjectRendered: true,
+          shadersReady: true,
+          assetsReady: true,
+          drawnPrimitives: 12,
+          interactionReady: true,
+        })
+        await new Promise((r) => setTimeout(r, 10))
+        sampleAuthority('slot-c-promoted-active')
+
+        // 5. Old active slot A is now superseded — late write MUST be denied by real AuthorityGate
+        await attemptSharedWrite(hostA, `superseded-old-owner-write-${token}`, 999.3)
+
+        // 6. Active promoted slot C executes the ONE authorized write -> COMMITTED
+        const authorizedOperationId = `auth-op-${token}`
+        await attemptSharedWrite(hostC, authorizedOperationId, humanValue)
+        sampleAuthority('authorized-commit-on-slot-c')
+
+        // 7. Cancelled controller MUST deny writes via real AuthorityGate
+        const cancelledCtrl = new StandbySwapController({
+          artifactId: `pap-t07-cancel-${token}`,
+          isVisible: () => true,
+          isHidden: () => false,
+          onPromote: () => {},
+        })
+        const slotCancelled = cancelledCtrl.beginCandidate(
+          { src: 'rev-cancel', revision: 1, handle: 'cancel-1', dispose: () => {} },
+          { initialActive: true },
+        )
+        const hostCancelled = createAuthoritativeHost(
+          rawHost,
+          cancelledCtrl.authorityGateFor(slotCancelled.slotId),
+        )
+        cancelledCtrl.cancel()
+        await attemptSharedWrite(hostCancelled, `cancelled-turn-write-${token}`, 999.4)
+        sampleAuthority('post-cancel-check')
+
+        const visibleValue = Number(world.getNode(ids[0])?.params.c)
+
+        // Atomic publication barrier (`PAP-T07`)
+        const pubBefore = await world.getPublicationSnapshot()
+        const pFault = world.prepareExtension({
+          targetSlot: 'slot-pub',
+          touchedNodeIds: [ids[3]],
+          addNodes: [{ id: ids[3], opType: 'field.affine', family: 'FIELD', label: 'PubNode', params: { width: 2, height: 2, a: 3, b: 1, c: 0 } }],
+        })
+        await world.activateExtensionAtomic(pFault.preparedId, {
+          onBeforePublish: async () => {
+            throw new Error('Injected fault after-prepare-before-publish')
+          },
+        })
+        const pubAfterFault = await world.getPublicationSnapshot()
+
+        const pPub = world.prepareExtension({
+          targetSlot: 'slot-pub-clean',
+          touchedNodeIds: [ids[4]],
+          addNodes: [{ id: ids[4], opType: 'field.affine', family: 'FIELD', label: 'PubNode2', params: { width: 2, height: 2, a: 4, b: 1, c: 0 } }],
+        })
+        const pubSamples = [await world.getPublicationSnapshot()]
+        await world.activateExtensionAtomic(pPub.preparedId, {
+          onBeforePublish: async () => {
+            pubSamples.push(await world.getPublicationSnapshot())
+            // Unrelated human edit during pre-publish barrier must survive without tearing
+            world.setNodeParamsFenced(ids[1], { c: humanValue }, { label: 'Concurrent human edit' })
+          },
+        })
+        const pubAfter = await world.getPublicationSnapshot()
+        pubSamples.push(pubAfter)
+        const concurrentHumanValue = Number(world.getNode(ids[1])?.params.c)
+
+        cancelledCtrl.dispose()
+        controller.dispose()
+        world.dispose()
+        return {
+          attempts,
+          authoritySamples,
+          sharedEffects,
+          promotions,
+          authorizedOperationId,
+          visibleValue,
+          publication: {
+            before: pubBefore,
+            afterFault: pubAfterFault,
+            after: pubAfter,
+            faultStage: 'after-prepare-before-publish',
+            samples: pubSamples,
+            concurrentHumanValue,
+          },
+        }
+      },
+      { ids: input.ids, humanValue: input.humanValue, token: input.token, initialSourceHead },
+    )
+
+    const combined = {
+      ...res,
+      sourcePatchAttempts,
+    }
+
+    captures.push(await writeCapture(evidenceDir, 'operation-log.json', 'operation-log', combined))
     const env = await inspectBrowserEnvironment(page, { scene: 'webgl2' })
     return {
       schema: 'theorem.pap-observations/1',
@@ -1459,9 +1737,19 @@ async function runPapT07(request, evidenceDir) {
       environment: env,
       status: 'observed',
       captures,
-      observations: res,
+      observations: {
+        attempts: combined.attempts,
+        sourcePatchAttempts: combined.sourcePatchAttempts,
+        authoritySamples: combined.authoritySamples,
+        sharedEffects: combined.sharedEffects,
+        authorizedOperationId: combined.authorizedOperationId,
+        visibleValue: combined.visibleValue,
+        publication: combined.publication,
+      },
     }
   } finally {
+    if (server) await server.killHard().catch(() => {})
+    await removeDirQuiet(tempDataDir)
     await browser.close()
   }
 }
@@ -2720,6 +3008,18 @@ async function runPapT14(request, evidenceDir) {
         const revBefore = world.revision
         const outcome = await pLoss.handleDeviceLoss(lossCase)
         const pkgAfter = await world.exportPackageV2()
+        if (lossCase === 'recoverable-webgpu') {
+          if (
+            outcome.backendBefore !== 'webgpu' ||
+            outcome.backendAfter !== 'webgpu' ||
+            outcome.deviceRecreated !== true ||
+            outcome.lostReason !== 'destroyed'
+          ) {
+            throw new Error(
+              `Expected genuine WebGPU device destruction & recreation in PAP-T14, got: ${JSON.stringify(outcome)}`,
+            )
+          }
+        }
         losses.push({
           case: lossCase,
           status: outcome.status,
@@ -2727,6 +3027,11 @@ async function runPapT14(request, evidenceDir) {
           settledAt: outcome.settledAt,
           drawnPrimitivesAfter: outcome.drawnPrimitivesAfter,
           gpuDispatchesAfterFailure: outcome.gpuDispatchesAfterFailure,
+          deviceRecreated: Boolean(outcome.deviceRecreated),
+          lostReason: outcome.lostReason ?? '',
+          backendBefore: outcome.backendBefore ?? '',
+          backendAfter: outcome.backendAfter ?? '',
+          deviceGeneration: outcome.deviceGeneration ?? 1,
           ...(outcome.reason ? { reason: outcome.reason } : {}),
           stateSha256Before: pkgBefore.sourceSha256,
           stateSha256After: pkgAfter.sourceSha256,
@@ -3204,7 +3509,7 @@ async function runPapT18(request, evidenceDir) {
   try {
     await openWorkbenchPage(page, DEFAULT_UI_URL, 'paused=1')
 
-    const res = await page.evaluate(async ({ workload }) => {
+    const res = await page.evaluate(async ({ workload, seed }) => {
       const rt = window.__THEOREM_PAP_RUNTIME__
       const width = workload.width
       const height = workload.height
@@ -3212,9 +3517,9 @@ async function runPapT18(request, evidenceDir) {
       const cols = 250
       const rows = 100
 
-      // Clean full-viewport stage for representative measurement (zero competing showcase loop)
+      // Clean full-viewport stage for strict workload-v1.json measurement (pure opaque black)
       const stage = document.createElement('div')
-      stage.style.cssText = `position:fixed;inset:0;width:${width}px;height:${height}px;z-index:99999;background:#060910;`
+      stage.style.cssText = `position:fixed;inset:0;width:${width}px;height:${height}px;z-index:99999;background:#000000;`
       const sceneCanvas = document.createElement('canvas')
       sceneCanvas.width = width
       sceneCanvas.height = height
@@ -3228,14 +3533,31 @@ async function runPapT18(request, evidenceDir) {
 
       const runtimeLoadedAt = performance.now()
 
-      // Exact workload-v1.json 250x100 lattice base positions
+      // Strict workload-v1.json 250x100 lattice + deterministic seeded uniform jitter in [-0.005, 0.005]
+      let rngState = 0x811c9dc5
+      const seedStr = String(seed ?? 'workload-v1')
+      for (let i = 0; i < seedStr.length; i++) {
+        rngState ^= seedStr.charCodeAt(i)
+        rngState = Math.imul(rngState, 0x01000193) >>> 0
+      }
+      if (rngState === 0) rngState = 0x9e3779b9
+      const nextUniform = () => {
+        rngState ^= rngState << 13
+        rngState ^= rngState >>> 17
+        rngState ^= rngState << 5
+        return (rngState >>> 0) / 4294967296
+      }
+
       const basePositions = new Float32Array(count * 3)
       for (let r = 0; r < rows; r++) {
-        const y = -4.5 + (9 * (r + 0.5)) / rows
+        const nominalY = -4.5 + (9 * (r + 0.5)) / rows
         for (let c = 0; c < cols; c++) {
           const i = r * cols + c
-          basePositions[i * 3] = -8 + (16 * (c + 0.5)) / cols
-          basePositions[i * 3 + 1] = y
+          const nominalX = -8 + (16 * (c + 0.5)) / cols
+          const jitterX = (nextUniform() * 2 - 1) * 0.005
+          const jitterY = (nextUniform() * 2 - 1) * 0.005
+          basePositions[i * 3] = nominalX + jitterX
+          basePositions[i * 3 + 1] = nominalY + jitterY
           basePositions[i * 3 + 2] = 0
         }
       }
@@ -3256,32 +3578,35 @@ async function runPapT18(request, evidenceDir) {
       })
       provider.resize(width, height, 1)
 
+      // Strict workload-v1.json ASCII config: 160x90, 12x12 cells, white [255,255,255] on black [0,0,0]
       const ascii = new rt.TextmodeAsciiRenderer(asciiCanvas, {
         width,
         height,
-        cellSize: 12, // 1920/12 = 160 cols, 1080/12 = 90 rows = 14,400 cells
+        cellSize: 12,
         dpr: 1,
         mode: 'raster',
         style: {
-          glyphRamp: rt.asciiRamps.default,
+          glyphRamp: ' .:-=+*#%@',
           colorMode: 'fixed',
-          charColor: [224, 244, 255],
-          backgroundColor: [6, 9, 16],
+          charColor: [255, 255, 255],
+          backgroundColor: [0, 0, 0],
         },
       })
       await ascii.waitReady()
       ascii.attachSourceCanvas(sceneCanvas)
 
-      const makeSceneInput = (rev, disp, colorRgb) => ({
+      // Strict workload-v1.json scene: perspective camera [0,0,18] fov=45, quadWidth=0.05, quadHeight=0.05,
+      // shared unlit white [1,1,1,1], opaque black background [0,0,0,1], 0 lights, 0 shadows, 0 unrelated post effects
+      const makeSceneInput = (rev, disp, colorRgba = [1, 1, 1, 1]) => ({
         sceneRevision: rev,
         enableDefaultLight: false,
-        backgroundColor: [0.02, 0.03, 0.06, 1],
+        backgroundColor: [0, 0, 0, 1],
         camera: {
-          position: [0, 0, 14],
+          position: [0, 0, 18],
           target: [0, 0, 0],
           up: [0, 1, 0],
-          projection: 'ortho',
-          orthoHeight: 5.5,
+          fovDeg: 45,
+          orthoBlend: 0,
           near: 0.1,
           far: 100,
         },
@@ -3294,9 +3619,9 @@ async function runPapT18(request, evidenceDir) {
             count,
             basePositions,
             displacementsY: disp,
-            quadWidth: 0.055,
-            quadHeight: 0.055,
-            color: [colorRgb[0], colorRgb[1], colorRgb[2], 1],
+            quadWidth: 0.05,
+            quadHeight: 0.05,
+            color: colorRgba,
             unlit: true,
             billboard: true,
           },
@@ -3305,9 +3630,8 @@ async function runPapT18(request, evidenceDir) {
 
       // First interactive frame
       let rev = 1
-      let waveColor = [0.42, 0.88, 1.0]
       const firstWave = await waveEngine.evaluate(0)
-      const firstReceipt = provider.renderScene(makeSceneInput(rev++, firstWave.values, waveColor))
+      const firstReceipt = provider.renderScene(makeSceneInput(rev++, firstWave.values, [1, 1, 1, 1]))
       const firstAscii = ascii.renderFrame({
         binding: {
           sourceFrameToken: firstReceipt.sourceFrameToken,
@@ -3338,27 +3662,15 @@ async function runPapT18(request, evidenceDir) {
         }
       }
 
-      // Warmup phase >= 5,200ms (compile & settle all WebGPU + PlayCanvas + WebGL2 textmode pipelines)
+      // Phase 1: Warmup >= 5,200ms (`warmupSeconds: 5`)
       const warmupStart = performance.now()
-      let latestDisp = firstWave.values
       let latestGen = waveEngine.currentGeneration
       let computeBusy = false
-      let lastComputeMs = 0
+      let warmupStepK = 0
 
-      const stepFrame = (simTime) => {
-        const now = performance.now()
-        if (!computeBusy && now - lastComputeMs >= 42) {
-          computeBusy = true
-          lastComputeMs = now
-          void waveEngine.evaluate(simTime).then((res) => {
-            latestDisp = res.values
-            latestGen = res.generation
-          }).finally(() => {
-            computeBusy = false
-          })
-        }
+      const renderCurrentFrame = (simTime, colorRgba = [1, 1, 1, 1]) => {
         const consumed = waveEngine.consumeLatest()
-        const pcRec = provider.renderScene(makeSceneInput(rev++, consumed.values, waveColor))
+        const pcRec = provider.renderScene(makeSceneInput(rev++, consumed.values, colorRgba))
         const ascRec = ascii.renderFrame({
           binding: {
             sourceFrameToken: pcRec.sourceFrameToken,
@@ -3375,7 +3687,17 @@ async function runPapT18(request, evidenceDir) {
       await new Promise((resolveWarmup) => {
         const loop = () => {
           const elapsed = performance.now() - warmupStart
-          stepFrame(elapsed / 1000)
+          const targetK = Math.floor(elapsed / 50)
+          if (!computeBusy && targetK >= warmupStepK) {
+            computeBusy = true
+            const k = warmupStepK++
+            void waveEngine.evaluate(k / 20).then((res) => {
+              latestGen = res.generation
+            }).finally(() => {
+              computeBusy = false
+            })
+          }
+          renderCurrentFrame(elapsed / 1000)
           if (elapsed >= 5200) {
             resolveWarmup()
           } else {
@@ -3386,26 +3708,16 @@ async function runPapT18(request, evidenceDir) {
       })
       const warmupMs = performance.now() - warmupStart
 
-      // Wait for any in-flight warmup compute to settle cleanly
       while (computeBusy) {
         await new Promise((r) => setTimeout(r, 4))
       }
 
-      // ── 60.6-second representative steady-state measurement ──
-      const world = new rt.ProceduralWorld({
-        id: 'pap-t18-updates',
-        title: 'Workload Updates',
-        nodes: [{ id: 'color', opType: 'field.affine', family: 'FIELD', label: 'Tint', params: { width: 2, height: 2, a: 1, b: 0, c: 0 } }],
-        edges: [],
-        outputNodeId: 'color',
-      })
-
+      // Phase 2: Pure 60-second steady frame sampling (`sampleSeconds: 60`, ZERO parameter updates during steady sampling)
+      // Dispatches exact `t = k / 20` at 20 Hz with coalesced queue depth <= 1
       const frames = []
-      const updates = []
       const queueDepthSamples = []
       const steadyStart = performance.now()
-      let nextUpdateAtMs = 4500
-      let updateIdx = 0
+      let steadyComputeK = 0
       let lastReceiptSnapshot = firstReceipt
 
       await new Promise((resolveSteady) => {
@@ -3414,53 +3726,32 @@ async function runPapT18(request, evidenceDir) {
           const elapsedMs = now - steadyStart
           const simTime = elapsedMs / 1000
 
-          // Fire >= 12 prepared parameter updates spaced across the 60s window
-          if (updateIdx < 12 && elapsedMs >= nextUpdateAtMs) {
-            updateIdx += 1
-            nextUpdateAtMs += 4600
-            const preparationStartedAt = performance.now()
-            const prep = world.prepareExtension({
-              targetSlot: `tint-${updateIdx}`,
-              touchedNodeIds: ['color'],
+          // Schedule accepted 20Hz compute steps with exact `t = k / 20`
+          if (!computeBusy && elapsedMs >= steadyComputeK * 49.5) {
+            computeBusy = true
+            const k = steadyComputeK++
+            void waveEngine.evaluate(k / 20).then((res) => {
+              latestGen = res.generation
+            }).finally(() => {
+              computeBusy = false
             })
-            const readyAt = performance.now()
-            const submittedAt = performance.now()
-            world.activateExtension(prep.preparedId)
-            const tHue = (updateIdx % 6) / 6
-            waveColor = [0.35 + tHue * 0.55, 0.85 - tHue * 0.2, 0.98]
-            const { pcRec, ascRec } = stepFrame(simTime)
-            const committedAt = ascRec.completedAt
-            lastReceiptSnapshot = pcRec
-            frames.push({
-              completedAt: ascRec.completedAt,
-              sourceFrameToken: ascRec.sourceFrameToken,
-              simulationTime: simTime,
-              computeGeneration: latestGen,
-            })
-            queueDepthSamples.push(waveEngine.currentQueueDepth)
-            updates.push({
-              index: updateIdx,
-              preparationStartedAt,
-              readyAt,
-              submittedAt,
-              committedAt,
-              transferDurationMs: ascRec.transfer.durationMs,
-            })
-          } else {
-            const { pcRec, ascRec } = stepFrame(simTime)
-            lastReceiptSnapshot = pcRec
-            frames.push({
-              completedAt: ascRec.completedAt,
-              sourceFrameToken: ascRec.sourceFrameToken,
-              simulationTime: simTime,
-              computeGeneration: latestGen,
-            })
-            queueDepthSamples.push(waveEngine.currentQueueDepth)
           }
 
-          if (frames.length >= 1820 && frames[frames.length - 1].completedAt - frames[0].completedAt >= 60500 && updates.length >= 10) {
+          const { pcRec, ascRec } = renderCurrentFrame(simTime, [1, 1, 1, 1])
+          lastReceiptSnapshot = pcRec
+          frames.push({
+            completedAt: ascRec.completedAt,
+            sourceFrameToken: ascRec.sourceFrameToken,
+            simulationTime: simTime,
+            computeGeneration: latestGen,
+          })
+          queueDepthSamples.push(waveEngine.currentQueueDepth)
+
+          const spanMs = frames[frames.length - 1].completedAt - frames[0].completedAt
+          const genSpan = frames[frames.length - 1].computeGeneration - frames[0].computeGeneration
+          if (frames.length >= 1820 && spanMs >= 60500 && genSpan >= 1200) {
             resolveSteady()
-          } else if (elapsedMs >= 63500) {
+          } else if (elapsedMs >= 64000) {
             resolveSteady()
           } else {
             requestAnimationFrame(tick)
@@ -3473,7 +3764,53 @@ async function runPapT18(request, evidenceDir) {
         await new Promise((r) => setTimeout(r, 4))
       }
 
+      // Capture representative white-on-black perspective ASCII screenshot right after steady phase
       const asciiPng = ascii.capturePngDataUrl()
+
+      // Phase 3: Strict `workload-v1.json` preparedUpdates — AFTER steady sampling finishes,
+      // execute 10 successive prepared instance-parameter updates without changing fixture size (25,000 quads)
+      const world = new rt.ProceduralWorld({
+        id: 'pap-t18-updates',
+        title: 'Workload Prepared Updates',
+        nodes: [{ id: 'waveParams', opType: 'field.affine', family: 'FIELD', label: 'Wave Params', params: { width: 2, height: 2, a: 1, b: 0, c: 0 } }],
+        edges: [],
+        outputNodeId: 'waveParams',
+      })
+      const updates = []
+      const postSteadyBaseTime = frames.at(-1).simulationTime
+      for (let updateIdx = 1; updateIdx <= 10; updateIdx++) {
+        const preparationStartedAt = performance.now()
+        const prep = world.prepareExtension({
+          targetSlot: `instance-param-${updateIdx}`,
+          touchedNodeIds: ['waveParams'],
+        })
+        const evalStep = await waveEngine.evaluate((steadyComputeK + updateIdx) / 20)
+        const readyAt = performance.now()
+        const submittedAt = performance.now()
+        world.activateExtension(prep.preparedId)
+        const pcRec = provider.renderScene(makeSceneInput(rev++, evalStep.values, [1, 1, 1, 1]))
+        const ascRec = ascii.renderFrame({
+          binding: {
+            sourceFrameToken: pcRec.sourceFrameToken,
+            sceneRevision: pcRec.sceneRevision,
+            viewId: pcRec.viewId,
+            cameraRevision: pcRec.cameraRevision,
+          },
+          simulationTime: postSteadyBaseTime + updateIdx * 0.05,
+          computeGeneration: evalStep.generation,
+        })
+        const committedAt = ascRec.completedAt
+        lastReceiptSnapshot = pcRec
+        updates.push({
+          index: updateIdx,
+          preparationStartedAt,
+          readyAt,
+          submittedAt,
+          committedAt,
+          transferDurationMs: ascRec.transfer.durationMs,
+        })
+      }
+
       const sceneBackend = provider.getCapabilities().backend
       const actualGlyphCells = ascii.columns * ascii.rows
 
@@ -3509,7 +3846,7 @@ async function runPapT18(request, evidenceDir) {
       waveEngine.dispose()
       stage.remove()
       return out
-    }, { workload: input.workload })
+    }, { workload: input.workload, seed: request.seed })
 
     const shot = await saveDataUrlPng(evidenceDir, 'pap-t18-ascii-workload.png', res.asciiPng)
     captures.push(shot.cap)

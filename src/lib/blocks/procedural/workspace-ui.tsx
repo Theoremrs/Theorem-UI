@@ -45,7 +45,8 @@ import type {
   ArtifactThemeId,
   ExclusionBox,
 } from './interaction-profile'
-import { ProceduralWebGLRenderer } from './webgl-renderer'
+import { ProceduralPlayCanvasRenderer } from './playcanvas-renderer'
+import type { ProceduralPresentationMode } from './playcanvas-renderer'
 import type { ProceduralRenderReceipt } from './webgl-renderer'
 import type { ExtensionEditPlan, ProceduralWorld } from './world'
 import type {
@@ -92,6 +93,10 @@ export interface ProceduralStageViewProps {
   readonly onResetView?: (world: ProceduralWorld) => void
   /** Optional quiet subject hint displayed only before selection. */
   readonly subjectHint?: string
+  /** Initial PlayCanvas / textmode presentation mode (default: 'shaded'). */
+  readonly initialPresentationMode?: ProceduralPresentationMode
+  /** Optional callback receiving each live PlayCanvas render receipt. */
+  readonly onRenderReceipt?: (receipt: ProceduralRenderReceipt) => void
 }
 
 type ActivePanelId =
@@ -366,6 +371,8 @@ export function ProceduralStageView({
   initialLayout,
   onResetView,
   subjectHint,
+  initialPresentationMode = 'shaded',
+  onRenderReceipt,
 }: ProceduralStageViewProps) {
   const scopeId = useId().replace(/[^a-zA-Z0-9_-]/g, '')
   const containerRef = useRef<HTMLDivElement | null>(null)
@@ -373,7 +380,11 @@ export function ProceduralStageView({
   const dockRef = useRef<HTMLElement | null>(null)
   const panelRef = useRef<HTMLElement | null>(null)
   const moreBtnRef = useRef<HTMLButtonElement | null>(null)
-  const rendererRef = useRef<ProceduralWebGLRenderer | null>(null)
+  const rendererRef = useRef<ProceduralPlayCanvasRenderer | null>(null)
+  const onRenderReceiptRef = useRef(onRenderReceipt)
+  onRenderReceiptRef.current = onRenderReceipt
+  const [presentationMode, setPresentationMode] = useState<ProceduralPresentationMode>(initialPresentationMode)
+  const [renderEngine, setRenderEngine] = useState<'playcanvas' | 'webgl2-fallback'>('playcanvas')
   const focusReturnRef = useRef<HTMLElement | null>(null)
   const toastTimerRef = useRef<number | null>(null)
   const lastPanelTriggerRectRef = useRef<DOMRect | null>(null)
@@ -904,8 +915,14 @@ export function ProceduralStageView({
     const container = containerRef.current
     if (!canvas || !container) return
 
-    const renderer = new ProceduralWebGLRenderer(canvas)
+    const renderer = new ProceduralPlayCanvasRenderer(canvas, {
+      presentationMode,
+      onAsciiReady: () => {
+        setVersion((v) => v + 1)
+      },
+    })
     rendererRef.current = renderer
+    setRenderEngine(renderer.getEngine())
 
     const assetsToLoad = world.listAssets().filter((a) => Boolean(a.dataUrl))
     assetsSettledRef.current = assetsToLoad.length === 0
@@ -932,6 +949,7 @@ export function ProceduralStageView({
         (id) => world.getAsset(id)?.dataUrl,
       )
       lastRenderReceiptRef.current = receipt
+      onRenderReceiptRef.current?.(receipt)
       maybeAnnounceSceneReady(receipt, true)
     }
 
@@ -991,17 +1009,19 @@ export function ProceduralStageView({
     return () => ro.disconnect()
   }, [])
 
-  // Re-render WebGL2 scene whenever evaluated composite updates
+  // Re-render PlayCanvas / textmode scene whenever evaluated composite or presentation mode updates
   useEffect(() => {
     const renderer = rendererRef.current
     if (!renderer) return
+    renderer.setPresentationMode(presentationMode)
     const receipt = renderer.render(
       evaluation.composite,
       (id) => world.getAsset(id)?.dataUrl,
     )
     lastRenderReceiptRef.current = receipt
+    onRenderReceiptRef.current?.(receipt)
     maybeAnnounceSceneReady(receipt, true)
-  }, [evaluation, world, viewport, maybeAnnounceSceneReady])
+  }, [evaluation, world, viewport, presentationMode, maybeAnnounceSceneReady])
 
   // Single shared playback loop (never advances per view; reducedMotion slows/pauses cleanly)
   useEffect(() => {
@@ -1676,6 +1696,8 @@ export function ProceduralStageView({
       ref={containerRef}
       className={scopedClass}
       data-procedural-stage="ready"
+      data-render-engine={renderEngine}
+      data-presentation-mode={presentationMode}
       data-interaction-profile="0.1"
       data-theme={appearance.theme}
       data-reduced-motion={String(appearance.reducedMotion)}
@@ -3137,6 +3159,34 @@ export function ProceduralStageView({
             />
             <span>Solid surfaces</span>
           </label>
+
+          <div style={{ height: 1, background: tokens.edge, margin: '6px 10px' }} />
+
+          <div style={{ padding: '4px 10px 6px' }}>
+            <div style={{ fontSize: 12, color: tokens.muted, marginBottom: 6 }}>
+              Presentation (PlayCanvas / textmode.js)
+            </div>
+            {(
+              [
+                ['shaded', 'Shaded 3D'],
+                ['raster-ascii', 'Raster ASCII'],
+                ['semantic-glyphs', 'Semantic Glyphs'],
+              ] as ReadonlyArray<readonly [ProceduralPresentationMode, string]>
+            ).map(([modeId, modeLabel]) => (
+              <label key={modeId} className="ap-choice" style={{ ...choiceRowStyle, minHeight: 36, padding: '4px 6px' }}>
+                <input
+                  type="radio"
+                  name={`presentation-${scopeId}`}
+                  value={modeId}
+                  data-control={`presentation-${modeId}`}
+                  checked={presentationMode === modeId}
+                  onChange={() => setPresentationMode(modeId)}
+                  style={{ accentColor: tokens.accent, width: 16, height: 16 }}
+                />
+                <span style={{ fontSize: 13 }}>{modeLabel}</span>
+              </label>
+            ))}
+          </div>
 
           <div style={{ height: 1, background: tokens.edge, margin: '6px 10px' }} />
 

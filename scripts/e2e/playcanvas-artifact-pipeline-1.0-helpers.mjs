@@ -26,7 +26,7 @@ export const DEFAULT_API_URL = process.env.PAP_API_URL ?? 'http://127.0.0.1:4319
 export const DEFAULT_API_TOKEN = process.env.PAP_API_TOKEN ?? 'pap-e2e-writer'
 export const DEFAULT_SERVER_BIN =
   process.env.PAP_SERVER_BIN ??
-  '/Volumes/SSD Samsung/theorem-slots/slot-5/debug/rustyred-thg-server'
+  '/Volumes/SSD Samsung/theorem-slots/slot-1/debug/rustyred-thg-server'
 
 export const sha256Hex = (data) => createHash('sha256').update(data).digest('hex')
 
@@ -403,6 +403,121 @@ export class NativeArtifactApiClient {
     if (!res.ok) {
       throw new Error(
         `GET /api/apps/v1/artifacts/reconstruction-projections failed (${res.status}): ${JSON.stringify(body)}`,
+      )
+    }
+    return body
+  }
+
+  async getArtifactCapabilities() {
+    const res = await fetch(`${this.baseUrl}/api/apps/v1/artifacts/capabilities`, {
+      headers: { authorization: `Bearer ${this.token}` },
+    })
+    const body = await res.json()
+    if (!res.ok) {
+      throw new Error(
+        `GET /api/apps/v1/artifacts/capabilities failed (${res.status}): ${JSON.stringify(body)}`,
+      )
+    }
+    return body
+  }
+
+  async createDocumentV2({
+    title,
+    html,
+    documentKind = 'theorem.app',
+    idempotencyKey = `doc-create-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+  }) {
+    const csrf = await this.ensureCsrf()
+    const bytes = Buffer.from(html, 'utf8')
+    const res = await fetch(`${this.baseUrl}/api/documents/v2/documents`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${this.token}`,
+        'content-type': 'application/json',
+        'x-csrf-token': csrf,
+        'idempotency-key': idempotencyKey,
+      },
+      body: JSON.stringify({
+        schema: 'theorem-document/2',
+        idempotencyKey,
+        body: {
+          title,
+          documentKind,
+          markdownProjection: html,
+          canonical: {
+            placement: 'inline',
+            bytesBase64: bytes.toString('base64'),
+            size: bytes.byteLength,
+            digest: `sha256:${sha256Hex(bytes)}`,
+          },
+        },
+      }),
+    })
+    const body = await res.json()
+    if (!res.ok) {
+      throw new Error(`POST /api/documents/v2/documents failed (${res.status}): ${JSON.stringify(body)}`)
+    }
+    return body
+  }
+
+  async reviseDocumentV2({
+    documentId,
+    title,
+    html,
+    expectedRevision,
+    documentKind = 'theorem.app',
+    idempotencyKey,
+  }) {
+    const csrf = await this.ensureCsrf()
+    const bytes = Buffer.from(html, 'utf8')
+    const res = await fetch(
+      `${this.baseUrl}/api/documents/v2/documents/${encodeURIComponent(documentId)}`,
+      {
+        method: 'PUT',
+        headers: {
+          authorization: `Bearer ${this.token}`,
+          'content-type': 'application/json',
+          'x-csrf-token': csrf,
+          'idempotency-key': idempotencyKey,
+          'if-match': String(expectedRevision.position),
+        },
+        body: JSON.stringify({
+          schema: 'theorem-document/2',
+          documentId,
+          idempotencyKey,
+          expectedRevision,
+          body: {
+            title,
+            documentKind,
+            markdownProjection: html,
+            canonical: {
+              placement: 'inline',
+              bytesBase64: bytes.toString('base64'),
+              size: bytes.byteLength,
+              digest: `sha256:${sha256Hex(bytes)}`,
+            },
+          },
+        }),
+      },
+    )
+    const body = await res.json()
+    if (!res.ok) {
+      throw new Error(
+        `PUT /api/documents/v2/documents/${documentId} failed (${res.status}): ${JSON.stringify(body)}`,
+      )
+    }
+    return body
+  }
+
+  async readDocumentV2(documentId) {
+    const res = await fetch(
+      `${this.baseUrl}/api/documents/v2/documents/${encodeURIComponent(documentId)}?schema=${encodeURIComponent('theorem-document/2')}`,
+      { headers: { authorization: `Bearer ${this.token}` } },
+    )
+    const body = await res.json()
+    if (!res.ok) {
+      throw new Error(
+        `GET /api/documents/v2/documents/${documentId} failed (${res.status}): ${JSON.stringify(body)}`,
       )
     }
     return body

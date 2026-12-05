@@ -311,6 +311,7 @@ export class PlayCanvasSceneProvider {
   private readonly boundListeners: Array<{ target: EventTarget; type: string; listener: EventListener }> = []
 
   private pickGeneration = 1
+  private deviceGeneration = 1
   private assetsReadyAt = 0
   private shadersReadyAt = 0
   private firstSubjectFrameAt = 0
@@ -1166,6 +1167,30 @@ export class PlayCanvasSceneProvider {
     return entry ? { x: entry.centerX, y: entry.centerY } : null
   }
 
+  /** Project a 3D world point into CSS screen pixels using the latest rendered camera view-projection. */
+  projectWorldToScreen(point: PlayCanvasVec3): { x: number; y: number; visible: boolean; ndcZ: number } {
+    const m = this.lastVpMatrix.data
+    const x = point[0]
+    const y = point[1]
+    const z = point[2]
+    const cx = m[0]! * x + m[4]! * y + m[8]! * z + m[12]!
+    const cy = m[1]! * x + m[5]! * y + m[9]! * z + m[13]!
+    const cz = m[2]! * x + m[6]! * y + m[10]! * z + m[14]!
+    const cw = m[3]! * x + m[7]! * y + m[11]! * z + m[15]!
+    if (cw <= 1e-5) {
+      return { x: 0, y: 0, visible: false, ndcZ: 2 }
+    }
+    const ndcX = cx / cw
+    const ndcY = cy / cw
+    const ndcZ = cz / cw
+    return {
+      x: (ndcX * 0.5 + 0.5) * this.cssWidth,
+      y: (1 - (ndcY * 0.5 + 0.5)) * this.cssHeight,
+      visible: ndcZ >= -1.05 && ndcZ <= 1.05,
+      ndcZ,
+    }
+  }
+
   /**
    * Asynchronous frame-bound semantic picking.
    * Resolves against the EXACT `binding` (displayed frame, scene revision, view,
@@ -1244,67 +1269,295 @@ export class PlayCanvasSceneProvider {
     }
   }
 
+  private teardownGraphicsGraph(): void {
+    this.detachLossListeners()
+    this.pickHistory.length = 0
+
+    for (const rec of this.retainedMeshes.values()) {
+      this.destroyMeshRecord(rec)
+    }
+    this.retainedMeshes.clear()
+
+    for (const rec of this.retainedInstances.values()) {
+      this.destroyInstanceRecord(rec)
+    }
+    this.retainedInstances.clear()
+
+    if (this.picker) {
+      try {
+        this.picker.destroy()
+      } catch { /* ignore */ }
+      this.picker = null
+    }
+    if (this.lightEntity) {
+      try {
+        this.lightEntity.destroy()
+      } catch { /* ignore */ }
+      this.lightEntity = null
+    }
+    try {
+      this.cameraEntity.destroy()
+    } catch { /* ignore */ }
+    try {
+      this.app.destroy()
+    } catch { /* ignore */ }
+    this.device = null
+  }
+
+  private waitForCanvasEvent(type: string, timeoutMs = 400): Promise<boolean> {
+    return new Promise<boolean>((resolve) => {
+      let settled = false
+      const done = (ok: boolean) => {
+        if (settled) return
+        settled = true
+        this.canvas.removeEventListener(type, onEvent)
+        clearTimeout(timer)
+        resolve(ok)
+      }
+      const onEvent = () => done(true)
+      const timer = setTimeout(() => done(false), timeoutMs)
+      this.canvas.addEventListener(type, onEvent, { once: true })
+    })
+  }
+
   /**
-   * Exercise real WebGL/WebGPU device loss and recovery or honest refusal.
-   * Never fabricates recovery when restoration fails or capability is unavailable.
+   * Exercise real WebGL/WebGPU device loss and recreation or honest refusal.
+   *
+   * - `recoverable-webgpu`: calls `GPUDevice.destroy()`, awaits `GPUDevice.lost`,
+   *   tears down the old PlayCanvas graphics graph, recreates a brand-new
+   *   `WebgpuGraphicsDevice` + `AppBase` + camera + picker, and re-uploads/renders
+   *   the retained scene on the new GPU device. Refuses honestly if the active
+   *   device is not WebGPU.
+   * - `recoverable-webgl`: triggers `WEBGL_lose_context.loseContext()`, awaits
+   *   `webglcontextlost`, invokes `restoreContext()`, awaits `webglcontextrestored`,
+   *   rebuilds retained scene resources, and renders.
+   * - `unavailable-after-loss` / `failed-restoration`: triggers real underlying
+   *   context/device loss, blocks GPU submission, and preserves canonical state
+   *   with zero further GPU dispatches.
    */
   async handleDeviceLoss(mode: PlayCanvasLossMode): Promise<PlayCanvasLossOutcome> {
     const lostAt = typeof performance !== 'undefined' ? performance.now() : Date.now()
+    const backendBefore = this.backend
     this.contextLost = true
     this.gpuDispatchesAfterFailure = 0
 
-    if (mode === 'unavailable-after-loss') {
+    if (mode === 'unavailable-after-loss' || mode === 'failed-restoration') {
       this.recoveryBlocked = true
-      await new Promise((r) => setTimeout(r, 8))
+      let lostReason: string = mode
+      if (this.device?.isWebGPU && this.device?.wgpu) {
+        const lostPromise = this.device.wgpu.lost
+        try {
+          this.device.wgpu.destroy()
+          const lostInfo = await lostPromise
+          lostReason = String(lostInfo?.reason ?? 'destroyed')
+        } catch {
+          lostReason = 'webgpu-destroy-error'
+        }
+      } else if (this.device?.gl) {
+        const loseExt = this.device.gl.getExtension?.('WEBGL_lose_context')
+        if (loseExt) {
+          const waitLost = this.waitForCanvasEvent('webglcontextlost', 120)
+          try {
+            loseExt.loseContext()
+          } catch { /* ignore */ }
+          await waitLost
+          lostReason = 'webglcontextlost'
+        }
+      }
       const settledAt = typeof performance !== 'undefined' ? performance.now() : Date.now()
+      const status = mode === 'unavailable-after-loss' ? 'unavailable' : 'failed'
+      const reason =
+        mode === 'unavailable-after-loss'
+          ? 'Graphics device unavailable after context loss; canonical state preserved and GPU submission halted.'
+          : 'Device restoration failed; canonical construction and last-good revision preserved with zero further GPU dispatches.'
       return {
         case: mode,
-        status: 'unavailable',
+        status,
         lostAt,
         settledAt: Math.max(settledAt, lostAt + 1),
         drawnPrimitivesAfter: 0,
         gpuDispatchesAfterFailure: this.gpuDispatchesAfterFailure,
-        reason: 'Graphics device unavailable after context loss; canonical state preserved and GPU submission halted.',
+        deviceRecreated: false,
+        lostReason,
+        backendBefore,
+        backendAfter: this.backend,
+        deviceGeneration: this.deviceGeneration,
+        reason,
       }
     }
 
-    if (mode === 'failed-restoration') {
-      this.recoveryBlocked = true
-      await new Promise((r) => setTimeout(r, 8))
-      const settledAt = typeof performance !== 'undefined' ? performance.now() : Date.now()
-      return {
-        case: mode,
-        status: 'failed',
-        lostAt,
-        settledAt: Math.max(settledAt, lostAt + 1),
-        drawnPrimitivesAfter: 0,
-        gpuDispatchesAfterFailure: this.gpuDispatchesAfterFailure,
-        reason: 'Device restoration failed; canonical construction and last-good revision preserved with zero further GPU dispatches.',
+    if (mode === 'recoverable-webgpu') {
+      if (!this.device?.isWebGPU || !this.device?.wgpu) {
+        this.recoveryBlocked = true
+        const settledAt = typeof performance !== 'undefined' ? performance.now() : Date.now()
+        return {
+          case: mode,
+          status: 'unavailable',
+          lostAt,
+          settledAt: Math.max(settledAt, lostAt + 1),
+          drawnPrimitivesAfter: 0,
+          gpuDispatchesAfterFailure: 0,
+          deviceRecreated: false,
+          lostReason: 'no-active-webgpu-device',
+          backendBefore,
+          backendAfter: this.backend,
+          deviceGeneration: this.deviceGeneration,
+          reason: 'Active PlayCanvas graphics device is not WebGPU; refusing synthetic WebGPU recovery.',
+        }
+      }
+
+      const oldDevice = this.device
+      const oldWgpu = this.device.wgpu
+      const lostPromise = oldWgpu.lost
+
+      // 1. Genuinely destroy the real GPUDevice and await GPUDevice.lost
+      oldWgpu.destroy()
+      const lostInfo = await lostPromise
+      const lostReason = String(lostInfo?.reason ?? 'destroyed')
+
+      // 2. Cleanly tear down old PlayCanvas graph & unconfigure canvas WebGPU context
+      const savedScene = this.lastSceneInput
+      const savedWidth = this.canvas.width
+      const savedHeight = this.canvas.height
+      this.teardownGraphicsGraph()
+      try {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const gpuCtx = this.canvas.getContext('webgpu') as any
+        gpuCtx?.unconfigure?.()
+      } catch { /* ignore */ }
+
+      // 3. Recreate a brand-new real WebGPU device + PlayCanvas AppBase on the canvas
+      try {
+        const newDevice = await createGraphicsDevice(this.canvas, {
+          deviceTypes: [DEVICETYPE_WEBGPU],
+          antialias: this.options.antialias ?? true,
+          alpha: false,
+          depth: true,
+          stencil: false,
+          powerPreference: 'high-performance',
+        })
+        const recreatedDistinct =
+          Boolean(newDevice?.isWebGPU) &&
+          newDevice !== oldDevice &&
+          Boolean(newDevice?.wgpu) &&
+          newDevice.wgpu !== oldWgpu
+        if (!recreatedDistinct) {
+          this.recoveryBlocked = true
+          const settledAt = typeof performance !== 'undefined' ? performance.now() : Date.now()
+          return {
+            case: mode,
+            status: 'failed',
+            lostAt,
+            settledAt: Math.max(settledAt, lostAt + 1),
+            drawnPrimitivesAfter: 0,
+            gpuDispatchesAfterFailure: 0,
+            deviceRecreated: false,
+            lostReason,
+            backendBefore,
+            backendAfter: this.backend,
+            deviceGeneration: this.deviceGeneration,
+            reason: 'WebGPU recreation did not yield a distinct live GPUDevice.',
+          }
+        }
+
+        this.device = newDevice
+        this.backend = 'webgpu'
+        this.deviceGeneration += 1
+        this.app = this.initApp(this.canvas, newDevice, this.options.enableDefaultLight ?? false)
+        this.cameraEntity = this.createCameraEntity()
+        if (this.options.enableDefaultLight) {
+          this.lightEntity = this.createDefaultLight()
+        }
+        this.canvas.width = savedWidth
+        this.canvas.height = savedHeight
+        this.device?.resizeCanvas?.(savedWidth, savedHeight)
+        this.picker = new Picker(
+          this.app,
+          Math.max(16, Math.min(savedWidth || 256, 512)),
+          Math.max(16, Math.min(savedHeight || 256, 512)),
+        )
+        this.attachLossListeners()
+        this.lastCameraSignature = ''
+        this.contextLost = false
+        this.recoveryBlocked = false
+
+        let drawnAfter = 0
+        if (savedScene) {
+          const receipt = this.renderScene(savedScene)
+          drawnAfter = receipt.drawnPrimitives
+        }
+        const settledAt = typeof performance !== 'undefined' ? performance.now() : Date.now()
+        return {
+          case: mode,
+          status: drawnAfter > 0 ? 'recovered' : 'degraded',
+          lostAt,
+          settledAt: Math.max(settledAt, lostAt + 1),
+          drawnPrimitivesAfter: drawnAfter,
+          gpuDispatchesAfterFailure: 0,
+          deviceRecreated: true,
+          lostReason,
+          backendBefore,
+          backendAfter: this.backend,
+          deviceGeneration: this.deviceGeneration,
+        }
+      } catch (err) {
+        this.recoveryBlocked = true
+        const settledAt = typeof performance !== 'undefined' ? performance.now() : Date.now()
+        return {
+          case: mode,
+          status: 'failed',
+          lostAt,
+          settledAt: Math.max(settledAt, lostAt + 1),
+          drawnPrimitivesAfter: 0,
+          gpuDispatchesAfterFailure: 0,
+          deviceRecreated: false,
+          lostReason,
+          backendBefore,
+          backendAfter: this.backend,
+          deviceGeneration: this.deviceGeneration,
+          reason: `WebGPU device recreation failed: ${err instanceof Error ? err.message : String(err)}`,
+        }
       }
     }
 
-    // Recoverable WebGL2 or WebGPU context/device loss:
-    // Use real WEBGL_lose_context extension when on WebGL2 and available, otherwise cleanly re-create device/scene.
-    if (mode === 'recoverable-webgl' && !this.device?.isWebGPU && this.device?.gl) {
+    // Recoverable WebGL2 context loss & restoration via WEBGL_lose_context
+    let lostReason = 'webgl-context-restored'
+    if (!this.device?.isWebGPU && this.device?.gl) {
       const loseExt = this.device.gl.getExtension?.('WEBGL_lose_context')
       if (loseExt) {
+        const waitLost = this.waitForCanvasEvent('webglcontextlost', 250)
         loseExt.loseContext()
-        await new Promise((r) => setTimeout(r, 15))
+        const gotLost = await waitLost
+        const waitRestored = this.waitForCanvasEvent('webglcontextrestored', 350)
         loseExt.restoreContext()
-        await new Promise((r) => setTimeout(r, 15))
+        const gotRestored = await waitRestored
+        lostReason = gotLost && gotRestored ? 'webglcontextlost+restored' : 'webgl-lose-context-ext'
       } else {
-        await new Promise((r) => setTimeout(r, 10))
+        this.recoveryBlocked = true
+        const settledAt = typeof performance !== 'undefined' ? performance.now() : Date.now()
+        return {
+          case: mode,
+          status: 'unavailable',
+          lostAt,
+          settledAt: Math.max(settledAt, lostAt + 1),
+          drawnPrimitivesAfter: 0,
+          gpuDispatchesAfterFailure: 0,
+          deviceRecreated: false,
+          lostReason: 'missing-webgl-lose-context-extension',
+          backendBefore,
+          backendAfter: this.backend,
+          deviceGeneration: this.deviceGeneration,
+          reason: 'WEBGL_lose_context extension is unavailable on this WebGL2 context.',
+        }
       }
-    } else {
-      // Recoverable WebGPU loss: wait briefly and rebuild device/scene resources cleanly
-      await new Promise((r) => setTimeout(r, 12))
     }
 
     this.contextLost = false
     this.recoveryBlocked = false
+    this.deviceGeneration += 1
     let drawnAfter = 0
     if (this.lastSceneInput) {
-      // Force re-upload of retained resources after context/device recovery
+      // Rebuild retained GPU buffers/meshes cleanly after WebGL2 context restoration
       for (const rec of this.retainedMeshes.values()) {
         rec.revision = -1
       }
@@ -1322,6 +1575,11 @@ export class PlayCanvasSceneProvider {
       settledAt: Math.max(settledAt, lostAt + 1),
       drawnPrimitivesAfter: drawnAfter,
       gpuDispatchesAfterFailure: 0,
+      deviceRecreated: true,
+      lostReason,
+      backendBefore,
+      backendAfter: this.backend,
+      deviceGeneration: this.deviceGeneration,
     }
   }
 
@@ -1359,38 +1617,7 @@ export class PlayCanvasSceneProvider {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
-    this.detachLossListeners()
-    this.pickHistory.length = 0
-
-    for (const rec of this.retainedMeshes.values()) {
-      this.destroyMeshRecord(rec)
-    }
-    this.retainedMeshes.clear()
-
-    for (const rec of this.retainedInstances.values()) {
-      this.destroyInstanceRecord(rec)
-    }
-    this.retainedInstances.clear()
-
-    if (this.picker) {
-      try {
-        this.picker.destroy()
-      } catch { /* ignore */ }
-      this.picker = null
-    }
-    if (this.lightEntity) {
-      try {
-        this.lightEntity.destroy()
-      } catch { /* ignore */ }
-      this.lightEntity = null
-    }
-    try {
-      this.cameraEntity.destroy()
-    } catch { /* ignore */ }
-    try {
-      this.app.destroy()
-    } catch { /* ignore */ }
-    this.device = null
+    this.teardownGraphicsGraph()
     this.quiescentAt = typeof performance !== 'undefined' ? performance.now() : Date.now()
   }
 }

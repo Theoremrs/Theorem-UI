@@ -155,6 +155,11 @@ export interface PlayCanvasLossOutcome {
   readonly settledAt: number
   readonly drawnPrimitivesAfter: number
   readonly gpuDispatchesAfterFailure: number
+  readonly deviceRecreated?: boolean
+  readonly lostReason?: string
+  readonly backendBefore?: PlayCanvasBackendKind
+  readonly backendAfter?: PlayCanvasBackendKind
+  readonly deviceGeneration?: number
   readonly reason?: string
 }
 

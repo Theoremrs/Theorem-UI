@@ -10,7 +10,13 @@ import {
 } from '@assistant-ui/react'
 import type { AssistantState } from '@assistant-ui/react'
 import { useRef } from 'react'
-import type { ComponentType, FC } from 'react'
+import type {
+  ComponentType,
+  FC,
+  KeyboardEvent as ReactKeyboardEvent,
+  PointerEvent as ReactPointerEvent,
+} from 'react'
+import { useArtifactComposerSlot } from '@/components/artifacts/artifact-composer-slot'
 import {
   ComposerAddAttachment,
   ComposerAttachments,
@@ -102,6 +108,8 @@ export const Composer: FC<{
   const shellRef = useRef<HTMLDivElement>(null)
   const surface = useComposerSurface()
   const preferredLayout = useAppearance((state) => state.appearance.layout)
+  const artifactContextBar = useArtifactComposerSlot((s) => s.contextBar)
+  const hasArtifactTools = useArtifactComposerSlot((s) => s.tools !== null)
   const {
     tools: Tools = ComposerTools,
     settings: Settings = ComposerSettings,
@@ -165,6 +173,7 @@ export const Composer: FC<{
         <ComposerToolTrigger />
         {/* A quote carried in from a reply sits above the draft until sent. */}
         <ComposerQuotePreview />
+        {artifactContextBar}
         <ComposerMentionTrigger />
         {/* The composer lifts off the sheet as the sheet lifts off the rail.
             Glass casts its own shadow, and the glow would show through it. */}
@@ -232,11 +241,17 @@ export const Composer: FC<{
             className="appearance-composer-toolbar aui-composer-action-wrapper"
             data-appearance-part="composer-actions"
             data-appearance-spacing-role="related-controls"
+            data-artifact-tools={hasArtifactTools ? 'true' : undefined}
           >
             <div className="appearance-composer-tools appearance-reading-plane">
               <Tools />
             </div>
-            <div className="appearance-composer-settings appearance-reading-plane">
+            <div
+              className={cn(
+                'appearance-composer-settings appearance-reading-plane',
+                hasArtifactTools && 'flex-auto!',
+              )}
+            >
               <Settings />
             </div>
             <div className="appearance-composer-actions appearance-reading-plane">
@@ -277,12 +292,206 @@ export const ComposerContext: FC<{ review: ComposerReview | undefined }> = ({
   </>
 )
 
-export const ComposerTools: FC = () => (
-  <>
-    <ComposerAddAttachment />
-    <ComposerPlus />
-  </>
-)
+const COMPOSER_DRAG_MARGIN = 12
+const COMPOSER_DRAG_THRESHOLD = 4
+
+function clampComposerOffset(
+  el: HTMLElement,
+  nextX: number,
+  nextY: number,
+  currentX: number,
+  currentY: number,
+) {
+  const rect = el.getBoundingClientRect()
+  const baseLeft = rect.left - currentX
+  const baseTop = rect.top - currentY
+  const minLeft = COMPOSER_DRAG_MARGIN
+  const maxLeft = Math.max(minLeft, window.innerWidth - rect.width - COMPOSER_DRAG_MARGIN)
+  const minTop = COMPOSER_DRAG_MARGIN
+  const maxTop = Math.max(minTop, window.innerHeight - rect.height - COMPOSER_DRAG_MARGIN)
+  const clampedLeft = Math.max(minLeft, Math.min(baseLeft + nextX, maxLeft))
+  const clampedTop = Math.max(minTop, Math.min(baseTop + nextY, maxTop))
+  return {
+    x: Math.round(clampedLeft - baseLeft),
+    y: Math.round(clampedTop - baseTop),
+  }
+}
+
+const ComposerDragHandle: FC = () => {
+  const draggable = useArtifactComposerSlot((s) => s.draggable)
+  const dragOffset = useArtifactComposerSlot((s) => s.dragOffset)
+  const dragging = useArtifactComposerSlot((s) => s.dragging)
+  const setDragOffset = useArtifactComposerSlot((s) => s.setDragOffset)
+  const setDragging = useArtifactComposerSlot((s) => s.setDragging)
+  const announce = useArtifactComposerSlot((s) => s.announce)
+
+  const originRef = useRef<{
+    startX: number
+    startY: number
+    baseOffsetX: number
+    baseOffsetY: number
+    moved: boolean
+  } | null>(null)
+
+  if (!draggable) return null
+
+  const getTrack = (node: HTMLElement) =>
+    node.closest<HTMLElement>('[data-composer-float-track]') ??
+    node.closest<HTMLElement>('[data-appearance-part="composer"]')
+
+  const onPointerDown = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    if (e.button !== 0) return
+    const state = useArtifactComposerSlot.getState()
+    const currentX = state.dragOffset ? state.dragOffset.x : 0
+    const currentY = state.dragOffset
+      ? state.dragOffset.y
+      : state.bottomInsetPx > 0
+        ? -state.bottomInsetPx
+        : 0
+    originRef.current = {
+      startX: e.clientX,
+      startY: e.clientY,
+      baseOffsetX: currentX,
+      baseOffsetY: currentY,
+      moved: false,
+    }
+    e.currentTarget.setPointerCapture(e.pointerId)
+  }
+
+  const onPointerMove = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    const origin = originRef.current
+    if (!origin || !e.currentTarget.hasPointerCapture(e.pointerId)) return
+    const dx = e.clientX - origin.startX
+    const dy = e.clientY - origin.startY
+    if (!origin.moved && Math.hypot(dx, dy) < COMPOSER_DRAG_THRESHOLD) return
+    origin.moved = true
+    setDragging(true)
+    const track = getTrack(e.currentTarget)
+    if (!track) return
+    const state = useArtifactComposerSlot.getState()
+    const curX = state.dragOffset ? state.dragOffset.x : 0
+    const curY = state.dragOffset
+      ? state.dragOffset.y
+      : state.bottomInsetPx > 0
+        ? -state.bottomInsetPx
+        : 0
+    setDragOffset(
+      clampComposerOffset(
+        track,
+        origin.baseOffsetX + dx,
+        origin.baseOffsetY + dy,
+        curX,
+        curY,
+      ),
+    )
+  }
+
+  const onLostPointerCapture = () => {
+    if (originRef.current?.moved) {
+      announce('Composer moved.')
+    }
+    originRef.current = null
+    setDragging(false)
+  }
+
+  const onKeyDown = (e: ReactKeyboardEvent<HTMLButtonElement>) => {
+    if (e.key === 'Home') {
+      e.preventDefault()
+      setDragOffset(null)
+      announce('Composer returned to default position.')
+      return
+    }
+    const step = e.shiftKey ? 48 : 20
+    const map: Record<string, readonly [number, number, string]> = {
+      ArrowLeft: [-step, 0, 'moved left'],
+      ArrowRight: [step, 0, 'moved right'],
+      ArrowUp: [0, -step, 'moved up'],
+      ArrowDown: [0, step, 'moved down'],
+    }
+    const delta = map[e.key]
+    if (!delta) return
+    e.preventDefault()
+    const track = getTrack(e.currentTarget)
+    if (!track) return
+    const state = useArtifactComposerSlot.getState()
+    const curX = state.dragOffset ? state.dragOffset.x : 0
+    const curY = state.dragOffset
+      ? state.dragOffset.y
+      : state.bottomInsetPx > 0
+        ? -state.bottomInsetPx
+        : 0
+    setDragOffset(
+      clampComposerOffset(track, curX + delta[0], curY + delta[1], curX, curY),
+    )
+    announce(`Composer ${delta[2]}.`)
+  }
+
+  return (
+    <>
+      <button
+        type="button"
+        data-composer-drag-handle=""
+        data-dragging={String(dragging)}
+        aria-label="Move composer. Drag or use arrow keys to reposition, Home to reset."
+        title="Drag or use arrow keys to move"
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onLostPointerCapture={onLostPointerCapture}
+        onKeyDown={onKeyDown}
+        style={{
+          touchAction: 'none',
+          WebkitUserSelect: 'none',
+          userSelect: 'none',
+        }}
+        className={cn(
+          'flex h-8 w-7 shrink-0 items-center justify-center rounded-lg text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus',
+          dragging ? 'cursor-grabbing' : 'cursor-grab',
+        )}
+      >
+        <svg
+          width="11"
+          height="11"
+          viewBox="0 0 12 12"
+          fill="currentColor"
+          aria-hidden="true"
+        >
+          <circle cx="3.5" cy="2.5" r="1" />
+          <circle cx="8.5" cy="2.5" r="1" />
+          <circle cx="3.5" cy="6" r="1" />
+          <circle cx="8.5" cy="6" r="1" />
+          <circle cx="3.5" cy="9.5" r="1" />
+          <circle cx="8.5" cy="9.5" r="1" />
+        </svg>
+      </button>
+      {dragOffset !== null && (
+        <button
+          type="button"
+          data-composer-reset-position=""
+          onClick={() => {
+            setDragOffset(null)
+            announce('Composer returned to default position.')
+          }}
+          className="h-7 shrink-0 rounded-md px-1.5 text-[11px] font-medium text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
+          title="Return composer to default position"
+        >
+          Reset
+        </button>
+      )}
+    </>
+  )
+}
+
+export const ComposerTools: FC = () => {
+  const artifactTools = useArtifactComposerSlot((s) => s.tools)
+  return (
+    <>
+      <ComposerDragHandle />
+      <ComposerAddAttachment />
+      <ComposerPlus />
+      {artifactTools}
+    </>
+  )
+}
 
 export const ComposerSettings: FC = () => (
   <>

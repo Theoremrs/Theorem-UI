@@ -17,6 +17,7 @@
 // appearance variables — so the composer keeps the size and inset it has in the
 // thread, and the glass's backdrop-filter sees the scene behind it.
 import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react'
+import { useArtifactComposerSlot } from '@/components/artifacts/artifact-composer-slot'
 import { keepClear } from '@/lib/blocks/ui/obstacles'
 
 /** The fixed layer's two elements: the box's parent and the composer's box. */
@@ -231,6 +232,11 @@ export function useComposerFloat(): ComposerFloat | null {
  */
 export function ComposerFloatHost() {
   const track = useRef<HTMLElement | null>(null)
+  const draggable = useArtifactComposerSlot((s) => s.draggable)
+  const dragOffset = useArtifactComposerSlot((s) => s.dragOffset)
+  const dragging = useArtifactComposerSlot((s) => s.dragging)
+  const bottomInsetPx = useArtifactComposerSlot((s) => s.bottomInsetPx)
+  const announcement = useArtifactComposerSlot((s) => s.announcement)
   const attach = useCallback((element: HTMLDivElement | null) => {
     const box = element?.querySelector<HTMLElement>(
       '[data-composer-float-track]',
@@ -260,16 +266,36 @@ export function ComposerFloatHost() {
       sizes?.disconnect()
       cleanup()
     }
-  }, [])
+  }, [dragOffset, bottomInsetPx])
+
+  const tx = dragOffset ? dragOffset.x : 0
+  const ty = dragOffset ? dragOffset.y : bottomInsetPx > 0 ? -bottomInsetPx : 0
+  const hasTransform = dragOffset !== null || bottomInsetPx > 0
+
   return (
     <div
       ref={attach}
       data-composer-float=""
+      data-composer-moved={dragOffset ? 'true' : undefined}
       className="appearance-conversation-track pointer-events-none fixed z-[31] flex flex-col"
     >
+      {draggable && (
+        <div className="sr-only" aria-live="polite" aria-atomic="true">
+          {announcement}
+        </div>
+      )}
       <div
         data-composer-float-track=""
-        className="appearance-composer-track pointer-events-auto"
+        style={
+          hasTransform
+            ? { transform: `translate3d(${tx}px, ${ty}px, 0)` }
+            : undefined
+        }
+        className={`appearance-composer-track pointer-events-auto${
+          draggable && !dragging
+            ? ' transition-transform duration-300 ease-out motion-reduce:transition-none'
+            : ''
+        }`}
       />
     </div>
   )

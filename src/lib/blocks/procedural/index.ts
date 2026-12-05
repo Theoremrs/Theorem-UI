@@ -34,6 +34,14 @@ export {
   createOperatorContext,
 } from './operators'
 export {
+  ProceduralPlayCanvasRenderer,
+} from './playcanvas-renderer'
+export type {
+  ProceduralPlayCanvasRendererOptions,
+  ProceduralPlayCanvasTelemetry,
+  ProceduralPresentationMode,
+} from './playcanvas-renderer'
+export {
   ProceduralWebGLRenderer,
   buildViewProjection,
   projectPoint,

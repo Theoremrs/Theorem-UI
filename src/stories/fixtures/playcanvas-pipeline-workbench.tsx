@@ -16,13 +16,16 @@
  *
  * Product UX follows Artifact Interaction Profile 0.1 and Modern Web Guidance:
  *  - Full-bleed subject-first stage behind the floating glass composer.
- *  - Appearance closed by default (`activePanel === null`).
- *  - Contextual selected-entity controls positioned cleanly above the measured
- *    composer rect at both desktop (1440x900) and phone (390x844), with native
- *    keyboard operation (`ArrowUp`/`ArrowDown`), accessible roles/names, >=44px
- *    touch targets on compact screens, and high-contrast `:focus-visible` rings.
+ *  - Quiet, uncluttered bottom contextual bar (presentation mode, selected-entity
+ *    parameter stepper, playback, collapsible Execution Terminal drawer toggle),
+ *    with subtle top-left domain switcher and contextual Semantic Element Inspector.
+ *  - Appearance and Live Execution Terminal closed by default (`activePanel === null`).
+ *  - Dynamic composer clearance at both desktop (1440x900) and phone (390x844),
+ *    native keyboard operation (`ArrowUp`/`ArrowDown`), accessible roles/names,
+ *    generous touch targets on compact screens, and high-contrast `:focus-visible`.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from 'react'
 import { PlayCanvasSceneProvider, PLAYCANVAS_PIN } from '@theorem/playcanvas'
 import type {
   PlayCanvasMeshBranchInput,
@@ -52,6 +55,7 @@ import {
 } from '@theorem/luma'
 import {
   LocalMaximaTracker,
+  ProceduralPlayCanvasRenderer,
   ProceduralWorld,
   applyOrderedBayerDither4x4,
   buildDecorativeDelaunayOverlay,
@@ -65,25 +69,52 @@ import {
   traceStreamlineCase,
 } from '@theorem/procedural'
 import type { SemanticGraphData } from '@theorem/procedural'
+import { createPatch } from 'diff'
+import { useArtifactComposerSlot } from '@/components/artifacts/artifact-composer-slot'
+import { liftedFrame } from '@/components/assistant-ui/elements/surfaces'
+import { TerminalScreen } from '@/components/terminal/terminal-screen'
+import { diffLines, highlightLines } from '@/components/terminal/terminal-code'
+import type { DiffLine } from '@/components/terminal/terminal-code'
+import { StandbySwapController } from '@/components/blocks/standby-swap-controller'
 import { APP_LIBRARIES, appLibrary } from '@/lib/blocks/app-libraries'
 import { librarySources } from '@/lib/blocks/app-library-sources'
 import { AppDependencies, appDependencies } from '@/lib/blocks/app-dependencies'
+import { APP_OPERATIONS } from '@/lib/blocks/app-operations'
+import { BridgeDenied, createAuthoritativeHost } from '@/lib/blocks/bridge'
 import { browserEsbuild, bundleAppSources } from '@/lib/blocks/export'
 import { hostedAppDocument } from '@/lib/blocks/hosted-app'
 import { artifactStore } from '@/lib/theorem/artifact-store'
 
 export type ShowcaseDomain = 'organism' | 'network'
 export type ShowcaseViewMode = 'shaded' | 'raster-ascii' | 'semantic-glyphs'
+export type TerminalPresentationTab = 'source' | 'execution' | 'output'
 
 interface EntityParamSpec {
   readonly id: string
   readonly label: string
+  readonly role: string
   readonly paramLabel: string
+  readonly reading: string
+  readonly provenance: string
   readonly unit: string
   readonly value: number
   readonly min: number
   readonly max: number
   readonly step: number
+}
+
+interface PickedGlyphDetails {
+  readonly id: string
+  readonly col: number
+  readonly row: number
+  readonly glyph: string
+  readonly frameToken: string
+}
+
+interface ArtifactCodePatch {
+  readonly id: number
+  readonly filePath: string
+  readonly diff: ReadonlyArray<DiffLine>
 }
 
 const DEFAULT_NETWORK_GRAPH: SemanticGraphData = {
@@ -186,6 +217,50 @@ function projectWorldPointNorm(
   }
 }
 
+function buildArtifactSourceCode(params: {
+  domain: ShowcaseDomain
+  viewMode: ShowcaseViewMode
+  pulseAmp: number
+  tentacleSpread: number
+  flowSlope: number
+  showDelaunay: boolean
+  playing: boolean
+  selectedId: string | null
+}): { filePath: string; source: string } {
+  const { domain, viewMode, pulseAmp, tentacleSpread, flowSlope, showDelaunay, playing, selectedId } =
+    params
+  if (domain === 'network') {
+    return {
+      filePath: 'artifact/hydrodynamic-flow.tsx',
+      source: [
+        `export const flowArtifact = {`,
+        `  presentation: '${viewMode}',`,
+        `  playing: ${String(playing)},`,
+        `  selectedEntity: '${selectedId ?? 'saddle_core'}',`,
+        `  field: { slope: ${flowSlope.toFixed(2)}, isoline: 0.42 },`,
+        `  decorativeDelaunay: ${String(showDelaunay)},`,
+        `  semanticGraph: { nodes: 6, edges: 7, unit: 'm/s' },`,
+        `}`,
+      ].join('\n'),
+    }
+  }
+  return {
+    filePath: 'artifact/medusoid.tsx',
+    source: [
+      `export const medusoidArtifact = {`,
+      `  presentation: '${viewMode}',`,
+      `  playing: ${String(playing)},`,
+      `  selectedEntity: '${selectedId ?? 'organism:bell'}',`,
+      `  organism: {`,
+      `    pulseAmp: ${pulseAmp.toFixed(2)},`,
+      `    tentacleSpread: ${tentacleSpread.toFixed(2)},`,
+      `    planktonInstances: ${PLANKTON_COUNT},`,
+      `  },`,
+      `}`,
+    ].join('\n'),
+  }
+}
+
 /** Builds Domain 1: Bioluminescent Medusoid living procedural organism. */
 function buildOrganismScene(
   t: number,
@@ -245,16 +320,33 @@ function buildOrganismScene(
         ? 0.88 - 0.12 * rimBand
         : 0.84 - 0.08 * rimBand
       bellCol.push(cr, cg, cb, 1)
-      if (r % 2 === 0 && s % 2 === 0 && s < segs) {
-        const gChar = r <= 2 ? '@' : r <= 6 ? '#' : r <= 10 ? '+' : '='
+
+      // Structural continuity in Semantic Glyphs mode:
+      // - Every latitude along 8 meridional ribs (s % 4 === 0)
+      // - Continuous scalloped bell margin ring (r === rings, every s)
+      // - Continuous upper & mid contour rings (r === 4, 9, every 2nd s)
+      const isMeridian = s < segs && s % 4 === 0
+      const isMargin = r === rings && s < segs
+      const isContour = (r === 2 || r === 5 || r === 9 || r === 12) && s < segs && s % 2 === 0
+      if (isMeridian || isMargin || isContour) {
+        const gChar = isMargin
+          ? '='
+          : r <= 2
+            ? '@'
+            : r <= 6
+              ? '#'
+              : r <= 10
+                ? '%'
+                : '*'
+        const selBoost = bellSelected ? 1.18 : 1.0
         glyphAnchors.push({
           id: 'organism:bell',
           glyph: gChar,
           value: 0.55 + 0.4 * (1 - v * 0.4),
           color: [
-            Math.round(Math.min(255, (0.28 + 0.72 * rimBand) * 255)),
-            Math.round(Math.min(255, (0.72 + 0.22 * glow) * 255)),
-            Math.round(Math.min(255, (0.98 - 0.14 * rimBand) * 255)),
+            Math.round(Math.min(255, (bellSelected ? 0.44 + 0.56 * rimBand : 0.22 + 0.68 * rimBand) * 255 * selBoost)),
+            Math.round(Math.min(255, (0.76 + 0.2 * glow) * 255)),
+            Math.round(Math.min(255, (0.98 - 0.12 * rimBand) * 255)),
           ],
           worldPos: [x, y, z],
         })
@@ -354,20 +446,33 @@ function buildOrganismScene(
     emissiveColor: [1.0, 0.72, 0.32, 1],
     doubleSided: true,
   })
-  for (let cAng = 0; cAng < 8; cAng++) {
-    const a = (cAng / 8) * Math.PI * 2 + t * 0.4
-    glyphAnchors.push({
-      id: 'organism:core',
-      glyph: cAng % 2 === 0 ? '@' : '#',
-      value: 0.92,
-      color: [255, 192, 88],
-      worldPos: [Math.cos(a) * coreR * 0.75, coreY + Math.sin(a * 2) * 0.2, Math.sin(a) * coreR * 0.75],
-    })
+  // Dense luminous golden cluster for Synaptic Core in Semantic Glyphs view
+  glyphAnchors.push({
+    id: 'organism:core',
+    glyph: '@',
+    value: 0.98,
+    color: coreSelected ? [255, 242, 148] : [255, 206, 98],
+    worldPos: [0, coreY, 0],
+  })
+  for (let cLat = -1; cLat <= 1; cLat++) {
+    const yOff = cLat * coreR * 0.55
+    const rRing = coreR * (cLat === 0 ? 0.85 : 0.58)
+    const count = cLat === 0 ? 12 : 8
+    for (let cAng = 0; cAng < count; cAng++) {
+      const a = (cAng / count) * Math.PI * 2 + t * 0.4
+      glyphAnchors.push({
+        id: 'organism:core',
+        glyph: cLat === 0 ? (cAng % 2 === 0 ? '@' : '#') : '*',
+        value: 0.92,
+        color: coreSelected ? [255, 238, 136] : [255, 194, 88],
+        worldPos: [Math.cos(a) * rRing, coreY + yOff, Math.sin(a) * rRing],
+      })
+    }
   }
 
   // 3. Eight articulated undulating tentacles
   const tentacleCount = 8
-  const tentacleSteps = 22
+  const tentacleSteps = 26
   for (let k = 0; k < tentacleCount; k++) {
     const id = `organism:tentacle-${k}`
     const isSel = selectedId === id
@@ -399,15 +504,17 @@ function buildOrganismScene(
       const cg = isSel ? 0.92 : 0.86 - 0.42 * u
       const cb = isSel ? 0.42 : 0.98 - 0.15 * u
       tCol.push(cr, cg, cb, 1, cr, cg, cb, 1)
-      if (i % 2 === 0) {
-        glyphAnchors.push({
-          id,
-          glyph: i < 6 ? '|' : i < 14 ? ':' : '.',
-          value: 0.8 - u * 0.45,
-          color: [Math.round(cr * 255), Math.round(cg * 255), Math.round(cb * 255)],
-          worldPos: [cx, cy, cz],
-        })
-      }
+
+      // Continuous tentacle spine at EVERY step for clear silhouette continuity in Semantic Glyphs
+      glyphAnchors.push({
+        id,
+        glyph: i < 5 ? '|' : i < 13 ? ':' : i < 21 ? '-' : '.',
+        value: 0.84 - u * 0.48,
+        color: isSel
+          ? [255, 228, 102]
+          : [Math.round(cr * 255), Math.round(cg * 255), Math.round(cb * 255)],
+        worldPos: [cx, cy, cz],
+      })
     }
     for (let i = 0; i < tentacleSteps; i++) {
       const a = i * 2
@@ -473,11 +580,16 @@ function buildOrganismScene(
     ],
   }
 
+  const bellRadius = (2.35 * pulse).toFixed(2)
+  const coreRadius = coreR.toFixed(2)
   const entities: Array<EntityParamSpec> = [
     {
       id: 'organism:bell',
       label: 'Bell Crown',
+      role: 'Primary Medusoid Dome · 14×32 mesh',
       paramLabel: 'Pulse amplitude',
+      reading: `pulse ${pulseAmp.toFixed(2)}x · radius ${bellRadius} m`,
+      provenance: 'procedural/medusoid-bell',
       unit: 'x',
       value: pulseAmp,
       min: 0.2,
@@ -485,19 +597,38 @@ function buildOrganismScene(
       step: 0.1,
     },
     {
-      id: 'organism:tentacle-0',
-      label: 'Tentacle Swarm',
+      id: 'organism:core',
+      label: 'Synaptic Core',
+      role: 'Central Bio-Oscillator · 8×16 core',
+      paramLabel: 'Pulse amplitude',
+      reading: `radius ${coreRadius} m · phase ${(t * 3.1).toFixed(1)} rad`,
+      provenance: 'procedural/medusoid-core',
+      unit: 'x',
+      value: pulseAmp,
+      min: 0.2,
+      max: 2.5,
+      step: 0.1,
+    },
+    ...Array.from({ length: tentacleCount }, (_, k): EntityParamSpec => ({
+      id: `organism:tentacle-${k}`,
+      label: k === 0 ? 'Tentacle Swarm' : `Tentacle #${k}`,
+      role: `Articulated Filament ${k + 1}/${tentacleCount} · 26 segs`,
       paramLabel: 'Wave spread',
+      reading: `spread ${tentacleSpread.toFixed(2)} rad · length 4.35 m`,
+      provenance: `procedural/tentacle-${k}`,
       unit: 'rad',
       value: tentacleSpread,
       min: 0.2,
       max: 2.4,
       step: 0.1,
-    },
+    })),
     {
-      id: 'organism:core',
-      label: 'Synaptic Core',
+      id: 'organism:plankton-field',
+      label: 'Plankton Field',
+      role: `WebGPU Wave Field · ${PLANKTON_COUNT.toLocaleString()} instances`,
       paramLabel: 'Pulse amplitude',
+      reading: `${PLANKTON_COUNT.toLocaleString()} instanced quads · WGSL wave`,
+      provenance: 'compute/@theorem/luma-v10',
       unit: 'x',
       value: pulseAmp,
       min: 0.2,
@@ -543,6 +674,15 @@ function buildNetworkScene(
       gridNorm.push(0, 1, 0)
       const normV = Math.max(0, Math.min(1, (baseVal - 0.1) / 3.5))
       gridCol.push(0.04 + 0.14 * normV, 0.11 + 0.34 * normV, 0.22 + 0.38 * normV, 1)
+      if (x % 2 === 0 && y % 2 === 0) {
+        glyphAnchors.push({
+          id: 'network:scalar-field',
+          glyph: normV > 0.65 ? '+' : normV > 0.35 ? ':' : '.',
+          value: normV,
+          color: [48 + Math.round(normV * 64), 120 + Math.round(normV * 88), 165 + Math.round(normV * 70)],
+          worldPos: [wx, wy, wz],
+        })
+      }
     }
   }
   const gridLinePos: Array<number> = []
@@ -611,6 +751,13 @@ function buildNetworkScene(
       const wy = -1.6 + isoVal * 0.45 + 0.14 * Math.sin(wx * 0.7 + t * 1.4) * Math.cos(wz * 0.6) + 0.09
       cPos.push(wx, wy, wz)
       if (i > 0) cIdx.push(i - 1, i)
+      glyphAnchors.push({
+        id: 'network:isoline-contour',
+        glyph: '=',
+        value: 0.75,
+        color: [68, 236, 198],
+        worldPos: [wx, wy, wz],
+      })
     }
     meshes.push({
       id: 'network:isoline-contour',
@@ -667,8 +814,9 @@ function buildNetworkScene(
     glyphAnchors.push({
       id: node.id,
       glyph: isSel ? '@' : '#',
-      value: Math.min(1, node.value / 3.5),
+      value: Math.min(1, Math.max(0.2, node.value / 3.5)),
       color: isSel ? [255, 226, 94] : [248, 174, 72],
+      worldPos: [nx, ny, nz],
     })
   })
 
@@ -682,6 +830,21 @@ function buildNetworkScene(
     edgePos.push(a[0], a[1], a[2], b[0], b[1], b[2])
     edgeIdx.push(vCursor, vCursor + 1)
     vCursor += 2
+    // Sample factual directed links into semantic glyphs along the chord
+    for (let s = 1; s <= 4; s++) {
+      const f = s / 5
+      glyphAnchors.push({
+        id: edge.source,
+        glyph: '-',
+        value: 0.5,
+        color: [244, 186, 84],
+        worldPos: [
+          a[0] + (b[0] - a[0]) * f,
+          a[1] + (b[1] - a[1]) * f,
+          a[2] + (b[2] - a[2]) * f,
+        ],
+      })
+    }
   }
   meshes.push({
     id: 'network:factual-edges',
@@ -749,16 +912,24 @@ function buildNetworkScene(
     meshes,
   }
 
-  const entities: Array<EntityParamSpec> = networkGraph.nodes.map((node) => ({
-    id: node.id,
-    label: node.label ?? node.id,
-    paramLabel: 'Field gradient slope',
-    unit: node.unit ?? 'm/s',
-    value: flowSlope,
-    min: 0.2,
-    max: 3.0,
-    step: 0.1,
-  }))
+  const entities: Array<EntityParamSpec> = networkGraph.nodes.map((node) => {
+    const degree = networkGraph.edges.filter(
+      (e) => e.source === node.id || e.target === node.id,
+    ).length
+    return {
+      id: node.id,
+      label: node.label ?? node.id,
+      role: `Weighted Flow Node · degree ${degree}`,
+      paramLabel: 'Field gradient slope',
+      reading: `${node.value.toFixed(2)} ${node.unit ?? 'm/s'} · slope ${flowSlope.toFixed(1)}`,
+      provenance: node.provenance ?? 'semantic-graph/measured',
+      unit: node.unit ?? 'm/s',
+      value: flowSlope,
+      min: 0.2,
+      max: 3.0,
+      step: 0.1,
+    }
+  })
 
   return { scene, glyphAnchors, entities }
 }
@@ -772,6 +943,8 @@ export function PlayCanvasPipelineWorkbench() {
   const waveEngineRef = useRef<LumaWaveFieldEngine | null>(null)
   const latestWaveRef = useRef<Float32Array | null>(null)
   const frameRevRef = useRef(1)
+  const patchSeqRef = useRef(0)
+  const pickedGlyphRef = useRef<PickedGlyphDetails | null>(null)
 
   const initialParams = useMemo(() => {
     if (typeof window === 'undefined') return new URLSearchParams()
@@ -795,24 +968,83 @@ export function PlayCanvasPipelineWorkbench() {
   const [selectedId, setSelectedId] = useState<string | null>(
     initialParams.get('selected') ?? 'organism:bell',
   )
-  const [appearanceExpanded] = useState(false)
-  const [activePanel] = useState<string | null>(null)
-  const [backendInfo, setBackendInfo] = useState<{
-    scene: string
-    compute: string
-    ascii: string
-    primitives: number
-    fps: number
-  }>({
-    scene: 'initializing',
-    compute: 'probing',
-    ascii: 'webgl2',
-    primitives: 0,
-    fps: 0,
+  const [userInteractedSelection, setUserInteractedSelection] = useState(
+    initialParams.get('inspect') === '1',
+  )
+  const terminalHostId = `pap-bottom-terminal-${useId().replace(/[^A-Za-z0-9_-]/g, '')}`
+  const [pickedGlyph, setPickedGlyph] = useState<PickedGlyphDetails | null>(null)
+  const [terminalOpen, setTerminalOpen] = useState<boolean>(() => {
+    const t = initialParams.get('terminal')
+    return t === '1' || t === 'open' || t === 'construction' || t === 'peek'
   })
-  const [composerTopPx, setComposerTopPx] = useState<number>(800)
+  const [terminalTab, setTerminalTab] = useState<TerminalPresentationTab>(() => {
+    const tab = initialParams.get('terminalTab')
+    if (tab === 'execution' || tab === 'output') return tab
+    return 'source'
+  })
+  const [terminalHeightPx, setTerminalHeightPx] = useState<number>(() =>
+    Math.round((typeof window !== 'undefined' ? window.innerHeight : 900) * 0.34),
+  )
+  const [isResizingTerminal, setIsResizingTerminal] = useState(false)
+  const resizeOriginRef = useRef<{ startY: number; startHeight: number } | null>(null)
+  const [appearanceExpanded, setAppearanceExpanded] = useState(false)
+  const [asciiRampMode, setAsciiRampMode] = useState<'default' | 'alt'>('default')
+  const [asciiColorMode, setAsciiColorMode] = useState<'sampled' | 'fixed'>('sampled')
+  const activePanel: string | null = terminalOpen ? 'terminal' : null
+
+  const [asciiGridSize, setAsciiGridSize] = useState<{ cols: number; rows: number }>({
+    cols: 0,
+    rows: 0,
+  })
+  const [liveWaveGen, setLiveWaveGen] = useState<number>(0)
   const simTimeRef = useRef<number>(Number(initialParams.get('t') ?? '1.65') || 1.65)
   const worldRef = useRef<ProceduralWorld | null>(null)
+
+  const currentArtifact = useMemo(
+    () =>
+      buildArtifactSourceCode({
+        domain,
+        viewMode,
+        pulseAmp,
+        tentacleSpread,
+        flowSlope,
+        showDelaunay,
+        playing,
+        selectedId,
+      }),
+    [domain, viewMode, pulseAmp, tentacleSpread, flowSlope, showDelaunay, playing, selectedId],
+  )
+  const prevArtifactRef = useRef(currentArtifact)
+  const [codePatches, setCodePatches] = useState<ReadonlyArray<ArtifactCodePatch>>([])
+
+  useEffect(() => {
+    const prev = prevArtifactRef.current
+    if (prev.filePath !== currentArtifact.filePath) {
+      prevArtifactRef.current = currentArtifact
+      setCodePatches([])
+      return
+    }
+    if (prev.source !== currentArtifact.source) {
+      const unified = createPatch(
+        currentArtifact.filePath,
+        prev.source,
+        currentArtifact.source,
+        '',
+        '',
+        { context: 2 },
+      )
+      const parsedDiff = diffLines(unified)
+      if (parsedDiff.length > 0) {
+        const entry: ArtifactCodePatch = {
+          id: ++patchSeqRef.current,
+          filePath: currentArtifact.filePath,
+          diff: parsedDiff,
+        }
+        setCodePatches((history) => [...history.slice(-5), entry])
+      }
+      prevArtifactRef.current = currentArtifact
+    }
+  }, [currentArtifact])
 
   if (!worldRef.current) {
     worldRef.current = new ProceduralWorld({
@@ -853,8 +1085,17 @@ export function PlayCanvasPipelineWorkbench() {
         luma: LUMA_V10_PIN,
       },
       PlayCanvasSceneProvider,
+      ProceduralPlayCanvasRenderer,
       TextmodeAsciiRenderer,
       ProceduralWorld,
+      authority: {
+        StandbySwapController,
+        createAuthoritativeHost,
+        BridgeDenied,
+      },
+      operations: {
+        APP_OPERATIONS,
+      },
       luma: {
         LUMA_AFFINE_FIELD_WGSL,
         LUMA_WAVE_FIELD_WGSL,
@@ -901,6 +1142,8 @@ export function PlayCanvasPipelineWorkbench() {
         setPlaying: (p: boolean) => setPlaying(p),
         setPulseAmp: (v: number) => setPulseAmp(v),
         setFlowSlope: (v: number) => setFlowSlope(v),
+        setTerminalOpen: (open: boolean) => setTerminalOpen(open),
+        setTerminalTab: (tab: TerminalPresentationTab) => setTerminalTab(tab),
         setNetworkGraph: (graph: SemanticGraphData) => {
           setNetworkGraph(graph)
           worldRef.current?.setSemanticGraph(graph)
@@ -914,6 +1157,8 @@ export function PlayCanvasPipelineWorkbench() {
           flowSlope,
           appearanceExpanded,
           activePanel,
+          terminalOpen,
+          terminalTab,
           simTime: simTimeRef.current,
           semanticGraph: worldRef.current?.getSemanticGraph() ?? null,
         }),
@@ -926,36 +1171,19 @@ export function PlayCanvasPipelineWorkbench() {
     return () => {
       delete win.__THEOREM_PAP_RUNTIME__
     }
-  }, [domain, viewMode, selectedId, pulseAmp, tentacleSpread, flowSlope, networkGraph, appearanceExpanded, activePanel])
-
-  // Measure the real floating composer element so contextual controls NEVER overlap it
-  useEffect(() => {
-    const measureComposer = () => {
-      const composer =
-        document.querySelector('[data-appearance-part="composer"]') ??
-        document.querySelector('[data-composer-float-track]') ??
-        document.querySelector('[data-composer-float]') ??
-        document.querySelector('form textarea')?.closest('form')
-      if (composer) {
-        const rect = composer.getBoundingClientRect()
-        if (rect.height > 0 && rect.top > 120) {
-          setComposerTopPx(Math.floor(rect.top))
-          return
-        }
-      }
-      setComposerTopPx(Math.max(240, window.innerHeight - 136))
-    }
-    measureComposer()
-    const obs = new ResizeObserver(measureComposer)
-    obs.observe(document.documentElement)
-    window.addEventListener('resize', measureComposer)
-    const timer = window.setInterval(measureComposer, 400)
-    return () => {
-      obs.disconnect()
-      window.removeEventListener('resize', measureComposer)
-      window.clearInterval(timer)
-    }
-  }, [])
+  }, [
+    domain,
+    viewMode,
+    selectedId,
+    pulseAmp,
+    tentacleSpread,
+    flowSlope,
+    networkGraph,
+    appearanceExpanded,
+    activePanel,
+    terminalOpen,
+    terminalTab,
+  ])
 
   // Initialize PlayCanvas + Textmode ASCII + Luma WebGPU wave engine
   useEffect(() => {
@@ -967,8 +1195,6 @@ export function PlayCanvasPipelineWorkbench() {
     let disposed = false
     let rafId = 0
     let lastTs = performance.now()
-    let fpsFrames = 0
-    let fpsLast = performance.now()
     let computeInFlight = false
     let lastComputeAt = 0
 
@@ -1006,7 +1232,6 @@ export function PlayCanvasPipelineWorkbench() {
       ascii.attachSourceCanvas(sceneCanvas)
       asciiRef.current = ascii
 
-      let computeBackend = 'unavailable'
       try {
         const probe = await probeLumaWebGpuReadiness()
         if (probe.available && !disposed) {
@@ -1017,22 +1242,12 @@ export function PlayCanvasPipelineWorkbench() {
               ownsDevice: true,
               count: PLANKTON_COUNT,
             })
-            computeBackend = 'webgpu'
           } else {
             device.destroy()
           }
         }
       } catch {
-        computeBackend = 'unavailable'
-      }
-
-      if (!disposed) {
-        setBackendInfo((prev) => ({
-          ...prev,
-          scene: provider.getCapabilities().backend,
-          compute: computeBackend,
-          ascii: 'webgl2',
-        }))
+        // WebGPU compute unavailable; stage continues with deterministic field fallback.
       }
     }
 
@@ -1066,7 +1281,12 @@ export function PlayCanvasPipelineWorkbench() {
         void wave
           .evaluate(simTimeRef.current)
           .then((res) => {
-            if (!disposed) latestWaveRef.current = res.values
+            if (!disposed) {
+              latestWaveRef.current = res.values
+              if (wave.currentGeneration === 1 || wave.currentGeneration % 15 === 0) {
+                setLiveWaveGen(wave.currentGeneration)
+              }
+            }
           })
           .catch(() => {})
           .finally(() => {
@@ -1100,10 +1320,16 @@ export function PlayCanvasPipelineWorkbench() {
 
         const receipt = provider.renderScene(built.scene)
 
+        let asciiReceipt = null as ReturnType<TextmodeAsciiRenderer['renderFrame']> | null
         if (ascii && s.viewMode !== 'shaded') {
           const asciiMode: AsciiPresentationMode =
             s.viewMode === 'semantic-glyphs' ? 'semantic-glyphs' : 'raster'
           ascii.setMode(asciiMode)
+          ascii.setStyle({
+            glyphRamp:
+              s.asciiRampMode === 'alt' ? ASCII_ALT_GLYPH_RAMP : ASCII_DEFAULT_GLYPH_RAMP,
+            colorMode: s.asciiColorMode,
+          })
           const binding = {
             sourceFrameToken: receipt.sourceFrameToken,
             sceneRevision: receipt.sceneRevision,
@@ -1144,10 +1370,9 @@ export function PlayCanvasPipelineWorkbench() {
               }
             }
           }
-          // Add subtle ambient plankton glyphs in semantic-glyphs mode for living organism depth
           if (s.domain === 'organism' && asciiMode === 'semantic-glyphs') {
             const disp = latestWaveRef.current
-            for (let p = 0; p < PLANKTON_COUNT; p += 16) {
+            for (let p = 0; p < PLANKTON_COUNT; p += 20) {
               const px = PLANKTON_BASE_POSITIONS[p * 3]!
               const py = PLANKTON_BASE_POSITIONS[p * 3 + 1]! + (disp ? (disp[p] ?? 0) : 0)
               const pz = PLANKTON_BASE_POSITIONS[p * 3 + 2]!
@@ -1158,31 +1383,57 @@ export function PlayCanvasPipelineWorkbench() {
                   normX: proj.normX,
                   normY: proj.normY,
                   value: 0.25,
-                  glyph: p % 32 === 0 ? '+' : '.',
-                  color: [72, 168, 212],
-                  depth: proj.depth + 2,
+                  glyph: p % 40 === 0 ? '+' : '.',
+                  color: [56, 134, 174],
+                  depth: proj.depth + 2.5,
                 })
               }
             }
           }
-          ascii.renderFrame({
+          asciiReceipt = ascii.renderFrame({
             binding,
             simulationTime: simTimeRef.current,
             computeGeneration: wave?.currentGeneration ?? 0,
             semanticSamples: samples,
           })
+
+          // Keep picked glyph cell synchronized with current selectedId immediately on first ready frame
+          if (
+            asciiMode === 'semantic-glyphs' &&
+            s.selectedId &&
+            asciiReceipt.ready &&
+            (!pickedGlyphRef.current || pickedGlyphRef.current.id !== s.selectedId || rev % 12 === 0)
+          ) {
+            const grid = ascii.exportCharacterGrid()
+            const matched = grid.cells.find((c) => c.sampleIds.includes(s.selectedId!))
+            if (matched) {
+              const nextDetails: PickedGlyphDetails = {
+                id: s.selectedId!,
+                col: matched.col,
+                row: matched.row,
+                glyph: matched.glyph,
+                frameToken: receipt.sourceFrameToken,
+              }
+              pickedGlyphRef.current = nextDetails
+              setPickedGlyph((prev) =>
+                prev &&
+                prev.id === nextDetails.id &&
+                prev.col === nextDetails.col &&
+                prev.row === nextDetails.row &&
+                prev.glyph === nextDetails.glyph
+                  ? prev
+                  : nextDetails,
+              )
+            }
+          }
         }
 
-        fpsFrames += 1
-        if (now - fpsLast >= 600) {
-          const fps = Math.round((fpsFrames * 1000) / Math.max(1, now - fpsLast))
-          fpsFrames = 0
-          fpsLast = now
-          setBackendInfo((prev) => ({
-            ...prev,
-            primitives: receipt.drawnPrimitives,
-            fps,
-          }))
+        const cols = asciiReceipt?.columns ?? ascii?.columns ?? 0
+        const rows = asciiReceipt?.rows ?? ascii?.rows ?? 0
+        if (cols > 0 && rows > 0) {
+          setAsciiGridSize((prev) =>
+            prev.cols === cols && prev.rows === rows ? prev : { cols, rows },
+          )
         }
       }
 
@@ -1214,6 +1465,8 @@ export function PlayCanvasPipelineWorkbench() {
     flowSlope,
     networkGraph,
     selectedId,
+    asciiRampMode,
+    asciiColorMode,
   })
   stateRef.current = {
     domain,
@@ -1225,10 +1478,12 @@ export function PlayCanvasPipelineWorkbench() {
     flowSlope,
     networkGraph,
     selectedId,
+    asciiRampMode,
+    asciiColorMode,
   }
 
   const handleStageClick = useCallback(
-    async (e: React.MouseEvent<HTMLDivElement>) => {
+    async (e: React.MouseEvent<HTMLElement>) => {
       const rect = e.currentTarget.getBoundingClientRect()
       const x = e.clientX - rect.left
       const y = e.clientY - rect.top
@@ -1237,18 +1492,29 @@ export function PlayCanvasPipelineWorkbench() {
       if (viewMode !== 'shaded' && asciiRef.current) {
         const mapped = asciiRef.current.mapDisplayToSource(x, y)
         if (mapped.semanticCell?.sampleIds[0]) {
-          setSelectedId(mapped.semanticCell.sampleIds[0])
+          const picked = mapped.semanticCell.sampleIds[0]
+          setSelectedId(picked)
+          setUserInteractedSelection(true)
+          setPickedGlyph({
+            id: picked,
+            col: mapped.semanticCell.col,
+            row: mapped.semanticCell.row,
+            glyph: mapped.semanticCell.glyph,
+            frameToken: mapped.binding.sourceFrameToken,
+          })
           return
         }
         const hit = await provider.pickAt(mapped.sourceX, mapped.sourceY, mapped.binding)
         if (hit.status === 'hit' && hit.pickedId) {
           setSelectedId(hit.pickedId)
+          setUserInteractedSelection(true)
           return
         }
       }
       const hit = await provider.pickAt(x, y)
       if (hit.status === 'hit' && hit.pickedId) {
         setSelectedId(hit.pickedId)
+        setUserInteractedSelection(true)
       }
     },
     [viewMode],
@@ -1291,196 +1557,473 @@ export function PlayCanvasPipelineWorkbench() {
     [activeEntity, domain],
   )
 
-  const controlsBottomPx = Math.max(
-    18,
-    (typeof window !== 'undefined' ? window.innerHeight : 900) - composerTopPx + 14,
+  const artifactTerminalSnapshot = useMemo(() => {
+    const parts: Array<Record<string, unknown>> = []
+    if (terminalTab === 'source') {
+      parts.push({
+        type: 'code',
+        lang: 'tsx',
+        lines: highlightLines(currentArtifact.source, 'tsx'),
+      })
+      for (const patch of codePatches) {
+        parts.push({
+          type: 'code',
+          lang: 'diff',
+          lines: [],
+          diff: patch.diff,
+        })
+      }
+    } else if (terminalTab === 'execution') {
+      const traceLines =
+        domain === 'network'
+          ? [
+              `// ${currentArtifact.filePath} · following execution (${playing ? 'live' : 'paused'})`,
+              `21  const field = affineField.sample(slope)   // slope ${flowSlope.toFixed(2)} · 20×14`,
+              `22  const contours = isolines.extract(0.42)   // marching-squares`,
+              `23  const vectors = sobel3x3.gradient(field)  // finite differences`,
+              `24  const mesh = delaunay.overlay(nodes)      // ${showDelaunay ? 'visible · non-mutating' : 'hidden'}`,
+              `25  scene.render(camera, selected)            // ${viewMode} · ${activeEntity.id}`,
+            ]
+          : [
+              `// ${currentArtifact.filePath} · following execution (${playing ? 'live' : 'paused'})`,
+              `21  const field = wave.sample(time)           // 20 Hz · gen #${liveWaveGen}`,
+              `22  bell.deform(field, pulseAmp)              // ${activeEntity.reading}`,
+              `23  tentacles.integrate(dt, spread)           // 8 curves · ${tentacleSpread.toFixed(2)} rad`,
+              `24  plankton.update(field)                    // ${PLANKTON_COUNT.toLocaleString()} instances`,
+              `25  scene.render(camera, presentation)        // ${viewMode} · 60 Hz`,
+            ]
+      parts.push({
+        type: 'code',
+        lang: 'tsx',
+        lines: highlightLines(traceLines.join('\n'), 'tsx'),
+      })
+    } else {
+      const glyphSummary =
+        pickedGlyph && pickedGlyph.id === activeEntity.id
+          ? `'${pickedGlyph.glyph}' @ (${pickedGlyph.col}, ${pickedGlyph.row})`
+          : asciiGridSize.cols > 0
+            ? `${asciiGridSize.cols}×${asciiGridSize.rows} grid`
+            : 'shaded viewport'
+      const outLines = [
+        `// ${currentArtifact.filePath} · bound output`,
+        `selected   ${activeEntity.id} (${activeEntity.label})`,
+        `reading    ${activeEntity.reading}`,
+        `source     ${activeEntity.provenance}`,
+        `glyphCell  ${glyphSummary}`,
+      ]
+      parts.push({
+        type: 'code',
+        lang: 'tsx',
+        lines: highlightLines(outLines.join('\n'), 'tsx'),
+      })
+    }
+    return JSON.stringify({
+      running: false,
+      project: `${currentArtifact.filePath} · ${terminalTab}`,
+      messages: [
+        {
+          id: `artifact:${currentArtifact.filePath}:${terminalTab}`,
+          role: 'assistant',
+          parts,
+        },
+      ],
+      outgoing: [],
+      references: [],
+    })
+  }, [
+    terminalTab,
+    currentArtifact,
+    codePatches,
+    domain,
+    playing,
+    flowSlope,
+    showDelaunay,
+    viewMode,
+    activeEntity,
+    liveWaveGen,
+    tentacleSpread,
+    pickedGlyph,
+    asciiGridSize,
+  ])
+
+  const showContextBar =
+    domain === 'network' ||
+    viewMode === 'semantic-glyphs' ||
+    userInteractedSelection ||
+    appearanceExpanded
+
+  const composerToolsNode = useMemo(
+    () => (
+      <div className="flex flex-wrap items-center gap-0.5 pl-0.5">
+        <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-ink/15" />
+        {(
+          [
+            ['shaded', 'Shaded'],
+            ['raster-ascii', 'ASCII'],
+            ['semantic-glyphs', 'Glyphs'],
+          ] as const
+        ).map(([mode, label]) => (
+          <button
+            key={mode}
+            type="button"
+            onClick={() => setViewMode(mode)}
+            aria-pressed={viewMode === mode}
+            className={`min-w-0! h-7 rounded-md px-1.5 text-xs transition focus-visible:outline-2 focus-visible:outline-focus ${
+              viewMode === mode
+                ? 'bg-ink/12 font-medium text-ink'
+                : 'text-ink-muted hover:bg-hover hover:text-ink'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+        <button
+          type="button"
+          onClick={() => setPlaying((p) => !p)}
+          aria-pressed={playing}
+          className="min-w-0! h-7 rounded-md px-1.5 text-xs text-ink-muted transition hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
+        >
+          {playing ? 'Pause' : 'Play'}
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            if (domain === 'organism') {
+              setDomain('network')
+              setSelectedId('saddle_core')
+            } else {
+              setDomain('organism')
+              setSelectedId('organism:bell')
+            }
+          }}
+          className="min-w-0! h-7 rounded-md px-1.5 text-xs text-ink-muted transition hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
+          title="Switch artifact domain"
+        >
+          {domain === 'organism' ? 'Flow' : 'Organism'}
+        </button>
+        <button
+          type="button"
+          onClick={() => setAppearanceExpanded((v) => !v)}
+          aria-expanded={appearanceExpanded}
+          className={`min-w-0! h-7 rounded-md px-1.5 text-xs transition focus-visible:outline-2 focus-visible:outline-focus ${
+            appearanceExpanded
+              ? 'bg-ink/12 font-medium text-ink'
+              : 'text-ink-muted hover:bg-hover hover:text-ink'
+          }`}
+        >
+          Style
+        </button>
+        <button
+          type="button"
+          data-pap-terminal-toggle=""
+          onClick={() => setTerminalOpen((o) => !o)}
+          aria-expanded={terminalOpen}
+          aria-controls="pap-execution-terminal"
+          className={`min-w-0! h-7 rounded-md px-1.5 text-xs transition focus-visible:outline-2 focus-visible:outline-focus ${
+            terminalOpen
+              ? 'bg-ink/12 font-medium text-ink'
+              : 'text-ink-muted hover:bg-hover hover:text-ink'
+          }`}
+        >
+          Terminal
+        </button>
+      </div>
+    ),
+    [viewMode, playing, domain, showDelaunay, appearanceExpanded, terminalOpen],
   )
+
+  const composerContextNode = useMemo(() => {
+    if (!showContextBar || !activeEntity) return null
+    return (
+      <div
+        data-pap-controls=""
+        data-pap-semantic-inspector=""
+        role="region"
+        aria-label="Selected object controls"
+        className="mb-1.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/12 bg-slate-950/78 px-3 py-1.5 text-slate-100 shadow-lg backdrop-blur-md"
+      >
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs">
+          <span className="truncate font-medium text-slate-50">{activeEntity.label}</span>
+          <span className="rounded bg-white/8 px-1.5 py-0.5 font-mono text-[10px] text-sky-200">
+            {activeEntity.id}
+          </span>
+          {viewMode === 'semantic-glyphs' && (
+            <span className="rounded bg-amber-400/15 px-1.5 py-0.5 font-mono text-[10px] text-amber-200">
+              {pickedGlyph && pickedGlyph.id === activeEntity.id
+                ? `'${pickedGlyph.glyph}' @ (${pickedGlyph.col}, ${pickedGlyph.row})`
+                : `${asciiGridSize.cols}×${asciiGridSize.rows}`}
+            </span>
+          )}
+          <span className="hidden font-mono text-[10.5px] text-emerald-300 sm:inline">
+            {activeEntity.reading}
+          </span>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1">
+          {domain === 'network' && (
+            <button
+              type="button"
+              onClick={() => setShowDelaunay((v) => !v)}
+              aria-pressed={showDelaunay}
+              className={`mr-1 rounded-md px-2 py-1 text-[11px] font-medium transition focus-visible:outline-2 focus-visible:outline-sky-300 ${
+                showDelaunay
+                  ? 'bg-indigo-400/20 text-indigo-200 ring-1 ring-indigo-300/30'
+                  : 'text-slate-400 hover:bg-white/10 hover:text-slate-100'
+              }`}
+            >
+              Delaunay
+            </button>
+          )}
+          {appearanceExpanded && (
+            <div className="mr-1 flex items-center gap-0.5 border-r border-white/12 pr-2 text-[11px]">
+              <button
+                type="button"
+                onClick={() => setAsciiRampMode((m) => (m === 'default' ? 'alt' : 'default'))}
+                className="rounded px-1.5 py-0.5 text-slate-300 hover:bg-white/10 hover:text-slate-50 focus-visible:outline-2 focus-visible:outline-sky-300"
+              >
+                {asciiRampMode === 'default' ? 'Std ramp' : 'Dense ramp'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setAsciiColorMode((m) => (m === 'sampled' ? 'fixed' : 'sampled'))}
+                className="rounded px-1.5 py-0.5 text-slate-300 hover:bg-white/10 hover:text-slate-50 focus-visible:outline-2 focus-visible:outline-sky-300"
+              >
+                {asciiColorMode === 'sampled' ? 'Sampled' : 'Mono'}
+              </button>
+            </div>
+          )}
+          <button
+            type="button"
+            aria-label={`Decrease ${activeEntity.paramLabel}`}
+            onClick={() => adjustActiveParam(activeEntity.value - activeEntity.step)}
+            className="flex h-7 w-7 items-center justify-center rounded-lg bg-white/8 text-sm font-semibold text-slate-100 hover:bg-white/16 focus-visible:outline-2 focus-visible:outline-sky-300"
+          >
+            −
+          </button>
+          <input
+            type="number"
+            role="spinbutton"
+            data-pap-primary-control=""
+            aria-label={activeEntity.paramLabel}
+            aria-valuemin={activeEntity.min}
+            aria-valuemax={activeEntity.max}
+            aria-valuenow={activeEntity.value}
+            step={activeEntity.step}
+            min={activeEntity.min}
+            max={activeEntity.max}
+            value={activeEntity.value}
+            onChange={(e) => {
+              const n = Number(e.target.value)
+              if (Number.isFinite(n)) adjustActiveParam(n)
+            }}
+            className="h-7 w-14 rounded-lg border border-white/15 bg-slate-900/90 px-1 text-center font-mono text-xs text-sky-100 focus-visible:outline-2 focus-visible:outline-sky-300"
+          />
+          <button
+            type="button"
+            aria-label={`Increase ${activeEntity.paramLabel}`}
+            onClick={() => adjustActiveParam(activeEntity.value + activeEntity.step)}
+            className="flex h-7 w-7 items-center justify-center rounded-lg bg-white/8 text-sm font-semibold text-slate-100 hover:bg-white/16 focus-visible:outline-2 focus-visible:outline-sky-300"
+          >
+            +
+          </button>
+        </div>
+      </div>
+    )
+  }, [
+    showContextBar,
+    activeEntity,
+    viewMode,
+    pickedGlyph,
+    asciiGridSize,
+    appearanceExpanded,
+    asciiRampMode,
+    asciiColorMode,
+    adjustActiveParam,
+  ])
+
+  useEffect(() => {
+    useArtifactComposerSlot.getState().setArtifactSlot({
+      active: true,
+      draggable: true,
+      tools: composerToolsNode,
+      contextBar: composerContextNode,
+      bottomInsetPx: terminalOpen ? terminalHeightPx + 12 : 0,
+    })
+  }, [composerToolsNode, composerContextNode, terminalOpen, terminalHeightPx])
+
+  useEffect(() => {
+    return () => {
+      useArtifactComposerSlot.getState().clearArtifactSlot()
+    }
+  }, [])
+
+  const onTerminalResizeDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return
+    resizeOriginRef.current = { startY: e.clientY, startHeight: terminalHeightPx }
+    setIsResizingTerminal(true)
+    e.currentTarget.setPointerCapture(e.pointerId)
+  }
+
+  const onTerminalResizeMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const origin = resizeOriginRef.current
+    if (!origin || !e.currentTarget.hasPointerCapture(e.pointerId)) return
+    const next = origin.startHeight + (origin.startY - e.clientY)
+    if (next < 96) {
+      setTerminalOpen(false)
+      resizeOriginRef.current = null
+      setIsResizingTerminal(false)
+      return
+    }
+    const maxH = Math.round(window.innerHeight * 0.62)
+    setTerminalHeightPx(Math.max(144, Math.min(maxH, Math.round(next))))
+  }
+
+  const onTerminalResizeEnd = () => {
+    resizeOriginRef.current = null
+    setIsResizingTerminal(false)
+  }
+
+  const onTerminalResizeKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (e.key === 'ArrowUp') {
+      e.preventDefault()
+      setTerminalHeightPx((h) => Math.min(Math.round(window.innerHeight * 0.62), h + 32))
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault()
+      setTerminalHeightPx((h) => Math.max(144, h - 32))
+    } else if (e.key === 'Escape') {
+      e.preventDefault()
+      setTerminalOpen(false)
+    }
+  }
 
   return (
     <div
-      ref={stageContainerRef}
       data-pap-workbench="ready"
       data-domain={domain}
       data-view-mode={viewMode}
       data-selected-id={selectedId ?? ''}
       data-appearance-expanded={String(appearanceExpanded)}
-      className="relative h-full w-full overflow-hidden select-none bg-[#060910] text-slate-100"
+      data-terminal-open={String(terminalOpen)}
+      className="relative flex h-full w-full flex-col overflow-hidden bg-[#04070e] text-slate-100"
     >
-      <style>{`
-        .pap-focusable:focus-visible {
-          outline: 2px solid #38bdf8;
-          outline-offset: 2px;
-        }
-      `}</style>
-
-      {/* Live PlayCanvas 3D source canvas */}
-      <canvas
-        ref={sceneCanvasRef}
-        data-pap-canvas="playcanvas"
-        onClick={(e) => void handleStageClick(e)}
-        aria-label={
-          domain === 'organism'
-            ? 'Interactive 3D bioluminescent organism rendered with PlayCanvas'
-            : 'Interactive 3D hydrodynamic scalar field and weighted network rendered with PlayCanvas'
-        }
-        className="absolute inset-0 h-full w-full cursor-crosshair"
-        style={{
-          opacity: viewMode === 'shaded' ? 1 : 0,
-          pointerEvents: viewMode === 'shaded' ? 'auto' : 'none',
-        }}
-      />
-
-      {/* Live textmode.js WebGL2 ASCII / Semantic Glyph canvas */}
-      <canvas
-        ref={asciiCanvasRef}
-        data-pap-canvas="ascii"
-        onClick={(e) => void handleStageClick(e)}
-        aria-label="Real-time ASCII and semantic glyph view rendered with textmode.js"
-        className="absolute inset-0 h-full w-full cursor-crosshair"
-        style={{
-          opacity: viewMode === 'shaded' ? 0 : 1,
-          pointerEvents: viewMode === 'shaded' ? 'none' : 'auto',
-        }}
-      />
-
-      {/* Quiet bottom contextual bar dynamically cleared above the measured floating composer */}
+      {/* Upper viewport: LIVE running stage (dynamically reframes above the bottom terminal) */}
       <div
-        data-pap-controls=""
-        role="region"
-        aria-label="Artifact controls"
-        style={{ bottom: `${controlsBottomPx}px` }}
-        className="pointer-events-auto absolute left-1/2 z-20 flex w-max max-w-[calc(100vw-16px)] -translate-x-1/2 flex-wrap items-center justify-center gap-1.5 rounded-2xl border border-white/15 bg-slate-950/82 px-2.5 py-2 shadow-2xl backdrop-blur-md sm:gap-2 sm:px-3"
+        ref={stageContainerRef}
+        data-pap-stage-viewport=""
+        className="relative min-h-0 flex-1 overflow-hidden select-none"
       >
-        <div role="group" aria-label="Domain" className="flex items-center gap-1 rounded-xl bg-white/5 p-0.5">
-          <button
-            type="button"
-            onClick={() => {
-              setDomain('organism')
-              setSelectedId('organism:bell')
-            }}
-            aria-pressed={domain === 'organism'}
-            className={`pap-focusable min-h-[36px] sm:min-h-[34px] rounded-lg px-2.5 text-xs font-medium transition ${
-              domain === 'organism'
-                ? 'bg-sky-400/20 text-sky-200 ring-1 ring-sky-400/40'
-                : 'text-slate-300 hover:bg-white/10'
-            }`}
-          >
-            Organism
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setDomain('network')
-              setSelectedId('saddle_core')
-            }}
-            aria-pressed={domain === 'network'}
-            className={`pap-focusable min-h-[36px] sm:min-h-[34px] rounded-lg px-2.5 text-xs font-medium transition ${
-              domain === 'network'
-                ? 'bg-amber-400/20 text-amber-200 ring-1 ring-amber-400/40'
-                : 'text-slate-300 hover:bg-white/10'
-            }`}
-          >
-            Flow Graph
-          </button>
-        </div>
+        <canvas
+          ref={sceneCanvasRef}
+          data-pap-canvas="playcanvas"
+          onClick={(e) => void handleStageClick(e)}
+          aria-label={
+            domain === 'organism'
+              ? 'Interactive 3D bioluminescent organism rendered with PlayCanvas'
+              : 'Interactive 3D hydrodynamic scalar field and weighted network rendered with PlayCanvas'
+          }
+          className="absolute inset-0 block h-full w-full cursor-crosshair"
+          style={{
+            opacity: viewMode === 'shaded' ? 1 : 0,
+            pointerEvents: viewMode === 'shaded' ? 'auto' : 'none',
+          }}
+        />
+        <canvas
+          ref={asciiCanvasRef}
+          data-pap-canvas="ascii"
+          onClick={(e) => void handleStageClick(e)}
+          aria-label="Real-time ASCII and semantic glyph view rendered with textmode.js"
+          className="absolute inset-0 block h-full w-full cursor-crosshair"
+          style={{
+            opacity: viewMode === 'shaded' ? 0 : 1,
+            pointerEvents: viewMode === 'shaded' ? 'none' : 'auto',
+          }}
+        />
+      </div>
 
-        <div role="group" aria-label="Presentation mode" className="flex items-center gap-1 rounded-xl bg-white/5 p-0.5">
-          {(
-            [
-              ['shaded', 'Shaded'],
-              ['raster-ascii', 'ASCII'],
-              ['semantic-glyphs', 'Glyphs'],
-            ] as const
-          ).map(([mode, label]) => (
-            <button
-              key={mode}
-              type="button"
-              onClick={() => setViewMode(mode)}
-              aria-pressed={viewMode === mode}
-              className={`pap-focusable min-h-[36px] sm:min-h-[34px] rounded-lg px-2.5 text-xs font-medium transition ${
-                viewMode === mode
-                  ? 'bg-emerald-400/20 text-emerald-200 ring-1 ring-emerald-400/40'
-                  : 'text-slate-300 hover:bg-white/10'
-              }`}
+      {/* Collapsible, resizable full-width WASM Ratatui Terminal at the bottom of the screen (~1/3 height) */}
+      {terminalOpen && (
+        <section
+          id="pap-execution-terminal"
+          data-pap-terminal-drawer=""
+          data-wasm-ratatui-terminal="true"
+          role="region"
+          aria-label="Artifact execution terminal"
+          style={{ height: `${terminalHeightPx}px` }}
+          className={`relative z-20 flex shrink-0 flex-col border-t border-white/12 bg-[#070b13] ${
+            isResizingTerminal
+              ? ''
+              : 'transition-[height] duration-300 ease-out motion-reduce:transition-none'
+          }`}
+        >
+          <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-white/10 bg-[#0b101b] px-3">
+            <div className="flex items-center gap-1" role="tablist" aria-label="Terminal view">
+              {(
+                [
+                  ['source', 'Source'],
+                  ['execution', 'Execution'],
+                  ['output', 'Output'],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={terminalTab === id}
+                  onClick={() => setTerminalTab(id)}
+                  className={`rounded-md px-2 py-0.5 text-[11px] font-medium transition focus-visible:outline-2 focus-visible:outline-sky-300 ${
+                    terminalTab === id
+                      ? 'bg-white/12 text-slate-50'
+                      : 'text-slate-400 hover:bg-white/6 hover:text-slate-200'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <div
+              role="separator"
+              aria-orientation="horizontal"
+              aria-label="Resize terminal height. Drag or use Up and Down arrow keys."
+              aria-valuenow={terminalHeightPx}
+              aria-valuemin={144}
+              tabIndex={0}
+              onPointerDown={onTerminalResizeDown}
+              onPointerMove={onTerminalResizeMove}
+              onLostPointerCapture={onTerminalResizeEnd}
+              onKeyDown={onTerminalResizeKeyDown}
+              className="flex h-6 min-w-[72px] cursor-row-resize touch-none items-center justify-center rounded-md px-3 hover:bg-white/6 focus-visible:outline-2 focus-visible:outline-sky-300"
             >
-              {label}
-            </button>
-          ))}
-        </div>
+              <span aria-hidden="true" className="h-1 w-10 rounded-full bg-slate-500/70" />
+            </div>
 
-        {domain === 'network' && (
-          <button
-            type="button"
-            onClick={() => setShowDelaunay((v) => !v)}
-            aria-pressed={showDelaunay}
-            className={`pap-focusable min-h-[36px] sm:min-h-[34px] rounded-lg px-2.5 text-xs font-medium transition ${
-              showDelaunay
-                ? 'bg-indigo-400/20 text-indigo-200 ring-1 ring-indigo-400/40'
-                : 'bg-white/5 text-slate-300 hover:bg-white/10'
-            }`}
-          >
-            Delaunay
-          </button>
-        )}
-
-        {activeEntity && (
-          <div className="flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-2 py-1">
-            <span className="max-w-[110px] truncate text-[11px] font-medium text-slate-300">
-              {activeEntity.label}
-            </span>
-            <button
-              type="button"
-              aria-label={`Decrease ${activeEntity.paramLabel}`}
-              onClick={() => adjustActiveParam(activeEntity.value - activeEntity.step)}
-              className="pap-focusable flex h-8 w-8 items-center justify-center rounded-lg bg-white/10 text-sm font-semibold text-slate-100 hover:bg-white/20"
-            >
-              −
-            </button>
-            <input
-              type="number"
-              role="spinbutton"
-              data-pap-primary-control=""
-              aria-label={activeEntity.paramLabel}
-              aria-valuemin={activeEntity.min}
-              aria-valuemax={activeEntity.max}
-              aria-valuenow={activeEntity.value}
-              step={activeEntity.step}
-              min={activeEntity.min}
-              max={activeEntity.max}
-              value={activeEntity.value}
-              onChange={(e) => {
-                const n = Number(e.target.value)
-                if (Number.isFinite(n)) adjustActiveParam(n)
-              }}
-              className="pap-focusable h-8 w-16 rounded-lg border border-white/15 bg-slate-900/90 px-2 text-center font-mono text-xs text-sky-200"
-            />
             <button
               type="button"
-              aria-label={`Increase ${activeEntity.paramLabel}`}
-              onClick={() => adjustActiveParam(activeEntity.value + activeEntity.step)}
-              className="pap-focusable flex h-8 w-8 items-center justify-center rounded-lg bg-white/10 text-sm font-semibold text-slate-100 hover:bg-white/20"
+              aria-label="Collapse terminal"
+              onClick={() => setTerminalOpen(false)}
+              className="flex h-6 w-6 items-center justify-center rounded-md text-slate-400 hover:bg-white/10 hover:text-slate-100 focus-visible:outline-2 focus-visible:outline-sky-300"
             >
-              +
+              ×
             </button>
           </div>
-        )}
 
-        <button
-          type="button"
-          onClick={() => setPlaying((p) => !p)}
-          aria-pressed={playing}
-          className="pap-focusable min-h-[36px] sm:min-h-[34px] rounded-lg bg-white/10 px-2.5 text-xs font-medium text-slate-100 hover:bg-white/20"
-        >
-          {playing ? 'Pause' : 'Play'}
-        </button>
-
-        <span
-          data-pap-telemetry=""
-          className="hidden font-mono text-[11px] text-slate-400 md:inline"
-        >
-          {backendInfo.scene} · compute:{backendInfo.compute} · {backendInfo.primitives.toLocaleString()} tris
-        </span>
-      </div>
+          <div className="flex min-h-0 flex-1 p-2">
+            <div className={`flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${liftedFrame}`}>
+              <TerminalScreen
+                hostId={terminalHostId}
+                tabbed={false}
+                tabs={[{ id: 'artifact-terminal', title: currentArtifact.filePath }]}
+                active="artifact-terminal"
+                closable={false}
+                onAction={(action) => {
+                  if (action.type === 'close') setTerminalOpen(false)
+                }}
+                observedSnapshot={artifactTerminalSnapshot}
+              />
+            </div>
+          </div>
+        </section>
+      )}
     </div>
   )
 }

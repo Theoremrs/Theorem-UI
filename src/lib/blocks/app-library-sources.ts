@@ -91,6 +91,7 @@ import proceduralGeometryOps from './procedural/geometry-ops.ts?raw'
 import proceduralIndex from './procedural/index.ts?raw'
 import proceduralInteractionProfile from './procedural/interaction-profile.ts?raw'
 import proceduralOperators from './procedural/operators.ts?raw'
+import proceduralPlaycanvasRenderer from './procedural/playcanvas-renderer.ts?raw'
 import proceduralTypes from './procedural/types.ts?raw'
 import proceduralWebglRenderer from './procedural/webgl-renderer.ts?raw'
 import proceduralWorkspaceUi from './procedural/workspace-ui.tsx?raw'
@@ -256,6 +257,7 @@ export const librarySources: Record<string, Record<string, string>> = {
     'index.ts': proceduralIndex,
     'interaction-profile.ts': proceduralInteractionProfile,
     'operators.ts': proceduralOperators,
+    'playcanvas-renderer.ts': proceduralPlaycanvasRenderer,
     'types.ts': proceduralTypes,
     'webgl-renderer.ts': proceduralWebglRenderer,
     'workspace-ui.tsx': proceduralWorkspaceUi,
