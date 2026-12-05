@@ -6,7 +6,11 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
 import type { Node } from '@rustyreddb/browser'
 import { createLocalStore } from '../workbench/layout/checkpoint'
-import { domError, memoryDatabase } from '../workbench/layout/test-storage'
+import {
+  domError,
+  fakeLocks,
+  memoryDatabase,
+} from '../workbench/layout/test-storage'
 import { createSync } from './core'
 import type { Sync, SyncOptions } from './core'
 import { segmentPrefix } from './records'
@@ -54,7 +58,7 @@ let keys = 0
 
 function session(
   world: { device: Device; server: MemoryServer },
-  options: Pick<SyncOptions<string[]>, 'coalesce' | 'attempts'> = {},
+  options: Pick<SyncOptions<string[]>, 'coalesce' | 'attempts' | 'lock'> = {},
 ): Session {
   const domain = memoryDomain()
   const transport = memoryTransport<string[]>(world.server)
@@ -76,8 +80,8 @@ function session(
 const world = () => ({ device: device(), server: memoryServer() })
 
 /**
- * A committed local batch, as a host reports it: the live document has the batch, and the outbox records
- * that it does. `pending()` is the live document, so the two must agree - that is what the core freezes.
+ * A committed local batch, as a host reports it: the live document has the batch,
+ * and the outbox records what can be frozen for delivery.
  */
 function commit(held: Session, tokens: string[], id?: string) {
   for (const token of tokens) {
@@ -98,6 +102,88 @@ const listing = async (held: Device, prefix: string) =>
 beforeEach(() => {
   clock = 1000
   keys = 0
+})
+
+describe('one local critical section across cores', () => {
+  test('a simultaneous append cannot replace a head it read before its turn', async () => {
+    const here = world()
+    const locks = fakeLocks()
+    let secondRequested!: () => void
+    const secondTurn = new Promise<void>((resolve) => {
+      secondRequested = resolve
+    })
+    let requests = 0
+    const lock: NonNullable<SyncOptions['lock']> = (name, task) => {
+      if (++requests === 2) secondRequested()
+      return locks.request(name, {}, task)
+    }
+    const first = session(here, { lock })
+    const second = session(here, { lock })
+    let queued!: () => void
+    let release!: () => void
+    const firstWrite = new Promise<void>((resolve) => {
+      queued = resolve
+    })
+    const resume = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let writes = 0
+    const mutate = here.device.database.mutate
+    here.device.database.mutate = async (batch) => {
+      if (++writes === 1) {
+        queued()
+        await resume
+      }
+      return mutate(batch)
+    }
+
+    const a = commit(first, ['a'], 'first')
+    await firstWrite
+    const b = commit(second, ['b'], 'second')
+    try {
+      await secondTurn
+      expect(writes).toBe(1)
+    } finally {
+      release()
+    }
+    expect(await a).toMatchObject({ outcome: 'accepted' })
+    expect(await b).toMatchObject({ outcome: 'accepted' })
+    expect(second.sync.state().segments.count).toBe(2)
+    expect(await second.sync.flush()).toMatchObject({ outcome: 'accepted' })
+    expect(here.server.tokens).toEqual(['a', 'b'])
+  })
+
+  test('a pending pull does not hold the local append lock', async () => {
+    const here = world()
+    const client = session(here)
+    await client.sync.adopt()
+    let release!: () => void
+    let started!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const waiting = new Promise<void>((resolve) => {
+      started = resolve
+    })
+    const pull = client.transport.pull
+    client.transport.pull = async (input) => {
+      started()
+      await gate
+      return pull(input)
+    }
+    const polling = client.sync.poll()
+    await waiting
+    try {
+      expect(await commit(client, ['while-offline'])).toMatchObject({
+        outcome: 'accepted',
+      })
+    } finally {
+      release()
+    }
+    expect(await polling).toMatchObject({ outcome: 'accepted' })
+    expect(await client.sync.flush()).toMatchObject({ outcome: 'accepted' })
+    expect(here.server.tokens).toEqual(['while-offline'])
+  })
 })
 
 describe('the boundaries a crash can fall on', () => {
@@ -605,5 +691,197 @@ describe('what a host can ask before anything happened', () => {
     expect(one.sync.state()).toMatchObject({ status: 'empty' })
     expect(await listing(here.device, segmentPrefix(KEY))).toEqual([])
     expect(await listing(here.device, 'theorem-sync:head:')).toEqual([])
+  })
+})
+
+describe('an answer for a key the head no longer names', () => {
+  test('retires nothing, and the other tab’s held batch is still the next thing sent', async () => {
+    const here = world()
+    const a = session(here)
+    const b = session(here)
+    // A freezes its delivery, and the answer is held up on the way to the server.
+    await commit(a, ['a'])
+    let release = () => {}
+    let started = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const out = new Promise<void>((resolve) => {
+      started = resolve
+    })
+    const push = a.transport.push
+    a.transport.push = async (input) => {
+      started()
+      await gate
+      return push(input)
+    }
+    const flushing = a.sync.flush()
+    await out
+
+    // The second tab takes up the same device, is refused once, and freezes its
+    // own delivery under a new key; then it holds another batch.
+    await b.sync.open()
+    await b.sync.restore()
+    await commit(b, ['b'])
+    here.server.conflict = true
+    expect(await b.sync.flush()).toMatchObject({ outcome: 'accepted' })
+    expect(b.sync.state()).toMatchObject({ status: 'idle' })
+    await commit(b, ['c'])
+    expect(b.sync.state()).toMatchObject({
+      status: 'pending',
+      segments: { count: 1 },
+    })
+
+    // A's answer arrives for a key the device no longer names. It is not this
+    // device's to record any more: the cursor stays the newer one, and this tab's
+    // batch is not retired under it.
+    release()
+    expect(await flushing).toMatchObject({
+      outcome: 'uncertain',
+      reason: expect.stringContaining(
+        'not the one this delivery was frozen on',
+      ),
+    })
+    const held = await listing(here.device, segmentPrefix(KEY))
+    expect(held).toHaveLength(1)
+    expect(here.server.tokens).toEqual(['a', 'b'])
+
+    // The batch is still the next thing delivered.
+    expect(await b.sync.flush()).toMatchObject({ outcome: 'accepted' })
+    expect(here.server.tokens).toEqual(['a', 'b', 'c'])
+  })
+})
+
+describe('two whole-value intents on one device', () => {
+  test('the later one is the one delivered, and the earlier answer does not retire it', async () => {
+    const here = world()
+    const whole = (): Session => {
+      const domain = memoryDomain()
+      const transport = memoryTransport<string[]>(here.server)
+      const store = createLocalStore({
+        directory: 'acct',
+        account: ACCOUNT,
+        open: async () => here.device.database,
+      })
+      const sync = createSync({
+        store,
+        adapter: memoryAdapter(domain, transport, {
+          recordId: KEY.recordId,
+          kind: 'revisioned',
+        }),
+        now: tick,
+        newKey: () => `key-${++keys}`,
+      })
+      return { sync, domain, transport, store }
+    }
+    const a = whole()
+    await commit(a, ['first'])
+    let release = () => {}
+    let started = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const out = new Promise<void>((resolve) => {
+      started = resolve
+    })
+    const push = a.transport.push
+    a.transport.push = async (input) => {
+      started()
+      await gate
+      return push(input)
+    }
+    const flushing = a.sync.flush()
+    await out
+
+    // The second tab stores a different whole value while the first is out.
+    const b = whole()
+    await b.sync.open()
+    await b.sync.restore()
+    await commit(b, ['second'])
+    expect(b.sync.state()).toMatchObject({ segments: { count: 2 } })
+
+    release()
+    expect(await flushing).toMatchObject({ outcome: 'accepted' })
+    // The first answer retired only the value it delivered; the second value is
+    // still the record's held intent, and it is what goes out next -- a later
+    // value is never claimed by an earlier delivery.
+    expect(await b.sync.flush()).toMatchObject({ outcome: 'accepted' })
+    const sent = b.transport.calls
+      .filter((call) => call.method === 'push')
+      .map((call) => decodeTokens((call.input as { payload: string }).payload))
+    expect(sent.at(-1)).toEqual(['second'])
+  })
+})
+
+describe('a failure that arrives for a delivery the head no longer names', () => {
+  /** A and B on one device, with A's first delivery held up on its way out. */
+  async function overtaken() {
+    const here = world()
+    const a = session(here)
+    const b = session(here)
+    await commit(a, ['a'])
+    let release = () => {}
+    let started = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const out = new Promise<void>((resolve) => {
+      started = resolve
+    })
+    const push = a.transport.push
+    a.transport.push = async (input) => {
+      started()
+      await gate
+      return push(input)
+    }
+    const flushing = a.sync.flush()
+    await out
+    // The second tab is refused once, delivers under its own key, and holds a
+    // batch after it: the head no longer names A's delivery.
+    await b.sync.open()
+    await b.sync.restore()
+    await commit(b, ['b'])
+    here.server.conflict = true
+    expect(await b.sync.flush()).toMatchObject({ outcome: 'accepted' })
+    await commit(b, ['c'])
+    return { here, a, b, flushing, release }
+  }
+
+  test('a refusal keeps the refused material without taking over the replacement', async () => {
+    const { here, a, b, flushing, release } = await overtaken()
+    here.server.failPush = codedError(
+      'sync_refused',
+      'the authority will not hold it',
+    )
+    release()
+    expect(await flushing).toMatchObject({ outcome: 'accepted' })
+
+    // What the authority refused is kept whole for its owner...
+    const kept = await listing(here.device, 'theorem-sync:refused:')
+    expect(kept.length).toBeGreaterThan(0)
+    expect(String(kept[0]?.properties.reason)).toContain('will not hold')
+    // ...and the replacement delivery is exactly as the other tab left it.
+    expect(b.sync.state()).toMatchObject({
+      status: 'pending',
+      segments: { count: 1 },
+    })
+    expect(b.sync.state().refused).toBeUndefined()
+    expect(await b.sync.flush()).toMatchObject({ outcome: 'accepted' })
+    expect(here.server.tokens).toEqual(['a', 'b', 'c'])
+    expect(a.sync.state().refused).toBeUndefined()
+  })
+
+  test('a conflict for it does not relabel the head the other tab owns', async () => {
+    const { here, b, flushing, release } = await overtaken()
+    here.server.failPush = codedError('revision_conflict', 'the head moved')
+    release()
+    expect(await flushing).toMatchObject({ outcome: 'accepted' })
+
+    // No `conflicted` status, no forgotten cursor, no refused material: the head
+    // is the other tab's, and its batch is still the next thing delivered.
+    expect(b.sync.state()).toMatchObject({ status: 'pending' })
+    expect(await b.sync.flush()).toMatchObject({ outcome: 'accepted' })
+    expect(here.server.tokens).toEqual(['a', 'b', 'c'])
+    expect(await listing(here.device, 'theorem-sync:refused:')).toHaveLength(0)
   })
 })

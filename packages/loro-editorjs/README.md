@@ -63,10 +63,11 @@ session.insertText({ block: 'intro', at: offset(5, 'utf16'), text: '!' })
 | `Operation` union                                                   | `text-insert`, `text-delete`, `block-split`, `block-join`, `mark`, `unmark`, `block-add`, `block-move`, `block-trash`, `block-restore`, `block-kind`, `block-attrs`, `reference-place`, `reference-remove`, `structured-field`. Offsets carry an explicit `OffsetSpace` (`utf16` / `scalar` / `utf8`).                                           |
 | `SessionRefusal`                                                    | Named recoverable refusal (`stale-base`, `hidden-block`, `cycle`, `offset-splits-codepoint`, `unknown-kind`, …) with `applied` count.                                                                                                                                                                                                            |
 | `EditorBridge`                                                      | Binds an Editor.js instance: identity map, gesture routing, inbound projection to affected views only, echo suppression, caret anchoring, composition deferral, undo key ownership.                                                                                                                                                              |
-| `mountEditorJs`                                                     | Mounts Editor.js over a session with registry-derived tools and hydrates from the model (never `editor.render()`).                                                                                                                                                                                                                               |
+| `mountEditorJs`                                                     | Mounts Editor.js over a session with registry-derived tools and hydrates from the model (never `editor.render()`). `children: true` draws each block's children as a scoped view; `indent: true` owns Tab/Shift+Tab.                                                                                                                             |
 | `NativeTool` / `ParagraphTool`                                      | Base for native transactional tools plus one reference tool.                                                                                                                                                                                                                                                                                     |
 | `adaptTool` / `defineAdaptedTool` / `normalizeAdaptedData`          | Compatibility adaptation for third-party tools: affected-block capture, minimal diff, causal base, verified merge or named refusal.                                                                                                                                                                                                              |
 | `IdentityMap`                                                       | Reversible durable ↔ presentation id mapping (derived, never random per mount).                                                                                                                                                                                                                                                                  |
+| `ChildrenRegions` / `CHILDREN_ATTR`                                 | The child views of one bridge: one region per presented block that has children, `<div class="loro-children" data-block-children="<block id>">`, each holding a scoped `EditorBridge` over the same session.                                                                                                                                     |
 | `computeMinimalTextDelta`, `toUtf16`, `fromUtf16`, `snapToBoundary` | Explicit coordinate conversion helpers.                                                                                                                                                                                                                                                                                                          |
 
 ## Guarantees and how they are enforced
@@ -104,9 +105,33 @@ session.insertText({ block: 'intro', at: offset(5, 'utf16'), text: '!' })
    and system origins and a fixed peer for the session's lifetime; the DOM and
    plugins never keep a competing stack (`beforeinput` `historyUndo`/`historyRedo`
    and ⌘Z/⌘⇧Z are consumed and routed to the session).
-7. **Nesting.** The canonical tree is authoritative; a nested view is another
-   `mountEditorJs({ session, scope })` over the same session, with the same undo
-   history and no child snapshot.
+7. **Nesting is a view of the same session (opt-in).** The canonical tree is
+   authoritative; a block's children are drawn in a region at its foot
+   (`[data-block-children]`), holding another `mountEditorJs` over the **same**
+   `LoroEditorSession` with `scope` set to that block — one document, one outbox,
+   one undo stack, no child snapshot. Levels are created only for a block the
+   model says has children (and closed when it stops), they follow the tree on
+   every structural patch (never per keystroke), a caret that a move takes out of
+   one scope is put back by the scope that holds the block now, and disposing the
+   mount takes every level with it. No kind is involved: a kind registered later
+   nests with no code, and each level's tools are the same registry-derived
+   registrations. A host opts in with `children: true`; a presentation that cannot
+   nest is never silently asked to.
+   - The region is appended inside the block's own Editor.js content wrapper, so a
+     level starts at its parent's content edge and the sheet adds only the indent
+     step. `CHILDREN_ATTR`/`CHILDREN_CLASS` are the public selectors.
+   - Keys typed in a child view stay there: the region stops `keydown` in the
+     bubble phase, because Editor.js binds its own block gestures (Enter,
+     Backspace, Tab, `/`) on each block holder and a nested editor's events bubble
+     through the parent's.
+   - `indent: true` reads Tab/Shift+Tab at the mount's holder in the capture
+     phase — before Editor.js's own Tab-to-next-block — and moves the block the
+     key was typed in under its previous sibling / out from under its parent, as
+     one session transaction. A control (a checklist box, a button, a field), a
+     key from another view's region, and a tool that keeps its text in its own
+     editor (whose deepest editable is not the block's element) are left alone.
+   - A scoped `hydrate()` reads its parent's children, not the document: k levels
+     cost k bounded reads instead of k whole-document ones.
 8. **The tool owns the whole typed gesture.** A native tool applies every typed
    change itself, so Editor.js is kept out of the keys it would otherwise act on:
    `enableLineBreaks` makes Editor.js skip its own Enter (which splits
@@ -129,7 +154,7 @@ review opinion.
 ## Commands
 
 ```sh
-bun test                 # 74 component tests (DOM via happy-dom)
+bun test                 # 82 component tests (DOM via happy-dom)
 tsc --noEmit             # strict typecheck of src + tests
 node scripts/check-dependency-boundary.mjs
 node scripts/prepare-example.mjs   # pack + install the independent consumer

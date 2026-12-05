@@ -8,6 +8,9 @@
 //
 //   E2E_SERVER_BIN=<path to rustyred-thg-server> node scripts/e2e/stack.mjs
 //
+// Pass --built after `bun run build` to serve the deployable Nitro output
+// instead of the dev server with the same API and sign-in configuration.
+//
 // Then, in another shell: node scripts/e2e/review.mjs
 //
 // With E2E_IDENTITY=neon, people sign in the way production offers: GitHub
@@ -39,7 +42,9 @@
 //
 // With E2E_SCRIPTED_MODEL set, for scripts/e2e/project-context.mjs, Theorem's
 // catalog also lists fixture/scripted, served by scripts/e2e/scripted-model.mjs:
-// a model that follows a rule, so a scenario can say what a turn will do.
+// a model that follows a rule, so a scenario can say what a turn will do. It is
+// the deployment's default model too, so /models reports it as the default and
+// a turn that names no model runs on it.
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import {
@@ -100,6 +105,12 @@ const root = resolve(import.meta.dirname, '../..')
 const server = process.env.E2E_SERVER_BIN
 if (!server || !existsSync(server)) {
   console.error('Set E2E_SERVER_BIN to a built rustyred-thg-server.')
+  process.exit(1)
+}
+const built = process.argv.includes('--built')
+const builtEntry = '.output/server/index.mjs'
+if (built && !existsSync(join(root, builtEntry))) {
+  console.error('Run `bun run build` before starting the stack with --built.')
   process.exit(1)
 }
 
@@ -256,7 +267,9 @@ const catalogWriters = [
   'E2E_CONTEXT_STANDIN',
 ].filter((name) => process.env[name])
 if (catalogWriters.length > 1) {
-  console.error(`${catalogWriters.join(' and ')} each write the catalog. Set one.`)
+  console.error(
+    `${catalogWriters.join(' and ')} each write the catalog. Set one.`,
+  )
   process.exit(1)
 }
 if (process.env.E2E_SCRIPTED_MODEL) {
@@ -293,6 +306,13 @@ if (process.env.E2E_SCRIPTED_MODEL) {
   )
   // The scripted model checks no credential; the catalog wants one named.
   serverEnv.FIXTURE_API_KEY = 'scripted-model-not-a-secret'
+  // This stack has no OpenRouter credential, so the organization's shipped
+  // default (an OpenRouter row) could not be bound: /models answered
+  // chat_model_credential_missing and the composer had nothing to run. Make the
+  // fixture the front role's model, through the provider/model pin an operator
+  // uses. Assigned after provider-keys.env is merged in above, so a pin from
+  // that file does not decide what this stack's default is.
+  serverEnv.THEOREMWEB_CHAT_MODEL = `${SCRIPTED_MODEL.provider}/${SCRIPTED_MODEL.model}`
 }
 if (process.env.E2E_KEY_STANDIN) {
   start('standin', process.execPath, ['scripts/e2e/provider-standin.mjs'], {
@@ -409,10 +429,23 @@ await ready('server', `${API}/.well-known/oauth-authorization-server`)
 const { THEOREM_API_TOKEN: _deploymentToken, ...uiEnv } = process.env
 start(
   'ui',
-  process.execPath,
-  ['node_modules/.bin/vite', 'dev', '--port', String(UI_PORT), '--strictPort'],
+  built ? 'bun' : process.execPath,
+  built
+    ? ['run', builtEntry]
+    : [
+        'node_modules/.bin/vite',
+        'dev',
+        '--port',
+        String(UI_PORT),
+        '--strictPort',
+      ],
   {
     ...uiEnv,
+    ...(built && {
+      NODE_ENV: 'production',
+      NITRO_HOST: '127.0.0.1',
+      NITRO_PORT: String(UI_PORT),
+    }),
     ...signIn.ui,
     THEOREM_API_URL: API,
     THEOREM_OAUTH_CLIENT_ID: CLIENT_ID,

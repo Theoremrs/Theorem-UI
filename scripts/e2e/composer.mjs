@@ -4,10 +4,22 @@
 //
 //   node scripts/e2e/composer.mjs
 //   node scripts/e2e/composer.mjs --built
+//   node scripts/e2e/composer.mjs --profile
+//
+// The default run is the composer the app ships: the Markdown (Crepe) editor.
+// `--profile` opens the same page through the profile's own gate
+// (`?composer=engine`), so the
+// Document Engine composer is checked by the same cases against the same
+// fixture, not by a second set of assertions. What differs between the two is
+// where the DOM says what it says -- the profile's input is a holder of block
+// editables rather than one ProseMirror element, and its code blocks are their
+// own CodeMirror views -- so the caret, the code block, the selected text and
+// the link's address field are read the way each composer actually states them.
 import { chromium, firefox } from 'playwright-core'
 import { servePage } from './harness.mjs'
 
 const served = await servePage('composer')
+const profile = process.argv.includes('--profile')
 const checks = []
 const check = (name, pass, detail) => {
   checks.push(pass)
@@ -34,9 +46,34 @@ try {
     pageErrors.push(error.message)
     console.error(error.message)
   })
-  await page.goto(served.url)
+  await page.goto(profile ? `${served.url}?composer=engine` : served.url)
   const input = page.getByRole('textbox', { name: 'Message input' })
   await input.waitFor()
+  if (profile) {
+    // The gate is a render-time choice: a run that silently fell back to the
+    // Markdown editor would pass these cases while measuring the other editor.
+    await page.locator('[data-note-engine]').waitFor({ state: 'visible' })
+    check(
+      'the profile is the mounted input',
+      (await page.locator('.milkdown').count()) === 0 &&
+        (await page.locator('[data-note-engine] [data-block-id]').count()) > 0,
+    )
+  }
+  // The profile's input is a holder of block editables; the Markdown editor's
+  // is one ProseMirror element. Putting the caret in the message text is a
+  // click on that element where there is one, and on the first block where the
+  // text is made of blocks.
+  const caretIntoInput = async () => {
+    if (!profile) return input.click()
+    await page.locator('[data-note-engine] [data-block-id]').first().click()
+  }
+  // "The composer kept the caret": the Markdown editor's input IS the caret's
+  // element; the profile's holds it. Both are read strictly -- nothing here
+  // accepts a caret that left the message input.
+  const caretInInput = () =>
+    profile
+      ? input.evaluate((el) => el.contains(document.activeElement))
+      : input.evaluate((el) => document.activeElement === el)
   const sent = () => page.getByTestId('sent-count').textContent()
   const submits = () => page.getByTestId('submit-count').textContent()
   const draft = () => page.getByTestId('draft').textContent()
@@ -53,7 +90,7 @@ try {
   }
 
   await load('Plain')
-  await input.click()
+  await caretIntoInput()
   await page.keyboard.press('End')
   await page.keyboard.press('Shift+Enter')
   await page.keyboard.type('Second paragraph')
@@ -106,7 +143,7 @@ try {
   )
 
   await load('Empty')
-  await input.click()
+  await caretIntoInput()
   await page.keyboard.type('```c++')
   await page.keyboard.press('Enter')
   await page.keyboard.type('a / b')
@@ -118,12 +155,9 @@ try {
   )
 
   await page.keyboard.press('Alt+ArrowDown')
-  check(
-    'Alt+Down leaves code in the composer',
-    await input.evaluate((el) => document.activeElement === el),
-  )
+  check('Alt+Down leaves code in the composer', await caretInInput())
   await load('Empty')
-  await input.click()
+  await caretIntoInput()
   await page.keyboard.type('```')
   await page.keyboard.press('Enter')
   await code.waitFor()
@@ -201,7 +235,7 @@ try {
     ],
   ]) {
     await load('Empty')
-    await input.click()
+    await caretIntoInput()
     await page.keyboard.press('ArrowRight')
     const handled = await paste(plain, html)
     await page
@@ -270,55 +304,89 @@ try {
     { sent: await sent(), submits: await submits() },
   )
 
-  await load('Markdown')
-  await input.click()
-  // Select a text range instead of ProseMirror's Select All.
-  await input.evaluate((el) => {
-    const range = document.createRange()
-    range.selectNodeContents(el.querySelector('p'))
-    const selection = window.getSelection()
-    selection.removeAllRanges()
-    selection.addRange(range)
-  })
+  // The selection's own controls: the toolbar a selected range raises, and the
+  // address a link is given. Both composers have them -- the Markdown editor
+  // Crepe's, the profile its own (chat/composer-selection) -- and both raise
+  // them over the words that are selected, so the case is written once. The
+  // toolbar's items state their name the same way in both; the text is selected
+  // where each composer keeps it, and the address is typed into the field each
+  // one draws.
+  const selectMessageText = async () => {
+    await load('Markdown')
+    if (profile) {
+      const block = page.locator('[data-note-engine] [data-block-id]').first()
+      await block.click()
+      await block.evaluate((el) => {
+        const range = document.createRange()
+        range.selectNodeContents(el)
+        const selection = window.getSelection()
+        selection.removeAllRanges()
+        selection.addRange(range)
+      })
+      return
+    }
+    await input.click()
+    // Select a text range instead of ProseMirror's Select All.
+    await input.evaluate((el) => {
+      const range = document.createRange()
+      range.selectNodeContents(el.querySelector('p'))
+      const selection = window.getSelection()
+      selection.removeAllRanges()
+      selection.addRange(range)
+    })
+  }
+  const addressField = () =>
+    page.locator(
+      profile ? '.composer-link__address' : '.milkdown-link-edit .input-area',
+    )
+
+  // A control a composer does not put on screen fails its case with that as
+  // the reason; it does not end the run before the cases after it.
+  const onScreen = (locator, timeout = 5000) =>
+    locator
+      .first()
+      .waitFor({ state: 'visible', timeout })
+      .then(
+        () => true,
+        () => false,
+      )
+
+  await selectMessageText()
   await page.waitForFunction(
     () => window.getSelection()?.toString() === 'Select this text',
   )
   const bold = page.locator('[data-toolbar-item="bold"]')
-  await bold.waitFor({ state: 'visible' })
-  await bold.click()
+  const toolbar = await onScreen(bold)
+  if (toolbar) await bold.click()
   check(
     'selection toolbar formatting leaves the message in the composer',
-    (await sent()) === '0' &&
+    toolbar &&
+      (await sent()) === '0' &&
       (await submits()) === '0' &&
       (await draft()) === '**Select this text**',
-    await draft(),
+    { draft: await draft(), toolbar },
   )
 
-  await load('Markdown')
-  await input.click()
-  await input.evaluate((el) => {
-    const range = document.createRange()
-    range.selectNodeContents(el.querySelector('p'))
-    const selection = window.getSelection()
-    selection.removeAllRanges()
-    selection.addRange(range)
-  })
+  await selectMessageText()
   await page.waitForFunction(
     () => window.getSelection()?.toString() === 'Select this text',
   )
   const link = page.locator('[data-toolbar-item="link"]')
-  await link.waitFor({ state: 'visible' })
-  await link.click()
-  const address = page.locator('.milkdown-link-edit .input-area')
-  await address.waitFor({ state: 'visible' })
-  await address.fill('https://example.com/docs')
-  await address.press('Enter')
+  const offered = await onScreen(link)
+  if (offered) await link.click()
+  const address = addressField()
+  const addressing = offered && (await onScreen(address))
+  if (addressing) {
+    await address.fill('https://example.com/docs')
+    await address.press('Enter')
+  }
   check(
     'Enter in the link address applies the link without sending the message',
-    (await sent()) === '0' &&
+    addressing &&
+      (await sent()) === '0' &&
       (await submits()) === '0' &&
       (await draft()) === '[Select this text](https://example.com/docs)',
-    await draft(),
+    { draft: await draft(), toolbar: offered, address: addressing },
   )
   // A real paste: the text goes on the system clipboard and the paste key
   // reads it back, so the browser builds the paste event itself.
@@ -344,7 +412,7 @@ try {
   const tile = page.locator('.aui-attachment-tile')
 
   await load('Empty')
-  await input.click()
+  await caretIntoInput()
   await realPaste(LONG)
   await until('attachments', "text === 'Pasted text.txt'")
   check(
@@ -378,7 +446,7 @@ try {
   )
 
   await load('Empty')
-  await input.click()
+  await caretIntoInput()
   await realPaste(LONG)
   await page
     .locator('.aui-attachment-tile[role="button"]')
@@ -402,7 +470,9 @@ try {
   // the caret is where the paste would have left it: after the text.
   await page
     .waitForFunction(
-      () => document.activeElement?.closest('.ProseMirror') !== null,
+      () =>
+        document.activeElement?.closest('.ProseMirror, [data-block-id]') !==
+        null,
       undefined,
       { timeout: 3000 },
     )
@@ -425,7 +495,7 @@ try {
   )
 
   await load('Empty')
-  await input.click()
+  await caretIntoInput()
   await realPaste('A short note')
   await until('draft', "text === 'A short note'")
   check(

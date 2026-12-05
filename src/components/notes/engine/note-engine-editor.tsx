@@ -25,6 +25,7 @@ import type { Note } from '@/lib/theorem/notes'
 import { cn } from '@/lib/utils'
 import { openEngineDocument } from './document'
 import type { EngineDocumentDeps } from './document'
+import { nativeProjectionHost } from './native-tools'
 import { useReferenceLookup } from './reference-lookup'
 import { nativeToolsFor } from './tools'
 
@@ -140,7 +141,6 @@ export function NoteEngineEditor({
     const abandoned = () => state.cancelled
     let bridge: EditorBridge | null = null
     let release: (() => void) | null = null
-    let stopUpdates: (() => void) | null = null
     let stopLeave: (() => void) | null = null
     let stopCommitted: (() => void) | null = null
 
@@ -155,16 +155,31 @@ export function NoteEngineEditor({
           EditorJS: EditorJS as never,
           nativeTools: nativeToolsFor(document.session.adapter.registration, {
             references,
+            // A projection block reads its source through the generated native
+            // route. The revision is the sync core's accepted pointer (exact
+            // decimal text, or no pin before the first record), and the
+            // document's own commit event retries an answer the route could not
+            // give yet. Both are read per call, never captured here: a commit
+            // moves them.
+            projections: nativeProjectionHost({
+              documentId: document.documentId,
+              revision: () => document.state().revision?.position,
+              subscribe: (listener) => document.onCommitted(listener),
+            }),
           }),
           editorConfig: { placeholder: 'Type / for blocks' },
+          // A note is a tree: a block's children are drawn as a scoped view of
+          // this same session (one document, one undo stack, one outbox), and
+          // Tab/Shift+Tab move the focused block in and out of that tree.
+          children: true,
+          indent: true,
         })
         if (abandoned()) return
         setFailure(undefined)
-        // An authored edit is committed once the typing settles.
-        stopUpdates = document.session.editor.subscribeUpdates(() =>
-          document.schedule(),
-        )
-        // Leaving the page saves what the editor holds, as the note surface does.
+        // Leaving the page asks the sync core for one cycle, as the note surface
+        // does. An authored edit is already in the document's outbox (the
+        // document subscribes to its own session's local commits), so a page
+        // that goes away loses nothing by not waiting for the authority here.
         stopLeave = onLeavePage(() => void document.flush())
         const place = places.get(key)
         if (place !== undefined && onScreen(element)) restore(element, place)
@@ -186,7 +201,6 @@ export function NoteEngineEditor({
 
     return () => {
       state.cancelled = true
-      stopUpdates?.()
       stopLeave?.()
       stopCommitted?.()
       if (bridge !== null) {

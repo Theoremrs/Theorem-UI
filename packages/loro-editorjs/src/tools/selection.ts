@@ -12,20 +12,18 @@ function textNodes(root: HTMLElement): Text[] {
   return nodes
 }
 
-/** UTF-16 offset of a DOM position inside `root`. */
+/** UTF-16 offset of a DOM position inside `root`.
+ *
+ * A position is either in a text node, or between the children of an element --
+ * the root among them: `selectNodeContents` on a block, or a selection a person
+ * made over a whole line rather than inside a word, names element containers.
+ */
 export function textOffsetWithin(
   root: HTMLElement,
   node: Node | null,
   offset: number,
 ): number | null {
   if (node === null) return null
-  if (node === root) {
-    const children = Array.from(root.childNodes)
-    const child =
-      children[Math.max(0, Math.min(offset, children.length))] ?? null
-    if (child === null) return root.textContent?.length ?? 0
-    return textOffsetWithin(root, child, 0)
-  }
   if (node.nodeType === 3) {
     let total = 0
     for (const textNode of textNodes(root)) {
@@ -34,9 +32,24 @@ export function textOffsetWithin(
     }
     return null
   }
-  if (!root.contains(node)) return null
+  // `Node.contains` is true for the node itself, so the root is read here too.
+  if (node !== root && !root.contains(node)) return null
+  const children = node.childNodes
+  const child = children[Math.max(0, Math.min(offset, children.length))] ?? null
+  return child === null
+    ? (root.textContent?.length ?? 0)
+    : textBefore(root, child)
+}
+
+/** How much of the root's text stands before `node` begins. */
+function textBefore(root: HTMLElement, node: Node): number {
   let total = 0
   for (const textNode of textNodes(root)) {
+    // The position precedes the first text node it does not hold: the node's
+    // own text, or the text that comes after it in document order.
+    if (textNode === node || node.contains(textNode)) break
+    if ((node.compareDocumentPosition(textNode) & 4) /* FOLLOWING */ !== 0)
+      break
     total += textNode.data.length
   }
   return total

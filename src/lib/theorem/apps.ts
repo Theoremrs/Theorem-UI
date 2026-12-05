@@ -1,8 +1,9 @@
 // SOURCING: @theoremharness/sdk documents (Theorem Documents v2), loro-crdt (the canonical body), async-mutex (one save queue per App), zod through notebooks/forms (a saved notebook's form)
 // Revision coordination over the existing Documents SDK and canonical Loro body.
-import type { Theorem } from './client'
+import { checkedPosition } from '@theorem/document-engine'
 import { Mutex } from 'async-mutex'
 import { LoroDoc } from 'loro-crdt/base64'
+import type { Theorem } from './client'
 import { describeError, hasStatus, mutate, theorem } from './client'
 import { fromBase64, toBase64 } from '../blocks/state'
 import { parseNotebookForm } from '../notebooks/forms'
@@ -167,7 +168,7 @@ export class AppDocument {
       snapshot = await this.api.snapshot({
         documentId: this.documentId,
         schema: 'theorem-document/2',
-        expectedPosition: Number(snapshot.summary.revision.position),
+        expectedPosition: checkedPosition(snapshot.summary.revision.position),
         expectedDigest: snapshot.summary.revision.contentDigest,
       })
     }

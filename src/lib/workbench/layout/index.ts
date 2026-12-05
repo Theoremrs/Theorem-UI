@@ -23,3 +23,9 @@ export {
   type LayoutDocument,
   type LayoutRecord,
 } from './layout'
+export {
+  createRevisionedLayout,
+  type LayoutIntent,
+  type LayoutRoutes,
+  type RevisionedLayout,
+} from './sync'

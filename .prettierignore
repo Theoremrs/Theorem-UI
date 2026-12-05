@@ -39,3 +39,6 @@ src/stories/fixtures/scene
 # Browser Q8 producer: byte-identical to Theorem, pinned by vendor/semantic-q8/lock.json
 vendor/semantic-q8/semantic.js
 .semantic-q8
+
+# Byte-exact source-file fixtures for the TR-U04 check: their bytes are the fixture
+scripts/e2e/fixtures/source-files/

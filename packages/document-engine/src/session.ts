@@ -19,8 +19,8 @@ import { contentDigest, fromBase64, toBase64 } from './bytes.ts'
 import type { BlockRegistration } from './registry.ts'
 import { DOCUMENT_SCHEMA } from './registry.ts'
 import {
+  checkedPosition,
   DocumentEngineRefusal,
-  exactPosition,
   positionHeader,
 } from './revision.ts'
 import { TheoremSchemaAdapter } from './schema.ts'
@@ -72,6 +72,19 @@ export interface OpenTheoremDocumentOptions {
   readonly peer?: string
   /** Undo configuration for this session. */
   readonly undo?: SessionUndoOptions | false
+  /**
+   * Who delivers this session's committed bytes.
+   *
+   * `session` (the default): the session queues every local batch itself, and
+   * `commit()` is the one way its work leaves. `host`: a durable owner outside
+   * this session takes each batch as the editor commits it (the sync core keeps
+   * its own outbox), so the session queues nothing and `commit()` is not a
+   * delivery path -- it refuses rather than sending a second copy of work the
+   * host already owns. Say which one owns delivery; a session that queued bytes
+   * nobody was going to send costs the whole document's worth of memory on a long
+   * session, and a session that refused to say leaves its caller guessing.
+   */
+  readonly delivery?: 'session' | 'host'
 }
 
 /** What a commit hands back. */
@@ -84,12 +97,20 @@ export interface CommitResult {
   readonly updates: number
 }
 
+/** What a cached open needs: the bytes this device kept, and the revision they are. */
+export interface HeldDocument {
+  /** base64-free: the exact canonical snapshot bytes the device kept. */
+  readonly bytes: Uint8Array
+  /** The revision those bytes were read at, carried verbatim. */
+  readonly revision: Theorem.DocumentRevision
+}
+
 /**
  * One document, opened over Documents v2 and edited through the binding.
  *
  * Owns the Loro document and the binding session; the adapter and the editor
- * session are its surface. Commits carry only this peer's authored bytes, and the
- * revision precondition is the head the bootstrap (or the last commit) returned.
+ * session are its surface. Commits carry only this peer's authored bytes, and
+ * the revision precondition is the head the bootstrap (or the last commit) returned.
  */
 export class TheoremDocumentSession {
   readonly documentId: string
@@ -107,11 +128,15 @@ export class TheoremDocumentSession {
   private readonly unsubscribeUpdates: () => void
   private disposed = false
 
+  /** Whether this session queues its own batches, or a host delivers them. */
+  private readonly delivers: boolean
+
   private constructor(
     options: OpenTheoremDocumentOptions,
     doc: LoroDoc,
     revision: Theorem.DocumentRevision,
   ) {
+    this.delivers = options.delivery !== 'host'
     this.transport = options.transport
     this.csrfToken = options.csrfToken
     this.documentId = options.documentId
@@ -136,10 +161,14 @@ export class TheoremDocumentSession {
     })
     this.acknowledged = doc.version()
     // Local bytes only: an inbound update is not this peer's work and is never
-    // handed back to the authority as if it were.
-    this.unsubscribeUpdates = this.editor.subscribeUpdates((bytes) => {
-      if (bytes.length > 0) this.pendingUpdates.push(bytes)
-    })
+    // handed back to the authority as if it were. A host-delivered session keeps
+    // none of them: the host already has each batch, and a second queue would
+    // hold the session's whole authored history for nothing.
+    this.unsubscribeUpdates = this.delivers
+      ? this.editor.subscribeUpdates((bytes) => {
+          if (bytes.length > 0) this.pendingUpdates.push(bytes)
+        })
+      : () => undefined
   }
 
   /**
@@ -157,19 +186,25 @@ export class TheoremDocumentSession {
       schema: DOCUMENT_SCHEMA,
     })
     const revision = head.summary.revision
-    // The one place the wire's `number | bigint` meets a `number` parameter. A
-    // position this runtime cannot hold exactly is refused, never rounded.
-    const expectedPosition = exactPosition(revision.position)
     const snapshot = await options.transport.snapshot({
       documentId: options.documentId,
       schema: DOCUMENT_SCHEMA,
-      expectedPosition,
+      expectedPosition: checkedPosition(revision.position),
       expectedDigest: revision.contentDigest,
     })
     if (snapshot.summary.documentId !== options.documentId)
       throw new DocumentEngineRefusal(
         'document-id-mismatch',
         `asked for ${options.documentId} and read ${snapshot.summary.documentId}`,
+      )
+    const actual = snapshot.summary.revision
+    if (
+      positionHeader(actual.position) !== positionHeader(revision.position) ||
+      actual.contentDigest !== revision.contentDigest
+    )
+      throw new DocumentEngineRefusal(
+        'snapshot-revision-mismatch',
+        'the returned snapshot is not the document revision requested',
       )
     const body = snapshot.canonical
     if (body.placement !== 'inline')
@@ -179,18 +214,50 @@ export class TheoremDocumentSession {
       )
     const bytes = fromBase64(body.bytesBase64)
     const digest = await contentDigest(bytes)
-    if (digest !== snapshot.summary.revision.contentDigest)
+    if (digest !== actual.contentDigest)
       throw new DocumentEngineRefusal(
         'snapshot-digest-mismatch',
-        `snapshot bytes digest ${digest} is not the revision's ${snapshot.summary.revision.contentDigest}`,
+        `snapshot bytes digest ${digest} is not the revision's ${actual.contentDigest}`,
       )
     const doc = LoroDoc.fromSnapshot(bytes)
-    return new TheoremDocumentSession(options, doc, snapshot.summary.revision)
+    return new TheoremDocumentSession(options, doc, actual)
   }
 
-  /** How many local updates are waiting for a commit. */
+  /**
+   * Open the copy this device kept, without reading the authority.
+   *
+   * This is the cached open: a device that already holds a document's canonical
+   * bytes can bind them while the authority cannot be reached, so a note the
+   * person already has opens instead of failing. Nothing is verified here, and
+   * nothing can be: there is no head to compare the bytes with. That is why the
+   * caller decides -- the copy is this account's record for this document, kept
+   * after an authorized read -- and why a REFUSAL is never a reason to call this:
+   * a copy on the device is not a way around the authority's answer about who
+   * may read the document.
+   */
+  static openFrom(
+    options: OpenTheoremDocumentOptions,
+    held: HeldDocument,
+  ): TheoremDocumentSession {
+    return new TheoremDocumentSession(
+      options,
+      LoroDoc.fromSnapshot(held.bytes),
+      held.revision,
+    )
+  }
+
+  /**
+   * How many local updates are waiting for this session to commit them. A
+   * host-delivered session holds none: its batches are the host's from the moment
+   * the editor commits them.
+   */
   pending(): number {
     return this.pendingUpdates.length
+  }
+
+  /** Whether this session is the one that delivers its batches. */
+  get ownsDelivery(): boolean {
+    return this.delivers
   }
 
   /**
@@ -210,6 +277,11 @@ export class TheoremDocumentSession {
       throw new DocumentEngineRefusal(
         'no-local-updates',
         'session is disposed; reopen the document to commit',
+      )
+    if (!this.delivers)
+      throw new DocumentEngineRefusal(
+        'no-local-updates',
+        'this session is delivered by its host; its bytes are not committed here',
       )
     if (this.pendingUpdates.length === 0)
       throw new DocumentEngineRefusal(

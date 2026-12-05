@@ -52,6 +52,8 @@ import {
   renamed,
   subfolders,
   useDeleteFolder,
+  useFiledFolder,
+  useMembership,
   useMoveNote,
   useNewFolder,
   useNoteFolders,
@@ -86,11 +88,13 @@ import {
   SECTION,
   after,
   collide,
+  draggedNote,
   dragNames,
   dragsFiles,
   dropSteps,
   importMarkdownFiles,
   markdownFilesOf,
+  noteRowId,
   stepKeys,
 } from './note-drop'
 import type { DropStep } from './note-drop'
@@ -661,6 +665,7 @@ function NoteSections({
   const agentNotes = useNoteLibrary(query, 'agent', order)
   const folders = useNoteFolders()
   const move = useMoveNote()
+  const member = useMembership()
   const update = useUpdateFolder()
   const { layout, edit, trouble } = useNotesLayout()
   const sensors = useSensors(
@@ -676,13 +681,13 @@ function NoteSections({
       },
     }),
   )
-  const folderOf = folders.data?.folderOf
+  const foldersOf = folders.data?.foldersOf
   const notes = library.data
   // A folder lists the notes of the pages already read; read on until it has them all.
   const unread =
-    !!folderOf &&
+    !!foldersOf &&
     !!notes &&
-    [...folderOf.keys()].some((id) => !notes.some((note) => note.opens === id))
+    [...foldersOf.keys()].some((id) => !notes.some((note) => note.opens === id))
   const { hasNextPage, isFetchingNextPage, isError, fetchNextPage } = library
   useEffect(() => {
     if (unread && hasNextPage && !isFetchingNextPage && !isError)
@@ -707,9 +712,9 @@ function NoteSections({
   // Without its folders the list still shows every note, loose.
   const filed = folders.data ?? {
     folders: [],
-    folderOf: new Map<string, string>(),
+    foldersOf: new Map<string, readonly string[]>(),
   }
-  const { loose, inFolder } = placeNotes(library.data, filed.folderOf)
+  const { loose, inFolder } = placeNotes(library.data, filed.foldersOf)
   const searching = Boolean(query.trim())
   // A search shows the folders it found a note in, and the folders around them.
   const filled = (id: string): boolean =>
@@ -749,8 +754,15 @@ function NoteSections({
     switch (step.kind) {
       case 'move-section':
         return edit((l) => moveSection(l, step.section, step.to))
-      case 'file':
-        return move.mutate({ documentId: step.documentId, to: step.to })
+      case 'unfile':
+        // The correction moves the filing's shelf; the note's own folders stay.
+        return move.mutate({ documentId: step.documentId, to: null })
+      case 'member':
+        return member.mutate({
+          documentId: step.documentId,
+          collectionId: step.into,
+          member: true,
+        })
       case 'nest':
         return update.mutate({
           collectionId: step.folderId,
@@ -761,7 +773,11 @@ function NoteSections({
     }
   }
   const onDragEnd = ({ active, over }: DragEndEvent) =>
-    dropSteps(active.id, over?.id ?? null, filed).forEach(run)
+    dropSteps(
+      { id: active.id, documentId: draggedNote(active.data.current) },
+      over?.id ?? null,
+      filed,
+    ).forEach(run)
   const name = dragNames(layout, filed.folders, library.data)
   const announcements: Announcements = {
     onDragStart: ({ active }) => `Picked up ${name(active.id)}.`,
@@ -803,9 +819,12 @@ function NoteSections({
           </Button>
         </p>
       )}
-      {(move.error ?? update.error) && (
+      {(move.error ?? member.error ?? update.error) && (
         <p role="alert" className="px-2 pb-1 text-xs text-error-ink">
-          {describeError(move.error ?? update.error, 'document')}
+          {describeError(
+            move.error ?? member.error ?? update.error,
+            'document',
+          )}
         </p>
       )}
       {searching && !shown.length && !loose.length && !agentsFound && (
@@ -992,7 +1011,11 @@ function NoteFolderItem({
         {notes.length > 0 && (
           <ul className="flex flex-col">
             {notes.map((entry) => (
-              <DraggableNoteRow key={entry.documentId} entry={entry} />
+              <DraggableNoteRow
+                key={entry.documentId}
+                entry={entry}
+                inFolder={folder.collectionId}
+              />
             ))}
           </ul>
         )}
@@ -1153,6 +1176,10 @@ function SectionsMenu({
   const { layout, edit } = useNotesLayout()
   const navigate = useNavigate()
   const count = layout.sections.length
+  const folders = useNoteFolders()
+  const filed = useFiledFolder(note ?? undefined)
+  const member = useMembership()
+  const held = note ? (folders.data?.foldersOf.get(note) ?? []) : []
   const { attach: attachGlass, className: glassClass } = useChromeMenuGlass()
   return (
     <ContextMenu.Portal>
@@ -1178,6 +1205,68 @@ function SectionsMenu({
                 <Icon.Panels className="size-4" />
                 Open to the side
               </ContextMenu.Item>
+              {/* One check per folder: the check is the membership, so ticking
+                  it adds the note there and clearing it takes it out of that
+                  folder alone. The shelf the filing names is moved by `Move to`,
+                  never dropped here. */}
+              {note &&
+                folders.data !== undefined &&
+                folders.data.folders.length > 0 && (
+                  <ContextMenu.SubmenuRoot>
+                    <ContextMenu.SubmenuTrigger
+                      className={menuItem}
+                      disabled={member.isPending}
+                    >
+                      <Folder aria-hidden="true" className="size-4" />
+                      In folders
+                      <ChevronRight
+                        aria-hidden="true"
+                        className="ms-auto size-4 text-ink-faint"
+                      />
+                    </ContextMenu.SubmenuTrigger>
+                    <ContextMenu.Portal>
+                      <ContextMenu.Positioner className="z-50">
+                        <ChromeMenuPopup className="min-w-44">
+                          {folders.data.folders.map((into) => {
+                            const is = held.includes(into.collectionId)
+                            const isFiled = filed.data === into.collectionId
+                            return (
+                              <ContextMenu.CheckboxItem
+                                key={into.collectionId}
+                                className={menuItem}
+                                checked={is}
+                                disabled={member.isPending || isFiled}
+                                label={`In the folder ${into.name}`}
+                                title={
+                                  isFiled
+                                    ? 'Filed here: Move to moves it elsewhere'
+                                    : undefined
+                                }
+                                onCheckedChange={(checked) =>
+                                  member.mutate({
+                                    documentId: note,
+                                    collectionId: into.collectionId,
+                                    member: checked,
+                                  })
+                                }
+                              >
+                                <ContextMenu.CheckboxItemIndicator className="flex size-4 items-center justify-center">
+                                  <Icon.Check className="size-3.5" />
+                                </ContextMenu.CheckboxItemIndicator>
+                                <span className="min-w-0 flex-1 truncate">
+                                  {into.name}
+                                  {isFiled && (
+                                    <span className="sr-only"> (filed here)</span>
+                                  )}
+                                </span>
+                              </ContextMenu.CheckboxItem>
+                            )
+                          })}
+                        </ChromeMenuPopup>
+                      </ContextMenu.Positioner>
+                    </ContextMenu.Portal>
+                  </ContextMenu.SubmenuRoot>
+                )}
               <ContextMenu.Separator className="my-1 h-px bg-separator" />
             </>
           )}
@@ -1424,11 +1513,24 @@ function NoteList({
 }
 
 /** A note the person can drag onto a folder or a section, by the document it opens. */
-function DraggableNoteRow({ entry }: { entry: NoteEntry }) {
-  const drag = useDraggable({ id: noteItem(entry.opens) })
+function DraggableNoteRow({
+  entry,
+  inFolder,
+}: {
+  entry: NoteEntry
+  /** The folder the row is shown in; a loose row is in none. */
+  inFolder?: string
+}) {
+  // A note is a row in every folder it holds, so the row, not the note, is what
+  // a drag picks up: its id says which row, its data says which note.
+  const drag = useDraggable({
+    id: noteRowId(entry.opens, inFolder),
+    data: { documentId: entry.opens },
+  })
   return (
     <NoteRow
       entry={entry}
+      inFolder={inFolder}
       drag={{
         ref: drag.setNodeRef,
         props: { ...drag.attributes, ...drag.listeners },
@@ -1443,9 +1545,12 @@ function DraggableNoteRow({ entry }: { entry: NoteEntry }) {
 
 function NoteRow({
   entry,
+  inFolder,
   drag,
 }: {
   entry: NoteEntry
+  /** The folder the row is shown in: the same note is a row in each it holds. */
+  inFolder?: string
   drag?: {
     ref: (node: HTMLElement | null) => void
     props: object
@@ -1457,7 +1562,12 @@ function NoteRow({
   const active = documentId === entry.opens
   const marked = useSelection((s) => s.refs.has(entry.opens))
   return (
-    <li ref={drag?.ref} style={drag?.style} data-note-id={entry.opens}>
+    <li
+      ref={drag?.ref}
+      style={drag?.style}
+      data-note-id={entry.opens}
+      data-in-folder={inFolder}
+    >
       <button
         type="button"
         {...drag?.props}

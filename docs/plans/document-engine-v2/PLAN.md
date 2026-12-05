@@ -2,7 +2,7 @@
 
 - **Date:** 2026-11-30
 - **Spec ID:** SPEC-THEOREM-DOCUMENT-ENGINE-2.0
-- **Status:** Stage 0 in implementation. This document is the plan of record; the checklist at `Theorem:.harness/checklists/SPEC-THEOREM-DOCUMENT-ENGINE-2.0.json` is the single task ledger (validated by `scripts/check-spec-oracles.py`).
+- **Status:** Remaining Stage 3–5 implementation in progress. The stage evidence is in [EVIDENCE.md](EVIDENCE.md); the checklist at `Theorem:.harness/checklists/SPEC-THEOREM-DOCUMENT-ENGINE-2.0.json` is the single task ledger (validated by `scripts/check-spec-oracles.py`). No Stage 6 release claim.
 - **Owner:** Travis-Gilbert. **Orchestrator:** the parent Delta agent (review, spec fidelity, sequencing). **Implementation:** subagents on `deepseek/deepseek-v4.1-flash-1017` (OpenRouter), per the owner's instruction.
 - **Repositories:** `Theorem-UI` and `Theorem`, both on `feat/document-engine-v2` (stacked pair; see BASELINE.md).
 
@@ -22,6 +22,23 @@ Decisions D01–D12 in spec §2 are binding and are not reopened by implementati
 1. **Notes-port D14** ("Offline-first local copies? Not now. Stay online with merging.", `docs/plans/2026-11-29-notes-capacities-obsidian-port.md` §5) is **superseded by DE2 D05 / Stage 3**: local-first synchronization becomes a shared framework. NP-SYNC-03 (deferred under D14) is reopened under TR-S01–S10. The Notes-port checklist row stays as historical record; this program's ledger tracks the new obligation.
 2. **W02 editor gate** (`docs/plans/notes-redesign/W02-EDITOR-GATE.md`) rejected BlockNote partly on raw-Markdown fidelity. **Superseded for native documents by D01/D08** (Editor.js selected; Markdown is an import/export/publication projection). Its source-file-integrity and import/export regression corpus remains binding for the source path (TR-U04/U05).
 3. The Notes-port canonical model (NP-MODEL-01: one paragraph whose `LoroText` holds the whole Markdown) is the mismatch DE2 removes (spec §1). Migration preserves content/IDs/provenance (TR-U07); it is not a rewrite of history.
+
+### Prerelease sign-off (owner decision)
+
+- **Composer first.** The owner will test the real composer before signing
+  off. The current opt-in is a review surface, not proof that the new profile
+  can replace the default. Keep the chat composer shell, controls, and send
+  flow; the change is the editor inside it, not a composer redesign. Use the
+  same behavior checks on both profiles.
+  See [manual sign-off](MANUAL-SIGNOFF.md) for the preview and steps.
+- **Nested editing is required alongside composer.** Verify editing, undo,
+  and reopening nested blocks of the same canonical document. Read-only
+  transclusion does not count as nested editing.
+- **Legacy Notes migration (TR-U07) is deferred**, not passed. Do not migrate
+  the owner's existing Notes as part of the review.
+- **Document-backed classes are the first promotion target.** Record-backed
+  promotion is outside this prerelease slice; do not substitute a shadow record
+  or present record-backed promotion as shipped.
 
 ## Harness gap
 
@@ -56,7 +73,7 @@ Sequence is D11: Loro upgrade → binding → local-first sync → graph-native 
 |---|---|---|---|
 | X1 | **Remote update-byte readback:** `documents.changes` is metadata-only and no typed endpoint returns Loro update bytes. Extend Documents v2 + SDK (backward-compatible, server-first per §10) with incremental update readback (updates-since position/frontier, or feed extension carrying `updatesBase64`). Normal sync exchanges missing updates; snapshots bootstrap/checkpoint only. **LANDED `9ebdbc8d32`** (X1 worker died on a network outage; orchestrator merged, reviewed, re-ran: check clean, doc-store 3/3, server real-router 4/4, SDK updates 3/3). `GET /api/documents/v2/documents/:id/updates?since=<base64 VV>`; refuses foreign/ahead cursors (Loro silent-clamp trap), zero bytes when current, whole refusals write nothing; additive, native typed SDK, schema-free. Enables TR-S03/S04 (still open for the Stage 3 sync framework). | spec §7.2 "extend SDK/server contract if needed"; WIRING §13.4 | 3 (prerequisite LANDED) |
 | X2 | **Registry projection Rust→UI (DECIDED D-DE2-04 = native route):** the UI `BlockContribution` registry has no schemas/operations; canonical authority is the Rust `BlockSpec` registry. Serve ONE effective block registration over a native typed route (`GET /api/documents/v2/blocks`, capability-registry pattern), projection type defined at the registry owner (`theorem-block-registry/derive.rs`); generate the wire *types* (ts-rs/SDK) but never bake the roster *data*. UI contribution registry remains the renderer/lifecycle/insert-gesture layer, gaining a canonical `kind` join key. Baked-artifact option rejected (stale 13/9 vs roster 14/10, fails TR-B09); `theorem.blocks.v1` donor rejected (document projection, wrong owner). | D04, TR-B09; WIRING §13.1; X2 scout | 2 |
-| X3 | **Transact validation extension:** `DocumentProduct::transact` runs plain `import_batch` + dependency check only. The D-unit drill PROVED it accepts a wrong-document graft (foreign history commits). **Pulled forward to Stage 1** (E unit) to close TR-L04's wrong-resource rejection: refuse imports not causally descended from the document's accepted baseline / foreign container provenance, without breaking legitimate concurrent edits; reuse restricted-import patterns, no second write path. The broader allowed-mutation/operation-history validation per TR-S03 remains Stage 3. | spec §7.2; WIRING §5; D-unit de2_loro_import | **1 (E unit LANDED `9e02ccebc7`, TR-L04 verified)**; remainder 3 |
+| X3 | **Transact validation extension:** the original `import_batch` plus dependency check accepted a wrong-document graft. Stage 1 added causal provenance; Stage 3 now composes it with effective-registry mutation validation over the added operations, before publishing the detached state. Focused native tests pass; the mounted sync and edit checks on a matched server remain separate. | spec §7.2; WIRING §5; D-unit de2_loro_import | **1 (TR-L04 verified at `9e02ccebc7`) and 3 (TR-S03 mutation rules wired and locally verified)** |
 | X4 | **Workbench source wiring:** `DocumentEdit`/`DocumentSettle` effects have no TS consumer; handlers save via `file-sync`→Files v1. Stage 5 wires the workbench source route to the authorized file owner (text `documentSessions` contract) or explicitly records the unsupported route; embedded CodeMirror remains for browser source blocks. | D09, TR-U04; WIRING §13.2 | 5 |
 | X5 | **W02 corpus regeneration:** 15 synthetic fixtures were never committed; regenerate them (and the fixture maker) under this program's fixtures dir for TR-U04/U05; the 3 repo-doc fixtures exist. Binding fidelity guarantees carry over (WIRING §13.6). | spec §3 "preserve its valuable regression corpus" | 5 (capture starts Stage 0/1) |
 | X6 | **Durable local adapter:** reuse `@rustyreddb/browser` (OPFS, shared worker) + checkpoint Outcome discipline as the sync framework's local store foundation; no durable outbox exists today — build it there. Honest quota/eviction/private-browsing handling per `storageOutcome` codes. | spec §7.2; WIRING §13.3 | 3 |
@@ -92,7 +109,12 @@ Sequence is D11: Loro upgrade → binding → local-first sync → graph-native 
 
 Open questions deferred to their stages (trace before choosing): full block roster (Stage 2); whether `lib/workbench/files/files.ts` (`client.ide.workspace.files*`) reaches the same store as `theorem-files/1` (Stage 5).
 
-**Resolved by the Stage 4 scout (STAGE-4-GRAPH.md):** the `BlockData.id`↔TreeID mapping is the SAME value (`SessionBlockId = TreeID`, projection `id = node.to_string()`) — B2's adapter encoding is grounded. The Stage 4 atomic edge-commit seam is `DocStore::commit_with_head`'s single conditional batch (extend `CommitInput.reference_intents`, no outbox); record identity reuses `linked_to_identity_bytes`. **Eight owner decisions (A–H) are surfaced in STAGE-4-GRAPH.md §6 and await the owner** — notably the multi-support edge record shape (stored-contract migration), the class-identity roster (TR-O01), the duplicate `IN_COLLECTION` authority (doc-store `DocCollection` vs commonplace `COLLECTION_LABEL`, a stored-data migration), transclusion pinning/recursion/cardinality, and the reference-mark declaration timing (D). Stage 4 implementation is gated on these + G2/G3.
+**Stage 4 seams:** `BlockData.id` is the canonical `TreeID` string. References and
+their graph evidence publish through `DocStore::commit_with_head`, not an outbox;
+edge identity reuses `linked_to_identity_bytes`. The owner resolved A–H in the
+[Stage 4 plan](STAGE-4-GRAPH.md#resolved-decisions-owner-rulings--delivery-units).
+Implementation can extend the compatible write/read contracts without running a
+migration on existing stores. Cutover and live-oracle gates remain separate.
 
 ### Package layout (reconciled with existing conventions)
 

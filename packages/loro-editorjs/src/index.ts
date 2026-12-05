@@ -52,6 +52,14 @@ export type {
 } from './session.ts'
 
 export {
+  CHILDREN_ATTR,
+  CHILDREN_CLASS,
+  ChildrenRegions,
+  destroyBridge,
+} from './children.ts'
+export type { CaretHandoff } from './children.ts'
+
+export {
   EditorBridge,
   buildToolsConfig,
   createToolBindingSlot,
@@ -66,6 +74,8 @@ export type {
   BridgeMetrics,
   BridgeOptions,
   ChangeEventLike,
+  ChildViewFactory,
+  ChildViewRequest,
   CompositionLike,
   DropLike,
   EditorBlocksLike,

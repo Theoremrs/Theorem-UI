@@ -12,6 +12,7 @@ export {
   headWrite,
   newSegmentId,
   positionOf,
+  readRecord,
   refusedId,
   refusedWrite,
   segmentId,

@@ -179,14 +179,27 @@ describe('opening a document', () => {
     session.dispose()
   })
 
+  test('refuses digest-valid bytes from a different revision than requested', async () => {
+    const { bytes, digest } = await canonicalDocument(1)
+    const recorder = recordingTransport({
+      bytes,
+      digest,
+      position: 4,
+      headPosition: 3,
+    })
+    await expect(opened(recorder)).rejects.toHaveProperty(
+      'code',
+      'snapshot-revision-mismatch',
+    )
+  })
+
   test('refuses a snapshot whose bytes are not the revision it names', async () => {
     const { bytes, digest } = await canonicalDocument(1)
     const recorder = recordingTransport({ bytes, digest, position: 3 })
-    // The document moved under the read: the bytes are the ones we asked for, the
-    // revision the route reported is a different one.
+    // The revision is exactly what was asked for, but the bytes don't match it.
     const tampered: TheoremDocumentsTransport = {
       ...recorder.transport,
-      snapshot: async () => snapshotOf(bytes, 'sha256:not-the-bytes', 3),
+      snapshot: async () => snapshotOf(Uint8Array.of(42), digest, 3),
     }
     await expect(
       TheoremDocumentSession.open({
@@ -195,7 +208,7 @@ describe('opening a document', () => {
         documentId: DOCUMENT_ID,
         csrfToken: () => 'csrf-token',
       }),
-    ).rejects.toThrow(DocumentEngineRefusal)
+    ).rejects.toHaveProperty('code', 'snapshot-digest-mismatch')
   })
 
   test('refuses a snapshot that is an artifact reference, not bytes', async () => {
@@ -225,9 +238,23 @@ describe('opening a document', () => {
     ).rejects.toThrow(/artifact reference/)
   })
 
-  test('refuses a revision position it cannot hold exactly, and never rounds it', async () => {
+  test('echoes a large bigint head unchanged when opening and committing', async () => {
     const { bytes, digest } = await canonicalDocument(1)
-    const unsafe = BigInt('9007199254740993')
+    const position = 9007199254740993n
+    const recorder = recordingTransport({ bytes, digest, position })
+    const session = await opened(recorder)
+    expect(recorder.snapshots[0]?.expectedPosition).toBe(position)
+    session.editor.addBlock({ parent: null, kind: 'paragraph', text: 'new' })
+    await session.commit('commit-large-position')
+    const sent = recorder.transactions[0]!
+    expect(sent.expectedRevision.position).toBe(position)
+    expect(sent['If-Match']).toBe(position.toString())
+    session.dispose()
+  })
+
+  test('refuses an already-rounded numeric revision', async () => {
+    const { bytes, digest } = await canonicalDocument(1)
+    const unsafe = Number.MAX_SAFE_INTEGER + 1
     const recorder = recordingTransport({
       bytes,
       digest,
@@ -241,7 +268,7 @@ describe('opening a document', () => {
         documentId: DOCUMENT_ID,
         csrfToken: () => 'csrf-token',
       }),
-    ).rejects.toThrow(/refusing to coerce/)
+    ).rejects.toThrow(/not an exact unsigned 64-bit integer/)
     // Nothing was sent: the refusal happens before the snapshot request.
     expect(recorder.snapshots).toHaveLength(0)
   })
@@ -513,5 +540,90 @@ describe('inbound work', () => {
 
   test('the inbound origin is the one the canonical engine excludes', () => {
     expect(INBOUND_ORIGIN_PREFIX).toBe('theorem.inbound.')
+  })
+})
+
+describe('opening the copy this device kept', () => {
+  test('binds the bytes without reading the authority, and edits on it are local bytes', async () => {
+    const { bytes, digest, ids } = await canonicalDocument(2)
+    const recorder = recordingTransport({ bytes, digest, position: 4 })
+    const session = TheoremDocumentSession.openFrom(
+      {
+        transport: recorder.transport,
+        registration,
+        documentId: DOCUMENT_ID,
+        csrfToken: () => 'csrf-token',
+      },
+      { bytes, revision: revision(4, digest) },
+    )
+
+    // Nothing was read: the authority was not asked for a head or a snapshot.
+    expect(recorder.snapshots).toHaveLength(0)
+    expect(session.revision).toEqual(revision(4, digest))
+    expect(session.editor.blockIds()).toEqual(ids)
+
+    // The copy is a document like any other: an edit on it is this peer's own
+    // bytes, committed against the revision those bytes were read at.
+    session.editor.insertText(
+      { block: ids[0]!, at: { index: 0, space: 'utf16' }, text: 'held ' },
+      { group: 'typing' },
+    )
+    expect(await session.commit('idem-held')).toMatchObject({ updates: 1 })
+    const [sent] = recorder.transactions
+    expect(sent?.expectedRevision).toEqual({
+      position: 4,
+      contentDigest: digest,
+    })
+    expect(sent?.['If-Match']).toBe('4')
+  })
+})
+
+describe('a session whose delivery is its host’s', () => {
+  test('queues nothing, and does not pretend to commit', async () => {
+    const { bytes, digest, ids } = await canonicalDocument(1)
+    const recorder = recordingTransport({ bytes, digest, position: 2 })
+    const session = TheoremDocumentSession.openFrom(
+      {
+        transport: recorder.transport,
+        registration,
+        documentId: DOCUMENT_ID,
+        csrfToken: () => 'csrf-token',
+        delivery: 'host',
+      },
+      { bytes, revision: revision(2, digest) },
+    )
+    expect(session.ownsDelivery).toBe(false)
+
+    session.editor.insertText(
+      { block: ids[0]!, at: { index: 0, space: 'utf16' }, text: 'host ' },
+      { group: 'typing' },
+    )
+    // The batch is the host's from the commit: nothing is queued here, and the
+    // bytes are still the session's own (what the host exports).
+    expect(session.pending()).toBe(0)
+    expect(
+      fromBase64(toBase64(session.editor.exportUpdate())).length,
+    ).toBeGreaterThan(0)
+
+    // Asking this session to deliver is refused by name rather than sending a
+    // second copy of work another owner already holds.
+    await expect(session.commit('idem-host')).rejects.toBeInstanceOf(
+      DocumentEngineRefusal,
+    )
+    expect(recorder.transactions).toHaveLength(0)
+  })
+
+  test('a session that was not told still queues and commits, unchanged', async () => {
+    const { bytes, digest, ids } = await canonicalDocument(1)
+    const recorder = recordingTransport({ bytes, digest, position: 2 })
+    const session = await opened(recorder)
+    expect(session.ownsDelivery).toBe(true)
+    session.editor.insertText(
+      { block: ids[0]!, at: { index: 0, space: 'utf16' }, text: 'queued ' },
+      { group: 'typing' },
+    )
+    expect(session.pending()).toBe(1)
+    expect(await session.commit('idem-queued')).toMatchObject({ updates: 1 })
+    expect(recorder.transactions).toHaveLength(1)
   })
 })

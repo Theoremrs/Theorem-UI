@@ -8,8 +8,8 @@
 // the base64 form the wire speaks, and the two cursor conversions that keep `since` server-derived: the
 // cursor of a snapshot's own bytes, and the cursor the server holds once a delta exported from one lands.
 
-import { LoroDoc, VersionVector } from 'loro-crdt'
-import type { ImportStatus } from 'loro-crdt'
+import { LoroDoc, VersionVector } from 'loro-crdt/base64'
+import type { ImportStatus } from 'loro-crdt/base64'
 
 /**
  * The sync half of a Loro session (`LoroEditorSession`), stated structurally so this seam needs no build

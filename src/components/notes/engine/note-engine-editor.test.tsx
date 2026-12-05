@@ -1,24 +1,28 @@
 // SOURCING: the mounted Notes slice -- `NoteEngineEditor` over a fake Documents
 // v2 authority, with real Editor.js, real Loro and the real roster. What these
 // cases hold: the editor draws the note's blocks, a person's keys become
-// canonical blocks and marks, the save is incremental update bytes through
-// `transact`, and a pane's caret survives leaving the note and coming back.
+// canonical blocks and marks, the save is this peer's own update bytes through
+// the sync core's `transact`, and a pane\'s caret survives leaving the note and
+// coming back.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { LoroDoc } from 'loro-crdt/base64'
 import {
-  DOCUMENT_SCHEMA,
+  ATTRS_PREFIX,
+  BLOCKS_TREE,
+  KIND_ATTR,
+  TEXT_PREFIX,
   canonicalOutline,
   contentDigest,
   fromBase64,
-  toBase64,
 } from '@theorem/document-engine'
-import type {
-  BlockRegistration,
-  TheoremDocumentsTransport,
-} from '@theorem/document-engine'
+import type { BlockRegistration } from '@theorem/document-engine'
 import { act } from 'react'
 import { cleanup, render, waitFor } from '../../../../test/workspace'
 import type { Note } from '@/lib/theorem/notes'
+import { documentsServer } from '@/lib/sync/loro/test-documents'
+import type { DocumentsServer } from '@/lib/sync/loro/test-documents'
+import { createLocalStore } from '@/lib/workbench/layout/checkpoint'
+import { memoryDatabase } from '@/lib/workbench/layout/test-storage'
 import registrationJson from '../../../../packages/document-engine/fixtures/blocks-registration.json'
 import { closeEngineDocuments, openEngineDocument } from './document'
 import type { EngineDocumentDeps } from './document'
@@ -29,79 +33,76 @@ const DOCUMENT = 'note-engine-1'
 
 /** A canonical document with a heading and a paragraph, as the authority holds it. */
 interface Seed {
+  readonly server: DocumentsServer
   bytes: Uint8Array
-  revision: { position: number; contentDigest: string }
+  revision: { position: number | bigint; contentDigest: string }
   blocks: string[]
 }
 
 async function seed(bodyText = 'Body'): Promise<Seed> {
-  const doc = new LoroDoc()
-  doc.setPeerId('1')
-  const tree = doc.getTree('blocks')
+  const server = documentsServer({ documentId: DOCUMENT, contentDigest: true })
+  const doc = server.doc
+  const tree = doc.getTree(BLOCKS_TREE)
   const heading = tree.createNode()
-  doc.getMap(`attrs:${heading.id}`).set('kind', 'heading')
-  doc.getMap(`attrs:${heading.id}`).set('level', 1)
-  doc.getText(`text:${heading.id}`).insert(0, 'Title')
+  doc.getMap(`${ATTRS_PREFIX}${heading.id}`).set(KIND_ATTR, 'heading')
+  doc.getMap(`${ATTRS_PREFIX}${heading.id}`).set('level', 1)
+  doc.getText(`${TEXT_PREFIX}${heading.id}`).insert(0, 'Title')
   const body = tree.createNode()
-  doc.getMap(`attrs:${body.id}`).set('kind', 'paragraph')
-  doc.getText(`text:${body.id}`).insert(0, bodyText)
+  doc.getMap(`${ATTRS_PREFIX}${body.id}`).set(KIND_ATTR, 'paragraph')
+  doc.getText(`${TEXT_PREFIX}${body.id}`).insert(0, bodyText)
   doc.commit()
+  // One revision for the seed, as the authority would have moved it.
+  server.position = 3n
   const bytes = doc.export({ mode: 'snapshot' })
   return {
+    server,
     bytes,
-    revision: { position: 3, contentDigest: await contentDigest(bytes) },
+    revision: { position: 3n, contentDigest: await contentDigest(bytes) },
     blocks: [heading.id, body.id],
   }
 }
 
 interface Authority {
   readonly deps: EngineDocumentDeps
-  readonly transact: Array<Record<string, unknown>>
   readonly statuses: string[]
+  readonly server: DocumentsServer
 }
 
+/** The note mounted over one authority and one device. */
 function authorityFor(source: Seed): Authority {
-  const transact: Array<Record<string, unknown>> = []
   const statuses: string[] = []
-  const snapshot = {
-    summary: {
-      documentId: DOCUMENT,
-      title: 'Title',
-      documentKind: 'authored',
-      schema: DOCUMENT_SCHEMA,
-      revision: source.revision,
-      readOnly: false,
-      retired: false,
-    },
-    canonical: {
-      placement: 'inline' as const,
-      bytesBase64: toBase64(source.bytes),
-      size: source.bytes.length,
-      digest: source.revision.contentDigest,
-    },
-    markdownProjection: '# Title\n\nBody',
-  }
-  const transport: TheoremDocumentsTransport = {
-    get: async () => snapshot as never,
-    snapshot: async () => snapshot as never,
-    transact: async (request) => {
-      transact.push(request as unknown as Record<string, unknown>)
-      return {
-        document: { revision: { position: 4, contentDigest: 'next' } },
-      } as never
-    },
-  }
+  const database = memoryDatabase()
   return {
-    transact,
+    server: source.server,
     statuses,
     deps: {
-      transport,
+      // One fake serves both halves the app\'s own client serves: the session\'s
+      // `get`/`snapshot` and the sync core\'s `updates`/`transact`.
+      transport: source.server,
+      sync: {
+        routes: source.server,
+        store: (account) =>
+          createLocalStore({
+            directory: account,
+            account,
+            open: async () => database,
+          }),
+        scope: async () => ({ account: 't1:p1', tenant: 't1' }),
+      },
       registration: async () => REGISTRATION,
-      csrfToken: async () => 'csrf-token',
-      status: (_documentId, status) => statuses.push(status),
+      csrfToken: async () => source.server.csrf,
+      status: (_documentId, status) => {
+        statuses.push(status)
+      },
     },
   }
 }
+
+/** Every transaction the authority was asked for, in order. */
+const transacts = (authority: Authority) =>
+  authority.server.calls.flatMap((call) =>
+    call.method === 'transact' ? [call.request] : [],
+  )
 
 function noteFor(source: Seed): Note {
   return {
@@ -217,18 +218,19 @@ describe('the Notes editor on the Document Engine', () => {
       root.unmount()
     })
 
-    await waitFor(() => authority.transact.length === 1)
+    await waitFor(() => transacts(authority).length === 1)
     expect(authority.statuses).toContain('saving')
-    const request = authority.transact[0]!
-    expect(request.expectedRevision).toEqual({
-      contentDigest: seedValue.revision.contentDigest,
-      position: 3,
-    })
+    const request = transacts(authority)[0]!
+    // The head the note opened at is the one the delivery names, verbatim.
+    expect(request.expectedRevision).toMatchObject({ position: 3n })
+    expect(String(request.expectedRevision.contentDigest)).toBe(
+      seedValue.revision.contentDigest,
+    )
+    expect(request['If-Match']).toBe('3')
     // The bytes are the edit on top of the head: replayed on the head they
     // produce the text the person typed.
     const head = LoroDoc.fromSnapshot(seedValue.bytes)
-    for (const bytes of request.updatesBase64 as string[])
-      head.import(fromBase64(bytes))
+    for (const bytes of request.updatesBase64) head.import(fromBase64(bytes))
     expect(head.getText(`text:${seedValue.blocks[1]!}`).toString()).toBe(
       'Body!',
     )
