@@ -55,8 +55,8 @@ pub use ids::{
     ResourceKind, ResourceRef, Revision, WorkspaceIdentity,
 };
 pub use model::{
-    AppearanceRequest, Counters, Focus, FollowStatus, Model, Notice, RestoreError, TabDrop,
-    Viewport,
+    AppearanceRequest, Counters, Focus, FollowStatus, HostEvent, Model, Notice, RestoreError,
+    SurfaceMode, TabDrop, Viewport,
 };
 pub use msg::{DockMsg, Inbound, Msg, Pointer};
 pub use notice::{NoticeLine, NoticeSeverity};

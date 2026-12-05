@@ -29,6 +29,9 @@ pub fn semantics(model: &Model) -> SemanticTree {
             )],
         };
     };
+    if model.surface_mode() == crate::model::SurfaceMode::SinglePanel {
+        return single_panel_semantics(model, vp.area);
+    }
     let solved;
     let frame = match model.frame() {
         Some(f) => f,
@@ -461,4 +464,48 @@ fn describe_presentation(model: &Model, panel: &PanelInstanceId, node: &mut Node
 
 fn scoped(panel: &PanelInstanceId, local: &NodeId) -> NodeId {
     NodeId::new(format!("{}/{}", panel.as_str(), local.as_str()))
+}
+
+fn single_panel_semantics(model: &Model, area: Rect) -> SemanticTree {
+    let theme = Theme::plain();
+    let window = model.focus().window;
+    let label = model
+        .single_panel_tab_label()
+        .map(|l| l.title)
+        .unwrap_or_else(|| crate::panels::WORKBENCH_LABEL.to_owned());
+    let mut root = Node::new(ROOT, Role::Region, &label, area);
+    root.state.focused = window;
+    let mut nodes = vec![];
+    if let Some(pid) = model.single_panel_id()
+        && let Some(entry) = model.panels.get(pid)
+    {
+        let cx = ViewCtx {
+            theme: &theme,
+            workspace: model.workspace(),
+            focused: window,
+            panel: Some(pid),
+            picker: None,
+            capabilities: model.capabilities(),
+        };
+        let mut panel_nodes = entry.panel.semantics(area, &cx);
+        if !panel_nodes.is_empty() {
+            for node in &mut panel_nodes {
+                node.id = scoped(pid, &node.id);
+                node.children = node.children.iter().map(|c| scoped(pid, c)).collect();
+            }
+            root.children.push(panel_nodes[0].id.clone());
+            nodes.extend(panel_nodes);
+        }
+        if let Some(binding) = entry.panel.binding() {
+            root.binding = binding.resource;
+            root.revision = binding.revision;
+        }
+    }
+    nodes.insert(0, root);
+    title_actions(model, &mut nodes);
+    nodes.iter_mut().for_each(spell_out);
+    SemanticTree {
+        root: NodeId::new(ROOT),
+        nodes,
+    }
 }

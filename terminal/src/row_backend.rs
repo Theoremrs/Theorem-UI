@@ -405,9 +405,59 @@ impl Backend for RowDomBackend {
     }
 
     fn clear_region(&mut self, clear_type: ClearType) -> IoResult<()> {
+        let width = usize::from(self.size.width);
+        let height = usize::from(self.size.height);
+        if width == 0 || height == 0 || self.cells.is_empty() {
+            return Ok(());
+        }
+        let cursor = self.cursor_position.unwrap_or_default();
+        let cx = usize::from(cursor.x).min(width);
+        let cy = usize::from(cursor.y).min(height);
+        let clear_range = |cells: &mut [StoredCell], dirty: &mut [bool], start: usize, end: usize| {
+            let end = end.min(cells.len());
+            if start >= end {
+                return;
+            }
+            for cell in &mut cells[start..end] {
+                *cell = StoredCell::default();
+            }
+            let first_row = start / width;
+            let last_row = (end - 1) / width;
+            for row in first_row..=last_row.min(dirty.len().saturating_sub(1)) {
+                dirty[row] = true;
+            }
+        };
         match clear_type {
             ClearType::All => self.clear(),
-            _ => Err(IoError::other("unimplemented")),
+            ClearType::AfterCursor => {
+                let start = cy.saturating_mul(width).saturating_add(cx);
+                let len = self.cells.len();
+                clear_range(&mut self.cells, &mut self.dirty_rows, start, len);
+                Ok(())
+            }
+            ClearType::BeforeCursor => {
+                let end = cy
+                    .saturating_mul(width)
+                    .saturating_add(cx)
+                    .saturating_add(1);
+                clear_range(&mut self.cells, &mut self.dirty_rows, 0, end);
+                Ok(())
+            }
+            ClearType::CurrentLine => {
+                if cy < height {
+                    let start = cy * width;
+                    clear_range(&mut self.cells, &mut self.dirty_rows, start, start + width);
+                }
+                Ok(())
+            }
+            ClearType::UntilNewLine => {
+                if cy < height {
+                    let start = cy * width + cx;
+                    let end = (cy + 1) * width;
+                    clear_range(&mut self.cells, &mut self.dirty_rows, start, end);
+                }
+                Ok(())
+            }
         }
     }
 

@@ -25,12 +25,12 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use theorem_workbench_core::{
     ActionId, Actor, ArrangementMsg, Button, Capability, Caret, CaretPhase, CaretShape,
-    Composition, DockMsg, Effect, Inbound, Model, Msg, PanelFactories, PlacedIcon, Pointer, PointerKind,
-    RestoreError, Theme,
+    Composition, DockMsg, Effect, HostEvent, Inbound, Model, Msg, OpenTarget, PanelFactories,
+    PanelKind, PlacedIcon, Pointer, PointerKind, RestoreError, SurfaceMode, Theme,
     agent::{AgentOutcome, action_msg, agent_outcome, agent_request},
     builtin,
     ids::ResourceKind,
-    keys::{KeyIssue, KeyTable, Overrides, Platform, active_contexts},
+    keys::{KeyIssue, KeyTable, Overrides, Platform},
     registry::{Capabilities, Presentation},
     semantics,
     semantics::{Publish, SemanticPublisher},
@@ -614,6 +614,8 @@ impl<T> FirstFrame<T> {
 /// What one animation frame owes the page.
 struct Step {
     effects: Vec<Effect>,
+    /// Cross-panel intents emitted while running in single-panel mode.
+    host_events: Vec<HostEvent>,
     /// The semantic tree or the diff since the last one sent, as JSON.
     semantics: Option<String>,
     redraw: bool,
@@ -780,6 +782,17 @@ impl Core {
         }
     }
 
+    fn single_panel(platform: Platform, kind: &str, state: &Value) -> Self {
+        let mut core = Self::with_editor_first(platform, true);
+        core.files_opened = true;
+        core.changes_opened = true;
+        core.threads_opened = true;
+        core.theo_opened = true;
+        core.shell_opened = true;
+        let _ = core.model.mount_single_panel(&PanelKind::new(kind), state);
+        core
+    }
+
     fn update(&mut self, msg: Msg) -> Vec<Effect> {
         let is_tick = matches!(msg, Msg::Tick);
         let is_pointer_move = matches!(
@@ -918,20 +931,10 @@ impl Core {
     fn reported_key(&mut self, input: KeyInput) -> (bool, Vec<Effect>) {
         let focus = self.model.focus();
         let owner = focus.panel.as_ref();
-        let kind = owner.and_then(|id| {
-            self.model
-                .panel_ids()
-                .find(|(p, _)| *p == id)
-                .map(|(_, kind)| kind.clone())
-        });
         let text_entry = owner
             .and_then(|id| self.model.panel(id))
             .is_some_and(|panel| panel.text_entry());
-        let resolved = self
-            .model
-            .keys()
-            .resolve(&input, &active_contexts(kind.as_ref(), text_entry))
-            .is_some();
+        let resolved = self.model.resolve_key_action(&input, owner).is_some();
         if focus.modal || resolved {
             return (true, self.update(Msg::Key(input)));
         }
@@ -956,7 +959,9 @@ impl Core {
     fn step(&mut self, area: Rect, cell: CellMetrics, theme: Theme) -> Step {
         let mut effects = self.resize(area, cell);
         let has = |core: &Self, name: &str| core.model.capabilities().has(&Capability::new(name));
-        if self.model.is_companion() {
+        if self.model.surface_mode() == SurfaceMode::SinglePanel {
+            // Single-panel host: never spawn dock defaults; only tick the hosted panel.
+        } else if self.model.is_companion() {
             // Opening the drawer for the first time starts one usable terminal using the
             // configured default profile — no Threads column, no resting "Add tool" page,
             // and no duplicate processes on reopen. An explicit reveal (e.g. expanding an
@@ -1021,9 +1026,11 @@ impl Core {
             self.geometry_dirty = true;
         }
         let semantics = (redraw || self.touched).then(|| self.publish()).flatten();
+        let host_events = self.model.take_host_events();
         self.touched = false;
         Step {
             effects,
+            host_events,
             semantics,
             redraw,
         }
@@ -1073,6 +1080,62 @@ impl Core {
 /// for, an agent run or (left out) the person.
 fn effect_json(effect: &Effect) -> serde_json::Result<String> {
     serde_json::to_string(effect)
+}
+
+fn host_event_json(event: &HostEvent) -> serde_json::Result<String> {
+    let value = match event {
+        HostEvent::Open(target) => {
+            let reveal = target.reveal().map(|(line, column)| {
+                json!({ "line": line, "column": column })
+            });
+            let target_kind = match target {
+                OpenTarget::File { .. } => "file",
+                OpenTarget::FileView { .. } => "fileView",
+                OpenTarget::FileAt { .. } => "fileAt",
+                OpenTarget::Commit { .. } => "commit",
+                OpenTarget::Revision { .. } => "revision",
+                OpenTarget::Untitled { .. } => "untitled",
+                OpenTarget::Delegation { .. } => "delegation",
+                OpenTarget::Terminal { .. } => "terminal",
+                OpenTarget::SideChat { .. } => "sideChat",
+                OpenTarget::Studio { .. } => "studio",
+                _ => "other",
+            };
+            json!({
+                "type": "open",
+                "targetKind": target_kind,
+                "fallbackKind": target.fallback_kind(),
+                "state": target.state(),
+                "reveal": reveal,
+            })
+        }
+        HostEvent::Reference(reference) => json!({
+            "type": "reference",
+            "reference": reference,
+        }),
+        HostEvent::SwitchConversation { project, thread } => json!({
+            "type": "switchConversation",
+            "project": project,
+            "thread": thread,
+        }),
+    };
+    serde_json::to_string(&value)
+}
+
+fn deliver_host_events(on_host_event: Option<&js_sys::Function>, events: &[HostEvent]) {
+    let Some(callback) = on_host_event else {
+        return;
+    };
+    for event in events {
+        match host_event_json(event) {
+            Ok(json) => {
+                let _ = callback.call1(&JsValue::NULL, &JsValue::from_str(&json));
+            }
+            Err(error) => web_sys::console::error_1(&JsValue::from_str(&format!(
+                "workbench: host event not serializable: {error}"
+            ))),
+        }
+    }
 }
 
 fn deliver(
@@ -1193,7 +1256,10 @@ struct Mounted {
     on_semantics: js_sys::Function,
     /// Receives the frame's icons (JSON) when they differ from the last ones sent.
     on_icons: js_sys::Function,
+    /// Receives cross-panel intents and label updates in single-panel mode.
+    on_host_event: Option<js_sys::Function>,
     sent_icons: Option<String>,
+    sent_label: Option<String>,
     cell: (f32, f32),
     first_frame: Rc<RefCell<FirstFrame<js_sys::Function>>>,
 }
@@ -1229,6 +1295,21 @@ impl Drawn for Mounted {
             &step.effects,
             step.semantics.as_deref(),
         );
+        deliver_host_events(self.on_host_event.as_ref(), &step.host_events);
+        if let Some(callback) = self.on_host_event.as_ref() {
+            let label_json = self
+                .core
+                .borrow()
+                .model
+                .single_panel_tab_label()
+                .map(|l| json!({"type": "tabLabel", "title": l.title, "modified": l.modified}).to_string());
+            if label_json != self.sent_label {
+                if let Some(json) = &label_json {
+                    let _ = callback.call1(&JsValue::NULL, &JsValue::from_str(json));
+                }
+                self.sent_label = label_json;
+            }
+        }
         step.redraw
     }
 
@@ -1285,6 +1366,7 @@ pub struct WorkbenchHandle {
     parent_origin: std::cell::Cell<Option<(f64, f64, f64)>>,
     on_effect: js_sys::Function,
     on_semantics: js_sys::Function,
+    on_host_event: Option<js_sys::Function>,
     first_frame: Rc<RefCell<FirstFrame<js_sys::Function>>>,
 }
 
@@ -1300,18 +1382,27 @@ impl WorkbenchHandle {
     }
 
     fn send(&self, msg: Msg) {
-        let effects = self.core.borrow_mut().update(msg);
+        let (effects, host_events) = {
+            let mut core = self.core.borrow_mut();
+            let effects = core.update(msg);
+            let host_events = core.model.take_host_events();
+            (effects, host_events)
+        };
         deliver(&self.on_effect, &self.on_semantics, &effects, None);
+        deliver_host_events(self.on_host_event.as_ref(), &host_events);
     }
 
     /// A completion or a host message (JSON), as the adapter produces them.
     pub fn dispatch(&self, json: &str) -> Result<(), JsValue> {
         let msg = inbound(json).map_err(js_error)?;
-        let effects = self
-            .core
-            .borrow_mut()
-            .receive(msg, self.frames.visible.get());
+        let (effects, host_events) = {
+            let mut core = self.core.borrow_mut();
+            let effects = core.receive(msg, self.frames.visible.get());
+            let host_events = core.model.take_host_events();
+            (effects, host_events)
+        };
         deliver(&self.on_effect, &self.on_semantics, &effects, None);
+        deliver_host_events(self.on_host_event.as_ref(), &host_events);
         Ok(())
     }
 
@@ -1321,8 +1412,14 @@ impl WorkbenchHandle {
         let platform = self.core.borrow().platform;
         let mods = Modifiers::of(&event).mods(platform);
         let (reported, positional) = key_inputs(&event.key(), &event.code(), mods, platform);
-        let (consumed, effects) = self.core.borrow_mut().press(reported, positional);
+        let (consumed, effects, host_events) = {
+            let mut core = self.core.borrow_mut();
+            let (consumed, effects) = core.press(reported, positional);
+            let host_events = core.model.take_host_events();
+            (consumed, effects, host_events)
+        };
         deliver(&self.on_effect, &self.on_semantics, &effects, None);
+        deliver_host_events(self.on_host_event.as_ref(), &host_events);
         consumed
     }
 
@@ -1407,6 +1504,58 @@ impl WorkbenchHandle {
     /// row between them. The page then draws the seams from `layout_geometry`.
     pub fn set_immersive(&self, immersive: bool) {
         self.send(Msg::Immersive(immersive));
+    }
+
+    /// Serialized view state of the hosted panel in single-panel mode (JSON).
+    pub fn panel_state(&self) -> Option<String> {
+        self.core
+            .borrow()
+            .model
+            .single_panel_state()
+            .map(|value| value.to_string())
+    }
+
+    /// Current tab label (`{title, modified}`) of the hosted panel in single-panel mode.
+    pub fn panel_tab_label(&self) -> Option<String> {
+        self.core
+            .borrow()
+            .model
+            .single_panel_tab_label()
+            .map(|l| json!({"title": l.title, "modified": l.modified}).to_string())
+    }
+
+    /// Retarget or remount the single hosted panel from `(kind, state_json)`.
+    pub fn set_panel(&self, kind: &str, state_json: &str) -> Result<(), JsValue> {
+        let state: Value = if state_json.trim().is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_str(state_json).map_err(js_error)?
+        };
+        let (effects, host_events) = {
+            let mut core = self.core.borrow_mut();
+            let effects = core.model.mount_single_panel(&PanelKind::new(kind), &state);
+            core.touched = true;
+            core.repaint = true;
+            core.geometry_dirty = true;
+            let host_events = core.model.take_host_events();
+            (effects, host_events)
+        };
+        deliver(&self.on_effect, &self.on_semantics, &effects, None);
+        deliver_host_events(self.on_host_event.as_ref(), &host_events);
+        Ok(())
+    }
+
+    /// Tear down the hosted single panel with detach-only semantics (never ending
+    /// running terminal processes or destroying workspace files).
+    pub fn teardown_panel(&self) {
+        let effects = {
+            let mut core = self.core.borrow_mut();
+            core.touched = true;
+            core.model.teardown_single_panel()
+        };
+        if !effects.is_empty() {
+            deliver(&self.on_effect, &self.on_semantics, &effects, None);
+        }
     }
 
     /// Take hold of the splitter `path` (as `layout_geometry` names it) from
@@ -1634,6 +1783,42 @@ impl WorkbenchHandle {
             .reveal_terminal(workspace, session, backend))
     }
 
+    /// Open or focus a workspace file in the native Ratzilla editor panel,
+    /// optionally placing the caret at a 1-based line and UTF-16 column.
+    pub fn reveal_file(
+        &self,
+        workspace: String,
+        path: String,
+        line: Option<u32>,
+        column: Option<u32>,
+    ) -> bool {
+        let (opened, effects, host_events) = {
+            let mut core = self.core.borrow_mut();
+            let (opened, mut effects) = if core.model.surface_mode() == SurfaceMode::SinglePanel {
+                core.model
+                    .reveal_single_panel_file(workspace, path, line, column)
+            } else {
+                (
+                    core.model.reveal_file(workspace, path, line, column),
+                    Vec::new(),
+                )
+            };
+            if opened {
+                core.touched = true;
+                core.repaint = true;
+                core.geometry_dirty = true;
+                effects.extend(core.update(Msg::Tick));
+            }
+            let host_events = core.model.take_host_events();
+            (opened, effects, host_events)
+        };
+        if !effects.is_empty() {
+            deliver(&self.on_effect, &self.on_semantics, &effects, None);
+        }
+        deliver_host_events(self.on_host_event.as_ref(), &host_events);
+        opened
+    }
+
     /// Reveal the activity entry through the existing side-chat panel and owner.
     pub fn reveal_side_chat(
         &self,
@@ -1694,13 +1879,15 @@ impl WorkbenchHandle {
         panel: Option<String>,
         args: Option<String>,
     ) -> String {
-        let (outcome, effects) = self.core.borrow_mut().agent_act(
-            action,
-            run_id,
-            panel.as_deref(),
-            args.as_deref(),
-        );
+        let (outcome, effects, host_events) = {
+            let mut core = self.core.borrow_mut();
+            let (outcome, effects) =
+                core.agent_act(action, run_id, panel.as_deref(), args.as_deref());
+            let host_events = core.model.take_host_events();
+            (outcome, effects, host_events)
+        };
         deliver(&self.on_effect, &self.on_semantics, &effects, None);
+        deliver_host_events(self.on_host_event.as_ref(), &host_events);
         serde_json::to_string(&outcome).unwrap_or_default()
     }
 
@@ -1710,8 +1897,14 @@ impl WorkbenchHandle {
     /// the actor is the person, so human-only actions are allowed here and only
     /// here.
     pub fn act(&self, action: &str, panel: Option<String>) -> String {
-        let (outcome, effects) = self.core.borrow_mut().person_act(action, panel.as_deref());
+        let (outcome, effects, host_events) = {
+            let mut core = self.core.borrow_mut();
+            let (outcome, effects) = core.person_act(action, panel.as_deref());
+            let host_events = core.model.take_host_events();
+            (outcome, effects, host_events)
+        };
         deliver(&self.on_effect, &self.on_semantics, &effects, None);
+        deliver_host_events(self.on_host_event.as_ref(), &host_events);
         serde_json::to_string(&outcome).unwrap_or_default()
     }
 
@@ -1774,7 +1967,9 @@ pub fn mount_workbench(
             on_effect: on_effect.clone(),
             on_semantics: on_semantics.clone(),
             on_icons,
+            on_host_event: None,
             sent_icons: None,
+            sent_label: None,
             cell: (0.0, 0.0),
             first_frame: first_frame.clone(),
         })),
@@ -1786,6 +1981,57 @@ pub fn mount_workbench(
         parent_origin: std::cell::Cell::new(None),
         on_effect,
         on_semantics,
+        on_host_event: None,
+        first_frame,
+    })
+}
+
+/// Mounts a single chromeless workbench panel (`document`, `files`, `shell`,
+/// `diagnostics`, etc.) into `parent_id` without inner dock tabs, splitters, or
+/// status chrome. Cross-panel intents (`open`, `reference`, `switchConversation`)
+/// and live label changes (`tabLabel`) are delivered to `on_host_event`.
+#[wasm_bindgen]
+pub fn mount_panel(
+    parent_id: &str,
+    kind: &str,
+    initial_state_json: &str,
+    on_effect: js_sys::Function,
+    on_semantics: js_sys::Function,
+    on_icons: js_sys::Function,
+    on_host_event: js_sys::Function,
+) -> Result<WorkbenchHandle, JsValue> {
+    let state: Value = if initial_state_json.trim().is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_str(initial_state_json).map_err(js_error)?
+    };
+    let screen = Screen::new_fast(parent_id)?;
+    let platform = platform_of(&web_sys::window().ok_or("no window")?);
+    let core = Rc::new(RefCell::new(Core::single_panel(platform, kind, &state)));
+    let parent = screen.parent.clone();
+    let first_frame = Rc::new(RefCell::new(FirstFrame::new()));
+    let frames = run_frames(
+        screen,
+        Rc::new(RefCell::new(Mounted {
+            core: core.clone(),
+            on_effect: on_effect.clone(),
+            on_semantics: on_semantics.clone(),
+            on_icons,
+            on_host_event: Some(on_host_event.clone()),
+            sent_icons: None,
+            sent_label: None,
+            cell: (0.0, 0.0),
+            first_frame: first_frame.clone(),
+        })),
+    );
+    Ok(WorkbenchHandle {
+        frames,
+        core,
+        parent,
+        parent_origin: std::cell::Cell::new(None),
+        on_effect,
+        on_semantics,
+        on_host_event: Some(on_host_event),
         first_frame,
     })
 }
@@ -4370,6 +4616,228 @@ mod tests {
         assert!(
             !tree.contains("Terminal 2 2"),
             "semantic tree must not double-number Terminal 2: {tree}"
+        );
+    }
+
+    #[test]
+    fn single_panel_editor_mounts_chromeless_edits_undoes_and_emits_no_layout_save() {
+        use theorem_workbench_core::{
+            Completion, CompletionPayload, EffectBody, EffectKind, Outcome, Revision,
+            completion::DocumentOpened,
+        };
+        let mut core = Core::single_panel(
+            Platform::Mac,
+            "document",
+            &json!({ "workspace": "ws-1", "path": "src/app.ts" }),
+        );
+        core.update(Msg::Host(HostMessage::WorkspaceChanged {
+            workspace: "ws-1".into(),
+            environment: Some("e1".into()),
+        }));
+        granted(&mut core, &["documents", "files"]);
+        let step = core.step(AREA, CELL, Theme::plain());
+        assert_eq!(core.model.surface_mode(), SurfaceMode::SinglePanel);
+        assert!(
+            !step.effects.iter().any(|e| e.kind() == EffectKind::LayoutSave),
+            "single-panel mode must never emit layoutSave"
+        );
+        let open = step
+            .effects
+            .iter()
+            .find(|e| matches!(e.body, EffectBody::DocumentOpen { .. }))
+            .expect("editor emits documentOpen");
+        let completion = Completion::new(open.id, open.resource.clone(), Outcome::Accepted)
+            .with_revision(Revision::Seq(1))
+            .with_payload(CompletionPayload::DocumentOpened(DocumentOpened {
+                text: "const x = 1\n".into(),
+                revision: Revision::Seq(1),
+                saved_revision: Some(Revision::Seq(1)),
+                dirty: false,
+                read_only: None,
+                pending: vec![],
+            }));
+        let completion = match open.generation {
+            Some(g) => completion.with_generation(g),
+            None => completion,
+        };
+        let _ = core.update(Msg::Completion(completion));
+        core.step(AREA, CELL, Theme::plain());
+
+        // Chromeless draw: file contents start on row 0 without a dock tab strip.
+        let screen = drawn(&core);
+        assert!(screen.contains("const x = 1"), "editor drew text: {screen}");
+        let first_line = screen.lines().next().unwrap_or("");
+        assert!(
+            first_line.contains("const x = 1"),
+            "row 0 should be editor body, not an inner dock tab strip: {first_line:?}"
+        );
+
+        // Semantic tree has no dock TabList wrapper and exposes the editor's live selection.
+        let tree = semantics(&core.model);
+        assert!(
+            !tree
+                .nodes
+                .iter()
+                .any(|n| n.role == theorem_workbench_core::semantics::Role::TabList),
+            "single-panel semantics must not wrap in a dock TabList"
+        );
+        let textbox = tree
+            .nodes
+            .iter()
+            .find(|n| n.role == theorem_workbench_core::semantics::Role::TextBox)
+            .expect("editor textbox node is exposed in semantics");
+        assert!(textbox.selection.is_some(), "editor exposes text selection");
+        assert_eq!(textbox.rect.map(|r| r.y), Some(0), "editor starts at row 0");
+
+        // Typing updates text and marks label modified; Cmd+Z undoes it cleanly.
+        let _ = core.update(Msg::Text("//! ".into()));
+        core.step(AREA, CELL, Theme::plain());
+        let label = core
+            .model
+            .single_panel_tab_label()
+            .expect("editor reports tab label");
+        assert_eq!(label.title, "app.ts");
+        assert!(label.modified, "dirty edit marks tab label modified");
+        assert!(drawn(&core).contains("//! const x = 1"));
+
+        // Cmd+Z undoes inside the single-panel editor (reported_key delivers the chord to the panel).
+        let _ = core.press(Some(parse_chord("cmd+z", Platform::Mac).unwrap()), None);
+        core.step(AREA, CELL, Theme::plain());
+        assert!(
+            !drawn(&core).contains("//! const x = 1"),
+            "Cmd+Z undone inside single-panel editor: {}",
+            drawn(&core)
+        );
+
+        // Teardown detaches via documentClose without destroying.
+        let teardown = core.model.teardown_single_panel();
+        assert!(
+            teardown
+                .iter()
+                .any(|e| matches!(e.body, EffectBody::DocumentClose)),
+            "teardown emits documentClose"
+        );
+    }
+
+    #[test]
+    fn single_panel_files_routes_open_to_host_event_and_roundtrips_selection() {
+        use theorem_workbench_core::{
+            Completion, CompletionPayload, EffectBody, Outcome,
+            completion::{FileEntry, FileKind, FileListing},
+        };
+        let mut core = Core::single_panel(
+            Platform::Other,
+            "files",
+            &json!({ "expanded": ["src"], "selected": "src/main.rs", "scroll": 0 }),
+        );
+        let mut init_effects = core.update(Msg::Host(HostMessage::WorkspaceChanged {
+            workspace: "ws-1".into(),
+            environment: Some("e1".into()),
+        }));
+        init_effects.extend(core.update(Msg::Host(HostMessage::CapabilitiesChanged {
+            capabilities: Capabilities::of(["files"]),
+        })));
+        let step = core.step(AREA, CELL, Theme::plain());
+        init_effects.extend(step.effects);
+        let list = init_effects
+            .iter()
+            .find(|e| matches!(&e.body, EffectBody::FilesList(p) if p.path.is_empty()))
+            .expect("files panel requests directory list");
+        let done = Completion::new(list.id, list.resource.clone(), Outcome::Accepted)
+            .with_payload(CompletionPayload::Files(FileListing {
+                entries: vec![
+                    FileEntry::new("src", FileKind::Directory),
+                    FileEntry::new("README.md", FileKind::File),
+                ],
+                partial: false,
+            }));
+        let done = match list.generation {
+            Some(g) => done.with_generation(g),
+            None => done,
+        };
+        let mut after_root = core.update(Msg::Completion(done));
+        after_root.extend(core.step(AREA, CELL, Theme::plain()).effects);
+        let sub = init_effects
+            .iter()
+            .chain(after_root.iter())
+            .find(|e| matches!(&e.body, EffectBody::FilesList(path) if path.path == "src"))
+            .expect("expanded src dir requests FilesList(src)");
+        let sub_done = Completion::new(sub.id, sub.resource.clone(), Outcome::Accepted)
+            .with_payload(CompletionPayload::Files(FileListing {
+                entries: vec![FileEntry::new("main.rs", FileKind::File)],
+                partial: false,
+            }));
+        let sub_done = match sub.generation {
+            Some(g) => sub_done.with_generation(g),
+            None => sub_done,
+        };
+        let _ = core.update(Msg::Completion(sub_done));
+        core.step(AREA, CELL, Theme::plain());
+
+        // Serialized state keeps the selected path and expanded folder.
+        let saved = core
+            .model
+            .single_panel_state()
+            .expect("files panel serializes state");
+        assert_eq!(saved["selected"], json!("src/main.rs"));
+
+        // Pressing Enter emits HostEvent::Open instead of spawning an internal dock tab.
+        let _ = core.key(press("Enter"));
+        let events = core.model.take_host_events();
+        assert!(
+            events.iter().any(|ev| matches!(
+                ev,
+                HostEvent::Open(OpenTarget::File { workspace, path })
+                    if workspace == "ws-1" && path == "src/main.rs"
+            )),
+            "Enter on Files emits HostEvent::Open for src/main.rs: {events:?}"
+        );
+        assert_eq!(
+            core.model.panel_ids().count(),
+            1,
+            "single-panel Files must not open an internal editor tab"
+        );
+    }
+
+    #[test]
+    fn single_panel_terminal_detaches_without_ending_and_restores_same_session() {
+        use theorem_workbench_core::{EffectBody, EffectKind};
+        let mut core = Core::single_panel(
+            Platform::Other,
+            "shell",
+            &json!({ "v": 1, "workspace": "ws-1", "session": "pty-42", "backend": "native" }),
+        );
+        core.update(Msg::Host(HostMessage::WorkspaceChanged {
+            workspace: "ws-1".into(),
+            environment: Some("e1".into()),
+        }));
+        granted(&mut core, &["environment"]);
+        let step = core.step(AREA, CELL, Theme::plain());
+        assert!(
+            step.effects
+                .iter()
+                .any(|e| matches!(e.body, EffectBody::TerminalAttach { .. })),
+            "restored terminal reattaches to existing session instead of opening a new one: {:?}",
+            step.effects
+        );
+        assert!(
+            !step
+                .effects
+                .iter()
+                .any(|e| matches!(e.body, EffectBody::TerminalOpen { .. })),
+            "restored terminal must never spawn a new process"
+        );
+        let state = core
+            .model
+            .single_panel_state()
+            .expect("terminal serializes session");
+        assert_eq!(state["session"], json!("pty-42"));
+        let teardown = core.model.teardown_single_panel();
+        assert!(
+            !teardown
+                .iter()
+                .any(|e| e.kind() == EffectKind::TerminalEnd),
+            "teardown must detach, never kill the PTY"
         );
     }
 }

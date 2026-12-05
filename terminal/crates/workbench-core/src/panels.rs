@@ -46,7 +46,7 @@ pub const ACTION_CODE_STOP: &str = "code.stop";
 /// tree's root and the hidden input's aria carry. The code keeps the domain
 /// word "workbench"; the person reads this one. The page's own labels carry
 /// the same word from `components/workbench/label.ts`.
-pub const WORKBENCH_LABEL: &str = "Workspace";
+pub const WORKBENCH_LABEL: &str = "Terminal";
 
 pub const CODING_PROFILES: [(&str, &str); 2] =
     [("claude", "Claude Code (Herdr)"), ("codex", "Codex (Herdr)")];

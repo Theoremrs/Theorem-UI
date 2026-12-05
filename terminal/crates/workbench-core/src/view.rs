@@ -33,6 +33,30 @@ pub fn view(model: &Model, area: Rect, buf: &mut Buffer, theme: &Theme) -> Vec<P
 fn draw_frame(model: &Model, area: Rect, buf: &mut Buffer, theme: &Theme) {
     let area = area.intersection(buf.area);
     buf.set_style(area, theme.bg);
+    if model.surface_mode() == crate::model::SurfaceMode::SinglePanel {
+        if let Some(id) = model.single_panel_id()
+            && let Some(entry) = model.panels.get(id)
+        {
+            let panel_theme = model.pane_theme(id).unwrap_or(theme);
+            if model.pane_theme(id).is_some() {
+                buf.set_style(area, panel_theme.bg);
+            }
+            entry.panel.view(
+                area,
+                buf,
+                &ViewCtx {
+                    theme: panel_theme,
+                    workspace: &model.workspace,
+                    focused: model.focus().window,
+                    panel: Some(id),
+                    picker: None,
+                    capabilities: &model.caps,
+                },
+            );
+        }
+        strip_unsafe(buf);
+        return;
+    }
     let Some(vp) = model.viewport() else {
         return;
     };

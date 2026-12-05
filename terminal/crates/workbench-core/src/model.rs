@@ -360,6 +360,25 @@ pub(crate) struct CompanionHold {
     pub(crate) moved_to: GroupId,
 }
 
+/// How the model presents panels: a multi-group dock (full terminal
+/// workspace) or a single chromeless panel hosted inside Theorem's page
+/// composition layout.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SurfaceMode {
+    #[default]
+    Dock,
+    SinglePanel,
+}
+
+/// Cross-panel intents emitted by a panel running in [`SurfaceMode::SinglePanel`],
+/// routed out to Theorem's page composition layer instead of opening internal dock tabs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HostEvent {
+    Open(crate::panel::OpenTarget),
+    Reference(crate::draft::SourceReference),
+    SwitchConversation { project: String, thread: String },
+}
+
 pub struct Model {
     pub(crate) registry: Registry,
     pub(crate) factories: PanelFactories,
@@ -425,6 +444,13 @@ pub struct Model {
     pub(crate) companion: bool,
     /// The immersive workspace's chrome is on (`Msg::Immersive`).
     pub(crate) immersive: bool,
+    /// Presentation mode: full multi-group dock or single chromeless panel.
+    pub(crate) surface_mode: SurfaceMode,
+    /// Active panel instance when [`surface_mode`](Self::surface_mode) is
+    /// [`SurfaceMode::SinglePanel`].
+    pub(crate) single_panel: Option<PanelInstanceId>,
+    /// Cross-panel intents queued while running in [`SurfaceMode::SinglePanel`].
+    pub(crate) host_events: Vec<HostEvent>,
     /// The conversation panel's group a companion hid, and the focus history
     /// from before, so the saved layout and the whole sheet get both back.
     pub(crate) companion_hid: Option<CompanionHold>,
@@ -520,6 +546,9 @@ impl Model {
             settled_focus: None,
             companion: false,
             immersive: false,
+            surface_mode: SurfaceMode::Dock,
+            single_panel: None,
+            host_events: Vec::new(),
             companion_hid: None,
             companion_hid_threads: None,
             panel_seq: 0,
@@ -544,6 +573,46 @@ impl Model {
 
     pub fn dock(&self) -> &Dock {
         &self.dock
+    }
+
+    /// Whether the model renders a full multi-group dock or a single chromeless panel.
+    pub fn surface_mode(&self) -> SurfaceMode {
+        self.surface_mode
+    }
+
+    /// The single hosted panel instance when running in [`SurfaceMode::SinglePanel`].
+    pub fn single_panel_id(&self) -> Option<&PanelInstanceId> {
+        (self.surface_mode == SurfaceMode::SinglePanel)
+            .then_some(self.single_panel.as_ref())
+            .flatten()
+    }
+
+    /// Drain cross-panel intents emitted while running in [`SurfaceMode::SinglePanel`].
+    pub fn take_host_events(&mut self) -> Vec<HostEvent> {
+        std::mem::take(&mut self.host_events)
+    }
+
+    /// Serialized view state of the hosted panel in [`SurfaceMode::SinglePanel`].
+    pub fn single_panel_state(&self) -> Option<Value> {
+        let id = self.single_panel_id()?;
+        self.panels.get(id).map(|entry| entry.panel.serialize())
+    }
+
+    /// Current tab label (title + dirty flag) of the hosted panel in [`SurfaceMode::SinglePanel`].
+    pub fn single_panel_tab_label(&self) -> Option<crate::panel::TabLabel> {
+        let id = self.single_panel_id()?;
+        let entry = self.panels.get(id)?;
+        let registered = self
+            .registry
+            .get(&entry.kind)
+            .map_or(entry.kind.as_str(), |desc| desc.title.as_str());
+        Some(self.tab_label(id, registered))
+    }
+
+    /// Current resource binding of the hosted panel in [`SurfaceMode::SinglePanel`].
+    pub fn single_panel_binding(&self) -> Option<Binding> {
+        let id = self.single_panel_id()?;
+        self.panels.get(id).and_then(|entry| entry.panel.binding())
     }
 
     pub fn registry(&self) -> &Registry {
@@ -836,11 +905,17 @@ impl Model {
         if !entry.available {
             return None;
         }
-        let frame = self.frame.as_ref()?;
-        let focused = self.dock.focused();
-        let group = frame.groups.iter().find(|g| g.id == focused)?;
-        let body = group.body.intersection(frame.area);
-        let mut caret = entry.panel.caret(group.body)?;
+        let (body, caret) = if self.surface_mode == SurfaceMode::SinglePanel {
+            let vp = self.viewport?;
+            (vp.area, entry.panel.caret(vp.area)?)
+        } else {
+            let frame = self.frame.as_ref()?;
+            let focused = self.dock.focused();
+            let group = frame.groups.iter().find(|g| g.id == focused)?;
+            let body = group.body.intersection(frame.area);
+            (body, entry.panel.caret(group.body)?)
+        };
+        let mut caret = caret;
         let inside = caret.x >= body.x
             && caret.x < body.x.saturating_add(body.width)
             && caret.y >= body.y
@@ -1030,6 +1105,9 @@ impl Model {
     }
 
     pub(crate) fn focus_owner(&self) -> Option<PanelInstanceId> {
+        if self.surface_mode == SurfaceMode::SinglePanel {
+            return self.single_panel.clone();
+        }
         let group = self.dock.group(self.dock.focused())?;
         let tab = group.active()?;
         Some(PanelInstanceId::new(tab.panel.0.clone()))
