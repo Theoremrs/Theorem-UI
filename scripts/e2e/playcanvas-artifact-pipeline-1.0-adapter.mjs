@@ -1393,7 +1393,11 @@ createRoot(document.getElementById('root')!).render(<div>{repairedNumber}</div>)
     const repairedProblems = (repairedCheck.result?.problems ?? []).filter(
       (p) => p.kind === 'build' || p.kind === 'type' || p.kind === 'runtime',
     )
-    if (repairedProblems.length > 0 || repairedCheck.outcome !== 'ok') {
+    if (
+      repairedProblems.length > 0 ||
+      repairedCheck.outcome !== 'applied' ||
+      repairedCheck.result?.built !== true
+    ) {
       throw new Error(`Expected repaired TSX to pass APP_CHECK, got: ${JSON.stringify(repairedCheck)}`)
     }
     const patchIdempotencyKey = `pap-t07-patch-${input.token}`
