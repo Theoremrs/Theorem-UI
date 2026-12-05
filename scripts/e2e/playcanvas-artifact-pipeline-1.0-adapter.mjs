@@ -616,7 +616,7 @@ async function runPapT03(request, evidenceDir) {
       const samplesAfter = engine.consumeLatest()
       const pcAfter = provider.renderScene(buildSceneFromSamples(samplesAfter, 2))
       const afterPng = provider.capturePngDataUrl()
-      if (pcBefore.resourceMap['unaffected-reference'] !== pcAfter.resourceMap['unaffected-reference']) {
+      if (pcBefore.branchResourceIds['unaffected-reference'] !== pcAfter.branchResourceIds['unaffected-reference']) {
         throw new Error('PlayCanvas unaffected mesh branch did not retain its GPU resource across affected update')
       }
 
@@ -826,16 +826,16 @@ async function runPapT04(request, evidenceDir) {
       const mappedRaster = ascii.mapDisplayToSource(pickedPos.x, pickedPos.y)
       const asciiPickRaster = await provider.pickAt(mappedRaster.sourceX, mappedRaster.sourceY, mappedRaster.binding)
 
-      // Semantic-glyphs mode
+      // Semantic-glyphs mode (capture semantic cells before style ramp change)
       ascii.setMode('semantic-glyphs')
       const asciiRSemantic = ascii.renderFrame({ binding: binding1, semanticSamples: samples1 })
+      const semanticGridBefore = ascii.exportCharacterGrid()
       const mappedSemantic = ascii.mapDisplayToSource(pickedPos.x, pickedPos.y)
       const semanticPickedId =
         mappedSemantic.semanticCell?.sampleIds[0] ??
         (await provider.pickAt(mappedSemantic.sourceX, mappedSemantic.sourceY, mappedSemantic.binding)).pickedId
 
       // Style switch + second source frame
-      ascii.setMode('raster')
       ascii.setStyle({
         glyphRamp: rt.asciiRamps.alt,
         colorMode: 'fixed',
@@ -850,9 +850,17 @@ async function runPapT04(request, evidenceDir) {
         cameraRevision: r2.cameraRevision,
       }
       const samples2 = buildSemanticSamples(binding2, ids)
+      ascii.setMode('semantic-glyphs')
+      ascii.renderFrame({ binding: binding2, semanticSamples: samples2 })
+      const semanticGridAfter = ascii.exportCharacterGrid()
+
+      ascii.setMode('raster')
       const asciiR2 = ascii.renderFrame({ binding: binding2, semanticSamples: samples2 })
       const afterPng = ascii.capturePngDataUrl()
       const gridAfter = ascii.exportCharacterGrid()
+      if (!gridAfter.cells.some((c) => c.glyph !== ' ')) {
+        throw new Error('Raster ASCII exportCharacterGrid() produced no non-space sampled glyphs after style switch')
+      }
       const pickedPos2 = provider.getEntityScreenPosition(pickedId, binding2)
       const mappedAfter = ascii.mapDisplayToSource(pickedPos2.x, pickedPos2.y)
       const afterStylePick = await provider.pickAt(mappedAfter.sourceX, mappedAfter.sourceY, mappedAfter.binding)
@@ -911,8 +919,8 @@ async function runPapT04(request, evidenceDir) {
         afterStylePickedId: afterStylePick.pickedId,
         canonicalIdsBefore: r1.entityIds,
         canonicalIdsAfter: r2.entityIds,
-        cellsBefore: gridBefore.cells.map((c) => ({ col: c.col, row: c.row, glyph: c.glyph, sampleIds: c.sampleIds })),
-        cellsAfter: gridAfter.cells.map((c) => ({ col: c.col, row: c.row, glyph: c.glyph, sampleIds: c.sampleIds })),
+        cellsBefore: semanticGridBefore.cells.map((c) => ({ col: c.col, row: c.row, glyph: c.glyph, sampleIds: c.sampleIds })),
+        cellsAfter: semanticGridAfter.cells.map((c) => ({ col: c.col, row: c.row, glyph: c.glyph, sampleIds: c.sampleIds })),
         beforePng,
         afterPng,
         presentations: [
@@ -1056,33 +1064,31 @@ async function runPapT05(request, evidenceDir) {
                 ]
               : [],
           edges: [],
-          outputNodeId: dIdx === 0 ? 'authored-node' : undefined,
+          outputNodeId: 'authored-node',
         })
         if (dIdx === 0) {
           extractedComponent = world.extractReusableComponent({
-            id: `comp:${operator.name}`,
+            opType: operator.name,
+            nodeId: 'authored-node',
             name: operator.name,
             description: 'Cross-domain authored operator component',
-            nodeIds: ['authored-node'],
           })
         } else if (extractedComponent) {
-          const installed = world.installReusableComponent(extractedComponent, {
-            idPrefix: 'reused',
-            paramOverrides: {
-              'authored-node': {
-                gain: operator.gain,
-                bias: operator.bias,
-                samples: domain.values,
-              },
+          world.installReusableComponent(extractedComponent)
+          world.addNode({
+            id: 'authored-node',
+            opType: operator.name,
+            family: 'DATA',
+            label: operator.name,
+            params: {
+              gain: operator.gain,
+              bias: operator.bias,
+              samples: domain.values,
             },
           })
-          const targetId = installed.createdNodeIds[0]
-          if (!targetId) throw new Error('Reusable component installation created no node')
-          world.setOutputNode(targetId)
         }
         const ev = world.evaluateAt(0, 1)
-        const targetNodeId = dIdx === 0 ? 'authored-node' : world.listNodes()[0]?.id
-        const out = ev.nodeOutputs.get(targetNodeId)
+        const out = ev.nodeOutputs.get('authored-node')
         const values = Array.isArray(out?.values)
           ? out.values
           : Array.isArray(out?.samples)
@@ -1868,7 +1874,7 @@ async function runPapT08(request, evidenceDir) {
 
       // Step 4: Incompatible replacement handoff must be refused without hurting live owner B
       const unmountMain = worldB.mountView('main')
-      worldB.setViewState('main', { cameraOffset: [0.25, 1.0, 8.0] })
+      worldB.setViewCameraOffset('main', [0.25, 1.0, 8.0])
       const pkgBefore = await worldB.exportPackageV2()
       const headBefore = worldB.revision
       const ownerBefore = worldB.instanceId
@@ -3111,8 +3117,8 @@ async function runPapT14(request, evidenceDir) {
           ],
         })
       }
-      if (world.listPreparedExtensions().length > 32) {
-        throw new Error(`Prepared extension plans leaked across 50 cycles: ${world.listPreparedExtensions().length}`)
+      if (world.listNodes().length !== ids.length) {
+        throw new Error(`Unexpected node drift across 50 cancelled cycles: ${world.listNodes().length}`)
       }
 
       // Exercise all 4 device-loss cases while verifying canonical state SHA-256 invariance

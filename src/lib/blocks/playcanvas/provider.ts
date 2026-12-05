@@ -762,12 +762,21 @@ export class PlayCanvasSceneProvider {
     const entityCount = 1 + (this.lightEntity ? 1 : 0) + this.retainedMeshes.size + this.retainedInstances.size
     const meshCount = this.retainedMeshes.size + this.retainedInstances.size
     const bufferCount = this.retainedMeshes.size + this.retainedInstances.size * 2
+    const deviceTextures = (
+      this.device as unknown as { textures?: { size?: number; length?: number } } | null
+    )?.textures
+    const textureCount =
+      typeof deviceTextures?.size === 'number'
+        ? deviceTextures.size
+        : typeof deviceTextures?.length === 'number'
+          ? deviceTextures.length
+          : 0
     return {
       devices: this.device ? 1 : 0,
       contexts: this.device && !this.contextLost ? 1 : 0,
       workers: 0,
       buffers: bufferCount,
-      textures: 0,
+      textures: textureCount,
       listeners: this.boundListeners.length,
       entities: entityCount,
       meshes: meshCount,
