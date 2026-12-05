@@ -83,6 +83,8 @@ import { APP_OPERATIONS } from '@/lib/blocks/app-operations'
 import { BridgeDenied, createAuthoritativeHost } from '@/lib/blocks/bridge'
 import { browserEsbuild, bundleAppSources } from '@/lib/blocks/export'
 import { hostedAppDocument } from '@/lib/blocks/hosted-app'
+import { INTERFACE_RECORDS } from '@/lib/artifacts/capabilities/records'
+import { libraryDeclarations } from '@/lib/blocks/check/theorem-app.generated'
 import { artifactStore } from '@/lib/theorem/artifact-store'
 
 export type ShowcaseDomain = 'organism' | 'network'
@@ -997,6 +999,7 @@ export function PlayCanvasPipelineWorkbench() {
     rows: 0,
   })
   const [liveWaveGen, setLiveWaveGen] = useState<number>(0)
+  const [stageReady, setStageReady] = useState<boolean>(false)
   const simTimeRef = useRef<number>(Number(initialParams.get('t') ?? '1.65') || 1.65)
   const worldRef = useRef<ProceduralWorld | null>(null)
 
@@ -1130,6 +1133,8 @@ export function PlayCanvasPipelineWorkbench() {
         browserEsbuild,
         bundleAppSources,
         hostedAppDocument,
+        libraryDeclarations,
+        capabilityRecords: INTERFACE_RECORDS,
       },
       artifactStore,
       workbench: {
@@ -1193,6 +1198,7 @@ export function PlayCanvasPipelineWorkbench() {
     if (!sceneCanvas || !asciiCanvas || !container) return
 
     let disposed = false
+    let firstFrameDrawn = false
     let rafId = 0
     let lastTs = performance.now()
     let computeInFlight = false
@@ -1251,7 +1257,9 @@ export function PlayCanvasPipelineWorkbench() {
       }
     }
 
-    void init()
+    void init().catch(() => {
+      if (!disposed) setStageReady(true)
+    })
 
     const onResize = () => {
       const rect = container.getBoundingClientRect()
@@ -1319,6 +1327,10 @@ export function PlayCanvasPipelineWorkbench() {
               )
 
         const receipt = provider.renderScene(built.scene)
+        if (!firstFrameDrawn) {
+          firstFrameDrawn = true
+          setStageReady(true)
+        }
 
         let asciiReceipt = null as ReturnType<TextmodeAsciiRenderer['renderFrame']> | null
         if (ascii && s.viewMode !== 'shaded') {
@@ -1654,8 +1666,8 @@ export function PlayCanvasPipelineWorkbench() {
 
   const composerToolsNode = useMemo(
     () => (
-      <div className="flex flex-wrap items-center gap-0.5 pl-0.5">
-        <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-ink/15" />
+      <div className="flex min-w-0 flex-nowrap items-center gap-0.5 overflow-x-auto pl-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <span aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-ink/15" />
         {(
           [
             ['shaded', 'Shaded'],
@@ -1668,9 +1680,9 @@ export function PlayCanvasPipelineWorkbench() {
             type="button"
             onClick={() => setViewMode(mode)}
             aria-pressed={viewMode === mode}
-            className={`min-w-0! h-7 rounded-md px-1.5 text-xs transition focus-visible:outline-2 focus-visible:outline-focus ${
+            className={`min-w-0! h-7 shrink-0 whitespace-nowrap rounded-md px-1.5 text-xs transition focus-visible:outline-2 focus-visible:outline-focus ${
               viewMode === mode
-                ? 'bg-ink/12 font-medium text-ink'
+                ? 'bg-ink/15 font-medium text-ink'
                 : 'text-ink-muted hover:bg-hover hover:text-ink'
             }`}
           >
@@ -1681,7 +1693,7 @@ export function PlayCanvasPipelineWorkbench() {
           type="button"
           onClick={() => setPlaying((p) => !p)}
           aria-pressed={playing}
-          className="min-w-0! h-7 rounded-md px-1.5 text-xs text-ink-muted transition hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
+          className="min-w-0! h-7 shrink-0 whitespace-nowrap rounded-md px-1.5 text-xs text-ink-muted transition hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
         >
           {playing ? 'Pause' : 'Play'}
         </button>
@@ -1696,7 +1708,7 @@ export function PlayCanvasPipelineWorkbench() {
               setSelectedId('organism:bell')
             }
           }}
-          className="min-w-0! h-7 rounded-md px-1.5 text-xs text-ink-muted transition hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
+          className="min-w-0! h-7 shrink-0 whitespace-nowrap rounded-md px-1.5 text-xs text-ink-muted transition hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
           title="Switch artifact domain"
         >
           {domain === 'organism' ? 'Flow' : 'Organism'}
@@ -1705,9 +1717,9 @@ export function PlayCanvasPipelineWorkbench() {
           type="button"
           onClick={() => setAppearanceExpanded((v) => !v)}
           aria-expanded={appearanceExpanded}
-          className={`min-w-0! h-7 rounded-md px-1.5 text-xs transition focus-visible:outline-2 focus-visible:outline-focus ${
+          className={`min-w-0! h-7 shrink-0 whitespace-nowrap rounded-md px-1.5 text-xs transition focus-visible:outline-2 focus-visible:outline-focus ${
             appearanceExpanded
-              ? 'bg-ink/12 font-medium text-ink'
+              ? 'bg-ink/15 font-medium text-ink'
               : 'text-ink-muted hover:bg-hover hover:text-ink'
           }`}
         >
@@ -1719,9 +1731,9 @@ export function PlayCanvasPipelineWorkbench() {
           onClick={() => setTerminalOpen((o) => !o)}
           aria-expanded={terminalOpen}
           aria-controls="pap-execution-terminal"
-          className={`min-w-0! h-7 rounded-md px-1.5 text-xs transition focus-visible:outline-2 focus-visible:outline-focus ${
+          className={`min-w-0! h-7 shrink-0 whitespace-nowrap rounded-md px-1.5 text-xs transition focus-visible:outline-2 focus-visible:outline-focus ${
             terminalOpen
-              ? 'bg-ink/12 font-medium text-ink'
+              ? 'bg-ink/15 font-medium text-ink'
               : 'text-ink-muted hover:bg-hover hover:text-ink'
           }`}
         >
@@ -1729,7 +1741,7 @@ export function PlayCanvasPipelineWorkbench() {
         </button>
       </div>
     ),
-    [viewMode, playing, domain, showDelaunay, appearanceExpanded, terminalOpen],
+    [viewMode, playing, domain, appearanceExpanded, terminalOpen],
   )
 
   const composerContextNode = useMemo(() => {
@@ -1740,15 +1752,15 @@ export function PlayCanvasPipelineWorkbench() {
         data-pap-semantic-inspector=""
         role="region"
         aria-label="Selected object controls"
-        className="mb-1.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/12 bg-slate-950/78 px-3 py-1.5 text-slate-100 shadow-lg backdrop-blur-md"
+        className="mb-1.5 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-white/12 bg-[#0f1726]/82 px-3 py-1.5 text-ink shadow-[0_8px_24px_-10px_rgba(0,0,0,0.68)] backdrop-blur-md"
       >
         <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs">
-          <span className="truncate font-medium text-slate-50">{activeEntity.label}</span>
-          <span className="rounded bg-white/8 px-1.5 py-0.5 font-mono text-[10px] text-sky-200">
+          <span className="truncate font-medium text-ink">{activeEntity.label}</span>
+          <span className="rounded-md bg-white/8 px-1.5 py-0.5 font-mono text-[10px] text-sky-200">
             {activeEntity.id}
           </span>
           {viewMode === 'semantic-glyphs' && (
-            <span className="rounded bg-amber-400/15 px-1.5 py-0.5 font-mono text-[10px] text-amber-200">
+            <span className="rounded-md bg-amber-400/15 px-1.5 py-0.5 font-mono text-[10px] text-amber-200">
               {pickedGlyph && pickedGlyph.id === activeEntity.id
                 ? `'${pickedGlyph.glyph}' @ (${pickedGlyph.col}, ${pickedGlyph.row})`
                 : `${asciiGridSize.cols}×${asciiGridSize.rows}`}
@@ -1765,10 +1777,10 @@ export function PlayCanvasPipelineWorkbench() {
               type="button"
               onClick={() => setShowDelaunay((v) => !v)}
               aria-pressed={showDelaunay}
-              className={`mr-1 rounded-md px-2 py-1 text-[11px] font-medium transition focus-visible:outline-2 focus-visible:outline-sky-300 ${
+              className={`mr-1 rounded-md px-2 py-1 text-[11px] font-medium transition focus-visible:outline-2 focus-visible:outline-focus ${
                 showDelaunay
-                  ? 'bg-indigo-400/20 text-indigo-200 ring-1 ring-indigo-300/30'
-                  : 'text-slate-400 hover:bg-white/10 hover:text-slate-100'
+                  ? 'bg-sky-400/18 text-sky-200 ring-1 ring-sky-300/30'
+                  : 'text-ink-muted hover:bg-hover hover:text-ink'
               }`}
             >
               Delaunay
@@ -1779,14 +1791,14 @@ export function PlayCanvasPipelineWorkbench() {
               <button
                 type="button"
                 onClick={() => setAsciiRampMode((m) => (m === 'default' ? 'alt' : 'default'))}
-                className="rounded px-1.5 py-0.5 text-slate-300 hover:bg-white/10 hover:text-slate-50 focus-visible:outline-2 focus-visible:outline-sky-300"
+                className="rounded px-1.5 py-0.5 text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
               >
                 {asciiRampMode === 'default' ? 'Std ramp' : 'Dense ramp'}
               </button>
               <button
                 type="button"
                 onClick={() => setAsciiColorMode((m) => (m === 'sampled' ? 'fixed' : 'sampled'))}
-                className="rounded px-1.5 py-0.5 text-slate-300 hover:bg-white/10 hover:text-slate-50 focus-visible:outline-2 focus-visible:outline-sky-300"
+                className="rounded px-1.5 py-0.5 text-ink-muted hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
               >
                 {asciiColorMode === 'sampled' ? 'Sampled' : 'Mono'}
               </button>
@@ -1796,7 +1808,7 @@ export function PlayCanvasPipelineWorkbench() {
             type="button"
             aria-label={`Decrease ${activeEntity.paramLabel}`}
             onClick={() => adjustActiveParam(activeEntity.value - activeEntity.step)}
-            className="flex h-7 w-7 items-center justify-center rounded-lg bg-white/8 text-sm font-semibold text-slate-100 hover:bg-white/16 focus-visible:outline-2 focus-visible:outline-sky-300"
+            className="flex h-7 w-7 items-center justify-center rounded-lg bg-white/10 text-sm font-semibold text-ink hover:bg-white/18 focus-visible:outline-2 focus-visible:outline-focus"
           >
             −
           </button>
@@ -1816,13 +1828,13 @@ export function PlayCanvasPipelineWorkbench() {
               const n = Number(e.target.value)
               if (Number.isFinite(n)) adjustActiveParam(n)
             }}
-            className="h-7 w-14 rounded-lg border border-white/15 bg-slate-900/90 px-1 text-center font-mono text-xs text-sky-100 focus-visible:outline-2 focus-visible:outline-sky-300"
+            className="h-7 w-14 rounded-lg border border-white/16 bg-[#080d18]/90 px-1 text-center font-mono text-xs text-sky-100 focus-visible:outline-2 focus-visible:outline-focus"
           />
           <button
             type="button"
             aria-label={`Increase ${activeEntity.paramLabel}`}
             onClick={() => adjustActiveParam(activeEntity.value + activeEntity.step)}
-            className="flex h-7 w-7 items-center justify-center rounded-lg bg-white/8 text-sm font-semibold text-slate-100 hover:bg-white/16 focus-visible:outline-2 focus-visible:outline-sky-300"
+            className="flex h-7 w-7 items-center justify-center rounded-lg bg-white/10 text-sm font-semibold text-ink hover:bg-white/18 focus-visible:outline-2 focus-visible:outline-focus"
           >
             +
           </button>
@@ -1832,6 +1844,8 @@ export function PlayCanvasPipelineWorkbench() {
   }, [
     showContextBar,
     activeEntity,
+    domain,
+    showDelaunay,
     viewMode,
     pickedGlyph,
     asciiGridSize,
@@ -1845,6 +1859,7 @@ export function PlayCanvasPipelineWorkbench() {
     useArtifactComposerSlot.getState().setArtifactSlot({
       active: true,
       draggable: true,
+      stageTone: 'dark',
       tools: composerToolsNode,
       contextBar: composerContextNode,
       bottomInsetPx: terminalOpen ? terminalHeightPx + 12 : 0,
@@ -1899,6 +1914,7 @@ export function PlayCanvasPipelineWorkbench() {
   return (
     <div
       data-pap-workbench="ready"
+      data-story-pending={stageReady ? undefined : ''}
       data-domain={domain}
       data-view-mode={viewMode}
       data-selected-id={selectedId ?? ''}

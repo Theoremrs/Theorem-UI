@@ -373,9 +373,10 @@ const ThreadRoot: FC<{
         className="appearance-thread-viewport relative flex flex-1 flex-col overflow-x-hidden overflow-y-auto"
       >
         {/* A direct child of the viewport, so the rail sits in the gutter
-            beside the centred track; hidden where there is no gutter. */}
-        {!isEmpty && (
-          <div className="contents" inert={concealed}>
+            beside the centred track; hidden where there is no gutter or while
+            an artifact stage conceals the conversation. */}
+        {!isEmpty && !concealed && (
+          <div className="contents">
             <ConversationMapAui className="@max-4xl:hidden" />
           </div>
         )}

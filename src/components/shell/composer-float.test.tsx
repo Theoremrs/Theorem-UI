@@ -4,8 +4,10 @@
 // layer from, and the frame's overlay list that keeps what floats over the same
 // picture clear of it.
 import { afterEach, expect, spyOn, test } from 'bun:test'
+import { act } from 'react'
 import { cleanup, render, waitFor } from '../../../test/blocks/render'
 import { observeSizes } from '../../../test/layout'
+import { useArtifactComposerSlot } from '@/components/artifacts/artifact-composer-slot'
 import { keepClearRegions, onKeepClearChange } from '@/lib/blocks/ui/obstacles'
 import {
   ComposerFloatHost,
@@ -344,4 +346,52 @@ test('the float is an overlay of the frame, so what floats beside it keeps clear
     cleanup()
   }
   expect(keepClearRegions()).not.toContain(float.track)
+})
+
+test('artifact composer slot applies dark stage tone, bottom inset lift, drag offset, and clean reset', async () => {
+  const seen: Array<ComposerFloat | null> = []
+  function Probe() {
+    seen.push(useComposerFloat())
+    return null
+  }
+  await render(
+    <>
+      <Probe />
+      <Shell />
+    </>,
+  )
+  const float = await waitFor(() => seen.at(-1))
+  expect(float).not.toBeNull()
+  try {
+    act(() => {
+      useArtifactComposerSlot.getState().setArtifactSlot({
+        active: true,
+        draggable: true,
+        stageTone: 'dark',
+        bottomInsetPx: 240,
+      })
+    })
+    expect(float!.host.getAttribute('data-stage-tone')).toBe('dark')
+    expect(float!.host.classList.contains('dark')).toBe(true)
+    expect(float!.track.style.transform).toBe('translate3d(0px, -240px, 0)')
+
+    act(() => {
+      useArtifactComposerSlot.getState().setDragOffset({ x: 32, y: -48 })
+      useArtifactComposerSlot.getState().setDragging(true)
+      useArtifactComposerSlot.getState().announce('Composer moved.')
+    })
+    expect(float!.host.getAttribute('data-composer-moved')).toBe('true')
+    expect(float!.track.style.transform).toBe('translate3d(32px, -48px, 0)')
+    expect(useArtifactComposerSlot.getState().announcement).toBe('Composer moved.')
+
+    act(() => {
+      useArtifactComposerSlot.getState().clearArtifactSlot()
+    })
+    expect(float!.host.getAttribute('data-stage-tone')).toBeNull()
+    expect(float!.host.classList.contains('dark')).toBe(false)
+    expect(float!.host.getAttribute('data-composer-moved')).toBeNull()
+    expect(float!.track.style.transform).toBe('')
+  } finally {
+    useArtifactComposerSlot.getState().clearArtifactSlot()
+  }
 })

@@ -22,6 +22,7 @@ export interface ComposerDragOffset {
 interface ArtifactComposerSlotState {
   readonly active: boolean
   readonly draggable: boolean
+  readonly stageTone: 'dark' | 'light' | null
   readonly tools: ReactNode | null
   readonly contextBar: ReactNode | null
   readonly bottomInsetPx: number
@@ -31,6 +32,7 @@ interface ArtifactComposerSlotState {
   setArtifactSlot: (patch: {
     active?: boolean
     draggable?: boolean
+    stageTone?: 'dark' | 'light' | null
     tools?: ReactNode | null
     contextBar?: ReactNode | null
     bottomInsetPx?: number
@@ -44,6 +46,7 @@ interface ArtifactComposerSlotState {
 export const useArtifactComposerSlot = create<ArtifactComposerSlotState>((set) => ({
   active: false,
   draggable: false,
+  stageTone: null,
   tools: null,
   contextBar: null,
   bottomInsetPx: 0,
@@ -55,6 +58,7 @@ export const useArtifactComposerSlot = create<ArtifactComposerSlotState>((set) =
     set({
       active: false,
       draggable: false,
+      stageTone: null,
       tools: null,
       contextBar: null,
       bottomInsetPx: 0,

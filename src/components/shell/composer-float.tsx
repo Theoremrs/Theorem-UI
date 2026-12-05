@@ -18,6 +18,7 @@
 // thread, and the glass's backdrop-filter sees the scene behind it.
 import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react'
 import { useArtifactComposerSlot } from '@/components/artifacts/artifact-composer-slot'
+import { refreshLiquidGlass } from '@/components/glass/liquid-glass/use-liquid-glass'
 import { keepClear } from '@/lib/blocks/ui/obstacles'
 
 /** The fixed layer's two elements: the box's parent and the composer's box. */
@@ -233,10 +234,14 @@ export function useComposerFloat(): ComposerFloat | null {
 export function ComposerFloatHost() {
   const track = useRef<HTMLElement | null>(null)
   const draggable = useArtifactComposerSlot((s) => s.draggable)
+  const stageTone = useArtifactComposerSlot((s) => s.stageTone)
   const dragOffset = useArtifactComposerSlot((s) => s.dragOffset)
   const dragging = useArtifactComposerSlot((s) => s.dragging)
   const bottomInsetPx = useArtifactComposerSlot((s) => s.bottomInsetPx)
   const announcement = useArtifactComposerSlot((s) => s.announcement)
+  useEffect(() => {
+    refreshLiquidGlass()
+  }, [stageTone])
   const attach = useCallback((element: HTMLDivElement | null) => {
     const box = element?.querySelector<HTMLElement>(
       '[data-composer-float-track]',
@@ -277,7 +282,10 @@ export function ComposerFloatHost() {
       ref={attach}
       data-composer-float=""
       data-composer-moved={dragOffset ? 'true' : undefined}
-      className="appearance-conversation-track pointer-events-none fixed z-[31] flex flex-col"
+      data-stage-tone={stageTone ?? undefined}
+      className={`appearance-conversation-track pointer-events-none fixed z-[31] flex flex-col${
+        stageTone === 'dark' ? ' dark' : ''
+      }`}
     >
       {draggable && (
         <div className="sr-only" aria-live="polite" aria-atomic="true">

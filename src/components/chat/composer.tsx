@@ -317,6 +317,18 @@ function clampComposerOffset(
   }
 }
 
+function currentComposerOffset(): { x: number; y: number } {
+  const state = useArtifactComposerSlot.getState()
+  return {
+    x: state.dragOffset ? state.dragOffset.x : 0,
+    y: state.dragOffset
+      ? state.dragOffset.y
+      : state.bottomInsetPx > 0
+        ? -state.bottomInsetPx
+        : 0,
+  }
+}
+
 const ComposerDragHandle: FC = () => {
   const draggable = useArtifactComposerSlot((s) => s.draggable)
   const dragOffset = useArtifactComposerSlot((s) => s.dragOffset)
@@ -341,18 +353,12 @@ const ComposerDragHandle: FC = () => {
 
   const onPointerDown = (e: ReactPointerEvent<HTMLButtonElement>) => {
     if (e.button !== 0) return
-    const state = useArtifactComposerSlot.getState()
-    const currentX = state.dragOffset ? state.dragOffset.x : 0
-    const currentY = state.dragOffset
-      ? state.dragOffset.y
-      : state.bottomInsetPx > 0
-        ? -state.bottomInsetPx
-        : 0
+    const cur = currentComposerOffset()
     originRef.current = {
       startX: e.clientX,
       startY: e.clientY,
-      baseOffsetX: currentX,
-      baseOffsetY: currentY,
+      baseOffsetX: cur.x,
+      baseOffsetY: cur.y,
       moved: false,
     }
     e.currentTarget.setPointerCapture(e.pointerId)
@@ -368,20 +374,14 @@ const ComposerDragHandle: FC = () => {
     setDragging(true)
     const track = getTrack(e.currentTarget)
     if (!track) return
-    const state = useArtifactComposerSlot.getState()
-    const curX = state.dragOffset ? state.dragOffset.x : 0
-    const curY = state.dragOffset
-      ? state.dragOffset.y
-      : state.bottomInsetPx > 0
-        ? -state.bottomInsetPx
-        : 0
+    const cur = currentComposerOffset()
     setDragOffset(
       clampComposerOffset(
         track,
         origin.baseOffsetX + dx,
         origin.baseOffsetY + dy,
-        curX,
-        curY,
+        cur.x,
+        cur.y,
       ),
     )
   }
@@ -413,15 +413,9 @@ const ComposerDragHandle: FC = () => {
     e.preventDefault()
     const track = getTrack(e.currentTarget)
     if (!track) return
-    const state = useArtifactComposerSlot.getState()
-    const curX = state.dragOffset ? state.dragOffset.x : 0
-    const curY = state.dragOffset
-      ? state.dragOffset.y
-      : state.bottomInsetPx > 0
-        ? -state.bottomInsetPx
-        : 0
+    const cur = currentComposerOffset()
     setDragOffset(
-      clampComposerOffset(track, curX + delta[0], curY + delta[1], curX, curY),
+      clampComposerOffset(track, cur.x + delta[0], cur.y + delta[1], cur.x, cur.y),
     )
     announce(`Composer ${delta[2]}.`)
   }
