@@ -14,6 +14,7 @@ import {
 } from '@/lib/theorem/model-requests'
 import type {
   ModelRequestDetail,
+  ModelRequestSummary,
   RequestSection,
 } from '@/lib/theorem/model-requests'
 
@@ -166,6 +167,52 @@ function RequestDetail({
   return <CapturedRequest detail={query.data} />
 }
 
+const transportLabel = {
+  native_functions: 'Native function calling',
+  compatibility_text: 'Compatibility text calls',
+  none: 'No tools offered',
+}
+
+const transportReason = {
+  native_tools_declared: 'The catalog declares native tools.',
+  catalog_does_not_declare_native_tools:
+    'The catalog does not declare native tools.',
+  no_catalog_row: 'No model capability row was resolved.',
+  no_operations_offered: 'This request did not offer operations.',
+}
+
+function RequestRouting({ request }: { request: ModelRequestSummary }) {
+  const routing = request.toolRouting
+  const row = routing?.capabilityRow
+  return (
+    <>
+      <dt className="text-ink-muted">Tool transport</dt>
+      <dd>
+        {routing ? (
+          <>
+            {transportLabel[routing.transport]} ·{' '}
+            {transportReason[routing.reason]}
+          </>
+        ) : (
+          'Not recorded'
+        )}
+      </dd>
+      <dt className="text-ink-muted">Capability row</dt>
+      <dd className="min-w-0 break-words">
+        {row
+          ? `${row.provider} / ${row.modelId} · ${row.requestShape} · native tools ${row.nativeTools ? 'yes' : 'no'}`
+          : routing
+            ? 'No row resolved'
+            : 'Not recorded'}
+      </dd>
+      <dt className="text-ink-muted">Backend build</dt>
+      <dd className="min-w-0 break-all font-mono select-all">
+        {request.backendBuildRevision ?? 'Not recorded'}
+      </dd>
+    </>
+  )
+}
+
 /** The capture is rendered as text only, including content authored by tools. */
 export function CapturedRequest({ detail }: { detail: ModelRequestDetail }) {
   const { request, body } = detail
@@ -208,6 +255,7 @@ export function CapturedRequest({ detail }: { detail: ModelRequestDetail }) {
           {request.messageCount} messages · {request.toolCount} tool
           declarations
         </dd>
+        <RequestRouting request={request} />
         <dt className="text-ink-muted">Original body hash</dt>
         <dd className="min-w-0 break-all font-mono select-all">
           {request.bodyHash}
