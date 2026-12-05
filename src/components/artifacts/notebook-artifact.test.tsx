@@ -15,9 +15,14 @@ import type { ReactNode } from 'react'
 import * as bundles from '@/lib/blocks/export'
 import { BLOCK_SANDBOX } from '@/lib/blocks/executor'
 import * as hosted from '@/lib/blocks/hosted-app'
+import { inlineFillHeight } from '@/lib/blocks/presentation'
 import { fromBase64 } from '@/lib/blocks/state'
-import { call } from '@/lib/blocks/sandbox/protocol'
-import type { PageMethods } from '@/lib/blocks/sandbox/protocol'
+import { call, serve as serveCall } from '@/lib/blocks/sandbox/protocol'
+import type {
+  PageMethods,
+  Presentation,
+  SandboxMethods,
+} from '@/lib/blocks/sandbox/protocol'
 import {
   documentViewKey,
   useViewInstances,
@@ -62,6 +67,13 @@ import {
 } from './artifact-registry'
 import { ArtifactView } from './artifact-renderers'
 import { NotePanel } from '../notes/note-panel'
+import { useArtifactRuntimes } from './artifact-runtime'
+import type { RuntimeSurface } from './artifact-runtime'
+import {
+  ArtifactRuntimeHost,
+  RuntimeSurfaceContext,
+} from './artifact-runtime-host'
+import { WorkspaceSurface } from '@/components/shell/workspace-surface'
 
 const MARIMO_SOURCE = `import marimo
 
@@ -239,7 +251,10 @@ function captureDocuments() {
   }
 }
 
-afterEach(cleanup)
+afterEach(async () => {
+  await cleanup()
+  useArtifactRuntimes.getState().reset()
+})
 
 const status = (container: HTMLElement) =>
   container.querySelector('[role="status"]')!.textContent
@@ -563,6 +578,256 @@ test("an Observable notebook runs in an App frame with no policy of the host's",
   }
 }, 20_000)
 
+/**
+ * The shell around a notebook: the runtime host the shell mounts once, the
+ * workspace column a focused artifact takes, and the notebook drawn on each
+ * `surface` a view of it is on.
+ */
+function shellOf(
+  artifact: TheoremArtifact,
+  client: QueryClient,
+  ...surfaces: Array<RuntimeSurface>
+) {
+  return (
+    <QueryClientProvider client={client}>
+      <ArtifactRuntimeHost />
+      <div data-workspace-area="">
+        <WorkspaceSurface />
+        {surfaces.map((surface, index) => (
+          <RuntimeSurfaceContext key={index} value={surface}>
+            <ArtifactView artifact={artifact} distance="thing" latest />
+          </RuntimeSurfaceContext>
+        ))}
+      </div>
+    </QueryClientProvider>
+  )
+}
+
+const runtimeElementOf = (frame: Element) =>
+  frame.closest<HTMLElement>('[data-slot="artifact-runtime"]')!
+
+/**
+ * Gives every element a 600×400 box: happy-dom lays nothing out, and the host
+ * places a runtime only where its slot has a rectangle. These properties are
+ * the page's, not this test's, so the returned `restore` puts the prototype
+ * back: left in place they would hand every suite that runs after this one in
+ * the same process a layout it did not ask for.
+ */
+function sizedPage() {
+  const saved = (
+    ['clientWidth', 'clientHeight', 'offsetWidth', 'offsetHeight'] as const
+  ).map((name) => {
+    const descriptor = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      name,
+    )
+    Object.defineProperty(HTMLElement.prototype, name, {
+      configurable: true,
+      get: () => (/Width$/.test(name) ? 600 : 400),
+    })
+    return [name, descriptor] as const
+  })
+  return () => {
+    for (const [name, descriptor] of saved)
+      if (descriptor)
+        Object.defineProperty(HTMLElement.prototype, name, descriptor)
+      else Reflect.deleteProperty(HTMLElement.prototype, name)
+  }
+}
+
+/** Opens the runtime the views hold as the shell's focused workspace. */
+async function openWorkspace() {
+  const state = useArtifactRuntimes.getState()
+  const holder = Object.values(state.runtimes)[0]?.holder
+  await act(() => useArtifactRuntimes.getState().expand(holder!))
+  return waitFor(() =>
+    document.querySelector('[data-slot="artifact-runtime-focused"]'),
+  )
+}
+
+test('a notebook keeps one frame, and one run of its cells, across the answer, a panel and the workspace (AP-03)', async () => {
+  const head = await savedHead('rents-hosted', RENTS_HEAD)
+  serve({ documents: [head] })
+  const capture = captureDocuments()
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  const notebook = rents('rents-hosted')
+  let close = () => {}
+  try {
+    const { rerender } = await mount(shellOf(notebook, client, 'inline'))
+    const iframe = await waitFor(() => document.querySelector('iframe'), 10_000)
+    const element = runtimeElementOf(iframe)
+    const runtimeId = element.dataset.runtimeId
+    const frame = await connectAppFrame(document.body)
+    close = frame.close
+    // The head's page, built once: the cells run in this frame.
+    await waitFor(() => capture.documents.length === 1, 10_000)
+    expect(capture.documents[0]).toContain('rent * 12')
+
+    // The panel takes the runtime: the answer's frame is what shows there.
+    await rerender(shellOf(notebook, client, 'inline', 'docked'))
+    const passive = await waitFor(() =>
+      document.querySelector('[data-slot="artifact-runtime-passive"]'),
+    )
+    await click(buttonNamed(passive, 'Move here')!)
+    await waitFor(() =>
+      document
+        .querySelector<HTMLElement>(
+          '[data-slot="artifact-runtime-view"][data-interactive]',
+        )
+        ?.dataset.viewId?.startsWith('docked:'),
+    )
+
+    // The workspace takes it, and gives it back to the panel.
+    await openWorkspace()
+    await click(buttonNamed(document.body, 'Show conversation')!)
+
+    // Back in the answer, the same frame draws the same notebook.
+    await rerender(shellOf(notebook, client, 'inline'))
+    await waitFor(() =>
+      document.querySelector<HTMLElement>(
+        '[data-slot="artifact-runtime-view"][data-interactive]',
+      ),
+    )
+    expect(runtimeElementOf(iframe)).toBe(element)
+    expect(element.dataset.runtimeId).toBe(runtimeId)
+    expect(document.querySelector('iframe')).toBe(iframe)
+    // Nothing built a second page: no cell ran twice, and no second runtime
+    // started where the first one was moved.
+    expect(capture.documents).toHaveLength(1)
+  } finally {
+    close()
+    capture.restore()
+  }
+}, 40_000)
+
+test("a hosted notebook's frame is told where its holder shows it (AP-04, D1)", async () => {
+  const head = await savedHead('rents-presented', RENTS_HEAD)
+  serve({ documents: [head] })
+  const capture = captureDocuments()
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  const notebook = rents('rents-presented')
+  const told: Array<Presentation> = []
+  let close = () => {}
+  // A page with a size: happy-dom lays nothing out, and the host places a
+  // runtime only where its slot has a rectangle.
+  const rects = spyOn(
+    HTMLElement.prototype,
+    'getBoundingClientRect',
+  ).mockImplementation(function (this: HTMLElement) {
+    if (this.dataset.runtimeExclusion === undefined)
+      return new DOMRect(0, 0, 600, 400)
+    // Two things stand over the focused frame, neither inside its rectangle:
+    // the host's own control, in the scene's start corner, and the band along
+    // its foot where the workspace says what the runtime reports (D4). The page
+    // is told about both, from the frame's own top left (D5).
+    return this.querySelector('button')
+      ? new DOMRect(8, 8, 120, 36)
+      : new DOMRect(0, 360, 600, 40)
+  })
+  const unsize = sizedPage()
+  try {
+    const { rerender } = await mount(shellOf(notebook, client, 'inline'))
+    const iframe = await waitFor(() => document.querySelector('iframe'), 10_000)
+    const frame = await connectAppFrame(document.body)
+    close = frame.close
+    serveCall<SandboxMethods, 'presentation.changed'>(
+      frame.rpc,
+      'presentation.changed',
+      (presentation: Presentation) => {
+        told.push(presentation)
+        return null
+      },
+    )
+    const toldOnScreen = (mode: Presentation['mode']) =>
+      told.find((one) => one.mode === mode && one.visible)
+
+    // The panel takes the runtime, and the frame hears it, on the same frame:
+    // the mode its holder's surface has, and the room the notebook's document
+    // gets below its own line.
+    await rerender(shellOf(notebook, client, 'inline', 'docked'))
+    const passive = await waitFor(() =>
+      document.querySelector('[data-slot="artifact-runtime-passive"]'),
+    )
+    await click(buttonNamed(passive, 'Move here')!)
+    const panel = await waitFor(() => toldOnScreen('panel'), 10_000)
+    expect(panel.height).toBe(400)
+    expect(panel.dpr).toBeGreaterThan(0)
+
+    // The workspace is the expanded surface, and the host's own control stands
+    // over the frame: the environment carries it as an exclusion (D5). A quiet
+    // runtime reports no status band — the band is gated on having something to
+    // say, and its own exclusion is proven in the host's focused-status test —
+    // so only the host control is told here.
+    await openWorkspace()
+    const expanded = await waitFor(() => toldOnScreen('expanded'), 10_000)
+    expect(expanded.height).toBe(400)
+    // The host control, and it did not reach inside the frame's own rectangle.
+    expect(
+      [...(expanded.exclusions ?? [])].sort((one, two) => one.y - two.y),
+    ).toEqual([{ x: 8, y: 8, width: 120, height: 36 }])
+
+    // Back in the answer, the same frame is told it is inline again, and takes
+    // the height an answer's frame has (D2).
+    await click(buttonNamed(document.body, 'Show conversation')!)
+    await rerender(shellOf(notebook, client, 'inline'))
+    const inline = await waitFor(() => toldOnScreen('inline'), 10_000)
+    expect(inline.height).toBe(inlineFillHeight())
+    expect(document.querySelector('iframe')).toBe(iframe)
+    expect(capture.documents).toHaveLength(1)
+  } finally {
+    close()
+    capture.restore()
+    rects.mockRestore()
+    unsize()
+  }
+}, 40_000)
+
+test('a hosted marimo notebook keeps its one frame and its recorded outputs as a panel takes it (AP-03)', async () => {
+  serve({ runs: [RUN] })
+  const capture = captureDocuments()
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  const notebook = marimo()
+  let close = () => {}
+  try {
+    const { rerender } = await mount(shellOf(notebook, client, 'inline'))
+    const iframe = await waitFor(() => document.querySelector('iframe'), 10_000)
+    const element = runtimeElementOf(iframe)
+    const frame = await connectAppFrame(document.body)
+    close = frame.close
+    // The recorded run is what the runtime draws, not a live page.
+    await waitFor(() => capture.documents.length === 1, 10_000)
+    expect(capture.documents[0]).toContain('<h1>Recorded timings</h1>')
+    expect(capture.documents[0]).not.toContain('marimo-team/islands')
+    // The panel takes the runtime; the frame and its document stay.
+    await rerender(shellOf(notebook, client, 'inline', 'docked'))
+    const passive = await waitFor(() =>
+      document.querySelector('[data-slot="artifact-runtime-passive"]'),
+    )
+    await click(buttonNamed(passive, 'Move here')!)
+    await waitFor(
+      () =>
+        document
+          .querySelector<HTMLElement>(
+            '[data-slot="artifact-runtime-view"][data-interactive]',
+          )
+          ?.dataset.viewId?.startsWith('docked:'),
+      10_000,
+    )
+    expect(runtimeElementOf(iframe)).toBe(element)
+    expect(document.querySelector('iframe')).toBe(iframe)
+    expect(capture.documents).toHaveLength(1)
+  } finally {
+    close()
+    capture.restore()
+  }
+}, 40_000)
+
 test('a selection belongs to the revision it was made in', async () => {
   const capture = captureDocuments()
   const client = new QueryClient({
@@ -620,6 +885,34 @@ test('a GPU notebook reads its recorded outputs from the href its part names, na
     capture.restore()
   }
 }, 20_000)
+
+test('a recording says what it cannot do: nothing in a still picture is picked, moved or recomputed (AP-11)', async () => {
+  serve({ runs: [RUN] })
+  const capture = captureDocuments()
+  try {
+    const { container } = await render(
+      <ArtifactView artifact={marimo()} distance="thing" latest />,
+    )
+    await waitFor(() => container.querySelector('iframe'), 10_000)
+    const line = status(container)
+    // What it says it can do: a note may point at what the picture shows.
+    expect(line).toContain('a note can point at what they show')
+    // What it says it cannot, and does not pretend to: live picking, controls
+    // and recomputation need a page running the notebook.
+    expect(line).toContain('needs a page running the notebook')
+    // And a page running it here offers exactly that, so it says nothing of a
+    // recording.
+    const run = await waitFor(() => buttonNamed(container, 'Run notebook'))
+    await click(run)
+    await waitFor(
+      () => status(container).includes('Running in this page'),
+      10_000,
+    )
+    expect(status(container)).not.toContain('a recording')
+  } finally {
+    capture.restore()
+  }
+}, 30_000)
 
 test('a GPU host is connected only when the host executes marimo on a GPU', async () => {
   for (const [execute, connected] of [

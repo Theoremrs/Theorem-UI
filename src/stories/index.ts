@@ -416,9 +416,38 @@ export const STORIES: readonly StoryMeta[] = [
   },
   {
     id: 'chromeless-gray-scott-kit',
-    title: 'Chromeless artifacts: the Gray–Scott App on @theorem/ui, study C, built from its source',
+    title:
+      'Chromeless artifacts: the Gray–Scott App on @theorem/ui, study C, built from its source',
     lane: 'original',
     viewport: { width: 1280, height: 1100 },
+  },
+  {
+    id: 'presentation-gradient-descent',
+    title:
+      'Artifact presentation: the gradient-descent exemplar filling the workspace (contract §10)',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
+  },
+  {
+    id: 'presentation-notebook',
+    title:
+      'Artifact presentation: the Observable exemplar, its stage output filling the workspace (AP-11)',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
+  },
+  {
+    id: 'presentation-marimo',
+    title:
+      'Artifact presentation: a marimo recording hosted, its static limits said plainly (AP-11)',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
+  },
+  {
+    id: 'composer-glass',
+    title:
+      'Composer over a full-bleed focused scene: the liquid-glass composer floating at the workspace foot (WP8)',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
   },
   {
     id: 'kit-button',

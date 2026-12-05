@@ -537,11 +537,16 @@
 .notes-dock .dv-tab:not(.dv-active-tab) [data-tab-menu] {
   display: none;
 }
-/* Host actions over an inline artifact (chromeless-artifacts study C): the
-   icon row and the App's toolbar sit over the frame's top corner, shown on
-   hover and when focus is inside, always on a screen without hover. A toolbar
-   that needs the person (data-attention) stays in the flow and in view. */
-[data-slot='inline-artifact'][data-layout='inline'] > [data-host-actions],
+/* Host actions over an App the answer draws itself (chromeless-artifacts study
+   C): the icon row and the App's toolbar sit over the frame's top corner, shown
+   on hover and when focus is inside, always on a screen without hover. A toolbar
+   that needs the person (data-attention) stays in the flow and in view. These
+   selectors reach an in-place App only: a hosted runtime is portalled into the
+   runtime stage, outside this dialog, and its chrome is the one menu the App's
+   own component renders (presentation contract D4), so no rule here decides a
+   hosted App's toolbar. */
+[data-slot='inline-artifact'][data-layout='inline']
+  > [data-host-actions][data-floating],
 [data-slot='inline-artifact'][data-layout='inline']
   [data-slot='app-toolbar']:not([data-attention]) {
   position: absolute;
@@ -553,7 +558,8 @@
   background: var(--surface-raised);
   transition: opacity 120ms ease-out;
 }
-[data-slot='inline-artifact'][data-layout='inline'] > [data-host-actions] {
+[data-slot='inline-artifact'][data-layout='inline']
+  > [data-host-actions][data-floating] {
   right: 8px;
 }
 [data-slot='inline-artifact'][data-layout='inline']
@@ -570,7 +576,7 @@
   [data-slot='inline-artifact'][data-layout='inline']:not(:hover):not(
       :focus-within
     )
-    > [data-host-actions],
+    > [data-host-actions][data-floating],
   [data-slot='inline-artifact'][data-layout='inline']:not(:hover):not(
       :focus-within
     )
@@ -585,6 +591,11 @@
     top: 56px;
   }
 }
+/* A running hosted App's one menu (D4) is drawn over the frame's own end
+   corner. It is inside the runtime the host portals into the stage, so it paints
+   above the answer's own controls; the answer's row therefore keeps its place in
+   the flow above the frame ([data-host-actions][data-floating] is for a view in
+   place), and the two never share a corner. */
 /* The block menu opens inside the page, and dockview sets a pane's page in an
    overlay. While the menu is open that page stands over the tab strips, so
    the menu is never cut by a tab. */

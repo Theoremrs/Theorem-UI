@@ -7,8 +7,33 @@ import {
   useArtifactRuntimes,
 } from './artifact-runtime'
 import type { AttachRequest } from './artifact-runtime'
+import type { TheoremArtifact } from './artifact-model'
 
 afterEach(() => useArtifactRuntimes.getState().reset())
+
+/** A part the runtime runs: the revision a view attached with. */
+const artifactOf = (
+  extra: Partial<TheoremArtifact> = {},
+): TheoremArtifact => ({
+  partId: 'part-1',
+  artifactId: 'app',
+  revision: '1',
+  kind: 'app',
+  rendererId: 'theorem-app',
+  contractVersion: '1',
+  lifecycle: 'ready',
+  patchSequence: 1,
+  title: 'Planner',
+  content: '',
+  language: undefined,
+  fallbackText: 'Planner',
+  payloadRef: undefined,
+  runId: undefined,
+  sourceTool: undefined,
+  documentId: 'doc',
+  documentPosition: 1,
+  ...extra,
+})
 
 const request = (
   viewId: string,
@@ -19,6 +44,7 @@ const request = (
   surface,
   artifactId: 'app',
   documentId: 'doc',
+  artifact: artifactOf(),
   renderer: 'theorem-app',
   title: 'Planner',
   ...extra,

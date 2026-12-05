@@ -10,6 +10,7 @@
 // separate copy, which records where it came from. Closing a view detaches it
 // and never stops the runtime.
 import { create } from 'zustand'
+import type { TheoremArtifact } from './artifact-model'
 import type { RuntimeRevisions } from './artifact-runtime-revisions'
 
 /** Where a view of a runtime is drawn. */
@@ -33,6 +34,13 @@ export type RuntimeRecord = {
   id: string
   artifactId: string
   documentId: string
+  /**
+   * The revision the runtime runs, as the view that started it had it: the
+   * host hands it to the renderer, so a renderer whose content is not its
+   * document (a notebook's cells) draws it without resolving it again, and a
+   * view in another chat still runs what its own answer carried.
+   */
+  artifact: TheoremArtifact
   /** The renderer that runs it (artifact-registry's mount id). */
   renderer: string
   title: string
@@ -78,6 +86,8 @@ export type AttachRequest = {
   surface: RuntimeSurface
   artifactId: string
   documentId: string
+  /** The revision this view shows, which the runtime runs. */
+  artifact: TheoremArtifact
   renderer: string
   title: string
   shared?: boolean
@@ -237,6 +247,7 @@ function newRecord(
     id: `runtime-${++made}`,
     artifactId: request.artifactId,
     documentId: request.documentId,
+    artifact: request.artifact,
     renderer: request.renderer,
     title: request.title,
     primary,
@@ -268,6 +279,7 @@ export const useArtifactRuntimes = create<RuntimeState & RuntimeActions>()(
             [current.id]: {
               ...current,
               title: request.title,
+              artifact: request.artifact,
               ...(current.primary && {
                 pinnedPosition: request.pinnedPosition,
               }),
@@ -296,6 +308,7 @@ export const useArtifactRuntimes = create<RuntimeState & RuntimeActions>()(
         {
           ...record,
           title: request.title,
+          artifact: request.artifact,
           pinnedPosition: request.pinnedPosition,
           conversation: record.conversation ?? request.conversation,
         },
@@ -359,6 +372,7 @@ export const useArtifactRuntimes = create<RuntimeState & RuntimeActions>()(
             surface,
             artifactId: source.artifactId,
             documentId: source.documentId,
+            artifact: source.artifact,
             renderer: source.renderer,
             title: source.title,
             shared: source.shared,
@@ -506,6 +520,20 @@ export const useArtifactRuntimes = create<RuntimeState & RuntimeActions>()(
     reset: () => set({ ...EMPTY, hosts: get().hosts }),
   }),
 )
+
+/**
+ * A new main answer's App takes the workspace (D3), if the person follows the
+ * agent: an answer that arrives while Follow is paused stays in the
+ * conversation, and an output that is not this answer's never opens over what
+ * the person is doing. Opening does not move their focus; the host does that
+ * only when what had focus is covered.
+ */
+export function takeWorkspaceOnArrival(viewId: string, following: boolean) {
+  const state = useArtifactRuntimes.getState()
+  const id = state.views[viewId]
+  if (!following || !id || state.expanded === id) return
+  state.expand(viewId)
+}
 
 /** The runtime a view is attached to. */
 export function runtimeOfView(viewId: string): RuntimeRecord | undefined {

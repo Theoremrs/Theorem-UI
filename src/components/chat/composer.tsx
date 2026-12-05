@@ -181,6 +181,9 @@ export const Composer: FC<{
             <div
               ref={shellRef}
               data-slot="aui_composer-shell"
+              // The composer stands over whatever a scene draws behind it, so a
+              // frame is told to keep its own content clear of it (D3).
+              data-runtime-exclusion=""
               data-appearance-part="composer"
               data-appearance-radius-role="composer"
               data-surface-role="composer"

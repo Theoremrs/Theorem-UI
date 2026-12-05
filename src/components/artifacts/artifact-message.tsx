@@ -15,7 +15,7 @@ import { useAuiState } from '@assistant-ui/react'
 import { useCallback, useContext, useEffect, useRef } from 'react'
 import { Icon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
-import { followArtifact } from '@/components/ide/follow'
+import { followArtifact, useFollow } from '@/components/ide/follow'
 import { useOpenMode } from '@/components/shell/modes'
 import { recordLaunch } from '@/lib/motion'
 import { cn } from '@/lib/utils'
@@ -33,7 +33,7 @@ import {
   useArtifactView,
 } from './artifact-view'
 import { OPENS_WHOLE, thingProps } from '@/lib/face/things'
-import { useArtifactRuntimes } from './artifact-runtime'
+import { takeWorkspaceOnArrival, useArtifactRuntimes } from './artifact-runtime'
 import {
   inlineViewId,
   isHostedRenderer,
@@ -65,7 +65,8 @@ export function ArtifactMessage({ artifact }: { artifact: TheoremArtifact }) {
   const versions = artifacts.get(artifact.artifactId) ?? [artifact]
   const position = versions.findIndex((v) => v.revision === artifact.revision)
   const newest = versions.at(-1) ?? artifact
-  const latest = position === versions.length - 1 && newest.partId === artifact.partId
+  const latest =
+    position === versions.length - 1 && newest.partId === artifact.partId
   // With the runtime host, the answer's live App is one view of a runtime the
   // host owns, and Expand moves it to the host's expanded view (AR-08).
   const hosted =
@@ -78,6 +79,7 @@ export function ArtifactMessage({ artifact }: { artifact: TheoremArtifact }) {
     const id = s.views[viewId]
     return id !== undefined && s.expanded === id
   })
+  useWorkspaceOnArrival(hosted, viewId, artifact.partId)
   const show = () => {
     launch()
     open(artifact.artifactId, latest ? undefined : artifact.revision)
@@ -95,7 +97,16 @@ export function ArtifactMessage({ artifact }: { artifact: TheoremArtifact }) {
         })}
       >
         <ArtifactOpener value={show}>
-          <ArtifactView artifact={artifact} distance="preview" latest={latest} />
+          {/* The answer is an inline view of whatever this draws, as the
+              branch below is (D1): a notebook's frame is told `inline` here
+              too, so the host lays it in the reply rather than as a panel. */}
+          <RuntimeSurfaceContext value="inline">
+            <ArtifactView
+              artifact={artifact}
+              distance="preview"
+              latest={latest}
+            />
+          </RuntimeSurfaceContext>
         </ArtifactOpener>
       </div>
     )
@@ -130,12 +141,14 @@ export function ArtifactMessage({ artifact }: { artifact: TheoremArtifact }) {
           />
         }
       >
-        <OpenLatestContext value={() => {
-          if (focusInlineArtifact(newest.partId)) return
-          launch()
-          open(artifact.artifactId)
-          if (inline) void openMode('chat')
-        }}>
+        <OpenLatestContext
+          value={() => {
+            if (focusInlineArtifact(newest.partId)) return
+            launch()
+            open(artifact.artifactId)
+            if (inline) void openMode('chat')
+          }}
+        >
           <RuntimeSurfaceContext value="inline">
             <RuntimeVersionsContext value={versions}>
               <ArtifactView
@@ -232,7 +245,14 @@ function ArtifactMessageCard({
             >
               {artifact.title}
             </span>
-            <span data-appearance-recipe="metadata" {...appearancePair('secondary', selected ? 'selected' : 'artifact')} className="truncate text-ink-muted">
+            <span
+              data-appearance-recipe="metadata"
+              {...appearancePair(
+                'secondary',
+                selected ? 'selected' : 'artifact',
+              )}
+              className="truncate text-ink-muted"
+            >
               {kindLabel(artifact)}
               {version}
             </span>
@@ -260,6 +280,33 @@ function ArtifactMessageCard({
       {children && <div className="border-t border-separator">{children}</div>}
     </div>
   )
+}
+
+/**
+ * A new main answer's live App takes the workspace, under Follow (D3): the same
+ * preference that opens an artifact the working turn writes in its panel. An
+ * answer the person is waiting for is what opens a scene; nothing here moves
+ * focus out of the composer they are writing in, and an output that is not this
+ * answer's never opens over what they are doing.
+ *
+ * It is one answer that arrives, not each revision the turn writes it in: the
+ * turn writes the same part again as it goes, and a workspace the person closed
+ * stays closed.
+ */
+function useWorkspaceOnArrival(
+  hosted: boolean,
+  viewId: string,
+  partId: string,
+) {
+  const following = useFollow((s) => s.following)
+  const arriving = useAuiState((s) => s.message.status?.type === 'running')
+  const opened = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    if (!hosted || !arriving || !following) return
+    if (opened.current === partId) return
+    opened.current = partId
+    takeWorkspaceOnArrival(viewId, following)
+  }, [hosted, arriving, following, viewId, partId])
 }
 
 /** `follows`: an artifact the working turn writes opens in its panel as it does. */

@@ -13,26 +13,60 @@
 import { z } from 'zod'
 import { styledGenerativeUILibrary } from '@/components/assistant-ui/elements/generative-ui'
 import { APP_LIBRARIES } from '@/lib/blocks/app-libraries'
+import { ARTIFACT_RUNTIME_SCHEMA } from '@/lib/blocks/artifact-runtime/types'
 import { importMap } from '@/lib/blocks/vendor/manifest'
 import { FRAME_BUILTINS } from '@/lib/notebooks/cells'
-import type { CapabilityExample, CapabilityRecord, DocSection } from './contract'
+import type {
+  CapabilityExample,
+  CapabilityRecord,
+  DocSection,
+} from './contract'
 
 export const OBSERVABLE = 'format:observable'
 export const GENERATIVE_UI = 'format:generative-ui'
 export const A2UI = 'format:a2ui'
 
 /** Formats the server holds records for, which this page also displays. */
-const SERVER_FORMATS = ['format:html-app', 'format:openui', 'format:marimo'] as const
+const SERVER_FORMATS = [
+  'format:html-app',
+  'format:openui',
+  'format:marimo',
+] as const
 
 const PRESENT = 'ui.present'
 const VIEW = 'ui.view'
 
 /** The version the import map pins for a module, read from its path. */
 const pinned = (specifier: string) =>
-  /@(\d+\.\d+\.\d+)/.exec((importMap.imports as Record<string, string>)[specifier] ?? '')?.[1] ?? 'unknown'
+  /@(\d+\.\d+\.\d+)/.exec(
+    (importMap.imports as Record<string, string>)[specifier] ?? '',
+  )?.[1] ?? 'unknown'
 
 /** @assistant-ui/generative-ui's version; records.test.ts pins it to the installed package. */
 export const RENDERER_VERSION = '0.0.11'
+
+// ── Where a frame is shown ──────────────────────────────────────────────────
+
+/**
+ * What a frame is told about where it is shown, as `sandbox/presentation.ts`
+ * writes it and the host sends it (`presentation.changed`). One text, because
+ * every record whose output draws in a frame reads the same environment: the
+ * mode, the room, and what the host lays over it (plan D5, D8).
+ */
+const PRESENTATION_FACTS = [
+  '`theorem.presentation.now()` answers `{ mode, width, height }`: `mode` is `inline` in a reply, `panel` beside the conversation or `expanded` in the focused workspace, and `width` and `height` are the CSS pixels the frame may fill. `theorem.presentation.onChange(listener)` hears each change and returns what stops it. Nothing reloads: the same page, its state and its frame move between them.',
+  '',
+  'For CSS the same values are on the root element: `data-theorem-presentation` is the mode, `--theorem-available-width` and `--theorem-available-height` are the room, and `window` gets a `theorem:presentation` event after each change.',
+  '',
+  "In `panel` and `expanded` the host allocates a fixed rectangle and the frame fills it, so a page that fills the workspace takes the room it is given rather than choosing a height of its own. The environment also carries what the host lays over the frame and how it is drawn: `dpr` (device pixels per CSS pixel, for backing buffers only — annotation coordinates stay CSS pixels), `exclusions` (boxes the host draws over the frame, such as its composer and its menu, in CSS pixels from the frame's top left) and `visible` (whether the frame is on screen, since one nobody can see need not draw). Each is optional on `presentation.changed`: read the ones you are sent, keep notes, controls and overlays inside the safe region that is left, and a host that sends none changes nothing.",
+].join('\n')
+
+/** The section a record carries when its output draws in a frame; `lead` says how. */
+const presentationSection = (lead: string): DocSection => ({
+  id: 'presentation',
+  title: 'Where it is shown',
+  body: [lead, '', PRESENTATION_FACTS].join('\n'),
+})
 
 // ── Observable ──────────────────────────────────────────────────────────────
 
@@ -45,8 +79,16 @@ const histogramView = {
     "Plot.plot({marks: [Plot.rectY(data, Plot.binX({y: 'count'}, {x: 'minutes', thresholds: bins, tip: true})), Plot.ruleY([0])]})",
   ],
   data: [
-    { minutes: 18 }, { minutes: 22 }, { minutes: 25 }, { minutes: 31 }, { minutes: 19 },
-    { minutes: 42 }, { minutes: 27 }, { minutes: 24 }, { minutes: 35 }, { minutes: 21 },
+    { minutes: 18 },
+    { minutes: 22 },
+    { minutes: 25 },
+    { minutes: 31 },
+    { minutes: 19 },
+    { minutes: 42 },
+    { minutes: 27 },
+    { minutes: 24 },
+    { minutes: 35 },
+    { minutes: 21 },
   ],
   caption: 'Most deliveries land between 20 and 30 minutes.',
 }
@@ -89,8 +131,18 @@ const timelineView = {
   id: 'release-plan',
   cells: ["views.timeline(data, {lane: 'team', label: 'name'})"],
   data: [
-    { name: 'Design review', team: 'Product', start: '2026-03-02', end: '2026-03-06' },
-    { name: 'Beta', team: 'Engineering', start: '2026-03-09', end: '2026-03-27' },
+    {
+      name: 'Design review',
+      team: 'Product',
+      start: '2026-03-02',
+      end: '2026-03-06',
+    },
+    {
+      name: 'Beta',
+      team: 'Engineering',
+      start: '2026-03-09',
+      end: '2026-03-27',
+    },
     { name: 'Launch', team: 'Marketing', start: '2026-03-30' },
   ],
 }
@@ -103,7 +155,13 @@ const treeView = {
     name: 'Budget',
     children: [
       { name: 'Staff', value: 540 },
-      { name: 'Operations', children: [{ name: 'Rent', value: 120 }, { name: 'Travel', value: 40 }] },
+      {
+        name: 'Operations',
+        children: [
+          { name: 'Rent', value: 120 },
+          { name: 'Travel', value: 40 },
+        ],
+      },
     ],
   },
 }
@@ -139,9 +197,11 @@ const observableSections: Array<DocSection> = [
       '',
       '- One cell defines each name. To change a value from another cell, declare it `mutable x = ...` and assign `mutable x = ...` where it changes.',
       '- An input is read by value with `view(Inputs.range(...))` or `viewof k = Inputs.range(...)`. Without either, cells that read it get the element.',
+      "- An input wrapped in `views.param(...)` is also a named control: `app.control` sets it through the setter the person's pointer calls, so the agent's change and the person's change are one change, and a cell that runs again takes its control with it.",
+      "- A cell whose first line is `// theorem.stage` (`<!-- theorem.stage -->` in a Markdown cell) is the notebook's stage: where a host fills the surface a saved notebook is shown on, that cell's output takes the room and every other cell stays below it, in the same scroll.",
       '- `display(value)` shows more than one value from a cell; `width` is the frame width; `invalidation` is a promise that resolves when the cell reruns or the view closes, so release timers, observers and WebGL contexts there.',
       '- `md`, `html`, `svg` and `tex` are tagged templates for text, markup and math.',
-      '- `theme` is the page\'s colours: `{mode, ink, inkMuted, inkFaint, line, surface, series, states: {positive, warning, negative}, font}`. A cell that reads it runs again when the person changes theme; Plot\'s axes and default marks already draw in the page\'s ink.',
+      "- `theme` is the page's colours: `{mode, ink, inkMuted, inkFaint, line, surface, series, states: {positive, warning, negative}, font}`. A cell that reads it runs again when the person changes theme; Plot's axes and default marks already draw in the page's ink.",
     ].join('\n'),
   },
   {
@@ -152,7 +212,7 @@ const observableSections: Array<DocSection> = [
       '',
       'What the reader selects in a `views` helper, and every input wrapped in `views.param`, becomes context for their next message, with the records chosen. A view saved with `ui.view` keeps that state and reopens where it was left: `saved` is what it was saved with.',
       '',
-      'Notebook Kit\'s sample datasets (`penguins`, `cars`, `weather`, `olympians`, `aapl`, `miserables` and others) and `FileAttachment` load from the network when a cell reads them.',
+      "Notebook Kit's sample datasets (`penguins`, `cars`, `weather`, `olympians`, `aapl`, `miserables` and others) and `FileAttachment` load from the network when a cell reads them.",
     ].join('\n'),
   },
   {
@@ -170,14 +230,17 @@ const observableSections: Array<DocSection> = [
     body: [
       '`ui.present` with a `View` node shows it inline. Give the view an `id`: presenting it again in the same reply with that `id` draws the new revision where the view first appeared and nowhere else, so a repair leaves no broken copy behind. Presented alone, the View is revised inside the paint it stood in; presented in a fuller paint, that paint replaces the earlier one whole. In a later reply the new revision is drawn there.',
       '',
-      'The receipt comes once each view has settled, or after 15 seconds. `views` gives, for each, `id` (the revision when it has none), `revision` and `stage`: `accepted` (no page started it), `compiled` (its cells built into a page the frame had not started), `mounted` (cells still running when the wait ended), `ready` (every cell shows its first value), `partial` (some cells failed) or `failed` (every cell failed, or the page did not build). Then `displayed`, `failed` and `pending` list cell ids (`c1` is the first cell), `shows` says what each displayed cell shows (its value as the inspector shows it collapsed, each name it defines with its value, or an element\'s labelled parts with their mark counts, such as `line ×0`), `errors` holds what the page raised, `waiting` says when pending cells wait on a page the reader is not looking at (a background tab or hidden window), which is no fault in them, and on a page that draws `blocking` names each pending cell the others wait on, with the cells waiting on it: the cell to read when a view stays `mounted`. `warnings` names cells that will not run as written (a parse error, a name two cells define, a name nothing defines) before they run.',
+      "The receipt comes once each view has settled, or after 15 seconds. `views` gives, for each, `id` (the revision when it has none), `revision` and `stage`: `accepted` (no page started it), `compiled` (its cells built into a page the frame had not started), `mounted` (cells still running when the wait ended), `ready` (every cell shows its first value), `partial` (some cells failed) or `failed` (every cell failed, or the page did not build). Then `displayed`, `failed` and `pending` list cell ids (`c1` is the first cell), `shows` says what each displayed cell shows (its value as the inspector shows it collapsed, each name it defines with its value, or an element's labelled parts with their mark counts, such as `line ×0`), `errors` holds what the page raised, `waiting` says when pending cells wait on a page the reader is not looking at (a background tab or hidden window), which is no fault in them, and on a page that draws `blocking` names each pending cell the others wait on, with the cells waiting on it: the cell to read when a view stays `mounted`. `warnings` names cells that will not run as written (a parse error, a name two cells define, a name nothing defines) before they run.",
       '',
       '`ui.view` with `{id, action: "inspect"}` answers the same for the view as it is now, with `selection`: the reader\'s words for what they picked, its record `ids` and the `state` they set (moved `params`, brushes, focused nodes). `{id, action: "save"}` saves the view as an App that opens with that state, and answers its `documentId`.',
     ].join('\n'),
   },
 ]
 
-const present = (title: string, view: Record<string, unknown>): CapabilityExample => ({
+const present = (
+  title: string,
+  view: Record<string, unknown>,
+): CapabilityExample => ({
   title,
   operation: PRESENT,
   arguments: view,
@@ -191,26 +254,49 @@ const observable: CapabilityRecord = {
   summary:
     'Observable JavaScript cells that run live in the reply, each in a frame of its own: the reader moves inputs, brushes ranges and picks records without a model turn, and what they select comes back as context. Cells read `data`, d3, Plot, Inputs and the `views` helpers.',
   affordances: [
-    'interactive chart', 'exploratory analysis', 'live data exploration', 'reactive cells',
-    'sliders and inputs', 'what-if parameters', 'filter and drill down', 'brush selection',
-    'linked views', 'selection as context', 'custom visualization', 'animation', 'simulation',
-    'notebook', 'save a view with its state',
+    'interactive chart',
+    'exploratory analysis',
+    'live data exploration',
+    'reactive cells',
+    'sliders and inputs',
+    'what-if parameters',
+    'filter and drill down',
+    'brush selection',
+    'linked views',
+    'selection as context',
+    'custom visualization',
+    'animation',
+    'simulation',
+    'notebook',
+    'save a view with its state',
+    'presentation',
+    'the room it is given',
   ],
-  related: ['library:plot', 'library:d3', 'library:inputs', 'library:htl', 'component:View',
-    'component:views.linked', 'component:views.graph', 'component:views.tree', 'component:views.timeline',
-    'component:views.param'],
+  related: [
+    'library:plot',
+    'library:d3',
+    'library:inputs',
+    'library:htl',
+    'component:View',
+    'component:views.linked',
+    'component:views.graph',
+    'component:views.tree',
+    'component:views.timeline',
+    'component:views.param',
+  ],
   accepts:
     '`ui.present` with a `View` node: `{_type: "View", id, cells: string[], data?, title?, caption?, source?, sourceUrl?}`, at the root or nested in a composed tree.',
   language:
     'Observable JavaScript as Notebook Kit compiles it; the older Observable dialect (`viewof`, `mutable`, `x = ...`) also compiles.',
   runsIn:
-    'A frame of its own in the reply, sandboxed with allow-scripts, on the reader\'s page; @observablehq/runtime runs the cells.',
+    "A frame of its own in the reply, sandboxed with allow-scripts, on the reader's page; @observablehq/runtime runs the cells. The frame is told where it is shown (`inline`, `panel` or `expanded`) and the room it has, so `width` is the room's width and a resize does not reload the view.",
   provides: [...FRAME_BUILTINS].filter((name) => !name.startsWith('@')),
   imports:
-    'Bare specifiers resolve through the frame\'s import map (d3, @observablehq/plot, @observablehq/inputs, htl); any other module is imported by URL.',
-  dataIn: '`data` beside `cells`, read by the cells as `data`; `saved` holds the state a saved view reopens with.',
+    "Bare specifiers resolve through the frame's import map (d3, @observablehq/plot, @observablehq/inputs, htl); any other module is imported by URL.",
+  dataIn:
+    '`data` beside `cells`, read by the cells as `data`; `saved` holds the state a saved view reopens with.',
   resultsOut:
-    'The receipt reports each view\'s id, revision and stage, which cells displayed, failed or are pending, what each displayed cell shows, and the errors the page raised, once the view settles; `ui.view` inspect reads the same later with the reader\'s selection, which also arrives as context with their next message.',
+    "The receipt reports each view's id, revision and stage, which cells displayed, failed or are pending, what each displayed cell shows, and the errors the page raised, once the view settles; `ui.view` inspect reads the same later with the reader's selection, which also arrives as context with their next message.",
   lifecycle: [
     { action: 'present', operation: PRESENT },
     { action: 'revise', operation: PRESENT },
@@ -218,8 +304,17 @@ const observable: CapabilityRecord = {
     { action: 'retain', operation: VIEW },
   ],
   requires: { executor: 'browser' },
-  retains: ['selection', 'brush extents and chosen records', 'parameters the reader moved'],
-  sections: observableSections,
+  retains: [
+    'selection',
+    'brush extents and chosen records',
+    'parameters the reader moved',
+  ],
+  sections: [
+    ...observableSections,
+    presentationSection(
+      'A saved notebook is one runtime the host owns: the answer, a panel and the focused workspace each show its one frame, and the view that holds it tells it where it is shown, so its cells, their values and their inputs move with it and nothing reloads. `width` is the room the frame was given, and a cell that reads it runs again when the room changes. A cell that nominates itself for the stage takes the room when the host fills the surface, and the rest of the notebook stays below it.',
+    ),
+  ],
   examples: [
     present('A histogram with a bin-count input', histogramView),
     present('A scatter linked to a table of what the brush holds', linkedView),
@@ -237,9 +332,24 @@ const plot: CapabilityRecord = {
   summary:
     'Concise charts from marks and data: dots, lines, areas, bars, cells, ticks, rules, text and geographic shapes, with binning, grouping, stacking, faceting, tooltips and scales chosen from the data.',
   affordances: [
-    'histogram', 'bar chart', 'line chart', 'scatter plot', 'area chart', 'heatmap', 'box plot',
-    'small multiples', 'faceting', 'distribution', 'binning', 'grouping', 'stacked bars',
-    'regression line', 'density', 'tooltip', 'choropleth map', 'time series',
+    'histogram',
+    'bar chart',
+    'line chart',
+    'scatter plot',
+    'area chart',
+    'heatmap',
+    'box plot',
+    'small multiples',
+    'faceting',
+    'distribution',
+    'binning',
+    'grouping',
+    'stacked bars',
+    'regression line',
+    'density',
+    'tooltip',
+    'choropleth map',
+    'time series',
   ],
   related: [OBSERVABLE, 'library:d3'],
   import: 'Plot',
@@ -256,9 +366,20 @@ const d3: CapabilityRecord = {
   summary:
     'The full d3 library: scales, axes, shapes, hierarchies, force simulations, geographic projections, color schemes, brushing, zooming, transitions, and parsing and formatting of numbers, dates and CSV.',
   affordances: [
-    'custom visualization', 'force-directed layout', 'hierarchy layout', 'treemap', 'sunburst',
-    'geographic projection', 'zoom and pan', 'brushing', 'transitions', 'color scale', 'csv parsing',
-    'date formatting', 'statistics', 'svg drawing',
+    'custom visualization',
+    'force-directed layout',
+    'hierarchy layout',
+    'treemap',
+    'sunburst',
+    'geographic projection',
+    'zoom and pan',
+    'brushing',
+    'transitions',
+    'color scale',
+    'csv parsing',
+    'date formatting',
+    'statistics',
+    'svg drawing',
   ],
   related: [OBSERVABLE, 'library:plot'],
   import: 'd3',
@@ -274,8 +395,18 @@ const inputs: CapabilityRecord = {
   summary:
     'Form controls a cell reads by value: range sliders, number and text fields, search, select menus, radios, checkboxes, toggles, buttons, date and color pickers, and a table whose selected rows are its value.',
   affordances: [
-    'slider', 'dropdown', 'checkbox', 'radio buttons', 'toggle', 'text field', 'search box',
-    'date picker', 'color picker', 'button', 'selectable table', 'form',
+    'slider',
+    'dropdown',
+    'checkbox',
+    'radio buttons',
+    'toggle',
+    'text field',
+    'search box',
+    'date picker',
+    'color picker',
+    'button',
+    'selectable table',
+    'form',
   ],
   related: [OBSERVABLE, 'component:views.param'],
   import: 'Inputs',
@@ -288,8 +419,14 @@ const htl: CapabilityRecord = {
   kind: 'library',
   version: pinned('htl'),
   title: 'Hypertext Literal',
-  summary: 'Tagged templates that build DOM: `html` and `svg` interpolate values, elements and event handlers safely.',
-  affordances: ['custom markup', 'svg markup', 'event handlers', 'layout of cell output'],
+  summary:
+    'Tagged templates that build DOM: `html` and `svg` interpolate values, elements and event handlers safely.',
+  affordances: [
+    'custom markup',
+    'svg markup',
+    'event handlers',
+    'layout of cell output',
+  ],
   related: [OBSERVABLE],
   import: 'htl',
   formats: [OBSERVABLE],
@@ -304,13 +441,31 @@ const ui: CapabilityRecord = {
   version: ASTRYX,
   title: 'Theorem UI',
   summary:
-    "Astryx's controls in Theorem's theme for an App or a notebook cell: slider, number, switch, checkbox, toggle, button, segmented control, selector and text input, plus a Stage for the picture and a Dock that floats its controls over it. A control given `control` can be read and moved by the agent while the App runs.",
+    "Astryx's controls in Theorem's theme for an App or a notebook cell: slider, number, switch, checkbox, toggle, button, segmented control, selector and text input, plus a Stage for the picture and a Dock of floating controls over it. A control given `control` can be read and moved by the agent while the App runs. The frame is told where it is shown and the room it has (`theorem.presentation`: inline, panel or the expanded workspace), so size the picture from that room.",
   affordances: [
-    'slider', 'number input', 'switch', 'checkbox', 'toggle button', 'button', 'segmented control',
-    'dropdown', 'text field', 'parameter panel', 'controls over a canvas', 'play and pause',
-    'reset', 'agent-operable controls', 'theme tokens', 'responsive layout',
+    'slider',
+    'number input',
+    'switch',
+    'checkbox',
+    'toggle button',
+    'button',
+    'segmented control',
+    'dropdown',
+    'text field',
+    'parameter panel',
+    'controls over a canvas',
+    'floating controls',
+    'play and pause',
+    'reset',
+    'agent-operable controls',
+    'theme tokens',
+    'responsive layout',
+    'fill workspace',
+    'safe region',
+    'host exclusion',
+    'presentation',
   ],
-  related: ['format:html-app', OBSERVABLE],
+  related: ['format:html-app', OBSERVABLE, 'library:@theorem/annotate'],
   import: '@theorem/ui',
   formats: ['format:html-app', OBSERVABLE],
   reference: 'https://astryx.atmeta.com/components',
@@ -321,27 +476,29 @@ const ui: CapabilityRecord = {
       body: [
         "`Slider`, `NumberInput`, `Switch`, `CheckboxInput`, `ToggleButton`, `Button`, `SegmentedControl`, `Selector` and `TextInput` take Astryx's props unchanged (https://astryx.atmeta.com/components/<Name>).",
         '',
-        "Each also takes `control`, a name. While the App runs, `app.control` lists its named controls with their values and ranges, sets one (a number is clamped to its range and step) or presses a button, and answers with the value read back.",
+        'Each also takes `control`, a name. While the App runs, `app.control` lists its named controls with their values and ranges, sets one (a number is clamped to its range and step) or presses a button, and answers with the value read back.',
         '',
-        "A control the kit does not have registers itself the same way: `useControl(name, { label, kind, read, set, invoke, min, max, step, options })` in React, or `theorem.controls.register(spec)`, which returns what unregisters it. `kind` is `number`, `boolean`, `choice`, `text` or `action`.",
+        'A control the kit does not have registers itself the same way: `useControl(name, { label, kind, read, set, invoke, min, max, step, options })` in React, or `theorem.controls.register(spec)`, which returns what unregisters it. `kind` is `number`, `boolean`, `choice`, `text` or `action`.',
       ].join('\n'),
     },
     {
       id: 'stage',
       title: 'Stage and Dock',
       body: [
-        "`<Stage aspect=\"16 / 9\" narrowAspect=\"1\">` is the picture: full width, its height from its aspect, so a resize never changes what it is drawing. A canvas, video or image inside it fills it.",
+        '`<Stage aspect="16 / 9" narrowAspect="1">` is the picture: inline its height comes from that aspect, so a resize never changes what it is drawing; in `panel` and `expanded` it takes the rectangle the host allocates (`--theorem-available-width` and `--theorem-available-height`) with no aspect of its own. A canvas, video or image inside it fills it. The Stage fills the frame it is given, so reset your page\'s body margin and padding or the picture sits inset.',
         '',
-        "`<Dock panel={...}>` floats over the Stage: its children are the few controls that are always there (a primary action first), and Parameters opens `panel`. `DockRow` spans the panel for presets or secondary actions.",
+        "`<Dock panel={...}>` floats over the Stage: its children are the few controls that are always there (a primary action first), and Parameters opens `panel`. `DockRow` spans the panel for presets or secondary actions. The Dock keeps clear of the host's overlays (the composer and host menu, sent as `exclusions`), of a region the App registers with `keepClear` (`@theorem/annotate`'s `<KeepClear>` component is the one that calls it for you), and of every note the layer places: a note registers its own place, so a note and a Dock keep clear of each other. It keeps the corner it took while that corner stays clear; a region that is not showing — a closed panel, a hidden note — is not in the way. When the stage is too short for a panel beside the picture, the panel opens as a sheet over it; the bar wraps rather than shrinking text.",
+        '',
+        '`<StageCanvas paint>` sizes its backing buffer to the stage and the device pixel ratio and draws in CSS pixels, so circles and data units stay uniform on a wide, square or narrow stage; it pauses while the frame is hidden. `useStageSize()` is the same measured box, dpr and exclusions for an App that drives its own loop.',
         '',
         '```tsx',
         "import { Button, Dock, Slider, Stage, mount } from '@theorem/ui'",
         '',
-        'mount(document.getElementById(\'root\')!, (',
+        "mount(document.getElementById('root')!, (",
         '  <Stage>',
         '    <canvas ref={draw} />',
         '    <Dock panel={<Slider label="Feed" value={feed} min={0.01} max={0.09} step={0.0001} control="feed" onChange={setFeed} />}>',
-        '      <Button label={running ? \'Pause\' : \'Play\'} control="pause" onClick={toggle} />',
+        "      <Button label={running ? 'Pause' : 'Play'} control=\"pause\" onClick={toggle} />",
         '    </Dock>',
         '  </Stage>',
         '))',
@@ -368,11 +525,177 @@ const ui: CapabilityRecord = {
         '```',
       ].join('\n'),
     },
+    presentationSection(
+      'The frame an App runs in is told where it is shown and the room it has, by `theorem.presentation` and in CSS.',
+    ),
+  ],
+}
+
+// ── Theorem's own libraries ─────────────────────────────────────────────────
+
+const annotate: CapabilityRecord = {
+  id: 'library:@theorem/annotate',
+  kind: 'library',
+  version: '1',
+  title: 'Theorem annotations',
+  summary:
+    "Notes, callouts and labels on what a scene draws: a store of anchors the picture writes each frame (where each part is on screen), an annotation layer that places every note beside its subject and keeps it off the floating controls it must not cover, and glass surfaces for the furniture over a picture. The vocabulary of a label and a note over a scene, placed by the App and not by the reader's pointer.",
+  affordances: [
+    'callout',
+    'note on a scene',
+    'annotation layer',
+    'anchor',
+    'anchor store',
+    'where a part is on screen',
+    'label on a picture',
+    'floating controls',
+    'leader line',
+    'subject outline',
+    'pinned note',
+    'drag a note',
+    'keep clear of controls',
+    'safe region',
+    'exclusion',
+    'automatic placement',
+    'glass panel',
+    'refraction',
+    'presentation',
+  ],
+  related: ['library:@theorem/ui', 'format:html-app', OBSERVABLE],
+  import: '@theorem/annotate',
+  formats: ['format:html-app', OBSERVABLE],
+  sections: [
     {
-      id: 'presentation',
-      title: 'Where it is shown',
+      id: 'anchors',
+      title: 'Anchors: where the picture says things are',
       body: [
-        "`theorem.presentation.now()` is `{ mode, width, height }`: `mode` is `inline` in a reply, `panel` beside the conversation or `expanded`, and `height` is the room it has. `theorem.presentation.onChange(listener)` hears each change and returns what stops it. The frame also sets `data-theorem-presentation` on the root element and `--theorem-available-width` and `--theorem-available-height`. Moving between them does not reload the App.",
+        "`anchorStore()` is a small store the renderer writes each frame: `set(id, anchor)` with an `Anchor` of `{ box, visible, occluded? }`, then `commit()` once the frame is drawn. `get(id)` and `subscribe(listener)` are what reads it. A `Box` is `{ x, y, width, height }` in CSS pixels from the layer's top left, so a renderer projects each part into the layer once and nothing reads the page per frame; `boxAround(points)` is the smallest box holding them.",
+        '',
+        "`useAnchor(anchors, id, select)` re-reads after each commit (React's `useSyncExternalStore`) and returns what `select` makes of the anchor, for a component that changes with its subject; a note itself is moved by the layer without a render.",
+      ].join('\n'),
+    },
+    {
+      id: 'notes',
+      title: 'Notes, labels and the layer',
+      body: [
+        '`<AnnotationLayer anchors={anchors}>` covers its positioned parent: an SVG for subjects and leaders and a plane for the notes, with pointer events passing through except on the notes themselves. `<Annotation anchor="plate" subject connector attach placements gap padding priority pinned offset onPlace yields>` draws into that layer wherever the App writes it, and puts its children in a slot the layer moves.',
+        '',
+        "`subject` marks what the note is about: `'none'`, `'point'`, `'circle'`, `'rect'`, `'bracket'`, or a function from the box to path data. `connector` joins note to subject: `'none'`, `'line'`, `'elbow'`, `'curve'`, `'leader'` (out from the subject's corner at 45 degrees, one elbow, then level into the note), or a function of its two ends. `attach` is how far below the note's top a leader enters it, or `'bottom'` along a label's rule.",
+        '',
+        "`pinned` keeps a note shown when its subject leaves the view, at the nearest edge, and makes it draggable by any element marked `data-drag-handle`; `onPlace` reports where the person left it, as its top left from the subject's centre, which `offset` reopens it at. `yields` hides a note rather than cover a reserved control — the Dock's bar and panel among them — or a note of higher `priority`: for labels whose subjects crowd.",
+        '',
+        "`<Label name values emphasis surface detail>` is the resting tier: a name, the values that matter now, `emphasis` `'quiet'`, `'normal'` or `'strong'`, `surface` `'bare'` (text over the scene with a rule a leader runs into) or `'box'`, and `detail` for hover and focus. `<Note title detail showDetail pinned onPinnedChange onClose expanded onExpandedChange>` is Astryx's card with a title and any controls the App writes; it is nonmodal, focus moves into it only when the person puts it there, and `onClose` gives it a close button and Escape.",
+        '',
+        "`<KeepClear>` wraps any control that sits over the scene, and no note is placed over it; a `<Dock>` needs no wrapper, since it registers its own bar and panel. `keepClearRegions()` and `onKeepClearChange()` (from `@theorem/ui`) are what a floating control reads to keep off what the frame holds; a region that is disconnected, hidden or inert is left out. `Theme` is re-exported from `@theorem/ui`, so a scene's furniture and its controls share one theme.",
+        '',
+        '```tsx',
+        "import { Annotation, AnnotationLayer, KeepClear, Note, anchorStore } from '@theorem/annotate'",
+        '',
+        'const anchors = anchorStore()',
+        "// each frame, after drawing: anchors.set('plate', { box, visible: true }); anchors.commit()",
+        '',
+        '<AnnotationLayer anchors={anchors}>',
+        '  <KeepClear>{legend}</KeepClear>',
+        '  <Annotation anchor="plate" subject="bracket" connector="leader" placements={[\'right-start\', \'right\']}>',
+        '    <Note title="Plate 3" detail="Warmest at the edge">{controls}</Note>',
+        '  </Annotation>',
+        '</AnnotationLayer>',
+        '```',
+      ].join('\n'),
+    },
+    {
+      id: 'placement',
+      title: 'Choosing where a note goes',
+      body: [
+        "Each note's candidates come from Floating UI's core (`@floating-ui/core`: its placement, the gap, shift back into the layer, hide when the subject leaves it), and `choose(candidates, options)` takes the cheapest: overlap with the subject outweighs overlap with the controls and other notes, leaving the layer costs, and a longer leader costs a little. The side chosen last frame has a small head start, so a note does not flicker between two near-equal sides; among near-ties the order the caller lists wins, which is `PLACEMENTS` (`right`, `left`, `top`, `bottom` and their `-start` and `-end`) or, for a leader, `LEADER_PLACEMENTS` (off a corner first).",
+        '',
+        'An App that places its own furniture uses the same pieces: `choose`, `cost`, `overlap` and `nearest` over `Placement`, `Candidate` and `PlaceOptions`; and, from the same library, `subjectPath`, `connectorPath`, `connectorEnds`, `leaderEnds` and `attachOffset` with `LEADER_RUN`, over the `Subject`, `Connector`, `Attach` and `Point` types.',
+      ].join('\n'),
+    },
+    {
+      id: 'glass',
+      title: 'Glass',
+      body: [
+        "`<Glass />` inside a surface makes that surface glass: liquidGL refracts what is behind it in WebGPU or WebGL, and in CSS `backdrop-filter` where neither runs. Its pane is empty and the surface's content stays live DOM, so a note's buttons and composer work through it. `GLASS` is the default look: `veil` (how much of the surface colour lies over the glass), `frost`, `refraction`, `bevelDepth`, `bevelWidth`, `aberration` and `specular`. `GlassScope snapshot={element} options` says what is refracted, mirroring a canvas under it into a video so the glass follows the scene as it redraws, and `GLASS_Z` is the stacking its canvas takes under the chrome.",
+      ].join('\n'),
+    },
+    presentationSection(
+      'The frame a scene runs in is told where it is shown and the room it has; its notes and floating controls belong inside that room, clear of what the host lays over it and of each other.',
+    ),
+  ],
+}
+
+const runtimeReferences: CapabilityRecord = {
+  id: 'library:@theorem/runtime',
+  kind: 'library',
+  version: ARTIFACT_RUNTIME_SCHEMA,
+  title: 'Theorem runtime references',
+  summary:
+    "The references a durable artifact's surfaces agree on: what is shown and what a question is about (a source revision, a result with how it came to be, or one moment of a run, with a selection the artifact interprets), the operations it can be asked to perform, with whether a kept result can be reused for this invocation and what changed if not, and the criteria and evaluation receipts a candidate is judged by. Exact signal values, canonical JSON and SHA-256 digests sit under all of it.",
+  affordances: [
+    'durable artifact',
+    'context binding',
+    'what a question is about',
+    'source revision reference',
+    'result reference',
+    'run moment reference',
+    'selection inside a subject',
+    'operation descriptor',
+    'discoverable operations',
+    'results by exact key',
+    'reuse verdict',
+    'recovery',
+    'criterion',
+    'evaluation receipt',
+    'compare evaluations',
+    'canonical JSON',
+    'sha256 digest',
+    'exact integer text',
+    'bits and signal values',
+    'observation and checkpoint',
+  ],
+  related: ['format:html-app', OBSERVABLE],
+  import: '@theorem/runtime',
+  formats: ['format:html-app', OBSERVABLE],
+  sections: [
+    {
+      id: 'context',
+      title: 'What is shown, and what a question is about',
+      body: [
+        '`ContextBinding` is what is on screen, bound together: `{ schema, presentation: { source, build? }, subject?, selection?, mapping?, latest? }`. `presentation` here is the revision actually rendered — a source and a build, which may be older than the latest source when a newer revision failed — and not where the frame is shown, which is `theorem.presentation`; `subject` is what it shows, `selection` is where inside it, `mapping` is how the presentation reads its subject, and `latest` says why the newest source is not the one on screen.',
+        '',
+        "`SubjectRef` is `{kind: 'source', source}`, `{kind: 'result', result}` or `{kind: 'moment', observation, run?}`. `ArtifactSourceRef` is a document revision (`documentId`, `position`, `contentDigest`) or a repository commit (`repository`, `commit`, `path?`), immutable once named. `ResultRef` is one output by the digest of its bytes, with how it came to be: `computed` from a source, a build and inputs, or `captured` from somewhere else with what is not known listed. `RunRef`, `ObservationRef` and `CheckpointRef` are the run, one exact moment of it, and a saved state to resume from, for an artifact that executes over time.",
+        '',
+        '`ContextSession` holds the binding: `set`, `focus(subject, selection?)`, `select`, `capture()` (a copy taken when a question is made, so a later selection, build or newer data never changes what it was about) and `subscribe`. `readContextBinding`, `readSubjectRef`, `readResultRef`, `readSelectionRef`, `readSourceRef` and `readObservationRef` read JSON and refuse anything that is not theirs; `sameSubject` and `subjectLabel` compare and name them. `ENTITY_SELECTOR` is the schema a host uses for a `[data-entity-id]` it saw clicked when the App names no selection of its own.',
+      ].join('\n'),
+    },
+    {
+      id: 'operations',
+      title: 'Operations, and whether a kept result stands',
+      body: [
+        '`new Operations({ source, build })` is what an artifact defines and the results it has made: `define(operation)`, `list()` and `describe(name)` for descriptors, `key(name, input)` for the exact key a result is kept under, and `invoke(name, input)`, which answers an `Invocation` — `{ output, result, reused }`, a kept result instead of a run when the operation is `deterministic`.',
+        '',
+        'An `OperationDescriptor` is `{ name, version, summary, input, output, representation?, reproducibility, recovery, examples?, dependencies?, source?, implementation? }`. `recovery` says how its results can be had again: `rerun`, `input-replay`, `checkpoint-restore`, `reopen`, or an `x-` one an adapter defines. `implementation` is the digest of what its results actually depend on, so a presentation-only revision keeps them and a change to the code is a miss.',
+        '',
+        "`explain(name, input, previous)` answers a `ReuseVerdict` — `{ reusable: true }`, or `{ reusable: false, changed }` with the `ReuseChange`s (`operation`, `version`, `implementation`, `input`, `source`, `build`) — read from the result's own provenance, so it holds after the App that made it is gone. `adopt` keeps a stored result once that verdict says it stands for this invocation.",
+      ].join('\n'),
+    },
+    {
+      id: 'evaluation',
+      title: 'Criteria and evaluation receipts',
+      body: [
+        '`criterion({ name, version, establishes, doesNotEstablish, assumptions, cases, revises? })` answers a `Criterion` whose id is the digest of everything it fixes, so a criterion with another expected value is another criterion; `criterionIdHolds` checks one read back, and a revision names the criterion it revises and why.',
+        '',
+        "`evaluate(criterion, candidate, evaluator, run)` runs every case and keeps what happened as an `EvaluationReceipt`: each `CaseOutcome` is `pass`, `fail` or `error`, and `establishes` is the criterion's only when every case passed, with `notEstablished` carried either way. `matches(actual, expected, tolerance)` is the comparison, with `absolute` and `relative` `Tolerance`. `evaluationResult(receipt)` turns a receipt into a `ResultRef` (representation `EVALUATION_REPRESENTATION`), so an evaluation is kept and resolved like any other result; `compareEvaluations(before, after, revision?)` answers what an evaluation fixed, broke or left unchanged, and refuses to compare two receipts judged against different criteria.",
+      ].join('\n'),
+    },
+    {
+      id: 'exactness',
+      title: 'Exact values, digests and kept observations',
+      body: [
+        'Every count, index and time is decimal integer text, never a JavaScript number, so a 64-bit counter or a hardware cycle past 2^53 crosses JSON exactly: `integerText`, `integerOf`, `isIntegerText`, `bitsOf`, `bitsValue`, `unresolvedBits`, `signalValue` and `signalText` over `SignalValue` (`bits` as hex with unknown and high-Z masks, `integer`, `real`, `text`, `bool`).',
+        '',
+        '`canonicalJson` (`CANONICAL_JSON`, keys sorted, no whitespace), `digestBytes`, `digestOf` and `isDigest` are how equal states have equal digests; `sha256:` digests are of canonical JSON or of the bytes they name. `SessionObservations` keeps observations for the session only, and `resolve` answers `available` with the value and its lifetime, or `unavailable` with the reason (`not-kept`, `evicted`, `digest-mismatch`, `identity-mismatch`): a dropped moment never resolves as the latest state instead.',
       ].join('\n'),
     },
   ],
@@ -382,9 +705,16 @@ const ui: CapabilityRecord = {
 
 const accessor = { description: 'A field name, or a function of (row, index).' }
 const select = ['select']
-const viewProps = (properties: Record<string, unknown>, required: Array<string> = []) => ({
+const viewProps = (
+  properties: Record<string, unknown>,
+  required: Array<string> = [],
+) => ({
   type: 'object',
-  properties: { ...properties, key: { type: 'string', description: 'The name its state is saved under.' }, height: { type: 'number' } },
+  properties: {
+    ...properties,
+    key: { type: 'string', description: 'The name its state is saved under.' },
+    height: { type: 'number' },
+  },
   ...(required.length && { required }),
 })
 
@@ -395,16 +725,30 @@ const viewsComponents: Array<CapabilityRecord> = [
     version: '1',
     title: 'Linked scatter and table',
     summary:
-      'A Plot of records with a brush, linked to a table of what the brush holds: `views.linked(rows, {x, y, id, fill, label, mark})`. The brushed records become context for the reader\'s next message.',
-    affordances: ['brush selection', 'linked table', 'scatter plot', 'compare records', 'select records', 'outliers'],
+      "A Plot of records with a brush, linked to a table of what the brush holds: `views.linked(rows, {x, y, id, fill, label, mark})`. The brushed records become context for the reader's next message.",
+    affordances: [
+      'brush selection',
+      'linked table',
+      'scatter plot',
+      'compare records',
+      'select records',
+      'outliers',
+    ],
     related: [OBSERVABLE, 'library:plot'],
     formats: [OBSERVABLE],
     props: viewProps(
       {
-        x: accessor, y: accessor, id: accessor, label: accessor, fill: accessor,
+        x: accessor,
+        y: accessor,
+        id: accessor,
+        label: accessor,
+        fill: accessor,
         r: { description: 'Radius: a number or an accessor.' },
         columns: { type: 'array', items: { type: 'string' } },
-        noun: { type: 'string', description: 'What a record is called, in the caption.' },
+        noun: {
+          type: 'string',
+          description: 'What a record is called, in the caption.',
+        },
         mark: { enum: ['dot', 'line'] },
       },
       ['x', 'y'],
@@ -420,11 +764,22 @@ const viewsComponents: Array<CapabilityRecord> = [
     version: '1',
     title: 'Force-directed graph',
     summary:
-      'Nodes and links laid out by force: `views.graph({nodes, links}, {id, label, group})`, where a link\'s `source` and `target` name node ids. Choosing a node selects it with its neighbours.',
-    affordances: ['network graph', 'relationships between entities', 'dependencies', 'neighbours', 'clusters', 'node link diagram'],
+      "Nodes and links laid out by force: `views.graph({nodes, links}, {id, label, group})`, where a link's `source` and `target` name node ids. Choosing a node selects it with its neighbours.",
+    affordances: [
+      'network graph',
+      'relationships between entities',
+      'dependencies',
+      'neighbours',
+      'clusters',
+      'node link diagram',
+    ],
     related: [OBSERVABLE, 'library:d3', 'component:Graph'],
     formats: [OBSERVABLE],
-    props: viewProps({ id: { type: 'string' }, label: { type: 'string' }, group: { type: 'string' } }),
+    props: viewProps({
+      id: { type: 'string' },
+      label: { type: 'string' },
+      group: { type: 'string' },
+    }),
     events: select,
     implemented: true,
     retains: ['chosen node'],
@@ -437,10 +792,22 @@ const viewsComponents: Array<CapabilityRecord> = [
     title: 'Zoomable hierarchy',
     summary:
       'A hierarchy as a zoomable icicle: `views.tree(root, {name, children, value})`. Leaves are sized by `value`; choosing a cell zooms to it and selects it.',
-    affordances: ['hierarchy', 'breakdown', 'part of a whole', 'drill down', 'icicle', 'budget breakdown', 'file sizes'],
+    affordances: [
+      'hierarchy',
+      'breakdown',
+      'part of a whole',
+      'drill down',
+      'icicle',
+      'budget breakdown',
+      'file sizes',
+    ],
     related: [OBSERVABLE, 'library:d3'],
     formats: [OBSERVABLE],
-    props: viewProps({ name: { type: 'string' }, children: { type: 'string' }, value: { type: 'string' } }),
+    props: viewProps({
+      name: { type: 'string' },
+      children: { type: 'string' },
+      value: { type: 'string' },
+    }),
     events: select,
     implemented: true,
     retains: ['zoomed cell'],
@@ -453,12 +820,22 @@ const viewsComponents: Array<CapabilityRecord> = [
     title: 'Timeline with a brush',
     summary:
       'Events on lanes in time order: `views.timeline(events, {start, end, lane, label, id})`. Brushing along time selects the events the range overlaps.',
-    affordances: ['timeline', 'schedule', 'gantt', 'events over time', 'select a time range', 'lanes'],
+    affordances: [
+      'timeline',
+      'schedule',
+      'gantt',
+      'events over time',
+      'select a time range',
+      'lanes',
+    ],
     related: [OBSERVABLE, 'component:Timeline'],
     formats: [OBSERVABLE],
     props: viewProps({
-      start: { type: 'string' }, end: { type: 'string' }, lane: { type: 'string' },
-      label: { type: 'string' }, id: { type: 'string' },
+      start: { type: 'string' },
+      end: { type: 'string' },
+      lane: { type: 'string' },
+      label: { type: 'string' },
+      id: { type: 'string' },
     }),
     events: select,
     implemented: true,
@@ -472,12 +849,20 @@ const viewsComponents: Array<CapabilityRecord> = [
     title: 'Parameter the reply assumed',
     summary:
       'Wraps an input the prose was written for: `view(views.param(Inputs.range(...), name))`. When the reader moves it off the value the reply assumed, the view says so, and its value travels with their next message.',
-    affordances: ['what-if parameter', 'assumption the reader can change', 'sensitivity', 'slider'],
+    affordances: [
+      'what-if parameter',
+      'assumption the reader can change',
+      'sensitivity',
+      'slider',
+    ],
     related: [OBSERVABLE, 'library:inputs'],
     formats: [OBSERVABLE],
     props: {
       type: 'object',
-      properties: { input: { description: 'An Inputs element.' }, name: { type: 'string' } },
+      properties: {
+        input: { description: 'An Inputs element.' },
+        name: { type: 'string' },
+      },
       required: ['input'],
     },
     events: ['input'],
@@ -494,10 +879,23 @@ const viewsComponents: Array<CapabilityRecord> = [
  * onto the vocabulary, by the vocabulary name they become.
  */
 const A2UI_NAMES: Record<string, Array<string>> = {
-  Text: ['Text'], Image: ['Image'], Icon: ['Icon'], Row: ['Row', 'List (horizontal)'], Col: ['Column'],
-  ListView: ['List'], Card: ['Card'], Divider: ['Divider'], Button: ['Button'], Input: ['TextField'],
-  Checkbox: ['CheckBox'], Select: ['ChoicePicker'], RadioGroup: ['ChoicePicker'],
-  CheckboxGroup: ['ChoicePicker'], DatePicker: ['DateTimeInput'], Slider: ['Slider'], Tabs: ['Tabs'],
+  Text: ['Text'],
+  Image: ['Image'],
+  Icon: ['Icon'],
+  Row: ['Row', 'List (horizontal)'],
+  Col: ['Column'],
+  ListView: ['List'],
+  Card: ['Card'],
+  Divider: ['Divider'],
+  Button: ['Button'],
+  Input: ['TextField'],
+  Checkbox: ['CheckBox'],
+  Select: ['ChoicePicker'],
+  RadioGroup: ['ChoicePicker'],
+  CheckboxGroup: ['ChoicePicker'],
+  DatePicker: ['DateTimeInput'],
+  Slider: ['Slider'],
+  Tabs: ['Tabs'],
 }
 
 /** Basic-catalog names the converter keeps but no renderer here draws as themselves. */
@@ -511,7 +909,15 @@ const FROM_PROPS =
   'drawn from what it carries: its label and value as one fact (or, when it fires an action, a live button), each other plain property as a fact, then its children'
 
 const ACTION_COMPONENTS = new Set([
-  'Button', 'Select', 'Input', 'DatePicker', 'Checkbox', 'Slider', 'RadioGroup', 'CheckboxGroup', 'Form',
+  'Button',
+  'Select',
+  'Input',
+  'DatePicker',
+  'Checkbox',
+  'Slider',
+  'RadioGroup',
+  'CheckboxGroup',
+  'Form',
   'ListViewItem',
 ])
 
@@ -525,25 +931,52 @@ const schemaOf = (properties: unknown) => {
 
 const vocabularyExamples: Record<string, Record<string, unknown>> = {
   Chart: {
-    _type: 'Chart', variant: 'bar', title: 'Orders by weekday',
-    data: [{ label: 'Mon', value: 42 }, { label: 'Tue', value: 51 }, { label: 'Wed', value: 47 }],
+    _type: 'Chart',
+    variant: 'bar',
+    title: 'Orders by weekday',
+    data: [
+      { label: 'Mon', value: 42 },
+      { label: 'Tue', value: 51 },
+      { label: 'Wed', value: 47 },
+    ],
   },
   Table: {
     _type: 'Table',
-    columns: [{ label: 'Plan' }, { label: 'Seats', align: 'end' }, { label: 'Price', align: 'end', format: { kind: 'currency', currency: 'USD' } }],
-    rows: [['Team', 10, 120], ['Business', 50, 540]],
+    columns: [
+      { label: 'Plan' },
+      { label: 'Seats', align: 'end' },
+      {
+        label: 'Price',
+        align: 'end',
+        format: { kind: 'currency', currency: 'USD' },
+      },
+    ],
+    rows: [
+      ['Team', 10, 120],
+      ['Business', 50, 540],
+    ],
   },
   Timeline: {
     _type: 'Timeline',
-    items: [{ time: '09:00', title: 'Doors open' }, { time: '10:30', title: 'Keynote' }],
+    items: [
+      { time: '09:00', title: 'Doors open' },
+      { time: '10:30', title: 'Keynote' },
+    ],
   },
   Graph: {
     _type: 'Graph',
-    nodes: [{ id: 'draft', label: 'Draft' }, { id: 'review', label: 'Review', dependsOn: ['draft'] }],
+    nodes: [
+      { id: 'draft', label: 'Draft' },
+      { id: 'review', label: 'Review', dependsOn: ['draft'] },
+    ],
   },
   Card: {
-    _type: 'Card', title: 'Option B',
-    children: [{ _type: 'Fact', label: 'Cost', value: '$1,240' }, { _type: 'Fact', label: 'Lead time', value: '3 weeks' }],
+    _type: 'Card',
+    title: 'Option B',
+    children: [
+      { _type: 'Fact', label: 'Cost', value: '$1,240' },
+      { _type: 'Fact', label: 'Lead time', value: '3 weeks' },
+    ],
   },
   View: histogramView,
 }
@@ -551,7 +984,9 @@ const vocabularyExamples: Record<string, Record<string, unknown>> = {
 /** The vocabulary components' examples; records.test.ts checks each against its schema. */
 export const VOCABULARY_EXAMPLES = vocabularyExamples
 
-const vocabulary: Array<CapabilityRecord> = Object.entries(styledGenerativeUILibrary).map(([name, definition]) => {
+const vocabulary: Array<CapabilityRecord> = Object.entries(
+  styledGenerativeUILibrary,
+).map(([name, definition]) => {
   const a2ui = A2UI_NAMES[name]
   const description = definition.description.trim() || name
   const example = vocabularyExamples[name]
@@ -560,9 +995,15 @@ const vocabulary: Array<CapabilityRecord> = Object.entries(styledGenerativeUILib
     kind: 'component',
     version: RENDERER_VERSION,
     title: name,
-    summary: description.length > 560 ? `${description.slice(0, 557)}...` : description,
+    summary:
+      description.length > 560
+        ? `${description.slice(0, 557)}...`
+        : description,
     affordances: a2ui ? a2ui.map((alias) => `A2UI ${alias}`) : [],
-    related: name === 'View' ? [GENERATIVE_UI, OBSERVABLE] : [GENERATIVE_UI, ...(a2ui ? [A2UI] : [])],
+    related:
+      name === 'View'
+        ? [GENERATIVE_UI, OBSERVABLE]
+        : [GENERATIVE_UI, ...(a2ui ? [A2UI] : [])],
     formats: a2ui ? [GENERATIVE_UI, A2UI] : [GENERATIVE_UI],
     props: schemaOf(definition.properties),
     events: ACTION_COMPONENTS.has(name) ? ['action'] : [],
@@ -572,19 +1013,21 @@ const vocabulary: Array<CapabilityRecord> = Object.entries(styledGenerativeUILib
   }
 })
 
-const undrawn: Array<CapabilityRecord> = Object.entries(A2UI_UNDRAWN).map(([name, summary]) => ({
-  id: `component:a2ui.${name}`,
-  kind: 'component',
-  version: '0.9',
-  title: `A2UI ${name}`,
-  summary: `${summary} The A2UI basic catalog names it; no renderer here draws it as itself.`,
-  affordances: [`A2UI ${name}`],
-  related: [A2UI],
-  formats: [A2UI],
-  props: { type: 'object' },
-  implemented: false,
-  fallback: FROM_PROPS,
-}))
+const undrawn: Array<CapabilityRecord> = Object.entries(A2UI_UNDRAWN).map(
+  ([name, summary]) => ({
+    id: `component:a2ui.${name}`,
+    kind: 'component',
+    version: '0.9',
+    title: `A2UI ${name}`,
+    summary: `${summary} The A2UI basic catalog names it; no renderer here draws it as itself.`,
+    affordances: [`A2UI ${name}`],
+    related: [A2UI],
+    formats: [A2UI],
+    props: { type: 'object' },
+    implemented: false,
+    fallback: FROM_PROPS,
+  }),
+)
 
 // ── Composed interfaces and A2UI ────────────────────────────────────────────
 
@@ -594,22 +1037,42 @@ const decision = {
   children: [
     { _type: 'Header', text: 'Two ways to ship' },
     {
-      _type: 'Row', gap: 3,
+      _type: 'Row',
+      gap: 3,
       children: [
-        { _type: 'Card', title: 'Ship Friday', children: [{ _type: 'Fact', label: 'Risk', value: 'Medium' }] },
-        { _type: 'Card', title: 'Ship Monday', children: [{ _type: 'Fact', label: 'Risk', value: 'Low' }] },
+        {
+          _type: 'Card',
+          title: 'Ship Friday',
+          children: [{ _type: 'Fact', label: 'Risk', value: 'Medium' }],
+        },
+        {
+          _type: 'Card',
+          title: 'Ship Monday',
+          children: [{ _type: 'Fact', label: 'Risk', value: 'Low' }],
+        },
       ],
     },
     {
-      _type: 'Button', label: 'Go with Monday',
-      _action: { type: 'a2ui:action', name: 'choose', userMessage: 'Go with Monday.' },
+      _type: 'Button',
+      label: 'Go with Monday',
+      _action: {
+        type: 'a2ui:action',
+        name: 'choose',
+        userMessage: 'Go with Monday.',
+      },
     },
   ],
 }
 
 const a2uiSurface = {
   a2ui: [
-    { version: 'v0.9', createSurface: { surfaceId: 'rsvp', catalogId: 'https://a2ui.org/specification/v0_9/basic_catalog.json' } },
+    {
+      version: 'v0.9',
+      createSurface: {
+        surfaceId: 'rsvp',
+        catalogId: 'https://a2ui.org/specification/v0_9/basic_catalog.json',
+      },
+    },
     {
       version: 'v0.9',
       updateComponents: {
@@ -617,7 +1080,12 @@ const a2uiSurface = {
         components: [
           { id: 'root', component: 'Column', children: ['title', 'confirm'] },
           { id: 'title', component: 'Text', text: 'Dinner on Thursday at 7?' },
-          { id: 'confirm', component: 'Button', child: 'confirm-label', action: { event: { name: 'rsvp', context: { answer: 'yes' } } } },
+          {
+            id: 'confirm',
+            component: 'Button',
+            child: 'confirm-label',
+            action: { event: { name: 'rsvp', context: { answer: 'yes' } } },
+          },
           { id: 'confirm-label', component: 'Text', text: 'I will be there' },
         ],
       },
@@ -639,26 +1107,50 @@ const generativeUi: CapabilityRecord = {
   summary:
     'A tree of components the reply draws: headings, text, facts, cards, rows and columns, tables, lists, steps, timelines, charts, maps, diagrams, tabs, forms and inputs whose choices come back to the agent, and live Observable views.',
   affordances: [
-    'layout', 'comparison of options', 'summary card', 'dashboard', 'form', 'checklist', 'table', 'steps',
-    'timeline', 'chart', 'map', 'diagram', 'tabs', 'buttons the reader clicks',
+    'layout',
+    'comparison of options',
+    'summary card',
+    'dashboard',
+    'form',
+    'checklist',
+    'table',
+    'steps',
+    'timeline',
+    'chart',
+    'map',
+    'diagram',
+    'tabs',
+    'buttons the reader clicks',
+    'presentation',
   ],
   related: [A2UI, OBSERVABLE],
   accepts:
-    '`ui.present` with a tree: the root\'s `_type` names a component, its properties sit beside it, and `children` holds nodes or a string.',
+    "`ui.present` with a tree: the root's `_type` names a component, its properties sit beside it, and `children` holds nodes or a string.",
   language: 'JSON nodes `{_type, ...properties, children?, _action?}`.',
-  runsIn: 'The reader\'s page, drawn by @assistant-ui/generative-ui over Theorem\'s vocabulary; a View node runs its cells in a frame of its own.',
-  imports: 'None: a tree names components. A View node carries Observable cells (format:observable).',
-  dataIn: 'Inline, in each component\'s properties.',
+  runsIn:
+    "The reader's page, drawn by @assistant-ui/generative-ui over Theorem's vocabulary; a View node runs its cells in a frame of its own.",
+  imports:
+    'None: a tree names components. A View node carries Observable cells (format:observable).',
+  dataIn: "Inline, in each component's properties.",
   resultsOut: `The receipt names what was painted and warns of any component drawn from its properties rather than as itself. ${actionsOut}`,
   lifecycle: [{ action: 'present', operation: PRESENT }],
   sections: [
     {
       id: 'components',
       title: 'Components',
-      body: vocabulary.map((record) => `- \`${record.title}\`: ${record.summary.split('. ')[0]}.`).join('\n')
-        + '\n\nA name the vocabulary does not hold is still drawn, from what it carries. `describe` a component (`component:<Name>`) for its properties.',
+      body:
+        vocabulary
+          .map(
+            (record) =>
+              `- \`${record.title}\`: ${record.summary.split('. ')[0]}.`,
+          )
+          .join('\n') +
+        '\n\nA name the vocabulary does not hold is still drawn, from what it carries. `describe` a component (`component:<Name>`) for its properties.',
     },
     { id: 'actions', title: 'Actions', body: actionsOut },
+    presentationSection(
+      'The tree is drawn by the page; a View node inside it runs in a frame of its own, which is told where it is shown and the room it has.',
+    ),
   ],
   examples: [present('Two options and a choice', decision)],
 }
@@ -669,39 +1161,66 @@ const a2ui: CapabilityRecord = {
   version: 'v0.9, v0.9.1, v1.0',
   title: 'A2UI surface',
   summary:
-    'A2UI messages in any catalog, reduced into surfaces the reply draws. The basic catalog maps onto Theorem\'s vocabulary; a component the vocabulary does not hold is drawn from what it carries, and its actions stay live.',
-  affordances: ['A2UI', 'agent to UI protocol', 'surface', 'data model binding', 'custom catalog', 'form with bound fields'],
+    "A2UI messages in any catalog, reduced into surfaces the reply draws. The basic catalog maps onto Theorem's vocabulary; a component the vocabulary does not hold is drawn from what it carries, and its actions stay live.",
+  affordances: [
+    'A2UI',
+    'agent to UI protocol',
+    'surface',
+    'data model binding',
+    'custom catalog',
+    'form with bound fields',
+    'presentation',
+  ],
   related: [GENERATIVE_UI, ...undrawn.map((record) => record.id)],
   accepts:
     '`ui.present` with `a2ui`: messages, each stamped `"version"` and holding one of createSurface, updateComponents, updateDataModel or deleteSurface.',
   language:
     'A2UI JSON. A component is a flat object `{id, component: "Type", ...properties}`; a parent names its children by id; one component has the id `root`.',
-  runsIn: 'The reader\'s page: @assistant-ui/generative-ui reduces the messages and converts each surface to a tree.',
-  imports: 'None. `catalogId` names the catalog; components of any catalog are accepted.',
+  runsIn:
+    "The reader's page: @assistant-ui/generative-ui reduces the messages and converts each surface to a tree.",
+  imports:
+    'None. `catalogId` names the catalog; components of any catalog are accepted.',
   dataIn: 'updateDataModel sets values that components bind to by path.',
   resultsOut:
-    'The receipt names each painted surface, the reducer\'s warnings, and every component drawn from its properties rather than as itself. An action the reader fires comes back as their next message with its context; openUrl opens a web address.',
+    "The receipt names each painted surface, the reducer's warnings, and every component drawn from its properties rather than as itself. An action the reader fires comes back as their next message with its context; openUrl opens a web address.",
   lifecycle: [{ action: 'present', operation: PRESENT }],
   sections: [
     {
       id: 'basic-catalog',
       title: 'How the basic catalog is drawn',
       body: [
-        ...Object.entries(A2UI_NAMES).map(([to, from]) => `- ${from.join(', ')} draws as \`${to}\``),
-        ...Object.keys(A2UI_UNDRAWN).map((name) => `- ${name} is ${FROM_PROPS}`),
+        ...Object.entries(A2UI_NAMES).map(
+          ([to, from]) => `- ${from.join(', ')} draws as \`${to}\``,
+        ),
+        ...Object.keys(A2UI_UNDRAWN).map(
+          (name) => `- ${name} is ${FROM_PROPS}`,
+        ),
         '',
         `Any other component, in any catalog, is ${FROM_PROPS}.`,
       ].join('\n'),
     },
+    presentationSection(
+      'A surface is drawn by the page; a View inside it runs in a frame of its own, which is told where it is shown and the room it has.',
+    ),
   ],
   examples: [present('An RSVP with a live button', a2uiSurface)],
 }
 
 /** Every record this interface publishes. */
 export const INTERFACE_RECORDS: ReadonlyArray<CapabilityRecord> = [
-  observable, generativeUi, a2ui,
-  plot, d3, inputs, htl, ui,
-  ...viewsComponents, ...vocabulary, ...undrawn,
+  observable,
+  generativeUi,
+  a2ui,
+  plot,
+  d3,
+  inputs,
+  htl,
+  ui,
+  annotate,
+  runtimeReferences,
+  ...viewsComponents,
+  ...vocabulary,
+  ...undrawn,
 ]
 
 /**
@@ -710,6 +1229,8 @@ export const INTERFACE_RECORDS: ReadonlyArray<CapabilityRecord> = [
  * the page shows as artifacts. A library has nothing of its own to show.
  */
 export const DISPLAYED_CAPABILITIES: ReadonlyArray<string> = [
-  ...INTERFACE_RECORDS.filter((record) => record.kind !== 'library').map((record) => record.id),
+  ...INTERFACE_RECORDS.filter((record) => record.kind !== 'library').map(
+    (record) => record.id,
+  ),
   ...SERVER_FORMATS,
 ]

@@ -15,11 +15,13 @@ import {
 import {
   NOTEBOOK_DOCUMENTS,
   artifactHost,
+  notebookDocument,
   outputsAnswer,
 } from './fixtures/notebook-parts'
 import { CABINET_ARTIFACTS, CABINET_DESCRIPTIONS, cabinetMessages, cabinetRevision } from './fixtures/cabinet'
 import GRAY_SCOTT from './fixtures/gray-scott.html?raw'
 import { GRAY_SCOTT_KIT } from './fixtures/gray-scott-kit'
+import { GRADIENT_DESCENT_KIT } from './fixtures/gradient-descent-kit'
 import { KIT_CONTROLS, kitControlApp } from './fixtures/kit-controls'
 import { FRAME_COUNTER } from './fixtures/frame-counter'
 import { GRAY_SCOTT_DIRECTIONS, grayScottDirection } from './fixtures/gray-scott-study'
@@ -109,6 +111,7 @@ export function storyRoutes(now: number, options: StoryRouteOptions = {}): FakeR
     ...Object.entries(documentFixtures),
     ['doc_gray_scott', GRAY_SCOTT],
     ['doc_gray_scott_kit', GRAY_SCOTT_KIT],
+    ['doc_gradient_descent', GRADIENT_DESCENT_KIT],
     ...KIT_CONTROLS.map((control) => [`doc_kit_${control}`, kitControlApp(control)] as const),
     ['doc_kit_frame_counter', FRAME_COUNTER],
     ...GRAY_SCOTT_DIRECTIONS.map((d) => [`doc_gray_scott_${d}`, grayScottDirection(d)] as const),
@@ -126,7 +129,9 @@ export function storyRoutes(now: number, options: StoryRouteOptions = {}): FakeR
           now,
           documentId.startsWith('doc_gray_scott')
             ? { documentKind: 'theorem.app', title: 'Gray-Scott Reaction-Diffusion' }
-            : documentId.startsWith('doc_kit_')
+            : documentId === 'doc_gradient_descent'
+              ? { documentKind: 'theorem.app', title: 'Why gradient descent zig-zags' }
+              : documentId.startsWith('doc_kit_')
               ? { documentKind: 'theorem.app', title: documentId.slice('doc_kit_'.length) }
               : undefined,
         )
@@ -317,10 +322,15 @@ export function storyRoutes(now: number, options: StoryRouteOptions = {}): FakeR
       notes.set(documentId, await writtenMarkdown(request))
       return { document: (await snapshot(documentId))?.summary }
     },
-    [`GET /api/documents/v2/documents/:documentId`]: async ({ documentId = '' }) =>
-      options.runtimeApp && documentId === RUNTIME_APP_DOCUMENT
-        ? runtimeAppDocument()
-        : (await snapshot(decodeURIComponent(documentId))) ?? missing(),
+    [`GET /api/documents/v2/documents/:documentId`]: async ({ documentId = '' }) => {
+      const id = decodeURIComponent(documentId)
+      if (options.runtimeApp && id === RUNTIME_APP_DOCUMENT)
+        return runtimeAppDocument()
+      // A notebook's saved document is the head a hosted view reads (D7).
+      const notebook = NOTEBOOK_DOCUMENTS[id]
+      if (notebook) return notebookDocument(id, notebook.notebook)
+      return (await snapshot(id)) ?? missing()
+    },
     [`PUT /api/documents/v2/documents/:documentId`]: async ({ documentId = '' }, request) => {
       const id = decodeURIComponent(documentId)
       notes.set(id, await writtenMarkdown(request))
