@@ -83,6 +83,50 @@ export default ''
   },
 }
 
+// App source bundling runs in the browser via esbuild-wasm (export.ts's
+// browserEsbuild); the Cloudflare Worker SSR bundle never compiles Apps and
+// would otherwise embed the 13.6 MiB esbuild.wasm binary in the server script.
+const esbuildServerStub: Plugin = {
+  name: 'theorem:esbuild-server-stub',
+  enforce: 'pre',
+  applyToEnvironment: (environment) => environment.name !== 'client',
+  resolveId(id) {
+    if (id === 'esbuild-wasm') return '\0theorem:esbuild-wasm'
+    if (id.startsWith('esbuild-wasm/')) return '\0theorem:esbuild-wasm-asset'
+  },
+  load(id) {
+    if (id === '\0theorem:esbuild-wasm')
+      return `const unavailable = () =>
+  Promise.reject(new Error('esbuild-wasm runs in the browser, not on the server.'))
+export const initialize = unavailable
+export const build = unavailable
+export const transform = unavailable
+export default { initialize, build, transform }
+`
+    if (id === '\0theorem:esbuild-wasm-asset') return `export default ''\n`
+  },
+}
+
+// Rapier 2D physics (3.3 MiB inlined WASM) only steps browser scenes and Apps;
+// stubbing it out of non-client SSR keeps the Worker well under Cloudflare's
+// uncompressed script limit while the browser keeps the real package.
+const rapierServerStub: Plugin = {
+  name: 'theorem:rapier-server-stub',
+  enforce: 'pre',
+  applyToEnvironment: (environment) => environment.name !== 'client',
+  resolveId(id) {
+    if (id === '@dimforge/rapier2d-compat') return '\0theorem:rapier2d-compat'
+  },
+  load(id) {
+    if (id === '\0theorem:rapier2d-compat')
+      return `const unavailable = () =>
+  Promise.reject(new Error('Rapier 2D runs in the browser, not on the server.'))
+export const init = unavailable
+export default { init }
+`
+  },
+}
+
 // SceneryStack's kite/paper dependency calls canvas.getContext('2d') at import
 // time, which fails in SSR/Worker environments. Client bundles and authored Apps
 // always receive the real pinned scenerystack@3.0.0 package.
@@ -180,6 +224,8 @@ const config = defineConfig({
     cloudflare && loroForWorkers,
     diffsServerStub,
     rustyredServerStub,
+    esbuildServerStub,
+    rapierServerStub,
     sceneryServerStub,
     tailwindcss(),
     // Noun icons are filled contours on a 100 viewBox with no declared fill.
