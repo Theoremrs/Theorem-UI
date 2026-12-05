@@ -3937,3 +3937,27 @@
   font-size: 12px;
   cursor: pointer;
 }
+
+/* Maximized composable panel fills the workspace sheet beside the docked rail
+   so the z-10 global rail never paints transparently over maximized content. */
+.theorem-panel-maximized {
+  position: fixed;
+  inset-block: var(--panel-maximize-inset, 0px);
+  inset-inline-end: var(--panel-maximize-inset, 0px);
+  inset-inline-start: var(--panel-maximize-start, 0px);
+  z-index: 40;
+  border-radius: var(--panel-maximize-radius, 0px);
+}
+
+/* Keep dense Code chrome and monospace diffs at natural 0px letter-spacing
+   instead of inheriting Carbon's +0.32px small-label tracking. */
+[data-slot='code-review-panel'],
+[data-slot='panel-tab-bar'],
+[data-slot='code-editor-pane'],
+[data-slot='code-status-bar'],
+[data-dropdown-select-content],
+[data-slot='selection-toolbar'] {
+  --text-xs--letter-spacing: 0px;
+  --text-sm--letter-spacing: 0px;
+  letter-spacing: 0px;
+}

@@ -20,6 +20,7 @@ import { Route as ChatChar91indexChar93RouteImport } from './routes/_chat/[index
 import { Route as DotwellKnownAppleAppSiteAssociationRouteImport } from './routes/[.]well-known/apple-app-site-association'
 import { Route as ChatIndexRouteImport } from './routes/_chat/index'
 import { Route as ChatCanvasRouteImport } from './routes/_chat/canvas'
+import { Route as ChatCodeRouteImport } from './routes/_chat/code'
 import { Route as ChatIdeRouteImport } from './routes/_chat/ide'
 import { Route as ChatNotesRouteImport } from './routes/_chat/notes'
 import { Route as ChatPagesRouteImport } from './routes/_chat/pages'
@@ -157,6 +158,11 @@ const ChatIndexRoute = ChatIndexRouteImport.update({
 const ChatCanvasRoute = ChatCanvasRouteImport.update({
   id: '/canvas',
   path: '/canvas',
+  getParentRoute: () => ChatRoute,
+} as any)
+const ChatCodeRoute = ChatCodeRouteImport.update({
+  id: '/code',
+  path: '/code',
   getParentRoute: () => ChatRoute,
 } as any)
 const ChatIdeRoute = ChatIdeRouteImport.update({
@@ -613,6 +619,7 @@ export interface FileRoutesByFullPath {
   '/stories.json': typeof StoriesDotjsonRoute
   '/.well-known/apple-app-site-association': typeof DotwellKnownAppleAppSiteAssociationRoute
   '/canvas': typeof ChatCanvasRoute
+  '/code': typeof ChatCodeRoute
   '/ide': typeof ChatIdeRoute
   '/index': typeof ChatChar91indexChar93Route
   '/notes': typeof ChatNotesRouteWithChildren
@@ -706,6 +713,7 @@ export interface FileRoutesByTo {
   '/stories.json': typeof StoriesDotjsonRoute
   '/.well-known/apple-app-site-association': typeof DotwellKnownAppleAppSiteAssociationRoute
   '/canvas': typeof ChatCanvasRoute
+  '/code': typeof ChatCodeRoute
   '/ide': typeof ChatIdeRoute
   '/index': typeof ChatChar91indexChar93Route
   '/notes': typeof ChatNotesRouteWithChildren
@@ -803,6 +811,7 @@ export interface FileRoutesById {
   '/stories.json': typeof StoriesDotjsonRoute
   '/.well-known/apple-app-site-association': typeof DotwellKnownAppleAppSiteAssociationRoute
   '/_chat/canvas': typeof ChatCanvasRoute
+  '/_chat/code': typeof ChatCodeRoute
   '/_chat/ide': typeof ChatIdeRoute
   '/_chat/index': typeof ChatChar91indexChar93Route
   '/_chat/notes': typeof ChatNotesRouteWithChildren
@@ -901,6 +910,7 @@ export interface FileRouteTypes {
     | '/stories.json'
     | '/.well-known/apple-app-site-association'
     | '/canvas'
+    | '/code'
     | '/ide'
     | '/index'
     | '/notes'
@@ -994,6 +1004,7 @@ export interface FileRouteTypes {
     | '/stories.json'
     | '/.well-known/apple-app-site-association'
     | '/canvas'
+    | '/code'
     | '/ide'
     | '/index'
     | '/notes'
@@ -1090,6 +1101,7 @@ export interface FileRouteTypes {
     | '/stories.json'
     | '/.well-known/apple-app-site-association'
     | '/_chat/canvas'
+    | '/_chat/code'
     | '/_chat/ide'
     | '/_chat/index'
     | '/_chat/notes'
@@ -1325,6 +1337,13 @@ declare module '@tanstack/react-router' {
       path: '/canvas'
       fullPath: '/canvas'
       preLoaderRoute: typeof ChatCanvasRouteImport
+      parentRoute: typeof ChatRoute
+    }
+    '/_chat/code': {
+      id: '/_chat/code'
+      path: '/code'
+      fullPath: '/code'
+      preLoaderRoute: typeof ChatCodeRouteImport
       parentRoute: typeof ChatRoute
     }
     '/_chat/ide': {
@@ -1937,6 +1956,7 @@ const ChatPagesRouteWithChildren = ChatPagesRoute._addFileChildren(
 
 interface ChatRouteChildren {
   ChatCanvasRoute: typeof ChatCanvasRoute
+  ChatCodeRoute: typeof ChatCodeRoute
   ChatIdeRoute: typeof ChatIdeRoute
   ChatChar91indexChar93Route: typeof ChatChar91indexChar93Route
   ChatNotesRoute: typeof ChatNotesRouteWithChildren
@@ -1950,6 +1970,7 @@ interface ChatRouteChildren {
 
 const ChatRouteChildren: ChatRouteChildren = {
   ChatCanvasRoute: ChatCanvasRoute,
+  ChatCodeRoute: ChatCodeRoute,
   ChatIdeRoute: ChatIdeRoute,
   ChatChar91indexChar93Route: ChatChar91indexChar93Route,
   ChatNotesRoute: ChatNotesRouteWithChildren,

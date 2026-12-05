@@ -16,6 +16,11 @@
   flex: none;
   height: 100%;
 }
+.appearance-shell {
+  --panel-maximize-start: var(--spacing-rail);
+  --panel-maximize-inset: var(--sheet-inset, 3px);
+  --panel-maximize-radius: 0.75rem;
+}
 .appearance-vault-header,
 .appearance-compact-theme {
   display: none;
@@ -31,6 +36,11 @@
   .appearance-shell,
   .appearance-navigation-drawer {
     --sheet-inset: 0px;
+  }
+  .appearance-shell {
+    --panel-maximize-start: 0px;
+    --panel-maximize-inset: 0px;
+    --panel-maximize-radius: 0px;
   }
   .appearance-navigation-drawer {
     width: min(24rem, 100vw);
@@ -82,7 +92,6 @@
   gap: var(--appearance-gap-group);
 }
 [data-appearance-preset='calm'] .appearance-shell .sheet {
-  border-radius: 0;
   box-shadow: none;
 }
 [data-appearance-preset='calm'] .appearance-shell .lift-glow {

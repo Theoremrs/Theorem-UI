@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from 'bun:test'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from '@tanstack/react-router'
 import { cleanup, render } from '../../../test/blocks/render'
 import type { DelegationPart } from '@/lib/theorem/delegations'
@@ -27,7 +28,14 @@ async function view(delegation: DelegationPart, detailed = false) {
   const route = createRootRoute({ component: () => <DelegationBody delegation={delegation} detailed={detailed} /> })
   const router = createRouter({ routeTree: route, history: createMemoryHistory({ initialEntries: ['/'] }) })
   await router.load()
-  return render(<RouterProvider router={router} />)
+  // The card's Open changes resolves the active project's workspace, a query
+  // the app's router always provides a client for (setupRouterSsrQueryIntegration).
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  )
 }
 
 test('a failed worker shows its authoritative failure before its optimistic report', async () => {

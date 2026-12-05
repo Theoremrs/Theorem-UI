@@ -167,6 +167,10 @@ import {
   WorkbenchDeltaParityStory,
 } from '@/components/workbench/workbench-delta-parity-story'
 import { WorkbenchChangesReviewStory } from '@/components/workbench/workbench-review-story'
+import {
+  CodeReviewStory,
+  CodeVoiceWaveformStory,
+} from '@/components/code/code-review-story'
 import { WorkbenchTheoBlocksStory } from '@/components/workbench/workbench-theo-blocks-story'
 import { WorkbenchTheoComposerStory } from '@/components/workbench/workbench-theo-composer-story'
 import GRAY_SCOTT from './fixtures/gray-scott.html?raw'
@@ -1681,6 +1685,8 @@ export const REGISTRY: Readonly<Record<string, ComponentType>> = {
   'workbench-delta-parity': WorkbenchDeltaParityStory,
   'workbench-delta-parity-before': WorkbenchDeltaParityBeforeStory,
   'workbench-changes-review': WorkbenchChangesReviewStory,
+  'code-review': CodeReviewStory,
+  'code-voice-waveform': CodeVoiceWaveformStory,
   'workbench-theo-blocks': WorkbenchTheoBlocksStory,
   'workbench-terminal-readability': () => (
     <FixtureStory

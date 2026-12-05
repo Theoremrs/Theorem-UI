@@ -16,7 +16,7 @@ describe('placementOf', () => {
   test('a chosen side or bottom placement holds in every mode, beside that mode', () => {
     expect(placementOf('side', false, 'chat')).toBe('side')
     expect(placementOf('bottom', true, 'chat')).toBe('bottom')
-    expect(placementOf('side', false, 'ide')).toBe('side')
+    expect(placementOf('side', false, 'code')).toBe('side')
   })
 
   test('full replaces only the conversation: elsewhere it is not drawn', () => {

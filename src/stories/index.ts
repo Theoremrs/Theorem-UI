@@ -161,6 +161,18 @@ export const STORIES: readonly StoryMeta[] = [
     evidenceDir: 'workbench-changes-review',
   },
   {
+    id: 'code-review',
+    title: 'Theorem Code 1.0: T3-derived Review panel, editable source pane, and workspace tabs',
+    lane: 'translation',
+    viewport: { width: 1440, height: 900 },
+  },
+  {
+    id: 'code-voice-waveform',
+    title: 'Theorem Code 1.0: T3-inspired 24-bar voice waveform pill (recording and transcribing states)',
+    lane: 'translation',
+    viewport: { width: 640, height: 360 },
+  },
+  {
     id: 'workbench-theo-blocks',
     title: 'Workbench: the Theo transcript as blocks (thinking, a folded turn, a running command, diffs streaming, a fenced block, the person\'s message) over an invented fixture at the reference size',
     lane: 'translation',

@@ -1,12 +1,40 @@
 import { useMatches } from '@tanstack/react-router'
 
 export type ShellMode =
-  'chat' | 'index' | 'notes' | 'pages' | 'vault' | 'spaces' | 'canvas' | 'ide'
+  | 'chat'
+  | 'index'
+  | 'notes'
+  | 'pages'
+  | 'vault'
+  | 'spaces'
+  | 'canvas'
+  | 'code'
+
+/** Legacy persisted shell mode values accepted by migration and alias helpers. */
+export type LegacyShellMode = ShellMode | 'ide'
+
+const CANONICAL_MODES: ReadonlySet<string> = new Set<ShellMode>([
+  'chat',
+  'index',
+  'notes',
+  'pages',
+  'vault',
+  'spaces',
+  'canvas',
+  'code',
+])
+
+/** Normalizes legacy `'ide'` mode identifiers to canonical `'code'`. */
+export function normalizeShellMode(value: string): ShellMode | undefined {
+  if (value === 'ide') return 'code'
+  return CANONICAL_MODES.has(value) ? (value as ShellMode) : undefined
+}
 
 /**
- * The mode is the route: /index, /notes, /pages, /vault, /spaces, /canvas and /ide, and chat everywhere else. It reads
- * the router's matches, as useParams does, so the mode and the thread id
- * always describe the same navigation.
+ * The mode is the route: /index, /notes, /pages, /vault, /spaces, /canvas and
+ * /code (with /ide aliased to /code), and chat everywhere else. It reads the
+ * router's matches, as useParams does, so the mode and the thread id always
+ * describe the same navigation.
  */
 export function useShellMode(): ShellMode {
   return useMatches({
@@ -23,7 +51,7 @@ export function useShellMode(): ShellMode {
         if (routeId === '/_chat/vault') return 'vault'
         if (routeId === '/_chat/spaces') return 'spaces'
         if (routeId === '/_chat/canvas') return 'canvas'
-        if (routeId === '/_chat/ide') return 'ide'
+        if (routeId === '/_chat/code' || routeId === '/_chat/ide') return 'code'
       }
       return 'chat'
     },

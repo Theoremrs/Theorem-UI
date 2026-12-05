@@ -90,6 +90,8 @@ export interface PageRuntime {
     outerEvent: string,
   ) => () => void
   emit: (instance: string, event: string, payload: unknown) => void
+  /** Whether `instance` has at least one configured route or composite forward on `event`. */
+  hasRoutes: (instance: string, event: string) => boolean
   /**
    * Stops every route and handler; later calls do nothing until `resume`.
    * Values already published stay.
@@ -255,6 +257,13 @@ export function createPageRuntime(
         )
     },
     emit,
+    hasRoutes: (instance, event) => {
+      if (disposed) return false
+      const direct = wiring.get(instance)?.on[event]
+      if (direct && direct.length > 0) return true
+      const forwarded = forwards.get(key(instance, event))
+      return Boolean(forwarded && forwarded.length > 0)
+    },
     dispose: () => {
       disposed = true
       wiring.clear()

@@ -20,9 +20,16 @@ import type { StoreApi, UseBoundStore } from 'zustand'
 import { ArtifactPlacement } from '@/components/artifacts/artifact-view'
 import { Thread } from '@/components/assistant-ui/elements/thread.aui'
 import { DocumentApp } from '@/components/blocks/document-app'
-import { useComposerReferences } from '@/components/chat/composer-references'
+import {
+  focusComposer,
+  useComposerReferences,
+} from '@/components/chat/composer-references'
 import { TerminalIdeSurface } from '@/components/ide/terminal-ide-surface'
-import { IdePageShown } from '@/components/ide/ide-page'
+import {
+  CodeCompactHeaderContext,
+  CodePageShown,
+  claimCodeCompactHeader,
+} from '@/components/code/code-page-context'
 import { LifeBackdrop } from '@/components/life/life-backdrop'
 import type { Scope as IndexScope } from '@/components/index/contract'
 import { ViewColumn } from '@/components/index/index-surface'
@@ -60,8 +67,13 @@ import { useVaultClient } from '@/lib/modules/store'
 import { isItem, isReference } from '@/lib/modules/values'
 import { useNothingToShow } from './layout-parts'
 import { CAPABILITY_MODULES } from './capability-modules'
+import { CODE_MODULES } from './code-modules'
 import { usePageId } from './page-route'
-import { useModuleAction, usePageRuntime } from './page-runtime'
+import {
+  useHasEventRoute,
+  useModuleAction,
+  usePageRuntime,
+} from './page-runtime'
 import { WORK_MODULES } from './work-modules'
 
 function Empty({ children }: { children: string }) {
@@ -376,19 +388,38 @@ function ConversationModule({ settings, path }: ModuleViewProps) {
       useShell.getState().setChatThreadId(pinned)
   }, [mine, pinned])
   useModuleAction('attach', (payload) => {
-    if (isReference(payload)) useComposerReferences.getState().add(payload)
+    if (!isReference(payload)) return
+    if (pinned) {
+      useComposerReferences.getState().addForDraft(`thread:${pinned}`, payload)
+      if (mine) focusComposer()
+      return
+    }
+    useComposerReferences.getState().add(payload)
+    focusComposer()
   })
   // Kept laid out under another mode, the page's conversation is still out
   // of sight: what arrives meanwhile is new when the person comes back.
-  const shown = useContext(IdePageShown)
+  const shown = useContext(CodePageShown)
+  const compactHeader = useContext(CodeCompactHeaderContext)
+  useLayoutEffect(() => {
+    if (!mine || !shown || !compactHeader) return
+    return claimCodeCompactHeader()
+  }, [mine, shown, compactHeader])
   if (!mine) return <Elsewhere what="The conversation" onTake={take} />
   return (
-    <div className="h-full min-h-[320px]">
-      <ArtifactPlacement.Provider value="inline">
-        <LifeBackdrop>
-          <Thread autoFocus={false} composerDocked covered={!shown} />
-        </LifeBackdrop>
-      </ArtifactPlacement.Provider>
+    <div className="flex h-full min-h-[320px] flex-col">
+      {compactHeader && (
+        <div className="appearance-compact-header shrink-0">
+          {compactHeader.render()}
+        </div>
+      )}
+      <div className="min-h-0 flex-1">
+        <ArtifactPlacement.Provider value="inline">
+          <LifeBackdrop>
+            <Thread autoFocus={false} composerDocked covered={!shown} />
+          </LifeBackdrop>
+        </ArtifactPlacement.Provider>
+      </div>
     </div>
   )
 }
@@ -405,12 +436,14 @@ const useIdeOwner = create<Owner>(() => ({}))
  * the page, Follow follows the agent terminal's active tab too, so a
  * connection to a terminal's Attach makes the terminal the conversation.
  */
-function IdeModule({ settings, emit, arranging, path }: ModuleViewProps) {
+function CodeModule({ settings, emit, arranging, path }: ModuleViewProps) {
   const { mine, take } = useOwner(useIdeOwner, path, !arranging)
   const { project } = useActiveProject()
+  const hasAddedRoute = useHasEventRoute('added')
   if (arranging)
-    return <Empty>Theorem Terminal IDE opens here while the page is in use.</Empty>
-  if (!mine) return <Elsewhere what="The IDE" onTake={take} />
+    return <Empty>Theorem Code opens here while the page is in use.</Empty>
+  if (!mine) return <Elsewhere what="Code" onTake={take} />
+  const routeExplicitly = hasAddedRoute() || settings.chat === 'terminal'
   return (
     <div className="h-full">
       <TerminalIdeSurface
@@ -420,11 +453,22 @@ function IdeModule({ settings, emit, arranging, path }: ModuleViewProps) {
             ? 'terminal'
             : 'chat'
         }
-        onAddToChat={(reference) => {
-          emit('added', reference)
-          if (settings.chat === 'terminal' && project)
-            attachToSideTerminal(project.projectId, reference)
-        }}
+        onAddToChat={
+          routeExplicitly
+            ? (reference) => {
+                if (hasAddedRoute()) emit('added', reference)
+                if (
+                  settings.chat === 'terminal' &&
+                  project &&
+                  reference.location.resource.kind === 'file'
+                )
+                  attachToSideTerminal(
+                    project.projectId,
+                    reference as Parameters<typeof attachToSideTerminal>[1],
+                  )
+              }
+            : undefined
+        }
       />
     </div>
   )
@@ -457,9 +501,13 @@ function TerminalModule({ arranging, path }: ModuleViewProps) {
 }
 
 function PageTerminal({ hostId }: { hostId: string }) {
-  // Esc leaves the terminal for the editor, when there is one; it stays open.
+  // Esc leaves the terminal for the Code workbench when one is mounted; it stays open.
   const { tabs, active, onAction } = useTerminalTabs(true, () =>
-    document.querySelector<HTMLIFrameElement>('iframe[title="IDE"]')?.focus(),
+    document
+      .querySelector<HTMLElement>(
+        '[data-ide-surface="terminal-ide"] textarea[name="workbench-input"], [data-ide-surface="terminal-ide"] [tabindex="0"]',
+      )
+      ?.focus(),
   )
   return (
     <div className="flex h-full min-w-0 flex-col bg-term pt-1.5">
@@ -625,18 +673,19 @@ export const BUILTIN_MODULES: ReadonlyArray<ModuleDefinition> = [
     ],
     Component: ConversationModule,
   }),
+  ...CODE_MODULES,
   builtin({
-    id: 'theorem.ide',
-    label: 'IDE',
+    id: 'theorem.code',
+    label: 'Code',
     description:
-      'Theorem Terminal IDE, for the active project. Add to chat sends the selection on.',
+      'Theorem Code workbench, for the active project. Add to chat sends the selection on.',
     settings: [
       {
         name: 'chat',
         label: 'Its chat',
         kind: 'select',
         options: [
-          { label: "IDE's own", value: 'own' },
+          { label: "Code's own", value: 'own' },
           {
             label: "The page's conversation, through Added",
             value: 'conversation',
@@ -651,7 +700,7 @@ export const BUILTIN_MODULES: ReadonlyArray<ModuleDefinition> = [
       },
     ],
     events: [{ name: 'added', label: 'Added to chat', type: 'reference' }],
-    Component: IdeModule,
+    Component: CodeModule,
   }),
   builtin({
     id: 'theorem.terminal',

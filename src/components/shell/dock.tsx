@@ -356,8 +356,9 @@ const components = {
   outline: inspector(OutlinePanel),
   links: inspector(LinksPanel),
   graph: inspector(GraphPanel),
-  // Legacy saved layouts naming the old IDE dock panel render the native Terminal IDE surface.
+  // Legacy saved layouts naming the old IDE or Code dock panel restore cleanly and are removed below.
   ide: () => <TerminalIdeSurface />,
+  code: () => <TerminalIdeSurface />,
   artifact: ArtifactDockPanel,
   note: NoteDockPanel,
   [WORKSPACE_FILE_COMPONENT]: WorkspaceFileDockPanel,
@@ -463,9 +464,11 @@ function restoreLayout(
     api.clear()
     return false
   }
-  // Theia now covers the sheet in IDE mode, so an IDE panel would load it twice.
+  // Code mode renders its own page over the sheet, so a legacy dock panel would mount a duplicate Workbench.
   const ide = api.getPanel('ide')
   if (ide) api.removePanel(ide)
+  const code = api.getPanel('code')
+  if (code) api.removePanel(code)
   const outputs = api.getPanel(RETIRED_OUTPUTS_PANEL)
   if (outputs) api.removePanel(outputs)
   if (api.getPanel(THREAD)) return true

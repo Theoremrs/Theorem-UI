@@ -8,6 +8,7 @@ import type {
   PlacementChoice,
 } from '@/components/workbench/placement'
 import type { NoteOrder } from '@/lib/theorem/note-order'
+import { normalizeShellMode } from './shell-mode'
 import type { ShellMode } from './modes'
 
 /** A project's desktop dock arrangement. */
@@ -161,6 +162,75 @@ const newTab = (): TerminalTab => ({
   id: crypto.randomUUID(),
   title: 'agent',
 })
+
+/**
+ * Pure, idempotent shell persistence migration (CODE-01, AC-02).
+ * Reconciles legacy `'ide'` mode keys in `panelCollapsed` and `railOrder` to
+ * `'code'` without dropping opaque keys, layouts, or user-dragged widths.
+ */
+export function migrateShellState(
+  persisted: unknown,
+  version: number,
+): Record<string, unknown> {
+  const raw =
+    persisted && typeof persisted === 'object'
+      ? (persisted as Record<string, unknown>)
+      : {}
+  const state = raw as Partial<ShellState> & {
+    panelCollapsed?: Record<string, boolean | undefined>
+    railOrder?: readonly string[]
+  }
+  const panelWidth =
+    state.panelWidth !== undefined && OLD_PANEL_WIDTHS.includes(state.panelWidth)
+      ? PANEL_WIDTH.default
+      : state.panelWidth
+
+  // Normalize legacy `ide` keys into `code` idempotently.
+  const migrateCodeKeys = (input: Record<string, unknown>): Record<string, unknown> => {
+    const next: Record<string, unknown> = { ...input }
+    const rawCollapsed = input.panelCollapsed
+    if (rawCollapsed && typeof rawCollapsed === 'object') {
+      const { ide: legacyIde, ...restCollapsed } = rawCollapsed as Record<
+        string,
+        boolean | undefined
+      >
+      const merged: Record<string, boolean | undefined> = { ...restCollapsed }
+      if (legacyIde !== undefined && merged.code === undefined) {
+        merged.code = legacyIde
+      }
+      next.panelCollapsed = merged
+    }
+    if (Array.isArray(input.railOrder)) {
+      const normalized: ShellMode[] = []
+      for (const entry of input.railOrder) {
+        if (typeof entry !== 'string') continue
+        const mode = normalizeShellMode(entry)
+        if (mode && !normalized.includes(mode)) normalized.push(mode)
+      }
+      next.railOrder = normalized
+    }
+    return next
+  }
+
+  if (version >= 11) return migrateCodeKeys(raw)
+  if (version === 10) return migrateCodeKeys(raw)
+  if (version >= 6 && version <= 9) {
+    return migrateCodeKeys({ ...raw, panelWidth })
+  }
+  const { ide, ...collapsed } = state.panelCollapsed ?? {}
+  const theia = { panelCollapsed: collapsed, ideFilesOpen: !ide }
+  if (version === 5) return migrateCodeKeys({ ...raw, ...theia, panelWidth })
+  if (version >= 2 && version <= 4) {
+    const { filesShown: _, ...kept } = raw
+    return migrateCodeKeys({
+      ...kept,
+      ...theia,
+      panelWidth: PANEL_WIDTH.default,
+      explorerOpen: false,
+    })
+  }
+  return { projectId: state.projectId, layouts: {} }
+}
 
 export const useShell = create<ShellState>()(
   persist(
@@ -322,7 +392,9 @@ export const useShell = create<ShellState>()(
       // Version 9 was the cabinet spec's 210px navigation; version 10 opens at
       // 240px, where the owner's review on 2026-11-15 found 210 cut thread
       // titles short.
-      version: 10,
+      // Version 11 reconciles legacy `ide` mode keys (`panelCollapsed.ide`,
+      // `railOrder` entries) to canonical `code` idempotently (CODE-01, AC-02).
+      version: 11,
       partialize: ({
         projectId,
         layouts,
@@ -366,28 +438,7 @@ export const useShell = create<ShellState>()(
         terminalTabs,
         noteOrder,
       }),
-      migrate: (persisted, version) => {
-        const state = persisted as Partial<ShellState> | undefined
-        const { ide, ...collapsed } = state?.panelCollapsed ?? {}
-        const theia = { panelCollapsed: collapsed, ideFilesOpen: !ide }
-        const panelWidth =
-          state?.panelWidth !== undefined &&
-          OLD_PANEL_WIDTHS.includes(state.panelWidth)
-            ? PANEL_WIDTH.default
-            : state?.panelWidth
-        if (version >= 6 && version <= 9) return { ...state, panelWidth }
-        if (version === 5) return { ...state, ...theia, panelWidth }
-        if (version >= 2 && version <= 4) {
-          const { filesShown: _, ...kept } = (state ?? {}) as ShellState
-          return {
-            ...kept,
-            ...theia,
-            panelWidth: PANEL_WIDTH.default,
-            explorerOpen: false,
-          }
-        }
-        return { projectId: state?.projectId, layouts: {} }
-      },
+      migrate: (persisted, version) => migrateShellState(persisted, version),
     },
   ),
 )

@@ -193,9 +193,17 @@ export const allModules = (catalog: Catalog = useModuleCatalog.getState()) => [
   ...catalog.installed,
 ]
 
+const BUILTIN_ALIASES: Readonly<Record<string, string>> = {
+  'theorem.ide': 'theorem.code',
+}
+
 export const moduleById = (
   id: string,
   catalog: Catalog = useModuleCatalog.getState(),
-) =>
-  catalog.builtins.find((m) => m.id === id) ??
-  catalog.installed.find((m) => m.id === id)
+) => {
+  const canonical = BUILTIN_ALIASES[id] ?? id
+  return (
+    catalog.builtins.find((m) => m.id === canonical) ??
+    catalog.installed.find((m) => m.id === id)
+  )
+}

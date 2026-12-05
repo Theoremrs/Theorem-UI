@@ -11,8 +11,9 @@ import type {
   Fields,
   PuckContext,
 } from '@puckeditor/core'
-import type { ReactNode } from 'react'
-import { useMemo, useState } from 'react'
+import { Columns2, Maximize2, Minimize2, Plus, X } from 'lucide-react'
+import type { KeyboardEvent, ReactNode } from 'react'
+import { useCallback, useContext, useId, useMemo, useRef, useState } from 'react'
 import type { InstanceProps, SettingSpec } from '@/lib/modules/contract'
 import { MISSING_TYPE } from '@/lib/modules/layout'
 import { useWorkAvailable } from '@/components/work/settings'
@@ -23,6 +24,7 @@ import { BindingsField, RoutesField } from './connection-fields'
 import {
   FillContext,
   PagePresentationContext,
+  SideContext,
   Split,
   isArranging,
   rootClass,
@@ -30,6 +32,8 @@ import {
 } from './layout-parts'
 import type { PageMetadata, SplitProps } from './layout-parts'
 import { MissingModule, ModuleInstance } from './module-instance'
+import { PanelSlotContext } from './panel-chrome'
+import type { PanelTabMeta } from './panel-chrome'
 import { ResourceField } from './resource-field'
 
 export { isArranging }
@@ -139,66 +143,404 @@ type SlotRender = (props?: { className?: string }) => ReactNode
 const FILL_SLOT =
   'flex size-full min-h-0 min-w-0 flex-col gap-3 [&>*]:min-h-0 [&>*]:flex-1'
 
-const TAB_KEYS = ['A', 'B', 'C'] as const
+const TAB_KEYS = ['A', 'B', 'C', 'D'] as const
+type TabKey = (typeof TAB_KEYS)[number]
+
+function TabSlotBridge({
+  slotKey,
+  visible,
+  onPresence,
+  onMeta,
+  onActivate,
+  children,
+}: {
+  slotKey: TabKey
+  visible: boolean
+  onPresence: (key: TabKey, count: number) => void
+  onMeta: (key: TabKey, meta: PanelTabMeta) => void
+  onActivate: (key: TabKey) => void
+  children: ReactNode
+}) {
+  const outerSide = useContext(SideContext)
+  const pathsRef = useRef<Set<string>>(new Set())
+
+  const side = useMemo(
+    () => ({
+      present: (path: string, here: boolean) => {
+        const set = pathsRef.current
+        const before = set.size
+        if (here) set.add(path)
+        else set.delete(path)
+        if (set.size !== before) onPresence(slotKey, set.size)
+        outerSide?.present(path, here)
+      },
+      empty: (path: string, isEmpty: boolean) => {
+        outerSide?.empty(path, isEmpty)
+      },
+    }),
+    [outerSide, onPresence, slotKey],
+  )
+
+  const handle = useMemo(
+    () => ({
+      reportTab: (meta: PanelTabMeta) => onMeta(slotKey, meta),
+      activateTab: () => onActivate(slotKey),
+      visible,
+    }),
+    [onMeta, onActivate, slotKey, visible],
+  )
+
+  return (
+    <SideContext.Provider value={side}>
+      <PanelSlotContext.Provider value={handle}>
+        {children}
+      </PanelSlotContext.Provider>
+    </SideContext.Provider>
+  )
+}
 
 function Tabs(
   props: Record<string, unknown> & { height: number; puck: PuckContext },
 ) {
-  const [active, setActive] = useState(0)
-  const tabs = TAB_KEYS.map((key, index) => ({
-    label: String(props[`label${key}`] || `Tab ${index + 1}`),
-    Slot: props[`tab${key}`] as SlotRender,
-  }))
-  const { fill } = usePagePresentation()
-  const height = fill ? '100%' : Math.max(160, Number(props.height) || 560)
+  const groupId = useId().replace(/[^A-Za-z0-9_-]/g, '')
+  const [activeKey, setActiveKey] = useState<TabKey>('A')
+  const [secondaryKey, setSecondaryKey] = useState<TabKey>('B')
+  const [splitOpen, setSplitOpen] = useState(false)
+  const [maximized, setMaximized] = useState(false)
+  const [closedKeys, setClosedKeys] = useState<ReadonlySet<TabKey>>(
+    () => new Set(),
+  )
+  const [presentCounts, setPresentCounts] = useState<
+    Partial<Record<TabKey, number>>
+  >({})
+  const [tabMeta, setTabMeta] = useState<Partial<Record<TabKey, PanelTabMeta>>>(
+    {},
+  )
+  const tabRefs = useRef<Partial<Record<TabKey, HTMLButtonElement | null>>>({})
+
+  const handlePresence = useCallback((key: TabKey, count: number) => {
+    setPresentCounts((prev) =>
+      prev[key] === count ? prev : { ...prev, [key]: count },
+    )
+  }, [])
+
+  const handleMeta = useCallback((key: TabKey, meta: PanelTabMeta) => {
+    setTabMeta((prev) => {
+      const current = prev[key]
+      if (
+        current?.label === meta.label &&
+        current?.modified === meta.modified &&
+        current?.readOnly === meta.readOnly
+      ) {
+        return prev
+      }
+      return { ...prev, [key]: meta }
+    })
+  }, [])
+
+  const activateTab = useCallback((key: TabKey) => {
+    setClosedKeys((prev) => {
+      if (!prev.has(key)) return prev
+      const next = new Set(prev)
+      next.delete(key)
+      return next
+    })
+    setActiveKey((prev) => {
+      if (prev !== key) setSecondaryKey(prev)
+      return key
+    })
+  }, [])
+
+  const allSlots = TAB_KEYS.map((key, index) => {
+    const rawLabel = props[`label${key}`]
+    const configuredLabel =
+      typeof rawLabel === 'string' && rawLabel.trim()
+        ? rawLabel.trim()
+        : `Tab ${index + 1}`
+    return {
+      key,
+      configuredLabel,
+      Slot: props[`tab${key}`] as SlotRender | undefined,
+    }
+  })
+
+  const outerPresentation = usePagePresentation()
+  const innerPresentation = useMemo(
+    () => ({ fill: true, flush: true }),
+    [],
+  )
+  const height = outerPresentation.fill
+    ? '100%'
+    : Math.max(160, Number(props.height) || 560)
+
   // While arranging every tab shows, so each can take instances.
-  if (isArranging(props.puck))
+  if (isArranging(props.puck)) {
     return (
       <FillContext.Provider value>
         <div className="flex flex-col gap-3">
-          {tabs.map(({ label, Slot }) => (
+          {allSlots.map(({ key, configuredLabel, Slot }) => (
             <section
-              key={label}
+              key={key}
               className="flex flex-col gap-1.5"
-              style={{ height: fill ? 400 : height }}
+              style={{ height: outerPresentation.fill ? 400 : height }}
             >
-              <h3 className="text-xs font-medium text-ink-muted">{label}</h3>
-              {Slot({ className: FILL_SLOT })}
+              <h3 className="text-xs font-medium text-ink-muted">
+                {configuredLabel}
+              </h3>
+              {Slot?.({ className: FILL_SLOT })}
             </section>
           ))}
         </div>
       </FillContext.Provider>
     )
+  }
+
+  const populatedKeys = TAB_KEYS.filter(
+    (key) => (presentCounts[key] ?? 0) > 0 || closedKeys.has(key),
+  )
+  const candidateKeys: readonly TabKey[] =
+    populatedKeys.length > 0 ? populatedKeys : TAB_KEYS.slice(0, 3)
+  const openKeys = candidateKeys.filter((key) => !closedKeys.has(key))
+  const effectiveActive: TabKey | undefined = openKeys.includes(activeKey)
+    ? activeKey
+    : openKeys[0]
+  const effectiveSecondary: TabKey | undefined =
+    splitOpen && openKeys.length >= 2
+      ? openKeys.includes(secondaryKey) && secondaryKey !== effectiveActive
+        ? secondaryKey
+        : openKeys.find((key) => key !== effectiveActive)
+      : undefined
+  const isSplit = Boolean(
+    splitOpen && effectiveActive && effectiveSecondary,
+  )
+
+  const closeTab = (key: TabKey) => {
+    setClosedKeys((prev) => {
+      const next = new Set(prev)
+      next.add(key)
+      return next
+    })
+    if (openKeys.length <= 2) setSplitOpen(false)
+  }
+
+  const reopenTab = (key: TabKey) => {
+    activateTab(key)
+  }
+
+  const onTabListKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (openKeys.length === 0 || !effectiveActive) return
+    const currentIndex = openKeys.indexOf(effectiveActive)
+    if (currentIndex < 0) return
+    let nextIndex = -1
+    if (event.key === 'ArrowRight') {
+      nextIndex = (currentIndex + 1) % openKeys.length
+    } else if (event.key === 'ArrowLeft') {
+      nextIndex = (currentIndex - 1 + openKeys.length) % openKeys.length
+    } else if (event.key === 'Home') {
+      nextIndex = 0
+    } else if (event.key === 'End') {
+      nextIndex = openKeys.length - 1
+    }
+    if (nextIndex < 0) return
+    event.preventDefault()
+    const nextKey = openKeys[nextIndex]
+    if (!nextKey) return
+    activateTab(nextKey)
+    tabRefs.current[nextKey]?.focus()
+  }
+
+  const closedList = candidateKeys.filter((key) => closedKeys.has(key))
+
   return (
     <FillContext.Provider value>
-      <div className="flex flex-col gap-2" style={{ height }}>
-        <div role="tablist" className="flex gap-1">
-          {tabs.map(({ label }, index) => (
+      <div
+        data-panel-group="tabs"
+        data-maximized={maximized ? 'true' : 'false'}
+        onKeyDown={(event) => {
+          if (maximized && event.key === 'Escape') setMaximized(false)
+        }}
+        className={cn(
+          'flex min-h-0 min-w-0 flex-col overflow-hidden bg-sheet',
+          maximized
+            ? 'theorem-panel-maximized'
+            : !outerPresentation.flush &&
+                'rounded-xl border border-separator',
+        )}
+        style={maximized ? undefined : { height }}
+      >
+        <div
+          data-slot="panel-tab-bar"
+          className="flex h-8 shrink-0 items-center gap-1 border-b border-separator bg-sheet px-1.5 tracking-normal"
+        >
+          <div
+            role="tablist"
+            aria-label="Panel views"
+            onKeyDown={onTabListKeyDown}
+            className="flex min-w-0 flex-1 items-stretch gap-0.5 overflow-x-auto [scrollbar-width:none]"
+          >
+            {openKeys.map((key) => {
+              const slot = allSlots.find((entry) => entry.key === key)!
+              const meta = tabMeta[key]
+              const displayLabel = meta?.label || slot.configuredLabel
+              const selected = key === effectiveActive
+              return (
+                <div
+                  key={key}
+                  className={cn(
+                    'group relative flex h-8 shrink-0 items-center rounded-t-md transition-colors hover:bg-hover',
+                    selected
+                      ? 'text-ink after:pointer-events-none after:absolute after:inset-x-1 after:bottom-0 after:border-b-2 after:border-focus'
+                      : 'text-ink-muted hover:text-ink',
+                  )}
+                >
+                  <button
+                    ref={(node) => {
+                      tabRefs.current[key] = node
+                    }}
+                    type="button"
+                    role="tab"
+                    id={`${groupId}-tab-${key}`}
+                    aria-controls={`${groupId}-panel-${key}`}
+                    aria-selected={selected}
+                    tabIndex={selected ? 0 : -1}
+                    onClick={() => activateTab(key)}
+                    className={cn(
+                      'flex h-full min-w-0 max-w-44 items-center gap-1 ps-2 pe-1 text-xs tracking-normal outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus',
+                      selected && 'font-medium',
+                    )}
+                  >
+                    <span className="min-w-0 truncate">{displayLabel}</span>
+                    {meta?.modified && (
+                      <span
+                        aria-label="Unsaved changes"
+                        className="size-1.5 shrink-0 rounded-full bg-attention"
+                      />
+                    )}
+                    {meta?.readOnly && (
+                      <span className="shrink-0 rounded border border-separator px-1 text-[10px] text-ink-faint">
+                        RO
+                      </span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Close ${displayLabel}`}
+                    title={`Close ${displayLabel}`}
+                    onClick={() => closeTab(key)}
+                    className={cn(
+                      'me-1 flex size-4 shrink-0 items-center justify-center rounded text-ink-muted transition-opacity hover:bg-ink/10 hover:text-ink hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-focus',
+                      selected
+                        ? 'opacity-65'
+                        : 'opacity-0 group-hover:opacity-75 group-focus-within:opacity-75',
+                    )}
+                  >
+                    <X aria-hidden="true" className="size-3" />
+                  </button>
+                </div>
+              )
+            })}
+          </div>
+
+          <div className="flex shrink-0 items-center gap-0.5">
+            {closedList.map((key) => {
+              const slot = allSlots.find((entry) => entry.key === key)!
+              const label = tabMeta[key]?.label || slot.configuredLabel
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  aria-label={`Reopen ${label}`}
+                  title={`Reopen ${label}`}
+                  onClick={() => reopenTab(key)}
+                  className="flex h-6 items-center gap-1 rounded-md px-1.5 text-xs text-ink-muted outline-none hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
+                >
+                  <Plus aria-hidden="true" className="size-3" />
+                  <span className="hidden xl:inline">{label}</span>
+                </button>
+              )
+            })}
+            {openKeys.length >= 2 && (
+              <button
+                type="button"
+                aria-pressed={isSplit}
+                aria-label={
+                  isSplit ? 'Switch to tabbed view' : 'Split panels side by side'
+                }
+                title={
+                  isSplit ? 'Switch to tabbed view' : 'Split panels side by side'
+                }
+                onClick={() => setSplitOpen((open) => !open)}
+                className={cn(
+                  'flex h-6 w-6 items-center justify-center gap-1 rounded-md text-xs text-ink-muted outline-none hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus xl:w-auto xl:px-1.5',
+                  isSplit && 'bg-selected text-ink',
+                )}
+              >
+                <Columns2 aria-hidden="true" className="size-3.5" />
+                <span className="hidden xl:inline">Split</span>
+              </button>
+            )}
             <button
-              key={label}
               type="button"
-              role="tab"
-              aria-selected={index === active}
-              onClick={() => setActive(index)}
+              aria-pressed={maximized}
+              aria-label={maximized ? 'Restore panel size' : 'Maximize panel'}
+              title={maximized ? 'Restore panel size' : 'Maximize panel'}
+              onClick={() => setMaximized((m) => !m)}
               className={cn(
-                'h-7 rounded-md px-2.5 text-xs text-ink-muted hover:bg-hover',
-                index === active && 'bg-raised font-medium text-ink',
+                'flex h-6 w-6 items-center justify-center rounded-md text-ink-muted outline-none hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus',
+                maximized && 'bg-selected text-ink',
               )}
             >
-              {label}
+              {maximized ? (
+                <Minimize2 aria-hidden="true" className="size-3.5" />
+              ) : (
+                <Maximize2 aria-hidden="true" className="size-3.5" />
+              )}
             </button>
-          ))}
-        </div>
-        {tabs.map(({ label, Slot }, index) => (
-          <div
-            key={label}
-            role="tabpanel"
-            hidden={index !== active}
-            className="min-h-0 flex-1"
-          >
-            {Slot({ className: FILL_SLOT })}
           </div>
-        ))}
+        </div>
+
+        <PagePresentationContext.Provider value={innerPresentation}>
+          <div
+            className={cn(
+              'relative min-h-0 flex-1 overflow-hidden',
+              isSplit
+                ? 'grid grid-cols-1 divide-y divide-separator lg:grid-cols-2 lg:divide-x lg:divide-y-0'
+                : 'flex flex-col',
+            )}
+          >
+            {allSlots.map(({ key, Slot }) => {
+              if (!Slot || closedKeys.has(key)) return null
+              const isShown =
+                key === effectiveActive ||
+                (isSplit && key === effectiveSecondary)
+              return (
+                <div
+                  key={key}
+                  role="tabpanel"
+                  id={`${groupId}-panel-${key}`}
+                  aria-labelledby={`${groupId}-tab-${key}`}
+                  hidden={!isShown}
+                  className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+                >
+                  <TabSlotBridge
+                    slotKey={key}
+                    visible={isShown}
+                    onPresence={handlePresence}
+                    onMeta={handleMeta}
+                    onActivate={activateTab}
+                  >
+                    {Slot({ className: FILL_SLOT })}
+                  </TabSlotBridge>
+                </div>
+              )
+            })}
+            {openKeys.length === 0 && (
+              <div className="flex h-full items-center justify-center p-4 text-xs text-ink-muted">
+                All panels in this group are closed. Use the bar above to reopen one.
+              </div>
+            )}
+          </div>
+        </PagePresentationContext.Provider>
       </div>
     </FillContext.Provider>
   )
@@ -257,19 +599,23 @@ const layoutComponents: Record<string, ComponentConfig> = {
       labelA: { type: 'text', label: 'First tab' },
       labelB: { type: 'text', label: 'Second tab' },
       labelC: { type: 'text', label: 'Third tab' },
+      labelD: { type: 'text', label: 'Fourth tab' },
       height: { type: 'number', label: 'Height (px)', min: 160 },
       tabA: { type: 'slot' },
       tabB: { type: 'slot' },
       tabC: { type: 'slot' },
+      tabD: { type: 'slot' },
     },
     defaultProps: {
       labelA: 'First',
       labelB: 'Second',
       labelC: 'Third',
+      labelD: 'Fourth',
       height: 560,
       tabA: [],
       tabB: [],
       tabC: [],
+      tabD: [],
     },
     render: (props) => (
       <Tabs {...(props as unknown as Parameters<typeof Tabs>[0])} />

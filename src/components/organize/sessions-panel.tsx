@@ -1,4 +1,4 @@
-// SOURCING: coss ui sidebar, collapsible, menu, input and alert dialog over Base UI, lucide-react (the Files heading's new file, new folder and collapse), Base UI ContextMenu (a row's right-click), @tanstack/react-router, @tanstack/react-query (the organization's freshness), assistant-ui (the open session's run state), useGlideHighlight from components/motion, lib/theorem/organization (sessions are Theorem's threads; the user's sections are the projects the user made), date-fns formatDistanceToNowStrict for when a session last moved, thread-menu's ThreadMenuItems and thread-row's RenameField (sessions and sections both rename in place), the IDE's file tree (ide-file-tree.tsx) under the sessions, in a dockview-react SplitviewReact whose line between them drags. The structure (a workspace row with search and collapse; Sessions, Automations, Review and Wiki; a bold Sessions heading with search, add and more; the user's own sections; Recent) is Devin's sidebar from the user's screens, docs/plans/ide-agent-workspace.md.
+// SOURCING: coss ui sidebar, collapsible, menu, input and alert dialog over Base UI, Base UI ContextMenu (a row's right-click), @tanstack/react-router, @tanstack/react-query (the organization's freshness), assistant-ui (the open session's run state), useGlideHighlight from components/motion, lib/theorem/organization (sessions are Theorem's threads; the user's sections are the projects the user made), date-fns formatDistanceToNowStrict for when a session last moved, thread-menu's ThreadMenuItems and thread-row's RenameField (sessions and sections both rename in place). Files and repo status belong to the native Workbench in Code mode (SPEC-THEOREM-CODE-1.0 D02 / CODE-02).
 //
 // The IDE's panel. A session opens beside the IDE rather than in chat, so a
 // click sets the conversation the IDE page shows and Theia stays where it is.
@@ -7,9 +7,6 @@ import { ContextMenu } from '@base-ui/react/context-menu'
 import { useNavigate } from '@tanstack/react-router'
 import { useQueryClient } from '@tanstack/react-query'
 import { formatDistanceToNowStrict } from 'date-fns'
-import { LayoutPriority, Orientation, SplitviewReact } from 'dockview-react'
-import type { SplitviewApi, SplitviewReadyEvent } from 'dockview-react'
-import { ChevronsDownUp, FilePlus, FolderPlus } from 'lucide-react'
 import {
   createContext,
   useCallback,
@@ -19,7 +16,7 @@ import {
   useRef,
   useState,
 } from 'react'
-import type { ComponentType, KeyboardEvent, ReactNode, SVGProps } from 'react'
+import type { ComponentType, KeyboardEvent, ReactNode } from 'react'
 import { ThreadFromFailure } from '@/components/assistant-ui/elements/thread-list.aui'
 import {
   AlertDialog,
@@ -46,12 +43,8 @@ import {
   SidebarMenuSkeleton,
 } from '@/components/coss/sidebar'
 import { Icon } from '@/components/icons'
-import { workspaceIdOf } from '@/components/ide/follow'
-import { IdeFileTree } from '@/components/ide/ide-file-tree'
-import type { IdeFileTreeHandle } from '@/components/ide/ide-file-tree'
 import { useGlideHighlight } from '@/components/motion'
 import { useCommandPalette } from '@/components/shell/command-palette'
-import { useActiveProject } from '@/components/shell/projects'
 import { useShell } from '@/components/shell/shell-state'
 import { Button } from '@/components/ui/button'
 import { describeError } from '@/lib/theorem/client'
@@ -406,206 +399,6 @@ function Section({
   )
 }
 
-/**
- * The open project's files under the sessions, drawn by the page while Theia
- * shows only its editors. It fills its side of SessionsSplit, whose
- * separator draws the line above it; folded, it is its heading.
- */
-function FilesSection({
-  workspaceId,
-  open,
-  onOpenChange,
-}: {
-  workspaceId: string
-  open: boolean
-  onOpenChange: (open: boolean) => void
-}) {
-  const tree = useRef<IdeFileTreeHandle>(null)
-  return (
-    <Collapsible
-      open={open}
-      onOpenChange={onOpenChange}
-      className="flex h-full min-h-0 flex-col"
-    >
-      <div className="flex h-11 shrink-0 items-center gap-0.5 px-1.5 ps-2">
-        <CollapsibleTrigger className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-start text-md font-semibold text-ink outline-none focus-visible:outline-2 focus-visible:outline-focus">
-          <span className="min-w-0 truncate">Files</span>
-          <Icon.ChevronRight
-            aria-hidden
-            className={cn(
-              'size-3 shrink-0 text-ink-muted transition-transform duration-(--duration-snap) ease-snap',
-              open && 'rotate-90',
-            )}
-          />
-        </CollapsibleTrigger>
-        {open && (
-          <>
-            <button
-              type="button"
-              aria-label="New file"
-              title="New file"
-              onClick={() => tree.current?.create('file')}
-              className={ICON_BUTTON}
-            >
-              <FilePlus aria-hidden className="size-4" />
-            </button>
-            <button
-              type="button"
-              aria-label="New folder"
-              title="New folder"
-              onClick={() => tree.current?.create('folder')}
-              className={ICON_BUTTON}
-            >
-              <FolderPlus aria-hidden className="size-4" />
-            </button>
-            <button
-              type="button"
-              aria-label="Collapse folders"
-              title="Collapse folders"
-              onClick={() => tree.current?.collapseAll()}
-              className={ICON_BUTTON}
-            >
-              <ChevronsDownUp aria-hidden className="size-4" />
-            </button>
-          </>
-        )}
-      </div>
-      <CollapsiblePanel className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
-        <IdeFileTree
-          key={workspaceId}
-          workspaceId={workspaceId}
-          handle={tree}
-        />
-      </CollapsiblePanel>
-    </Collapsible>
-  )
-}
-
-/** The Files heading's height (its h-11); folded, Files is only its heading. */
-const FILES_HEADING = 44
-/** The least Files keeps open while the line above it is dragged: its heading and a few rows. */
-const FILES_MIN = FILES_HEADING + 72
-/** The least the sessions keep above it. */
-const SESSIONS_MIN = 96
-
-type SplitPanes = { sessions: ReactNode; files: ReactNode }
-const SplitPanesContext = createContext<SplitPanes | null>(null)
-
-function SessionsPane() {
-  return (
-    <div className="flex h-full flex-col">
-      {useContext(SplitPanesContext)?.sessions}
-    </div>
-  )
-}
-
-function FilesPane() {
-  return useContext(SplitPanesContext)?.files ?? null
-}
-
-const splitPanes = { sessions: SessionsPane, files: FilesPane }
-
-/**
- * The sessions over the open project's files. The line between them drags,
- * and the height Files is left at is the height it reopens with. Folded,
- * Files keeps only its heading; with no project open it is not there.
- */
-function SessionsSplit({ sessions }: { sessions: ReactNode }) {
-  const { project } = useActiveProject()
-  const [filesOpen, setFilesOpen] = useSectionOpen('ide:files', true)
-  const [split, setSplit] = useState<SplitviewApi>()
-
-  const onReady = ({ api }: SplitviewReadyEvent) => {
-    const files =
-      useShell.getState().ideFilesHeight ?? Math.round(api.height / 2)
-    // Sized together, so adding the second does not redistribute the first.
-    api.addPanel({
-      id: 'sessions',
-      component: 'sessions',
-      size: api.height - files,
-      minimumSize: SESSIONS_MIN,
-      priority: LayoutPriority.High,
-    })
-    api.addPanel({
-      id: 'files',
-      component: 'files',
-      size: files,
-      minimumSize: FILES_HEADING,
-      priority: LayoutPriority.Low,
-    })
-    setSplit(api)
-  }
-
-  useEffect(() => {
-    const files = split?.getPanel('files')
-    if (!split || !files) return
-    files.api.setVisible(Boolean(project))
-    if (filesOpen) {
-      files.api.setConstraints({
-        minimumSize: FILES_MIN,
-        maximumSize: Number.POSITIVE_INFINITY,
-      })
-      files.api.setSize({
-        size:
-          useShell.getState().ideFilesHeight ?? Math.round(split.height / 2),
-      })
-    } else {
-      files.api.setConstraints({
-        minimumSize: FILES_HEADING,
-        maximumSize: FILES_HEADING,
-      })
-      files.api.setSize({ size: FILES_HEADING })
-    }
-  }, [split, project, filesOpen])
-
-  // The height a drag leaves Files at, while it is open, is the one it reopens
-  // with. The split reports a layout change only when a drag of its line ends,
-  // so the panel resizing with the window never overwrites it.
-  useEffect(() => {
-    if (!split) return
-    const listener = split.onDidLayoutChange(() => {
-      const files = split.getPanel('files')
-      const shell = useShell.getState()
-      if (
-        files?.api.isVisible &&
-        (shell.organizeOpen['ide:files'] ?? true) &&
-        files.api.height > FILES_HEADING
-      )
-        shell.setIdeFilesHeight(Math.round(files.api.height))
-    })
-    return () => listener.dispose()
-  }, [split])
-
-  const panes = useMemo(
-    () => ({
-      sessions,
-      files: project && (
-        <FilesSection
-          key={project.projectId}
-          workspaceId={workspaceIdOf(project.projectId)}
-          open={filesOpen}
-          onOpenChange={setFilesOpen}
-        />
-      ),
-    }),
-    [sessions, project, filesOpen, setFilesOpen],
-  )
-
-  return (
-    <SplitPanesContext.Provider value={panes}>
-      <div className="min-h-0 flex-1">
-        <SplitviewReact
-          className="dockview-theme-theorem h-full w-full"
-          orientation={Orientation.VERTICAL}
-          proportionalLayout={false}
-          components={splitPanes}
-          onReady={onReady}
-        />
-      </div>
-    </SplitPanesContext.Provider>
-  )
-}
-
 /** A row of the nav at the top. The active one carries the pill. */
 function NavRow({
   label,
@@ -615,7 +408,7 @@ function NavRow({
   onClick,
 }: {
   label: string
-  Mark: ComponentType<SVGProps<SVGSVGElement>>
+  Mark: ComponentType<{ className?: string; 'aria-hidden'?: boolean }>
   active?: boolean
   count?: number
   onClick: () => void
@@ -804,7 +597,7 @@ export function SessionsPanel({ switcher }: { switcher: ReactNode }) {
           type="button"
           aria-label="Hide the sidebar"
           title="Hide the sidebar"
-          onClick={() => useShell.getState().togglePanel('ide')}
+          onClick={() => useShell.getState().togglePanel('code')}
           className={ICON_BUTTON}
         >
           <Icon.Panels className="size-[18px]" />
@@ -820,25 +613,25 @@ export function SessionsPanel({ switcher }: { switcher: ReactNode }) {
         <SidebarMenu className="gap-0.5">
           <NavRow
             label="Sessions"
-            Mark={Icon.Chat}
+            Mark={Icon.CodeSessions}
             active={view === 'sessions'}
             onClick={() => setView('sessions')}
           />
           <NavRow
             label="Automations"
-            Mark={Icon.Canvas}
+            Mark={Icon.Automations}
             onClick={() => void navigate({ to: '/canvas' })}
           />
           <NavRow
             label="Review"
-            Mark={Icon.Compare}
+            Mark={Icon.CodeReview}
             active={view === 'review'}
             count={lists.review.length}
             onClick={() => setView('review')}
           />
           <NavRow
-            label="Wiki"
-            Mark={Icon.Index}
+            label="Graph"
+            Mark={Icon.CodeGraph}
             onClick={() => void navigate({ to: '/index' })}
           />
         </SidebarMenu>
@@ -907,109 +700,100 @@ export function SessionsPanel({ switcher }: { switcher: ReactNode }) {
           />
         </div>
       )}
-      <SessionsSplit
-        sessions={
-          <>
-            <SidebarContent
-              role="navigation"
-              aria-label={
-                view === 'sessions' ? 'Sessions' : 'Waiting for review'
-              }
-              className="relative gap-0 px-2 pb-3"
+      <div className="flex min-h-0 flex-1 flex-col">
+        <SidebarContent
+          role="navigation"
+          aria-label={view === 'sessions' ? 'Sessions' : 'Waiting for review'}
+          className="relative gap-0 px-2 pb-3"
+        >
+          <div
+            ref={rowPill}
+            aria-hidden
+            style={{ opacity: 0 }}
+            className="pointer-events-none absolute rounded-lg bg-selected"
+          />
+          <Sessions.Provider value={context}>
+            <div
+              ref={listRef}
+              onKeyDown={onKeyDown}
+              className="flex flex-col gap-3"
             >
-              <div
-                ref={rowPill}
-                aria-hidden
-                style={{ opacity: 0 }}
-                className="pointer-events-none absolute rounded-lg bg-selected"
-              />
-              <Sessions.Provider value={context}>
-                <div
-                  ref={listRef}
-                  onKeyDown={onKeyDown}
-                  className="flex flex-col gap-3"
-                >
-                  {isPending && (
-                    <SidebarMenu>
-                      {Array.from({ length: 5 }, (_, index) => (
-                        <SidebarMenuSkeleton key={index} />
-                      ))}
-                    </SidebarMenu>
-                  )}
-                  {view === 'review' ? (
-                    lists.review.length > 0 ? (
-                      <SessionList
-                        threads={lists.review}
-                        place="review"
-                        shown={lists.review.length}
-                      />
-                    ) : (
-                      !isPending && (
-                        <p className="px-2 py-1 text-sm text-ink-muted">
-                          Nothing is waiting on you.
-                        </p>
-                      )
-                    )
-                  ) : (
-                    <>
-                      {sections.map(({ project, threads }) => (
-                        <Section
-                          key={project.projectId}
-                          id={project.projectId}
-                          title={project.title}
-                          glyph={
-                            <ProjectGlyph
-                              aria-hidden
-                              className="size-3.5 shrink-0"
-                            />
-                          }
-                          threads={threads}
-                          shown={query ? threads.length : SECTION_SHOWN}
-                          onNew={() => newSession(project.projectId)}
-                          edits={{
-                            onRename: (title) =>
-                              projectEdits.rename.mutate({
-                                projectId: project.projectId,
-                                title,
-                              }),
-                            onDelete: () => setDoomed(project),
-                          }}
+              {isPending && (
+                <SidebarMenu>
+                  {Array.from({ length: 5 }, (_, index) => (
+                    <SidebarMenuSkeleton key={index} />
+                  ))}
+                </SidebarMenu>
+              )}
+              {view === 'review' ? (
+                lists.review.length > 0 ? (
+                  <SessionList
+                    threads={lists.review}
+                    place="review"
+                    shown={lists.review.length}
+                  />
+                ) : (
+                  !isPending && (
+                    <p className="px-2 py-1 text-sm text-ink-muted">
+                      Nothing is waiting on you.
+                    </p>
+                  )
+                )
+              ) : (
+                <>
+                  {sections.map(({ project, threads }) => (
+                    <Section
+                      key={project.projectId}
+                      id={project.projectId}
+                      title={project.title}
+                      glyph={
+                        <ProjectGlyph
+                          aria-hidden
+                          className="size-3.5 shrink-0"
                         />
-                      ))}
-                      {(recent.length > 0 || !query) && !isPending && (
-                        <Section
-                          id="recent"
-                          title="Recent"
-                          threads={recent}
-                          shown={query ? recent.length : RECENT_SHOWN}
-                        />
-                      )}
-                      {nothingFound && (
-                        <p className="px-2 py-1 text-sm text-ink-muted">
-                          No session matches “{filter.trim()}”.
-                        </p>
-                      )}
-                    </>
+                      }
+                      threads={threads}
+                      shown={query ? threads.length : SECTION_SHOWN}
+                      onNew={() => newSession(project.projectId)}
+                      edits={{
+                        onRename: (title) =>
+                          projectEdits.rename.mutate({
+                            projectId: project.projectId,
+                            title,
+                          }),
+                        onDelete: () => setDoomed(project),
+                      }}
+                    />
+                  ))}
+                  {(recent.length > 0 || !query) && !isPending && (
+                    <Section
+                      id="recent"
+                      title="Recent"
+                      threads={recent}
+                      shown={query ? recent.length : RECENT_SHOWN}
+                    />
                   )}
-                  {error && (
-                    <p
-                      role="alert"
-                      className="px-2 py-1 text-xs text-error-ink"
-                    >
-                      {describeError(error)}
+                  {nothingFound && (
+                    <p className="px-2 py-1 text-sm text-ink-muted">
+                      No session matches “{filter.trim()}”.
                     </p>
                   )}
-                  <FailedSectionEdits
-                    edits={projectEdits}
-                    projects={context.projects}
-                  />
-                </div>
-              </Sessions.Provider>
-            </SidebarContent>
-            <ThreadFromFailure />
-          </>
-        }
-      />
+                </>
+              )}
+              {error && (
+                <p role="alert" className="px-2 py-1 text-xs text-error-ink">
+                  {describeError(error)}
+                </p>
+              )}
+              <FailedSectionEdits
+                edits={projectEdits}
+                projects={context.projects}
+              />
+            </div>
+          </Sessions.Provider>
+        </SidebarContent>
+        <ThreadFromFailure />
+      </div>
       <AlertDialog
         open={doomed !== undefined}
         onOpenChange={(open) => {

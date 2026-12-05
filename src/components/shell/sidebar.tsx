@@ -173,7 +173,7 @@ export function ContextPanel({
 }: { sections?: ReactNode; footer?: ReactNode } = {}) {
   const mode = useShellMode()
   const filesShown = useShell((s) => s.filesShown)
-  const threads = !hasOwnView(mode) && mode !== 'ide'
+  const threads = !hasOwnView(mode) && mode !== 'code'
   return (
     <SidebarProvider
       data-appearance-recipe="ui.label"
@@ -183,7 +183,7 @@ export function ContextPanel({
         <div hidden={filesShown || !threads} className="min-h-0 flex-1">
           <OrganizedPanel />
         </div>
-        {mode === 'ide' && (
+        {mode === 'code' && (
           <div hidden={filesShown} className="min-h-0 flex-1">
             <SessionsPanel switcher={<ProjectSwitcher stay />} />
           </div>

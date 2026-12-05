@@ -39,7 +39,8 @@ import {
   useOpenMode,
   useShellMode,
 } from './modes'
-import type { ShellMode } from './modes'
+import { normalizeShellMode } from './shell-mode'
+import type { LegacyShellMode, ShellMode } from './shell-mode'
 import { useTenant } from './projects'
 import { useShell } from './shell-state'
 import { ChromeMenuPopup, menuItem } from './chrome-menu'
@@ -234,11 +235,16 @@ function FilesControl({ collapsible }: { collapsible: boolean }) {
  * saved order does not name, such as one added since, follow in their default
  * order.
  */
-export function orderModes(order: readonly ShellMode[]) {
+export function orderModes(order: readonly LegacyShellMode[]) {
+  const normalized: ShellMode[] = []
+  for (const entry of order) {
+    const mode = normalizeShellMode(entry)
+    if (mode && !normalized.includes(mode)) normalized.push(mode)
+  }
   const rank = (mode: ShellMode) => {
-    const saved = order.indexOf(mode)
+    const saved = normalized.indexOf(mode)
     return saved < 0
-      ? order.length + MODES.findIndex((entry) => entry.mode === mode)
+      ? normalized.length + MODES.findIndex((entry) => entry.mode === mode)
       : saved
   }
   return [...MODES].sort((a, b) => rank(a.mode) - rank(b.mode))

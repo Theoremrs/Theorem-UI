@@ -36,6 +36,7 @@ export const RailMark = {
   Pages: railMark('pages'),
   Spaces: railMark('spaces'),
   Canvas: railMark('canvas'),
+  Code: railMark('ide'),
   Ide: railMark('ide'),
   Vault: railMark('vault'),
   Files: railMark('files'),
