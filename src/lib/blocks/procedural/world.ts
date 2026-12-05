@@ -425,9 +425,15 @@ export class ProceduralWorld {
 
   // ── Semantic Graph & Reconstruction Projection (PAP-T12) ─────────────────
 
-  setSemanticGraph(graph: SemanticGraphData): void {
-    this.semanticGraph = structuredClone(graph)
+  private updateCloned<T>(value: T, assign: (cloned: T) => void): void {
+    assign(structuredClone(value))
     this.notify()
+  }
+
+  setSemanticGraph(graph: SemanticGraphData): void {
+    this.updateCloned(graph, (cloned) => {
+      this.semanticGraph = cloned
+    })
   }
 
   getSemanticGraph(): SemanticGraphData | null {
@@ -455,8 +461,9 @@ export class ProceduralWorld {
   }
 
   setReconstructionProjection(projection: ReconstructionProjectionRecord): void {
-    this.reconstructionProjection = structuredClone(projection)
-    this.notify()
+    this.updateCloned(projection, (cloned) => {
+      this.reconstructionProjection = cloned
+    })
   }
 
   getReconstructionProjection(): ReconstructionProjectionRecord | null {
