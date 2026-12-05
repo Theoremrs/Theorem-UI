@@ -15,6 +15,7 @@ import { WebSpeechDictationAdapter } from '@assistant-ui/react'
 import type { DictationAdapter } from '@assistant-ui/react'
 import { create } from 'zustand'
 import { toastManager } from '@/components/coss/toast'
+import { useShell } from '@/components/shell/shell-state'
 
 /** What the microphone worklet posts: a chunk of 16 kHz mono audio, and how
  *  loud it was. `final` marks the flushed tail sent when a session stops. */
@@ -110,12 +111,16 @@ function theoremSession(): Session {
   let lastText = ''
   let done: (() => void) | undefined
   let doneTimer: ReturnType<typeof setTimeout> | undefined
+  const originThreadId = useShell.getState().chatThreadId
+  const threadMoved = () => useShell.getState().chatThreadId !== originThreadId
   const over = () => ended
   const halting = () => stopping
 
   const setStatus = (status: Status) => {
     session.status = status
   }
+
+  let stopWatchingThread: (() => void) | undefined
 
   const teardown = () => {
     worklet?.disconnect()
@@ -130,14 +135,27 @@ function theoremSession(): Session {
   const finish = (reason: 'stopped' | 'cancelled' | 'error') => {
     if (ended) return
     ended = true
+    stopWatchingThread?.()
+    stopWatchingThread = undefined
     if (doneTimer !== undefined) clearTimeout(doneTimer)
     teardown()
     socket?.close()
     socket = undefined
     setStatus({ type: 'ended', reason })
-    speechEnd.emit({ transcript: lastText, isFinal: true })
+    // Never deliver a stale transcript into a different thread's draft (CODE-10, AC-14).
+    if (reason !== 'cancelled' && !threadMoved()) {
+      speechEnd.emit({ transcript: lastText, isFinal: true })
+    }
     done?.()
   }
+
+  // Switching threads mid-dictation or mid-transcription cancels cleanly so a
+  // late result cannot land in the newly opened thread (CODE-10, AC-14).
+  stopWatchingThread = useShell.subscribe((state) => {
+    if (!ended && state.chatThreadId !== originThreadId) {
+      session.cancel()
+    }
+  })
 
   session.cancel = () => {
     stopping = true
@@ -195,7 +213,7 @@ function theoremSession(): Session {
         if (!over()) finish(stopping ? 'stopped' : 'error')
       }
       socket.onmessage = (event: MessageEvent) => {
-        if (over() || typeof event.data !== 'string') return
+        if (over() || threadMoved() || typeof event.data !== 'string') return
         let message: { event?: string; text?: string; transcript?: string; message?: string }
         try {
           message = JSON.parse(event.data)
@@ -275,6 +293,68 @@ function theoremSession(): Session {
 }
 
 /**
+ * Wrap any DictationAdapter.Session so switching threads mid-capture or
+ * mid-transcription cancels cleanly and never emits a stale transcript into
+ * the newly opened thread's draft (CODE-10, AC-14).
+ */
+export function guardDictationSessionForThread(inner: Session): Session {
+  const originThreadId = useShell.getState().chatThreadId
+  let cancelledBySwitch = false
+  let done = false
+
+  const moved = () => cancelledBySwitch || useShell.getState().chatThreadId !== originThreadId
+
+  const unsubscribe = useShell.subscribe((state) => {
+    if (done || state.chatThreadId === originThreadId) return
+    cancelledBySwitch = true
+    done = true
+    unsubscribe()
+    inner.cancel()
+  })
+
+  const release = () => {
+    if (done) return
+    done = true
+    unsubscribe()
+  }
+
+  return {
+    get status(): Status {
+      return cancelledBySwitch ? { type: 'ended', reason: 'cancelled' } : inner.status
+    },
+    stop: async () => {
+      if (moved()) {
+        release()
+        inner.cancel()
+        return
+      }
+      try {
+        await inner.stop()
+      } finally {
+        release()
+      }
+    },
+    cancel: () => {
+      release()
+      inner.cancel()
+    },
+    onSpeechStart: (callback) =>
+      inner.onSpeechStart(() => {
+        if (!moved()) callback()
+      }),
+    onSpeech: (callback) =>
+      inner.onSpeech((result) => {
+        if (!moved()) callback(result)
+      }),
+    onSpeechEnd: (callback) =>
+      inner.onSpeechEnd((result) => {
+        release()
+        if (!moved()) callback(result)
+      }),
+  }
+}
+
+/**
  * The adapter the runtime dictates with: Theorem's engine where the server
  * serves it, and the browser's own recognition otherwise. The choice is made
  * per press from the cached status, so a server that comes up later is picked
@@ -287,7 +367,9 @@ export function theoremDictation(): DictationAdapter {
       // The status check is async; start the fallback immediately and let the
       // server path take the next press once it is known to be served.
       void dictationServed()
-      return servedNow() ? theoremSession() : fallback.listen()
+      return guardDictationSessionForThread(
+        servedNow() ? theoremSession() : fallback.listen(),
+      )
     },
   }
 }

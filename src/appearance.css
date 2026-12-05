@@ -590,17 +590,17 @@
 }
 
 /* CSS grid changes placement while keeping the editor and controls mounted.
-   Only the tools move above the editor, the action row stays last. */
+   Editor stays on top; attachment/mode tools sit bottom-left beside settings and actions. */
 [data-composer-layout='sidecar'] .appearance-composer-box {
-  grid-template-areas: 'context context' 'tools tools' 'editor editor' 'settings actions';
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: 'context context context' 'editor editor editor' 'tools settings actions';
+  grid-template-columns: auto minmax(0, 1fr) auto;
 }
 [data-composer-layout='sidecar'] .appearance-composer-context {
   grid-area: context;
 }
 [data-composer-layout='sidecar']
   .appearance-composer-box:has(.appearance-composer-context:empty) {
-  grid-template-areas: 'tools tools' 'editor editor' 'settings actions';
+  grid-template-areas: 'editor editor editor' 'tools settings actions';
 }
 [data-composer-layout='sidecar'] .appearance-composer-editor {
   grid-area: editor;
@@ -610,9 +610,11 @@
 }
 [data-composer-layout='sidecar'] .appearance-composer-tools {
   grid-area: tools;
+  align-self: end;
 }
 [data-composer-layout='sidecar'] .appearance-composer-settings {
   grid-area: settings;
+  align-self: end;
 }
 [data-composer-layout='sidecar'] .appearance-composer-actions {
   grid-area: actions;
