@@ -118,6 +118,16 @@ once and completed a scripted reply. The original `3115` preview later stopped
 and its turn-scratch directory was no longer available; the recovery check
 did not restore that preview's conversation.
 
+The `3147` preview was restarted after the local `main` catch-up (UI
+`0be098d9`, server `ca35b4bd9b`) with the same store and sign-in settings.
+Its backend reads a persistent `THEOREM_CREDENTIALS_KEY` from the preview's
+private `provider-keys.env`; the key material stays outside the checkout.
+Keep that key with the preview's configuration: replacing it without a
+rotation would prevent the server from reading credentials already saved
+with it. The authenticated credentials endpoint changed from
+`keysStorable: false` to `true`. The default remains `fixture/scripted`;
+no live OpenRouter request was made to verify this change.
+
 Stop on an auth/tenant mismatch, a UI/API contract mismatch, or an unexpected
 store path. To roll back, stop the candidate or restore the previous pair and
 its routing. Keep the staging store and logs for diagnosis; a binary rollback
