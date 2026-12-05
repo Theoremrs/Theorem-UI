@@ -14,6 +14,7 @@ import net from 'node:net'
 import os from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { LoroDoc } from 'loro-crdt'
 import { chromium } from 'playwright-core'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
@@ -279,6 +280,23 @@ export async function spawnRustyRedServer({
   }
 }
 
+/**
+ * Encodes an HTML App source into Theorem Documents v2's canonical Loro CRDT
+ * snapshot layout (`blocks` tree -> root -> single `kind=paragraph` child with
+ * `artifactForm=html-app` and `text:<id>` holding the HTML source), matching
+ * `src/lib/theorem/note-canonical.ts` (`encodeNote`) and `apps.ts`.
+ */
+function encodeCanonicalAppLoroSnapshot(html) {
+  const doc = new LoroDoc()
+  const tree = doc.getTree('blocks')
+  const block = tree.createNode().createNode()
+  doc.getMap(`attrs:${block.id}`).set('kind', 'paragraph')
+  doc.getMap(`attrs:${block.id}`).set('artifactForm', 'html-app')
+  doc.getText(`text:${block.id}`).insert(0, html)
+  doc.commit()
+  return Buffer.from(doc.export({ mode: 'snapshot' }))
+}
+
 /** Authenticated client over native `/api/apps/v1/*` routes (no `/mcp`). */
 export class NativeArtifactApiClient {
   constructor(baseUrl = DEFAULT_API_URL, token = DEFAULT_API_TOKEN) {
@@ -428,7 +446,7 @@ export class NativeArtifactApiClient {
     idempotencyKey = `doc-create-${Date.now()}-${Math.random().toString(36).slice(2)}`,
   }) {
     const csrf = await this.ensureCsrf()
-    const bytes = Buffer.from(html, 'utf8')
+    const bytes = encodeCanonicalAppLoroSnapshot(html)
     const res = await fetch(`${this.baseUrl}/api/documents/v2/documents`, {
       method: 'POST',
       headers: {
@@ -469,7 +487,7 @@ export class NativeArtifactApiClient {
     idempotencyKey,
   }) {
     const csrf = await this.ensureCsrf()
-    const bytes = Buffer.from(html, 'utf8')
+    const bytes = encodeCanonicalAppLoroSnapshot(html)
     const res = await fetch(
       `${this.baseUrl}/api/documents/v2/documents/${encodeURIComponent(documentId)}`,
       {
