@@ -1,0 +1,83 @@
+{
+  "schema": "theorem.ascii-luminance-calibration/1",
+  "colorSpace": "linear-rec709-luma",
+  "weights": {
+    "r": 0.2126,
+    "g": 0.7152,
+    "b": 0.0722
+  },
+  "glyphRamp": " .:-=+*#%@",
+  "atlasSha256": "4d9602f481c71bef578e343e84ef174e0affc474c09db9ed6fb044a822974f6f",
+  "entries": [
+    {
+      "index": 0,
+      "glyph": " ",
+      "targetLuminance": 0,
+      "measuredLinearCoverage": 0,
+      "litPixels": 0
+    },
+    {
+      "index": 1,
+      "glyph": ".",
+      "targetLuminance": 0.111111,
+      "measuredLinearCoverage": 0.0625,
+      "litPixels": 4
+    },
+    {
+      "index": 2,
+      "glyph": ":",
+      "targetLuminance": 0.222222,
+      "measuredLinearCoverage": 0.125,
+      "litPixels": 8
+    },
+    {
+      "index": 3,
+      "glyph": "-",
+      "targetLuminance": 0.333333,
+      "measuredLinearCoverage": 0.09375,
+      "litPixels": 6
+    },
+    {
+      "index": 4,
+      "glyph": "=",
+      "targetLuminance": 0.444444,
+      "measuredLinearCoverage": 0.1875,
+      "litPixels": 12
+    },
+    {
+      "index": 5,
+      "glyph": "+",
+      "targetLuminance": 0.555556,
+      "measuredLinearCoverage": 0.140625,
+      "litPixels": 9
+    },
+    {
+      "index": 6,
+      "glyph": "*",
+      "targetLuminance": 0.666667,
+      "measuredLinearCoverage": 0.21875,
+      "litPixels": 14
+    },
+    {
+      "index": 7,
+      "glyph": "#",
+      "targetLuminance": 0.777778,
+      "measuredLinearCoverage": 0.46875,
+      "litPixels": 30
+    },
+    {
+      "index": 8,
+      "glyph": "%",
+      "targetLuminance": 0.888889,
+      "measuredLinearCoverage": 0.375,
+      "litPixels": 24
+    },
+    {
+      "index": 9,
+      "glyph": "@",
+      "targetLuminance": 1,
+      "measuredLinearCoverage": 0.421875,
+      "litPixels": 27
+    }
+  ]
+}

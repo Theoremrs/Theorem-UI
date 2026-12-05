@@ -192,6 +192,12 @@ interface TheoremBridge {
             | { ok: false; reason: string }
           >,
     ) => () => void
+    registerDeltaExporter?: (
+      exporter: (sinceSeq: number) => Array<Record<string, unknown>>,
+    ) => () => void
+    registerDeltaApplier?: (
+      applier: (deltas: Array<Record<string, unknown>>) => { appliedDeltaIds: Array<string> },
+    ) => () => void
   }
   construction?: {
     register?: (
@@ -201,11 +207,17 @@ interface TheoremBridge {
           | 'set_params'
           | 'prepare'
           | 'activate'
+          | 'cancel_prepared'
           | 'extract_component'
           | 'install_component'
         nodeId?: string
         params?: Record<string, unknown>
         label?: string
+        expectedRevision?: number
+        expectedBindingRevision?: string
+        writeSet?: Array<string>
+        operationKey?: string
+        legacyMode?: boolean
         plan?: Record<string, unknown>
         preparedId?: string
         opType?: string
@@ -225,6 +237,10 @@ const FAMILY_ACCENT: Record<OperatorFamily, string> = {
   CAMERA: '#a78bfa',
   RENDER: '#34d399',
   COMP: '#fb7185',
+  FIELD: '#06b6d4',
+  MEDIA: '#ec4899',
+  DATA: '#60a5fa',
+  STYLE: '#c084fc',
 }
 
 function getTheoremBridge(): TheoremBridge | undefined {
@@ -567,8 +583,26 @@ export function ProceduralStageView({
         stateDigest: latestEval.stateDigest,
         payload: {
           package: world.exportPackage(),
+          deltaSeqWatermark: world.currentDeltaSeq,
         },
       }
+    })
+    const unregDeltaExport = handoff.registerDeltaExporter?.((sinceSeq) =>
+      world.exportDeltasSince(sinceSeq) as unknown as Array<Record<string, unknown>>,
+    )
+    const unregDeltaApply = handoff.registerDeltaApplier?.((deltas) => {
+      const res = world.applyHandoffDeltas(
+        deltas as unknown as ReadonlyArray<import('./types').ProceduralMutationDelta>,
+      )
+      const renderer = rendererRef.current
+      if (renderer) {
+        const latest = world.getLatestEvaluation()
+        lastRenderReceiptRef.current = renderer.render(
+          latest.composite,
+          (id) => world.getAsset(id)?.dataUrl,
+        )
+      }
+      return res
     })
     const unregAdopt = handoff.registerAdopter?.((snapshot) => {
       const outcome = world.adoptHandoff(snapshot)
@@ -600,6 +634,8 @@ export function ProceduralStageView({
     return () => {
       unregExport?.()
       unregAdopt?.()
+      unregDeltaExport?.()
+      unregDeltaApply?.()
     }
   }, [world])
 
@@ -671,6 +707,49 @@ export function ProceduralStageView({
               reason: 'world.set_params requires nodeId and params.',
             }
           }
+          const hasFence =
+            request.expectedRevision !== undefined ||
+            request.expectedBindingRevision !== undefined ||
+            request.operationKey !== undefined ||
+            request.writeSet !== undefined
+          if (hasFence) {
+            const fenced = world.setNodeParamsFenced(request.nodeId, request.params, {
+              label: request.label,
+              expectedRevision: request.expectedRevision,
+              expectedBindingRevision: request.expectedBindingRevision,
+              writeSet: request.writeSet,
+              operationKey: request.operationKey,
+              legacyMode: request.legacyMode,
+            })
+            if (fenced.status !== 'applied' && fenced.status !== 'already-applied') {
+              return {
+                ok: false,
+                status: fenced.status,
+                reason: fenced.reason,
+                worldId: world.worldId,
+                instanceId: world.instanceId,
+                revision: fenced.revision,
+                activeBindingRevision: fenced.activeBindingRevision,
+              }
+            }
+            const receipt = rerenderNow()
+            const latest = world.getLatestEvaluation()
+            return {
+              ok: true,
+              status: fenced.status,
+              worldId: world.worldId,
+              instanceId: world.instanceId,
+              revision: world.revision,
+              activeBindingRevision: world.activeBindingRevision,
+              stateDigest: latest.stateDigest,
+              data: {
+                nodeId: request.nodeId,
+                deltaId: fenced.deltaId,
+                params: world.getNode(request.nodeId)?.params ?? null,
+                renderer: receipt,
+              },
+            }
+          }
           world.setNodeParams(request.nodeId, request.params, request.label)
           const receipt = rerenderNow()
           const latest = world.getLatestEvaluation()
@@ -687,6 +766,24 @@ export function ProceduralStageView({
               params: world.getNode(request.nodeId)?.params ?? null,
               renderer: receipt,
             },
+          }
+        }
+        case 'cancel_prepared': {
+          if (!request.preparedId) {
+            return {
+              ok: false,
+              status: 'invalid',
+              reason: 'world.cancel_prepared requires preparedId.',
+            }
+          }
+          const cancelled = world.cancelPreparedExtension(request.preparedId)
+          return {
+            ok: cancelled.status === 'cancelled',
+            status: cancelled.status,
+            worldId: world.worldId,
+            instanceId: world.instanceId,
+            revision: world.revision,
+            activeBindingRevision: world.activeBindingRevision,
           }
         }
         case 'prepare': {

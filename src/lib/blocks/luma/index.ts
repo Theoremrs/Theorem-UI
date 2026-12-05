@@ -34,6 +34,26 @@ export type {
   LumaTabularReductionInput,
   LumaTabularReductionResult,
 } from './slice-d'
+export {
+  LUMA_AFFINE_FIELD_WGSL,
+  LUMA_WAVE_FIELD_WGSL,
+  LumaAffineFieldEngine,
+  LumaWaveFieldEngine,
+  evaluateAffineFieldCpuReference,
+  evaluateAffineSamplesCpuReference,
+  evaluateWaveFieldCpuReference,
+  runAffineFieldWithoutWebGpu,
+} from './field-compute'
+export type {
+  LumaAffineFieldResult,
+  LumaAffineFieldSpec,
+  LumaEvaluatedPoint3D,
+  LumaFieldDispatchRecord,
+  LumaFieldResourceCounts,
+  LumaFieldTransferRecord,
+  LumaSamplePoint2D,
+  LumaWaveFieldStepResult,
+} from './field-compute'
 
 export const LUMA_V10_PIN = Object.freeze({
   version: '10.0.0',

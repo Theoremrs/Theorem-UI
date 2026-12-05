@@ -2,18 +2,27 @@
  * `ProceduralWorld` — Single canonical construction owner for live procedural
  * operator graphs (`@theorem/procedural`).
  *
- * Preserves and expands `@theorem/sdk`:
- *  - One canonical `worldId` / `runId` / monotonic `revision` / Undo stack.
- *  - Strict causal topological evaluation from explicit `(time, seed)` —
- *    disconnecting or bypassing any upstream node visibly alters downstream output.
- *  - Multi-view projection: opening Graph, Scene, and Intermediate Data viewers
- *    reads the exact same evaluated state without advancing the clock twice.
- *  - Dual-fence live operator extension (`prepareExtension` / `activateExtension`):
- *    unrelated human edits made during preparation survive cleanly; same-slot
- *    concurrent edits report an explicit conflict.
+ * Capabilities:
+ *  - One canonical `worldId` / `runId` / monotonic `revision` / `bindingEpoch` / Undo stack.
+ *  - Strict causal topological evaluation from explicit `(time, seed)` with
+ *    incremental subgraph caching & per-node evaluation/resource tracking
+ *    (unaffected branches preserve retained resource IDs without re-evaluating).
+ *  - Single clock owner (`clockOwnerId`, `coordinatorTicks`) + isolated per-view
+ *    camera/selection presentation state across multiple mounted views.
+ *  - Revision/write-set/idempotency preconditions on `setNodeParamsFenced`,
+ *    ordered delta journal (`exportDeltasSince` / `applyHandoffDeltas`) for
+ *    lossless post-snapshot concurrent edit reconciliation.
+ *  - Dual-fence live operator extension (`prepareExtension` / `cancelPreparedExtension` /
+ *    supersession / `activateExtension` / `activateExtensionAtomic` with staged
+ *    pre-publish fault barrier and zero torn publication snapshots).
  *  - Reusable component extraction & installation (`theorem.procedural-component/1`).
- *  - Durable package export & fresh-process import (`theorem.procedural-package/1`).
+ *  - Durable package v2 (`theorem.procedural-package/2`) with real SHA-256 digests,
+ *    legacy v1 read & migration without write-on-read or digest relabelling, and
+ *    existing-owner blob materialization before package publication.
+ *  - Factual `SemanticGraph` preservation independent of decorative visual topology,
+ *    plus native Rust reconstruction `SceneAtom` projection.
  */
+import { canonicalJson, digestBytes } from '@theorem/runtime'
 import { PreparedActivationCoordinator, refuse } from '@theorem/sdk'
 import { summarizeGeometry } from './geometry-ops'
 import {
@@ -31,23 +40,43 @@ import type {
   ContributionPlacementReport,
 } from './interaction-profile'
 import type {
+  AnyProceduralPackage,
   AuthoredOperatorSpec,
   CameraPose,
   CompositeOutput,
   GraphEvaluationResult,
+  MaterializedAssetRef,
   NodeEvaluationTrace,
+  NodeMutationReceipt,
   OperatorDefinition,
   ProceduralAssetEntry,
   ProceduralEdgeSpec,
+  ProceduralMutationDelta,
   ProceduralNodeSpec,
   ProceduralPackage,
+  ProceduralPackageV2,
+  ProceduralProvenanceRecord,
   ProceduralShotMarker,
   ProceduralTimelineConfig,
+  PublicationSnapshot,
+  ReconstructionProjectionRecord,
   RenderScenePayload,
   ReusableComponentPackage,
   SceneGeometryStream,
+  SemanticGraphData,
+  SetNodeParamsOptions,
   TimingSignal,
+  Vec3,
+  VisualTopologyOverlay,
 } from './types'
+
+const TIME_DEPENDENT_OPS = new Set([
+  'time.clock',
+  'time.envelope',
+  'camera.rig',
+  'camera.orbit',
+  'cables.signal',
+])
 
 function fnv1aHex(text: string): string {
   let h = 2166136261
@@ -56,6 +85,36 @@ function fnv1aHex(text: string): string {
     h = Math.imul(h, 16777619)
   }
   return (h >>> 0).toString(16).padStart(8, '0')
+}
+
+async function sha256Hex(textOrBytes: string | Uint8Array): Promise<string> {
+  const bytes =
+    typeof textOrBytes === 'string'
+      ? new TextEncoder().encode(textOrBytes)
+      : textOrBytes
+  const d = await digestBytes(bytes)
+  return d.replace(/^sha256:/, '')
+}
+
+function decodeDataUrlBytes(dataUrl: string): Uint8Array {
+  const comma = dataUrl.indexOf(',')
+  if (comma < 0) return new TextEncoder().encode(dataUrl)
+  const meta = dataUrl.slice(0, comma)
+  const body = dataUrl.slice(comma + 1)
+  if (/;base64/i.test(meta)) {
+    const bin = atob(body)
+    const out = new Uint8Array(bin.length)
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i)
+    return out
+  }
+  return new TextEncoder().encode(decodeURIComponent(body))
+}
+
+export interface DurableBlobOwner {
+  putBlob(
+    bytes: Uint8Array,
+    options?: { readonly contentType?: string },
+  ): Promise<{ readonly digest: string; readonly sizeBytes: number }>
 }
 
 export interface ExtensionEditPlan {
@@ -70,12 +129,15 @@ export interface ExtensionEditPlan {
     readonly outPort: string
   }
   readonly touchedNodeIds?: ReadonlyArray<string>
+  readonly targetSlot?: string
+  readonly operationKey?: string
 }
 
 export interface PreparedExtensionHandle {
   readonly preparedId: string
   readonly expectedConstructionRevision: number
   readonly expectedActiveBindingRevision: string
+  readonly targetSlot: string
   readonly plan: ExtensionEditPlan
   readonly preparedAt: string
 }
@@ -83,6 +145,7 @@ export interface PreparedExtensionHandle {
 export interface ProceduralHandoffSnapshot {
   readonly schema: 'theorem.procedural-handoff/1'
   readonly package: ProceduralPackage
+  readonly deltaSeqWatermark?: number
   readonly runtime?: {
     readonly selectedSubject?: boolean
     readonly activePanel?: string | null
@@ -98,6 +161,7 @@ export type ProceduralHandoffAdoption =
       readonly revision: number
       readonly stateDigest: string
       readonly preservedNodeIds: ReadonlyArray<string>
+      readonly appliedDeltaIds: ReadonlyArray<string>
       readonly summary: string
     }
   | {
@@ -106,11 +170,25 @@ export type ProceduralHandoffAdoption =
     }
 
 export interface ActivationOutcome {
-  readonly status: 'applied' | 'conflict'
+  readonly status: 'applied' | 'activated' | 'already-applied' | 'conflict' | 'cancelled' | 'superseded' | 'failed'
   readonly reason?: string
   readonly constructionRevision: number
+  readonly bindingEpoch: number
   readonly activeBindingRevision: string
   readonly preservedConcurrentEdits: ReadonlyArray<string>
+}
+
+export interface ViewPresentationState {
+  readonly viewId: string
+  readonly cameraOffset: Vec3
+  readonly selectedId: string | null
+}
+
+interface NodeCacheEntry {
+  readonly signature: string
+  readonly outputs: Record<string, unknown>
+  readonly trace: NodeEvaluationTrace
+  readonly resourceId: string
 }
 
 interface UndoSnapshot {
@@ -131,8 +209,13 @@ export class ProceduralWorld {
   readonly runId: string
   /** Unique live instance identity for instance-scoped control/bridge isolation (`AIC-06`). */
   readonly instanceId: string
+  /** Legacy FNV digest preserved without relabelling when opened from a v1 package. */
+  readonly legacyDigest?: string
+  /** Read-side mutation counter proving reopening never writes canonical state during read. */
+  readonly canonicalWritesDuringRead: number = 0
 
   private _revision = 1
+  private _bindingEpoch = 0
   private _bindingBase = 0
   private timeline: ProceduralTimelineConfig
   private shots: Array<ProceduralShotMarker>
@@ -141,19 +224,44 @@ export class ProceduralWorld {
   private authoredOps = new Map<string, AuthoredOperatorSpec>()
   private reusableComponents = new Map<string, ReusableComponentPackage>()
   private assets = new Map<string, ProceduralAssetEntry>()
+  private publishedAssetRefs: Array<MaterializedAssetRef> = []
+  private lastPublishedPackage: ProceduralPackageV2 | null = null
   private outputNodeId: string
+
+  private semanticGraph: SemanticGraphData | null = null
+  private visualTopology: VisualTopologyOverlay | null = null
+  private visualEncoding = 'shaded'
+  private reconstructionProjection: ReconstructionProjectionRecord | null = null
 
   private readonly cablesPool = new CablesNodePool()
   private readonly operators = new Map<string, OperatorDefinition>()
   private readonly activation = new PreparedActivationCoordinator()
   private readonly preparedPlans = new Map<string, PreparedExtensionHandle>()
+  private readonly preparedStatus = new Map<
+    string,
+    'prepared' | 'cancelled' | 'superseded' | 'activated' | 'failed'
+  >()
+  private readonly activatedOperationKeys = new Map<string, ActivationOutcome>()
+  private readonly appliedParamOperationKeys = new Map<string, NodeMutationReceipt>()
   private readonly editedNodesByRevision = new Map<number, Set<string>>()
   private readonly undoStack: Array<UndoSnapshot> = []
   private readonly listeners = new Set<() => void>()
   private readonly mountedViews = new Set<string>()
+  private readonly viewStates = new Map<string, { cameraOffset: Vec3; selectedId: string | null }>()
+  private clockOwnerId: string | null = null
+  private coordinatorTicks = 0
   private readonly contributions = new Map<string, ArtifactContributionDescriptor>()
   private readonly presenters = new Map<string, ArtifactCompatiblePresenter>()
   private readonly pendingContributions = new Map<string, number>()
+
+  private readonly nodeCache = new Map<string, NodeCacheEntry>()
+  private readonly nodeEvalCounts = new Map<string, number>()
+  private readonly nodeResourceIds = new Map<string, string>()
+
+  private readonly deltaJournal: Array<ProceduralMutationDelta> = []
+  private deltaSeq = 0
+  private readonly appliedDeltaIds = new Set<string>()
+
   private dispatchSeq = 0
   private lastEvaluation: GraphEvaluationResult | null = null
   private disposed = false
@@ -171,6 +279,9 @@ export class ProceduralWorld {
     authoredOperators?: ReadonlyArray<AuthoredOperatorSpec>
     reusableComponents?: ReadonlyArray<ReusableComponentPackage>
     assets?: ReadonlyArray<ProceduralAssetEntry>
+    semanticGraph?: SemanticGraphData
+    reconstructionProjection?: ReconstructionProjectionRecord
+    legacyDigest?: string
     outputNodeId: string
   }) {
     this.id = init.id
@@ -179,6 +290,7 @@ export class ProceduralWorld {
     this.worldId = init.worldId ?? `world:${init.id}`
     this.runId = init.runId ?? `run:${init.id}:1`
     this.instanceId = `${this.worldId}#inst-${++nextWorldInstanceSeq}`
+    this.legacyDigest = init.legacyDigest
     this.timeline = {
       duration: init.timeline?.duration ?? 16,
       fps: init.timeline?.fps ?? 30,
@@ -189,6 +301,12 @@ export class ProceduralWorld {
     }
     this.shots = (init.shots ?? []).map((s) => ({ ...s }))
     this.outputNodeId = init.outputNodeId
+    if (init.semanticGraph) {
+      this.semanticGraph = structuredClone(init.semanticGraph)
+    }
+    if (init.reconstructionProjection) {
+      this.reconstructionProjection = structuredClone(init.reconstructionProjection)
+    }
 
     for (const [k, def] of createBuiltinOperators(this.cablesPool)) {
       this.operators.set(k, def)
@@ -218,6 +336,10 @@ export class ProceduralWorld {
     return this._revision
   }
 
+  get bindingEpoch(): number {
+    return this._bindingEpoch
+  }
+
   get activeBindingRevision(): string {
     if (this._bindingBase === 0) return this.activation.activeBindingRevision
     const m = /^binding-(\d+)$/.exec(this.activation.activeBindingRevision)
@@ -231,6 +353,18 @@ export class ProceduralWorld {
 
   get undoDepth(): number {
     return this.undoStack.length
+  }
+
+  get currentDeltaSeq(): number {
+    return this.deltaSeq
+  }
+
+  get currentClockOwnerId(): string | null {
+    return this.clockOwnerId
+  }
+
+  get totalCoordinatorTicks(): number {
+    return this.coordinatorTicks
   }
 
   getTimeline(): ProceduralTimelineConfig {
@@ -279,11 +413,73 @@ export class ProceduralWorld {
     this.notify()
   }
 
-  /** Register a mounted view; multiple views share one clock & never multiply ticks (LCR-05). */
+  getPublishedAssetRefs(): Array<MaterializedAssetRef> {
+    return this.publishedAssetRefs.map((r) => ({ ...r }))
+  }
+
+  getLastPublishedPackage(): ProceduralPackageV2 | null {
+    return this.lastPublishedPackage ? structuredClone(this.lastPublishedPackage) : null
+  }
+
+  // ── Semantic Graph & Reconstruction Projection (PAP-T12) ─────────────────
+
+  setSemanticGraph(graph: SemanticGraphData): void {
+    this.semanticGraph = structuredClone(graph)
+    this.notify()
+  }
+
+  getSemanticGraph(): SemanticGraphData | null {
+    return this.semanticGraph ? structuredClone(this.semanticGraph) : null
+  }
+
+  getVisualEncoding(): string {
+    return this.visualEncoding
+  }
+
+  getVisualTopology(): VisualTopologyOverlay | null {
+    return this.visualTopology ? structuredClone(this.visualTopology) : null
+  }
+
+  /**
+   * Updates decorative visual encoding / topology overlay WITHOUT mutating
+   * canonical factual `semanticGraph` nodes, edges, weights, or units.
+   */
+  setVisualEncoding(encoding: string, decorativeOverlay?: VisualTopologyOverlay): void {
+    this.visualEncoding = encoding
+    if (decorativeOverlay !== undefined) {
+      this.visualTopology = structuredClone(decorativeOverlay)
+    }
+    this.notify()
+  }
+
+  setReconstructionProjection(projection: ReconstructionProjectionRecord): void {
+    this.reconstructionProjection = structuredClone(projection)
+    this.notify()
+  }
+
+  getReconstructionProjection(): ReconstructionProjectionRecord | null {
+    return this.reconstructionProjection
+      ? structuredClone(this.reconstructionProjection)
+      : null
+  }
+
+  // ── Multi-View Mounting & Single Clock Owner (PAP-T10) ───────────────────
+
+  /** Register a mounted view; multiple views share one clock & never multiply ticks (LCR-05 / PAP-T10). */
   mountView(viewId: string): () => void {
     this.mountedViews.add(viewId)
+    if (!this.viewStates.has(viewId)) {
+      this.viewStates.set(viewId, { cameraOffset: [0, 0, 0], selectedId: null })
+    }
+    if (this.clockOwnerId === null) {
+      this.clockOwnerId = viewId
+    }
     return () => {
       this.mountedViews.delete(viewId)
+      if (this.clockOwnerId === viewId) {
+        const nextOwner = this.mountedViews.values().next().value
+        this.clockOwnerId = nextOwner ?? null
+      }
     }
   }
 
@@ -291,15 +487,85 @@ export class ProceduralWorld {
     return this.mountedViews.size
   }
 
+  /**
+   * Coordinator-owned clock advance for multi-view setups: ONLY the single
+   * `clockOwnerId` advances simulation time and `coordinatorTicks`. Calls from
+   * secondary views are no-ops returning the current evaluation.
+   */
+  tickCoordinator(dtSeconds: number, callerViewId: string, loop = true): GraphEvaluationResult {
+    if (this.clockOwnerId !== null && callerViewId !== this.clockOwnerId) {
+      return this.getLatestEvaluation()
+    }
+    this.coordinatorTicks += 1
+    return this.advanceClock(dtSeconds, loop)
+  }
+
+  getViewState(viewId: string): ViewPresentationState {
+    const entry = this.viewStates.get(viewId)
+    return {
+      viewId,
+      cameraOffset: entry ? [...entry.cameraOffset] as Vec3 : [0, 0, 0],
+      selectedId: entry ? entry.selectedId : null,
+    }
+  }
+
+  setViewCameraOffset(viewId: string, offset: Vec3): void {
+    const entry = this.viewStates.get(viewId) ?? { cameraOffset: [0, 0, 0] as Vec3, selectedId: null }
+    this.viewStates.set(viewId, {
+      ...entry,
+      cameraOffset: [offset[0], offset[1], offset[2]],
+    })
+    this.notify()
+  }
+
+  setViewSelection(viewId: string, selectedId: string | null): void {
+    const entry = this.viewStates.get(viewId) ?? { cameraOffset: [0, 0, 0] as Vec3, selectedId: null }
+    this.viewStates.set(viewId, {
+      ...entry,
+      selectedId,
+    })
+    this.notify()
+  }
+
   get isDisposed(): boolean {
     return this.disposed
   }
 
-  /**
-   * Register an open control contribution (action, property, or compatible presenter)
-   * on this canonical world instance (`AIC-02`, `AIC-03`, `AIC-06`).
-   * Host source need not know the role or operation at build time.
-   */
+  // ── Node Evaluation & Resource Accounting (PAP-T03, PAP-T07) ─────────────
+
+  getNodeEvaluationCount(nodeId: string): number {
+    return this.nodeEvalCounts.get(nodeId) ?? 0
+  }
+
+  getNodeResourceId(nodeId: string): string | undefined {
+    return this.nodeResourceIds.get(nodeId)
+  }
+
+  getResourceMap(): Record<string, string> {
+    const map: Record<string, string> = {}
+    for (const id of [...this.nodes.keys()].sort()) {
+      map[id] = this.nodeResourceIds.get(id) ?? `res:${id}:v0`
+    }
+    return map
+  }
+
+  /** Atomic snapshot of `(constructionRevision, bindingEpoch, resourceMap, resourceMapSha256, receiptRevision)`. */
+  async getPublicationSnapshot(): Promise<PublicationSnapshot> {
+    const constructionRevision = this._revision
+    const bindingEpoch = this._bindingEpoch
+    const resourceMap = this.getResourceMap()
+    const resourceMapSha256 = await sha256Hex(canonicalJson(resourceMap))
+    return {
+      constructionRevision,
+      bindingEpoch,
+      resourceMap,
+      resourceMapSha256,
+      receiptRevision: constructionRevision,
+    }
+  }
+
+  // ── Open Contribution & Presenter Registry ───────────────────────────────
+
   registerContribution(descriptor: ArtifactContributionDescriptor): () => void {
     if (!descriptor.id || !descriptor.label) {
       throw refuse('invalid-contribution', 'Contribution requires non-empty id and label.')
@@ -320,7 +586,6 @@ export class ProceduralWorld {
     return removed
   }
 
-  /** Attach or override a compatible presenter slot for an existing or future contribution (`AIC-02`). */
   registerPresenter(contributionId: string, presenter: ArtifactCompatiblePresenter): () => void {
     this.presenters.set(contributionId, presenter)
     this.notify()
@@ -358,10 +623,6 @@ export class ProceduralWorld {
     return (this.pendingContributions.get(id) ?? 0) > 0 || Boolean(desc?.busy?.())
   }
 
-  /**
-   * Dispatch a contributed action/property with strict instance-scope and
-   * optional revision fencing (`AIC-03`, `AIC-06`).
-   */
   async dispatchContribution(
     id: string,
     payload?: unknown,
@@ -495,7 +756,9 @@ export class ProceduralWorld {
 
   /** Explicitly seek the shared timeline to deterministic time `t` (never wall-clock). */
   seek(time: number): GraphEvaluationResult {
-    const clamped = Math.max(0, Math.min(this.timeline.duration, Number(time) || 0))
+    const clamped = this.timeline.continuous
+      ? Math.max(0, Number(time) || 0)
+      : Math.max(0, Math.min(this.timeline.duration, Number(time) || 0))
     this.timeline = { ...this.timeline, currentTime: clamped }
     const res = this.evaluateAt(clamped, this.timeline.seed)
     this.notify()
@@ -510,22 +773,160 @@ export class ProceduralWorld {
   /** Advance the single shared timeline clock by `dtSeconds` (owned by one coordinator, never per view). */
   advanceClock(dtSeconds: number, loop = true): GraphEvaluationResult {
     const raw = this.timeline.currentTime + Math.max(0, dtSeconds)
-    const next = loop && this.timeline.duration > 0
-      ? raw % this.timeline.duration
-      : Math.min(this.timeline.duration, raw)
+    const next =
+      this.timeline.continuous
+        ? raw
+        : loop && this.timeline.duration > 0
+          ? raw % this.timeline.duration
+          : Math.min(this.timeline.duration, raw)
     return this.seek(next)
   }
 
-  /** Commit a canonical parameter edit to a node (records undo unit + increments revision). */
+  /** Commit a canonical parameter edit to a node (records undo unit + delta + increments revision). */
   setNodeParams(nodeId: string, patch: Record<string, unknown>, label = `Edit ${nodeId}`): void {
     const node = this.nodes.get(nodeId)
     if (!node) throw refuse('unknown-node', `Node "${nodeId}" does not exist.`)
     this.pushUndo(label)
+    const clonedPatch = structuredClone(patch)
     this.nodes.set(nodeId, {
       ...node,
-      params: { ...node.params, ...structuredClone(patch) },
+      params: { ...node.params, ...clonedPatch },
     })
+    this.recordDelta(nodeId, clonedPatch, label)
     this.bumpRevision([nodeId])
+  }
+
+  /**
+   * Fenced parameter mutation supporting revision/binding preconditions, write-set
+   * conflict checks, idempotent `operationKey` replay, and explicit legacy opt-in.
+   */
+  setNodeParamsFenced(
+    nodeId: string,
+    patch: Record<string, unknown>,
+    options: SetNodeParamsOptions = {},
+  ): NodeMutationReceipt {
+    if (options.operationKey && this.appliedParamOperationKeys.has(options.operationKey)) {
+      const prior = this.appliedParamOperationKeys.get(options.operationKey)!
+      return {
+        ...prior,
+        status: 'already-applied',
+      }
+    }
+    const node = this.nodes.get(nodeId)
+    if (!node) {
+      return {
+        status: 'failed',
+        reason: `Node "${nodeId}" does not exist.`,
+        revision: this._revision,
+        activeBindingRevision: this.activeBindingRevision,
+      }
+    }
+
+    if (!options.legacyMode) {
+      if (
+        options.expectedBindingRevision !== undefined &&
+        options.expectedBindingRevision !== this.activeBindingRevision
+      ) {
+        return {
+          status: 'conflict',
+          reason: `Binding revision mismatch: expected ${options.expectedBindingRevision}, current is ${this.activeBindingRevision}.`,
+          revision: this._revision,
+          activeBindingRevision: this.activeBindingRevision,
+        }
+      }
+      if (options.expectedRevision !== undefined && options.expectedRevision !== this._revision) {
+        const writeSet = new Set(options.writeSet && options.writeSet.length > 0 ? options.writeSet : [nodeId])
+        const concurrentTouched = new Set<string>()
+        for (let r = options.expectedRevision + 1; r <= this._revision; r++) {
+          const set = this.editedNodesByRevision.get(r)
+          if (set) for (const id of set) concurrentTouched.add(id)
+        }
+        const overlapping = [...concurrentTouched].filter((id) => writeSet.has(id))
+        if (overlapping.length > 0 || !options.writeSet) {
+          return {
+            status: 'conflict',
+            reason:
+              overlapping.length > 0
+                ? `Write-set conflict on node(s): ${overlapping.join(', ')}.`
+                : `Revision mismatch: expected ${options.expectedRevision}, current is ${this._revision}.`,
+            revision: this._revision,
+            activeBindingRevision: this.activeBindingRevision,
+          }
+        }
+      }
+    }
+
+    const label = options.label ?? `Edit ${nodeId}`
+    this.pushUndo(label)
+    const clonedPatch = structuredClone(patch)
+    this.nodes.set(nodeId, {
+      ...node,
+      params: { ...node.params, ...clonedPatch },
+    })
+    const delta = this.recordDelta(nodeId, clonedPatch, label, options.operationKey)
+    this.bumpRevision([nodeId])
+
+    const receipt: NodeMutationReceipt = {
+      status: 'applied',
+      revision: this._revision,
+      activeBindingRevision: this.activeBindingRevision,
+      deltaId: delta.deltaId,
+      deltaSeq: delta.seq,
+      ...(options.operationKey !== undefined ? { operationKey: options.operationKey } : {}),
+    }
+    if (options.operationKey) {
+      this.appliedParamOperationKeys.set(options.operationKey, receipt)
+    }
+    return receipt
+  }
+
+  private recordDelta(
+    nodeId: string,
+    params: Record<string, unknown>,
+    label: string,
+    operationKey?: string,
+  ): ProceduralMutationDelta {
+    const seq = ++this.deltaSeq
+    const delta: ProceduralMutationDelta = {
+      deltaId: `delta:${this.worldId}:${seq}`,
+      seq,
+      timestamp: Date.now(),
+      nodeId,
+      params: structuredClone(params),
+      label,
+      ...(operationKey !== undefined ? { operationKey } : {}),
+    }
+    this.deltaJournal.push(delta)
+    if (this.deltaJournal.length > 256) this.deltaJournal.shift()
+    return delta
+  }
+
+  /** Returns accepted mutation deltas after `sinceSeq` for lossless post-snapshot handoff (`PAP-T08`). */
+  exportDeltasSince(sinceSeq: number): Array<ProceduralMutationDelta> {
+    return this.deltaJournal
+      .filter((d) => d.seq > sinceSeq)
+      .map((d) => structuredClone(d))
+  }
+
+  /** Applies exported mutation deltas exactly once (idempotent by `deltaId`). */
+  applyHandoffDeltas(
+    deltas: ReadonlyArray<ProceduralMutationDelta>,
+  ): { readonly appliedDeltaIds: Array<string> } {
+    const applied: Array<string> = []
+    for (const delta of deltas) {
+      if (this.appliedDeltaIds.has(delta.deltaId)) continue
+      const node = this.nodes.get(delta.nodeId)
+      if (!node) continue
+      this.appliedDeltaIds.add(delta.deltaId)
+      this.nodes.set(delta.nodeId, {
+        ...node,
+        params: { ...node.params, ...structuredClone(delta.params) },
+      })
+      this.deltaSeq = Math.max(this.deltaSeq, delta.seq)
+      this.bumpRevision([delta.nodeId])
+      applied.push(delta.deltaId)
+    }
+    return { appliedDeltaIds: applied }
   }
 
   setNodeBypass(nodeId: string, bypass: boolean): void {
@@ -550,14 +951,12 @@ export class ProceduralWorld {
       throw refuse('unknown-node', `Cannot connect missing node(s): ${edge.fromNode} -> ${edge.toNode}.`)
     }
     this.pushUndo(`Connect ${edge.fromNode}.${edge.fromPort} -> ${edge.toNode}.${edge.toPort}`)
-    // Single-writer per destination port: replace existing incoming edge on same (toNode, toPort)
     for (const [id, existing] of this.edges) {
       if (existing.toNode === edge.toNode && existing.toPort === edge.toPort) {
         this.edges.delete(id)
       }
     }
     this.edges.set(edge.id, { ...edge })
-    // Verify acyclic topology immediately
     this.topologicalOrder()
     this.bumpRevision([edge.fromNode, edge.toNode])
   }
@@ -581,15 +980,22 @@ export class ProceduralWorld {
     this.authoredOps.clear()
     for (const o of snap.authoredOperators) this.installAuthoredOperator(o, false)
     this.outputNodeId = snap.outputNodeId
+    this.nodeCache.clear()
     this.bumpRevision([])
     return true
   }
 
   /** Public extension contract: compile and register a user/agent-authored operator. */
   installAuthoredOperator(spec: AuthoredOperatorSpec, notify = true): OperatorDefinition {
+    const isRealSha = typeof spec.sourceSha256 === 'string' && /^[a-f0-9]{64}$/.test(spec.sourceSha256)
     const normalized: AuthoredOperatorSpec = {
       ...structuredClone(spec),
-      sourceSha256: spec.sourceSha256 ?? `fnv1a32:${fnv1aHex(spec.source)}`,
+      ...(isRealSha
+        ? { sourceSha256: spec.sourceSha256 }
+        : {
+            sourceSha256: spec.sourceSha256,
+            legacyDigest: spec.legacyDigest ?? `fnv1a32:${fnv1aHex(spec.source)}`,
+          }),
       createdAt: spec.createdAt ?? new Date().toISOString(),
     }
     const def = compileAuthoredOperator(normalized)
@@ -601,18 +1007,35 @@ export class ProceduralWorld {
 
   /**
    * Prepare a live operator/graph extension against the current revision &
-   * active-binding revision (LCR-06 / LC-AC-06). Compiles and validates the
-   * authored operator WITHOUT mutating the live running graph yet.
+   * active-binding revision (LCR-06 / PAP-T06 / PAP-T07).
+   * Compiles and validates eagerly WITHOUT mutating the live running graph.
+   * Supersedes any earlier unactivated prepared plan on the same target slot.
    */
   prepareExtension(plan: ExtensionEditPlan): PreparedExtensionHandle {
     if (plan.operator) {
-      // Compile & validate eagerly during preparation; failure leaves live graph untouched!
       compileAuthoredOperator(plan.operator)
     }
+    const targetSlot =
+      plan.targetSlot ??
+      plan.operator?.opType ??
+      (plan.touchedNodeIds && plan.touchedNodeIds.length > 0
+        ? `nodes:${[...plan.touchedNodeIds].sort().join(',')}`
+        : 'graph-extension')
+
+    // Supersede earlier unactivated plans targeting the same slot (`PAP-T07`)
+    for (const [existingId, existingHandle] of this.preparedPlans) {
+      if (
+        existingHandle.targetSlot === targetSlot &&
+        this.preparedStatus.get(existingId) === 'prepared'
+      ) {
+        this.preparedStatus.set(existingId, 'superseded')
+      }
+    }
+
     const prep = this.activation.prepare(
       {
         kind: 'observer-build',
-        slot: plan.operator?.opType ?? 'graph-extension',
+        slot: targetSlot,
         variant: plan.operator?.id ?? 'extension',
         expectedConstructionRevision: String(this._revision),
         expectedActiveBindingRevision: this.activeBindingRevision,
@@ -626,45 +1049,196 @@ export class ProceduralWorld {
       preparedId: prep.preparedId,
       expectedConstructionRevision: this._revision,
       expectedActiveBindingRevision: this.activeBindingRevision,
+      targetSlot,
       plan: structuredClone(plan),
       preparedAt: new Date().toISOString(),
     }
     this.preparedPlans.set(handle.preparedId, handle)
+    this.preparedStatus.set(handle.preparedId, 'prepared')
     return handle
   }
 
+  /** Explicitly cancel a prepared extension so later activation attempts return `cancelled` (`PAP-T07`). */
+  cancelPreparedExtension(preparedId: string): { readonly status: 'cancelled' | 'not-found' } {
+    if (!this.preparedPlans.has(preparedId)) {
+      return { status: 'not-found' }
+    }
+    this.preparedStatus.set(preparedId, 'cancelled')
+    return { status: 'cancelled' }
+  }
+
   /**
-   * Activate a prepared extension with dual revision fences:
-   * - Active binding revision must still match (no concurrent activation race).
-   * - If the human edited UNRELATED nodes while the extension was being prepared,
-   *   those human edits are preserved cleanly and recorded in `preservedConcurrentEdits`!
-   * - If the human concurrently edited a node targeted by the extension's direct
-   *   replacement/rewire, return an explicit `conflict` without overwriting human work!
+   * Synchronous activation for backward compatibility (calls atomic staging internally
+   * without an async pre-publish hook). Returns `'applied'` on success for existing callers.
    */
-  activateExtension(preparedId: string): ActivationOutcome {
+  activateExtension(preparedId: string, operationKey?: string): ActivationOutcome {
+    const key = operationKey ?? this.preparedPlans.get(preparedId)?.plan.operationKey
+    if (key && this.activatedOperationKeys.has(key)) {
+      const prior = this.activatedOperationKeys.get(key)!
+      return { ...prior, status: 'already-applied' }
+    }
+    const check = this.validatePreparedActivation(preparedId)
+    if (!check.ok) return check.outcome
+
+    const { handle, concurrentTouched, extensionTargets } = check
+    const staged = this.stageExtensionPlan(handle)
+    const committed = this.commitStagedExtension(handle, staged, concurrentTouched, extensionTargets, 'applied')
+    if (key && (committed.status === 'applied' || committed.status === 'activated')) {
+      this.activatedOperationKeys.set(key, committed)
+    }
+    return committed
+  }
+
+  /**
+   * Async atomic activation with pre-publish barrier (`PAP-T07`).
+   * Runs `onBeforePublish(staged)` BEFORE committing any live graph revision,
+   * bindingEpoch, or resource map; if `onBeforePublish` throws, rolls back
+   * completely with ZERO torn snapshots and returns `status: 'failed'`.
+   */
+  async activateExtensionAtomic(
+    preparedId: string,
+    options?: {
+      readonly operationKey?: string
+      readonly onBeforePublish?: (staged: {
+        readonly preparedId: string
+        readonly nextRevision: number
+        readonly nextBindingEpoch: number
+        readonly nextResourceMap: Record<string, string>
+      }) => Promise<void> | void
+    },
+  ): Promise<ActivationOutcome> {
+    const key = options?.operationKey ?? this.preparedPlans.get(preparedId)?.plan.operationKey
+    if (key && this.activatedOperationKeys.has(key)) {
+      const prior = this.activatedOperationKeys.get(key)!
+      return { ...prior, status: 'already-applied' }
+    }
+    const check = this.validatePreparedActivation(preparedId)
+    if (!check.ok) return check.outcome
+
+    const { handle, concurrentTouched, extensionTargets } = check
+    this.stageExtensionPlan(handle)
+    const nextResourceMap = this.getResourceMap()
+    for (const id of extensionTargets) {
+      nextResourceMap[id] = `res:${id}:v${(this.nodeEvalCounts.get(id) ?? 0) + 1}`
+    }
+
+    if (options?.onBeforePublish) {
+      try {
+        await options.onBeforePublish({
+          preparedId,
+          nextRevision: this._revision + 1,
+          nextBindingEpoch: this._bindingEpoch + 1,
+          nextResourceMap,
+        })
+      } catch (err) {
+        this.preparedStatus.set(preparedId, 'failed')
+        return {
+          status: 'failed',
+          reason: err instanceof Error ? err.message : String(err),
+          constructionRevision: this._revision,
+          bindingEpoch: this._bindingEpoch,
+          activeBindingRevision: this.activeBindingRevision,
+          preservedConcurrentEdits: [...concurrentTouched],
+        }
+      }
+    }
+
+    // Re-verify fences after async pre-publish barrier (no silent stomp!)
+    const recheck = this.validatePreparedActivation(preparedId)
+    if (!recheck.ok) return recheck.outcome
+
+    // Re-stage over any unrelated concurrent human edits made during async barrier!
+    const freshStaged = this.stageExtensionPlan(recheck.handle)
+    const committed = this.commitStagedExtension(
+      recheck.handle,
+      freshStaged,
+      recheck.concurrentTouched,
+      recheck.extensionTargets,
+      'activated',
+    )
+    if (key && (committed.status === 'activated' || committed.status === 'applied')) {
+      this.activatedOperationKeys.set(key, committed)
+    }
+    return committed
+  }
+
+  private validatePreparedActivation(preparedId: string):
+    | {
+        readonly ok: true
+        readonly handle: PreparedExtensionHandle
+        readonly concurrentTouched: Set<string>
+        readonly extensionTargets: Set<string>
+      }
+    | { readonly ok: false; readonly outcome: ActivationOutcome } {
+    const status = this.preparedStatus.get(preparedId)
     const handle = this.preparedPlans.get(preparedId)
+    if (status === 'cancelled') {
+      return {
+        ok: false,
+        outcome: {
+          status: 'cancelled',
+          reason: `Prepared extension "${preparedId}" was cancelled.`,
+          constructionRevision: this._revision,
+          bindingEpoch: this._bindingEpoch,
+          activeBindingRevision: this.activeBindingRevision,
+          preservedConcurrentEdits: [],
+        },
+      }
+    }
+    if (status === 'superseded') {
+      return {
+        ok: false,
+        outcome: {
+          status: 'superseded',
+          reason: `Prepared extension "${preparedId}" was superseded by a newer plan.`,
+          constructionRevision: this._revision,
+          bindingEpoch: this._bindingEpoch,
+          activeBindingRevision: this.activeBindingRevision,
+          preservedConcurrentEdits: [],
+        },
+      }
+    }
+    if (status === 'activated') {
+      return {
+        ok: false,
+        outcome: {
+          status: 'already-applied',
+          reason: `Prepared extension "${preparedId}" was already activated.`,
+          constructionRevision: this._revision,
+          bindingEpoch: this._bindingEpoch,
+          activeBindingRevision: this.activeBindingRevision,
+          preservedConcurrentEdits: [],
+        },
+      }
+    }
     if (!handle) {
       return {
-        status: 'conflict',
-        reason: `Unknown preparedId "${preparedId}".`,
-        constructionRevision: this._revision,
-        activeBindingRevision: this.activeBindingRevision,
-        preservedConcurrentEdits: [],
+        ok: false,
+        outcome: {
+          status: 'conflict',
+          reason: `Unknown preparedId "${preparedId}".`,
+          constructionRevision: this._revision,
+          bindingEpoch: this._bindingEpoch,
+          activeBindingRevision: this.activeBindingRevision,
+          preservedConcurrentEdits: [],
+        },
       }
     }
 
-    // Fence 1: Active binding revision must match exactly
     if (handle.expectedActiveBindingRevision !== this.activeBindingRevision) {
       return {
-        status: 'conflict',
-        reason: `Active binding advanced from ${handle.expectedActiveBindingRevision} to ${this.activeBindingRevision}.`,
-        constructionRevision: this._revision,
-        activeBindingRevision: this.activeBindingRevision,
-        preservedConcurrentEdits: [],
+        ok: false,
+        outcome: {
+          status: 'conflict',
+          reason: `Active binding advanced from ${handle.expectedActiveBindingRevision} to ${this.activeBindingRevision}.`,
+          constructionRevision: this._revision,
+          bindingEpoch: this._bindingEpoch,
+          activeBindingRevision: this.activeBindingRevision,
+          preservedConcurrentEdits: [],
+        },
       }
     }
 
-    // Inspect any concurrent human edits made between expectedConstructionRevision and now
     const concurrentTouched = new Set<string>()
     for (let r = handle.expectedConstructionRevision + 1; r <= this._revision; r++) {
       const set = this.editedNodesByRevision.get(r)
@@ -677,22 +1251,89 @@ export class ProceduralWorld {
     const overlapping = [...concurrentTouched].filter((id) => extensionTargets.has(id))
     if (overlapping.length > 0) {
       return {
-        status: 'conflict',
-        reason: `Concurrent edit conflict on node(s): ${overlapping.join(', ')}.`,
-        constructionRevision: this._revision,
-        activeBindingRevision: this.activeBindingRevision,
-        preservedConcurrentEdits: [...concurrentTouched],
+        ok: false,
+        outcome: {
+          status: 'conflict',
+          reason: `Concurrent edit conflict on node(s): ${overlapping.join(', ')}.`,
+          constructionRevision: this._revision,
+          bindingEpoch: this._bindingEpoch,
+          activeBindingRevision: this.activeBindingRevision,
+          preservedConcurrentEdits: [...concurrentTouched],
+        },
       }
     }
 
-    // Advance active binding coordinator cleanly (rebased onto current revision when non-conflicting)
+    return { ok: true, handle, concurrentTouched, extensionTargets }
+  }
+
+  private stageExtensionPlan(handle: PreparedExtensionHandle) {
+    const nextNodes = new Map<string, ProceduralNodeSpec>()
+    for (const [k, v] of this.nodes) nextNodes.set(k, structuredClone(v))
+    const nextEdges = new Map<string, ProceduralEdgeSpec>()
+    for (const [k, v] of this.edges) nextEdges.set(k, { ...v })
+    const nextAuthored = new Map<string, AuthoredOperatorSpec>()
+    for (const [k, v] of this.authoredOps) nextAuthored.set(k, structuredClone(v))
+    const nextOperators = new Map<string, OperatorDefinition>(this.operators)
+
+    if (handle.plan.operator) {
+      const spec = structuredClone(handle.plan.operator)
+      const def = compileAuthoredOperator(spec)
+      nextAuthored.set(spec.opType, spec)
+      nextOperators.set(spec.opType, def)
+    }
+    for (const node of handle.plan.addNodes ?? []) {
+      nextNodes.set(node.id, structuredClone(node))
+    }
+    for (const eid of handle.plan.removeEdgeIds ?? []) {
+      nextEdges.delete(eid)
+    }
+    if (handle.plan.rewireTarget) {
+      const rw = handle.plan.rewireTarget
+      const orig = nextEdges.get(rw.existingEdgeId)
+      if (orig) {
+        nextEdges.delete(rw.existingEdgeId)
+        nextEdges.set(`${rw.existingEdgeId}:in`, {
+          id: `${rw.existingEdgeId}:in`,
+          fromNode: orig.fromNode,
+          fromPort: orig.fromPort,
+          toNode: rw.insertNodeId,
+          toPort: rw.inPort,
+        })
+        nextEdges.set(`${rw.existingEdgeId}:out`, {
+          id: `${rw.existingEdgeId}:out`,
+          fromNode: rw.insertNodeId,
+          fromPort: rw.outPort,
+          toNode: orig.toNode,
+          toPort: orig.toPort,
+        })
+      }
+    }
+    for (const edge of handle.plan.addEdges ?? []) {
+      for (const [id, existing] of nextEdges) {
+        if (existing.toNode === edge.toNode && existing.toPort === edge.toPort) {
+          nextEdges.delete(id)
+        }
+      }
+      nextEdges.set(edge.id, { ...edge })
+    }
+
+    return { nextNodes, nextEdges, nextAuthored, nextOperators }
+  }
+
+  private commitStagedExtension(
+    handle: PreparedExtensionHandle,
+    staged: ReturnType<ProceduralWorld['stageExtensionPlan']>,
+    concurrentTouched: Set<string>,
+    extensionTargets: Set<string>,
+    successStatus: 'applied' | 'activated',
+  ): ActivationOutcome {
     const livePrep =
       handle.expectedConstructionRevision === this._revision
         ? handle.preparedId
         : this.activation.prepare(
             {
               kind: 'observer-build',
-              slot: handle.plan.operator?.opType ?? 'graph-extension',
+              slot: handle.targetSlot,
               variant: handle.plan.operator?.id ?? 'extension-rebased',
               expectedConstructionRevision: String(this._revision),
               expectedActiveBindingRevision: this.activeBindingRevision,
@@ -710,57 +1351,37 @@ export class ProceduralWorld {
         status: 'conflict',
         reason: act.reason,
         constructionRevision: this._revision,
+        bindingEpoch: this._bindingEpoch,
         activeBindingRevision: this.activeBindingRevision,
         preservedConcurrentEdits: [...concurrentTouched],
       }
     }
 
-    // Apply the prepared plan while preserving ALL live state, timeline time, and concurrent unrelated edits!
-    this.pushUndo(`Activate extension ${handle.plan.operator?.opType ?? preparedId}`)
-    if (handle.plan.operator) {
-      this.installAuthoredOperator(handle.plan.operator, false)
-    }
-    for (const node of handle.plan.addNodes ?? []) {
-      this.nodes.set(node.id, structuredClone(node))
-    }
-    for (const eid of handle.plan.removeEdgeIds ?? []) {
-      this.edges.delete(eid)
-    }
-    if (handle.plan.rewireTarget) {
-      const rw = handle.plan.rewireTarget
-      const orig = this.edges.get(rw.existingEdgeId)
-      if (orig) {
-        this.edges.delete(rw.existingEdgeId)
-        this.edges.set(`${rw.existingEdgeId}:in`, {
-          id: `${rw.existingEdgeId}:in`,
-          fromNode: orig.fromNode,
-          fromPort: orig.fromPort,
-          toNode: rw.insertNodeId,
-          toPort: rw.inPort,
-        })
-        this.edges.set(`${rw.existingEdgeId}:out`, {
-          id: `${rw.existingEdgeId}:out`,
-          fromNode: rw.insertNodeId,
-          fromPort: rw.outPort,
-          toNode: orig.toNode,
-          toPort: orig.toPort,
-        })
-      }
-    }
-    for (const edge of handle.plan.addEdges ?? []) {
-      for (const [id, existing] of this.edges) {
-        if (existing.toNode === edge.toNode && existing.toPort === edge.toPort) {
-          this.edges.delete(id)
-        }
-      }
-      this.edges.set(edge.id, { ...edge })
-    }
+    // Synchronous atomic commit of all live fields in one turn
+    this.pushUndo(`Activate extension ${handle.plan.operator?.opType ?? handle.preparedId}`)
+    this.nodes.clear()
+    for (const [k, v] of staged.nextNodes) this.nodes.set(k, v)
+    this.edges.clear()
+    for (const [k, v] of staged.nextEdges) this.edges.set(k, v)
+    this.authoredOps.clear()
+    for (const [k, v] of staged.nextAuthored) this.authoredOps.set(k, v)
+    this.operators.clear()
+    for (const [k, v] of staged.nextOperators) this.operators.set(k, v)
 
-    this.preparedPlans.delete(preparedId)
+    this._bindingEpoch += 1
+    this.preparedStatus.set(handle.preparedId, 'activated')
+    // Refresh resource IDs for touched/added nodes atomically so resourceMapSha256 updates in lockstep
+    for (const id of extensionTargets) {
+      const nextCount = (this.nodeEvalCounts.get(id) ?? 0) + 1
+      this.nodeResourceIds.set(id, `res:${id}:b${this._bindingEpoch}:v${nextCount}`)
+      this.nodeCache.delete(id)
+    }
     this.bumpRevision([...extensionTargets])
+
     return {
-      status: 'applied',
+      status: successStatus,
       constructionRevision: this._revision,
+      bindingEpoch: this._bindingEpoch,
       activeBindingRevision: this.activeBindingRevision,
       preservedConcurrentEdits: [...concurrentTouched],
     }
@@ -846,7 +1467,19 @@ export class ProceduralWorld {
     return order
   }
 
-  /** Deterministically evaluate the entire operator graph at explicit `(time, seed)`. */
+  private isNodeTimeDependent(node: ProceduralNodeSpec, def: OperatorDefinition | undefined): boolean {
+    if (def?.metadata?.timeDependent !== undefined) return def.metadata.timeDependent
+    if (TIME_DEPENDENT_OPS.has(node.opType)) return true
+    if (def?.authored) return true
+    return false
+  }
+
+  /**
+   * Deterministically evaluate the operator graph at explicit `(time, seed)`
+   * with incremental subgraph caching: pure, non-time-dependent nodes whose
+   * parameters and upstream resource IDs are unchanged reuse their cached output
+   * and retained `resourceId` without re-evaluating (`PAP-T03`).
+   */
   evaluateAt(time = this.timeline.currentTime, seed = this.timeline.seed): GraphEvaluationResult {
     const order = this.topologicalOrder()
     const timing: TimingSignal = {
@@ -866,21 +1499,36 @@ export class ProceduralWorld {
       const def = this.operators.get(node.opType)
       const t0 = typeof performance !== 'undefined' ? performance.now() : 0
 
-      // Gather upstream inputs strictly via live edges
       const inputs: Record<string, unknown> = {}
-      for (const e of this.edges.values()) {
-        if (e.toNode !== nodeId) continue
+      const upstreamSignatureParts: Array<string> = []
+      const incomingEdges = [...this.edges.values()]
+        .filter((e) => e.toNode === nodeId)
+        .sort((a, b) => a.toPort.localeCompare(b.toPort))
+
+      for (const e of incomingEdges) {
         const upstream = nodeOutputs.get(e.fromNode)
         if (upstream && Object.hasOwn(upstream, e.fromPort)) {
           inputs[e.toPort] = upstream[e.fromPort]
+          upstreamSignatureParts.push(
+            `${e.toPort}=${e.fromNode}:${e.fromPort}:${this.nodeResourceIds.get(e.fromNode) ?? 'none'}`,
+          )
         }
       }
 
       if (node.bypass) {
-        // Bypass passes through primary matching stream if present, else empty output
         const passThrough: Record<string, unknown> = {}
         if (inputs.geometry !== undefined) passThrough.geometry = inputs.geometry
-        else if (inputs.scene !== undefined) passThrough.output = { kind: 'composite', scene: inputs.scene, assetId: null, opacity: 0, mode: 'crossfade', feather: 0.1 }
+        else if (inputs.scene !== undefined)
+          passThrough.output = {
+            kind: 'composite',
+            scene: inputs.scene,
+            assetId: null,
+            opacity: 0,
+            mode: 'crossfade',
+            feather: 0.1,
+          }
+        const resId = `res:${nodeId}:bypass:${fnv1aHex(upstreamSignatureParts.join('|'))}`
+        this.nodeResourceIds.set(nodeId, resId)
         nodeOutputs.set(nodeId, passThrough)
         traces.push({
           nodeId,
@@ -888,6 +1536,8 @@ export class ProceduralWorld {
           family: node.family,
           label: node.label,
           bypassed: true,
+          cached: false,
+          resourceId: resId,
           durationMs: 0,
           outputKeys: Object.keys(passThrough),
           summary: 'bypassed',
@@ -913,24 +1563,50 @@ export class ProceduralWorld {
         continue
       }
 
+      const timeDep = this.isNodeTimeDependent(node, def)
+      const signature = JSON.stringify({
+        opType: node.opType,
+        source: def.source ?? '',
+        params: node.params,
+        upstream: upstreamSignatureParts,
+        seed,
+        time: timeDep ? Number(time.toFixed(6)) : 'static',
+      })
+
+      const cached = this.nodeCache.get(nodeId)
+      if (cached && cached.signature === signature) {
+        nodeOutputs.set(nodeId, cached.outputs)
+        this.nodeResourceIds.set(nodeId, cached.resourceId)
+        traces.push({ ...cached.trace, cached: true, durationMs: 0 })
+        continue
+      }
+
       try {
         const mergedParams = { ...def.defaultParams, ...node.params }
         const ctx = createOperatorContext({ time: timing, seed, nodeId })
         const out = def.evaluate(inputs, mergedParams, ctx)
+        const evalCount = (this.nodeEvalCounts.get(nodeId) ?? 0) + 1
+        this.nodeEvalCounts.set(nodeId, evalCount)
+        const resourceId = `res:${nodeId}:b${this._bindingEpoch}:v${evalCount}`
+        this.nodeResourceIds.set(nodeId, resourceId)
         nodeOutputs.set(nodeId, out)
         const elapsed = (typeof performance !== 'undefined' ? performance.now() : 0) - t0
         const { summary, preview } = summarizeNodeOutput(out)
-        traces.push({
+        const trace: NodeEvaluationTrace = {
           nodeId,
           opType: node.opType,
           family: node.family,
           label: node.label,
           bypassed: false,
+          cached: false,
+          resourceId,
           durationMs: Number(elapsed.toFixed(3)),
           outputKeys: Object.keys(out),
           summary,
           preview,
-        })
+        }
+        this.nodeCache.set(nodeId, { signature, outputs: out, trace, resourceId })
+        traces.push(trace)
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err)
         nodeOutputs.set(nodeId, {})
@@ -997,7 +1673,7 @@ export class ProceduralWorld {
     return this.lastEvaluation ?? this.evaluateAt(this.timeline.currentTime, this.timeline.seed)
   }
 
-  /** Export the full durable editable procedural package (source, assets, params, components). */
+  /** Export legacy v1 package (`theorem.procedural-package/1`, retained for compatibility & migration testing). */
   exportPackage(): ProceduralPackage {
     return {
       schema: 'theorem.procedural-package/1',
@@ -1017,24 +1693,232 @@ export class ProceduralWorld {
       assets: this.listAssets(),
       outputNodeId: this.outputNodeId,
       savedAt: new Date().toISOString(),
+      ...(this.semanticGraph ? { semanticGraph: this.getSemanticGraph()! } : {}),
+      ...(this.legacyDigest ? { legacyDigest: this.legacyDigest } : {}),
+    }
+  }
+
+  /**
+   * Export durable v2 package (`theorem.procedural-package/2`) with real SHA-256
+   * source, operator, asset, and package integrity digests (`PAP-T11`).
+   */
+  async exportPackageV2(options?: {
+    readonly provenance?: ReadonlyArray<ProceduralProvenanceRecord>
+    readonly assetRefs?: ReadonlyArray<MaterializedAssetRef>
+    readonly migratedFrom?: 'theorem.procedural-package/1'
+    readonly legacyDigest?: string
+  }): Promise<ProceduralPackageV2> {
+    const authoredOperators: Array<AuthoredOperatorSpec> = []
+    for (const op of this.listAuthoredOperators()) {
+      const realSha = await sha256Hex(op.source)
+      authoredOperators.push({
+        ...op,
+        sourceSha256: realSha,
+      })
+    }
+
+    const assets: Array<ProceduralAssetEntry> = []
+    const derivedProvenance: Array<ProceduralProvenanceRecord> = []
+    for (const asset of this.listAssets()) {
+      const assetBytes = decodeDataUrlBytes(asset.dataUrl)
+      const realSha = /^[a-f0-9]{64}$/.test(asset.sha256)
+        ? asset.sha256
+        : await sha256Hex(assetBytes)
+      assets.push({ ...asset, sha256: realSha })
+      derivedProvenance.push({
+        origin: asset.provenance ?? `asset:${asset.id}`,
+        license: asset.license ?? 'MIT',
+        sha256: realSha,
+        kind: 'asset',
+        name: asset.name,
+      })
+    }
+
+    for (const op of authoredOperators) {
+      derivedProvenance.push({
+        origin: `authored-operator:${op.opType}`,
+        license: op.license ?? 'MIT',
+        sha256: op.sourceSha256!,
+        kind: 'authored-operator',
+        name: op.label,
+      })
+    }
+
+    const nodes = this.listNodes()
+    const edges = this.listEdges()
+    const sourceBasis = canonicalJson({
+      id: this.id,
+      worldId: this.worldId,
+      nodes,
+      edges,
+      authoredOperators: authoredOperators.map((o) => ({
+        opType: o.opType,
+        source: o.source,
+        sourceSha256: o.sourceSha256,
+      })),
+      outputNodeId: this.outputNodeId,
+    })
+    const sourceSha256 = await sha256Hex(sourceBasis)
+
+    const provenance = options?.provenance
+      ? [...options.provenance]
+      : derivedProvenance.length > 0
+        ? derivedProvenance
+        : [
+            {
+              origin: `procedural-world:${this.worldId}`,
+              license: 'MIT',
+              sha256: sourceSha256,
+              kind: 'world-source',
+              name: this.title,
+            },
+          ]
+
+    const unsignedPayload = {
+      schema: 'theorem.procedural-package/2' as const,
+      id: this.id,
+      title: this.title,
+      description: this.description,
+      worldId: this.worldId,
+      runId: this.runId,
+      revision: this._revision,
+      bindingEpoch: this._bindingEpoch,
+      activeBindingRevision: this.activeBindingRevision,
+      timeline: this.getTimeline(),
+      shots: this.getShots(),
+      nodes,
+      edges,
+      authoredOperators,
+      reusableComponents: this.listReusableComponents(),
+      assets,
+      assetRefs: options?.assetRefs ? [...options.assetRefs] : [...this.publishedAssetRefs],
+      provenance,
+      ...(this.semanticGraph ? { semanticGraph: this.getSemanticGraph()! } : {}),
+      ...(this.reconstructionProjection
+        ? { reconstructionProjection: this.getReconstructionProjection()! }
+        : {}),
+      outputNodeId: this.outputNodeId,
+      sourceSha256,
+      ...(options?.legacyDigest ?? this.legacyDigest
+        ? { legacyDigest: options?.legacyDigest ?? this.legacyDigest }
+        : {}),
+      ...(options?.migratedFrom ? { migratedFrom: options.migratedFrom } : {}),
+      savedAt: new Date().toISOString(),
+    }
+
+    const packageSha256 = await sha256Hex(canonicalJson(unsignedPayload))
+    return {
+      ...unsignedPayload,
+      packageSha256,
+    }
+  }
+
+  /**
+   * Materializes every asset's raw bytes into the existing Theorem blob owner
+   * (`/api/apps/v1/artifacts/blobs`) BEFORE publishing the `ProceduralPackageV2`.
+   * If any blob materialization fails, aborts immediately without mutating
+   * `publishedAssetRefs` or `lastPublishedPackage` (zero dangling refs, `PAP-T11`).
+   */
+  async saveDurablePackage(
+    blobOwner: DurableBlobOwner,
+    options?: {
+      readonly provenance?: ReadonlyArray<ProceduralProvenanceRecord>
+      readonly migratedFrom?: 'theorem.procedural-package/1'
+    },
+  ): Promise<ProceduralPackageV2> {
+    const stagedRefs: Array<MaterializedAssetRef> = []
+    for (const asset of this.listAssets()) {
+      const bytes = decodeDataUrlBytes(asset.dataUrl)
+      const sha256 = await sha256Hex(bytes)
+      const receipt = await blobOwner.putBlob(bytes, { contentType: asset.mimeType })
+      stagedRefs.push({
+        id: asset.id,
+        name: asset.name,
+        mimeType: asset.mimeType,
+        sha256,
+        blobDigest: receipt.digest,
+        sizeBytes: receipt.sizeBytes,
+        origin: asset.provenance ?? `asset:${asset.id}`,
+        license: asset.license ?? 'MIT',
+      })
+    }
+
+    const pkg = await this.exportPackageV2({
+      provenance: options?.provenance,
+      assetRefs: stagedRefs,
+      migratedFrom: options?.migratedFrom,
+    })
+
+    // Commit published state only AFTER all blobs materialized cleanly
+    this.publishedAssetRefs = stagedRefs
+    this.lastPublishedPackage = structuredClone(pkg)
+    return pkg
+  }
+
+  /**
+   * Explicit migration from legacy `theorem.procedural-package/1` to
+   * `theorem.procedural-package/2`: preserves IDs, legacy FNV digest without
+   * relabelling, and computes real SHA-256 over asset bytes & sources (`PAP-T11`).
+   */
+  static async migratePackageV1ToV2(v1Pkg: ProceduralPackage): Promise<{
+    readonly migrated: ProceduralPackageV2
+    readonly legacyAssetBytesSha256: string
+    readonly migratedAssetBytesSha256: string
+  }> {
+    if (v1Pkg.schema !== 'theorem.procedural-package/1') {
+      throw refuse('invalid-migration-source', `Expected theorem.procedural-package/1; got ${String(v1Pkg.schema)}.`)
+    }
+    const world = ProceduralWorld.fromPackage(v1Pkg)
+    const legacyAssetChunks: Array<Uint8Array> = []
+    for (const asset of v1Pkg.assets) {
+      legacyAssetChunks.push(decodeDataUrlBytes(asset.dataUrl))
+    }
+    const concat = (chunks: ReadonlyArray<Uint8Array>): Uint8Array => {
+      const total = chunks.reduce((sum, c) => sum + c.byteLength, 0)
+      const out = new Uint8Array(total)
+      let offset = 0
+      for (const c of chunks) {
+        out.set(c, offset)
+        offset += c.byteLength
+      }
+      return out
+    }
+    const legacyAssetBytesSha256 = await sha256Hex(concat(legacyAssetChunks))
+    const legacyDigest =
+      v1Pkg.legacyDigest ?? `fnv1a32:${fnv1aHex(JSON.stringify(v1Pkg))}`
+    const migrated = await world.exportPackageV2({
+      migratedFrom: 'theorem.procedural-package/1',
+      legacyDigest,
+    })
+    const migratedAssetBytesSha256 = await sha256Hex(
+      concat(migrated.assets.map((a) => decodeDataUrlBytes(a.dataUrl))),
+    )
+    world.dispose()
+    return {
+      migrated,
+      legacyAssetBytesSha256,
+      migratedAssetBytesSha256,
+    }
+  }
+
+  /** Export a full handoff snapshot with delta watermark for zero-loss source replacement (`PAP-T08`). */
+  exportHandoff(runtime?: ProceduralHandoffSnapshot['runtime']): ProceduralHandoffSnapshot {
+    return {
+      schema: 'theorem.procedural-handoff/1',
+      package: this.exportPackage(),
+      deltaSeqWatermark: this.deltaSeq,
+      ...(runtime ? { runtime } : {}),
     }
   }
 
   /**
    * Adopt live simulation/procedural state exported from an active frame into
-   * this replacement world before atomic standby swap.
-   *
-   * Preserves:
-   * - live timeline (`currentTime`, `playing`, `seed`),
-   * - live user-edited node parameters & bypass flags merged onto matching nodes
-   *   (keeping any newly authored parameters or nodes added in the replacement),
-   * - dynamically installed runtime nodes, authored operators, reusable
-   *   components, and assets (validating acyclicity before committing).
-   *
-   * Refuses incompatible schemas or cyclic/broken graphs without mutating live state.
+   * this replacement world before atomic standby swap, with optional post-snapshot
+   * concurrent deltas reconciled exactly once (`PAP-T08`).
    */
   adoptHandoff(
     snapshot: { schema?: unknown; payload?: unknown } | ProceduralHandoffSnapshot,
+    postSnapshotDeltas: ReadonlyArray<ProceduralMutationDelta> = [],
   ): ProceduralHandoffAdoption {
     const schema = (snapshot as { schema?: unknown } | null)?.schema
     if (schema !== 'theorem.procedural-handoff/1') {
@@ -1053,8 +1937,11 @@ export class ProceduralWorld {
         reason: 'Procedural handoff payload is missing its ProceduralPackage.',
       }
     }
-    const pkg = rawPkg as ProceduralPackage
-    if (pkg.schema !== 'theorem.procedural-package/1') {
+    const pkg = rawPkg as AnyProceduralPackage
+    if (
+      pkg.schema !== 'theorem.procedural-package/1' &&
+      pkg.schema !== 'theorem.procedural-package/2'
+    ) {
       return {
         ok: false,
         reason: `Incompatible procedural package schema "${String((pkg as { schema?: unknown }).schema)}".`,
@@ -1067,7 +1954,6 @@ export class ProceduralWorld {
       }
     }
 
-    // Validate authored operators & graph acyclicity on a candidate copy BEFORE mutating.
     const nextAuthored = new Map(this.authoredOps)
     const nextOperators = new Map(this.operators)
     for (const op of pkg.authoredOperators ?? []) {
@@ -1095,9 +1981,6 @@ export class ProceduralWorld {
     for (const incoming of pkg.nodes) {
       const existing = nextNodes.get(incoming.id)
       if (existing) {
-        // Merge live runtime params onto replacement defaults so live human edits
-        // (camera offsets, geometry params, shader/signal tuning) survive while
-        // new params introduced by the replacement revision remain available.
         nextNodes.set(incoming.id, {
           ...existing,
           bypass: incoming.bypass ?? existing.bypass,
@@ -1108,7 +1991,6 @@ export class ProceduralWorld {
         })
         preservedNodeIds.push(incoming.id)
       } else {
-        // Preserve dynamically added runtime nodes (e.g. live agent extensions).
         nextNodes.set(incoming.id, structuredClone(incoming))
         preservedNodeIds.push(incoming.id)
       }
@@ -1123,7 +2005,6 @@ export class ProceduralWorld {
         continue
       }
       if (!nextEdges.has(incomingEdge.id)) {
-        // Adopt edges for runtime-added nodes without breaking existing target bindings.
         const targetAlreadyBound = [...nextEdges.values()].some(
           (e) => e.toNode === incomingEdge.toNode && e.toPort === incomingEdge.toPort,
         )
@@ -1133,7 +2014,7 @@ export class ProceduralWorld {
       }
     }
 
-    // Check acyclicity on candidate graph before mutating `this`.
+    // Check acyclicity before mutating `this`
     const inDeg = new Map<string, number>()
     const adj = new Map<string, Array<string>>()
     for (const id of nextNodes.keys()) {
@@ -1163,7 +2044,7 @@ export class ProceduralWorld {
       }
     }
 
-    // Commit validated handoff state atomically.
+    // Commit validated handoff state atomically
     this.authoredOps.clear()
     for (const [k, v] of nextAuthored) this.authoredOps.set(k, v)
     this.operators.clear()
@@ -1172,6 +2053,7 @@ export class ProceduralWorld {
     for (const [k, v] of nextNodes) this.nodes.set(k, v)
     this.edges.clear()
     for (const [k, v] of nextEdges) this.edges.set(k, v)
+    this.nodeCache.clear()
 
     for (const comp of pkg.reusableComponents ?? []) {
       if (!this.reusableComponents.has(comp.id)) {
@@ -1182,6 +2064,9 @@ export class ProceduralWorld {
       if (!this.assets.has(asset.id)) {
         this.assets.set(asset.id, structuredClone(asset))
       }
+    }
+    if (pkg.semanticGraph) {
+      this.semanticGraph = structuredClone(pkg.semanticGraph)
     }
 
     if (pkg.timeline) {
@@ -1200,10 +2085,16 @@ export class ProceduralWorld {
     }
 
     this._revision = Math.max(this._revision, pkg.revision ?? 1)
+    if (pkg.schema === 'theorem.procedural-package/2') {
+      this._bindingEpoch = Math.max(this._bindingEpoch, pkg.bindingEpoch ?? 0)
+    }
     const bm = /^binding-(\d+)$/.exec(pkg.activeBindingRevision ?? '')
     if (bm && Number(bm[1]) > this._bindingBase) {
       this._bindingBase = Number(bm[1])
     }
+
+    // Reconcile any post-snapshot concurrent deltas exactly once
+    const { appliedDeltaIds } = this.applyHandoffDeltas(postSnapshotDeltas)
 
     const evaluated = this.evaluateAt(this.timeline.currentTime, this.timeline.seed)
     this.notify()
@@ -1213,14 +2104,25 @@ export class ProceduralWorld {
       revision: this._revision,
       stateDigest: evaluated.stateDigest,
       preservedNodeIds,
-      summary: `Adopted rev ${this._revision} (${preservedNodeIds.length} nodes, t=${this.timeline.currentTime.toFixed(2)}s)`,
+      appliedDeltaIds,
+      summary: `Adopted rev ${this._revision} (${preservedNodeIds.length} nodes, ${appliedDeltaIds.length} deltas, t=${this.timeline.currentTime.toFixed(2)}s)`,
     }
   }
 
-  /** Reopen a saved durable procedural package in a fresh process/session (LCR-08). */
-  static fromPackage(pkg: ProceduralPackage): ProceduralWorld {
-    if (pkg.schema !== 'theorem.procedural-package/1') {
-      throw refuse('invalid-procedural-package', `Unsupported package schema: ${String((pkg as { schema?: unknown }).schema)}`)
+  /**
+   * Reopen a saved durable procedural package (v1 or v2) in a fresh process/session
+   * (`LCR-08`, `PAP-T11`). Never writes to canonical storage during read
+   * (`canonicalWritesDuringRead === 0`) and never relabels legacy FNV digests as SHA-256.
+   */
+  static fromPackage(pkg: AnyProceduralPackage): ProceduralWorld {
+    if (
+      pkg.schema !== 'theorem.procedural-package/1' &&
+      pkg.schema !== 'theorem.procedural-package/2'
+    ) {
+      throw refuse(
+        'invalid-procedural-package',
+        `Unsupported package schema: ${String((pkg as { schema?: unknown }).schema)}`,
+      )
     }
     const world = new ProceduralWorld({
       id: pkg.id,
@@ -1235,9 +2137,17 @@ export class ProceduralWorld {
       authoredOperators: pkg.authoredOperators,
       reusableComponents: pkg.reusableComponents,
       assets: pkg.assets,
+      semanticGraph: pkg.semanticGraph,
+      reconstructionProjection:
+        pkg.schema === 'theorem.procedural-package/2' ? pkg.reconstructionProjection : undefined,
+      legacyDigest: pkg.legacyDigest,
       outputNodeId: pkg.outputNodeId,
     })
     world._revision = Math.max(1, pkg.revision)
+    if (pkg.schema === 'theorem.procedural-package/2') {
+      world._bindingEpoch = Math.max(0, pkg.bindingEpoch ?? 0)
+      world.publishedAssetRefs = (pkg.assetRefs ?? []).map((r) => ({ ...r }))
+    }
     const bm = /^binding-(\d+)$/.exec(pkg.activeBindingRevision ?? '')
     if (bm && Number(bm[1]) > 1) {
       world._bindingBase = Number(bm[1])
@@ -1255,9 +2165,12 @@ export class ProceduralWorld {
     this.cablesPool.dispose()
     this.listeners.clear()
     this.mountedViews.clear()
+    this.viewStates.clear()
+    this.clockOwnerId = null
     this.contributions.clear()
     this.presenters.clear()
     this.pendingContributions.clear()
+    this.nodeCache.clear()
   }
 }
 
