@@ -115,6 +115,7 @@ test('a body is read only after selecting its request and user content remains p
     '/api/chat/v1/runs/run-1/model-requests/request-1',
   ])
   expect(container.textContent).toContain('Event position27')
+  expect(container.textContent).toContain('Not recorded')
   expect(container.textContent).toContain('Excluded from this capture')
   expect(container.textContent).toContain('Opaque continuation omitted')
   expect(container.textContent).toContain(
@@ -131,6 +132,46 @@ test('a body is read only after selecting its request and user content remains p
     item.textContent.includes('"messages"'),
   )
   expect(JSON.parse(source?.textContent ?? '')).toEqual(body)
+})
+
+test('selected request explains the recorded transport and backend revision', async () => {
+  const captured = {
+    ...request,
+    toolRouting: {
+      transport: 'native_functions',
+      reason: 'native_tools_declared',
+      capabilityRow: {
+        provider: 'openrouter',
+        modelId: 'z-ai/glm-5.3',
+        requestShape: 'openai_chat_completions',
+        nativeTools: true,
+      },
+    },
+    backendBuildRevision: 'f01767feda3e7110eb8aec34f2389786e8374f84',
+  }
+  serve((path) =>
+    path.endsWith('/request-1')
+      ? {
+          schema: 'theorem.chat.model-request/v1',
+          runId: 'run-1',
+          request: captured,
+          body: {},
+        }
+      : { ...list, requests: [captured] },
+  )
+  const { container } = await harness()
+  const button = await waitFor(() =>
+    [...container.querySelectorAll('button')].find((item) =>
+      item.textContent.includes('Request 1'),
+    ),
+  )
+  await click(button)
+  await waitFor(() => container.textContent.includes('Original body hash'))
+  expect(container.textContent).toContain('Native function calling')
+  expect(container.textContent).toContain('The catalog declares native tools')
+  expect(container.textContent).toContain('openrouter / z-ai/glm-5.3')
+  expect(container.textContent).toContain('openai_chat_completions')
+  expect(container.textContent).toContain(captured.backendBuildRevision)
 })
 
 test('an older run says capture was not recorded without inventing requests', async () => {

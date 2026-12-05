@@ -106,3 +106,13 @@ to the listed editor, runtime, test, and dependency paths. It can also be run
 manually. It does not configure repository merge rules. If the check is made
 mandatory for every PR, move path selection inside the workflow so unrelated changes also report a
 result instead of leaving a path-filtered required check pending.
+
+## Reply Details and model request captures
+
+Reply Details and Observe share the model-request inspector. The authorized
+native chat API supplies optional `toolRouting` and `backendBuildRevision`
+metadata with each capture. The inspector shows the recorded transport,
+selection reason, resolved capability fields, and capture-time backend
+revision. It does not infer missing metadata from the current model picker
+or server build. Body reads remain lazy, and Copy and Download still export
+only the captured provider JSON.
