@@ -8,6 +8,24 @@ import { hasStatus } from './client'
 const count = z.number().int().nonnegative()
 const exclusion = z.object({ path: z.string(), reason: z.string() })
 
+const toolRouting = z.object({
+  transport: z.enum(['native_functions', 'compatibility_text', 'none']),
+  reason: z.enum([
+    'native_tools_declared',
+    'catalog_does_not_declare_native_tools',
+    'no_catalog_row',
+    'no_operations_offered',
+  ]),
+  capabilityRow: z
+    .object({
+      provider: z.string(),
+      modelId: z.string(),
+      requestShape: z.string(),
+      nativeTools: z.boolean(),
+    })
+    .nullable(),
+})
+
 export const modelRequestSummaryShape = z.object({
   requestId: z.string(),
   sequence: count,
@@ -22,6 +40,8 @@ export const modelRequestSummaryShape = z.object({
   exclusions: z.array(exclusion),
   messageCount: count,
   toolCount: count,
+  toolRouting: toolRouting.optional(),
+  backendBuildRevision: z.string().optional(),
 })
 
 const requestListShape = z.object({
