@@ -46,11 +46,13 @@ import type {
   ExclusionBox,
 } from './interaction-profile'
 import { ProceduralWebGLRenderer } from './webgl-renderer'
-import type { ProceduralWorld } from './world'
+import type { ProceduralRenderReceipt } from './webgl-renderer'
+import type { ExtensionEditPlan, ProceduralWorld } from './world'
 import type {
   GraphEvaluationResult,
   NodeEvaluationTrace,
   OperatorFamily,
+  ReusableComponentPackage,
   Vec3,
 } from './types'
 
@@ -134,6 +136,86 @@ interface TheoremBridge {
     register?: (spec: TheoremBridgeControlSpec) => () => void
   }
   select?: (selection: { label: string; ids?: Array<string>; state?: Record<string, unknown> } | null) => Promise<void>
+  requireExplicitReadiness?: (policy?: {
+    explicitOnly?: boolean
+    kind?: 'app' | 'procedural' | 'scene' | '3d'
+    requireSceneEvidence?: boolean
+  }) => Promise<void>
+  readyForInteraction?: (detail?: {
+    kind?: 'app' | 'procedural' | 'scene' | '3d'
+    hydrated?: boolean
+    stateRestored?: boolean
+    subjectRendered?: boolean
+    firstSubjectRendered?: boolean
+    shadersReady?: boolean
+    assetsReady?: boolean
+    drawnPrimitives?: number
+    interactionReady?: boolean
+    stateSchemaVersion?: string
+    constructionRevision?: number
+    packageDigest?: string
+  }) => Promise<void>
+  handoff?: {
+    registerExporter?: (
+      exporter: () => {
+        schema: string
+        required?: boolean
+        revision?: number
+        stateDigest?: string
+        payload: Record<string, unknown>
+      } | null,
+    ) => () => void
+    registerAdopter?: (
+      adopter: (snapshot: {
+        schema: string
+        required?: boolean
+        revision?: number
+        stateDigest?: string
+        payload: Record<string, unknown>
+      }) =>
+        | {
+            ok: true
+            adoptedSchema?: string
+            revision?: number
+            stateDigest?: string
+            summary?: string
+          }
+        | { ok: false; reason: string }
+        | Promise<
+            | {
+                ok: true
+                adoptedSchema?: string
+                revision?: number
+                stateDigest?: string
+                summary?: string
+              }
+            | { ok: false; reason: string }
+          >,
+    ) => () => void
+  }
+  construction?: {
+    register?: (
+      handler: (request: {
+        action:
+          | 'inspect'
+          | 'set_params'
+          | 'prepare'
+          | 'activate'
+          | 'extract_component'
+          | 'install_component'
+        nodeId?: string
+        params?: Record<string, unknown>
+        label?: string
+        plan?: Record<string, unknown>
+        preparedId?: string
+        opType?: string
+        name?: string
+        description?: string
+        version?: string
+        component?: Record<string, unknown>
+      }) => unknown,
+    ) => () => void
+  }
 }
 
 const FAMILY_ACCENT: Record<OperatorFamily, string> = {
@@ -426,6 +508,300 @@ export function ProceduralStageView({
   }, [world])
 
   // Initialize hardware WebGL2 renderer & observe container + visualViewport + dock height
+  const lastRenderReceiptRef = useRef<ProceduralRenderReceipt | null>(null)
+  const announcedReadyRef = useRef(false)
+  const assetsSettledRef = useRef(false)
+
+  const maybeAnnounceSceneReady = useCallback(
+    (receipt: ProceduralRenderReceipt | null, stateRestored = true) => {
+      if (announcedReadyRef.current) return
+      if (!receipt || !receipt.shadersReady || !receipt.subjectRendered) return
+      if (!assetsSettledRef.current) return
+      const bridge = getTheoremBridge()
+      if (!bridge?.readyForInteraction) return
+      announcedReadyRef.current = true
+      const latestEval = world.getLatestEvaluation()
+      void bridge
+        .readyForInteraction({
+          kind: 'procedural',
+          hydrated: true,
+          stateRestored,
+          subjectRendered: true,
+          firstSubjectRendered: true,
+          shadersReady: receipt.shadersReady,
+          assetsReady: true,
+          drawnPrimitives: receipt.drawnPrimitives,
+          interactionReady: true,
+          stateSchemaVersion: 'theorem.procedural-handoff/1',
+          constructionRevision: world.revision,
+          packageDigest: latestEval.stateDigest,
+        })
+        .catch(() => {})
+    },
+    [world],
+  )
+
+  // Declare explicit 3D/procedural readiness policy immediately on mount so the
+  // host's 180ms layout-resize fallback never promotes an unrendered WebGL2 scene.
+  useEffect(() => {
+    announcedReadyRef.current = false
+    const bridge = getTheoremBridge()
+    void bridge?.requireExplicitReadiness?.({
+      explicitOnly: true,
+      kind: 'procedural',
+      requireSceneEvidence: true,
+    })
+  }, [world])
+
+  // Register live simulation/procedural handoff exporter + adopter so standby
+  // replacements adopt the live graph, timeline, camera, and human edits.
+  useEffect(() => {
+    const handoff = getTheoremBridge()?.handoff
+    if (!handoff) return
+    const unregExport = handoff.registerExporter?.(() => {
+      const latestEval = world.getLatestEvaluation()
+      return {
+        schema: 'theorem.procedural-handoff/1',
+        required: true,
+        revision: world.revision,
+        stateDigest: latestEval.stateDigest,
+        payload: {
+          package: world.exportPackage(),
+        },
+      }
+    })
+    const unregAdopt = handoff.registerAdopter?.((snapshot) => {
+      const outcome = world.adoptHandoff(snapshot)
+      if (!outcome.ok) return outcome
+      const renderer = rendererRef.current
+      if (renderer) {
+        const latest = world.getLatestEvaluation()
+        const receipt = renderer.render(
+          latest.composite,
+          (id) => world.getAsset(id)?.dataUrl,
+        )
+        lastRenderReceiptRef.current = receipt
+        if (!receipt.shadersReady || !receipt.subjectRendered) {
+          return {
+            ok: false,
+            reason:
+              'Adopted procedural state failed to render a visible WebGL2 subject frame.',
+          }
+        }
+      }
+      return {
+        ok: true,
+        adoptedSchema: outcome.adoptedSchema,
+        revision: outcome.revision,
+        stateDigest: outcome.stateDigest,
+        summary: outcome.summary,
+      }
+    })
+    return () => {
+      unregExport?.()
+      unregAdopt?.()
+    }
+  }, [world])
+
+  // Register live construction bridge so an agent can inspect, edit params, and
+  // prepare/activate dual-fenced extensions on the running world via `app.control`.
+  useEffect(() => {
+    const reg = getTheoremBridge()?.construction?.register
+    if (!reg) return
+    return reg((request) => {
+      const rerenderNow = () => {
+        const renderer = rendererRef.current
+        if (!renderer) return lastRenderReceiptRef.current
+        const latest = world.getLatestEvaluation()
+        const receipt = renderer.render(
+          latest.composite,
+          (id) => world.getAsset(id)?.dataUrl,
+        )
+        lastRenderReceiptRef.current = receipt
+        return receipt
+      }
+      switch (request.action) {
+        case 'inspect': {
+          const latest = world.getLatestEvaluation()
+          return {
+            ok: true,
+            status: 'ok',
+            worldId: world.worldId,
+            instanceId: world.instanceId,
+            revision: world.revision,
+            activeBindingRevision: world.activeBindingRevision,
+            stateDigest: latest.stateDigest,
+            data: {
+              title: world.title,
+              timeline: world.getTimeline(),
+              nodes: world.listNodes().map((n) => ({
+                id: n.id,
+                opType: n.opType,
+                family: n.family,
+                label: n.label,
+                bypass: Boolean(n.bypass),
+                params: n.params,
+              })),
+              edges: world.listEdges(),
+              authoredOperators: world.listAuthoredOperators().map((op) => ({
+                id: op.id,
+                opType: op.opType,
+                family: op.family,
+                label: op.label,
+              })),
+              reusableComponents: world.listReusableComponents().map((c) => ({
+                id: c.id,
+                name: c.name,
+                version: c.version,
+              })),
+              contributions: world.listContributions().map((c) => ({
+                id: c.id,
+                label: c.label,
+                kind: c.kind,
+              })),
+              renderer: lastRenderReceiptRef.current,
+            },
+          }
+        }
+        case 'set_params': {
+          if (!request.nodeId || !request.params) {
+            return {
+              ok: false,
+              status: 'invalid',
+              reason: 'world.set_params requires nodeId and params.',
+            }
+          }
+          world.setNodeParams(request.nodeId, request.params, request.label)
+          const receipt = rerenderNow()
+          const latest = world.getLatestEvaluation()
+          return {
+            ok: true,
+            status: 'applied',
+            worldId: world.worldId,
+            instanceId: world.instanceId,
+            revision: world.revision,
+            activeBindingRevision: world.activeBindingRevision,
+            stateDigest: latest.stateDigest,
+            data: {
+              nodeId: request.nodeId,
+              params: world.getNode(request.nodeId)?.params ?? null,
+              renderer: receipt,
+            },
+          }
+        }
+        case 'prepare': {
+          if (!request.plan) {
+            return {
+              ok: false,
+              status: 'invalid',
+              reason: 'world.prepare requires a plan object.',
+            }
+          }
+          const handle = world.prepareExtension(
+            request.plan as unknown as ExtensionEditPlan,
+          )
+          return {
+            ok: true,
+            status: 'prepared',
+            worldId: world.worldId,
+            instanceId: world.instanceId,
+            preparedId: handle.preparedId,
+            revision: handle.expectedConstructionRevision,
+            activeBindingRevision: handle.expectedActiveBindingRevision,
+          }
+        }
+        case 'activate': {
+          if (!request.preparedId) {
+            return {
+              ok: false,
+              status: 'invalid',
+              reason: 'world.activate requires preparedId.',
+            }
+          }
+          const outcome = world.activateExtension(request.preparedId)
+          if (outcome.status !== 'applied') {
+            return {
+              ok: false,
+              status: outcome.status,
+              worldId: world.worldId,
+              instanceId: world.instanceId,
+              revision: outcome.constructionRevision,
+              activeBindingRevision: outcome.activeBindingRevision,
+              preservedConcurrentEdits: [...outcome.preservedConcurrentEdits],
+              reason: outcome.reason,
+            }
+          }
+          const receipt = rerenderNow()
+          const latest = world.getLatestEvaluation()
+          return {
+            ok: true,
+            status: 'applied',
+            worldId: world.worldId,
+            instanceId: world.instanceId,
+            revision: outcome.constructionRevision,
+            activeBindingRevision: outcome.activeBindingRevision,
+            preservedConcurrentEdits: [...outcome.preservedConcurrentEdits],
+            stateDigest: latest.stateDigest,
+            data: { renderer: receipt },
+          }
+        }
+        case 'extract_component': {
+          if (!request.opType || !request.name) {
+            return {
+              ok: false,
+              status: 'invalid',
+              reason: 'world.extract_component requires opType and name.',
+            }
+          }
+          const pkg = world.extractReusableComponent({
+            opType: request.opType,
+            nodeId: request.nodeId,
+            name: request.name,
+            description: request.description ?? '',
+            version: request.version,
+          })
+          return {
+            ok: true,
+            status: 'extracted',
+            worldId: world.worldId,
+            instanceId: world.instanceId,
+            revision: world.revision,
+            data: { component: pkg },
+          }
+        }
+        case 'install_component': {
+          if (!request.component) {
+            return {
+              ok: false,
+              status: 'invalid',
+              reason: 'world.install_component requires component.',
+            }
+          }
+          const def = world.installReusableComponent(
+            request.component as unknown as ReusableComponentPackage,
+          )
+          const receipt = rerenderNow()
+          const latest = world.getLatestEvaluation()
+          return {
+            ok: true,
+            status: 'installed',
+            worldId: world.worldId,
+            instanceId: world.instanceId,
+            revision: world.revision,
+            stateDigest: latest.stateDigest,
+            data: { opType: def.opType, renderer: receipt },
+          }
+        }
+        default:
+          return {
+            ok: false,
+            status: 'invalid',
+            reason: `Unsupported live construction action "${String((request as { action?: unknown }).action)}".`,
+          }
+      }
+    })
+  }, [world])
+
   useEffect(() => {
     const canvas = canvasRef.current
     const container = containerRef.current
@@ -433,6 +809,9 @@ export function ProceduralStageView({
 
     const renderer = new ProceduralWebGLRenderer(canvas)
     rendererRef.current = renderer
+
+    const assetsToLoad = world.listAssets().filter((a) => Boolean(a.dataUrl))
+    assetsSettledRef.current = assetsToLoad.length === 0
 
     const syncSize = () => {
       const rect = container.getBoundingClientRect()
@@ -451,7 +830,12 @@ export function ProceduralStageView({
           ? prev
           : { width: w, height: h, vvTop, vvHeight },
       )
-      renderer.render(world.getLatestEvaluation().composite, (id) => world.getAsset(id)?.dataUrl)
+      const receipt = renderer.render(
+        world.getLatestEvaluation().composite,
+        (id) => world.getAsset(id)?.dataUrl,
+      )
+      lastRenderReceiptRef.current = receipt
+      maybeAnnounceSceneReady(receipt, true)
     }
 
     syncSize()
@@ -461,11 +845,28 @@ export function ProceduralStageView({
     window.visualViewport?.addEventListener('resize', syncSize)
     window.visualViewport?.addEventListener('scroll', syncSize)
 
-    for (const asset of world.listAssets()) {
-      if (asset.dataUrl) {
-        void renderer.preloadAsset(asset.id, asset.dataUrl).then(() => {
-          renderer.render(world.getLatestEvaluation().composite, (id) => world.getAsset(id)?.dataUrl)
-        })
+    if (assetsToLoad.length > 0) {
+      let alive = true
+      void Promise.allSettled(
+        assetsToLoad.map((asset) => renderer.preloadAsset(asset.id, asset.dataUrl!)),
+      ).then(() => {
+        if (!alive) return
+        assetsSettledRef.current = true
+        const receipt = renderer.render(
+          world.getLatestEvaluation().composite,
+          (id) => world.getAsset(id)?.dataUrl,
+        )
+        lastRenderReceiptRef.current = receipt
+        maybeAnnounceSceneReady(receipt, true)
+      })
+      return () => {
+        alive = false
+        ro.disconnect()
+        window.removeEventListener('resize', syncSize)
+        window.visualViewport?.removeEventListener('resize', syncSize)
+        window.visualViewport?.removeEventListener('scroll', syncSize)
+        renderer.dispose()
+        rendererRef.current = null
       }
     }
 
@@ -477,7 +878,7 @@ export function ProceduralStageView({
       renderer.dispose()
       rendererRef.current = null
     }
-  }, [world])
+  }, [world, maybeAnnounceSceneReady])
 
   // Track measured dock height dynamically
   useEffect(() => {
@@ -497,8 +898,13 @@ export function ProceduralStageView({
   useEffect(() => {
     const renderer = rendererRef.current
     if (!renderer) return
-    renderer.render(evaluation.composite, (id) => world.getAsset(id)?.dataUrl)
-  }, [evaluation, world, viewport])
+    const receipt = renderer.render(
+      evaluation.composite,
+      (id) => world.getAsset(id)?.dataUrl,
+    )
+    lastRenderReceiptRef.current = receipt
+    maybeAnnounceSceneReady(receipt, true)
+  }, [evaluation, world, viewport, maybeAnnounceSceneReady])
 
   // Single shared playback loop (never advances per view; reducedMotion slows/pauses cleanly)
   useEffect(() => {

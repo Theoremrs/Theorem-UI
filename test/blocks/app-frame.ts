@@ -39,5 +39,6 @@ export async function connectAppFrame(
   const rpc = rpcOver(port!)
   serve<SandboxMethods, 'state.changed'>(rpc, 'state.changed', async () => null)
   serve<SandboxMethods, 'theme.changed'>(rpc, 'theme.changed', async () => null)
+  serve<SandboxMethods, 'frame.export_state'>(rpc, 'frame.export_state', async () => null)
   return { rpc, close: () => port!.close() }
 }

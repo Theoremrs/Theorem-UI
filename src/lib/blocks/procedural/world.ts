@@ -80,6 +80,31 @@ export interface PreparedExtensionHandle {
   readonly preparedAt: string
 }
 
+export interface ProceduralHandoffSnapshot {
+  readonly schema: 'theorem.procedural-handoff/1'
+  readonly package: ProceduralPackage
+  readonly runtime?: {
+    readonly selectedSubject?: boolean
+    readonly activePanel?: string | null
+    readonly cameraOffset?: [number, number, number]
+    readonly customState?: Record<string, unknown>
+  }
+}
+
+export type ProceduralHandoffAdoption =
+  | {
+      readonly ok: true
+      readonly adoptedSchema: 'theorem.procedural-handoff/1'
+      readonly revision: number
+      readonly stateDigest: string
+      readonly preservedNodeIds: ReadonlyArray<string>
+      readonly summary: string
+    }
+  | {
+      readonly ok: false
+      readonly reason: string
+    }
+
 export interface ActivationOutcome {
   readonly status: 'applied' | 'conflict'
   readonly reason?: string
@@ -992,6 +1017,203 @@ export class ProceduralWorld {
       assets: this.listAssets(),
       outputNodeId: this.outputNodeId,
       savedAt: new Date().toISOString(),
+    }
+  }
+
+  /**
+   * Adopt live simulation/procedural state exported from an active frame into
+   * this replacement world before atomic standby swap.
+   *
+   * Preserves:
+   * - live timeline (`currentTime`, `playing`, `seed`),
+   * - live user-edited node parameters & bypass flags merged onto matching nodes
+   *   (keeping any newly authored parameters or nodes added in the replacement),
+   * - dynamically installed runtime nodes, authored operators, reusable
+   *   components, and assets (validating acyclicity before committing).
+   *
+   * Refuses incompatible schemas or cyclic/broken graphs without mutating live state.
+   */
+  adoptHandoff(
+    snapshot: { schema?: unknown; payload?: unknown } | ProceduralHandoffSnapshot,
+  ): ProceduralHandoffAdoption {
+    const schema = (snapshot as { schema?: unknown } | null)?.schema
+    if (schema !== 'theorem.procedural-handoff/1') {
+      return {
+        ok: false,
+        reason: `Incompatible procedural handoff schema "${String(schema)}"; expected "theorem.procedural-handoff/1".`,
+      }
+    }
+    const rawPkg =
+      'package' in snapshot && snapshot.package
+        ? snapshot.package
+        : (snapshot as { payload?: { package?: unknown } }).payload?.package
+    if (!rawPkg || typeof rawPkg !== 'object') {
+      return {
+        ok: false,
+        reason: 'Procedural handoff payload is missing its ProceduralPackage.',
+      }
+    }
+    const pkg = rawPkg as ProceduralPackage
+    if (pkg.schema !== 'theorem.procedural-package/1') {
+      return {
+        ok: false,
+        reason: `Incompatible procedural package schema "${String((pkg as { schema?: unknown }).schema)}".`,
+      }
+    }
+    if (!Array.isArray(pkg.nodes) || !Array.isArray(pkg.edges)) {
+      return {
+        ok: false,
+        reason: 'Procedural handoff package has malformed nodes or edges.',
+      }
+    }
+
+    // Validate authored operators & graph acyclicity on a candidate copy BEFORE mutating.
+    const nextAuthored = new Map(this.authoredOps)
+    const nextOperators = new Map(this.operators)
+    for (const op of pkg.authoredOperators ?? []) {
+      if (!nextAuthored.has(op.opType)) {
+        try {
+          const compiled = compileAuthoredOperator(op)
+          nextAuthored.set(op.opType, structuredClone(op))
+          nextOperators.set(op.opType, compiled)
+        } catch (err) {
+          return {
+            ok: false,
+            reason: `Failed to compile handed-off authored operator "${op.opType}": ${
+              err instanceof Error ? err.message : String(err)
+            }`,
+          }
+        }
+      }
+    }
+
+    const nextNodes = new Map<string, ProceduralNodeSpec>()
+    for (const [id, node] of this.nodes) {
+      nextNodes.set(id, structuredClone(node))
+    }
+    const preservedNodeIds: Array<string> = []
+    for (const incoming of pkg.nodes) {
+      const existing = nextNodes.get(incoming.id)
+      if (existing) {
+        // Merge live runtime params onto replacement defaults so live human edits
+        // (camera offsets, geometry params, shader/signal tuning) survive while
+        // new params introduced by the replacement revision remain available.
+        nextNodes.set(incoming.id, {
+          ...existing,
+          bypass: incoming.bypass ?? existing.bypass,
+          params: {
+            ...existing.params,
+            ...structuredClone(incoming.params),
+          },
+        })
+        preservedNodeIds.push(incoming.id)
+      } else {
+        // Preserve dynamically added runtime nodes (e.g. live agent extensions).
+        nextNodes.set(incoming.id, structuredClone(incoming))
+        preservedNodeIds.push(incoming.id)
+      }
+    }
+
+    const nextEdges = new Map<string, ProceduralEdgeSpec>()
+    for (const [id, edge] of this.edges) {
+      nextEdges.set(id, { ...edge })
+    }
+    for (const incomingEdge of pkg.edges) {
+      if (!nextNodes.has(incomingEdge.fromNode) || !nextNodes.has(incomingEdge.toNode)) {
+        continue
+      }
+      if (!nextEdges.has(incomingEdge.id)) {
+        // Adopt edges for runtime-added nodes without breaking existing target bindings.
+        const targetAlreadyBound = [...nextEdges.values()].some(
+          (e) => e.toNode === incomingEdge.toNode && e.toPort === incomingEdge.toPort,
+        )
+        if (!targetAlreadyBound) {
+          nextEdges.set(incomingEdge.id, { ...incomingEdge })
+        }
+      }
+    }
+
+    // Check acyclicity on candidate graph before mutating `this`.
+    const inDeg = new Map<string, number>()
+    const adj = new Map<string, Array<string>>()
+    for (const id of nextNodes.keys()) {
+      inDeg.set(id, 0)
+      adj.set(id, [])
+    }
+    for (const e of nextEdges.values()) {
+      if (!nextNodes.has(e.fromNode) || !nextNodes.has(e.toNode)) continue
+      adj.get(e.fromNode)!.push(e.toNode)
+      inDeg.set(e.toNode, (inDeg.get(e.toNode) ?? 0) + 1)
+    }
+    const queue = [...inDeg.entries()].filter(([, d]) => d === 0).map(([id]) => id)
+    let visited = 0
+    while (queue.length > 0) {
+      const id = queue.shift()!
+      visited += 1
+      for (const next of adj.get(id) ?? []) {
+        const d = (inDeg.get(next) ?? 1) - 1
+        inDeg.set(next, d)
+        if (d === 0) queue.push(next)
+      }
+    }
+    if (visited !== nextNodes.size) {
+      return {
+        ok: false,
+        reason: 'Refused procedural handoff: merged operator graph contains a cycle.',
+      }
+    }
+
+    // Commit validated handoff state atomically.
+    this.authoredOps.clear()
+    for (const [k, v] of nextAuthored) this.authoredOps.set(k, v)
+    this.operators.clear()
+    for (const [k, v] of nextOperators) this.operators.set(k, v)
+    this.nodes.clear()
+    for (const [k, v] of nextNodes) this.nodes.set(k, v)
+    this.edges.clear()
+    for (const [k, v] of nextEdges) this.edges.set(k, v)
+
+    for (const comp of pkg.reusableComponents ?? []) {
+      if (!this.reusableComponents.has(comp.id)) {
+        this.reusableComponents.set(comp.id, structuredClone(comp))
+      }
+    }
+    for (const asset of pkg.assets ?? []) {
+      if (!this.assets.has(asset.id)) {
+        this.assets.set(asset.id, structuredClone(asset))
+      }
+    }
+
+    if (pkg.timeline) {
+      const duration = this.timeline.duration > 0 ? this.timeline.duration : pkg.timeline.duration
+      const rawTime = Number.isFinite(pkg.timeline.currentTime)
+        ? pkg.timeline.currentTime
+        : this.timeline.currentTime
+      this.timeline = {
+        ...this.timeline,
+        currentTime: this.timeline.continuous
+          ? Math.max(0, rawTime)
+          : Math.max(0, Math.min(duration, rawTime)),
+        playing: Boolean(pkg.timeline.playing),
+        seed: Number.isFinite(pkg.timeline.seed) ? pkg.timeline.seed : this.timeline.seed,
+      }
+    }
+
+    this._revision = Math.max(this._revision, pkg.revision ?? 1)
+    const bm = /^binding-(\d+)$/.exec(pkg.activeBindingRevision ?? '')
+    if (bm && Number(bm[1]) > this._bindingBase) {
+      this._bindingBase = Number(bm[1])
+    }
+
+    const evaluated = this.evaluateAt(this.timeline.currentTime, this.timeline.seed)
+    this.notify()
+    return {
+      ok: true,
+      adoptedSchema: 'theorem.procedural-handoff/1',
+      revision: this._revision,
+      stateDigest: evaluated.stateDigest,
+      preservedNodeIds,
+      summary: `Adopted rev ${this._revision} (${preservedNodeIds.length} nodes, t=${this.timeline.currentTime.toFixed(2)}s)`,
     }
   }
 

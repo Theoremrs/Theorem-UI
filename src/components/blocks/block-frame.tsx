@@ -27,10 +27,14 @@ import {
   presentationRoom,
 } from '@/lib/blocks/presentation'
 import { useBlocksQueryClient } from '@/lib/blocks/query-client'
+import { call } from '@/lib/blocks/sandbox/protocol'
 import type {
   FrameError,
+  FrameInteractionState,
+  FrameReadinessPolicy,
   FrameReadySignal,
   PresentationMode,
+  SandboxMethods,
 } from '@/lib/blocks/sandbox/protocol'
 import type { BlockSession } from '@/lib/blocks/session'
 import { saveSnapshot } from '@/lib/blocks/snapshots'
@@ -38,12 +42,157 @@ import { cn } from '@/lib/utils'
 import { BlockMessage } from './block-status'
 import { StandbySwapController } from './standby-swap-controller'
 import type {
+  ReadinessSource,
   StandbyFailure,
   SwapStatusSnapshot,
   VisibleActivationReceipt,
 } from './standby-swap-controller'
 
-export type { StandbyFailure, SwapStatusSnapshot, VisibleActivationReceipt }
+export type {
+  ReadinessSource,
+  StandbyFailure,
+  SwapStatusSnapshot,
+  VisibleActivationReceipt,
+}
+
+/**
+ * Statically detect whether an App document requires explicit scene/renderer
+ * readiness (disabling the 180ms layout-resize fallback before scripts run).
+ */
+export function detectExplicitReadinessPolicy(
+  html?: string,
+): FrameReadinessPolicy | undefined {
+  if (!html) return undefined
+  const metaMatch =
+    /<meta\s+[^>]*name=["']theorem:readiness["'][^>]*content=["']([^"']+)["'][^>]*>/i.exec(
+      html,
+    ) ??
+    /<meta\s+[^>]*content=["']([^"']+)["'][^>]*name=["']theorem:readiness["'][^>]*>/i.exec(
+      html,
+    )
+  const declared = metaMatch?.[1]?.trim().toLowerCase()
+  if (declared === 'scene' || declared === 'procedural' || declared === '3d') {
+    return {
+      explicitOnly: true,
+      kind: declared,
+      requireSceneEvidence: true,
+    }
+  }
+  if (declared === 'explicit') {
+    return {
+      explicitOnly: true,
+      kind: 'app',
+      requireSceneEvidence: false,
+    }
+  }
+  if (
+    /from\s+['"]@theorem\/procedural['"]/.test(html) ||
+    /\bProceduralStageView\b/.test(html)
+  ) {
+    return {
+      explicitOnly: true,
+      kind: 'procedural',
+      requireSceneEvidence: true,
+    }
+  }
+  if (/from\s+['"]@theorem\/(three|luma|cables)['"]/.test(html)) {
+    return {
+      explicitOnly: true,
+      kind: '3d',
+      requireSceneEvidence: true,
+    }
+  }
+  return undefined
+}
+
+function withTimeout<T>(
+  promise: Promise<T>,
+  ms: number,
+  fallback: () => T,
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => resolve(fallback()), ms)
+    promise.then(
+      (value) => {
+        clearTimeout(timer)
+        resolve(value)
+      },
+      (error: unknown) => {
+        clearTimeout(timer)
+        reject(error)
+      },
+    )
+  })
+}
+
+/**
+ * Production standby state handoff verifier: exports live simulation/procedural
+ * state from the active owner (if connected and registered a handoff exporter)
+ * and asks the standby candidate to adopt it before atomic swap.
+ *
+ * Bounded timeouts prevent a stalled or unconnected active frame from ever
+ * deadlocking recovery into a healthy replacement revision.
+ */
+export async function handoffStandbyState(
+  standbyConnection: FrameConnection,
+  activeConnection?: FrameConnection,
+): Promise<{ ok: true } | { ok: false; reason: string }> {
+  if (!activeConnection) return { ok: true }
+  let activeRpc
+  try {
+    // If active already completed handshake, resolves in one microtask; if active
+    // never connected (e.g. broken/unresponsive initial frame), do not deadlock recovery.
+    activeRpc = await withTimeout(activeConnection.connected, 250, () => null)
+  } catch {
+    return { ok: true }
+  }
+  if (!activeRpc) return { ok: true }
+  let snapshot
+  try {
+    snapshot = await withTimeout(
+      call<SandboxMethods, 'frame.export_state'>(
+        activeRpc,
+        'frame.export_state',
+        {},
+      ),
+      2000,
+      () => null,
+    )
+  } catch {
+    // Active frame uses an older bridge or disconnected before export.
+    return { ok: true }
+  }
+  if (!snapshot) return { ok: true }
+  let standbyRpc
+  try {
+    standbyRpc = await standbyConnection.connected
+  } catch (error) {
+    return {
+      ok: false,
+      reason: `Standby candidate disconnected before state handoff: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    }
+  }
+  try {
+    const outcome = await call<SandboxMethods, 'frame.adopt_state'>(
+      standbyRpc,
+      'frame.adopt_state',
+      { snapshot },
+    )
+    if (!outcome.ok) {
+      return { ok: false, reason: outcome.reason }
+    }
+    return { ok: true }
+  } catch (error) {
+    return {
+      ok: false,
+      reason: `Standby state adoption RPC failed: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    }
+  }
+}
 
 interface MountedSlot {
   wrapper: HTMLDivElement
@@ -104,6 +253,7 @@ export function BlockFrame({
   documentId,
   artifactId,
   cancelled = false,
+  readinessPolicy,
   verifyStandbyReady,
   onActivated,
   onStandbyFailed,
@@ -131,10 +281,13 @@ export function BlockFrame({
   artifactId?: string
   /** When true, aborts standby staging and fences late completions/writes. */
   cancelled?: boolean
-  /** Optional readiness/migration check run before promoting a standby candidate. */
+  /** Static readiness policy (e.g. disabling layout fallback for 3D/procedural scenes). */
+  readinessPolicy?: FrameReadinessPolicy
+  /** Optional readiness/migration check run after built-in state handoff before promoting standby. */
   verifyStandbyReady?: (
     connection: FrameConnection,
     signal?: FrameReadySignal,
+    activeConnection?: FrameConnection,
   ) => Promise<{ ok: true } | { ok: false; reason: string }>
   onActivated?: (receipt: VisibleActivationReceipt) => void
   onStandbyFailed?: (failure: StandbyFailure) => void
@@ -337,22 +490,24 @@ export function BlockFrame({
     let mountedSlot: MountedSlot | undefined
     let disposed = false
     let explicitReadyObserved = false
+    let explicitPolicyOnly = Boolean(readinessPolicy?.explicitOnly)
     let layoutSeen = false
     let settleTimer: ReturnType<typeof setTimeout> | undefined
     const STANDBY_SETTLE_MS = 180
 
     const scheduleFallbackLayoutReady = () => {
-      if (disposed || explicitReadyObserved || !layoutSeen) return
+      if (disposed || explicitReadyObserved || explicitPolicyOnly || !layoutSeen)
+        return
       if (initialActive) {
         controller.markLayoutReady(slotId)
         return
       }
       if (settleTimer !== undefined) return
-      // Give standby apps a brief startup window to either signal explicit
-      // `readyForInteraction(...)` or surface early startup throws before swap.
+      // Compatibility startup window for ordinary HTML/React apps that do not
+      // declare explicit scene readiness. 3D/procedural scenes disable this path.
       settleTimer = setTimeout(() => {
         settleTimer = undefined
-        if (disposed || explicitReadyObserved) return
+        if (disposed || explicitReadyObserved || explicitPolicyOnly) return
         controller.markLayoutReady(slotId)
       }, STANDBY_SETTLE_MS)
     }
@@ -382,12 +537,25 @@ export function BlockFrame({
         revision: candidateRevision,
         handle: placeholderHandle,
         dispose: disposeSlot,
-        verifyReady: verifyReadyRef.current
-          ? (signal) =>
-              connectionRef
-                ? verifyReadyRef.current!(connectionRef, signal)
-                : Promise.resolve({ ok: false, reason: 'Frame connection unavailable' })
-          : undefined,
+        readinessPolicy,
+        verifyReady: async (signal, active) => {
+          if (!connectionRef) {
+            return { ok: false, reason: 'Frame connection unavailable' }
+          }
+          const handedOff = await handoffStandbyState(
+            connectionRef,
+            active?.handle.connection,
+          )
+          if (!handedOff.ok) return handedOff
+          if (verifyReadyRef.current) {
+            return verifyReadyRef.current(
+              connectionRef,
+              signal,
+              active?.handle.connection,
+            )
+          }
+          return { ok: true }
+        },
       },
       { initialActive },
     )
@@ -409,6 +577,19 @@ export function BlockFrame({
             layoutSeen = true
             scheduleFallbackLayoutReady()
           }
+        },
+        onReadinessPolicy: (policy: FrameReadinessPolicy) => {
+          if (policy.explicitOnly) {
+            explicitPolicyOnly = true
+            if (settleTimer !== undefined) {
+              clearTimeout(settleTimer)
+              settleTimer = undefined
+            }
+          }
+          controller.setReadinessPolicy(slotId, policy)
+        },
+        onInteractionState: (state: FrameInteractionState) => {
+          controller.setIframeInteraction(slotId, state)
         },
         onReady: (signal) => {
           explicitReadyObserved = true
@@ -500,7 +681,7 @@ export function BlockFrame({
         })
       },
     )
-  }, [src, host, title, snapshotKey, candidateRevision, doubleBuffer, limited, generation, cancelled])
+  }, [src, host, title, snapshotKey, candidateRevision, doubleBuffer, limited, generation, cancelled, readinessPolicy])
 
   // Single-frame mount path for non-double-buffered blocks (code cells, plain HTML).
   useLayoutEffect(() => {
@@ -531,10 +712,30 @@ export function BlockFrame({
       observer.disconnect()
       observer.observe(room() ?? parent)
     }
+    let singleExplicitOnly = Boolean(readinessPolicy?.explicitOnly)
     const emitSingleActivation = (signal?: FrameReadySignal) => {
       if (activated || !onActivatedRef.current) return
+      if (singleExplicitOnly && !signal) return
+      if (readinessPolicy?.requireSceneEvidence && signal) {
+        if (
+          signal.stateRestored !== true ||
+          signal.subjectRendered !== true ||
+          signal.firstSubjectRendered !== true ||
+          signal.shadersReady === false
+        ) {
+          return
+        }
+      }
       activated = true
       const visible = !hiddenRef.current && frameVisible(parent)
+      const readinessSource: ReadinessSource = signal
+        ? signal.firstSubjectRendered === true ||
+          signal.kind === 'procedural' ||
+          signal.kind === 'scene' ||
+          signal.kind === '3d'
+          ? 'explicit-scene'
+          : 'explicit-app'
+        : 'layout-fallback'
       onActivatedRef.current({
         ...(artifactIdRef.current !== undefined && {
           artifactId: artifactIdRef.current,
@@ -549,8 +750,13 @@ export function BlockFrame({
         ownerEpoch: 1,
         built: true,
         hydrated: signal?.hydrated ?? true,
+        stateRestored: signal?.stateRestored ?? Boolean(signal),
         subjectRendered: signal?.subjectRendered ?? true,
+        ...(signal?.firstSubjectRendered !== undefined && {
+          firstSubjectRendered: signal.firstSubjectRendered,
+        }),
         interactionReady: signal?.interactionReady ?? true,
+        readinessSource,
         visibleActive: visible,
         collapsedOrHidden: !visible,
         activatedAtMs: Date.now(),
@@ -563,6 +769,10 @@ export function BlockFrame({
         onResize: (height, fills) => {
           content = { height, fills: Boolean(fills) }
           size()
+        },
+        onReadinessPolicy: (policy: FrameReadinessPolicy) => {
+          if (policy.explicitOnly) singleExplicitOnly = true
+          host.onReadinessPolicy?.(policy)
         },
         onReady: (signal) => {
           host.onReady?.(signal)
@@ -614,7 +824,7 @@ export function BlockFrame({
       connection.dispose()
       frame.remove()
     }
-  }, [src, host, title, snapshotKey, generation, limited, doubleBuffer, candidateRevision])
+  }, [src, host, title, snapshotKey, generation, limited, doubleBuffer, candidateRevision, readinessPolicy])
 
   return (
     <div

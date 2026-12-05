@@ -24,7 +24,13 @@ import {
 } from './check/theorem-app.generated'
 import { runningApp, runningApps } from './running-apps'
 import { call } from './sandbox/protocol'
-import type { ControlState, Rpc, SandboxMethods } from './sandbox/protocol'
+import type {
+  ControlState,
+  LiveConstructionAction,
+  LiveConstructionResult,
+  Rpc,
+  SandboxMethods,
+} from './sandbox/protocol'
 
 /** The operation that checks an App, as the turn's tool `app__check`. */
 export const APP_CHECK = 'app.check'
@@ -107,14 +113,27 @@ export const APP_OPERATIONS = [
   {
     name: APP_CONTROL,
     description:
-      "Reads and changes the controls a running App on the person's screen names for you (with `theorem.controls.register`, or @theorem/ui's `control` prop). `list` returns each control: its name, label, kind (number, boolean, choice, text or action), value, and range or options. `set` gives one a value and `invoke` presses one, through the same function the visible control calls; the person sees the change. The result is the control as read back once the App has drawn it, which can differ from what was asked (a number is held to its range and step). Pass `documentId` for a saved App; without it, the one running App is used.",
+      "Reads and changes a running App on screen. Control actions: `list`, `set`, `invoke` (`theorem.controls.register` / @theorem/ui `control`). Live construction actions for running `@theorem/procedural` worlds: `world.inspect`, `world.set_params`, `world.prepare` (dual-fence extension plan), `world.activate` (`preparedId`; preserves unrelated human edits, returns `conflict` on overlap), `world.extract_component`, `world.install_component`. Pass `documentId` when multiple Apps are open.",
     effect: 'presentation',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
       required: ['action'],
       properties: {
-        action: { type: 'string', enum: ['list', 'set', 'invoke'] },
+        action: {
+          type: 'string',
+          enum: [
+            'list',
+            'set',
+            'invoke',
+            'world.inspect',
+            'world.set_params',
+            'world.prepare',
+            'world.activate',
+            'world.extract_component',
+            'world.install_component',
+          ],
+        },
         documentId: {
           type: 'string',
           minLength: 1,
@@ -125,9 +144,18 @@ export const APP_OPERATIONS = [
           type: 'string',
           minLength: 1,
           maxLength: 200,
-          description: 'With set or invoke: the control, by the name `list` gives.',
+          description: 'With set/invoke: control name; with world.extract_component: component name.',
         },
-        value: { description: 'With set: the new value, of the control\'s kind.' },
+        value: { description: "With set: the new value, of the control's kind." },
+        nodeId: { type: 'string', minLength: 1, maxLength: 200 },
+        params: { type: 'object' },
+        label: { type: 'string', maxLength: 200 },
+        plan: { type: 'object' },
+        preparedId: { type: 'string', minLength: 1, maxLength: 200 },
+        opType: { type: 'string', minLength: 1, maxLength: 200 },
+        description: { type: 'string', maxLength: 500 },
+        version: { type: 'string', maxLength: 64 },
+        component: { type: 'object' },
       },
     },
   },
@@ -369,14 +397,24 @@ async function checkArtifact(
 const failure = (error: unknown) =>
   error instanceof Error ? error.message : String(error)
 
-/** What `app.control` returns: the App reached, and its controls or the one acted on. */
+/** What `app.control` returns: the App reached, and its controls, the one acted on, or a live world outcome. */
 export interface AppControlResult {
   documentId: string
   controls?: Array<ControlState>
   control?: ControlState
+  world?: LiveConstructionResult
 }
 
-/** Lists, sets or presses a running App's named controls, in its frame. */
+const WORLD_ACTIONS = new Set<string>([
+  'world.inspect',
+  'world.set_params',
+  'world.prepare',
+  'world.activate',
+  'world.extract_component',
+  'world.install_component',
+])
+
+/** Lists, sets or presses a running App's named controls, or operates on its live procedural construction world. */
 async function controlApp(args: Record<string, unknown>, host: AppOperationHost): Promise<AppAnswer> {
   const { action, name, value } = args
   const apps = host.running.list()
@@ -399,13 +437,46 @@ async function controlApp(args: Record<string, unknown>, host: AppOperationHost)
       reason: `App ${documentId} is not running on the page${apps.length ? `; ${named} is` : ''}.`,
     }
   try {
+    if (typeof action === 'string' && WORLD_ACTIONS.has(action)) {
+      const worldAction = action.slice('world.'.length) as LiveConstructionAction
+      const world = await call<SandboxMethods, 'world.operate'>(rpc, 'world.operate', {
+        action: worldAction,
+        ...(typeof args.nodeId === 'string' && { nodeId: args.nodeId }),
+        ...(args.params && typeof args.params === 'object'
+          ? { params: args.params as Record<string, unknown> }
+          : {}),
+        ...(typeof args.label === 'string' && { label: args.label }),
+        ...(args.plan && typeof args.plan === 'object'
+          ? { plan: args.plan as Record<string, unknown> }
+          : {}),
+        ...(typeof args.preparedId === 'string' && { preparedId: args.preparedId }),
+        ...(typeof args.opType === 'string' && { opType: args.opType }),
+        ...(typeof args.name === 'string' && { name: args.name }),
+        ...(typeof args.description === 'string' && { description: args.description }),
+        ...(typeof args.version === 'string' && { version: args.version }),
+        ...(args.component && typeof args.component === 'object'
+          ? { component: args.component as Record<string, unknown> }
+          : {}),
+      })
+      if (world.status === 'unavailable') {
+        return {
+          outcome: 'rejected',
+          reason: world.reason ?? 'No live construction world is mounted in this App.',
+        }
+      }
+      return { outcome: 'applied', result: { documentId, world } }
+    }
     if (action === 'list')
       return {
         outcome: 'applied',
         result: { documentId, controls: await call<SandboxMethods, 'controls.list'>(rpc, 'controls.list', {}) },
       }
     if ((action !== 'set' && action !== 'invoke') || typeof name !== 'string' || !name)
-      return { outcome: 'rejected', reason: 'Pass action list, or set or invoke with the control\'s name.' }
+      return {
+        outcome: 'rejected',
+        reason:
+          "Pass action list, set/invoke with the control's name, or a world.* live construction action.",
+      }
     const control = await call<SandboxMethods, 'controls.act'>(rpc, 'controls.act', {
       name,
       action,

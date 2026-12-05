@@ -44,6 +44,18 @@ import type {
   StandbyFailure,
   VisibleActivationReceipt,
 } from './standby-swap-controller'
+import {
+  detectExplicitReadinessPolicy,
+  handoffStandbyState,
+} from './block-frame'
+import { APP_CONTROL, answerAppRequest } from '@/lib/blocks/app-operations'
+import { ProceduralWorld } from '@/lib/blocks/procedural/world'
+import { rpcOver, serve } from '@/lib/blocks/sandbox/protocol'
+import type {
+  FrameHandoffSnapshot,
+  SandboxMethods,
+} from '@/lib/blocks/sandbox/protocol'
+import type { FrameConnection } from '@/lib/blocks/executor'
 
 function mockHost() {
   const stateMap = new Map<string, Record<string, unknown>>()
@@ -816,5 +828,516 @@ describe('Workspace collapse persistence across revisions (Failure Mode #10)', (
     expect(useArtifactRuntimes.getState().expanded).toBeUndefined()
 
     useArtifactRuntimes.getState().reset()
+  })
+})
+
+describe('Explicit 3D/procedural scene readiness policy (Gap 1)', () => {
+  test('detects explicit scene readiness statically from procedural/3D imports and meta tags', () => {
+    expect(
+      detectExplicitReadinessPolicy(
+        '<script type="text/theorem-source">import { ProceduralStageView } from "@theorem/procedural"</script>',
+      ),
+    ).toEqual({
+      explicitOnly: true,
+      kind: 'procedural',
+      requireSceneEvidence: true,
+    })
+    expect(
+      detectExplicitReadinessPolicy(
+        '<script type="text/theorem-source">import * as THREE from "@theorem/three"</script>',
+      ),
+    ).toEqual({
+      explicitOnly: true,
+      kind: '3d',
+      requireSceneEvidence: true,
+    })
+    expect(
+      detectExplicitReadinessPolicy(
+        '<meta name="theorem:readiness" content="scene" />',
+      ),
+    ).toEqual({
+      explicitOnly: true,
+      kind: 'scene',
+      requireSceneEvidence: true,
+    })
+    expect(
+      detectExplicitReadinessPolicy(
+        '<meta name="theorem:readiness" content="explicit" />',
+      ),
+    ).toEqual({
+      explicitOnly: true,
+      kind: 'app',
+      requireSceneEvidence: false,
+    })
+    expect(
+      detectExplicitReadinessPolicy('<!doctype html><div>Plain app</div>'),
+    ).toBeUndefined()
+  })
+
+  test('layout fallback and incomplete ready signals never promote a scene requiring explicit evidence', () => {
+    const receipts: Array<VisibleActivationReceipt> = []
+    const controller = new StandbySwapController<{ label: string }>({
+      isVisible: () => true,
+      isHidden: () => false,
+      onPromote: (_next, _prev, receipt) => receipts.push(receipt),
+    })
+
+    // Initial active frame (ordinary app)
+    const rev1 = controller.beginCandidate(
+      { src: 'blob:rev1', revision: 1, handle: { label: 'rev1' }, dispose: () => {} },
+      { initialActive: true },
+    )!
+    controller.markConnected(rev1.slotId)
+    controller.markLayoutReady(rev1.slotId)
+    expect(receipts).toHaveLength(1)
+    expect(receipts[0]!.readinessSource).toBe('layout-fallback')
+
+    // Standby 3D scene requiring explicit scene evidence
+    const rev2 = controller.beginCandidate({
+      src: 'blob:rev2',
+      revision: 2,
+      handle: { label: 'rev2' },
+      dispose: () => {},
+      readinessPolicy: {
+        explicitOnly: true,
+        kind: 'procedural',
+        requireSceneEvidence: true,
+      },
+    })!
+    controller.markConnected(rev2.slotId)
+    // Layout resize MUST NOT promote
+    controller.markLayoutReady(rev2.slotId)
+    expect(controller.active?.src).toBe('blob:rev1')
+    expect(controller.standby?.src).toBe('blob:rev2')
+
+    // Bare ready signal missing stateRestored & firstSubjectRendered MUST NOT promote
+    controller.markReadySignal(rev2.slotId, {
+      hydrated: true,
+      subjectRendered: true,
+      interactionReady: true,
+    })
+    expect(controller.active?.src).toBe('blob:rev1')
+
+    // Complete scene evidence DOES promote and records readinessSource: 'explicit-scene'
+    controller.markReadySignal(rev2.slotId, {
+      kind: 'procedural',
+      hydrated: true,
+      stateRestored: true,
+      subjectRendered: true,
+      firstSubjectRendered: true,
+      shadersReady: true,
+      drawnPrimitives: 420,
+      interactionReady: true,
+    })
+    expect(controller.active?.src).toBe('blob:rev2')
+    expect(receipts).toHaveLength(2)
+    expect(receipts[1]!.readinessSource).toBe('explicit-scene')
+    expect(receipts[1]!.stateRestored).toBe(true)
+    expect(receipts[1]!.firstSubjectRendered).toBe(true)
+  })
+})
+
+describe('In-iframe pointer drag and IME composition deferral (Gap 2)', () => {
+  test('defers verification and swap during active in-iframe pointer drag and IME composition, ignoring standby events', async () => {
+    let handoffCalls = 0
+    const statuses: Array<{ deferringForInteraction: boolean }> = []
+    const controller = new StandbySwapController<{ label: string }>({
+      isVisible: () => true,
+      isHidden: () => false,
+      onPromote: () => {},
+      onStatusChange: (status) => statuses.push({ deferringForInteraction: status.deferringForInteraction }),
+    })
+
+    const rev1 = controller.beginCandidate(
+      { src: 'blob:rev1', revision: 1, handle: { label: 'rev1' }, dispose: () => {} },
+      { initialActive: true },
+    )!
+    controller.markConnected(rev1.slotId)
+    controller.markLayoutReady(rev1.slotId)
+
+    // User begins dragging inside the active iframe
+    controller.setIframeInteraction(rev1.slotId, { kind: 'pointer', active: true })
+
+    const rev2 = controller.beginCandidate({
+      src: 'blob:rev2',
+      revision: 2,
+      handle: { label: 'rev2' },
+      dispose: () => {},
+      verifyReady: async () => {
+        handoffCalls += 1
+        return { ok: true }
+      },
+    })!
+    controller.markConnected(rev2.slotId)
+    controller.markReadySignal(rev2.slotId, { hydrated: true, subjectRendered: true, interactionReady: true })
+
+    // Swap AND live handoff verification must remain deferred until pointer release!
+    expect(controller.active?.src).toBe('blob:rev1')
+    expect(controller.standby?.src).toBe('blob:rev2')
+    expect(handoffCalls).toBe(0)
+    expect(statuses.at(-1)?.deferringForInteraction).toBe(true)
+
+    // Standby slot trying to clear interaction is ignored (non-authoritative)
+    controller.setIframeInteraction(rev2.slotId, { kind: 'pointer', active: false })
+    expect(controller.active?.src).toBe('blob:rev1')
+
+    // User starts IME composition before releasing pointer -> still deferred when pointer ends
+    controller.setIframeInteraction(rev1.slotId, { kind: 'composition', active: true })
+    controller.setIframeInteraction(rev1.slotId, { kind: 'pointer', active: false })
+    expect(controller.active?.src).toBe('blob:rev1')
+    expect(handoffCalls).toBe(0)
+
+    // IME composition ends -> handoff verification runs once with final state and swaps cleanly!
+    controller.setIframeInteraction(rev1.slotId, { kind: 'composition', active: false })
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(handoffCalls).toBe(1)
+    expect(controller.active?.src).toBe('blob:rev2')
+  })
+})
+
+function buildSampleProceduralWorld(extraBox = false): ProceduralWorld {
+  const nodes = [
+    { id: 'clock', opType: 'time.clock', family: 'TIMING' as const, label: 'Clock', params: {}, position: { x: 0, y: 0 } },
+    {
+      id: 'box',
+      opType: 'geom.box',
+      family: 'GEOMETRY' as const,
+      label: 'Pavilion',
+      params: { width: 4, height: 2.5, depth: 3, center: [0, 1.25, 0], color: '#38bdf8' },
+      position: { x: 160, y: 0 },
+    },
+    ...(extraBox
+      ? [
+          {
+            id: 'canopy',
+            opType: 'geom.box',
+            family: 'GEOMETRY' as const,
+            label: 'Canopy',
+            params: { width: 5, height: 0.4, depth: 4, center: [0, 3.1, 0], color: '#fbbf24' },
+            position: { x: 160, y: 120 },
+          },
+          {
+            id: 'merge',
+            opType: 'geom.merge',
+            family: 'GEOMETRY' as const,
+            label: 'Merge',
+            params: {},
+            position: { x: 340, y: 40 },
+          },
+        ]
+      : []),
+    {
+      id: 'camera',
+      opType: 'camera.rig',
+      family: 'CAMERA' as const,
+      label: 'Camera',
+      params: {
+        offset: [0, 0, 0],
+        waypoints: [
+          { t: 0, position: [6, 5, 9], target: [0, 1.5, 0], fovDeg: 46, orthoBlend: 0, orthoHeight: 16 },
+        ],
+      },
+      position: { x: 340, y: 180 },
+    },
+    {
+      id: 'render',
+      opType: 'render.lineScene',
+      family: 'RENDER' as const,
+      label: 'Render',
+      params: { showHiddenLines: true },
+      position: { x: 540, y: 80 },
+    },
+    {
+      id: 'comp',
+      opType: 'comp.imageBlend',
+      family: 'COMP' as const,
+      label: 'Composite',
+      params: { opacity: 0, mode: 'crossfade' },
+      position: { x: 740, y: 80 },
+    },
+  ]
+  const edges = extraBox
+    ? [
+        { id: 'e1', fromNode: 'box', fromPort: 'geometry', toNode: 'merge', toPort: 'g0' },
+        { id: 'e2', fromNode: 'canopy', fromPort: 'geometry', toNode: 'merge', toPort: 'g1' },
+        { id: 'e3', fromNode: 'merge', fromPort: 'geometry', toNode: 'render', toPort: 'geometry' },
+        { id: 'e4', fromNode: 'camera', fromPort: 'camera', toNode: 'render', toPort: 'camera' },
+        { id: 'e5', fromNode: 'render', fromPort: 'render', toNode: 'comp', toPort: 'scene' },
+      ]
+    : [
+        { id: 'e1', fromNode: 'box', fromPort: 'geometry', toNode: 'render', toPort: 'geometry' },
+        { id: 'e2', fromNode: 'camera', fromPort: 'camera', toNode: 'render', toPort: 'camera' },
+        { id: 'e3', fromNode: 'render', fromPort: 'render', toNode: 'comp', toPort: 'scene' },
+      ]
+  return new ProceduralWorld({
+    id: 'pavilion-world',
+    title: 'Pavilion',
+    timeline: { duration: 10, fps: 30, currentTime: 0, playing: false, seed: 7 },
+    nodes,
+    edges,
+    outputNodeId: 'comp',
+  })
+}
+
+describe('Procedural state handoff and live world app.control route (Gap 3)', () => {
+  test('ProceduralWorld.adoptHandoff preserves timeline, camera, and node edits onto an expanded replacement and refuses invalid schemas', () => {
+    const rev1 = buildSampleProceduralWorld(false)
+    rev1.seek(3.4)
+    rev1.setPlaying(true)
+    rev1.setNodeParams('box', { width: 6.5, height: 3.2 }, 'Human resized pavilion')
+    rev1.setNodeParams('camera', { offset: [1.25, 0.5, -0.75] }, 'Human panned camera')
+
+    const snapshot: FrameHandoffSnapshot = {
+      schema: 'theorem.procedural-handoff/1',
+      required: true,
+      revision: rev1.revision,
+      stateDigest: rev1.getLatestEvaluation().stateDigest,
+      payload: { package: rev1.exportPackage() },
+    }
+
+    // Rev 2 adds a new `canopy` node & `merge` node, then adopts Rev 1 live state
+    const rev2 = buildSampleProceduralWorld(true)
+    const adopted = rev2.adoptHandoff(snapshot)
+    expect(adopted.ok).toBe(true)
+    expect(rev2.getTimeline().currentTime).toBeCloseTo(3.4, 3)
+    expect(rev2.getTimeline().playing).toBe(true)
+    expect(rev2.getNode('box')?.params.width).toBe(6.5)
+    expect(rev2.getNode('box')?.params.height).toBe(3.2)
+    expect(rev2.getNode('camera')?.params.offset).toEqual([1.25, 0.5, -0.75])
+    // Rev 2's new `canopy` node is preserved alongside Rev 1's live state, and real 3D geometry evaluates!
+    expect(rev2.getNode('canopy')).toBeDefined()
+    const meshes = rev2.getLatestEvaluation().composite?.scene?.geometry.meshes ?? []
+    expect(meshes.length).toBeGreaterThanOrEqual(2)
+    expect(meshes.reduce((total, m) => total + m.triangles.length, 0)).toBeGreaterThan(0)
+
+    // Incompatible schema is refused cleanly without mutating live world
+    const bad = rev2.adoptHandoff({
+      schema: 'theorem.procedural-handoff/999',
+      payload: {},
+    })
+    expect(bad.ok).toBe(false)
+    if (!bad.ok) expect(bad.reason).toContain('Incompatible procedural handoff schema')
+    expect(rev2.getNode('box')?.params.width).toBe(6.5)
+  })
+
+  test('handoffStandbyState exports from active RPC, adopts on standby RPC, and aborts when standby rejects', async () => {
+    const activeWorld = buildSampleProceduralWorld(false)
+    activeWorld.seek(4.5)
+    activeWorld.setNodeParams('box', { width: 7.25 })
+
+    const activeCh = new MessageChannel()
+    const activeHostRpc = rpcOver(activeCh.port1)
+    const activeFrameRpc = rpcOver(activeCh.port2)
+    serve<SandboxMethods, 'frame.export_state'>(activeFrameRpc, 'frame.export_state', () => ({
+      schema: 'theorem.procedural-handoff/1',
+      required: true,
+      revision: activeWorld.revision,
+      payload: { package: activeWorld.exportPackage() },
+    }))
+
+    const standbyWorld = buildSampleProceduralWorld(true)
+    const standbyCh = new MessageChannel()
+    const standbyHostRpc = rpcOver(standbyCh.port1)
+    const standbyFrameRpc = rpcOver(standbyCh.port2)
+    serve<SandboxMethods, 'frame.adopt_state'>(
+      standbyFrameRpc,
+      'frame.adopt_state',
+      ({ snapshot }) => standbyWorld.adoptHandoff(snapshot),
+    )
+
+    const okOutcome = await handoffStandbyState(
+      { connected: Promise.resolve(standbyHostRpc) } as unknown as FrameConnection,
+      { connected: Promise.resolve(activeHostRpc) } as unknown as FrameConnection,
+    )
+    expect(okOutcome).toEqual({ ok: true })
+    expect(standbyWorld.getTimeline().currentTime).toBeCloseTo(4.5, 3)
+    expect(standbyWorld.getNode('box')?.params.width).toBe(7.25)
+
+    // Standby that rejects adoption aborts swap cleanly
+    const badStandbyCh = new MessageChannel()
+    const badHostRpc = rpcOver(badStandbyCh.port1)
+    const badFrameRpc = rpcOver(badStandbyCh.port2)
+    serve<SandboxMethods, 'frame.adopt_state'>(badFrameRpc, 'frame.adopt_state', () => ({
+      ok: false,
+      reason: 'Incompatible simulation state version',
+    }))
+    const failOutcome = await handoffStandbyState(
+      { connected: Promise.resolve(badHostRpc) } as unknown as FrameConnection,
+      { connected: Promise.resolve(activeHostRpc) } as unknown as FrameConnection,
+    )
+    expect(failOutcome).toEqual({
+      ok: false,
+      reason: 'Incompatible simulation state version',
+    })
+  })
+
+  test('app.control reaches an already-running ProceduralWorld through the real product path, preserving unrelated human edits and detecting conflicts', async () => {
+    const world = buildSampleProceduralWorld(false)
+    const ch = new MessageChannel()
+    const hostRpc = rpcOver(ch.port1)
+    const frameRpc = rpcOver(ch.port2)
+
+    serve<SandboxMethods, 'world.operate'>(frameRpc, 'world.operate', (req) => {
+      switch (req.action) {
+        case 'inspect':
+          return {
+            ok: true,
+            status: 'ok',
+            worldId: world.worldId,
+            instanceId: world.instanceId,
+            revision: world.revision,
+            activeBindingRevision: world.activeBindingRevision,
+            stateDigest: world.getLatestEvaluation().stateDigest,
+            data: { nodes: world.listNodes() },
+          }
+        case 'prepare': {
+          const handle = world.prepareExtension(req.plan as never)
+          return {
+            ok: true,
+            status: 'prepared',
+            worldId: world.worldId,
+            preparedId: handle.preparedId,
+            revision: handle.expectedConstructionRevision,
+            activeBindingRevision: handle.expectedActiveBindingRevision,
+          }
+        }
+        case 'activate': {
+          const outcome = world.activateExtension(req.preparedId!)
+          return {
+            ok: outcome.status === 'applied',
+            status: outcome.status,
+            worldId: world.worldId,
+            revision: outcome.constructionRevision,
+            activeBindingRevision: outcome.activeBindingRevision,
+            preservedConcurrentEdits: [...outcome.preservedConcurrentEdits],
+            ...(outcome.reason ? { reason: outcome.reason } : {}),
+          }
+        }
+        default:
+          return { ok: false, status: 'invalid', reason: 'unsupported' }
+      }
+    })
+
+    const fakeHost = {
+      running: {
+        list: () => [{ documentId: 'doc-live-world', title: 'Live Pavilion' }],
+        app: (id: string) => (id === 'doc-live-world' ? hostRpc : undefined),
+      },
+    } as never
+
+    // 1. Agent inspects the already-running world through app.control
+    const inspected = await answerAppRequest(
+      {
+        runId: 'run-1',
+        requestRef: 'req-1',
+        operation: APP_CONTROL,
+        args: { action: 'world.inspect', documentId: 'doc-live-world' },
+        expectedRevision: 1,
+      },
+      fakeHost,
+    )
+    expect(inspected.outcome).toBe('applied')
+    expect((inspected.result as { world: { worldId: string } }).world.worldId).toBe(world.worldId)
+
+    // 2. Agent prepares an extension targeting a new node while human edits unrelated `camera`
+    const prepared = await answerAppRequest(
+      {
+        runId: 'run-1',
+        requestRef: 'req-2',
+        operation: APP_CONTROL,
+        args: {
+          action: 'world.prepare',
+          documentId: 'doc-live-world',
+          plan: {
+            addNodes: [
+              {
+                id: 'spire',
+                opType: 'geom.cylinder',
+                family: 'GEOMETRY',
+                label: 'Spire',
+                params: { radiusTop: 0.5, radiusBottom: 0.5, height: 4 },
+                position: { x: 160, y: 240 },
+              },
+            ],
+            touchedNodeIds: ['spire'],
+          },
+        },
+        expectedRevision: 1,
+      },
+      fakeHost,
+    )
+    expect(prepared.outcome).toBe('applied')
+    const preparedId = (prepared.result as { world: { preparedId: string } }).world.preparedId
+
+    // Concurrent unrelated human edit to `camera`
+    world.setNodeParams('camera', { offset: [2, 1, 0] }, 'Human camera edit')
+
+    const activated = await answerAppRequest(
+      {
+        runId: 'run-1',
+        requestRef: 'req-3',
+        operation: APP_CONTROL,
+        args: {
+          action: 'world.activate',
+          documentId: 'doc-live-world',
+          preparedId,
+        },
+        expectedRevision: 1,
+      },
+      fakeHost,
+    )
+    expect(activated.outcome).toBe('applied')
+    const actWorld = (
+      activated.result as {
+        world: { ok: boolean; status: string; preservedConcurrentEdits: Array<string> }
+      }
+    ).world
+    expect(actWorld.ok).toBe(true)
+    expect(actWorld.status).toBe('applied')
+    expect(actWorld.preservedConcurrentEdits).toContain('camera')
+    expect(world.getNode('spire')).toBeDefined()
+    expect(world.getNode('camera')?.params.offset).toEqual([2, 1, 0])
+
+    // 3. Overlapping human edit on `box` produces an explicit conflict without overwriting human work
+    const prepConflict = await answerAppRequest(
+      {
+        runId: 'run-1',
+        requestRef: 'req-4',
+        operation: APP_CONTROL,
+        args: {
+          action: 'world.prepare',
+          documentId: 'doc-live-world',
+          plan: { touchedNodeIds: ['box'] },
+        },
+        expectedRevision: 1,
+      },
+      fakeHost,
+    )
+    const conflictPrepId = (prepConflict.result as { world: { preparedId: string } }).world.preparedId
+    world.setNodeParams('box', { width: 9.5 }, 'Human edit on overlapping target')
+
+    const conflicted = await answerAppRequest(
+      {
+        runId: 'run-1',
+        requestRef: 'req-5',
+        operation: APP_CONTROL,
+        args: {
+          action: 'world.activate',
+          documentId: 'doc-live-world',
+          preparedId: conflictPrepId,
+        },
+        expectedRevision: 1,
+      },
+      fakeHost,
+    )
+    expect(conflicted.outcome).toBe('applied')
+    const conflictWorld = (
+      conflicted.result as { world: { ok: boolean; status: string; reason: string } }
+    ).world
+    expect(conflictWorld.ok).toBe(false)
+    expect(conflictWorld.status).toBe('conflict')
+    expect(conflictWorld.reason).toContain('box')
+    expect(world.getNode('box')?.params.width).toBe(9.5)
   })
 })

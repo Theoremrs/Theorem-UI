@@ -9,9 +9,14 @@
 // revision is never a write path to the App.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { BlockFrame, SnapshotFrame } from '@/components/blocks/block-frame'
+import {
+  BlockFrame,
+  SnapshotFrame,
+  detectExplicitReadinessPolicy,
+} from '@/components/blocks/block-frame'
 import type {
   StandbyFailure,
+  SwapStatusSnapshot,
   VisibleActivationReceipt,
 } from '@/components/blocks/block-frame'
 import { BlockMessage } from '@/components/blocks/block-status'
@@ -119,6 +124,7 @@ export function PinnedAppFrame({
   onSelection,
   onActivated,
   onStandbyFailed,
+  onSwapStatus,
   doubleBuffer,
   className,
 }: {
@@ -127,6 +133,7 @@ export function PinnedAppFrame({
   onSelection?: (selection: AppSelection) => void
   onActivated?: (receipt: VisibleActivationReceipt) => void
   onStandbyFailed?: (failure: StandbyFailure) => void
+  onSwapStatus?: (status: SwapStatusSnapshot) => void
   doubleBuffer?: boolean
   className?: string
 }) {
@@ -204,6 +211,10 @@ export function PinnedAppFrame({
     if (!interactive || !connection) return
     return trackRunningApp(documentId, artifact.title, connection)
   }, [interactive, connection, documentId, artifact.title])
+  const readinessPolicy = useMemo(
+    () => detectExplicitReadinessPolicy(artifact.content),
+    [artifact.content],
+  )
   if (page.error) return <BlockMessage tone="error">{page.error}</BlockMessage>
   if (!page.src || !host)
     return (
@@ -221,11 +232,13 @@ export function PinnedAppFrame({
         title={artifact.title}
         snapshotKey={previewKey(artifact)}
         doubleBuffer={useStandby}
+        readinessPolicy={readinessPolicy}
         documentId={documentId}
         artifactId={artifact.artifactId}
         candidateRevision={Number(artifact.documentPosition ?? artifact.revision ?? 1)}
         onActivated={onActivated}
         onStandbyFailed={onStandbyFailed}
+        onSwapStatus={onSwapStatus}
         // Keep the host look current and register interactive frames with runningApps (`app.control`).
         onConnection={onConnection}
       />

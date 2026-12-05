@@ -8,7 +8,14 @@
 // - cancellation fencing of late standby completions and late old-owner writes
 // - revision-bound VisibleActivationReceipt that never misreports hidden/collapsed
 import type { AuthorityGate } from '@/lib/blocks/bridge'
-import type { FrameError, FrameReadySignal } from '@/lib/blocks/sandbox/protocol'
+import type {
+  FrameError,
+  FrameInteractionState,
+  FrameReadinessPolicy,
+  FrameReadySignal,
+} from '@/lib/blocks/sandbox/protocol'
+
+export type ReadinessSource = 'explicit-scene' | 'explicit-app' | 'layout-fallback'
 
 export interface VisibleActivationReceipt {
   artifactId?: string
@@ -18,8 +25,11 @@ export interface VisibleActivationReceipt {
   ownerEpoch: number
   built: boolean
   hydrated: boolean
+  stateRestored: boolean
   subjectRendered: boolean
+  firstSubjectRendered?: boolean
   interactionReady: boolean
+  readinessSource: ReadinessSource
   visibleActive: boolean
   collapsedOrHidden: boolean
   activatedAtMs: number
@@ -47,8 +57,11 @@ export interface StandbyCandidateSpec<THandle> {
   revision?: number
   handle: THandle
   dispose: () => void
+  /** Initial readiness policy (e.g. detected statically for 3D/procedural scenes). */
+  readinessPolicy?: FrameReadinessPolicy
   verifyReady?: (
     signal?: FrameReadySignal,
+    active?: { id: number; src: string; revision?: number; handle: THandle },
   ) => Promise<{ ok: true } | { ok: false; reason: string }>
 }
 
@@ -61,12 +74,14 @@ interface SlotRecord<THandle> {
   dispose: () => void
   connected: boolean
   layoutReady: boolean
+  readinessPolicy?: FrameReadinessPolicy
   readySignal?: FrameReadySignal
   verified: boolean
   verifying: boolean
   errors: Array<FrameError>
   verifyReady?: (
     signal?: FrameReadySignal,
+    active?: { id: number; src: string; revision?: number; handle: THandle },
   ) => Promise<{ ok: true } | { ok: false; reason: string }>
 }
 
@@ -95,12 +110,22 @@ export class StandbySwapController<THandle> {
   private ownerEpoch = 0
   private activeSlot: SlotRecord<THandle> | undefined
   private standbySlot: SlotRecord<THandle> | undefined
-  private userInteracting = false
+  private parentInteracting = false
+  private iframePointerActive = false
+  private iframeCompositionActive = false
   private cancelled = false
   private failedReason: string | undefined
   private disposed = false
 
   constructor(private readonly callbacks: SwapControllerCallbacks<THandle>) {}
+
+  private get isUserInteracting(): boolean {
+    return (
+      this.parentInteracting ||
+      this.iframePointerActive ||
+      this.iframeCompositionActive
+    )
+  }
 
   get active(): { id: number; src: string; revision?: number; handle: THandle } | undefined {
     if (!this.activeSlot) return undefined
@@ -174,6 +199,7 @@ export class StandbySwapController<THandle> {
       dispose: spec.dispose,
       connected: false,
       layoutReady: false,
+      readinessPolicy: spec.readinessPolicy,
       verified: false,
       verifying: false,
       errors: [],
@@ -216,6 +242,21 @@ export class StandbySwapController<THandle> {
     this.maybeAdvance(slot)
   }
 
+  /** Enforce or update a slot's readiness policy (e.g. disabling layout fallback for 3D scenes). */
+  setReadinessPolicy(slotId: number, policy: FrameReadinessPolicy): void {
+    const slot = this.findSlot(slotId)
+    if (!slot || this.disposed) return
+    slot.readinessPolicy = {
+      explicitOnly:
+        Boolean(slot.readinessPolicy?.explicitOnly) || policy.explicitOnly,
+      kind: policy.kind ?? slot.readinessPolicy?.kind,
+      requireSceneEvidence:
+        Boolean(slot.readinessPolicy?.requireSceneEvidence) ||
+        Boolean(policy.requireSceneEvidence),
+    }
+    this.maybeAdvance(slot)
+  }
+
   /** Record an explicit `window.theorem.readyForInteraction` signal. */
   markReadySignal(slotId: number, signal: FrameReadySignal): void {
     const slot = this.findSlot(slotId)
@@ -245,13 +286,33 @@ export class StandbySwapController<THandle> {
 
   /**
    * Defer standby swap while the person is actively dragging a handle or
-   * composing text (IME). Once interaction ends, promote immediately if ready.
+   * composing text (IME) on the parent document. Once interaction ends,
+   * promote immediately if ready.
    */
   setUserInteracting(interacting: boolean): void {
-    if (this.userInteracting === interacting) return
-    this.userInteracting = interacting
+    if (this.parentInteracting === interacting) return
+    this.parentInteracting = interacting
     this.emitStatus()
-    if (!interacting && this.standbySlot) {
+    if (!this.isUserInteracting && this.standbySlot) {
+      this.maybeAdvance(this.standbySlot)
+    }
+  }
+
+  /**
+   * Relay pointer drag and IME composition lifecycle from inside the active
+   * iframe. Only the authoritative active slot can defer swaps.
+   */
+  setIframeInteraction(slotId: number, state: FrameInteractionState): void {
+    if (this.disposed || this.activeSlot?.id !== slotId) return
+    if (state.kind === 'pointer') {
+      if (this.iframePointerActive === state.active) return
+      this.iframePointerActive = state.active
+    } else {
+      if (this.iframeCompositionActive === state.active) return
+      this.iframeCompositionActive = state.active
+    }
+    this.emitStatus()
+    if (!this.isUserInteracting && this.standbySlot) {
       this.maybeAdvance(this.standbySlot)
     }
   }
@@ -296,6 +357,25 @@ export class StandbySwapController<THandle> {
 
   private isSlotReadyToVerify(slot: SlotRecord<THandle>): boolean {
     if (!slot.connected || slot.errors.length > 0) return false
+    const policy = slot.readinessPolicy
+    if (policy?.explicitOnly) {
+      if (!slot.readySignal) return false
+      if (policy.requireSceneEvidence) {
+        return (
+          slot.readySignal.hydrated !== false &&
+          slot.readySignal.stateRestored === true &&
+          slot.readySignal.subjectRendered === true &&
+          slot.readySignal.firstSubjectRendered === true &&
+          slot.readySignal.shadersReady !== false &&
+          slot.readySignal.interactionReady !== false
+        )
+      }
+      return (
+        slot.readySignal.hydrated !== false &&
+        slot.readySignal.subjectRendered !== false &&
+        slot.readySignal.interactionReady !== false
+      )
+    }
     if (slot.readySignal) {
       return (
         slot.readySignal.hydrated !== false &&
@@ -340,14 +420,30 @@ export class StandbySwapController<THandle> {
     }
     if (!this.isSlotReadyToVerify(slot)) return
 
+    // Defer BEFORE running live state handoff (`verifyReady`) when the user is
+    // actively dragging or composing inside the active frame, so handoff
+    // captures the user's final post-interaction state rather than a mid-drag value.
+    if (this.isUserInteracting) {
+      this.emitStatus()
+      return
+    }
+
     if (!slot.verified) {
       if (slot.verifying) return
       if (!slot.verifyReady) {
         slot.verified = true
       } else {
         slot.verifying = true
+        const currentActive = this.activeSlot
+          ? {
+              id: this.activeSlot.id,
+              src: this.activeSlot.src,
+              revision: this.activeSlot.revision,
+              handle: this.activeSlot.handle,
+            }
+          : undefined
         void slot
-          .verifyReady(slot.readySignal)
+          .verifyReady(slot.readySignal, currentActive)
           .then(
             (outcome) => {
               slot.verifying = false
@@ -369,6 +465,13 @@ export class StandbySwapController<THandle> {
                 this.abortStandby(outcome.reason)
                 return
               }
+              // If the user began interacting while async verification ran,
+              // defer and re-run handoff once the interaction ends so no edit is lost.
+              if (this.isUserInteracting) {
+                slot.verified = false
+                this.emitStatus()
+                return
+              }
               slot.verified = true
               this.maybeAdvance(slot)
             },
@@ -386,7 +489,7 @@ export class StandbySwapController<THandle> {
     }
 
     // Safe swap boundary: defer while user is dragging or composing text.
-    if (this.userInteracting) {
+    if (this.isUserInteracting) {
       this.emitStatus()
       return
     }
@@ -397,6 +500,8 @@ export class StandbySwapController<THandle> {
     const previous = this.activeSlot
     this.standbySlot = undefined
     this.activeSlot = slot
+    this.iframePointerActive = false
+    this.iframeCompositionActive = false
     this.ownerEpoch += 1
     this.failedReason = undefined
 
@@ -447,6 +552,14 @@ export class StandbySwapController<THandle> {
     const hidden = this.callbacks.isHidden()
     const visible = !hidden && this.callbacks.isVisible()
     const collapsedOrHidden = !visible
+    const readinessSource: ReadinessSource = slot.readySignal
+      ? slot.readySignal.firstSubjectRendered === true ||
+        slot.readySignal.kind === 'procedural' ||
+        slot.readySignal.kind === 'scene' ||
+        slot.readySignal.kind === '3d'
+        ? 'explicit-scene'
+        : 'explicit-app'
+      : 'layout-fallback'
     return {
       ...(this.callbacks.artifactId !== undefined && {
         artifactId: this.callbacks.artifactId,
@@ -459,8 +572,13 @@ export class StandbySwapController<THandle> {
       ownerEpoch,
       built: true,
       hydrated: slot.readySignal?.hydrated ?? true,
+      stateRestored: slot.readySignal?.stateRestored ?? Boolean(slot.readySignal),
       subjectRendered: slot.readySignal?.subjectRendered ?? slot.layoutReady,
+      ...(slot.readySignal?.firstSubjectRendered !== undefined && {
+        firstSubjectRendered: slot.readySignal.firstSubjectRendered,
+      }),
       interactionReady: slot.readySignal?.interactionReady ?? true,
+      readinessSource,
       visibleActive: visible,
       collapsedOrHidden,
       activatedAtMs: (this.callbacks.now ?? Date.now)(),
@@ -472,8 +590,8 @@ export class StandbySwapController<THandle> {
       preparing: this.standbySlot !== undefined,
       deferringForInteraction:
         this.standbySlot !== undefined &&
-        this.standbySlot.verified &&
-        this.userInteracting,
+        this.isSlotReadyToVerify(this.standbySlot) &&
+        this.isUserInteracting,
       activeRevision: this.activeSlot?.revision,
       standbyRevision: this.standbySlot?.revision,
       ownerEpoch: this.ownerEpoch,

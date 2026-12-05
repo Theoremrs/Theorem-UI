@@ -73,7 +73,7 @@ import type { RuntimeSurface } from '@/components/artifacts/artifact-runtime'
 import { cn } from '@/lib/utils'
 import { AppElement } from './app-element'
 import { AppProblems } from './app-problems'
-import { BlockFrame } from './block-frame'
+import { BlockFrame, detectExplicitReadinessPolicy } from './block-frame'
 import type {
   FrameRoom,
   StandbyFailure,
@@ -473,6 +473,10 @@ function AppPreview({
       )}
     </>
   )
+  const readinessPolicy = useMemo(
+    () => (shown ? detectExplicitReadinessPolicy(shown.html) : undefined),
+    [shown?.html],
+  )
   // A holder fills the stage: the frame is the whole rectangle, and what the
   // App has to say about itself floats over it rather than shortening it (D2).
   const fills = presentation !== undefined && presentation.mode !== 'inline'
@@ -497,6 +501,7 @@ function AppPreview({
           onConnection={connected}
           presentation={presentation}
           doubleBuffer={carriesSource(shown.html)}
+          readinessPolicy={readinessPolicy}
           candidateRevision={Number(shown.snapshot.revision.position)}
           documentId={app.documentId}
           onActivated={handleActivated}

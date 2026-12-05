@@ -38,11 +38,14 @@ export {
   buildViewProjection,
   projectPoint,
 } from './webgl-renderer'
+export type { ProceduralRenderReceipt } from './webgl-renderer'
 export { ProceduralWorld } from './world'
 export type {
   ActivationOutcome,
   ExtensionEditPlan,
   PreparedExtensionHandle,
+  ProceduralHandoffAdoption,
+  ProceduralHandoffSnapshot,
 } from './world'
 export { ProceduralStageView } from './workspace-ui'
 export type {

@@ -34,6 +34,8 @@ import type {
   DossierState,
   FileFormat,
   FrameError,
+  FrameInteractionState,
+  FrameReadinessPolicy,
   FrameReadySignal,
   ListedFile,
   ModelTrace,
@@ -137,6 +139,10 @@ export interface BridgeHost {
   onStatus?: (status: CellStatus) => void
   /** The frame explicitly signalled that state is hydrated and interaction is ready. */
   onReady?: (signal: FrameReadySignal) => void
+  /** The frame declared whether layout-resize fallback readiness is disallowed. */
+  onReadinessPolicy?: (policy: FrameReadinessPolicy) => void
+  /** The frame reported in-iframe pointer drag or IME composition begin/end. */
+  onInteractionState?: (state: FrameInteractionState) => void
   /** A static copy of the frame, unsanitized: snapshots.ts cleans it before showing it. */
   onSnapshot?: (html: string, outline?: string) => void
   /** The page's conversation, where questions asked from inside the App go. */
@@ -252,10 +258,27 @@ const params = {
     shows: z.string().max(MAX_CELL_SHOWS).optional(),
   }),
   ready: z.object({
+    kind: z.enum(['app', 'procedural', 'scene', '3d']).optional(),
     hydrated: z.boolean().optional(),
+    stateRestored: z.boolean().optional(),
     subjectRendered: z.boolean().optional(),
+    firstSubjectRendered: z.boolean().optional(),
+    shadersReady: z.boolean().optional(),
+    assetsReady: z.boolean().optional(),
+    drawnPrimitives: z.number().int().nonnegative().optional(),
     interactionReady: z.boolean().optional(),
     stateSchemaVersion: z.string().max(120).optional(),
+    constructionRevision: z.number().int().nonnegative().optional(),
+    packageDigest: z.string().max(200).optional(),
+  }),
+  readinessPolicy: z.object({
+    explicitOnly: z.boolean(),
+    kind: z.enum(['app', 'procedural', 'scene', '3d']).optional(),
+    requireSceneEvidence: z.boolean().optional(),
+  }),
+  interactionState: z.object({
+    kind: z.enum(['pointer', 'composition']),
+    active: z.boolean(),
   }),
   resize: z.object({
     height: z.number().finite().nonnegative(),
@@ -585,6 +608,24 @@ export function serveBridge(rpc: Rpc, host: BridgeHost): () => void {
     return null
   })
 
+  serve<PageMethods, 'frame.readiness_policy'>(
+    rpc,
+    'frame.readiness_policy',
+    (raw) => {
+      host.onReadinessPolicy?.(params.readinessPolicy.parse(raw))
+      return null
+    },
+  )
+
+  serve<PageMethods, 'frame.interaction_state'>(
+    rpc,
+    'frame.interaction_state',
+    (raw) => {
+      host.onInteractionState?.(params.interactionState.parse(raw))
+      return null
+    },
+  )
+
   serve<PageMethods, 'frame.resize'>(rpc, 'frame.resize', (raw) => {
     const { height, fills } = params.resize.parse(raw)
     host.onResize?.(Math.min(height, MAX_HEIGHT), fills)
@@ -836,6 +877,10 @@ export function createAuthoritativeHost(
     onSelection: (selection) => {
       if (!gate.isAuthoritative()) return
       host.onSelection?.(selection)
+    },
+    onInteractionState: (state) => {
+      if (!gate.isAuthoritative()) return
+      host.onInteractionState?.(state)
     },
     onSnapshot: (html, outline) => {
       if (!gate.isAuthoritative()) return

@@ -26,6 +26,7 @@ import { TheoremPartRenderers } from '@/components/chat/theorem-parts'
 import { PinnedAppFrame } from '@/components/artifacts/app-revision-frame'
 import type {
   StandbyFailure,
+  SwapStatusSnapshot,
   VisibleActivationReceipt,
 } from '@/components/blocks/block-frame'
 import type { TheoremArtifact } from '@/components/artifacts/artifact-model'
@@ -57,11 +58,15 @@ export function LiveAppHostStory() {
   const [activeSlot, setActiveSlot] = useState<'a' | 'b'>('a')
   const activationReceiptsRef = useRef<Array<VisibleActivationReceipt>>([])
   const standbyFailuresRef = useRef<Array<StandbyFailure>>([])
+  const swapStatusRef = useRef<SwapStatusSnapshot | null>(null)
   const onActivatedA = useCallback((receipt: VisibleActivationReceipt) => {
     activationReceiptsRef.current.push(receipt)
   }, [])
   const onStandbyFailedA = useCallback((failure: StandbyFailure) => {
     standbyFailuresRef.current.push(failure)
+  }, [])
+  const onSwapStatusA = useCallback((status: SwapStatusSnapshot) => {
+    swapStatusRef.current = status
   }, [])
 
   useEffect(() => {
@@ -89,6 +94,7 @@ export function LiveAppHostStory() {
       runningApps: () => runningApps(),
       activationReceipts: () => [...activationReceiptsRef.current],
       standbyFailures: () => [...standbyFailuresRef.current],
+      swapStatus: () => swapStatusRef.current,
       control: (args: Record<string, unknown>) =>
         answerAppRequest({
           runId: 'host-inspect',
@@ -231,6 +237,7 @@ export function LiveAppHostStory() {
                     interactive={activeSlot === 'a'}
                     onActivated={onActivatedA}
                     onStandbyFailed={onStandbyFailedA}
+                    onSwapStatus={onSwapStatusA}
                     className="h-dvh w-full border-0 [&_iframe]:!h-dvh [&_iframe]:!w-full"
                   />
                 </div>

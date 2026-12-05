@@ -249,6 +249,20 @@ export function projectPoint(vp: Mat4, pt: Vec3, width: number, height: number):
   }
 }
 
+export interface ProceduralRenderReceipt {
+  readonly shadersReady: boolean
+  readonly drawnTriangles: number
+  readonly drawnEdges: number
+  readonly drawnCurves: number
+  readonly drawnPoints: number
+  readonly drawnPrimitives: number
+  readonly hasCompositeImage: boolean
+  readonly width: number
+  readonly height: number
+  /** True only when WebGL2 shaders are ready, canvas has non-zero size, and meaningful subject geometry or composite image rendered. */
+  readonly subjectRendered: boolean
+}
+
 export class ProceduralWebGLRenderer {
   readonly outputCanvas: HTMLCanvasElement
   private readonly glCanvas: HTMLCanvasElement
@@ -328,16 +342,47 @@ export class ProceduralWebGLRenderer {
     return projectPoint(this.lastVp, point, this.cssWidth, this.cssHeight)
   }
 
-  render(composite: CompositeOutput | null, assetLookup?: (id: string) => string | undefined): void {
-    if (this.disposed) return
+  isReady(): boolean {
+    return !this.disposed && !this.gl.isContextLost()
+  }
+
+  render(
+    composite: CompositeOutput | null,
+    assetLookup?: (id: string) => string | undefined,
+  ): ProceduralRenderReceipt {
     const pw = this.outputCanvas.width
     const ph = this.outputCanvas.height
+    if (this.disposed || this.gl.isContextLost()) {
+      return {
+        shadersReady: false,
+        drawnTriangles: 0,
+        drawnEdges: 0,
+        drawnCurves: 0,
+        drawnPoints: 0,
+        drawnPrimitives: 0,
+        hasCompositeImage: false,
+        width: pw,
+        height: ph,
+        subjectRendered: false,
+      }
+    }
     const gl = this.gl
 
     if (!composite || !composite.scene) {
       this.ctx2d.fillStyle = '#050507'
       this.ctx2d.fillRect(0, 0, pw, ph)
-      return
+      return {
+        shadersReady: true,
+        drawnTriangles: 0,
+        drawnEdges: 0,
+        drawnCurves: 0,
+        drawnPoints: 0,
+        drawnPrimitives: 0,
+        hasCompositeImage: false,
+        width: pw,
+        height: ph,
+        subjectRendered: false,
+      }
     }
 
     const scene: RenderScenePayload = composite.scene
@@ -408,6 +453,8 @@ export class ProceduralWebGLRenderer {
 
     // ── Pass 2 & 3: Architectural structural edges + curves (hidden + visible passes) ──
     const lineVerts: Array<number> = []
+    let drawnEdges = 0
+    let drawnCurves = 0
     for (const mesh of scene.geometry.meshes) {
       for (const e of mesh.edges) {
         if (e.alpha < 0.004) continue
@@ -417,6 +464,7 @@ export class ProceduralWebGLRenderer {
         const b = Math.min(1, e.color[2] * boost)
         lineVerts.push(e.a[0], e.a[1], e.a[2], r, g, b, e.alpha)
         lineVerts.push(e.b[0], e.b[1], e.b[2], r, g, b, e.alpha)
+        drawnEdges += 1
       }
     }
     for (const curve of scene.geometry.curves) {
@@ -430,6 +478,7 @@ export class ProceduralWebGLRenderer {
         if (alphaA < 0.004 && alphaB < 0.004) continue
         lineVerts.push(a[0], a[1], a[2], curve.color[0], curve.color[1], curve.color[2], alphaA)
         lineVerts.push(b[0], b[1], b[2], curve.color[0], curve.color[1], curve.color[2], alphaB)
+        drawnCurves += 1
       }
     }
 
@@ -518,6 +567,7 @@ export class ProceduralWebGLRenderer {
     ctx.globalAlpha = 1
     ctx.drawImage(this.glCanvas, 0, 0, pw, ph)
 
+    let hasCompositeImage = false
     if (composite.assetId && composite.opacity > 0.002) {
       let img = this.imageCache.get(composite.assetId)
       if (!img && assetLookup) {
@@ -527,6 +577,7 @@ export class ProceduralWebGLRenderer {
         }
       }
       if (img && img.complete && img.naturalWidth > 0) {
+        hasCompositeImage = true
         const drawCover = () => {
           const imgAspect = img!.naturalWidth / img!.naturalHeight
           const canvasAspect = pw / ph
@@ -582,6 +633,21 @@ export class ProceduralWebGLRenderer {
       }
     }
     ctx.restore()
+    const drawnTriangles = Math.floor(triVerts.length / 30)
+    const drawnPoints = Math.floor(pointVerts.length / 8)
+    const drawnPrimitives = drawnTriangles + drawnEdges + drawnCurves + drawnPoints
+    return {
+      shadersReady: true,
+      drawnTriangles,
+      drawnEdges,
+      drawnCurves,
+      drawnPoints,
+      drawnPrimitives,
+      hasCompositeImage,
+      width: pw,
+      height: ph,
+      subjectRendered: pw > 0 && ph > 0 && (drawnPrimitives > 0 || hasCompositeImage),
+    }
   }
 
   capturePngDataUrl(): string {
