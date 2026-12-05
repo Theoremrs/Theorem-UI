@@ -831,3 +831,16 @@ It is the artwork already in `streamline/control/source/streamline-common-file-d
 was added. `streamline/streamline-copy-paste-1.png` (Copy Paste 1), which drew
 Copy until then, was removed from the tree; its row in the Light table above
 is kept as the record.
+
+## Code sidebar navigation icons (2026-12-05)
+
+Owner-supplied Streamline Ultimate Colors 48×48 PNGs traced into vector control
+layers by `scripts/rail-icons.mjs` for `SessionsPanel` (`Sessions`,
+`Automations`, `Review`, and `Graph`, renaming `Wiki` to `Graph`):
+
+| Role | Where | File | Streamline name | Style | SHA-256 |
+| ---- | ----- | ---- | --------------- | ----- | ------- |
+| CodeSessions | Code sidebar — Sessions | `streamline/control/source/streamline-app-window-code.png` | App Window Code | colored | `0d5217aff3aa53a1851c19c36a0dbc926a54d769d94253f62d2b3604637692a1` |
+| Automations | Code sidebar — Automations | `streamline/control/source/streamline-code-write-1.png` | Code Write 1 | colored | `5e4e7a3baa3e1cd44f2e7a78c2ed0eb1de3d4b89d1e5351371432bba815b0df0` |
+| CodeReview | Code sidebar — Review | `streamline/control/source/streamline-file-code-search-1.png` | File Code Search 1 | colored | `0559c52ae7092b39aedce03d89b035a119286c294ff6543a121f469715871262` |
+| CodeGraph | Code sidebar — Graph | `streamline/control/source/streamline-hierarchy-2.png` | Hierarchy 2 | colored | `9bdddb9b006fc75b46c0602bce222ff1b890a13bc1626b06ef7261ce43586fe1` |
