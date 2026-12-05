@@ -286,7 +286,7 @@ export async function spawnRustyRedServer({
  * `artifactForm=html-app` and `text:<id>` holding the HTML source), matching
  * `src/lib/theorem/note-canonical.ts` (`encodeNote`) and `apps.ts`.
  */
-function encodeCanonicalAppLoroSnapshot(html) {
+export function encodeCanonicalAppLoroSnapshot(html) {
   const doc = new LoroDoc()
   const tree = doc.getTree('blocks')
   const block = tree.createNode().createNode()
@@ -482,12 +482,13 @@ export class NativeArtifactApiClient {
     documentId,
     title,
     html,
+    canonicalBytes,
     expectedRevision,
     documentKind = 'theorem.app',
     idempotencyKey,
   }) {
     const csrf = await this.ensureCsrf()
-    const bytes = encodeCanonicalAppLoroSnapshot(html)
+    const bytes = canonicalBytes ?? encodeCanonicalAppLoroSnapshot(html)
     const res = await fetch(
       `${this.baseUrl}/api/documents/v2/documents/${encodeURIComponent(documentId)}`,
       {

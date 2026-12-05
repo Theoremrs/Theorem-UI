@@ -21,6 +21,7 @@ import {
   WORKTREE_ROOT,
   canonicalJson,
   captureFontAtlasArtifacts,
+  encodeCanonicalAppLoroSnapshot,
   gitRevParseHead,
   inspectBrowserEnvironment,
   launchProductBrowser,
@@ -1401,10 +1402,12 @@ createRoot(document.getElementById('root')!).render(<div>{repairedNumber}</div>)
       throw new Error(`Expected repaired TSX to pass APP_CHECK, got: ${JSON.stringify(repairedCheck)}`)
     }
     const patchIdempotencyKey = `pap-t07-patch-${input.token}`
+    const repairedCanonical = encodeCanonicalAppLoroSnapshot(repairedHtml)
     const savedCommit = await api.reviseDocumentV2({
       documentId,
       title: `PAP-T07 App ${input.token} Repaired`,
       html: repairedHtml,
+      canonicalBytes: repairedCanonical,
       expectedRevision: initialRev,
       idempotencyKey: patchIdempotencyKey,
     })
@@ -1419,12 +1422,13 @@ createRoot(document.getElementById('root')!).render(<div>{repairedNumber}</div>)
       headAfter: headAfterSave,
     })
 
-    // 3) Real idempotent replay of the exact same PUT + Idempotency-Key against rustyred-thg-server
+    // 3) Real idempotent replay of the exact same PUT bytes + Idempotency-Key against rustyred-thg-server
     const headBeforeReplay = headAfterSave
     const replayCommit = await api.reviseDocumentV2({
       documentId,
       title: `PAP-T07 App ${input.token} Repaired`,
       html: repairedHtml,
+      canonicalBytes: repairedCanonical,
       expectedRevision: initialRev,
       idempotencyKey: patchIdempotencyKey,
     })
