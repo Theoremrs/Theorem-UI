@@ -95,6 +95,33 @@ test('a view input is a control the agent drives through the person’s own sett
   expect(heard).toEqual(['8'])
 })
 
+test('a param registers with the page bridge when there is one, so the agent reaches the setter the pointer calls', async () => {
+  // A frame's page has the App bridge (`window.theorem`): it owns what the
+  // agent reads, and the notebook runtime is a bundle of its own, so a
+  // registration kept beside it would be one no `app.control` could see.
+  const registered = new Map<string, unknown>()
+  ;(window as { theorem?: unknown }).theorem = {
+    controls: {
+      register: (spec: { name: string }) => {
+        registered.set(spec.name, spec)
+        return () => registered.delete(spec.name)
+      },
+    },
+  }
+  try {
+    const wrap = views().param(range(), 'rate')
+    document.body.append(wrap)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect([...registered.keys()]).toEqual(['rate'])
+    // The cell runs again and its element leaves the page: the control goes.
+    wrap.remove()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect([...registered.keys()]).toEqual([])
+  } finally {
+    delete (window as { theorem?: unknown }).theorem
+  }
+})
+
 test('a choice input is a control with its options (contract §7)', async () => {
   const select = document.createElement('select')
   for (const name of ['a', 'b']) {

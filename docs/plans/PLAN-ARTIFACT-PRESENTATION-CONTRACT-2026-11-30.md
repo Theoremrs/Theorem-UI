@@ -86,24 +86,45 @@ Proves: G5, AP-01, AP-05.
 
 Proves: G6, AP-02 (geometry side), AP-08, AP-09, AP-12 (focus/keyboard).
 
-As built (WP2), and the one fork taken:
+As built (WP2), and the one fork taken — **superseded by WP8:**
 
 - The shell owns the rectangle: `components/shell/workspace-surface.tsx`
   publishes the column a focused artifact takes (the dock's column, marked
-  `data-workspace-area`) and measures how far the composer stands above its
-  foot into `--composer-band`. The host portals the scene there; the scene is
-  edge to edge and ends where the composer stands.
-- **Fork: the scene ends at the composer's top edge rather than continuing
-  behind it.** The composer is inside the conversation's scroll container, i.e.
-  under the sheet's stacking context, while every runtime's element lives in the
-  stage over the whole page: a scene that extended behind the composer could not
-  be painted *under* it without hoisting the composer out of the thread (a
-  re-parenting of the live editor, and a shell-wide change), so the composer
-  would be covered and unusable — the thing D3 exists to fix. The measured
-  composer rect is still published as an exclusion (with the App's own actions
-  menu and the host's control), from the frame's top-left, so a scene that does
-  extend under an overlay keeps clear of it; here the rect sits at or below the
-  frame's foot and nothing is dropped for being outside it.
+  `data-workspace-area`). The host portals the scene there.
+- ~~Fork: the scene ends at the composer's top edge rather than continuing
+  behind it.~~ **WP8 (see below) replaced this:** the composer no longer holds
+  the scene back. The paragraph is kept for the history of the decision.
+  The composer is inside the conversation's scroll container, i.e. under the
+  sheet's stacking context, while every runtime's element lives in the stage
+  over the whole page: a scene that extended behind the composer could not be
+  painted *under* it without hoisting the composer out of the thread, so the
+  composer would be covered and unusable — the thing D3 exists to fix. The
+  measured composer rect is still published as an exclusion.
+
+As built (WP8), and how the fork was undone:
+
+- **The scene is the whole column; the composer floats over its foot.**
+  `components/shell/workspace-surface.tsx` is `inset-0` — the composer band
+  (`--composer-band`) and the measurement that wrote it are gone.
+- **The composer leaves the column to paint over the scene, and nothing of it
+  remounts.** `components/shell/composer-float.tsx` publishes a fixed host
+  above the runtime stage (`z-31`, under menus and drawers) that reproduces the
+  conversation track's box — its width, its container, its resolved composer
+  limit and the page padding its container queries decide — so the composer's
+  own sizing rules compute the box they compute in the thread. `ComposerSlot`
+  (`thread.aui.tsx`) renders the real composer into one element for its whole
+  life and moves *that element* between its footer slot and the host: the React
+  tree never changes, so the Milkdown editor keeps its draft and undo history;
+  a placeholder keeps the footer's height (the transcript's scroll) and focus
+  follows the element.
+- **The glass shows the scene.** The host is outside the conversation's isolated
+  stacking context, so the composer element's `backdrop-filter` samples the
+  stage's pixels behind it — proved in Chrome by moving the scene's hue only
+  (the glass region's mean colour moved by 26). The pane's own material (the
+  Life field, the sheet's gradient) is unchanged.
+- Everything else D3 asked for holds: the composer's rect is still published as
+  an exclusion (its mark travels with the element), Ask keeps the scene, Escape
+  is still the host's, and `showModal()` is still never used.
 - Chrome floats: "Show conversation", the host's one standing control, is drawn
   in the stage after the runtime layer, over the scene's top corner, and marked
   as an exclusion. No title bar, no status row at rest; the App's own menu still
@@ -226,9 +247,27 @@ As built (WP4), and the forks taken:
   rest of the notebook stays below it, inspectable, in the same scroll. An
   inline notebook, and one that marks nothing, keeps document presentation.
 - Controls: `views.param` registers a named control (kind, bounds and options
-  read off the input) through `controls.register`, so `app.control` and the
-  person's pointer reach one setter, and the registration is disposed when the
-  cell replaces its element.
+  read off the input), so `app.control` and the person's pointer reach one
+  setter, and the registration is disposed when the cell replaces its element.
+  **Corrected by WP9:** it registered in the notebook runtime bundle's own map.
+  A frame is two bundles — the App bridge, which serves `controls.list` and
+  `controls.act`, and the notebook runtime, which carries `views.ts` — so the
+  control was one no `app.control` could name, and the unit test passed because
+  it read the same copy. It now registers through the page's bridge
+  (`window.theorem`), as `@theorem/ui`'s controls do, and keeps the local
+  registry only where no bridge exists.
+- **Corrected by WP9 — the answer is an inline view.** A notebook is `bare` in
+  a reply, and the bare branch drew its artifact without an inline surface: a
+  hosted notebook attached as a `docked` view of the answer, so the host laid
+  the frame out as a panel (a zero-height slot in the reply, no picture). The
+  bare branch now marks its view `inline`, as the live-answer branch does.
+- **Corrected by WP9 — the panel and the height chain.** The panel decided
+  whether its view fills from the artifact's *session*, and a notebook has none:
+  the slot had no height and the host hid the frame. Fill now follows the host's
+  answer (a hosted renderer's view is the runtime's rectangle). The host's
+  keyboard guard also wrapped each runtime in a plain div with no height, so a
+  renderer whose root asks for the room resolved `height: 100%` against its own
+  content; the wrapper is `display: contents` now.
 - Honest limits: a notebook with no saved document, and an older pinned
   revision, are not hosted; marimo's recorded outputs say they are a picture
   (notes can point at them; picking, moving and recomputing need a page running
@@ -325,6 +364,7 @@ WP4, WP5 in parallel. Review + browser verification last.
   equal state.
 - Visual confirmation in a real browser (screenshot) distinct from build
   receipts; when no page is attached, report unavailable once (AP-14).
+
 
 ## Rules for every package (ub-mode)
 
@@ -559,6 +599,86 @@ this work:
     survives); composer rect still an exclusion; Ask keeps scene; browser proof
     that glass refracts the scene. Coordinated WP5 to re-verify AP-08/09 over the
     full-bleed scene + capture composer-glass shot.
+27. WP8 COMPLETE (4 commits 13e4fad1..e4a872c0): composer-float.tsx fixed host
+    z-31 above stage; ComposerSlot moves the composer's stable DOM element
+    between footer slot and host (React tree intact — no editor remount);
+    WorkspaceSurface inset-0 full-bleed, --composer-band removed; host copies 5
+    track container-query vars; /story/composer-glass proof. Browser: glass
+    refracts scene (hue shift 26.1 > 12), draft survives enter/leave, element
+    moves/returns, exclusion kept. 5 float tests + 20 host + 601 broad (1
+    pre-existing). typecheck 0. BLOCKER: e2e server binary (Nov 17) refuses UI
+    `direct` store variant (503 store_unavailable) → agent turns blocked on old
+    binary; building current rustyred-thg-server (background) to unblock WP5
+    real-conversation receipts (AP-09/10/13).
+28. Built current rustyred-thg-server (cargo build -p rustyred-thg-server, dev,
+    45m, pre-existing warnings) at /Volumes/SSD Samsung/theorem-slots/slot-1/
+    debug/rustyred-thg-server (1.3GB). Handed to WP5 as E2E_SERVER_BIN to unblock
+    the real-stack agent/composer receipts (AP-09/10/13). Cleaned stray data/ dir
+    from the --help probe; Theorem worktree clean.
+29. WP5 COMPLETE (commits de699f6c..317206af): exemplar gradient-descent-kit
+    (Stage/StageCanvas/Dock/annotate, honest §10 model), scripts/e2e/presentation.mjs.
+    REAL STACK + story: AP-01..10,12,13,15 PASS (AP-15 partly: hide-all/teardown
+    unavailable live, story proves hidden+inert). AP-11 NOT implemented (needs
+    notebook fixture). Fixed: narrow 430px blank (story grid 0px), light canvas +
+    glyphs (½ wᵀAw), Dock registers own bar in keepClear. Real-stack AP-09 question
+    reaches conversation; AP-10 agent app.control set eta 0.9. Screenshots:
+    presentation-focused-wide/narrow/light-focused.png. Findings: inline Expand
+    covered by App-actions menu (pointer); hosted frame --theorem-surface-artifact
+    empty (exemplar own palette via color-scheme). Stack left running on 3102/3000.
+30. Dispatched WP9 (DeepSeek): AP-11 notebook browser proof (Observable + marimo
+    fixture with theorem.stage cell; sizing/identity/cleanup/context/static-limits)
+    + fix inline Expand overlap. Then final sweep + push to main.
+31. WP9 COMPLETE (11 commits eb6b70ff..3251ce81): AP-11 browser-proven both
+    boundaries (notebook-zigzag.json Observable + marimo stories; sizing/identity/
+    cleanup/context; static limits story-proven). Browser exposed + fixed 4 WP4
+    gaps: views.param registered through window.theorem (agent-readable); answer
+    is an inline view; panel fill not keyed on absent session; keyboard guard
+    display:contents. Inline Expand overlap fixed (hosted row in flow, frame below;
+    floating when in-place). typecheck 0; 356 pass / 4 pre-existing.
+32. FINAL SWEEP: core dirs 782 pass / 5 fail (all pre-existing cross-suite:
+    publication CSRF x2, display stylesheet x3; pass in isolation); typecheck 0;
+    no debug logs in changed src. LANDED (ub-mode push-to-mainline): UI origin
+    main 86b8e905..3251ce81 (86 commits); Theorem origin main b113ee97dd..9ebf48b1e5
+    (4 commits rebased onto Travis's CLI commit b113ee97dd). Both origins redirect
+    to Theoremrs org repos. Acceptance AP-01..AP-15 proven (real stack + story);
+    AP-11 panel real-stack + AP-15 hide-all/teardown unavailable-live named once
+    (AP-14), story-proven.
+    FOLLOW-UPS: server format:marimo/openui records gain presentation terms when
+    their surfaces read it; repo-wide test-isolation cleanup (display/publication
+    cross-suite pollution, pre-existing); confirm hosted-frame surface token names
+    (--theorem-surface-artifact empty); Theorem dependabot 494 vulns pre-existing.
+27. WP8 COMPLETE (3 commits 13e4fad1..05a44640): the composer floats over the
+    focused scene's foot; the scene is the whole column. MECHANISM: a fixed host
+    (composer-float.tsx) above the stage (z-31, under menus and drawers) that
+    reproduces the conversation track's box; `ComposerSlot` renders the real
+    composer into one element for its life and moves that element between its
+    footer slot and the host — the React tree never changes, so the editor is
+    never remounted (draft and undo kept), a placeholder keeps the footer's
+    height, and focus follows. WHY not a portal: changing a portal's container
+    remounts its subtree (React's `updatePortal` recreates the fiber), which
+    would clear the editor. WHY the track's box is copied: the composer's sizing
+    comes from its track (`100cqi`, `--appearance-composer-limit`, the narrow
+    container's page padding), so the host carries those computed values and is
+    itself a container of the same width. WHY not the top layer: a popover there
+    would sit above the composer's own menus. TESTS: `bun test composer-float`
+    and `workspace-surface` 5 pass (element moves and returns, same node, host
+    takes the track's box, placeholder height, surface fills the column, no
+    band); artifact-runtime-host 20 pass; chat/shell/assistant-ui/artifacts 601
+    pass / 1 fail = the pre-existing cross-suite library-record test (passes
+    alone); typecheck 0; eslint and prettier clean on touched files. BROWSER
+    (Chrome against `bun run dev`, /story/composer-glass — the real thread, host
+    and surface): composer element in `[data-composer-float]` (31 over the
+    stage's 30), rect inside the scene's, `elementFromPoint` at its centre is the
+    composer, material liquid + glass live, exclusion kept; changing only the
+    frame's hue moved the glass region's mean colour by 26 (the glass samples the
+    scene). Screenshot `~/.theorem/e2e/shots/presentation-composer-glass.png`.
+    BLOCKER for the e2e stack path: the running `rustyred-thg-server` (Nov 17
+    binary) refuses the UI's `direct` store variant (`store_unavailable`), so no
+    agent turn starts and the real-stack scene could not be produced; the story
+    path was used instead, and WP5 should re-verify AP-08/09 over the full-bleed
+    scene on a current stack. FORKS: the host copies five computed track
+    variables rather than restructuring the composer's CSS; the placeholder locks
+    the pre-focus footer height (a longer draft grows the composer on return).
 19. WP4 COMPLETE (9 commits 8e46f03f..32584594, eight of them WP4's): notebooks
     on the host boundary.
     - 8e46f03f the runtime record carries the revision its view attached (the
@@ -595,3 +715,61 @@ this work:
     terms once its surface reads the environment, and a publication field for a
     marimo stage cell waits for that contract; (b) browser-only confirmation is
     WP5's (notebook sizing, one scroll owner, the stage in a real frame).
+
+31. WP9 (DeepSeek) COMPLETE (commits eb6b70ff..e57720e3, eleven of them WP9's):
+    AP-11 browser proof + the inline Expand fix.
+    - The exemplar: `fixtures/notebook-zigzag.json` (one `theorem.stage` cell
+      drawing the descent path with d3, a `views.param` named control, a table
+      and a readout below, and `data-zig-stage-runs` so a re-execution is seen
+      without pixels), served as a saved document by the story routes
+      (`notebookDocument`), and mounted in two stories in the shape of
+      presentation-gradient-descent (`presentation-notebook`,
+      `presentation-marimo`).
+    - FOUR WP4 GAPS FOUND AT THE HOST BOUNDARY, each fixed at its owner and each
+      proven in a browser: (a) `views.param` registered in the notebook
+      runtime's own bundle, where no `app.control` could see it; (b) a notebook
+      in the answer attached as a `docked` view, so the reply got a zero-height
+      slot and no picture; (c) the panel's fill followed the artifact's session,
+      so a hosted notebook's slot had no height and the host hid the frame; (d)
+      the host's keyboard guard wrapped each runtime in a height-less div, so a
+      filling root measured its own content (a 970px frame inside a 520px room).
+    - `scripts/e2e/presentation-notebook.mjs` (+ `e2e:presentation-notebook`,
+      `presentation-notebook-app.mjs`, a scripted-model rule): the proof, at the
+      real stack and at the story boundary, with the receipts below.
+    - The inline Expand fix: a hosted App's answer kept its own controls
+      (Save as page / Download / Expand) absolutely positioned in the frame's
+      corner, and the frame — portalled into the stage over the answer — painted
+      over them: `elementFromPoint` at Expand returned the frame, and only the
+      keyboard could open the workspace. Moving the App's actions menu clear of
+      the corner (WP5's suggestion) was not enough; the row is now in the flow
+      whenever a host draws the App (`expand` set), and the frame starts below
+      it, as a hosted notebook's line already did. `presentation.mjs` presses
+      Expand with the pointer and checks `elementFromPoint`; the whole AP-01..15
+      suite passes at both boundaries.
+    - AP-11 RECEIPTS (boundary → what it proved):
+      * real stack (`stack.mjs` on 3102, agent writes the notebook with
+        `write_app`): sizing inline (document flow, the runtime element the
+        document's own height), the panel's absence (a bare notebook offers the
+        workspace), the workspace (frame = the column, stage = the document's
+        content box), one scroll owner and no second scroller, identity (same
+        runtime id, same iframe, same view id) inline → focused → inline, a
+        re-run leaving one picture and one control, the value set surviving the
+        moves, and the Ask reference naming the notebook in the real composer.
+      * story (`bun run dev` on 3000): everything above, plus the panel
+        (448×408 room, the document as the one scroller) and the marimo
+        recording — its status line says what a picture costs, it nominates no
+        stage and names no control, and the run path drops the recording's
+        sentence.
+      * unavailable, once, with its reason (AP-14): the panel at the real stack
+        (a notebook is drawn bare in the answer, so the dock is not on its
+        path) and a marimo recording's static limits there (an agent's new
+        notebook has no recorded run; none is connected).
+      * screenshots in ~/.theorem/e2e/shots: presentation-notebook-{inline,
+        panel,focused,narrow}.png, presentation-notebook-marimo-{inline,panel}.png,
+        presentation-inline.png.
+    - PRE-EXISTING, NOT MINE: `src/stories/fixtures/cpu-gpu.test.ts` asserted a
+      recorded marimo line contains no "needs" at all, which WP4's honest
+      wording made false; the test now protects the claim it meant (no
+      "Running it again needs") and asserts the limits. The wide co-run's four
+      remaining failures (three in `display.test.ts`, one publication) reproduce
+      without any WP9 file: each of WP9's suites passes beside display.test.ts.

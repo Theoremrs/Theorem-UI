@@ -133,3 +133,27 @@ test('Ask keeps a hosted artifact’s workspace open while the composer takes fo
     composer.remove()
   }
 })
+
+test("a hosted App's answer keeps its own controls in the flow, where its frame cannot cover them (WP5 finding)", async () => {
+  // A runtime host portals the App's frame into the stage, over the answer: a
+  // floating icon row would be under that frame, so the pointer could not reach
+  // Expand (the keyboard could). With a host drawing it, the row is a real line
+  // and the frame starts below it; a view in place keeps the floating row the
+  // chromeless study asked for.
+  const hosted = await render(
+    <InlineArtifact title="Hosted App" expand={{ expanded: false, toggle: () => {} }}>
+      <iframe title="Authored frame" />
+    </InlineArtifact>,
+  )
+  const floatingHosted = hosted.container.querySelector(':scope > dialog > [data-host-actions]')
+  expect(floatingHosted).not.toBeNull()
+  expect(floatingHosted!.hasAttribute('data-floating')).toBe(false)
+
+  const inPlace = await render(
+    <InlineArtifact title="App in place">
+      <iframe title="Authored frame" />
+    </InlineArtifact>,
+  )
+  const floatingInPlace = inPlace.container.querySelector(':scope > dialog > [data-host-actions]')
+  expect(floatingInPlace!.hasAttribute('data-floating')).toBe(true)
+})

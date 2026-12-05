@@ -15,6 +15,7 @@ import {
 import {
   NOTEBOOK_DOCUMENTS,
   artifactHost,
+  notebookDocument,
   outputsAnswer,
 } from './fixtures/notebook-parts'
 import { CABINET_ARTIFACTS, CABINET_DESCRIPTIONS, cabinetMessages, cabinetRevision } from './fixtures/cabinet'
@@ -321,10 +322,15 @@ export function storyRoutes(now: number, options: StoryRouteOptions = {}): FakeR
       notes.set(documentId, await writtenMarkdown(request))
       return { document: (await snapshot(documentId))?.summary }
     },
-    [`GET /api/documents/v2/documents/:documentId`]: async ({ documentId = '' }) =>
-      options.runtimeApp && documentId === RUNTIME_APP_DOCUMENT
-        ? runtimeAppDocument()
-        : (await snapshot(decodeURIComponent(documentId))) ?? missing(),
+    [`GET /api/documents/v2/documents/:documentId`]: async ({ documentId = '' }) => {
+      const id = decodeURIComponent(documentId)
+      if (options.runtimeApp && id === RUNTIME_APP_DOCUMENT)
+        return runtimeAppDocument()
+      // A notebook's saved document is the head a hosted view reads (D7).
+      const notebook = NOTEBOOK_DOCUMENTS[id]
+      if (notebook) return notebookDocument(id, notebook.notebook)
+      return (await snapshot(id)) ?? missing()
+    },
     [`PUT /api/documents/v2/documents/:documentId`]: async ({ documentId = '' }, request) => {
       const id = decodeURIComponent(documentId)
       notes.set(id, await writtenMarkdown(request))

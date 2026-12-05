@@ -123,8 +123,16 @@ export function InlineArtifact({
         'backdrop:bg-black/40 supports-backdrop-filter:backdrop:backdrop-blur-xs',
       )}
     >
-      {/* Over the frame's corner while inline (styles.css, "Host actions"). */}
-      <div data-host-actions="" className="flex shrink-0 items-center justify-end gap-1 pb-1">
+      {/* Over the frame's corner while inline (styles.css, "Host actions") —
+          unless a runtime host draws this App, which portals its frame into the
+          stage over the answer: a floating row would be under that frame, so a
+          person could not press Expand at all (WP5's finding). Then the row is a
+          real line, and the frame starts below it. */}
+      <div
+        data-host-actions=""
+        data-floating={expand ? undefined : ''}
+        className="flex shrink-0 items-center justify-end gap-1 pb-1"
+      >
         {actions}
         <Button
           ref={toggle}

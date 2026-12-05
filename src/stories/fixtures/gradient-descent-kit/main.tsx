@@ -162,6 +162,8 @@ function Scene() {
     start(PRESETS[0]!.settings.kappa),
   )
   const [anchors] = useState<AnchorStore>(() => anchorStore())
+  /** Bumped when the page changes its colours, so the picture is drawn again. */
+  const [, setInk] = useState(0)
   const tokens = useRef(readTokens())
   /** This frame's own identity, made once: a reload makes another. */
   const boot = useRef('')
@@ -209,6 +211,35 @@ function Scene() {
 
   // What the frame is, where it is, and where the run has reached: the browser
   // checks read this instead of scraping the picture.
+  // The page's colours are the picture's, so a change of them draws it again:
+  // the theme arrives as a stylesheet the host rewrites, and a frame that draws
+  // in place gets an event for the same change.
+  useEffect(() => {
+    const again = () => {
+      // Only a colour that actually changed is worth a commit: the head is
+      // watched, and a re-render must not be what keeps it firing.
+      const next = readTokens()
+      if (JSON.stringify(next) === JSON.stringify(tokens.current)) return
+      tokens.current = next
+      setInk((was) => was + 1)
+    }
+    const watching =
+      typeof MutationObserver === 'undefined'
+        ? undefined
+        : new MutationObserver(again)
+    watching?.observe(document.head, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+      attributes: true,
+    })
+    window.addEventListener('theorem:theme', again)
+    return () => {
+      watching?.disconnect()
+      window.removeEventListener('theorem:theme', again)
+    }
+  }, [])
+
   useEffect(() => {
     if (!boot.current) boot.current = Math.random().toString(36).slice(2)
     tokens.current = readTokens()
@@ -241,6 +272,8 @@ function Scene() {
   const paint = useCallback(
     (context: CanvasRenderingContext2D, size: StageSize) => {
       paints.current += 1
+      // The page's colours now, not when the last event fired.
+      tokens.current = readTokens()
       const map = mapper(size.width, size.height)
       const [ox, oy] = map.toScreen([0, 0])
       const [ux, uy] = map.toScreen([1, 0])
@@ -394,9 +427,9 @@ function Scene() {
           <dd data-readout="rho">{m.rho.toFixed(3)}</dd>
         </div>
         <div>
-          <dt>steep \u00d7 flat</dt>
+          <dt>steep × flat</dt>
           <dd data-readout="multipliers">
-            {m.steep.toFixed(3)} \u00d7 {m.flat.toFixed(3)}
+            {m.steep.toFixed(3)} × {m.flat.toFixed(3)}
           </dd>
         </div>
       </dl>
@@ -405,21 +438,20 @@ function Scene() {
       </p>
       <div className="gd-outline" role="group" aria-label="What this shows">
         <p>
-          <b>The setup.</b> Near a minimum any smooth loss looks like L(w) =
-          \u00bd w\u1d40Aw. The matrix A is the curvature: its eigenvectors are
-          the bowl\u2019s axes and its eigenvalues say how steep each one is.
-          Here they are 1 and 1/\u03ba.
+          <b>The setup.</b> Near a minimum any smooth loss looks like L(w) = ½
+          wᵀAw. The matrix A is the curvature: its eigenvectors are the bowl’s
+          axes and its eigenvalues say how steep each one is. Here they are 1
+          and 1/κ.
         </p>
         <p>
-          <b>The step.</b> w \u2190 w \u2212 \u03b7\u2207L(w), and since \u2207L
-          = Aw the error along axis i is multiplied by 1 \u2212
-          \u03b7\u03bb\u1d62 every step. That one number is the story: the steep
-          axis needs a small \u03b7, the flat one needs a large one.
+          <b>The step.</b> w ← w − η∇L(w), and since ∇L = Aw the error along
+          axis i is multiplied by 1 − ηλᵢ every step. That one number is the
+          story: the steep axis needs a small η, the flat one needs a large one.
         </p>
         <p>
           <b>{m.momentum ? 'The momentum.' : 'The zig-zag.'}</b>{' '}
           {m.momentum
-            ? 'With momentum v \u2190 \u03b2v + \u2207L and w \u2190 w \u2212 \u03b7v, the error follows e(t+1) = (1 \u2212 \u03b7\u03bb + \u03b2)e(t) \u2212 \u03b2e(t\u22121). The factor shown is the update matrix\u2019s own, not plain gradient descent\u2019s.'
+            ? 'With momentum v \u2190 \u03b2v + \u2207L and w \u2190 w \u2212 \u03b7v, the error follows e(t+1) = (1 \u2212 \u03b7\u03bb + \u03b2)e(t) \u2212 \u03b2e(t\u22121). The factor shown is the update matrix’s own, not plain gradient descent’s.'
             : 'A multiplier between 0 and \u22121 means the error keeps its size but changes side every step: the path crosses the valley over and over instead of running along it.'}
         </p>
       </div>
@@ -542,8 +574,7 @@ function Scene() {
               />
               {asked && (
                 <p className="gd-asked" data-asked-context={asked.context}>
-                  Asked, with this step, its selection and the run\u2019s
-                  settings.
+                  Asked, with this step, its selection and the run’s settings.
                 </p>
               )}
             </Note>

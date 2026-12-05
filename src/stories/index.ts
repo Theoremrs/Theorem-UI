@@ -436,6 +436,27 @@ export const STORIES: readonly StoryMeta[] = [
     viewport: { width: 1440, height: 900 },
   },
   {
+    id: 'presentation-notebook',
+    title:
+      'Artifact presentation: the Observable exemplar, its stage output filling the workspace (AP-11)',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
+  },
+  {
+    id: 'presentation-marimo',
+    title:
+      'Artifact presentation: a marimo recording hosted, its static limits said plainly (AP-11)',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
+  },
+  {
+    id: 'composer-glass',
+    title:
+      'Composer over a full-bleed focused scene: the liquid-glass composer floating at the workspace foot (WP8)',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
+  },
+  {
     id: 'kit-button',
     title: '@theorem/ui Button: the first example on its Astryx page, in Theorem\'s theme, as an App',
     lane: 'verbatim',

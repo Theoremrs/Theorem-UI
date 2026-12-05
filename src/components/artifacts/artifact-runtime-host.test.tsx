@@ -930,3 +930,23 @@ test('a construction under the workspace wears the workspace’s glass, and give
     useAppearance.getState().setOverrides({ materials: { composer: chose } })
   }
 })
+
+test('the guard around a runtime adds no box, so a filling root resolves its height against the element the host sizes (D2)', async () => {
+  await render(
+    <Shell>
+      <View surface="docked" />
+    </Shell>,
+  )
+  const iframe = await waitFor(frame)
+  const element = iframe.closest<HTMLElement>('[data-slot="artifact-runtime"]')!
+  // The keyboard guards stand either side of the runtime's subtree. The wrapper
+  // between them must take no space of its own: `height: 100%` inside a runtime
+  // that fills a slot has to resolve against the slot's rectangle, not against
+  // a wrapper whose height is its content.
+  const wrapper = element.querySelector<HTMLElement>('[data-runtime-guard]')
+  expect(wrapper).not.toBeNull()
+  expect(wrapper!.parentElement).toBe(element)
+  const content = element.querySelector<HTMLElement>(':scope > div')
+  expect(content?.className).toContain('contents')
+  expect(element.querySelectorAll('[data-runtime-guard]')).toHaveLength(2)
+})

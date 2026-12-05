@@ -97,11 +97,16 @@ export function ArtifactMessage({ artifact }: { artifact: TheoremArtifact }) {
         })}
       >
         <ArtifactOpener value={show}>
-          <ArtifactView
-            artifact={artifact}
-            distance="preview"
-            latest={latest}
-          />
+          {/* The answer is an inline view of whatever this draws, as the
+              branch below is (D1): a notebook's frame is told `inline` here
+              too, so the host lays it in the reply rather than as a panel. */}
+          <RuntimeSurfaceContext value="inline">
+            <ArtifactView
+              artifact={artifact}
+              distance="preview"
+              latest={latest}
+            />
+          </RuntimeSurfaceContext>
         </ArtifactOpener>
       </div>
     )

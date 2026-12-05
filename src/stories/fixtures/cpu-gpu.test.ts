@@ -86,13 +86,12 @@ test('the Python model runs in the browser, says it measures nothing, and uses t
     expect(source).toContain(String(value))
   const run = cpuGpuModel.outputs!
   expect(run.revision).toBe(revisionOf(source))
-  // A notebook this page runs itself is not waiting on a host it cannot have:
-  // its recording says only what every recording says — that acting on it takes
-  // a page running the notebook — and never names a host or says it awaits one.
-  const line = marimoStatus(cpuGpuModel, { connected: false })
-  expect(line).not.toMatch(/needs (a (GPU |native )?host|a GPU host)/i)
-  expect(line).not.toContain('Awaiting')
-  expect(line).toContain('a page running the notebook')
+  // A browser notebook's recorded outputs need no native host: it can run
+  // here. What the line does say is what a picture costs (AP-11).
+  const recorded = marimoStatus(cpuGpuModel, { connected: false })
+  expect(recorded).not.toContain('Running it again needs')
+  expect(recorded).toContain('These outputs are a recording')
+  expect(recorded).toContain('needs a page running the notebook')
   expect(marimoStatus(cpuGpuModel, { running: true })).toContain('Pyodide')
   const text = run.cells.flatMap((cell) => cell.outputs.map((output) => String(output.data))).join('\n')
   expect(text).toContain('data-entity-id="crossover"')

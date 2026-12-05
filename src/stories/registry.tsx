@@ -182,6 +182,11 @@ import { FRAME_COUNTER } from './fixtures/frame-counter'
 import { grayScottDirection } from './fixtures/gray-scott-study'
 import type { GrayScottDirection } from './fixtures/gray-scott-study'
 import { GradientDescentStory } from './fixtures/presentation-gradient-descent'
+import {
+  MarimoNotebookStory,
+  ZigzagNotebookStory,
+} from './fixtures/presentation-notebook'
+import { ComposerGlassStory } from './composer-glass'
 
 // The table's settings route is not needed to boot every conversation fixture.
 const SettingsAiStory = lazy(() =>
@@ -1796,6 +1801,8 @@ export const REGISTRY: Readonly<Record<string, ComponentType>> = {
   'chromeless-gray-scott': grayScottStory,
   'chromeless-gray-scott-kit': grayScottKitStory,
   'presentation-gradient-descent': GradientDescentStory,
+  'presentation-notebook': ZigzagNotebookStory,
+  'presentation-marimo': MarimoNotebookStory,
   ...kitControlStories,
   'presentation-frame-counter': frameCounterStory,
   'chromeless-study-strip': grayScottStudy('strip', 'corner'),
@@ -1831,6 +1838,7 @@ export const REGISTRY: Readonly<Record<string, ComponentType>> = {
   'plan-card': PlanCardStory,
   'plan-card-under-way': PlanCardUnderWayStory,
   'agent-artifact-runtime': RuntimeAppStory,
+  'composer-glass': ComposerGlassStory,
   'agent-activity-compact': activityStory({}),
   'agent-activity-drawer': activityStory({
     open: true,

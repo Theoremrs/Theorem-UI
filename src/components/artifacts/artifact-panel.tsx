@@ -173,9 +173,12 @@ export function ArtifactPanel({
   // mounted, this panel is one more view of it and attaches (AR-08, AR-09);
   // without it, the runtime is the answer's, and the panel refers to that one
   // instead of mounting a second (PR #128 P1).
+  // Whether this view fills is the host's answer, not the session's: a notebook
+  // has no live session and is still one frame the host draws (D7). Read as a
+  // session, a hosted notebook's panel gave its slot no height, so the host had
+  // nowhere to lay the frame and hid it.
   const liveNewest = isLive(newest, 'interactive')
   const hostedNewest =
-    liveNewest &&
     hostPresent &&
     isHostedRenderer(representationOf(newest, 'interactive').renderer)
   const fills =
