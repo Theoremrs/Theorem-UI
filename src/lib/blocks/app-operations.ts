@@ -113,7 +113,7 @@ export const APP_OPERATIONS = [
   {
     name: APP_CONTROL,
     description:
-      "Reads and changes a running App on screen. Control actions: `list`, `set`, `invoke` (`theorem.controls.register` / @theorem/ui `control`). Live construction actions for running `@theorem/procedural` worlds: `world.inspect`, `world.set_params`, `world.prepare` (dual-fence extension plan), `world.activate` (`preparedId`; preserves unrelated human edits, returns `conflict` on overlap), `world.extract_component`, `world.install_component`. Pass `documentId` when multiple Apps are open.",
+      "Reads and changes a running App on screen. Control actions: `list`, `set`, `invoke` (`theorem.controls.register` / @theorem/ui `control`). Live construction actions for running `@theorem/procedural` worlds: `world.inspect`, `world.set_params` (supports `expectedRevision`/`expectedBindingRevision`/`writeSet`/`operationKey`), `world.prepare` (dual-fence extension plan), `world.activate` (`preparedId`, optional `operationKey`; preserves unrelated human edits, returns `conflict` on overlap), `world.cancel_prepared`, `world.extract_component`, `world.install_component`. Pass `documentId` when multiple Apps are open.",
     effect: 'presentation',
     inputSchema: {
       type: 'object',

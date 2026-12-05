@@ -826,8 +826,8 @@ export function ProceduralStageView({
               reason: 'world.activate requires preparedId.',
             }
           }
-          const outcome = world.activateExtension(request.preparedId)
-          if (outcome.status !== 'applied') {
+          const outcome = world.activateExtension(request.preparedId, request.operationKey)
+          if (outcome.status !== 'applied' && outcome.status !== 'activated' && outcome.status !== 'already-applied') {
             return {
               ok: false,
               status: outcome.status,
@@ -843,7 +843,7 @@ export function ProceduralStageView({
           const latest = world.getLatestEvaluation()
           return {
             ok: true,
-            status: 'applied',
+            status: outcome.status === 'already-applied' ? 'already-applied' : 'applied',
             worldId: world.worldId,
             instanceId: world.instanceId,
             revision: outcome.constructionRevision,
@@ -3507,29 +3507,35 @@ function menuRowStyle(compact: boolean): CSSProperties {
   }
 }
 
-function numberInputStyle(tokens: ReturnType<typeof resolveThemeTokens>, compact: boolean): CSSProperties {
+function controlSurfaceStyle(
+  tokens: ReturnType<typeof resolveThemeTokens>,
+  compact: boolean,
+  extra: CSSProperties,
+): CSSProperties {
   return {
-    width: 88,
     height: compact ? 44 : 40,
-    textAlign: 'right',
-    padding: '0 10px',
     borderRadius: 10,
-    border: `1px solid ${tokens.edge}`,
     background: tokens.control,
     color: tokens.text,
-    fontVariantNumeric: 'tabular-nums',
-    flexShrink: 0,
+    ...extra,
   }
 }
 
+function numberInputStyle(tokens: ReturnType<typeof resolveThemeTokens>, compact: boolean): CSSProperties {
+  return controlSurfaceStyle(tokens, compact, {
+    width: 88,
+    textAlign: 'right',
+    padding: '0 10px',
+    border: `1px solid ${tokens.edge}`,
+    fontVariantNumeric: 'tabular-nums',
+    flexShrink: 0,
+  })
+}
+
 function stepBtnStyle(tokens: ReturnType<typeof resolveThemeTokens>, compact: boolean): CSSProperties {
-  return {
-    height: compact ? 44 : 40,
+  return controlSurfaceStyle(tokens, compact, {
     flex: 1,
-    borderRadius: 10,
-    background: tokens.control,
-    color: tokens.text,
     fontSize: 13,
     fontWeight: 500,
-  }
+  })
 }

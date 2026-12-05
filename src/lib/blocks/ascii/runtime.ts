@@ -33,6 +33,10 @@ export interface Textmodifier {
     readonly rows: number
     readonly cellWidth: number
     readonly cellHeight: number
+    readonly offsetX?: number
+    readonly offsetY?: number
+    readonly width?: number
+    readonly height?: number
   }
   readonly fontSize: number
   readonly isDisposed?: boolean

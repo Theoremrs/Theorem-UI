@@ -176,6 +176,125 @@ export function computeSobel3x3(
   return out
 }
 
+type Pt2 = [number, number]
+type Seg2 = [Pt2, Pt2]
+
+function interpEdgeCrossing(
+  x0: number,
+  y0: number,
+  v0: number,
+  x1: number,
+  y1: number,
+  v1: number,
+  threshold: number,
+): Pt2 {
+  const dv = v1 - v0
+  const t = Math.abs(dv) < 1e-15 ? 0.5 : (threshold - v0) / dv
+  const clamped = Math.max(0, Math.min(1, t))
+  return [x0 + (x1 - x0) * clamped, y0 + (y1 - y0) * clamped]
+}
+
+function pushUniqueCrossing(crossings: Array<Pt2>, pt: Pt2): void {
+  if (!crossings.some((p) => Math.hypot(p[0] - pt[0], p[1] - pt[1]) < 1e-9)) {
+    crossings.push(pt)
+  }
+}
+
+function sampleEdgeCrossing(
+  crossings: Array<Pt2>,
+  x0: number,
+  y0: number,
+  v0: number,
+  x1: number,
+  y1: number,
+  v1: number,
+  threshold: number,
+): void {
+  if ((v0 - threshold) * (v1 - threshold) > 0) return
+  if (v0 === v1 && v0 !== threshold) return
+  if (v0 === threshold && v1 === threshold) {
+    pushUniqueCrossing(crossings, [x0, y0])
+    pushUniqueCrossing(crossings, [x1, y1])
+    return
+  }
+  pushUniqueCrossing(crossings, interpEdgeCrossing(x0, y0, v0, x1, y1, v1, threshold))
+}
+
+function collectCellContourSegments(
+  x: number,
+  y: number,
+  v00: number,
+  v10: number,
+  v11: number,
+  v01: number,
+  threshold: number,
+  segments: Array<Seg2>,
+): void {
+  const crossings: Array<Pt2> = []
+  sampleEdgeCrossing(crossings, x, y, v00, x + 1, y, v10, threshold)
+  sampleEdgeCrossing(crossings, x + 1, y, v10, x + 1, y + 1, v11, threshold)
+  sampleEdgeCrossing(crossings, x + 1, y + 1, v11, x, y + 1, v01, threshold)
+  sampleEdgeCrossing(crossings, x, y + 1, v01, x, y, v00, threshold)
+
+  if (crossings.length === 2) {
+    segments.push([crossings[0]!, crossings[1]!])
+  } else if (crossings.length === 4) {
+    const center = 0.25 * (v00 + v10 + v11 + v01)
+    if ((center >= threshold) === (v00 >= threshold)) {
+      segments.push([crossings[0]!, crossings[3]!], [crossings[1]!, crossings[2]!])
+    } else {
+      segments.push([crossings[0]!, crossings[1]!], [crossings[2]!, crossings[3]!])
+    }
+  }
+}
+
+function tryAttachSegment(chain: Array<Pt2>, seg: Seg2): boolean {
+  const nearPt = (a: Pt2, b: Pt2) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-6
+  const [p0, p1] = seg
+  const tail = chain[chain.length - 1]!
+  const head = chain[0]!
+  if (nearPt(tail, p0)) {
+    chain.push(p1)
+    return true
+  }
+  if (nearPt(tail, p1)) {
+    chain.push(p0)
+    return true
+  }
+  if (nearPt(head, p1)) {
+    chain.unshift(p0)
+    return true
+  }
+  if (nearPt(head, p0)) {
+    chain.unshift(p1)
+    return true
+  }
+  return false
+}
+
+function stitchContourChains(segments: ReadonlyArray<Seg2>): Array<Array<Pt2>> {
+  const used = new Array<boolean>(segments.length).fill(false)
+  const chains: Array<Array<Pt2>> = []
+  for (let i = 0; i < segments.length; i++) {
+    if (used[i]) continue
+    used[i] = true
+    const chain: Array<Pt2> = [segments[i]![0], segments[i]![1]]
+    let extended = true
+    while (extended) {
+      extended = false
+      for (let j = 0; j < segments.length; j++) {
+        if (!used[j] && tryAttachSegment(chain, segments[j]!)) {
+          used[j] = true
+          extended = true
+        }
+      }
+    }
+    chains.push(chain)
+  }
+  chains.sort((a, b) => b.length - a.length)
+  return chains
+}
+
 /**
  * Exact marching-squares isoline contour extraction clipped to `[0, width-1] x [0, height-1]`.
  * Chains cell segments into an ordered polyline whose endpoints lie on the domain boundary
@@ -187,132 +306,78 @@ export function extractIsolineContour(
   values: ReadonlyArray<number>,
   threshold: number,
 ): Array<[number, number]> {
-  type Pt = [number, number]
-  const segments: Array<[Pt, Pt]> = []
-
-  const interp = (
-    x0: number,
-    y0: number,
-    v0: number,
-    x1: number,
-    y1: number,
-    v1: number,
-  ): Pt => {
-    const dv = v1 - v0
-    const t = Math.abs(dv) < 1e-15 ? 0.5 : (threshold - v0) / dv
-    const clamped = Math.max(0, Math.min(1, t))
-    return [x0 + (x1 - x0) * clamped, y0 + (y1 - y0) * clamped]
-  }
-
+  const segments: Array<Seg2> = []
   for (let y = 0; y < height - 1; y++) {
     for (let x = 0; x < width - 1; x++) {
-      const v00 = values[y * width + x]!
-      const v10 = values[y * width + (x + 1)]!
-      const v11 = values[(y + 1) * width + (x + 1)]!
-      const v01 = values[(y + 1) * width + x]!
+      collectCellContourSegments(
+        x,
+        y,
+        values[y * width + x]!,
+        values[y * width + (x + 1)]!,
+        values[(y + 1) * width + (x + 1)]!,
+        values[(y + 1) * width + x]!,
+        threshold,
+        segments,
+      )
+    }
+  }
+  const chains = stitchContourChains(segments)
+  return chains[0] ?? []
+}
 
-      const crossings: Array<Pt> = []
-      const pushUnique = (pt: Pt) => {
-        if (!crossings.some((p) => Math.hypot(p[0] - pt[0], p[1] - pt[1]) < 1e-9)) {
-          crossings.push(pt)
-        }
-      }
+const NEIGHBOR_DIRS_8 = [
+  [-1, -1], [0, -1], [1, -1],
+  [-1, 0],           [1, 0],
+  [-1, 1],  [0, 1],  [1, 1],
+] as const
 
-      // Edge 0: bottom (x,y)-(x+1,y)
-      if ((v00 - threshold) * (v10 - threshold) <= 0 && (v00 !== v10 || v00 === threshold)) {
-        if (v00 === threshold && v10 === threshold) {
-          pushUnique([x, y])
-          pushUnique([x + 1, y])
-        } else {
-          pushUnique(interp(x, y, v00, x + 1, y, v10))
-        }
-      }
-      // Edge 1: right (x+1,y)-(x+1,y+1)
-      if ((v10 - threshold) * (v11 - threshold) <= 0 && (v10 !== v11 || v10 === threshold)) {
-        if (v10 === threshold && v11 === threshold) {
-          pushUnique([x + 1, y])
-          pushUnique([x + 1, y + 1])
-        } else {
-          pushUnique(interp(x + 1, y, v10, x + 1, y + 1, v11))
-        }
-      }
-      // Edge 2: top (x+1,y+1)-(x,y+1)
-      if ((v11 - threshold) * (v01 - threshold) <= 0 && (v11 !== v01 || v11 === threshold)) {
-        if (v11 === threshold && v01 === threshold) {
-          pushUnique([x + 1, y + 1])
-          pushUnique([x, y + 1])
-        } else {
-          pushUnique(interp(x + 1, y + 1, v11, x, y + 1, v01))
-        }
-      }
-      // Edge 3: left (x,y+1)-(x,y)
-      if ((v01 - threshold) * (v00 - threshold) <= 0 && (v01 !== v00 || v01 === threshold)) {
-        if (v01 === threshold && v00 === threshold) {
-          pushUnique([x, y + 1])
-          pushUnique([x, y])
-        } else {
-          pushUnique(interp(x, y + 1, v01, x, y, v00))
-        }
-      }
+interface PlateauCandidate {
+  readonly x: number
+  readonly y: number
+  readonly value: number
+}
 
-      if (crossings.length === 2) {
-        segments.push([crossings[0]!, crossings[1]!])
-      } else if (crossings.length === 4) {
-        // Saddle disambiguation via cell center average
-        const center = 0.25 * (v00 + v10 + v11 + v01)
-        const b00 = v00 >= threshold
-        if ((center >= threshold) === b00) {
-          segments.push([crossings[0]!, crossings[3]!], [crossings[1]!, crossings[2]!])
-        } else {
-          segments.push([crossings[0]!, crossings[1]!], [crossings[2]!, crossings[3]!])
+function floodFillLocalMaxPlateau(
+  startIdx: number,
+  width: number,
+  height: number,
+  values: ReadonlyArray<number>,
+  visited: Uint8Array,
+): PlateauCandidate | null {
+  const val = values[startIdx]!
+  const queue: Array<number> = [startIdx]
+  visited[startIdx] = 1
+  let minIdx = startIdx
+  let isLocalMax = true
+  let hasStrictlyLowerNeighbor = false
+
+  while (queue.length > 0) {
+    const cur = queue.shift()!
+    if (cur < minIdx) minIdx = cur
+    const cx = cur % width
+    const cy = Math.floor(cur / width)
+    for (const [dx, dy] of NEIGHBOR_DIRS_8) {
+      const nx = cx + dx
+      const ny = cy + dy
+      if (nx < 0 || nx >= width || ny < 0 || ny >= height) continue
+      const nIdx = ny * width + nx
+      const nVal = values[nIdx]!
+      if (Math.abs(nVal - val) <= 1e-12) {
+        if (!visited[nIdx]) {
+          visited[nIdx] = 1
+          queue.push(nIdx)
         }
+      } else if (nVal > val + 1e-12) {
+        isLocalMax = false
+      } else {
+        hasStrictlyLowerNeighbor = true
       }
     }
   }
 
-  if (segments.length === 0) return []
-
-  const nearPt = (a: Pt, b: Pt) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-6
-  const used = new Array<boolean>(segments.length).fill(false)
-  const chains: Array<Array<Pt>> = []
-
-  for (let i = 0; i < segments.length; i++) {
-    if (used[i]) continue
-    used[i] = true
-    const chain: Array<Pt> = [segments[i]![0], segments[i]![1]]
-    let extended = true
-    while (extended) {
-      extended = false
-      for (let j = 0; j < segments.length; j++) {
-        if (used[j]) continue
-        const [p0, p1] = segments[j]!
-        const tail = chain[chain.length - 1]!
-        const head = chain[0]!
-        if (nearPt(tail, p0)) {
-          chain.push(p1)
-          used[j] = true
-          extended = true
-        } else if (nearPt(tail, p1)) {
-          chain.push(p0)
-          used[j] = true
-          extended = true
-        } else if (nearPt(head, p1)) {
-          chain.unshift(p0)
-          used[j] = true
-          extended = true
-        } else if (nearPt(head, p0)) {
-          chain.unshift(p1)
-          used[j] = true
-          extended = true
-        }
-      }
-    }
-    chains.push(chain)
-  }
-
-  // Return the longest connected contour chain
-  chains.sort((a, b) => b.length - a.length)
-  return chains[0]!
+  return isLocalMax && hasStrictlyLowerNeighbor
+    ? { x: minIdx % width, y: Math.floor(minIdx / width), value: val }
+    : null
 }
 
 /**
@@ -331,66 +396,24 @@ export class LocalMaximaTracker {
   ) {}
 
   step(frame: LocalMaximaFrameInput): LocalMaximaFrameOutput {
+    const plateaus = this.findLocalMaxPlateaus(frame.values)
+    return { frameId: frame.frameId, features: this.applyHysteresis(plateaus) }
+  }
+
+  private findLocalMaxPlateaus(values: ReadonlyArray<number>): Array<PlateauCandidate> {
     const { width, height } = this
-    const values = frame.values
     const visited = new Uint8Array(width * height)
-    const plateaus: Array<{ x: number; y: number; value: number }> = []
-
-    const dirs = [
-      [-1, -1], [0, -1], [1, -1],
-      [-1, 0],           [1, 0],
-      [-1, 1],  [0, 1],  [1, 1],
-    ] as const
-
-    for (let y = 0; y < height; y++) {
-      for (let x = 0; x < width; x++) {
-        const idx = y * width + x
-        if (visited[idx]) continue
-        const val = values[idx]!
-        // Flood-fill 8-connected equal-value plateau
-        const queue: Array<number> = [idx]
-        visited[idx] = 1
-        let minIdx = idx
-        let isLocalMax = true
-        let hasStrictlyLowerNeighbor = false
-
-        while (queue.length > 0) {
-          const cur = queue.shift()!
-          if (cur < minIdx) minIdx = cur
-          const cx = cur % width
-          const cy = Math.floor(cur / width)
-          for (const [dx, dy] of dirs) {
-            const nx = cx + dx
-            const ny = cy + dy
-            if (nx < 0 || nx >= width || ny < 0 || ny >= height) continue
-            const nIdx = ny * width + nx
-            const nVal = values[nIdx]!
-            if (Math.abs(nVal - val) <= 1e-12) {
-              if (!visited[nIdx]) {
-                visited[nIdx] = 1
-                queue.push(nIdx)
-              }
-            } else if (nVal > val + 1e-12) {
-              isLocalMax = false
-            } else {
-              hasStrictlyLowerNeighbor = true
-            }
-          }
-        }
-
-        if (isLocalMax && hasStrictlyLowerNeighbor) {
-          plateaus.push({
-            x: minIdx % width,
-            y: Math.floor(minIdx / width),
-            value: val,
-          })
-        }
-      }
+    const plateaus: Array<PlateauCandidate> = []
+    for (let idx = 0; idx < width * height; idx++) {
+      if (visited[idx]) continue
+      const candidate = floodFillLocalMaxPlateau(idx, width, height, values, visited)
+      if (candidate) plateaus.push(candidate)
     }
-
-    // Sort deterministically by row-major coordinate before assigning birth IDs
     plateaus.sort((a, b) => a.y - b.y || a.x - b.x)
+    return plateaus
+  }
 
+  private applyHysteresis(plateaus: ReadonlyArray<PlateauCandidate>): Array<LocalMaximaFeature> {
     const nextActive = new Map<string, string>()
     const features: Array<LocalMaximaFeature> = []
     for (const p of plateaus) {
@@ -403,12 +426,9 @@ export class LocalMaximaTracker {
         features.push({ id, x: p.x, y: p.y, value: p.value })
       }
     }
-
     this.activeByCoord.clear()
-    for (const [k, v] of nextActive) {
-      this.activeByCoord.set(k, v)
-    }
-    return { frameId: frame.frameId, features }
+    for (const [k, v] of nextActive) this.activeByCoord.set(k, v)
+    return features
   }
 }
 
@@ -443,18 +463,18 @@ export function evaluateLocalMaximaSequence(spec: {
 export function traceStreamlineCase(fixture: StreamlineCaseInput): StreamlineOutput {
   const [x0, y0] = fixture.start
   const [vx, vy] = fixture.vector
-  if (vx === 0 && vy === 0) {
-    return {
-      caseId: fixture.id,
-      points: [{ x: x0, y: y0, t: 0 }],
-      termination: 'stationary',
-    }
-  }
-
   const [xmin, ymin, xmax, ymax] = fixture.bounds
+  if (vx === 0 && vy === 0) {
+    return { caseId: fixture.id, points: [{ x: x0, y: y0, t: 0 }], termination: 'stationary' }
+  }
+  if (x0 < xmin - EPSILON || x0 > xmax + EPSILON || y0 < ymin - EPSILON || y0 > ymax + EPSILON) {
+    return { caseId: fixture.id, points: [{ x: x0, y: y0, t: 0 }], termination: 'boundary' }
+  }
   const step = fixture.step
+  if (!Number.isFinite(step) || step <= 0) {
+    throw new Error(`Streamline step must be positive and finite; received ${step}.`)
+  }
   const maxSteps = fixture.maxSteps
-
   const points: Array<StreamlinePoint> = [{ x: x0, y: y0, t: 0 }]
   let x = x0
   let y = y0
@@ -469,9 +489,7 @@ export function traceStreamlineCase(fixture: StreamlineCaseInput): StreamlineOut
       const dt = Math.max(0, dtHit)
       if (dt > EPSILON) {
         t += dt
-        x = x0 + vx * t
-        y = y0 + vy * t
-        points.push({ x, y, t })
+        points.push({ x: x0 + vx * t, y: y0 + vy * t, t })
       }
       return { caseId: fixture.id, points, termination: 'boundary' }
     }
@@ -485,6 +503,77 @@ export function traceStreamlineCase(fixture: StreamlineCaseInput): StreamlineOut
   return { caseId: fixture.id, points, termination: 'max-steps' }
 }
 
+type TriIdx = [number, number, number]
+
+function buildSuperTriangleCoords(points: ReadonlyArray<readonly [number, number]>): Array<Pt2> {
+  let minX = Infinity
+  let minY = Infinity
+  let maxX = -Infinity
+  let maxY = -Infinity
+  for (const [x, y] of points) {
+    minX = Math.min(minX, x)
+    minY = Math.min(minY, y)
+    maxX = Math.max(maxX, x)
+    maxY = Math.max(maxY, y)
+  }
+  const deltaMax = Math.max(1, maxX - minX, maxY - minY)
+  const midX = (minX + maxX) * 0.5
+  const midY = (minY + maxY) * 0.5
+  return [
+    ...points.map((p): Pt2 => [p[0], p[1]]),
+    [midX - 20 * deltaMax, midY - deltaMax],
+    [midX + 20 * deltaMax, midY - deltaMax],
+    [midX, midY + 20 * deltaMax],
+  ]
+}
+
+function orient2dCoords(coords: ReadonlyArray<Pt2>, ia: number, ib: number, ic: number): number {
+  const a = coords[ia]!
+  const b = coords[ib]!
+  const c = coords[ic]!
+  return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+}
+
+function isInsideCircumcircle(coords: ReadonlyArray<Pt2>, tri: TriIdx, ip: number): boolean {
+  const a = coords[tri[0]]!
+  const b = coords[tri[1]]!
+  const c = coords[tri[2]]!
+  const p = coords[ip]!
+  const ax = a[0] - p[0]
+  const ay = a[1] - p[1]
+  const bx = b[0] - p[0]
+  const by = b[1] - p[1]
+  const cx = c[0] - p[0]
+  const cy = c[1] - p[1]
+  const det =
+    (ax * ax + ay * ay) * (bx * cy - by * cx) -
+    (bx * bx + by * by) * (ax * cy - ay * cx) +
+    (cx * cx + cy * cy) * (ax * by - ay * bx)
+  return det > 1e-11
+}
+
+function collectHoleBoundaryEdges(bad: ReadonlyArray<TriIdx>): Array<[number, number]> {
+  const edgeCounts = new Map<string, { u: number; v: number; count: number }>()
+  for (const tri of bad) {
+    const pairs: Array<[number, number]> = [
+      [tri[0], tri[1]],
+      [tri[1], tri[2]],
+      [tri[2], tri[0]],
+    ]
+    for (const [u, v] of pairs) {
+      const key = u < v ? `${u},${v}` : `${v},${u}`
+      const existing = edgeCounts.get(key)
+      if (existing) existing.count += 1
+      else edgeCounts.set(key, { u, v, count: 1 })
+    }
+  }
+  const boundary: Array<[number, number]> = []
+  for (const entry of edgeCounts.values()) {
+    if (entry.count === 1) boundary.push([entry.u, entry.v])
+  }
+  return boundary
+}
+
 /**
  * Exact 2D CCW Bowyer-Watson Delaunay triangulation.
  * Guarantees nondegenerate CCW triangles (`twiceArea > 0`), manifold edge sharing,
@@ -492,100 +581,29 @@ export function traceStreamlineCase(fixture: StreamlineCaseInput): StreamlineOut
  */
 export function delaunayTriangulate2D(
   points: ReadonlyArray<readonly [number, number]>,
-): Array<[number, number, number]> {
+): Array<TriIdx> {
   const n = points.length
   if (n < 3) return []
+  const coords = buildSuperTriangleCoords(points)
+  const makeCcw = (ia: number, ib: number, ic: number): TriIdx =>
+    orient2dCoords(coords, ia, ib, ic) >= 0 ? [ia, ib, ic] : [ia, ic, ib]
 
-  let minX = Infinity
-  let minY = Infinity
-  let maxX = -Infinity
-  let maxY = -Infinity
-  for (const [x, y] of points) {
-    if (x < minX) minX = x
-    if (y < minY) minY = y
-    if (x > maxX) maxX = x
-    if (y > maxY) maxY = y
-  }
-  const dx = Math.max(1, maxX - minX)
-  const dy = Math.max(1, maxY - minY)
-  const deltaMax = Math.max(dx, dy)
-  const midX = (minX + maxX) * 0.5
-  const midY = (minY + maxY) * 0.5
-
-  // Super-triangle vertices appended at indices n, n+1, n+2 in CCW order
-  const coords: Array<[number, number]> = [
-    ...points.map((p): [number, number] => [p[0], p[1]]),
-    [midX - 20 * deltaMax, midY - deltaMax],
-    [midX + 20 * deltaMax, midY - deltaMax],
-    [midX, midY + 20 * deltaMax],
-  ]
-
-  const orient2d = (ia: number, ib: number, ic: number): number => {
-    const a = coords[ia]!
-    const b = coords[ib]!
-    const c = coords[ic]!
-    return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
-  }
-
-  const inCircumcircle = (tri: [number, number, number], ip: number): boolean => {
-    const a = coords[tri[0]]!
-    const b = coords[tri[1]]!
-    const c = coords[tri[2]]!
-    const p = coords[ip]!
-    const ax = a[0] - p[0]
-    const ay = a[1] - p[1]
-    const bx = b[0] - p[0]
-    const by = b[1] - p[1]
-    const cx = c[0] - p[0]
-    const cy = c[1] - p[1]
-    const det =
-      (ax * ax + ay * ay) * (bx * cy - by * cx) -
-      (bx * bx + by * by) * (ax * cy - ay * cx) +
-      (cx * cx + cy * cy) * (ax * by - ay * bx)
-    return det > 1e-11
-  }
-
-  const makeCcw = (ia: number, ib: number, ic: number): [number, number, number] =>
-    orient2d(ia, ib, ic) >= 0 ? [ia, ib, ic] : [ia, ic, ib]
-
-  let triangles: Array<[number, number, number]> = [makeCcw(n, n + 1, n + 2)]
-
+  let triangles: Array<TriIdx> = [makeCcw(n, n + 1, n + 2)]
   for (let ip = 0; ip < n; ip++) {
-    const bad: Array<[number, number, number]> = []
-    const good: Array<[number, number, number]> = []
+    const bad: Array<TriIdx> = []
+    const good: Array<TriIdx> = []
     for (const tri of triangles) {
-      if (inCircumcircle(tri, ip)) bad.push(tri)
+      if (isInsideCircumcircle(coords, tri, ip)) bad.push(tri)
       else good.push(tri)
     }
-
-    // Collect directed boundary edges of the polygonal hole
-    const edgeCounts = new Map<string, { u: number; v: number; count: number }>()
-    for (const tri of bad) {
-      const triEdges: Array<[number, number]> = [
-        [tri[0], tri[1]],
-        [tri[1], tri[2]],
-        [tri[2], tri[0]],
-      ]
-      for (const [u, v] of triEdges) {
-        const key = u < v ? `${u},${v}` : `${v},${u}`
-        const existing = edgeCounts.get(key)
-        if (existing) existing.count += 1
-        else edgeCounts.set(key, { u, v, count: 1 })
-      }
-    }
-
-    for (const entry of edgeCounts.values()) {
-      if (entry.count === 1) {
-        const candidate = makeCcw(entry.u, entry.v, ip)
-        if (orient2d(candidate[0], candidate[1], candidate[2]) > 1e-11) {
-          good.push(candidate)
-        }
+    for (const [u, v] of collectHoleBoundaryEdges(bad)) {
+      const candidate = makeCcw(u, v, ip)
+      if (orient2dCoords(coords, candidate[0], candidate[1], candidate[2]) > 1e-11) {
+        good.push(candidate)
       }
     }
     triangles = good
   }
-
-  // Remove any triangle touching the super-triangle vertices
   return triangles.filter((tri) => tri[0] < n && tri[1] < n && tri[2] < n)
 }
 
@@ -665,7 +683,9 @@ export function applyOrderedBayerDither4x4(spec: BayerDitherSpec): Array<BayerDi
     for (let index = 0; index < bits.length; index++) {
       const x = index % spec.width
       const y = Math.floor(index / spec.width)
-      const rank = spec.ranks[(y + oy) % 4]![(x + ox) % 4]!
+      const ry = (((y + oy) % 4) + 4) % 4
+      const rx = (((x + ox) % 4) + 4) % 4
+      const rank = spec.ranks[ry]![rx]!
       const threshold = (rank + 0.5) / 16
       bits[index] = field.values[index]! >= threshold ? 1 : 0
     }
@@ -704,278 +724,249 @@ export function evaluateRecordedBandModulation(
   }))
 }
 
+const PURE_CPU_META = {
+  version: '1.0.0',
+  supportedBackends: ['cpu'] as const,
+  pure: true,
+  timeDependent: false,
+  deterministic: true,
+  costEstimate: 'low' as const,
+}
+
+function makeFieldAffineOp(): OperatorDefinition {
+  return {
+    opType: 'field.affine',
+    family: 'FIELD',
+    label: 'Affine Scalar Field',
+    description: 'Generates a deterministic 2D affine scalar field v(x, y) = a*x + b*y + c.',
+    inputs: [],
+    outputs: [{ name: 'field', kind: 'field' }],
+    defaultParams: { width: 8, height: 8, a: 0.25, b: 0.5, c: 0 },
+    metadata: { ...PURE_CPU_META, supportedBackends: ['cpu', 'webgpu'] },
+    evaluate: (_inputs, params, ctx) => ({
+      field: computeAffineScalarField(
+        Number(params.width ?? 8),
+        Number(params.height ?? 8),
+        Number(params.a ?? 0.25),
+        Number(params.b ?? 0.5),
+        Number(params.c ?? 0),
+        ctx.nodeId,
+      ),
+    }),
+  }
+}
+
+function makeFieldSobelOp(): OperatorDefinition {
+  return {
+    opType: 'field.sobel',
+    family: 'FIELD',
+    label: 'Sobel 3x3 Gradient',
+    description: 'Computes unnormalized 3x3 Sobel X/Y gradients and magnitude over interior samples.',
+    inputs: [{ name: 'field', kind: 'field' }],
+    outputs: [{ name: 'gradients', kind: 'table' }],
+    defaultParams: {},
+    metadata: { ...PURE_CPU_META, supportedBackends: ['cpu', 'webgpu'] },
+    evaluate: (inputs) => {
+      const field = inputs.field as ScalarField2D | undefined
+      if (!field || field.kind !== 'field') return { gradients: [] }
+      return { gradients: computeSobel3x3(field.width, field.height, field.values) }
+    },
+  }
+}
+
+function makeFieldContourOp(): OperatorDefinition {
+  return {
+    opType: 'field.contour',
+    family: 'FIELD',
+    label: 'Scalar Isoline Contour',
+    description: 'Extracts exact marching-squares isoline contour vertices clipped to domain bounds.',
+    inputs: [{ name: 'field', kind: 'field' }],
+    outputs: [{ name: 'contour', kind: 'table' }],
+    defaultParams: { threshold: 0.5 },
+    metadata: { ...PURE_CPU_META },
+    evaluate: (inputs, params) => {
+      const field = inputs.field as ScalarField2D | undefined
+      if (!field || field.kind !== 'field') return { contour: [] }
+      return {
+        contour: extractIsolineContour(field.width, field.height, field.values, Number(params.threshold ?? 0.5)),
+      }
+    },
+  }
+}
+
+function makeFieldMaximaOp(): OperatorDefinition {
+  return {
+    opType: 'field.maxima',
+    family: 'FIELD',
+    label: 'Hysteresis Local Maxima',
+    description: 'Tracks 8-connected equal-plateau local maxima with hysteresis and stable lifetime IDs.',
+    inputs: [],
+    outputs: [{ name: 'sequence', kind: 'table' }],
+    defaultParams: { width: 7, height: 5, birthThreshold: 0.7, retainThreshold: 0.4, frames: [] },
+    metadata: { ...PURE_CPU_META },
+    evaluate: (_inputs, params) => ({
+      sequence: evaluateLocalMaximaSequence({
+        width: Number(params.width ?? 7),
+        height: Number(params.height ?? 5),
+        birthThreshold: Number(params.birthThreshold ?? 0.7),
+        retainThreshold: Number(params.retainThreshold ?? 0.4),
+        frames: Array.isArray(params.frames) ? (params.frames as ReadonlyArray<LocalMaximaFrameInput>) : [],
+      }),
+    }),
+  }
+}
+
+function makeFieldStreamlineOp(): OperatorDefinition {
+  return {
+    opType: 'field.streamline',
+    family: 'FIELD',
+    label: 'Vector Streamline Integrator',
+    description: 'Integrates vector-field streamlines with exact rectangular boundary clipping.',
+    inputs: [],
+    outputs: [{ name: 'streamlines', kind: 'table' }],
+    defaultParams: { cases: [] },
+    metadata: { ...PURE_CPU_META },
+    evaluate: (_inputs, params) => ({
+      streamlines: (
+        Array.isArray(params.cases) ? (params.cases as ReadonlyArray<StreamlineCaseInput>) : []
+      ).map(traceStreamlineCase),
+    }),
+  }
+}
+
+function makeGeomDelaunayOp(): OperatorDefinition {
+  return {
+    opType: 'geom.delaunay',
+    family: 'GEOMETRY',
+    label: 'Delaunay Triangulation',
+    description: 'Exact CCW 2D Bowyer-Watson Delaunay triangulation with decorative visual-topology tag.',
+    inputs: [],
+    outputs: [
+      { name: 'triangles', kind: 'table' },
+      { name: 'overlay', kind: 'any' },
+    ],
+    defaultParams: { points: [], encoding: 'delaunay-mesh' },
+    metadata: { ...PURE_CPU_META },
+    evaluate: (_inputs, params) => {
+      const pts = Array.isArray(params.points)
+        ? (params.points as ReadonlyArray<readonly [number, number]>)
+        : []
+      const triangles = delaunayTriangulate2D(pts)
+      return {
+        triangles,
+        overlay: buildDecorativeDelaunayOverlay(
+          pts,
+          typeof params.encoding === 'string' ? params.encoding : 'delaunay-mesh',
+        ),
+      }
+    },
+  }
+}
+
+function makeFieldQuadtreeOp(): OperatorDefinition {
+  return {
+    opType: 'field.quadtree',
+    family: 'FIELD',
+    label: 'Adaptive Quadtree Subdivision',
+    description: 'Recursively refines dyadic cells whose importance exceeds splitThreshold below maxDepth.',
+    inputs: [],
+    outputs: [{ name: 'leaves', kind: 'table' }],
+    defaultParams: {
+      bounds: [0, 0, 1, 1],
+      maxDepth: 2,
+      splitThreshold: 0.45,
+      highRegion: [0, 0, 0.5, 0.5],
+      insideImportance: 0.85,
+      outsideImportance: 0.15,
+    },
+    metadata: { ...PURE_CPU_META },
+    evaluate: (_inputs, params) => ({
+      leaves: subdivideQuadtree({
+        bounds: params.bounds as readonly [number, number, number, number],
+        maxDepth: Number(params.maxDepth ?? 2),
+        splitThreshold: Number(params.splitThreshold ?? 0.45),
+        highRegion: params.highRegion as readonly [number, number, number, number],
+        insideImportance: Number(params.insideImportance ?? 0.85),
+        outsideImportance: Number(params.outsideImportance ?? 0.15),
+      }),
+    }),
+  }
+}
+
+function makeImageDitherOp(): OperatorDefinition {
+  return {
+    opType: 'image.dither',
+    family: 'MEDIA',
+    label: 'Ordered 4x4 Bayer Dither',
+    description: 'Applies linear-luminance ordered 4x4 Bayer threshold dithering.',
+    inputs: [],
+    outputs: [{ name: 'outputs', kind: 'image' }],
+    defaultParams: {
+      width: 8,
+      height: 8,
+      ranks: [
+        [0, 8, 2, 10],
+        [12, 4, 14, 6],
+        [3, 11, 1, 9],
+        [15, 7, 13, 5],
+      ],
+      offset: [0, 0],
+      fields: [],
+    },
+    metadata: { ...PURE_CPU_META, supportedBackends: ['cpu', 'webgl2'] },
+    evaluate: (_inputs, params) => ({
+      outputs: applyOrderedBayerDither4x4({
+        width: Number(params.width ?? 8),
+        height: Number(params.height ?? 8),
+        ranks: params.ranks as ReadonlyArray<ReadonlyArray<number>>,
+        offset: params.offset as readonly [number, number],
+        fields: Array.isArray(params.fields) ? (params.fields as BayerDitherSpec['fields']) : [],
+      }),
+    }),
+  }
+}
+
+function makeRecordedModulationOp(): OperatorDefinition {
+  return {
+    opType: 'signal.recordedModulation',
+    family: 'SIGNAL',
+    label: 'Recorded Band Modulation',
+    description: 'Modulates parameters from recorded band tracks with linear interpolation and explicit time ramp.',
+    inputs: [],
+    outputs: [{ name: 'samples', kind: 'table' }],
+    defaultParams: {
+      recording: { id: 'empty', times: [0, 1], bands: { low: [0, 0] } },
+      selectedBand: 'low',
+      queryTimes: [0, 1],
+      bias: 0,
+      gain: 1,
+      timeSlope: 0,
+    },
+    metadata: { ...PURE_CPU_META },
+    evaluate: (_inputs, params) => ({
+      samples: evaluateRecordedBandModulation({
+        recording: params.recording as RecordedBandTrack,
+        selectedBand: String(params.selectedBand ?? 'low'),
+        queryTimes: Array.isArray(params.queryTimes) ? (params.queryTimes as ReadonlyArray<number>) : [],
+        bias: Number(params.bias ?? 0),
+        gain: Number(params.gain ?? 1),
+        timeSlope: Number(params.timeSlope ?? 0),
+      }),
+    }),
+  }
+}
+
 /** Registers the initial field, image, topology, and modulation operator definitions. */
 export function createFieldOperators(): Array<OperatorDefinition> {
   return [
-    {
-      opType: 'field.affine',
-      family: 'FIELD',
-      label: 'Affine Scalar Field',
-      description: 'Generates a deterministic 2D affine scalar field v(x, y) = a*x + b*y + c.',
-      inputs: [],
-      outputs: [{ name: 'field', kind: 'field' }],
-      defaultParams: { width: 8, height: 8, a: 0.25, b: 0.5, c: 0 },
-      metadata: {
-        version: '1.0.0',
-        supportedBackends: ['cpu', 'webgpu'],
-        pure: true,
-        timeDependent: false,
-        deterministic: true,
-        costEstimate: 'low',
-      },
-      evaluate: (_inputs, params, ctx) => ({
-        field: computeAffineScalarField(
-          Number(params.width ?? 8),
-          Number(params.height ?? 8),
-          Number(params.a ?? 0.25),
-          Number(params.b ?? 0.5),
-          Number(params.c ?? 0),
-          ctx.nodeId,
-        ),
-      }),
-    },
-    {
-      opType: 'field.sobel',
-      family: 'FIELD',
-      label: 'Sobel 3x3 Gradient',
-      description: 'Computes unnormalized 3x3 Sobel X/Y gradients and magnitude over interior samples.',
-      inputs: [{ name: 'field', kind: 'field' }],
-      outputs: [{ name: 'gradients', kind: 'table' }],
-      defaultParams: {},
-      metadata: {
-        version: '1.0.0',
-        supportedBackends: ['cpu', 'webgpu'],
-        pure: true,
-        timeDependent: false,
-        deterministic: true,
-        costEstimate: 'low',
-      },
-      evaluate: (inputs) => {
-        const field = inputs.field as ScalarField2D | undefined
-        if (!field || field.kind !== 'field') return { gradients: [] }
-        return { gradients: computeSobel3x3(field.width, field.height, field.values) }
-      },
-    },
-    {
-      opType: 'field.contour',
-      family: 'FIELD',
-      label: 'Scalar Isoline Contour',
-      description: 'Extracts exact marching-squares isoline contour vertices clipped to domain bounds.',
-      inputs: [{ name: 'field', kind: 'field' }],
-      outputs: [{ name: 'contour', kind: 'table' }],
-      defaultParams: { threshold: 0.5 },
-      metadata: {
-        version: '1.0.0',
-        supportedBackends: ['cpu'],
-        pure: true,
-        timeDependent: false,
-        deterministic: true,
-        costEstimate: 'low',
-      },
-      evaluate: (inputs, params) => {
-        const field = inputs.field as ScalarField2D | undefined
-        if (!field || field.kind !== 'field') return { contour: [] }
-        return {
-          contour: extractIsolineContour(
-            field.width,
-            field.height,
-            field.values,
-            Number(params.threshold ?? 0.5),
-          ),
-        }
-      },
-    },
-    {
-      opType: 'field.maxima',
-      family: 'FIELD',
-      label: 'Hysteresis Local Maxima',
-      description: 'Tracks 8-connected equal-plateau local maxima with hysteresis and stable lifetime IDs.',
-      inputs: [],
-      outputs: [{ name: 'sequence', kind: 'table' }],
-      defaultParams: { width: 7, height: 5, birthThreshold: 0.7, retainThreshold: 0.4, frames: [] },
-      metadata: {
-        version: '1.0.0',
-        supportedBackends: ['cpu'],
-        pure: true,
-        timeDependent: false,
-        deterministic: true,
-        costEstimate: 'low',
-      },
-      evaluate: (_inputs, params) => ({
-        sequence: evaluateLocalMaximaSequence({
-          width: Number(params.width ?? 7),
-          height: Number(params.height ?? 5),
-          birthThreshold: Number(params.birthThreshold ?? 0.7),
-          retainThreshold: Number(params.retainThreshold ?? 0.4),
-          frames: Array.isArray(params.frames)
-            ? (params.frames as ReadonlyArray<LocalMaximaFrameInput>)
-            : [],
-        }),
-      }),
-    },
-    {
-      opType: 'field.streamline',
-      family: 'FIELD',
-      label: 'Vector Streamline Integrator',
-      description: 'Integrates vector-field streamlines with exact rectangular boundary clipping.',
-      inputs: [],
-      outputs: [{ name: 'streamlines', kind: 'table' }],
-      defaultParams: { cases: [] },
-      metadata: {
-        version: '1.0.0',
-        supportedBackends: ['cpu'],
-        pure: true,
-        timeDependent: false,
-        deterministic: true,
-        costEstimate: 'low',
-      },
-      evaluate: (_inputs, params) => ({
-        streamlines: (
-          Array.isArray(params.cases) ? (params.cases as ReadonlyArray<StreamlineCaseInput>) : []
-        ).map(traceStreamlineCase),
-      }),
-    },
-    {
-      opType: 'geom.delaunay',
-      family: 'GEOMETRY',
-      label: 'Delaunay Triangulation',
-      description: 'Exact CCW 2D Bowyer-Watson Delaunay triangulation with decorative visual-topology tag.',
-      inputs: [],
-      outputs: [
-        { name: 'triangles', kind: 'table' },
-        { name: 'overlay', kind: 'any' },
-      ],
-      defaultParams: { points: [], encoding: 'delaunay-mesh' },
-      metadata: {
-        version: '1.0.0',
-        supportedBackends: ['cpu'],
-        pure: true,
-        timeDependent: false,
-        deterministic: true,
-        costEstimate: 'low',
-      },
-      evaluate: (_inputs, params) => {
-        const pts = Array.isArray(params.points)
-          ? (params.points as ReadonlyArray<readonly [number, number]>)
-          : []
-        const triangles = delaunayTriangulate2D(pts)
-        return {
-          triangles,
-          overlay: {
-            kind: 'visual-topology',
-            decorative: true,
-            encoding: typeof params.encoding === 'string' ? params.encoding : 'delaunay-mesh',
-            triangles,
-          } satisfies VisualTopologyOverlay,
-        }
-      },
-    },
-    {
-      opType: 'field.quadtree',
-      family: 'FIELD',
-      label: 'Adaptive Quadtree Subdivision',
-      description: 'Recursively refines dyadic cells whose importance exceeds splitThreshold below maxDepth.',
-      inputs: [],
-      outputs: [{ name: 'leaves', kind: 'table' }],
-      defaultParams: {
-        bounds: [0, 0, 1, 1],
-        maxDepth: 2,
-        splitThreshold: 0.45,
-        highRegion: [0, 0, 0.5, 0.5],
-        insideImportance: 0.85,
-        outsideImportance: 0.15,
-      },
-      metadata: {
-        version: '1.0.0',
-        supportedBackends: ['cpu'],
-        pure: true,
-        timeDependent: false,
-        deterministic: true,
-        costEstimate: 'low',
-      },
-      evaluate: (_inputs, params) => ({
-        leaves: subdivideQuadtree({
-          bounds: params.bounds as readonly [number, number, number, number],
-          maxDepth: Number(params.maxDepth ?? 2),
-          splitThreshold: Number(params.splitThreshold ?? 0.45),
-          highRegion: params.highRegion as readonly [number, number, number, number],
-          insideImportance: Number(params.insideImportance ?? 0.85),
-          outsideImportance: Number(params.outsideImportance ?? 0.15),
-        }),
-      }),
-    },
-    {
-      opType: 'image.dither',
-      family: 'MEDIA',
-      label: 'Ordered 4x4 Bayer Dither',
-      description: 'Applies linear-luminance ordered 4x4 Bayer threshold dithering.',
-      inputs: [],
-      outputs: [{ name: 'outputs', kind: 'image' }],
-      defaultParams: {
-        width: 8,
-        height: 8,
-        ranks: [
-          [0, 8, 2, 10],
-          [12, 4, 14, 6],
-          [3, 11, 1, 9],
-          [15, 7, 13, 5],
-        ],
-        offset: [0, 0],
-        fields: [],
-      },
-      metadata: {
-        version: '1.0.0',
-        supportedBackends: ['cpu', 'webgl2'],
-        pure: true,
-        timeDependent: false,
-        deterministic: true,
-        costEstimate: 'low',
-      },
-      evaluate: (_inputs, params) => ({
-        outputs: applyOrderedBayerDither4x4({
-          width: Number(params.width ?? 8),
-          height: Number(params.height ?? 8),
-          ranks: params.ranks as ReadonlyArray<ReadonlyArray<number>>,
-          offset: params.offset as readonly [number, number],
-          fields: Array.isArray(params.fields)
-            ? (params.fields as BayerDitherSpec['fields'])
-            : [],
-        }),
-      }),
-    },
-    {
-      opType: 'signal.recordedModulation',
-      family: 'SIGNAL',
-      label: 'Recorded Band Modulation',
-      description: 'Modulates parameters from recorded band tracks with linear interpolation and explicit time ramp.',
-      inputs: [],
-      outputs: [{ name: 'samples', kind: 'table' }],
-      defaultParams: {
-        recording: { id: 'empty', times: [0, 1], bands: { low: [0, 0] } },
-        selectedBand: 'low',
-        queryTimes: [0, 1],
-        bias: 0,
-        gain: 1,
-        timeSlope: 0,
-      },
-      metadata: {
-        version: '1.0.0',
-        supportedBackends: ['cpu'],
-        pure: true,
-        timeDependent: false,
-        deterministic: true,
-        costEstimate: 'low',
-      },
-      evaluate: (_inputs, params) => ({
-        samples: evaluateRecordedBandModulation({
-          recording: params.recording as RecordedBandTrack,
-          selectedBand: String(params.selectedBand ?? 'low'),
-          queryTimes: Array.isArray(params.queryTimes) ? (params.queryTimes as ReadonlyArray<number>) : [],
-          bias: Number(params.bias ?? 0),
-          gain: Number(params.gain ?? 1),
-          timeSlope: Number(params.timeSlope ?? 0),
-        }),
-      }),
-    },
+    makeFieldAffineOp(),
+    makeFieldSobelOp(),
+    makeFieldContourOp(),
+    makeFieldMaximaOp(),
+    makeFieldStreamlineOp(),
+    makeGeomDelaunayOp(),
+    makeFieldQuadtreeOp(),
+    makeImageDitherOp(),
+    makeRecordedModulationOp(),
   ]
 }

@@ -72,6 +72,8 @@ export class TextmodeAsciiRenderer {
   }
   private readyPromise: Promise<void>
   private resolveReady!: () => void
+  private rasterSamplerCanvas: HTMLCanvasElement | null = null
+  private rasterSamplerCtx: CanvasRenderingContext2D | null = null
 
   constructor(canvas: HTMLCanvasElement, options: AsciiRendererOptions) {
     this.canvas = canvas
@@ -80,23 +82,16 @@ export class TextmodeAsciiRenderer {
     this.cellSize = Math.max(6, Math.round(options.cellSize ?? 12))
     this.dpr = Math.max(1, Math.min(2, options.dpr ?? 1))
     this.mode = options.mode ?? 'raster'
-    this.style = {
-      glyphRamp: options.style?.glyphRamp ?? ASCII_DEFAULT_GLYPH_RAMP,
-      colorMode: options.style?.colorMode ?? 'fixed',
-      charColor: options.style?.charColor ?? [255, 255, 255],
-      backgroundColor: options.style?.backgroundColor ?? [0, 0, 0],
-      invert: options.style?.invert ?? false,
-      flipY: options.style?.flipY ?? false,
-    }
-
+    this.style = normalizeAsciiStyle(options.style)
     this.readyPromise = new Promise<void>((resolve) => {
       this.resolveReady = resolve
     })
-
-    // Ensure backing store matches requested pixel size before textmode initializes its grid
     this.canvas.width = Math.round(this.width * this.dpr)
     this.canvas.height = Math.round(this.height * this.dpr)
+    this.initializeTextmode()
+  }
 
+  private initializeTextmode(): void {
     try {
       const t = textmode.create({
         canvas: this.canvas,
@@ -257,6 +252,32 @@ export class TextmodeAsciiRenderer {
     this.semanticSamples = samples
   }
 
+  private buildNotReadyReceipt(
+    meta: { readonly binding: AsciiPickBinding; readonly simulationTime?: number; readonly computeGeneration?: number },
+    t0: number,
+    cols: number,
+    rows: number,
+  ): AsciiFrameReceipt {
+    return {
+      engine: 'textmode.js',
+      version: '0.18.2',
+      backend: 'webgl2',
+      mode: this.mode,
+      sourceFrameToken: meta.binding.sourceFrameToken,
+      binding: meta.binding,
+      columns: cols,
+      rows,
+      cellWidth: this.cellSize,
+      cellHeight: this.cellSize,
+      drawnGlyphs: 0,
+      completedAt: t0,
+      simulationTime: meta.simulationTime ?? 0,
+      computeGeneration: meta.computeGeneration ?? 0,
+      transfer: { mode: 'canvas-copy', bytesPerFrame: 0, durationMs: 0 },
+      ready: false,
+    }
+  }
+
   /**
    * Render one controlled ASCII frame AFTER the upstream PlayCanvas frame has
    * finished drawing. Records the exact `sourceFrameToken`, `binding`, measured
@@ -271,44 +292,22 @@ export class TextmodeAsciiRenderer {
     if (meta.semanticSamples) {
       this.semanticSamples = meta.semanticSamples
     }
-    this.lastBinding = meta.binding
-
     const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now()
     const cols = this.columns
     const rows = this.rows
 
     if (!this.tm || !this.ready || this.disposed || this.tm.isDisposed) {
-      return {
-        engine: 'textmode.js',
-        version: '0.18.2',
-        backend: 'webgl2',
-        mode: this.mode,
-        sourceFrameToken: meta.binding.sourceFrameToken,
-        binding: meta.binding,
-        columns: cols,
-        rows,
-        cellWidth: this.cellSize,
-        cellHeight: this.cellSize,
-        drawnGlyphs: 0,
-        completedAt: t0,
-        simulationTime: meta.simulationTime ?? 0,
-        computeGeneration: meta.computeGeneration ?? 0,
-        transfer: { mode: 'canvas-copy', bytesPerFrame: 0, durationMs: 0 },
-        ready: false,
-      }
+      return this.buildNotReadyReceipt(meta, t0, cols, rows)
     }
 
+    this.lastBinding = meta.binding
     if (this.mode === 'raster' && this.sourceCanvas && !this.sourceTexture) {
       this.bindSourceTextureInternal(this.sourceCanvas)
     }
 
-    // Build semantic cell table for export & semantic picking
     this.rebuildCellRecords(cols, rows)
-
-    // Execute real textmode.js WebGL2 pass synchronously via redraw()
     this.tm.redraw(1)
     const completedAt = typeof performance !== 'undefined' ? performance.now() : Date.now()
-    const durationMs = Math.max(0, completedAt - t0)
     const bytesPerFrame =
       this.mode === 'raster' && this.sourceCanvas
         ? this.sourceCanvas.width * this.sourceCanvas.height * 4
@@ -317,11 +316,8 @@ export class TextmodeAsciiRenderer {
     this.lastTransfer = {
       mode: 'canvas-copy',
       bytesPerFrame,
-      durationMs,
+      durationMs: Math.max(0, completedAt - t0),
     }
-
-    const drawnGlyphs =
-      this.mode === 'raster' ? cols * rows : Math.max(this.lastCells.length, this.semanticSamples.length)
 
     const receipt: AsciiFrameReceipt = {
       engine: 'textmode.js',
@@ -334,7 +330,8 @@ export class TextmodeAsciiRenderer {
       rows,
       cellWidth: this.tm.grid?.cellWidth ?? this.cellSize,
       cellHeight: this.tm.grid?.cellHeight ?? this.cellSize,
-      drawnGlyphs,
+      drawnGlyphs:
+        this.mode === 'raster' ? cols * rows : Math.max(this.lastCells.length, this.semanticSamples.length),
       completedAt,
       simulationTime: meta.simulationTime ?? 0,
       computeGeneration: meta.computeGeneration ?? 0,
@@ -356,9 +353,8 @@ export class TextmodeAsciiRenderer {
       return
     }
 
-    // Semantic glyphs mode (or raster fallback if no source texture attached yet)
-    const halfCols = Math.floor(cols / 2)
-    const halfRows = Math.floor(rows / 2)
+    const halfCols = Math.floor((cols - 1) / 2)
+    const halfRows = Math.floor((rows - 1) / 2)
     for (const cell of this.lastCells) {
       const col = cell.color ?? this.style.charColor
       t.push()
@@ -407,8 +403,8 @@ export class TextmodeAsciiRenderer {
   }
 
   /**
-   * Map a displayed canvas pixel `(pixelX, pixelY)` to a glyph cell and source
-   * canvas pixel coordinates for exact semantic picking.
+   * Map a displayed canvas CSS pixel `(pixelX, pixelY)` to a glyph cell and source
+   * canvas CSS pixel coordinates for exact DPR-safe semantic picking.
    */
   mapDisplayToSource(pixelX: number, pixelY: number): {
     readonly col: number
@@ -420,18 +416,23 @@ export class TextmodeAsciiRenderer {
   } {
     const cols = Math.max(1, this.columns)
     const rows = Math.max(1, this.rows)
-    const w = Math.max(1, this.canvas.width)
-    const h = Math.max(1, this.canvas.height)
-    const normX = Math.max(0, Math.min(0.999999, pixelX / w))
-    const normY = Math.max(0, Math.min(0.999999, pixelY / h))
+    const dpr = Math.max(1, this.dpr)
+    const cssW = Math.max(1, this.canvas.width / dpr)
+    const cssH = Math.max(1, this.canvas.height / dpr)
+    const grid = this.tm?.grid
+    const offsetX = (grid?.offsetX ?? 0) / dpr
+    const offsetY = (grid?.offsetY ?? 0) / dpr
+    const contentW = grid?.width ? Math.max(1, grid.width / dpr) : cssW
+    const contentH = grid?.height ? Math.max(1, grid.height / dpr) : cssH
+    const normX = Math.max(0, Math.min(0.999999, (pixelX - offsetX) / contentW))
+    const normY = Math.max(0, Math.min(0.999999, (pixelY - offsetY) / contentH))
     const col = Math.floor(normX * cols)
     const row = Math.floor(normY * rows)
-    const srcW = this.sourceCanvas?.width ?? w
-    const srcH = this.sourceCanvas?.height ?? h
+    const srcW = this.sourceCanvas ? this.sourceCanvas.width / dpr : cssW
+    const srcH = this.sourceCanvas ? this.sourceCanvas.height / dpr : cssH
     const sourceX = ((col + 0.5) / cols) * srcW
     const sourceY = ((row + 0.5) / rows) * srcH
-    const semanticCell =
-      this.lastCells.find((c) => c.col === col && c.row === row) ?? null
+    const semanticCell = this.lastCells.find((c) => c.col === col && c.row === row) ?? null
     return {
       col,
       row,
@@ -442,12 +443,60 @@ export class TextmodeAsciiRenderer {
     }
   }
 
-  /** Export semantic/character grid (distinct from raster PNG capture). */
+  private sampleRasterCells(cols: number, rows: number): Array<AsciiCellRecord> {
+    if (!this.sourceCanvas || typeof document === 'undefined') return []
+    if (!this.rasterSamplerCanvas) {
+      this.rasterSamplerCanvas = document.createElement('canvas')
+      this.rasterSamplerCtx = this.rasterSamplerCanvas.getContext('2d', { willReadFrequently: true })
+    }
+    const ctx = this.rasterSamplerCtx
+    if (!ctx || !this.rasterSamplerCanvas) return []
+    if (this.rasterSamplerCanvas.width !== cols || this.rasterSamplerCanvas.height !== rows) {
+      this.rasterSamplerCanvas.width = cols
+      this.rasterSamplerCanvas.height = rows
+    }
+    ctx.drawImage(this.sourceCanvas, 0, 0, cols, rows)
+    const rgba = ctx.getImageData(0, 0, cols, rows).data
+    const semanticByCell = new Map<string, AsciiCellRecord>()
+    for (const c of this.lastCells) semanticByCell.set(`${c.col},${c.row}`, c)
+
+    const out: Array<AsciiCellRecord> = []
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const off = (r * cols + c) * 4
+        const red = rgba[off] ?? 0
+        const green = rgba[off + 1] ?? 0
+        const blue = rgba[off + 2] ?? 0
+        const lum = (0.2126 * red + 0.7152 * green + 0.0722 * blue) / 255
+        const mappedLum = this.style.invert ? 1 - lum : lum
+        const glyph = mapLuminanceToGlyph(mappedLum, this.style.glyphRamp)
+        const sem = semanticByCell.get(`${c},${r}`)
+        if (glyph !== ' ' || sem) {
+          out.push({
+            col: c,
+            row: r,
+            glyph,
+            sampleIds: sem ? [...sem.sampleIds] : [],
+            value: mappedLum,
+            depth: sem?.depth ?? 0,
+            color: [red, green, blue],
+          })
+        }
+      }
+    }
+    return out
+  }
+
+  /** Export semantic or sampled raster character grid (distinct from raster PNG capture). */
   exportCharacterGrid(): AsciiGridExport {
     const cols = this.columns
     const rows = this.rows
+    const cells =
+      this.mode === 'raster' && this.sourceCanvas
+        ? this.sampleRasterCells(cols, rows)
+        : this.lastCells.map((c) => ({ ...c, sampleIds: [...c.sampleIds] }))
     const lookup = new Map<string, string>()
-    for (const c of this.lastCells) {
+    for (const c of cells) {
       lookup.set(`${c.col},${c.row}`, c.glyph)
     }
     const lines: Array<string> = []
@@ -468,7 +517,7 @@ export class TextmodeAsciiRenderer {
       glyphRamp: this.style.glyphRamp,
       sourceFrameToken: this.lastBinding.sourceFrameToken,
       binding: this.lastBinding,
-      cells: this.lastCells.map((c) => ({ ...c, sampleIds: [...c.sampleIds] })),
+      cells,
       text: lines.join('\n'),
     }
   }
@@ -481,6 +530,7 @@ export class TextmodeAsciiRenderer {
     if (this.disposed) return
     this.disposed = true
     this.ready = false
+    this.resolveReady()
     if (this.sourceTexture) {
       try {
         this.sourceTexture.dispose()
@@ -494,6 +544,19 @@ export class TextmodeAsciiRenderer {
       this.tm = null
     }
     this.sourceCanvas = null
+    this.rasterSamplerCanvas = null
+    this.rasterSamplerCtx = null
     this.lastCells = []
+  }
+}
+
+function normalizeAsciiStyle(style?: Partial<AsciiStyleConfig>): Required<AsciiStyleConfig> {
+  return {
+    glyphRamp: style?.glyphRamp ?? ASCII_DEFAULT_GLYPH_RAMP,
+    colorMode: style?.colorMode ?? 'fixed',
+    charColor: style?.charColor ?? [255, 255, 255],
+    backgroundColor: style?.backgroundColor ?? [0, 0, 0],
+    invert: style?.invert ?? false,
+    flipY: style?.flipY ?? false,
   }
 }

@@ -54,15 +54,329 @@ export interface ProceduralPlayCanvasTelemetry {
   readonly asciiRows: number
 }
 
-function fastBranchDigest(
+function hashNumberArray(seed: number, values: ReadonlyArray<number>): number {
+  let h = seed >>> 0
+  for (let i = 0; i < values.length; i++) {
+    const scaled = Math.round((values[i] ?? 0) * 10_000) | 0
+    h ^= scaled & 0xff
+    h = Math.imul(h, 0x01000193)
+    h ^= (scaled >>> 8) & 0xff
+    h = Math.imul(h, 0x01000193)
+    h ^= (scaled >>> 16) & 0xff
+    h = Math.imul(h, 0x01000193)
+    h ^= (scaled >>> 24) & 0xff
+    h = Math.imul(h, 0x01000193)
+  }
+  return h >>> 0
+}
+
+function computeBranchDigest(
   kind: string,
-  count: number,
-  sampleA: number,
-  sampleB: number,
-  sampleC: number,
+  positions: ReadonlyArray<number>,
+  colors: ReadonlyArray<number>,
   extra = 0,
 ): string {
-  return `${kind}:${count}:${sampleA.toFixed(4)}:${sampleB.toFixed(4)}:${sampleC.toFixed(4)}:${extra.toFixed(3)}`
+  let h = 0x811c9dc5
+  h = hashNumberArray(h, positions)
+  h = hashNumberArray(h, colors)
+  h = hashNumberArray(h, [extra])
+  return `${kind}:${positions.length}:${colors.length}:${h.toString(16).padStart(8, '0')}`
+}
+
+interface BranchState {
+  digest: string
+  revision: number
+}
+
+function resolveRetainedRevision(
+  cache: Map<string, BranchState>,
+  id: string,
+  digest: string,
+): number {
+  const prev = cache.get(id)
+  if (prev && prev.digest === digest) return prev.revision
+  const nextRev = (prev?.revision ?? 0) + 1
+  cache.set(id, { digest, revision: nextRev })
+  return nextRev
+}
+
+function buildSolidMeshBranch(
+  mesh: RenderScenePayload['geometry']['meshes'][number],
+  cache: Map<string, BranchState>,
+): PlayCanvasMeshBranchInput | null {
+  const triPos: Array<number> = []
+  const triCol: Array<number> = []
+  const lightNorm = Math.hypot(0.25, 0.85, 0.45)
+  for (const t of mesh.triangles) {
+    if (t.alpha < 0.08) continue
+    const ux = t.b[0] - t.a[0]
+    const uy = t.b[1] - t.a[1]
+    const uz = t.b[2] - t.a[2]
+    const vx = t.c[0] - t.a[0]
+    const vy = t.c[1] - t.a[1]
+    const vz = t.c[2] - t.a[2]
+    const nx = uy * vz - uz * vy
+    const ny = uz * vx - ux * vz
+    const nz = ux * vy - uy * vx
+    const nl = Math.hypot(nx, ny, nz) || 1
+    const ndl = Math.abs((nx * 0.25 + ny * 0.85 + nz * 0.45) / (nl * lightNorm))
+    const shade = 0.72 + 0.52 * ndl
+    const r = Math.min(1, t.fillColor[0] * shade)
+    const g = Math.min(1, t.fillColor[1] * shade)
+    const b = Math.min(1, t.fillColor[2] * shade)
+    triPos.push(t.a[0], t.a[1], t.a[2], t.b[0], t.b[1], t.b[2], t.c[0], t.c[1], t.c[2])
+    triCol.push(r, g, b, 1, r, g, b, 1, r, g, b, 1)
+  }
+  if (triPos.length < 9) return null
+  const digest = computeBranchDigest('tri', triPos, triCol)
+  return {
+    id: mesh.id,
+    branchId: mesh.id,
+    revision: resolveRetainedRevision(cache, mesh.id, digest),
+    digest,
+    positions: triPos,
+    colors: triCol,
+    primitiveType: 'triangles',
+    unlit: true,
+    doubleSided: true,
+    pickable: true,
+  }
+}
+
+function buildEdgeMeshBranch(
+  mesh: RenderScenePayload['geometry']['meshes'][number],
+  lineBrightness: number,
+  cache: Map<string, BranchState>,
+): { branch: PlayCanvasMeshBranchInput | null; edgeCount: number } {
+  const edgePos: Array<number> = []
+  const edgeCol: Array<number> = []
+  const lineBoost = Math.max(0.2, lineBrightness)
+  let edgeCount = 0
+  for (const e of mesh.edges) {
+    if (e.alpha < 0.004) continue
+    const boost = (e.highlight ? 1.28 : 1.0) * lineBoost * Math.max(0.35, e.alpha)
+    const r = Math.min(1, e.color[0] * boost)
+    const g = Math.min(1, e.color[1] * boost)
+    const b = Math.min(1, e.color[2] * boost)
+    edgePos.push(e.a[0], e.a[1], e.a[2], e.b[0], e.b[1], e.b[2])
+    edgeCol.push(r, g, b, 1, r, g, b, 1)
+    edgeCount += 1
+  }
+  if (edgePos.length < 6) return { branch: null, edgeCount }
+  const edgeId = `${mesh.id}::edges`
+  const digest = computeBranchDigest('edge', edgePos, edgeCol, lineBrightness)
+  return {
+    edgeCount,
+    branch: {
+      id: edgeId,
+      branchId: `${mesh.id}:edges`,
+      revision: resolveRetainedRevision(cache, edgeId, digest),
+      digest,
+      positions: edgePos,
+      colors: edgeCol,
+      primitiveType: 'lines',
+      unlit: true,
+      pickable: false,
+    },
+  }
+}
+
+function buildCurveBranch(
+  curve: RenderScenePayload['geometry']['curves'][number],
+  lineBrightness: number,
+  cache: Map<string, BranchState>,
+): { branch: PlayCanvasMeshBranchInput | null; curveCount: number } {
+  const pts = curve.points
+  const segCount = curve.closed ? pts.length : pts.length - 1
+  if (segCount <= 0) return { branch: null, curveCount: 0 }
+  const cPos: Array<number> = []
+  const cCol: Array<number> = []
+  const lineBoost = Math.max(0.2, lineBrightness)
+  let curveCount = 0
+  for (let i = 0; i < segCount; i++) {
+    const a = pts[i]!
+    const b = pts[(i + 1) % pts.length]!
+    const alphaA = curve.alphas ? (curve.alphas[i] ?? curve.alpha) : curve.alpha
+    const alphaB = curve.alphas ? (curve.alphas[(i + 1) % pts.length] ?? curve.alpha) : curve.alpha
+    if (alphaA < 0.004 && alphaB < 0.004) continue
+    const sA = lineBoost * Math.max(0.35, alphaA)
+    const sB = lineBoost * Math.max(0.35, alphaB)
+    cPos.push(a[0], a[1], a[2], b[0], b[1], b[2])
+    cCol.push(
+      Math.min(1, curve.color[0] * sA),
+      Math.min(1, curve.color[1] * sA),
+      Math.min(1, curve.color[2] * sA),
+      1,
+      Math.min(1, curve.color[0] * sB),
+      Math.min(1, curve.color[1] * sB),
+      Math.min(1, curve.color[2] * sB),
+      1,
+    )
+    curveCount += 1
+  }
+  if (cPos.length < 6) return { branch: null, curveCount }
+  const digest = computeBranchDigest('curve', cPos, cCol, lineBrightness)
+  return {
+    curveCount,
+    branch: {
+      id: curve.id,
+      branchId: curve.id,
+      revision: resolveRetainedRevision(cache, curve.id, digest),
+      digest,
+      positions: cPos,
+      colors: cCol,
+      primitiveType: 'lines',
+      unlit: true,
+      pickable: true,
+    },
+  }
+}
+
+function buildPointBranch(
+  pcField: RenderScenePayload['geometry']['points'][number],
+  pointScale: number,
+  cache: Map<string, BranchState>,
+): PlayCanvasMeshBranchInput | null {
+  const pPos: Array<number> = []
+  const pCol: Array<number> = []
+  for (let i = 0; i < pcField.points.length; i++) {
+    const alpha = pcField.alphas[i] ?? 1
+    if (alpha < 0.005) continue
+    const p = pcField.points[i]!
+    const c = pcField.colors[i] ?? [1, 0.75, 0.2]
+    const boost = Math.max(0.45, alpha)
+    pPos.push(p[0], p[1], p[2])
+    pCol.push(Math.min(1, c[0] * boost), Math.min(1, c[1] * boost), Math.min(1, c[2] * boost), 1)
+  }
+  if (pPos.length < 3) return null
+  const digest = computeBranchDigest('pts', pPos, pCol, pointScale)
+  return {
+    id: pcField.id,
+    branchId: pcField.id,
+    revision: resolveRetainedRevision(cache, pcField.id, digest),
+    digest,
+    positions: pPos,
+    colors: pCol,
+    primitiveType: 'points',
+    unlit: true,
+    pickable: false,
+  }
+}
+
+function collectSemanticGlyphSamples(
+  scene: RenderScenePayload,
+  project: (pt: Vec3) => { x: number; y: number; visible: boolean; ndcZ: number },
+  cssWidth: number,
+  cssHeight: number,
+): Array<SemanticGlyphSample> {
+  const samples: Array<SemanticGlyphSample> = []
+  const push = (
+    pt: Vec3,
+    glyph: string,
+    semanticId: string,
+    value: number,
+    rgb: readonly [number, number, number],
+  ) => {
+    const proj = project(pt)
+    if (!proj.visible) return
+    const normX = proj.x / Math.max(1, cssWidth)
+    const normY = proj.y / Math.max(1, cssHeight)
+    if (normX < 0 || normX > 1 || normY < 0 || normY > 1) return
+    samples.push({
+      id: semanticId,
+      normX,
+      normY,
+      value,
+      depth: proj.ndcZ,
+      glyph,
+      color: [
+        Math.min(255, Math.round(rgb[0] * 255)),
+        Math.min(255, Math.round(rgb[1] * 255)),
+        Math.min(255, Math.round(rgb[2] * 255)),
+      ],
+    })
+  }
+  for (const mesh of scene.geometry.meshes) {
+    for (const e of mesh.edges) {
+      const mid: Vec3 = [(e.a[0] + e.b[0]) * 0.5, (e.a[1] + e.b[1]) * 0.5, (e.a[2] + e.b[2]) * 0.5]
+      push(e.a, e.highlight ? '#' : '+', mesh.id, e.highlight ? 0.92 : 0.68, e.color)
+      push(mid, ':', mesh.id, 0.52, e.color)
+    }
+  }
+  for (const curve of scene.geometry.curves) {
+    for (const pt of curve.points) push(pt, '*', curve.id, 0.78, curve.color)
+  }
+  for (const pcField of scene.geometry.points) {
+    for (let i = 0; i < pcField.points.length; i++) {
+      push(pcField.points[i]!, '.', pcField.id, 0.4, pcField.colors[i] ?? [1, 0.78, 0.35])
+    }
+  }
+  return samples
+}
+
+function drawCoverImage(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  pw: number,
+  ph: number,
+): void {
+  const imgAspect = img.naturalWidth / img.naturalHeight
+  const canvasAspect = pw / Math.max(1, ph)
+  let sx = 0
+  let sy = 0
+  let sw = img.naturalWidth
+  let sh = img.naturalHeight
+  if (imgAspect > canvasAspect) {
+    sw = img.naturalHeight * canvasAspect
+    sx = (img.naturalWidth - sw) * 0.5
+  } else {
+    sh = img.naturalWidth / canvasAspect
+    sy = (img.naturalHeight - sh) * 0.5
+  }
+  ctx.drawImage(img, sx, sy, sw, sh, 0, 0, pw, ph)
+}
+
+function drawCompositePlate(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  composite: CompositeOutput,
+  focalScreen: { x: number; y: number; visible: boolean },
+  pw: number,
+  ph: number,
+  dpr: number,
+): void {
+  const alpha = Math.max(0, Math.min(1, composite.opacity))
+  if (composite.mode === 'crossfade') {
+    ctx.globalAlpha = alpha
+    drawCoverImage(ctx, img, pw, ph)
+    return
+  }
+  if (composite.mode === 'horizontal-wipe') {
+    ctx.beginPath()
+    ctx.rect(0, 0, pw * alpha, ph)
+    ctx.clip()
+    ctx.globalAlpha = 1
+    drawCoverImage(ctx, img, pw, ph)
+    return
+  }
+  const cx = focalScreen.visible ? focalScreen.x : pw * 0.5
+  const cy = focalScreen.visible ? focalScreen.y : ph * 0.5
+  const maxR = Math.hypot(Math.max(cx, pw - cx), Math.max(cy, ph - cy))
+  const radius = maxR * Math.pow(alpha, 0.72)
+  ctx.save()
+  ctx.beginPath()
+  ctx.arc(cx, cy, Math.max(1, radius), 0, Math.PI * 2)
+  ctx.clip()
+  ctx.globalAlpha = Math.min(1, alpha * 1.35)
+  drawCoverImage(ctx, img, pw, ph)
+  ctx.restore()
+  if (alpha > 0.04 && alpha < 0.96) {
+    ctx.strokeStyle = `rgba(251, 191, 36, ${(1 - alpha) * 0.55})`
+    ctx.lineWidth = 2 * dpr
+    ctx.beginPath()
+    ctx.arc(cx, cy, Math.max(1, radius), 0, Math.PI * 2)
+    ctx.stroke()
+  }
 }
 
 export class ProceduralPlayCanvasRenderer {
@@ -78,11 +392,13 @@ export class ProceduralPlayCanvasRenderer {
   private readonly onAsciiReady: (() => void) | undefined
 
   private readonly imageCache = new Map<string, HTMLImageElement>()
+  private readonly branchCache = new Map<string, BranchState>()
   private lastVp: Mat4 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
   private cssWidth = 1280
   private cssHeight = 720
   private dpr = 1
   private sceneRevision = 0
+  private lastGeometrySignature = ''
   private lastPcReceipt: PlayCanvasFrameReceipt | null = null
   private lastFrameMs = 0
   private lastAsciiCols = 0
@@ -133,10 +449,7 @@ export class ProceduralPlayCanvasRenderer {
   }
 
   getBackend(): string {
-    if (this.playcanvas) {
-      return `playcanvas-${this.playcanvas.getCapabilities().backend}`
-    }
-    return 'webgl2-fallback'
+    return this.playcanvas ? `playcanvas-${this.playcanvas.getCapabilities().backend}` : 'webgl2-fallback'
   }
 
   getPresentationMode(): ProceduralPresentationMode {
@@ -176,8 +489,21 @@ export class ProceduralPlayCanvasRenderer {
     }
   }
 
+  /** DPR-safe semantic picking across Shaded, Raster ASCII, and Semantic Glyphs modes. */
   async pickAt(pixelX: number, pixelY: number): Promise<PlayCanvasPickResult | null> {
     if (!this.playcanvas || this.disposed) return null
+    if (this.presentationMode !== 'shaded' && this.asciiRenderer?.isReady) {
+      const mapped = this.asciiRenderer.mapDisplayToSource(pixelX, pixelY)
+      if (this.presentationMode === 'semantic-glyphs' && mapped.semanticCell && mapped.semanticCell.sampleIds.length > 0) {
+        return {
+          status: 'hit',
+          pickedId: mapped.semanticCell.sampleIds[0]!,
+          candidates: [...mapped.semanticCell.sampleIds],
+          binding: mapped.binding,
+        }
+      }
+      return this.playcanvas.pickAt(mapped.sourceX, mapped.sourceY, mapped.binding)
+    }
     return this.playcanvas.pickAt(pixelX, pixelY)
   }
 
@@ -203,29 +529,23 @@ export class ProceduralPlayCanvasRenderer {
   }
 
   async preloadAsset(assetId: string, dataUrl: string): Promise<HTMLImageElement> {
-    if (this.fallback) {
-      return this.fallback.preloadAsset(assetId, dataUrl)
-    }
+    if (this.fallback) return this.fallback.preloadAsset(assetId, dataUrl)
     const existing = this.imageCache.get(assetId)
-    if (existing && existing.complete && existing.naturalWidth > 0) {
-      return existing
-    }
+    if (existing && existing.complete && existing.naturalWidth > 0) return existing
     const img = new Image()
     img.decoding = 'async'
-    const loaded = new Promise<HTMLImageElement>((resolve, reject) => {
+    const resolved = await new Promise<HTMLImageElement>((resolve, reject) => {
       img.onload = () => resolve(img)
       img.onerror = () => reject(new Error(`Failed to decode image asset "${assetId}"`))
+      img.src = dataUrl
     })
-    img.src = dataUrl
-    const resolved = await loaded
     this.imageCache.set(assetId, resolved)
     return resolved
   }
 
   projectWorldToScreen(point: Vec3): { x: number; y: number; visible: boolean; ndcZ: number } {
-    if (this.fallback) {
-      return this.fallback.projectWorldToScreen(point)
-    }
+    if (this.fallback) return this.fallback.projectWorldToScreen(point)
+    if (this.playcanvas) return this.playcanvas.projectWorldToScreen(point)
     return projectPoint(this.lastVp, point, this.cssWidth, this.cssHeight)
   }
 
@@ -247,10 +567,7 @@ export class ProceduralPlayCanvasRenderer {
         cellSize: 11,
         dpr: this.dpr,
         mode: this.presentationMode === 'semantic-glyphs' ? 'semantic-glyphs' : 'raster',
-        style: {
-          colorMode: 'sampled',
-          backgroundColor: [5, 5, 7],
-        },
+        style: { colorMode: 'sampled', backgroundColor: [5, 5, 7] },
       })
       renderer.attachSourceCanvas(this.pcCanvas)
       this.asciiRenderer = renderer
@@ -265,14 +582,173 @@ export class ProceduralPlayCanvasRenderer {
     }
   }
 
+  private emptyReceipt(pw: number, ph: number, shadersReady: boolean): ProceduralRenderReceipt {
+    return {
+      shadersReady,
+      drawnTriangles: 0,
+      drawnEdges: 0,
+      drawnCurves: 0,
+      drawnPoints: 0,
+      drawnPrimitives: 0,
+      hasCompositeImage: false,
+      width: pw,
+      height: ph,
+      subjectRendered: false,
+      engine: 'playcanvas',
+      backend: this.getBackend(),
+      presentationMode: this.presentationMode,
+    }
+  }
+
+  private translateSceneBranches(scene: RenderScenePayload): {
+    meshes: Array<PlayCanvasMeshBranchInput>
+    drawnEdgesCount: number
+    drawnCurvesCount: number
+    geometrySignature: string
+  } {
+    const meshes: Array<PlayCanvasMeshBranchInput> = []
+    let drawnEdgesCount = 0
+    let drawnCurvesCount = 0
+    const seenIds = new Set<string>()
+    const sigParts: Array<string> = []
+
+    for (const mesh of scene.geometry.meshes) {
+      const solid = buildSolidMeshBranch(mesh, this.branchCache)
+      if (solid) {
+        meshes.push(solid)
+        seenIds.add(solid.id)
+        sigParts.push(`${solid.id}:${solid.digest}`)
+      }
+      const edgeRes = buildEdgeMeshBranch(mesh, scene.lineBrightness, this.branchCache)
+      drawnEdgesCount += edgeRes.edgeCount
+      if (edgeRes.branch) {
+        meshes.push(edgeRes.branch)
+        seenIds.add(edgeRes.branch.id)
+        sigParts.push(`${edgeRes.branch.id}:${edgeRes.branch.digest}`)
+      }
+    }
+    for (const curve of scene.geometry.curves) {
+      const curveRes = buildCurveBranch(curve, scene.lineBrightness, this.branchCache)
+      drawnCurvesCount += curveRes.curveCount
+      if (curveRes.branch) {
+        meshes.push(curveRes.branch)
+        seenIds.add(curveRes.branch.id)
+        sigParts.push(`${curveRes.branch.id}:${curveRes.branch.digest}`)
+      }
+    }
+    for (const pcField of scene.geometry.points) {
+      const ptBranch = buildPointBranch(pcField, scene.pointScale, this.branchCache)
+      if (ptBranch) {
+        meshes.push(ptBranch)
+        seenIds.add(ptBranch.id)
+        sigParts.push(`${ptBranch.id}:${ptBranch.digest}`)
+      }
+    }
+    for (const cachedId of this.branchCache.keys()) {
+      if (!seenIds.has(cachedId)) this.branchCache.delete(cachedId)
+    }
+    return { meshes, drawnEdgesCount, drawnCurvesCount, geometrySignature: sigParts.join('|') }
+  }
+
+  private renderAsciiPresentation(
+    scene: RenderScenePayload,
+    pcCanvas: HTMLCanvasElement,
+    pcReceipt: PlayCanvasFrameReceipt,
+  ): HTMLCanvasElement {
+    this.lastAsciiCols = 0
+    this.lastAsciiRows = 0
+    if (this.presentationMode === 'shaded') return pcCanvas
+    const ascii = this.ensureAsciiRenderer()
+    if (!ascii || !this.asciiCanvas) return pcCanvas
+
+    ascii.setStyle({
+      backgroundColor: [
+        Math.round(scene.backgroundColor[0] * 255),
+        Math.round(scene.backgroundColor[1] * 255),
+        Math.round(scene.backgroundColor[2] * 255),
+      ],
+      colorMode: 'sampled',
+    })
+    const binding = {
+      sourceFrameToken: pcReceipt.sourceFrameToken,
+      sceneRevision: pcReceipt.sceneRevision,
+      viewId: pcReceipt.viewId,
+      cameraRevision: pcReceipt.cameraRevision,
+    }
+    if (this.presentationMode === 'raster-ascii') {
+      ascii.setMode('raster')
+      ascii.attachSourceCanvas(pcCanvas)
+      const receipt = ascii.renderFrame({ binding })
+      if (receipt.ready) {
+        this.lastAsciiCols = receipt.columns
+        this.lastAsciiRows = receipt.rows
+        return this.asciiCanvas
+      }
+      return pcCanvas
+    }
+    ascii.setMode('semantic-glyphs')
+    const samples = collectSemanticGlyphSamples(
+      scene,
+      (pt) => this.projectWorldToScreen(pt),
+      this.cssWidth,
+      this.cssHeight,
+    )
+    const receipt = ascii.renderFrame({ binding, semanticSamples: samples })
+    if (receipt.ready) {
+      this.lastAsciiCols = receipt.columns
+      this.lastAsciiRows = receipt.rows
+      return this.asciiCanvas
+    }
+    return pcCanvas
+  }
+
+  private compositeToStage(
+    ctx: CanvasRenderingContext2D,
+    drawnSource: HTMLCanvasElement,
+    composite: CompositeOutput,
+    scene: RenderScenePayload,
+    pw: number,
+    ph: number,
+    assetLookup?: (id: string) => string | undefined,
+  ): boolean {
+    ctx.save()
+    ctx.globalCompositeOperation = 'source-over'
+    ctx.globalAlpha = 1
+    ctx.drawImage(drawnSource, 0, 0, pw, ph)
+    let hasCompositeImage = false
+    if (composite.assetId && composite.opacity > 0.002) {
+      const img = this.imageCache.get(composite.assetId)
+      if (!img && assetLookup) {
+        const url = assetLookup(composite.assetId)
+        if (url) void this.preloadAsset(composite.assetId, url)
+      }
+      if (img && img.complete && img.naturalWidth > 0) {
+        hasCompositeImage = true
+        const focalCss = scene.focalWorldPoint
+          ? this.projectWorldToScreen(scene.focalWorldPoint)
+          : { x: this.cssWidth * 0.5, y: this.cssHeight * 0.5, visible: true }
+        drawCompositePlate(
+          ctx,
+          img,
+          composite,
+          { x: focalCss.x * this.dpr, y: focalCss.y * this.dpr, visible: focalCss.visible },
+          pw,
+          ph,
+          this.dpr,
+        )
+      }
+    }
+    ctx.restore()
+    return hasCompositeImage
+  }
+
   render(
     composite: CompositeOutput | null,
     assetLookup?: (id: string) => string | undefined,
   ): ProceduralRenderReceipt {
     if (this.fallback) {
-      const rec = this.fallback.render(composite, assetLookup)
       return {
-        ...rec,
+        ...this.fallback.render(composite, assetLookup),
         engine: 'webgl2-fallback',
         backend: 'webgl2-fallback',
         presentationMode: 'shaded',
@@ -285,223 +761,22 @@ export class ProceduralPlayCanvasRenderer {
     const ctx = this.ctx2d
     const pc = this.playcanvas
     const pcCanvas = this.pcCanvas
-
     if (this.disposed || !ctx || !pc || !pcCanvas || !pc.isReady()) {
-      return {
-        shadersReady: false,
-        drawnTriangles: 0,
-        drawnEdges: 0,
-        drawnCurves: 0,
-        drawnPoints: 0,
-        drawnPrimitives: 0,
-        hasCompositeImage: false,
-        width: pw,
-        height: ph,
-        subjectRendered: false,
-        engine: 'playcanvas',
-        backend: this.getBackend(),
-        presentationMode: this.presentationMode,
-      }
+      return this.emptyReceipt(pw, ph, false)
     }
-
     if (!composite || !composite.scene) {
       ctx.fillStyle = '#050507'
       ctx.fillRect(0, 0, pw, ph)
-      return {
-        shadersReady: true,
-        drawnTriangles: 0,
-        drawnEdges: 0,
-        drawnCurves: 0,
-        drawnPoints: 0,
-        drawnPrimitives: 0,
-        hasCompositeImage: false,
-        width: pw,
-        height: ph,
-        subjectRendered: false,
-        engine: 'playcanvas',
-        backend: this.getBackend(),
-        presentationMode: this.presentationMode,
-      }
+      return this.emptyReceipt(pw, ph, true)
     }
 
     const scene: RenderScenePayload = composite.scene
-    const aspect = pw / Math.max(1, ph)
-    const vp = buildViewProjection(scene.camera, aspect)
-    this.lastVp = vp
-    this.sceneRevision += 1
-
-    const meshes: Array<PlayCanvasMeshBranchInput> = []
-    let drawnEdgesCount = 0
-    let drawnCurvesCount = 0
-
-    // Translate procedural meshes into retained PlayCanvas solid + structural edge branches
-    for (const mesh of scene.geometry.meshes) {
-      const triPos: Array<number> = []
-      const triCol: Array<number> = []
-      for (const t of mesh.triangles) {
-        if (t.alpha < 0.08) continue
-        const ux = t.b[0] - t.a[0]
-        const uy = t.b[1] - t.a[1]
-        const uz = t.b[2] - t.a[2]
-        const vx = t.c[0] - t.a[0]
-        const vy = t.c[1] - t.a[1]
-        const vz = t.c[2] - t.a[2]
-        let nx = uy * vz - uz * vy
-        let ny = uz * vx - ux * vz
-        let nz = ux * vy - uy * vx
-        const nl = Math.hypot(nx, ny, nz) || 1
-        nx /= nl
-        ny /= nl
-        nz /= nl
-        const ndl = Math.abs(nx * 0.25 + ny * 0.85 + nz * 0.45) / Math.hypot(0.25, 0.85, 0.45)
-        const shade = 0.72 + 0.52 * ndl
-        const r = Math.min(1, t.fillColor[0] * shade)
-        const g = Math.min(1, t.fillColor[1] * shade)
-        const b = Math.min(1, t.fillColor[2] * shade)
-        triPos.push(t.a[0], t.a[1], t.a[2], t.b[0], t.b[1], t.b[2], t.c[0], t.c[1], t.c[2])
-        triCol.push(r, g, b, 1, r, g, b, 1, r, g, b, 1)
-      }
-      if (triPos.length >= 9) {
-        meshes.push({
-          id: `${mesh.id}::solid`,
-          branchId: mesh.id,
-          revision: this.sceneRevision,
-          digest: fastBranchDigest(
-            'tri',
-            triPos.length,
-            triPos[0]!,
-            triPos[Math.floor(triPos.length / 2)]!,
-            triPos[triPos.length - 1]!,
-            triCol[0]!,
-          ),
-          positions: triPos,
-          colors: triCol,
-          primitiveType: 'triangles',
-          unlit: true,
-          doubleSided: true,
-          pickable: true,
-        })
-      }
-
-      const edgePos: Array<number> = []
-      const edgeCol: Array<number> = []
-      const lineBoost = Math.max(0.2, scene.lineBrightness)
-      for (const e of mesh.edges) {
-        if (e.alpha < 0.004) continue
-        const boost = (e.highlight ? 1.28 : 1.0) * lineBoost * Math.max(0.35, e.alpha)
-        const r = Math.min(1, e.color[0] * boost)
-        const g = Math.min(1, e.color[1] * boost)
-        const b = Math.min(1, e.color[2] * boost)
-        edgePos.push(e.a[0], e.a[1], e.a[2], e.b[0], e.b[1], e.b[2])
-        edgeCol.push(r, g, b, 1, r, g, b, 1)
-        drawnEdgesCount += 1
-      }
-      if (edgePos.length >= 6) {
-        meshes.push({
-          id: `${mesh.id}::edges`,
-          branchId: `${mesh.id}:edges`,
-          revision: this.sceneRevision,
-          digest: fastBranchDigest(
-            'edge',
-            edgePos.length,
-            edgePos[0]!,
-            edgePos[Math.floor(edgePos.length / 2)]!,
-            edgePos[edgePos.length - 1]!,
-            scene.lineBrightness,
-          ),
-          positions: edgePos,
-          colors: edgeCol,
-          primitiveType: 'lines',
-          unlit: true,
-          pickable: false,
-        })
-      }
-    }
-
-    // Translate 3D curves into retained PlayCanvas line branches
-    for (const curve of scene.geometry.curves) {
-      const pts = curve.points
-      const segCount = curve.closed ? pts.length : pts.length - 1
-      if (segCount <= 0) continue
-      const cPos: Array<number> = []
-      const cCol: Array<number> = []
-      const lineBoost = Math.max(0.2, scene.lineBrightness)
-      for (let i = 0; i < segCount; i++) {
-        const a = pts[i]!
-        const b = pts[(i + 1) % pts.length]!
-        const alphaA = curve.alphas ? (curve.alphas[i] ?? curve.alpha) : curve.alpha
-        const alphaB = curve.alphas ? (curve.alphas[(i + 1) % pts.length] ?? curve.alpha) : curve.alpha
-        if (alphaA < 0.004 && alphaB < 0.004) continue
-        const sA = lineBoost * Math.max(0.35, alphaA)
-        const sB = lineBoost * Math.max(0.35, alphaB)
-        cPos.push(a[0], a[1], a[2], b[0], b[1], b[2])
-        cCol.push(
-          Math.min(1, curve.color[0] * sA),
-          Math.min(1, curve.color[1] * sA),
-          Math.min(1, curve.color[2] * sA),
-          1,
-          Math.min(1, curve.color[0] * sB),
-          Math.min(1, curve.color[1] * sB),
-          Math.min(1, curve.color[2] * sB),
-          1,
-        )
-        drawnCurvesCount += 1
-      }
-      if (cPos.length >= 6) {
-        meshes.push({
-          id: curve.id,
-          branchId: curve.id,
-          revision: this.sceneRevision,
-          digest: fastBranchDigest(
-            'curve',
-            cPos.length,
-            cPos[0]!,
-            cPos[Math.floor(cPos.length / 2)]!,
-            cPos[cPos.length - 1]!,
-            scene.lineBrightness,
-          ),
-          positions: cPos,
-          colors: cCol,
-          primitiveType: 'lines',
-          unlit: true,
-          pickable: true,
-        })
-      }
-    }
-
-    // Translate 3D point fields into retained PlayCanvas point branches
-    for (const pcField of scene.geometry.points) {
-      const pPos: Array<number> = []
-      const pCol: Array<number> = []
-      for (let i = 0; i < pcField.points.length; i++) {
-        const alpha = pcField.alphas[i] ?? 1
-        if (alpha < 0.005) continue
-        const p = pcField.points[i]!
-        const c = pcField.colors[i] ?? [1, 0.75, 0.2]
-        const boost = Math.max(0.45, alpha)
-        pPos.push(p[0], p[1], p[2])
-        pCol.push(Math.min(1, c[0] * boost), Math.min(1, c[1] * boost), Math.min(1, c[2] * boost), 1)
-      }
-      if (pPos.length >= 3) {
-        meshes.push({
-          id: pcField.id,
-          branchId: pcField.id,
-          revision: this.sceneRevision,
-          digest: fastBranchDigest(
-            'pts',
-            pPos.length,
-            pPos[0]!,
-            pPos[Math.floor(pPos.length / 2)]!,
-            pPos[pPos.length - 1]!,
-            scene.pointScale,
-          ),
-          positions: pPos,
-          colors: pCol,
-          primitiveType: 'points',
-          unlit: true,
-          pickable: false,
-        })
-      }
+    this.lastVp = buildViewProjection(scene.camera, pw / Math.max(1, ph))
+    const { meshes, drawnEdgesCount, drawnCurvesCount, geometrySignature } =
+      this.translateSceneBranches(scene)
+    if (geometrySignature !== this.lastGeometrySignature || this.sceneRevision === 0) {
+      this.sceneRevision += 1
+      this.lastGeometrySignature = geometrySignature
     }
 
     const pcReceipt = pc.renderScene({
@@ -522,187 +797,18 @@ export class ProceduralPlayCanvasRenderer {
     })
     this.lastPcReceipt = pcReceipt
 
-    // Present Shaded, Raster ASCII, or Semantic Glyphs into the stage output canvas
-    let drawnSource: HTMLCanvasElement = pcCanvas
-    this.lastAsciiCols = 0
-    this.lastAsciiRows = 0
-
-    if (this.presentationMode !== 'shaded') {
-      const ascii = this.ensureAsciiRenderer()
-      if (ascii && this.asciiCanvas) {
-        const bgRgb: readonly [number, number, number] = [
-          Math.round(scene.backgroundColor[0] * 255),
-          Math.round(scene.backgroundColor[1] * 255),
-          Math.round(scene.backgroundColor[2] * 255),
-        ]
-        ascii.setStyle({ backgroundColor: bgRgb, colorMode: 'sampled' })
-        const binding = {
-          sourceFrameToken: pcReceipt.sourceFrameToken,
-          sceneRevision: pcReceipt.sceneRevision,
-          viewId: pcReceipt.viewId,
-          cameraRevision: pcReceipt.cameraRevision,
-        }
-
-        if (this.presentationMode === 'raster-ascii') {
-          ascii.setMode('raster')
-          ascii.attachSourceCanvas(pcCanvas)
-          const asciiReceipt = ascii.renderFrame({ binding })
-          if (asciiReceipt.ready) {
-            this.lastAsciiCols = asciiReceipt.columns
-            this.lastAsciiRows = asciiReceipt.rows
-            drawnSource = this.asciiCanvas
-          }
-        } else {
-          ascii.setMode('semantic-glyphs')
-          const samples: Array<SemanticGlyphSample> = []
-          const pushSample = (
-            pt: Vec3,
-            glyph: string,
-            semanticId: string,
-            value: number,
-            rgb: readonly [number, number, number],
-          ) => {
-            const proj = projectPoint(vp, pt, this.cssWidth, this.cssHeight)
-            if (!proj.visible) return
-            const normX = proj.x / Math.max(1, this.cssWidth)
-            const normY = proj.y / Math.max(1, this.cssHeight)
-            if (normX < 0 || normX > 1 || normY < 0 || normY > 1) return
-            samples.push({
-              id: semanticId,
-              normX,
-              normY,
-              value,
-              depth: proj.ndcZ,
-              glyph,
-              color: [
-                Math.min(255, Math.round(rgb[0] * 255)),
-                Math.min(255, Math.round(rgb[1] * 255)),
-                Math.min(255, Math.round(rgb[2] * 255)),
-              ],
-            })
-          }
-
-          for (const mesh of scene.geometry.meshes) {
-            for (const e of mesh.edges) {
-              const mid: Vec3 = [
-                (e.a[0] + e.b[0]) * 0.5,
-                (e.a[1] + e.b[1]) * 0.5,
-                (e.a[2] + e.b[2]) * 0.5,
-              ]
-              pushSample(e.a, e.highlight ? '#' : '+', mesh.id, e.highlight ? 0.92 : 0.68, e.color)
-              pushSample(mid, ':', mesh.id, 0.52, e.color)
-            }
-          }
-          for (const curve of scene.geometry.curves) {
-            for (const pt of curve.points) {
-              pushSample(pt, '*', curve.id, 0.78, curve.color)
-            }
-          }
-          for (const pcField of scene.geometry.points) {
-            for (let i = 0; i < pcField.points.length; i++) {
-              pushSample(
-                pcField.points[i]!,
-                '.',
-                pcField.id,
-                0.4,
-                pcField.colors[i] ?? [1, 0.78, 0.35],
-              )
-            }
-          }
-
-          const asciiReceipt = ascii.renderFrame({ binding, semanticSamples: samples })
-          if (asciiReceipt.ready) {
-            this.lastAsciiCols = asciiReceipt.columns
-            this.lastAsciiRows = asciiReceipt.rows
-            drawnSource = this.asciiCanvas
-          }
-        }
-      }
-    }
-
-    // Composite rendered PlayCanvas (or ASCII) surface + optional referenced image plate
-    ctx.save()
-    ctx.globalCompositeOperation = 'source-over'
-    ctx.globalAlpha = 1
-    ctx.drawImage(drawnSource, 0, 0, pw, ph)
-
-    let hasCompositeImage = false
-    if (composite.assetId && composite.opacity > 0.002) {
-      const img = this.imageCache.get(composite.assetId)
-      if (!img && assetLookup) {
-        const url = assetLookup(composite.assetId)
-        if (url) {
-          void this.preloadAsset(composite.assetId, url)
-        }
-      }
-      if (img && img.complete && img.naturalWidth > 0) {
-        hasCompositeImage = true
-        const drawCover = () => {
-          const imgAspect = img.naturalWidth / img.naturalHeight
-          const canvasAspect = pw / Math.max(1, ph)
-          let sx = 0
-          let sy = 0
-          let sw = img.naturalWidth
-          let sh = img.naturalHeight
-          if (imgAspect > canvasAspect) {
-            sw = img.naturalHeight * canvasAspect
-            sx = (img.naturalWidth - sw) * 0.5
-          } else {
-            sh = img.naturalWidth / canvasAspect
-            sy = (img.naturalHeight - sh) * 0.5
-          }
-          ctx.drawImage(img, sx, sy, sw, sh, 0, 0, pw, ph)
-        }
-
-        const alpha = Math.max(0, Math.min(1, composite.opacity))
-        if (composite.mode === 'crossfade') {
-          ctx.globalAlpha = alpha
-          drawCover()
-        } else if (composite.mode === 'horizontal-wipe') {
-          ctx.beginPath()
-          ctx.rect(0, 0, pw * alpha, ph)
-          ctx.clip()
-          ctx.globalAlpha = 1
-          drawCover()
-        } else {
-          const focal = scene.focalWorldPoint
-            ? projectPoint(vp, scene.focalWorldPoint, pw, ph)
-            : { x: pw * 0.5, y: ph * 0.5, visible: true }
-          const cx = focal.visible ? focal.x : pw * 0.5
-          const cy = focal.visible ? focal.y : ph * 0.5
-          const maxR = Math.hypot(Math.max(cx, pw - cx), Math.max(cy, ph - cy))
-          const radius = maxR * Math.pow(alpha, 0.72)
-          ctx.save()
-          ctx.beginPath()
-          ctx.arc(cx, cy, Math.max(1, radius), 0, Math.PI * 2)
-          ctx.clip()
-          ctx.globalAlpha = Math.min(1, alpha * 1.35)
-          drawCover()
-          ctx.restore()
-          if (alpha > 0.04 && alpha < 0.96) {
-            ctx.strokeStyle = `rgba(251, 191, 36, ${(1 - alpha) * 0.55})`
-            ctx.lineWidth = 2 * this.dpr
-            ctx.beginPath()
-            ctx.arc(cx, cy, Math.max(1, radius), 0, Math.PI * 2)
-            ctx.stroke()
-          }
-        }
-      }
-    }
-    ctx.restore()
-
+    const drawnSource = this.renderAsciiPresentation(scene, pcCanvas, pcReceipt)
+    const hasCompositeImage = this.compositeToStage(ctx, drawnSource, composite, scene, pw, ph, assetLookup)
     const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now()
     this.lastFrameMs = Math.max(0, t1 - t0)
-    const drawnTriangles = pcReceipt.drawnTriangles
-    const drawnPoints = pcReceipt.drawnPoints
-    const drawnPrimitives = drawnTriangles + drawnEdgesCount + drawnCurvesCount + drawnPoints
+    const drawnPrimitives = pcReceipt.drawnTriangles + drawnEdgesCount + drawnCurvesCount + pcReceipt.drawnPoints
 
     return {
       shadersReady: pcReceipt.shadersReady,
-      drawnTriangles,
+      drawnTriangles: pcReceipt.drawnTriangles,
       drawnEdges: drawnEdgesCount,
       drawnCurves: drawnCurvesCount,
-      drawnPoints,
+      drawnPoints: pcReceipt.drawnPoints,
       drawnPrimitives,
       hasCompositeImage,
       width: pw,
@@ -732,5 +838,6 @@ export class ProceduralPlayCanvasRenderer {
     this.fallback?.dispose()
     this.fallback = null
     this.imageCache.clear()
+    this.branchCache.clear()
   }
 }

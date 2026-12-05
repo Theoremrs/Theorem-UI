@@ -40,5 +40,5 @@ export function mapLuminanceToGlyph(luminance: number, ramp = ASCII_DEFAULT_GLYP
   const safeRamp = ramp.length > 0 ? ramp : ASCII_DEFAULT_GLYPH_RAMP
   const clamped = Math.max(0, Math.min(1, Number.isFinite(luminance) ? luminance : 0))
   const idx = Math.min(safeRamp.length - 1, Math.floor(clamped * safeRamp.length))
-  return safeRamp[idx] ?? ' '
+  return safeRamp.charAt(idx)
 }

@@ -397,5 +397,289 @@ describe('PlayCanvas Artifact Pipeline 1.0 — procedural graph, operators, fenc
       timeSlope: 0.5,
     })
     expect(mod[1]!.value).toBeCloseTo(0.2 + 2 * 0.5 + 0.5 * 0.5, 8)
+
+    // Negative Bayer offsets wrap cleanly into 0..3 instead of throwing TypeError
+    const negDither = applyOrderedBayerDither4x4({
+      width: 4,
+      height: 4,
+      ranks: [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]],
+      offset: [-1, -3],
+      fields: [{ id: 'neg', values: Array(16).fill(0.5) }],
+    })
+    expect(negDither[0]!.bits.reduce((acc, v) => acc + v, 0)).toBe(8)
+
+    // Out-of-bounds streamline terminates immediately at boundary; non-positive step throws
+    const slOob = traceStreamlineCase({ id: 'oob', bounds: [0, 0, 1, 1], start: [2, 0.5], vector: [1, 0], step: 0.2, maxSteps: 5 })
+    expect(slOob.termination).toBe('boundary')
+    expect(slOob.points).toHaveLength(1)
+    expect(() =>
+      traceStreamlineCase({ id: 'bad', bounds: [0, 0, 1, 1], start: [0.5, 0.5], vector: [1, 0], step: 0, maxSteps: 5 }),
+    ).toThrow()
+  })
+
+  test('Audit regressions: reopened/handed-off activation, atomic cycle refusal, fenced CAS/undo/idempotency, and world-composed field operators', async () => {
+    // 1. Reopened & handed-off ProceduralWorld can prepare & activate subsequent extensions
+    const base = new ProceduralWorld({
+      id: 'reopen-handoff-world',
+      title: 'Reopen & Handoff Test',
+      nodes: [
+        { id: 'c0', opType: 'time.clock', family: 'TIMING', label: 'Base', params: { timeScale: 1, offset: 0 }, position: { x: 0, y: 0 } },
+      ],
+      edges: [],
+      outputNodeId: 'c0',
+    })
+    const h1 = base.prepareExtension({
+      targetSlot: 'slot-1',
+      addNodes: [{ id: 'extra1', opType: 'time.envelope', family: 'TIMING', label: 'Extra 1', params: {}, position: { x: 20, y: 20 } }],
+    })
+    expect(base.activateExtension(h1.preparedId).status).toBe('applied')
+    expect(base.activeBindingRevision).toBe('binding-2')
+
+    const pkgV2 = await base.exportPackageV2()
+    // Deterministic packageSha256 across identical consecutive exports
+    const pkgV2Again = await base.exportPackageV2()
+    expect(pkgV2Again.packageSha256).toBe(pkgV2.packageSha256)
+
+    const reopened = ProceduralWorld.fromPackage(pkgV2)
+    expect(reopened.activeBindingRevision).toBe('binding-2')
+    const h2 = reopened.prepareExtension({
+      targetSlot: 'slot-2',
+      addNodes: [{ id: 'extra2', opType: 'time.envelope', family: 'TIMING', label: 'Extra 2', params: {}, position: { x: 30, y: 30 } }],
+    })
+    const act2 = reopened.activateExtension(h2.preparedId)
+    expect(act2.status).toBe('applied')
+    expect(reopened.activeBindingRevision).toBe('binding-3')
+
+    // Handed-off world also preserves activeBindingRevision and activates further extensions
+    const handoff = reopened.exportHandoff()
+    const target = new ProceduralWorld({
+      id: 'reopen-handoff-world',
+      title: 'Target',
+      nodes: [{ id: 'c0', opType: 'time.clock', family: 'TIMING', label: 'Base', params: { timeScale: 1, offset: 0 }, position: { x: 0, y: 0 } }],
+      edges: [],
+      outputNodeId: 'c0',
+    })
+    const adopted = target.adoptHandoff(handoff)
+    expect(adopted.ok).toBe(true)
+    expect(target.activeBindingRevision).toBe('binding-3')
+    const h3 = target.prepareExtension({
+      targetSlot: 'slot-3',
+      addNodes: [{ id: 'extra3', opType: 'time.envelope', family: 'TIMING', label: 'Extra 3', params: {}, position: { x: 40, y: 40 } }],
+    })
+    expect(target.activateExtension(h3.preparedId).status).toBe('applied')
+    expect(target.activeBindingRevision).toBe('binding-4')
+    target.dispose()
+
+    // 2. connect() rejects cycles atomically without deleting previously valid edge
+    const cyc = new ProceduralWorld({
+      id: 'cyc-world',
+      title: 'Cycle Test',
+      nodes: [
+        { id: 'n1', opType: 'time.clock', family: 'TIMING', label: 'N1', params: { timeScale: 1, offset: 0 }, position: { x: 0, y: 0 } },
+        { id: 'n2', opType: 'time.envelope', family: 'TIMING', label: 'N2', params: {}, position: { x: 100, y: 0 } },
+        { id: 'n3', opType: 'time.envelope', family: 'TIMING', label: 'N3', params: {}, position: { x: 200, y: 0 } },
+      ],
+      edges: [
+        { id: 'e12', fromNode: 'n1', fromPort: 'time', toNode: 'n2', toPort: 'time' },
+        { id: 'e23', fromNode: 'n2', fromPort: 'value', toNode: 'n3', toPort: 'time' },
+      ],
+      outputNodeId: 'n3',
+    })
+    expect(() =>
+      cyc.connect({ id: 'e32', fromNode: 'n3', fromPort: 'value', toNode: 'n2', toPort: 'time' }),
+    ).toThrow(/cycle/i)
+    // Original edge e12 is STILL intact!
+    expect(cyc.listEdges().some((e) => e.id === 'e12')).toBe(true)
+    expect(cyc.listEdges().some((e) => e.id === 'e32')).toBe(false)
+
+    // prepareExtension rejects cyclic plans and unregistered opTypes eagerly
+    expect(() =>
+      cyc.prepareExtension({
+        targetSlot: 'bad-cycle',
+        addEdges: [{ id: 'bad-e', fromNode: 'n3', fromPort: 'value', toNode: 'n2', toPort: 'time' }],
+      }),
+    ).toThrow(/cycle/i)
+    expect(() =>
+      cyc.prepareExtension({
+        targetSlot: 'bad-op',
+        addNodes: [{ id: 'nx', opType: 'nonexistent.op', family: 'DATA', label: 'Bad', params: {}, position: { x: 0, y: 0 } }],
+      }),
+    ).toThrow(/unregistered operator/i)
+
+    // 3. setNodeParamsFenced rejects future revision, detects undo conflicts, and keys idempotency by payload
+    const revNow = cyc.revision
+    const futureRes = cyc.setNodeParamsFenced('n1', { timeScale: 9 }, { expectedRevision: revNow + 5, writeSet: ['n1'] })
+    expect(futureRes.status).toBe('conflict')
+
+    const applied = cyc.setNodeParamsFenced('n1', { timeScale: 5 }, { expectedRevision: revNow, operationKey: 'k-1' })
+    expect(applied.status).toBe('applied')
+    const replaySame = cyc.setNodeParamsFenced('n1', { timeScale: 5 }, { expectedRevision: revNow, operationKey: 'k-1' })
+    expect(replaySame.status).toBe('already-applied')
+    const replayDiff = cyc.setNodeParamsFenced('n1', { timeScale: 99 }, { expectedRevision: revNow, operationKey: 'k-1' })
+    expect(replayDiff.status).toBe('conflict')
+
+    const revBeforeUndo = cyc.revision
+    expect(cyc.undo()).toBe(true)
+    const afterUndoConflict = cyc.setNodeParamsFenced('n1', { timeScale: 12 }, { expectedRevision: revBeforeUndo, writeSet: ['n1'] })
+    expect(afterUndoConflict.status).toBe('conflict')
+
+    // 4. onBeforePublish receives exact committed resourceMap format
+    let stagedMap: Record<string, string> = {}
+    const prepAtomic = cyc.prepareExtension({
+      targetSlot: 'atomic-map',
+      addNodes: [{ id: 'n4', opType: 'time.clock', family: 'TIMING', label: 'N4', params: { timeScale: 4 }, position: { x: 300, y: 0 } }],
+    })
+    const atomicRes = await cyc.activateExtensionAtomic(prepAtomic.preparedId, {
+      operationKey: 'act-key-1',
+      onBeforePublish: (staged) => {
+        stagedMap = { ...staged.nextResourceMap }
+      },
+    })
+    expect(atomicRes.status).toBe('activated')
+    expect(stagedMap.n4).toBe(cyc.getResourceMap().n4)
+    // Reusing operationKey for a different preparedId returns conflict
+    const prepOther = cyc.prepareExtension({
+      targetSlot: 'atomic-other',
+      addNodes: [{ id: 'n5', opType: 'time.clock', family: 'TIMING', label: 'N5', params: { timeScale: 5 }, position: { x: 400, y: 0 } }],
+    })
+    const conflictKey = await cyc.activateExtensionAtomic(prepOther.preparedId, { operationKey: 'act-key-1' })
+    expect(conflictKey.status).toBe('conflict')
+
+    // 5. All 9 createFieldOperators() run cleanly through ProceduralWorld graph composition
+    const fieldWorld = new ProceduralWorld({
+      id: 'field-ops-world',
+      title: 'Field Operators Graph',
+      nodes: [
+        { id: 'f_aff', opType: 'field.affine', family: 'FIELD', label: 'Affine', params: { width: 6, height: 6, a: 0.1, b: 0.2, c: 0.05 }, position: { x: 0, y: 0 } },
+        { id: 'f_sob', opType: 'field.sobel', family: 'FIELD', label: 'Sobel', params: {}, position: { x: 100, y: 0 } },
+        { id: 'f_con', opType: 'field.contour', family: 'FIELD', label: 'Contour', params: { threshold: 0.55 }, position: { x: 100, y: 60 } },
+        { id: 'f_max', opType: 'field.maxima', family: 'FIELD', label: 'Maxima', params: { width: 3, height: 3, birthThreshold: 0.5, retainThreshold: 0.3, frames: [{ frameId: 'f0', values: [0, 0, 0, 0, 1, 0, 0, 0, 0] }] }, position: { x: 0, y: 100 } },
+        { id: 'f_str', opType: 'field.streamline', family: 'FIELD', label: 'Stream', params: { cases: [{ id: 's1', bounds: [0, 0, 2, 2], start: [0.5, 0.5], vector: [1, 0], step: 0.5, maxSteps: 5 }] }, position: { x: 0, y: 150 } },
+        { id: 'f_del', opType: 'geom.delaunay', family: 'GEOMETRY', label: 'Delaunay', params: { points: [[0, 0], [1, 0], [1, 1], [0, 1]] }, position: { x: 0, y: 200 } },
+        { id: 'f_qt', opType: 'field.quadtree', family: 'FIELD', label: 'Quadtree', params: { bounds: [0, 0, 1, 1], maxDepth: 1, splitThreshold: 0.5, highRegion: [0, 0, 0.5, 0.5], insideImportance: 0.9, outsideImportance: 0.1 }, position: { x: 0, y: 250 } },
+        { id: 'f_dit', opType: 'image.dither', family: 'MEDIA', label: 'Dither', params: { width: 4, height: 4, ranks: [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]], offset: [-2, 1], fields: [{ id: 'f', values: Array(16).fill(0.5) }] }, position: { x: 0, y: 300 } },
+        { id: 'f_mod', opType: 'signal.recordedModulation', family: 'SIGNAL', label: 'Mod', params: { recording: { id: 'rec', times: [0, 1], bands: { low: [0.2, 0.8] } }, selectedBand: 'low', queryTimes: [0.5], bias: 0.1, gain: 2, timeSlope: 0 }, position: { x: 0, y: 350 } },
+      ],
+      edges: [
+        { id: 'e_sob', fromNode: 'f_aff', fromPort: 'field', toNode: 'f_sob', toPort: 'field' },
+        { id: 'e_con', fromNode: 'f_aff', fromPort: 'field', toNode: 'f_con', toPort: 'field' },
+      ],
+      outputNodeId: 'f_sob',
+    })
+    const fe = fieldWorld.evaluateAt(0, 1)
+    expect(fe.nodeOutputs.size).toBeGreaterThanOrEqual(9)
+    expect((fe.nodeOutputs.get('f_sob')?.gradients as Array<unknown>).length).toBe(16)
+    expect((fe.nodeOutputs.get('f_con')?.contour as Array<unknown>).length).toBeGreaterThanOrEqual(2)
+    expect(((fe.nodeOutputs.get('f_max')?.sequence as { frames: Array<{ features: Array<unknown> }> }).frames[0]?.features.length)).toBe(1)
+    expect((fe.nodeOutputs.get('f_str')?.streamlines as Array<unknown>).length).toBe(1)
+    expect((fe.nodeOutputs.get('f_del')?.triangles as Array<unknown>).length).toBe(2)
+    expect((fe.nodeOutputs.get('f_qt')?.leaves as Array<unknown>).length).toBe(4)
+    expect((fe.nodeOutputs.get('f_dit')?.outputs as Array<unknown>).length).toBe(1)
+    expect((fe.nodeOutputs.get('f_mod')?.samples as Array<{ value: number }>)[0]?.value).toBeCloseTo(1.1, 6)
+
+    // 6. mapLuminanceToGlyph edge cases (kills ramp-length and clamping mutants)
+    expect(mapLuminanceToGlyph(-1)).toBe(' ')
+    expect(mapLuminanceToGlyph(Number.NaN)).toBe(' ')
+    expect(mapLuminanceToGlyph(2)).toBe('@')
+    expect(mapLuminanceToGlyph(0.5, '')).toBe('+')
+    expect(mapLuminanceToGlyph(0.5, 'X')).toBe('X')
+
+    // 7. Boundary & mutant-killing assertions on field operators
+    const affBounds = computeAffineScalarField(4, 3, 1, 2, 0)
+    expect(affBounds.bounds).toEqual([0, 0, 3, 2])
+    expect(computeAffineScalarField(0, 0, 1, 1, 0).bounds).toEqual([0, 0, 0, 0])
+
+    // Streamlines: stationary, out-of-bounds on all 4 sides, negative vx/vy, and step-cap
+    expect(traceStreamlineCase({ id: 'stat', bounds: [0, 0, 2, 2], start: [1, 1], vector: [0, 0], step: 0.5, maxSteps: 4 }).termination).toBe('stationary')
+    expect(traceStreamlineCase({ id: 'oob-l', bounds: [0, 0, 2, 2], start: [-0.5, 1], vector: [1, 0], step: 0.5, maxSteps: 4 }).termination).toBe('boundary')
+    expect(traceStreamlineCase({ id: 'oob-r', bounds: [0, 0, 2, 2], start: [2.5, 1], vector: [-1, 0], step: 0.5, maxSteps: 4 }).termination).toBe('boundary')
+    expect(traceStreamlineCase({ id: 'oob-b', bounds: [0, 0, 2, 2], start: [1, -0.5], vector: [0, 1], step: 0.5, maxSteps: 4 }).termination).toBe('boundary')
+    expect(traceStreamlineCase({ id: 'oob-t', bounds: [0, 0, 2, 2], start: [1, 2.5], vector: [0, -1], step: 0.5, maxSteps: 4 }).termination).toBe('boundary')
+    const negVx = traceStreamlineCase({ id: 'neg-vx', bounds: [0, 0, 2, 2], start: [0.5, 1], vector: [-1, 0], step: 0.4, maxSteps: 10 })
+    expect(negVx.termination).toBe('boundary')
+    expect(negVx.points[negVx.points.length - 1]?.x).toBeCloseTo(0, 6)
+    const negVy = traceStreamlineCase({ id: 'neg-vy', bounds: [0, 0, 2, 2], start: [1, 0.5], vector: [0, -1], step: 0.4, maxSteps: 10 })
+    expect(negVy.termination).toBe('boundary')
+    expect(negVy.points[negVy.points.length - 1]?.y).toBeCloseTo(0, 6)
+    const cap = traceStreamlineCase({ id: 'cap', bounds: [0, 0, 10, 10], start: [1, 1], vector: [0.2, 0.1], step: 0.5, maxSteps: 2 })
+    expect(cap.termination).toBe('max-steps')
+    expect(cap.points).toHaveLength(3)
+
+    // Recorded band modulation: clamp below/above, multi-segment interpolation, missing band throws
+    const modRes = evaluateRecordedBandModulation({
+      recording: { id: 'r2', times: [0, 1, 2], bands: { mid: [0.2, 0.8, 0.4] } },
+      selectedBand: 'mid',
+      queryTimes: [-1, 0.5, 1.5, 5],
+      bias: 0.5,
+      gain: 2,
+      timeSlope: 0.1,
+    })
+    expect(modRes[0]?.value).toBeCloseTo(0.5 + 2 * 0.2 + 0.1 * -1, 6)
+    expect(modRes[1]?.value).toBeCloseTo(0.5 + 2 * 0.5 + 0.1 * 0.5, 6)
+    expect(modRes[2]?.value).toBeCloseTo(0.5 + 2 * 0.6 + 0.1 * 1.5, 6)
+    expect(modRes[3]?.value).toBeCloseTo(0.5 + 2 * 0.4 + 0.1 * 5, 6)
+    expect(() =>
+      evaluateRecordedBandModulation({
+        recording: { id: 'r3', times: [0, 1], bands: { mid: [0.1] } },
+        selectedBand: 'mid',
+        queryTimes: [0],
+        bias: 0,
+        gain: 1,
+        timeSlope: 0,
+      }),
+    ).toThrow()
+
+    // Decorative Delaunay overlay metadata
+    const overlay = buildDecorativeDelaunayOverlay([[0, 0], [2, 0], [2, 2], [0, 2]])
+    expect(overlay.kind).toBe('visual-topology')
+    expect(overlay.decorative).toBe(true)
+    expect(overlay.encoding).toBe('delaunay-mesh')
+    expect(overlay.triangles).toHaveLength(2)
+
+    // Maxima multi-cell plateau + hysteresis retain & drop
+    const plateauSeq = evaluateLocalMaximaSequence({
+      width: 4,
+      height: 4,
+      birthThreshold: 0.8,
+      retainThreshold: 0.4,
+      frames: [
+        { frameId: 'f0', values: [0, 0, 0, 0, 0, 0.9, 0.9, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
+        { frameId: 'f1', values: [0, 0, 0, 0, 0, 0.5, 0.5, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
+        { frameId: 'f2', values: [0, 0, 0, 0, 0, 0.2, 0.2, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
+      ],
+    })
+    expect(plateauSeq.frames[0]?.features).toHaveLength(1)
+    expect(plateauSeq.frames[1]?.features).toHaveLength(1)
+    expect(plateauSeq.frames[1]?.features[0]?.id).toBe(plateauSeq.frames[0]?.features[0]?.id)
+    expect(plateauSeq.frames[2]?.features).toHaveLength(0)
+
+    // Field operators with default params through ProceduralWorld
+    const defaultOpsWorld = new ProceduralWorld({
+      id: 'default-field-ops',
+      title: 'Default Field Ops',
+      nodes: [
+        { id: 'd_aff', opType: 'field.affine', family: 'FIELD', label: 'A', params: {}, position: { x: 0, y: 0 } },
+        { id: 'd_sob', opType: 'field.sobel', family: 'FIELD', label: 'S', params: {}, position: { x: 10, y: 0 } },
+        { id: 'd_con', opType: 'field.contour', family: 'FIELD', label: 'C', params: {}, position: { x: 20, y: 0 } },
+        { id: 'd_max', opType: 'field.maxima', family: 'FIELD', label: 'M', params: {}, position: { x: 30, y: 0 } },
+        { id: 'd_str', opType: 'field.streamline', family: 'FIELD', label: 'St', params: {}, position: { x: 40, y: 0 } },
+        { id: 'd_del', opType: 'geom.delaunay', family: 'GEOMETRY', label: 'D', params: {}, position: { x: 50, y: 0 } },
+        { id: 'd_qt', opType: 'field.quadtree', family: 'FIELD', label: 'Q', params: {}, position: { x: 60, y: 0 } },
+        { id: 'd_dit', opType: 'image.dither', family: 'MEDIA', label: 'Di', params: {}, position: { x: 70, y: 0 } },
+        { id: 'd_mod', opType: 'signal.recordedModulation', family: 'SIGNAL', label: 'Mo', params: {}, position: { x: 80, y: 0 } },
+      ],
+      edges: [],
+      outputNodeId: 'd_aff',
+    })
+    const dEval = defaultOpsWorld.evaluateAt(0, 1)
+    expect((dEval.nodeOutputs.get('d_aff')?.field as { width: number }).width).toBe(8)
+    expect((dEval.nodeOutputs.get('d_qt')?.leaves as Array<unknown>).length).toBeGreaterThan(0)
+    expect((dEval.nodeOutputs.get('d_dit')?.outputs as Array<unknown>).length).toBe(0)
+    defaultOpsWorld.dispose()
+
+    base.dispose()
+    reopened.dispose()
+    cyc.dispose()
+    fieldWorld.dispose()
   })
 })

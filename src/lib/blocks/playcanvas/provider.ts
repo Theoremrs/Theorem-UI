@@ -39,7 +39,6 @@ import {
   PRIMITIVE_TRIANGLES,
   PROJECTION_ORTHOGRAPHIC,
   PROJECTION_PERSPECTIVE,
-  Picker,
   RenderComponentSystem,
   StandardMaterial,
   Vec3,
@@ -98,6 +97,8 @@ interface RetainedMeshRecord {
   primitiveType: 'triangles' | 'lines' | 'points'
   primitiveCount: number
   pickable: boolean
+  localBoundsMin: [number, number, number]
+  localBoundsMax: [number, number, number]
   worldBoundsMin: [number, number, number]
   worldBoundsMax: [number, number, number]
 }
@@ -108,6 +109,7 @@ interface RetainedInstanceRecord {
   readonly resourceId: string
   revision: number
   digest: string
+  cameraSignature: string
   count: number
   quadWidth: number
   quadHeight: number
@@ -122,14 +124,22 @@ interface RetainedInstanceRecord {
   worldBoundsMax: [number, number, number]
 }
 
+const CULLFACE_BACK = 1
 const MAX_PICK_HISTORY = 16
 let nextResourceSeq = 0
 let nextFrameSeq = 0
 
-function computeBoundsFromPositions(
+function safeDestroy(...targets: ReadonlyArray<{ destroy?: () => void } | null | undefined>): void {
+  for (const target of targets) {
+    if (!target?.destroy) continue
+    try {
+      target.destroy()
+    } catch { /* ignore teardown faults */ }
+  }
+}
+
+function computeLocalBounds(
   positions: ArrayLike<number>,
-  offset: PlayCanvasVec3 = [0, 0, 0],
-  scale: PlayCanvasVec3 = [1, 1, 1],
 ): { min: [number, number, number]; max: [number, number, number] } {
   let minX = Infinity
   let minY = Infinity
@@ -138,25 +148,76 @@ function computeBoundsFromPositions(
   let maxY = -Infinity
   let maxZ = -Infinity
   for (let i = 0; i + 2 < positions.length; i += 3) {
-    const x = Number(positions[i]!) * scale[0] + offset[0]
-    const y = Number(positions[i + 1]!) * scale[1] + offset[1]
-    const z = Number(positions[i + 2]!) * scale[2] + offset[2]
-    if (x < minX) minX = x
-    if (y < minY) minY = y
-    if (z < minZ) minZ = z
-    if (x > maxX) maxX = x
-    if (y > maxY) maxY = y
-    if (z > maxZ) maxZ = z
+    const x = Number(positions[i]!)
+    const y = Number(positions[i + 1]!)
+    const z = Number(positions[i + 2]!)
+    minX = Math.min(minX, x)
+    minY = Math.min(minY, y)
+    minZ = Math.min(minZ, z)
+    maxX = Math.max(maxX, x)
+    maxY = Math.max(maxY, y)
+    maxZ = Math.max(maxZ, z)
   }
   if (!Number.isFinite(minX)) {
-    return {
-      min: [offset[0] - 0.5, offset[1] - 0.5, offset[2] - 0.5],
-      max: [offset[0] + 0.5, offset[1] + 0.5, offset[2] + 0.5],
-    }
+    return { min: [-0.5, -0.5, -0.5], max: [0.5, 0.5, 0.5] }
   }
-  return {
-    min: [minX, minY, minZ],
-    max: [maxX, maxY, maxZ],
+  return { min: [minX, minY, minZ], max: [maxX, maxY, maxZ] }
+}
+
+function transformLocalBoundsToWorld(
+  localMin: readonly [number, number, number],
+  localMax: readonly [number, number, number],
+  entity: InstanceType<typeof Entity>,
+): { min: [number, number, number]; max: [number, number, number] } {
+  entity.syncHierarchy()
+  const m = entity.getWorldTransform().data
+  let minX = Infinity
+  let minY = Infinity
+  let minZ = Infinity
+  let maxX = -Infinity
+  let maxY = -Infinity
+  let maxZ = -Infinity
+  for (let mask = 0; mask < 8; mask++) {
+    const lx = (mask & 1) ? localMax[0] : localMin[0]
+    const ly = (mask & 2) ? localMax[1] : localMin[1]
+    const lz = (mask & 4) ? localMax[2] : localMin[2]
+    const wx = m[0]! * lx + m[4]! * ly + m[8]! * lz + m[12]!
+    const wy = m[1]! * lx + m[5]! * ly + m[9]! * lz + m[13]!
+    const wz = m[2]! * lx + m[6]! * ly + m[10]! * lz + m[14]!
+    minX = Math.min(minX, wx)
+    minY = Math.min(minY, wy)
+    minZ = Math.min(minZ, wz)
+    maxX = Math.max(maxX, wx)
+    maxY = Math.max(maxY, wy)
+    maxZ = Math.max(maxZ, wz)
+  }
+  return { min: [minX, minY, minZ], max: [maxX, maxY, maxZ] }
+}
+
+function accumulateFaceNormal(
+  normals: Float32Array,
+  positions: ArrayLike<number>,
+  i0: number,
+  i1: number,
+  i2: number,
+): void {
+  const ax = Number(positions[i0 * 3] ?? 0)
+  const ay = Number(positions[i0 * 3 + 1] ?? 0)
+  const az = Number(positions[i0 * 3 + 2] ?? 0)
+  const ux = Number(positions[i1 * 3] ?? 0) - ax
+  const uy = Number(positions[i1 * 3 + 1] ?? 0) - ay
+  const uz = Number(positions[i1 * 3 + 2] ?? 0) - az
+  const vx = Number(positions[i2 * 3] ?? 0) - ax
+  const vy = Number(positions[i2 * 3 + 1] ?? 0) - ay
+  const vz = Number(positions[i2 * 3 + 2] ?? 0) - az
+  const nx = uy * vz - uz * vy
+  const ny = uz * vx - ux * vz
+  const nz = ux * vy - uy * vx
+  const len = Math.hypot(nx, ny, nz) || 1
+  for (const idx of [i0, i1, i2]) {
+    normals[idx * 3] = (normals[idx * 3] ?? 0) + nx / len
+    normals[idx * 3 + 1] = (normals[idx * 3 + 1] ?? 0) + ny / len
+    normals[idx * 3 + 2] = (normals[idx * 3 + 2] ?? 0) + nz / len
   }
 }
 
@@ -170,43 +231,14 @@ function computeTriangleNormals(
     const i0 = indices ? Number(indices[t * 3]!) : t * 3
     const i1 = indices ? Number(indices[t * 3 + 1]!) : t * 3 + 1
     const i2 = indices ? Number(indices[t * 3 + 2]!) : t * 3 + 2
-    const ax = Number(positions[i0 * 3] ?? 0)
-    const ay = Number(positions[i0 * 3 + 1] ?? 0)
-    const az = Number(positions[i0 * 3 + 2] ?? 0)
-    const bx = Number(positions[i1 * 3] ?? 0)
-    const by = Number(positions[i1 * 3 + 1] ?? 0)
-    const bz = Number(positions[i1 * 3 + 2] ?? 0)
-    const cx = Number(positions[i2 * 3] ?? 0)
-    const cy = Number(positions[i2 * 3 + 1] ?? 0)
-    const cz = Number(positions[i2 * 3 + 2] ?? 0)
-    const ux = bx - ax
-    const uy = by - ay
-    const uz = bz - az
-    const vx = cx - ax
-    const vy = cy - ay
-    const vz = cz - az
-    let nx = uy * vz - uz * vy
-    let ny = uz * vx - ux * vz
-    let nz = ux * vy - uy * vx
-    const len = Math.hypot(nx, ny, nz) || 1
-    nx /= len
-    ny /= len
-    nz /= len
-    for (const idx of [i0, i1, i2]) {
-      normals[idx * 3] = (normals[idx * 3] ?? 0) + nx
-      normals[idx * 3 + 1] = (normals[idx * 3 + 1] ?? 0) + ny
-      normals[idx * 3 + 2] = (normals[idx * 3 + 2] ?? 0) + nz
-    }
+    accumulateFaceNormal(normals, positions, i0, i1, i2)
   }
   for (let i = 0; i + 2 < normals.length; i += 3) {
-    const nx = normals[i]!
-    const ny = normals[i + 1]!
-    const nz = normals[i + 2]!
-    const len = Math.hypot(nx, ny, nz)
+    const len = Math.hypot(normals[i]!, normals[i + 1]!, normals[i + 2]!)
     if (len > 1e-6) {
-      normals[i] = nx / len
-      normals[i + 1] = ny / len
-      normals[i + 2] = nz / len
+      normals[i] = normals[i]! / len
+      normals[i + 1] = normals[i + 1]! / len
+      normals[i + 2] = normals[i + 2]! / len
     } else {
       normals[i] = 0
       normals[i + 1] = 1
@@ -224,16 +256,6 @@ function projectBoxToScreen(
   height: number,
 ): { minX: number; minY: number; maxX: number; maxY: number; centerX: number; centerY: number; depth: number; visible: boolean } {
   const m = vp.data
-  const corners: Array<[number, number, number]> = [
-    [min[0], min[1], min[2]],
-    [max[0], min[1], min[2]],
-    [min[0], max[1], min[2]],
-    [max[0], max[1], min[2]],
-    [min[0], min[1], max[2]],
-    [max[0], min[1], max[2]],
-    [min[0], max[1], max[2]],
-    [max[0], max[1], max[2]],
-  ]
   let sxMin = Infinity
   let syMin = Infinity
   let sxMax = -Infinity
@@ -241,29 +263,26 @@ function projectBoxToScreen(
   let depthMin = Infinity
   let anyVisible = false
 
-  for (const [x, y, z] of corners) {
-    const cx = m[0]! * x + m[4]! * y + m[8]! * z + m[12]!
-    const cy = m[1]! * x + m[5]! * y + m[9]! * z + m[13]!
-    const cz = m[2]! * x + m[6]! * y + m[10]! * z + m[14]!
+  for (let mask = 0; mask < 8; mask++) {
+    const x = (mask & 1) ? max[0] : min[0]
+    const y = (mask & 2) ? max[1] : min[1]
+    const z = (mask & 4) ? max[2] : min[2]
     const cw = m[3]! * x + m[7]! * y + m[11]! * z + m[15]!
     if (cw <= 1e-5) continue
-    const ndcX = cx / cw
-    const ndcY = cy / cw
-    const ndcZ = cz / cw
-    const sx = (ndcX * 0.5 + 0.5) * width
-    const sy = (1 - (ndcY * 0.5 + 0.5)) * height
-    if (sx < sxMin) sxMin = sx
-    if (sy < syMin) syMin = sy
-    if (sx > sxMax) sxMax = sx
-    if (sy > syMax) syMax = sy
-    if (ndcZ < depthMin) depthMin = ndcZ
+    const sx = (((m[0]! * x + m[4]! * y + m[8]! * z + m[12]!) / cw) * 0.5 + 0.5) * width
+    const sy = (1 - (((m[1]! * x + m[5]! * y + m[9]! * z + m[13]!) / cw) * 0.5 + 0.5)) * height
+    const ndcZ = (m[2]! * x + m[6]! * y + m[10]! * z + m[14]!) / cw
+    sxMin = Math.min(sxMin, sx)
+    syMin = Math.min(syMin, sy)
+    sxMax = Math.max(sxMax, sx)
+    syMax = Math.max(syMax, sy)
+    depthMin = Math.min(depthMin, ndcZ)
     anyVisible = true
   }
 
   if (!anyVisible) {
     return { minX: 0, minY: 0, maxX: 0, maxY: 0, centerX: 0, centerY: 0, depth: 2, visible: false }
   }
-  // Ensure point-like entities still have a minimum pickable footprint
   if (sxMax - sxMin < 10) {
     const mid = (sxMin + sxMax) * 0.5
     sxMin = mid - 5
@@ -292,6 +311,174 @@ function primitiveEnum(kind: 'triangles' | 'lines' | 'points' | undefined): numb
   return PRIMITIVE_TRIANGLES
 }
 
+function countPrimitives(
+  input: PlayCanvasMeshBranchInput,
+  primKind: 'triangles' | 'lines' | 'points',
+): number {
+  const idxCount = input.indices ? input.indices.length : Math.floor(input.positions.length / 3)
+  if (primKind === 'lines') return Math.floor(idxCount / 2)
+  if (primKind === 'points') return idxCount
+  return Math.floor(idxCount / 3)
+}
+
+function applyMeshTransform(
+  entity: InstanceType<typeof Entity>,
+  input: PlayCanvasMeshBranchInput,
+): void {
+  const pos = input.position ?? [0, 0, 0]
+  entity.setPosition(pos[0], pos[1], pos[2])
+  const rot = input.rotationEulerDeg ?? [0, 0, 0]
+  entity.setEulerAngles(rot[0], rot[1], rot[2])
+  const scl = input.scale ?? [1, 1, 1]
+  entity.setLocalScale(scl[0], scl[1], scl[2])
+}
+
+function uploadMeshBuffers(
+  mesh: InstanceType<typeof Mesh>,
+  input: PlayCanvasMeshBranchInput,
+  primKind: 'triangles' | 'lines' | 'points',
+): void {
+  mesh.setPositions(input.positions)
+  if (primKind === 'triangles') {
+    mesh.setNormals(input.normals ?? computeTriangleNormals(input.positions, input.indices))
+  }
+  if (input.colors && input.colors.length > 0) {
+    mesh.setColors(input.colors)
+  }
+  if (input.indices && input.indices.length > 0) {
+    mesh.setIndices(Array.isArray(input.indices) ? input.indices : Array.from(input.indices))
+  }
+  mesh.update(primitiveEnum(primKind), true)
+}
+
+function configureStandardMaterial(
+  mat: InstanceType<typeof StandardMaterial>,
+  input: PlayCanvasMeshBranchInput,
+): void {
+  const hasVertexColor = Boolean(input.colors && input.colors.length > 0)
+  const c = input.baseColor ?? [0.75, 0.88, 1.0, 1]
+  const em = input.emissiveColor ?? c
+  mat.useLighting = !(input.unlit ?? true)
+  mat.cull = input.doubleSided !== false ? CULLFACE_NONE : CULLFACE_BACK
+  mat.diffuseVertexColor = false
+  mat.emissiveVertexColor = false
+  if (hasVertexColor) {
+    mat.diffuseVertexColor = mat.useLighting
+    mat.emissiveVertexColor = true
+    mat.diffuse = mat.useLighting ? new Color(0.85, 0.9, 0.95) : new Color(0, 0, 0)
+    mat.emissive = mat.useLighting ? new Color(0.24, 0.24, 0.28) : new Color(1, 1, 1)
+  } else if (!mat.useLighting) {
+    mat.diffuse = new Color(0, 0, 0)
+    mat.emissive = new Color(em[0], em[1], em[2])
+  } else {
+    mat.diffuse = new Color(c[0], c[1], c[2])
+    mat.emissive = new Color(em[0] * 0.25, em[1] * 0.25, em[2] * 0.25)
+  }
+  mat.update()
+}
+
+function computeBillboardBasis(
+  camera: PlayCanvasCameraInput,
+  billboard: boolean,
+): { rx: number; ry: number; rz: number; ux: number; uy: number; uz: number; fx: number; fy: number; fz: number } {
+  if (!billboard) {
+    return { rx: 1, ry: 0, rz: 0, ux: 0, uy: 1, uz: 0, fx: 0, fy: 0, fz: 1 }
+  }
+  const dx = camera.position[0] - camera.target[0]
+  const dy = camera.position[1] - camera.target[1]
+  const dz = camera.position[2] - camera.target[2]
+  const fl = Math.hypot(dx, dy, dz) || 1
+  const fx = dx / fl
+  const fy = dy / fl
+  const fz = dz / fl
+  const upHint = camera.up ?? [0, 1, 0]
+  let rx = upHint[1] * fz - upHint[2] * fy
+  let ry = upHint[2] * fx - upHint[0] * fz
+  let rz = upHint[0] * fy - upHint[1] * fx
+  const rl = Math.hypot(rx, ry, rz) || 1
+  rx /= rl
+  ry /= rl
+  rz /= rl
+  return {
+    rx,
+    ry,
+    rz,
+    ux: fy * rz - fz * ry,
+    uy: fz * rx - fx * rz,
+    uz: fx * ry - fy * rx,
+    fx,
+    fy,
+    fz,
+  }
+}
+
+function writeInstanceMatrixBuffer(
+  matrices: Float32Array,
+  input: PlayCanvasInstanceBranchInput,
+  basis: ReturnType<typeof computeBillboardBasis>,
+): { min: [number, number, number]; max: [number, number, number] } {
+  const base = input.basePositions
+  const disp = input.displacementsY
+  const count = input.count
+  const r0 = basis.rx * input.quadWidth
+  const r1 = basis.ry * input.quadWidth
+  const r2 = basis.rz * input.quadWidth
+  const u0 = basis.ux * input.quadHeight
+  const u1 = basis.uy * input.quadHeight
+  const u2 = basis.uz * input.quadHeight
+  let minX = Infinity
+  let minY = Infinity
+  let minZ = Infinity
+  let maxX = -Infinity
+  let maxY = -Infinity
+  let maxZ = -Infinity
+  for (let i = 0; i < count; i++) {
+    const off = i * 16
+    const pOff = i * 3
+    const px = base[pOff] ?? 0
+    const py = (base[pOff + 1] ?? 0) + (disp ? (disp[i] ?? 0) : 0)
+    const pz = base[pOff + 2] ?? 0
+    matrices[off] = r0
+    matrices[off + 1] = r1
+    matrices[off + 2] = r2
+    matrices[off + 3] = 0
+    matrices[off + 4] = u0
+    matrices[off + 5] = u1
+    matrices[off + 6] = u2
+    matrices[off + 7] = 0
+    matrices[off + 8] = basis.fx
+    matrices[off + 9] = basis.fy
+    matrices[off + 10] = basis.fz
+    matrices[off + 11] = 0
+    matrices[off + 12] = px
+    matrices[off + 13] = py
+    matrices[off + 14] = pz
+    matrices[off + 15] = 1
+    if (px < minX) minX = px
+    if (py < minY) minY = py
+    if (pz < minZ) minZ = pz
+    if (px > maxX) maxX = px
+    if (py > maxY) maxY = py
+    if (pz > maxZ) maxZ = pz
+  }
+  const pad = Math.max(input.quadWidth, input.quadHeight) * 0.5
+  return Number.isFinite(minX)
+    ? { min: [minX - pad, minY - pad, minZ - pad], max: [maxX + pad, maxY + pad, maxZ + pad] }
+    : { min: [-1, -1, -1], max: [1, 1, 1] }
+}
+
+function configureInstanceMaterial(
+  mat: InstanceType<typeof StandardMaterial>,
+  input: PlayCanvasInstanceBranchInput,
+): void {
+  const col = input.color ?? [1, 1, 1, 1]
+  mat.useLighting = !(input.unlit ?? true)
+  mat.diffuse = new Color(0, 0, 0)
+  mat.emissive = new Color(col[0], col[1], col[2])
+  mat.cull = CULLFACE_NONE
+  mat.update()
+}
+
 export class PlayCanvasSceneProvider {
   readonly canvas: HTMLCanvasElement
   readonly viewId: string
@@ -302,7 +489,6 @@ export class PlayCanvasSceneProvider {
   private app: InstanceType<typeof AppBase>
   private cameraEntity: InstanceType<typeof Entity>
   private lightEntity: InstanceType<typeof Entity> | null = null
-  private picker: InstanceType<typeof Picker> | null = null
   private backend: PlayCanvasBackendKind
 
   private readonly retainedMeshes = new Map<string, RetainedMeshRecord>()
@@ -328,8 +514,10 @@ export class PlayCanvasSceneProvider {
   private dpr = 1
   private disposed = false
   private contextLost = false
+  private recovering = false
   private recoveryBlocked = false
   private gpuDispatchesAfterFailure = 0
+  private blockedRenderAttempts = 0
   private pendingAsyncCount = 0
   private quiescentAt = 0
   private readonly options: PlayCanvasProviderOptions
@@ -346,17 +534,14 @@ export class PlayCanvasSceneProvider {
     this.backend = backend
     this.options = options
     this.viewId = options.viewId ?? `pc-view-${++nextResourceSeq}`
-
-    const now = typeof performance !== 'undefined' ? performance.now() : Date.now()
-    this.assetsReadyAt = now
-    this.shadersReadyAt = now
+    this.cssWidth = Math.max(16, Math.round(canvas.width || 1280))
+    this.cssHeight = Math.max(16, Math.round(canvas.height || 720))
 
     this.app = this.initApp(canvas, device, options.enableDefaultLight ?? false)
     this.cameraEntity = this.createCameraEntity()
     if (options.enableDefaultLight) {
       this.lightEntity = this.createDefaultLight()
     }
-    this.picker = new Picker(this.app, Math.max(16, canvas.width || 256), Math.max(16, canvas.height || 256))
     this.attachLossListeners()
     this.quiescentAt = typeof performance !== 'undefined' ? performance.now() : Date.now()
   }
@@ -470,7 +655,7 @@ export class PlayCanvasSceneProvider {
     }
     const onRestored: EventListener = () => {
       this.contextLost = false
-      if (!this.recoveryBlocked && this.lastSceneInput) {
+      if (!this.recovering && !this.recoveryBlocked && this.lastSceneInput) {
         this.renderScene(this.lastSceneInput)
       }
     }
@@ -481,9 +666,14 @@ export class PlayCanvasSceneProvider {
       { target: this.canvas, type: 'webglcontextrestored', listener: onRestored },
     )
     if (this.device?.isWebGPU && this.device?.wgpu?.lost) {
-      void Promise.resolve(this.device.wgpu.lost).then(() => {
-        if (!this.disposed) this.contextLost = true
-      })
+      void Promise.resolve(this.device.wgpu.lost).then(
+        () => {
+          if (!this.disposed) this.contextLost = true
+        },
+        () => {
+          if (!this.disposed) this.contextLost = true
+        },
+      )
     }
   }
 
@@ -525,7 +715,6 @@ export class PlayCanvasSceneProvider {
       this.canvas.width = pw
       this.canvas.height = ph
       this.device?.resizeCanvas?.(pw, ph)
-      this.picker?.resize(Math.max(16, Math.min(pw, 512)), Math.max(16, Math.min(ph, 512)))
     }
   }
 
@@ -535,6 +724,22 @@ export class PlayCanvasSceneProvider {
 
   getLastReceipt(): PlayCanvasFrameReceipt | null {
     return this.lastReceipt
+  }
+
+  getBlockedRenderAttempts(): number {
+    return this.blockedRenderAttempts
+  }
+
+  getGpuDispatchesAfterFailure(): number {
+    return this.gpuDispatchesAfterFailure
+  }
+
+  /** Reads the actual uploaded world position `(x, y, z)` for instance `index` from its GPU matrix buffer. */
+  getInstanceRenderedPosition(branchId: string, index: number): PlayCanvasVec3 | null {
+    const rec = this.retainedInstances.get(branchId)
+    if (!rec || index < 0 || index >= rec.count) return null
+    const off = index * 16
+    return [rec.matrices[off + 12]!, rec.matrices[off + 13]!, rec.matrices[off + 14]!]
   }
 
   getResourceSnapshot(): PlayCanvasResourceSnapshot {
@@ -554,27 +759,19 @@ export class PlayCanvasSceneProvider {
         quiescentAt: this.quiescentAt,
       }
     }
-    const entityCount =
-      1 + // camera
-      (this.lightEntity ? 1 : 0) +
-      this.retainedMeshes.size +
-      this.retainedInstances.size
+    const entityCount = 1 + (this.lightEntity ? 1 : 0) + this.retainedMeshes.size + this.retainedInstances.size
     const meshCount = this.retainedMeshes.size + this.retainedInstances.size
-    const materialCount = this.retainedMeshes.size + this.retainedInstances.size
-    // Each retained mesh holds vertex (+ optional index) buffers; each instanced stream holds quad VB + instance VB
-    const bufferCount = Math.max(1, this.retainedMeshes.size + this.retainedInstances.size * 2)
-    // Picker owns its color render target texture when active
-    const textureCount = this.picker ? 1 : 0
+    const bufferCount = this.retainedMeshes.size + this.retainedInstances.size * 2
     return {
       devices: this.device ? 1 : 0,
       contexts: this.device && !this.contextLost ? 1 : 0,
       workers: 0,
       buffers: bufferCount,
-      textures: textureCount,
+      textures: 0,
       listeners: this.boundListeners.length,
       entities: entityCount,
       meshes: meshCount,
-      materials: materialCount,
+      materials: meshCount,
       orphanIds: [],
       pendingAsyncCount: this.pendingAsyncCount,
       quiescentAt: this.quiescentAt,
@@ -583,6 +780,11 @@ export class PlayCanvasSceneProvider {
 
   /** Wait until all asynchronous picking/resource work settles. */
   async waitQuiescent(): Promise<PlayCanvasResourceSnapshot> {
+    let spins = 0
+    while (this.pendingAsyncCount > 0 && spins < 64) {
+      await Promise.resolve()
+      spins += 1
+    }
     this.quiescentAt = typeof performance !== 'undefined' ? performance.now() : Date.now()
     return this.getResourceSnapshot()
   }
@@ -593,48 +795,47 @@ export class PlayCanvasSceneProvider {
     this.pickHistory.length = 0
   }
 
-  /** Render one complete retained PlayCanvas frame and emit an explicit frame receipt. */
-  renderScene(input: PlayCanvasSceneInput): PlayCanvasFrameReceipt {
-    const now = typeof performance !== 'undefined' ? performance.now() : Date.now()
-    this.lastSceneInput = input
-    const viewId = input.viewId ?? this.viewId
-
-    if (this.disposed || this.contextLost || this.recoveryBlocked) {
-      return {
-        engine: 'playcanvas',
-        version: this.version,
-        backend: this.backend,
-        sourceFrameToken: `pc-frame-unavailable:${viewId}:${++nextFrameSeq}`,
-        sceneRevision: input.sceneRevision,
-        viewId,
-        cameraRevision: this.lastCameraRevision,
-        shadersReady: false,
-        assetsReady: false,
-        drawnTriangles: 0,
-        drawnEdges: 0,
-        drawnCurves: 0,
-        drawnPoints: 0,
-        drawnInstances: 0,
-        drawnPrimitives: 0,
-        width: this.canvas.width,
-        height: this.canvas.height,
-        subjectRendered: false,
-        firstSubjectFrameAt: this.firstSubjectFrameAt,
-        assetsReadyAt: this.assetsReadyAt,
-        shadersReadyAt: this.shadersReadyAt,
-        interactionReadyAt: this.interactionReadyAt,
-        readinessSource: 'explicit-scene',
-        entityIds: [],
-        branchResourceIds: {},
-        materialCount: 0,
-        lightCount: 0,
-        shadowPasses: 0,
-        unrelatedPostEffects: 0,
-        renderedAt: now,
-      }
+  private buildUnavailableReceipt(
+    input: PlayCanvasSceneInput,
+    viewId: string,
+    now: number,
+  ): PlayCanvasFrameReceipt {
+    this.blockedRenderAttempts += 1
+    return {
+      engine: 'playcanvas',
+      version: this.version,
+      backend: this.backend,
+      sourceFrameToken: `pc-frame-unavailable:${viewId}:${++nextFrameSeq}`,
+      sceneRevision: input.sceneRevision,
+      viewId,
+      cameraRevision: this.lastCameraRevision,
+      shadersReady: false,
+      assetsReady: false,
+      drawnTriangles: 0,
+      drawnEdges: 0,
+      drawnCurves: 0,
+      drawnPoints: 0,
+      drawnInstances: 0,
+      drawnPrimitives: 0,
+      width: this.canvas.width,
+      height: this.canvas.height,
+      subjectRendered: false,
+      firstSubjectFrameAt: this.firstSubjectFrameAt,
+      assetsReadyAt: this.assetsReadyAt,
+      shadersReadyAt: this.shadersReadyAt,
+      interactionReadyAt: this.interactionReadyAt,
+      readinessSource: 'explicit-scene',
+      entityIds: [],
+      branchResourceIds: {},
+      materialCount: 0,
+      lightCount: 0,
+      shadowPasses: 0,
+      unrelatedPostEffects: 0,
+      renderedAt: now,
     }
+  }
 
-    // Manage optional light strictly according to scene input (0 lights for unlit perf workload)
+  private syncDefaultLight(input: PlayCanvasSceneInput): void {
     const wantLight = Boolean(input.enableDefaultLight ?? this.options.enableDefaultLight ?? false)
     if (wantLight && !this.lightEntity) {
       this.lightEntity = this.createDefaultLight()
@@ -642,8 +843,9 @@ export class PlayCanvasSceneProvider {
       this.lightEntity.destroy()
       this.lightEntity = null
     }
+  }
 
-    // Update camera
+  private updateCameraFromInput(input: PlayCanvasSceneInput): string {
     const camSig = JSON.stringify([
       input.camera.position,
       input.camera.target,
@@ -654,78 +856,62 @@ export class PlayCanvasSceneProvider {
     ])
     if (input.camera.cameraRevision !== undefined) {
       this.lastCameraRevision = Math.max(1, input.camera.cameraRevision)
+      this.lastCameraSignature = camSig
     } else if (camSig !== this.lastCameraSignature) {
       if (this.lastCameraSignature !== '') this.lastCameraRevision += 1
       this.lastCameraSignature = camSig
     }
     this.applyCamera(input.camera, input.backgroundColor)
+    return camSig
+  }
 
-    // Sync retained meshes incrementally
-    const seenMeshIds = new Set<string>()
+  private syncAllMeshes(meshes: ReadonlyArray<PlayCanvasMeshBranchInput>): {
+    drawnTriangles: number
+    drawnEdges: number
+    drawnPoints: number
+  } {
+    const seen = new Set<string>()
     let drawnTriangles = 0
     let drawnEdges = 0
     let drawnPoints = 0
-    for (const meshIn of input.meshes ?? []) {
-      seenMeshIds.add(meshIn.id)
+    for (const meshIn of meshes) {
+      seen.add(meshIn.id)
       const rec = this.syncMeshBranch(meshIn)
       if (rec.primitiveType === 'lines') drawnEdges += rec.primitiveCount
       else if (rec.primitiveType === 'points') drawnPoints += rec.primitiveCount
       else drawnTriangles += rec.primitiveCount
     }
     for (const [id, rec] of this.retainedMeshes) {
-      if (!seenMeshIds.has(id)) {
-        this.destroyMeshRecord(rec)
+      if (!seen.has(id)) {
+        safeDestroy(rec.entity, rec.mesh, rec.material)
         this.retainedMeshes.delete(id)
       }
     }
+    return { drawnTriangles, drawnEdges, drawnPoints }
+  }
 
-    // Sync retained instanced quad streams incrementally
-    const seenInstIds = new Set<string>()
+  private syncAllInstances(
+    instances: ReadonlyArray<PlayCanvasInstanceBranchInput>,
+    camera: PlayCanvasCameraInput,
+    cameraSignature: string,
+  ): number {
+    const seen = new Set<string>()
     let drawnInstances = 0
-    for (const instIn of input.instances ?? []) {
-      seenInstIds.add(instIn.id)
-      const rec = this.syncInstanceBranch(instIn, input.camera)
+    for (const instIn of instances) {
+      seen.add(instIn.id)
+      const rec = this.syncInstanceBranch(instIn, camera, cameraSignature)
       drawnInstances += rec.count
-      drawnTriangles += rec.count * 2
     }
     for (const [id, rec] of this.retainedInstances) {
-      if (!seenInstIds.has(id)) {
-        this.destroyInstanceRecord(rec)
+      if (!seen.has(id)) {
+        safeDestroy(rec.entity, rec.vb, rec.mesh, rec.material)
         this.retainedInstances.delete(id)
       }
     }
+    return drawnInstances
+  }
 
-    // Update transforms & execute real PlayCanvas render
-    this.app.root.syncHierarchy()
-    this.app.render()
-
-    // Flush WebGL pipeline cleanly when preserveDrawingBuffer / immediate ASCII texture capture is expected
-    if (!this.device?.isWebGPU && this.device?.gl?.flush) {
-      this.device.gl.flush()
-    }
-
-    const renderFinishedAt = typeof performance !== 'undefined' ? performance.now() : Date.now()
-    const drawnPrimitives = drawnTriangles + drawnEdges + drawnPoints
-    const subjectRendered =
-      this.canvas.width > 0 && this.canvas.height > 0 && drawnPrimitives > 0
-
-    if (subjectRendered && this.firstSubjectFrameAt === 0) {
-      this.firstSubjectFrameAt = renderFinishedAt
-      this.interactionReadyAt = renderFinishedAt
-    }
-
-    this.lastSceneRevision = Math.max(1, input.sceneRevision)
-    const sourceFrameToken = `pc-frame:${viewId}:${++nextFrameSeq}:r${this.lastSceneRevision}:c${this.lastCameraRevision}`
-
-    // Capture frame-bound semantic pick snapshot
-    const binding: PlayCanvasPickBinding = {
-      sourceFrameToken,
-      sceneRevision: this.lastSceneRevision,
-      viewId,
-      cameraRevision: this.lastCameraRevision,
-    }
-    this.recordPickSnapshot(binding, renderFinishedAt)
-
+  private collectSceneReceiptMaps(): { entityIds: Array<string>; branchResourceIds: Record<string, string> } {
     const entityIds: Array<string> = []
     const branchResourceIds: Record<string, string> = {}
     for (const rec of this.retainedMeshes.values()) {
@@ -734,16 +920,58 @@ export class PlayCanvasSceneProvider {
       branchResourceIds[rec.id] = rec.resourceId
     }
     for (const rec of this.retainedInstances.values()) {
-      if (rec.sampleIds.length > 0) {
-        for (const sid of rec.sampleIds) entityIds.push(sid)
-      } else {
-        entityIds.push(rec.id)
-      }
+      if (rec.sampleIds.length > 0) entityIds.push(...rec.sampleIds)
+      else entityIds.push(rec.id)
       branchResourceIds[rec.branchId] = rec.resourceId
       branchResourceIds[rec.id] = rec.resourceId
     }
+    return { entityIds, branchResourceIds }
+  }
 
-    const materialCount = this.retainedMeshes.size + this.retainedInstances.size
+  /** Render one complete retained PlayCanvas frame and emit an explicit frame receipt. */
+  renderScene(input: PlayCanvasSceneInput): PlayCanvasFrameReceipt {
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now()
+    this.lastSceneInput = input
+    const viewId = input.viewId ?? this.viewId
+    if (this.disposed || this.contextLost || this.recoveryBlocked) {
+      return this.buildUnavailableReceipt(input, viewId, now)
+    }
+
+    this.syncDefaultLight(input)
+    const camSig = this.updateCameraFromInput(input)
+    const meshCounts = this.syncAllMeshes(input.meshes ?? [])
+    const drawnInstances = this.syncAllInstances(input.instances ?? [], input.camera, camSig)
+    const drawnTriangles = meshCounts.drawnTriangles + drawnInstances * 2
+
+    this.app.root.syncHierarchy()
+    this.app.render()
+    if (!this.device?.isWebGPU && this.device?.gl?.flush) {
+      this.device.gl.flush()
+    }
+
+    const renderFinishedAt = typeof performance !== 'undefined' ? performance.now() : Date.now()
+    const drawnPrimitives = drawnTriangles + meshCounts.drawnEdges + meshCounts.drawnPoints
+    const subjectRendered = this.canvas.width > 0 && this.canvas.height > 0 && drawnPrimitives > 0
+    if (this.assetsReadyAt === 0) this.assetsReadyAt = now
+    if (this.shadersReadyAt === 0) this.shadersReadyAt = renderFinishedAt
+    if (subjectRendered && this.firstSubjectFrameAt === 0) {
+      this.firstSubjectFrameAt = renderFinishedAt
+      this.interactionReadyAt = renderFinishedAt
+    }
+
+    this.lastSceneRevision = Math.max(1, input.sceneRevision)
+    const sourceFrameToken = `pc-frame:${viewId}:${++nextFrameSeq}:r${this.lastSceneRevision}:c${this.lastCameraRevision}`
+    this.recordPickSnapshot(
+      {
+        sourceFrameToken,
+        sceneRevision: this.lastSceneRevision,
+        viewId,
+        cameraRevision: this.lastCameraRevision,
+      },
+      renderFinishedAt,
+    )
+
+    const { entityIds, branchResourceIds } = this.collectSceneReceiptMaps()
     const receipt: PlayCanvasFrameReceipt = {
       engine: 'playcanvas',
       version: this.version,
@@ -755,9 +983,9 @@ export class PlayCanvasSceneProvider {
       shadersReady: true,
       assetsReady: true,
       drawnTriangles,
-      drawnEdges,
+      drawnEdges: meshCounts.drawnEdges,
       drawnCurves: 0,
-      drawnPoints,
+      drawnPoints: meshCounts.drawnPoints,
       drawnInstances,
       drawnPrimitives,
       width: this.canvas.width,
@@ -770,7 +998,7 @@ export class PlayCanvasSceneProvider {
       readinessSource: 'explicit-scene',
       entityIds,
       branchResourceIds,
-      materialCount,
+      materialCount: this.retainedMeshes.size + this.retainedInstances.size,
       lightCount: this.lightEntity ? 1 : 0,
       shadowPasses: 0,
       unrelatedPostEffects: 0,
@@ -821,107 +1049,42 @@ export class PlayCanvasSceneProvider {
     const existing = this.retainedMeshes.get(input.id)
 
     if (existing && existing.revision === input.revision && existing.digest === digest) {
-      // Unchanged branch: reuse existing GPU buffers, mesh, material, and entity untouched!
-      if (input.position) existing.entity.setPosition(input.position[0], input.position[1], input.position[2])
-      if (input.rotationEulerDeg) {
-        existing.entity.setEulerAngles(
-          input.rotationEulerDeg[0],
-          input.rotationEulerDeg[1],
-          input.rotationEulerDeg[2],
-        )
-      }
-      if (input.scale) existing.entity.setLocalScale(input.scale[0], input.scale[1], input.scale[2])
+      applyMeshTransform(existing.entity, input)
+      const worldBounds = transformLocalBoundsToWorld(
+        existing.localBoundsMin,
+        existing.localBoundsMax,
+        existing.entity,
+      )
+      existing.worldBoundsMin = worldBounds.min
+      existing.worldBoundsMax = worldBounds.max
       return existing
     }
 
     const primKind = input.primitiveType ?? 'triangles'
-    const primCode = primitiveEnum(primKind)
-
-    const uploadMesh = (mesh: InstanceType<typeof Mesh>) => {
-      mesh.setPositions(input.positions)
-      if (primKind === 'triangles') {
-        const normals = input.normals ?? computeTriangleNormals(input.positions, input.indices)
-        mesh.setNormals(normals)
-      }
-      if (input.colors && input.colors.length > 0) {
-        mesh.setColors(input.colors)
-      }
-      if (input.indices && input.indices.length > 0) {
-        mesh.setIndices(Array.isArray(input.indices) ? input.indices : Array.from(input.indices))
-      }
-      mesh.update(primCode, true)
-    }
-
-    const computePrimCount = (): number => {
-      const idxCount = input.indices ? input.indices.length : Math.floor(input.positions.length / 3)
-      if (primKind === 'lines') return Math.floor(idxCount / 2)
-      if (primKind === 'points') return idxCount
-      return Math.floor(idxCount / 3)
-    }
-
-    const applyMaterial = (mat: InstanceType<typeof StandardMaterial>) => {
-      const hasVertexColor = Boolean(input.colors && input.colors.length > 0)
-      const c = input.baseColor ?? [0.75, 0.88, 1.0, 1]
-      const em = input.emissiveColor ?? c
-      mat.useLighting = !(input.unlit ?? true)
-      mat.cull = input.doubleSided !== false ? CULLFACE_NONE : mat.cull
-      if (hasVertexColor) {
-        if (mat.useLighting) {
-          mat.diffuseVertexColor = true
-          mat.emissiveVertexColor = true
-          mat.diffuse = new Color(0.85, 0.9, 0.95)
-          mat.emissive = new Color(0.24, 0.24, 0.28)
-        } else {
-          mat.diffuseVertexColor = false
-          mat.emissiveVertexColor = true
-          mat.diffuse = new Color(0, 0, 0)
-          mat.emissive = new Color(1, 1, 1)
-        }
-      } else if (!mat.useLighting) {
-        mat.diffuse = new Color(0, 0, 0)
-        mat.emissive = new Color(em[0], em[1], em[2])
-      } else {
-        mat.diffuse = new Color(c[0], c[1], c[2])
-        mat.emissive = new Color(em[0] * 0.25, em[1] * 0.25, em[2] * 0.25)
-      }
-      mat.update()
-    }
-
-    const bounds = computeBoundsFromPositions(
-      input.positions,
-      input.position ?? [0, 0, 0],
-      input.scale ?? [1, 1, 1],
-    )
+    const localBounds = computeLocalBounds(input.positions)
 
     if (existing) {
-      // Update existing retained entity & mesh in-place (preserves semantic ID and Entity identity)
-      uploadMesh(existing.mesh)
-      applyMaterial(existing.material)
-      if (input.position) existing.entity.setPosition(input.position[0], input.position[1], input.position[2])
-      if (input.rotationEulerDeg) {
-        existing.entity.setEulerAngles(
-          input.rotationEulerDeg[0],
-          input.rotationEulerDeg[1],
-          input.rotationEulerDeg[2],
-        )
-      }
-      if (input.scale) existing.entity.setLocalScale(input.scale[0], input.scale[1], input.scale[2])
+      uploadMeshBuffers(existing.mesh, input, primKind)
+      configureStandardMaterial(existing.material, input)
+      applyMeshTransform(existing.entity, input)
+      const worldBounds = transformLocalBoundsToWorld(localBounds.min, localBounds.max, existing.entity)
       existing.revision = input.revision
       existing.digest = digest
       existing.primitiveType = primKind
-      existing.primitiveCount = computePrimCount()
+      existing.primitiveCount = countPrimitives(input, primKind)
       existing.pickable = input.pickable !== false
-      existing.worldBoundsMin = bounds.min
-      existing.worldBoundsMax = bounds.max
+      existing.localBoundsMin = localBounds.min
+      existing.localBoundsMax = localBounds.max
+      existing.worldBoundsMin = worldBounds.min
+      existing.worldBoundsMax = worldBounds.max
       return existing
     }
 
-    // Create new retained semantic entity
     const entity = new Entity(input.id)
     const mesh = new Mesh(this.device)
-    uploadMesh(mesh)
+    uploadMeshBuffers(mesh, input, primKind)
     const material = new StandardMaterial()
-    applyMaterial(material)
+    configureStandardMaterial(material, input)
     const meshInstance = new MeshInstance(mesh, material)
     meshInstance.castShadows = false
     meshInstance.receiveShadows = false
@@ -932,16 +1095,9 @@ export class PlayCanvasSceneProvider {
       castShadows: false,
       receiveShadows: false,
     })
-    if (input.position) entity.setPosition(input.position[0], input.position[1], input.position[2])
-    if (input.rotationEulerDeg) {
-      entity.setEulerAngles(
-        input.rotationEulerDeg[0],
-        input.rotationEulerDeg[1],
-        input.rotationEulerDeg[2],
-      )
-    }
-    if (input.scale) entity.setLocalScale(input.scale[0], input.scale[1], input.scale[2])
+    applyMeshTransform(entity, input)
     this.app.root.addChild(entity)
+    const worldBounds = transformLocalBoundsToWorld(localBounds.min, localBounds.max, entity)
 
     const record: RetainedMeshRecord = {
       id: input.id,
@@ -954,10 +1110,12 @@ export class PlayCanvasSceneProvider {
       material,
       meshInstance,
       primitiveType: primKind,
-      primitiveCount: computePrimCount(),
+      primitiveCount: countPrimitives(input, primKind),
       pickable: input.pickable !== false,
-      worldBoundsMin: bounds.min,
-      worldBoundsMax: bounds.max,
+      localBoundsMin: localBounds.min,
+      localBoundsMax: localBounds.max,
+      worldBoundsMin: worldBounds.min,
+      worldBoundsMax: worldBounds.max,
     }
     this.retainedMeshes.set(input.id, record)
     return record
@@ -966,120 +1124,50 @@ export class PlayCanvasSceneProvider {
   private syncInstanceBranch(
     input: PlayCanvasInstanceBranchInput,
     camera: PlayCanvasCameraInput,
+    cameraSignature: string,
   ): RetainedInstanceRecord {
     const branchId = input.branchId ?? input.id
     const digest = input.digest ?? `inst:${input.revision}:${input.count}`
     const existing = this.retainedInstances.get(input.id)
-
-    // Compute camera billboard basis once
-    let rx = 1
-    let ry = 0
-    let rz = 0
-    let ux = 0
-    let uy = 1
-    let uz = 0
-    let fx = 0
-    let fy = 0
-    let fz = 1
-    if (input.billboard !== false) {
-      const dx = camera.position[0] - camera.target[0]
-      const dy = camera.position[1] - camera.target[1]
-      const dz = camera.position[2] - camera.target[2]
-      const fl = Math.hypot(dx, dy, dz) || 1
-      fx = dx / fl
-      fy = dy / fl
-      fz = dz / fl
-      const upHint = camera.up ?? [0, 1, 0]
-      rx = upHint[1] * fz - upHint[2] * fy
-      ry = upHint[2] * fx - upHint[0] * fz
-      rz = upHint[0] * fy - upHint[1] * fx
-      const rl = Math.hypot(rx, ry, rz) || 1
-      rx /= rl
-      ry /= rl
-      rz /= rl
-      ux = fy * rz - fz * ry
-      uy = fz * rx - fx * rz
-      uz = fx * ry - fy * rx
-    }
-
-    const qw = input.quadWidth
-    const qh = input.quadHeight
-    const writeMatrices = (matrices: Float32Array) => {
-      const base = input.basePositions
-      const disp = input.displacementsY
-      const count = input.count
-      const r0 = rx * qw
-      const r1 = ry * qw
-      const r2 = rz * qw
-      const u0 = ux * qh
-      const u1 = uy * qh
-      const u2 = uz * qh
-      for (let i = 0; i < count; i++) {
-        const off = i * 16
-        const pOff = i * 3
-        matrices[off] = r0
-        matrices[off + 1] = r1
-        matrices[off + 2] = r2
-        matrices[off + 3] = 0
-        matrices[off + 4] = u0
-        matrices[off + 5] = u1
-        matrices[off + 6] = u2
-        matrices[off + 7] = 0
-        matrices[off + 8] = fx
-        matrices[off + 9] = fy
-        matrices[off + 10] = fz
-        matrices[off + 11] = 0
-        matrices[off + 12] = base[pOff] ?? 0
-        matrices[off + 13] = (base[pOff + 1] ?? 0) + (disp ? (disp[i] ?? 0) : 0)
-        matrices[off + 14] = base[pOff + 2] ?? 0
-        matrices[off + 15] = 1
-      }
-    }
+    const billboard = input.billboard !== false
+    const basis = computeBillboardBasis(camera, billboard)
 
     if (existing && existing.count === input.count) {
-      if (existing.revision === input.revision && existing.digest === digest) {
+      const dimsUnchanged = existing.quadWidth === input.quadWidth && existing.quadHeight === input.quadHeight
+      const camUnchanged = !billboard || existing.cameraSignature === cameraSignature
+      if (existing.revision === input.revision && existing.digest === digest && dimsUnchanged && camUnchanged) {
         return existing
       }
-      writeMatrices(existing.matrices)
+      const bounds = writeInstanceMatrixBuffer(existing.matrices, input, basis)
       existing.vb.setData(existing.matrices)
+      configureInstanceMaterial(existing.material, input)
       existing.revision = input.revision
       existing.digest = digest
+      existing.cameraSignature = cameraSignature
+      existing.quadWidth = input.quadWidth
+      existing.quadHeight = input.quadHeight
+      existing.worldBoundsMin = bounds.min
+      existing.worldBoundsMax = bounds.max
       if (input.sampleIds) existing.sampleIds = input.sampleIds
       return existing
     }
 
     if (existing) {
-      this.destroyInstanceRecord(existing)
+      safeDestroy(existing.entity, existing.vb, existing.mesh, existing.material)
       this.retainedInstances.delete(input.id)
     }
 
-    // Build 4-vertex, 2-triangle quad mesh once
     const mesh = new Mesh(this.device)
-    mesh.setPositions([
-      -0.5, -0.5, 0,
-       0.5, -0.5, 0,
-       0.5,  0.5, 0,
-      -0.5,  0.5, 0,
-    ])
-    mesh.setNormals([
-      0, 0, 1,
-      0, 0, 1,
-      0, 0, 1,
-      0, 0, 1,
-    ])
+    mesh.setPositions([-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0])
+    mesh.setNormals([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1])
     mesh.setIndices([0, 1, 2, 0, 2, 3])
     mesh.update(PRIMITIVE_TRIANGLES, true)
 
     const material = new StandardMaterial()
-    const col = input.color ?? [1, 1, 1, 1]
-    material.useLighting = !(input.unlit ?? true)
-    material.diffuse = new Color(0, 0, 0)
-    material.emissive = new Color(col[0], col[1], col[2])
-    material.cull = CULLFACE_NONE
-    material.update()
+    configureInstanceMaterial(material, input)
 
     const matrices = new Float32Array(input.count * 16)
-    writeMatrices(matrices)
+    const bounds = writeInstanceMatrixBuffer(matrices, input, basis)
     const vbFormat = VertexFormat.getDefaultInstancingFormat(this.device)
     const vb = new VertexBuffer(this.device, vbFormat, input.count, {
       usage: BUFFER_DYNAMIC,
@@ -1106,9 +1194,10 @@ export class PlayCanvasSceneProvider {
       resourceId: `pc-inst:${input.id}:${++nextResourceSeq}`,
       revision: input.revision,
       digest,
+      cameraSignature,
       count: input.count,
-      quadWidth: qw,
-      quadHeight: qh,
+      quadWidth: input.quadWidth,
+      quadHeight: input.quadHeight,
       entity,
       mesh,
       material,
@@ -1116,33 +1205,34 @@ export class PlayCanvasSceneProvider {
       vb,
       matrices,
       sampleIds: input.sampleIds ?? [],
-      worldBoundsMin: [-8, -5, -1],
-      worldBoundsMax: [8, 5, 1],
+      worldBoundsMin: bounds.min,
+      worldBoundsMax: bounds.max,
     }
     this.retainedInstances.set(input.id, record)
     return record
   }
 
+  private effectiveCssSize(): { w: number; h: number } {
+    return {
+      w: Math.max(1, this.canvas.width / Math.max(1, this.dpr)),
+      h: Math.max(1, this.canvas.height / Math.max(1, this.dpr)),
+    }
+  }
+
   private recordPickSnapshot(binding: PlayCanvasPickBinding, capturedAt: number): void {
-    const w = Math.max(1, this.canvas.width)
-    const h = Math.max(1, this.canvas.height)
+    const { w, h } = this.effectiveCssSize()
     const entries: Array<ProjectedPickEntry> = []
     for (const rec of this.retainedMeshes.values()) {
       if (!rec.pickable) continue
       const box = projectBoxToScreen(rec.worldBoundsMin, rec.worldBoundsMax, this.lastVpMatrix, w, h)
       if (!box.visible) continue
-      entries.push({
-        id: rec.id,
-        minX: box.minX,
-        minY: box.minY,
-        maxX: box.maxX,
-        maxY: box.maxY,
-        centerX: box.centerX,
-        centerY: box.centerY,
-        depth: box.depth,
-      })
+      entries.push({ id: rec.id, ...box })
     }
-    // Sort front-to-back so deterministic frontmost pick wins on overlap
+    for (const rec of this.retainedInstances.values()) {
+      const box = projectBoxToScreen(rec.worldBoundsMin, rec.worldBoundsMax, this.lastVpMatrix, w, h)
+      if (!box.visible) continue
+      entries.push({ id: rec.id, ...box })
+    }
     entries.sort((a, b) => a.depth - b.depth || a.id.localeCompare(b.id))
     this.pickHistory.push({
       binding,
@@ -1274,33 +1364,17 @@ export class PlayCanvasSceneProvider {
     this.pickHistory.length = 0
 
     for (const rec of this.retainedMeshes.values()) {
-      this.destroyMeshRecord(rec)
+      safeDestroy(rec.entity, rec.mesh, rec.material)
     }
     this.retainedMeshes.clear()
 
     for (const rec of this.retainedInstances.values()) {
-      this.destroyInstanceRecord(rec)
+      safeDestroy(rec.entity, rec.vb, rec.mesh, rec.material)
     }
     this.retainedInstances.clear()
 
-    if (this.picker) {
-      try {
-        this.picker.destroy()
-      } catch { /* ignore */ }
-      this.picker = null
-    }
-    if (this.lightEntity) {
-      try {
-        this.lightEntity.destroy()
-      } catch { /* ignore */ }
-      this.lightEntity = null
-    }
-    try {
-      this.cameraEntity.destroy()
-    } catch { /* ignore */ }
-    try {
-      this.app.destroy()
-    } catch { /* ignore */ }
+    safeDestroy(this.lightEntity, this.cameraEntity, this.app)
+    this.lightEntity = null
     this.device = null
   }
 
@@ -1320,211 +1394,195 @@ export class PlayCanvasSceneProvider {
     })
   }
 
-  /**
-   * Exercise real WebGL/WebGPU device loss and recreation or honest refusal.
-   *
-   * - `recoverable-webgpu`: calls `GPUDevice.destroy()`, awaits `GPUDevice.lost`,
-   *   tears down the old PlayCanvas graphics graph, recreates a brand-new
-   *   `WebgpuGraphicsDevice` + `AppBase` + camera + picker, and re-uploads/renders
-   *   the retained scene on the new GPU device. Refuses honestly if the active
-   *   device is not WebGPU.
-   * - `recoverable-webgl`: triggers `WEBGL_lose_context.loseContext()`, awaits
-   *   `webglcontextlost`, invokes `restoreContext()`, awaits `webglcontextrestored`,
-   *   rebuilds retained scene resources, and renders.
-   * - `unavailable-after-loss` / `failed-restoration`: triggers real underlying
-   *   context/device loss, blocks GPU submission, and preserves canonical state
-   *   with zero further GPU dispatches.
-   */
-  async handleDeviceLoss(mode: PlayCanvasLossMode): Promise<PlayCanvasLossOutcome> {
-    const lostAt = typeof performance !== 'undefined' ? performance.now() : Date.now()
-    const backendBefore = this.backend
-    this.contextLost = true
-    this.gpuDispatchesAfterFailure = 0
+  private buildLossOutcome(given: {
+    mode: PlayCanvasLossMode
+    status: PlayCanvasLossOutcome['status']
+    lostAt: number
+    drawnPrimitivesAfter: number
+    deviceRecreated: boolean
+    lostReason: string
+    backendBefore: PlayCanvasBackendKind
+    reason?: string
+  }): PlayCanvasLossOutcome {
+    const settledAt = typeof performance !== 'undefined' ? performance.now() : Date.now()
+    return {
+      case: given.mode,
+      status: given.status,
+      lostAt: given.lostAt,
+      settledAt: Math.max(settledAt, given.lostAt + 1),
+      drawnPrimitivesAfter: given.drawnPrimitivesAfter,
+      gpuDispatchesAfterFailure: this.gpuDispatchesAfterFailure,
+      deviceRecreated: given.deviceRecreated,
+      lostReason: given.lostReason,
+      backendBefore: given.backendBefore,
+      backendAfter: this.backend,
+      deviceGeneration: this.deviceGeneration,
+      ...(given.reason ? { reason: given.reason } : {}),
+    }
+  }
 
-    if (mode === 'unavailable-after-loss' || mode === 'failed-restoration') {
-      this.recoveryBlocked = true
-      let lostReason: string = mode
-      if (this.device?.isWebGPU && this.device?.wgpu) {
-        const lostPromise = this.device.wgpu.lost
-        try {
-          this.device.wgpu.destroy()
-          const lostInfo = await lostPromise
-          lostReason = String(lostInfo?.reason ?? 'destroyed')
-        } catch {
-          lostReason = 'webgpu-destroy-error'
-        }
-      } else if (this.device?.gl) {
-        const loseExt = this.device.gl.getExtension?.('WEBGL_lose_context')
-        if (loseExt) {
-          const waitLost = this.waitForCanvasEvent('webglcontextlost', 120)
-          try {
-            loseExt.loseContext()
-          } catch { /* ignore */ }
-          await waitLost
-          lostReason = 'webglcontextlost'
-        }
+  private async handleUnrecoverableLoss(
+    mode: 'unavailable-after-loss' | 'failed-restoration',
+    lostAt: number,
+    backendBefore: PlayCanvasBackendKind,
+  ): Promise<PlayCanvasLossOutcome> {
+    this.recoveryBlocked = true
+    let lostReason: string = mode
+    if (this.device?.isWebGPU && this.device?.wgpu) {
+      const lostPromise = this.device.wgpu.lost
+      try {
+        this.device.wgpu.destroy()
+        const lostInfo = await lostPromise
+        lostReason = String(lostInfo?.reason ?? 'destroyed')
+      } catch {
+        lostReason = 'webgpu-destroy-error'
       }
-      const settledAt = typeof performance !== 'undefined' ? performance.now() : Date.now()
-      const status = mode === 'unavailable-after-loss' ? 'unavailable' : 'failed'
-      const reason =
+    } else if (this.device?.gl) {
+      const loseExt = this.device.gl.getExtension?.('WEBGL_lose_context')
+      if (loseExt) {
+        const waitLost = this.waitForCanvasEvent('webglcontextlost', 120)
+        try {
+          loseExt.loseContext()
+        } catch { /* ignore */ }
+        await waitLost
+        lostReason = 'webglcontextlost'
+      }
+    }
+    return this.buildLossOutcome({
+      mode,
+      status: mode === 'unavailable-after-loss' ? 'unavailable' : 'failed',
+      lostAt,
+      drawnPrimitivesAfter: 0,
+      deviceRecreated: false,
+      lostReason,
+      backendBefore,
+      reason:
         mode === 'unavailable-after-loss'
           ? 'Graphics device unavailable after context loss; canonical state preserved and GPU submission halted.'
-          : 'Device restoration failed; canonical construction and last-good revision preserved with zero further GPU dispatches.'
-      return {
-        case: mode,
-        status,
+          : 'Device restoration failed; canonical construction and last-good revision preserved with zero further GPU dispatches.',
+    })
+  }
+
+  private async handleWebGpuRecovery(
+    lostAt: number,
+    backendBefore: PlayCanvasBackendKind,
+  ): Promise<PlayCanvasLossOutcome> {
+    if (!this.device?.isWebGPU || !this.device?.wgpu) {
+      this.recoveryBlocked = true
+      return this.buildLossOutcome({
+        mode: 'recoverable-webgpu',
+        status: 'unavailable',
         lostAt,
-        settledAt: Math.max(settledAt, lostAt + 1),
         drawnPrimitivesAfter: 0,
-        gpuDispatchesAfterFailure: this.gpuDispatchesAfterFailure,
+        deviceRecreated: false,
+        lostReason: 'no-active-webgpu-device',
+        backendBefore,
+        reason: 'Active PlayCanvas graphics device is not WebGPU; refusing synthetic WebGPU recovery.',
+      })
+    }
+
+    const oldDevice = this.device
+    const oldWgpu = this.device.wgpu
+    const lostPromise = oldWgpu.lost
+    oldWgpu.destroy()
+    const lostInfo = await lostPromise
+    const lostReason = String(lostInfo?.reason ?? 'destroyed')
+
+    const savedScene = this.lastSceneInput
+    const savedWidth = this.canvas.width
+    const savedHeight = this.canvas.height
+    this.teardownGraphicsGraph()
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      ;(this.canvas.getContext('webgpu') as any)?.unconfigure?.()
+    } catch { /* ignore */ }
+
+    try {
+      const newDevice = await createGraphicsDevice(this.canvas, {
+        deviceTypes: [DEVICETYPE_WEBGPU],
+        antialias: this.options.antialias ?? true,
+        alpha: false,
+        depth: true,
+        stencil: false,
+        powerPreference: 'high-performance',
+      })
+      const recreatedDistinct =
+        Boolean(newDevice?.isWebGPU) && newDevice !== oldDevice && Boolean(newDevice?.wgpu) && newDevice.wgpu !== oldWgpu
+      if (!recreatedDistinct) {
+        this.recoveryBlocked = true
+        return this.buildLossOutcome({
+          mode: 'recoverable-webgpu',
+          status: 'failed',
+          lostAt,
+          drawnPrimitivesAfter: 0,
+          deviceRecreated: false,
+          lostReason,
+          backendBefore,
+          reason: 'WebGPU recreation did not yield a distinct live GPUDevice.',
+        })
+      }
+
+      this.device = newDevice
+      this.backend = 'webgpu'
+      this.deviceGeneration += 1
+      this.app = this.initApp(this.canvas, newDevice, this.options.enableDefaultLight ?? false)
+      this.cameraEntity = this.createCameraEntity()
+      if (this.options.enableDefaultLight) this.lightEntity = this.createDefaultLight()
+      this.canvas.width = savedWidth
+      this.canvas.height = savedHeight
+      this.device?.resizeCanvas?.(savedWidth, savedHeight)
+      this.attachLossListeners()
+      this.lastCameraSignature = ''
+      this.contextLost = false
+      this.recoveryBlocked = false
+
+      const drawnAfter = savedScene ? this.renderScene(savedScene).drawnPrimitives : 0
+      return this.buildLossOutcome({
+        mode: 'recoverable-webgpu',
+        status: drawnAfter > 0 ? 'recovered' : 'degraded',
+        lostAt,
+        drawnPrimitivesAfter: drawnAfter,
+        deviceRecreated: true,
+        lostReason,
+        backendBefore,
+      })
+    } catch (err) {
+      this.recoveryBlocked = true
+      return this.buildLossOutcome({
+        mode: 'recoverable-webgpu',
+        status: 'failed',
+        lostAt,
+        drawnPrimitivesAfter: 0,
         deviceRecreated: false,
         lostReason,
         backendBefore,
-        backendAfter: this.backend,
-        deviceGeneration: this.deviceGeneration,
-        reason,
-      }
+        reason: `WebGPU device recreation failed: ${err instanceof Error ? err.message : String(err)}`,
+      })
     }
+  }
 
-    if (mode === 'recoverable-webgpu') {
-      if (!this.device?.isWebGPU || !this.device?.wgpu) {
-        this.recoveryBlocked = true
-        const settledAt = typeof performance !== 'undefined' ? performance.now() : Date.now()
-        return {
-          case: mode,
-          status: 'unavailable',
-          lostAt,
-          settledAt: Math.max(settledAt, lostAt + 1),
-          drawnPrimitivesAfter: 0,
-          gpuDispatchesAfterFailure: 0,
-          deviceRecreated: false,
-          lostReason: 'no-active-webgpu-device',
-          backendBefore,
-          backendAfter: this.backend,
-          deviceGeneration: this.deviceGeneration,
-          reason: 'Active PlayCanvas graphics device is not WebGPU; refusing synthetic WebGPU recovery.',
-        }
-      }
-
-      const oldDevice = this.device
-      const oldWgpu = this.device.wgpu
-      const lostPromise = oldWgpu.lost
-
-      // 1. Genuinely destroy the real GPUDevice and await GPUDevice.lost
-      oldWgpu.destroy()
-      const lostInfo = await lostPromise
-      const lostReason = String(lostInfo?.reason ?? 'destroyed')
-
-      // 2. Cleanly tear down old PlayCanvas graph & unconfigure canvas WebGPU context
-      const savedScene = this.lastSceneInput
-      const savedWidth = this.canvas.width
-      const savedHeight = this.canvas.height
-      this.teardownGraphicsGraph()
-      try {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const gpuCtx = this.canvas.getContext('webgpu') as any
-        gpuCtx?.unconfigure?.()
-      } catch { /* ignore */ }
-
-      // 3. Recreate a brand-new real WebGPU device + PlayCanvas AppBase on the canvas
-      try {
-        const newDevice = await createGraphicsDevice(this.canvas, {
-          deviceTypes: [DEVICETYPE_WEBGPU],
-          antialias: this.options.antialias ?? true,
-          alpha: false,
-          depth: true,
-          stencil: false,
-          powerPreference: 'high-performance',
-        })
-        const recreatedDistinct =
-          Boolean(newDevice?.isWebGPU) &&
-          newDevice !== oldDevice &&
-          Boolean(newDevice?.wgpu) &&
-          newDevice.wgpu !== oldWgpu
-        if (!recreatedDistinct) {
+  private async handleWebGl2Recovery(
+    lostAt: number,
+    backendBefore: PlayCanvasBackendKind,
+  ): Promise<PlayCanvasLossOutcome> {
+    this.recovering = true
+    try {
+      let lostReason = 'webgl-context-restored'
+      if (!this.device?.isWebGPU && this.device?.gl) {
+        const loseExt = this.device.gl.getExtension?.('WEBGL_lose_context')
+        if (!loseExt) {
           this.recoveryBlocked = true
-          const settledAt = typeof performance !== 'undefined' ? performance.now() : Date.now()
-          return {
-            case: mode,
-            status: 'failed',
+          return this.buildLossOutcome({
+            mode: 'recoverable-webgl',
+            status: 'unavailable',
             lostAt,
-            settledAt: Math.max(settledAt, lostAt + 1),
             drawnPrimitivesAfter: 0,
-            gpuDispatchesAfterFailure: 0,
             deviceRecreated: false,
-            lostReason,
+            lostReason: 'missing-webgl-lose-context-extension',
             backendBefore,
-            backendAfter: this.backend,
-            deviceGeneration: this.deviceGeneration,
-            reason: 'WebGPU recreation did not yield a distinct live GPUDevice.',
-          }
+            reason: 'WEBGL_lose_context extension is unavailable on this WebGL2 context.',
+          })
         }
-
-        this.device = newDevice
-        this.backend = 'webgpu'
-        this.deviceGeneration += 1
-        this.app = this.initApp(this.canvas, newDevice, this.options.enableDefaultLight ?? false)
-        this.cameraEntity = this.createCameraEntity()
-        if (this.options.enableDefaultLight) {
-          this.lightEntity = this.createDefaultLight()
-        }
-        this.canvas.width = savedWidth
-        this.canvas.height = savedHeight
-        this.device?.resizeCanvas?.(savedWidth, savedHeight)
-        this.picker = new Picker(
-          this.app,
-          Math.max(16, Math.min(savedWidth || 256, 512)),
-          Math.max(16, Math.min(savedHeight || 256, 512)),
-        )
-        this.attachLossListeners()
-        this.lastCameraSignature = ''
-        this.contextLost = false
-        this.recoveryBlocked = false
-
-        let drawnAfter = 0
-        if (savedScene) {
-          const receipt = this.renderScene(savedScene)
-          drawnAfter = receipt.drawnPrimitives
-        }
-        const settledAt = typeof performance !== 'undefined' ? performance.now() : Date.now()
-        return {
-          case: mode,
-          status: drawnAfter > 0 ? 'recovered' : 'degraded',
-          lostAt,
-          settledAt: Math.max(settledAt, lostAt + 1),
-          drawnPrimitivesAfter: drawnAfter,
-          gpuDispatchesAfterFailure: 0,
-          deviceRecreated: true,
-          lostReason,
-          backendBefore,
-          backendAfter: this.backend,
-          deviceGeneration: this.deviceGeneration,
-        }
-      } catch (err) {
-        this.recoveryBlocked = true
-        const settledAt = typeof performance !== 'undefined' ? performance.now() : Date.now()
-        return {
-          case: mode,
-          status: 'failed',
-          lostAt,
-          settledAt: Math.max(settledAt, lostAt + 1),
-          drawnPrimitivesAfter: 0,
-          gpuDispatchesAfterFailure: 0,
-          deviceRecreated: false,
-          lostReason,
-          backendBefore,
-          backendAfter: this.backend,
-          deviceGeneration: this.deviceGeneration,
-          reason: `WebGPU device recreation failed: ${err instanceof Error ? err.message : String(err)}`,
-        }
-      }
-    }
-
-    // Recoverable WebGL2 context loss & restoration via WEBGL_lose_context
-    let lostReason = 'webgl-context-restored'
-    if (!this.device?.isWebGPU && this.device?.gl) {
-      const loseExt = this.device.gl.getExtension?.('WEBGL_lose_context')
-      if (loseExt) {
         const waitLost = this.waitForCanvasEvent('webglcontextlost', 250)
         loseExt.loseContext()
         const gotLost = await waitLost
@@ -1532,86 +1590,49 @@ export class PlayCanvasSceneProvider {
         loseExt.restoreContext()
         const gotRestored = await waitRestored
         lostReason = gotLost && gotRestored ? 'webglcontextlost+restored' : 'webgl-lose-context-ext'
-      } else {
-        this.recoveryBlocked = true
-        const settledAt = typeof performance !== 'undefined' ? performance.now() : Date.now()
-        return {
-          case: mode,
-          status: 'unavailable',
-          lostAt,
-          settledAt: Math.max(settledAt, lostAt + 1),
-          drawnPrimitivesAfter: 0,
-          gpuDispatchesAfterFailure: 0,
-          deviceRecreated: false,
-          lostReason: 'missing-webgl-lose-context-extension',
-          backendBefore,
-          backendAfter: this.backend,
-          deviceGeneration: this.deviceGeneration,
-          reason: 'WEBGL_lose_context extension is unavailable on this WebGL2 context.',
-        }
       }
+      this.contextLost = false
+      this.recoveryBlocked = false
+      this.deviceGeneration += 1
+      let drawnAfter = 0
+      if (this.lastSceneInput) {
+        for (const rec of this.retainedMeshes.values()) rec.revision = -1
+        for (const rec of this.retainedInstances.values()) rec.revision = -1
+        drawnAfter = this.renderScene(this.lastSceneInput).drawnPrimitives
+      }
+      return this.buildLossOutcome({
+        mode: 'recoverable-webgl',
+        status: drawnAfter > 0 ? 'recovered' : 'degraded',
+        lostAt,
+        drawnPrimitivesAfter: drawnAfter,
+        deviceRecreated: true,
+        lostReason,
+        backendBefore,
+      })
+    } finally {
+      this.recovering = false
     }
+  }
 
-    this.contextLost = false
-    this.recoveryBlocked = false
-    this.deviceGeneration += 1
-    let drawnAfter = 0
-    if (this.lastSceneInput) {
-      // Rebuild retained GPU buffers/meshes cleanly after WebGL2 context restoration
-      for (const rec of this.retainedMeshes.values()) {
-        rec.revision = -1
-      }
-      for (const rec of this.retainedInstances.values()) {
-        rec.revision = -1
-      }
-      const receipt = this.renderScene(this.lastSceneInput)
-      drawnAfter = receipt.drawnPrimitives
+  /**
+   * Exercise real WebGL/WebGPU device loss and recreation or honest refusal.
+   */
+  async handleDeviceLoss(mode: PlayCanvasLossMode): Promise<PlayCanvasLossOutcome> {
+    const lostAt = typeof performance !== 'undefined' ? performance.now() : Date.now()
+    const backendBefore = this.backend
+    this.contextLost = true
+    this.gpuDispatchesAfterFailure = 0
+    if (mode === 'unavailable-after-loss' || mode === 'failed-restoration') {
+      return this.handleUnrecoverableLoss(mode, lostAt, backendBefore)
     }
-    const settledAt = typeof performance !== 'undefined' ? performance.now() : Date.now()
-    return {
-      case: mode,
-      status: drawnAfter > 0 ? 'recovered' : 'degraded',
-      lostAt,
-      settledAt: Math.max(settledAt, lostAt + 1),
-      drawnPrimitivesAfter: drawnAfter,
-      gpuDispatchesAfterFailure: 0,
-      deviceRecreated: true,
-      lostReason,
-      backendBefore,
-      backendAfter: this.backend,
-      deviceGeneration: this.deviceGeneration,
+    if (mode === 'recoverable-webgpu') {
+      return this.handleWebGpuRecovery(lostAt, backendBefore)
     }
+    return this.handleWebGl2Recovery(lostAt, backendBefore)
   }
 
   capturePngDataUrl(): string {
     return this.canvas.toDataURL('image/png')
-  }
-
-  private destroyMeshRecord(rec: RetainedMeshRecord): void {
-    try {
-      rec.entity.destroy()
-    } catch { /* ignore */ }
-    try {
-      rec.mesh.destroy()
-    } catch { /* ignore */ }
-    try {
-      rec.material.destroy()
-    } catch { /* ignore */ }
-  }
-
-  private destroyInstanceRecord(rec: RetainedInstanceRecord): void {
-    try {
-      rec.entity.destroy()
-    } catch { /* ignore */ }
-    try {
-      rec.vb.destroy()
-    } catch { /* ignore */ }
-    try {
-      rec.mesh.destroy()
-    } catch { /* ignore */ }
-    try {
-      rec.material.destroy()
-    } catch { /* ignore */ }
   }
 
   dispose(): void {

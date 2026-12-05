@@ -1620,16 +1620,25 @@ const lumaLib: CapabilityRecord = {
   version: '1',
   title: 'Theorem luma.gl 10.0.0 WebGPU live computation library',
   summary:
-    'Qualified luma.gl 10.0.0 WebGPU compute library (`LumaGradientDescentEngine`, `createLumaWebGpuDevice`, `probeLumaWebGpuReadiness`, `runLumaTabularReduction`, `runLumaPointCloudTransform`) with resident GPU buffers, explicit readback, device identity, and honest unavailability reporting.',
+    'Qualified luma.gl 10.0.0 WebGPU compute library (`LumaGradientDescentEngine`, `LumaAffineFieldEngine`, `LumaWaveFieldEngine`, `createLumaWebGpuDevice`, `probeLumaWebGpuReadiness`, `runAffineFieldWithoutWebGpu`, `runLumaTabularReduction`, `runLumaPointCloudTransform`) with resident GPU buffers, explicit readback, device identity, and honest unavailability reporting.',
   affordances: [
     'WebGPU compute',
     'luma.gl v10',
     'WGSL shader',
     'resident GPU state',
+    'affine and wave field compute',
     'tabular GPU reduction',
     'point cloud GPU transform',
   ],
-  related: ['library:@theorem/sdk', 'library:@theorem/scenery', 'library:@theorem/cables', 'format:html-app'],
+  related: [
+    'library:@theorem/playcanvas',
+    'library:@theorem/ascii',
+    'library:@theorem/procedural',
+    'library:@theorem/sdk',
+    'library:@theorem/scenery',
+    'library:@theorem/cables',
+    'format:html-app',
+  ],
   import: '@theorem/luma',
   formats: ['format:html-app'],
   sections: [
@@ -1742,7 +1751,7 @@ const proceduralLib: CapabilityRecord = {
   version: '1',
   title: 'Theorem live procedural operator graph, shared interaction profile, and 3D line/point renderer',
   summary:
-    'Domain-independent TouchDesigner-inspired procedural construction runtime (`ProceduralWorld`, `ProceduralStageView`, `ProceduralWebGLRenderer`) with causal operator networks (TIMING, SIGNAL/cables.gl, GEOMETRY, CAMERA, RENDER, COMP), hardware WebGL2 depth-occluded rendering, shared Artifact Interaction Profile 0.1 controls (quiet measured dock above the composer, contextual handles, exact inspector, open contribution & compatible presenter slots, Dusk/Graphite/Pearl themes), dual-fence live authored operators, reusable component extraction, and durable package export/import.',
+    'Domain-independent procedural graph runtime (`ProceduralWorld`, `ProceduralStageView`, `ProceduralPlayCanvasRenderer`, `ProceduralWebGLRenderer`, `createFieldOperators`) with causal operator networks, retained PlayCanvas + raster/semantic ASCII rendering, fenced parameter & atomic extension mutations (`setNodeParamsFenced`, `activateExtensionAtomic`), reusable component extraction, and durable SHA-256 package persistence (`exportPackageV2`, `saveDurablePackage`).',
   affordances: [
     'procedural scene graph',
     'operator network',

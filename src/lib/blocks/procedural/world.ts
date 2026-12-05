@@ -216,7 +216,6 @@ export class ProceduralWorld {
 
   private _revision = 1
   private _bindingEpoch = 0
-  private _bindingBase = 0
   private timeline: ProceduralTimelineConfig
   private shots: Array<ProceduralShotMarker>
   private nodes = new Map<string, ProceduralNodeSpec>()
@@ -241,8 +240,14 @@ export class ProceduralWorld {
     string,
     'prepared' | 'cancelled' | 'superseded' | 'activated' | 'failed'
   >()
-  private readonly activatedOperationKeys = new Map<string, ActivationOutcome>()
-  private readonly appliedParamOperationKeys = new Map<string, NodeMutationReceipt>()
+  private readonly activatedOperationKeys = new Map<
+    string,
+    { readonly preparedId: string; readonly outcome: ActivationOutcome }
+  >()
+  private readonly appliedParamOperationKeys = new Map<
+    string,
+    { readonly payloadDigest: string; readonly receipt: NodeMutationReceipt }
+  >()
   private readonly editedNodesByRevision = new Map<number, Set<string>>()
   private readonly undoStack: Array<UndoSnapshot> = []
   private readonly listeners = new Set<() => void>()
@@ -341,10 +346,7 @@ export class ProceduralWorld {
   }
 
   get activeBindingRevision(): string {
-    if (this._bindingBase === 0) return this.activation.activeBindingRevision
-    const m = /^binding-(\d+)$/.exec(this.activation.activeBindingRevision)
-    const cur = m ? Number(m[1]) : 1
-    return `binding-${this._bindingBase + cur - 1}`
+    return this.activation.activeBindingRevision
   }
 
   get canUndo(): boolean {
@@ -796,21 +798,79 @@ export class ProceduralWorld {
     this.bumpRevision([nodeId])
   }
 
+  private checkParamPreconditions(
+    nodeId: string,
+    options: SetNodeParamsOptions,
+  ): NodeMutationReceipt | null {
+    if (options.legacyMode) return null
+    if (
+      options.expectedBindingRevision !== undefined &&
+      options.expectedBindingRevision !== this.activeBindingRevision
+    ) {
+      return {
+        status: 'conflict',
+        reason: `Binding revision mismatch: expected ${options.expectedBindingRevision}, current is ${this.activeBindingRevision}.`,
+        revision: this._revision,
+        activeBindingRevision: this.activeBindingRevision,
+      }
+    }
+    if (options.expectedRevision === undefined || options.expectedRevision === this._revision) {
+      return null
+    }
+    if (options.expectedRevision > this._revision) {
+      return {
+        status: 'conflict',
+        reason: `Future revision precondition: expected ${options.expectedRevision}, current is ${this._revision}.`,
+        revision: this._revision,
+        activeBindingRevision: this.activeBindingRevision,
+      }
+    }
+    const writeSet = new Set(options.writeSet && options.writeSet.length > 0 ? options.writeSet : [nodeId])
+    const overlapping = this.collectTouchedSince(options.expectedRevision).filter((id) => writeSet.has(id))
+    if (overlapping.length > 0 || !options.writeSet) {
+      return {
+        status: 'conflict',
+        reason:
+          overlapping.length > 0
+            ? `Write-set conflict on node(s): ${overlapping.join(', ')}.`
+            : `Revision mismatch: expected ${options.expectedRevision}, current is ${this._revision}.`,
+        revision: this._revision,
+        activeBindingRevision: this.activeBindingRevision,
+      }
+    }
+    return null
+  }
+
+  private collectTouchedSince(sinceRevision: number): Array<string> {
+    const touched = new Set<string>()
+    for (let r = sinceRevision + 1; r <= this._revision; r++) {
+      const set = this.editedNodesByRevision.get(r)
+      if (set) for (const id of set) touched.add(id)
+    }
+    return [...touched]
+  }
+
   /**
    * Fenced parameter mutation supporting revision/binding preconditions, write-set
-   * conflict checks, idempotent `operationKey` replay, and explicit legacy opt-in.
+   * conflict checks, payload-checked idempotent `operationKey` replay, and explicit legacy opt-in.
    */
   setNodeParamsFenced(
     nodeId: string,
     patch: Record<string, unknown>,
     options: SetNodeParamsOptions = {},
   ): NodeMutationReceipt {
+    const payloadDigest = fnv1aHex(canonicalJson({ nodeId, patch }))
     if (options.operationKey && this.appliedParamOperationKeys.has(options.operationKey)) {
       const prior = this.appliedParamOperationKeys.get(options.operationKey)!
-      return {
-        ...prior,
-        status: 'already-applied',
+      if (prior.payloadDigest !== payloadDigest) {
+        return {
+          status: 'conflict',
+          reason: `Operation key "${options.operationKey}" was previously used for a different parameter mutation.`,
+          revision: this._revision,
+          activeBindingRevision: this.activeBindingRevision,
+        }
       }
+      return { ...prior.receipt, status: 'already-applied' }
     }
     const node = this.nodes.get(nodeId)
     if (!node) {
@@ -821,48 +881,13 @@ export class ProceduralWorld {
         activeBindingRevision: this.activeBindingRevision,
       }
     }
-
-    if (!options.legacyMode) {
-      if (
-        options.expectedBindingRevision !== undefined &&
-        options.expectedBindingRevision !== this.activeBindingRevision
-      ) {
-        return {
-          status: 'conflict',
-          reason: `Binding revision mismatch: expected ${options.expectedBindingRevision}, current is ${this.activeBindingRevision}.`,
-          revision: this._revision,
-          activeBindingRevision: this.activeBindingRevision,
-        }
-      }
-      if (options.expectedRevision !== undefined && options.expectedRevision !== this._revision) {
-        const writeSet = new Set(options.writeSet && options.writeSet.length > 0 ? options.writeSet : [nodeId])
-        const concurrentTouched = new Set<string>()
-        for (let r = options.expectedRevision + 1; r <= this._revision; r++) {
-          const set = this.editedNodesByRevision.get(r)
-          if (set) for (const id of set) concurrentTouched.add(id)
-        }
-        const overlapping = [...concurrentTouched].filter((id) => writeSet.has(id))
-        if (overlapping.length > 0 || !options.writeSet) {
-          return {
-            status: 'conflict',
-            reason:
-              overlapping.length > 0
-                ? `Write-set conflict on node(s): ${overlapping.join(', ')}.`
-                : `Revision mismatch: expected ${options.expectedRevision}, current is ${this._revision}.`,
-            revision: this._revision,
-            activeBindingRevision: this.activeBindingRevision,
-          }
-        }
-      }
-    }
+    const preconditionFailure = this.checkParamPreconditions(nodeId, options)
+    if (preconditionFailure) return preconditionFailure
 
     const label = options.label ?? `Edit ${nodeId}`
     this.pushUndo(label)
     const clonedPatch = structuredClone(patch)
-    this.nodes.set(nodeId, {
-      ...node,
-      params: { ...node.params, ...clonedPatch },
-    })
+    this.nodes.set(nodeId, { ...node, params: { ...node.params, ...clonedPatch } })
     const delta = this.recordDelta(nodeId, clonedPatch, label, options.operationKey)
     this.bumpRevision([nodeId])
 
@@ -875,7 +900,7 @@ export class ProceduralWorld {
       ...(options.operationKey !== undefined ? { operationKey: options.operationKey } : {}),
     }
     if (options.operationKey) {
-      this.appliedParamOperationKeys.set(options.operationKey, receipt)
+      this.appliedParamOperationKeys.set(options.operationKey, { payloadDigest, receipt })
     }
     return receipt
   }
@@ -950,14 +975,16 @@ export class ProceduralWorld {
     if (!this.nodes.has(edge.fromNode) || !this.nodes.has(edge.toNode)) {
       throw refuse('unknown-node', `Cannot connect missing node(s): ${edge.fromNode} -> ${edge.toNode}.`)
     }
-    this.pushUndo(`Connect ${edge.fromNode}.${edge.fromPort} -> ${edge.toNode}.${edge.toPort}`)
+    const candidateEdges = new Map<string, ProceduralEdgeSpec>()
     for (const [id, existing] of this.edges) {
-      if (existing.toNode === edge.toNode && existing.toPort === edge.toPort) {
-        this.edges.delete(id)
-      }
+      if (existing.toNode === edge.toNode && existing.toPort === edge.toPort) continue
+      candidateEdges.set(id, { ...existing })
     }
-    this.edges.set(edge.id, { ...edge })
-    this.topologicalOrder()
+    candidateEdges.set(edge.id, { ...edge })
+    validateCandidateGraph(this.nodes, candidateEdges, this.operators)
+
+    this.pushUndo(`Connect ${edge.fromNode}.${edge.fromPort} -> ${edge.toNode}.${edge.toPort}`)
+    this.edges = candidateEdges
     this.bumpRevision([edge.fromNode, edge.toNode])
   }
 
@@ -973,6 +1000,10 @@ export class ProceduralWorld {
   undo(): boolean {
     const snap = this.undoStack.pop()
     if (!snap) return false
+    const touched = new Set<string>()
+    for (const id of this.nodes.keys()) touched.add(id)
+    for (const n of snap.nodes) touched.add(n.id)
+
     this.nodes.clear()
     for (const n of snap.nodes) this.nodes.set(n.id, n)
     this.edges.clear()
@@ -981,21 +1012,22 @@ export class ProceduralWorld {
     for (const o of snap.authoredOperators) this.installAuthoredOperator(o, false)
     this.outputNodeId = snap.outputNodeId
     this.nodeCache.clear()
-    this.bumpRevision([])
+    this.bumpRevision([...touched])
     return true
   }
 
   /** Public extension contract: compile and register a user/agent-authored operator. */
   installAuthoredOperator(spec: AuthoredOperatorSpec, notify = true): OperatorDefinition {
     const isRealSha = typeof spec.sourceSha256 === 'string' && /^[a-f0-9]{64}$/.test(spec.sourceSha256)
+    const cloned = structuredClone(spec)
+    if (!isRealSha) {
+      delete (cloned as { sourceSha256?: string }).sourceSha256
+    }
     const normalized: AuthoredOperatorSpec = {
-      ...structuredClone(spec),
+      ...cloned,
       ...(isRealSha
         ? { sourceSha256: spec.sourceSha256 }
-        : {
-            sourceSha256: spec.sourceSha256,
-            legacyDigest: spec.legacyDigest ?? `fnv1a32:${fnv1aHex(spec.source)}`,
-          }),
+        : { legacyDigest: spec.legacyDigest ?? `fnv1a32:${fnv1aHex(spec.source)}` }),
       createdAt: spec.createdAt ?? new Date().toISOString(),
     }
     const def = compileAuthoredOperator(normalized)
@@ -1005,16 +1037,45 @@ export class ProceduralWorld {
     return def
   }
 
+  private trimSettledPreparedPlans(): void {
+    const MAX_STATUS_ENTRIES = 128
+    for (const [id, status] of this.preparedStatus) {
+      if (status !== 'prepared') {
+        this.preparedPlans.delete(id)
+      }
+    }
+    while (this.preparedStatus.size > MAX_STATUS_ENTRIES) {
+      const oldest = this.preparedStatus.keys().next().value
+      if (!oldest) break
+      if (this.preparedStatus.get(oldest) === 'prepared') break
+      this.preparedStatus.delete(oldest)
+      this.preparedPlans.delete(oldest)
+    }
+  }
+
   /**
    * Prepare a live operator/graph extension against the current revision &
    * active-binding revision (LCR-06 / PAP-T06 / PAP-T07).
-   * Compiles and validates eagerly WITHOUT mutating the live running graph.
+   * Compiles and validates eagerly (including operator registration, port
+   * compatibility, and graph acyclicity) WITHOUT mutating the live running graph.
    * Supersedes any earlier unactivated prepared plan on the same target slot.
    */
   prepareExtension(plan: ExtensionEditPlan): PreparedExtensionHandle {
     if (plan.operator) {
       compileAuthoredOperator(plan.operator)
     }
+    // Validate staged graph eagerly before admitting the preparation
+    const previewHandle: PreparedExtensionHandle = {
+      preparedId: '__preview__',
+      expectedConstructionRevision: this._revision,
+      expectedActiveBindingRevision: this.activeBindingRevision,
+      targetSlot: plan.targetSlot ?? 'preview',
+      plan: structuredClone(plan),
+      preparedAt: '',
+    }
+    const previewStaged = this.stageExtensionPlan(previewHandle)
+    validateCandidateGraph(previewStaged.nextNodes, previewStaged.nextEdges, previewStaged.nextOperators)
+
     const targetSlot =
       plan.targetSlot ??
       plan.operator?.opType ??
@@ -1031,6 +1092,7 @@ export class ProceduralWorld {
         this.preparedStatus.set(existingId, 'superseded')
       }
     }
+    this.trimSettledPreparedPlans()
 
     const prep = this.activation.prepare(
       {
@@ -1060,11 +1122,37 @@ export class ProceduralWorld {
 
   /** Explicitly cancel a prepared extension so later activation attempts return `cancelled` (`PAP-T07`). */
   cancelPreparedExtension(preparedId: string): { readonly status: 'cancelled' | 'not-found' } {
-    if (!this.preparedPlans.has(preparedId)) {
+    if (!this.preparedPlans.has(preparedId) && this.preparedStatus.get(preparedId) !== 'prepared') {
       return { status: 'not-found' }
     }
     this.preparedStatus.set(preparedId, 'cancelled')
+    this.trimSettledPreparedPlans()
     return { status: 'cancelled' }
+  }
+
+  private lookupActivatedOperationKey(key: string, preparedId: string): ActivationOutcome | null {
+    const prior = this.activatedOperationKeys.get(key)
+    if (!prior) return null
+    if (prior.preparedId !== preparedId) {
+      return {
+        status: 'conflict',
+        reason: `Operation key "${key}" was already used for preparedId "${prior.preparedId}".`,
+        constructionRevision: this._revision,
+        bindingEpoch: this._bindingEpoch,
+        activeBindingRevision: this.activeBindingRevision,
+        preservedConcurrentEdits: [],
+      }
+    }
+    return { ...prior.outcome, status: 'already-applied' }
+  }
+
+  private computeNextResourceMap(targets: ReadonlySet<string>, nextBindingEpoch: number): Record<string, string> {
+    const nextMap = this.getResourceMap()
+    for (const id of targets) {
+      const nextCount = (this.nodeEvalCounts.get(id) ?? 0) + 1
+      nextMap[id] = `res:${id}:b${nextBindingEpoch}:v${nextCount}`
+    }
+    return nextMap
   }
 
   /**
@@ -1073,18 +1161,19 @@ export class ProceduralWorld {
    */
   activateExtension(preparedId: string, operationKey?: string): ActivationOutcome {
     const key = operationKey ?? this.preparedPlans.get(preparedId)?.plan.operationKey
-    if (key && this.activatedOperationKeys.has(key)) {
-      const prior = this.activatedOperationKeys.get(key)!
-      return { ...prior, status: 'already-applied' }
+    if (key) {
+      const replay = this.lookupActivatedOperationKey(key, preparedId)
+      if (replay) return replay
     }
     const check = this.validatePreparedActivation(preparedId)
     if (!check.ok) return check.outcome
 
     const { handle, concurrentTouched, extensionTargets } = check
     const staged = this.stageExtensionPlan(handle)
+    validateCandidateGraph(staged.nextNodes, staged.nextEdges, staged.nextOperators)
     const committed = this.commitStagedExtension(handle, staged, concurrentTouched, extensionTargets, 'applied')
     if (key && (committed.status === 'applied' || committed.status === 'activated')) {
-      this.activatedOperationKeys.set(key, committed)
+      this.activatedOperationKeys.set(key, { preparedId, outcome: committed })
     }
     return committed
   }
@@ -1108,30 +1197,30 @@ export class ProceduralWorld {
     },
   ): Promise<ActivationOutcome> {
     const key = options?.operationKey ?? this.preparedPlans.get(preparedId)?.plan.operationKey
-    if (key && this.activatedOperationKeys.has(key)) {
-      const prior = this.activatedOperationKeys.get(key)!
-      return { ...prior, status: 'already-applied' }
+    if (key) {
+      const replay = this.lookupActivatedOperationKey(key, preparedId)
+      if (replay) return replay
     }
     const check = this.validatePreparedActivation(preparedId)
     if (!check.ok) return check.outcome
 
     const { handle, concurrentTouched, extensionTargets } = check
-    this.stageExtensionPlan(handle)
-    const nextResourceMap = this.getResourceMap()
-    for (const id of extensionTargets) {
-      nextResourceMap[id] = `res:${id}:v${(this.nodeEvalCounts.get(id) ?? 0) + 1}`
-    }
+    const staged = this.stageExtensionPlan(handle)
+    validateCandidateGraph(staged.nextNodes, staged.nextEdges, staged.nextOperators)
+    const nextBindingEpoch = this._bindingEpoch + 1
+    const nextResourceMap = this.computeNextResourceMap(extensionTargets, nextBindingEpoch)
 
     if (options?.onBeforePublish) {
       try {
         await options.onBeforePublish({
           preparedId,
           nextRevision: this._revision + 1,
-          nextBindingEpoch: this._bindingEpoch + 1,
+          nextBindingEpoch,
           nextResourceMap,
         })
       } catch (err) {
         this.preparedStatus.set(preparedId, 'failed')
+        this.trimSettledPreparedPlans()
         return {
           status: 'failed',
           reason: err instanceof Error ? err.message : String(err),
@@ -1149,6 +1238,7 @@ export class ProceduralWorld {
 
     // Re-stage over any unrelated concurrent human edits made during async barrier!
     const freshStaged = this.stageExtensionPlan(recheck.handle)
+    validateCandidateGraph(freshStaged.nextNodes, freshStaged.nextEdges, freshStaged.nextOperators)
     const committed = this.commitStagedExtension(
       recheck.handle,
       freshStaged,
@@ -1157,7 +1247,7 @@ export class ProceduralWorld {
       'activated',
     )
     if (key && (committed.status === 'activated' || committed.status === 'applied')) {
-      this.activatedOperationKeys.set(key, committed)
+      this.activatedOperationKeys.set(key, { preparedId, outcome: committed })
     }
     return committed
   }
@@ -1247,6 +1337,25 @@ export class ProceduralWorld {
 
     const extensionTargets = new Set<string>(handle.plan.touchedNodeIds ?? [])
     for (const n of handle.plan.addNodes ?? []) extensionTargets.add(n.id)
+    if (handle.plan.rewireTarget) {
+      extensionTargets.add(handle.plan.rewireTarget.insertNodeId)
+      const orig = this.edges.get(handle.plan.rewireTarget.existingEdgeId)
+      if (orig) {
+        extensionTargets.add(orig.fromNode)
+        extensionTargets.add(orig.toNode)
+      }
+    }
+    for (const e of handle.plan.addEdges ?? []) {
+      extensionTargets.add(e.fromNode)
+      extensionTargets.add(e.toNode)
+    }
+    for (const eid of handle.plan.removeEdgeIds ?? []) {
+      const existing = this.edges.get(eid)
+      if (existing) {
+        extensionTargets.add(existing.fromNode)
+        extensionTargets.add(existing.toNode)
+      }
+    }
 
     const overlapping = [...concurrentTouched].filter((id) => extensionTargets.has(id))
     if (overlapping.length > 0) {
@@ -1370,10 +1479,11 @@ export class ProceduralWorld {
 
     this._bindingEpoch += 1
     this.preparedStatus.set(handle.preparedId, 'activated')
+    this.trimSettledPreparedPlans()
     // Refresh resource IDs for touched/added nodes atomically so resourceMapSha256 updates in lockstep
+    const nextResourceMap = this.computeNextResourceMap(extensionTargets, this._bindingEpoch)
     for (const id of extensionTargets) {
-      const nextCount = (this.nodeEvalCounts.get(id) ?? 0) + 1
-      this.nodeResourceIds.set(id, `res:${id}:b${this._bindingEpoch}:v${nextCount}`)
+      this.nodeResourceIds.set(id, nextResourceMap[id]!)
       this.nodeCache.delete(id)
     }
     this.bumpRevision([...extensionTargets])
@@ -1721,9 +1831,7 @@ export class ProceduralWorld {
     const derivedProvenance: Array<ProceduralProvenanceRecord> = []
     for (const asset of this.listAssets()) {
       const assetBytes = decodeDataUrlBytes(asset.dataUrl)
-      const realSha = /^[a-f0-9]{64}$/.test(asset.sha256)
-        ? asset.sha256
-        : await sha256Hex(assetBytes)
+      const realSha = await sha256Hex(assetBytes)
       assets.push({ ...asset, sha256: realSha })
       derivedProvenance.push({
         origin: asset.provenance ?? `asset:${asset.id}`,
@@ -1803,12 +1911,12 @@ export class ProceduralWorld {
         ? { legacyDigest: options?.legacyDigest ?? this.legacyDigest }
         : {}),
       ...(options?.migratedFrom ? { migratedFrom: options.migratedFrom } : {}),
-      savedAt: new Date().toISOString(),
     }
 
     const packageSha256 = await sha256Hex(canonicalJson(unsignedPayload))
     return {
       ...unsignedPayload,
+      savedAt: new Date().toISOString(),
       packageSha256,
     }
   }
@@ -1911,6 +2019,139 @@ export class ProceduralWorld {
     }
   }
 
+  private validateHandoffInput(
+    snapshot: { schema?: unknown; payload?: unknown } | ProceduralHandoffSnapshot,
+  ):
+    | { readonly ok: true; readonly pkg: AnyProceduralPackage; readonly deltaSeqWatermark: number }
+    | { readonly ok: false; readonly reason: string } {
+    const schema = (snapshot as { schema?: unknown } | null)?.schema
+    if (schema !== 'theorem.procedural-handoff/1') {
+      return {
+        ok: false,
+        reason: `Incompatible procedural handoff schema "${String(schema)}"; expected "theorem.procedural-handoff/1".`,
+      }
+    }
+    const payload = (snapshot as { payload?: { package?: unknown; deltaSeqWatermark?: unknown } }).payload
+    const rawPkg = 'package' in snapshot && snapshot.package ? snapshot.package : payload?.package
+    if (!rawPkg || typeof rawPkg !== 'object') {
+      return { ok: false, reason: 'Procedural handoff payload is missing its ProceduralPackage.' }
+    }
+    const pkg = rawPkg as AnyProceduralPackage
+    if (pkg.schema !== 'theorem.procedural-package/1' && pkg.schema !== 'theorem.procedural-package/2') {
+      return { ok: false, reason: `Incompatible procedural package schema "${String((pkg as { schema?: unknown }).schema)}".` }
+    }
+    if (!Array.isArray(pkg.nodes) || !Array.isArray(pkg.edges)) {
+      return { ok: false, reason: 'Procedural handoff package has malformed nodes or edges.' }
+    }
+    const rawWatermark =
+      'deltaSeqWatermark' in snapshot ? snapshot.deltaSeqWatermark : payload?.deltaSeqWatermark
+    const deltaSeqWatermark = typeof rawWatermark === 'number' && Number.isFinite(rawWatermark) ? rawWatermark : 0
+    return { ok: true, pkg, deltaSeqWatermark }
+  }
+
+  private mergeHandoffOperators(pkg: AnyProceduralPackage):
+    | {
+        readonly ok: true
+        readonly nextAuthored: Map<string, AuthoredOperatorSpec>
+        readonly nextOperators: Map<string, OperatorDefinition>
+      }
+    | { readonly ok: false; readonly reason: string } {
+    const nextAuthored = new Map(this.authoredOps)
+    const nextOperators = new Map(this.operators)
+    for (const op of pkg.authoredOperators ?? []) {
+      if (nextAuthored.has(op.opType)) continue
+      try {
+        const compiled = compileAuthoredOperator(op)
+        nextAuthored.set(op.opType, structuredClone(op))
+        nextOperators.set(op.opType, compiled)
+      } catch (err) {
+        return {
+          ok: false,
+          reason: `Failed to compile handed-off authored operator "${op.opType}": ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        }
+      }
+    }
+    return { ok: true, nextAuthored, nextOperators }
+  }
+
+  private mergeHandoffGraph(
+    pkg: AnyProceduralPackage,
+    nextOperators: ReadonlyMap<string, OperatorDefinition>,
+  ):
+    | {
+        readonly ok: true
+        readonly nextNodes: Map<string, ProceduralNodeSpec>
+        readonly nextEdges: Map<string, ProceduralEdgeSpec>
+        readonly preservedNodeIds: Array<string>
+      }
+    | { readonly ok: false; readonly reason: string } {
+    const nextNodes = new Map<string, ProceduralNodeSpec>()
+    for (const [id, node] of this.nodes) nextNodes.set(id, structuredClone(node))
+    const preservedNodeIds: Array<string> = []
+    for (const incoming of pkg.nodes) {
+      if (!nextOperators.has(incoming.opType)) {
+        return { ok: false, reason: `Handed-off node "${incoming.id}" references unregistered operator "${incoming.opType}".` }
+      }
+      const existing = nextNodes.get(incoming.id)
+      nextNodes.set(
+        incoming.id,
+        existing
+          ? {
+              ...existing,
+              bypass: incoming.bypass ?? existing.bypass,
+              params: { ...existing.params, ...structuredClone(incoming.params) },
+            }
+          : structuredClone(incoming),
+      )
+      preservedNodeIds.push(incoming.id)
+    }
+    const nextEdges = new Map<string, ProceduralEdgeSpec>()
+    for (const [id, edge] of this.edges) nextEdges.set(id, { ...edge })
+    for (const incomingEdge of pkg.edges) {
+      if (!nextNodes.has(incomingEdge.fromNode) || !nextNodes.has(incomingEdge.toNode)) continue
+      if (nextEdges.has(incomingEdge.id)) continue
+      const targetBound = [...nextEdges.values()].some(
+        (e) => e.toNode === incomingEdge.toNode && e.toPort === incomingEdge.toPort,
+      )
+      if (!targetBound) nextEdges.set(incomingEdge.id, { ...incomingEdge })
+    }
+    if (!isGraphAcyclic(nextNodes, nextEdges)) {
+      return { ok: false, reason: 'Refused procedural handoff: merged operator graph contains a cycle.' }
+    }
+    return { ok: true, nextNodes, nextEdges, preservedNodeIds }
+  }
+
+  private applyHandoffMetadata(pkg: AnyProceduralPackage, deltaSeqWatermark: number): void {
+    for (const comp of pkg.reusableComponents ?? []) {
+      if (!this.reusableComponents.has(comp.id)) this.reusableComponents.set(comp.id, structuredClone(comp))
+    }
+    for (const asset of pkg.assets ?? []) {
+      if (!this.assets.has(asset.id)) this.assets.set(asset.id, structuredClone(asset))
+    }
+    if (pkg.semanticGraph) this.semanticGraph = structuredClone(pkg.semanticGraph)
+    if (pkg.schema === 'theorem.procedural-package/2') {
+      if (pkg.reconstructionProjection) this.reconstructionProjection = structuredClone(pkg.reconstructionProjection)
+      this._bindingEpoch = Math.max(this._bindingEpoch, pkg.bindingEpoch ?? 0)
+    }
+    if (pkg.timeline) {
+      const duration = this.timeline.duration > 0 ? this.timeline.duration : pkg.timeline.duration
+      const rawTime = Number.isFinite(pkg.timeline.currentTime) ? pkg.timeline.currentTime : this.timeline.currentTime
+      this.timeline = {
+        ...this.timeline,
+        currentTime: this.timeline.continuous ? Math.max(0, rawTime) : Math.max(0, Math.min(duration, rawTime)),
+        playing: Boolean(pkg.timeline.playing),
+        seed: Number.isFinite(pkg.timeline.seed) ? pkg.timeline.seed : this.timeline.seed,
+      }
+    }
+    this._revision = Math.max(this._revision, pkg.revision ?? 1)
+    this.deltaSeq = Math.max(this.deltaSeq, deltaSeqWatermark)
+    if (pkg.activeBindingRevision && /^binding-\d+$/.test(pkg.activeBindingRevision)) {
+      this.activation.restoreState({ activeBindingRevision: pkg.activeBindingRevision })
+    }
+  }
+
   /**
    * Adopt live simulation/procedural state exported from an active frame into
    * this replacement world before atomic standby swap, with optional post-snapshot
@@ -1920,182 +2161,24 @@ export class ProceduralWorld {
     snapshot: { schema?: unknown; payload?: unknown } | ProceduralHandoffSnapshot,
     postSnapshotDeltas: ReadonlyArray<ProceduralMutationDelta> = [],
   ): ProceduralHandoffAdoption {
-    const schema = (snapshot as { schema?: unknown } | null)?.schema
-    if (schema !== 'theorem.procedural-handoff/1') {
-      return {
-        ok: false,
-        reason: `Incompatible procedural handoff schema "${String(schema)}"; expected "theorem.procedural-handoff/1".`,
-      }
-    }
-    const rawPkg =
-      'package' in snapshot && snapshot.package
-        ? snapshot.package
-        : (snapshot as { payload?: { package?: unknown } }).payload?.package
-    if (!rawPkg || typeof rawPkg !== 'object') {
-      return {
-        ok: false,
-        reason: 'Procedural handoff payload is missing its ProceduralPackage.',
-      }
-    }
-    const pkg = rawPkg as AnyProceduralPackage
-    if (
-      pkg.schema !== 'theorem.procedural-package/1' &&
-      pkg.schema !== 'theorem.procedural-package/2'
-    ) {
-      return {
-        ok: false,
-        reason: `Incompatible procedural package schema "${String((pkg as { schema?: unknown }).schema)}".`,
-      }
-    }
-    if (!Array.isArray(pkg.nodes) || !Array.isArray(pkg.edges)) {
-      return {
-        ok: false,
-        reason: 'Procedural handoff package has malformed nodes or edges.',
-      }
-    }
+    const validated = this.validateHandoffInput(snapshot)
+    if (!validated.ok) return validated
 
-    const nextAuthored = new Map(this.authoredOps)
-    const nextOperators = new Map(this.operators)
-    for (const op of pkg.authoredOperators ?? []) {
-      if (!nextAuthored.has(op.opType)) {
-        try {
-          const compiled = compileAuthoredOperator(op)
-          nextAuthored.set(op.opType, structuredClone(op))
-          nextOperators.set(op.opType, compiled)
-        } catch (err) {
-          return {
-            ok: false,
-            reason: `Failed to compile handed-off authored operator "${op.opType}": ${
-              err instanceof Error ? err.message : String(err)
-            }`,
-          }
-        }
-      }
-    }
+    const ops = this.mergeHandoffOperators(validated.pkg)
+    if (!ops.ok) return ops
 
-    const nextNodes = new Map<string, ProceduralNodeSpec>()
-    for (const [id, node] of this.nodes) {
-      nextNodes.set(id, structuredClone(node))
-    }
-    const preservedNodeIds: Array<string> = []
-    for (const incoming of pkg.nodes) {
-      const existing = nextNodes.get(incoming.id)
-      if (existing) {
-        nextNodes.set(incoming.id, {
-          ...existing,
-          bypass: incoming.bypass ?? existing.bypass,
-          params: {
-            ...existing.params,
-            ...structuredClone(incoming.params),
-          },
-        })
-        preservedNodeIds.push(incoming.id)
-      } else {
-        nextNodes.set(incoming.id, structuredClone(incoming))
-        preservedNodeIds.push(incoming.id)
-      }
-    }
+    const graph = this.mergeHandoffGraph(validated.pkg, ops.nextOperators)
+    if (!graph.ok) return graph
 
-    const nextEdges = new Map<string, ProceduralEdgeSpec>()
-    for (const [id, edge] of this.edges) {
-      nextEdges.set(id, { ...edge })
-    }
-    for (const incomingEdge of pkg.edges) {
-      if (!nextNodes.has(incomingEdge.fromNode) || !nextNodes.has(incomingEdge.toNode)) {
-        continue
-      }
-      if (!nextEdges.has(incomingEdge.id)) {
-        const targetAlreadyBound = [...nextEdges.values()].some(
-          (e) => e.toNode === incomingEdge.toNode && e.toPort === incomingEdge.toPort,
-        )
-        if (!targetAlreadyBound) {
-          nextEdges.set(incomingEdge.id, { ...incomingEdge })
-        }
-      }
-    }
-
-    // Check acyclicity before mutating `this`
-    const inDeg = new Map<string, number>()
-    const adj = new Map<string, Array<string>>()
-    for (const id of nextNodes.keys()) {
-      inDeg.set(id, 0)
-      adj.set(id, [])
-    }
-    for (const e of nextEdges.values()) {
-      if (!nextNodes.has(e.fromNode) || !nextNodes.has(e.toNode)) continue
-      adj.get(e.fromNode)!.push(e.toNode)
-      inDeg.set(e.toNode, (inDeg.get(e.toNode) ?? 0) + 1)
-    }
-    const queue = [...inDeg.entries()].filter(([, d]) => d === 0).map(([id]) => id)
-    let visited = 0
-    while (queue.length > 0) {
-      const id = queue.shift()!
-      visited += 1
-      for (const next of adj.get(id) ?? []) {
-        const d = (inDeg.get(next) ?? 1) - 1
-        inDeg.set(next, d)
-        if (d === 0) queue.push(next)
-      }
-    }
-    if (visited !== nextNodes.size) {
-      return {
-        ok: false,
-        reason: 'Refused procedural handoff: merged operator graph contains a cycle.',
-      }
-    }
-
-    // Commit validated handoff state atomically
-    this.authoredOps.clear()
-    for (const [k, v] of nextAuthored) this.authoredOps.set(k, v)
+    this.authoredOps = ops.nextAuthored
     this.operators.clear()
-    for (const [k, v] of nextOperators) this.operators.set(k, v)
-    this.nodes.clear()
-    for (const [k, v] of nextNodes) this.nodes.set(k, v)
-    this.edges.clear()
-    for (const [k, v] of nextEdges) this.edges.set(k, v)
+    for (const [k, v] of ops.nextOperators) this.operators.set(k, v)
+    this.nodes = graph.nextNodes
+    this.edges = graph.nextEdges
     this.nodeCache.clear()
+    this.applyHandoffMetadata(validated.pkg, validated.deltaSeqWatermark)
 
-    for (const comp of pkg.reusableComponents ?? []) {
-      if (!this.reusableComponents.has(comp.id)) {
-        this.reusableComponents.set(comp.id, structuredClone(comp))
-      }
-    }
-    for (const asset of pkg.assets ?? []) {
-      if (!this.assets.has(asset.id)) {
-        this.assets.set(asset.id, structuredClone(asset))
-      }
-    }
-    if (pkg.semanticGraph) {
-      this.semanticGraph = structuredClone(pkg.semanticGraph)
-    }
-
-    if (pkg.timeline) {
-      const duration = this.timeline.duration > 0 ? this.timeline.duration : pkg.timeline.duration
-      const rawTime = Number.isFinite(pkg.timeline.currentTime)
-        ? pkg.timeline.currentTime
-        : this.timeline.currentTime
-      this.timeline = {
-        ...this.timeline,
-        currentTime: this.timeline.continuous
-          ? Math.max(0, rawTime)
-          : Math.max(0, Math.min(duration, rawTime)),
-        playing: Boolean(pkg.timeline.playing),
-        seed: Number.isFinite(pkg.timeline.seed) ? pkg.timeline.seed : this.timeline.seed,
-      }
-    }
-
-    this._revision = Math.max(this._revision, pkg.revision ?? 1)
-    if (pkg.schema === 'theorem.procedural-package/2') {
-      this._bindingEpoch = Math.max(this._bindingEpoch, pkg.bindingEpoch ?? 0)
-    }
-    const bm = /^binding-(\d+)$/.exec(pkg.activeBindingRevision ?? '')
-    if (bm && Number(bm[1]) > this._bindingBase) {
-      this._bindingBase = Number(bm[1])
-    }
-
-    // Reconcile any post-snapshot concurrent deltas exactly once
     const { appliedDeltaIds } = this.applyHandoffDeltas(postSnapshotDeltas)
-
     const evaluated = this.evaluateAt(this.timeline.currentTime, this.timeline.seed)
     this.notify()
     return {
@@ -2103,9 +2186,9 @@ export class ProceduralWorld {
       adoptedSchema: 'theorem.procedural-handoff/1',
       revision: this._revision,
       stateDigest: evaluated.stateDigest,
-      preservedNodeIds,
+      preservedNodeIds: graph.preservedNodeIds,
       appliedDeltaIds,
-      summary: `Adopted rev ${this._revision} (${preservedNodeIds.length} nodes, ${appliedDeltaIds.length} deltas, t=${this.timeline.currentTime.toFixed(2)}s)`,
+      summary: `Adopted rev ${this._revision} (${graph.preservedNodeIds.length} nodes, ${appliedDeltaIds.length} deltas, t=${this.timeline.currentTime.toFixed(2)}s)`,
     }
   }
 
@@ -2148,9 +2231,8 @@ export class ProceduralWorld {
       world._bindingEpoch = Math.max(0, pkg.bindingEpoch ?? 0)
       world.publishedAssetRefs = (pkg.assetRefs ?? []).map((r) => ({ ...r }))
     }
-    const bm = /^binding-(\d+)$/.exec(pkg.activeBindingRevision ?? '')
-    if (bm && Number(bm[1]) > 1) {
-      world._bindingBase = Number(bm[1])
+    if (pkg.activeBindingRevision && /^binding-\d+$/.test(pkg.activeBindingRevision)) {
+      world.activation.restoreState({ activeBindingRevision: pkg.activeBindingRevision })
     }
     return world
   }
@@ -2170,7 +2252,70 @@ export class ProceduralWorld {
     this.contributions.clear()
     this.presenters.clear()
     this.pendingContributions.clear()
+    this.preparedPlans.clear()
+    this.preparedStatus.clear()
     this.nodeCache.clear()
+  }
+}
+
+function isGraphAcyclic(
+  nodes: ReadonlyMap<string, ProceduralNodeSpec>,
+  edges: ReadonlyMap<string, ProceduralEdgeSpec>,
+): boolean {
+  const inDeg = new Map<string, number>()
+  const adj = new Map<string, Array<string>>()
+  for (const id of nodes.keys()) {
+    inDeg.set(id, 0)
+    adj.set(id, [])
+  }
+  for (const e of edges.values()) {
+    if (!nodes.has(e.fromNode) || !nodes.has(e.toNode)) continue
+    adj.get(e.fromNode)!.push(e.toNode)
+    inDeg.set(e.toNode, (inDeg.get(e.toNode) ?? 0) + 1)
+  }
+  const queue = [...inDeg.entries()].filter(([, d]) => d === 0).map(([id]) => id)
+  let visited = 0
+  while (queue.length > 0) {
+    const id = queue.shift()!
+    visited += 1
+    for (const next of adj.get(id) ?? []) {
+      const d = (inDeg.get(next) ?? 1) - 1
+      inDeg.set(next, d)
+      if (d === 0) queue.push(next)
+    }
+  }
+  return visited === nodes.size
+}
+
+function validateCandidateGraph(
+  nodes: ReadonlyMap<string, ProceduralNodeSpec>,
+  edges: ReadonlyMap<string, ProceduralEdgeSpec>,
+  operators: ReadonlyMap<string, OperatorDefinition>,
+): void {
+  for (const node of nodes.values()) {
+    if (!operators.has(node.opType)) {
+      throw refuse('unknown-operator', `Node "${node.id}" references unregistered operator "${node.opType}".`)
+    }
+  }
+  for (const edge of edges.values()) {
+    const fromNode = nodes.get(edge.fromNode)
+    const toNode = nodes.get(edge.toNode)
+    if (!fromNode || !toNode) {
+      throw refuse('unknown-node', `Edge "${edge.id}" references missing node(s): ${edge.fromNode} -> ${edge.toNode}.`)
+    }
+    const fromDef = operators.get(fromNode.opType)
+    const toDef = operators.get(toNode.opType)
+    const fromPort = fromDef?.outputs.find((p) => p.name === edge.fromPort)
+    const toPort = toDef?.inputs.find((p) => p.name === edge.toPort)
+    if (fromPort && toPort && fromPort.kind !== 'any' && toPort.kind !== 'any' && fromPort.kind !== toPort.kind) {
+      throw refuse(
+        'incompatible-ports',
+        `Edge "${edge.id}" connects ${fromPort.kind} (${edge.fromNode}.${edge.fromPort}) to ${toPort.kind} (${edge.toNode}.${edge.toPort}).`,
+      )
+    }
+  }
+  if (!isGraphAcyclic(nodes, edges)) {
+    throw refuse('cyclic-graph', 'Procedural operator graph contains a cycle.')
   }
 }
 

@@ -281,29 +281,135 @@ export function runAffineFieldWithoutWebGpu(
   }
 }
 
+const MAX_TELEMETRY_RECORDS = 512
+
+function pushBounded<T>(list: Array<T>, item: T): void {
+  list.push(item)
+  if (list.length > MAX_TELEMETRY_RECORDS) {
+    list.splice(0, list.length - MAX_TELEMETRY_RECORDS)
+  }
+}
+
+/** Shared WebGPU lifecycle, generation fencing, and bounded telemetry for Luma field engines. */
+class LumaComputeLifecycle {
+  readonly device: Device
+  readonly ownsDevice: boolean
+  readonly kernelSha256: string
+  readonly bufferCount: number
+
+  generation = 0
+  disposed = false
+  deviceLost = false
+  inFlight = false
+  totalDispatches = 0
+  private readonly dispatches: Array<LumaFieldDispatchRecord> = []
+  private readonly transfers: Array<LumaFieldTransferRecord> = []
+
+  constructor(given: {
+    device: Device
+    ownsDevice: boolean
+    kernelSha256: string
+    bufferCount: number
+  }) {
+    this.device = given.device
+    this.ownsDevice = given.ownsDevice
+    this.kernelSha256 = given.kernelSha256
+    this.bufferCount = given.bufferCount
+    void this.device.lost?.then(
+      () => {
+        this.deviceLost = true
+      },
+      () => {
+        this.deviceLost = true
+      },
+    )
+  }
+
+  assertReady(label: string, stage: 'dispatch' | 'readback'): void {
+    const suffix = stage === 'readback' ? ' during GPU readback.' : '.'
+    if (this.disposed) throw refuse('disposed', `${label} is disposed${suffix}`)
+    if (this.deviceLost) throw refuse('device-lost', `WebGPU device lost${suffix}`)
+    if (stage === 'dispatch' && this.inFlight) {
+      throw refuse('compute-busy', `${label} already has an evaluation in flight.`)
+    }
+  }
+
+  recordDispatch(workgroups: number): LumaFieldDispatchRecord {
+    this.generation += 1
+    this.totalDispatches += 1
+    const dispatch: LumaFieldDispatchRecord = {
+      library: '@theorem/luma',
+      backend: 'webgpu',
+      workgroups,
+      kernelSha256: this.kernelSha256,
+      generation: this.generation,
+    }
+    pushBounded(this.dispatches, dispatch)
+    return dispatch
+  }
+
+  recordTransfer(bytes: number, durationMs: number, queueDepth: number): LumaFieldTransferRecord {
+    const transfer: LumaFieldTransferRecord = {
+      bytes,
+      durationMs,
+      queueDepth,
+      generation: this.generation,
+    }
+    pushBounded(this.transfers, transfer)
+    return transfer
+  }
+
+  getDispatches(): ReadonlyArray<LumaFieldDispatchRecord> {
+    return this.dispatches.map((d) => ({ ...d }))
+  }
+
+  getTransfers(): ReadonlyArray<LumaFieldTransferRecord> {
+    return this.transfers.map((t) => ({ ...t }))
+  }
+
+  resourceCounts(): LumaFieldResourceCounts {
+    if (this.disposed) return { devices: 0, buffers: 0, computations: 0 }
+    return {
+      devices: this.ownsDevice ? 1 : 0,
+      buffers: this.bufferCount,
+      computations: 1,
+    }
+  }
+
+  disposeResources(comp: LumaComputation, buffers: ReadonlyArray<LumaBuffer>): boolean {
+    if (this.disposed) return false
+    this.disposed = true
+    comp.destroy()
+    for (const buf of buffers) {
+      buf.destroy()
+    }
+    if (this.ownsDevice) {
+      this.device.destroy()
+    }
+    this.dispatches.length = 0
+    this.transfers.length = 0
+    return true
+  }
+}
+
 /**
  * Resident luma.gl v10 WebGPU affine XYZ field engine (PAP-T03, PAP-T15).
  * Allocates storage + uniform buffers once and reuses them across parameter edits.
  */
 export class LumaAffineFieldEngine {
   readonly device: Device
-  private readonly ownsDevice: boolean
   readonly samplePoints: ReadonlyArray<LumaSamplePoint2D>
   readonly count: number
   readonly kernelSha256: string
 
+  private readonly lifecycle: LumaComputeLifecycle
   private readonly inBuf: LumaBuffer
   private readonly outBuf: LumaBuffer
   private readonly paramBuf: LumaBuffer
   private readonly comp: LumaComputation
 
-  private generation = 0
-  private disposed = false
-  private deviceLost = false
   private latestSamples: Array<LumaEvaluatedPoint3D> = []
   private pendingSlots = 0
-  private readonly dispatches: Array<LumaFieldDispatchRecord> = []
-  private readonly transfers: Array<LumaFieldTransferRecord> = []
 
   private constructor(given: {
     device: Device
@@ -313,10 +419,15 @@ export class LumaAffineFieldEngine {
     initial: { a: number; b: number; c: number }
   }) {
     this.device = given.device
-    this.ownsDevice = given.ownsDevice
     this.samplePoints = given.samplePoints
     this.count = given.samplePoints.length
     this.kernelSha256 = given.kernelSha256
+    this.lifecycle = new LumaComputeLifecycle({
+      device: given.device,
+      ownsDevice: given.ownsDevice,
+      kernelSha256: given.kernelSha256,
+      bufferCount: 3,
+    })
 
     const packedIn = new Float32Array(this.count * 4)
     for (let i = 0; i < this.count; i++) {
@@ -350,9 +461,6 @@ export class LumaAffineFieldEngine {
         params: this.paramBuf,
       },
     })
-    void this.device.lost?.then(() => {
-      this.deviceLost = true
-    })
   }
 
   static async create(given: {
@@ -384,103 +492,82 @@ export class LumaAffineFieldEngine {
 
   /** Evaluates `(x, y, a*x + b*y + c)` on WebGPU and returns typed XYZ points + transfer receipt. */
   async evaluate(params: { a: number; b: number; c: number }): Promise<LumaAffineFieldResult> {
-    if (this.disposed) throw refuse('disposed', 'LumaAffineFieldEngine is disposed.')
-    if (this.deviceLost) throw refuse('device-lost', 'WebGPU device lost; compute unavailable.')
+    this.lifecycle.assertReady('LumaAffineFieldEngine', 'dispatch')
     if (!Number.isFinite(params.a) || !Number.isFinite(params.b) || !Number.isFinite(params.c)) {
       throw refuse('non-finite-input', 'Affine coefficients a, b, c must be finite.')
     }
 
+    this.lifecycle.inFlight = true
     const t0 = performance.now()
-    this.paramBuf.write(encodeAffineUniforms(this.count, params.a, params.b, params.c))
-    const workgroups = Math.max(1, Math.ceil(this.count / 64))
-    const encoder = this.device.createCommandEncoder()
-    const pass = encoder.beginComputePass()
-    this.comp.dispatch(pass, workgroups, 1, 1)
-    pass.end()
-    this.device.submit(encoder.finish())
+    try {
+      this.paramBuf.write(encodeAffineUniforms(this.count, params.a, params.b, params.c))
+      const workgroups = Math.max(1, Math.ceil(this.count / 64))
+      const encoder = this.device.createCommandEncoder()
+      const pass = encoder.beginComputePass()
+      this.comp.dispatch(pass, workgroups, 1, 1)
+      pass.end()
+      this.device.submit(encoder.finish())
 
-    this.generation += 1
-    const dispatch: LumaFieldDispatchRecord = {
-      library: '@theorem/luma',
-      backend: 'webgpu',
-      workgroups,
-      kernelSha256: this.kernelSha256,
-      generation: this.generation,
-    }
-    this.dispatches.push(dispatch)
+      const dispatch = this.lifecycle.recordDispatch(workgroups)
+      const raw = await this.outBuf.readAsync()
+      this.lifecycle.assertReady('LumaAffineFieldEngine', 'readback')
 
-    const raw = await this.outBuf.readAsync()
-    const floats = new Float32Array(raw.buffer, raw.byteOffset, this.count * 4)
-    const samples: Array<LumaEvaluatedPoint3D> = new Array(this.count)
-    const points: Array<[number, number, number]> = new Array(this.count)
-    for (let i = 0; i < this.count; i++) {
-      const x = floats[i * 4]!
-      const y = floats[i * 4 + 1]!
-      const z = floats[i * 4 + 2]!
-      samples[i] = { id: this.samplePoints[i]!.id, x, y, z }
-      points[i] = [x, y, z]
-    }
-    // Bounded latest-completed-value transport queue (capacity 1, coalescing)
-    this.latestSamples = samples
-    this.pendingSlots = 1
-    const durationMs = Math.max(0, performance.now() - t0)
-    const transfer: LumaFieldTransferRecord = {
-      bytes: this.count * 12,
-      durationMs,
-      queueDepth: this.pendingSlots,
-      generation: this.generation,
-    }
-    this.transfers.push(transfer)
+      const floats = new Float32Array(raw.buffer, raw.byteOffset, this.count * 4)
+      const samples: Array<LumaEvaluatedPoint3D> = new Array(this.count)
+      const points: Array<[number, number, number]> = new Array(this.count)
+      for (let i = 0; i < this.count; i++) {
+        const x = floats[i * 4]!
+        const y = floats[i * 4 + 1]!
+        const z = floats[i * 4 + 2]!
+        samples[i] = { id: this.samplePoints[i]!.id, x, y, z }
+        points[i] = [x, y, z]
+      }
+      // Bounded latest-completed-value transport queue (capacity 1, coalescing)
+      this.latestSamples = samples
+      this.pendingSlots = 1
+      const durationMs = Math.max(0, performance.now() - t0)
+      const transfer = this.lifecycle.recordTransfer(this.count * 16, durationMs, this.pendingSlots)
 
-    return {
-      status: 'completed',
-      backend: 'webgpu',
-      declaredFallback: false,
-      submittedGpuDispatches: this.dispatches.length,
-      cpuFallbackInvocations: 0,
-      message: 'WebGPU compute completed via @theorem/luma.',
-      samples,
-      points,
-      dispatch,
-      transfer,
+      return {
+        status: 'completed',
+        backend: 'webgpu',
+        declaredFallback: false,
+        submittedGpuDispatches: this.lifecycle.totalDispatches,
+        cpuFallbackInvocations: 0,
+        message: 'WebGPU compute completed via @theorem/luma.',
+        samples: samples.map((s) => ({ ...s })),
+        points,
+        dispatch,
+        transfer,
+      }
+    } finally {
+      this.lifecycle.inFlight = false
     }
   }
 
   /** Consumes the coalesced latest-completed samples, resetting queueDepth to 0. */
   consumeLatest(): Array<LumaEvaluatedPoint3D> {
     this.pendingSlots = 0
-    return this.latestSamples
+    return this.latestSamples.map((s) => ({ ...s }))
   }
 
   getDispatches(): ReadonlyArray<LumaFieldDispatchRecord> {
-    return this.dispatches.map((d) => ({ ...d }))
+    return this.lifecycle.getDispatches()
   }
 
   getTransfers(): ReadonlyArray<LumaFieldTransferRecord> {
-    return this.transfers.map((t) => ({ ...t }))
+    return this.lifecycle.getTransfers()
   }
 
   resourceCounts(): LumaFieldResourceCounts {
-    if (this.disposed) return { devices: 0, buffers: 0, computations: 0 }
-    return {
-      devices: this.ownsDevice ? 1 : 0,
-      buffers: 3,
-      computations: 1,
-    }
+    return this.lifecycle.resourceCounts()
   }
 
   dispose(): void {
-    if (this.disposed) return
-    this.disposed = true
-    this.comp.destroy()
-    this.inBuf.destroy()
-    this.outBuf.destroy()
-    this.paramBuf.destroy()
-    if (this.ownsDevice) {
-      this.device.destroy()
+    if (this.lifecycle.disposeResources(this.comp, [this.inBuf, this.outBuf, this.paramBuf])) {
+      this.latestSamples = []
+      this.pendingSlots = 0
     }
-    this.latestSamples = []
-    this.pendingSlots = 0
   }
 }
 
@@ -490,23 +577,17 @@ export class LumaAffineFieldEngine {
  */
 export class LumaWaveFieldEngine {
   readonly device: Device
-  private readonly ownsDevice: boolean
   readonly count: number
   readonly kernelSha256: string
 
+  private readonly lifecycle: LumaComputeLifecycle
   private readonly outBuf: LumaBuffer
   private readonly paramBuf: LumaBuffer
   private readonly comp: LumaComputation
 
-  private generation = 0
-  private disposed = false
-  private deviceLost = false
-  private inFlight = false
   private latestValues: Float32Array
   private latestGeneration = 0
   private queueDepth = 0
-  private readonly dispatches: Array<LumaFieldDispatchRecord> = []
-  private readonly transfers: Array<LumaFieldTransferRecord> = []
 
   private constructor(given: {
     device: Device
@@ -515,10 +596,15 @@ export class LumaWaveFieldEngine {
     kernelSha256: string
   }) {
     this.device = given.device
-    this.ownsDevice = given.ownsDevice
     this.count = given.count
     this.kernelSha256 = given.kernelSha256
     this.latestValues = new Float32Array(given.count)
+    this.lifecycle = new LumaComputeLifecycle({
+      device: given.device,
+      ownsDevice: given.ownsDevice,
+      kernelSha256: given.kernelSha256,
+      bufferCount: 2,
+    })
 
     this.outBuf = this.device.createBuffer({
       id: `luma-wave-out:${this.count}`,
@@ -537,9 +623,6 @@ export class LumaWaveFieldEngine {
         outWave: this.outBuf,
         params: this.paramBuf,
       },
-    })
-    void this.device.lost?.then(() => {
-      this.deviceLost = true
     })
   }
 
@@ -575,23 +658,25 @@ export class LumaWaveFieldEngine {
   }
 
   get isInFlight(): boolean {
-    return this.inFlight
+    return this.lifecycle.inFlight
   }
 
   /**
    * Dispatches one wave-field evaluation at `simulationTime`, awaits explicit
    * GPU readback into the coalesced latest-completed Float32Array slot, and
-   * returns the typed payload + measured transfer metrics.
+   * returns an isolated typed snapshot + measured transfer metrics.
    */
   async evaluate(
     simulationTime: number,
     ampSin = 0.35,
     ampCos = 0.15,
   ): Promise<LumaWaveFieldStepResult> {
-    if (this.disposed) throw refuse('disposed', 'LumaWaveFieldEngine is disposed.')
-    if (this.deviceLost) throw refuse('device-lost', 'WebGPU device lost; compute unavailable.')
+    this.lifecycle.assertReady('LumaWaveFieldEngine', 'dispatch')
+    if (!Number.isFinite(simulationTime) || !Number.isFinite(ampSin) || !Number.isFinite(ampCos)) {
+      throw refuse('non-finite-input', 'Wave field simulationTime and amplitudes must be finite.')
+    }
 
-    this.inFlight = true
+    this.lifecycle.inFlight = true
     const t0 = performance.now()
     try {
       this.paramBuf.write(encodeWaveUniforms(this.count, simulationTime, ampSin, ampCos))
@@ -602,77 +687,53 @@ export class LumaWaveFieldEngine {
       pass.end()
       this.device.submit(encoder.finish())
 
-      this.generation += 1
-      const dispatch: LumaFieldDispatchRecord = {
-        library: '@theorem/luma',
-        backend: 'webgpu',
-        workgroups,
-        kernelSha256: this.kernelSha256,
-        generation: this.generation,
-      }
-      this.dispatches.push(dispatch)
-
+      const dispatch = this.lifecycle.recordDispatch(workgroups)
       const raw = await this.outBuf.readAsync()
+      this.lifecycle.assertReady('LumaWaveFieldEngine', 'readback')
+
       const view = new Float32Array(raw.buffer, raw.byteOffset, this.count)
       this.latestValues.set(view)
-      this.latestGeneration = this.generation
+      this.latestGeneration = dispatch.generation
       this.queueDepth = 1
       const durationMs = Math.max(0, performance.now() - t0)
       const bytes = this.count * 4
-      const transfer: LumaFieldTransferRecord = {
-        bytes,
-        durationMs,
-        queueDepth: this.queueDepth,
-        generation: this.generation,
-      }
-      this.transfers.push(transfer)
+      this.lifecycle.recordTransfer(bytes, durationMs, this.queueDepth)
 
       return {
-        generation: this.generation,
+        generation: dispatch.generation,
         simulationTime,
-        values: this.latestValues,
+        values: Float32Array.from(this.latestValues),
         bytes,
         durationMs,
         queueDepth: this.queueDepth,
         dispatch,
       }
     } finally {
-      this.inFlight = false
+      this.lifecycle.inFlight = false
     }
   }
 
-  /** Consumes the coalesced latest wave field buffer and clears `queueDepth` to 0. */
+  /** Consumes an isolated copy of the coalesced latest wave field buffer and clears `queueDepth` to 0. */
   consumeLatest(): { values: Float32Array; generation: number } {
     this.queueDepth = 0
-    return { values: this.latestValues, generation: this.latestGeneration }
+    return { values: Float32Array.from(this.latestValues), generation: this.latestGeneration }
   }
 
   getDispatches(): ReadonlyArray<LumaFieldDispatchRecord> {
-    return this.dispatches.map((d) => ({ ...d }))
+    return this.lifecycle.getDispatches()
   }
 
   getTransfers(): ReadonlyArray<LumaFieldTransferRecord> {
-    return this.transfers.map((t) => ({ ...t }))
+    return this.lifecycle.getTransfers()
   }
 
   resourceCounts(): LumaFieldResourceCounts {
-    if (this.disposed) return { devices: 0, buffers: 0, computations: 0 }
-    return {
-      devices: this.ownsDevice ? 1 : 0,
-      buffers: 2,
-      computations: 1,
-    }
+    return this.lifecycle.resourceCounts()
   }
 
   dispose(): void {
-    if (this.disposed) return
-    this.disposed = true
-    this.comp.destroy()
-    this.outBuf.destroy()
-    this.paramBuf.destroy()
-    if (this.ownsDevice) {
-      this.device.destroy()
+    if (this.lifecycle.disposeResources(this.comp, [this.outBuf, this.paramBuf])) {
+      this.queueDepth = 0
     }
-    this.queueDepth = 0
   }
 }
