@@ -14,6 +14,7 @@ beforeEach(() => {
   // through a registry of the notebook runtime's own.
   Object.defineProperty(window, 'theorem', {
     value: { controls: { register: registerControl, list: listControls } },
+    writable: true,
     configurable: true,
   })
 })
