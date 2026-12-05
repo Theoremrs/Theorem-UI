@@ -89,6 +89,38 @@ export async function captureFontAtlasArtifacts(outDir, captures) {
   )
 }
 
+const activeAbortCleanups = new Set()
+
+function trackAbortCleanup(cleanup) {
+  activeAbortCleanups.add(cleanup)
+  return () => {
+    activeAbortCleanups.delete(cleanup)
+  }
+}
+
+export async function withAbortScope(signal, fn) {
+  if (!signal) return await fn()
+  if (signal.aborted) {
+    throw signal.reason ?? new Error('Scenario aborted before start')
+  }
+  const onAbort = () => {
+    for (const cleanup of [...activeAbortCleanups]) {
+      activeAbortCleanups.delete(cleanup)
+      try {
+        void Promise.resolve(cleanup()).catch(() => {})
+      } catch {
+        // ignore cleanup error during abort
+      }
+    }
+  }
+  signal.addEventListener('abort', onAbort, { once: true })
+  try {
+    return await fn()
+  } finally {
+    signal.removeEventListener('abort', onAbort)
+  }
+}
+
 export async function launchProductBrowser({ headless = true, viewport = { width: 1440, height: 900 } } = {}) {
   const executablePath =
     process.env.PAP_CHROME_BIN ??
@@ -108,6 +140,8 @@ export async function launchProductBrowser({ headless = true, viewport = { width
       '--disable-renderer-backgrounding',
     ],
   })
+  const untrack = trackAbortCleanup(() => browser.close())
+  browser.once('disconnected', untrack)
   const context = await browser.newContext({
     viewport,
     deviceScaleFactor: 1,
@@ -266,12 +300,18 @@ export async function spawnRustyRedServer({
     throw new Error(`rustyred-thg-server did not become ready at ${baseUrl}: ${stderrLog}`)
   }
 
+  const untrackServer = trackAbortCleanup(() => {
+    if (child.exitCode === null) child.kill('SIGKILL')
+  })
+  child.once('exit', untrackServer)
+
   return {
     pid: child.pid,
     baseUrl,
     token,
     child,
     async killHard() {
+      untrackServer()
       if (child.exitCode !== null) return
       const closed = new Promise((done) => child.once('exit', done))
       child.kill('SIGKILL')

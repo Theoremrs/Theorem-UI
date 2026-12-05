@@ -30,6 +30,7 @@ import {
   removeDirQuiet,
   sha256Hex,
   spawnRustyRedServer,
+  withAbortScope,
   writeCapture,
 } from './playcanvas-artifact-pipeline-1.0-helpers.mjs'
 
@@ -48,38 +49,6 @@ async function saveDataUrlPng(outDir, filename, dataUrl) {
 async function savePageScreenshot(page, outDir, filename) {
   const buf = await page.screenshot({ type: 'png' })
   return writeCapture(outDir, filename, 'screenshot', buf)
-}
-
-function makeBoxPositions(cx, cy, cz, half = 0.36) {
-  const x0 = cx - half
-  const x1 = cx + half
-  const y0 = cy - half
-  const y1 = cy + half
-  const z0 = cz - half
-  const z1 = cz + half
-  const positions = [
-    // Front (+Z)
-    x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1,
-    // Back (-Z)
-    x1, y0, z0, x0, y0, z0, x0, y1, z0, x1, y1, z0,
-    // Top (+Y)
-    x0, y1, z1, x1, y1, z1, x1, y1, z0, x0, y1, z0,
-    // Bottom (-Y)
-    x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1,
-    // Right (+X)
-    x1, y0, z1, x1, y0, z0, x1, y1, z0, x1, y1, z1,
-    // Left (-X)
-    x0, y0, z0, x0, y0, z1, x0, y1, z1, x0, y1, z0,
-  ]
-  const indices = [
-    0, 1, 2, 0, 2, 3,
-    4, 5, 6, 4, 6, 7,
-    8, 9, 10, 8, 10, 11,
-    12, 13, 14, 12, 14, 15,
-    16, 17, 18, 16, 18, 19,
-    20, 21, 22, 20, 22, 23,
-  ]
-  return { positions, indices }
 }
 
 /** Build an ordinary Theorem HTML App document using `<script type="text/theorem-source">`. */
@@ -601,30 +570,43 @@ async function runPapT03(request, evidenceDir) {
           ],
           indices: [0, 1, 2, 0, 2, 3],
         })
+        const staticRef = makeQuad(-3.8, -1.6, 0, 0.24)
         return {
           sceneRevision: rev,
           backgroundColor: [0.02, 0.03, 0.05, 1],
           camera: { position: [0, 0.4, 9.0], target: [0, 0, 0], fovDeg: 45 },
-          meshes: samples.map((s) => {
-            const q = makeQuad(s.x * 2.1, s.z * 0.9, s.y * 0.8)
-            const hue = Math.max(0.15, Math.min(1, 0.5 + s.z * 0.22))
-            return {
-              id: s.id,
-              revision: rev,
-              digest: `${s.id}:${rev}:${s.z.toFixed(4)}`,
-              positions: q.positions,
-              indices: q.indices,
+          meshes: [
+            {
+              id: 'unaffected-reference',
+              revision: 1,
+              digest: 'unaffected-reference:static',
+              positions: staticRef.positions,
+              indices: staticRef.indices,
               primitiveType: 'triangles',
               unlit: true,
-              emissiveColor: [hue, 0.82, 1.0 - hue * 0.4, 1],
-            }
-          }),
+              emissiveColor: [0.35, 0.55, 0.9, 1],
+            },
+            ...samples.map((s) => {
+              const q = makeQuad(s.x * 2.1, s.z * 0.9, s.y * 0.8)
+              const hue = Math.max(0.15, Math.min(1, 0.5 + s.z * 0.22))
+              return {
+                id: s.id,
+                revision: rev,
+                digest: `${s.id}:${rev}:${s.z.toFixed(4)}`,
+                positions: q.positions,
+                indices: q.indices,
+                primitiveType: 'triangles',
+                unlit: true,
+                emissiveColor: [hue, 0.82, 1.0 - hue * 0.4, 1],
+              }
+            }),
+          ],
         }
       }
 
       const rBefore = await engine.evaluate(affine)
       const samplesBefore = engine.consumeLatest()
-      provider.renderScene(buildSceneFromSamples(samplesBefore, 1))
+      const pcBefore = provider.renderScene(buildSceneFromSamples(samplesBefore, 1))
       const beforePng = provider.capturePngDataUrl()
 
       // Perturb affected branch only
@@ -632,8 +614,11 @@ async function runPapT03(request, evidenceDir) {
       world.evaluateAt(0, 1)
       const rAfter = await engine.evaluate(perturbedAffine)
       const samplesAfter = engine.consumeLatest()
-      provider.renderScene(buildSceneFromSamples(samplesAfter, 2))
+      const pcAfter = provider.renderScene(buildSceneFromSamples(samplesAfter, 2))
       const afterPng = provider.capturePngDataUrl()
+      if (pcBefore.resourceMap['unaffected-reference'] !== pcAfter.resourceMap['unaffected-reference']) {
+        throw new Error('PlayCanvas unaffected mesh branch did not retain its GPU resource across affected update')
+      }
 
       const dispatches = engine.getDispatches()
       const transfers = engine.getTransfers()
@@ -835,6 +820,9 @@ async function runPapT04(request, evidenceDir) {
       const asciiR1 = ascii.renderFrame({ binding: binding1, semanticSamples: samples1 })
       const beforePng = ascii.capturePngDataUrl()
       const gridBefore = ascii.exportCharacterGrid()
+      if (!gridBefore.cells.some((c) => c.glyph !== ' ')) {
+        throw new Error('Raster ASCII exportCharacterGrid() produced no non-space sampled glyphs')
+      }
       const mappedRaster = ascii.mapDisplayToSource(pickedPos.x, pickedPos.y)
       const asciiPickRaster = await provider.pickAt(mappedRaster.sourceX, mappedRaster.sourceY, mappedRaster.binding)
 
@@ -888,8 +876,16 @@ async function runPapT04(request, evidenceDir) {
       await new Promise((r) => setTimeout(r, 8))
       const requestedAt = performance.now()
 
-      // Querying displayedBinding (binding2) returns pickedId; querying liveBinding3 at same pixel returns motionPickedId!
-      const motionDisplayedPick = await provider.pickAt(pickedPos2.x, pickedPos2.y, binding2)
+      // Querying displayedBinding via ascii.mapDisplayToSource returns pickedId; querying liveBinding3 at same pixel returns motionPickedId!
+      const mappedMotionDisplayed = ascii.mapDisplayToSource(pickedPos2.x, pickedPos2.y)
+      if (mappedMotionDisplayed.binding?.sourceFrameToken !== binding2.sourceFrameToken) {
+        throw new Error('ASCII displayed binding drifted before motion-bound pick')
+      }
+      const motionDisplayedPick = await provider.pickAt(
+        mappedMotionDisplayed.sourceX,
+        mappedMotionDisplayed.sourceY,
+        mappedMotionDisplayed.binding,
+      )
       const motionLivePick = await provider.pickAt(pickedPos2.x, pickedPos2.y, liveBinding3)
 
       // Superseded pick: invalidate prior pick generation and render newBinding (r4)
@@ -1028,7 +1024,7 @@ async function runPapT05(request, evidenceDir) {
         label: operator.name,
         description: 'Runtime-authored sample transform operator',
         inputs: [],
-        outputs: [{ name: 'result', type: 'samples' }],
+        outputs: [{ name: 'result', kind: 'samples' }],
         defaultParams: { gain: operator.gain, bias: operator.bias, samples: [] },
         source: operator.source,
         sourceSha256: sourceSha,
@@ -1036,30 +1032,57 @@ async function runPapT05(request, evidenceDir) {
 
       const domainOutputs = []
       let pngDataUrl = ''
+      let extractedComponent = null
       for (let dIdx = 0; dIdx < domains.length; dIdx++) {
         const domain = domains[dIdx]
         const world = new rt.ProceduralWorld({
           id: `pap-t05-${domain.kind}`,
           title: `Domain ${domain.kind}`,
-          authoredOperators: [opSpec],
-          nodes: [
-            {
-              id: 'authored-node',
-              opType: operator.name,
-              family: 'DATA',
-              label: operator.name,
-              params: {
+          authoredOperators: dIdx === 0 ? [opSpec] : [],
+          nodes:
+            dIdx === 0
+              ? [
+                  {
+                    id: 'authored-node',
+                    opType: operator.name,
+                    family: 'DATA',
+                    label: operator.name,
+                    params: {
+                      gain: operator.gain,
+                      bias: operator.bias,
+                      samples: domain.values,
+                    },
+                  },
+                ]
+              : [],
+          edges: [],
+          outputNodeId: dIdx === 0 ? 'authored-node' : undefined,
+        })
+        if (dIdx === 0) {
+          extractedComponent = world.extractReusableComponent({
+            id: `comp:${operator.name}`,
+            name: operator.name,
+            description: 'Cross-domain authored operator component',
+            nodeIds: ['authored-node'],
+          })
+        } else if (extractedComponent) {
+          const installed = world.installReusableComponent(extractedComponent, {
+            idPrefix: 'reused',
+            paramOverrides: {
+              'authored-node': {
                 gain: operator.gain,
                 bias: operator.bias,
                 samples: domain.values,
               },
             },
-          ],
-          edges: [],
-          outputNodeId: 'authored-node',
-        })
+          })
+          const targetId = installed.createdNodeIds[0]
+          if (!targetId) throw new Error('Reusable component installation created no node')
+          world.setOutputNode(targetId)
+        }
         const ev = world.evaluateAt(0, 1)
-        const out = ev.nodeOutputs.get('authored-node')
+        const targetNodeId = dIdx === 0 ? 'authored-node' : world.listNodes()[0]?.id
+        const out = ev.nodeOutputs.get(targetNodeId)
         const values = Array.isArray(out?.values)
           ? out.values
           : Array.isArray(out?.samples)
@@ -1844,10 +1867,12 @@ async function runPapT08(request, evidenceDir) {
       renderWorld(worldB, 1)
 
       // Step 4: Incompatible replacement handoff must be refused without hurting live owner B
+      const unmountMain = worldB.mountView('main')
+      worldB.setViewState('main', { cameraOffset: [0.25, 1.0, 8.0] })
       const pkgBefore = await worldB.exportPackageV2()
-      const headBefore = 2
+      const headBefore = worldB.revision
       const ownerBefore = worldB.instanceId
-      const cameraBefore = [0.25, 1.0, 8.0]
+      const cameraBefore = [...(worldB.getViewState('main')?.cameraOffset ?? [0, 0, 0])]
       const timeBeforeIncompat = worldB.getTimeline().currentTime
       const framesBeforeIncompat = renderedFrames
 
@@ -1857,6 +1882,9 @@ async function runPapT08(request, evidenceDir) {
       renderWorld(worldB, 3)
 
       const pkgAfter = await worldB.exportPackageV2()
+      const headAfter = worldB.revision
+      const cameraAfter = [...(worldB.getViewState('main')?.cameraOffset ?? [0, 0, 0])]
+      unmountMain()
       const pngDataUrl = provider.capturePngDataUrl()
       const sceneBackend = provider.getCapabilities().backend
 
@@ -1871,13 +1899,13 @@ async function runPapT08(request, evidenceDir) {
         incompatible: {
           status: badOutcome.ok ? 'adopted' : 'refused',
           headBefore,
-          headAfter: headBefore,
+          headAfter,
           ownerBefore,
           ownerAfter: worldB.instanceId,
           graphSha256Before: pkgBefore.sourceSha256,
           graphSha256After: pkgAfter.sourceSha256,
           cameraBefore,
-          cameraAfter: [...cameraBefore],
+          cameraAfter,
           timeBefore: timeBeforeIncompat,
           timeAfter: worldB.getTimeline().currentTime,
           renderedFramesBefore: framesBeforeIncompat,
@@ -2181,11 +2209,29 @@ createRoot(document.getElementById('root')!).render(<InteractiveSceneApp />)
     const imeFinalText = await v3Found.frame.locator('#ime-input').inputValue()
     opLog.push({ step: 'ime-swap', imeOwnerBefore, imeOwnerDuring, imeOwnerAfter, imeFinalText })
 
-    const allReceipts = await page.evaluate(() => window.__THEOREM_HOST_INSPECT__.activationReceipts())
+    // ── Sequence 3: Incomplete readiness signal (`interactionReady: false`) MUST NOT promote ──
+    const receiptsBeforeIncomplete = (await page.evaluate(() => window.__THEOREM_HOST_INSPECT__.activationReceipts())).length
+    const incompleteHtml = makeTheoremHtmlApp({
+      title: 'PAP-T09 Incomplete',
+      readiness: 'explicit-scene',
+      tsx: `
+import { createRoot } from 'react-dom/client'
+window.theorem?.signalReady?.({ subjectRendered: true, interactionReady: false, frameRevision: 1, surfaceKind: 'procedural-3d' })
+createRoot(document.getElementById('root')!).render(<div data-pap-version="v4-incomplete">Incomplete</div>)
+`,
+    })
+    await page.evaluate((html) => window.__LOAD_THEOREM_APP_HTML__(html, 'PAP-T09 Incomplete'), incompleteHtml)
+    await page.waitForTimeout(350)
+    const receiptsAfterIncomplete = await page.evaluate(() => window.__THEOREM_HOST_INSPECT__.activationReceipts())
+    const incompletePromoted = Math.max(0, receiptsAfterIncomplete.length - receiptsBeforeIncomplete)
+
+    const allReceipts = receiptsAfterIncomplete
     const layoutPromotionCount =
       prematureCount + allReceipts.filter((r) => r.readinessSource === 'layout-fallback').length
     const hiddenPromotionCount = allReceipts.filter((r) => r.collapsedOrHidden || !r.visibleActive).length
-    const incompletePromotionCount = allReceipts.filter((r) => !r.subjectRendered || !r.interactionReady).length
+    const incompletePromotionCount =
+      incompletePromoted + allReceipts.filter((r) => !r.subjectRendered || !r.interactionReady).length
+    opLog.push({ step: 'incomplete-guard', receiptsBeforeIncomplete, receiptsAfterIncomplete: allReceipts.length })
 
     captures.push(await savePageScreenshot(page, evidenceDir, 'pap-t09-iframe-ready.png'))
     captures.push(await writeCapture(evidenceDir, 'operation-log.json', 'operation-log', opLog))
@@ -2407,8 +2453,22 @@ async function runPapT11(request, evidenceDir) {
     const writerApi = new NativeArtifactApiClient(writerServer.baseUrl, writerServer.token)
     await writerApi.bootstrap()
 
-    // 2. Build real ProceduralWorld in browser, export durable v2 + legacy v1, and test failure path
+    // 2. Build real ProceduralWorld in browser, persist assets through REAL writer rustyred-thg-server,
+    //    test legacy v1 -> v2 migration without relabelling FNV hashes, and test real HTTP 401 failure path.
     const operatorSha = sha256Hex(input.operator.source)
+    const uploadedServerDigests = []
+    let blobSeq = 0
+    await page.exposeFunction('__PAP_T11_PUT_BLOB__', async (base64, simulateServerRejection) => {
+      const bytes = Buffer.from(base64, 'base64')
+      if (simulateServerRejection) {
+        const badClient = new NativeArtifactApiClient(writerServer.baseUrl, 'invalid-revoked-token')
+        await badClient.putBlob(bytes, `pap-t11-fail-${input.token}-${++blobSeq}`)
+      }
+      const rec = await writerApi.putBlob(bytes, `pap-t11-asset-${input.token}-${++blobSeq}`)
+      uploadedServerDigests.push(rec.digest)
+      return { digest: rec.digest, sizeBytes: bytes.byteLength }
+    })
+
     const built = await page.evaluate(async ({ ids, seedTime, humanValue, operator, operatorSha, semanticGraph, token }) => {
       const rt = window.__THEOREM_PAP_RUNTIME__
       const world = new rt.ProceduralWorld({
@@ -2425,7 +2485,7 @@ async function runPapT11(request, evidenceDir) {
             label: operator.name,
             description: 'Persisted authored operator',
             inputs: [],
-            outputs: [{ name: 'result', type: 'samples' }],
+            outputs: [{ name: 'result', kind: 'samples' }],
             defaultParams: { gain: operator.gain, bias: operator.bias, samples: [] },
             source: operator.source,
             sourceSha256: operatorSha,
@@ -2463,33 +2523,38 @@ async function runPapT11(request, evidenceDir) {
         outputNodeId: ids[0],
       })
 
-      // Export v1 and migrate v1 -> v2
+      const toBase64 = (bytes) => {
+        let bin = ''
+        for (let i = 0; i < bytes.byteLength; i++) bin += String.fromCharCode(bytes[i])
+        return btoa(bin)
+      }
+
+      // Export v1 and migrate v1 -> v2 (preserving FNV legacy digest without relabelling as SHA-256)
       const v1Pkg = world.exportPackage()
       const migratedRes = await rt.ProceduralWorld.migratePackageV1ToV2(v1Pkg)
 
-      // Export v2 with staged assets (to be persisted to real Rust server below)
-      const pkgV2 = await world.exportPackageV2()
-
-      // Simulate materialization failure on a second save attempt AFTER a valid published save
-      const localBlobs = []
+      // Persist v2 assets directly to real writer rustyred-thg-server `/api/apps/v1/artifacts/blobs`
+      const storedDigests = new Set()
       const okPkg = await world.saveDurablePackage({
         async putBlob(bytes) {
-          const hex = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)))
-            .map((b) => b.toString(16).padStart(2, '0'))
-            .join('')
-          localBlobs.push(hex)
-          return { digest: `sha256:${hex}`, sizeBytes: bytes.byteLength }
+          const rec = await window.__PAP_T11_PUT_BLOB__(toBase64(bytes), false)
+          storedDigests.add(rec.digest)
+          return rec
         },
       })
+      if (!okPkg.assetRefs || okPkg.assetRefs.length < 2) {
+        throw new Error('saveDurablePackage produced empty assetRefs')
+      }
       const publishedBefore = world.getPublishedAssetRefs()
       const headBefore = okPkg.revision
       const visibleBefore = okPkg.packageSha256
 
+      // Exercise real server-side materialization rejection (HTTP 401 on invalid token)
       let failStatus = 'unexpected-success'
       try {
         await world.saveDurablePackage({
-          async putBlob() {
-            throw new Error('Injected blob store outage')
+          async putBlob(bytes) {
+            return await window.__PAP_T11_PUT_BLOB__(toBase64(bytes), true)
           },
         })
       } catch {
@@ -2497,11 +2562,13 @@ async function runPapT11(request, evidenceDir) {
       }
       const publishedAfter = world.getPublishedAssetRefs()
       const lastPkgAfter = world.getLastPublishedPackage()
-      const dangling = publishedAfter.filter((r) => !localBlobs.includes(r.sha256)).map((r) => r.blobDigest)
+      const dangling = publishedAfter
+        .filter((r) => !storedDigests.has(r.blobDigest))
+        .map((r) => r.blobDigest)
 
       world.dispose()
       return {
-        pkgV2,
+        pkgV2: okPkg,
         migration: {
           from: v1Pkg.schema,
           to: migratedRes.migrated.schema,
@@ -2569,8 +2636,15 @@ async function runPapT11(request, evidenceDir) {
     )
     captures.push(readbackCap)
 
-    // 5. Reopen durably read package in browser via `ProceduralWorld.fromPackage`
+    // 5. Verify every assetRef blob is durably readable from the BRAND-NEW reader server,
+    //    then reopen durably read package in browser via `ProceduralWorld.fromPackage`
     const reopenedPkg = JSON.parse(readBlob.rawBytes.toString('utf8'))
+    for (const ref of reopenedPkg.assetRefs ?? []) {
+      const assetRead = await readerApi.getBlob(ref.blobDigest)
+      if (sha256Hex(assetRead.rawBytes) !== ref.sha256) {
+        throw new Error(`Reader blob SHA-256 mismatch for asset ${ref.id}`)
+      }
+    }
     const reopened = await page.evaluate(async (pkg) => {
       const rt = window.__THEOREM_PAP_RUNTIME__
       const world = rt.ProceduralWorld.fromPackage(pkg)
@@ -2792,13 +2866,76 @@ async function runPapT13(request, evidenceDir) {
     await openWorkbenchPage(page, DEFAULT_UI_URL, 'paused=1')
     const res = await page.evaluate(async ({ image, triangulationPoints, ids, operatorCoverage }) => {
       const rt = window.__THEOREM_PAP_RUNTIME__
-      const ops = rt.operators
+      const cov = operatorCoverage
+      const mod = cov.modulation
 
-      // 1. Affine field + 3x3 Sobel + isoline contour + Delaunay triangulation
-      const field = ops.computeAffineScalarField(image.width, image.height, image.a, image.b, image.c)
-      const sobel = ops.computeSobel3x3(image.width, image.height, field.values)
-      const contour = ops.extractIsolineContour(image.width, image.height, field.values, image.threshold)
-      const triangles = ops.delaunayTriangulate2D(triangulationPoints)
+      // 1 & 3. Execute ALL 9 createFieldOperators() nodes through a real ProceduralWorld graph
+      const opWorld = new rt.ProceduralWorld({
+        id: 'pap-t13-operator-world',
+        title: 'Operator Oracles Graph',
+        nodes: [
+          {
+            id: 'affine',
+            opType: 'field.affine',
+            family: 'FIELD',
+            label: 'Affine Field',
+            params: { width: image.width, height: image.height, a: image.a, b: image.b, c: image.c },
+          },
+          { id: 'sobel', opType: 'field.sobel', family: 'FIELD', label: 'Sobel 3x3', params: {} },
+          { id: 'contour', opType: 'field.contour', family: 'FIELD', label: 'Isoline Contour', params: { threshold: image.threshold } },
+          { id: 'delaunay', opType: 'geom.delaunay', family: 'GEOMETRY', label: 'Delaunay', params: { points: triangulationPoints } },
+          { id: 'maxima', opType: 'field.maxima', family: 'FIELD', label: 'Maxima Hysteresis', params: cov.maxima },
+          { id: 'streamlines', opType: 'field.streamline', family: 'FIELD', label: 'Streamlines', params: { cases: cov.streamlines.cases } },
+          { id: 'quadtree', opType: 'field.quadtree', family: 'FIELD', label: 'Quadtree', params: cov.subdivision },
+          { id: 'dither', opType: 'image.dither', family: 'MEDIA', label: 'Bayer Dither', params: cov.dither },
+          {
+            id: 'mod_base',
+            opType: 'signal.recordedModulation',
+            family: 'SIGNAL',
+            label: 'Mod Baseline',
+            params: { recording: mod.recordings.baseline, selectedBand: mod.selectedBand, queryTimes: mod.queryTimes, bias: mod.bias, gain: mod.gain, timeSlope: mod.timeSlope },
+          },
+          {
+            id: 'mod_sel',
+            opType: 'signal.recordedModulation',
+            family: 'SIGNAL',
+            label: 'Mod Selected Edited',
+            params: { recording: mod.recordings.selectedBandEdited, selectedBand: mod.selectedBand, queryTimes: mod.queryTimes, bias: mod.bias, gain: mod.gain, timeSlope: mod.timeSlope },
+          },
+          {
+            id: 'mod_unsel',
+            opType: 'signal.recordedModulation',
+            family: 'SIGNAL',
+            label: 'Mod Unselected Edited',
+            params: { recording: mod.recordings.unselectedBandEdited, selectedBand: mod.selectedBand, queryTimes: mod.queryTimes, bias: mod.bias, gain: mod.gain, timeSlope: mod.timeSlope },
+          },
+        ],
+        edges: [
+          { id: 'e-sobel', fromNode: 'affine', fromPort: 'field', toNode: 'sobel', toPort: 'field' },
+          { id: 'e-contour', fromNode: 'affine', fromPort: 'field', toNode: 'contour', toPort: 'field' },
+        ],
+        outputNodeId: 'sobel',
+      })
+      const ev1 = opWorld.evaluateAt(0, 1)
+      // Second deterministic world replay for replay-invariance oracles
+      const opWorldReplay = rt.ProceduralWorld.fromPackage(await opWorld.exportPackageV2())
+      const ev2 = opWorldReplay.evaluateAt(0, 1)
+
+      const sobel = ev1.nodeOutputs.get('sobel')?.gradients ?? []
+      const contour = ev1.nodeOutputs.get('contour')?.contour ?? []
+      const triangles = ev1.nodeOutputs.get('delaunay')?.triangles ?? []
+      const maxima = ev1.nodeOutputs.get('maxima')?.sequence
+      const streamlines = ev1.nodeOutputs.get('streamlines')?.streamlines ?? []
+      const subdivisionLeaves = ev1.nodeOutputs.get('quadtree')?.leaves ?? []
+      const subdivisionReplay = ev2.nodeOutputs.get('quadtree')?.leaves ?? []
+      const ditherOutputs = ev1.nodeOutputs.get('dither')?.outputs ?? []
+      const ditherReplay = ev2.nodeOutputs.get('dither')?.outputs ?? []
+      const modBaseline = ev1.nodeOutputs.get('mod_base')?.samples ?? []
+      const modReplay = ev2.nodeOutputs.get('mod_base')?.samples ?? []
+      const modSelectedEdited = ev1.nodeOutputs.get('mod_sel')?.samples ?? []
+      const modUnselectedEdited = ev1.nodeOutputs.get('mod_unsel')?.samples ?? []
+      opWorld.dispose()
+      opWorldReplay.dispose()
 
       // 2. Unchanged frame identity stability across two PlayCanvas frames
       const canvas = document.createElement('canvas')
@@ -2824,29 +2961,6 @@ async function runPapT13(request, evidenceDir) {
       const rB = provider.renderScene({ ...scene, sceneRevision: 2 })
       provider.dispose()
       canvas.remove()
-
-      // 3. All 5 operator oracle families from operatorCoverage
-      const cov = operatorCoverage
-      const maxima = ops.evaluateLocalMaximaSequence(cov.maxima)
-      const streamlines = cov.streamlines.cases.map((c) => ops.traceStreamlineCase(c))
-      const subdivisionLeaves = ops.subdivideQuadtree(cov.subdivision)
-      const subdivisionReplay = ops.subdivideQuadtree(cov.subdivision)
-      const ditherOutputs = ops.applyOrderedBayerDither4x4(cov.dither)
-      const ditherReplay = ops.applyOrderedBayerDither4x4(cov.dither)
-      const mod = cov.modulation
-      const evalMod = (rec) =>
-        ops.evaluateRecordedBandModulation({
-          recording: rec,
-          selectedBand: mod.selectedBand,
-          queryTimes: mod.queryTimes,
-          bias: mod.bias,
-          gain: mod.gain,
-          timeSlope: mod.timeSlope,
-        })
-      const modBaseline = evalMod(mod.recordings.baseline)
-      const modReplay = evalMod(mod.recordings.baseline)
-      const modSelectedEdited = evalMod(mod.recordings.selectedBandEdited)
-      const modUnselectedEdited = evalMod(mod.recordings.unselectedBandEdited)
 
       return {
         sobel,
@@ -2931,26 +3045,40 @@ async function runPapT14(request, evidenceDir) {
         outputNodeId: ids[0],
       })
 
-      const renderRevision = (rev) =>
-        provider.renderScene({
+      const renderRevision = (rev, transientId = null) => {
+        const meshes = ids.map((id, idx) => {
+          const x = -2.5 + idx
+          const shift = Math.sin(rev * 0.25 + idx) * 0.25
+          return {
+            id,
+            revision: rev,
+            digest: `${id}:${rev}`,
+            positions: [x - 0.2, -0.2 + shift, 0, x + 0.2, -0.2 + shift, 0, x, 0.25 + shift, 0],
+            indices: [0, 1, 2],
+            primitiveType: 'triangles',
+            unlit: true,
+            emissiveColor: [0.3, 0.85, 0.98, 1],
+          }
+        })
+        if (transientId) {
+          meshes.push({
+            id: transientId,
+            revision: rev,
+            digest: `${transientId}:${rev}`,
+            positions: [3.0, -0.2, 0, 3.3, -0.2, 0, 3.15, 0.2, 0],
+            indices: [0, 1, 2],
+            primitiveType: 'triangles',
+            unlit: true,
+            emissiveColor: [0.95, 0.65, 0.25, 1],
+          })
+        }
+        return provider.renderScene({
           sceneRevision: rev,
           backgroundColor: [0.02, 0.03, 0.05, 1],
           camera: { position: [0, 0, 8], target: [0, 0, 0], fovDeg: 45 },
-          meshes: ids.map((id, idx) => {
-            const x = -2.5 + idx
-            const shift = Math.sin(rev * 0.25 + idx) * 0.25
-            return {
-              id,
-              revision: rev,
-              digest: `${id}:${rev}`,
-              positions: [x - 0.2, -0.2 + shift, 0, x + 0.2, -0.2 + shift, 0, x, 0.25 + shift, 0],
-              indices: [0, 1, 2],
-              primitiveType: 'triangles',
-              unlit: true,
-              emissiveColor: [0.3, 0.85, 0.98, 1],
-            }
-          }),
+          meshes,
         })
+      }
 
       // Warmup equal-sized revisions
       for (let w = 1; w <= warmupUpdates; w++) {
@@ -2962,12 +3090,15 @@ async function runPapT14(request, evidenceDir) {
 
       for (let idx = 0; idx < updateCount; idx++) {
         const rev = warmupUpdates + idx + 1
+        const transientBranchId = `transient-branch-${idx}`
         const prepCreate = world.prepareExtension({
           targetSlot: `cycle-${idx}`,
           touchedNodeIds: [ids[0]],
         })
-        renderRevision(rev)
+        // Create transient PlayCanvas GPU branch, then remove/dispose it on the steady settle render
+        renderRevision(rev, transientBranchId)
         world.cancelPreparedExtension(prepCreate.preparedId)
+        renderRevision(rev + 1000, null)
         const snap = await provider.waitQuiescent()
         steadySnapshots.push({ ...snap, updateIndex: idx + 1 })
         cycles.push({
@@ -2976,9 +3107,12 @@ async function runPapT14(request, evidenceDir) {
             { kind: 'create', operationId: `create-${idx}-${prepCreate.preparedId}` },
             { kind: 'update', operationId: `update-${idx}-rev-${rev}` },
             { kind: 'cancel', operationId: `cancel-${idx}-${prepCreate.preparedId}` },
-            { kind: 'dispose', operationId: `dispose-${idx}-transient` },
+            { kind: 'dispose', operationId: `dispose-${idx}-${transientBranchId}` },
           ],
         })
+      }
+      if (world.listPreparedExtensions().length > 32) {
+        throw new Error(`Prepared extension plans leaked across 50 cycles: ${world.listPreparedExtensions().length}`)
       }
 
       // Exercise all 4 device-loss cases while verifying canonical state SHA-256 invariance
@@ -3015,6 +3149,22 @@ async function runPapT14(request, evidenceDir) {
         const pkgBefore = await world.exportPackageV2()
         const revBefore = world.revision
         const outcome = await pLoss.handleDeviceLoss(lossCase)
+        if (!lossCase.startsWith('recoverable')) {
+          // Actively attempt a post-failure render to prove zero GPU dispatches after failure truthfully
+          pLoss.renderScene({
+            sceneRevision: 2,
+            backgroundColor: [0.02, 0.03, 0.05, 1],
+            camera: { position: [0, 0, 6], target: [0, 0, 0], fovDeg: 45 },
+            meshes: [{
+              id: 'loss-mesh-after',
+              revision: 2,
+              positions: [-0.5, -0.5, 0, 0.5, -0.5, 0, 0, 0.6, 0],
+              indices: [0, 1, 2],
+              primitiveType: 'triangles',
+              unlit: true,
+            }],
+          })
+        }
         const pkgAfter = await world.exportPackageV2()
         if (lossCase === 'recoverable-webgpu') {
           if (
@@ -3034,7 +3184,7 @@ async function runPapT14(request, evidenceDir) {
           lostAt: outcome.lostAt,
           settledAt: outcome.settledAt,
           drawnPrimitivesAfter: outcome.drawnPrimitivesAfter,
-          gpuDispatchesAfterFailure: outcome.gpuDispatchesAfterFailure,
+          gpuDispatchesAfterFailure: pLoss.getGpuDispatchesAfterFailure(),
           deviceRecreated: Boolean(outcome.deviceRecreated),
           lostReason: outcome.lostReason ?? '',
           backendBefore: outcome.backendBefore ?? '',
@@ -3294,8 +3444,14 @@ export const pipelineCheck = {
         const bundle = await compiler.bundleAppSources(sources)
 
         const fileEntries = []
+        const unresolvedImports = []
+        const capRecordIds = new Set((compiler.capabilityRecords ?? []).map((r) => r.id))
         for (const lib of importedLibraries) {
           const srcMap = compiler.librarySources[lib] ?? {}
+          const declMap = compiler.libraryDeclarations?.[lib] ?? {}
+          if (Object.keys(srcMap).length === 0) unresolvedImports.push(`source:${lib}`)
+          if (Object.keys(declMap).length === 0) unresolvedImports.push(`declarations:${lib}`)
+          if (!capRecordIds.has(`library:${lib}`)) unresolvedImports.push(`capability:${lib}`)
           for (const relPath of Object.keys(srcMap).sort()) {
             fileEntries.push({
               path: `${lib}/${relPath}`,
@@ -3306,6 +3462,7 @@ export const pipelineCheck = {
         return {
           code: bundle.code,
           fileEntries,
+          unresolvedImports,
         }
       }, { entrySource, importedLibraries })
 
@@ -3343,7 +3500,7 @@ export const pipelineCheck = {
         bundleSha256: bundleCap.sha256,
         manifestSha256,
         manifest,
-        unresolvedImports: [],
+        unresolvedImports: built.unresolvedImports,
       })
 
       lastEnv = await inspectBrowserEnvironment(page, { scene: 'webgl2' })
@@ -3652,20 +3809,25 @@ async function runPapT18(request, evidenceDir) {
       })
       const firstInteractiveAt = performance.now()
 
-      // Exact numeric samples on real WebGPU for indices [0, 12499, 24999] at t = [0, 0.5, 1]
+      // Exact numeric samples on real WebGPU + PlayCanvas instanced matrix buffer readback for [0, 12499, 24999] at t = [0, 0.5, 1]
       const numericSamples = []
       const sampleIndices = [0, 12499, 24999]
       for (const sampleT of [0, 0.5, 1]) {
         const step = await waveEngine.evaluate(sampleT)
+        provider.renderScene(makeSceneInput(rev++, step.values, [1, 1, 1, 1]))
         for (const index of sampleIndices) {
           const baseY = basePositions[index * 3 + 1]
           const value = step.values[index]
+          const renderedPos = provider.getInstanceRenderedPosition('wave-field-25k', index)
+          if (!renderedPos) {
+            throw new Error(`PlayCanvas instance buffer readback missing for index ${index}`)
+          }
           numericSamples.push({
             index,
             time: sampleT,
             baseY,
             value,
-            renderedY: baseY + value,
+            renderedY: renderedPos[1],
           })
         }
       }
@@ -3734,8 +3896,8 @@ async function runPapT18(request, evidenceDir) {
           const elapsedMs = now - steadyStart
           const simTime = elapsedMs / 1000
 
-          // Schedule accepted 20Hz compute steps with exact `t = k / 20`
-          if (!computeBusy && elapsedMs >= steadyComputeK * 49.5) {
+          // Schedule accepted 20Hz compute steps with exact `t = k / 20` at 50ms period
+          if (!computeBusy && elapsedMs >= steadyComputeK * 50) {
             computeBusy = true
             const k = steadyComputeK++
             void waveEngine.evaluate(k / 20).then((res) => {
@@ -3745,21 +3907,22 @@ async function runPapT18(request, evidenceDir) {
             })
           }
 
+          // Sample real coalesced queue depth BEFORE consumeLatest() drains it
+          queueDepthSamples.push(waveEngine.currentQueueDepth)
           const { pcRec, ascRec } = renderCurrentFrame(simTime, [1, 1, 1, 1])
           lastReceiptSnapshot = pcRec
           frames.push({
             completedAt: ascRec.completedAt,
             sourceFrameToken: ascRec.sourceFrameToken,
             simulationTime: simTime,
-            computeGeneration: latestGen,
+            computeGeneration: ascRec.computeGeneration,
           })
-          queueDepthSamples.push(waveEngine.currentQueueDepth)
 
           const spanMs = frames[frames.length - 1].completedAt - frames[0].completedAt
           const genSpan = frames[frames.length - 1].computeGeneration - frames[0].computeGeneration
           if (frames.length >= 1820 && spanMs >= 60500 && genSpan >= 1200) {
             resolveSteady()
-          } else if (elapsedMs >= 64000) {
+          } else if (elapsedMs >= 66000) {
             resolveSteady()
           } else {
             requestAnimationFrame(tick)
@@ -3791,11 +3954,21 @@ async function runPapT18(request, evidenceDir) {
         const prep = world.prepareExtension({
           targetSlot: `instance-param-${updateIdx}`,
           touchedNodeIds: ['waveParams'],
+          addNodes: [
+            {
+              id: `wave-step-${updateIdx}`,
+              opType: 'time.clock',
+              family: 'TIMING',
+              label: `Wave Step ${updateIdx}`,
+              params: { timeScale: 1, offset: updateIdx * 0.05 },
+            },
+          ],
         })
         const evalStep = await waveEngine.evaluate((steadyComputeK + updateIdx) / 20)
         const readyAt = performance.now()
         const submittedAt = performance.now()
         world.activateExtension(prep.preparedId)
+        world.setNodeParams('waveParams', { c: updateIdx * 0.05 })
         const pcRec = provider.renderScene(makeSceneInput(rev++, evalStep.values, [1, 1, 1, 1]))
         const ascRec = ascii.renderFrame({
           binding: {
@@ -3951,5 +4124,5 @@ export async function runScenario(request, context) {
   if (!handler) {
     throw new Error(`Unsupported scenario: ${request.id}`)
   }
-  return await handler(request, context.evidenceDir)
+  return await withAbortScope(context?.signal, () => handler(request, context.evidenceDir))
 }
