@@ -1,5 +1,6 @@
 // SOURCING: zustand (the open composer request; the conversation it starts lives in Theorem chat)
 import { create } from 'zustand'
+import type { ComposerReference } from '@/components/chat/composer-references'
 import type { CanvasSource, RecordSource } from '@/lib/theorem/canvas-agent'
 import type { Note } from '@/lib/theorem/notes'
 
@@ -9,6 +10,8 @@ export type ComposerRequest = {
   sources: CanvasSource[]
   /** Saved records the request is about, by class and id. */
   records?: RecordSource[]
+  /** Typed context references (e.g. highlighted code diff lines) for side chat. */
+  references?: ComposerReference[]
   /** Canvas point for the result when no source is placed. */
   at?: { x: number; y: number }
   /** A CANVAS_ACTIONS id to run at once, as a context menu item asks. */
@@ -32,6 +35,7 @@ type ComposerState = {
   close: () => void
   removeSource: (index: number) => void
   removeRecord: (index: number) => void
+  removeReference: (index: number) => void
 }
 
 export const useComposer = create<ComposerState>()((set) => ({
@@ -59,6 +63,17 @@ export const useComposer = create<ComposerState>()((set) => ({
             request: {
               ...s.request,
               records: s.request.records?.filter((_, i) => i !== index),
+            },
+          }
+        : s,
+    ),
+  removeReference: (index) =>
+    set((s) =>
+      s.request
+        ? {
+            request: {
+              ...s.request,
+              references: s.request.references?.filter((_, i) => i !== index),
             },
           }
         : s,

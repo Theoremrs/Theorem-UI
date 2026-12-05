@@ -8,6 +8,10 @@ import { Popover } from '@base-ui/react/popover'
 import { useNavigate } from '@tanstack/react-router'
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
+import {
+  referenceKey,
+} from '@/components/chat/composer-references'
+import type { ComposerReference } from '@/components/chat/composer-references'
 import { findRecord } from '@/components/crm/api'
 import { decodeProposalPart } from '@/components/crm/proposal'
 import type { RecordProposal } from '@/components/crm/proposal'
@@ -144,16 +148,39 @@ const CHIP =
 function Chips({
   sources,
   records,
+  references,
 }: {
   sources: readonly CanvasSource[]
   records: readonly RecordSource[]
+  references: readonly ComposerReference[]
 }) {
   const removeSource = useComposer((s) => s.removeSource)
   const removeRecord = useComposer((s) => s.removeRecord)
-  if (!sources.length && !records.length)
+  const removeReference = useComposer((s) => s.removeReference)
+  if (!sources.length && !records.length && !references.length)
     return <p className="text-xs text-ink-faint">No context. Ask anything.</p>
   return (
     <div className="flex flex-wrap gap-1">
+      {references.map((ref, index) => (
+        <span
+          key={referenceKey(ref)}
+          className={CHIP}
+          data-reference={referenceKey(ref)}
+        >
+          <Icon.Code className="size-3 shrink-0" />
+          <span className="min-w-0 truncate font-mono">
+            {ref.label ?? 'Selection'}
+          </span>
+          <button
+            type="button"
+            aria-label={`Remove ${ref.label ?? 'selection'}`}
+            onClick={() => removeReference(index)}
+            className="rounded p-0.5 hover:bg-hover hover:text-ink"
+          >
+            <Icon.Close className="size-3" />
+          </button>
+        </span>
+      ))}
       {records.map((record, index) => (
         <span
           key={`${record.objectTypeId}/${record.objectId}`}
@@ -227,6 +254,7 @@ function ComposerBody({
   }, [])
 
   const records = request.records ?? []
+  const references = request.references ?? []
   const place =
     request.place ??
     (request.at !== undefined || request.sources.some((s) => s.placementId))
@@ -248,6 +276,7 @@ function ComposerBody({
         prompt: text,
         sources,
         records,
+        references,
         signal: controller.signal,
       })) {
         threadId = update.threadId
@@ -336,7 +365,11 @@ function ComposerBody({
 
   return (
     <div className="flex flex-col gap-2.5">
-      <Chips sources={request.sources} records={records} />
+      <Chips
+        sources={request.sources}
+        records={records}
+        references={references}
+      />
       {run.phase === 'idle' && (
         <>
           <div className="flex flex-wrap gap-1">

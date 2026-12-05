@@ -62,6 +62,11 @@ type ComposerReferencesState = {
   forDraft: (key: string) => readonly ComposerReference[]
   consumeForDraft: (key: string, sent: readonly ComposerReference[]) => void
   add: (reference: ComposerReference) => void
+  /**
+   * Attaches a reference to a specific originating draft key, even if the user
+   * switched threads before an async context payload settled (CODE-04, AC-06, AC-09).
+   */
+  addForDraft: (draftKey: string, reference: ComposerReference) => void
   remove: (key: string) => void
   /** The references for the turn being sent, leaving the composer empty. */
   take: () => readonly ComposerReference[]
@@ -108,6 +113,20 @@ export const useComposerReferences = create<ComposerReferencesState>()(
           ),
         }
       }),
+    addForDraft: (draftKey, reference) => {
+      if (activeDraft === undefined || activeDraft === draftKey) {
+        get().add(reference)
+        return
+      }
+      const existing = inactiveReferences.get(draftKey) ?? []
+      const key = referenceKey(reference)
+      const index = existing.findIndex((entry) => referenceKey(entry) === key)
+      const next =
+        index < 0
+          ? [...existing, reference]
+          : existing.map((entry, i) => (i === index ? reference : entry))
+      inactiveReferences.set(draftKey, next)
+    },
     remove: (key) =>
       set((s) => ({
         references: s.references.filter((r) => referenceKey(r) !== key),
