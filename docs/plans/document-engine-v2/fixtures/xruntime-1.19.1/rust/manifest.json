@@ -1,0 +1,64 @@
+{
+  "schema": "theorem-document-engine/xruntime-corpus/v1",
+  "runtime": "rust",
+  "loroVersion": "1.19.1",
+  "runtimeVersion": "theorem-doc-session, loro 1.19.1",
+  "capturedBy": "THEOREM_CAPTURE_XRUNTIME=1 cargo nextest run --locked -p theorem-doc-session --test cross_runtime -E 'test(capture)' --manifest-path rustyredcore_THG/Cargo.toml",
+  "base": {
+    "file": "base.snapshot.loro",
+    "sha256": "1c05e0d44ef59d3a91b3e55a7d6547d763526e0130155974256e020858f54ed7",
+    "description": "The base both runtimes write against: a heading, two paragraphs with overlapping flag marks and a valued link, a code block with a language attribute, a nested paragraph and a paragraph parked later, each carrying fixture: bNN."
+  },
+  "steps": [
+    {
+      "file": "updates/01-text.bin",
+      "sha256": "b3b25ba0e4c3b30189e98216132fcf1ba590706fb70d535d4e543baf4a972524",
+      "description": "Inserts and deletes inside two blocks at character boundaries."
+    },
+    {
+      "file": "updates/02-flag-marks.bin",
+      "sha256": "62812841f2b80752409af1b6f34c9f907f9ecb917bc5dedbea8f266c7dae9db1",
+      "description": "Overlapping bold and italic runs, a code mark, and the base link cleared."
+    },
+    {
+      "file": "updates/03-valued-marks.bin",
+      "sha256": "3c679b847ce0fab4715861cce33ebaf875137c26878f0f8d979c4c3122a7aa5d",
+      "description": "Typed reference payloads: a mention, a citation and a second link, each over its own range."
+    },
+    {
+      "file": "updates/04-tree-move.bin",
+      "sha256": "4b9858dde9ef0ac186e3bfc334cabbc087a666fbd768d8b553fd93ec61d48751",
+      "description": "A sibling reorder and a reparent, both by stable tree identity."
+    },
+    {
+      "file": "updates/05-kind-conversion.bin",
+      "sha256": "3ea00b123f3ead2e70845619439494860248efeaddc06f1453669055532c42e6",
+      "description": "Registry conversions: paragraph to quote, paragraph to checklist."
+    },
+    {
+      "file": "updates/06-attributes.bin",
+      "sha256": "e56a71dcac4d86c98ccbc3b81a890efa39ab9eae3630b1410a72598973d0366b",
+      "description": "Attribute edits on three blocks, including a language change and a new attribute."
+    },
+    {
+      "file": "updates/07-split-join.bin",
+      "sha256": "b3480d4d7be0f02ac2c7f47482803c8e465b4fd233bb6f917159b92adedd09e5",
+      "description": "A split inside an emoji cluster, a mark over the new sibling, then a join that merges both back."
+    },
+    {
+      "file": "updates/08-unicode.bin",
+      "sha256": "59ec7d023aa34d9a31162f59f657b9be4d9840f562f408804282d92294eed1f8",
+      "description": "Emoji, CJK, combining text and a mark across all of it."
+    },
+    {
+      "file": "updates/09-trash.bin",
+      "sha256": "6586d24a9662b873f447fc112b97f0f630b1378f06cff7bc861e3e1e2de54fbb",
+      "description": "A parked block keeps its identity and leaves the document outline."
+    }
+  ],
+  "state": {
+    "file": "expected-state.json",
+    "sha256": "1a17cafb3f8711f3a4a50fe3a3b7681eca9f6603113fc7fe5903a5b6730eac32",
+    "description": "The normalized state after the base and after each update: document-order blocks with attributes, text and mark runs in Unicode scalars, every tree node with parent and parking marker, and the state frontiers."
+  }
+}

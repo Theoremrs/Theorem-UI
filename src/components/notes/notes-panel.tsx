@@ -1,4 +1,4 @@
-// SOURCING: @tanstack/react-router (a note is /notes/$documentId), the Pages panel's row and heading grammar, Base UI Toolbar (the panel's tools, with arrow keys between them) and Menu (the sort menu), ThreadListSearch (the search that springs open, as in the Index and the threads), TooltipIconButton, ui/filesystem-item (the file tree's folder row, for the folders and Agent notes), lucide Folder and FolderPlus, @dnd-kit/core (a note dragged onto a folder, with the pointer or the keyboard; already used by the data table), the note library and folders (Theorem Documents v2 and its collections, through note-library.ts and note-folders.ts)
+// SOURCING: @tanstack/react-router (a note is /notes/$documentId), the Pages panel's row and heading grammar, the owner's Capacities sidebar captures (the workspace switcher with the hide control on top, a labelled + New beside search, flat rows), the IDE sessions panel's switcher slot and hide-the-sidebar control (organize/sessions-panel), Base UI Toolbar (the panel's tools, with arrow keys between them) and Menu (+ New and the sort menu), ThreadListSearch (the search that springs open, as in the Index and the threads), useNewObject and the class register and prefs (a record of any class from + New), ui/filesystem-item (the file tree's folder row, for the folders and Agent notes), lucide Folder and FolderPlus, @dnd-kit/core (a note dragged onto a folder, with the pointer or the keyboard; already used by the data table), the note library and folders (Theorem Documents v2 and its collections, through note-library.ts and note-folders.ts), the Markdown export route (notes-index/io) with the vault's path index for Export as Markdown
 import {
   DndContext,
   KeyboardSensor,
@@ -18,12 +18,20 @@ import { CSS } from '@dnd-kit/utilities'
 import { ContextMenu } from '@base-ui/react/context-menu'
 import { Menu } from '@base-ui/react/menu'
 import { Toolbar } from '@base-ui/react/toolbar'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useParams } from '@tanstack/react-router'
-import { ChevronRight, Folder, FolderPlus, ListPlus } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import {
+  ChevronRight,
+  Folder,
+  FolderPlus,
+  Download,
+  ListPlus,
+  Mic,
+  Upload,
+} from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
 import { ThreadListSearch } from '@/components/assistant-ui/elements/thread-list.aui'
-import { TooltipIconButton } from '@/components/assistant-ui/elements/tooltip-icon-button'
 import { Icon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import {
@@ -44,6 +52,8 @@ import {
   renamed,
   subfolders,
   useDeleteFolder,
+  useFiledFolder,
+  useMembership,
   useMoveNote,
   useNewFolder,
   useNoteFolders,
@@ -52,6 +62,7 @@ import {
 import type { NoteFolder } from '@/lib/theorem/note-folders'
 import {
   noteMark,
+  refreshLibrary,
   useNewNote,
   useNoteLibrary,
 } from '@/lib/theorem/note-library'
@@ -77,29 +88,71 @@ import {
   SECTION,
   after,
   collide,
+  draggedNote,
   dragNames,
+  dragsFiles,
   dropSteps,
+  importMarkdownFiles,
+  markdownFilesOf,
+  noteRowId,
   stepKeys,
 } from './note-drop'
 import type { DropStep } from './note-drop'
-import { useNote, useNoteStatus } from '@/lib/theorem/notes'
+import { createNote, primeNote, useNoteStatus } from '@/lib/theorem/notes'
 import { cn } from '@/lib/utils'
+import { ClassIcon } from '@/components/objects/class-icon'
+import { openPane, useNewObject } from '@/components/objects/object-actions'
+import { navHeading, navRow, ObjectNav } from '@/components/objects/object-nav'
+import type { ObjectClass } from '@/lib/objects/classes'
+import { orderedClasses, useClassPrefs } from '@/lib/objects/prefs'
+import { useClassRegistry } from '@/lib/objects/register'
+import { useCollections } from '@/lib/objects/collections'
+import { SelectionBar } from '@/components/objects/views/bulk-bar'
+import { useSelection } from '@/components/objects/views/selection'
+import {
+  TypeChangeDialogs,
+  installTypeChange,
+} from '@/components/objects/type-change/type-change'
+import {
+  addBookmark,
+  installBookmarks,
+  useSidebarSearch,
+} from './bookmarks/bookmarks'
+import { BookmarksList, RecentList } from './bookmarks/sidebar-lists'
+import { installProperties } from './properties/install'
+import { useOpenPeriodic } from './daily/use-periodic'
+import { EmptyTrashButton } from './history/confirm-removal'
+import { ExportMarkdownButton, notePath } from './io/export-actions'
+import { useMarkdownExport } from '@/lib/theorem/notes-index/io'
+import { useNotePaths, useNotesVault } from '@/lib/theorem/notes-index/paths'
+import { ImportDialog } from './io/import-dialog'
 import { useNotesWorkspace } from './notes-workspace-state'
+import { useRecordAudio } from './media/record-audio'
+import { installTaskCommands } from './tasks/task-commands'
 
-const row =
-  'group relative flex h-7 w-full items-center gap-2 rounded-md px-2 text-start text-sm transition-colors duration-100 outline-none hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus data-active:bg-pill data-active:shadow-pill'
+installBookmarks()
+installTaskCommands()
+installTypeChange()
+installProperties()
+
+const row = navRow
+
+const iconButton =
+  'flex size-8 shrink-0 items-center justify-center rounded-lg text-ink-muted outline-hidden hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus data-popup-open:bg-hover'
 
 const Hint = ({ children }: { children: ReactNode }) => (
   <p className="px-2 py-1 text-sm text-ink-faint-sheet">{children}</p>
 )
 
 /**
- * The navigator in Notes mode: the open note's name, the tools, the person's
- * folders and notes, the ones agents wrote, and the Trash.
+ * The navigator in Notes mode: the workspace and the control that hides the
+ * navigator, + New and search, the object classes and collections, the
+ * person's folders and notes, the ones agents wrote, and the Trash.
+ * `switcher` is the shell's workspace menu, which owns how a project opens.
  */
-export function NotesPanel() {
+export function NotesPanel({ switcher }: { switcher?: ReactNode }) {
   const navigate = useNavigate()
-  const [query, setQuery] = useState('')
+  const { query, setQuery } = useSidebarSearch()
   const [shelf, setShelf] = useState<'notes' | 'trash'>('notes')
   // The section a new folder is being named in, and the one being renamed.
   const [naming, setNaming] = useState<SectionId | null>(null)
@@ -116,6 +169,23 @@ export function NotesPanel() {
   const order = useShell((state) => state.noteOrder)
   const { layout, edit } = useNotesLayout()
   const create = useNewNote()
+  const exporting = useMarkdownExport()
+  const openToday = useOpenPeriodic()
+  const queryClient = useQueryClient()
+  // Markdown files dropped on the notes make a note each.
+  const dropFiles = useMutation({
+    mutationFn: (files: File[]) => importMarkdownFiles(files, createNote),
+    onSuccess: (notes) => {
+      for (const note of notes) primeNote(queryClient, note)
+      void refreshLibrary(queryClient)
+      const last = notes.at(-1)
+      if (last)
+        void navigate({
+          to: '/notes/$documentId',
+          params: { documentId: last.documentId },
+        })
+    },
+  })
   const newNote = (into: SectionId | null = null) =>
     create.mutate(undefined, {
       onSuccess: (note) => {
@@ -132,39 +202,32 @@ export function NotesPanel() {
     setNaming(into ?? sectionOf(layout, folderItem('')))
   }
   return (
-    <div className="flex h-full flex-col">
-      <div className="flex h-12 shrink-0 items-center px-3">
-        <PanelTitle shelf={shelf} />
+    <div data-notes-nav="" className="flex h-full flex-col">
+      <div className="flex h-12 shrink-0 items-center gap-0.5 px-1.5">
+        <div className="min-w-0 flex-1">{switcher}</div>
+        <button
+          type="button"
+          aria-label="Hide the sidebar"
+          onClick={() => useShell.getState().togglePanel('notes')}
+          className={iconButton}
+        >
+          <Icon.Panels className="size-[18px]" />
+        </button>
       </div>
       <Toolbar.Root
         aria-label="Notes tools"
-        className="flex shrink-0 items-center gap-0.5 px-2 pb-2"
+        className="flex shrink-0 items-center gap-1.5 px-3 pb-3.5"
       >
-        <Toolbar.Button
-          render={
-            <TooltipIconButton
-              tooltip="New note"
-              className="size-7 p-1.5"
-              disabled={create.isPending}
-              onClick={() => newNote()}
-            />
+        <NewMenu
+          pending={create.isPending}
+          onNote={() => newNote()}
+          onFolder={() => newFolder(null)}
+          exporting={exporting.isPending}
+          onExport={() =>
+            exporting.mutate({ scope: { all: true }, filename: 'notes.zip' })
           }
-        >
-          <Icon.NewNote className="size-4" />
-        </Toolbar.Button>
-        <Toolbar.Button
-          render={
-            <TooltipIconButton
-              tooltip="New folder"
-              className="size-7 p-1.5"
-              onClick={() => newFolder(null)}
-            />
-          }
-        >
-          <FolderPlus aria-hidden="true" className="size-4" />
-        </Toolbar.Button>
-        <SortMenu order={order} />
-        <div className="min-w-0 flex-1">
+        />
+        <div data-notes-search="" className="min-w-0">
           <Toolbar.Input
             render={
               <ThreadListSearch
@@ -180,57 +243,118 @@ export function NotesPanel() {
             }
           />
         </div>
+        <SortMenu order={order} />
+        {query.trim() && shelf === 'notes' && (
+          <button
+            type="button"
+            aria-label="Bookmark this search"
+            className={iconButton}
+            onClick={() =>
+              void addBookmark({
+                kind: 'search',
+                query: query.trim(),
+                title: query.trim(),
+              })
+            }
+          >
+            <Icon.Star className="size-4" />
+          </button>
+        )}
       </Toolbar.Root>
-      {(create.error ?? removeFolder.error) && (
+      {(create.error ??
+        removeFolder.error ??
+        dropFiles.error ??
+        exporting.error) && (
         <p role="alert" className="px-4 pb-2 text-xs text-error-ink">
-          {describeError(create.error ?? removeFolder.error, 'document')}
+          {describeError(
+            create.error ??
+              removeFolder.error ??
+              dropFiles.error ??
+              exporting.error,
+            'document',
+          )}
         </p>
       )}
       {shelf === 'notes' ? (
-        <ContextMenu.Root>
-          <ContextMenu.Trigger
-            render={<nav aria-label="Notes" className={navClass} />}
-            // The section and folder the click was in name themselves as the event goes by.
-            onContextMenuCapture={(event) => {
-              const at = (key: 'sectionId' | 'folderId' | 'noteId', selector: string) =>
-                (event.target instanceof Element &&
-                  event.target.closest<HTMLElement>(selector)?.dataset[key]) ||
-                null
-              setTarget(at('sectionId', '[data-section-id]'))
-              setFolderTarget(at('folderId', '[data-folder-id]'))
-              setNoteTarget(at('noteId', '[data-note-id]'))
-            }}
-          >
-            <NoteSections
-              query={query}
-              order={order}
-              naming={naming}
-              onNamed={() => setNaming(null)}
-              renaming={renaming}
+        <div
+          className={navClass}
+          onDragOver={(event) => {
+            if (dragsFiles(event.dataTransfer)) event.preventDefault()
+          }}
+          onDrop={(event) => {
+            const files = markdownFilesOf(event.dataTransfer)
+            if (!files.length) return
+            event.preventDefault()
+            dropFiles.mutate(files)
+          }}
+        >
+          <nav aria-label="Daily">
+            <button
+              type="button"
+              className={row}
+              onClick={() => void openToday('day', new Date())}
+            >
+              <Icon.Calendar className="size-4 shrink-0 text-ink-faint" />
+              <span className="min-w-0 flex-1 truncate">Today</span>
+            </button>
+          </nav>
+          <RecentList />
+          <BookmarksList />
+          <nav aria-label="Objects">
+            <ObjectNav />
+          </nav>
+          <ContextMenu.Root>
+            <ContextMenu.Trigger
+              render={<nav aria-label="Notes" />}
+              // The section and folder the click was in name themselves as the event goes by.
+              onContextMenuCapture={(event) => {
+                const at = (
+                  key: 'sectionId' | 'folderId' | 'noteId',
+                  selector: string,
+                ) =>
+                  (event.target instanceof Element &&
+                    event.target.closest<HTMLElement>(selector)?.dataset[
+                      key
+                    ]) ||
+                  null
+                setTarget(at('sectionId', '[data-section-id]'))
+                setFolderTarget(at('folderId', '[data-folder-id]'))
+                setNoteTarget(at('noteId', '[data-note-id]'))
+              }}
+            >
+              <NoteSections
+                query={query}
+                order={order}
+                naming={naming}
+                onNamed={() => setNaming(null)}
+                renaming={renaming}
+                onRename={setRenaming}
+                namingIn={namingIn}
+                onNamedIn={() => setNamingIn(null)}
+                renamingFolder={renamingFolder}
+                onRenamedFolder={() => setRenamingFolder(null)}
+              />
+            </ContextMenu.Trigger>
+            <SectionsMenu
+              target={target}
+              folder={folderTarget}
+              note={noteTarget}
+              onNewNote={newNote}
+              onNewFolder={newFolder}
+              onNewFolderIn={setNamingIn}
               onRename={setRenaming}
-              namingIn={namingIn}
-              onNamedIn={() => setNamingIn(null)}
-              renamingFolder={renamingFolder}
-              onRenamedFolder={() => setRenamingFolder(null)}
+              onRenameFolder={setRenamingFolder}
+              onDeleteFolder={(id) => removeFolder.mutate(id)}
             />
-          </ContextMenu.Trigger>
-          <SectionsMenu
-            target={target}
-            folder={folderTarget}
-            note={noteTarget}
-            onNewNote={newNote}
-            onNewFolder={newFolder}
-            onNewFolderIn={setNamingIn}
-            onRename={setRenaming}
-            onRenameFolder={setRenamingFolder}
-            onDeleteFolder={(id) => removeFolder.mutate(id)}
-          />
-        </ContextMenu.Root>
+          </ContextMenu.Root>
+        </div>
       ) : (
         <nav aria-label="Trash" className={navClass}>
           <NoteList query={query} shelf="trash" order={order} />
         </nav>
       )}
+      <SidebarSelection order={order} />
+      <TypeChangeDialogs />
       <div className="shrink-0 border-t border-separator px-2 py-2">
         <button
           type="button"
@@ -253,35 +377,189 @@ export function NotesPanel() {
   )
 }
 
-const navClass = 'min-h-0 flex-1 overflow-y-auto px-2 pb-3'
+const navClass = 'min-h-0 flex-1 overflow-y-auto px-3 pb-3'
 
-const titleClass =
-  'min-w-0 flex-1 truncate font-heading text-[15px] font-medium'
-
-/** The open note's name, or the shelf's when no note is open. */
-function PanelTitle({ shelf }: { shelf: 'notes' | 'trash' }) {
-  const { documentId } = useParams({ strict: false })
-  const fallback = shelf === 'trash' ? 'Trash' : 'Notes'
-  return documentId ? (
-    <OpenNoteTitle documentId={documentId} fallback={fallback} />
-  ) : (
-    <p className={titleClass}>{fallback}</p>
+/** The notes marked in the list (Shift-click, or any click while some are marked), and what can be done to them. */
+function SidebarSelection({ order }: { order: NoteOrder }) {
+  const { registry } = useClassRegistry()
+  const library = useNoteLibrary('', 'notes', order)
+  const collections = useCollections(registry)
+  const marked = useSelection((s) => s.refs.size > 0)
+  const refs = useSelection((s) => s.refs)
+  const paths = useNotePaths(useNotesVault())
+  const entries = useMemo(
+    () =>
+      registry.native.page
+        ? (library.data ?? []).map((note) => ({
+            ref: note.opens,
+            cls: registry.native.page!,
+            title: note.title,
+            documentId: note.opens,
+            origin: note.source,
+          }))
+        : [],
+    [library.data, registry],
+  )
+  // The marked notes, each under its Files path so the export keeps its folders.
+  const exported = (library.data ?? [])
+    .filter((note) => refs.has(note.opens))
+    .map(
+      (note) => paths.byDocument.get(note.opens)?.path ?? notePath(note.title),
+    )
+  if (!marked) return null
+  return (
+    <div className="shrink-0 px-2 pb-2">
+      <SelectionBar
+        entries={entries}
+        classes={registry.workspace}
+        collections={collections.collections}
+        collectionClass={registry.collection}
+      >
+        {exported.length > 0 && (
+          <ExportMarkdownButton
+            label="Export"
+            filename="notes.zip"
+            scope={{ paths: exported }}
+          />
+        )}
+      </SelectionBar>
+    </div>
   )
 }
 
-/** Follows the note as it is written: its title is its first line. */
-function OpenNoteTitle({
-  documentId,
-  fallback,
+/** The notes as they are listed, top to bottom: where a Shift-click range runs. */
+const listedNotes = () =>
+  [
+    ...document.querySelectorAll<HTMLElement>(
+      '[data-notes-nav] [data-note-id]',
+    ),
+  ].flatMap((el) => (el.dataset.noteId ? [el.dataset.noteId] : []))
+
+/** + New as Paper draws it: a slip of paper on the ground, beside search. */
+const newButton =
+  'flex h-[34px] min-w-0 flex-1 items-center gap-2 rounded-[7px] bg-(--notes-paper) px-2.5 font-(family-name:--font-notes-body) text-[13px] leading-4 font-semibold text-(--notes-strong) shadow-[0_1px_3px_#0000000a] outline-hidden hover:bg-(--notes-row) focus-visible:outline-2 focus-visible:outline-focus disabled:text-(--notes-quiet) data-popup-open:bg-(--notes-row)'
+
+/**
+ * + New: a note, a folder, a record of any class the register declares, or a
+ * new class. The popup stays mounted so a record made from it still opens
+ * once Theorem has it.
+ */
+function NewMenu({
+  pending,
+  onNote,
+  onFolder,
+  exporting,
+  onExport,
 }: {
-  documentId: string
-  fallback: string
+  pending: boolean
+  onNote: () => void
+  onFolder: () => void
+  exporting: boolean
+  /** Every note, as Markdown files in their folders. */
+  onExport: () => void
 }) {
-  const title = useNote(documentId).data?.title ?? fallback
+  const { registry } = useClassRegistry()
+  const prefs = useClassPrefs()
+  // A Page is a note, which leads the menu.
+  const classes = orderedClasses(registry, prefs.order).filter(
+    (cls) => !prefs.hidden.includes(cls.id) && cls.native !== 'page',
+  )
+  const [importing, setImporting] = useState(false)
   return (
-    <p className={titleClass} title={title} data-slot="notes-panel-title">
-      {title}
-    </p>
+    <>
+      <Menu.Root>
+        <Toolbar.Button
+          render={
+            <Menu.Trigger
+              render={
+                <button
+                  type="button"
+                  data-new-button=""
+                  disabled={pending}
+                  className={newButton}
+                />
+              }
+            />
+          }
+        >
+          <Icon.Add className="size-[15px]" />
+          New
+        </Toolbar.Button>
+        <Menu.Portal keepMounted>
+          <Menu.Positioner
+            side="bottom"
+            align="start"
+            sideOffset={4}
+            className="z-50"
+          >
+            <ChromeMenuPopup className="min-w-52">
+              <Menu.Item className={menuItem} onClick={onNote}>
+                <Icon.NewNote className="size-4" />
+                Note
+              </Menu.Item>
+              <Menu.Item className={menuItem} onClick={onFolder}>
+                <FolderPlus aria-hidden="true" className="size-4" />
+                Folder
+              </Menu.Item>
+              {classes.length > 0 && (
+                <>
+                  <Menu.Separator className="my-1 h-px bg-separator" />
+                  <Menu.Group>
+                    <Menu.GroupLabel className="px-2 py-1 text-xs text-ink-faint">
+                      Objects
+                    </Menu.GroupLabel>
+                    {classes.map((cls) => (
+                      <NewObjectItem key={cls.id} cls={cls} />
+                    ))}
+                  </Menu.Group>
+                </>
+              )}
+              <Menu.Separator className="my-1 h-px bg-separator" />
+              <Menu.Item
+                className={menuItem}
+                onClick={() => openPane({ kind: 'class', key: 'new' })}
+              >
+                <Icon.Add className="size-4" />
+                Object class
+              </Menu.Item>
+              <Menu.Item
+                className={menuItem}
+                onClick={() => setImporting(true)}
+              >
+                <Upload aria-hidden="true" className="size-4" />
+                Import
+              </Menu.Item>
+              <Menu.Item
+                className={menuItem}
+                onClick={() => useRecordAudio.getState().set(true)}
+              >
+                <Mic aria-hidden="true" className="size-4" />
+                Record audio
+              </Menu.Item>
+              <Menu.Item
+                className={menuItem}
+                disabled={exporting}
+                onClick={onExport}
+              >
+                <Download aria-hidden="true" className="size-4" />
+                Export as Markdown
+              </Menu.Item>
+            </ChromeMenuPopup>
+          </Menu.Positioner>
+        </Menu.Portal>
+      </Menu.Root>
+      <ImportDialog open={importing} onOpenChange={setImporting} />
+    </>
+  )
+}
+
+function NewObjectItem({ cls }: { cls: ObjectClass }) {
+  const { make } = useNewObject(cls)
+  return (
+    <Menu.Item className={menuItem} onClick={() => make()}>
+      <ClassIcon cls={cls} flat />
+      <span className="min-w-0 flex-1 truncate">{cls.label}</span>
+    </Menu.Item>
   )
 }
 
@@ -294,7 +572,7 @@ function SortMenu({ order }: { order: NoteOrder }) {
         render={
           <Menu.Trigger
             render={
-              <TooltipIconButton tooltip="Sort" className="size-7 p-1.5" />
+              <button type="button" aria-label="Sort" className={iconButton} />
             }
           />
         }
@@ -387,6 +665,7 @@ function NoteSections({
   const agentNotes = useNoteLibrary(query, 'agent', order)
   const folders = useNoteFolders()
   const move = useMoveNote()
+  const member = useMembership()
   const update = useUpdateFolder()
   const { layout, edit, trouble } = useNotesLayout()
   const sensors = useSensors(
@@ -402,13 +681,13 @@ function NoteSections({
       },
     }),
   )
-  const folderOf = folders.data?.folderOf
+  const foldersOf = folders.data?.foldersOf
   const notes = library.data
   // A folder lists the notes of the pages already read; read on until it has them all.
   const unread =
-    !!folderOf &&
+    !!foldersOf &&
     !!notes &&
-    [...folderOf.keys()].some((id) => !notes.some((note) => note.opens === id))
+    [...foldersOf.keys()].some((id) => !notes.some((note) => note.opens === id))
   const { hasNextPage, isFetchingNextPage, isError, fetchNextPage } = library
   useEffect(() => {
     if (unread && hasNextPage && !isFetchingNextPage && !isError)
@@ -433,9 +712,9 @@ function NoteSections({
   // Without its folders the list still shows every note, loose.
   const filed = folders.data ?? {
     folders: [],
-    folderOf: new Map<string, string>(),
+    foldersOf: new Map<string, readonly string[]>(),
   }
-  const { loose, inFolder } = placeNotes(library.data, filed.folderOf)
+  const { loose, inFolder } = placeNotes(library.data, filed.foldersOf)
   const searching = Boolean(query.trim())
   // A search shows the folders it found a note in, and the folders around them.
   const filled = (id: string): boolean =>
@@ -475,8 +754,15 @@ function NoteSections({
     switch (step.kind) {
       case 'move-section':
         return edit((l) => moveSection(l, step.section, step.to))
-      case 'file':
-        return move.mutate({ documentId: step.documentId, to: step.to })
+      case 'unfile':
+        // The correction moves the filing's shelf; the note's own folders stay.
+        return move.mutate({ documentId: step.documentId, to: null })
+      case 'member':
+        return member.mutate({
+          documentId: step.documentId,
+          collectionId: step.into,
+          member: true,
+        })
       case 'nest':
         return update.mutate({
           collectionId: step.folderId,
@@ -487,7 +773,11 @@ function NoteSections({
     }
   }
   const onDragEnd = ({ active, over }: DragEndEvent) =>
-    dropSteps(active.id, over?.id ?? null, filed).forEach(run)
+    dropSteps(
+      { id: active.id, documentId: draggedNote(active.data.current) },
+      over?.id ?? null,
+      filed,
+    ).forEach(run)
   const name = dragNames(layout, filed.folders, library.data)
   const announcements: Announcements = {
     onDragStart: ({ active }) => `Picked up ${name(active.id)}.`,
@@ -529,9 +819,12 @@ function NoteSections({
           </Button>
         </p>
       )}
-      {(move.error ?? update.error) && (
+      {(move.error ?? member.error ?? update.error) && (
         <p role="alert" className="px-2 pb-1 text-xs text-error-ink">
-          {describeError(move.error ?? update.error, 'document')}
+          {describeError(
+            move.error ?? member.error ?? update.error,
+            'document',
+          )}
         </p>
       )}
       {searching && !shown.length && !loose.length && !agentsFound && (
@@ -718,7 +1011,11 @@ function NoteFolderItem({
         {notes.length > 0 && (
           <ul className="flex flex-col">
             {notes.map((entry) => (
-              <DraggableNoteRow key={entry.documentId} entry={entry} />
+              <DraggableNoteRow
+                key={entry.documentId}
+                entry={entry}
+                inFolder={folder.collectionId}
+              />
             ))}
           </ul>
         )}
@@ -744,7 +1041,7 @@ const dragStyle = ({
     position: isDragging ? 'relative' : undefined,
   }) satisfies CSSProperties
 
-const headingText = 'text-[14.5px] font-semibold'
+const headingText = navHeading
 
 /**
  * A section: its heading, set a size up and semibold, over its rows. Clicking
@@ -790,19 +1087,19 @@ function NoteSectionBlock({
         position: isDragging ? 'relative' : undefined,
       }}
       className={cn(
-        'rounded-md pt-3 first:pt-0',
+        'rounded-md pt-3.5 first:pt-0',
         dropping && 'bg-hover',
         isDragging && 'bg-sheet shadow-pill',
       )}
     >
-      <h3 data-slot="notes-section" className="flex h-7 items-center px-2">
+      <h3 data-slot="notes-section" className="flex h-6 items-center px-2">
         {renaming ? (
           <input
             // The person asked to rename the section a moment ago.
             autoFocus
             aria-label="Section name"
             defaultValue={section.name}
-            className={`min-w-0 flex-1 rounded-sm bg-transparent ${headingText} outline-none focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus`}
+            className={`min-w-0 flex-1 rounded-sm bg-transparent ${headingText} outline-hidden focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus`}
             onFocus={(event) => event.target.select()}
             onBlur={(event) => {
               const name = event.currentTarget.value
@@ -826,7 +1123,7 @@ function NoteSectionBlock({
             {...listeners}
             aria-expanded={open}
             title={open ? 'Fold this section away' : 'Open this section'}
-            className={`group/section flex min-w-0 flex-1 items-center gap-1 rounded-sm text-start ${headingText} outline-none focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus`}
+            className={`group/section flex min-w-0 flex-1 items-center gap-1 rounded-sm text-start ${headingText} outline-hidden focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus`}
             onClick={() => edit(refold(section.id))}
             onDoubleClick={() => onRename(section.id)}
           >
@@ -843,7 +1140,7 @@ function NoteSectionBlock({
           </button>
         )}
       </h3>
-      {open && <div className="flex flex-col">{children}</div>}
+      {open && <div className="flex flex-col gap-0.5">{children}</div>}
     </section>
   )
 }
@@ -879,6 +1176,10 @@ function SectionsMenu({
   const { layout, edit } = useNotesLayout()
   const navigate = useNavigate()
   const count = layout.sections.length
+  const folders = useNoteFolders()
+  const filed = useFiledFolder(note ?? undefined)
+  const member = useMembership()
+  const held = note ? (folders.data?.foldersOf.get(note) ?? []) : []
   const { attach: attachGlass, className: glassClass } = useChromeMenuGlass()
   return (
     <ContextMenu.Portal>
@@ -904,6 +1205,68 @@ function SectionsMenu({
                 <Icon.Panels className="size-4" />
                 Open to the side
               </ContextMenu.Item>
+              {/* One check per folder: the check is the membership, so ticking
+                  it adds the note there and clearing it takes it out of that
+                  folder alone. The shelf the filing names is moved by `Move to`,
+                  never dropped here. */}
+              {note &&
+                folders.data !== undefined &&
+                folders.data.folders.length > 0 && (
+                  <ContextMenu.SubmenuRoot>
+                    <ContextMenu.SubmenuTrigger
+                      className={menuItem}
+                      disabled={member.isPending}
+                    >
+                      <Folder aria-hidden="true" className="size-4" />
+                      In folders
+                      <ChevronRight
+                        aria-hidden="true"
+                        className="ms-auto size-4 text-ink-faint"
+                      />
+                    </ContextMenu.SubmenuTrigger>
+                    <ContextMenu.Portal>
+                      <ContextMenu.Positioner className="z-50">
+                        <ChromeMenuPopup className="min-w-44">
+                          {folders.data.folders.map((into) => {
+                            const is = held.includes(into.collectionId)
+                            const isFiled = filed.data === into.collectionId
+                            return (
+                              <ContextMenu.CheckboxItem
+                                key={into.collectionId}
+                                className={menuItem}
+                                checked={is}
+                                disabled={member.isPending || isFiled}
+                                label={`In the folder ${into.name}`}
+                                title={
+                                  isFiled
+                                    ? 'Filed here: Move to moves it elsewhere'
+                                    : undefined
+                                }
+                                onCheckedChange={(checked) =>
+                                  member.mutate({
+                                    documentId: note,
+                                    collectionId: into.collectionId,
+                                    member: checked,
+                                  })
+                                }
+                              >
+                                <ContextMenu.CheckboxItemIndicator className="flex size-4 items-center justify-center">
+                                  <Icon.Check className="size-3.5" />
+                                </ContextMenu.CheckboxItemIndicator>
+                                <span className="min-w-0 flex-1 truncate">
+                                  {into.name}
+                                  {isFiled && (
+                                    <span className="sr-only"> (filed here)</span>
+                                  )}
+                                </span>
+                              </ContextMenu.CheckboxItem>
+                            )
+                          })}
+                        </ChromeMenuPopup>
+                      </ContextMenu.Positioner>
+                    </ContextMenu.Portal>
+                  </ContextMenu.SubmenuRoot>
+                )}
               <ContextMenu.Separator className="my-1 h-px bg-separator" />
             </>
           )}
@@ -1128,6 +1491,12 @@ function NoteList({
           <NoteRow key={entry.documentId} entry={entry} />
         ))}
       </ul>
+      {/* The confirmation names the count, so it shows only when the whole Trash is listed. */}
+      {shelf === 'trash' && !query.trim() && !library.hasNextPage && (
+        <div className="mt-2 px-1">
+          <EmptyTrashButton count={library.data.length} />
+        </div>
+      )}
       {library.hasNextPage && (
         <Button
           variant="ghost"
@@ -1144,11 +1513,24 @@ function NoteList({
 }
 
 /** A note the person can drag onto a folder or a section, by the document it opens. */
-function DraggableNoteRow({ entry }: { entry: NoteEntry }) {
-  const drag = useDraggable({ id: noteItem(entry.opens) })
+function DraggableNoteRow({
+  entry,
+  inFolder,
+}: {
+  entry: NoteEntry
+  /** The folder the row is shown in; a loose row is in none. */
+  inFolder?: string
+}) {
+  // A note is a row in every folder it holds, so the row, not the note, is what
+  // a drag picks up: its id says which row, its data says which note.
+  const drag = useDraggable({
+    id: noteRowId(entry.opens, inFolder),
+    data: { documentId: entry.opens },
+  })
   return (
     <NoteRow
       entry={entry}
+      inFolder={inFolder}
       drag={{
         ref: drag.setNodeRef,
         props: { ...drag.attributes, ...drag.listeners },
@@ -1163,9 +1545,12 @@ function DraggableNoteRow({ entry }: { entry: NoteEntry }) {
 
 function NoteRow({
   entry,
+  inFolder,
   drag,
 }: {
   entry: NoteEntry
+  /** The folder the row is shown in: the same note is a row in each it holds. */
+  inFolder?: string
   drag?: {
     ref: (node: HTMLElement | null) => void
     props: object
@@ -1175,15 +1560,26 @@ function NoteRow({
   const navigate = useNavigate()
   const { documentId } = useParams({ strict: false })
   const active = documentId === entry.opens
+  const marked = useSelection((s) => s.refs.has(entry.opens))
   return (
-    <li ref={drag?.ref} style={drag?.style} data-note-id={entry.opens}>
+    <li
+      ref={drag?.ref}
+      style={drag?.style}
+      data-note-id={entry.opens}
+      data-in-folder={inFolder}
+    >
       <button
         type="button"
         {...drag?.props}
         className={cn(row, 'gap-1 ps-1')}
-        data-active={active || undefined}
+        data-active={active || marked || undefined}
         aria-current={active ? 'page' : undefined}
+        data-marked={marked || undefined}
         onClick={(event) => {
+          // Shift marks a range, and while any are marked a click marks or unmarks one.
+          const selection = useSelection.getState()
+          if (event.shiftKey) return selection.range(entry.opens, listedNotes())
+          if (selection.refs.size > 0) return selection.toggle(entry.opens)
           // Ctrl or Cmd opens it in a new pane beside the focused one.
           if (
             (event.metaKey || event.ctrlKey) &&

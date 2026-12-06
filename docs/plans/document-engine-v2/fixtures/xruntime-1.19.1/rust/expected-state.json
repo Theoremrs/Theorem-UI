@@ -1,0 +1,1553 @@
+{
+  "schema": "theorem-document-engine/xruntime-corpus-state/v1",
+  "base": {
+    "schema": "theorem-document-engine/xruntime-state/v1",
+    "tree": [
+      {
+        "id": "0@1",
+        "parent": null,
+        "trash": false
+      },
+      {
+        "id": "145@1",
+        "parent": "0@1",
+        "trash": false
+      },
+      {
+        "id": "23@1",
+        "parent": null,
+        "trash": false
+      },
+      {
+        "id": "66@1",
+        "parent": null,
+        "trash": false
+      },
+      {
+        "id": "111@1",
+        "parent": null,
+        "trash": false
+      },
+      {
+        "id": "173@1",
+        "parent": null,
+        "trash": false
+      }
+    ],
+    "blocks": [
+      {
+        "id": "0@1",
+        "attrs": {
+          "fixture": "b01",
+          "kind": "heading",
+          "level": 2
+        },
+        "text": "Cross-runtime 日本語 🙂",
+        "marks": []
+      },
+      {
+        "id": "145@1",
+        "attrs": {
+          "fixture": "b06",
+          "kind": "paragraph"
+        },
+        "text": "Nested under the heading.",
+        "marks": []
+      },
+      {
+        "id": "23@1",
+        "attrs": {
+          "fixture": "b02",
+          "kind": "paragraph"
+        },
+        "text": "Shared text with café and 👍🏽 inside.",
+        "marks": [
+          {
+            "start": 0,
+            "end": 6,
+            "tool": "bold",
+            "value": null
+          },
+          {
+            "start": 7,
+            "end": 11,
+            "tool": "link",
+            "value": "https://theoremharness.com/runtime"
+          }
+        ]
+      },
+      {
+        "id": "66@1",
+        "attrs": {
+          "fixture": "b03",
+          "kind": "paragraph"
+        },
+        "text": "Edited on both sides, never overwritten.",
+        "marks": [
+          {
+            "start": 7,
+            "end": 11,
+            "tool": "italic",
+            "value": null
+          }
+        ]
+      },
+      {
+        "id": "111@1",
+        "attrs": {
+          "fixture": "b04",
+          "kind": "code",
+          "language": "rust"
+        },
+        "text": "fn main() { println!(\"日本語\"); }",
+        "marks": []
+      },
+      {
+        "id": "173@1",
+        "attrs": {
+          "fixture": "b07",
+          "kind": "paragraph"
+        },
+        "text": "Parked later, restored whole.",
+        "marks": [
+          {
+            "start": 0,
+            "end": 6,
+            "tool": "strike",
+            "value": null
+          }
+        ]
+      }
+    ],
+    "frontiers": {
+      "1": 206
+    }
+  },
+  "steps": [
+    {
+      "file": "updates/01-text.bin",
+      "state": {
+        "schema": "theorem-document-engine/xruntime-state/v1",
+        "tree": [
+          {
+            "id": "0@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "145@1",
+            "parent": "0@1",
+            "trash": false
+          },
+          {
+            "id": "23@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "66@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "111@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "173@1",
+            "parent": null,
+            "trash": false
+          }
+        ],
+        "blocks": [
+          {
+            "id": "0@1",
+            "attrs": {
+              "fixture": "b01",
+              "kind": "heading",
+              "level": 2
+            },
+            "text": "Cross-runtime 日本語 🙂",
+            "marks": []
+          },
+          {
+            "id": "145@1",
+            "attrs": {
+              "fixture": "b06",
+              "kind": "paragraph"
+            },
+            "text": "Nested under the heading.",
+            "marks": []
+          },
+          {
+            "id": "23@1",
+            "attrs": {
+              "fixture": "b02",
+              "kind": "paragraph"
+            },
+            "text": "Shared 大切 text with café and 👍🏽 inside.",
+            "marks": [
+              {
+                "start": 0,
+                "end": 6,
+                "tool": "bold",
+                "value": null
+              },
+              {
+                "start": 10,
+                "end": 14,
+                "tool": "link",
+                "value": "https://theoremharness.com/runtime"
+              }
+            ]
+          },
+          {
+            "id": "66@1",
+            "attrs": {
+              "fixture": "b03",
+              "kind": "paragraph"
+            },
+            "text": "Edited on both sides, never overwritten.",
+            "marks": [
+              {
+                "start": 7,
+                "end": 11,
+                "tool": "italic",
+                "value": null
+              }
+            ]
+          },
+          {
+            "id": "111@1",
+            "attrs": {
+              "fixture": "b04",
+              "kind": "code",
+              "language": "rust"
+            },
+            "text": "fn main() { println!(\"日本語\"); }",
+            "marks": []
+          },
+          {
+            "id": "173@1",
+            "attrs": {
+              "fixture": "b07",
+              "kind": "paragraph"
+            },
+            "text": "Parked later, restored whole.",
+            "marks": [
+              {
+                "start": 0,
+                "end": 6,
+                "tool": "strike",
+                "value": null
+              }
+            ]
+          }
+        ],
+        "frontiers": {
+          "2": 14
+        }
+      }
+    },
+    {
+      "file": "updates/02-flag-marks.bin",
+      "state": {
+        "schema": "theorem-document-engine/xruntime-state/v1",
+        "tree": [
+          {
+            "id": "0@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "145@1",
+            "parent": "0@1",
+            "trash": false
+          },
+          {
+            "id": "23@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "66@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "111@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "173@1",
+            "parent": null,
+            "trash": false
+          }
+        ],
+        "blocks": [
+          {
+            "id": "0@1",
+            "attrs": {
+              "fixture": "b01",
+              "kind": "heading",
+              "level": 2
+            },
+            "text": "Cross-runtime 日本語 🙂",
+            "marks": []
+          },
+          {
+            "id": "145@1",
+            "attrs": {
+              "fixture": "b06",
+              "kind": "paragraph"
+            },
+            "text": "Nested under the heading.",
+            "marks": [
+              {
+                "start": 0,
+                "end": 6,
+                "tool": "code",
+                "value": null
+              }
+            ]
+          },
+          {
+            "id": "23@1",
+            "attrs": {
+              "fixture": "b02",
+              "kind": "paragraph"
+            },
+            "text": "Shared 大切 text with café and 👍🏽 inside.",
+            "marks": [
+              {
+                "start": 0,
+                "end": 6,
+                "tool": "italic",
+                "value": null
+              },
+              {
+                "start": 3,
+                "end": 11,
+                "tool": "underline",
+                "value": null
+              },
+              {
+                "start": 4,
+                "end": 6,
+                "tool": "bold",
+                "value": null
+              },
+              {
+                "start": 10,
+                "end": 14,
+                "tool": "link",
+                "value": "https://theoremharness.com/runtime"
+              }
+            ]
+          },
+          {
+            "id": "66@1",
+            "attrs": {
+              "fixture": "b03",
+              "kind": "paragraph"
+            },
+            "text": "Edited on both sides, never overwritten.",
+            "marks": [
+              {
+                "start": 7,
+                "end": 11,
+                "tool": "italic",
+                "value": null
+              }
+            ]
+          },
+          {
+            "id": "111@1",
+            "attrs": {
+              "fixture": "b04",
+              "kind": "code",
+              "language": "rust"
+            },
+            "text": "fn main() { println!(\"日本語\"); }",
+            "marks": []
+          },
+          {
+            "id": "173@1",
+            "attrs": {
+              "fixture": "b07",
+              "kind": "paragraph"
+            },
+            "text": "Parked later, restored whole.",
+            "marks": [
+              {
+                "start": 0,
+                "end": 6,
+                "tool": "strike",
+                "value": null
+              }
+            ]
+          }
+        ],
+        "frontiers": {
+          "2": 22
+        }
+      }
+    },
+    {
+      "file": "updates/03-valued-marks.bin",
+      "state": {
+        "schema": "theorem-document-engine/xruntime-state/v1",
+        "tree": [
+          {
+            "id": "0@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "145@1",
+            "parent": "0@1",
+            "trash": false
+          },
+          {
+            "id": "23@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "66@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "111@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "173@1",
+            "parent": null,
+            "trash": false
+          }
+        ],
+        "blocks": [
+          {
+            "id": "0@1",
+            "attrs": {
+              "fixture": "b01",
+              "kind": "heading",
+              "level": 2
+            },
+            "text": "Cross-runtime 日本語 🙂",
+            "marks": []
+          },
+          {
+            "id": "145@1",
+            "attrs": {
+              "fixture": "b06",
+              "kind": "paragraph"
+            },
+            "text": "Nested under the heading.",
+            "marks": [
+              {
+                "start": 0,
+                "end": 6,
+                "tool": "code",
+                "value": null
+              }
+            ]
+          },
+          {
+            "id": "23@1",
+            "attrs": {
+              "fixture": "b02",
+              "kind": "paragraph"
+            },
+            "text": "Shared 大切 text with café and 👍🏽 inside.",
+            "marks": [
+              {
+                "start": 0,
+                "end": 6,
+                "tool": "italic",
+                "value": null
+              },
+              {
+                "start": 2,
+                "end": 6,
+                "tool": "link",
+                "value": "https://theoremharness.com/second"
+              },
+              {
+                "start": 3,
+                "end": 11,
+                "tool": "underline",
+                "value": null
+              },
+              {
+                "start": 4,
+                "end": 6,
+                "tool": "bold",
+                "value": null
+              },
+              {
+                "start": 10,
+                "end": 14,
+                "tool": "link",
+                "value": "https://theoremharness.com/runtime"
+              }
+            ]
+          },
+          {
+            "id": "66@1",
+            "attrs": {
+              "fixture": "b03",
+              "kind": "paragraph"
+            },
+            "text": "Edited on both sides, never overwritten.",
+            "marks": [
+              {
+                "start": 0,
+                "end": 6,
+                "tool": "mention",
+                "value": "entity:b02"
+              },
+              {
+                "start": 7,
+                "end": 10,
+                "tool": "citation",
+                "value": "receipt:7"
+              },
+              {
+                "start": 7,
+                "end": 11,
+                "tool": "italic",
+                "value": null
+              }
+            ]
+          },
+          {
+            "id": "111@1",
+            "attrs": {
+              "fixture": "b04",
+              "kind": "code",
+              "language": "rust"
+            },
+            "text": "fn main() { println!(\"日本語\"); }",
+            "marks": []
+          },
+          {
+            "id": "173@1",
+            "attrs": {
+              "fixture": "b07",
+              "kind": "paragraph"
+            },
+            "text": "Parked later, restored whole.",
+            "marks": [
+              {
+                "start": 0,
+                "end": 6,
+                "tool": "strike",
+                "value": null
+              }
+            ]
+          }
+        ],
+        "frontiers": {
+          "2": 28
+        }
+      }
+    },
+    {
+      "file": "updates/04-tree-move.bin",
+      "state": {
+        "schema": "theorem-document-engine/xruntime-state/v1",
+        "tree": [
+          {
+            "id": "0@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "145@1",
+            "parent": "0@1",
+            "trash": false
+          },
+          {
+            "id": "111@1",
+            "parent": "0@1",
+            "trash": false
+          },
+          {
+            "id": "66@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "23@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "173@1",
+            "parent": null,
+            "trash": false
+          }
+        ],
+        "blocks": [
+          {
+            "id": "0@1",
+            "attrs": {
+              "fixture": "b01",
+              "kind": "heading",
+              "level": 2
+            },
+            "text": "Cross-runtime 日本語 🙂",
+            "marks": []
+          },
+          {
+            "id": "145@1",
+            "attrs": {
+              "fixture": "b06",
+              "kind": "paragraph"
+            },
+            "text": "Nested under the heading.",
+            "marks": [
+              {
+                "start": 0,
+                "end": 6,
+                "tool": "code",
+                "value": null
+              }
+            ]
+          },
+          {
+            "id": "111@1",
+            "attrs": {
+              "fixture": "b04",
+              "kind": "code",
+              "language": "rust"
+            },
+            "text": "fn main() { println!(\"日本語\"); }",
+            "marks": []
+          },
+          {
+            "id": "66@1",
+            "attrs": {
+              "fixture": "b03",
+              "kind": "paragraph"
+            },
+            "text": "Edited on both sides, never overwritten.",
+            "marks": [
+              {
+                "start": 0,
+                "end": 6,
+                "tool": "mention",
+                "value": "entity:b02"
+              },
+              {
+                "start": 7,
+                "end": 10,
+                "tool": "citation",
+                "value": "receipt:7"
+              },
+              {
+                "start": 7,
+                "end": 11,
+                "tool": "italic",
+                "value": null
+              }
+            ]
+          },
+          {
+            "id": "23@1",
+            "attrs": {
+              "fixture": "b02",
+              "kind": "paragraph"
+            },
+            "text": "Shared 大切 text with café and 👍🏽 inside.",
+            "marks": [
+              {
+                "start": 0,
+                "end": 6,
+                "tool": "italic",
+                "value": null
+              },
+              {
+                "start": 2,
+                "end": 6,
+                "tool": "link",
+                "value": "https://theoremharness.com/second"
+              },
+              {
+                "start": 3,
+                "end": 11,
+                "tool": "underline",
+                "value": null
+              },
+              {
+                "start": 4,
+                "end": 6,
+                "tool": "bold",
+                "value": null
+              },
+              {
+                "start": 10,
+                "end": 14,
+                "tool": "link",
+                "value": "https://theoremharness.com/runtime"
+              }
+            ]
+          },
+          {
+            "id": "173@1",
+            "attrs": {
+              "fixture": "b07",
+              "kind": "paragraph"
+            },
+            "text": "Parked later, restored whole.",
+            "marks": [
+              {
+                "start": 0,
+                "end": 6,
+                "tool": "strike",
+                "value": null
+              }
+            ]
+          }
+        ],
+        "frontiers": {
+          "2": 30
+        }
+      }
+    },
+    {
+      "file": "updates/05-kind-conversion.bin",
+      "state": {
+        "schema": "theorem-document-engine/xruntime-state/v1",
+        "tree": [
+          {
+            "id": "0@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "145@1",
+            "parent": "0@1",
+            "trash": false
+          },
+          {
+            "id": "111@1",
+            "parent": "0@1",
+            "trash": false
+          },
+          {
+            "id": "66@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "23@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "173@1",
+            "parent": null,
+            "trash": false
+          }
+        ],
+        "blocks": [
+          {
+            "id": "0@1",
+            "attrs": {
+              "fixture": "b01",
+              "kind": "heading",
+              "level": 2
+            },
+            "text": "Cross-runtime 日本語 🙂",
+            "marks": []
+          },
+          {
+            "id": "145@1",
+            "attrs": {
+              "kind": "checklist"
+            },
+            "text": "Nested under the heading.",
+            "marks": [
+              {
+                "start": 0,
+                "end": 6,
+                "tool": "code",
+                "value": null
+              }
+            ]
+          },
+          {
+            "id": "111@1",
+            "attrs": {
+              "fixture": "b04",
+              "kind": "code",
+              "language": "rust"
+            },
+            "text": "fn main() { println!(\"日本語\"); }",
+            "marks": []
+          },
+          {
+            "id": "66@1",
+            "attrs": {
+              "kind": "quote"
+            },
+            "text": "Edited on both sides, never overwritten.",
+            "marks": [
+              {
+                "start": 0,
+                "end": 6,
+                "tool": "mention",
+                "value": "entity:b02"
+              },
+              {
+                "start": 7,
+                "end": 10,
+                "tool": "citation",
+                "value": "receipt:7"
+              },
+              {
+                "start": 7,
+                "end": 11,
+                "tool": "italic",
+                "value": null
+              }
+            ]
+          },
+          {
+            "id": "23@1",
+            "attrs": {
+              "fixture": "b02",
+              "kind": "paragraph"
+            },
+            "text": "Shared 大切 text with café and 👍🏽 inside.",
+            "marks": [
+              {
+                "start": 0,
+                "end": 6,
+                "tool": "italic",
+                "value": null
+              },
+              {
+                "start": 2,
+                "end": 6,
+                "tool": "link",
+                "value": "https://theoremharness.com/second"
+              },
+              {
+                "start": 3,
+                "end": 11,
+                "tool": "underline",
+                "value": null
+              },
+              {
+                "start": 4,
+                "end": 6,
+                "tool": "bold",
+                "value": null
+              },
+              {
+                "start": 10,
+                "end": 14,
+                "tool": "link",
+                "value": "https://theoremharness.com/runtime"
+              }
+            ]
+          },
+          {
+            "id": "173@1",
+            "attrs": {
+              "fixture": "b07",
+              "kind": "paragraph"
+            },
+            "text": "Parked later, restored whole.",
+            "marks": [
+              {
+                "start": 0,
+                "end": 6,
+                "tool": "strike",
+                "value": null
+              }
+            ]
+          }
+        ],
+        "frontiers": {
+          "2": 174
+        }
+      }
+    },
+    {
+      "file": "updates/06-attributes.bin",
+      "state": {
+        "schema": "theorem-document-engine/xruntime-state/v1",
+        "tree": [
+          {
+            "id": "0@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "145@1",
+            "parent": "0@1",
+            "trash": false
+          },
+          {
+            "id": "111@1",
+            "parent": "0@1",
+            "trash": false
+          },
+          {
+            "id": "66@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "23@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "173@1",
+            "parent": null,
+            "trash": false
+          }
+        ],
+        "blocks": [
+          {
+            "id": "0@1",
+            "attrs": {
+              "fixture": "b01",
+              "kind": "heading",
+              "level": 3
+            },
+            "text": "Cross-runtime 日本語 🙂",
+            "marks": []
+          },
+          {
+            "id": "145@1",
+            "attrs": {
+              "kind": "checklist"
+            },
+            "text": "Nested under the heading.",
+            "marks": [
+              {
+                "start": 0,
+                "end": 6,
+                "tool": "code",
+                "value": null
+              }
+            ]
+          },
+          {
+            "id": "111@1",
+            "attrs": {
+              "fixture": "b04",
+              "kind": "code",
+              "language": "typescript"
+            },
+            "text": "fn main() { println!(\"日本語\"); }",
+            "marks": []
+          },
+          {
+            "id": "66@1",
+            "attrs": {
+              "kind": "quote"
+            },
+            "text": "Edited on both sides, never overwritten.",
+            "marks": [
+              {
+                "start": 0,
+                "end": 6,
+                "tool": "mention",
+                "value": "entity:b02"
+              },
+              {
+                "start": 7,
+                "end": 10,
+                "tool": "citation",
+                "value": "receipt:7"
+              },
+              {
+                "start": 7,
+                "end": 11,
+                "tool": "italic",
+                "value": null
+              }
+            ]
+          },
+          {
+            "id": "23@1",
+            "attrs": {
+              "fixture": "b02",
+              "kind": "paragraph",
+              "role": "lead"
+            },
+            "text": "Shared 大切 text with café and 👍🏽 inside.",
+            "marks": [
+              {
+                "start": 0,
+                "end": 6,
+                "tool": "italic",
+                "value": null
+              },
+              {
+                "start": 2,
+                "end": 6,
+                "tool": "link",
+                "value": "https://theoremharness.com/second"
+              },
+              {
+                "start": 3,
+                "end": 11,
+                "tool": "underline",
+                "value": null
+              },
+              {
+                "start": 4,
+                "end": 6,
+                "tool": "bold",
+                "value": null
+              },
+              {
+                "start": 10,
+                "end": 14,
+                "tool": "link",
+                "value": "https://theoremharness.com/runtime"
+              }
+            ]
+          },
+          {
+            "id": "173@1",
+            "attrs": {
+              "fixture": "b07",
+              "kind": "paragraph"
+            },
+            "text": "Parked later, restored whole.",
+            "marks": [
+              {
+                "start": 0,
+                "end": 6,
+                "tool": "strike",
+                "value": null
+              }
+            ]
+          }
+        ],
+        "frontiers": {
+          "2": 177
+        }
+      }
+    },
+    {
+      "file": "updates/07-split-join.bin",
+      "state": {
+        "schema": "theorem-document-engine/xruntime-state/v1",
+        "tree": [
+          {
+            "id": "0@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "145@1",
+            "parent": "0@1",
+            "trash": false
+          },
+          {
+            "id": "111@1",
+            "parent": "0@1",
+            "trash": false
+          },
+          {
+            "id": "66@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "23@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "173@1",
+            "parent": null,
+            "trash": false
+          }
+        ],
+        "blocks": [
+          {
+            "id": "0@1",
+            "attrs": {
+              "fixture": "b01",
+              "kind": "heading",
+              "level": 3
+            },
+            "text": "Cross-runtime 日本語 🙂",
+            "marks": []
+          },
+          {
+            "id": "145@1",
+            "attrs": {
+              "kind": "checklist"
+            },
+            "text": "Nested under the heading.",
+            "marks": [
+              {
+                "start": 0,
+                "end": 6,
+                "tool": "code",
+                "value": null
+              }
+            ]
+          },
+          {
+            "id": "111@1",
+            "attrs": {
+              "fixture": "b04",
+              "kind": "code",
+              "language": "typescript"
+            },
+            "text": "fn main() { println!(\"日本語\"); }",
+            "marks": []
+          },
+          {
+            "id": "66@1",
+            "attrs": {
+              "kind": "quote"
+            },
+            "text": "Edited on both sides, never overwritten.",
+            "marks": [
+              {
+                "start": 0,
+                "end": 6,
+                "tool": "mention",
+                "value": "entity:b02"
+              },
+              {
+                "start": 7,
+                "end": 10,
+                "tool": "citation",
+                "value": "receipt:7"
+              },
+              {
+                "start": 7,
+                "end": 11,
+                "tool": "italic",
+                "value": null
+              }
+            ]
+          },
+          {
+            "id": "23@1",
+            "attrs": {
+              "fixture": "b02",
+              "kind": "paragraph",
+              "role": "lead"
+            },
+            "text": "Shared 大切 text with café and 👍🏽 inside.",
+            "marks": [
+              {
+                "start": 0,
+                "end": 6,
+                "tool": "italic",
+                "value": null
+              },
+              {
+                "start": 2,
+                "end": 6,
+                "tool": "link",
+                "value": "https://theoremharness.com/second"
+              },
+              {
+                "start": 3,
+                "end": 11,
+                "tool": "underline",
+                "value": null
+              },
+              {
+                "start": 4,
+                "end": 6,
+                "tool": "bold",
+                "value": null
+              },
+              {
+                "start": 10,
+                "end": 14,
+                "tool": "link",
+                "value": "https://theoremharness.com/runtime"
+              },
+              {
+                "start": 29,
+                "end": 31,
+                "tool": "highlight",
+                "value": null
+              }
+            ]
+          },
+          {
+            "id": "173@1",
+            "attrs": {
+              "fixture": "b07",
+              "kind": "paragraph"
+            },
+            "text": "Parked later, restored whole.",
+            "marks": [
+              {
+                "start": 0,
+                "end": 6,
+                "tool": "strike",
+                "value": null
+              }
+            ]
+          }
+        ],
+        "frontiers": {
+          "2": 216
+        }
+      }
+    },
+    {
+      "file": "updates/08-unicode.bin",
+      "state": {
+        "schema": "theorem-document-engine/xruntime-state/v1",
+        "tree": [
+          {
+            "id": "0@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "145@1",
+            "parent": "0@1",
+            "trash": false
+          },
+          {
+            "id": "111@1",
+            "parent": "0@1",
+            "trash": false
+          },
+          {
+            "id": "66@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "23@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "173@1",
+            "parent": null,
+            "trash": false
+          }
+        ],
+        "blocks": [
+          {
+            "id": "0@1",
+            "attrs": {
+              "fixture": "b01",
+              "kind": "heading",
+              "level": 3
+            },
+            "text": "Cross-runtime 日本語 🙂",
+            "marks": []
+          },
+          {
+            "id": "145@1",
+            "attrs": {
+              "kind": "checklist"
+            },
+            "text": "Nested under the heading.",
+            "marks": [
+              {
+                "start": 0,
+                "end": 6,
+                "tool": "code",
+                "value": null
+              }
+            ]
+          },
+          {
+            "id": "111@1",
+            "attrs": {
+              "fixture": "b04",
+              "kind": "code",
+              "language": "typescript"
+            },
+            "text": "fn main() { println!(\"日本語\"); }",
+            "marks": []
+          },
+          {
+            "id": "66@1",
+            "attrs": {
+              "kind": "quote"
+            },
+            "text": "Edited on both sides, never overwritten.",
+            "marks": [
+              {
+                "start": 0,
+                "end": 6,
+                "tool": "mention",
+                "value": "entity:b02"
+              },
+              {
+                "start": 7,
+                "end": 10,
+                "tool": "citation",
+                "value": "receipt:7"
+              },
+              {
+                "start": 7,
+                "end": 11,
+                "tool": "italic",
+                "value": null
+              }
+            ]
+          },
+          {
+            "id": "23@1",
+            "attrs": {
+              "fixture": "b02",
+              "kind": "paragraph",
+              "role": "lead"
+            },
+            "text": "Shared 大切 text with café and 👍🏽 inside. 👩‍👩‍👧 日本語 é",
+            "marks": [
+              {
+                "start": 0,
+                "end": 6,
+                "tool": "italic",
+                "value": null
+              },
+              {
+                "start": 2,
+                "end": 6,
+                "tool": "link",
+                "value": "https://theoremharness.com/second"
+              },
+              {
+                "start": 3,
+                "end": 11,
+                "tool": "underline",
+                "value": null
+              },
+              {
+                "start": 4,
+                "end": 6,
+                "tool": "bold",
+                "value": null
+              },
+              {
+                "start": 10,
+                "end": 14,
+                "tool": "link",
+                "value": "https://theoremharness.com/runtime"
+              },
+              {
+                "start": 29,
+                "end": 31,
+                "tool": "highlight",
+                "value": null
+              },
+              {
+                "start": 40,
+                "end": 52,
+                "tool": "bold",
+                "value": null
+              }
+            ]
+          },
+          {
+            "id": "173@1",
+            "attrs": {
+              "fixture": "b07",
+              "kind": "paragraph"
+            },
+            "text": "Parked later, restored whole.",
+            "marks": [
+              {
+                "start": 0,
+                "end": 6,
+                "tool": "strike",
+                "value": null
+              }
+            ]
+          }
+        ],
+        "frontiers": {
+          "2": 231
+        }
+      }
+    },
+    {
+      "file": "updates/09-trash.bin",
+      "state": {
+        "schema": "theorem-document-engine/xruntime-state/v1",
+        "tree": [
+          {
+            "id": "0@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "145@1",
+            "parent": "0@1",
+            "trash": false
+          },
+          {
+            "id": "111@1",
+            "parent": "0@1",
+            "trash": false
+          },
+          {
+            "id": "66@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "23@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "232@2",
+            "parent": null,
+            "trash": true
+          },
+          {
+            "id": "173@1",
+            "parent": "232@2",
+            "trash": false
+          }
+        ],
+        "blocks": [
+          {
+            "id": "0@1",
+            "attrs": {
+              "fixture": "b01",
+              "kind": "heading",
+              "level": 3
+            },
+            "text": "Cross-runtime 日本語 🙂",
+            "marks": []
+          },
+          {
+            "id": "145@1",
+            "attrs": {
+              "kind": "checklist"
+            },
+            "text": "Nested under the heading.",
+            "marks": [
+              {
+                "start": 0,
+                "end": 6,
+                "tool": "code",
+                "value": null
+              }
+            ]
+          },
+          {
+            "id": "111@1",
+            "attrs": {
+              "fixture": "b04",
+              "kind": "code",
+              "language": "typescript"
+            },
+            "text": "fn main() { println!(\"日本語\"); }",
+            "marks": []
+          },
+          {
+            "id": "66@1",
+            "attrs": {
+              "kind": "quote"
+            },
+            "text": "Edited on both sides, never overwritten.",
+            "marks": [
+              {
+                "start": 0,
+                "end": 6,
+                "tool": "mention",
+                "value": "entity:b02"
+              },
+              {
+                "start": 7,
+                "end": 10,
+                "tool": "citation",
+                "value": "receipt:7"
+              },
+              {
+                "start": 7,
+                "end": 11,
+                "tool": "italic",
+                "value": null
+              }
+            ]
+          },
+          {
+            "id": "23@1",
+            "attrs": {
+              "fixture": "b02",
+              "kind": "paragraph",
+              "role": "lead"
+            },
+            "text": "Shared 大切 text with café and 👍🏽 inside. 👩‍👩‍👧 日本語 é",
+            "marks": [
+              {
+                "start": 0,
+                "end": 6,
+                "tool": "italic",
+                "value": null
+              },
+              {
+                "start": 2,
+                "end": 6,
+                "tool": "link",
+                "value": "https://theoremharness.com/second"
+              },
+              {
+                "start": 3,
+                "end": 11,
+                "tool": "underline",
+                "value": null
+              },
+              {
+                "start": 4,
+                "end": 6,
+                "tool": "bold",
+                "value": null
+              },
+              {
+                "start": 10,
+                "end": 14,
+                "tool": "link",
+                "value": "https://theoremharness.com/runtime"
+              },
+              {
+                "start": 29,
+                "end": 31,
+                "tool": "highlight",
+                "value": null
+              },
+              {
+                "start": 40,
+                "end": 52,
+                "tool": "bold",
+                "value": null
+              }
+            ]
+          }
+        ],
+        "frontiers": {
+          "2": 234
+        }
+      }
+    }
+  ]
+}

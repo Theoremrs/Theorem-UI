@@ -1,0 +1,17 @@
+{
+  "name": "loro-editorjs-example-consumer",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Independent consumer of @theorem/loro-editorjs: binding + Editor.js + Loro + the plain schema adapter only.",
+  "scripts": {
+    "start": "bun main.mjs"
+  },
+  "dependencies": {
+    "@editorjs/editorjs": "2.31.7",
+    "@happy-dom/global-registrator": "21.0.3",
+    "@theorem/loro-editorjs": "file:./loro-editorjs.tgz",
+    "happy-dom": "21.0.3",
+    "loro-crdt": "1.19.1"
+  }
+}

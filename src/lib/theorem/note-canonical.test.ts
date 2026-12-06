@@ -5,7 +5,7 @@ import {
   contentDigest,
   encodeNote,
   isEditableNote,
-  mergeNote,
+  mergeText,
   noteMarkdown,
   reviseNote,
 } from './note-canonical'
@@ -28,26 +28,21 @@ describe('note canonical snapshots', () => {
   })
 
   test('concurrent edits on one base merge instead of overwriting', () => {
-    const base = encodeNote('alpha\n\nomega\n')
-    const remote = reviseNote(base, 'alpha remote\n\nomega\n')
-    const merged = mergeNote(base, 'alpha\n\nomega local\n', remote)
-    expect(merged?.markdown).toBe('alpha remote\n\nomega local\n')
-    expect(noteMarkdown(merged!.canonical)).toBe(merged!.markdown)
+    const base = 'alpha\n\nomega\n'
+    expect(
+      mergeText(base, 'alpha remote\n\nomega\n', 'alpha\n\nomega local\n'),
+    ).toBe('alpha remote\n\nomega local\n')
   })
 
   test('text typed during a merged save merges onto the saved result', () => {
-    const base = encodeNote('alpha\n\nomega\n')
-    const local = reviseNote(base, 'alpha local\n\nomega\n')
-    const remote = reviseNote(base, 'alpha\n\nomega remote\n')
-    const saved = mergeNote(local, 'alpha local\n\nomega\n', remote)!
-    expect(saved.markdown).toBe('alpha local\n\nomega remote\n')
-    // Typed against the local text while the merged save was in flight.
-    const later = mergeNote(
-      local,
-      'alpha local more\n\nomega\n',
-      saved.canonical,
+    const base = 'alpha\n\nomega\n'
+    const sent = 'alpha local\n\nomega\n'
+    const saved = mergeText(base, 'alpha\n\nomega remote\n', sent)
+    expect(saved).toBe('alpha local\n\nomega remote\n')
+    // Typed against the sent text while the merged save was in flight.
+    expect(mergeText(sent, saved!, 'alpha local more\n\nomega\n')).toBe(
+      'alpha local more\n\nomega remote\n',
     )
-    expect(later?.markdown).toBe('alpha local more\n\nomega remote\n')
   })
 
   test('layouts with more than one block are not editable notes', () => {
@@ -63,7 +58,6 @@ describe('note canonical snapshots', () => {
     expect(isEditableNote(canonical)).toBe(false)
     expect(noteMarkdown(canonical)).toBeUndefined()
     expect(() => reviseNote(canonical, 'flattened')).toThrow()
-    expect(mergeNote(canonical, 'flattened', canonical)).toBeUndefined()
   })
 
   test('a single block of another kind is not an editable note', () => {

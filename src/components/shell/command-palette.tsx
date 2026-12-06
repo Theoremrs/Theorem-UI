@@ -1,7 +1,8 @@
-// SOURCING: assistant-ui's command-palette element (assistant-ui/elements/command-palette) in coss ui's command dialog backdrop and viewport over a Base UI Dialog, Base UI's glass for menus (glass/menu-glass), @tanstack/react-router (navigation), lib/theorem/models (catalog and pick), lib/theorem/catalog (plugins and skills), lib/theorem/organization (threads across every project)
+// SOURCING: the Notes command registry (components/notes/commands: the Notes commands group, with their shortcuts) and Theorem's Files search through lib/theorem/notes-index/search (the Notes group), as the other groups read their lists; assistant-ui's command-palette element (assistant-ui/elements/command-palette) in coss ui's command dialog backdrop and viewport over a Base UI Dialog, Base UI's glass for menus (glass/menu-glass), @tanstack/react-router (navigation), lib/theorem/models (catalog and pick), lib/theorem/catalog (plugins and skills), lib/theorem/organization (threads across every project)
 import { Dialog } from '@base-ui/react/dialog'
+import { useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ComponentType, SVGProps } from 'react'
 import { create } from 'zustand'
 import {
@@ -19,7 +20,11 @@ import { useMenuGlass } from '@/components/glass/menu-glass'
 import { Icon } from '@/components/icons'
 import { SETTINGS_GROUPS } from '@/components/settings/sections'
 import { useCatalogEntries } from '@/lib/theorem/catalog'
-import { modelCatalogIssue, useModelCatalog, usePickedModels } from '@/lib/theorem/models'
+import {
+  modelCatalogIssue,
+  useModelCatalog,
+  usePickedModels,
+} from '@/lib/theorem/models'
 import {
   attentionLabel,
   primaryProjectId,
@@ -30,6 +35,25 @@ import { useActivityView } from '@/lib/workbench/activity/arrangement'
 import { useAgentProfileDialog } from '@/components/agent/agent-profile-dialog'
 import { useOrganizationAgentsDialog } from '@/components/agent/agents-dialog-store'
 import { useShell } from './shell-state'
+import {
+  displayKey,
+  useBoundCommands,
+} from '@/components/notes/commands/registry'
+import { useAnchors } from '@/components/notes/commands/anchors'
+import { installDefaultNotesCommands } from '@/components/notes/commands/defaults'
+import {
+  mediaObjectRef,
+  useMediaPageRequest,
+} from '@/components/notes/media/media-page-request'
+import { QueryParts } from '@/components/notes/media/query-parts'
+import { useOpenObject } from '@/components/objects/object-actions'
+import { useNotesWorkspace } from '@/components/notes/notes-workspace-state'
+import { useMediaHits } from '@/lib/theorem/notes-index/media'
+import { useNoteHits } from '@/lib/theorem/notes-index/search'
+import type { NoteHitBlock } from '@/lib/theorem/notes-index/search'
+import { createNote, noteLibraryKey, primeNote } from '@/lib/theorem/notes'
+
+installDefaultNotesCommands()
 
 type Entry = {
   id: string
@@ -86,8 +110,25 @@ function useHotkey() {
   }, [])
 }
 
-function useGroups(close: () => void): Group[] {
+/** Whether a note is opened beside by the press that runs a row: Mod+Enter, or Mod-click. */
+export type TakeBeside = () => boolean
+
+/** The fragment a note opens at for its first matched block: its `^id`, or its heading. */
+const blockFragment = (block?: NoteHitBlock) =>
+  block?.blockId ? `^${block.blockId}` : block?.heading
+
+function useGroups(
+  close: () => void,
+  query: string,
+  takeBeside: TakeBeside,
+): Group[] {
   const navigate = useNavigate()
+  const queryClient = useQueryClient()
+  const hits = useNoteHits(query).data
+  const mediaHits = useMediaHits(query).data
+  const openObject = useOpenObject()
+  const bound = useBoundCommands()
+  const workspaceOpen = useNotesWorkspace((s) => !!s.api)
   const { data: catalog = [], list } = useModelCatalog()
   const defaultName = catalog.find((m) => m.ref === list?.defaultRef)?.name
   const { starred, selected, select } = usePickedModels()
@@ -118,7 +159,84 @@ function useGroups(close: () => void): Group[] {
         (b.lastMessageAtMs ?? b.createdAtMs) -
         (a.lastMessageAtMs ?? a.createdAtMs),
     )
+    const needle = query.trim()
+    const openNote = (documentId: string, fragment?: string) => () => {
+      const aside = takeBeside()
+      close()
+      if (fragment) useAnchors.getState().request(documentId, fragment)
+      if (aside && useNotesWorkspace.getState().openBeside(documentId)) return
+      void navigate({ to: '/notes/$documentId', params: { documentId } })
+    }
+    // The last search's hits stay as placeholder data; an empty search has none.
+    const notes: Entry[] = (needle ? (hits ?? []) : []).map((hit) => ({
+      id: `note:${hit.documentId}`,
+      label: hit.title,
+      hint: hit.matched === 'alias' ? 'alias' : undefined,
+      // The match was made by Theorem, on titles and aliases the row does not show.
+      keywords: needle,
+      Mark: Icon.Article,
+      run: openNote(hit.documentId, blockFragment(hit.blocks?.[0])),
+    }))
+    if (
+      needle &&
+      !hits?.some((hit) => hit.title.toLowerCase() === needle.toLowerCase())
+    )
+      notes.push({
+        id: 'note:create',
+        label: `Create ${needle}`,
+        keywords: needle,
+        Mark: Icon.NewNote,
+        run: () => {
+          const aside = takeBeside()
+          close()
+          void createNote(`# ${needle}\n`).then((note) => {
+            primeNote(queryClient, note)
+            void queryClient.invalidateQueries({ queryKey: noteLibraryKey })
+            if (
+              !aside ||
+              !useNotesWorkspace.getState().openBeside(note.documentId)
+            )
+              void navigate({
+                to: '/notes/$documentId',
+                params: { documentId: note.documentId },
+              })
+          })
+        },
+      })
+    // A hit inside media opens the object's page, a PDF at the hit's page.
+    const media: Entry[] = (needle ? (mediaHits ?? []) : []).map((hit) => ({
+      id: `media:${hit.path}:${hit.page ?? ''}`,
+      label: hit.title,
+      hint: hit.page ? `p. ${hit.page}` : undefined,
+      keywords: needle,
+      Mark: Icon.Article,
+      run: () => {
+        close()
+        void mediaObjectRef(hit.path).then((ref) => {
+          if (!ref) return
+          if (hit.page) useMediaPageRequest.getState().ask(hit.path, hit.page)
+          openObject(ref)
+        })
+      },
+    }))
+    const notesCommands: Entry[] = workspaceOpen
+      ? bound.map(({ command, key }) => ({
+          id: `notes-command:${command.id}`,
+          label: command.label,
+          hint: displayKey(key),
+          keywords: `${command.keywords ?? ''} notes`,
+          Mark: Icon.Article,
+          run: () => {
+            close()
+            // After the palette has closed, so the command acts on the note beneath it.
+            setTimeout(() => command.run({ queryClient }))
+          },
+        }))
+      : []
     const groups: Group[] = [
+      { label: 'Notes', items: notes },
+      { label: 'Media', items: media },
+      { label: 'Notes commands', items: notesCommands },
       {
         label: 'Threads',
         items: threads.map((thread) => {
@@ -259,7 +377,27 @@ function useGroups(close: () => void): Group[] {
       },
     ]
     return groups.filter((group) => group.items.length)
-  }, [catalog, defaultName, starred, selected, select, plugins, skills, organization, activityHosted, navigate, close])
+  }, [
+    catalog,
+    defaultName,
+    starred,
+    selected,
+    select,
+    plugins,
+    skills,
+    organization,
+    activityHosted,
+    navigate,
+    close,
+    hits,
+    mediaHits,
+    openObject,
+    query,
+    takeBeside,
+    bound,
+    workspaceOpen,
+    queryClient,
+  ])
 }
 
 /** The ⌘K palette: places, models, plugins and skills, filtered as the person types. */
@@ -297,7 +435,14 @@ export function CommandPalette() {
 function Palette({ close }: { close: () => void }) {
   const { list, error } = useModelCatalog()
   const issue = modelCatalogIssue(list, error)
-  const groups = useGroups(close)
+  const [query, setQuery] = useState('')
+  const beside = useRef(false)
+  const takeBeside = useCallback(() => {
+    const aside = beside.current
+    beside.current = false
+    return aside
+  }, [])
+  const groups = useGroups(close, query, takeBeside)
   const glass = useMenuGlass('navigation')
   const { commands, runs } = useMemo(() => {
     const runs = new Map<string, () => void>()
@@ -317,7 +462,6 @@ function Palette({ close }: { close: () => void }) {
     )
     return { commands, runs }
   }, [groups])
-  const [query, setQuery] = useState('')
   const [activeId, setActiveId] = useState('')
   // The first command the query keeps is the one Enter runs until the arrows move.
   const shown = paletteMatches(commands, query)
@@ -326,7 +470,19 @@ function Palette({ close }: { close: () => void }) {
     : (shown[0]?.id ?? '')
 
   return (
-    <div ref={glass.attach} className={cn('rounded-[20px]', glass.className)}>
+    <div
+      ref={glass.attach}
+      className={cn('rounded-[20px]', glass.className)}
+      // Mod+Enter or Mod-click runs a note row beside the focused pane.
+      onKeyDownCapture={(event) => {
+        if (event.key === 'Enter')
+          beside.current = event.metaKey || event.ctrlKey
+      }}
+      onClickCapture={(event) => {
+        beside.current = event.metaKey || event.ctrlKey
+      }}
+    >
+      <QueryParts query={query} />
       <PaletteSurface
         commands={commands}
         query={query}
@@ -337,8 +493,11 @@ function Palette({ close }: { close: () => void }) {
         }}
         onActiveChange={setActiveId}
         onRun={(id) => runs.get(id)?.()}
-        placeholder="Search threads, models, plugins, skills and settings"
-        className={cn('max-w-none', glass.className && 'bg-transparent dark:bg-transparent')}
+        placeholder="Search notes, threads, models, plugins, skills and settings"
+        className={cn(
+          'max-w-none',
+          glass.className && 'bg-transparent dark:bg-transparent',
+        )}
       />
       {issue && (
         <p role="alert" className="px-3.5 pb-3 text-xs text-ink-muted">

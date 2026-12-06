@@ -25,6 +25,11 @@ type CanvasView = {
   /** Goes back up the trail; -1 is the project's own canvas. */
   backTo: (index: number) => void
   renameCrumb: (spaceId: string, title: string) => void
+  /** The board on screen and its title, for actions that act on the board itself. */
+  spaceId: string | undefined
+  title: string | undefined
+  /** A problem a board action met, shown on the canvas. */
+  notice: string | undefined
   /** The card being typed in. Only one has an editor, however many are shown. */
   editing: string | undefined
   /** The card just added, which springs in and takes the selection. */
@@ -75,4 +80,7 @@ export const useCanvasView = create<CanvasView>()((set, get) => ({
     })),
   editing: undefined,
   arriving: undefined,
+  spaceId: undefined,
+  title: undefined,
+  notice: undefined,
 }))

@@ -35,7 +35,12 @@ import {
   stubHost,
   testEnvironment,
 } from './environment/test-host'
-import { createCheckpoints, createLayout, WORKBENCH_SCHEMA } from './layout'
+import {
+  createCheckpoints,
+  createLayout,
+  createLocalStore,
+  WORKBENCH_SCHEMA,
+} from './layout'
 import { memoryDatabase } from './layout/test-storage'
 import type {
   Completion,
@@ -1083,12 +1088,16 @@ describe('layout', () => {
     }
     const { environment } = testEnvironment(host)
     await environment.settled()
+    const database = memoryDatabase()
+    const store = createLocalStore({
+      directory: 'd',
+      open: async () => database,
+    })
     const layout = createLayout({
       environment: environment as never,
-      checkpoints: createCheckpoints({
-        directory: 'd',
-        open: async () => memoryDatabase(),
-      }),
+      checkpoints: createCheckpoints({ directory: 'd', store }),
+      store,
+      scope: { account: 'tenant-1:person-1', tenant: 'tenant-1' },
     })
     const t = await setup({ layout })
     t.adapter.perform(

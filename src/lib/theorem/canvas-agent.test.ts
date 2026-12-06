@@ -1,6 +1,6 @@
 // Real SDK request bodies with an in-process HTTP fixture; no hosted backend is running.
 import { afterAll, beforeAll, beforeEach, expect, spyOn, test } from 'bun:test'
-import { noteSource } from '@/components/notes/note-panel'
+import { noteSource } from '@/components/canvas/composer-state'
 import type { Note } from './notes'
 import { askOnCanvas } from './canvas-agent'
 
@@ -90,7 +90,7 @@ test('a whole unplaced note carries its saved revision as canonical context', as
   expect(source.revision).toEqual({ position: 17, contentDigest: 'digest' })
   await send([source])
   expect(requests.at(-1)?.body).toMatchObject({
-    text: 'Explain',
+    text: 'Explain\n\nThis is the note “Evidence”.',
     contextReferences: [
       {
         location: {
@@ -186,6 +186,9 @@ test('mixed whole notes and passages retain each canonical source and only valid
     noteSource(note({ documentId: 'note-43' }), 'placement-2', 'paragraph'),
   ])
   const body = requests.at(-1)!.body
+  expect(body.text).toBe(
+    'Explain\n\nThis is the note “Evidence” and a passage of the note “Evidence”.',
+  )
   expect(body.contextReferences).toMatchObject([
     { location: { resource: { objectId: 'note-42' }, revision: '17' } },
     { location: { resource: { objectId: 'note-43' }, revision: '17' } },
@@ -194,4 +197,40 @@ test('mixed whole notes and passages retain each canonical source and only valid
     selected: [{ id: 'note-42' }, { id: 'note-43' }],
     locators: [{ object: { id: 'note-43' }, placement: 'placement-2' }],
   })
+})
+
+test('a record asked about from a collection goes as its record reference, with no document and no Space', async () => {
+  for await (const _update of askOnCanvas({
+    projectId: 'project-1',
+    spaceId: 'space-1',
+    prompt: 'Find the evidence behind this.',
+    sources: [],
+    records: [
+      {
+        objectTypeId: 'schema:object-type:t:benchmark',
+        objectType: 'Benchmark',
+        objectId: 'r1',
+        title: 'Run 1',
+      },
+    ],
+    signal: new AbortController().signal,
+  })) {
+    /* consume the real SDK stream */
+  }
+  const body = requests.at(-1)!.body
+  expect(body.text).toBe(
+    'Find the evidence behind this.\n\nThis is the benchmark “Run 1”.',
+  )
+  expect(body.contextReferences).toEqual([
+    {
+      location: {
+        resource: { kind: 'record', objectId: 'r1', objectType: 'Benchmark' },
+      },
+      label: 'Run 1',
+    },
+  ])
+  expect(body.spaceContext).toBeUndefined()
+  expect(requests.find((r) => r.path.endsWith('/threads'))?.body.title).toBe(
+    'Find the evidence behind this.: Run 1',
+  )
 })

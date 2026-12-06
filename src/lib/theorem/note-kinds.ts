@@ -1,5 +1,6 @@
-// SOURCING: unified + remark-parse + remark-gfm + remark-math (the same Markdown grammar Crepe and NoteExcerpt read), lib/theorem/embeds. A note stays Markdown: Crepe already models text, checklists, tables, code, math and images as blocks, so a kind here is a starter for those blocks, and a typed canvas node is a note whose body is one block.
+// SOURCING: unified + remark-parse + remark-gfm + remark-math (the same Markdown grammar Crepe and NoteExcerpt read), mdast-util-to-string for a label's words, lib/theorem/embeds. A note stays Markdown: Crepe already models text, checklists, tables, code, math and images as blocks, so a kind here is a starter for those blocks, and a typed canvas node is a note whose body is one block.
 import type { Heading, RootContent } from 'mdast'
+import { toString } from 'mdast-util-to-string'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
 import remarkParse from 'remark-parse'
@@ -125,6 +126,16 @@ export function noteLabel(markdown: string): string | undefined {
     if (held.type === 'image' && held.alt) return held.alt
     if (node.type === 'code' || node.type === 'html' || held.type !== 'text')
       continue
+    if (node.type === 'heading' || node.type === 'paragraph') {
+      // The words as read, not as written: no escapes, entities or emphasis marks.
+      const line = node.children
+        .map((child) => (child.type === 'break' ? '\n' : toString(child)))
+        .join('')
+        .split('\n')[0]
+        ?.trim()
+      if (line) return line
+      continue
+    }
     const start = node.position?.start.offset ?? 0
     const end = node.position?.end.offset ?? markdown.length
     const line = markdown
@@ -141,10 +152,13 @@ export function noteLabel(markdown: string): string | undefined {
 export function noteShape(markdown: string): NoteShape {
   const { children } = parser.parse(markdown)
   const first = children[0]
-  const heading = first?.type === 'heading' ? (first) : undefined
+  const heading = first?.type === 'heading' ? first : undefined
   const blocks = heading ? children.slice(1) : children
   const end = heading?.position?.end.offset ?? 0
-  const body = blocks.length === 1 && blocks[0] ? bodyOf(blocks[0]) : { type: 'text' as const }
+  const body =
+    blocks.length === 1 && blocks[0]
+      ? bodyOf(blocks[0])
+      : { type: 'text' as const }
   return {
     ...(heading ? { title: headingText(heading) } : {}),
     markdown: markdown.slice(end).replace(/^\s*\n/, ''),

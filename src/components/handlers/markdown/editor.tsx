@@ -9,10 +9,16 @@
 // The editor shows a note's body; the frontmatter stays with the panel. It
 // writes only what the person changed: Milkdown normalizes Markdown when it
 // loads it, so the form it serialized on load (and after each change from
-// disk) is what an edit is told apart from.
+// disk) is what an edit is told apart from, and lib/documents/splice-markdown
+// puts only the blocks an edit changed into the file's own bytes.
 import { Crepe } from '@milkdown/crepe'
 import '@milkdown/crepe/theme/common/style.css'
-import { commandsCtx, editorViewCtx, parserCtx } from '@milkdown/kit/core'
+import {
+  commandsCtx,
+  editorViewCtx,
+  parserCtx,
+  serializerCtx,
+} from '@milkdown/kit/core'
 import type { Editor } from '@milkdown/kit/core'
 import {
   clearTextInCurrentBlockCommand,
@@ -33,6 +39,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { useActiveProject } from '@/components/shell/projects'
 import { DocumentScreen } from '@/components/vault/document-screen'
 import { noteKey } from '@/lib/documents/ask-store'
+import { spliceMarkdown } from '@/lib/documents/splice-markdown'
 import { revealDone, useRevealRequest } from '@/lib/handlers/actions'
 import { markdownExtensions, mimeOf } from '@/lib/handlers/registry'
 import type { FileViewProps } from '@/lib/handlers/types'
@@ -208,8 +215,10 @@ function CrepeFile({
     const store = createWikiSuggestStore()
     return { store, ...wikiSuggest(store) }
   })
-  /** The Markdown this editor last showed or serialized. */
-  const shown = useRef(body)
+  /** The body this editor was given or last handed on, as the file has it. */
+  const held = useRef(body)
+  /** The editor's own writing of that body. */
+  const own = useRef(body)
   const crepeRef = useRef<Crepe>(undefined)
   const onBodyRef = useRef(onBody)
   useEffect(() => {
@@ -288,12 +297,19 @@ function CrepeFile({
     crepe.on((listener) => {
       // Normalization on load is not an edit; remember the editor's own form.
       listener.mounted(() => {
-        shown.current = crepe.getMarkdown()
+        own.current = crepe.getMarkdown()
       })
-      listener.markdownUpdated((_ctx, markdown) => {
-        if (markdown === shown.current) return
-        shown.current = markdown
-        onBodyRef.current(markdown)
+      listener.markdownUpdated((ctx, markdown) => {
+        if (markdown === own.current) return
+        const saved = spliceMarkdown({
+          source: held.current,
+          own: own.current,
+          next: markdown,
+          normalize: (text) => ctx.get(serializerCtx)(ctx.get(parserCtx)(text)),
+        })
+        own.current = markdown
+        held.current = saved
+        onBodyRef.current(saved)
       })
     })
     return crepe
@@ -306,9 +322,10 @@ function CrepeFile({
   // A change from disk replaces the document; its normalized form is not an edit.
   useEffect(() => {
     const crepe = crepeRef.current
-    if (loading || !crepe || body === shown.current) return
+    if (loading || !crepe || body === held.current) return
     crepe.editor.action(replaceAll(body))
-    shown.current = crepe.getMarkdown()
+    held.current = body
+    own.current = crepe.getMarkdown()
   }, [body, loading])
 
   useReveal(get, loading, file)

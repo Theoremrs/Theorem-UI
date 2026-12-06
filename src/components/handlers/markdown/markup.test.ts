@@ -279,3 +279,20 @@ test('an ask whose passage an edit rewrote or removed keeps its place, and its n
     notes: ['ask'],
   })
 })
+
+test('a passage the person wrote a note on is drawn as theirs', () => {
+  const view = editor()
+  view.dispatch(
+    setMarkup(view.state, { items: [{ ...passage, person: true }, comment] }),
+  )
+  const classes = markupKey
+    .getState(view.state)!
+    .decorations.find()
+    .map(
+      (d) =>
+        (d as unknown as { type: { attrs: { class: string } } }).type.attrs
+          .class,
+    )
+  expect(classes[0]).toContain('is-person')
+  expect(classes[1]).not.toContain('is-person')
+})

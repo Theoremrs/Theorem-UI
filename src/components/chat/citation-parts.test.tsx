@@ -1406,6 +1406,23 @@ test('the open control waits for the run to persist its message, then names the 
   }
 })
 
+/** The messages with their citation parts' stored part ids removed. */
+const withoutCitationPartIds = (
+  messages: ThreadMessageLike[],
+): ThreadMessageLike[] =>
+  messages.map((message) =>
+    typeof message.content === 'string'
+      ? message
+      : {
+          ...message,
+          content: message.content.map((part) =>
+            part.type === 'data' && part.name === 'theorem-citation'
+              ? { ...part, id: undefined }
+              : part,
+          ),
+        },
+  )
+
 test('with a projection that carries no part identity, no open control appears and nothing is fetched', async () => {
   const calls: string[] = []
   const opens = () =>
@@ -1422,8 +1439,9 @@ test('with a projection that carries no part identity, no open control appears a
     ['theorem', 'link-preview', 'https://example.com/shared'],
     null,
   )
-  // The vendored SDK hydrates citations without part ids: the control stays
-  // absent instead of guessing a part, and the card never reaches the network.
+  // The SDK names each citation's stored part; a projection without those
+  // names keeps the control absent instead of guessing a part, and the card
+  // never reaches the network.
   const stored = storedMessage(
     retainedCitation(
       'cite-first',
@@ -1435,7 +1453,10 @@ test('with a projection that carries no part identity, no open control appears a
   )
   try {
     const { container } = await render(
-      <Harness messages={toAssistantMessages([stored])} client={client} />,
+      <Harness
+          messages={withoutCitationPartIds(toAssistantMessages([stored]))}
+          client={client}
+        />,
     )
     expect(calls).toEqual([])
     const trigger = await waitFor(() =>

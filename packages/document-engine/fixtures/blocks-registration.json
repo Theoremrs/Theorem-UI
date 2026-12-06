@@ -1,0 +1,1306 @@
+{
+  "version": "theorem-block-registration-v1",
+  "blocks": [
+    {
+      "kind": "paragraph",
+      "stableId": "blk.paragraph.v1",
+      "class": {
+        "class": "authored"
+      },
+      "surface": "doc",
+      "body": "native",
+      "textBearing": true,
+      "inToolbox": true,
+      "toolbox": {
+        "title": "Paragraph",
+        "icon": "paragraph"
+      },
+      "shortcut": "cmd-alt-0",
+      "rendererBinding": "theorem.block.paragraph",
+      "inlineTools": [
+        {
+          "markKey": "bold",
+          "title": "Bold",
+          "shortcut": "cmd-b",
+          "isValued": false,
+          "expand": "after"
+        },
+        {
+          "markKey": "italic",
+          "title": "Italic",
+          "shortcut": "cmd-i",
+          "isValued": false,
+          "expand": "after"
+        },
+        {
+          "markKey": "underline",
+          "title": "Underline",
+          "shortcut": "cmd-u",
+          "isValued": false,
+          "expand": "after"
+        },
+        {
+          "markKey": "strike",
+          "title": "Strikethrough",
+          "shortcut": "cmd-shift-x",
+          "isValued": false,
+          "expand": "after"
+        },
+        {
+          "markKey": "code",
+          "title": "Code",
+          "shortcut": "cmd-e",
+          "isValued": false,
+          "expand": "none"
+        },
+        {
+          "markKey": "link",
+          "title": "Link",
+          "shortcut": "cmd-k",
+          "isValued": true,
+          "expand": "none"
+        },
+        {
+          "markKey": "highlight",
+          "title": "Highlight",
+          "shortcut": "cmd-shift-h",
+          "isValued": false,
+          "expand": "after"
+        },
+        {
+          "markKey": "mention",
+          "title": "Mention",
+          "shortcut": null,
+          "isValued": true,
+          "expand": "none"
+        },
+        {
+          "markKey": "citation",
+          "title": "Citation",
+          "shortcut": null,
+          "isValued": true,
+          "expand": "none"
+        },
+        {
+          "markKey": "reference",
+          "title": "Reference",
+          "shortcut": null,
+          "isValued": true,
+          "expand": "none"
+        }
+      ],
+      "tunes": [],
+      "conversion": [
+        {
+          "to": "heading",
+          "export_field": "text",
+          "import_field": "text",
+          "keeps_marks": true
+        },
+        {
+          "to": "list",
+          "export_field": "text",
+          "import_field": "items",
+          "keeps_marks": true
+        },
+        {
+          "to": "checklist",
+          "export_field": "text",
+          "import_field": "items",
+          "keeps_marks": true
+        },
+        {
+          "to": "quote",
+          "export_field": "text",
+          "import_field": "text",
+          "keeps_marks": true
+        },
+        {
+          "to": "code",
+          "export_field": "text",
+          "import_field": "text",
+          "keeps_marks": false
+        }
+      ],
+      "dataSchema": {
+        "kind": "paragraph",
+        "fields": [
+          {
+            "name": "text",
+            "class": "editable",
+            "value": "text",
+            "required": true
+          }
+        ]
+      },
+      "sanitize": {
+        "text": "allow_inline"
+      },
+      "paste": {}
+    },
+    {
+      "kind": "heading",
+      "stableId": "blk.heading.v1",
+      "class": {
+        "class": "authored"
+      },
+      "surface": "doc",
+      "body": "native",
+      "textBearing": true,
+      "inToolbox": true,
+      "toolbox": {
+        "title": "Heading",
+        "icon": "heading"
+      },
+      "shortcut": "cmd-alt-1",
+      "rendererBinding": "theorem.block.heading",
+      "inlineTools": [
+        {
+          "markKey": "bold",
+          "title": "Bold",
+          "shortcut": "cmd-b",
+          "isValued": false,
+          "expand": "after"
+        },
+        {
+          "markKey": "italic",
+          "title": "Italic",
+          "shortcut": "cmd-i",
+          "isValued": false,
+          "expand": "after"
+        },
+        {
+          "markKey": "underline",
+          "title": "Underline",
+          "shortcut": "cmd-u",
+          "isValued": false,
+          "expand": "after"
+        },
+        {
+          "markKey": "strike",
+          "title": "Strikethrough",
+          "shortcut": "cmd-shift-x",
+          "isValued": false,
+          "expand": "after"
+        },
+        {
+          "markKey": "code",
+          "title": "Code",
+          "shortcut": "cmd-e",
+          "isValued": false,
+          "expand": "none"
+        },
+        {
+          "markKey": "link",
+          "title": "Link",
+          "shortcut": "cmd-k",
+          "isValued": true,
+          "expand": "none"
+        },
+        {
+          "markKey": "highlight",
+          "title": "Highlight",
+          "shortcut": "cmd-shift-h",
+          "isValued": false,
+          "expand": "after"
+        },
+        {
+          "markKey": "mention",
+          "title": "Mention",
+          "shortcut": null,
+          "isValued": true,
+          "expand": "none"
+        },
+        {
+          "markKey": "citation",
+          "title": "Citation",
+          "shortcut": null,
+          "isValued": true,
+          "expand": "none"
+        },
+        {
+          "markKey": "reference",
+          "title": "Reference",
+          "shortcut": null,
+          "isValued": true,
+          "expand": "none"
+        }
+      ],
+      "tunes": [
+        {
+          "id": "heading.level",
+          "title": "Level",
+          "field": "level",
+          "control": {
+            "control": "choice",
+            "options": [
+              {
+                "value": "1",
+                "title": "Heading 1"
+              },
+              {
+                "value": "2",
+                "title": "Heading 2"
+              },
+              {
+                "value": "3",
+                "title": "Heading 3"
+              },
+              {
+                "value": "4",
+                "title": "Heading 4"
+              },
+              {
+                "value": "5",
+                "title": "Heading 5"
+              },
+              {
+                "value": "6",
+                "title": "Heading 6"
+              }
+            ]
+          }
+        }
+      ],
+      "conversion": [
+        {
+          "to": "paragraph",
+          "export_field": "text",
+          "import_field": "text",
+          "keeps_marks": true
+        },
+        {
+          "to": "list",
+          "export_field": "text",
+          "import_field": "items",
+          "keeps_marks": true
+        },
+        {
+          "to": "checklist",
+          "export_field": "text",
+          "import_field": "items",
+          "keeps_marks": true
+        },
+        {
+          "to": "quote",
+          "export_field": "text",
+          "import_field": "text",
+          "keeps_marks": true
+        },
+        {
+          "to": "code",
+          "export_field": "text",
+          "import_field": "text",
+          "keeps_marks": false
+        }
+      ],
+      "dataSchema": {
+        "kind": "heading",
+        "fields": [
+          {
+            "name": "text",
+            "class": "editable",
+            "value": "text",
+            "required": true
+          },
+          {
+            "name": "level",
+            "class": "editable",
+            "value": "integer",
+            "required": true
+          }
+        ]
+      },
+      "sanitize": {
+        "text": "allow_inline"
+      },
+      "paste": {}
+    },
+    {
+      "kind": "list",
+      "stableId": "blk.list.v1",
+      "class": {
+        "class": "authored"
+      },
+      "surface": "doc",
+      "body": "native",
+      "textBearing": true,
+      "inToolbox": true,
+      "toolbox": {
+        "title": "List",
+        "icon": "list"
+      },
+      "shortcut": "cmd-alt-2",
+      "rendererBinding": "theorem.block.list",
+      "inlineTools": [
+        {
+          "markKey": "bold",
+          "title": "Bold",
+          "shortcut": "cmd-b",
+          "isValued": false,
+          "expand": "after"
+        },
+        {
+          "markKey": "italic",
+          "title": "Italic",
+          "shortcut": "cmd-i",
+          "isValued": false,
+          "expand": "after"
+        },
+        {
+          "markKey": "underline",
+          "title": "Underline",
+          "shortcut": "cmd-u",
+          "isValued": false,
+          "expand": "after"
+        },
+        {
+          "markKey": "strike",
+          "title": "Strikethrough",
+          "shortcut": "cmd-shift-x",
+          "isValued": false,
+          "expand": "after"
+        },
+        {
+          "markKey": "code",
+          "title": "Code",
+          "shortcut": "cmd-e",
+          "isValued": false,
+          "expand": "none"
+        },
+        {
+          "markKey": "link",
+          "title": "Link",
+          "shortcut": "cmd-k",
+          "isValued": true,
+          "expand": "none"
+        },
+        {
+          "markKey": "highlight",
+          "title": "Highlight",
+          "shortcut": "cmd-shift-h",
+          "isValued": false,
+          "expand": "after"
+        },
+        {
+          "markKey": "mention",
+          "title": "Mention",
+          "shortcut": null,
+          "isValued": true,
+          "expand": "none"
+        },
+        {
+          "markKey": "citation",
+          "title": "Citation",
+          "shortcut": null,
+          "isValued": true,
+          "expand": "none"
+        },
+        {
+          "markKey": "reference",
+          "title": "Reference",
+          "shortcut": null,
+          "isValued": true,
+          "expand": "none"
+        }
+      ],
+      "tunes": [
+        {
+          "id": "list.style",
+          "title": "Style",
+          "field": "style",
+          "control": {
+            "control": "choice",
+            "options": [
+              {
+                "value": "unordered",
+                "title": "Bulleted"
+              },
+              {
+                "value": "ordered",
+                "title": "Numbered"
+              }
+            ]
+          }
+        }
+      ],
+      "conversion": [
+        {
+          "to": "paragraph",
+          "export_field": "items",
+          "import_field": "text",
+          "keeps_marks": true
+        },
+        {
+          "to": "heading",
+          "export_field": "items",
+          "import_field": "text",
+          "keeps_marks": true
+        },
+        {
+          "to": "checklist",
+          "export_field": "items",
+          "import_field": "items",
+          "keeps_marks": true
+        },
+        {
+          "to": "quote",
+          "export_field": "items",
+          "import_field": "text",
+          "keeps_marks": true
+        },
+        {
+          "to": "code",
+          "export_field": "items",
+          "import_field": "text",
+          "keeps_marks": false
+        }
+      ],
+      "dataSchema": {
+        "kind": "list",
+        "fields": [
+          {
+            "name": "items",
+            "class": "editable",
+            "value": "items",
+            "required": true
+          },
+          {
+            "name": "style",
+            "class": "editable",
+            "value": "text",
+            "required": true
+          }
+        ]
+      },
+      "sanitize": {
+        "items": "allow_inline"
+      },
+      "paste": {}
+    },
+    {
+      "kind": "checklist",
+      "stableId": "blk.checklist.v1",
+      "class": {
+        "class": "authored"
+      },
+      "surface": "doc",
+      "body": "native",
+      "textBearing": true,
+      "inToolbox": true,
+      "toolbox": {
+        "title": "Checklist",
+        "icon": "checklist"
+      },
+      "shortcut": "cmd-alt-3",
+      "rendererBinding": "theorem.block.checklist",
+      "inlineTools": [
+        {
+          "markKey": "bold",
+          "title": "Bold",
+          "shortcut": "cmd-b",
+          "isValued": false,
+          "expand": "after"
+        },
+        {
+          "markKey": "italic",
+          "title": "Italic",
+          "shortcut": "cmd-i",
+          "isValued": false,
+          "expand": "after"
+        },
+        {
+          "markKey": "underline",
+          "title": "Underline",
+          "shortcut": "cmd-u",
+          "isValued": false,
+          "expand": "after"
+        },
+        {
+          "markKey": "strike",
+          "title": "Strikethrough",
+          "shortcut": "cmd-shift-x",
+          "isValued": false,
+          "expand": "after"
+        },
+        {
+          "markKey": "code",
+          "title": "Code",
+          "shortcut": "cmd-e",
+          "isValued": false,
+          "expand": "none"
+        },
+        {
+          "markKey": "link",
+          "title": "Link",
+          "shortcut": "cmd-k",
+          "isValued": true,
+          "expand": "none"
+        },
+        {
+          "markKey": "highlight",
+          "title": "Highlight",
+          "shortcut": "cmd-shift-h",
+          "isValued": false,
+          "expand": "after"
+        },
+        {
+          "markKey": "mention",
+          "title": "Mention",
+          "shortcut": null,
+          "isValued": true,
+          "expand": "none"
+        },
+        {
+          "markKey": "citation",
+          "title": "Citation",
+          "shortcut": null,
+          "isValued": true,
+          "expand": "none"
+        },
+        {
+          "markKey": "reference",
+          "title": "Reference",
+          "shortcut": null,
+          "isValued": true,
+          "expand": "none"
+        }
+      ],
+      "tunes": [],
+      "conversion": [
+        {
+          "to": "paragraph",
+          "export_field": "items",
+          "import_field": "text",
+          "keeps_marks": true
+        },
+        {
+          "to": "heading",
+          "export_field": "items",
+          "import_field": "text",
+          "keeps_marks": true
+        },
+        {
+          "to": "list",
+          "export_field": "items",
+          "import_field": "items",
+          "keeps_marks": true
+        },
+        {
+          "to": "quote",
+          "export_field": "items",
+          "import_field": "text",
+          "keeps_marks": true
+        },
+        {
+          "to": "code",
+          "export_field": "items",
+          "import_field": "text",
+          "keeps_marks": false
+        }
+      ],
+      "dataSchema": {
+        "kind": "checklist",
+        "fields": [
+          {
+            "name": "items",
+            "class": "editable",
+            "value": "items",
+            "required": true
+          }
+        ]
+      },
+      "sanitize": {
+        "items": "allow_inline"
+      },
+      "paste": {}
+    },
+    {
+      "kind": "quote",
+      "stableId": "blk.quote.v1",
+      "class": {
+        "class": "authored"
+      },
+      "surface": "doc",
+      "body": "native",
+      "textBearing": true,
+      "inToolbox": true,
+      "toolbox": {
+        "title": "Quote",
+        "icon": "quote"
+      },
+      "shortcut": "cmd-alt-4",
+      "rendererBinding": "theorem.block.quote",
+      "inlineTools": [
+        {
+          "markKey": "bold",
+          "title": "Bold",
+          "shortcut": "cmd-b",
+          "isValued": false,
+          "expand": "after"
+        },
+        {
+          "markKey": "italic",
+          "title": "Italic",
+          "shortcut": "cmd-i",
+          "isValued": false,
+          "expand": "after"
+        },
+        {
+          "markKey": "underline",
+          "title": "Underline",
+          "shortcut": "cmd-u",
+          "isValued": false,
+          "expand": "after"
+        },
+        {
+          "markKey": "strike",
+          "title": "Strikethrough",
+          "shortcut": "cmd-shift-x",
+          "isValued": false,
+          "expand": "after"
+        },
+        {
+          "markKey": "code",
+          "title": "Code",
+          "shortcut": "cmd-e",
+          "isValued": false,
+          "expand": "none"
+        },
+        {
+          "markKey": "link",
+          "title": "Link",
+          "shortcut": "cmd-k",
+          "isValued": true,
+          "expand": "none"
+        },
+        {
+          "markKey": "highlight",
+          "title": "Highlight",
+          "shortcut": "cmd-shift-h",
+          "isValued": false,
+          "expand": "after"
+        },
+        {
+          "markKey": "mention",
+          "title": "Mention",
+          "shortcut": null,
+          "isValued": true,
+          "expand": "none"
+        },
+        {
+          "markKey": "citation",
+          "title": "Citation",
+          "shortcut": null,
+          "isValued": true,
+          "expand": "none"
+        },
+        {
+          "markKey": "reference",
+          "title": "Reference",
+          "shortcut": null,
+          "isValued": true,
+          "expand": "none"
+        }
+      ],
+      "tunes": [],
+      "conversion": [
+        {
+          "to": "paragraph",
+          "export_field": "text",
+          "import_field": "text",
+          "keeps_marks": true
+        },
+        {
+          "to": "heading",
+          "export_field": "text",
+          "import_field": "text",
+          "keeps_marks": true
+        },
+        {
+          "to": "list",
+          "export_field": "text",
+          "import_field": "items",
+          "keeps_marks": true
+        },
+        {
+          "to": "checklist",
+          "export_field": "text",
+          "import_field": "items",
+          "keeps_marks": true
+        },
+        {
+          "to": "code",
+          "export_field": "text",
+          "import_field": "text",
+          "keeps_marks": false
+        }
+      ],
+      "dataSchema": {
+        "kind": "quote",
+        "fields": [
+          {
+            "name": "text",
+            "class": "editable",
+            "value": "text",
+            "required": true
+          }
+        ]
+      },
+      "sanitize": {
+        "text": "allow_inline"
+      },
+      "paste": {}
+    },
+    {
+      "kind": "code",
+      "stableId": "blk.code.v1",
+      "class": {
+        "class": "authored"
+      },
+      "surface": "both",
+      "body": "native",
+      "textBearing": true,
+      "inToolbox": true,
+      "toolbox": {
+        "title": "Code",
+        "icon": "code"
+      },
+      "shortcut": "cmd-alt-5",
+      "rendererBinding": "theorem.block.code",
+      "inlineTools": [],
+      "tunes": [
+        {
+          "id": "code.language",
+          "title": "Language",
+          "field": "language",
+          "control": {
+            "control": "text"
+          }
+        }
+      ],
+      "conversion": [
+        {
+          "to": "paragraph",
+          "export_field": "text",
+          "import_field": "text",
+          "keeps_marks": true
+        },
+        {
+          "to": "heading",
+          "export_field": "text",
+          "import_field": "text",
+          "keeps_marks": true
+        },
+        {
+          "to": "list",
+          "export_field": "text",
+          "import_field": "items",
+          "keeps_marks": true
+        },
+        {
+          "to": "checklist",
+          "export_field": "text",
+          "import_field": "items",
+          "keeps_marks": true
+        },
+        {
+          "to": "quote",
+          "export_field": "text",
+          "import_field": "text",
+          "keeps_marks": true
+        }
+      ],
+      "dataSchema": {
+        "kind": "code",
+        "fields": [
+          {
+            "name": "text",
+            "class": "editable",
+            "value": "text",
+            "required": true
+          },
+          {
+            "name": "language",
+            "class": "editable",
+            "value": "text",
+            "required": false
+          }
+        ]
+      },
+      "sanitize": {
+        "text": "raw"
+      },
+      "paste": {}
+    },
+    {
+      "kind": "divider",
+      "stableId": "blk.divider.v1",
+      "class": {
+        "class": "authored"
+      },
+      "surface": "doc",
+      "body": "native",
+      "textBearing": false,
+      "inToolbox": true,
+      "toolbox": {
+        "title": "Divider",
+        "icon": "divider"
+      },
+      "shortcut": "cmd-alt-6",
+      "rendererBinding": "theorem.block.divider",
+      "inlineTools": [],
+      "tunes": [],
+      "conversion": [],
+      "dataSchema": {
+        "kind": "divider",
+        "fields": []
+      },
+      "sanitize": {},
+      "paste": {}
+    },
+    {
+      "kind": "image",
+      "stableId": "blk.image.v1",
+      "class": {
+        "class": "authored"
+      },
+      "surface": "both",
+      "body": "native",
+      "textBearing": false,
+      "inToolbox": true,
+      "toolbox": {
+        "title": "Image",
+        "icon": "image"
+      },
+      "shortcut": null,
+      "rendererBinding": "theorem.block.image",
+      "inlineTools": [],
+      "tunes": [
+        {
+          "id": "image.caption",
+          "title": "Caption",
+          "field": "caption",
+          "control": {
+            "control": "text"
+          }
+        }
+      ],
+      "conversion": [],
+      "dataSchema": {
+        "kind": "image",
+        "fields": [
+          {
+            "name": "upload_id",
+            "class": "editable",
+            "value": "text",
+            "required": true
+          },
+          {
+            "name": "caption",
+            "class": "editable",
+            "value": "text",
+            "required": false
+          }
+        ]
+      },
+      "sanitize": {
+        "caption": "strip"
+      },
+      "paste": {
+        "media_types": [
+          "image/*"
+        ]
+      }
+    },
+    {
+      "kind": "embed",
+      "stableId": "blk.embed.v1",
+      "class": {
+        "class": "authored"
+      },
+      "surface": "both",
+      "body": "native",
+      "textBearing": false,
+      "inToolbox": true,
+      "toolbox": {
+        "title": "Embed",
+        "icon": "embed"
+      },
+      "shortcut": null,
+      "rendererBinding": "theorem.block.embed",
+      "inlineTools": [],
+      "tunes": [],
+      "conversion": [],
+      "dataSchema": {
+        "kind": "embed",
+        "fields": [
+          {
+            "name": "url",
+            "class": "editable",
+            "value": "url",
+            "required": true
+          },
+          {
+            "name": "provider",
+            "class": "derived",
+            "value": "text",
+            "required": false
+          }
+        ]
+      },
+      "sanitize": {},
+      "paste": {
+        "url_patterns": [
+          {
+            "provider": "youtube",
+            "pattern": "^https?://(www\\.)?(youtube\\.com/watch\\?|youtu\\.be/|youtube\\.com/embed/)"
+          },
+          {
+            "provider": "vimeo",
+            "pattern": "^https?://(www\\.)?vimeo\\.com/\\d+"
+          },
+          {
+            "provider": "loom",
+            "pattern": "^https?://(www\\.)?loom\\.com/share/"
+          },
+          {
+            "provider": "figma",
+            "pattern": "^https?://(www\\.)?figma\\.com/(file|design|board)/"
+          },
+          {
+            "provider": "codepen",
+            "pattern": "^https?://(www\\.)?codepen\\.io/[^/]+/pen/"
+          },
+          {
+            "provider": "gist",
+            "pattern": "^https?://gist\\.github\\.com/"
+          },
+          {
+            "provider": "spotify",
+            "pattern": "^https?://open\\.spotify\\.com/"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "table",
+      "stableId": "blk.table.v1",
+      "class": {
+        "class": "authored"
+      },
+      "surface": "doc",
+      "body": "native",
+      "textBearing": false,
+      "inToolbox": true,
+      "toolbox": {
+        "title": "Table",
+        "icon": "table"
+      },
+      "shortcut": null,
+      "rendererBinding": "theorem.block.table",
+      "inlineTools": [],
+      "tunes": [
+        {
+          "id": "table.headings",
+          "title": "Header row",
+          "field": "with_headings",
+          "control": {
+            "control": "choice",
+            "options": [
+              {
+                "value": "true",
+                "title": "With header row"
+              },
+              {
+                "value": "false",
+                "title": "No header row"
+              }
+            ]
+          }
+        }
+      ],
+      "conversion": [],
+      "dataSchema": {
+        "kind": "table",
+        "fields": [
+          {
+            "name": "rows",
+            "class": "editable",
+            "value": "rows",
+            "required": true
+          },
+          {
+            "name": "with_headings",
+            "class": "editable",
+            "value": "boolean",
+            "required": false
+          }
+        ]
+      },
+      "sanitize": {
+        "rows": "allow_inline"
+      },
+      "paste": {}
+    },
+    {
+      "kind": "record_table",
+      "stableId": "blk.record-table.v1",
+      "class": {
+        "class": "projection",
+        "edit": "write_through"
+      },
+      "surface": "both",
+      "body": "native",
+      "textBearing": false,
+      "inToolbox": false,
+      "toolbox": {
+        "title": "Record table",
+        "icon": "table"
+      },
+      "shortcut": null,
+      "rendererBinding": "theorem.block.record_table",
+      "inlineTools": [],
+      "tunes": [],
+      "conversion": [],
+      "dataSchema": {
+        "kind": "record_table",
+        "fields": [
+          {
+            "name": "source",
+            "class": "immutable",
+            "value": "text",
+            "required": false
+          },
+          {
+            "name": "body",
+            "class": "derived",
+            "value": "text",
+            "required": false
+          }
+        ]
+      },
+      "sanitize": {
+        "body": "raw"
+      },
+      "paste": {}
+    },
+    {
+      "kind": "encode_view",
+      "stableId": "blk.encode-view.v1",
+      "class": {
+        "class": "projection",
+        "edit": "read_only"
+      },
+      "surface": "both",
+      "body": "native",
+      "textBearing": false,
+      "inToolbox": false,
+      "toolbox": {
+        "title": "Encode view",
+        "icon": "encode"
+      },
+      "shortcut": null,
+      "rendererBinding": "theorem.block.encode_view",
+      "inlineTools": [],
+      "tunes": [],
+      "conversion": [],
+      "dataSchema": {
+        "kind": "encode_view",
+        "fields": [
+          {
+            "name": "source",
+            "class": "immutable",
+            "value": "text",
+            "required": false
+          },
+          {
+            "name": "body",
+            "class": "derived",
+            "value": "text",
+            "required": false
+          }
+        ]
+      },
+      "sanitize": {
+        "body": "raw"
+      },
+      "paste": {}
+    },
+    {
+      "kind": "canvas",
+      "stableId": "blk.canvas.v1",
+      "class": {
+        "class": "projection",
+        "edit": "write_to_doc"
+      },
+      "surface": "both",
+      "body": "paint",
+      "textBearing": false,
+      "inToolbox": false,
+      "toolbox": {
+        "title": "Canvas",
+        "icon": "canvas"
+      },
+      "shortcut": null,
+      "rendererBinding": "theorem.block.canvas",
+      "inlineTools": [],
+      "tunes": [],
+      "conversion": [],
+      "dataSchema": {
+        "kind": "canvas",
+        "fields": [
+          {
+            "name": "source",
+            "class": "immutable",
+            "value": "text",
+            "required": false
+          },
+          {
+            "name": "body",
+            "class": "derived",
+            "value": "text",
+            "required": false
+          }
+        ]
+      },
+      "sanitize": {
+        "body": "raw"
+      },
+      "paste": {}
+    },
+    {
+      "kind": "thread",
+      "stableId": "blk.thread.v1",
+      "class": {
+        "class": "projection",
+        "edit": "read_only"
+      },
+      "surface": "both",
+      "body": "native",
+      "textBearing": false,
+      "inToolbox": false,
+      "toolbox": {
+        "title": "Thread",
+        "icon": "chat"
+      },
+      "shortcut": null,
+      "rendererBinding": "theorem.block.thread",
+      "inlineTools": [],
+      "tunes": [],
+      "conversion": [],
+      "dataSchema": {
+        "kind": "thread",
+        "fields": [
+          {
+            "name": "source",
+            "class": "immutable",
+            "value": "text",
+            "required": false
+          },
+          {
+            "name": "body",
+            "class": "derived",
+            "value": "text",
+            "required": false
+          }
+        ]
+      },
+      "sanitize": {
+        "body": "raw"
+      },
+      "paste": {}
+    }
+  ],
+  "toolbox": [
+    {
+      "kind": "paragraph",
+      "title": "Paragraph",
+      "icon": "paragraph",
+      "shortcut": "cmd-alt-0"
+    },
+    {
+      "kind": "heading",
+      "title": "Heading",
+      "icon": "heading",
+      "shortcut": "cmd-alt-1"
+    },
+    {
+      "kind": "list",
+      "title": "List",
+      "icon": "list",
+      "shortcut": "cmd-alt-2"
+    },
+    {
+      "kind": "checklist",
+      "title": "Checklist",
+      "icon": "checklist",
+      "shortcut": "cmd-alt-3"
+    },
+    {
+      "kind": "quote",
+      "title": "Quote",
+      "icon": "quote",
+      "shortcut": "cmd-alt-4"
+    },
+    {
+      "kind": "code",
+      "title": "Code",
+      "icon": "code",
+      "shortcut": "cmd-alt-5"
+    },
+    {
+      "kind": "divider",
+      "title": "Divider",
+      "icon": "divider",
+      "shortcut": "cmd-alt-6"
+    },
+    {
+      "kind": "image",
+      "title": "Image",
+      "icon": "image"
+    },
+    {
+      "kind": "embed",
+      "title": "Embed",
+      "icon": "embed"
+    },
+    {
+      "kind": "table",
+      "title": "Table",
+      "icon": "table"
+    }
+  ],
+  "shortcuts": [
+    {
+      "shortcut": "cmd-alt-0",
+      "kind": "paragraph"
+    },
+    {
+      "shortcut": "cmd-alt-1",
+      "kind": "heading"
+    },
+    {
+      "shortcut": "cmd-alt-2",
+      "kind": "list"
+    },
+    {
+      "shortcut": "cmd-alt-3",
+      "kind": "checklist"
+    },
+    {
+      "shortcut": "cmd-alt-4",
+      "kind": "quote"
+    },
+    {
+      "shortcut": "cmd-alt-5",
+      "kind": "code"
+    },
+    {
+      "shortcut": "cmd-alt-6",
+      "kind": "divider"
+    }
+  ],
+  "schema": "theorem-document/2",
+  "origin": "source"
+}
