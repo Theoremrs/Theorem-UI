@@ -1,0 +1,357 @@
+[
+  {
+    "name": "hopfield-1.1-after-dark",
+    "url": "http://127.0.0.1:3481/story/scenery-hopfield?theme=dark",
+    "width": 1440,
+    "height": 900,
+    "dark": true,
+    "sha256": "d68656bbf66a3526de9df8cc7d00d637bcd4e2d50e8d0c42000b453b9481cffa",
+    "bytes": 121868,
+    "metrics": {
+      "stageRect": {
+        "x": 0,
+        "y": 0,
+        "width": 1440,
+        "height": 900,
+        "top": 0,
+        "right": 1440,
+        "bottom": 900,
+        "left": 0
+      },
+      "hostRect": {
+        "x": 0,
+        "y": 0,
+        "width": 1440,
+        "height": 900,
+        "top": 0,
+        "right": 1440,
+        "bottom": 900,
+        "left": 0
+      },
+      "rangeInputs": 0,
+      "liveDisplays": 1,
+      "liveNodes": 8,
+      "liveListeners": 9,
+      "bindingRoles": [
+        "paint",
+        "probe",
+        "compare"
+      ]
+    },
+    "interactionResult": null,
+    "errors": [
+      "console.error: Failed to load resource: the server responded with a status of 404 ()",
+      "console.error: Failed to load resource: the server responded with a status of 503 ()"
+    ]
+  },
+  {
+    "name": "hopfield-1.1-after-light",
+    "url": "http://127.0.0.1:3481/story/scenery-hopfield?theme=light",
+    "width": 1440,
+    "height": 900,
+    "dark": false,
+    "sha256": "3e5a66026ca8d5766996aac96a8d05f722a72daa309d85076cb382b14f0e01a8",
+    "bytes": 127267,
+    "metrics": {
+      "stageRect": {
+        "x": 0,
+        "y": 0,
+        "width": 1440,
+        "height": 900,
+        "top": 0,
+        "right": 1440,
+        "bottom": 900,
+        "left": 0
+      },
+      "hostRect": {
+        "x": 0,
+        "y": 0,
+        "width": 1440,
+        "height": 900,
+        "top": 0,
+        "right": 1440,
+        "bottom": 900,
+        "left": 0
+      },
+      "rangeInputs": 0,
+      "liveDisplays": 1,
+      "liveNodes": 8,
+      "liveListeners": 9,
+      "bindingRoles": [
+        "paint",
+        "probe",
+        "compare"
+      ]
+    },
+    "interactionResult": null,
+    "errors": [
+      "console.error: Failed to load resource: the server responded with a status of 503 ()"
+    ]
+  },
+  {
+    "name": "gradient-descent-1.1-after-light",
+    "url": "http://127.0.0.1:3481/story/scenery-gradient-descent?theme=light",
+    "width": 1440,
+    "height": 900,
+    "dark": false,
+    "sha256": "b8d85d6ec1f45855c18e4ec14a05b913df542620b8905def52552cf955a45ea5",
+    "bytes": 120643,
+    "metrics": {
+      "stageRect": {
+        "x": 0,
+        "y": 0,
+        "width": 1440,
+        "height": 900,
+        "top": 0,
+        "right": 1440,
+        "bottom": 900,
+        "left": 0
+      },
+      "hostRect": {
+        "x": 0,
+        "y": 0,
+        "width": 1440,
+        "height": 900,
+        "top": 0,
+        "right": 1440,
+        "bottom": 900,
+        "left": 0
+      },
+      "rangeInputs": 0,
+      "liveDisplays": 1,
+      "liveNodes": 10,
+      "liveListeners": 9,
+      "bindingRoles": [
+        "grab",
+        "probe",
+        "compare"
+      ]
+    },
+    "interactionResult": null,
+    "errors": [
+      "console.error: Failed to load resource: the server responded with a status of 503 ()"
+    ]
+  },
+  {
+    "name": "gradient-descent-1.1-after-dark",
+    "url": "http://127.0.0.1:3481/story/scenery-gradient-descent?theme=dark",
+    "width": 1440,
+    "height": 900,
+    "dark": true,
+    "sha256": "ee3633a52fd7f961b967e9d2e8024cbedf0cc8b640dc7a6633cb9e8d9213bc5d",
+    "bytes": 125412,
+    "metrics": {
+      "stageRect": {
+        "x": 0,
+        "y": 0,
+        "width": 1440,
+        "height": 900,
+        "top": 0,
+        "right": 1440,
+        "bottom": 900,
+        "left": 0
+      },
+      "hostRect": {
+        "x": 0,
+        "y": 0,
+        "width": 1440,
+        "height": 900,
+        "top": 0,
+        "right": 1440,
+        "bottom": 900,
+        "left": 0
+      },
+      "rangeInputs": 0,
+      "liveDisplays": 1,
+      "liveNodes": 10,
+      "liveListeners": 9,
+      "bindingRoles": [
+        "grab",
+        "probe",
+        "compare"
+      ]
+    },
+    "interactionResult": null,
+    "errors": [
+      "console.error: Failed to load resource: the server responded with a status of 503 ()"
+    ]
+  },
+  {
+    "name": "pendulum-1.1-after-light",
+    "url": "http://127.0.0.1:3481/story/scenery-workbench?fixture=constrained-pendulum&theme=light&surface=focused",
+    "width": 1440,
+    "height": 900,
+    "dark": false,
+    "sha256": "291bdb51aac789abeef8d60e5b763d5b98f77909b26940576d9e8e2be6edf558",
+    "bytes": 49590,
+    "metrics": {
+      "stageRect": {
+        "x": 0,
+        "y": 0,
+        "width": 1440,
+        "height": 900,
+        "top": 0,
+        "right": 1440,
+        "bottom": 900,
+        "left": 0
+      },
+      "hostRect": {
+        "x": 0,
+        "y": 0,
+        "width": 1440,
+        "height": 900,
+        "top": 0,
+        "right": 1440,
+        "bottom": 900,
+        "left": 0
+      },
+      "rangeInputs": 0,
+      "liveDisplays": 1,
+      "liveNodes": 4,
+      "liveListeners": 4,
+      "bindingRoles": [
+        "grab",
+        "probe"
+      ]
+    },
+    "interactionResult": null,
+    "errors": [
+      "console.error: Failed to load resource: the server responded with a status of 503 ()"
+    ]
+  },
+  {
+    "name": "primitives-1.1-after-dark",
+    "url": "http://127.0.0.1:3481/story/scenery-workbench?fixture=primitives&theme=dark&surface=focused",
+    "width": 1440,
+    "height": 900,
+    "dark": true,
+    "sha256": "a4e6c2a86dbf3990a6fae273fd43ffd31b88c0df917b4c1f6b904b0fe33dd0ea",
+    "bytes": 65845,
+    "metrics": {
+      "stageRect": {
+        "x": 0,
+        "y": 0,
+        "width": 1440,
+        "height": 900,
+        "top": 0,
+        "right": 1440,
+        "bottom": 900,
+        "left": 0
+      },
+      "hostRect": {
+        "x": 0,
+        "y": 0,
+        "width": 1440,
+        "height": 900,
+        "top": 0,
+        "right": 1440,
+        "bottom": 900,
+        "left": 0
+      },
+      "rangeInputs": 0,
+      "liveDisplays": 1,
+      "liveNodes": 18,
+      "liveListeners": 17,
+      "bindingRoles": [
+        "grab",
+        "paint",
+        "connect",
+        "probe",
+        "compare",
+        "edit"
+      ]
+    },
+    "interactionResult": null,
+    "errors": [
+      "console.error: Failed to load resource: the server responded with a status of 503 ()"
+    ]
+  },
+  {
+    "name": "hopfield-1.1-after-tablet",
+    "url": "http://127.0.0.1:3481/story/scenery-hopfield?theme=dark",
+    "width": 768,
+    "height": 1024,
+    "dark": true,
+    "sha256": "4987acd0eb6985c2a2558eb36caa17d17c60dadafe5da7c3c3d21a815d49b759",
+    "bytes": 113592,
+    "metrics": {
+      "stageRect": {
+        "x": 0,
+        "y": 0,
+        "width": 768,
+        "height": 1024,
+        "top": 0,
+        "right": 768,
+        "bottom": 1024,
+        "left": 0
+      },
+      "hostRect": {
+        "x": 0,
+        "y": 0,
+        "width": 768,
+        "height": 1024,
+        "top": 0,
+        "right": 768,
+        "bottom": 1024,
+        "left": 0
+      },
+      "rangeInputs": 0,
+      "liveDisplays": 1,
+      "liveNodes": 8,
+      "liveListeners": 9,
+      "bindingRoles": [
+        "paint",
+        "probe",
+        "compare"
+      ]
+    },
+    "interactionResult": null,
+    "errors": [
+      "console.error: Failed to load resource: the server responded with a status of 503 ()"
+    ]
+  },
+  {
+    "name": "hopfield-1.1-after-mobile",
+    "url": "http://127.0.0.1:3481/story/scenery-hopfield?theme=dark",
+    "width": 390,
+    "height": 844,
+    "dark": true,
+    "sha256": "473ca9aff8d1a47657ed7e6c3d4cf685a5a3996c726222007d9d6226e79a2433",
+    "bytes": 71269,
+    "metrics": {
+      "stageRect": {
+        "x": 0,
+        "y": 0,
+        "width": 390,
+        "height": 844,
+        "top": 0,
+        "right": 390,
+        "bottom": 844,
+        "left": 0
+      },
+      "hostRect": {
+        "x": 0,
+        "y": 0,
+        "width": 390,
+        "height": 844,
+        "top": 0,
+        "right": 390,
+        "bottom": 844,
+        "left": 0
+      },
+      "rangeInputs": 0,
+      "liveDisplays": 1,
+      "liveNodes": 8,
+      "liveListeners": 9,
+      "bindingRoles": [
+        "paint",
+        "probe",
+        "compare"
+      ]
+    },
+    "interactionResult": null,
+    "errors": [
+      "console.error: Failed to load resource: the server responded with a status of 503 ()"
+    ]
+  }
+]

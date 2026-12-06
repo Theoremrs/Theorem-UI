@@ -15,6 +15,28 @@ import { bundleAppSources } from './export'
 
 const library = checkLibraryFromDisk()
 
+/**
+ * The module a library file's `./` or `../` import names, as the served map
+ * keys it: the path joined from where it was written, with its extension.
+ */
+function resolves(
+  files: Record<string, string>,
+  file: string,
+  specifier: string,
+): boolean {
+  const name = (/'([^']+)'/.exec(specifier)?.[1] ?? '').replace(/\?raw$/, '')
+  const parts = file.split('/').slice(0, -1)
+  for (const part of name.split('/')) {
+    if (part === '.' || part === '') continue
+    if (part === '..') {
+      if (!parts.length) return false
+      parts.pop()
+    } else parts.push(part)
+  }
+  const base = parts.join('/')
+  return [base, `${base}.ts`, `${base}.tsx`].some((candidate) => candidate in files)
+}
+
 function modules(entries: Record<string, { source: string; types?: string; url?: string }>) {
   const requested: Array<string> = []
   const request: AppDependencyFetch = async (input) => {
@@ -543,15 +565,56 @@ createRoot(document.body).render(<AnnotationLayer anchors={anchors}><Annotation 
     expect(bundle.code).toContain('theorem-app:main.tsx')
   }, 120_000)
 
+  test('bundles the orchestration surface with nothing fetched over the network', async () => {
+    // `@theorem/sdk` is served as source, module by module. An App that imports
+    // the run, the control, the coupling and the analysis gets the SDK's own
+    // modules and the runtime's — and no npm package, because the adapter
+    // CONTRACT it names (in a subdirectory) has no engine library in it.
+    const sources = {
+      entry: 'main.ts',
+      files: {
+        'main.ts': `import { ADAPTER_SCHEMA, Coupling, RunCoordinator, Science, SharedControl, modelView } from '@theorem/sdk'\ndocument.body.textContent = [ADAPTER_SCHEMA, typeof Coupling, typeof RunCoordinator, typeof Science, typeof SharedControl, typeof modelView].join(' ')`,
+      },
+    }
+    const remote = modules({})
+    const bundle = await bundleAppSources(sources, esbuild, new AppDependencies({}, remote.request))
+    expect(bundle.code).toContain('theorem.adapters/1')
+    expect(remote.requested).toEqual([])
+  }, 120_000)
+
+  test('bundles the visible half of an operation with nothing fetched', async () => {
+    // The feedback primitives and the activation boundary are served beside the
+    // rest of the SDK: an App that reaches a grab, a wire, a reading or a staged
+    // edit gets the SDK's own modules and `@theorem/runtime`'s — no engine, and no
+    // npm package fetched to build it. `measure` binds a reading with the
+    // annotation layer's evidence through the SDK's own port, so the annotation
+    // library's packages stay out of an App that only measures.
+    const sources = {
+      entry: 'main.ts',
+      files: {
+        'main.ts': `import { Activation, Comparison, GrabFeedback, MeasurementInstrument, connectionPoint, editable, grabbable } from '@theorem/sdk'
+document.body.textContent = [typeof Activation, typeof Comparison, typeof GrabFeedback, typeof MeasurementInstrument, typeof connectionPoint, typeof editable, typeof grabbable].join(' ')`,
+      },
+    }
+    const remote = modules({})
+    const bundle = await bundleAppSources(sources, esbuild, new AppDependencies({}, remote.request))
+    expect(remote.requested).toEqual([])
+    // What was bundled is the SDK's own: the measurement it makes is the
+    // measurement schema, not the annotation layer's components.
+    expect(bundle.code).toContain('theorem.artifact-sdk/measurement/1')
+    expect(bundle.code).not.toContain('tn-layer')
+  }, 120_000)
+
   test('registers every module a library\'s own files import', () => {
+    // A library's modules import each other by path, as the file on disk does:
+    // `./move` beside it, `../refusal` up from a subdirectory. A module the map
+    // does not carry is a module an App's build cannot resolve.
     const missing: Array<string> = []
-    for (const [library, files] of Object.entries(librarySources))
+    for (const [pkg, files] of Object.entries(librarySources))
       for (const [file, source] of Object.entries(files))
-        for (const [, name] of source.matchAll(/(?:from|import)\s+'\.\/([^']+)'/g)) {
-          const stem = name!.replace(/\?raw$/, '')
-          const found = [stem, `${stem}.ts`, `${stem}.tsx`].some((candidate) => candidate in files)
-          if (!found) missing.push(`${library}/${file} imports ./${name}`)
-        }
+        for (const [specifier] of source.matchAll(/(?:from|import)\s+'\.\.?\/[^']+'/g))
+          if (!resolves(files, file, specifier))
+            missing.push(`${pkg}/${file} imports ${specifier}`)
     expect(missing).toEqual([])
   })
 

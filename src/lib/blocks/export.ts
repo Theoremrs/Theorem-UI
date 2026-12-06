@@ -24,7 +24,7 @@ import { toBase64 } from './state'
 import { importMap } from './vendor/manifest'
 import { vendorModules } from './vendor/modules'
 import { appLibrary } from './app-libraries'
-import { libraryModule } from './app-library-sources'
+import { libraryModuleAt } from './app-library-sources'
 import { canonicalJson, digestBytes } from './artifact-runtime'
 
 const INLINE_SCRIPT_CHAR_MAP: Record<string, string> = {
@@ -138,8 +138,7 @@ export async function implementationDigest(
       continue
     }
     if (namespace === NAMESPACE.library) {
-      const slash = path.lastIndexOf('/')
-      const module = libraryModule(path.slice(0, slash), path.slice(slash + 1))
+      const module = libraryModuleAt(path)
       if (module) {
         read[input] = await digestBytes(encoder.encode(module.source))
         continue
@@ -379,6 +378,7 @@ const LOADERS: Record<string, Esbuild.Loader> = {
   ts: 'ts',
   jsx: 'jsx',
   js: 'js',
+  mjs: 'js',
   css: 'css',
   json: 'json',
 }
@@ -583,14 +583,23 @@ function appPlugin(
  * the one vendored React and the library's pinned packages.
  */
 function resolveDependencies(build: Esbuild.PluginBuild, dependencies: AppDependencies) {
-  // A library's own modules, `./name` beside the one importing them.
-  build.onResolve(
-    { filter: /^\.\/[\w-]+(?:\.\w+)?$/, namespace: NAMESPACE.library },
-    ({ path, importer }) => ({
-      path: `${importer.slice(0, importer.lastIndexOf('/'))}/${path.slice(2)}`,
-      namespace: NAMESPACE.library,
-    }),
-  )
+  // A library's own modules, by the path the file on disk would use: `./name`
+  // beside the one importing them, `../name` up from a subdirectory, and
+  // `./sub/name` into one — so a library keeps its modules where they belong and
+  // an import inside it reads as it does in the repository.
+  build.onResolve({ filter: /^\.\.?\//, namespace: NAMESPACE.library }, ({ path, importer }) => {
+    const resolved = joinSource(importer, path)
+    const at = resolved === null ? undefined : libraryModuleAt(resolved)
+    // A library module never reaches outside its own library: two libraries
+    // import each other by name, never by path.
+    if (!at || !resolved?.startsWith(`${at.library}/`))
+      return {
+        errors: [
+          { text: `"${path}" from ${importer} is not a module of the library it is in` },
+        ],
+      }
+    return { path: resolved, namespace: NAMESPACE.library }
+  })
   build.onResolve({ filter: /.*/ }, async ({ path, importer, namespace, kind }) => {
     if (kind === 'url-token' && /^(?:data:|#)/.test(path))
       return { path, external: true }
@@ -616,8 +625,7 @@ function resolveDependencies(build: Esbuild.PluginBuild, dependencies: AppDepend
     ({ path }) => ({ contents: vendorModules[path], loader: 'js' }),
   )
   build.onLoad({ filter: /.*/, namespace: NAMESPACE.library }, ({ path }) => {
-    const slash = path.lastIndexOf('/')
-    const module = libraryModule(path.slice(0, slash), path.slice(slash + 1))
+    const module = libraryModuleAt(path)
     return module === undefined
       ? { errors: [{ text: `No module "${path}"` }] }
       : { contents: module.source, loader: LOADERS[module.file.slice(module.file.lastIndexOf('.') + 1)] ?? 'ts' }

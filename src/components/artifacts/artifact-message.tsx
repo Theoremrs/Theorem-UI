@@ -79,7 +79,7 @@ export function ArtifactMessage({ artifact }: { artifact: TheoremArtifact }) {
     const id = s.views[viewId]
     return id !== undefined && s.expanded === id
   })
-  useWorkspaceOnArrival(hosted, viewId, artifact.partId)
+  useWorkspaceOnArrival(hosted, viewId, artifact.artifactId)
   const show = () => {
     launch()
     open(artifact.artifactId, latest ? undefined : artifact.revision)
@@ -296,17 +296,17 @@ function ArtifactMessageCard({
 function useWorkspaceOnArrival(
   hosted: boolean,
   viewId: string,
-  partId: string,
+  artifactId: string,
 ) {
   const following = useFollow((s) => s.following)
   const arriving = useAuiState((s) => s.message.status?.type === 'running')
   const opened = useRef<string | undefined>(undefined)
   useEffect(() => {
     if (!hosted || !arriving || !following) return
-    if (opened.current === partId) return
-    opened.current = partId
-    takeWorkspaceOnArrival(viewId, following)
-  }, [hosted, arriving, following, viewId, partId])
+    if (opened.current === artifactId) return
+    opened.current = artifactId
+    takeWorkspaceOnArrival(viewId, following, artifactId)
+  }, [hosted, arriving, following, viewId, artifactId])
 }
 
 /** `follows`: an artifact the working turn writes opens in its panel as it does. */

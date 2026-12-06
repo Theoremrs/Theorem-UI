@@ -27,6 +27,13 @@ import type {
   DossierContext,
   DossierState,
   FrameError,
+  FrameHandoffAdoptionResult,
+  FrameHandoffSnapshot,
+  FrameInteractionState,
+  FrameReadinessPolicy,
+  FrameReadySignal,
+  LiveConstructionRequest,
+  LiveConstructionResult,
   ModelTrace,
   ModuleValues,
   PageMethods,
@@ -57,6 +64,53 @@ interface ViewSelection {
 }
 let chosen: ViewSelection | null = null
 let reportSelection: (event?: Event) => void = () => {}
+
+type HandoffExporter = () =>
+  | FrameHandoffSnapshot
+  | null
+  | Promise<FrameHandoffSnapshot | null>
+type HandoffAdopter = (
+  snapshot: FrameHandoffSnapshot,
+) => FrameHandoffAdoptionResult | Promise<FrameHandoffAdoptionResult>
+type HandoffDeltaExporter = (
+  sinceSeq: number,
+) => Array<Record<string, unknown>> | Promise<Array<Record<string, unknown>>>
+type HandoffDeltaApplier = (
+  deltas: Array<Record<string, unknown>>,
+) => { appliedDeltaIds: Array<string> } | Promise<{ appliedDeltaIds: Array<string> }>
+type LiveConstructionHandler = (
+  request: LiveConstructionRequest,
+) => LiveConstructionResult | Promise<LiveConstructionResult>
+
+let handoffExporter: HandoffExporter | undefined
+let handoffAdopter: HandoffAdopter | undefined
+let handoffDeltaExporter: HandoffDeltaExporter | undefined
+let handoffDeltaApplier: HandoffDeltaApplier | undefined
+let liveConstructionHandler: LiveConstructionHandler | undefined
+let pendingReadinessPolicy: FrameReadinessPolicy | undefined
+
+const readMetaReadinessPolicy = (): FrameReadinessPolicy | undefined => {
+  const meta = document.querySelector<HTMLMetaElement>(
+    'meta[name="theorem:readiness"]',
+  )
+  const content = meta?.getAttribute('content')?.trim().toLowerCase()
+  if (!content) return undefined
+  if (content === 'scene' || content === 'procedural' || content === '3d') {
+    return {
+      explicitOnly: true,
+      kind: content,
+      requireSceneEvidence: true,
+    }
+  }
+  if (content === 'explicit') {
+    return {
+      explicitOnly: true,
+      kind: 'app',
+      requireSceneEvidence: false,
+    }
+  }
+  return undefined
+}
 
 const context = connectToPage().then((port) => {
   const rpc = rpcOver(port)
@@ -109,6 +163,84 @@ const context = connectToPage().then((port) => {
   })
   serve<SandboxMethods, 'controls.list'>(rpc, 'controls.list', () => listControls())
   serve<SandboxMethods, 'controls.act'>(rpc, 'controls.act', (act) => actOnControl(act))
+  serve<SandboxMethods, 'frame.export_state'>(rpc, 'frame.export_state', async () => {
+    if (!handoffExporter) return null
+    return await handoffExporter()
+  })
+  serve<SandboxMethods, 'frame.adopt_state'>(
+    rpc,
+    'frame.adopt_state',
+    async ({ snapshot }) => {
+      if (!handoffAdopter) {
+        return snapshot.required
+          ? {
+              ok: false,
+              reason:
+                'Standby candidate does not implement required simulation/construction state handoff adoption.',
+            }
+          : { ok: true, summary: 'No adopter registered; optional handoff skipped.' }
+      }
+      try {
+        return await handoffAdopter(snapshot)
+      } catch (error) {
+        return {
+          ok: false,
+          reason:
+            error instanceof Error
+              ? error.message
+              : `State adoption failed: ${String(error)}`,
+        }
+      }
+    },
+  )
+  serve<SandboxMethods, 'frame.export_deltas_since'>(
+    rpc,
+    'frame.export_deltas_since',
+    async ({ sinceSeq }) => {
+      if (!handoffDeltaExporter) return []
+      return await handoffDeltaExporter(sinceSeq)
+    },
+  )
+  serve<SandboxMethods, 'frame.apply_deltas'>(
+    rpc,
+    'frame.apply_deltas',
+    async ({ deltas }) => {
+      if (!handoffDeltaApplier) return { appliedDeltaIds: [] }
+      return await handoffDeltaApplier(deltas)
+    },
+  )
+  serve<SandboxMethods, 'world.operate'>(
+    rpc,
+    'world.operate',
+    async (request) => {
+      if (!liveConstructionHandler) {
+        return {
+          ok: false,
+          status: 'unavailable',
+          reason: 'No live construction world is mounted in this App.',
+        }
+      }
+      try {
+        return await liveConstructionHandler(request)
+      } catch (error) {
+        return {
+          ok: false,
+          status: 'refused',
+          reason: error instanceof Error ? error.message : String(error),
+        }
+      }
+    },
+  )
+  // Publish declared readiness policy immediately on bridge connect so
+  // 3D/procedural scenes disable layout-resize fallback before any resize fires.
+  const initialPolicy = pendingReadinessPolicy ?? readMetaReadinessPolicy()
+  if (initialPolicy) {
+    void call<PageMethods, 'frame.readiness_policy'>(
+      rpc,
+      'frame.readiness_policy',
+      initialPolicy,
+    ).catch(() => {})
+  }
   // A page that never stops changing never settles into a snapshot, so the
   // page can ask for one.
   serve<SandboxMethods, 'frame.look'>(rpc, 'frame.look', () => lookNow())
@@ -211,6 +343,77 @@ const context = connectToPage().then((port) => {
   }
   document.addEventListener('pointerdown', used, true)
   document.addEventListener('keydown', used, true)
+
+  // Relay in-iframe pointer drag and IME composition lifecycle to the host so
+  // standby swaps safely defer across the iframe boundary (events inside an
+  // iframe never bubble to the parent document).
+  const activePointers = new Set<number>()
+  let pointerEngaged = false
+  let compositionEngaged = false
+  const emitInteraction = (state: FrameInteractionState) => {
+    void call<PageMethods, 'frame.interaction_state'>(
+      rpc,
+      'frame.interaction_state',
+      state,
+    ).catch(() => {})
+  }
+  const setPointerEngaged = (active: boolean) => {
+    if (pointerEngaged === active) return
+    pointerEngaged = active
+    emitInteraction({ kind: 'pointer', active })
+  }
+  const setCompositionEngaged = (active: boolean) => {
+    if (compositionEngaged === active) return
+    compositionEngaged = active
+    emitInteraction({ kind: 'composition', active })
+  }
+  const releasePointer = (pointerId: number) => {
+    if (!activePointers.delete(pointerId)) return
+    if (activePointers.size === 0) setPointerEngaged(false)
+  }
+  const clearAllInteractions = () => {
+    activePointers.clear()
+    setPointerEngaged(false)
+    setCompositionEngaged(false)
+  }
+  document.addEventListener(
+    'pointerdown',
+    (event) => {
+      if (event.pointerType === 'mouse' && event.button !== 0) return
+      activePointers.add(event.pointerId)
+      setPointerEngaged(true)
+    },
+    true,
+  )
+  window.addEventListener(
+    'pointerup',
+    (event) => releasePointer(event.pointerId),
+    true,
+  )
+  window.addEventListener(
+    'pointercancel',
+    (event) => releasePointer(event.pointerId),
+    true,
+  )
+  document.addEventListener(
+    'lostpointercapture',
+    (event) => releasePointer(event.pointerId),
+    true,
+  )
+  document.addEventListener(
+    'compositionstart',
+    () => setCompositionEngaged(true),
+    true,
+  )
+  document.addEventListener(
+    'compositionend',
+    () => setCompositionEngaged(false),
+    true,
+  )
+  window.addEventListener('blur', clearAllInteractions)
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) clearAllInteractions()
+  })
   // A click collapses the text selection after pointerup has reported what it
   // pointed at; only a selection with text in it is news.
   document.addEventListener('selectionchange', () => {
@@ -400,7 +603,8 @@ const theorem = {
    * functions its visible element already calls; the agent reads and changes
    * it through them (the client operation `app.control`), and the reply says
    * the value read back. `@theorem/ui`'s controls do this when given a
-   * `control` name.
+   * `control` name, and so does a notebook's `views.param`, which reaches this
+   * registry here rather than carrying one of its own: the page reads only this.
    */
   controls: {
     /** Names a control for the agent until the returned function is called. */
@@ -417,6 +621,112 @@ const theorem = {
     now: presentationNow,
     /** Calls `listener` with the presentation now, if any, and after each change. */
     onChange: onPresentation,
+  },
+  /**
+   * Declare that this App requires explicit renderer/state readiness instead of
+   * qualifying via the host's layout-resize compatibility fallback.
+   */
+  requireExplicitReadiness: async (
+    policy: Partial<FrameReadinessPolicy> = {},
+  ): Promise<void> => {
+    const resolved: FrameReadinessPolicy = {
+      explicitOnly: policy.explicitOnly ?? true,
+      ...(policy.kind !== undefined && { kind: policy.kind }),
+      ...(policy.requireSceneEvidence !== undefined && {
+        requireSceneEvidence: policy.requireSceneEvidence,
+      }),
+    }
+    pendingReadinessPolicy = resolved
+    await call<PageMethods, 'frame.readiness_policy'>(
+      (await context).cells.rpc,
+      'frame.readiness_policy',
+      resolved,
+    )
+  },
+  /**
+   * Announce that this App revision has hydrated/restored state and rendered its
+   * interactive subject. Distinct from `window.theorem.ready`, which resolves
+   * as soon as the bridge connects.
+   */
+  readyForInteraction: async (detail: FrameReadySignal = {}): Promise<void> => {
+    await call<PageMethods, 'frame.ready'>(
+      (await context).cells.rpc,
+      'frame.ready',
+      {
+        ...(detail.kind !== undefined && { kind: detail.kind }),
+        hydrated: detail.hydrated ?? true,
+        ...(detail.stateRestored !== undefined && {
+          stateRestored: detail.stateRestored,
+        }),
+        subjectRendered: detail.subjectRendered ?? true,
+        ...(detail.firstSubjectRendered !== undefined && {
+          firstSubjectRendered: detail.firstSubjectRendered,
+        }),
+        ...(detail.shadersReady !== undefined && {
+          shadersReady: detail.shadersReady,
+        }),
+        ...(detail.assetsReady !== undefined && {
+          assetsReady: detail.assetsReady,
+        }),
+        ...(detail.drawnPrimitives !== undefined && {
+          drawnPrimitives: detail.drawnPrimitives,
+        }),
+        interactionReady: detail.interactionReady ?? true,
+        ...(detail.stateSchemaVersion !== undefined && {
+          stateSchemaVersion: detail.stateSchemaVersion,
+        }),
+        ...(detail.constructionRevision !== undefined && {
+          constructionRevision: detail.constructionRevision,
+        }),
+        ...(detail.packageDigest !== undefined && {
+          packageDigest: detail.packageDigest,
+        }),
+      },
+    )
+  },
+  /**
+   * Live state handoff hooks for preserving simulation, procedural graph,
+   * timeline, and camera state across double-buffered standby replacement.
+   */
+  handoff: {
+    registerExporter: (exporter: HandoffExporter): (() => void) => {
+      handoffExporter = exporter
+      return () => {
+        if (handoffExporter === exporter) handoffExporter = undefined
+      }
+    },
+    registerAdopter: (adopter: HandoffAdopter): (() => void) => {
+      handoffAdopter = adopter
+      return () => {
+        if (handoffAdopter === adopter) handoffAdopter = undefined
+      }
+    },
+    registerDeltaExporter: (exporter: HandoffDeltaExporter): (() => void) => {
+      handoffDeltaExporter = exporter
+      return () => {
+        if (handoffDeltaExporter === exporter) handoffDeltaExporter = undefined
+      }
+    },
+    registerDeltaApplier: (applier: HandoffDeltaApplier): (() => void) => {
+      handoffDeltaApplier = applier
+      return () => {
+        if (handoffDeltaApplier === applier) handoffDeltaApplier = undefined
+      }
+    },
+  },
+  /**
+   * Live construction world hook so an agent can inspect, edit, and prepare/
+   * activate dual-fenced extensions on an already-running world through the
+   * real `app.control` product operation without reloading the frame.
+   */
+  construction: {
+    register: (handler: LiveConstructionHandler): (() => void) => {
+      liveConstructionHandler = handler
+      return () => {
+        if (liveConstructionHandler === handler)
+          liveConstructionHandler = undefined
+      }
+    },
   },
   files: {
     text: files('text'),

@@ -1,0 +1,241 @@
+{
+  "recordedAt": "2026-12-04T17:22:42.798Z",
+  "frozenHostCommit": "a9410eccfb641e5411fd04051312d70f1366f3c4",
+  "hostDiffBytes": 0,
+  "pageErrors": [],
+  "sliderAudit": {
+    "rangeInputs": 0,
+    "roleSliders": 0
+  },
+  "reusedComponent": {
+    "id": "component:geom.proximityReveal",
+    "opType": "geom.proximityReveal",
+    "digest": "fnv1a32:808c5011",
+    "extractedSourceSha256": "46242594b898c00b3136624d64dddddac9272c01ab709d4cace7e24ccf9e8d8b",
+    "reusedSourceSha256": "46242594b898c00b3136624d64dddddac9272c01ab709d4cace7e24ccf9e8d8b",
+    "exactVerbatimReuseMatch": true
+  },
+  "structuralDifference": {
+    "domain": "3D Parametric Helical Ribbon & Counter-Wound Point-Field Observatory",
+    "nodes": 13,
+    "edges": 21,
+    "cameraOp": "camera.orbit",
+    "pointCount": 2600,
+    "curveCount": 3,
+    "containsRoomOrKioskNodes": false
+  },
+  "causalRevealEffect": {
+    "activeVisiblePointsAt35s": 1782,
+    "bypassedVisiblePointsAt35s": 2600,
+    "bypassMeanPixelDiff": 2.038
+  },
+  "shots": [
+    {
+      "id": "01-overview-0.0s",
+      "time": 0,
+      "stateDigest": "fnv1a32:5ffad44c",
+      "cablesOut": {
+        "value": 0
+      },
+      "revealPreview": {
+        "meshes": 1,
+        "triangles": 0,
+        "edges": 26,
+        "visibleEdges": 15,
+        "curves": 3,
+        "points": 2600,
+        "visiblePoints": 1814,
+        "groups": [
+          "curve-counter-helix",
+          "curve-primary-helix",
+          "datum-grid",
+          "datum-ring",
+          "field-cyan-violet",
+          "field-gold-rose"
+        ],
+        "boundsMin": [
+          -9,
+          -1.22,
+          -9
+        ],
+        "boundsMax": [
+          9,
+          8.09,
+          9
+        ]
+      },
+      "cameraPreview": {
+        "position": [
+          12.517,
+          7.3,
+          5.057
+        ],
+        "target": [
+          0,
+          3.5,
+          0
+        ],
+        "fovDeg": 46,
+        "orthoBlend": 0,
+        "orthoHeight": 16
+      }
+    },
+    {
+      "id": "02-sweep-3.5s",
+      "time": 3.5,
+      "stateDigest": "fnv1a32:c3e0c7c9",
+      "cablesOut": {
+        "value": 1.6426
+      },
+      "revealPreview": {
+        "meshes": 1,
+        "triangles": 0,
+        "edges": 26,
+        "visibleEdges": 14,
+        "curves": 3,
+        "points": 2600,
+        "visiblePoints": 1782,
+        "groups": [
+          "curve-counter-helix",
+          "curve-primary-helix",
+          "datum-grid",
+          "datum-ring",
+          "field-cyan-violet",
+          "field-gold-rose"
+        ],
+        "boundsMin": [
+          -9,
+          -1.17,
+          -9
+        ],
+        "boundsMax": [
+          9,
+          8.03,
+          9
+        ]
+      },
+      "cameraPreview": {
+        "position": [
+          -8.125,
+          7.3,
+          10.782
+        ],
+        "target": [
+          0,
+          3.5,
+          0
+        ],
+        "fovDeg": 46,
+        "orthoBlend": 0,
+        "orthoHeight": 16
+      }
+    },
+    {
+      "id": "03-apex-7.0s",
+      "time": 7,
+      "stateDigest": "fnv1a32:b3f80e5a",
+      "cablesOut": {
+        "value": 3.9943
+      },
+      "revealPreview": {
+        "meshes": 1,
+        "triangles": 0,
+        "edges": 26,
+        "visibleEdges": 14,
+        "curves": 3,
+        "points": 2600,
+        "visiblePoints": 1816,
+        "groups": [
+          "curve-counter-helix",
+          "curve-primary-helix",
+          "datum-grid",
+          "datum-ring",
+          "field-cyan-violet",
+          "field-gold-rose"
+        ],
+        "boundsMin": [
+          -9,
+          -1.31,
+          -9
+        ],
+        "boundsMax": [
+          9,
+          8.18,
+          9
+        ]
+      },
+      "cameraPreview": {
+        "position": [
+          -8.311,
+          7.3,
+          -10.638
+        ],
+        "target": [
+          0,
+          3.5,
+          0
+        ],
+        "fovDeg": 46,
+        "orthoBlend": 0,
+        "orthoHeight": 16
+      }
+    },
+    {
+      "id": "04-closure-10.5s",
+      "time": 10.5,
+      "stateDigest": "fnv1a32:dafc59d5",
+      "cablesOut": {
+        "value": 5.1178
+      },
+      "revealPreview": {
+        "meshes": 1,
+        "triangles": 0,
+        "edges": 26,
+        "visibleEdges": 15,
+        "curves": 3,
+        "points": 2600,
+        "visiblePoints": 1782,
+        "groups": [
+          "curve-counter-helix",
+          "curve-primary-helix",
+          "datum-grid",
+          "datum-ring",
+          "field-cyan-violet",
+          "field-gold-rose"
+        ],
+        "boundsMin": [
+          -9,
+          -1.12,
+          -9
+        ],
+        "boundsMax": [
+          9,
+          7.98,
+          9
+        ]
+      },
+      "cameraPreview": {
+        "position": [
+          12.427,
+          7.3,
+          -5.275
+        ],
+        "target": [
+          0,
+          3.5,
+          0
+        ],
+        "fovDeg": 46,
+        "orthoBlend": 0,
+        "orthoHeight": 16
+      }
+    }
+  ],
+  "video": {
+    "mp4Path": "docs/plans/evidence/live-computation-1.0/recovery/proof3/proof3-helical-observatory.mp4",
+    "mp4Bytes": 7272317,
+    "mp4Sha256": "5d8f1bb7be17c92ff5f2dc7934f896cde06cb7cbbe8545d826bad9761f0f8bba",
+    "fps": 15,
+    "durationSeconds": 12
+  }
+}

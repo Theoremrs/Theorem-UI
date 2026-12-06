@@ -1,0 +1,255 @@
+{
+  "id": "LC-P-04",
+  "title": "Typed connection success, incompatibility and explicit conversion",
+  "criteria": [
+    "LC-AC-04"
+  ],
+  "capabilities": [
+    "canonical-read",
+    "typed-connect"
+  ],
+  "candidateLanes": [
+    "ui"
+  ],
+  "dependencyLanes": [],
+  "status": "passed",
+  "startedAt": "2026-12-04T16:11:09.853Z",
+  "evidence": [
+    {
+      "path": "LC-P-04/00001-adapter-manifest.json",
+      "sha256": "354b90fd09a225e525d437a9511b920b50397d32352aa51960227eb5fcd321aa",
+      "mediaType": "application/json",
+      "byteLength": 2284
+    },
+    {
+      "path": "LC-P-04/adapter-evidence/001-identity-evidence.json",
+      "sha256": "88ff0eaa451d129fc88425e43e8a96b61ebd85bd719f9f29e71c37f4e19563e9",
+      "mediaType": "application/json",
+      "byteLength": 4421
+    },
+    {
+      "path": "LC-P-04/00002-fixture-request.json",
+      "sha256": "b4110bfc7440d8bd085a066b59771b14bc71903c412578607e1ee5c8bc30a6bf",
+      "mediaType": "application/json",
+      "byteLength": 390
+    },
+    {
+      "path": "LC-P-04/00003-request-connect.json",
+      "sha256": "86247bebc14d9cedab73718cb4c6f6972a8e499e6210f652758ca4663340a537",
+      "mediaType": "application/json",
+      "byteLength": 39
+    },
+    {
+      "path": "LC-P-04/00004-response-connect.json",
+      "sha256": "bb5848afb6cc69d3cdc376cabc4763c2b8b1962848dca2c622f02a487ef6c91b",
+      "mediaType": "application/json",
+      "byteLength": 137
+    },
+    {
+      "path": "LC-P-04/00005-request-setPort.json",
+      "sha256": "ac25cd18465bcf777c5d14f134510dc372a0bcd073d7da7c7237f9526616a50d",
+      "mediaType": "application/json",
+      "byteLength": 61
+    },
+    {
+      "path": "LC-P-04/00006-response-setPort.json",
+      "sha256": "12b34da73b0c67a0319e6eddbd3582af66e3b558b4d44e4a6860e0cec20d726f",
+      "mediaType": "application/json",
+      "byteLength": 17
+    },
+    {
+      "path": "LC-P-04/00007-request-readPort.json",
+      "sha256": "57c7fa6c1bb1c3d077291fd9ab06b07fdeb4734ec68805bd7d993b8e9cfc0173",
+      "mediaType": "application/json",
+      "byteLength": 21
+    },
+    {
+      "path": "LC-P-04/00008-response-readPort.json",
+      "sha256": "9e0e8b3e82c030b0f1aadddf07f7e86248ebef9bb8d5431646b61df2ad1c55cc",
+      "mediaType": "application/json",
+      "byteLength": 41
+    },
+    {
+      "path": "LC-P-04/00009-before-incompatible.json",
+      "sha256": "dabc412c5682d320571c6898af7a29bd0c6e0c8da306859c8db25c3a61dda392",
+      "mediaType": "application/json",
+      "byteLength": 1456
+    },
+    {
+      "path": "LC-P-04/00010-request-connect.json",
+      "sha256": "c1287ef1b892d7afc035181186a3a222ab8833fd432987a1920683e497c55ab7",
+      "mediaType": "application/json",
+      "byteLength": 127
+    },
+    {
+      "path": "LC-P-04/00011-response-connect.json",
+      "sha256": "e271232bcc0904cb105ed5159a239a10db10fe6172f5db71c5aee0d35e0be7b9",
+      "mediaType": "application/json",
+      "byteLength": 196
+    },
+    {
+      "path": "LC-P-04/00012-after-incompatible.json",
+      "sha256": "dabc412c5682d320571c6898af7a29bd0c6e0c8da306859c8db25c3a61dda392",
+      "mediaType": "application/json",
+      "byteLength": 1456
+    },
+    {
+      "path": "LC-P-04/00013-before-incompatible.json",
+      "sha256": "dabc412c5682d320571c6898af7a29bd0c6e0c8da306859c8db25c3a61dda392",
+      "mediaType": "application/json",
+      "byteLength": 1456
+    },
+    {
+      "path": "LC-P-04/00014-request-connect.json",
+      "sha256": "3076aad7921a4724956b69656e4fbdc14a26fd69ef7bbc644f8418f467f5ca49",
+      "mediaType": "application/json",
+      "byteLength": 117
+    },
+    {
+      "path": "LC-P-04/00015-response-connect.json",
+      "sha256": "c4c76dcd2b7dc7aa3c2f2cf70051275d6bd0a6be8ef535b58800489f22324556",
+      "mediaType": "application/json",
+      "byteLength": 196
+    },
+    {
+      "path": "LC-P-04/00016-after-incompatible.json",
+      "sha256": "dabc412c5682d320571c6898af7a29bd0c6e0c8da306859c8db25c3a61dda392",
+      "mediaType": "application/json",
+      "byteLength": 1456
+    },
+    {
+      "path": "LC-P-04/00017-before-incompatible.json",
+      "sha256": "dabc412c5682d320571c6898af7a29bd0c6e0c8da306859c8db25c3a61dda392",
+      "mediaType": "application/json",
+      "byteLength": 1456
+    },
+    {
+      "path": "LC-P-04/00018-request-connect.json",
+      "sha256": "527ca8efb9f5e87ecee7789b6aa1d526149132317beabce11003953969f48b25",
+      "mediaType": "application/json",
+      "byteLength": 114
+    },
+    {
+      "path": "LC-P-04/00019-response-connect.json",
+      "sha256": "fc313ab71e170e09f6b481b7fe3141976970d12e34991518c1fe73feed6260b5",
+      "mediaType": "application/json",
+      "byteLength": 243
+    },
+    {
+      "path": "LC-P-04/00020-after-incompatible.json",
+      "sha256": "dabc412c5682d320571c6898af7a29bd0c6e0c8da306859c8db25c3a61dda392",
+      "mediaType": "application/json",
+      "byteLength": 1456
+    },
+    {
+      "path": "LC-P-04/00021-before-incompatible.json",
+      "sha256": "dabc412c5682d320571c6898af7a29bd0c6e0c8da306859c8db25c3a61dda392",
+      "mediaType": "application/json",
+      "byteLength": 1456
+    },
+    {
+      "path": "LC-P-04/00022-request-connect.json",
+      "sha256": "e3e7d50567165ce5c0d29359115a8b80c0383ffc0848669a2fde9e6d6b8a3411",
+      "mediaType": "application/json",
+      "byteLength": 120
+    },
+    {
+      "path": "LC-P-04/00023-response-connect.json",
+      "sha256": "0b0d744bc50eeb5fb1651b30a0c462697cec8444ababc6af6c9d167209f52e09",
+      "mediaType": "application/json",
+      "byteLength": 215
+    },
+    {
+      "path": "LC-P-04/00024-after-incompatible.json",
+      "sha256": "dabc412c5682d320571c6898af7a29bd0c6e0c8da306859c8db25c3a61dda392",
+      "mediaType": "application/json",
+      "byteLength": 1456
+    },
+    {
+      "path": "LC-P-04/00025-before-incompatible.json",
+      "sha256": "dabc412c5682d320571c6898af7a29bd0c6e0c8da306859c8db25c3a61dda392",
+      "mediaType": "application/json",
+      "byteLength": 1456
+    },
+    {
+      "path": "LC-P-04/00026-request-connect.json",
+      "sha256": "e45c637badc207964f70f55dd51c1e6707af3d6d4a868dd955e13d61f723908c",
+      "mediaType": "application/json",
+      "byteLength": 124
+    },
+    {
+      "path": "LC-P-04/00027-response-connect.json",
+      "sha256": "88b89b8a2ec65c54c9c756baec8a08ccb31e572ad75b5a423c0a1f250b69b42a",
+      "mediaType": "application/json",
+      "byteLength": 207
+    },
+    {
+      "path": "LC-P-04/00028-after-incompatible.json",
+      "sha256": "dabc412c5682d320571c6898af7a29bd0c6e0c8da306859c8db25c3a61dda392",
+      "mediaType": "application/json",
+      "byteLength": 1456
+    },
+    {
+      "path": "LC-P-04/00029-request-connect.json",
+      "sha256": "2dfb141674041fdc0df9c9b55e35d34c7a0e03c87e9a999590446e20bf886180",
+      "mediaType": "application/json",
+      "byteLength": 95
+    },
+    {
+      "path": "LC-P-04/00030-response-connect.json",
+      "sha256": "b8091c4cdb766d3ed6b9fa8787a89aac5aaf9a815514b319ebf5e04bde853377",
+      "mediaType": "application/json",
+      "byteLength": 176
+    },
+    {
+      "path": "LC-P-04/00031-request-setPort.json",
+      "sha256": "fd765b6233c56ae22f5b5ed0e55174f8b28e3a2c330adffcf1f22e27ac7bd54c",
+      "mediaType": "application/json",
+      "byteLength": 78
+    },
+    {
+      "path": "LC-P-04/00032-response-setPort.json",
+      "sha256": "12b34da73b0c67a0319e6eddbd3582af66e3b558b4d44e4a6860e0cec20d726f",
+      "mediaType": "application/json",
+      "byteLength": 17
+    },
+    {
+      "path": "LC-P-04/00033-request-readPort.json",
+      "sha256": "57c7fa6c1bb1c3d077291fd9ab06b07fdeb4734ec68805bd7d993b8e9cfc0173",
+      "mediaType": "application/json",
+      "byteLength": 21
+    },
+    {
+      "path": "LC-P-04/00034-response-readPort.json",
+      "sha256": "a3613def5d4d6bcc5319fa2383734d11df991d0764b0d0ef5788363e16440cbd",
+      "mediaType": "application/json",
+      "byteLength": 46
+    },
+    {
+      "path": "LC-P-04/00035-request-connect.json",
+      "sha256": "0d55c3d6cb7ed3a0bed47d2a42fc569af5622b3278ec714acfa7876b12d5b8fa",
+      "mediaType": "application/json",
+      "byteLength": 64
+    },
+    {
+      "path": "LC-P-04/00036-response-connect.json",
+      "sha256": "067e1be506a3c02a455166e514d628d3ac9d86333a94e506f3470e3536ecd5c9",
+      "mediaType": "application/json",
+      "byteLength": 240
+    },
+    {
+      "path": "LC-P-04/00037-request-connect.json",
+      "sha256": "6980aa9cbcb57c00b7938ab6e95c7cfc67575cfc3576a82a8f4572081b904bab",
+      "mediaType": "application/json",
+      "byteLength": 77
+    },
+    {
+      "path": "LC-P-04/00038-response-connect.json",
+      "sha256": "272ea62a23fdc1aba179fd81150f30fb5da2751f2225a18793f877599f0584d8",
+      "mediaType": "application/json",
+      "byteLength": 181
+    }
+  ],
+  "finishedAt": "2026-12-04T16:11:14.535Z",
+  "officialAcceptance": false
+}

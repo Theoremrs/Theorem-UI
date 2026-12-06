@@ -32,7 +32,9 @@ const refusal = (error: unknown) =>
 
 /** The durable store as one running App revision reaches it. */
 export function appArtifacts(
-  snapshot: AppSnapshot,
+  snapshot: Pick<AppSnapshot, 'documentId'> & {
+    revision: Pick<AppSnapshot['revision'], 'position' | 'contentDigest'>
+  },
   store: ArtifactStore = artifactStore(),
 ): AppArtifacts {
   const source = appSourceRef(snapshot)

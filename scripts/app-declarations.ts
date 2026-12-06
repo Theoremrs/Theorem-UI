@@ -1,7 +1,7 @@
 // Writes the declarations a TypeScript App is checked against for
 // `window.theorem` and for the libraries of app-libraries.ts
-// (`@theorem/ui`, `@theorem/annotate`, `@theorem/runtime`, `@theorem/spatial`), from the code that implements
-// them.
+// (`@theorem/ui`, `@theorem/annotate`, `@theorem/runtime`, `@theorem/sdk`,
+// `@theorem/spatial`), from the code that implements them.
 //
 //   bun scripts/app-declarations.ts
 //
@@ -21,6 +21,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import ts from 'typescript'
+
+/** Where declarations are emitted from, so their names are their paths. */
+const OUT = '/'
 
 const ROOT = path.resolve(import.meta.dirname, '..')
 const SANDBOX = path.join(ROOT, 'src/lib/blocks/sandbox')
@@ -47,7 +50,12 @@ declare global {
 export {}
 `
 
-/** The declarations TypeScript emits for `entry` and the files it imports, by file name. */
+/**
+ * The declarations TypeScript emits for `entry` and the files it imports, by
+ * their path in the package: `index.d.ts` for the entry, and
+ * `adapters/contract.d.ts` for a module kept in a subdirectory, because a
+ * module's declarations name each other by the path the source does.
+ */
 function declarations(entry: string, paths: Record<string, Array<string>> = {}): Record<string, string> {
   const files: Record<string, string> = {}
   const program = ts.createProgram([entry, ...UNTYPED], {
@@ -65,10 +73,10 @@ function declarations(entry: string, paths: Record<string, Array<string>> = {}):
     declaration: true,
     emitDeclarationOnly: true,
     rootDir: path.dirname(entry),
-    outDir: '/',
+    outDir: OUT,
   })
   const result = program.emit(undefined, (file, text) => {
-    files[path.basename(file)] = text
+    files[path.relative(OUT, file)] = text
   })
   const failures = ts
     .getPreEmitDiagnostics(program)
@@ -82,7 +90,7 @@ function declarations(entry: string, paths: Record<string, Array<string>> = {}):
         )
         .join('\n'),
     )
-  const name = path.basename(entry).replace(/\.tsx?$/, '.d.ts')
+  const name = path.relative(path.dirname(entry), entry).replace(/\.tsx?$/, '.d.ts')
   if (!files[name])
     throw new Error(`TypeScript wrote no declarations for ${path.basename(entry)}`)
   return files
@@ -121,7 +129,10 @@ export function libraryDeclarations(): Record<string, Record<string, string>> {
   const write = (name: string, files: Record<string, string>) => {
     const into = path.join(folder, name.replace('/', '-'))
     mkdirSync(into)
-    for (const [file, text] of Object.entries(files)) writeFileSync(path.join(into, file), text)
+    for (const [file, text] of Object.entries(files)) {
+      mkdirSync(path.dirname(path.join(into, file)), { recursive: true })
+      writeFileSync(path.join(into, file), text)
+    }
     written[name] = [path.join(into, 'index.d.ts')]
     return files
   }
@@ -129,10 +140,36 @@ export function libraryDeclarations(): Record<string, Record<string, string>> {
     const ui = write('@theorem/ui', libraryFiles('@theorem/ui', 'ui'))
     const runtime = write('@theorem/runtime', libraryFiles('@theorem/runtime', 'artifact-runtime'))
     const annotate = write('@theorem/annotate', libraryFiles('@theorem/annotate', 'annotate', { ...written }))
+    // The SDK is written over the runtime's declarations, as annotate is over ui.
+    const sdk = write('@theorem/sdk', libraryFiles('@theorem/sdk', 'sdk', { ...written }))
+    const scenery = write('@theorem/scenery', libraryFiles('@theorem/scenery', 'scenery', { ...written }))
+    const rapier = write('@theorem/rapier', libraryFiles('@theorem/rapier', 'rapier', { ...written }))
+    const three = write('@theorem/three', libraryFiles('@theorem/three', 'three', { ...written }))
+    const phaser = write('@theorem/phaser', libraryFiles('@theorem/phaser', 'phaser', { ...written }))
+    const closurePaths = {
+      ...written,
+      '@theorem/luma-v10-closure': [path.join(ROOT, 'packages/luma-v10/dist/luma-v10.d.ts')],
+      '@theorem/cables-runtime-closure': [path.join(ROOT, 'packages/cables-runtime/dist/cables-core.d.ts')],
+    }
+    const luma = write('@theorem/luma', libraryFiles('@theorem/luma', 'luma', closurePaths))
+    const cables = write('@theorem/cables', libraryFiles('@theorem/cables', 'cables', closurePaths))
+    const playcanvas = write('@theorem/playcanvas', libraryFiles('@theorem/playcanvas', 'playcanvas', { ...written }))
+    const ascii = write('@theorem/ascii', libraryFiles('@theorem/ascii', 'ascii', { ...written }))
+    const procedural = write('@theorem/procedural', libraryFiles('@theorem/procedural', 'procedural', { ...written }))
     return {
       '@theorem/annotate': annotate,
+      '@theorem/ascii': ascii,
+      '@theorem/cables': cables,
+      '@theorem/luma': luma,
+      '@theorem/phaser': phaser,
+      '@theorem/playcanvas': playcanvas,
+      '@theorem/procedural': procedural,
+      '@theorem/rapier': rapier,
       '@theorem/runtime': runtime,
+      '@theorem/scenery': scenery,
+      '@theorem/sdk': sdk,
       '@theorem/spatial': libraryFiles('@theorem/spatial', 'spatial', { ...written }),
+      '@theorem/three': three,
       '@theorem/ui': ui,
     }
   } finally {

@@ -1,0 +1,87 @@
+{
+  "schema": "theorem.live-computation.mutation-report/1",
+  "recordedAt": "2026-12-04T16:05:52.288Z",
+  "isolatedCopy": true,
+  "baselinePassed": true,
+  "total": 5,
+  "killed": 5,
+  "survived": 0,
+  "inapplicable": 0,
+  "mutants": [
+    {
+      "id": "M1-cpu-constant-step",
+      "criterion": "LC-AC-01",
+      "file": "src/lib/blocks/sdk/live-compute.ts",
+      "description": "Zero out gradient descent step so x_{k+1} = x_k (constant optimizer output)",
+      "diff": "- next[i] = position[i]! - alpha * grad\n+ next[i] = position[i]! /* MUTANT M1: constant optimizer output */",
+      "command": "bun test src/lib/blocks/sdk/live-compute.test.ts",
+      "exitCode": 1,
+      "disposition": "killed",
+      "failingEvidence": [
+        "error: expect(received).toBeLessThan(expected)",
+        "Expected: < 3.4000000000000007e-10",
+        "(fail) Live Computation 1.0 SDK owners > LC-AC-01: CPU quadratic generalizes over shifted, unstable, and high-dim fixtures [5.51ms]"
+      ]
+    },
+    {
+      "id": "M2-drop-active-binding-fence",
+      "criterion": "LC-AC-07",
+      "file": "src/lib/blocks/sdk/live-compute.ts",
+      "description": "Omit active-binding revision fence on prepared activation",
+      "diff": "- if (prep.expectedActiveBindingRevision !== this.activeBindingRevision)\n+ if (false && prep.expectedActiveBindingRevision !== this.activeBindingRevision) /* MUTANT M2 */",
+      "command": "bun test src/lib/blocks/sdk/live-compute.test.ts",
+      "exitCode": 1,
+      "disposition": "killed",
+      "failingEvidence": [
+        "error: expect(received).toBe(expected)",
+        "Expected: \"conflict\"",
+        "(fail) Live Computation 1.0 SDK owners > LC-AC-06: dual-fence prepared activation preserves live state and requires lineage for algorithm changes [6.68ms]"
+      ]
+    },
+    {
+      "id": "M3-apply-stale-cancelled-async",
+      "criterion": "LC-AC-06",
+      "file": "src/lib/blocks/sdk/live-compute.ts",
+      "description": "Apply cancelled async completion as active instead of historical/cancelled",
+      "diff": "- if (rec.cancelRequested) {\n+ if (false && rec.cancelRequested) { /* MUTANT M3 */",
+      "command": "bun test src/lib/blocks/sdk/live-compute.test.ts",
+      "exitCode": 1,
+      "disposition": "killed",
+      "failingEvidence": [
+        "error: expect(received).toBe(expected)",
+        "Expected: \"historical\"",
+        "(fail) Live Computation 1.0 SDK owners > LC-AC-07 & LC-AC-08 & LC-AC-09: async cancellation, effect idempotency, and reusable measurement [0.41ms]"
+      ]
+    },
+    {
+      "id": "M4-duplicate-effect-on-retry",
+      "criterion": "LC-AC-10",
+      "file": "src/lib/blocks/sdk/live-compute.ts",
+      "description": "Ignore idempotency key lookup in DurableAssetEffectLedger so retries duplicate external effects",
+      "diff": "- const existing = this.effects.get(given.operationId)\n+ const existing = undefined /* MUTANT M4: bypass idempotency */",
+      "command": "bun test src/lib/blocks/sdk/live-compute.test.ts",
+      "exitCode": 1,
+      "disposition": "killed",
+      "failingEvidence": [
+        "error: expect(received).toBe(expected)",
+        "Expected: \"reconciled\"",
+        "(fail) Live Computation 1.0 SDK owners > LC-AC-07 & LC-AC-08 & LC-AC-09: async cancellation, effect idempotency, and reusable measurement [0.41ms]"
+      ]
+    },
+    {
+      "id": "M5-bypass-port-compatibility-verdict",
+      "criterion": "LC-AC-04",
+      "file": "src/lib/blocks/sdk/live-compute.ts",
+      "description": "Bypass typed port compatibility/unit/shape verdict so incompatible ports connect silently",
+      "diff": "- if (!verdict.ok) {\n+ if (false && !verdict.ok) { /* MUTANT M5 */",
+      "command": "bun test src/lib/blocks/sdk/live-compute.test.ts",
+      "exitCode": 1,
+      "disposition": "killed",
+      "failingEvidence": [
+        "error: expect(received).toBe(expected)",
+        "Expected: \"rejected\"",
+        "(fail) Live Computation 1.0 SDK owners > LC-AC-04: typed port graph enforces metadata, explicit conversion, and delay feedback [1.24ms]"
+      ]
+    }
+  ]
+}

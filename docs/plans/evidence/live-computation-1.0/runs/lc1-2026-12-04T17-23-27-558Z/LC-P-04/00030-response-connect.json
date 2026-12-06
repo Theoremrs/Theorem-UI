@@ -1,0 +1,10 @@
+{
+  "status": "applied",
+  "operationId": "connect-op-7",
+  "edge": {
+    "id": "wire/1-2",
+    "from": "centimeter-source",
+    "to": "sink",
+    "converter": "cm-to-m"
+  }
+}

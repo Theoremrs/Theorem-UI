@@ -1,0 +1,15 @@
+{
+  "providerSubmissionIds": [
+    "sub-img-sess-LC-P-08-1"
+  ],
+  "physicalEffectIds": [
+    "phys-img-sess-LC-P-08-1"
+  ],
+  "evidenceRefs": [
+    {
+      "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/live-computation-1.0/docs/plans/evidence/live-computation-1.0/runs/lc1-2026-12-04T19-41-03-950Z/LC-P-08/adapter-evidence/002-external-effects-observation.json",
+      "sha256": "c04653d1c638fceb603f3db87c6fc748c57a7f23eca80965edd33b9db87ecbe2",
+      "mediaType": "application/json"
+    }
+  ]
+}

@@ -256,7 +256,9 @@ const catalogWriters = [
   'E2E_CONTEXT_STANDIN',
 ].filter((name) => process.env[name])
 if (catalogWriters.length > 1) {
-  console.error(`${catalogWriters.join(' and ')} each write the catalog. Set one.`)
+  console.error(
+    `${catalogWriters.join(' and ')} each write the catalog. Set one.`,
+  )
   process.exit(1)
 }
 if (process.env.E2E_SCRIPTED_MODEL) {
@@ -303,18 +305,25 @@ if (process.env.E2E_KEY_STANDIN) {
   })
   await ready('standin', `${STANDIN}/__calls`)
   const endpoint = { endpoint: `${STANDIN}/api/v1` }
+  const standinModels = process.env.E2E_STANDIN_MODELS
+    ? process.env.E2E_STANDIN_MODELS.split(',').map((model) => model.trim())
+    : STANDIN_MODELS
   serverEnv.THEOREM_MODELS_JSON = join(DATA_DIR, 'standin-models.json')
   writeFileSync(
     serverEnv.THEOREM_MODELS_JSON,
     JSON.stringify({
       models: {
         openrouter: Object.fromEntries(
-          STANDIN_MODELS.map((model) => [model, endpoint]),
+          standinModels.map((model) => [model, endpoint]),
         ),
       },
     }),
   )
-  delete serverEnv.OPENROUTER_API_KEY
+  if (process.env.E2E_KEY_STANDIN_PRELOAD) {
+    serverEnv.OPENROUTER_API_KEY = secret.testProviderKey
+  } else {
+    delete serverEnv.OPENROUTER_API_KEY
+  }
 }
 
 // For scripts/e2e/crm-context.mjs: every OpenRouter model answers from
@@ -407,13 +416,29 @@ start('server', server, [], {
 await ready('server', `${API}/.well-known/oauth-authorization-server`)
 
 const { THEOREM_API_TOKEN: _deploymentToken, ...uiEnv } = process.env
+// A stack can serve the built UI instead of the dev server (`bun run build`,
+// then E2E_UI_BUILT=1). Nothing is hot-reloaded, so nothing reloads under a
+// scenario, and a long run does not race whoever is editing the worktree.
 start(
   'ui',
-  process.execPath,
-  ['node_modules/.bin/vite', 'dev', '--port', String(UI_PORT), '--strictPort'],
+  process.env.E2E_UI_BUILT ? (process.env.E2E_BUN ?? 'bun') : process.execPath,
+  process.env.E2E_UI_BUILT
+    ? ['.output/server/index.mjs']
+    : [
+        'node_modules/.bin/vite',
+        'dev',
+        '--port',
+        String(UI_PORT),
+        '--strictPort',
+      ],
   {
     ...uiEnv,
     ...signIn.ui,
+    ...(process.env.E2E_UI_BUILT && {
+      PORT: String(UI_PORT),
+      NITRO_PORT: String(UI_PORT),
+      HOST: '127.0.0.1',
+    }),
     THEOREM_API_URL: API,
     THEOREM_OAUTH_CLIENT_ID: CLIENT_ID,
     THEOREM_SESSION_SECRET: secret.uiSessionSecret,

@@ -1,0 +1,11 @@
+{
+  "name": "@theorem/playcanvas-runtime-closure",
+  "version": "2.24.3",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "description": "Pinned PlayCanvas 2.24.3 ESM runtime closure for @theorem/playcanvas (PlayCanvas Artifact Pipeline 1.0).",
+  "dependencies": {
+    "playcanvas": "2.24.3"
+  }
+}

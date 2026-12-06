@@ -52,7 +52,11 @@ function selectedOf(context: DossierContext) {
 }
 
 /** An App revision as a source reference names it. */
-export const appSourceRef = (snapshot: AppSnapshot): ArtifactSourceRef => ({
+export const appSourceRef = (
+  snapshot: Pick<AppSnapshot, 'documentId'> & {
+    revision: Pick<AppSnapshot['revision'], 'position' | 'contentDigest'>
+  },
+): ArtifactSourceRef => ({
   kind: 'document',
   documentId: snapshot.documentId,
   position: String(snapshot.revision.position),

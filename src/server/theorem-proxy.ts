@@ -84,7 +84,9 @@ function problem(status: number, code: string, title: string, detail: string) {
 }
 
 /** The bearer for this request, or the response that refuses it. */
-async function bearer(cookies?: SessionCookies): Promise<string | Response> {
+export async function resolveTheoremBearer(
+  cookies?: SessionCookies,
+): Promise<string | Response> {
   if (!oauthConfigured()) {
     return (
       process.env.THEOREM_API_TOKEN ||
@@ -129,7 +131,7 @@ export async function proxyToTheorem(
       'Set THEOREM_API_URL in .env (see .env.example).',
     )
   }
-  const token = await bearer(cookies)
+  const token = await resolveTheoremBearer(cookies)
   if (token instanceof Response) return token
 
   // Set on the base rather than resolved against it: a path starting `//`

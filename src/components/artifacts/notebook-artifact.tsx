@@ -81,6 +81,7 @@ import type {
   MarimoNotebook,
   ObservableNotebook,
 } from '@/lib/notebooks/forms'
+import { stageOutputOf } from '@/lib/notebooks/lifecycle'
 import {
   BROWSER_RUN_HOSTS,
   islandsDocument,
@@ -878,6 +879,9 @@ export function ObservableNotebookView({
     [setSelection, keep],
   )
   const cellIds = useMemo(() => notebook.cells.map((cell) => cell.id), [notebook])
+  // A mark the stage cannot honour is said here rather than silently ignored:
+  // the cell stays in the document, and the person who marked it is told why.
+  const stage = useMemo(() => stageOutputOf(notebook), [notebook])
   // Only the head reports: an older revision is not what a check of the
   // document runs, and a notebook with no document has none to check.
   const report = useOpenViewReport(
@@ -890,7 +894,7 @@ export function ObservableNotebookView({
       form="observable"
       cellIds={cellIds}
       selection={selection}
-      status={run.error}
+      status={[run.error, stage.refusal?.reason].filter(Boolean).join(' ')}
       pinned={pinned}
       fill={fillsRoom(presentation)}
       ask={!elsewhere}

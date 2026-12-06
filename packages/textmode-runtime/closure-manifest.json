@@ -1,0 +1,26 @@
+{
+  "schema": "theorem.dependency-closure/1",
+  "id": "textmode-runtime",
+  "version": "0.18.2",
+  "license": "MIT",
+  "licenseSha256": "cb81e3f0677568a2b6c218b1edbacb5f1ac3b8e475dbcf83c772a0e82b4bbadf",
+  "packages": {
+    "textmode.js": "0.18.2"
+  },
+  "bundlePath": "packages/textmode-runtime/dist/textmode-0.18.2.esm.js",
+  "bundleBytes": 190335,
+  "bundleSha256": "51837c0a0dd44d8c28673ff760ff2fc382303a814eee5d71a741f0b080d0088a",
+  "fontAtlas": {
+    "atlasPath": "packages/textmode-runtime/atlas/atlas.png",
+    "sha256": "4d9602f481c71bef578e343e84ef174e0affc474c09db9ed6fb044a822974f6f",
+    "bytes": 2181,
+    "metricsPath": "packages/textmode-runtime/atlas/metrics.json",
+    "metricsSha256": "1c7f20bb174dd9219be4cee26c03636baa6c80124e406de957736e832e8f7de7",
+    "metricsBytes": 1015,
+    "luminanceCalibrationPath": "packages/textmode-runtime/atlas/luminance-calibration.json",
+    "luminanceCalibrationSha256": "f771262e2760730180bd777d7c1d84c0d876400590c2dba69246b2360c5dfbba",
+    "luminanceCalibrationBytes": 1758
+  },
+  "qualified": true,
+  "closureComplete": true
+}

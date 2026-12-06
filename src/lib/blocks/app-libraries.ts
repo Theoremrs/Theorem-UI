@@ -45,10 +45,115 @@ const annotate: AppLibrary = {
 /** The references a durable artifact's surfaces agree on; no dependencies. */
 const runtime: AppLibrary = { dependencies: {}, types: [] }
 
+/**
+ * The authoring layer over those references: a component's identity, its state
+ * as a codec writes it, the semantic operations everything reaches, gestures and
+ * their durable saves. It imports `@theorem/runtime` and nothing else.
+ */
+const sdk: AppLibrary = { dependencies: {}, types: [] }
+
+/**
+ * Direct SceneryStack 2D interactive authoring facade (TR-25 / TR-26).
+ * Pins exact `scenerystack@3.0.0` (verified SHA-512) without leaking into
+ * Apps that do not import it.
+ */
+const scenery: AppLibrary = {
+  dependencies: {
+    scenerystack: '3.0.0',
+  },
+  types: [
+    'react',
+    'scenerystack/axon',
+    'scenerystack/dot',
+    'scenerystack/scenery',
+    'scenerystack/sun',
+  ],
+}
+
+/** Optional Rapier 2D physics execution adapter (TR-11 / D-03). */
+const rapier: AppLibrary = {
+  dependencies: {
+    '@dimforge/rapier2d-compat': '0.21.0',
+  },
+  types: ['@dimforge/rapier2d-compat'],
+}
+
+/** Optional Three.js 3D renderer adapter (TR-13 / D-03). */
+const threeAdapter: AppLibrary = {
+  dependencies: {
+    ...annotate.dependencies,
+    three: '0.187.0',
+  },
+  types: ['three'],
+}
+
+/** Optional Phaser game execution & renderer adapter (TR-12 / D-03). */
+const phaserAdapter: AppLibrary = {
+  dependencies: {
+    ...annotate.dependencies,
+    phaser: '4.2.1',
+  },
+  types: ['phaser'],
+}
+
+/** Optional luma.gl 10.0.0 WebGPU compute & Slice D library (LC-AC-02, LC-D-04, bundled pinned closure; host keeps @luma.gl@9.3.6). */
+const lumaCompute: AppLibrary = {
+  dependencies: {},
+  types: [],
+}
+
+/** Optional pinned cables.gl core runtime & custom-op library (LC-AC-03, LC-D-01). */
+const cablesRuntime: AppLibrary = {
+  dependencies: {},
+  types: [],
+}
+
+/** Optional pinned PlayCanvas 2.24.3 retained 3D scene provider (PlayCanvas Artifact Pipeline 1.0). */
+const playcanvasRuntime: AppLibrary = {
+  dependencies: {
+    playcanvas: '2.24.3',
+  },
+  types: [],
+}
+
+/** Optional pinned textmode.js 0.18.2 raster ASCII & semantic glyph presenter (PlayCanvas Artifact Pipeline 1.0). */
+const asciiRuntime: AppLibrary = {
+  dependencies: {
+    'textmode.js': '0.18.2',
+  },
+  types: [],
+}
+
+/** Optional TouchDesigner-style live procedural graph, WebGL2/PlayCanvas renderer & stage UI. */
+const procedural: AppLibrary = {
+  dependencies: {},
+  types: ['react'],
+}
+
+/**
+ * Exact default pins for direct third-party imports required to never resolve
+ * to an unbounded `latest` tag (TR-25 / D-01, PAP-1.0 D01/D02).
+ */
+export const DEFAULT_PINNED_PACKAGES: Record<string, string> = {
+  playcanvas: '2.24.3',
+  scenerystack: '3.0.0',
+  'textmode.js': '0.18.2',
+}
+
 /** Each library an App can import by name. */
 export const APP_LIBRARIES: Record<string, AppLibrary> = {
   '@theorem/annotate': annotate,
+  '@theorem/ascii': asciiRuntime,
+  '@theorem/cables': cablesRuntime,
+  '@theorem/luma': lumaCompute,
+  '@theorem/phaser': phaserAdapter,
+  '@theorem/playcanvas': playcanvasRuntime,
+  '@theorem/procedural': procedural,
+  '@theorem/rapier': rapier,
   '@theorem/runtime': runtime,
+  '@theorem/scenery': scenery,
+  '@theorem/sdk': sdk,
+  '@theorem/three': threeAdapter,
   '@theorem/ui': ui,
   '@theorem/spatial': {
     dependencies: {

@@ -30,6 +30,11 @@ import {
   PRESENTATION_TITLE,
 } from './presentation-app.mjs'
 import {
+  ASK_FOR_WORKLOAD,
+  WORKLOAD_APP,
+  WORKLOAD_TITLE,
+} from './workload-bench.mjs'
+import {
   NOTEBOOK_ASK,
   NOTEBOOK_PUBLICATION,
 } from './presentation-notebook-app.mjs'
@@ -47,6 +52,11 @@ const PRESENT_ASK = new RegExp(
 )
 const CONTROL_ASK = new RegExp(
   `^${ASK_FOR_CONTROL.replace('.', '\\.')}[ \\t]*$`,
+  'm',
+)
+/** The ask scripts/e2e/immersive-performance.mjs makes, as its own line. */
+const WORKLOAD_ASK = new RegExp(
+  `^${ASK_FOR_WORKLOAD.replace('.', '\\.')}[ \\t]*$`,
   'm',
 )
 /** The ask scripts/e2e/presentation-notebook.mjs makes, as its own line. */
@@ -124,6 +134,16 @@ function reply({ messages = [], tools = [] }) {
     return say(
       'The gradient-descent exemplar is running: the bowl is the page.',
     )
+  }
+
+  // The performance profile's workload, written once, then the turn says so.
+  if (WORKLOAD_ASK.test(asked) && offered.includes('write_app')) {
+    if (returned.length === 0)
+      return call('write_app', {
+        title: WORKLOAD_TITLE,
+        html: WORKLOAD_APP,
+      })
+    return say('The reference workload is running: the field is the page.')
   }
 
   // The notebook exemplar: written once as the publication `write_app` takes,

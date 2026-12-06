@@ -1,0 +1,842 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Luminous Trail Field (Contributed Controls) — Theorem Procedural App</title>
+    <style>
+      html, body, #root {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        background: #05060b;
+        color: #f4eef7;
+        overflow: hidden;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="text/theorem-source" data-path="package.ts">
+import type { ProceduralPackage } from '@theorem/procedural'
+
+export const LUMINOUS_FIELD_PACKAGE: ProceduralPackage = {
+  "schema": "theorem.procedural-package/1",
+  "id": "luminous-trail-field-contributed",
+  "title": "Luminous Trail Field — Contributed Controls",
+  "description": "Continuous TouchDesigner-inspired 3D swirling luminous trail and filament-dust field demonstrating AIC-02 open control contributions and compatible floating presenter panels on a frozen host via Theorem Artifact Interaction Profile 0.1.",
+  "worldId": "world:luminous-trail-field-contributed",
+  "runId": "run:luminous-trail-field-contributed:1",
+  "revision": 1,
+  "activeBindingRevision": "binding-1",
+  "timeline": {
+    "duration": 24,
+    "fps": 30,
+    "seed": 204,
+    "currentTime": 4.2,
+    "playing": false,
+    "continuous": true
+  },
+  "shots": [
+    {
+      "id": "vortex",
+      "label": "Vortex",
+      "time": 4.2,
+      "description": "Three-quarter perspective into the luminous swirling curl core."
+    },
+    {
+      "id": "stream",
+      "label": "Stream",
+      "time": 11.4,
+      "description": "Low sweeping pass along the bright filament streams."
+    },
+    {
+      "id": "axial",
+      "label": "Axial",
+      "time": 18.6,
+      "description": "High axial overlook revealing full toroidal trail interference."
+    }
+  ],
+  "nodes": [
+    {
+      "id": "field_clock",
+      "opType": "time.clock",
+      "family": "TIMING",
+      "label": "Field Clock",
+      "params": {
+        "timeScale": 1,
+        "offset": 0
+      },
+      "position": {
+        "x": 40,
+        "y": 120
+      }
+    },
+    {
+      "id": "cables_turbulence",
+      "opType": "cables.signal",
+      "family": "SIGNAL",
+      "label": "cables.gl Harmonic Driver",
+      "params": {
+        "opName": "Ops.Theorem.LuminousField.HarmonicDriver",
+        "outputPort": "out",
+        "a": 0.55,
+        "b": 0.96,
+        "source": "const x = op.inFloat(\"x\", 0);\nconst a = op.inFloat(\"a\", 0.55);\nconst b = op.inFloat(\"b\", 0.96);\nconst out = op.outNumber(\"out\");\nfunction update() {\n  const t = Number(x.get()) || 0;\n  const rate = Number(a.get()) || 0.5;\n  const base = Number(b.get()) || 1.0;\n  out.set(base + Math.sin(t * rate) * 0.18 + Math.cos(t * rate * 0.618) * 0.1);\n}\nx.onChange = update;\na.onChange = update;\nb.onChange = update;\nupdate();\n"
+      },
+      "position": {
+        "x": 240,
+        "y": 80
+      }
+    },
+    {
+      "id": "curl_trails",
+      "opType": "geom.curlTrailField",
+      "family": "GEOMETRY",
+      "label": "Curl Vortex Trails & Dust",
+      "params": {
+        "trailCount": 54,
+        "trailSteps": 44,
+        "swirlRadius": 4.6,
+        "curlStrength": 1.35,
+        "morphBlend": 0.62,
+        "dustCount": 3400
+      },
+      "position": {
+        "x": 480,
+        "y": 140
+      },
+      "authoredSourceId": "op:geom.curlTrailField"
+    },
+    {
+      "id": "camera_views",
+      "opType": "camera.rig",
+      "family": "CAMERA",
+      "label": "Orbital Field Camera",
+      "params": {
+        "offset": [
+          0,
+          0,
+          0
+        ],
+        "waypoints": [
+          {
+            "t": 0,
+            "position": [
+              11.2,
+              4.4,
+              10.6
+            ],
+            "target": [
+              0,
+              -1.05,
+              0
+            ],
+            "fovDeg": 45,
+            "orthoBlend": 0,
+            "orthoHeight": 16
+          },
+          {
+            "t": 4.2,
+            "position": [
+              10.6,
+              3.8,
+              11.4
+            ],
+            "target": [
+              0,
+              -1.05,
+              0
+            ],
+            "fovDeg": 45,
+            "orthoBlend": 0,
+            "orthoHeight": 16
+          },
+          {
+            "t": 11.4,
+            "position": [
+              -9.2,
+              1.4,
+              12.2
+            ],
+            "target": [
+              0,
+              -0.95,
+              0
+            ],
+            "fovDeg": 47,
+            "orthoBlend": 0,
+            "orthoHeight": 16
+          },
+          {
+            "t": 18.6,
+            "position": [
+              1.8,
+              14.8,
+              5.2
+            ],
+            "target": [
+              0,
+              -0.6,
+              0
+            ],
+            "fovDeg": 44,
+            "orthoBlend": 0,
+            "orthoHeight": 16
+          },
+          {
+            "t": 24,
+            "position": [
+              11.2,
+              4.4,
+              10.6
+            ],
+            "target": [
+              0,
+              -1.05,
+              0
+            ],
+            "fovDeg": 45,
+            "orthoBlend": 0,
+            "orthoHeight": 16
+          }
+        ]
+      },
+      "position": {
+        "x": 480,
+        "y": 310
+      }
+    },
+    {
+      "id": "render_field",
+      "opType": "render.lineScene",
+      "family": "RENDER",
+      "label": "Luminous Field Pass",
+      "params": {
+        "backgroundColor": "#05060b",
+        "occludedLineAlpha": 0.14,
+        "showHiddenLines": true,
+        "lineBrightness": 1.24,
+        "pointScale": 1.35,
+        "focalWorldPoint": [
+          0,
+          0,
+          0
+        ]
+      },
+      "position": {
+        "x": 740,
+        "y": 200
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e_clk_cab",
+      "fromNode": "field_clock",
+      "fromPort": "time",
+      "toNode": "cables_turbulence",
+      "toPort": "x"
+    },
+    {
+      "id": "e_clk_trails",
+      "fromNode": "field_clock",
+      "fromPort": "time",
+      "toNode": "curl_trails",
+      "toPort": "phase"
+    },
+    {
+      "id": "e_cab_trails",
+      "fromNode": "cables_turbulence",
+      "fromPort": "out",
+      "toNode": "curl_trails",
+      "toPort": "energy"
+    },
+    {
+      "id": "e_clk_cam",
+      "fromNode": "field_clock",
+      "fromPort": "time",
+      "toNode": "camera_views",
+      "toPort": "time"
+    },
+    {
+      "id": "e_trails_ren",
+      "fromNode": "curl_trails",
+      "fromPort": "geometry",
+      "toNode": "render_field",
+      "toPort": "geometry"
+    },
+    {
+      "id": "e_cam_ren",
+      "fromNode": "camera_views",
+      "fromPort": "camera",
+      "toNode": "render_field",
+      "toPort": "camera"
+    },
+    {
+      "id": "e_cab_ren",
+      "fromNode": "cables_turbulence",
+      "fromPort": "out",
+      "toNode": "render_field",
+      "toPort": "lineBrightness"
+    }
+  ],
+  "authoredOperators": [
+    {
+      "id": "op:geom.curlTrailField",
+      "opType": "geom.curlTrailField",
+      "family": "GEOMETRY",
+      "label": "Curl Vortex Trails & Dust",
+      "description": "Generates continuous 3D swirling luminous curl-vortex ribbons and shimmering filament dust particles.",
+      "inputs": [
+        {
+          "name": "phase",
+          "kind": "number",
+          "optional": true
+        },
+        {
+          "name": "energy",
+          "kind": "number",
+          "optional": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "geometry",
+          "kind": "geometry"
+        }
+      ],
+      "defaultParams": {
+        "trailCount": 54,
+        "trailSteps": 44,
+        "swirlRadius": 4.6,
+        "curlStrength": 1.35,
+        "morphBlend": 0.62,
+        "dustCount": 3400
+      },
+      "source": "const phase = Number(inputs.phase ?? ctx.time.time * 0.45);\nconst energy = Number(inputs.energy ?? 1.0);\nconst trailCount = Math.max(12, Math.min(72, Math.round(Number(params.trailCount ?? 52))));\nconst trailSteps = Math.max(16, Math.min(64, Math.round(Number(params.trailSteps ?? 42))));\nconst swirlRadius = Number(params.swirlRadius ?? 4.6);\nconst curlStrength = Number(params.curlStrength ?? 1.35);\nconst morphBlend = Number(params.morphBlend ?? 0.55);\nconst dustCount = Math.max(400, Math.min(4800, Math.round(Number(params.dustCount ?? 3200))));\n\nconst clamp = ctx.math.clamp;\nlet seed = (ctx.seed * 2654435761 + 1013904223) >>> 0;\nconst rand = () => {\n  seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;\n  return seed / 4294967296;\n};\n\n// Continuous morph factor smoothly evolving the swirling field topology over time\nconst tMorph = 0.5 + 0.5 * Math.sin(phase * 0.42) * morphBlend;\nconst twistFreq = 2.0 + 1.6 * tMorph;\nconst knotQ = 3.0 + Math.cos(phase * 0.28) * 1.1;\n\nfunction sampleField(u, v, t) {\n  // Base parametric torus-vortex carrier modulated by continuous 3D curl displacement\n  const major = swirlRadius * (0.86 + 0.16 * Math.sin(t * 0.5 + v * 6.28318));\n  const minor = swirlRadius * (0.34 + 0.14 * Math.cos(u * twistFreq + t * 0.72));\n  const theta = u * Math.PI * 2 + t * 0.34;\n  const phi = u * Math.PI * 2 * knotQ + v * Math.PI * 2 + t * 0.58;\n  let x = (major + minor * Math.cos(phi)) * Math.cos(theta);\n  let y = minor * Math.sin(phi) * 1.45 + Math.sin(theta * 2.0 + t * 0.6) * 0.85 * tMorph;\n  let z = (major + minor * Math.cos(phi)) * Math.sin(theta);\n\n  // Smooth divergence-free curl swirl perturbation\n  const k = 0.42;\n  const cx = Math.sin(y * k + t * 0.85) * Math.cos(z * k - t * 0.52);\n  const cy = Math.sin(z * k + t * 0.64) * Math.cos(x * k + t * 0.47);\n  const cz = Math.sin(x * k - t * 0.73) * Math.cos(y * k + t * 0.59);\n  const swirl = curlStrength * (0.75 + 0.35 * energy);\n  x += cx * swirl;\n  y += cy * swirl * 1.12;\n  z += cz * swirl;\n  return [x, y, z];\n}\n\nconst curves = [];\nfor (let c = 0; c < trailCount; c++) {\n  const frac = c / trailCount;\n  const vSeed = frac + (rand() - 0.5) * 0.04;\n  const uHead = (frac * 1.6180339 + phase * (0.09 + 0.03 * (c % 3))) % 1;\n  const span = 0.22 + 0.14 * (0.5 + 0.5 * Math.sin(c * 1.7 + phase * 0.4));\n  const pts = [];\n  const alphas = [];\n  for (let s = 0; s < trailSteps; s++) {\n    const f = s / (trailSteps - 1);\n    const u = uHead - (1 - f) * span;\n    const pt = sampleField(u, vSeed, phase - (1 - f) * 0.24);\n    pts.push(pt);\n    // Luminous head tapering smoothly to a wispy tail\n    alphas.push(clamp(Math.pow(f, 1.45) * (0.28 + 0.66 * energy), 0.03, 0.96));\n  }\n  // Luminous silver-ice-cyan to soft pearl-violet spectrum (independent of UI chrome)\n  const warmMix = 0.5 + 0.5 * Math.sin(frac * Math.PI * 2 + phase * 0.3);\n  const color = [\n    clamp(0.72 + 0.24 * warmMix, 0, 1),\n    clamp(0.84 + 0.12 * (1 - warmMix * 0.5), 0, 1),\n    clamp(0.95 + 0.05 * (1 - warmMix), 0, 1),\n  ];\n  curves.push({\n    id: 'trail_' + c,\n    groupId: 'luminous-trails',\n    tags: ['trail', 'curl-field'],\n    points: pts,\n    color,\n    alpha: 0.85,\n    alphas,\n    closed: false,\n  });\n}\n\n// Dense luminous shimmering filament dust swept along the same curl field\nconst pPoints = [];\nconst pColors = [];\nconst pSizes = [];\nconst pAlphas = [];\nfor (let i = 0; i < dustCount; i++) {\n  const u = (rand() + phase * (0.06 + (i % 7) * 0.008)) % 1;\n  const v = rand();\n  const base = sampleField(u, v, phase);\n  const jitter = 0.48 * curlStrength * (0.35 + rand() * 0.85);\n  const a1 = rand() * Math.PI * 2;\n  const a2 = (rand() - 0.5) * Math.PI;\n  const px = base[0] + Math.cos(a1) * Math.cos(a2) * jitter;\n  const py = base[1] + Math.sin(a2) * jitter;\n  const pz = base[2] + Math.sin(a1) * Math.cos(a2) * jitter;\n  pPoints.push([px, py, pz]);\n\n  const bright = 0.42 + rand() * 0.58;\n  const tint = rand();\n  pColors.push([\n    clamp(0.76 + tint * 0.22, 0, 1),\n    clamp(0.86 + (1 - Math.abs(tint - 0.5)) * 0.14, 0, 1),\n    clamp(0.94 + (1 - tint) * 0.06, 0, 1),\n  ]);\n  pSizes.push(1.4 + rand() * 2.8);\n  pAlphas.push(clamp(bright * (0.42 + 0.45 * energy), 0.12, 0.94));\n}\n\nconst outGeom = {\n  kind: 'geometry',\n  meshes: [],\n  curves,\n  points: [\n    {\n      id: 'luminous_filament_dust',\n      groupId: 'luminous-dust',\n      points: pPoints,\n      colors: pColors,\n      sizes: pSizes,\n      alphas: pAlphas,\n    },\n  ],\n  metadata: {\n    trailCount,\n    dustCount,\n    swirlRadius,\n    curlStrength,\n    tMorph: Number(tMorph.toFixed(3)),\n  },\n};\nreturn { geometry: outGeom };",
+      "sourceSha256": "fccb80417e5b606b9df55a618fd0b2f757a986a7282a77b1dc77ac6474db0432",
+      "author": "theorem-procedural",
+      "createdAt": "2026-12-04T19:10:00Z"
+    }
+  ],
+  "reusableComponents": [],
+  "assets": [],
+  "outputNodeId": "render_field",
+  "savedAt": "2026-12-04T19:17:00Z"
+}
+    </script>
+    <script type="text/theorem-source" data-path="main.tsx">
+import { createRoot } from 'react-dom/client'
+import { useCallback, useMemo } from 'react'
+import { ProceduralStageView, ProceduralWorld } from '@theorem/procedural'
+import type {
+  ArtifactCompatiblePresenter,
+  ArtifactContributionDescriptor,
+  ArtifactDeclarativeField,
+  GraphEvaluationResult,
+  ProceduralPackage,
+  StageDirectHandle,
+} from '@theorem/procedural'
+import { LUMINOUS_FIELD_PACKAGE } from './package'
+
+interface ResonancePreset {
+  readonly id: 'laminar' | 'balanced' | 'resonant' | 'supercritical'
+  readonly label: string
+  readonly description: string
+  readonly curlStrength: number
+  readonly swirlRadius: number
+  readonly morphBlend: number
+  readonly trailCount: number
+}
+
+const RESONANCE_PRESETS: ReadonlyArray<ResonancePreset> = [
+  {
+    id: 'laminar',
+    label: 'Laminar Drift',
+    description: 'Low-turbulence ribbon flow (curl 0.85, swirl 3.9m).',
+    curlStrength: 0.85,
+    swirlRadius: 3.9,
+    morphBlend: 0.42,
+    trailCount: 44,
+  },
+  {
+    id: 'balanced',
+    label: 'Balanced Vortex',
+    description: 'Baseline luminous curl field (curl 1.35, swirl 4.6m).',
+    curlStrength: 1.35,
+    swirlRadius: 4.6,
+    morphBlend: 0.62,
+    trailCount: 54,
+  },
+  {
+    id: 'resonant',
+    label: 'Resonant Peak',
+    description: 'High-energy vortex lock (curl 1.85, swirl 5.3m, unlocks Dampen).',
+    curlStrength: 1.85,
+    swirlRadius: 5.3,
+    morphBlend: 0.82,
+    trailCount: 64,
+  },
+  {
+    id: 'supercritical',
+    label: 'Supercritical Cascade',
+    description: 'Maximum curl dispersion (curl 2.35, swirl 6.0m, unlocks Dampen).',
+    curlStrength: 2.35,
+    swirlRadius: 6.0,
+    morphBlend: 0.94,
+    trailCount: 70,
+  },
+]
+
+const SURGE_DAMPEN_THRESHOLD = 1.5
+
+function clampNumber(value: unknown, min: number, max: number, fallback: number): number {
+  if (value === null || value === undefined || value === '') return fallback
+  const num = typeof value === 'number' ? value : Number(value)
+  if (!Number.isFinite(num)) return fallback
+  return Number(Math.max(min, Math.min(max, num)).toFixed(3))
+}
+
+function readFieldState(world: ProceduralWorld) {
+  const trails = world.getNode('curl_trails')?.params ?? {}
+  const driver = world.getNode('cables_turbulence')?.params ?? {}
+  const curlStrength = clampNumber(trails.curlStrength, 0.2, 2.8, 1.35)
+  const swirlRadius = clampNumber(trails.swirlRadius, 2.2, 7.2, 4.6)
+  const morphBlend = clampNumber(trails.morphBlend, 0.1, 1.2, 0.62)
+  const trailCount = Math.round(clampNumber(trails.trailCount, 12, 72, 54))
+  const harmonicRate = clampNumber(driver.a, 0.1, 2.4, 0.55)
+  const harmonicBase = clampNumber(driver.b, 0.4, 1.8, 0.96)
+  return { curlStrength, swirlRadius, morphBlend, trailCount, harmonicRate, harmonicBase }
+}
+
+function classifyRegime(curlStrength: number): ResonancePreset {
+  let closest = RESONANCE_PRESETS[0]!
+  let bestDist = Math.abs(curlStrength - closest.curlStrength)
+  for (const preset of RESONANCE_PRESETS) {
+    const dist = Math.abs(curlStrength - preset.curlStrength)
+    if (dist < bestDist) {
+      closest = preset
+      bestDist = dist
+    }
+  }
+  return closest
+}
+
+function registerDomainContributions(world: ProceduralWorld): void {
+  // 1. Primary unfamiliar domain action requesting the shared desktop dock slot
+  //    (priority 10) with a compatible floating `panel` presenter registered via
+  //    `world.registerPresenter(...)`: live summary readout, exact numeric/choice
+  //    fields (zero sliders), and canonical Undo mutations via `world.setNodeParams`.
+  const resonanceDescriptor: ArtifactContributionDescriptor = {
+    id: 'harmonic-resonance-tuner',
+    operationId: 'op.luminous.tuneHarmonicResonance',
+    role: 'field.resonance.tuner',
+    kind: 'action',
+    label: 'Harmonic Resonance Tuner',
+    shortLabel: 'Resonance',
+    description:
+      'Inspect live curl-vortex resonance and tune exact curl strength, swirl radius, and cables.gl harmonic driver parameters.',
+    accessibleName: 'Harmonic Resonance Tuner',
+    requestedSurface: 'dock',
+    priority: 10,
+    read: () => {
+      const s = readFieldState(world)
+      return {
+        regime: classifyRegime(s.curlStrength).id,
+        ...s,
+      }
+    },
+    run: (payload, ctx) => {
+      const current = readFieldState(world)
+      if (payload && typeof payload === 'object') {
+        const p = payload as Record<string, unknown>
+        if (typeof p.regime === 'string') {
+          const preset = RESONANCE_PRESETS.find((r) => r.id === p.regime)
+          if (preset) {
+            world.setNodeParams(
+              'curl_trails',
+              {
+                curlStrength: preset.curlStrength,
+                swirlRadius: preset.swirlRadius,
+                morphBlend: preset.morphBlend,
+                trailCount: preset.trailCount,
+              },
+              `Tune harmonic resonance: ${preset.label}`,
+            )
+            ctx.notify(`Tuned field to ${preset.label} (curl ${preset.curlStrength.toFixed(2)}).`)
+            return { regime: preset.id, ...readFieldState(world) }
+          }
+        }
+        const trailPatch: Record<string, unknown> = {}
+        if (p.curlStrength !== undefined) {
+          trailPatch.curlStrength = clampNumber(p.curlStrength, 0.2, 2.8, current.curlStrength)
+        }
+        if (p.swirlRadius !== undefined) {
+          trailPatch.swirlRadius = clampNumber(p.swirlRadius, 2.2, 7.2, current.swirlRadius)
+        }
+        if (p.morphBlend !== undefined) {
+          trailPatch.morphBlend = clampNumber(p.morphBlend, 0.1, 1.2, current.morphBlend)
+        }
+        if (p.trailCount !== undefined) {
+          trailPatch.trailCount = Math.round(clampNumber(p.trailCount, 12, 72, current.trailCount))
+        }
+        if (Object.keys(trailPatch).length > 0) {
+          world.setNodeParams('curl_trails', trailPatch, 'Tune curl vortex resonance')
+          ctx.notify('Applied exact curl-vortex resonance parameters.')
+          return { regime: classifyRegime(readFieldState(world).curlStrength).id, ...readFieldState(world) }
+        }
+        const driverPatch: Record<string, unknown> = {}
+        if (p.harmonicRate !== undefined || p.a !== undefined) {
+          driverPatch.a = clampNumber(p.harmonicRate ?? p.a, 0.1, 2.4, current.harmonicRate)
+        }
+        if (p.harmonicBase !== undefined || p.b !== undefined) {
+          driverPatch.b = clampNumber(p.harmonicBase ?? p.b, 0.4, 1.8, current.harmonicBase)
+        }
+        if (Object.keys(driverPatch).length > 0) {
+          world.setNodeParams('cables_turbulence', driverPatch, 'Tune cables.gl harmonic driver')
+          ctx.notify('Applied exact harmonic driver parameters.')
+          return { regime: classifyRegime(readFieldState(world).curlStrength).id, ...readFieldState(world) }
+        }
+      }
+
+      const target =
+        current.curlStrength < 1.8
+          ? RESONANCE_PRESETS[2]!
+          : current.curlStrength < 2.3
+            ? RESONANCE_PRESETS[3]!
+            : RESONANCE_PRESETS[1]!
+
+      world.setNodeParams(
+        'curl_trails',
+        {
+          curlStrength: target.curlStrength,
+          swirlRadius: target.swirlRadius,
+          morphBlend: target.morphBlend,
+          trailCount: target.trailCount,
+        },
+        `Engage ${target.label}`,
+      )
+      ctx.notify(
+        `${target.label}: curl ${target.curlStrength.toFixed(2)}, swirl ${target.swirlRadius.toFixed(1)}m.`,
+      )
+      return {
+        regime: target.id,
+        ...readFieldState(world),
+      }
+    },
+  }
+
+  const resonanceFields: ReadonlyArray<ArtifactDeclarativeField> = [
+    {
+      key: 'regime',
+      label: 'Resonance Regime',
+      description: 'Calibrated curl-vortex regime preset.',
+      kind: 'choice',
+      options: RESONANCE_PRESETS.map((preset) => ({
+        value: preset.id,
+        label: preset.label,
+        description: preset.description,
+      })),
+      read: () => classifyRegime(readFieldState(world).curlStrength).id,
+      write: (value) => {
+        const preset = RESONANCE_PRESETS.find((r) => r.id === String(value))
+        if (!preset) return
+        const cur = readFieldState(world)
+        if (
+          cur.curlStrength === preset.curlStrength &&
+          cur.swirlRadius === preset.swirlRadius &&
+          cur.morphBlend === preset.morphBlend &&
+          cur.trailCount === preset.trailCount
+        ) {
+          return
+        }
+        world.setNodeParams(
+          'curl_trails',
+          {
+            curlStrength: preset.curlStrength,
+            swirlRadius: preset.swirlRadius,
+            morphBlend: preset.morphBlend,
+            trailCount: preset.trailCount,
+          },
+          `Select resonance regime: ${preset.label}`,
+        )
+      },
+    },
+    {
+      key: 'curlStrength',
+      label: 'Curl Strength',
+      description: 'Divergence-free swirl amplitude (unlocks Dampen Vortex Surge at >= 1.50).',
+      kind: 'number',
+      min: 0.2,
+      max: 2.8,
+      step: 0.05,
+      read: () => readFieldState(world).curlStrength,
+      write: (value) => {
+        const cur = readFieldState(world).curlStrength
+        const next = clampNumber(value, 0.2, 2.8, cur)
+        if (next === cur) return
+        world.setNodeParams('curl_trails', { curlStrength: next }, 'Set curl strength')
+      },
+    },
+    {
+      key: 'swirlRadius',
+      label: 'Swirl Radius',
+      description: 'Toroidal carrier radius of the trail envelope.',
+      kind: 'number',
+      min: 2.2,
+      max: 7.2,
+      step: 0.1,
+      unit: 'm',
+      read: () => readFieldState(world).swirlRadius,
+      write: (value) => {
+        const cur = readFieldState(world).swirlRadius
+        const next = clampNumber(value, 2.2, 7.2, cur)
+        if (next === cur) return
+        world.setNodeParams('curl_trails', { swirlRadius: next }, 'Set swirl radius')
+      },
+    },
+    {
+      key: 'harmonicRate',
+      label: 'Driver Frequency (a)',
+      description: 'cables.gl harmonic driver oscillation rate.',
+      kind: 'number',
+      min: 0.1,
+      max: 2.4,
+      step: 0.05,
+      unit: 'Hz',
+      read: () => readFieldState(world).harmonicRate,
+      write: (value) => {
+        const cur = readFieldState(world).harmonicRate
+        const next = clampNumber(value, 0.1, 2.4, cur)
+        if (next === cur) return
+        world.setNodeParams('cables_turbulence', { a: next }, 'Set harmonic driver frequency')
+      },
+    },
+    {
+      key: 'harmonicBase',
+      label: 'Driver Energy Base (b)',
+      description: 'cables.gl baseline signal modulating curl energy and line brightness.',
+      kind: 'number',
+      min: 0.4,
+      max: 1.8,
+      step: 0.04,
+      read: () => readFieldState(world).harmonicBase,
+      write: (value) => {
+        const cur = readFieldState(world).harmonicBase
+        const next = clampNumber(value, 0.4, 1.8, cur)
+        if (next === cur) return
+        world.setNodeParams('cables_turbulence', { b: next }, 'Set harmonic energy baseline')
+      },
+    },
+  ]
+
+  const resonancePresenter: ArtifactCompatiblePresenter = {
+    id: 'presenter:harmonic-resonance-tuner',
+    kind: 'panel',
+    title: 'Harmonic Resonance Tuner',
+    subtitle: 'Exact curl-vortex and cables.gl harmonic controls with canonical Undo history.',
+    summary: () => {
+      const s = readFieldState(world)
+      const regime = classifyRegime(s.curlStrength)
+      const surgeState =
+        s.curlStrength >= SURGE_DAMPEN_THRESHOLD ? 'Surge active' : 'Below surge threshold'
+      return `${regime.label} · Curl ${s.curlStrength.toFixed(2)} (${surgeState}) · Swirl ${s.swirlRadius.toFixed(2)}m · Driver ${s.harmonicRate.toFixed(2)} Hz / ${s.harmonicBase.toFixed(2)}`
+    },
+    fields: resonanceFields,
+    primaryActionLabel: 'Engage Resonant Peak',
+  }
+
+  world.registerContribution(resonanceDescriptor)
+  world.registerPresenter(resonanceDescriptor.id, resonancePresenter)
+
+  // 2. Second unfamiliar domain action requesting `'dock'` at lower priority (5),
+  //    intentionally overflowing cleanly into `More` under the single-slot dock
+  //    budget with an inspectable placement decision while remaining 100% usable.
+  const boostEnergyDescriptor: ArtifactContributionDescriptor = {
+    id: 'boost-filament-energy',
+    operationId: 'op.luminous.boostFilamentEnergy',
+    role: 'field.energy.boost',
+    kind: 'action',
+    label: 'Boost Filament Energy',
+    shortLabel: 'Boost',
+    description:
+      'Amplify cables.gl harmonic driver frequency and baseline energy to brighten filament streams.',
+    accessibleName: 'Boost Filament Energy',
+    requestedSurface: 'dock',
+    priority: 5,
+    read: () => {
+      const s = readFieldState(world)
+      return { harmonicRate: s.harmonicRate, harmonicBase: s.harmonicBase }
+    },
+    run: (payload, ctx) => {
+      const current = readFieldState(world)
+      let nextA: number
+      let nextB: number
+      if (payload && typeof payload === 'object') {
+        const p = payload as Record<string, unknown>
+        nextA = clampNumber(
+          p.a ?? p.harmonicRate ?? current.harmonicRate + 0.25,
+          0.1,
+          2.4,
+          current.harmonicRate,
+        )
+        nextB = clampNumber(
+          p.b ?? p.harmonicBase ?? current.harmonicBase + 0.36,
+          0.4,
+          1.8,
+          current.harmonicBase,
+        )
+      } else if (current.harmonicBase >= 1.72) {
+        nextA = 0.55
+        nextB = 0.96
+      } else {
+        nextA = clampNumber(current.harmonicRate + 0.25, 0.1, 2.4, 0.8)
+        nextB = clampNumber(current.harmonicBase + 0.36, 0.4, 1.8, 1.32)
+      }
+      world.setNodeParams(
+        'cables_turbulence',
+        { a: nextA, b: nextB },
+        'Boost filament harmonic energy',
+      )
+      ctx.notify(
+        `Filament energy driver set to ${nextA.toFixed(2)} Hz / ${nextB.toFixed(2)} base.`,
+      )
+      return {
+        previous: { a: current.harmonicRate, b: current.harmonicBase },
+        a: nextA,
+        b: nextB,
+      }
+    },
+  }
+  world.registerContribution(boostEnergyDescriptor)
+
+  // 3. Third unfamiliar domain action with explicit conditional availability
+  //    (`available` + `unavailableReason`) gated on `curlStrength >= 1.50` so
+  //    disabled state, dispatch refusal, and non-color textual explanation are
+  //    honestly observable.
+  const dampenSurgeDescriptor: ArtifactContributionDescriptor = {
+    id: 'dampen-vortex-surge',
+    operationId: 'op.luminous.dampenVortexSurge',
+    role: 'field.vortex.stabilize',
+    kind: 'action',
+    label: 'Dampen Vortex Surge',
+    shortLabel: 'Dampen',
+    description:
+      'Stabilize an over-driven curl vortex back into laminar coherence when curl strength >= 1.50.',
+    accessibleName: 'Dampen Vortex Surge',
+    requestedSurface: 'more',
+    priority: 2,
+    available: () => readFieldState(world).curlStrength >= SURGE_DAMPEN_THRESHOLD,
+    unavailableReason: () => {
+      const curl = readFieldState(world).curlStrength
+      if (curl >= SURGE_DAMPEN_THRESHOLD) return undefined
+      return `Requires curl strength >= ${SURGE_DAMPEN_THRESHOLD.toFixed(2)} (currently ${curl.toFixed(2)}). Raise curl in Harmonic Resonance Tuner first.`
+    },
+    read: () => {
+      const s = readFieldState(world)
+      return {
+        curlStrength: s.curlStrength,
+        threshold: SURGE_DAMPEN_THRESHOLD,
+        available: s.curlStrength >= SURGE_DAMPEN_THRESHOLD,
+      }
+    },
+    run: (_payload, ctx) => {
+      const current = readFieldState(world)
+      const targetCurl = 1.05
+      const targetMorph = 0.45
+      world.setNodeParams(
+        'curl_trails',
+        { curlStrength: targetCurl, morphBlend: targetMorph },
+        'Dampen vortex surge',
+      )
+      ctx.notify(
+        `Dampened vortex surge: curl ${current.curlStrength.toFixed(2)} -> ${targetCurl.toFixed(2)}.`,
+      )
+      return {
+        previousCurlStrength: current.curlStrength,
+        curlStrength: targetCurl,
+        morphBlend: targetMorph,
+      }
+    },
+  }
+  world.registerContribution(dampenSurgeDescriptor)
+}
+
+function LuminousTrailFieldContributedApp() {
+  const world = useMemo(() => {
+    const w = ProceduralWorld.fromPackage(LUMINOUS_FIELD_PACKAGE as ProceduralPackage)
+    registerDomainContributions(w)
+    return w
+  }, [])
+
+  const resolveHandles = useCallback(
+    (_ev: GraphEvaluationResult, w: ProceduralWorld): ReadonlyArray<StageDirectHandle> => {
+      const node = w.getNode('curl_trails')
+      const swirlRadius = Number(node?.params.swirlRadius ?? 4.6)
+      const curlStrength = Number(node?.params.curlStrength ?? 1.35)
+      const trailCount = Number(node?.params.trailCount ?? 54)
+
+      return [
+        {
+          id: 'swirl-radius',
+          label: 'Swirl Radius',
+          worldPoint: [swirlRadius, 0.3, 0],
+          valueLabel: swirlRadius.toFixed(2) + 'm',
+          value: swirlRadius,
+          step: 0.25,
+          min: 2.2,
+          max: 7.2,
+          unit: 'm',
+          onChange: (next) => {
+            w.setNodeParams('curl_trails', { swirlRadius: next }, 'Adjust swirl radius')
+          },
+        },
+        {
+          id: 'curl-strength',
+          label: 'Curl Turbulence',
+          worldPoint: [-swirlRadius * 0.72, 1.8, swirlRadius * 0.35],
+          valueLabel: curlStrength.toFixed(2),
+          value: curlStrength,
+          step: 0.1,
+          min: 0.2,
+          max: 2.8,
+          onChange: (next) => {
+            w.setNodeParams('curl_trails', { curlStrength: next }, 'Adjust curl turbulence')
+          },
+        },
+        {
+          id: 'trail-count',
+          label: 'Trail Density',
+          worldPoint: [0, -2.4, swirlRadius * 0.65],
+          valueLabel: String(Math.round(trailCount)),
+          value: trailCount,
+          step: 4,
+          min: 16,
+          max: 72,
+          onChange: (next) => {
+            w.setNodeParams('curl_trails', { trailCount: Math.round(next) }, 'Adjust trail density')
+          },
+        },
+      ]
+    },
+    [],
+  )
+
+  return (
+    <ProceduralStageView
+      world={world}
+      resolveHandles={resolveHandles}
+      subjectHint="Select the luminous field to adjust swirl, resonance, or inspect"
+    />
+  )
+}
+
+const rootEl = typeof document !== 'undefined' ? document.getElementById('root') : null
+if (rootEl) {
+  createRoot(rootEl).render(<LuminousTrailFieldContributedApp />)
+}
+    </script>
+  </body>
+</html>

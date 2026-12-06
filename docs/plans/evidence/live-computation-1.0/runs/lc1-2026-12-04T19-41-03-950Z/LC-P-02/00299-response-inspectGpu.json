@@ -1,0 +1,299 @@
+{
+  "backend": "webgpu",
+  "engine": "luma.gl",
+  "lumaVersion": "10.0.0",
+  "deviceInfo": {
+    "type": "webgpu",
+    "vendor": "apple",
+    "architecture": "metal-3",
+    "description": "",
+    "fallback": false,
+    "shadingLanguage": "wgsl"
+  },
+  "shaderSource": "\nstruct StepParams {\n  count: u32,\n  alpha: f32,\n  _pad0: u32,\n  _pad1: u32,\n};\n\n@group(0) @binding(0) var<storage, read_write> pos: array<f32>;\n@group(0) @binding(1) var<storage, read> coeff: array<f32>;\n@group(0) @binding(2) var<storage, read> center: array<f32>;\n@group(0) @binding(3) var<uniform> params: StepParams;\n\n@compute @workgroup_size(64)\nfn main(@builtin(global_invocation_id) gid: vec3<u32>) {\n  let i = gid.x;\n  if (i >= params.count) {\n    return;\n  }\n  let grad = 2.0 * coeff[i] * (pos[i] - center[i]);\n  pos[i] = pos[i] - params.alpha * grad;\n}\n",
+  "shaderSha256": "f868798eed77cb5b7e44b4b5721e07d8bb241b0870f9bf6ca2372b61f4503fff",
+  "stateBufferIds": [
+    "gpu-state-pos:sess-LC-P-02-10"
+  ],
+  "dispatches": [
+    {
+      "sequence": 6,
+      "step": 1,
+      "stateBufferIds": [
+        "gpu-state-pos:sess-LC-P-02-10"
+      ],
+      "workgroups": [
+        1,
+        1,
+        1
+      ]
+    },
+    {
+      "sequence": 8,
+      "step": 2,
+      "stateBufferIds": [
+        "gpu-state-pos:sess-LC-P-02-10"
+      ],
+      "workgroups": [
+        1,
+        1,
+        1
+      ]
+    },
+    {
+      "sequence": 10,
+      "step": 3,
+      "stateBufferIds": [
+        "gpu-state-pos:sess-LC-P-02-10"
+      ],
+      "workgroups": [
+        1,
+        1,
+        1
+      ]
+    },
+    {
+      "sequence": 12,
+      "step": 4,
+      "stateBufferIds": [
+        "gpu-state-pos:sess-LC-P-02-10"
+      ],
+      "workgroups": [
+        1,
+        1,
+        1
+      ]
+    },
+    {
+      "sequence": 14,
+      "step": 5,
+      "stateBufferIds": [
+        "gpu-state-pos:sess-LC-P-02-10"
+      ],
+      "workgroups": [
+        1,
+        1,
+        1
+      ]
+    },
+    {
+      "sequence": 16,
+      "step": 6,
+      "stateBufferIds": [
+        "gpu-state-pos:sess-LC-P-02-10"
+      ],
+      "workgroups": [
+        1,
+        1,
+        1
+      ]
+    },
+    {
+      "sequence": 18,
+      "step": 7,
+      "stateBufferIds": [
+        "gpu-state-pos:sess-LC-P-02-10"
+      ],
+      "workgroups": [
+        1,
+        1,
+        1
+      ]
+    },
+    {
+      "sequence": 20,
+      "step": 8,
+      "stateBufferIds": [
+        "gpu-state-pos:sess-LC-P-02-10"
+      ],
+      "workgroups": [
+        1,
+        1,
+        1
+      ]
+    },
+    {
+      "sequence": 22,
+      "step": 9,
+      "stateBufferIds": [
+        "gpu-state-pos:sess-LC-P-02-10"
+      ],
+      "workgroups": [
+        1,
+        1,
+        1
+      ]
+    },
+    {
+      "sequence": 24,
+      "step": 10,
+      "stateBufferIds": [
+        "gpu-state-pos:sess-LC-P-02-10"
+      ],
+      "workgroups": [
+        1,
+        1,
+        1
+      ]
+    },
+    {
+      "sequence": 26,
+      "step": 11,
+      "stateBufferIds": [
+        "gpu-state-pos:sess-LC-P-02-10"
+      ],
+      "workgroups": [
+        1,
+        1,
+        1
+      ]
+    }
+  ],
+  "resourceEvents": [
+    {
+      "type": "create",
+      "id": "gpu-state-pos:sess-LC-P-02-10",
+      "role": "state-position",
+      "sequence": 1
+    },
+    {
+      "type": "create",
+      "id": "gpu-coeff:sess-LC-P-02-10",
+      "role": "coefficients",
+      "sequence": 2
+    },
+    {
+      "type": "create",
+      "id": "gpu-center:sess-LC-P-02-10",
+      "role": "center",
+      "sequence": 3
+    },
+    {
+      "type": "create",
+      "id": "gpu-params:sess-LC-P-02-10",
+      "role": "uniforms",
+      "sequence": 4
+    },
+    {
+      "type": "create",
+      "id": "luma-gd-comp:sess-LC-P-02-10",
+      "role": "computation",
+      "sequence": 5
+    }
+  ],
+  "readbacks": [
+    {
+      "step": 1,
+      "sequence": 7,
+      "values": [
+        1.2000000476837158,
+        -2.799999952316284
+      ],
+      "objective": 4.519999675750739
+    },
+    {
+      "step": 2,
+      "sequence": 9,
+      "values": [
+        1.840000033378601,
+        -2.0799999237060547
+      ],
+      "objective": 1.2175998138427815
+    },
+    {
+      "step": 3,
+      "sequence": 11,
+      "values": [
+        1.968000054359436,
+        -1.6480000019073486
+      ],
+      "objective": 0.42195199551392193
+    },
+    {
+      "step": 4,
+      "sequence": 13,
+      "values": [
+        1.9936000108718872,
+        -1.388800024986267
+      ],
+      "objective": 0.15124737915100184
+    },
+    {
+      "step": 5,
+      "sequence": 15,
+      "values": [
+        1.9987200498580933,
+        -1.233280062675476
+      ],
+      "objective": 0.05442286418660558
+    },
+    {
+      "step": 6,
+      "sequence": 17,
+      "values": [
+        1.9997440576553345,
+        -1.1399680376052856
+      ],
+      "objective": 0.019591182564042242
+    },
+    {
+      "step": 7,
+      "sequence": 19,
+      "values": [
+        1.9999488592147827,
+        -1.0839807987213135
+      ],
+      "objective": 0.0070527797846295925
+    },
+    {
+      "step": 8,
+      "sequence": 21,
+      "values": [
+        1.9999897480010986,
+        -1.0503884553909302
+      ],
+      "objective": 0.0025389966468907232
+    },
+    {
+      "step": 9,
+      "sequence": 23,
+      "values": [
+        1.9999979734420776,
+        -1.0302330255508423
+      ],
+      "objective": 0.0009140358421717565
+    },
+    {
+      "step": 10,
+      "sequence": 25,
+      "values": [
+        1.9999996423721313,
+        -1.0181398391723633
+      ],
+      "objective": 0.00032905376545500076
+    },
+    {
+      "step": 11,
+      "sequence": 27,
+      "values": [
+        1.9999998807907104,
+        -1.0108839273452759
+      ],
+      "objective": 0.00011845987448566575
+    }
+  ],
+  "step": 11,
+  "cpuFallbackInvocations": 0,
+  "shaderRef": {
+    "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/live-computation-1.0/docs/plans/evidence/live-computation-1.0/runs/lc1-2026-12-04T19-41-03-950Z/LC-P-02/adapter-evidence/020-sess-LC-P-02-10-shader.wgsl",
+    "sha256": "f868798eed77cb5b7e44b4b5721e07d8bb241b0870f9bf6ca2372b61f4503fff",
+    "mediaType": "text/plain"
+  },
+  "evidenceRefs": [
+    {
+      "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/live-computation-1.0/docs/plans/evidence/live-computation-1.0/runs/lc1-2026-12-04T19-41-03-950Z/LC-P-02/adapter-evidence/021-sess-LC-P-02-10-gpu-trace.json",
+      "sha256": "80cc4dc0ccb9e34c1755a08d9894a52ca4f1fe97e2d5ace10140157a07e86787",
+      "mediaType": "application/json"
+    }
+  ]
+}

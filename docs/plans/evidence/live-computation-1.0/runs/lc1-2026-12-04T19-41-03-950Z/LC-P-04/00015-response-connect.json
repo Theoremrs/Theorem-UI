@@ -1,0 +1,10 @@
+{
+  "status": "rejected",
+  "operationId": "connect-op-3",
+  "reasons": [
+    {
+      "code": "dtype-mismatch",
+      "message": "incompatible-source has dtype u32; sink expects f32."
+    }
+  ]
+}

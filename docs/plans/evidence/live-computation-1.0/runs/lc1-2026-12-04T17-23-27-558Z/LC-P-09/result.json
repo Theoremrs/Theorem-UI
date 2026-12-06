@@ -1,0 +1,141 @@
+{
+  "id": "LC-P-09",
+  "title": "A newly authored instrument becomes reusable through real owners",
+  "criteria": [
+    "LC-AC-09",
+    "LC-AC-13"
+  ],
+  "capabilities": [
+    "canonical-read",
+    "author-extension",
+    "catalog-reuse",
+    "public-app-route"
+  ],
+  "candidateLanes": [
+    "ui",
+    "backend"
+  ],
+  "dependencyLanes": [
+    "scenery"
+  ],
+  "status": "passed",
+  "startedAt": "2026-12-04T17:24:44.544Z",
+  "evidence": [
+    {
+      "path": "LC-P-09/00001-adapter-manifest.json",
+      "sha256": "1fb8565df3f59d2b23a2b79bd3297285927135c6cc522ce6c5eaf1ceaa52e2a4",
+      "mediaType": "application/json",
+      "byteLength": 2406
+    },
+    {
+      "path": "LC-P-09/adapter-evidence/001-identity-evidence.json",
+      "sha256": "a0867cbdeec4a4719b9414c4f7786a821c2d6e7acc7a5fdd9c71344dd33c21d8",
+      "mediaType": "application/json",
+      "byteLength": 4543
+    },
+    {
+      "path": "LC-P-09/00002-fixture-request.json",
+      "sha256": "f10889b13fd12aa6df262aab6cc70444070cd2a630c37dbadb695a754f68be8e",
+      "mediaType": "application/json",
+      "byteLength": 389
+    },
+    {
+      "path": "LC-P-09/00003-request-execute.json",
+      "sha256": "bf9185544c8a356c755b00d3e7e96809e9c79ced1f0edce4beb79413889b00d7",
+      "mediaType": "application/json",
+      "byteLength": 35
+    },
+    {
+      "path": "LC-P-09/00004-response-execute.json",
+      "sha256": "72a8269cf61a0d3c41499d78a19c331f12d3bd22ef11ecd46fa0c335357a3f34",
+      "mediaType": "application/json",
+      "byteLength": 106
+    },
+    {
+      "path": "LC-P-09/00005-before-agent.json",
+      "sha256": "3d23d0e6237cdea1b851f338aa3a2603524144c5a117b4a2cdf3769dbb0c0ded",
+      "mediaType": "application/json",
+      "byteLength": 902
+    },
+    {
+      "path": "LC-P-09/00006-request-readCatalog.json",
+      "sha256": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356",
+      "mediaType": "application/json",
+      "byteLength": 3
+    },
+    {
+      "path": "LC-P-09/00007-response-readCatalog.json",
+      "sha256": "00070f6a1fd3332c284a60a19ad819d598d084e00fdd6024672a79f958deb215",
+      "mediaType": "application/json",
+      "byteLength": 23
+    },
+    {
+      "path": "LC-P-09/00008-request-authorExtension.json",
+      "sha256": "ba63fe4b5ea16bae8d528e891e3da704e731f78b0d028b43018944254b885a93",
+      "mediaType": "application/json",
+      "byteLength": 443
+    },
+    {
+      "path": "LC-P-09/00009-response-authorExtension.json",
+      "sha256": "a7440c5811a4b9263931d31ec1475702dce814adcc2f0eb3ace9643ca0d0b8fa",
+      "mediaType": "application/json",
+      "byteLength": 830
+    },
+    {
+      "path": "LC-P-09/adapter-evidence/003-author-extension-receipt.json",
+      "sha256": "cab8929a9d81f083e88e0d8c4ed16fc412814344ec94a43b7eca1814f6a38c3f",
+      "mediaType": "application/json",
+      "byteLength": 1177
+    },
+    {
+      "path": "LC-P-09/adapter-evidence/002-theorem_authored_grad_norm_sq_439041101_2.mjs",
+      "sha256": "79e0ddbbdb3d01244a3ea3891a486c344adddd9c44426ca873c44b0210250358",
+      "mediaType": "text/javascript",
+      "byteLength": 316
+    },
+    {
+      "path": "LC-P-09/00010-after-agent.json",
+      "sha256": "32f57986402bddf6f53ef60f213ab933a9d13c3a3f80264e5d637c8395f6b0a5",
+      "mediaType": "application/json",
+      "byteLength": 902
+    },
+    {
+      "path": "LC-P-09/00011-request-readCatalog.json",
+      "sha256": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356",
+      "mediaType": "application/json",
+      "byteLength": 3
+    },
+    {
+      "path": "LC-P-09/00012-response-readCatalog.json",
+      "sha256": "46c927b0fc411c42db793092e1bfb78bb8524a0a46d240c0dbd81314b563acd1",
+      "mediaType": "application/json",
+      "byteLength": 600
+    },
+    {
+      "path": "LC-P-09/00013-request-freshAgentReuse.json",
+      "sha256": "8ba26b5466b3671ccdc41be9c78446c9af9b1ac70497a16edd5725a63a38ef67",
+      "mediaType": "application/json",
+      "byteLength": 450
+    },
+    {
+      "path": "LC-P-09/00014-response-freshAgentReuse.json",
+      "sha256": "22c67a6221ed83359df6e5fe549dc5b685b8704e7a5841b37482ea5eb2603ec3",
+      "mediaType": "application/json",
+      "byteLength": 1281
+    },
+    {
+      "path": "LC-P-09/adapter-evidence/005-fresh-agent-reuse-receipt.json",
+      "sha256": "e1931af97e2cd47fde75ca0784fab2b4f9fd8bc51476ed98800707afe264e810",
+      "mediaType": "application/json",
+      "byteLength": 875
+    },
+    {
+      "path": "LC-P-09/adapter-evidence/004-fresh-agent-public-route.png",
+      "sha256": "8f02924b80fdd008a307949a7d7696d4f124c7e58bec1e2298ce85384f6da9b7",
+      "mediaType": "image/png",
+      "byteLength": 94611
+    }
+  ],
+  "finishedAt": "2026-12-04T17:25:02.921Z",
+  "officialAcceptance": false
+}

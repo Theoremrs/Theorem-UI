@@ -1,0 +1,10 @@
+{
+  "status": "rejected",
+  "operationId": "connect-op-2",
+  "reasons": [
+    {
+      "code": "shape-mismatch",
+      "message": "incompatible-source has shape [2]; sink expects [3]."
+    }
+  ]
+}

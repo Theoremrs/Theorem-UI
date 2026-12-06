@@ -1,11 +1,13 @@
 import { expect, test } from 'bun:test'
 import * as esbuild from 'esbuild-wasm'
+import { Window } from 'happy-dom'
 import type { MarimoNotebook } from './forms'
 import {
   BROWSER_RUN_HOSTS,
   islandsDocument,
   marimoCells,
   moduleWorkerShim,
+  neutralizeRecordedControls,
   outputHtml,
   retainedOutputsDocument,
   themeCell,
@@ -150,6 +152,50 @@ test('recorded outputs render by media type', () => {
   ).toContain('ValueError: bad')
   expect(outputHtml({ mime: 'application/x-unknown', data: 1 })).toContain(
     'has no view here',
+  )
+})
+
+test('a recording says it is one, and its controls cannot promise a kernel (TR-14)', async () => {
+  const html = await retainedOutputsDocument(
+    recorded({
+      ...RUN,
+      cells: [
+        {
+          id: 'slider',
+          outputs: [
+            {
+              mime: 'text/html',
+              data: '<div><input type="range" min="0" max="10"><select><option>a</option></select><button>Run</button><p>1.5 s</p></div>',
+            },
+          ],
+        },
+      ],
+    }),
+    THEME,
+    esbuild,
+  )
+  // The page declares what it is, where a machine reads it.
+  expect(html).toContain('name="theorem:recording"')
+  // And it carries the rule that makes a recorded control inert, so what a
+  // person reaches for is not a slider that cannot move.
+  expect(html).toContain('aria-disabled')
+  // The rule itself, run on a page as the document runs it.
+  const window = new Window()
+  window.document.body.innerHTML = `<main class="theorem-notebook"><div class="output"><input type="range" min="0" max="10"><select><option>a</option></select><button>Run</button><p>1.5 s</p></div></main>`
+  expect(neutralizeRecordedControls(window.document as unknown as ParentNode)).toBe(
+    3,
+  )
+  const input = window.document.querySelector('input')!
+  expect(input.hasAttribute('disabled')).toBe(true)
+  expect(input.getAttribute('aria-disabled')).toBe('true')
+  expect(input.getAttribute('tabindex')).toBe('-1')
+  expect(window.document.querySelector('button')!.hasAttribute('disabled')).toBe(
+    true,
+  )
+  // What is not a control is untouched: the reading stays readable.
+  expect(window.document.querySelector('p')!.textContent).toBe('1.5 s')
+  expect(window.document.querySelector('p')!.hasAttribute('disabled')).toBe(
+    false,
   )
 })
 

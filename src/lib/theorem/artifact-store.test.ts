@@ -15,6 +15,7 @@ import type { RunRef } from '../blocks/artifact-runtime'
 import {
   ArtifactRefused,
   RunWriter,
+  artifactStore,
   base64Of,
   bytesOf,
   chunkBytes,
@@ -531,4 +532,23 @@ test('two runs are written side by side, each from its own index 0', async () =>
   expect(
     fake.chunks.map((chunk) => `${chunk.runId} ${chunk.sequence}`),
   ).toEqual(['spatial-heat:1 0', 'spatial-heat:2 0', 'spatial-heat:1 1'])
+})
+
+// The router refuses a body the records cannot be read from before the handler
+// runs, and answers that refusal as plain text, not JSON (axum's own message: a
+// run missing `engine.adapter` is a 422 naming the field). A client that
+// reported only the status would hide the one sentence that says what was
+// wrong, which is what made a wrong run shape read as an unexplainable 422.
+test('a refusal that is not JSON keeps the backend\u2019s own words', async () => {
+  const reason =
+    'Failed to deserialize the JSON body into the target type: engine: missing field `adapter` at line 1 column 118'
+  const store = artifactStore({
+    request: async () => new Response(reason, { status: 422 }),
+    csrf: async () => 'current',
+  })
+  await expect(store.putRun(run)).rejects.toMatchObject({
+    status: 422,
+    code: 'http_422',
+    message: reason,
+  })
 })

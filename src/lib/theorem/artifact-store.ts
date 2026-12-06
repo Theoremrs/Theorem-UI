@@ -124,11 +124,26 @@ export function artifactStore(options: ArtifactStoreOptions = {}) {
   const csrf = options.csrf ?? sessionCsrf
 
   async function answer<T>(response: Response): Promise<T> {
-    const body = (await response.json().catch(() => null)) as
-      (T & { code?: string; message?: string; error?: string }) | null
+    // A refusal is read for its own words. The typed records answer JSON; a
+    // request the router refused before them answers the extractor's plain text
+    // (a body that does not deserialize, say). Reporting only the status would
+    // hide the one sentence that says what the request got wrong.
+    const text = await response.text().catch(() => '')
+    let body: (T & { code?: string; message?: string; error?: string }) | null =
+      null
+    try {
+      body = (JSON.parse(text) ?? null) as (T & {
+        code?: string
+        message?: string
+        error?: string
+      }) | null
+    } catch {
+      body = null
+    }
     if (!response.ok) {
       const code = body?.code ?? body?.error ?? `http_${response.status}`
-      throw new ArtifactRefused(response.status, code, body?.message ?? code)
+      const why = body?.message ?? text.trim()
+      throw new ArtifactRefused(response.status, code, why || code)
     }
     return body as T
   }
@@ -410,6 +425,9 @@ export class RunWriter {
   private failure: Error | undefined
   /** Whether the store has answered for the run record itself. */
   private runAssured = false
+  /** Whether persisted head progress has been checked against the store. */
+  private headHydrated = false
+  private hydrating: Promise<void> | undefined
   /**
    * What each observation the run holds was, at its index. Indexes are
    * contiguous from 0, so a repeat is recognized by position and answered with
@@ -433,6 +451,101 @@ export class RunWriter {
         if (!retryable(error)) this.stop(error)
       },
     )
+  }
+
+  /**
+   * Open an existing run (if present) and hydrate `through`, `next`,
+   * `sequence`, and `accepted` before accepting appends at a nonzero head.
+   */
+  static async resume(store: ArtifactStore, run: RunRef): Promise<RunWriter> {
+    const writer = new RunWriter(store, run)
+    await writer.hydrateHead()
+    return writer
+  }
+
+  /**
+   * Hydrate head state from persisted chunks so reopening a run at observation
+   * `N > 0` continues cleanly without `artifact_chunk_out_of_order`.
+   */
+  async hydrateHead(): Promise<void> {
+    if (this.headHydrated) return
+    if (this.hydrating) return this.hydrating
+    const task = this.queue.then(async () => {
+      if (this.headHydrated || this.failure) return
+      let existing: RunRecords | undefined
+      try {
+        existing = await this.store.openRun(this.run.id)
+      } catch (error) {
+        if (
+          error instanceof ArtifactRefused &&
+          (error.status === 404 || error.code.includes('not_found'))
+        ) {
+          this.headHydrated = true
+          return
+        }
+        throw error
+      }
+      if (
+        existing.run.source &&
+        this.run.source &&
+        canonicalJson(existing.run.source) !== canonicalJson(this.run.source)
+      ) {
+        const conflict = new ArtifactRefused(
+          409,
+          'apps_immutable_conflict',
+          `Run ${this.run.id} is bound to an immutable source revision and cannot be appended under a different source revision.`,
+        )
+        this.stop(conflict)
+        throw conflict
+      }
+      const chunks = [...existing.chunks].sort((a, b) =>
+        BigInt(a.sequence) < BigInt(b.sequence)
+          ? -1
+          : BigInt(a.sequence) > BigInt(b.sequence)
+            ? 1
+            : 0,
+      )
+      const hydrated: Array<ChunkObservation> = []
+      let expectedSeq = 0n
+      let expectedIndex = 0n
+      for (const chunk of chunks) {
+        if (BigInt(chunk.sequence) !== expectedSeq) {
+          const bad = new ArtifactRefused(
+            502,
+            'artifact_chunk_out_of_order',
+            `Stored run ${this.run.id} skipped chunk sequence ${expectedSeq} (got ${chunk.sequence}).`,
+          )
+          this.stop(bad)
+          throw bad
+        }
+        for (const obs of chunk.observations) {
+          if (BigInt(obs.index) !== expectedIndex) {
+            const bad = new ArtifactRefused(
+              502,
+              'artifact_chunk_out_of_order',
+              `Stored run ${this.run.id} skipped observation ${expectedIndex} (got ${obs.index}).`,
+            )
+            this.stop(bad)
+            throw bad
+          }
+          hydrated.push(obs)
+          expectedIndex += 1n
+        }
+        expectedSeq += 1n
+      }
+      this.accepted.length = 0
+      this.accepted.push(...hydrated)
+      this.sequence = expectedSeq
+      this.through = expectedIndex > 0n ? expectedIndex - 1n : undefined
+      this.next = expectedIndex
+      this.runAssured = true
+      this.headHydrated = true
+    })
+    this.hydrating = task.finally(() => {
+      this.hydrating = undefined
+    })
+    this.queue = task.catch(() => undefined)
+    return this.hydrating
   }
 
   /** The last index stored, or undefined before the first chunk. */
@@ -479,6 +592,18 @@ export class RunWriter {
   ): Promise<void> {
     if (this.failure) return Promise.reject(this.failure)
     if (observations.length === 0) return this.queue
+    // When a freshly created writer receives its first append at index N > 0,
+    // hydrate the existing run's head from the store before validating order so
+    // reopening an existing run continues cleanly from observation N.
+    if (
+      !this.headHydrated &&
+      this.through === undefined &&
+      this.next === 0n &&
+      BigInt(observations[0]!.index) > 0n
+    ) {
+      return this.hydrateHead().then(() => this.append(domain, observations))
+    }
+    this.headHydrated = true
     const before = this.accepted.length
     const fresh: Array<RecordedObservation> = []
     let expected = this.next

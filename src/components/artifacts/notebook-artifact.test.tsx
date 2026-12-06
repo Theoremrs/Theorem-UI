@@ -533,6 +533,53 @@ test('an open view of the newest revision reports how its cells settle, under it
   expect(view()).toBeUndefined()
 }, 20_000)
 
+test('a cell that runs again keeps its instance, its runtime and its first observation (TR-14)', async () => {
+  const head = await savedHead('rents-rerun', RENTS_HEAD)
+  serve({ documents: [head] })
+  const key = documentViewKey('rents-rerun')
+  const view = () => useViewInstances.getState().byKey[key]
+  const capture = captureDocuments()
+  let close = () => {}
+  try {
+    const { container } = await render(
+      <ArtifactView artifact={rents('rents-rerun')} distance="thing" latest />,
+    )
+    const frame = await connectAppFrame(container)
+    close = frame.close
+    await waitFor(() => view()?.cells.length === 3)
+    const instance = view()!
+    // The cells settle once.
+    await act(() =>
+      call<PageMethods, 'frame.status'>(frame.rpc, 'frame.status', {
+        cell: 'yearly',
+        stage: 'ready',
+        shows: '14400',
+      }),
+    )
+    // A control moves, and the cells run again: the same view reports, at the
+    // same revision, with the same instance — a re-run is not a second view.
+    await act(() =>
+      call<PageMethods, 'frame.status'>(frame.rpc, 'frame.status', {
+        cell: 'yearly',
+        stage: 'ready',
+        shows: '16000',
+      }),
+    )
+    expect(view()?.revision).toBe(instance.revision)
+    expect(view()?.cells).toEqual(instance.cells)
+    // What it showed the first time is the observation the receipt names: an
+    // old result cannot attach to the view the person is looking at now.
+    expect(view()?.shows).toEqual({ yearly: '14400' })
+    // And one frame ran it: a re-run executes cells in the page it is in, it
+    // does not build a second one.
+    expect(container.querySelectorAll('iframe')).toHaveLength(1)
+  } finally {
+    close()
+    capture.restore()
+  }
+  await cleanup()
+}, 20_000)
+
 test("an older revision reports nothing as its document's open view", async () => {
   const head = await savedHead('rents-old-open', RENTS_HEAD)
   serve({ documents: [head] })
@@ -559,6 +606,33 @@ test("an older revision reports nothing as its document's open view", async () =
     ).toBeUndefined()
   } finally {
     close()
+    capture.restore()
+  }
+}, 20_000)
+
+test('a stage mark the stage cannot honour is said, and the notebook stays a document (TR-14)', async () => {
+  const capture = captureDocuments()
+  try {
+    // The mark is on a prose cell: the stage holds a drawn output, so nothing
+    // takes it — and the person who wrote the mark hears why rather than
+    // finding their notebook silently unchanged.
+    const artifact = part('staged-prose', {
+      form: 'observable',
+      title: 'Fit notes',
+      cells: [
+        { id: 'prose', kind: 'md', source: '<!-- theorem.stage -->\n# Fit' },
+        { id: 'chart', kind: 'js', source: '`the curve`' },
+      ],
+    })
+    const { container } = await render(
+      <ArtifactView artifact={artifact} distance="thing" latest />,
+    )
+    await waitFor(() => container.querySelector('iframe'), 10_000)
+    expect(status(container)).toContain('theorem.stage')
+    expect(status(container)).toContain('Markdown')
+    // The page the frame runs carries no stage: the cell stays in the document.
+    expect(capture.documents[0]).not.toContain('stage: "prose"')
+  } finally {
     capture.restore()
   }
 }, 20_000)

@@ -84,6 +84,33 @@
 .tn-label[data-surface='bare'][data-emphasis='strong'] {
   border-bottom-color: var(--tn-bracket, var(--color-text-primary));
 }
+/* A claim: the person's words first, and — as its own line, quieter — what the
+   claim reads from the state the subject shows now, or why it no longer speaks
+   for it. A claim that is not current is marked by its words' rule, not by a
+   change to them. */
+.tn-claim-prose {
+  margin: 0;
+  max-width: 18rem;
+  white-space: normal;
+  color: var(--color-text-primary);
+  font: inherit;
+}
+.tn-claim-reading,
+.tn-claim-because {
+  margin: 0.125rem 0 0;
+  max-width: 18rem;
+  white-space: normal;
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.tn-claim[data-claim='historical'] .tn-claim-prose,
+.tn-claim[data-claim='invalid'] .tn-claim-prose {
+  border-bottom: 1px dashed var(--tn-leader, var(--color-text-secondary));
+}
+.tn-claim[data-claim='invalid'] .tn-claim-because {
+  color: var(--color-text-danger, var(--color-text-primary));
+}
 .tn-label {
   display: inline-grid;
   justify-items: start;

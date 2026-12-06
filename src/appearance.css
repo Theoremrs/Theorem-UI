@@ -1497,6 +1497,17 @@
   .appearance-composer-tools {
     flex: 1 1 100%;
   }
+  .appearance-composer-toolbar[data-artifact-tools='true']
+    .appearance-composer-tools {
+    flex-wrap: nowrap;
+    min-inline-size: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .appearance-composer-toolbar[data-artifact-tools='true']
+    .appearance-composer-tools::-webkit-scrollbar {
+    display: none;
+  }
   .appearance-composer-settings {
     justify-content: start;
   }

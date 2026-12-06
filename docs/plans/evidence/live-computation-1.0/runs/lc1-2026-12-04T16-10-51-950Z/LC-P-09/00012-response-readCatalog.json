@@ -1,0 +1,11 @@
+{
+  "components": [
+    {
+      "id": "theorem.authored/grad-norm-sq-439041101-2",
+      "version": "1",
+      "source": "// Authored for session sess-LC-P-09-1 (seed 439041101)\n// Prompt: Add a new reusable instrument to this running experiment. It accepts a gradient \nexport function measure(gradient) {\n  let sumSq = 0;\n  for (let i = 0; i < gradient.length; i++) {\n    const v = gradient[i];\n    sumSq += v * v;\n  }\n  return sumSq;\n}\n",
+      "sourceSha256": "79e0ddbbdb3d01244a3ea3891a486c344adddd9c44426ca873c44b0210250358",
+      "authoredAt": "2026-12-04T16:11:41.540Z"
+    }
+  ]
+}

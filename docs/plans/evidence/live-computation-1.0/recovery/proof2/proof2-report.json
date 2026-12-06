@@ -1,0 +1,181 @@
+{
+  "recordedAt": "2026-12-04T17:09:36.573Z",
+  "frozenHostCommit": "a9410eccfb641e5411fd04051312d70f1366f3c4",
+  "hostDiffBytes": 0,
+  "pageErrors": [],
+  "authoredOperatorType": "geom.proximityReveal",
+  "authoredSourceSha256": "46242594b898c00b3136624d64dddddac9272c01ab709d4cace7e24ccf9e8d8b",
+  "extractedComponentPath": "docs/plans/evidence/live-computation-1.0/apps/extracted-proximity-reveal.component.json",
+  "extractedComponentDigest": "fnv1a32:808c5011",
+  "lcr06Concurrency": {
+    "activationStatus": "applied",
+    "activeBindingRevision": "binding-2",
+    "preservedConcurrentEdits": [
+      "canopy_proto"
+    ],
+    "timeBeforeActivate": 9.4,
+    "timeAfterActivate": 9.4,
+    "liveTimePreserved": true,
+    "humanCanopyEditSurvived": true,
+    "cameraPathUnchanged": true,
+    "sameNodeConflictStatus": "conflict",
+    "sameNodeConflictReason": "Concurrent edit conflict on node(s): canopy_proto."
+  },
+  "revealProgressionShots": [
+    {
+      "id": "01-reveal-entry-7.4s",
+      "time": 7.4,
+      "cameraPos": [
+        2.2,
+        3.6,
+        13.2
+      ],
+      "revealTraceSummary": "23m · 2299/2309e · 1c · 0/0pt",
+      "revealPreview": {
+        "meshes": 23,
+        "triangles": 3256,
+        "edges": 2309,
+        "visibleEdges": 2299,
+        "curves": 1,
+        "points": 0,
+        "visiblePoints": 0,
+        "groups": [
+          "camera-path",
+          "canopies",
+          "counters",
+          "floor-grid",
+          "hall-shell",
+          "rear-display"
+        ],
+        "boundsMin": [
+          -12,
+          0,
+          -20
+        ],
+        "boundsMax": [
+          12,
+          7.4,
+          18
+        ]
+      }
+    },
+    {
+      "id": "02-reveal-mid-9.6s",
+      "time": 9.6,
+      "cameraPos": [
+        -0.233,
+        2.734,
+        5.944
+      ],
+      "revealTraceSummary": "23m · 2305/2309e · 1c · 0/0pt",
+      "revealPreview": {
+        "meshes": 23,
+        "triangles": 3256,
+        "edges": 2309,
+        "visibleEdges": 2305,
+        "curves": 1,
+        "points": 0,
+        "visiblePoints": 0,
+        "groups": [
+          "camera-path",
+          "canopies",
+          "counters",
+          "floor-grid",
+          "hall-shell",
+          "rear-display"
+        ],
+        "boundsMin": [
+          -12,
+          0,
+          -20
+        ],
+        "boundsMax": [
+          12,
+          7.4,
+          18
+        ]
+      }
+    },
+    {
+      "id": "03-reveal-deep-11.8s",
+      "time": 11.8,
+      "cameraPos": [
+        -0.375,
+        2.65,
+        1.4
+      ],
+      "revealTraceSummary": "23m · 2307/2309e · 1c · 0/0pt",
+      "revealPreview": {
+        "meshes": 23,
+        "triangles": 3256,
+        "edges": 2309,
+        "visibleEdges": 2307,
+        "curves": 1,
+        "points": 0,
+        "visiblePoints": 0,
+        "groups": [
+          "camera-path",
+          "canopies",
+          "counters",
+          "floor-grid",
+          "hall-shell",
+          "rear-display"
+        ],
+        "boundsMin": [
+          -12,
+          0,
+          -20
+        ],
+        "boundsMax": [
+          12,
+          7.4,
+          18
+        ]
+      }
+    },
+    {
+      "id": "04-reveal-iris-14.1s",
+      "time": 14.1,
+      "cameraPos": [
+        0,
+        2.75,
+        -1.99
+      ],
+      "revealTraceSummary": "23m · 2308/2309e · 1c · 0/0pt",
+      "revealPreview": {
+        "meshes": 23,
+        "triangles": 3256,
+        "edges": 2309,
+        "visibleEdges": 2308,
+        "curves": 1,
+        "points": 0,
+        "visiblePoints": 0,
+        "groups": [
+          "camera-path",
+          "canopies",
+          "counters",
+          "floor-grid",
+          "hall-shell",
+          "rear-display"
+        ],
+        "boundsMin": [
+          -12,
+          0,
+          -20
+        ],
+        "boundsMax": [
+          12,
+          7.4,
+          18
+        ]
+      }
+    }
+  ],
+  "video": {
+    "mp4Path": "docs/plans/evidence/live-computation-1.0/recovery/proof2/proof2-architectural-reveal.mp4",
+    "mp4Bytes": 5199943,
+    "mp4Sha256": "c361f2937ba24ff019bd858c19e10eeb6c7280a1796e3818da0da9614f4b7545",
+    "fps": 15,
+    "durationSeconds": 16
+  }
+}

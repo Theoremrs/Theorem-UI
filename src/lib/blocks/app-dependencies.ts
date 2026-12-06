@@ -3,7 +3,7 @@
 // are fetched while building and are included in the same sandboxed bundle.
 import type { Loader } from 'esbuild-wasm'
 import type { AppSources } from './app-source'
-import { appLibrary, libraryDependencies } from './app-libraries'
+import { DEFAULT_PINNED_PACKAGES, appLibrary, libraryDependencies } from './app-libraries'
 import { APP_DEPENDENCY_EXTERNALS, appDependencyURL, usesDefaultDependencyBuild } from './app-dependency-urls'
 import { importMap, vendorSources } from './vendor/manifest'
 
@@ -236,7 +236,11 @@ export class AppDependencies {
       : parsed.name === 'react-dom'
         ? this.versions['react-dom'] ?? this.versions.react ?? defaultReactDOM
         : undefined
-    const declared = Object.hasOwn(this.versions, parsed.name) ? this.versions[parsed.name] : undefined
+    const declared = Object.hasOwn(this.versions, parsed.name)
+      ? this.versions[parsed.name]
+      : Object.hasOwn(DEFAULT_PINNED_PACKAGES, parsed.name)
+        ? DEFAULT_PINNED_PACKAGES[parsed.name]
+        : undefined
     const version = parsed.version ?? declared ?? peerVersion
     const bare = parsed.name + parsed.path
     const vendored = Object.hasOwn(imports, bare) ? imports[bare] : undefined
