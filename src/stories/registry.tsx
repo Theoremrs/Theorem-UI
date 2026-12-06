@@ -183,6 +183,7 @@ import {
   CodeVoiceWaveformStory,
   CodeReviewShellStory,
 } from '@/components/code/code-review-story'
+import { CodePanelTabsStory } from '@/components/pages/panel-tabs-story'
 import { WorkbenchTheoBlocksStory } from '@/components/workbench/workbench-theo-blocks-story'
 import { WorkbenchTheoComposerStory } from '@/components/workbench/workbench-theo-composer-story'
 import GRAY_SCOTT from './fixtures/gray-scott.html?raw'
@@ -1741,6 +1742,7 @@ export const REGISTRY: Readonly<Record<string, ComponentType>> = {
   'code-voice-waveform': CodeVoiceWaveformStory,
   'code-diff-stat-label': CodeDiffStatLabelStory,
   'code-review-shell': CodeReviewShellStory,
+  'code-panel-tabs': CodePanelTabsStory,
   'workbench-theo-blocks': WorkbenchTheoBlocksStory,
   'workbench-terminal-readability': () => (
     <FixtureStory

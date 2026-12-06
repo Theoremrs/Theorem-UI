@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { focusedAccessible, readLayoutInPage, readMountsInPage } from './e2e/terminal-ide-adapter/mounted.mjs'
 import { upstreamReferenceScenario } from './e2e/upstream-reference/structure.mjs'
 import { reviewShellScenario } from './e2e/upstream-reference/review-shell.mjs'
+import { panelTabsScenario } from './e2e/upstream-reference/panel-tabs.mjs'
 import { voicePillScenario } from './e2e/upstream-reference/voice-pill.mjs'
 
 /**
@@ -151,6 +152,7 @@ export function scenarios(h) {
     'code-diff-stat-label': [upstream],
     'code-voice-waveform': [voicePillScenario(h)],
     'code-review-shell': [reviewShellScenario(h)],
+    'code-panel-tabs': [panelTabsScenario(h)],
     'code-composition-split': [
       async (page) => {
         const checks = {}

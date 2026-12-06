@@ -17,13 +17,16 @@
 //
 // A row may also name: `composition`, a harness module (compositions/) whose default export composes the
 // upstream exports into what upstream draws when the attributed file does not export it whole; `structureKind`,
-// the page reader (`sheet` for structure.mjs, `voice-pill` for voice-pill.mjs); `strictMode`, to mount as the
+// the page reader (`sheet` for structure.mjs, `voice-pill`, `review-shell`, `panel-tabs` for their modules); `strictMode`, to mount as the
 // upstream app's own entry does; `motion`, to probe animations live (no preference and reduced motion) and the
 // settled readback, recorded in the sidecar for the story's motion claims; `checkout:` aliases, resolved to
 // the checkout's own file at the pin (its blob and sha256 recorded); `sources`, checkout files (besides the
 // source) whose classes Tailwind must see; `interactions`, steps (a click on a selector, or a key) run in order
 // on the captured page, each followed by the reader and a shot, recorded for the story's interaction oracle;
-// and `oracleOptions`, passed through the sidecar to the story's scenario (its declared tolerances).
+// `oracleOptions`, passed through the sidecar to the story's scenario (its declared tolerances); and
+// `loadSource: false`, when the attributed file cannot load in isolation (it needs the upstream app's stores): it is
+// still attribution-checked and still a Tailwind source, but nothing imports it, and the composition re-states
+// what it draws (the sidecar records `source_loaded: false`).
 //
 //   PLAYWRIGHT_BROWSERS_PATH=<dir> STORY_ORIGIN=http://localhost:3171 \
 //   node scripts/e2e/upstream-reference/capture.mjs scripts/e2e/upstream-reference/rows/<row>.json \
@@ -50,17 +53,19 @@ import { chromium } from 'playwright-core'
 import { PNG } from 'pngjs'
 import { readSheetInPage } from './structure.mjs'
 import { readReviewShellInPage, runReviewShellStep } from './review-shell.mjs'
+import { readPanelTabsInPage } from './panel-tabs.mjs'
 import {
   motionRecord,
   probeMotion,
   readVoiceSheetInPage,
 } from './voice-pill.mjs'
 
-/** The page reader each row's `structureKind` names: the diff stat label's sheet, the voice pill's, or the review shell's. */
+/** The page reader each row's `structureKind` names: the diff stat label's sheet, the voice pill's, the review shell's or the panel tabs'. */
 const READERS = {
   sheet: readSheetInPage,
   'voice-pill': readVoiceSheetInPage,
   'review-shell': readReviewShellInPage,
+  'panel-tabs': readPanelTabsInPage,
 }
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -239,7 +244,7 @@ writeFileSync(
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ReferenceSheet } from ${JSON.stringify(join(ROOT, 'src/stories/reference-sheet.tsx'))}
-import * as upstream from ${JSON.stringify(join(checkout, row.source))}
+${row.loadSource === false ? 'const upstream = {}' : `import * as upstream from ${JSON.stringify(join(checkout, row.source))}`}
 import fixture from ${JSON.stringify(join(ROOT, row.fixture))}
 ${
   composition
@@ -444,6 +449,7 @@ try {
     source_sha256: attribution.sha256,
     license: row.license,
     export: row.export,
+    ...(row.loadSource === false ? { source_loaded: false } : {}),
     reference: `docs/plans/evidence/refs/${expectedName}`,
     reference_sha256: sha256(readFileSync(refPng)),
     fixture: {

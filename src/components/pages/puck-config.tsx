@@ -405,7 +405,7 @@ function Tabs(
                     tabIndex={selected ? 0 : -1}
                     onClick={() => activateTab(key)}
                     className={cn(
-                      'flex h-full min-w-0 max-w-44 items-center gap-1 ps-2 pe-1 text-xs tracking-normal outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus',
+                      'flex h-full min-w-0 max-w-44 items-center gap-1 ps-2 pe-1 text-xs tracking-normal outline-none focus-visible:outline-solid focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus',
                       selected && 'font-medium',
                     )}
                   >
@@ -452,7 +452,7 @@ function Tabs(
                   aria-label={`Reopen ${label}`}
                   title={`Reopen ${label}`}
                   onClick={() => reopenTab(key)}
-                  className="flex h-6 items-center gap-1 rounded-md px-1.5 text-xs text-ink-muted outline-none hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
+                  className="flex h-6 items-center gap-1 rounded-md px-1.5 text-xs text-ink-muted outline-none hover:bg-hover hover:text-ink focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-focus"
                 >
                   <Plus aria-hidden="true" className="size-3" />
                   <span className="hidden xl:inline">{label}</span>
@@ -471,7 +471,7 @@ function Tabs(
                 }
                 onClick={() => setSplitOpen((open) => !open)}
                 className={cn(
-                  'flex h-6 w-6 items-center justify-center gap-1 rounded-md text-xs text-ink-muted outline-none hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus xl:w-auto xl:px-1.5',
+                  'flex h-6 w-6 items-center justify-center gap-1 rounded-md text-xs text-ink-muted outline-none hover:bg-hover hover:text-ink focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-focus xl:w-auto xl:px-1.5',
                   isSplit && 'bg-selected text-ink',
                 )}
               >
@@ -486,7 +486,7 @@ function Tabs(
               title={maximized ? 'Restore panel size' : 'Maximize panel'}
               onClick={() => setMaximized((m) => !m)}
               className={cn(
-                'flex h-6 w-6 items-center justify-center rounded-md text-ink-muted outline-none hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus',
+                'flex h-6 w-6 items-center justify-center rounded-md text-ink-muted outline-none hover:bg-hover hover:text-ink focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-focus',
                 maximized && 'bg-selected text-ink',
               )}
             >

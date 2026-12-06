@@ -296,6 +296,18 @@ export const STORIES: readonly StoryMeta[] = [
     evidenceDir: 'code-review-shell',
   },
   {
+    id: 'code-panel-tabs',
+    title: 'Theorem Code: the framework panel tabs (theorem.tabs) with four closeable tabs, the first active, in a strip that fits and one too narrow for them, translated from t3code RightPanelTabs',
+    lane: 'translation',
+    reference: `code-panel-tabs@${T3CODE_PIN}.png`,
+    viewport: { width: 592, height: 176 },
+    tolerance: {
+      threshold: 0.2,
+      note: 'Translation reference (ledger C05): the t3code RightPanelTabs tab strip at the pin in its own stylesheet (dark), re-stated by class (the file needs its app stores) on the checkout\'s own button, panel-tab-close-button and scroll-area, same sheet and fixture. Compared: bar, tab order and labels, one row, selected state to assistive technology, a close control per tab, truncation, overflow, and select, arrow and close by interaction; the tablist, roving tabindex, arrow keys and the non-colour selected cue are Theorem\'s own contract. Differs by design: bar height, tab shape, close placement, no surface icons, no add or scroll buttons, split and maximize; recorded, not a verdict.',
+    },
+    evidenceDir: 'code-panel-tabs',
+  },
+  {
     id: 'workbench-theo-blocks',
     title: 'Workbench: the Theo transcript as blocks (thinking, a folded turn, a running command, diffs streaming, a fenced block, the person\'s message) over an invented fixture at the reference size',
     lane: 'translation',

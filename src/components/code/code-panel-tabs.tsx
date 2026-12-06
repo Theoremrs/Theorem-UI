@@ -95,7 +95,7 @@ export function CodePanelTabs({
                 tabIndex={selected ? 0 : -1}
                 onClick={() => onSelectTab(tab.id)}
                 className={cn(
-                  'relative flex h-9 min-w-0 max-w-52 items-center gap-1.5 rounded-t-md px-2.5 text-xs outline-none transition-colors hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus',
+                  'relative flex h-9 min-w-0 max-w-52 items-center gap-1.5 rounded-t-md px-2.5 text-xs outline-none transition-colors hover:bg-hover hover:text-ink focus-visible:outline-solid focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus',
                   selected
                     ? 'text-ink after:pointer-events-none after:absolute after:inset-x-1 after:bottom-0 after:border-b-2 after:border-focus'
                     : 'text-ink-muted',
@@ -152,7 +152,7 @@ export function CodePanelTabs({
             }
             onClick={onToggleSplit}
             className={cn(
-              'flex h-6 items-center gap-1 rounded-md px-2 text-xs text-ink-muted outline-none hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus',
+              'flex h-6 items-center gap-1 rounded-md px-2 text-xs text-ink-muted outline-none hover:bg-hover hover:text-ink focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-focus',
               layoutMode === 'split' && 'bg-selected text-ink',
             )}
           >
@@ -181,7 +181,7 @@ export function CodeTerminalBadge({
       title={open ? 'Hide terminal (ctrl+`)' : 'Show terminal (ctrl+`)'}
       onClick={onClick}
       className={cn(
-        'flex h-6 items-center gap-1 rounded-md px-2 text-xs text-ink-muted outline-none hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus',
+        'flex h-6 items-center gap-1 rounded-md px-2 text-xs text-ink-muted outline-none hover:bg-hover hover:text-ink focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-focus',
         open && 'bg-selected text-ink',
       )}
     >

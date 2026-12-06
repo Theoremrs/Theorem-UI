@@ -1,0 +1,57 @@
+{
+  "cell": {
+    "columns": 1,
+    "width": 560,
+    "height": 72,
+    "padding": 16,
+    "inset": 0,
+    "fontSize": 14,
+    "lineHeight": 1.5
+  },
+  "states": {
+    "drawn": "the first tab active, every tab closeable; the second case's strip is too narrow for its tabs (overflow)",
+    "selected-by-click": "a click on the second tab's label in the first case (both pages hold the active tab as their own state)",
+    "arrow-right": "ArrowRight with the focus the click left: upstream has no arrow navigation (its tabs are toggle buttons, not an ARIA tablist), Theorem's tablist moves the selection and the focus to the next tab",
+    "closed": "a click on the last tab's close control in the first case, an inactive tab on both pages"
+  },
+  "cases": [
+    {
+      "name": "fits",
+      "props": {
+        "width": 560,
+        "height": 72,
+        "active": "review",
+        "tabs": [
+          { "id": "review", "kind": "diff", "label": "Review" },
+          {
+            "id": "editor",
+            "kind": "file",
+            "label": "app.ts",
+            "modified": true
+          },
+          { "id": "files", "kind": "files", "label": "Files" },
+          { "id": "terminal", "kind": "terminal", "label": "Terminal" }
+        ]
+      }
+    },
+    {
+      "name": "overflow",
+      "props": {
+        "width": 260,
+        "height": 72,
+        "active": "review",
+        "tabs": [
+          { "id": "review", "kind": "diff", "label": "Review" },
+          {
+            "id": "editor",
+            "kind": "file",
+            "label": "workspace-runtime-provider.tsx",
+            "modified": true
+          },
+          { "id": "files", "kind": "files", "label": "Files" },
+          { "id": "terminal", "kind": "terminal", "label": "Terminal" }
+        ]
+      }
+    }
+  ]
+}
