@@ -737,6 +737,9 @@ export function NodeInspector() {
   const inspection = useProgramDoc((doc) =>
     doc.selected ? doc.receipt?.inspections[doc.selected] : undefined,
   )
+  const runtimeReceipt = useProgramDoc((doc) =>
+    doc.selected ? doc.receipt?.runtime_receipts?.[doc.selected] : undefined,
+  )
   const refusal = useProgramDoc((doc) =>
     doc.run?.failureNode === doc.selected ? doc.run?.failure : undefined,
   )
@@ -790,9 +793,19 @@ export function NodeInspector() {
         {refusal && advisory && <AuthorityChoice />}
         <KindFields node={node} />
       </Section>
+      {inspection?.inputs && (
+        <Section title="Inputs">
+          <ValueView value={inspection.inputs} />
+        </Section>
+      )}
       {inspection && (
         <Section title="Output">
           <Output inspection={inspection} />
+        </Section>
+      )}
+      {runtimeReceipt !== undefined && (
+        <Section title="Runtime receipt">
+          <Json value={runtimeReceipt} />
         </Section>
       )}
       <NodeDiagnostics nodeId={node.id} />

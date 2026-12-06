@@ -102,6 +102,7 @@ import type { NoteNode } from './note-node'
 import { FALLBACK_CANVAS_TITLE, SpaceNodeView } from './space-node'
 import type { SpaceNode } from './space-node'
 import { EDIT_ZOOM } from './zoom'
+import { useScopedCanvasViews } from '@/lib/canvas/scoped-views'
 
 // Board actions in the right-click menu, as Notes installs Export as Markdown.
 installJsonCanvasActions()
@@ -950,8 +951,12 @@ function Surface({ seed, rootTitle }: { seed: SpaceSeed; rootTitle: string }) {
         onlyRenderVisibleElements
         minZoom={0.1}
         maxZoom={2}
-        fitView
+        defaultViewport={useScopedCanvasViews.getState().views[`space:${spaceId}`]?.viewport}
+        fitView={!useScopedCanvasViews.getState().views[`space:${spaceId}`]?.viewport}
         fitViewOptions={{ maxZoom: 1, padding: 0.2 }}
+        onMoveEnd={(_event, viewport) => {
+          useScopedCanvasViews.getState().setViewport(`space:${spaceId}`, viewport)
+        }}
         colorMode={resolvedTheme === 'dark' ? 'dark' : 'light'}
         proOptions={{ hideAttribution: true }}
       >

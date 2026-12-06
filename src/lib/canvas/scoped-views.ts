@@ -1,0 +1,313 @@
+// Multi-canvas lifecycle and per-mounted-view scoped state (SPEC-THEOREM-PROGRAMMABLE-CANVAS-1.0
+// C-01, C-04, C-06, C-10, C-11; CAN-008, CAN-044, AC-23, AC-26).
+//
+// Common host code never implies a singleton canvas or shared global view state:
+// every mounted canvas host binds an explicit (canvasId, canvasViewId) pair.
+import { create } from 'zustand'
+
+export type CanvasViewport = {
+  x: number
+  y: number
+  zoom: number
+}
+
+export type CanvasLod = 'compact' | 'summary' | 'interactive'
+
+export type ScopedCanvasViewState = {
+  viewId: string
+  canvasId: string
+  viewport: CanvasViewport
+  selection: string[]
+  focusedNodeId: string | null
+  /** Node currently hosting an active text/code editor so graph shortcuts yield to it (C-02). */
+  activeEditorNodeId: string | null
+  /** Accessible list/tree outline toggle (C-05). */
+  outlineMode: boolean
+  /** Semantic zoom level derived from viewport.zoom (C-03). */
+  lod: CanvasLod
+}
+
+export type ReferenceCopyMode = 'shared_references' | 'remapped_references'
+
+export type SavedCanvasSummary = {
+  id: string
+  title: string
+  revision: number
+  archived: boolean
+  duplicatedFrom?: {
+    source_space: string
+    source_revision: number
+    mode: ReferenceCopyMode
+  }
+}
+
+export function lodForZoom(zoom: number): CanvasLod {
+  if (zoom < 0.45) return 'compact'
+  if (zoom < 0.8) return 'summary'
+  return 'interactive'
+}
+
+const DEFAULT_VIEWPORT: CanvasViewport = { x: 0, y: 0, zoom: 1 }
+
+function storageKey(canvasId: string, viewId: string): string {
+  return `theorem:canvas-view:v1:${encodeURIComponent(canvasId)}:${encodeURIComponent(viewId)}`
+}
+
+function loadPersistedViewport(canvasId: string, viewId: string): CanvasViewport {
+  if (typeof window === 'undefined' || !window.localStorage) return DEFAULT_VIEWPORT
+  try {
+    const raw = window.localStorage.getItem(storageKey(canvasId, viewId))
+    if (!raw) return DEFAULT_VIEWPORT
+    const parsed = JSON.parse(raw) as Partial<CanvasViewport>
+    if (
+      typeof parsed.x === 'number' &&
+      Number.isFinite(parsed.x) &&
+      typeof parsed.y === 'number' &&
+      Number.isFinite(parsed.y) &&
+      typeof parsed.zoom === 'number' &&
+      Number.isFinite(parsed.zoom) &&
+      parsed.zoom > 0
+    ) {
+      return { x: parsed.x, y: parsed.y, zoom: parsed.zoom }
+    }
+  } catch {
+    // Corrupted local storage falls back cleanly without failing mount.
+  }
+  return DEFAULT_VIEWPORT
+}
+
+function savePersistedViewport(canvasId: string, viewId: string, viewport: CanvasViewport): void {
+  if (typeof window === 'undefined' || !window.localStorage) return
+  try {
+    window.localStorage.setItem(storageKey(canvasId, viewId), JSON.stringify(viewport))
+  } catch {
+    // Storage quota or private browsing errors stay non-fatal.
+  }
+}
+
+type ScopedCanvasViewStore = {
+  views: Record<string, ScopedCanvasViewState>
+  openView: (viewId: string, canvasId: string, initialViewport?: CanvasViewport) => ScopedCanvasViewState
+  closeView: (viewId: string) => void
+  setViewport: (viewId: string, viewport: CanvasViewport) => void
+  setSelection: (viewId: string, nodeIds: string[]) => void
+  setFocusedNode: (viewId: string, nodeId: string | null) => void
+  setActiveEditorNode: (viewId: string, nodeId: string | null) => void
+  setOutlineMode: (viewId: string, enabled: boolean) => void
+  viewsForCanvas: (canvasId: string) => ScopedCanvasViewState[]
+  reset: () => void
+}
+
+export const useScopedCanvasViews = create<ScopedCanvasViewStore>((set, get) => ({
+  views: {},
+
+  openView: (viewId, canvasId, initialViewport) => {
+    const existing = get().views[viewId]
+    if (existing && existing.canvasId === canvasId) {
+      return existing
+    }
+    const viewport = initialViewport ?? loadPersistedViewport(canvasId, viewId)
+    const created: ScopedCanvasViewState = {
+      viewId,
+      canvasId,
+      viewport,
+      selection: [],
+      focusedNodeId: null,
+      activeEditorNodeId: null,
+      outlineMode: false,
+      lod: lodForZoom(viewport.zoom),
+    }
+    set((state) => ({ views: { ...state.views, [viewId]: created } }))
+    return created
+  },
+
+  closeView: (viewId) => {
+    // Closing a view releases only transient mounted state; saved canvas composition and runs remain intact (C-10/C-11).
+    set((state) => {
+      if (!(viewId in state.views)) return state
+      const next = { ...state.views }
+      delete next[viewId]
+      return { views: next }
+    })
+  },
+
+  setViewport: (viewId, viewport) => {
+    set((state) => {
+      const current = state.views[viewId]
+      if (!current) return state
+      savePersistedViewport(current.canvasId, viewId, viewport)
+      return {
+        views: {
+          ...state.views,
+          [viewId]: {
+            ...current,
+            viewport,
+            lod: lodForZoom(viewport.zoom),
+          },
+        },
+      }
+    })
+  },
+
+  setSelection: (viewId, nodeIds) => {
+    set((state) => {
+      const current = state.views[viewId]
+      if (!current) return state
+      return {
+        views: {
+          ...state.views,
+          [viewId]: { ...current, selection: [...new Set(nodeIds)] },
+        },
+      }
+    })
+  },
+
+  setFocusedNode: (viewId, nodeId) => {
+    set((state) => {
+      const current = state.views[viewId]
+      if (!current) return state
+      return {
+        views: {
+          ...state.views,
+          [viewId]: { ...current, focusedNodeId: nodeId },
+        },
+      }
+    })
+  },
+
+  setActiveEditorNode: (viewId, nodeId) => {
+    set((state) => {
+      const current = state.views[viewId]
+      if (!current) return state
+      return {
+        views: {
+          ...state.views,
+          [viewId]: { ...current, activeEditorNodeId: nodeId },
+        },
+      }
+    })
+  },
+
+  setOutlineMode: (viewId, enabled) => {
+    set((state) => {
+      const current = state.views[viewId]
+      if (!current) return state
+      return {
+        views: {
+          ...state.views,
+          [viewId]: { ...current, outlineMode: enabled },
+        },
+      }
+    })
+  },
+
+  viewsForCanvas: (canvasId) =>
+    Object.values(get().views).filter((view) => view.canvasId === canvasId),
+
+  reset: () => set({ views: {} }),
+}))
+
+/**
+ * Native HTTP lifecycle client over `/api/spaces/v1` for creating, listing,
+ * renaming, archiving, restoring, and duplicating independent canvases (C-10).
+ */
+export async function listSavedCanvases(
+  options: { includeArchived?: boolean; fetchImpl?: typeof fetch } = {},
+): Promise<SavedCanvasSummary[]> {
+  const fetcher = options.fetchImpl ?? fetch
+  const qs = options.includeArchived ? '?includeArchived=true' : ''
+  const res = await fetcher(`/api/spaces/v1${qs}`, { credentials: 'include' })
+  if (!res.ok) throw new Error(`Failed to list canvases (${res.status})`)
+  const body = (await res.json()) as {
+    spaces: Array<{
+      revision: number
+      space: {
+        id: string
+        title: string
+        archived?: boolean
+        duplicated_from?: SavedCanvasSummary['duplicatedFrom']
+      }
+    }>
+  }
+  return body.spaces.map((entry) => ({
+    id: entry.space.id,
+    title: entry.space.title,
+    revision: entry.revision,
+    archived: Boolean(entry.space.archived),
+    duplicatedFrom: entry.space.duplicated_from,
+  }))
+}
+
+export async function createSavedCanvas(params: {
+  title: string
+  spaceId?: string
+  csrfToken?: string
+  fetchImpl?: typeof fetch
+}): Promise<SavedCanvasSummary> {
+  const fetcher = params.fetchImpl ?? fetch
+  const headers: Record<string, string> = {
+    'content-type': 'application/json',
+    'idempotency-key': `create-canvas:${crypto.randomUUID()}`,
+  }
+  if (params.csrfToken) headers['x-csrf-token'] = params.csrfToken
+  const res = await fetcher('/api/spaces/v1', {
+    method: 'POST',
+    credentials: 'include',
+    headers,
+    body: JSON.stringify({
+      title: params.title,
+      ...(params.spaceId ? { spaceId: params.spaceId } : {}),
+    }),
+  })
+  if (!res.ok) throw new Error(`Failed to create canvas (${res.status})`)
+  const record = (await res.json()) as {
+    revision: number
+    space: { id: string; title: string; archived?: boolean }
+  }
+  return {
+    id: record.space.id,
+    title: record.space.title,
+    revision: record.revision,
+    archived: Boolean(record.space.archived),
+  }
+}
+
+export async function mutateCanvasLifecycle(params: {
+  spaceId: string
+  action: 'rename' | 'archive' | 'restore' | 'duplicate'
+  revision?: number
+  body?: Record<string, unknown>
+  csrfToken?: string
+  fetchImpl?: typeof fetch
+}): Promise<SavedCanvasSummary> {
+  const fetcher = params.fetchImpl ?? fetch
+  const headers: Record<string, string> = {
+    'content-type': 'application/json',
+    'idempotency-key': `${params.action}-canvas:${params.spaceId}:${crypto.randomUUID()}`,
+  }
+  if (params.csrfToken) headers['x-csrf-token'] = params.csrfToken
+  if (params.revision !== undefined) headers['if-match'] = `"${params.revision}"`
+  const res = await fetcher(`/api/spaces/v1/${encodeURIComponent(params.spaceId)}/${params.action}`, {
+    method: 'POST',
+    credentials: 'include',
+    headers,
+    body: JSON.stringify(params.body ?? {}),
+  })
+  if (!res.ok) throw new Error(`Canvas ${params.action} failed (${res.status})`)
+  const record = (await res.json()) as {
+    revision: number
+    space: {
+      id: string
+      title: string
+      archived?: boolean
+      duplicated_from?: SavedCanvasSummary['duplicatedFrom']
+    }
+  }
+  return {
+    id: record.space.id,
+    title: record.space.title,
+    revision: record.revision,
+    archived: Boolean(record.space.archived),
+    duplicatedFrom: record.space.duplicated_from,
+  }
+}

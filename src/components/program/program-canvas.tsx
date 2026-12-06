@@ -59,6 +59,7 @@ import { ProgramNodeView, SchemaNodeView } from './program-node'
 import { ProgramHeader } from './program-header'
 import { ProposalReview } from './proposal-review'
 import { SelectionBar } from './selection-bar'
+import { useScopedCanvasViews } from '@/lib/canvas/scoped-views'
 
 const nodeTypes: NodeTypes = {
   program: ProgramNodeView,
@@ -110,8 +111,10 @@ function Flow({
   // The canvas narrows when a first node brings in the side panel, so it frames again
   // at the new width, until the person has moved the view themselves.
   const width = useStore((state) => state.width)
+  const canvasViewId = `program:${program.name}`
+  const savedViewport = useScopedCanvasViews.getState().views[canvasViewId]?.viewport
   const framedAt = useRef(0)
-  const moved = useRef(false)
+  const moved = useRef(savedViewport !== undefined)
   useEffect(() => {
     if (!measured || moved.current || framedAt.current === width) return
     framedAt.current = width
@@ -440,8 +443,12 @@ function Flow({
 
   return (
     <ReactFlow
+      defaultViewport={savedViewport}
       onMoveStart={(event) => {
         if (event) moved.current = true
+      }}
+      onMoveEnd={(_event, viewport) => {
+        useScopedCanvasViews.getState().setViewport(canvasViewId, viewport)
       }}
       nodes={nodes}
       edges={edges}
