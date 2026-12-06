@@ -178,6 +178,7 @@ import {
   CodeSearchEverywhereStory,
 } from '@/components/code/code-composition-story'
 import {
+  CodeDiffStatLabelStory,
   CodeReviewStory,
   CodeVoiceWaveformStory,
 } from '@/components/code/code-review-story'
@@ -1737,6 +1738,7 @@ export const REGISTRY: Readonly<Record<string, ComponentType>> = {
     </WithRuntime>
   ),
   'code-voice-waveform': CodeVoiceWaveformStory,
+  'code-diff-stat-label': CodeDiffStatLabelStory,
   'workbench-theo-blocks': WorkbenchTheoBlocksStory,
   'workbench-terminal-readability': () => (
     <FixtureStory

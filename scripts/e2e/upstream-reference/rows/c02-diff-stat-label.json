@@ -1,0 +1,31 @@
+{
+  "row": "C02",
+  "story": "code-diff-stat-label",
+  "repo": "https://github.com/pingdotgg/t3code",
+  "pin": "faa1e25734893046e25bd2838e74dbc9857e4075",
+  "license": "MIT, Copyright (c) 2026 T3 Tools Inc. (docs/plans/theorem-code-1.0/LICENSE-T3CODE)",
+  "source": "apps/web/src/components/chat/DiffStatLabel.tsx",
+  "blob": "acb2063a77708f90211952a1843101f3a68e27d2",
+  "sha256": "042c1aa1a7dfdfcec06f5f33f67c409a9fb7d07a174dda415b6dfc8add6299dd",
+  "export": "DiffStatLabel",
+  "fixture": "src/components/code/diff-stat-label-fixture.json",
+  "stylesheet": "apps/web/src/index.css",
+  "rootClass": "dark",
+  "aliases": {
+    "gt-react": "shims/gt-react.mjs",
+    "~/lib/utils": "shims/cn.mjs"
+  },
+  "dependencies": {
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "tailwindcss": "4.3.3",
+    "@tailwindcss/vite": "4.3.3",
+    "tailwind-merge": "3.6.0",
+    "class-variance-authority": "0.7.1",
+    "vite": "8.3.5",
+    "@vitejs/plugin-react": "6.2.1"
+  },
+  "faceTracks": 8,
+  "inkBudgetPixels": 8,
+  "notes": "Dependency versions are the upstream lockfile's at the pin (react, react-dom, tailwindcss, @tailwindcss/vite, tailwind-merge, class-variance-authority); vite and @vitejs/plugin-react only build the harness (upstream builds with vite-plus-core 8.3.8001). faceTracks: the aligned layout's two 4ch tracks. inkBudgetPixels: fewer than the smallest glyph (the minus sign) may fall where the other image has no ink."
+}

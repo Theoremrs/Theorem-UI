@@ -18,6 +18,10 @@ import { CodePanelTabs } from './code-panel-tabs'
 import type { CodeLayoutMode, CodeTabId } from './code-panel-tabs'
 import { CodeReviewPanel } from './code-review-panel'
 import type { ReviewSourceKind } from './code-review-panel'
+import { DiffStatLabel } from './diff-stat-label'
+import DIFF_STAT_FIXTURE from './diff-stat-label-fixture.json'
+import { ReferenceSheet } from '@/stories/reference-sheet'
+import type { ReferenceSheetFixture } from '@/stories/reference-sheet'
 
 const SAMPLE_FILES: Record<string, string> = {
   'rustyredcore_THG/crates/theorem-ide-runtime/src/scm.rs': [
@@ -466,5 +470,19 @@ export function CodeVoiceWaveformStory() {
         </div>
       </div>
     </div>
+  )
+}
+
+/**
+ * Ledger row C02: DiffStatLabel over its committed fixture (both, additions only, deletions only, zero,
+ * singular, and compact thousands, millions and billions, each aligned and inline), on the shared reference
+ * sheet the upstream reference at the pin was captured on (scripts/e2e/upstream-reference/).
+ */
+export function CodeDiffStatLabelStory() {
+  return (
+    <ReferenceSheet
+      fixture={DIFF_STAT_FIXTURE as ReferenceSheetFixture<Parameters<typeof DiffStatLabel>[0]>}
+      component={DiffStatLabel}
+    />
   )
 }

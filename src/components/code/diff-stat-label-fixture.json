@@ -1,0 +1,81 @@
+{
+  "cell": {
+    "columns": 2,
+    "width": 180,
+    "height": 32,
+    "padding": 16,
+    "inset": 12,
+    "fontSize": 13,
+    "lineHeight": 1.5
+  },
+  "cases": [
+    {
+      "name": "both-aligned",
+      "props": { "additions": 14, "deletions": 3, "layout": "aligned" }
+    },
+    {
+      "name": "both-inline",
+      "props": { "additions": 14, "deletions": 3, "layout": "inline" }
+    },
+    {
+      "name": "additions-only-aligned",
+      "props": { "additions": 128, "deletions": 0, "layout": "aligned" }
+    },
+    {
+      "name": "additions-only-inline",
+      "props": { "additions": 128, "deletions": 0, "layout": "inline" }
+    },
+    {
+      "name": "deletions-only-aligned",
+      "props": { "additions": 0, "deletions": 57, "layout": "aligned" }
+    },
+    {
+      "name": "deletions-only-inline",
+      "props": { "additions": 0, "deletions": 57, "layout": "inline" }
+    },
+    {
+      "name": "zero-aligned",
+      "props": { "additions": 0, "deletions": 0, "layout": "aligned" }
+    },
+    {
+      "name": "zero-inline",
+      "props": { "additions": 0, "deletions": 0, "layout": "inline" }
+    },
+    {
+      "name": "single-aligned",
+      "props": { "additions": 1, "deletions": 1, "layout": "aligned" }
+    },
+    {
+      "name": "single-inline",
+      "props": { "additions": 1, "deletions": 1, "layout": "inline" }
+    },
+    {
+      "name": "thousands-aligned",
+      "props": { "additions": 1234, "deletions": 45678, "layout": "aligned" }
+    },
+    {
+      "name": "thousands-inline",
+      "props": { "additions": 1234, "deletions": 45678, "layout": "inline" }
+    },
+    {
+      "name": "millions-aligned",
+      "props": {
+        "additions": 3400000,
+        "deletions": 999499,
+        "layout": "aligned"
+      }
+    },
+    {
+      "name": "millions-inline",
+      "props": { "additions": 3400000, "deletions": 999499, "layout": "inline" }
+    },
+    {
+      "name": "billions-aligned",
+      "props": { "additions": 2500000000, "deletions": 12, "layout": "aligned" }
+    },
+    {
+      "name": "billions-inline",
+      "props": { "additions": 2500000000, "deletions": 12, "layout": "inline" }
+    }
+  ]
+}

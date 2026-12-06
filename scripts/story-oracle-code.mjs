@@ -2,6 +2,7 @@
 import { mkdirSync, writeFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { focusedAccessible, readLayoutInPage, readMountsInPage } from './e2e/terminal-ide-adapter/mounted.mjs'
+import { upstreamReferenceScenario } from './e2e/upstream-reference/structure.mjs'
 
 /**
  * A state's render may differ from its reference by this share of pixels (at the story's pixelmatch threshold).
@@ -141,7 +142,11 @@ export function scenarios(h) {
   const attached = (m) => /End process/.test(m?.rendered_text ?? '') && !/Nothing starts until you choose/.test(m?.rendered_text ?? '')
   const composerReachable = (l) => l.composer.visible && l.composer.center_hit_target === 'composer-input'
 
+  // Translation-lane stories with an upstream reference captured by scripts/e2e/upstream-reference/capture.mjs.
+  const upstream = upstreamReferenceScenario(h)
+
   return {
+    'code-diff-stat-label': [upstream],
     'code-composition-split': [
       async (page) => {
         const checks = {}

@@ -45,6 +45,9 @@ const COMPOSITION_TOLERANCE = {
   note: 'Self-reference for regression (lane original, ledger C06): the same story captured from this tree at the pinned commit, same container, same Chromium. Expected to differ by under 0.1% (measured: at most 15 pixels on a clean recapture; panel content moved 24px differs by 0.86%); a larger share is a regression to look at. The differing share is reported, never a verdict.',
 }
 
+/** The upstream t3code commit the translation-lane references were captured from (`refs/<story>@<pin>.png`; ledger rows C01-C05). */
+const T3CODE_PIN = 'faa1e257'
+
 /** The commit the prepared-intelligence references were captured from (`refs/code-search-everywhere*@<pin>.png`, `refs/code-review-prepared-evidence-*@<pin>.png`). */
 const INTELLIGENCE_PIN = '9899a6af'
 const INTELLIGENCE_TOLERANCE = {
@@ -253,6 +256,20 @@ export const STORIES: readonly StoryMeta[] = [
     viewport: { width: 1440, height: 900 },
     tolerance: INTELLIGENCE_TOLERANCE,
     evidenceDir: 'review-prepared-evidence/refused',
+  },
+  // Ledger row C02 (lane translation): the upstream component itself, captured at the pin in its own app's
+  // stylesheet by scripts/e2e/upstream-reference/capture.mjs on the same reference sheet, same Chromium.
+  {
+    id: 'code-diff-stat-label',
+    title: 'Theorem Code: the compact diff stat label (+/- counts) over its fixture cases, aligned and inline, translated from t3code DiffStatLabel',
+    lane: 'translation',
+    reference: `code-diff-stat-label@${T3CODE_PIN}.png`,
+    viewport: { width: 392, height: 288 },
+    tolerance: {
+      threshold: 0.2,
+      note: 'Translation reference (ledger C02): t3code DiffStatLabel at the pin, rendered in its own stylesheet (dark) on the same sheet. Compared: structure and geometry (cell origins, layout kind, 4ch columns, gaps, text, sign order, colour role). Differs by design: mono and sans faces, the green and red tokens, the page surface; so glyph pixels differ. The differing share is reported, never a verdict.',
+    },
+    evidenceDir: 'code-diff-stat-label',
   },
   {
     id: 'code-voice-waveform',
