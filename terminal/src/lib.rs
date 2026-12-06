@@ -1152,6 +1152,28 @@ fn is_diff(part: &Part) -> bool {
     matches!(part, Part::Tool { output: Some(output), .. } if !output.diff.is_empty())
 }
 
+/// A name for one mounted page session, never another's: the clock in milliseconds and 52 random bits.
+/// It goes into the ids a session's panels mint for owners that remember them past the page.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn page_session() -> String {
+    format!(
+        "s{:x}{:013x}",
+        js_sys::Date::now() as u64,
+        (js_sys::Math::random() * 4_503_599_627_370_496.0) as u64
+    )
+}
+
+/// As on the web: the clock (in nanoseconds here) and a count of sessions this process named.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn page_session() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NAMED: AtomicU64 = AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_nanos());
+    format!("s{nanos:x}{:x}", NAMED.fetch_add(1, Ordering::Relaxed))
+}
+
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn now() -> f64 {
     js_sys::Date::now()

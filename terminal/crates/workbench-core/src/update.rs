@@ -226,6 +226,7 @@ impl Model {
             queues: &mut self.queues,
             mode,
             workspace: &self.workspace,
+            client: &self.client,
             caps: &self.caps,
             actor: &self.acting,
             args: &self.acting_args,

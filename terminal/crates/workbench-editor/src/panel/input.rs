@@ -101,10 +101,23 @@ impl EditorPanel {
         }
     }
 
+    /// Whether typing is held for the document being asked for: a file is named and its text has
+    /// not arrived yet (not yet asked, or asked and unanswered). A failed open holds nothing.
+    fn holds_typing(&self) -> bool {
+        matches!(self.phase, Phase::Waiting | Phase::Opening) && !self.path.is_empty()
+    }
+
     pub(super) fn on_key(&mut self, key: KeyInput, cx: &mut Ctx) {
         if !matches!(self.phase, Phase::Ready(_)) {
             if self.naming_idle() {
                 self.naming_key(&key, cx);
+                return;
+            }
+            if let Key::Char(c) = key.key()
+                && !key.mods().intersects(Mods::CTRL | Mods::CMD | Mods::ALT)
+                && self.holds_typing()
+            {
+                self.typed_ahead.push(c);
                 return;
             }
             match key.key() {
@@ -236,6 +249,10 @@ impl EditorPanel {
 
     pub(super) fn on_text(&mut self, text: &str) {
         if self.naming_text(text) || self.history_open() {
+            return;
+        }
+        if self.holds_typing() {
+            self.typed_ahead.push_str(text);
             return;
         }
         let Some(d) = self.doc_mut() else { return };

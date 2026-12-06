@@ -400,6 +400,10 @@ pub struct Model {
     pub(crate) queues: SourceQueues,
     /// The workspace and environment the host last named.
     pub(crate) workspace: WorkspaceIdentity,
+    /// Names this page session in the ids its panels mint for an owner that remembers them, such as a
+    /// document edit's operation id: the owner journals those for the workspace's life, past this page.
+    /// Empty until the host names it.
+    pub(crate) client: String,
     /// Effect kinds some `Destroy` action emits: a view closing may not.
     pub(crate) destroying: Vec<EffectKind>,
 
@@ -524,6 +528,7 @@ impl Model {
             retained: Retained::default(),
             queues: SourceQueues::new(QueueLimits::default()),
             workspace: WorkspaceIdentity::default(),
+            client: String::new(),
             destroying,
             viewport: None,
             frame: None,
@@ -755,6 +760,18 @@ impl Model {
     /// The workspace and environment the host last named (empty until it does).
     pub fn workspace(&self) -> &WorkspaceIdentity {
         &self.workspace
+    }
+
+    /// Names this page session: every id a panel mints for an owner that outlives the page (a
+    /// document edit's operation id) carries it, so two sessions over one workspace never mint the
+    /// same one. The host sets it once, before the first panel mints anything.
+    pub fn set_client(&mut self, client: impl Into<String>) {
+        self.client = client.into();
+    }
+
+    /// The page session's name, as `set_client` gave it (empty until then).
+    pub fn client(&self) -> &str {
+        &self.client
     }
 
     pub fn in_flight(&self) -> &InFlight {

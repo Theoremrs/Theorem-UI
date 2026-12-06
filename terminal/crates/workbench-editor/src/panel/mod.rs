@@ -381,6 +381,9 @@ pub struct EditorPanel {
     follow: Option<(u32, CoordinateUnit)>,
     /// Counts the history drawers opened, so a late answer knows its own.
     drawers: u64,
+    /// Text typed while the named document is still being asked for: the keyboard is the editor's
+    /// from the open on (SPEC 15.8, IDE-028), so it goes into the text once, when the text arrives.
+    typed_ahead: String,
 }
 
 /// The scalar offset of `line` (from 1) and `column` (UTF-16 units, from 1),
@@ -441,6 +444,7 @@ impl EditorPanel {
             reveal: None,
             follow: None,
             drawers: 0,
+            typed_ahead: String::new(),
             local: None,
             need_pump: false,
             naming: state["path"]
@@ -588,6 +592,7 @@ impl EditorPanel {
         }
         self.outstanding.retain(|_, t| matches!(t, Task::Clip(_)));
         self.local = None;
+        self.typed_ahead.clear();
         if self.identity.is_set() {
             self.workspace = self.identity.workspace.clone();
         }

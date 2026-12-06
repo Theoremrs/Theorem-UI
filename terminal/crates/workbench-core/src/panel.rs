@@ -522,6 +522,7 @@ pub struct Ctx<'a> {
     pub(crate) queues: &'a mut SourceQueues,
     pub(crate) mode: Mode,
     pub(crate) workspace: &'a WorkspaceIdentity,
+    pub(crate) client: &'a str,
     pub(crate) caps: &'a Capabilities,
     pub(crate) actor: &'a Actor,
     pub(crate) args: &'a crate::agent::ActionArgs,
@@ -612,6 +613,12 @@ impl Ctx<'_> {
     /// The workspace and environment now, read-only.
     pub fn workspace(&self) -> &WorkspaceIdentity {
         self.workspace
+    }
+
+    /// The page session's name ([`crate::model::Model::set_client`]): a panel puts it in every id it
+    /// mints for an owner that remembers ids past this page, such as a document edit's operation id.
+    pub fn client(&self) -> &str {
+        self.client
     }
 
     /// Emit an effect. `build` receives the id to put in its envelope. The

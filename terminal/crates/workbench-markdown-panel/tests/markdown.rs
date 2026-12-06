@@ -258,7 +258,13 @@ impl Rig {
     }
 
     fn start_with(path: &str, drafts: &Drafts, width: u16, refs: Option<Refs>) -> Self {
+        Self::start_as("", path, drafts, width, refs)
+    }
+
+    /// As `start_with`, in the page session the host named `client`.
+    fn start_as(client: &str, path: &str, drafts: &Drafts, width: u16, refs: Option<Refs>) -> Self {
         let mut m = model(&CAPS, drafts, width, refs);
+        m.set_client(client);
         update(
             &mut m,
             Msg::Action {
@@ -811,6 +817,22 @@ fn a_change_elsewhere_is_merged_under_the_open_block_without_a_conflict() {
 }
 
 // ---- 5: the owner's answers ---------------------------------------------------
+
+#[test]
+fn two_page_sessions_over_one_workspace_never_mint_the_same_operation_id() {
+    // The owner journals every operation id it accepted for the workspace's life, past any one page,
+    // and refuses one it has seen (duplicate_operation). A reloaded page opens the same panel with the
+    // same effect ids, so its first edit must still carry an id the last page never sent.
+    let mut ids = vec![];
+    for client in ["page-a", "page-b"] {
+        let mut rig = Rig::start_as(client, PATH, &Drafts::new(), 500, None);
+        rig.answer_open("hello\n", 1);
+        rig.alt('2');
+        let edit = the_edit(&rig.key(Key::Char('a')));
+        ids.push(op_id(&edit));
+    }
+    assert_ne!(ids[0], ids[1]);
+}
 
 #[test]
 fn edits_leave_one_at_a_time_in_order_with_the_base_revision_and_an_operation_id() {

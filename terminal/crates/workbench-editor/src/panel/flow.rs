@@ -239,6 +239,7 @@ impl EditorPanel {
         self.restore = None;
         self.local = None;
         self.phase = Phase::Failed(Problem::revoked(outcome));
+        self.typed_ahead.clear();
         // Whatever was in flight is answered for nobody now.
         self.outstanding.retain(|_, t| matches!(t, Task::Clip(_)));
         self.need_pump = false;
@@ -248,11 +249,14 @@ impl EditorPanel {
         let opened = match (&c.outcome, c.payload) {
             (Outcome::Accepted, Some(CompletionPayload::DocumentOpened(o))) => o,
             (outcome, _) => {
+                // A refused open shows its reason; what was typed for it is not kept for a retry.
                 self.phase = Phase::Failed(Problem::of(outcome));
+                self.typed_ahead.clear();
                 return;
             }
         };
         let Some(revision) = seq(&opened.revision) else {
+            self.typed_ahead.clear();
             self.phase = Phase::Failed(Problem::plain(
                 "This editor cannot show the document",
                 "The owner numbers its revisions with an opaque token, and the editor needs an ordered one."
@@ -296,7 +300,12 @@ impl EditorPanel {
         };
         let fresh = kept.is_none();
         let mut session = kept.unwrap_or_else(|| {
-            let client = format!("{}.{}", cx.panel().as_str(), c.effect.0);
+            // The owner journals operation ids past this page: the page session's name keeps a
+            // reloaded page from minting the last one's (Model::set_client).
+            let client = theorem_workbench_core::client_scoped(
+                cx.client(),
+                &format!("{}.{}", cx.panel().as_str(), c.effect.0),
+            );
             EditSession::new(&opened.text, revision, SessionConfig::new(client))
         });
         if let Some(view) = self.restore.take() {
@@ -346,6 +355,11 @@ impl EditorPanel {
         self.phase = Phase::Ready(Box::new(d));
         self.place_reveal();
         self.place_follow();
+        // What was typed while the text was on its way goes in now, once.
+        let typed = std::mem::take(&mut self.typed_ahead);
+        if !typed.is_empty() {
+            self.on_text(&typed);
+        }
     }
 
     fn on_edit(&mut self, op: OpId, c: Completion, cx: &mut Ctx) {

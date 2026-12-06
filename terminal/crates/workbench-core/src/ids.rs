@@ -52,6 +52,17 @@ string_id!(
     Capability
 );
 
+/// `local`, an id unique within one page session, named for the page session too (`client`,
+/// [`crate::model::Model::set_client`]), so an owner that remembers ids past the page never sees one
+/// twice. As it is while the host has named no session.
+pub fn client_scoped(client: &str, local: &str) -> String {
+    if client.is_empty() {
+        local.to_owned()
+    } else {
+        format!("{client}.{local}")
+    }
+}
+
 /// Names one effect from emission to completion. A retry of the same logical
 /// operation reuses the id, so an owner that deduplicates can recognise it.
 /// JavaScript numbers are exact to 2^53, far beyond one session's count.

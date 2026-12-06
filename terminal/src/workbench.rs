@@ -756,6 +756,9 @@ impl Core {
         let mut model = Model::new(registry, factories, keys, Capabilities::default(), dock);
         // The core draws its own notice row; nothing here takes notices from the queue.
         model.set_notice_queue(false);
+        // Each mount is its own page session: the ids its panels mint for owners that outlive it
+        // (document operation ids) must never repeat another mount's.
+        model.set_client(crate::page_session());
         Self {
             model,
             publisher: SemanticPublisher::default(),
@@ -4617,6 +4620,59 @@ mod tests {
             !tree.contains("Terminal 2 2"),
             "semantic tree must not double-number Terminal 2: {tree}"
         );
+    }
+
+    #[test]
+    fn two_mounts_over_one_workspace_send_their_first_edit_under_different_operation_ids() {
+        // The documents owner journals every operation id it accepted for the workspace's life and
+        // refuses one it has seen (duplicate_operation). A reloaded page mounts the same editor with the
+        // same panel and effect ids; its first edit must still be one the owner takes.
+        use theorem_workbench_core::{
+            Completion, CompletionPayload, EffectBody, Outcome, Revision, completion::DocumentOpened,
+        };
+        let first_edit = || {
+            let mut core = Core::single_panel(
+                Platform::Mac,
+                "document",
+                &json!({ "workspace": "ws-1", "path": "src/app.ts" }),
+            );
+            core.update(Msg::Host(HostMessage::WorkspaceChanged {
+                workspace: "ws-1".into(),
+                environment: Some("e1".into()),
+            }));
+            granted(&mut core, &["documents", "files"]);
+            let step = core.step(AREA, CELL, Theme::plain());
+            let open = step
+                .effects
+                .iter()
+                .find(|e| matches!(e.body, EffectBody::DocumentOpen { .. }))
+                .expect("editor emits documentOpen");
+            let completion = Completion::new(open.id, open.resource.clone(), Outcome::Accepted)
+                .with_revision(Revision::Seq(1))
+                .with_payload(CompletionPayload::DocumentOpened(DocumentOpened {
+                    text: "const x = 1\n".into(),
+                    revision: Revision::Seq(1),
+                    saved_revision: Some(Revision::Seq(1)),
+                    dirty: false,
+                    read_only: None,
+                    pending: vec![],
+                }));
+            let completion = match open.generation {
+                Some(g) => completion.with_generation(g),
+                None => completion,
+            };
+            let mut effects = core.update(Msg::Completion(completion));
+            effects.extend(core.update(Msg::Text("x".into())));
+            effects.extend(core.step(AREA, CELL, Theme::plain()).effects);
+            effects
+                .iter()
+                .find_map(|e| match &e.body {
+                    EffectBody::DocumentEdit(edit) => Some(edit.operation_id.clone()),
+                    _ => None,
+                })
+                .expect("the typed text is sent as an edit")
+        };
+        assert_ne!(first_edit(), first_edit());
     }
 
     #[test]
