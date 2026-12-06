@@ -14,6 +14,7 @@
 import EditorJS from '@editorjs/editorjs'
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import type { EditorBridge } from '@theorem/loro-editorjs'
 import {
   caretOffsets,
@@ -111,12 +112,18 @@ function onScreen(element: HTMLElement): boolean {
  * `paneKey` names the workspace pane it is in, so one note open in two panes
  * keeps two places. `deps` supplies the Documents v2 routes; the app's own are
  * used unless a caller (a component test) supplies them.
+ *
+ * `fallback` is drawn in the editor's place when the document cannot be opened
+ * here: a Theorem deployed without the Document Engine routes answers the
+ * block registration and update reads with a 404, and the note's text must
+ * still be readable then, as it was before the engine.
  */
 export function NoteEngineEditor({
   note,
   className,
   paneKey,
   deps,
+  fallback,
 }: {
   note: Note
   className?: string
@@ -124,6 +131,8 @@ export function NoteEngineEditor({
   paneKey?: string
   /** The document routes to open over; the app's own by default. */
   deps?: EngineDocumentDeps
+  /** What is shown, with the failure, when the document cannot be opened. */
+  fallback?: ReactNode
 }) {
   const holder = useRef<HTMLDivElement>(null)
   const queryClient = useQueryClient()
@@ -219,12 +228,17 @@ export function NoteEngineEditor({
       className={cn('theorem-note note-engine', className)}
       data-note-engine=""
     >
-      <div ref={holder} className="note-engine__holder" />
+      <div
+        ref={holder}
+        className="note-engine__holder"
+        hidden={failure !== undefined && fallback !== undefined}
+      />
       {failure !== undefined && (
         <p role="alert" className="px-3 py-1 text-xs text-error-ink">
           {failure}
         </p>
       )}
+      {failure !== undefined && fallback}
     </div>
   )
 }

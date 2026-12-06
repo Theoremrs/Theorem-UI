@@ -349,4 +349,31 @@ describe('the Notes editor on the Document Engine', () => {
       'paragraph',
     ])
   })
+
+  test('a server without the engine routes still shows the note, through the fallback', async () => {
+    const seedValue = await seed()
+    const authority = authorityFor(seedValue)
+    // A Theorem deployed before the Document Engine routes answers the block
+    // registration read with a 404, as the SDK reports it.
+    const deps: EngineDocumentDeps = {
+      ...authority.deps,
+      registration: () =>
+        Promise.reject(Object.assign(new Error('Not Found'), { status: 404 })),
+    }
+    const { container } = await render(
+      <NoteEngineEditor
+        note={noteFor(seedValue)}
+        paneKey="pane-1"
+        deps={deps}
+        fallback={<article data-testid="fallback"># Title Body</article>}
+      />,
+    )
+    await waitFor(
+      () => container.querySelector('[data-testid="fallback"]') !== null,
+    )
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+      'Not Found',
+    )
+    expect(container.querySelectorAll('[data-block-id]').length).toBe(0)
+  })
 })
