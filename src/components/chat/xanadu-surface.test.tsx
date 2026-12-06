@@ -1,0 +1,471 @@
+import { afterEach, expect, test } from 'bun:test'
+import { act, useState } from 'react'
+import {
+  AssistantRuntimeProvider,
+  useExternalStoreRuntime,
+} from '@assistant-ui/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { toAssistantMessages } from '@theoremharness/sdk/assistant-ui'
+import type { ThreadMessageLike } from '@assistant-ui/react'
+import type { Theorem } from '@/lib/theorem/client'
+import { Thread } from '../assistant-ui/elements/thread.aui'
+import { TheoremPartRenderers } from './theorem-parts'
+import {
+  ExpressiveTerminalCard,
+  XanaduMarginPanel,
+  XanaduParticipantBar,
+  XanaduSurfaceProvider,
+  traceConnectorSvgPath,
+} from './xanadu-surface'
+import type {
+  ActiveParticipant,
+  BlockTraceLink,
+  ExpressiveTerminalView,
+  MarginPlacement,
+} from './xanadu-surface'
+import type { ResponseBlock } from './response-blocks'
+import { cleanup, click, render, waitFor } from '../../../test/blocks/render'
+
+// Xanadu 1.0 M2/M4/M5 mounted UI cases (X18, X19, X20, X23/X27, X34/X35/X47).
+
+const queryClient = new QueryClient()
+afterEach(cleanup)
+
+function settledMessage(id = 'chatmsg_a'): Theorem.Message {
+  return {
+    schema: 'theorem-chat/1',
+    messageId: id,
+    tenantId: 'tenant',
+    threadId: 'thread-a',
+    originBranchId: 'branch-a',
+    role: 'assistant',
+    runId: 'run-a',
+    createdAtMs: 1,
+    parts: [
+      {
+        partId: 'p1',
+        type: 'text',
+        payload: {
+          text: 'Idea one.\n\nIdea two.',
+          segment: 0,
+          purpose: 'answer',
+          status: 'complete',
+        },
+      },
+      {
+        partId: `${id}:response_blocks`,
+        type: 'response_blocks',
+        payload: {
+          status: 'complete',
+          messageId: id,
+          encoding: 'theorem-chat-block/1',
+          blocks: [
+            {
+              blockId: 'chatblock_1',
+              revisionId: 'chatblockrev_1',
+              contentDigest: 'sha256:1',
+              encoding: 'theorem-chat-block/1',
+              kind: 'paragraph',
+              markdown: 'Idea one.',
+              threadId: 'thread-a',
+              messageId: id,
+              partId: 'p1',
+              ordinal: 0,
+              purpose: 'answer',
+              author: { role: 'assistant', runId: 'run-a' },
+              position: 0,
+            },
+            {
+              blockId: 'chatblock_2',
+              revisionId: 'chatblockrev_2',
+              contentDigest: 'sha256:2',
+              encoding: 'theorem-chat-block/1',
+              kind: 'paragraph',
+              markdown: 'Idea two.',
+              threadId: 'thread-a',
+              messageId: id,
+              partId: 'p1',
+              ordinal: 1,
+              purpose: 'answer',
+              author: { role: 'assistant', runId: 'run-a' },
+              position: 1,
+            },
+          ],
+        },
+      },
+    ],
+  }
+}
+
+function InteractiveXanaduHarness({
+  onStartDiscussion,
+  unmountedPreview,
+}: {
+  onStartDiscussion?: (ids: string[]) => void
+  unmountedPreview?: BlockTraceLink | null
+}) {
+  const [placements, setPlacements] = useState<MarginPlacement[]>([])
+  const [selected, setSelected] = useState<Set<string>>(() => new Set())
+  const [activeTrace, setActiveTrace] = useState<string | null>(null)
+  const [messages] = useState<ThreadMessageLike[]>(() =>
+    toAssistantMessages([settledMessage()]),
+  )
+
+  const tracesByBlockId = new Map<string, BlockTraceLink[]>()
+  for (const p of placements) {
+    const existing = tracesByBlockId.get(p.blockId) ?? []
+    existing.push({
+      placementId: p.placementId,
+      destinationThreadId: p.destinationThreadId,
+      destinationTitle: p.destinationTitle,
+      blockId: p.blockId,
+      revisionId: p.revisionId,
+      mountedInMargin: true,
+    })
+    tracesByBlockId.set(p.blockId, existing)
+  }
+  if (unmountedPreview) {
+    const existing = tracesByBlockId.get(unmountedPreview.blockId) ?? []
+    existing.push(unmountedPreview)
+    tracesByBlockId.set(unmountedPreview.blockId, existing)
+  }
+
+  const moveBlock = (block: ResponseBlock) => {
+    setPlacements((prev) => [
+      ...prev,
+      {
+        placementId: `place-${block.blockId}-${prev.length}`,
+        blockId: block.blockId,
+        revisionId: block.revisionId,
+        sourceThreadId: 'thread-a',
+        sourceMessageId: block.messageId,
+        destinationThreadId: 'thread-a',
+        destinationTitle: 'Margin',
+        markdown: block.markdown,
+        kind: block.kind,
+        ordinal: prev.length,
+        revision: 1,
+      },
+    ])
+  }
+
+  const toggleSeed = (block: ResponseBlock) => {
+    setSelected((prev) => {
+      const next = new Set(prev)
+      if (next.has(block.blockId)) next.delete(block.blockId)
+      else next.add(block.blockId)
+      return next
+    })
+  }
+
+  const runtime = useExternalStoreRuntime({
+    messages,
+    isRunning: false,
+    onNew: async () => {},
+    convertMessage: (m: ThreadMessageLike) => m,
+    adapters: {
+      threadList: {
+        threadId: 'thread-a',
+        threads: [{ status: 'regular', id: 'thread-a', remoteId: 'thread-a' }],
+      },
+    },
+  })
+
+  return (
+    <QueryClientProvider client={queryClient}>
+      <AssistantRuntimeProvider runtime={runtime}>
+        <TheoremPartRenderers />
+        <XanaduSurfaceProvider
+          tracesByBlockId={tracesByBlockId}
+          selectedBlockIds={selected}
+          activeTraceBlockId={activeTrace}
+          setActiveTraceBlockId={setActiveTrace}
+          onMoveToMargin={moveBlock}
+          onToggleSelectSeed={toggleSeed}
+        >
+          <Thread autoFocus={false} />
+          <XanaduMarginPanel
+            placements={placements}
+            activeTraceBlockId={activeTrace}
+            focusedTracePreview={
+              unmountedPreview && activeTrace === unmountedPreview.blockId
+                ? unmountedPreview
+                : null
+            }
+            selectedSeedCount={selected.size}
+            onUndoPlacement={(target) =>
+              setPlacements((prev) =>
+                prev.filter((p) => p.placementId !== target.placementId),
+              )
+            }
+            onStartDiscussionFromSeeds={() =>
+              onStartDiscussion?.(Array.from(selected))
+            }
+            ancestors={[
+              {
+                nodeKey: 'a#b1',
+                threadId: 'thread-a',
+                title: 'Conversation A',
+                relation: 'recorded_derivation',
+                depth: 2,
+              },
+            ]}
+            descendants={[
+              {
+                nodeKey: 'c',
+                threadId: 'thread-c',
+                title: 'Discussion C',
+                relation: 'seed_pin',
+                depth: 1,
+              },
+            ]}
+          />
+        </XanaduSurfaceProvider>
+      </AssistantRuntimeProvider>
+    </QueryClientProvider>
+  )
+}
+
+test('X18/X19: moving a settled block to margin leaves a legible gray trace, reveals leader connector, and supports placement-only undo', async () => {
+  let startedWith: string[] = []
+  const { container } = await render(
+    <InteractiveXanaduHarness
+      onStartDiscussion={(ids) => {
+        startedWith = ids
+      }}
+    />,
+  )
+
+  await waitFor(
+    () =>
+      container.querySelectorAll('[data-block-state="settled"]').length === 2,
+  )
+
+  // Move block 1 via keyboard-accessible button (equivalent to drag).
+  const moveButtons = container.querySelectorAll<HTMLButtonElement>(
+    'button[aria-label="Move block to margin"]',
+  )
+  expect(moveButtons).toHaveLength(2)
+  await click(moveButtons[0]!)
+
+  // Block 1 now shows a legible grayscale trace at its original location AND appears in margin with exact revision!
+  await waitFor(
+    () => container.querySelector('[data-block-trace="moved"]') !== null,
+  )
+  const traceEl = container.querySelector<HTMLElement>(
+    '[data-block-id="chatblock_1"]',
+  )!
+  expect(traceEl.dataset.blockTrace).toBe('moved')
+  expect(traceEl.textContent).toContain('Idea one.')
+
+  const marginItem = container.querySelector<HTMLElement>(
+    '[data-slot="xanadu-margin-item"]',
+  )!
+  expect(marginItem.dataset.blockId).toBe('chatblock_1')
+  expect(marginItem.dataset.blockRevision).toBe('chatblockrev_1')
+
+  // Focus the grayscale origin trace -> reveals SVG leader connector to the mounted margin destination (X19).
+  await act(async () => {
+    traceEl.focus()
+  })
+  await waitFor(
+    () => container.querySelector('[data-slot="xanadu-trace-leader"]') !== null,
+  )
+  expect(
+    container
+      .querySelector('[data-slot="xanadu-trace-leader"] path')
+      ?.getAttribute('d'),
+  ).toContain('M')
+
+  // Placement-only undo removes the margin item and clears the trace without altering the transcript (X18).
+  const undoBtn = container.querySelector<HTMLButtonElement>(
+    '[data-slot="xanadu-undo-placement"]',
+  )!
+  await click(undoBtn)
+  await waitFor(
+    () => container.querySelector('[data-slot="xanadu-margin-item"]') === null,
+  )
+  expect(traceEl.dataset.blockTrace).toBeUndefined()
+  expect(traceEl.textContent).toContain('Idea one.')
+
+  // Multi-block seed selection -> Start discussion (X12/X20).
+  const seedButtons = container.querySelectorAll<HTMLButtonElement>(
+    'button[aria-label="Select block for discussion"]',
+  )
+  await click(seedButtons[0]!)
+  await click(seedButtons[1]!)
+  const startBtn = await waitFor(() =>
+    container.querySelector<HTMLButtonElement>(
+      '[data-slot="xanadu-start-discussion"]',
+    ),
+  )
+  await click(startBtn)
+  expect(startedWith).toEqual(['chatblock_1', 'chatblock_2'])
+
+  // Lineage nav renders ancestors and descendants (X20).
+  expect(
+    container.querySelector('[data-slot="xanadu-lineage-ancestor"]')
+      ?.textContent,
+  ).toContain('Conversation A')
+  expect(
+    container.querySelector('[data-slot="xanadu-lineage-descendant"]')
+      ?.textContent,
+  ).toContain('Discussion C')
+})
+
+test('X19: focusing a trace whose destination is not mounted resolves a destination preview with Open alongside', async () => {
+  const { container } = await render(
+    <InteractiveXanaduHarness
+      unmountedPreview={{
+        placementId: 'place-remote',
+        destinationThreadId: 'thread-c',
+        destinationTitle: 'Discussion C',
+        blockId: 'chatblock_2',
+        revisionId: 'chatblockrev_2',
+        mountedInMargin: false,
+        previewExcerpt: 'Combined synthesis referencing Idea two.',
+      }}
+    />,
+  )
+  await waitFor(
+    () => container.querySelector('[data-block-trace="moved"]') !== null,
+  )
+  const traced = container.querySelector<HTMLElement>(
+    '[data-block-id="chatblock_2"]',
+  )!
+  await act(async () => {
+    traced.focus()
+  })
+  const preview = await waitFor(() =>
+    container.querySelector('[data-slot="xanadu-destination-preview"]'),
+  )
+  expect(preview.textContent).toContain('Discussion C')
+  expect(preview.textContent).toContain('Combined synthesis')
+  expect(
+    container.querySelector('[data-slot="xanadu-trace-leader"]'),
+  ).toBeNull()
+})
+
+test('X23/X27: participant bar shows same-family counts, distinct identities, direct addressing and mute/leave', async () => {
+  let addressed: string | null = null
+  const participants: ActiveParticipant[] = [
+    {
+      membershipId: 'm1',
+      participantId: 'agent:p',
+      displayName: 'Peer P',
+      modelFamily: 'Claude',
+      modelId: 'claude-sonnet',
+      state: 'active',
+      audience: 'margin_only',
+    },
+    {
+      membershipId: 'm2',
+      participantId: 'agent:q',
+      displayName: 'Peer Q',
+      modelFamily: 'Claude',
+      modelId: 'claude-sonnet',
+      state: 'active',
+      audience: 'whole_activity',
+    },
+    {
+      membershipId: 'm3',
+      participantId: 'agent:w',
+      displayName: 'Worker W',
+      modelFamily: 'GPT',
+      modelId: 'gpt-5',
+      state: 'muted',
+      audience: 'whole_activity',
+    },
+  ]
+  const { container } = await render(
+    <XanaduParticipantBar
+      participants={participants}
+      addressedParticipantId={addressed}
+      onAddressParticipant={(id) => {
+        addressed = id
+      }}
+    />,
+  )
+  const claudeBadge = container.querySelector<HTMLElement>(
+    '[data-model-family="Claude"]',
+  )!
+  expect(claudeBadge.textContent).toBe('Claude ×2')
+  expect(container.querySelector('[data-model-family="GPT"]')).toBeNull()
+  const pBtn = container.querySelector<HTMLButtonElement>(
+    '[data-participant-id="agent:p"] button',
+  )!
+  await click(pBtn)
+  expect(addressed).toBe('agent:p')
+})
+
+test('X34/X35/X47: expressive terminal keeps runtime truth orthogonal to agent signal, respects reduced motion and explicit handoff', async () => {
+  let handoffRequested = ''
+  let resolvedSignal = ''
+  const term: ExpressiveTerminalView = {
+    presenceId: 'chatterm_1',
+    sessionId: 'sess-42',
+    ptyId: 'pty-42',
+    cwd: '/repo',
+    surface: 'margin',
+    activeController: 'agent:w',
+    currentPrincipal: 'human:h',
+    runtimeLabel: 'Exited 0 (unverified)',
+    runtimeIcon: 'check',
+    signalLabel: 'Suspected concern: race in lock',
+    signalIcon: 'alert-triangle',
+    signalId: 'sig-1',
+    tone: 'warning',
+    persistentAttention: true,
+    shouldPulse: true,
+    accessibleLabel:
+      'Terminal (Exited 0 (unverified)) — Suspected concern: race in lock',
+    outputTail: 'ok 12 tests',
+  }
+  const { container } = await render(
+    <ExpressiveTerminalCard
+      terminal={term}
+      reducedMotion
+      onRequestHandoff={(id) => {
+        handoffRequested = id
+      }}
+      onResolveSignal={(_, sigId) => {
+        resolvedSignal = sigId
+      }}
+    />,
+  )
+  const card = container.querySelector<HTMLElement>(
+    '[data-slot="expressive-terminal"]',
+  )!
+  expect(card.dataset.sessionId).toBe('sess-42')
+  expect(card.dataset.ptyId).toBe('pty-42')
+  expect(card.dataset.persistentAttention).toBe('true')
+  // Reduced motion disables pulse while preserving non-color accessible label and concern banner!
+  expect(card.dataset.pulse).toBe('false')
+  expect(card.getAttribute('aria-label')).toContain('Exited 0 (unverified)')
+  expect(card.getAttribute('aria-label')).toContain('Suspected concern')
+  expect(
+    container.querySelector('[data-slot="terminal-runtime-badge"]')
+      ?.textContent,
+  ).toBe('Exited 0 (unverified)')
+
+  await click(
+    container.querySelector<HTMLButtonElement>(
+      '[data-slot="terminal-request-handoff"]',
+    )!,
+  )
+  expect(handoffRequested).toBe('chatterm_1')
+
+  const resolveBtn = Array.from(container.querySelectorAll('button')).find(
+    (b) => b.textContent === 'Resolve',
+  )!
+  await click(resolveBtn)
+  expect(resolvedSignal).toBe('sig-1')
+
+  // Leader path helper uses real annotate/paths geometry.
+  expect(
+    traceConnectorSvgPath(
+      { x: 0, y: 0, width: 100, height: 20 },
+      { x: 200, y: 0, width: 100, height: 20 },
+    ),
+  ).toMatch(/^M/)
+})

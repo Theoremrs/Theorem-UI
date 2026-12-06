@@ -1,6 +1,7 @@
 import type { FC } from 'react'
 import { TextMessagePartProvider, useAuiState } from '@assistant-ui/react'
 import { MarkdownText } from '../assistant-ui/elements/markdown-text'
+import { useXanaduSurface, XANADU_DRAG_MIME } from './xanadu-surface'
 
 /**
  * Settled response blocks (Xanadu 1.0, M1).
@@ -107,6 +108,7 @@ export const ReplyText: FC<{
   running: boolean
 }> = ({ partId, running }) => {
   const parts = useAuiState((s) => s.message.parts)
+  const xanadu = useXanaduSurface()
   const blocks = running ? [] : blocksForPart(parts, partId)
   if (blocks.length === 0) {
     return (
@@ -117,20 +119,94 @@ export const ReplyText: FC<{
   }
   return (
     <div className="aui-response-blocks" data-source-part={partId}>
-      {blocks.map((block) => (
-        <div
-          key={block.blockId}
-          data-block-id={block.blockId}
-          data-block-revision={block.revisionId}
-          data-block-kind={block.kind}
-          data-block-message={block.messageId}
-          data-block-state="settled"
-        >
-          <TextMessagePartProvider text={block.markdown}>
-            <MarkdownText />
-          </TextMessagePartProvider>
-        </div>
-      ))}
+      {blocks.map((block) => {
+        const traces = xanadu.tracesByBlockId.get(block.blockId) ?? []
+        const isTraced = traces.length > 0
+        const isSelected = xanadu.selectedBlockIds.has(block.blockId)
+        return (
+          <div
+            key={block.blockId}
+            draggable={xanadu.enabled}
+            onDragStart={(event) => {
+              if (!xanadu.enabled) return
+              event.dataTransfer.setData(
+                XANADU_DRAG_MIME,
+                JSON.stringify({
+                  blockId: block.blockId,
+                  revisionId: block.revisionId,
+                  messageId: block.messageId,
+                }),
+              )
+              event.dataTransfer.effectAllowed = 'move'
+            }}
+            onMouseEnter={() => {
+              if (isTraced) xanadu.setActiveTraceBlockId(block.blockId)
+            }}
+            onMouseLeave={() => {
+              if (xanadu.activeTraceBlockId === block.blockId) {
+                xanadu.setActiveTraceBlockId(null)
+              }
+            }}
+            onFocus={() => {
+              if (isTraced) xanadu.setActiveTraceBlockId(block.blockId)
+            }}
+            data-block-id={block.blockId}
+            data-block-revision={block.revisionId}
+            data-block-kind={block.kind}
+            data-block-message={block.messageId}
+            data-block-state="settled"
+            data-block-trace={isTraced ? 'moved' : undefined}
+            data-block-selected={isSelected ? 'true' : undefined}
+            tabIndex={isTraced ? 0 : undefined}
+            className={isTraced ? 'aui-response-block-trace' : undefined}
+          >
+            <TextMessagePartProvider text={block.markdown}>
+              <MarkdownText />
+            </TextMessagePartProvider>
+            {xanadu.enabled && (
+              <div
+                data-slot="xanadu-block-actions"
+                className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]"
+              >
+                {xanadu.onMoveToMargin && (
+                  <button
+                    type="button"
+                    data-drag-handle="response-block"
+                    aria-label="Move block to margin"
+                    onClick={() => xanadu.onMoveToMargin?.(block)}
+                    className="rounded border px-1.5 py-0.5 opacity-70 hover:opacity-100"
+                  >
+                    Move to margin
+                  </button>
+                )}
+                {xanadu.onToggleSelectSeed && (
+                  <button
+                    type="button"
+                    aria-pressed={isSelected}
+                    aria-label="Select block for discussion"
+                    onClick={() => xanadu.onToggleSelectSeed?.(block)}
+                    className="rounded border px-1.5 py-0.5 opacity-70 hover:opacity-100"
+                  >
+                    {isSelected ? 'Selected' : 'Select seed'}
+                  </button>
+                )}
+                {traces.map((trace) => (
+                  <button
+                    key={trace.placementId}
+                    type="button"
+                    data-slot="xanadu-trace-link"
+                    data-destination-thread={trace.destinationThreadId}
+                    onClick={() => xanadu.onNavigateDestination?.(trace)}
+                    className="rounded border border-dashed px-1.5 py-0.5 opacity-80 hover:opacity-100"
+                  >
+                    In {trace.destinationTitle}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )
+      })}
     </div>
   )
 }

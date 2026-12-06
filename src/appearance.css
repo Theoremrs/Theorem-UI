@@ -1078,6 +1078,17 @@
 .aui-response-blocks > :has(> .aui-md > :is(h3, h4, h5, h6):first-child) + * {
   margin-block-start: var(--appearance-subheading-gap);
 }
+/* Moved settled blocks retain a legible grayscale origin trace (XR-013, X18). */
+.aui-response-block-trace {
+  filter: grayscale(1);
+  opacity: 0.62;
+  border-inline-start: 2px solid
+    color-mix(in oklab, currentColor 30%, transparent);
+  padding-inline-start: 0.625rem;
+}
+.aui-response-block-trace:is(:hover, :focus-within) {
+  opacity: 0.85;
+}
 /* Simple items sit a quarter line apart; a list of paragraphs keeps the
    paragraph gap between them, once. A nested list hangs a quarter line
    under its item. */
