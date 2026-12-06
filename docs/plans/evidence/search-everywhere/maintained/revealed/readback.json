@@ -95,9 +95,9 @@
     "composer": {
       "visible": true,
       "input_rect": {
-        "x": 30.1875,
+        "x": 43.375,
         "y": 769.828125,
-        "width": 544,
+        "width": 517.625,
         "height": 48
       },
       "center_hit_point": {

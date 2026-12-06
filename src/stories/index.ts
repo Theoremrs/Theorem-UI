@@ -46,7 +46,7 @@ const KIT_TOLERANCE = {
 }
 
 /** The commit the Code composition references were captured from (`refs/code-composition-*@<pin>.png`). */
-const COMPOSITION_PIN = '0b7d52c3'
+const COMPOSITION_PIN = 'c7c0e7d3'
 const COMPOSITION_TOLERANCE = {
   threshold: 0.1,
   note: 'Self-reference for regression (lane original, ledger C06): the same story captured from this tree at the pinned commit, same container, same Chromium. Expected to differ by under 0.1% (measured: at most 15 pixels on a clean recapture; panel content moved 24px differs by 0.86%); a larger share is a regression to look at. The differing share is reported, never a verdict.',
@@ -56,7 +56,7 @@ const COMPOSITION_TOLERANCE = {
 const T3CODE_PIN = 'faa1e257'
 
 /** The commit the prepared-intelligence references were captured from (`refs/code-search-everywhere*@<pin>.png`, `refs/code-review-prepared-evidence-*@<pin>.png`). */
-const INTELLIGENCE_PIN = '9899a6af'
+const INTELLIGENCE_PIN = 'c7c0e7d3'
 const INTELLIGENCE_TOLERANCE = {
   threshold: 0.1,
   note: 'Self-reference for regression (lane original, ledger C07): the same story captured from this tree at the pinned commit, same container, same Chromium, over committed dependency-watch fixtures. Expected to differ by under 0.1%; a larger share is a regression to look at. The differing share is reported, never a verdict.',
