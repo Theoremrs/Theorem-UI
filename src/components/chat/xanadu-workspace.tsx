@@ -173,10 +173,10 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
     queryKey: xanaduKeys.lineage(threadId ?? '', 'ancestors'),
     queryFn: () =>
       traverseLineage({
-        root: { resource: { kind: 'conversation', threadId: threadId! } },
+        seed: { resource: { kind: 'conversation', threadId: threadId! } },
         direction: 'ancestors',
         maxDepth: 6,
-        limit: 25,
+        pageSize: 25,
       }),
     enabled: Boolean(threadId),
     retry: false,
@@ -187,10 +187,10 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
     queryKey: xanaduKeys.lineage(threadId ?? '', 'descendants'),
     queryFn: () =>
       traverseLineage({
-        root: { resource: { kind: 'conversation', threadId: threadId! } },
+        seed: { resource: { kind: 'conversation', threadId: threadId! } },
         direction: 'descendants',
         maxDepth: 6,
-        limit: 25,
+        pageSize: 25,
       }),
     enabled: Boolean(threadId),
     retry: false,
@@ -409,16 +409,24 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
 
   const ancestors = useMemo<LineageNavItem[]>(
     () =>
-      (ancestorsQuery.data?.items ?? [])
-        .map((entry) => toLineageNavItem(entry, 'ancestors', titleLookup))
+      (ancestorsQuery.data?.steps ?? [])
+        .map((step) =>
+          toLineageNavItem(step, ancestorsQuery.data?.edges ?? [], titleLookup),
+        )
         .filter((item): item is LineageNavItem => item !== undefined),
     [ancestorsQuery.data, titleLookup],
   )
 
   const descendants = useMemo<LineageNavItem[]>(
     () =>
-      (descendantsQuery.data?.items ?? [])
-        .map((entry) => toLineageNavItem(entry, 'descendants', titleLookup))
+      (descendantsQuery.data?.steps ?? [])
+        .map((step) =>
+          toLineageNavItem(
+            step,
+            descendantsQuery.data?.edges ?? [],
+            titleLookup,
+          ),
+        )
         .filter((item): item is LineageNavItem => item !== undefined),
     [descendantsQuery.data, titleLookup],
   )

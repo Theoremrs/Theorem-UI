@@ -268,10 +268,18 @@ describe('lib/theorem/xanadu native HTTP client', () => {
       expect(await listBlockTraces('b1')).toEqual([])
       expect(
         await traverseLineage({
-          root: { resource: { kind: 'conversation', threadId: 't1' } },
+          seed: { resource: { kind: 'conversation', threadId: 't1' } },
           direction: 'ancestors',
         }),
-      ).toEqual({ items: [], edgesVisited: 0 })
+      ).toEqual({
+        seed: { resource: { kind: 'conversation', threadId: 't1' } },
+        steps: [],
+        edges: [],
+        truncated: false,
+        snapshotMarker: '',
+        nodesVisited: 0,
+        edgesVisited: 0,
+      })
       expect(await getThreadRoster('t1')).toEqual({
         threadId: 't1',
         participants: [],

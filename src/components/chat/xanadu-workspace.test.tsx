@@ -75,7 +75,12 @@ describe('XanaduThreadWorkspaceView mounted integration', () => {
       'GET /api/xanadu/v1/threads/:threadId/placements': () => ({ placements }),
       'GET /api/xanadu/v1/blocks/:blockId/traces': () => ({ traces: [] }),
       'POST /api/xanadu/v1/lineage/traverse': () => ({
-        items: [],
+        seed: { resource: { kind: 'conversation', threadId: 'thread_a' } },
+        steps: [],
+        edges: [],
+        truncated: false,
+        snapshotMarker: '0',
+        nodesVisited: 0,
         edgesVisited: 0,
       }),
       'GET /api/xanadu/v1/threads/:threadId/roster': () => ({
@@ -192,7 +197,12 @@ describe('XanaduThreadWorkspaceView mounted integration', () => {
       }),
       'GET /api/xanadu/v1/blocks/:blockId/traces': () => ({ traces: [] }),
       'POST /api/xanadu/v1/lineage/traverse': () => ({
-        items: [],
+        seed: { resource: { kind: 'conversation', threadId: 'thread_a' } },
+        steps: [],
+        edges: [],
+        truncated: false,
+        snapshotMarker: '0',
+        nodesVisited: 0,
         edgesVisited: 0,
       }),
       'GET /api/xanadu/v1/threads/:threadId/roster': () => ({

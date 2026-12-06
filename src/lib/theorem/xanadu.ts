@@ -84,16 +84,25 @@ export type SeededDiscussionRecord = {
 }
 
 export type LineageQueryInput = {
-  root: ResourceLocationRecord
+  seed: ResourceLocationRecord
   direction: 'ancestors' | 'descendants'
   relations?: string[]
-  includeInferred?: boolean
+  includeRetracted?: boolean
   maxDepth?: number
-  limit?: number
+  maxNodes?: number
+  maxEdges?: number
+  pageSize?: number
   cursor?: string
 }
 
-export type LineageTraversalEntry = {
+export type LineageStepRecord = {
+  nodeKey: string
+  location: ResourceLocationRecord
+  minDepth: number
+  paths: string[][]
+}
+
+export type LineageEdgeRecord = {
   assertion: {
     assertionId: string
     from: ResourceLocationRecord
@@ -101,13 +110,17 @@ export type LineageTraversalEntry = {
     relation: string
   }
   depth: number
-  nodeKey: string
 }
 
 export type LineagePageRecord = {
-  items: LineageTraversalEntry[]
+  seed: ResourceLocationRecord
+  steps: LineageStepRecord[]
+  edges: LineageEdgeRecord[]
+  truncated: boolean
+  truncationReason?: string
   nextCursor?: string
-  truncatedReason?: string
+  snapshotMarker: string
+  nodesVisited: number
   edgesVisited: number
 }
 
@@ -340,14 +353,29 @@ export function startDiscussionFromSeeds(input: {
 export async function traverseLineage(
   query: LineageQueryInput,
 ): Promise<LineagePageRecord> {
+  const payload = {
+    maxDepth: 6,
+    maxNodes: 100,
+    maxEdges: 250,
+    pageSize: 25,
+    ...query,
+  }
   try {
     return await theoremJson<LineagePageRecord>(`${BASE}/lineage/traverse`, {
       method: 'POST',
-      body: query,
+      body: payload,
     })
   } catch (error) {
     if (isNotServed(error)) {
-      return { items: [], edgesVisited: 0 }
+      return {
+        seed: query.seed,
+        steps: [],
+        edges: [],
+        truncated: false,
+        snapshotMarker: '',
+        nodesVisited: 0,
+        edgesVisited: 0,
+      }
     }
     throw error
   }
@@ -510,22 +538,27 @@ export function toBlockTraceLink(
 }
 
 export function toLineageNavItem(
-  entry: LineageTraversalEntry,
-  direction: 'ancestors' | 'descendants',
+  step: LineageStepRecord,
+  edges: readonly LineageEdgeRecord[],
   titleLookup?: (threadId: string) => string | undefined,
 ): LineageNavItem | undefined {
-  const target =
-    direction === 'ancestors' ? entry.assertion.to : entry.assertion.from
-  const res = target.resource
+  const res = step.location.resource
   const threadId = typeof res.threadId === 'string' ? res.threadId : undefined
   if (!threadId) return undefined
+  const firstAssertionId = step.paths[0]?.[0]
+  const matchingEdge = firstAssertionId
+    ? edges.find((edge) => edge.assertion.assertionId === firstAssertionId)
+    : undefined
   return {
-    nodeKey: entry.nodeKey,
+    nodeKey: step.nodeKey,
     threadId,
     title: titleLookup?.(threadId) ?? threadId,
-    blockId: target.anchor?.kind === 'block' ? target.anchor.id : undefined,
-    relation: entry.assertion.relation,
-    depth: entry.depth,
+    blockId:
+      step.location.anchor?.kind === 'block'
+        ? step.location.anchor.id
+        : undefined,
+    relation: matchingEdge?.assertion.relation ?? 'recorded_derivation',
+    depth: step.minDepth,
   }
 }
 
