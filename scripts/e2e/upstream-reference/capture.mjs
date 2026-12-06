@@ -15,6 +15,13 @@
 // then runs the story oracle's `diff` (collage: reference, render, heatmap) and `interact` (the structural
 // comparison and the ink-placement diff, scripts/e2e/upstream-reference/structure.mjs) for the story.
 //
+// A row may also name: `composition`, a harness module (compositions/) whose default export composes the
+// upstream exports into what upstream draws when the attributed file does not export it whole; `structureKind`,
+// the page reader (`sheet` for structure.mjs, `voice-pill` for voice-pill.mjs); `strictMode`, to mount as the
+// upstream app's own entry does; `motion`, to probe animations live (no preference and reduced motion) and the
+// settled readback, recorded in the sidecar for the story's motion claims; and `checkout:` aliases, resolved to
+// the checkout's own file at the pin (its blob and sha256 recorded).
+//
 //   PLAYWRIGHT_BROWSERS_PATH=<dir> STORY_ORIGIN=http://localhost:3171 \
 //   node scripts/e2e/upstream-reference/capture.mjs scripts/e2e/upstream-reference/rows/<row>.json \
 //     --checkout <upstream checkout at the pin> [--work <scratch dir>] [--reference-only]
@@ -37,7 +44,16 @@ import os from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
+import { PNG } from 'pngjs'
 import { readSheetInPage } from './structure.mjs'
+import {
+  motionRecord,
+  probeMotion,
+  readVoiceSheetInPage,
+} from './voice-pill.mjs'
+
+/** The page reader each row's `structureKind` names: the diff stat label's sheet, or the voice pill's. */
+const READERS = { sheet: readSheetInPage, 'voice-pill': readVoiceSheetInPage }
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = resolve(HERE, '../../..')
@@ -71,6 +87,7 @@ const row = JSON.parse(readFileSync(rowPath, 'utf8'))
 const checkout = flag('--checkout') && resolve(flag('--checkout'))
 if (!checkout || !existsSync(join(checkout, '.git')))
   fail(2, `--checkout ${checkout ?? ''}: not a git checkout`)
+const composition = row.composition ? join(HERE, row.composition) : null
 const work = resolve(
   flag('--work') ?? join(os.tmpdir(), 'upstream-reference', row.story),
 )
@@ -157,13 +174,30 @@ const stylesheetBytes = readFileSync(join(checkout, row.stylesheet))
 copyFileSync(join(checkout, row.stylesheet), join(work, 'upstream.css'))
 writeFileSync(
   join(work, 'harness.css'),
-  `@import "./upstream.css";\n@source ${JSON.stringify(join(checkout, row.source))};\n`,
+  `@import "./upstream.css";\n@source ${JSON.stringify(join(checkout, row.source))};\n${composition ? `@source ${JSON.stringify(composition)};\n` : ''}`,
 )
 const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-const aliases = Object.entries(row.aliases ?? {}).map(([find, shim]) => ({
+// An alias is a committed shim (a path under this folder) or, with `checkout:`, the checkout's own file at the
+// pin, whose blob and sha256 the sidecar records beside the source's.
+const aliasTarget = (target) =>
+  target.startsWith('checkout:')
+    ? join(checkout, target.slice('checkout:'.length))
+    : join(HERE, target)
+const aliases = Object.entries(row.aliases ?? {}).map(([find, target]) => ({
   find: `^${escape(find)}$`,
-  replacement: join(HERE, shim),
+  replacement: aliasTarget(target),
 }))
+const checkoutFiles = Object.values(row.aliases ?? {})
+  .filter((t) => t.startsWith('checkout:'))
+  .map((t) => {
+    const path = t.slice('checkout:'.length)
+    return {
+      path,
+      blob: git('ls-tree', 'HEAD', '--', path).split(/\s+/)[2],
+      sha256: sha256(readFileSync(join(checkout, path))),
+    }
+  })
+
 writeFileSync(
   join(work, 'vite.config.mjs'),
   `import react from '@vitejs/plugin-react'
@@ -194,12 +228,19 @@ writeFileSync(
 writeFileSync(
   join(work, 'main.jsx'),
   `import './harness.css'
+import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ReferenceSheet } from ${JSON.stringify(join(ROOT, 'src/stories/reference-sheet.tsx'))}
 import * as upstream from ${JSON.stringify(join(checkout, row.source))}
 import fixture from ${JSON.stringify(join(ROOT, row.fixture))}
+${
+  composition
+    ? `import compose from ${JSON.stringify(composition)}
+const component = compose(upstream)`
+    : `const component = upstream[${JSON.stringify(row.export)}]`
+}
 
-createRoot(document.getElementById('root')).render(<ReferenceSheet fixture={fixture} component={upstream[${JSON.stringify(row.export)}]} />)
+createRoot(document.getElementById('root')).render(${row.strictMode ? '<StrictMode><ReferenceSheet fixture={fixture} component={component} /></StrictMode>' : '<ReferenceSheet fixture={fixture} component={component} />'})
 document.fonts.ready.then(() =>
   requestAnimationFrame(() => requestAnimationFrame(() => document.documentElement.setAttribute('data-reference-ready', ''))),
 )
@@ -295,7 +336,10 @@ try {
   await page.waitForTimeout(600)
   if (errors.length)
     throw new Error(`page errors in the harness:\n${errors.join('\n')}`)
-  const structure = await page.evaluate(readSheetInPage)
+  const read = READERS[row.structureKind ?? 'sheet']
+  if (!read)
+    throw new Error(`${row.row}: unknown structureKind ${row.structureKind}`)
+  const structure = await page.evaluate(read)
   if (!structure?.cases?.length || structure.cases.some((c) => !c.root))
     throw new Error(
       `the harness drew no component in some case: ${JSON.stringify(structure)}`,
@@ -303,6 +347,58 @@ try {
   const refPng = join(EVIDENCE, 'refs', expectedName)
   mkdirSync(dirname(refPng), { recursive: true })
   await page.screenshot({ path: refPng, clip: container.clip })
+  await context.close()
+
+  // 5. Motion, when the row claims it: the same probe our scenario runs (voice-pill.mjs), live at no preference,
+  // live under reduced motion, and the settled readback at no preference. Frames go beside the story's collage.
+  let motion = null
+  if (row.motion) {
+    const opts = {
+      viewport: container.viewport,
+      clip: container.clip,
+      colorScheme: container.colorScheme,
+      ready: 'html[data-reference-ready]',
+    }
+    const live = await probeMotion(browser, harness, {
+      ...opts,
+      reducedMotion: 'no-preference',
+    })
+    const reduce = await probeMotion(browser, harness, {
+      ...opts,
+      reducedMotion: 'reduce',
+    })
+    const settled = await probeMotion(browser, harness, {
+      ...opts,
+      reducedMotion: 'no-preference',
+      settled: true,
+    })
+    const motionDir = join(EVIDENCE, story.evidenceDir ?? story.id, 'motion')
+    mkdirSync(motionDir, { recursive: true })
+    for (const [name, probe] of [
+      ['live', live],
+      ['reduce', reduce],
+    ]) {
+      writeFileSync(
+        join(motionDir, `reference-${name}-a.png`),
+        PNG.sync.write(probe.frames.first),
+      )
+      writeFileSync(
+        join(motionDir, `reference-${name}-b.png`),
+        PNG.sync.write(probe.frames.second),
+      )
+    }
+    const probeErrors = [live, reduce, settled].flatMap((p) => p.errors)
+    if (probeErrors.length)
+      throw new Error(
+        `page errors in the motion probe:\n${probeErrors.join('\n')}`,
+      )
+    motion = {
+      declared: row.motion.declared ?? [],
+      live: motionRecord(live),
+      reduce: motionRecord(reduce),
+      settled: { sheet: settled.sheet },
+    }
+  }
   const fixtureBytes = readFileSync(join(ROOT, row.fixture))
   const sidecar = {
     row: row.row,
@@ -327,16 +423,27 @@ try {
       stylesheet: row.stylesheet,
       stylesheet_sha256: sha256(stylesheetBytes),
       root_class: row.rootClass ?? '',
+      strict_mode: Boolean(row.strictMode),
       aliases: row.aliases ?? {},
+      checkout_files: checkoutFiles,
+      composition: row.composition
+        ? {
+            path: relative(ROOT, composition),
+            sha256: sha256(readFileSync(composition)),
+          }
+        : null,
       dependencies: installed,
       install: 'bun install --ignore-scripts',
       sheet: 'src/stories/reference-sheet.tsx',
       notes: row.notes ?? null,
     },
     container,
+    structure_kind: row.structureKind ?? 'sheet',
     face_tracks: row.faceTracks ?? 0,
+    ink_radius: row.inkRadius ?? null,
     ink_budget_pixels: row.inkBudgetPixels ?? 0,
     structure,
+    ...(motion ? { motion } : {}),
     command: `PLAYWRIGHT_BROWSERS_PATH=<dir> STORY_ORIGIN=<origin> node ${relative(ROOT, fileURLToPath(import.meta.url))} ${relative(ROOT, rowPath)} --checkout <checkout at ${row.pin.slice(0, 8)}>`,
   }
   writeFileSync(

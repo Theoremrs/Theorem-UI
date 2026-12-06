@@ -1,0 +1,23 @@
+Fault: the waveform records each new sample at the left end and scrolls right (newest bar leftmost), the reverse of the reference.
+
+Applied to src/components/assistant-ui/elements/composer-voice.tsx from a cp, restored by trap in the same command:
+--- a/src/components/assistant-ui/elements/composer-voice.tsx
++++ b/src/components/assistant-ui/elements/composer-voice.tsx
+@@ -38,7 +38,7 @@
+ 
+   useEffect(() => {
+     const levels = levelsRef.current
+-    levels.copyWithin(0, 1)
++    levels.copyWithin(1, 0)
+     // When browser recognition provides no level signal, hold a gentle ambient
+     // cadence so listening remains visibly distinct from silence.
+     const drive = !recording
+@@ -46,7 +46,7 @@
+       : level > 0
+         ? level
+         : 0.22 + 0.12 * Math.sin(tick * 0.8)
+-    levels[levels.length - 1] = Math.max(0, Math.min(1, drive))
++    levels[0] = Math.max(0, Math.min(1, drive))
+     barsRef.current.forEach((bar, index) => {
+       if (!bar) return
+       const sample = levels[index] ?? 0

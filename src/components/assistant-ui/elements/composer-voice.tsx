@@ -102,7 +102,7 @@ function useElapsed(active: boolean): { seconds: number; tick: number } {
   return { seconds: Math.floor(ms / 1000), tick: ms / 150 }
 }
 
-export function ComposerVoice({ className, ...props }: ComponentProps<'div'>) {
+export function ComposerVoice(props: ComponentProps<'div'>) {
   const dictation = useAuiState((state) => state.composer.dictation)
   const level = useMicLevel((state) => state.level)
   const capturing = useMicLevel((state) => state.capturing)
@@ -111,6 +111,34 @@ export function ComposerVoice({ className, ...props }: ComponentProps<'div'>) {
   const recording = dictation?.status.type === 'running' && capturing
   const { seconds, tick } = useElapsed(recording)
   if (dictation == null) return null
+  return (
+    <ComposerVoicePill
+      recording={recording}
+      level={level}
+      tick={tick}
+      seconds={seconds}
+      {...props}
+    />
+  )
+}
+
+/**
+ * The capsule itself, from plain values: what ComposerVoice draws from the composer's dictation state and the
+ * microphone level. Exported for the translation story (ledger row C01), which feeds it fixture levels.
+ */
+export function ComposerVoicePill({
+  recording,
+  level,
+  tick,
+  seconds,
+  className,
+  ...props
+}: ComponentProps<'div'> & {
+  recording: boolean
+  level: number
+  tick: number
+  seconds: number
+}) {
   const minutes = Math.floor(seconds / 60)
   const rest = String(seconds % 60).padStart(2, '0')
 

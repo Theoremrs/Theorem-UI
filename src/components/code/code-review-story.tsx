@@ -21,6 +21,9 @@ import type { ReviewSourceKind } from './code-review-panel'
 import { DiffStatLabel } from './diff-stat-label'
 import DIFF_STAT_FIXTURE from './diff-stat-label-fixture.json'
 import { ReferenceSheet } from '@/stories/reference-sheet'
+import { useLevelFeed } from '@/stories/level-feed'
+import { ComposerVoicePill } from '@/components/assistant-ui/elements/composer-voice'
+import VOICE_FIXTURE from './voice-waveform-fixture.json'
 import type { ReferenceSheetFixture } from '@/stories/reference-sheet'
 
 const SAMPLE_FILES: Record<string, string> = {
@@ -422,54 +425,26 @@ export function CodeReviewStory() {
   )
 }
 
-const SAMPLE_BARS = [
-  0.18, 0.25, 0.42, 0.68, 0.85, 0.54, 0.36, 0.72, 0.91, 0.64, 0.48, 0.31,
-  0.55, 0.79, 0.95, 0.82, 0.61, 0.44, 0.69, 0.88, 0.52, 0.38, 0.29, 0.22,
-]
+/** One fixture case of the voice pill: elapsed seconds and the microphone levels that arrived, in order. */
+type VoiceCase = { seconds: number; levels: readonly number[] }
 
+function VoicePillCase({ seconds, levels }: VoiceCase) {
+  const level = useLevelFeed(levels)
+  return <ComposerVoicePill recording level={level} tick={0} seconds={seconds} />
+}
+
+/**
+ * Ledger row C01: the voice pill that ComposerVoice draws while listening, fed its committed fixture levels one
+ * sample per commit (`?live` keeps them cycling, for the motion oracle), on the shared reference sheet the
+ * upstream reference at the pin was captured on (scripts/e2e/upstream-reference/). The transcribing state has no
+ * upstream counterpart in the attributed file; code-voice-and-ui.test.tsx covers it.
+ */
 export function CodeVoiceWaveformStory() {
   return (
-    <div className="flex min-h-[320px] flex-col items-center justify-center gap-6 bg-sheet p-8 text-ink">
-      <div className="flex flex-col items-center gap-2">
-        <span className="text-xs font-medium text-ink-muted">
-          Recording state (T3-inspired 24-bar level waveform capsule)
-        </span>
-        <div
-          data-slot="composer-voice"
-          data-recording="true"
-          className="inline-flex h-8 items-center gap-2 rounded-full bg-raised px-2.5 text-xs text-ink ring-1 ring-separator shadow-xs"
-        >
-          <span className="size-2 rounded-full bg-error-ink" />
-          <div
-            data-slot="voice-waveform"
-            aria-hidden="true"
-            className="flex h-4 items-center gap-[2px]"
-          >
-            {SAMPLE_BARS.map((level, i) => (
-              <span
-                key={i}
-                className="w-[2px] rounded-full bg-ink/80"
-                style={{ height: `${Math.max(18, Math.round(level * 100))}%` }}
-              />
-            ))}
-          </div>
-          <span className="font-mono text-[11px] tabular-nums text-ink-muted">
-            0:14
-          </span>
-        </div>
-      </div>
-
-      <div className="flex flex-col items-center gap-2">
-        <span className="text-xs font-medium text-ink-muted">
-          Transcribing state (OpenRouter / Parakeet STT)
-        </span>
-        <div className="inline-flex h-8 items-center gap-2 rounded-full bg-raised px-3 text-xs text-ink-muted ring-1 ring-separator">
-          <span className="animate-pulse font-medium text-ink">
-            Transcribing…
-          </span>
-        </div>
-      </div>
-    </div>
+    <ReferenceSheet
+      fixture={VOICE_FIXTURE}
+      component={VoicePillCase}
+    />
   )
 }
 

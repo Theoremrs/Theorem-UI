@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { focusedAccessible, readLayoutInPage, readMountsInPage } from './e2e/terminal-ide-adapter/mounted.mjs'
 import { upstreamReferenceScenario } from './e2e/upstream-reference/structure.mjs'
+import { voicePillScenario } from './e2e/upstream-reference/voice-pill.mjs'
 
 /**
  * A state's render may differ from its reference by this share of pixels (at the story's pixelmatch threshold).
@@ -147,6 +148,7 @@ export function scenarios(h) {
 
   return {
     'code-diff-stat-label': [upstream],
+    'code-voice-waveform': [voicePillScenario(h)],
     'code-composition-split': [
       async (page) => {
         const checks = {}

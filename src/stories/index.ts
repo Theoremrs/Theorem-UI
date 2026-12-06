@@ -273,9 +273,15 @@ export const STORIES: readonly StoryMeta[] = [
   },
   {
     id: 'code-voice-waveform',
-    title: 'Theorem Code 1.0: T3-inspired 24-bar voice waveform pill (recording and transcribing states)',
+    title: 'Theorem Code: the voice pill while listening (24-bar level waveform, recording dot, elapsed time) over its fixture level sequences, translated from t3code VoiceInputPill',
     lane: 'translation',
-    viewport: { width: 640, height: 360 },
+    reference: `code-voice-waveform@${T3CODE_PIN}.png`,
+    viewport: { width: 352, height: 240 },
+    tolerance: {
+      threshold: 0.2,
+      note: 'Translation reference (ledger C01): t3code VoiceInputPill + VoiceWaveform at the pin in its own stylesheet (dark), composed as its recording pill, same sheet and level feed. Compared: capsule, waveform geometry, bar history. Differs by design: tokens, dot and timer placement; recorded, not a verdict.',
+    },
+    evidenceDir: 'code-voice-waveform',
   },
   {
     id: 'workbench-theo-blocks',

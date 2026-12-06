@@ -323,19 +323,34 @@ function dilate(mask, width, height, r) {
   return out
 }
 
+/** A rectangle of a decoded PNG, as a new PNG; the rectangle is clamped to the image. */
+export function cropPng(png, { x, y, width, height }) {
+  const x0 = Math.max(0, Math.round(x))
+  const y0 = Math.max(0, Math.round(y))
+  const w = Math.max(1, Math.min(png.width - x0, Math.round(width)))
+  const h = Math.max(1, Math.min(png.height - y0, Math.round(height)))
+  const out = new PNG({ width: w, height: h })
+  for (let row = 0; row < h; row++)
+    png.data.copy(
+      out.data,
+      row * w * 4,
+      ((y0 + row) * png.width + x0) * 4,
+      ((y0 + row) * png.width + x0 + w) * 4,
+    )
+  return out
+}
+
 /**
- * Where ink falls, colour aside: a pixel counts against the translation when one image has ink there and the
- * other has none within `radius` px. Surface, colour and stroke weight cancel; a moved, missing or extra glyph
- * does not. Writes a heatmap (red: reference ink the render lacks; blue: render ink the reference lacks).
- * Also returns the full perceptual share at `threshold` for the record.
+ * Where ink falls, colour aside, over two decoded images of one size: a pixel counts against the translation
+ * when one image has ink there and the other has none within `radius` px. Surface, colour and stroke weight
+ * cancel; a moved, missing or extra glyph does not. Returns the counts and a heatmap (red: reference ink the
+ * render lacks; blue: render ink the reference lacks), plus the full perceptual share at `threshold`.
  */
-export function inkPlacementDiff(
-  referencePath,
-  renderPath,
-  { radius, inkThreshold = 40, threshold = 0.2, heatPath },
+export function inkPlacementImages(
+  a,
+  b,
+  { radius, inkThreshold = 40, threshold = 0.2 },
 ) {
-  const a = PNG.sync.read(readFileSync(referencePath))
-  const b = PNG.sync.read(readFileSync(renderPath))
   if (a.width !== b.width || a.height !== b.height)
     throw new Error(
       `size differs: reference ${a.width}x${a.height}, render ${b.width}x${b.height}`,
@@ -362,23 +377,44 @@ export function inkPlacementDiff(
     }
     heat.data.set([...px, 255], o)
   }
-  if (heatPath) writeFileSync(heatPath, PNG.sync.write(heat))
   const perceptual = pixelmatch(a.data, b.data, null, width, height, {
     threshold,
   })
   const total = width * height
   return {
-    radius,
-    ink_threshold: inkThreshold,
-    surfaces: { reference: ra.surface, render: rb.surface },
-    ink_pixels: {
-      reference: ra.mask.reduce((s, v) => s + v, 0),
-      render: rb.mask.reduce((s, v) => s + v, 0),
+    stats: {
+      radius,
+      ink_threshold: inkThreshold,
+      surfaces: { reference: ra.surface, render: rb.surface },
+      ink_pixels: {
+        reference: ra.mask.reduce((s, v) => s + v, 0),
+        render: rb.mask.reduce((s, v) => s + v, 0),
+      },
+      off_placement: { missing, extra, share: (missing + extra) / total },
+      perceptual: {
+        threshold,
+        differing: perceptual,
+        share: perceptual / total,
+      },
+      pixels: total,
     },
-    off_placement: { missing, extra, share: (missing + extra) / total },
-    perceptual: { threshold, differing: perceptual, share: perceptual / total },
-    pixels: total,
+    heat,
   }
+}
+
+/** inkPlacementImages over two PNG files, writing the heatmap to `heatPath`. */
+export function inkPlacementDiff(
+  referencePath,
+  renderPath,
+  { radius, inkThreshold = 40, threshold = 0.2, heatPath },
+) {
+  const { stats, heat } = inkPlacementImages(
+    PNG.sync.read(readFileSync(referencePath)),
+    PNG.sync.read(readFileSync(renderPath)),
+    { radius, inkThreshold, threshold },
+  )
+  if (heatPath) writeFileSync(heatPath, PNG.sync.write(heat))
+  return stats
 }
 
 /**
