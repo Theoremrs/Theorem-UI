@@ -1,5 +1,6 @@
 // SOURCING: the Code mode's own page path (pages/mode-page ModeSurface over @puckeditor/core Render, the built-in Code modules, PageRuntimeProvider), the real Ratzilla panels (PanelSurface over loadWasm().mount_panel) answered by the stories' fixture host through PanelAdapterContext, and the Review fixture from code-review-story. Stories for IDE-068 / TR-I04-03: the /code composition split four ways, the same instances moved to other regions, and a history snapshot opened read-only then the current file revealed. No upstream story tool: these render inside the app's providers like every other story here.
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useContext, useEffect, useMemo, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import { useFollow } from '@/components/ide/follow'
 import { ModeSurface } from '@/components/pages/mode-page'
 import { PageRuntimeProvider } from '@/components/pages/page-runtime'
@@ -19,6 +20,7 @@ import {
   pageFromTemplate,
 } from '@/lib/modules/templates'
 import type { ModePageSource } from '@/lib/modules/store'
+import type { Search, SearchPage } from '@/lib/workbench/search/search'
 import { accepted } from '@/lib/workbench/environment/result'
 import type {
   PanelContinuityRecord,
@@ -26,6 +28,15 @@ import type {
 } from '@/lib/workbench/workspace-runtime'
 import { WorkspaceRuntimeContext } from '@/lib/workbench/workspace-runtime'
 import { createStoryFixture } from './code-review-story'
+import { WATCH_PATH, fixtureIntelligence } from './dependency-watch-fixture'
+import type { FixtureWatch } from './dependency-watch-fixture'
+import { PreparedIntelligenceContext } from './prepared-evidence'
+import {
+  SearchEverywhere,
+  SearchEverywhereChord,
+  useEverywhereProviders,
+  useSearchEverywhere,
+} from './search-everywhere'
 
 /** The account the story runtime is scoped to; with the active project it makes the runtime's key. */
 const STORY_ACCOUNT = 'story-account'
@@ -38,6 +49,7 @@ const MAIN_AT_PARENT = 'fn main() {\n    println!("hi");\n}\n'
  */
 export const DRAFT_PATH = 'Cargo.toml'
 const DRAFT_TEXT = '[package]\nname = "story"\nversion = "0.1.0"\n'
+const STORY_DOCUMENTS = { [DRAFT_PATH]: DRAFT_TEXT }
 export const HISTORY_REVISION = 'HEAD~1'
 export const HISTORY_PATH = 'src/main.rs'
 
@@ -126,12 +138,58 @@ const sourceOf = (layout: LayoutData, hash: string): ModePageSource => ({
 })
 
 /**
+ * The search owner over the story's documents: one complete page per query, every line holding the query, as
+ * the host's text search answers. What the text provider reads in Search Everywhere.
+ */
+function createStorySearch(documents: Record<string, string>): Search {
+  const listeners = new Set<(page: SearchPage) => void>()
+  let next = 0
+  return {
+    workspaceId: WORKSPACE,
+    query: async ({ requestId, query }) => {
+      const id = `story-search-${(next += 1)}`
+      const needle = query.toLowerCase()
+      const rows = Object.entries(documents).flatMap(([path, text]) =>
+        text.split('\n').flatMap((line, index) => {
+          const at = needle ? line.toLowerCase().indexOf(needle) : -1
+          return at < 0
+            ? []
+            : [{ path, line: index + 1, text: line, matches: [{ start: at, end: at + needle.length }] }]
+        }),
+      )
+      setTimeout(() => {
+        for (const listener of [...listeners])
+          listener({
+            id,
+            rows,
+            skipped: 0,
+            state: 'complete',
+            readAt: { workspaceId: WORKSPACE, generation: 1 },
+            encoding: 'utf16_code_units',
+          })
+      }, 0)
+      return accepted({ workspaceId: WORKSPACE, requestId }, { id })
+    },
+    cancel: async ({ requestId, id }) => accepted({ workspaceId: WORKSPACE, requestId }, { id }),
+    onPage: (listener) => {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+    dropped: () => 0,
+    dispose: () => listeners.clear(),
+  }
+}
+
+/**
  * One account- and workspace-scoped runtime for the story's project, as `acquireWorkspaceRuntime` would hand
  * every panel: one key, one continuity map, one Review owner set. The Rust panels' owners are the fixture host
  * (one per mounted panel, all over one shared documents state), so the services `createAdapter` would read are
  * not built here.
  */
-function createStoryRuntime(projectId: string): WorkspaceRuntime {
+function createStoryRuntime(
+  projectId: string,
+  documents: Record<string, string>,
+): WorkspaceRuntime {
   const fixture = createStoryFixture()
   const continuity = new Map<string, PanelContinuityRecord>()
   const answers = { workspaceId: WORKSPACE, requestId: 'story-show' }
@@ -153,6 +211,7 @@ function createStoryRuntime(projectId: string): WorkspaceRuntime {
     },
     documents: fixture.documents,
     delegations: fixture.delegations,
+    search: createStorySearch(documents),
     scm: {
       ...fixture.scm,
       // The history the editor reveals: the path's text at a named revision.
@@ -202,18 +261,24 @@ function CodeCompositionStage({
   moved,
   onRuntime,
   ready = true,
+  documents = STORY_DOCUMENTS,
+  children,
 }: {
   layout: LayoutData
   /** The arrangement a story control saves "from Pages" while the story runs. */
   moved?: LayoutData
   onRuntime?: (runtime: WorkspaceRuntime) => void
   ready?: boolean
+  /** The workspace's files as the fixture host and the search owner hold them. */
+  documents?: Record<string, string>
+  /** Drawn over the page inside the runtime, as /code draws Search Everywhere. */
+  children?: ReactNode
 }) {
   const { project } = useActiveProject()
   const projectId = project?.projectId
   const runtime = useMemo(
-    () => (projectId ? createStoryRuntime(projectId) : undefined),
-    [projectId],
+    () => (projectId ? createStoryRuntime(projectId, documents) : undefined),
+    [projectId, documents],
   )
   const [accounts] = useState(createFixtureAccounts)
   const factory = useMemo<PanelAdapterFactory>(
@@ -223,9 +288,9 @@ function CodeCompositionStage({
           granted: EVERY_TOOL,
           terminal: true,
           shared: accounts,
-          documents: { [DRAFT_PATH]: DRAFT_TEXT },
+          documents,
         }),
-    [accounts],
+    [accounts, documents],
   )
   const [source, setSource] = useState(() => sourceOf(layout, 'story-1'))
   useEffect(() => {
@@ -239,6 +304,7 @@ function CodeCompositionStage({
         <PanelAdapterContext.Provider value={factory}>
           <PageRuntimeProvider>
             <ModeSurface source={source} />
+            {children}
           </PageRuntimeProvider>
         </PanelAdapterContext.Provider>
       </WorkspaceRuntimeContext.Provider>
@@ -307,4 +373,141 @@ export function CodeCompositionHistoryStory() {
       />
     </div>
   )
+}
+
+/** The manifest the prepared-intelligence stories search and open: the dependencies the watch is about. */
+const MANIFEST_DOCUMENTS = {
+  [WATCH_PATH]:
+    '[package]\nname = "story"\nversion = "0.1.0"\n\n[dependencies]\nserde = "1"\nserde_json = "1"\n',
+}
+
+/** Pending until every provider has answered the picker's query. */
+function useProvidersAnswered() {
+  const [answered, setAnswered] = useState(false)
+  useEffect(() => {
+    if (answered) return
+    const timer = setInterval(() => {
+      const providers = [...document.querySelectorAll('[data-search-everywhere] [data-provider]')]
+      if (providers.length > 0 && providers.every((p) => p.getAttribute('data-provider-state') !== 'loading'))
+        setAnswered(true)
+    }, 50)
+    return () => clearInterval(timer)
+  }, [answered])
+  return answered
+}
+
+/** Search Everywhere as /code mounts it, over the story runtime's search owner and the given watch fixture. */
+function StorySearchEverywhere() {
+  const runtime = useContext(WorkspaceRuntimeContext)
+  const providers = useEverywhereProviders(runtime?.search)
+  // Opened once the page has drawn and the conversation's composer has taken its focus, as a person opens it.
+  const drawn = usePanelsDrawn()
+  const [settled, setSettled] = useState(false)
+  useEffect(() => {
+    if (!drawn || settled) return
+    const since = Date.now()
+    const timer = setInterval(() => {
+      if (document.activeElement?.closest('[aria-label="Message input"]') || Date.now() - since > 1500)
+        setSettled(true)
+    }, 50)
+    return () => clearInterval(timer)
+  }, [drawn, settled])
+  useEffect(() => {
+    if (!settled) return
+    useSearchEverywhere.getState().setOpen(true)
+    return () => useSearchEverywhere.getState().setOpen(false)
+  }, [settled])
+  if (!runtime) return null
+  return (
+    <>
+      <SearchEverywhereChord />
+      <SearchEverywhere
+        workspaceId={runtime.workspaceId}
+        projectId={runtime.projectId}
+        providers={providers}
+        initialQuery="serde"
+      />
+    </>
+  )
+}
+
+function SearchEverywhereStage({ watch }: { watch: FixtureWatch }) {
+  const intelligence = useMemo(() => fixtureIntelligence(watch), [watch])
+  const answered = useProvidersAnswered()
+  return (
+    <PreparedIntelligenceContext.Provider value={intelligence}>
+      <CodeCompositionStage layout={CODE_TEMPLATE.layout} documents={MANIFEST_DOCUMENTS} ready={answered}>
+        <StorySearchEverywhere />
+      </CodeCompositionStage>
+    </PreparedIntelligenceContext.Provider>
+  )
+}
+
+/**
+ * Search Everywhere open over the Code template with the query `serde`: the text hits in the manifest and the
+ * maintained results the dependency watch committed for it, each with its source evidence.
+ */
+export function CodeSearchEverywhereStory() {
+  return <SearchEverywhereStage watch="fresh" />
+}
+
+/** The same search with the maintained provider refused by the owner: its failure shown in place, text hits kept. */
+export function CodeSearchEverywhereProviderFailedStory() {
+  return <SearchEverywhereStage watch="refused" />
+}
+
+const diagnostics: Placed = {
+  type: 'theorem.code.diagnostics',
+  props: { id: 'diagnostics', title: 'Diagnostics', v: 1 },
+}
+
+/**
+ * The conversation beside Review, with Diagnostics under it: Review's prepared evidence has room, and the
+ * Diagnostics panel is on screen to show it holds none of it.
+ */
+const REVIEW_LAYOUT: LayoutData = {
+  root: { props: { fill: true, frames: 'flush' } },
+  content: [
+    split('coding-split', 'row', 34, [conversation], [
+      split('review-diagnostics', 'column', 72, [review], [diagnostics]),
+    ]),
+  ],
+}
+
+/** Pending until Review's prepared evidence has read the owner. */
+function useEvidenceRead() {
+  const [read, setRead] = useState(false)
+  useEffect(() => {
+    if (read) return
+    const timer = setInterval(() => {
+      if (document.querySelector('[data-prepared-evidence] [data-watch]')) setRead(true)
+    }, 50)
+    return () => clearInterval(timer)
+  }, [read])
+  return read
+}
+
+function PreparedEvidenceStage({ watch }: { watch: FixtureWatch }) {
+  const intelligence = useMemo(() => fixtureIntelligence(watch), [watch])
+  const read = useEvidenceRead()
+  return (
+    <PreparedIntelligenceContext.Provider value={intelligence}>
+      <CodeCompositionStage layout={REVIEW_LAYOUT} documents={MANIFEST_DOCUMENTS} ready={read} />
+    </PreparedIntelligenceContext.Provider>
+  )
+}
+
+/** Review with the watch on the manifest current: rows, receipt, basis and limits, and Run now. */
+export function CodeReviewPreparedEvidenceFreshStory() {
+  return <PreparedEvidenceStage watch="fresh" />
+}
+
+/** Review with the watch stale (a source changed after the commit); Run now commits a new explicit receipt. */
+export function CodeReviewPreparedEvidenceStaleStory() {
+  return <PreparedEvidenceStage watch="stale" />
+}
+
+/** Review for an account whose scope does not reach the watch: the refusal, and no data. */
+export function CodeReviewPreparedEvidenceRefusedStory() {
+  return <PreparedEvidenceStage watch="refused" />
 }

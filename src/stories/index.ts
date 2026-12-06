@@ -45,6 +45,13 @@ const COMPOSITION_TOLERANCE = {
   note: 'Self-reference for regression (lane original, ledger C06): the same story captured from this tree at the pinned commit, same container, same Chromium. Expected to differ by under 0.1% (measured: at most 15 pixels on a clean recapture; panel content moved 24px differs by 0.86%); a larger share is a regression to look at. The differing share is reported, never a verdict.',
 }
 
+/** The commit the prepared-intelligence references were captured from (`refs/code-search-everywhere*@<pin>.png`, `refs/code-review-prepared-evidence-*@<pin>.png`). */
+const INTELLIGENCE_PIN = 'INTELLIGENCE_PIN'
+const INTELLIGENCE_TOLERANCE = {
+  threshold: 0.1,
+  note: 'Self-reference for regression (lane original, ledger C07): the same story captured from this tree at the pinned commit, same container, same Chromium, over committed dependency-watch fixtures. Expected to differ by under 0.1%; a larger share is a regression to look at. The differing share is reported, never a verdict.',
+}
+
 export const STORIES: readonly StoryMeta[] = [
   {
     id: 'design-oracle-empty',
@@ -201,6 +208,51 @@ export const STORIES: readonly StoryMeta[] = [
     viewport: { width: 1440, height: 900 },
     tolerance: COMPOSITION_TOLERANCE,
     evidenceDir: 'code-composition/history',
+  },
+  {
+    id: 'code-search-everywhere',
+    title: 'Theorem Code: Search Everywhere open over /code with the query serde, the manifest text hits beside the maintained results a dependency watch committed, with their source evidence',
+    lane: 'original',
+    reference: `code-search-everywhere@${INTELLIGENCE_PIN}.png`,
+    viewport: { width: 1440, height: 900 },
+    tolerance: INTELLIGENCE_TOLERANCE,
+    evidenceDir: 'search-everywhere/maintained',
+  },
+  {
+    id: 'code-search-everywhere-provider-failed',
+    title: 'Theorem Code: the same search with the maintained provider refused by its owner, the failure shown in place and the text hits still usable (IDE-015)',
+    lane: 'original',
+    reference: `code-search-everywhere-provider-failed@${INTELLIGENCE_PIN}.png`,
+    viewport: { width: 1440, height: 900 },
+    tolerance: INTELLIGENCE_TOLERANCE,
+    evidenceDir: 'search-everywhere/provider-failed',
+  },
+  {
+    id: 'code-review-prepared-evidence-fresh',
+    title: 'Theorem Code: Review prepared evidence for a current dependency watch, with rows, receipt, basis, limits and Run now, and no Git action',
+    lane: 'original',
+    reference: `code-review-prepared-evidence-fresh@${INTELLIGENCE_PIN}.png`,
+    viewport: { width: 1440, height: 900 },
+    tolerance: INTELLIGENCE_TOLERANCE,
+    evidenceDir: 'review-prepared-evidence/fresh',
+  },
+  {
+    id: 'code-review-prepared-evidence-stale',
+    title: 'Theorem Code: Review prepared evidence for a stale watch; Run now commits a new explicit receipt (IDE-072)',
+    lane: 'original',
+    reference: `code-review-prepared-evidence-stale@${INTELLIGENCE_PIN}.png`,
+    viewport: { width: 1440, height: 900 },
+    tolerance: INTELLIGENCE_TOLERANCE,
+    evidenceDir: 'review-prepared-evidence/stale',
+  },
+  {
+    id: 'code-review-prepared-evidence-refused',
+    title: 'Theorem Code: Review prepared evidence for an account whose scope does not reach the watch, the refusal and no data',
+    lane: 'original',
+    reference: `code-review-prepared-evidence-refused@${INTELLIGENCE_PIN}.png`,
+    viewport: { width: 1440, height: 900 },
+    tolerance: INTELLIGENCE_TOLERANCE,
+    evidenceDir: 'review-prepared-evidence/refused',
   },
   {
     id: 'code-voice-waveform',

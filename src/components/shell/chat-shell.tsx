@@ -59,6 +59,7 @@ import {
 } from '@/components/code/code-page-context'
 import type { CodeCompactHeaderSlot } from '@/components/code/code-page-context'
 import { CodeStatusBar } from '@/components/code/code-status-bar'
+import { CodeSearchEverywhere } from '@/components/code/search-everywhere'
 
 const Workbench = lazy(() =>
   import('@/components/workbench/workbench').then((module) => ({
@@ -200,6 +201,7 @@ function DockView() {
             </CodePageShown>
           </div>
           {code && <CodeStatusBar />}
+          {code && <CodeSearchEverywhere />}
         </div>
       )}
       {/* Last, so the scene a focused artifact opens stands over the

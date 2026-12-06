@@ -171,6 +171,11 @@ import {
   CodeCompositionHistoryStory,
   CodeCompositionMovedStory,
   CodeCompositionSplitStory,
+  CodeReviewPreparedEvidenceFreshStory,
+  CodeReviewPreparedEvidenceRefusedStory,
+  CodeReviewPreparedEvidenceStaleStory,
+  CodeSearchEverywhereProviderFailedStory,
+  CodeSearchEverywhereStory,
 } from '@/components/code/code-composition-story'
 import {
   CodeReviewStory,
@@ -1704,6 +1709,31 @@ export const REGISTRY: Readonly<Record<string, ComponentType>> = {
   'code-composition-history': () => (
     <WithRuntime>
       <CodeCompositionHistoryStory />
+    </WithRuntime>
+  ),
+  'code-search-everywhere': () => (
+    <WithRuntime>
+      <CodeSearchEverywhereStory />
+    </WithRuntime>
+  ),
+  'code-search-everywhere-provider-failed': () => (
+    <WithRuntime>
+      <CodeSearchEverywhereProviderFailedStory />
+    </WithRuntime>
+  ),
+  'code-review-prepared-evidence-fresh': () => (
+    <WithRuntime>
+      <CodeReviewPreparedEvidenceFreshStory />
+    </WithRuntime>
+  ),
+  'code-review-prepared-evidence-stale': () => (
+    <WithRuntime>
+      <CodeReviewPreparedEvidenceStaleStory />
+    </WithRuntime>
+  ),
+  'code-review-prepared-evidence-refused': () => (
+    <WithRuntime>
+      <CodeReviewPreparedEvidenceRefusedStory />
     </WithRuntime>
   ),
   'code-voice-waveform': CodeVoiceWaveformStory,

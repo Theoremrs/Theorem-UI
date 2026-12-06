@@ -1,4 +1,4 @@
-// SOURCING: Base UI Menu (account menu), @dnd-kit/core + @dnd-kit/sortable + @dnd-kit/modifiers (reordering the destinations), @dnd-kit/accessibility (saying a keyboard move aloud), Kit's home slot (the stage stands the fox in it), the agent terminal toggle, ThemeToggle (next-themes light/dark), the shell's mode routes and tenant hook, the opened folders (whether the Vault is offered), the sign-in helpers (sign out), glass/liquid-glass (the junction's tab is a pane of the navigation panel's glass)
+// SOURCING: Base UI Menu (account menu), @dnd-kit/core + @dnd-kit/sortable + @dnd-kit/modifiers (reordering the destinations), @dnd-kit/accessibility (saying a keyboard move aloud), Kit's home slot (the stage stands the fox in it), the agent terminal toggle, ThemeToggle (next-themes light/dark), the shell's mode routes and tenant hook, the opened folders (whether the Vault is offered), the sign-in helpers (sign out), glass/liquid-glass (the junction's tab is a pane of the navigation panel's glass); Search Everywhere's open store and remappable chord (components/code/search-everywhere) for its /code entry
 import { Menu } from '@base-ui/react/menu'
 import { LiveRegion, useAnnouncement } from '@dnd-kit/accessibility'
 import { DndContext, PointerSensor, useSensor, useSensors } from '@dnd-kit/core'
@@ -47,6 +47,12 @@ import { ChromeMenuPopup, menuItem } from './chrome-menu'
 
 import { Link } from '@tanstack/react-router'
 import { useCommandPalette } from './command-palette'
+import { formatForDisplay } from '@tanstack/react-hotkeys'
+import {
+  currentChord,
+  useSearchChord,
+  useSearchEverywhere,
+} from '@/components/code/search-everywhere'
 import { WORKBENCH_LABEL } from '@/components/workbench/label'
 import { useWorkspaceOrigin } from '@/lib/workbench/command-binding'
 
@@ -226,6 +232,28 @@ function FilesControl({ collapsible }: { collapsible: boolean }) {
       className={`${railButton} h-12 aria-pressed:text-ink`}
     >
       <RailMark.Files className="size-5" />
+    </button>
+  )
+}
+
+/** Opens Search Everywhere over /code: the rail's path to it beside the remappable chord. */
+function SearchEverywhereControl() {
+  const open = useSearchEverywhere((s) => s.open)
+  const chord = currentChord(useSearchChord((s) => s.chord))
+  return (
+    <button
+      type="button"
+      aria-label="Search Everywhere"
+      aria-pressed={open}
+      title={
+        chord
+          ? `Search Everywhere (${formatForDisplay(chord)})`
+          : 'Search Everywhere'
+      }
+      onClick={() => useSearchEverywhere.getState().setOpen(!open)}
+      className={`${railButton} h-12 aria-pressed:text-ink`}
+    >
+      <Icon.Search className="size-5" />
     </button>
   )
 }
@@ -500,6 +528,7 @@ export function Rail({
       </DndContext>
       <div aria-hidden="true" className="my-2 h-px w-5 bg-separator" />
       <FilesControl collapsible={collapsible} />
+      {mode === 'code' && <SearchEverywhereControl />}
       <div className="flex-1" />
       <KitPerch name="rail" className="mb-1" />
       <TerminalToggle />

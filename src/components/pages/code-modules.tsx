@@ -12,6 +12,7 @@ import type { ComposerReference } from '@/components/chat/composer-references'
 import { CodeEditorPane } from '@/components/code/code-editor-pane'
 import type { EditorTarget } from '@/components/code/code-editor-pane'
 import { CodeReviewPanel } from '@/components/code/code-review-panel'
+import { PreparedEvidence } from '@/components/code/prepared-evidence'
 import type {
   ActiveRunTarget,
   ReviewSourceKind,
@@ -851,6 +852,7 @@ function ReviewModule({
         onAttachToDraft={handleAttachToDraft}
         onStatusSummary={handleStatusSummary}
       />
+      <PreparedEvidence workspaceId={workspaceId} />
     </div>
   )
 }

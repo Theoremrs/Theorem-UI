@@ -30,6 +30,17 @@ export type EverywhereTarget =
       revision?: number
     }
   | { type: 'view'; viewId: string }
+  /**
+   * Evidence outside the workspace a result was computed from: a fetched source, named by the owner's fetch
+   * receipt and content hash. It is shown and linked, never opened in the Editor.
+   */
+  | {
+      type: 'source'
+      url: string
+      fetchReceipt: string
+      contentHash: string
+      fetchedAtMs: number
+    }
   | {
       type: 'operation'
       operation: string
@@ -106,6 +117,7 @@ export interface EverywhereState {
 export type Preview =
   | { type: 'resource'; text: string }
   | { type: 'view'; viewId: string }
+  | Extract<EverywhereTarget, { type: 'source' }>
   | {
       type: 'operation'
       operation: string
@@ -130,6 +142,8 @@ export type OpenOutcome =
   | { type: 'stale_location'; resourceId: string; path?: string; note: string }
   | { type: 'gone'; note: string }
   | { type: 'view'; viewId: string }
+  /** Evidence is linked where it lives; nothing in the workspace opens. */
+  | Extract<EverywhereTarget, { type: 'source' }>
   | { type: 'refused'; code: string; reason: string }
 
 export type InvokeOutcome =
@@ -424,6 +438,8 @@ export function createEverywhere(options: EverywhereOptions): Everywhere {
           }
         case 'view':
           return { type: 'view', viewId: target.viewId }
+        case 'source':
+          return { ...target }
         case 'resource': {
           if (!options.readPreview) {
             return { type: 'unavailable', reason: 'No preview is offered' }
@@ -459,6 +475,7 @@ export function createEverywhere(options: EverywhereOptions): Everywhere {
       if (target.type === 'view') {
         return { type: 'view', viewId: target.viewId }
       }
+      if (target.type === 'source') return { ...target }
       if (target.type === 'operation') {
         return {
           type: 'refused',
