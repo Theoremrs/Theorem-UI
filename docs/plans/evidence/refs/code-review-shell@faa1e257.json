@@ -1,0 +1,665 @@
+{
+  "row": "C04",
+  "story": "code-review-shell",
+  "lane": "translation",
+  "repo": "https://github.com/pingdotgg/t3code",
+  "pin": "faa1e25734893046e25bd2838e74dbc9857e4075",
+  "source": "apps/web/src/components/DiffPanelShell.tsx",
+  "source_url": "https://github.com/pingdotgg/t3code/blob/faa1e25734893046e25bd2838e74dbc9857e4075/apps/web/src/components/DiffPanelShell.tsx",
+  "blob": "effdb04b9f06ad1dc1b42af45becab025b4ace72",
+  "source_sha256": "022782f6f39ce53e21949cef4d0d06e2563c9cc09e3c64734000c315489584f6",
+  "license": "MIT, Copyright (c) 2026 T3 Tools Inc. (docs/plans/theorem-code-1.0/LICENSE-T3CODE)",
+  "export": "DiffPanelShell",
+  "reference": "docs/plans/evidence/refs/code-review-shell@faa1e257.png",
+  "reference_sha256": "03566c18369a20256c70d8fe1d0e44480c6a4e3ab23b783fe9dc7e316cba7560",
+  "fixture": {
+    "path": "src/components/code/review-shell-fixture.json",
+    "sha256": "4c27d6ab176628f7e64d7d5af54a224be66fb7f82bc2f776ddbe2ebfe41c8be9",
+    "value": {
+      "cell": {
+        "columns": 1,
+        "width": 560,
+        "height": 216,
+        "padding": 16,
+        "inset": 0,
+        "fontSize": 14,
+        "lineHeight": 1.5
+      },
+      "states": {
+        "expanded": "drawn: every file open, as the panel mounts",
+        "collapsed": "reached by clicking the compared file's collapse toggle (both pages hold the fold as internal state; neither takes it as a prop)",
+        "expanded-again": "a second click on the same toggle",
+        "collapsed-by-key": "Enter on the toggle, which kept focus from the click"
+      },
+      "cases": [
+        {
+          "name": "two-files",
+          "props": {
+            "compare": "src/components/review/summary-line.tsx",
+            "files": [
+              {
+                "path": "src/lib/review/format.ts",
+                "lines": [
+                  " export function formatCount(n: number) {",
+                  "-  return String(n)",
+                  "+  return n.toLocaleString('en-US')"
+                ]
+              },
+              {
+                "path": "src/components/review/summary-line.tsx",
+                "lines": [
+                  " export function SummaryLine({ files }: Props) {",
+                  "-  return <p>{files.length} files</p>",
+                  "+  return <p>{plural(files.length, 'file')}</p>"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "harness": {
+    "stylesheet": "apps/web/src/index.css",
+    "stylesheet_sha256": "8d0fccb14b95ca393d9ba738f6f1aacadcedb74697e39c950b516dfa71259061",
+    "root_class": "dark",
+    "strict_mode": true,
+    "aliases": {
+      "~/env": "checkout:apps/web/src/env.ts",
+      "~upstream/ui/button": "checkout:apps/web/src/components/ui/button.tsx",
+      "~upstream/chat/DiffStatLabel": "checkout:apps/web/src/components/chat/DiffStatLabel.tsx",
+      "gt-react": "shims/gt-react.mjs",
+      "~/lib/utils": "shims/cn.mjs"
+    },
+    "checkout_files": [
+      {
+        "path": "apps/web/src/env.ts",
+        "blob": "be2a563d736bd66ee515922b2b5dbbe3cc3abad9",
+        "sha256": "273fc7be51a9fbc67e4b156e490c4051ab16cc2eb09e5938ccf2c9378875614b"
+      },
+      {
+        "path": "apps/web/src/components/ui/button.tsx",
+        "blob": "d3b0c79bab55edb9bac59bb324683fd2d541f0d2",
+        "sha256": "e93077d1f1a5e99e0721f196adb3f10f46ed4df1c5fc1a1b917e55186bc3f159"
+      },
+      {
+        "path": "apps/web/src/components/chat/DiffStatLabel.tsx",
+        "blob": "acb2063a77708f90211952a1843101f3a68e27d2",
+        "sha256": "042c1aa1a7dfdfcec06f5f33f67c409a9fb7d07a174dda415b6dfc8add6299dd"
+      }
+    ],
+    "tailwind_sources": [
+      "apps/web/src/components/ui/button.tsx",
+      "apps/web/src/components/ui/skeleton.tsx",
+      "apps/web/src/components/chat/DiffStatLabel.tsx"
+    ],
+    "composition": {
+      "path": "scripts/e2e/upstream-reference/compositions/c04-review-shell.jsx",
+      "sha256": "0d142a8c008dbd8e280ee9fb7afa4519bf3e61e051bde72365e301f6bce0f734"
+    },
+    "dependencies": {
+      "react": "19.3.0",
+      "react-dom": "19.3.0",
+      "tailwindcss": "4.3.3",
+      "@tailwindcss/vite": "4.3.3",
+      "tailwind-merge": "3.6.0",
+      "class-variance-authority": "0.7.1",
+      "lucide-react": "0.564.0",
+      "@base-ui/react": "1.9.0",
+      "vite": "8.3.5",
+      "@vitejs/plugin-react": "6.2.1"
+    },
+    "install": "bun install --ignore-scripts",
+    "sheet": "src/stories/reference-sheet.tsx",
+    "notes": "Dependency versions are the upstream lockfile's at the pin (pnpm-lock.yaml: react, react-dom, tailwindcss, @tailwindcss/vite, tailwind-merge, class-variance-authority, lucide-react 0.564.0, @base-ui/react 1.9.0); vite and @vitejs/plugin-react only build the harness. ~/env and the composition's ~upstream/ui/button and ~upstream/chat/DiffStatLabel resolve to the checkout's own files (blob and sha256 recorded); DiffPanelShell.tsx's relative ./ui/skeleton resolves inside the checkout; ~/lib/utils and gt-react are the committed shims. sources: the checkout files whose classes Tailwind must see besides the source. strictMode: upstream mounts its app in React.StrictMode (apps/web/src/main.tsx), as our story page does. The composition (see its header) re-states one file header from DiffPanel.tsx. interactions: the compared file's toggle clicked, clicked again, then Enter with the focus the click left; both pages hold the fold as internal state. toggleOffsetPx: upstream nudges the toggle 2px left (-ms-0.5) of the row's 8px padding; the toggle's left offset may differ by that. inkInsetPx: the chevron's ink is read 4px inside the 20px toggle, past upstream's focus ring (1px transparent border, ring-2 inset with ring-offset-1), which the step's focus check compares instead; both chevrons' strokes lie inside it. inkRadius: upstream's chevron is 16px (size-4), ours 14px (size-3.5), 1px each side, plus 1px of anti-aliasing. inkBudgetPixels: fewer than one chevron stroke end."
+  },
+  "container": {
+    "browser": "chromium",
+    "version": "156.0.8078.4",
+    "playwright_core": "1.64.1",
+    "viewport": {
+      "width": 1280,
+      "height": 248
+    },
+    "clip": {
+      "x": 0,
+      "y": 0,
+      "width": 592,
+      "height": 248
+    },
+    "deviceScaleFactor": 1,
+    "colorScheme": "dark",
+    "reducedMotion": "reduce",
+    "platform": "darwin 27.0.0"
+  },
+  "structure_kind": "review-shell",
+  "face_tracks": 0,
+  "ink_radius": 2,
+  "ink_budget_pixels": 8,
+  "structure": {
+    "sheet": {
+      "x": 0,
+      "y": 0,
+      "width": 592,
+      "height": 248
+    },
+    "cases": [
+      {
+        "name": "two-files",
+        "cell": {
+          "x": 16,
+          "y": 16,
+          "width": 560,
+          "height": 216
+        },
+        "compare": "src/components/review/summary-line.tsx",
+        "root": {
+          "display": "flex",
+          "flex_direction": "column",
+          "box": {
+            "x": 0,
+            "y": 0,
+            "width": 560,
+            "height": 216
+          },
+          "first_child": {
+            "tag": "div",
+            "box": {
+              "x": 0,
+              "y": 0,
+              "width": 560,
+              "height": 40
+            },
+            "border_bottom_width": 1,
+            "contains_compared_row": false
+          }
+        },
+        "row": {
+          "box": {
+            "x": 0,
+            "y": 40,
+            "width": 560,
+            "height": 32
+          },
+          "display": "flex",
+          "align_items": "center",
+          "padding_left": 8,
+          "padding_right": 12,
+          "column_gap": 8,
+          "border_bottom_width": 0,
+          "position": "static",
+          "controls": [
+            "Collapse src/components/review/summary-line.tsx"
+          ],
+          "controls_after_stat": 0
+        },
+        "toggle": {
+          "tag": "button",
+          "type": "button",
+          "index_in_row": 0,
+          "box": {
+            "x": 6,
+            "y": 6,
+            "width": 20,
+            "height": 20
+          },
+          "abs": {
+            "x": 22,
+            "y": 62,
+            "width": 20,
+            "height": 20
+          },
+          "aria_expanded": "true",
+          "aria_label": "Collapse src/components/review/summary-line.tsx",
+          "focused": false,
+          "focus_visible": false,
+          "focus_indicator": {
+            "outline": "none 3px offset -2px",
+            "box_shadow": "none",
+            "shown": false
+          }
+        },
+        "chevron": {
+          "direction": "down",
+          "box": {
+            "x": 2,
+            "y": 2,
+            "width": 16,
+            "height": 16
+          },
+          "contrast": 5.38
+        },
+        "path": {
+          "text": "src/components/review/summary-line.tsx",
+          "box": {
+            "x": 34,
+            "y": 8,
+            "width": 274.55,
+            "height": 16
+          },
+          "monospace": true,
+          "font_size": 12,
+          "contrast": 19.26
+        },
+        "stat": {
+          "label": "1 additions, 1 deletions",
+          "display": "grid",
+          "box": {
+            "x": 469.47,
+            "y": 5.5,
+            "width": 78.53,
+            "height": 21
+          }
+        },
+        "body": {
+          "present": true,
+          "box": {
+            "x": 0,
+            "y": 32,
+            "width": 560,
+            "height": 60
+          }
+        }
+      }
+    ]
+  },
+  "interactions": [
+    {
+      "name": "collapsed",
+      "action": "click",
+      "selector": "button[aria-expanded][aria-label$=\" src/components/review/summary-line.tsx\"]",
+      "structure": {
+        "sheet": {
+          "x": 0,
+          "y": 0,
+          "width": 592,
+          "height": 248
+        },
+        "cases": [
+          {
+            "name": "two-files",
+            "cell": {
+              "x": 16,
+              "y": 16,
+              "width": 560,
+              "height": 216
+            },
+            "compare": "src/components/review/summary-line.tsx",
+            "root": {
+              "display": "flex",
+              "flex_direction": "column",
+              "box": {
+                "x": 0,
+                "y": 0,
+                "width": 560,
+                "height": 216
+              },
+              "first_child": {
+                "tag": "div",
+                "box": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 560,
+                  "height": 40
+                },
+                "border_bottom_width": 1,
+                "contains_compared_row": false
+              }
+            },
+            "row": {
+              "box": {
+                "x": 0,
+                "y": 40,
+                "width": 560,
+                "height": 32
+              },
+              "display": "flex",
+              "align_items": "center",
+              "padding_left": 8,
+              "padding_right": 12,
+              "column_gap": 8,
+              "border_bottom_width": 0,
+              "position": "static",
+              "controls": [
+                "Expand src/components/review/summary-line.tsx"
+              ],
+              "controls_after_stat": 0
+            },
+            "toggle": {
+              "tag": "button",
+              "type": "button",
+              "index_in_row": 0,
+              "box": {
+                "x": 6,
+                "y": 6,
+                "width": 20,
+                "height": 20
+              },
+              "abs": {
+                "x": 22,
+                "y": 62,
+                "width": 20,
+                "height": 20
+              },
+              "aria_expanded": "false",
+              "aria_label": "Expand src/components/review/summary-line.tsx",
+              "focused": true,
+              "focus_visible": false,
+              "focus_indicator": {
+                "outline": "none 3px offset -2px",
+                "box_shadow": "none",
+                "shown": false
+              }
+            },
+            "chevron": {
+              "direction": "right",
+              "box": {
+                "x": 2,
+                "y": 2,
+                "width": 16,
+                "height": 16
+              },
+              "contrast": 5.38
+            },
+            "path": {
+              "text": "src/components/review/summary-line.tsx",
+              "box": {
+                "x": 34,
+                "y": 8,
+                "width": 274.55,
+                "height": 16
+              },
+              "monospace": true,
+              "font_size": 12,
+              "contrast": 19.26
+            },
+            "stat": {
+              "label": "1 additions, 1 deletions",
+              "display": "grid",
+              "box": {
+                "x": 469.47,
+                "y": 5.5,
+                "width": 78.53,
+                "height": 21
+              }
+            },
+            "body": {
+              "present": false,
+              "box": null
+            }
+          }
+        ]
+      },
+      "png": "docs/plans/evidence/code-review-shell/interaction/reference-collapsed.png",
+      "png_sha256": "dd2c48b09ae324779e065da4b7c8b5d74af9a6cdc13024ce8cfef38860cff375"
+    },
+    {
+      "name": "expanded-again",
+      "action": "click",
+      "selector": "button[aria-expanded][aria-label$=\" src/components/review/summary-line.tsx\"]",
+      "structure": {
+        "sheet": {
+          "x": 0,
+          "y": 0,
+          "width": 592,
+          "height": 248
+        },
+        "cases": [
+          {
+            "name": "two-files",
+            "cell": {
+              "x": 16,
+              "y": 16,
+              "width": 560,
+              "height": 216
+            },
+            "compare": "src/components/review/summary-line.tsx",
+            "root": {
+              "display": "flex",
+              "flex_direction": "column",
+              "box": {
+                "x": 0,
+                "y": 0,
+                "width": 560,
+                "height": 216
+              },
+              "first_child": {
+                "tag": "div",
+                "box": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 560,
+                  "height": 40
+                },
+                "border_bottom_width": 1,
+                "contains_compared_row": false
+              }
+            },
+            "row": {
+              "box": {
+                "x": 0,
+                "y": 40,
+                "width": 560,
+                "height": 32
+              },
+              "display": "flex",
+              "align_items": "center",
+              "padding_left": 8,
+              "padding_right": 12,
+              "column_gap": 8,
+              "border_bottom_width": 0,
+              "position": "static",
+              "controls": [
+                "Collapse src/components/review/summary-line.tsx"
+              ],
+              "controls_after_stat": 0
+            },
+            "toggle": {
+              "tag": "button",
+              "type": "button",
+              "index_in_row": 0,
+              "box": {
+                "x": 6,
+                "y": 6,
+                "width": 20,
+                "height": 20
+              },
+              "abs": {
+                "x": 22,
+                "y": 62,
+                "width": 20,
+                "height": 20
+              },
+              "aria_expanded": "true",
+              "aria_label": "Collapse src/components/review/summary-line.tsx",
+              "focused": true,
+              "focus_visible": false,
+              "focus_indicator": {
+                "outline": "none 3px offset -2px",
+                "box_shadow": "none",
+                "shown": false
+              }
+            },
+            "chevron": {
+              "direction": "down",
+              "box": {
+                "x": 2,
+                "y": 2,
+                "width": 16,
+                "height": 16
+              },
+              "contrast": 5.38
+            },
+            "path": {
+              "text": "src/components/review/summary-line.tsx",
+              "box": {
+                "x": 34,
+                "y": 8,
+                "width": 274.55,
+                "height": 16
+              },
+              "monospace": true,
+              "font_size": 12,
+              "contrast": 19.26
+            },
+            "stat": {
+              "label": "1 additions, 1 deletions",
+              "display": "grid",
+              "box": {
+                "x": 469.47,
+                "y": 5.5,
+                "width": 78.53,
+                "height": 21
+              }
+            },
+            "body": {
+              "present": true,
+              "box": {
+                "x": 0,
+                "y": 32,
+                "width": 560,
+                "height": 60
+              }
+            }
+          }
+        ]
+      },
+      "png": "docs/plans/evidence/code-review-shell/interaction/reference-expanded-again.png",
+      "png_sha256": "03566c18369a20256c70d8fe1d0e44480c6a4e3ab23b783fe9dc7e316cba7560"
+    },
+    {
+      "name": "collapsed-by-key",
+      "action": "press",
+      "key": "Enter",
+      "structure": {
+        "sheet": {
+          "x": 0,
+          "y": 0,
+          "width": 592,
+          "height": 248
+        },
+        "cases": [
+          {
+            "name": "two-files",
+            "cell": {
+              "x": 16,
+              "y": 16,
+              "width": 560,
+              "height": 216
+            },
+            "compare": "src/components/review/summary-line.tsx",
+            "root": {
+              "display": "flex",
+              "flex_direction": "column",
+              "box": {
+                "x": 0,
+                "y": 0,
+                "width": 560,
+                "height": 216
+              },
+              "first_child": {
+                "tag": "div",
+                "box": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 560,
+                  "height": 40
+                },
+                "border_bottom_width": 1,
+                "contains_compared_row": false
+              }
+            },
+            "row": {
+              "box": {
+                "x": 0,
+                "y": 40,
+                "width": 560,
+                "height": 32
+              },
+              "display": "flex",
+              "align_items": "center",
+              "padding_left": 8,
+              "padding_right": 12,
+              "column_gap": 8,
+              "border_bottom_width": 0,
+              "position": "static",
+              "controls": [
+                "Expand src/components/review/summary-line.tsx"
+              ],
+              "controls_after_stat": 0
+            },
+            "toggle": {
+              "tag": "button",
+              "type": "button",
+              "index_in_row": 0,
+              "box": {
+                "x": 6,
+                "y": 6,
+                "width": 20,
+                "height": 20
+              },
+              "abs": {
+                "x": 22,
+                "y": 62,
+                "width": 20,
+                "height": 20
+              },
+              "aria_expanded": "false",
+              "aria_label": "Expand src/components/review/summary-line.tsx",
+              "focused": true,
+              "focus_visible": true,
+              "focus_indicator": {
+                "outline": "none 1px offset -2px",
+                "box_shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgb(0, 0, 0) 0px 0px 0px 1px inset, oklch(0.571 0.21 264) 0px 0px 0px 3px inset, rgba(0, 0, 0, 0) 0px 0px 0px 0px",
+                "shown": true
+              }
+            },
+            "chevron": {
+              "direction": "right",
+              "box": {
+                "x": 2,
+                "y": 2,
+                "width": 16,
+                "height": 16
+              },
+              "contrast": 5.38
+            },
+            "path": {
+              "text": "src/components/review/summary-line.tsx",
+              "box": {
+                "x": 34,
+                "y": 8,
+                "width": 274.55,
+                "height": 16
+              },
+              "monospace": true,
+              "font_size": 12,
+              "contrast": 19.26
+            },
+            "stat": {
+              "label": "1 additions, 1 deletions",
+              "display": "grid",
+              "box": {
+                "x": 469.47,
+                "y": 5.5,
+                "width": 78.53,
+                "height": 21
+              }
+            },
+            "body": {
+              "present": false,
+              "box": null
+            }
+          }
+        ]
+      },
+      "png": "docs/plans/evidence/code-review-shell/interaction/reference-collapsed-by-key.png",
+      "png_sha256": "ca072ea5c5111b3731d0c13338eea2ce9744b89bf5b8786d29faa92e35f19453"
+    }
+  ],
+  "oracle_options": {
+    "toggleOffsetPx": 2,
+    "inkInsetPx": 4
+  },
+  "command": "PLAYWRIGHT_BROWSERS_PATH=<dir> STORY_ORIGIN=<origin> node scripts/e2e/upstream-reference/capture.mjs scripts/e2e/upstream-reference/rows/c04-review-shell.json --checkout <checkout at faa1e257>"
+}

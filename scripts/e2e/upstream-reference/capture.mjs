@@ -19,8 +19,11 @@
 // upstream exports into what upstream draws when the attributed file does not export it whole; `structureKind`,
 // the page reader (`sheet` for structure.mjs, `voice-pill` for voice-pill.mjs); `strictMode`, to mount as the
 // upstream app's own entry does; `motion`, to probe animations live (no preference and reduced motion) and the
-// settled readback, recorded in the sidecar for the story's motion claims; and `checkout:` aliases, resolved to
-// the checkout's own file at the pin (its blob and sha256 recorded).
+// settled readback, recorded in the sidecar for the story's motion claims; `checkout:` aliases, resolved to
+// the checkout's own file at the pin (its blob and sha256 recorded); `sources`, checkout files (besides the
+// source) whose classes Tailwind must see; `interactions`, steps (a click on a selector, or a key) run in order
+// on the captured page, each followed by the reader and a shot, recorded for the story's interaction oracle;
+// and `oracleOptions`, passed through the sidecar to the story's scenario (its declared tolerances).
 //
 //   PLAYWRIGHT_BROWSERS_PATH=<dir> STORY_ORIGIN=http://localhost:3171 \
 //   node scripts/e2e/upstream-reference/capture.mjs scripts/e2e/upstream-reference/rows/<row>.json \
@@ -46,14 +49,19 @@ import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
 import { PNG } from 'pngjs'
 import { readSheetInPage } from './structure.mjs'
+import { readReviewShellInPage, runReviewShellStep } from './review-shell.mjs'
 import {
   motionRecord,
   probeMotion,
   readVoiceSheetInPage,
 } from './voice-pill.mjs'
 
-/** The page reader each row's `structureKind` names: the diff stat label's sheet, or the voice pill's. */
-const READERS = { sheet: readSheetInPage, 'voice-pill': readVoiceSheetInPage }
+/** The page reader each row's `structureKind` names: the diff stat label's sheet, the voice pill's, or the review shell's. */
+const READERS = {
+  sheet: readSheetInPage,
+  'voice-pill': readVoiceSheetInPage,
+  'review-shell': readReviewShellInPage,
+}
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = resolve(HERE, '../../..')
@@ -174,7 +182,7 @@ const stylesheetBytes = readFileSync(join(checkout, row.stylesheet))
 copyFileSync(join(checkout, row.stylesheet), join(work, 'upstream.css'))
 writeFileSync(
   join(work, 'harness.css'),
-  `@import "./upstream.css";\n@source ${JSON.stringify(join(checkout, row.source))};\n${composition ? `@source ${JSON.stringify(composition)};\n` : ''}`,
+  `@import "./upstream.css";\n@source ${JSON.stringify(join(checkout, row.source))};\n${composition ? `@source ${JSON.stringify(composition)};\n` : ''}${(row.sources ?? []).map((p) => `@source ${JSON.stringify(join(checkout, p))};\n`).join('')}`,
 )
 const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 // An alias is a committed shim (a path under this folder) or, with `checkout:`, the checkout's own file at the
@@ -347,6 +355,30 @@ try {
   const refPng = join(EVIDENCE, 'refs', expectedName)
   mkdirSync(dirname(refPng), { recursive: true })
   await page.screenshot({ path: refPng, clip: container.clip })
+
+  // Interactions, when the row names them: the same step runner our scenario uses, each step's readback and
+  // shot recorded (shots beside the story's collage).
+  const interactions = []
+  for (const step of row.interactions ?? []) {
+    await runReviewShellStep(page, step)
+    if (errors.length)
+      throw new Error(`page errors in step ${step.name}:\n${errors.join('\n')}`)
+    const after = await page.evaluate(read)
+    const shot = join(
+      EVIDENCE,
+      story.evidenceDir ?? story.id,
+      'interaction',
+      `reference-${step.name}.png`,
+    )
+    mkdirSync(dirname(shot), { recursive: true })
+    await page.screenshot({ path: shot, clip: container.clip })
+    interactions.push({
+      ...step,
+      structure: after,
+      png: relative(ROOT, shot),
+      png_sha256: sha256(readFileSync(shot)),
+    })
+  }
   await context.close()
 
   // 5. Motion, when the row claims it: the same probe our scenario runs (voice-pill.mjs), live at no preference,
@@ -426,6 +458,7 @@ try {
       strict_mode: Boolean(row.strictMode),
       aliases: row.aliases ?? {},
       checkout_files: checkoutFiles,
+      ...(row.sources ? { tailwind_sources: row.sources } : {}),
       composition: row.composition
         ? {
             path: relative(ROOT, composition),
@@ -443,6 +476,8 @@ try {
     ink_radius: row.inkRadius ?? null,
     ink_budget_pixels: row.inkBudgetPixels ?? 0,
     structure,
+    ...(row.interactions ? { interactions } : {}),
+    ...(row.oracleOptions ? { oracle_options: row.oracleOptions } : {}),
     ...(motion ? { motion } : {}),
     command: `PLAYWRIGHT_BROWSERS_PATH=<dir> STORY_ORIGIN=<origin> node ${relative(ROOT, fileURLToPath(import.meta.url))} ${relative(ROOT, rowPath)} --checkout <checkout at ${row.pin.slice(0, 8)}>`,
   }

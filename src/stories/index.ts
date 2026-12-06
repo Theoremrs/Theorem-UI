@@ -284,6 +284,18 @@ export const STORIES: readonly StoryMeta[] = [
     evidenceDir: 'code-voice-waveform',
   },
   {
+    id: 'code-review-shell',
+    title: 'Theorem Code: the Review panel shell over a two-file working tree diff, the second file header with its collapse toggle, translated from t3code DiffPanelShell',
+    lane: 'translation',
+    reference: `code-review-shell@${T3CODE_PIN}.png`,
+    viewport: { width: 592, height: 248 },
+    tolerance: {
+      threshold: 0.2,
+      note: 'Translation reference (ledger C04): t3code DiffPanelShell (embedded) at the pin in its own stylesheet (dark), with one file header composed from DiffPanel.tsx (collapse toggle on the real ui/button.tsx, real DiffStatLabel), same sheet and fixture. Compared: shell, file header row, toggle, chevron direction, path, stat order, body, and the collapse states by interaction. Differs by design: no separate header row (the source control sits in the first file header), tokens, chevron size, file actions; recorded, not a verdict.',
+    },
+    evidenceDir: 'code-review-shell',
+  },
+  {
     id: 'workbench-theo-blocks',
     title: 'Workbench: the Theo transcript as blocks (thinking, a folded turn, a running command, diffs streaming, a fenced block, the person\'s message) over an invented fixture at the reference size',
     lane: 'translation',

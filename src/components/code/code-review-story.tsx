@@ -24,6 +24,7 @@ import { ReferenceSheet } from '@/stories/reference-sheet'
 import { useLevelFeed } from '@/stories/level-feed'
 import { ComposerVoicePill } from '@/components/assistant-ui/elements/composer-voice'
 import VOICE_FIXTURE from './voice-waveform-fixture.json'
+import REVIEW_SHELL_FIXTURE from './review-shell-fixture.json'
 import type { ReferenceSheetFixture } from '@/stories/reference-sheet'
 
 const SAMPLE_FILES: Record<string, string> = {
@@ -119,7 +120,7 @@ index 4b29f11..e71a904 100644
 `
 
 /** The Review panel's owners over the committed sample files: Scm, Delegations and Documents in memory. */
-export function createStoryFixture() {
+export function createStoryFixture(workingDiff: string = WORKING_DIFF) {
   const answers = { workspaceId: 'story-ws', requestId: 'story-req' }
   const files = new Map<string, string>(Object.entries(SAMPLE_FILES))
   const staged = new Set<string>(['src/components/ide/follow.ts'])
@@ -158,7 +159,7 @@ export function createStoryFixture() {
     status: async () => accepted(answers, statusValue()),
     diff: async (req) =>
       accepted(answers, {
-        text: req.staged ? STAGED_DIFF : WORKING_DIFF,
+        text: req.staged ? STAGED_DIFF : workingDiff,
         hunks: [],
         staged: Boolean(req.staged),
         patchSha256: 'story-patch-sha256-digest',
@@ -458,6 +459,69 @@ export function CodeDiffStatLabelStory() {
     <ReferenceSheet
       fixture={DIFF_STAT_FIXTURE as ReferenceSheetFixture<Parameters<typeof DiffStatLabel>[0]>}
       component={DiffStatLabel}
+    />
+  )
+}
+
+/** One fixture case of the review shell: the files the working tree diff holds, and the one whose header is compared. */
+type ReviewShellCaseProps = {
+  compare: string
+  files: readonly { path: string; lines: readonly string[] }[]
+}
+
+/** A unified diff (one hunk per file) over the fixture's prefixed lines, for the panel's own parser. */
+function unifiedDiffOf(files: ReviewShellCaseProps['files']) {
+  return files
+    .map(({ path, lines }) => {
+      const before = lines.filter((l) => !l.startsWith('+')).length
+      const after = lines.filter((l) => !l.startsWith('-')).length
+      return [
+        `diff --git a/${path} b/${path}`,
+        'index 1111111..2222222 100644',
+        `--- a/${path}`,
+        `+++ b/${path}`,
+        `@@ -1,${before} +1,${after} @@`,
+        ...lines,
+      ].join('\n')
+    })
+    .join('\n')
+    .concat('\n')
+}
+
+function ReviewShellCase({ compare, files }: ReviewShellCaseProps) {
+  const fixture = useMemo(
+    () => createStoryFixture(unifiedDiffOf(files)),
+    [files],
+  )
+  return (
+    <div
+      data-review-shell-case=""
+      data-compare={compare}
+      className="h-full w-full"
+    >
+      <CodeReviewPanel
+        workspaceId="story-ws"
+        draftKey="story:review-shell"
+        scm={fixture.scm}
+        delegations={fixture.delegations}
+        onEditFile={() => {}}
+        onAttachToDraft={() => {}}
+      />
+    </div>
+  )
+}
+
+/**
+ * Ledger row C04: the real Review panel over a two-file working tree diff (the collapse toggle shows only when
+ * there is more than one file), on the shared reference sheet the upstream DiffPanelShell reference at the pin
+ * was captured on (scripts/e2e/upstream-reference/). The second file's header is the one compared; its collapsed
+ * state is reached by clicking its toggle, on both pages, by the interaction oracle.
+ */
+export function CodeReviewShellStory() {
+  return (
+    <ReferenceSheet
+      fixture={REVIEW_SHELL_FIXTURE}
+      component={ReviewShellCase}
     />
   )
 }

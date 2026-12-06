@@ -1,0 +1,65 @@
+{
+  "row": "C04",
+  "story": "code-review-shell",
+  "repo": "https://github.com/pingdotgg/t3code",
+  "pin": "faa1e25734893046e25bd2838e74dbc9857e4075",
+  "license": "MIT, Copyright (c) 2026 T3 Tools Inc. (docs/plans/theorem-code-1.0/LICENSE-T3CODE)",
+  "source": "apps/web/src/components/DiffPanelShell.tsx",
+  "blob": "effdb04b9f06ad1dc1b42af45becab025b4ace72",
+  "sha256": "022782f6f39ce53e21949cef4d0d06e2563c9cc09e3c64734000c315489584f6",
+  "export": "DiffPanelShell",
+  "composition": "compositions/c04-review-shell.jsx",
+  "structureKind": "review-shell",
+  "fixture": "src/components/code/review-shell-fixture.json",
+  "stylesheet": "apps/web/src/index.css",
+  "rootClass": "dark",
+  "strictMode": true,
+  "aliases": {
+    "~/env": "checkout:apps/web/src/env.ts",
+    "~upstream/ui/button": "checkout:apps/web/src/components/ui/button.tsx",
+    "~upstream/chat/DiffStatLabel": "checkout:apps/web/src/components/chat/DiffStatLabel.tsx",
+    "gt-react": "shims/gt-react.mjs",
+    "~/lib/utils": "shims/cn.mjs"
+  },
+  "sources": [
+    "apps/web/src/components/ui/button.tsx",
+    "apps/web/src/components/ui/skeleton.tsx",
+    "apps/web/src/components/chat/DiffStatLabel.tsx"
+  ],
+  "dependencies": {
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "tailwindcss": "4.3.3",
+    "@tailwindcss/vite": "4.3.3",
+    "tailwind-merge": "3.6.0",
+    "class-variance-authority": "0.7.1",
+    "lucide-react": "0.564.0",
+    "@base-ui/react": "1.9.0",
+    "vite": "8.3.5",
+    "@vitejs/plugin-react": "6.2.1"
+  },
+  "interactions": [
+    {
+      "name": "collapsed",
+      "action": "click",
+      "selector": "button[aria-expanded][aria-label$=\" src/components/review/summary-line.tsx\"]"
+    },
+    {
+      "name": "expanded-again",
+      "action": "click",
+      "selector": "button[aria-expanded][aria-label$=\" src/components/review/summary-line.tsx\"]"
+    },
+    {
+      "name": "collapsed-by-key",
+      "action": "press",
+      "key": "Enter"
+    }
+  ],
+  "oracleOptions": {
+    "toggleOffsetPx": 2,
+    "inkInsetPx": 4
+  },
+  "inkRadius": 2,
+  "inkBudgetPixels": 8,
+  "notes": "Dependency versions are the upstream lockfile's at the pin (pnpm-lock.yaml: react, react-dom, tailwindcss, @tailwindcss/vite, tailwind-merge, class-variance-authority, lucide-react 0.564.0, @base-ui/react 1.9.0); vite and @vitejs/plugin-react only build the harness. ~/env and the composition's ~upstream/ui/button and ~upstream/chat/DiffStatLabel resolve to the checkout's own files (blob and sha256 recorded); DiffPanelShell.tsx's relative ./ui/skeleton resolves inside the checkout; ~/lib/utils and gt-react are the committed shims. sources: the checkout files whose classes Tailwind must see besides the source. strictMode: upstream mounts its app in React.StrictMode (apps/web/src/main.tsx), as our story page does. The composition (see its header) re-states one file header from DiffPanel.tsx. interactions: the compared file's toggle clicked, clicked again, then Enter with the focus the click left; both pages hold the fold as internal state. toggleOffsetPx: upstream nudges the toggle 2px left (-ms-0.5) of the row's 8px padding; the toggle's left offset may differ by that. inkInsetPx: the chevron's ink is read 4px inside the 20px toggle, past upstream's focus ring (1px transparent border, ring-2 inset with ring-offset-1), which the step's focus check compares instead; both chevrons' strokes lie inside it. inkRadius: upstream's chevron is 16px (size-4), ours 14px (size-3.5), 1px each side, plus 1px of anti-aliasing. inkBudgetPixels: fewer than one chevron stroke end."
+}

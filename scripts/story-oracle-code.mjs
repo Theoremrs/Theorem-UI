@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { focusedAccessible, readLayoutInPage, readMountsInPage } from './e2e/terminal-ide-adapter/mounted.mjs'
 import { upstreamReferenceScenario } from './e2e/upstream-reference/structure.mjs'
+import { reviewShellScenario } from './e2e/upstream-reference/review-shell.mjs'
 import { voicePillScenario } from './e2e/upstream-reference/voice-pill.mjs'
 
 /**
@@ -149,6 +150,7 @@ export function scenarios(h) {
   return {
     'code-diff-stat-label': [upstream],
     'code-voice-waveform': [voicePillScenario(h)],
+    'code-review-shell': [reviewShellScenario(h)],
     'code-composition-split': [
       async (page) => {
         const checks = {}

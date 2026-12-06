@@ -1,0 +1,780 @@
+{
+  "story": "code-review-shell",
+  "reference": "docs/plans/evidence/refs/code-review-shell@faa1e257.png",
+  "reference_sha256": "03566c18369a20256c70d8fe1d0e44480c6a4e3ab23b783fe9dc7e316cba7560",
+  "source_url": "https://github.com/pingdotgg/t3code/blob/faa1e25734893046e25bd2838e74dbc9857e4075/apps/web/src/components/DiffPanelShell.tsx",
+  "tolerance": {
+    "threshold": 0.2,
+    "note": "Translation reference (ledger C04): t3code DiffPanelShell (embedded) at the pin in its own stylesheet (dark), with one file header composed from DiffPanel.tsx (collapse toggle on the real ui/button.tsx, real DiffStatLabel), same sheet and fixture. Compared: shell, file header row, toggle, chevron direction, path, stat order, body, and the collapse states by interaction. Differs by design: no separate header row (the source control sits in the first file header), tokens, chevron size, file actions; recorded, not a verdict."
+  },
+  "oracle_options": {
+    "toggleOffsetPx": 2,
+    "inkInsetPx": 4
+  },
+  "checks": {
+    "cells: the same cases at the same origins": true,
+    "shell: a flex column filling its cell": true,
+    "file header: a 32px flex row, items centred, the reference's left padding": true,
+    "collapse toggle: a native button of 20x20 px, first in the row, its left offset within 2 px of the reference's": true,
+    "collapse toggle: aria-expanded true and labelled \"Collapse <path>\" while expanded": true,
+    "chevron: points down while expanded, in muted ink (less contrast than the path)": true,
+    "path: the file path in a monospace face, after the toggle": true,
+    "stat: DiffStatLabel (a group named by its counts) after the path, centred on the row": true,
+    "body: drawn below the header while expanded": true,
+    "interaction: the reference recorded 3 steps and ours ran them all": true,
+    "collapsed: the fold changed on both pages": true,
+    "collapsed: aria-expanded false and labelled \"Expand <path>\", as the reference": true,
+    "collapsed: the chevron points right, as the reference's": true,
+    "collapsed: the body hidden, as the reference's": true,
+    "collapsed: the header row keeps its place and height, as the reference's": true,
+    "collapsed: the toggle keeps focus, as the reference's": true,
+    "collapsed: no focus indicator drawn (:focus-visible false), as the reference's": true,
+    "expanded-again: the fold changed on both pages": true,
+    "expanded-again: aria-expanded true and labelled \"Collapse <path>\", as the reference": true,
+    "expanded-again: the chevron points down, as the reference's": true,
+    "expanded-again: the body drawn, as the reference's": true,
+    "expanded-again: the header row keeps its place and height, as the reference's": true,
+    "expanded-again: the toggle keeps focus, as the reference's": true,
+    "expanded-again: no focus indicator drawn (:focus-visible false), as the reference's": true,
+    "collapsed-by-key: the fold changed on both pages": true,
+    "collapsed-by-key: aria-expanded false and labelled \"Expand <path>\", as the reference": true,
+    "collapsed-by-key: the chevron points right, as the reference's": true,
+    "collapsed-by-key: the body hidden, as the reference's": true,
+    "collapsed-by-key: the header row keeps its place and height, as the reference's": true,
+    "collapsed-by-key: the toggle keeps focus, as the reference's": true,
+    "collapsed-by-key: a focus indicator drawn (:focus-visible true), as the reference's": true,
+    "ink placement of the chevron (the toggle 4 px in from each side), expanded and after each collapse: at most 8 px fall where the other image has no ink within 2 px": true
+  },
+  "failures": {},
+  "recorded": [
+    {
+      "case": "two-files",
+      "shell_first_child": {
+        "reference": {
+          "tag": "div",
+          "box": {
+            "x": 0,
+            "y": 0,
+            "width": 560,
+            "height": 40
+          },
+          "border_bottom_width": 1,
+          "contains_compared_row": false
+        },
+        "ours": {
+          "tag": "div",
+          "box": {
+            "x": 0,
+            "y": 0,
+            "width": 560,
+            "height": 216
+          },
+          "border_bottom_width": 0,
+          "contains_compared_row": true
+        }
+      },
+      "row": {
+        "y_in_cell": {
+          "reference": 40,
+          "ours": 99
+        },
+        "column_gap": {
+          "reference": 8,
+          "ours": 4
+        },
+        "padding_right": {
+          "reference": 12,
+          "ours": 8
+        },
+        "border_bottom_width": {
+          "reference": 0,
+          "ours": 1
+        },
+        "position": {
+          "reference": "static",
+          "ours": "sticky"
+        },
+        "controls": {
+          "reference": [
+            "Collapse src/components/review/summary-line.tsx"
+          ],
+          "ours": [
+            "Collapse src/components/review/summary-line.tsx",
+            "Copy path src/components/review/summary-line.tsx",
+            "Edit src/components/review/summary-line.tsx",
+            "Stage src/components/review/summary-line.tsx",
+            "Discard changes in src/components/review/summary-line.tsx"
+          ]
+        },
+        "controls_after_stat": {
+          "reference": 0,
+          "ours": 4
+        }
+      },
+      "toggle_dx": 2,
+      "chevron": {
+        "reference": {
+          "direction": "down",
+          "box": {
+            "x": 2,
+            "y": 2,
+            "width": 16,
+            "height": 16
+          },
+          "contrast": 5.38
+        },
+        "ours": {
+          "direction": "down",
+          "box": {
+            "x": 3,
+            "y": 3,
+            "width": 14,
+            "height": 14
+          },
+          "contrast": 6.82
+        }
+      },
+      "path": {
+        "font_size": {
+          "reference": 12,
+          "ours": 12
+        },
+        "contrast": {
+          "reference": 19.26,
+          "ours": 9.83
+        }
+      },
+      "stat": {
+        "reference": {
+          "label": "1 additions, 1 deletions",
+          "display": "grid",
+          "box": {
+            "x": 469.47,
+            "y": 5.5,
+            "width": 78.53,
+            "height": 21
+          }
+        },
+        "ours": {
+          "label": "1 addition, 1 deletion",
+          "display": "flex",
+          "box": {
+            "x": 364.77,
+            "y": 8.17,
+            "width": 30.69,
+            "height": 14.66
+          }
+        }
+      }
+    }
+  ],
+  "readback": {
+    "sheet": {
+      "x": 0,
+      "y": 0,
+      "width": 592,
+      "height": 248
+    },
+    "cases": [
+      {
+        "name": "two-files",
+        "cell": {
+          "x": 16,
+          "y": 16,
+          "width": 560,
+          "height": 216
+        },
+        "compare": "src/components/review/summary-line.tsx",
+        "root": {
+          "display": "flex",
+          "flex_direction": "column",
+          "box": {
+            "x": 0,
+            "y": 0,
+            "width": 560,
+            "height": 216
+          },
+          "first_child": {
+            "tag": "div",
+            "box": {
+              "x": 0,
+              "y": 0,
+              "width": 560,
+              "height": 216
+            },
+            "border_bottom_width": 0,
+            "contains_compared_row": true
+          }
+        },
+        "row": {
+          "box": {
+            "x": 0,
+            "y": 99,
+            "width": 560,
+            "height": 32
+          },
+          "display": "flex",
+          "align_items": "center",
+          "padding_left": 8,
+          "padding_right": 8,
+          "column_gap": 4,
+          "border_bottom_width": 1,
+          "position": "sticky",
+          "controls": [
+            "Collapse src/components/review/summary-line.tsx",
+            "Copy path src/components/review/summary-line.tsx",
+            "Edit src/components/review/summary-line.tsx",
+            "Stage src/components/review/summary-line.tsx",
+            "Discard changes in src/components/review/summary-line.tsx"
+          ],
+          "controls_after_stat": 4
+        },
+        "toggle": {
+          "tag": "button",
+          "type": "button",
+          "index_in_row": 0,
+          "box": {
+            "x": 8,
+            "y": 5.5,
+            "width": 20,
+            "height": 20
+          },
+          "abs": {
+            "x": 24,
+            "y": 120.5,
+            "width": 20,
+            "height": 20
+          },
+          "aria_expanded": "true",
+          "aria_label": "Collapse src/components/review/summary-line.tsx",
+          "focused": false,
+          "focus_visible": false,
+          "focus_indicator": {
+            "outline": "none 3px offset 0px",
+            "box_shadow": "none",
+            "shown": false
+          }
+        },
+        "chevron": {
+          "direction": "down",
+          "box": {
+            "x": 3,
+            "y": 3,
+            "width": 14,
+            "height": 14
+          },
+          "contrast": 6.82
+        },
+        "path": {
+          "text": "src/components/review/summary-line.tsx",
+          "box": {
+            "x": 32,
+            "y": 7.5,
+            "width": 328.77,
+            "height": 16
+          },
+          "monospace": true,
+          "font_size": 12,
+          "contrast": 9.83
+        },
+        "stat": {
+          "label": "1 addition, 1 deletion",
+          "display": "flex",
+          "box": {
+            "x": 364.77,
+            "y": 8.17,
+            "width": 30.69,
+            "height": 14.66
+          }
+        },
+        "body": {
+          "present": true,
+          "box": {
+            "x": 0,
+            "y": 32,
+            "width": 560,
+            "height": 66
+          }
+        }
+      }
+    ]
+  },
+  "steps": [
+    {
+      "name": "collapsed",
+      "action": "click",
+      "readback": {
+        "sheet": {
+          "x": 0,
+          "y": 0,
+          "width": 592,
+          "height": 248
+        },
+        "cases": [
+          {
+            "name": "two-files",
+            "cell": {
+              "x": 16,
+              "y": 16,
+              "width": 560,
+              "height": 216
+            },
+            "compare": "src/components/review/summary-line.tsx",
+            "root": {
+              "display": "flex",
+              "flex_direction": "column",
+              "box": {
+                "x": 0,
+                "y": 0,
+                "width": 560,
+                "height": 216
+              },
+              "first_child": {
+                "tag": "div",
+                "box": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 560,
+                  "height": 216
+                },
+                "border_bottom_width": 0,
+                "contains_compared_row": true
+              }
+            },
+            "row": {
+              "box": {
+                "x": 0,
+                "y": 99,
+                "width": 560,
+                "height": 32
+              },
+              "display": "flex",
+              "align_items": "center",
+              "padding_left": 8,
+              "padding_right": 8,
+              "column_gap": 4,
+              "border_bottom_width": 1,
+              "position": "sticky",
+              "controls": [
+                "Expand src/components/review/summary-line.tsx",
+                "Copy path src/components/review/summary-line.tsx",
+                "Edit src/components/review/summary-line.tsx",
+                "Stage src/components/review/summary-line.tsx",
+                "Discard changes in src/components/review/summary-line.tsx"
+              ],
+              "controls_after_stat": 4
+            },
+            "toggle": {
+              "tag": "button",
+              "type": "button",
+              "index_in_row": 0,
+              "box": {
+                "x": 8,
+                "y": 5.5,
+                "width": 20,
+                "height": 20
+              },
+              "abs": {
+                "x": 24,
+                "y": 120.5,
+                "width": 20,
+                "height": 20
+              },
+              "aria_expanded": "false",
+              "aria_label": "Expand src/components/review/summary-line.tsx",
+              "focused": true,
+              "focus_visible": false,
+              "focus_indicator": {
+                "outline": "none 3px offset 0px",
+                "box_shadow": "none",
+                "shown": false
+              }
+            },
+            "chevron": {
+              "direction": "right",
+              "box": {
+                "x": 3,
+                "y": 3,
+                "width": 14,
+                "height": 14
+              },
+              "contrast": 6.82
+            },
+            "path": {
+              "text": "src/components/review/summary-line.tsx",
+              "box": {
+                "x": 32,
+                "y": 7.5,
+                "width": 328.77,
+                "height": 16
+              },
+              "monospace": true,
+              "font_size": 12,
+              "contrast": 9.83
+            },
+            "stat": {
+              "label": "1 addition, 1 deletion",
+              "display": "flex",
+              "box": {
+                "x": 364.77,
+                "y": 8.17,
+                "width": 30.69,
+                "height": 14.66
+              }
+            },
+            "body": {
+              "present": false,
+              "box": null
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "expanded-again",
+      "action": "click",
+      "readback": {
+        "sheet": {
+          "x": 0,
+          "y": 0,
+          "width": 592,
+          "height": 248
+        },
+        "cases": [
+          {
+            "name": "two-files",
+            "cell": {
+              "x": 16,
+              "y": 16,
+              "width": 560,
+              "height": 216
+            },
+            "compare": "src/components/review/summary-line.tsx",
+            "root": {
+              "display": "flex",
+              "flex_direction": "column",
+              "box": {
+                "x": 0,
+                "y": 0,
+                "width": 560,
+                "height": 216
+              },
+              "first_child": {
+                "tag": "div",
+                "box": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 560,
+                  "height": 216
+                },
+                "border_bottom_width": 0,
+                "contains_compared_row": true
+              }
+            },
+            "row": {
+              "box": {
+                "x": 0,
+                "y": 99,
+                "width": 560,
+                "height": 32
+              },
+              "display": "flex",
+              "align_items": "center",
+              "padding_left": 8,
+              "padding_right": 8,
+              "column_gap": 4,
+              "border_bottom_width": 1,
+              "position": "sticky",
+              "controls": [
+                "Collapse src/components/review/summary-line.tsx",
+                "Copy path src/components/review/summary-line.tsx",
+                "Edit src/components/review/summary-line.tsx",
+                "Stage src/components/review/summary-line.tsx",
+                "Discard changes in src/components/review/summary-line.tsx"
+              ],
+              "controls_after_stat": 4
+            },
+            "toggle": {
+              "tag": "button",
+              "type": "button",
+              "index_in_row": 0,
+              "box": {
+                "x": 8,
+                "y": 5.5,
+                "width": 20,
+                "height": 20
+              },
+              "abs": {
+                "x": 24,
+                "y": 120.5,
+                "width": 20,
+                "height": 20
+              },
+              "aria_expanded": "true",
+              "aria_label": "Collapse src/components/review/summary-line.tsx",
+              "focused": true,
+              "focus_visible": false,
+              "focus_indicator": {
+                "outline": "none 3px offset 0px",
+                "box_shadow": "none",
+                "shown": false
+              }
+            },
+            "chevron": {
+              "direction": "down",
+              "box": {
+                "x": 3,
+                "y": 3,
+                "width": 14,
+                "height": 14
+              },
+              "contrast": 6.82
+            },
+            "path": {
+              "text": "src/components/review/summary-line.tsx",
+              "box": {
+                "x": 32,
+                "y": 7.5,
+                "width": 328.77,
+                "height": 16
+              },
+              "monospace": true,
+              "font_size": 12,
+              "contrast": 9.83
+            },
+            "stat": {
+              "label": "1 addition, 1 deletion",
+              "display": "flex",
+              "box": {
+                "x": 364.77,
+                "y": 8.17,
+                "width": 30.69,
+                "height": 14.66
+              }
+            },
+            "body": {
+              "present": true,
+              "box": {
+                "x": 0,
+                "y": 32,
+                "width": 560,
+                "height": 66
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "collapsed-by-key",
+      "action": "press",
+      "key": "Enter",
+      "readback": {
+        "sheet": {
+          "x": 0,
+          "y": 0,
+          "width": 592,
+          "height": 248
+        },
+        "cases": [
+          {
+            "name": "two-files",
+            "cell": {
+              "x": 16,
+              "y": 16,
+              "width": 560,
+              "height": 216
+            },
+            "compare": "src/components/review/summary-line.tsx",
+            "root": {
+              "display": "flex",
+              "flex_direction": "column",
+              "box": {
+                "x": 0,
+                "y": 0,
+                "width": 560,
+                "height": 216
+              },
+              "first_child": {
+                "tag": "div",
+                "box": {
+                  "x": 0,
+                  "y": 0,
+                  "width": 560,
+                  "height": 216
+                },
+                "border_bottom_width": 0,
+                "contains_compared_row": true
+              }
+            },
+            "row": {
+              "box": {
+                "x": 0,
+                "y": 99,
+                "width": 560,
+                "height": 32
+              },
+              "display": "flex",
+              "align_items": "center",
+              "padding_left": 8,
+              "padding_right": 8,
+              "column_gap": 4,
+              "border_bottom_width": 1,
+              "position": "sticky",
+              "controls": [
+                "Expand src/components/review/summary-line.tsx",
+                "Copy path src/components/review/summary-line.tsx",
+                "Edit src/components/review/summary-line.tsx",
+                "Stage src/components/review/summary-line.tsx",
+                "Discard changes in src/components/review/summary-line.tsx"
+              ],
+              "controls_after_stat": 4
+            },
+            "toggle": {
+              "tag": "button",
+              "type": "button",
+              "index_in_row": 0,
+              "box": {
+                "x": 8,
+                "y": 5.5,
+                "width": 20,
+                "height": 20
+              },
+              "abs": {
+                "x": 24,
+                "y": 120.5,
+                "width": 20,
+                "height": 20
+              },
+              "aria_expanded": "false",
+              "aria_label": "Expand src/components/review/summary-line.tsx",
+              "focused": true,
+              "focus_visible": true,
+              "focus_indicator": {
+                "outline": "solid 2px offset 2px",
+                "box_shadow": "none",
+                "shown": true
+              }
+            },
+            "chevron": {
+              "direction": "right",
+              "box": {
+                "x": 3,
+                "y": 3,
+                "width": 14,
+                "height": 14
+              },
+              "contrast": 6.82
+            },
+            "path": {
+              "text": "src/components/review/summary-line.tsx",
+              "box": {
+                "x": 32,
+                "y": 7.5,
+                "width": 328.77,
+                "height": 16
+              },
+              "monospace": true,
+              "font_size": 12,
+              "contrast": 9.83
+            },
+            "stat": {
+              "label": "1 addition, 1 deletion",
+              "display": "flex",
+              "box": {
+                "x": 364.77,
+                "y": 8.17,
+                "width": 30.69,
+                "height": 14.66
+              }
+            },
+            "body": {
+              "present": false,
+              "box": null
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "ink": {
+    "expanded": {
+      "radius": 2,
+      "inset": 4,
+      "region": {
+        "reference": {
+          "x": 26,
+          "y": 66,
+          "width": 12,
+          "height": 12
+        },
+        "ours": {
+          "x": 28,
+          "y": 124.5,
+          "width": 12,
+          "height": 12
+        }
+      },
+      "missing": 0,
+      "extra": 0,
+      "ink_pixels": {
+        "reference": 26,
+        "render": 14
+      }
+    },
+    "collapsed": {
+      "radius": 2,
+      "inset": 4,
+      "region": {
+        "reference": {
+          "x": 26,
+          "y": 66,
+          "width": 12,
+          "height": 12
+        },
+        "ours": {
+          "x": 28,
+          "y": 124.5,
+          "width": 12,
+          "height": 12
+        }
+      },
+      "missing": 0,
+      "extra": 0,
+      "ink_pixels": {
+        "reference": 26,
+        "render": 14
+      }
+    },
+    "collapsed-by-key": {
+      "radius": 2,
+      "inset": 4,
+      "region": {
+        "reference": {
+          "x": 26,
+          "y": 66,
+          "width": 12,
+          "height": 12
+        },
+        "ours": {
+          "x": 28,
+          "y": 124.5,
+          "width": 12,
+          "height": 12
+        }
+      },
+      "missing": 0,
+      "extra": 0,
+      "ink_pixels": {
+        "reference": 26,
+        "render": 14
+      }
+    }
+  },
+  "ink_budget_pixels": 8,
+  "perceptual": {
+    "threshold": 0.2,
+    "differing": 5434,
+    "share": 0.037012314734088926
+  }
+}

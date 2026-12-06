@@ -181,6 +181,7 @@ import {
   CodeDiffStatLabelStory,
   CodeReviewStory,
   CodeVoiceWaveformStory,
+  CodeReviewShellStory,
 } from '@/components/code/code-review-story'
 import { WorkbenchTheoBlocksStory } from '@/components/workbench/workbench-theo-blocks-story'
 import { WorkbenchTheoComposerStory } from '@/components/workbench/workbench-theo-composer-story'
@@ -1739,6 +1740,7 @@ export const REGISTRY: Readonly<Record<string, ComponentType>> = {
   ),
   'code-voice-waveform': CodeVoiceWaveformStory,
   'code-diff-stat-label': CodeDiffStatLabelStory,
+  'code-review-shell': CodeReviewShellStory,
   'workbench-theo-blocks': WorkbenchTheoBlocksStory,
   'workbench-terminal-readability': () => (
     <FixtureStory
