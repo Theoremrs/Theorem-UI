@@ -1,0 +1,8 @@
+$ timeout 240 node scripts/story-oracle.mjs interact code-search-everywhere-provider-failed 2>&1 | tail -1 > docs/plans/evidence/search-everywhere/faults/provider-failure-hides-all/oracle.json; cat docs/plans/evidence/search-everywhere/faults/provider-failure-hides-all/oracle.json; cp docs/plans/evidence/search-everywhere/provider-failed/failed/collage.png docs/plans/evidence/search-everywhere/faults/provider-failure-hides-all/failed-collage.png
+{"id":"code-search-everywhere-provider-failed","engine":"chromium","version":"156.0.8078.4","checks":{"failed: the picker input takes the typing":true,"failed: the maintained provider failed in place, as an alert naming the refusal":true,"failed: no maintained result and no evidence is shown":true,"failed: the text provider is unaffected (done, two hits)":false,"failed: render matches its reference":true,"failed: a text hit is highlighted and ready":false,"text-opened: the text hit opened Cargo.toml in the shared Editor":false,"text-opened: render matches its reference":false}}
+exit 0
+$ timeout 120 bun test src/components/code/prepared-intelligence.test.tsx 2>&1 | grep -E '^\(fail\)|^ *[0-9]+ (pass|fail)$'
+(fail) Search Everywhere in /code > one provider refused: its failure is shown where it is, with no rows, and the text hits stay usable (IDE-015) [49.22ms]
+ 7 pass
+ 1 fail
+exit 0

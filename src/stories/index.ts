@@ -46,7 +46,7 @@ const COMPOSITION_TOLERANCE = {
 }
 
 /** The commit the prepared-intelligence references were captured from (`refs/code-search-everywhere*@<pin>.png`, `refs/code-review-prepared-evidence-*@<pin>.png`). */
-const INTELLIGENCE_PIN = 'INTELLIGENCE_PIN'
+const INTELLIGENCE_PIN = '9899a6af'
 const INTELLIGENCE_TOLERANCE = {
   threshold: 0.1,
   note: 'Self-reference for regression (lane original, ledger C07): the same story captured from this tree at the pinned commit, same container, same Chromium, over committed dependency-watch fixtures. Expected to differ by under 0.1%; a larger share is a regression to look at. The differing share is reported, never a verdict.',

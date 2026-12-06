@@ -95,7 +95,8 @@ export function scenarios(h) {
   /** Review's prepared evidence and the Diagnostics panel beside it, as the page shows them. */
   const evidenceRead = async (page) => ({
     evidence: await page.evaluate(() => {
-      const section = document.querySelector('[data-prepared-evidence]')
+      const section =
+        document.querySelector('[data-code-module="review"] [data-prepared-evidence]') ?? document.querySelector('[data-prepared-evidence]')
       const diagnostics = document.querySelector('[data-code-module="diagnostics"]')
       return {
         in_review: Boolean(section?.closest('[data-code-module="review"]')),
@@ -239,9 +240,9 @@ export function scenarios(h) {
         checks['closed: render matches its reference'] = closed.matches
 
         const chord = open.picker?.chord ?? ''
-        await page.keyboard.press(pressable(chord))
-        await page.locator('[data-search-everywhere]').waitFor({ timeout: 10_000 })
-        await answered(page)
+        if (chord) await page.keyboard.press(pressable(chord))
+        await page.locator('[data-search-everywhere]').waitFor({ timeout: 10_000 }).catch(() => {})
+        await answered(page).catch(() => {})
         const reopened = await state(page, 'reopened', pickerRead)
         checks['reopened: the remappable chord (default Mod+Shift+E) opened it again'] = chord === 'Mod+Shift+E' && reopened.picker !== null
         checks['reopened: the same query and the same results'] =
@@ -258,7 +259,7 @@ export function scenarios(h) {
         const chosen = (await pickerRead(page)).picker?.results.find((r) => r.highlighted)
         checks['reopened: the keyboard reached the maintained result'] = chosen?.kind === 'maintained'
         await page.keyboard.press('Enter')
-        await page.locator('[data-code-module="editor"][data-editor-path="Cargo.toml"]').waitFor({ timeout: 20_000 })
+        await page.locator('[data-code-module="editor"][data-editor-path="Cargo.toml"]').waitFor({ timeout: 20_000 }).catch(() => {})
         await page.locator('[data-search-everywhere]').waitFor({ state: 'detached', timeout: 10_000 }).catch(() => {})
         const revealed = await state(page, 'revealed', pickerRead)
         checks['revealed: the picker closed'] = revealed.picker === null
@@ -285,7 +286,7 @@ export function scenarios(h) {
         const first = failed.picker?.results.find((r) => r.highlighted)
         checks['failed: a text hit is highlighted and ready'] = first?.kind === 'text'
         await page.keyboard.press('Enter')
-        await page.locator('[data-code-module="editor"][data-editor-path="Cargo.toml"]').waitFor({ timeout: 20_000 })
+        await page.locator('[data-code-module="editor"][data-editor-path="Cargo.toml"]').waitFor({ timeout: 20_000 }).catch(() => {})
         const opened = await state(page, 'text-opened', pickerRead)
         checks['text-opened: the text hit opened Cargo.toml in the shared Editor'] = byInstance(opened.mounts).editor?.editor_path === 'Cargo.toml' && opened.picker === null
         checks['text-opened: render matches its reference'] = opened.matches
@@ -303,6 +304,8 @@ export function scenarios(h) {
         checks['fresh: limits say there is no confidence score and that these are not diagnostics'] = /no confidence score/.test(watch?.limits ?? '') && /not diagnostics/.test(watch?.limits ?? '')
         checks['fresh: the only control is Run now; no Git action'] =
           JSON.stringify(fresh.evidence.buttons) === '["Run now"]' && !fresh.evidence.buttons.some((b) => GIT_ACTION.test(b))
+        checks['fresh: Run now is enabled on a current watch: no automatic decision vetoes the explicit path'] =
+          await page.locator('[data-code-module="review"] [data-prepared-evidence] [data-watch-run]').isEnabled()
         checks['fresh: Diagnostics is on screen and holds none of it'] = diagnosticsSeparate(fresh.evidence)
         checks['fresh: render matches its reference'] = fresh.matches
         return checks
@@ -318,8 +321,8 @@ export function scenarios(h) {
         checks['stale: Diagnostics holds none of it'] = diagnosticsSeparate(stale.evidence)
         checks['stale: render matches its reference'] = stale.matches
 
-        await page.locator('[data-prepared-evidence] [data-watch-run]').click()
-        await page.locator('[data-prepared-evidence] [data-watch-ran]').waitFor({ timeout: 10_000 })
+        await page.locator('[data-code-module="review"] [data-prepared-evidence] [data-watch-run]').click()
+        await page.locator('[data-code-module="review"] [data-prepared-evidence] [data-watch-ran]').waitFor({ timeout: 10_000 }).catch(() => {})
         const ran = await state(page, 'ran', evidenceRead)
         const after = ran.evidence.watches[0]
         checks['ran: the owner committed a run on the explicit path'] = /stage run, commit committed/.test(after?.ran ?? '')

@@ -1,0 +1,102 @@
+{
+  "mounts": [
+    {
+      "module": "review",
+      "instance": "review",
+      "workspace_id": "story-workspace",
+      "runtime": "story-account\u0000project-theorem",
+      "editor_path": null,
+      "editor_modified": null,
+      "editor_historical": null,
+      "panel_kind": null,
+      "continuity_key": null,
+      "input_label": null,
+      "rect": {
+        "x": 490.265625,
+        "y": 0,
+        "width": 949.734375,
+        "height": 647.28125
+      },
+      "shown": true,
+      "focused": false,
+      "rendered_text": null
+    },
+    {
+      "module": "diagnostics",
+      "instance": "diagnostics",
+      "workspace_id": "story-workspace",
+      "runtime": "story-account\u0000project-theorem",
+      "editor_path": null,
+      "editor_modified": null,
+      "editor_historical": null,
+      "panel_kind": "diagnostics",
+      "continuity_key": "diagnostics",
+      "input_label": "Diagnostics input",
+      "rect": {
+        "x": 490.265625,
+        "y": 648.28125,
+        "width": 949.734375,
+        "height": 251.71875
+      },
+      "shown": true,
+      "focused": false,
+      "rendered_text": " All 0   Errors 0   Warnings 0   Info 0   Hints 0                                                                            \nNo documents are open in the workbench. Findings cover open documents only: the backend reports diagnostics per open document\nand does not scan the workspace.                                                                                             \n                                                                                                                             \n                                                                                                                             \n                                                                                                                             \n                                                                                                                             \n                                                                                                                             \n                                                                                                                             \n                                                                                                                             \n                                                                                                                             \n                                                                                                                             \n                                                                                                                             \n                                                                                                                             "
+    }
+  ],
+  "layout": {
+    "viewport": {
+      "width": 1440,
+      "height": 900,
+      "device_scale_factor": 1
+    },
+    "focus_target": "composer-input",
+    "composer": {
+      "visible": true,
+      "input_rect": {
+        "x": 22.1875,
+        "y": 769.828125,
+        "width": 444.890625,
+        "height": 48
+      },
+      "center_hit_point": {
+        "x": 244.6328125,
+        "y": 793.828125
+      },
+      "center_hit_target": "composer-input",
+      "draft": ""
+    },
+    "terminal_input_rect": null,
+    "focus_accessible": {
+      "role": "textbox",
+      "name": "Message input"
+    }
+  },
+  "aria": "- region \"Conversation\":\n  - paragraph: Theorem Project context attached\n  - status\n  - group: Search saved passages\n  - paragraph: Show me two ways to browse the apps I've built.\n  - text: Theorem 42s\n  - button \"Details\"\n  - paragraph: Two layouts are ready. Choose one, or combine the details you like.\n  - text: Theorem\n  - dialog \"Gallery prototype\":\n    - button \"Save as page\"\n    - button \"Download App source\"\n    - button \"Expand\"\n    - alert: The request could not be completed.\n  - text: harbor headland lighthouse cove\n  - button \"Copy\" [disabled]\n  - button \"Read aloud\" [disabled]\n  - button \"Regenerate\"\n  - button \"More\"\n  - button \"App gallery · 2 options Needs your choice\"\n  - textbox \"Message input\":\n    - paragraph: Write a message…\n  - button \"Add Attachment\"\n  - button \"More options\"\n  - 'combobox \"Model: Research model (default)\"': Research model (default)\n  - button \"Start voice input\"\n  - button \"Send message\" [disabled]\n- separator \"Resize\"\n- region \"Review\":\n  - region \"Code review\":\n    - navigation \"Changed files\":\n      - list:\n        - listitem:\n          - button \"rustyredcore_THG/crates/theorem-ide-runtime/src/scm.rs 13 additions, 1 deletion\":\n            - text: rustyredcore_THG/crates/theorem-ide-runtime/src/scm.rs\n            - group \"13 additions, 1 deletion\"\n        - listitem:\n          - button \"src/components/ide/follow.ts 13 additions, 1 deletion\":\n            - text: src/components/ide/follow.ts\n            - group \"13 additions, 1 deletion\"\n    - article:\n      - button \"Review source\": Working tree\n      - button \"Collapse rustyredcore_THG/crates/theorem-ide-runtime/src/scm.rs\" [expanded]\n      - text: rustyredcore_THG/crates/theorem-ide-runtime/src/scm.rs\n      - group \"13 additions, 1 deletion\"\n      - button \"Copy path rustyredcore_THG/crates/theorem-ide-runtime/src/scm.rs\"\n      - button \"Edit file\"\n      - button \"Stage\"\n      - button \"Discard changes in rustyredcore_THG/crates/theorem-ide-runtime/src/scm.rs\": Discard\n      - button \"Refresh diff\"\n      - list \"Diff lines for rustyredcore_THG/crates/theorem-ide-runtime/src/scm.rs\":\n        - listitem: let message = required_string(&arguments, \"message\")?;\n        - listitem: let amend = arguments.get(\"amend\").and_then(Value::as_bool).unwrap_or(false);\n        - listitem: \"- run_git_commit(repo, &message, amend)\"\n        - listitem: \"+ if let Some(expected_head) = arguments.get(\\\"expected_head\\\").and_then(Value::as_str) {\"\n        - listitem: + let actual_head = head_oid(repo)?.unwrap_or_default();\n        - listitem: \"+ if actual_head != expected_head {\"\n        - listitem: + return Err(RuntimeError::precondition(\"head_mismatch\", \"HEAD moved\"));\n        - listitem: \"+ }\"\n        - listitem: \"+ }\"\n        - listitem: \"+ if let Some(expected_tree) = arguments.get(\\\"expected_index_tree\\\").and_then(Value::as_str) {\"\n        - listitem: + let actual_tree = write_index_tree(repo)?;\n        - listitem: \"+ if actual_tree != expected_tree {\"\n        - listitem: + return Err(RuntimeError::precondition(\"index_mismatch\", \"Index changed\"));\n        - listitem: \"+ }\"\n        - listitem: \"+ }\"\n        - listitem: + run_git_commit(repo, &message, amend)\n        - listitem: \"}\"\n    - article:\n      - button \"Collapse src/components/ide/follow.ts\" [expanded]\n      - text: src/components/ide/follow.ts\n      - group \"13 additions, 1 deletion\"\n      - button \"Copy path src/components/ide/follow.ts\"\n      - button \"Edit file\"\n      - button \"Stage\"\n      - button \"Discard changes in src/components/ide/follow.ts\": Discard\n      - list \"Diff lines for src/components/ide/follow.ts\":\n        - listitem: \"- import { connectToChild } from 'penpal'\"\n        - listitem: \"+ export function revealInCode(target: WorkbenchRevealTarget) {\"\n        - listitem: + const state = useFollow.getState()\n        - listitem: + return state.reveal(target)\n        - listitem: \"+ }\"\n        - listitem: +\n        - listitem: \"+ export function notifyAgentEdit(edit: AgentEditEvent) {\"\n        - listitem: + const state = useFollow.getState()\n        - listitem: \"+ if (state.isDirtyBuffer(edit.path)) {\"\n        - listitem: + state.pauseFollowing(\"Paused while editing dirty buffer\")\n        - listitem: + return\n        - listitem: \"+ }\"\n        - listitem: \"+ void state.reveal({ kind: \\\"file\\\", workspaceId: edit.workspaceId, path: edit.path })\"\n        - listitem: \"+ }\"\n  - region \"Prepared evidence\":\n    - heading \"Prepared evidence\" [level=2]\n    - list:\n      - listitem:\n        - article:\n          - text: deps-serde · Cargo.toml stale\n          - button \"Run now\"\n          - paragraph: \"Stale: the inputs changed after this result was committed\"\n          - list \"Evidence for deps-serde\":\n            - listitem:\n              - link \"https://github.com/serde-rs/serde/releases/tag/v1.0.221\":\n                - /url: https://github.com/serde-rs/serde/releases/tag/v1.0.221\n              - text: kept · fetch:7f3a9c21d04e · sha256:5e1a0221 · fetched 2026-12-05 19:30 UTC\n            - listitem:\n              - link \"https://github.com/serde-rs/json/releases/tag/v1.0.140\":\n                - /url: https://github.com/serde-rs/json/releases/tag/v1.0.140\n              - text: kept · fetch:81bd0e5577aa · sha256:6b2c0140 · fetched 2026-12-05 19:30 UTC\n          - term: Receipt\n          - definition: dependency_watch_receipt:b1a5e0c0ff · generation 4 · automatic run\n          - term: Basis\n          - definition: committed b1a5e0c0ffee · live c2d6f1d1aaaa\n          - term: Committed\n          - definition: 2026-12-05 19:46 UTC\n          - term: Engine\n          - definition: lotus@aa81339c813e\n          - list \"Limits\":\n            - listitem: \"These are model verdicts (kept or not): they carry no confidence score, and they are suggestions, not diagnostics.\"\n            - listitem: 3 sources evaluated; 2 computed in this run, 1 reused from the previous result.\n            - listitem: \"Model: openrouter/deepseek/deepseek-v4-flash-0731.\"\n- separator \"Resize\"\n- region \"Diagnostics\":\n  - region \"Diagnostics\":\n    - region \"Diagnostics\":\n      - 'button \"All findings: 0\"'\n      - 'button \"error findings: 0\"'\n      - 'button \"warning findings: 0\"'\n      - 'button \"info findings: 0\"'\n      - 'button \"hint findings: 0\"'\n      - status: \"No documents are open in the workbench. Findings cover open documents only: the backend reports diagnostics per open document and does not scan the workspace.\"\n      - tree \"Findings\"\n  - textbox \"Diagnostics input\"\n- button \"Theo, the agent’s face. Press to poke it; drag to carry it; Escape sends it home.\"\n- status: Theo is attend\n- button \"Kit, the agent's figure. Press to pet it, or drag it somewhere.\":\n  - status \"Kit · listening · leaning in\": Kit, listening · leaning in",
+  "evidence": {
+    "in_review": true,
+    "buttons": [
+      "Run now"
+    ],
+    "watches": [
+      {
+        "topic": "deps-serde",
+        "status": "stale",
+        "refused": false,
+        "role": null,
+        "rows": 2,
+        "links": [
+          "https://github.com/serde-rs/serde/releases/tag/v1.0.221",
+          "https://github.com/serde-rs/json/releases/tag/v1.0.140"
+        ],
+        "receipt": "Receiptdependency_watch_receipt:b1a5e0c0ff · generation 4 · automatic runBasiscommitted b1a5e0c0ffee · live c2d6f1d1aaaaCommitted2026-12-05 19:46 UTCEnginelotus@aa81339c813e",
+        "limits": "These are model verdicts (kept or not): they carry no confidence score, and they are suggestions, not diagnostics.3 sources evaluated; 2 computed in this run, 1 reused from the previous result.Model: openrouter/deepseek/deepseek-v4-flash-0731.",
+        "ran": null,
+        "text": "deps-serde · Cargo.tomlstaleRun nowStale: the inputs changed after this result was committedhttps://github.com/serde-rs/serde/releases/tag/v1.0.221kept · fetch:7f3a9c21d04e · sha256:5e1a0221 · fetched 2026-12-05 19:30 UTChttps://github.com/serde-rs/json/releases/tag/v1.0.140kept · fetch:81bd0e5577aa · sha256:6b2c0140 · fetched 2026-12-05 19:30 UTCReceiptdependency_watch_receipt:b1a5e0c0ff · generation 4 · automatic runBasiscommitted b1a5e0c0ffee · live c2d6f1d1aaaaCommitted2026-12-05 19:46 UTCEnginelotus@aa81339c813eThese are model verdicts (kept or not): they carry no confidence score, and they are suggestions, not diagnostics.3 sources evaluated; 2 computed in this run, 1 reused from the previous result.Model: openrouter/deepseek/deepseek-v4-flash-0731."
+      }
+    ],
+    "diagnostics": {
+      "holds_evidence": false,
+      "text": " All 0   Errors 0   Warnings 0   Info 0   Hints 0                                                                            \nNo documents are open in the workbench. Findings cover open documents only: the backend reports diagnostics per open document\nand does not scan the workspace.                                                                                             \n                                                                                                                             \n                                                                                                                             \n                                                                                                                             \n                                                                                                                             \n                                                                                                                             \n                                                                                                                             \n                                                                                                                             \n                                                                                                                             \n                                                                                                                             \n                                                                                                                             \n                                                                                                                             \nNo documents are open in the workbench. Findings cover open documents only: the backend reports diagnostics per open document and does not scan the workspace."
+    }
+  }
+}

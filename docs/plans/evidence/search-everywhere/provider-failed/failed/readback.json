@@ -1,0 +1,148 @@
+{
+  "mounts": [
+    {
+      "module": "review",
+      "instance": "review",
+      "workspace_id": "story-workspace",
+      "runtime": "story-account\u0000project-theorem",
+      "editor_path": null,
+      "editor_modified": null,
+      "editor_historical": null,
+      "panel_kind": null,
+      "continuity_key": null,
+      "input_label": null,
+      "rect": {
+        "x": 605.375,
+        "y": 32,
+        "width": 834.625,
+        "height": 868
+      },
+      "shown": true,
+      "focused": false,
+      "rendered_text": null
+    },
+    {
+      "module": "editor",
+      "instance": "editor",
+      "workspace_id": "story-workspace",
+      "runtime": "story-account\u0000project-theorem",
+      "editor_path": "",
+      "editor_modified": "false",
+      "editor_historical": "false",
+      "panel_kind": "document",
+      "continuity_key": "editor",
+      "input_label": "Editor input",
+      "rect": {
+        "x": 0,
+        "y": 0,
+        "width": 0,
+        "height": 0
+      },
+      "shown": false,
+      "focused": false,
+      "rendered_text": ""
+    },
+    {
+      "module": "files",
+      "instance": "files",
+      "workspace_id": "story-workspace",
+      "runtime": "story-account\u0000project-theorem",
+      "editor_path": null,
+      "editor_modified": null,
+      "editor_historical": null,
+      "panel_kind": "files",
+      "continuity_key": "files",
+      "input_label": "Files input",
+      "rect": {
+        "x": 0,
+        "y": 0,
+        "width": 0,
+        "height": 0
+      },
+      "shown": false,
+      "focused": false,
+      "rendered_text": ""
+    },
+    {
+      "module": "terminal",
+      "instance": "terminal",
+      "workspace_id": "story-workspace",
+      "runtime": "story-account\u0000project-theorem",
+      "editor_path": null,
+      "editor_modified": null,
+      "editor_historical": null,
+      "panel_kind": "shell",
+      "continuity_key": "terminal",
+      "input_label": "Terminal input",
+      "rect": {
+        "x": 0,
+        "y": 0,
+        "width": 0,
+        "height": 0
+      },
+      "shown": false,
+      "focused": false,
+      "rendered_text": ""
+    }
+  ],
+  "layout": {
+    "viewport": {
+      "width": 1440,
+      "height": 900,
+      "device_scale_factor": 1
+    },
+    "focus_target": "Search Everywhere",
+    "composer": {
+      "visible": true,
+      "input_rect": {
+        "x": 30.1875,
+        "y": 769.828125,
+        "width": 544,
+        "height": 48
+      },
+      "center_hit_point": {
+        "x": 302.1875,
+        "y": 793.828125
+      },
+      "center_hit_target": "command-dialog-viewport",
+      "draft": ""
+    },
+    "terminal_input_rect": null,
+    "focus_accessible": {
+      "role": "combobox",
+      "name": "Search Everywhere"
+    }
+  },
+  "aria": "",
+  "picker": {
+    "providers": {
+      "text": {
+        "state": "done",
+        "role": null,
+        "text": "Text: 2 results"
+      },
+      "maintained": {
+        "state": "failed",
+        "role": "alert",
+        "text": "Maintained: failed: Refused: dependency_watch_not_in_scope"
+      }
+    },
+    "results": [
+      {
+        "key": "text:Cargo.toml:6",
+        "kind": "text",
+        "highlighted": true,
+        "text": "serde = \"1\"Cargo.toml:6"
+      },
+      {
+        "key": "text:Cargo.toml:7",
+        "kind": "text",
+        "highlighted": false,
+        "text": "serde_json = \"1\"Cargo.toml:7"
+      }
+    ],
+    "query": "serde",
+    "chord": "Mod+Shift+E"
+  },
+  "dialog_aria": "- dialog \"Search Everywhere\":\n  - group:\n    - combobox \"Search Everywhere\" [expanded]: serde\n  - list \"Providers\":\n    - listitem: \"Text: 2 results\"\n    - alert: \"Maintained: failed: Refused: dependency_watch_not_in_scope\"\n  - listbox:\n    - group \"Text\":\n      - option \"serde = \\\"1\\\" Cargo.toml:6\"\n      - option \"serde_json = \\\"1\\\" Cargo.toml:7\"\n  - status\n  - status\n  - button \"Shortcut for Search Everywhere\": ⇧ ⌘ E\n  - button \"Reset\""
+}

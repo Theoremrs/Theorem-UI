@@ -1,0 +1,6 @@
+fault: provider-failure-hides-all
+file: src/components/code/search-everywhere.tsx
+--- replaced
+  const items = state?.items ?? []
+--- with
+  const items = state?.providers.some((p) => p.state === 'failed') ? [] : (state?.items ?? [])

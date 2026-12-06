@@ -1,0 +1,4 @@
+$ timeout 240 node scripts/story-oracle.mjs diff code-search-everywhere 2>&1 | tail -3; cp docs/plans/evidence/search-everywhere/maintained/collage.png docs/plans/evidence/search-everywhere/faults/picker-padding-shift/static-collage.png
+code-search-everywhere: /Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/renders/code-search-everywhere.png
+code-search-everywhere: 0.3% differs at 0.1, /Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/search-everywhere/maintained/collage.png
+exit 0
