@@ -103,6 +103,7 @@ import { FALLBACK_CANVAS_TITLE, SpaceNodeView } from './space-node'
 import type { SpaceNode } from './space-node'
 import { EDIT_ZOOM } from './zoom'
 import { useScopedCanvasViews } from '@/lib/canvas/scoped-views'
+import { MultiCanvasBar } from './multi-canvas-bar'
 
 // Board actions in the right-click menu, as Notes installs Export as Markdown.
 installJsonCanvasActions()
@@ -964,6 +965,19 @@ function Surface({ seed, rootTitle }: { seed: SpaceSeed; rootTitle: string }) {
         <Controls showInteractive={false} />
         <MiniMap pannable zoomable className="!bg-raised" />
         <Panel position="top-center" className="flex items-center gap-1.5">
+          <MultiCanvasBar
+            currentSpaceId={spaceId}
+            currentTitle={space.title}
+            currentRevision={record.data?.revision}
+            onSelectCanvas={(nextSpaceId) => {
+              if (nextSpaceId === spaceId) return
+              useCanvasView.getState().switchTo({
+                spaceId: nextSpaceId,
+                title: nextSpaceId,
+              })
+            }}
+            onError={(message) => useCanvasView.setState({ notice: message })}
+          />
           <Breadcrumb
             rootTitle={rootTitle}
             title={space.title}
