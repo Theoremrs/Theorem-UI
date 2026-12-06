@@ -63,6 +63,7 @@ import {
   composerCodeTheme,
 } from './composer-code-mirror'
 import { composerDirectivesPlugin } from './composer-directives'
+import { loadOnceUntilFailure } from './composer-engine-loader'
 import { serializeComposerText } from './composer-markdown'
 import { isLongPaste, pastedTextFile, takesPastedText } from './pasted-text'
 import { useCrepeMarkdown } from '@/components/notes/crepe-markdown'
@@ -671,25 +672,35 @@ function composerProfile(
   return 'markdown'
 }
 
-let engineModule: Promise<ComponentType<ComposerEditorProps>> | undefined
+const loadEngine = loadOnceUntilFailure(() =>
+  import('./composer-engine').then(
+    (module) => module.ComposerEngine as ComponentType<ComposerEditorProps>,
+  ),
+)
 
 /**
- * The profile's component, once its bundle is here.
+ * The profile's component once its bundle is here, or `'failed'` when the
+ * bundle could not load.
  *
  * Imported on mount, never at module load: Editor.js's UMD and Loro's WASM reach
  * for the DOM as they are evaluated, and the shell is also rendered on the
  * server (the /login route).
  */
-function useComposerEngine(): ComponentType<ComposerEditorProps> | undefined {
-  const [Engine, setEngine] = useState<ComponentType<ComposerEditorProps>>()
+function useComposerEngine():
+  ComponentType<ComposerEditorProps> | 'failed' | undefined {
+  const [Engine, setEngine] = useState<
+    ComponentType<ComposerEditorProps> | 'failed'
+  >()
   useEffect(() => {
     let alive = true
-    engineModule ??= import('./composer-engine').then(
-      (module) => module.ComposerEngine as ComponentType<ComposerEditorProps>,
+    loadEngine().then(
+      (component) => {
+        if (alive) setEngine(() => component)
+      },
+      () => {
+        if (alive) setEngine('failed')
+      },
     )
-    void engineModule.then((component) => {
-      if (alive) setEngine(() => component)
-    })
     return () => {
       alive = false
     }
@@ -724,10 +735,20 @@ export function ComposerEditor(props: ComposerEditorProps) {
   return <ProfileInput {...props} />
 }
 
-/** The rollout candidate, imported only when it is chosen. */
+/**
+ * The rollout candidate, imported only when it is chosen. When its bundle
+ * cannot load, the Markdown editor stands in, so the composer never vanishes.
+ */
 function ProfileInput(props: ComposerEditorProps) {
   const Engine = useComposerEngine()
+  if (Engine === undefined) return null
+  if (Engine === 'failed')
+    return (
+      <MilkdownProvider>
+        <Editor {...props} />
+      </MilkdownProvider>
+    )
   // `createElement` rather than JSX: the component arrives from an import the
   // boundary is chosen at render time, not a component defined here.
-  return Engine === undefined ? null : createElement(Engine, props)
+  return createElement(Engine, props)
 }
