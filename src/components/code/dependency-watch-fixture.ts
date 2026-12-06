@@ -135,7 +135,8 @@ export const RUN_ANSWER = {
 /** The GraphQL error message a denied scope (or an unknown topic) reads as. */
 export const REFUSAL_MESSAGE = 'dependency_watch_not_in_scope'
 
-export type FixtureWatch = 'fresh' | 'stale' | 'refused'
+/** `none`: no watch is bound to the workspace, as for a story that is not about prepared evidence. */
+export type FixtureWatch = 'fresh' | 'stale' | 'refused' | 'none'
 
 const refusal = (topicId: string): Extract<WatchRead, { type: 'refused' }> => ({
   type: 'refused',
@@ -158,7 +159,9 @@ export function fixtureIntelligence(
     runs: () => runs,
     explicit: () => (watch === 'refused' ? [WATCH_TOPIC] : []),
     readWatches: async () =>
-      watch === 'refused'
+      watch === 'none'
+        ? []
+        : watch === 'refused'
         ? [refusal(WATCH_TOPIC)]
         : [
             {
@@ -170,7 +173,7 @@ export function fixtureIntelligence(
           ],
     runWatch: async (topicId) => {
       runs += 1
-      if (watch === 'refused') return refusal(topicId)
+      if (watch === 'refused' || watch === 'none') return refusal(topicId)
       if (watch === 'fresh')
         return {
           type: 'ran',

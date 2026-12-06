@@ -325,14 +325,28 @@ function CodeCompositionStage({
   )
 }
 
+/**
+ * The composition stories are not about prepared evidence: Review reads an owner with no watch bound, so the
+ * story never reaches the network and draws the same Review every time.
+ */
+const NO_WATCH = fixtureIntelligence('none')
+
 /** The /code composition with Editor, Review, Files and Terminal each in its own region beside the conversation. */
 export function CodeCompositionSplitStory() {
-  return <CodeCompositionStage layout={SPLIT_LAYOUT} moved={MOVED_LAYOUT} />
+  return (
+    <PreparedIntelligenceContext.Provider value={NO_WATCH}>
+      <CodeCompositionStage layout={SPLIT_LAYOUT} moved={MOVED_LAYOUT} />
+    </PreparedIntelligenceContext.Provider>
+  )
 }
 
 /** The same composition after its panels were moved to other regions. */
 export function CodeCompositionMovedStory() {
-  return <CodeCompositionStage layout={MOVED_LAYOUT} />
+  return (
+    <PreparedIntelligenceContext.Provider value={NO_WATCH}>
+      <CodeCompositionStage layout={MOVED_LAYOUT} />
+    </PreparedIntelligenceContext.Provider>
+  )
 }
 
 /**
@@ -366,11 +380,13 @@ export function CodeCompositionHistoryStory() {
   }, [projectId])
   return (
     <div data-story-reveal={ack ?? ''}>
-      <CodeCompositionStage
-        layout={CODE_TEMPLATE.layout}
-        onRuntime={(runtime) => setProjectId(runtime.projectId)}
-        ready={Boolean(ack)}
-      />
+      <PreparedIntelligenceContext.Provider value={NO_WATCH}>
+        <CodeCompositionStage
+          layout={CODE_TEMPLATE.layout}
+          onRuntime={(runtime) => setProjectId(runtime.projectId)}
+          ready={Boolean(ack)}
+        />
+      </PreparedIntelligenceContext.Provider>
     </div>
   )
 }

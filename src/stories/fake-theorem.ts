@@ -54,9 +54,11 @@ export function installFakeTheorem(
     // A page with no origin of its own (about:blank, as a test has) has no other hosts to tell apart.
     const here = window.location.origin
     const ours = here === 'null' || url.origin === here
-    if (!ours || !url.pathname.startsWith('/api/')) return real(input, init)
+    // Reading `input` into `request` took its body when `input` was a Request (the SDK's passthrough sends
+    // one), so what goes on to the page's fetch is `request`, which holds that body now.
+    if (!ours || !url.pathname.startsWith('/api/')) return real(request)
     if ((options.live ?? []).some((prefix) => url.pathname.startsWith(prefix)))
-      return real(input, init)
+      return real(request)
     for (const { method, pattern, answer } of table) {
       if (method !== request.method) continue
       const match = pattern.exec(url)
