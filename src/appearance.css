@@ -1014,7 +1014,7 @@
    17/27 Plex, the person's 16/26 Manrope. Each block sits one gap after the
    one before it, so a gap is applied once and the first block has none
    (chat typography brief, 2026-11-24). */
-:is(.aui-md, .aui-user-markdown) {
+:is(.aui-md, .aui-user-markdown, .aui-response-blocks) {
   display: flow-root;
   --appearance-markdown-line: var(--appearance-prose-line-height);
   --appearance-paragraph-gap: calc(0.75 * var(--appearance-markdown-line));
@@ -1059,6 +1059,23 @@
 :is(.aui-md, .aui-user-markdown)
   > :is(h3, h4, h5, h6)
   + :is(*, .katex-display) {
+  margin-block-start: var(--appearance-subheading-gap);
+}
+/* Settled response blocks: each block is its own flow, and the blocks keep
+   the message's rhythm between them, a heading included. */
+.aui-response-blocks > [data-block-id] + [data-block-id] {
+  margin-block-start: var(--appearance-paragraph-gap);
+}
+.aui-response-blocks > * + :has(> .aui-md > :is(h1, h2):first-child) {
+  margin-block-start: var(--appearance-section-gap);
+}
+.aui-response-blocks > * + :has(> .aui-md > :is(h3, h4, h5, h6):first-child) {
+  margin-block-start: var(--appearance-subsection-gap);
+}
+.aui-response-blocks > :has(> .aui-md > :is(h1, h2):first-child) + * {
+  margin-block-start: var(--appearance-heading-gap);
+}
+.aui-response-blocks > :has(> .aui-md > :is(h3, h4, h5, h6):first-child) + * {
   margin-block-start: var(--appearance-subheading-gap);
 }
 /* Simple items sit a quarter line apart; a list of paragraphs keeps the
