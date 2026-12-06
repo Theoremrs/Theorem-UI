@@ -69,6 +69,27 @@ function parseBlock(value: unknown): ResponseBlock | undefined {
 }
 
 /**
+ * All settled blocks carried in a message's parts, regardless of text part id.
+ */
+export function extractAllBlocks(parts: readonly unknown[]): ResponseBlock[] {
+  const result: ResponseBlock[] = []
+  for (const part of parts) {
+    if (typeof part !== 'object' || part === null) continue
+    const candidate = part as { type?: unknown; name?: unknown; data?: unknown }
+    if (candidate.type !== 'data' || candidate.name !== RESPONSE_BLOCKS_PART) {
+      continue
+    }
+    const blocks = (candidate.data as { blocks?: unknown } | undefined)?.blocks
+    if (!Array.isArray(blocks)) continue
+    for (const raw of blocks) {
+      const parsed = parseBlock(raw)
+      if (parsed) result.push(parsed)
+    }
+  }
+  return result.sort((left, right) => left.position - right.position)
+}
+
+/**
  * The settled blocks a message published for one of its text parts, in
  * order. Empty when the message carries none: the text is still streaming,
  * was cut short, or predates blocks.
@@ -78,23 +99,7 @@ export function blocksForPart(
   partId: string | undefined,
 ): ResponseBlock[] {
   if (!partId) return []
-  for (const part of parts) {
-    if (typeof part !== 'object' || part === null) continue
-    const candidate = part as { type?: unknown; name?: unknown; data?: unknown }
-    if (candidate.type !== 'data' || candidate.name !== RESPONSE_BLOCKS_PART) {
-      continue
-    }
-    const blocks = (candidate.data as { blocks?: unknown } | undefined)?.blocks
-    if (!Array.isArray(blocks)) return []
-    return blocks
-      .map(parseBlock)
-      .filter(
-        (block): block is ResponseBlock =>
-          block !== undefined && block.partId === partId,
-      )
-      .sort((left, right) => left.position - right.position)
-  }
-  return []
+  return extractAllBlocks(parts).filter((block) => block.partId === partId)
 }
 
 /**

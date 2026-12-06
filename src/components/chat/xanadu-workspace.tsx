@@ -1,0 +1,713 @@
+// SOURCING: @tanstack/react-query, @tanstack/react-router, @assistant-ui/react, lib/theorem/xanadu (native /api/xanadu/v1/*), and components/chat/xanadu-surface
+import {
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query'
+import { useNavigate, useParams } from '@tanstack/react-router'
+import { useAuiState } from '@assistant-ui/react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import type { FC, PropsWithChildren } from 'react'
+import { useShell } from '@/components/shell/shell-state'
+import { bootstrap } from '@/lib/theorem/client'
+import {
+  primaryProjectId,
+  useOrganization,
+  useOrganizedViews,
+} from '@/lib/theorem/organization'
+import {
+  getThreadRoster,
+  handoffTerminal,
+  listBlockTraces,
+  listThreadPlacements,
+  listThreadTerminals,
+  moveChatBlockPlacement,
+  placeChatBlock,
+  relocateTerminal,
+  startDiscussionFromSeeds,
+  toActiveParticipant,
+  toBlockTraceLink,
+  toExpressiveTerminalView,
+  toLineageNavItem,
+  toMarginPlacement,
+  traverseLineage,
+  undoChatBlockPlacement,
+  updateParticipantState,
+  updateTerminalSignalAttention,
+  xanaduKeys,
+} from '@/lib/theorem/xanadu'
+import type {
+  ActivityParticipantRecord,
+  ChatBlockPlacementRecord,
+  ThreadTerminalItem,
+} from '@/lib/theorem/xanadu'
+import { extractAllBlocks } from './response-blocks'
+import type { ResponseBlock } from './response-blocks'
+import {
+  ExpressiveTerminalCard,
+  XanaduMarginPanel,
+  XanaduParticipantBar,
+  XanaduSurfaceProvider,
+} from './xanadu-surface'
+import type {
+  BlockTraceLink,
+  LineageNavItem,
+  MarginPlacement,
+} from './xanadu-surface'
+
+const EMPTY_SEEDS: ReadonlyMap<string, ResponseBlock> = new Map()
+const EMPTY_PARTICIPANTS: readonly ActivityParticipantRecord[] = []
+const EMPTY_TERMINALS: readonly ThreadTerminalItem[] = []
+
+function usePrefersReducedMotion(): boolean {
+  const [reduced, setReduced] = useState(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      : false,
+  )
+  useEffect(() => {
+    if (
+      typeof window === 'undefined' ||
+      typeof window.matchMedia !== 'function'
+    ) {
+      return
+    }
+    const query = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const onChange = (event: MediaQueryListEvent) => setReduced(event.matches)
+    query.addEventListener('change', onChange)
+    return () => query.removeEventListener('change', onChange)
+  }, [])
+  return reduced
+}
+
+export type XanaduThreadWorkspaceViewProps = PropsWithChildren<{
+  threadId?: string
+  threadTitle?: string
+  projectId?: string
+  currentPrincipal?: string
+  settledBlocks: readonly ResponseBlock[]
+  titleLookup?: (threadId: string) => string | undefined
+  onNavigateThread?: (threadId: string) => void
+}>
+
+/**
+ * Connected Xanadu 1.0 thread surface backed by `/api/xanadu/v1/*`.
+ *
+ * When a thread has no placements, lineage, peer participants, terminals, or
+ * selected seeds, it renders only `<XanaduSurfaceProvider>` around `children`
+ * so ordinary single-agent chat keeps its exact uncluttered layout.
+ */
+export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
+  threadId,
+  threadTitle,
+  projectId,
+  currentPrincipal = 'human',
+  settledBlocks,
+  titleLookup,
+  onNavigateThread,
+  children,
+}) => {
+  const queryClient = useQueryClient()
+  const reducedMotion = usePrefersReducedMotion()
+  const [seedState, setSeedState] = useState<{
+    threadId?: string
+    seeds: ReadonlyMap<string, ResponseBlock>
+  }>(() => ({ threadId, seeds: EMPTY_SEEDS }))
+  const [traceState, setTraceState] = useState<{
+    threadId?: string
+    blockId: string | null
+  }>({ threadId, blockId: null })
+  const [addressedState, setAddressedState] = useState<{
+    threadId?: string
+    participantId: string | null
+  }>({ threadId, participantId: null })
+
+  const selectedSeeds =
+    seedState.threadId === threadId ? seedState.seeds : EMPTY_SEEDS
+  const activeTraceBlockId =
+    traceState.threadId === threadId ? traceState.blockId : null
+  const addressedParticipantId =
+    addressedState.threadId === threadId ? addressedState.participantId : null
+
+  const setActiveTraceBlockId = useCallback(
+    (blockId: string | null) => setTraceState({ threadId, blockId }),
+    [threadId],
+  )
+  const setAddressedParticipantId = useCallback(
+    (participantId: string | null) =>
+      setAddressedState({ threadId, participantId }),
+    [threadId],
+  )
+
+  const blocksById = useMemo(() => {
+    const map = new Map<string, ResponseBlock>()
+    for (const block of settledBlocks) map.set(block.blockId, block)
+    return map
+  }, [settledBlocks])
+
+  const blockIds = useMemo(
+    () => settledBlocks.map((b) => b.blockId),
+    [settledBlocks],
+  )
+
+  const placementsQuery = useQuery({
+    queryKey: xanaduKeys.placements(threadId ?? ''),
+    queryFn: () => listThreadPlacements(threadId!),
+    enabled: Boolean(threadId),
+    retry: false,
+    staleTime: 10_000,
+  })
+
+  const traceQueries = useQueries({
+    queries: blockIds.map((blockId) => ({
+      queryKey: xanaduKeys.traces(blockId),
+      queryFn: () => listBlockTraces(blockId),
+      enabled: Boolean(threadId),
+      retry: false,
+      staleTime: 10_000,
+    })),
+  })
+
+  const ancestorsQuery = useQuery({
+    queryKey: xanaduKeys.lineage(threadId ?? '', 'ancestors'),
+    queryFn: () =>
+      traverseLineage({
+        root: { resource: { kind: 'conversation', threadId: threadId! } },
+        direction: 'ancestors',
+        maxDepth: 6,
+        limit: 25,
+      }),
+    enabled: Boolean(threadId),
+    retry: false,
+    staleTime: 30_000,
+  })
+
+  const descendantsQuery = useQuery({
+    queryKey: xanaduKeys.lineage(threadId ?? '', 'descendants'),
+    queryFn: () =>
+      traverseLineage({
+        root: { resource: { kind: 'conversation', threadId: threadId! } },
+        direction: 'descendants',
+        maxDepth: 6,
+        limit: 25,
+      }),
+    enabled: Boolean(threadId),
+    retry: false,
+    staleTime: 30_000,
+  })
+
+  const rosterQuery = useQuery({
+    queryKey: xanaduKeys.roster(threadId ?? ''),
+    queryFn: () => getThreadRoster(threadId!),
+    enabled: Boolean(threadId),
+    retry: false,
+    staleTime: 15_000,
+  })
+
+  const terminalsQuery = useQuery({
+    queryKey: xanaduKeys.terminals(threadId ?? ''),
+    queryFn: () => listThreadTerminals(threadId!),
+    enabled: Boolean(threadId),
+    retry: false,
+    staleTime: 5_000,
+  })
+
+  const invalidateThreadXanadu = useCallback(
+    (affectedBlockId?: string) => {
+      if (threadId) {
+        void queryClient.invalidateQueries({
+          queryKey: xanaduKeys.placements(threadId),
+        })
+        void queryClient.invalidateQueries({
+          queryKey: xanaduKeys.lineage(threadId, 'ancestors'),
+        })
+        void queryClient.invalidateQueries({
+          queryKey: xanaduKeys.lineage(threadId, 'descendants'),
+        })
+        void queryClient.invalidateQueries({
+          queryKey: xanaduKeys.roster(threadId),
+        })
+        void queryClient.invalidateQueries({
+          queryKey: xanaduKeys.terminals(threadId),
+        })
+      }
+      if (affectedBlockId) {
+        void queryClient.invalidateQueries({
+          queryKey: xanaduKeys.traces(affectedBlockId),
+        })
+      }
+    },
+    [queryClient, threadId],
+  )
+
+  const placeMutation = useMutation({
+    mutationFn: (block: {
+      blockId: string
+      revisionId: string
+      messageId: string
+    }) => {
+      if (!threadId) throw new Error('No active thread')
+      return placeChatBlock({
+        targetThreadId: threadId,
+        surface: { kind: 'margin', anchorMessageId: block.messageId },
+        sourceThreadId: threadId,
+        sourceMessageId: block.messageId,
+        blockId: block.blockId,
+        expectedRevisionId: block.revisionId,
+      })
+    },
+    onSuccess: (_data, vars) => invalidateThreadXanadu(vars.blockId),
+  })
+
+  const reorderMutation = useMutation({
+    mutationFn: ({
+      placement,
+      newOrdinal,
+    }: {
+      placement: MarginPlacement
+      newOrdinal: number
+    }) =>
+      moveChatBlockPlacement(placement.placementId, placement.revision, {
+        newOrdinal,
+      }),
+    onSuccess: (_data, vars) => invalidateThreadXanadu(vars.placement.blockId),
+  })
+
+  const undoMutation = useMutation({
+    mutationFn: (placement: MarginPlacement) =>
+      undoChatBlockPlacement(placement.placementId, placement.revision),
+    onSuccess: (_data, vars) => invalidateThreadXanadu(vars.blockId),
+  })
+
+  const startDiscussionMutation = useMutation({
+    mutationFn: async () => {
+      if (!threadId || !projectId || selectedSeeds.size === 0) {
+        throw new Error('Select at least one block to seed a discussion')
+      }
+      const seeds = Array.from(selectedSeeds.values()).map((block) => ({
+        kind: 'chat_block' as const,
+        threadId,
+        messageId: block.messageId,
+        blockId: block.blockId,
+        revisionId: block.revisionId,
+      }))
+      return startDiscussionFromSeeds({
+        projectId,
+        seeds,
+      })
+    },
+    onSuccess: (envelope) => {
+      const createdThreadId = envelope.record.thread.threadId
+      for (const blockId of selectedSeeds.keys()) {
+        void queryClient.invalidateQueries({
+          queryKey: xanaduKeys.traces(blockId),
+        })
+      }
+      invalidateThreadXanadu()
+      setSeedState({ threadId, seeds: EMPTY_SEEDS })
+      onNavigateThread?.(createdThreadId)
+    },
+  })
+
+  const participantStateMutation = useMutation({
+    mutationFn: ({
+      record,
+      state,
+    }: {
+      record: ActivityParticipantRecord
+      state: 'muted' | 'left'
+    }) => updateParticipantState(record.membershipId, record.revision, state),
+    onSuccess: () => invalidateThreadXanadu(),
+  })
+
+  const relocateTerminalMutation = useMutation({
+    mutationFn: (item: ThreadTerminalItem) => {
+      if (!threadId) throw new Error('No active thread')
+      return relocateTerminal(
+        item.presence.presenceId,
+        item.presence.revision,
+        {
+          kind: 'margin',
+          threadId,
+        },
+      )
+    },
+    onSuccess: () => invalidateThreadXanadu(),
+  })
+
+  const handoffTerminalMutation = useMutation({
+    mutationFn: (item: ThreadTerminalItem) =>
+      handoffTerminal(
+        item.presence.presenceId,
+        item.presence.revision,
+        currentPrincipal,
+      ),
+    onSuccess: () => invalidateThreadXanadu(),
+  })
+
+  const signalAttentionMutation = useMutation({
+    mutationFn: ({
+      item,
+      signalId,
+      status,
+    }: {
+      item: ThreadTerminalItem
+      signalId: string
+      status: 'acknowledged' | 'resolved'
+    }) =>
+      updateTerminalSignalAttention(
+        item.presence.presenceId,
+        signalId,
+        item.presence.revision,
+        { status, by: currentPrincipal, atMs: Date.now() },
+      ),
+    onSuccess: () => invalidateThreadXanadu(),
+  })
+
+  const activePlacementRecords = useMemo<ChatBlockPlacementRecord[]>(
+    () =>
+      (placementsQuery.data ?? [])
+        .filter((p) => p.state.status === 'active')
+        .sort((a, b) => a.ordinal - b.ordinal),
+    [placementsQuery.data],
+  )
+
+  const placements = useMemo<MarginPlacement[]>(
+    () =>
+      activePlacementRecords.map((record) =>
+        toMarginPlacement(
+          record,
+          blocksById,
+          threadTitle ?? titleLookup?.(record.threadId) ?? 'Margin',
+        ),
+      ),
+    [activePlacementRecords, blocksById, threadTitle, titleLookup],
+  )
+
+  const tracesByBlockId = useMemo(() => {
+    const map = new Map<string, BlockTraceLink[]>()
+    if (!threadId) return map
+    blockIds.forEach((blockId, idx) => {
+      const data = traceQueries[idx]?.data
+      if (data && data.length > 0) {
+        map.set(
+          blockId,
+          data.map((rec) => toBlockTraceLink(rec, threadId)),
+        )
+      }
+    })
+    return map
+  }, [blockIds, threadId, traceQueries])
+
+  const focusedTracePreview = useMemo<BlockTraceLink | null>(() => {
+    if (!activeTraceBlockId) return null
+    const traces = tracesByBlockId.get(activeTraceBlockId)
+    if (!traces || traces.length === 0) return null
+    return traces.find((t) => !t.mountedInMargin) ?? null
+  }, [activeTraceBlockId, tracesByBlockId])
+
+  const ancestors = useMemo<LineageNavItem[]>(
+    () =>
+      (ancestorsQuery.data?.items ?? [])
+        .map((entry) => toLineageNavItem(entry, 'ancestors', titleLookup))
+        .filter((item): item is LineageNavItem => item !== undefined),
+    [ancestorsQuery.data, titleLookup],
+  )
+
+  const descendants = useMemo<LineageNavItem[]>(
+    () =>
+      (descendantsQuery.data?.items ?? [])
+        .map((entry) => toLineageNavItem(entry, 'descendants', titleLookup))
+        .filter((item): item is LineageNavItem => item !== undefined),
+    [descendantsQuery.data, titleLookup],
+  )
+
+  const participantRecords =
+    rosterQuery.data?.participants ?? EMPTY_PARTICIPANTS
+  const participants = useMemo(
+    () => participantRecords.map(toActiveParticipant),
+    [participantRecords],
+  )
+
+  const terminalItems = terminalsQuery.data ?? EMPTY_TERMINALS
+  const terminalViews = useMemo(
+    () =>
+      terminalItems.map((item) =>
+        toExpressiveTerminalView(item, currentPrincipal),
+      ),
+    [terminalItems, currentPrincipal],
+  )
+
+  const selectedBlockIds = useMemo(
+    () => new Set(selectedSeeds.keys()),
+    [selectedSeeds],
+  )
+
+  const handleMoveToMargin = useCallback(
+    (block: ResponseBlock) => {
+      if (!threadId) return
+      placeMutation.mutate({
+        blockId: block.blockId,
+        revisionId: block.revisionId,
+        messageId: block.messageId,
+      })
+    },
+    [placeMutation, threadId],
+  )
+
+  const handleToggleSelectSeed = useCallback(
+    (block: ResponseBlock) => {
+      setSeedState((prev) => {
+        const base = prev.threadId === threadId ? prev.seeds : EMPTY_SEEDS
+        const next = new Map(base)
+        if (next.has(block.blockId)) next.delete(block.blockId)
+        else next.set(block.blockId, block)
+        return { threadId, seeds: next }
+      })
+    },
+    [threadId],
+  )
+
+  const handleReorderPlacement = useCallback(
+    (placement: MarginPlacement, direction: 'up' | 'down') => {
+      const idx = placements.findIndex(
+        (p) => p.placementId === placement.placementId,
+      )
+      if (idx < 0) return
+      const targetIdx = direction === 'up' ? idx - 1 : idx + 1
+      const neighbour = placements[targetIdx]
+      if (!neighbour) return
+      reorderMutation.mutate({
+        placement,
+        newOrdinal: neighbour.ordinal,
+      })
+    },
+    [placements, reorderMutation],
+  )
+
+  const handleNavigateDestination = useCallback(
+    (trace: BlockTraceLink) => {
+      if (trace.destinationThreadId && trace.destinationThreadId !== threadId) {
+        onNavigateThread?.(trace.destinationThreadId)
+      }
+    },
+    [onNavigateThread, threadId],
+  )
+
+  const handleNavigateLineage = useCallback(
+    (item: LineageNavItem) => {
+      if (item.threadId && item.threadId !== threadId) {
+        onNavigateThread?.(item.threadId)
+      }
+    },
+    [onNavigateThread, threadId],
+  )
+
+  const handleDropTerminal = useCallback(
+    (presenceId: string) => {
+      const item = terminalItems.find(
+        (t) => t.presence.presenceId === presenceId,
+      )
+      if (item) relocateTerminalMutation.mutate(item)
+    },
+    [relocateTerminalMutation, terminalItems],
+  )
+
+  const showSideRail =
+    placements.length > 0 ||
+    ancestors.length > 0 ||
+    descendants.length > 0 ||
+    selectedSeeds.size > 0 ||
+    focusedTracePreview !== null ||
+    terminalViews.length > 0
+
+  const showParticipants = participants.length > 0
+
+  return (
+    <XanaduSurfaceProvider
+      tracesByBlockId={tracesByBlockId}
+      selectedBlockIds={selectedBlockIds}
+      activeTraceBlockId={activeTraceBlockId}
+      setActiveTraceBlockId={setActiveTraceBlockId}
+      onMoveToMargin={threadId ? handleMoveToMargin : undefined}
+      onToggleSelectSeed={threadId ? handleToggleSelectSeed : undefined}
+      onNavigateDestination={handleNavigateDestination}
+    >
+      {!showSideRail && !showParticipants ? (
+        children
+      ) : (
+        <div
+          data-slot="xanadu-workspace"
+          className="flex h-full min-h-0 w-full flex-col"
+        >
+          {showParticipants && (
+            <div className="shrink-0 border-b border-border/50 px-3 py-1.5">
+              <XanaduParticipantBar
+                participants={participants}
+                addressedParticipantId={addressedParticipantId}
+                onAddressParticipant={setAddressedParticipantId}
+                onMuteParticipant={(membershipId) => {
+                  const rec = participantRecords.find(
+                    (p) => p.membershipId === membershipId,
+                  )
+                  if (rec) {
+                    participantStateMutation.mutate({
+                      record: rec,
+                      state: 'muted',
+                    })
+                  }
+                }}
+                onLeaveParticipant={(membershipId) => {
+                  const rec = participantRecords.find(
+                    (p) => p.membershipId === membershipId,
+                  )
+                  if (rec) {
+                    participantStateMutation.mutate({
+                      record: rec,
+                      state: 'left',
+                    })
+                  }
+                }}
+              />
+            </div>
+          )}
+          <div className="flex min-h-0 flex-1 overflow-hidden">
+            <div className="min-w-0 flex-1 h-full">{children}</div>
+            {showSideRail && (
+              <div
+                data-slot="xanadu-side-rail"
+                className="flex w-72 shrink-0 flex-col gap-3 overflow-y-auto border-l border-border/50 p-3"
+              >
+                <XanaduMarginPanel
+                  placements={placements}
+                  activeTraceBlockId={activeTraceBlockId}
+                  focusedTracePreview={focusedTracePreview}
+                  ancestors={ancestors}
+                  descendants={descendants}
+                  selectedSeedCount={selectedSeeds.size}
+                  onDropBlock={(payload) => placeMutation.mutate(payload)}
+                  onDropTerminal={handleDropTerminal}
+                  onUndoPlacement={(placement) =>
+                    undoMutation.mutate(placement)
+                  }
+                  onReorderPlacement={handleReorderPlacement}
+                  onStartDiscussionFromSeeds={
+                    projectId && selectedSeeds.size > 0
+                      ? () => startDiscussionMutation.mutate()
+                      : undefined
+                  }
+                  onNavigateLineage={handleNavigateLineage}
+                  onOpenAlongside={handleNavigateDestination}
+                />
+                {terminalViews.map((view, idx) => {
+                  const raw = terminalItems[idx]
+                  return (
+                    <ExpressiveTerminalCard
+                      key={view.presenceId}
+                      terminal={view}
+                      reducedMotion={reducedMotion}
+                      onRequestHandoff={
+                        raw
+                          ? () => handoffTerminalMutation.mutate(raw)
+                          : undefined
+                      }
+                      onAcknowledgeSignal={
+                        raw
+                          ? (_presenceId, signalId) =>
+                              signalAttentionMutation.mutate({
+                                item: raw,
+                                signalId,
+                                status: 'acknowledged',
+                              })
+                          : undefined
+                      }
+                      onResolveSignal={
+                        raw
+                          ? (_presenceId, signalId) =>
+                              signalAttentionMutation.mutate({
+                                item: raw,
+                                signalId,
+                                status: 'resolved',
+                              })
+                          : undefined
+                      }
+                    />
+                  )
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </XanaduSurfaceProvider>
+  )
+}
+
+/**
+ * Router- and shell-connected wrapper mounted around `<Thread />` in `modes.tsx`.
+ */
+export const XanaduThreadWorkspace: FC<PropsWithChildren> = ({ children }) => {
+  const { threadId: routeThreadId } = useParams({ strict: false })
+  const shellThreadId = useShell((s) => s.chatThreadId)
+  const shellProjectId = useShell((s) => s.projectId)
+  const navigate = useNavigate()
+  const { data: organization } = useOrganization()
+  const views = useOrganizedViews()
+  const messages = useAuiState((s) => s.thread.messages)
+
+  const threadId = routeThreadId ?? shellThreadId
+  const threadEntry = threadId ? views.byId.get(threadId) : undefined
+  const projectId =
+    (threadEntry && primaryProjectId(threadEntry)) ??
+    shellProjectId ??
+    organization?.projects.find((p) => p.isInbox)?.projectId ??
+    organization?.projects[0]?.projectId
+
+  const sessionQuery = useQuery({
+    queryKey: ['xanadu', 'principal'] as const,
+    queryFn: async () => {
+      const session = await bootstrap()
+      return session.principalId || 'human'
+    },
+    retry: false,
+    staleTime: 60_000,
+  })
+
+  const settledBlocks = useMemo(() => {
+    const all: ResponseBlock[] = []
+    for (const message of messages) {
+      all.push(...extractAllBlocks(message.content))
+    }
+    return all
+  }, [messages])
+
+  const titleLookup = useCallback(
+    (id: string) => views.byId.get(id)?.title,
+    [views],
+  )
+
+  const handleNavigateThread = useCallback(
+    (targetThreadId: string) => {
+      void navigate({
+        to: '/c/$threadId',
+        params: { threadId: targetThreadId },
+      })
+    },
+    [navigate],
+  )
+
+  return (
+    <XanaduThreadWorkspaceView
+      threadId={threadId}
+      threadTitle={threadEntry?.title}
+      projectId={projectId}
+      currentPrincipal={sessionQuery.data ?? 'human'}
+      settledBlocks={settledBlocks}
+      titleLookup={titleLookup}
+      onNavigateThread={handleNavigateThread}
+    >
+      {children}
+    </XanaduThreadWorkspaceView>
+  )
+}

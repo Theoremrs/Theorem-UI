@@ -78,6 +78,7 @@ import { Route as ApiPublishV1SplatRouteImport } from './routes/api/publish/v1/$
 import { Route as ApiSceneV1SplatRouteImport } from './routes/api/scene/v1/$'
 import { Route as ApiSpacesV1SplatRouteImport } from './routes/api/spaces/v1/$'
 import { Route as ApiWorkbenchV1SplatRouteImport } from './routes/api/workbench/v1/$'
+import { Route as ApiXanaduV1SplatRouteImport } from './routes/api/xanadu/v1/$'
 import { Route as DesktopWorkspaceWorkspaceIdIndexRouteImport } from './routes/desktop/workspace/$workspaceId/index'
 import { Route as DesktopWorkspaceWorkspaceIdBacklinksRouteImport } from './routes/desktop/workspace/$workspaceId/backlinks'
 import { Route as DesktopWorkspaceWorkspaceIdCompiledRouteImport } from './routes/desktop/workspace/$workspaceId/compiled'
@@ -452,6 +453,11 @@ const ApiWorkbenchV1SplatRoute = ApiWorkbenchV1SplatRouteImport.update({
   path: '/api/workbench/v1/$',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiXanaduV1SplatRoute = ApiXanaduV1SplatRouteImport.update({
+  id: '/api/xanadu/v1/$',
+  path: '/api/xanadu/v1/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const DesktopWorkspaceWorkspaceIdIndexRoute =
   DesktopWorkspaceWorkspaceIdIndexRouteImport.update({
     id: '/desktop/workspace/$workspaceId/',
@@ -684,6 +690,7 @@ export interface FileRoutesByFullPath {
   '/api/scene/v1/$': typeof ApiSceneV1SplatRoute
   '/api/spaces/v1/$': typeof ApiSpacesV1SplatRoute
   '/api/workbench/v1/$': typeof ApiWorkbenchV1SplatRoute
+  '/api/xanadu/v1/$': typeof ApiXanaduV1SplatRoute
   '/desktop/workspace/$workspaceId/backlinks': typeof DesktopWorkspaceWorkspaceIdBacklinksRoute
   '/desktop/workspace/$workspaceId/compiled': typeof DesktopWorkspaceWorkspaceIdCompiledRoute
   '/desktop/workspace/$workspaceId/events': typeof DesktopWorkspaceWorkspaceIdEventsRoute
@@ -780,6 +787,7 @@ export interface FileRoutesByTo {
   '/api/scene/v1/$': typeof ApiSceneV1SplatRoute
   '/api/spaces/v1/$': typeof ApiSpacesV1SplatRoute
   '/api/workbench/v1/$': typeof ApiWorkbenchV1SplatRoute
+  '/api/xanadu/v1/$': typeof ApiXanaduV1SplatRoute
   '/desktop/workspace/$workspaceId/backlinks': typeof DesktopWorkspaceWorkspaceIdBacklinksRoute
   '/desktop/workspace/$workspaceId/compiled': typeof DesktopWorkspaceWorkspaceIdCompiledRoute
   '/desktop/workspace/$workspaceId/events': typeof DesktopWorkspaceWorkspaceIdEventsRoute
@@ -879,6 +887,7 @@ export interface FileRoutesById {
   '/api/scene/v1/$': typeof ApiSceneV1SplatRoute
   '/api/spaces/v1/$': typeof ApiSpacesV1SplatRoute
   '/api/workbench/v1/$': typeof ApiWorkbenchV1SplatRoute
+  '/api/xanadu/v1/$': typeof ApiXanaduV1SplatRoute
   '/desktop/workspace/$workspaceId/backlinks': typeof DesktopWorkspaceWorkspaceIdBacklinksRoute
   '/desktop/workspace/$workspaceId/compiled': typeof DesktopWorkspaceWorkspaceIdCompiledRoute
   '/desktop/workspace/$workspaceId/events': typeof DesktopWorkspaceWorkspaceIdEventsRoute
@@ -978,6 +987,7 @@ export interface FileRouteTypes {
     | '/api/scene/v1/$'
     | '/api/spaces/v1/$'
     | '/api/workbench/v1/$'
+    | '/api/xanadu/v1/$'
     | '/desktop/workspace/$workspaceId/backlinks'
     | '/desktop/workspace/$workspaceId/compiled'
     | '/desktop/workspace/$workspaceId/events'
@@ -1074,6 +1084,7 @@ export interface FileRouteTypes {
     | '/api/scene/v1/$'
     | '/api/spaces/v1/$'
     | '/api/workbench/v1/$'
+    | '/api/xanadu/v1/$'
     | '/desktop/workspace/$workspaceId/backlinks'
     | '/desktop/workspace/$workspaceId/compiled'
     | '/desktop/workspace/$workspaceId/events'
@@ -1172,6 +1183,7 @@ export interface FileRouteTypes {
     | '/api/scene/v1/$'
     | '/api/spaces/v1/$'
     | '/api/workbench/v1/$'
+    | '/api/xanadu/v1/$'
     | '/desktop/workspace/$workspaceId/backlinks'
     | '/desktop/workspace/$workspaceId/compiled'
     | '/desktop/workspace/$workspaceId/events'
@@ -1246,6 +1258,7 @@ export interface RootRouteChildren {
   ApiSceneV1SplatRoute: typeof ApiSceneV1SplatRoute
   ApiSpacesV1SplatRoute: typeof ApiSpacesV1SplatRoute
   ApiWorkbenchV1SplatRoute: typeof ApiWorkbenchV1SplatRoute
+  ApiXanaduV1SplatRoute: typeof ApiXanaduV1SplatRoute
   DesktopWorkspaceWorkspaceIdBacklinksRoute: typeof DesktopWorkspaceWorkspaceIdBacklinksRoute
   DesktopWorkspaceWorkspaceIdCompiledRoute: typeof DesktopWorkspaceWorkspaceIdCompiledRoute
   DesktopWorkspaceWorkspaceIdEventsRoute: typeof DesktopWorkspaceWorkspaceIdEventsRoute
@@ -1759,6 +1772,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiWorkbenchV1SplatRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/xanadu/v1/$': {
+      id: '/api/xanadu/v1/$'
+      path: '/api/xanadu/v1/$'
+      fullPath: '/api/xanadu/v1/$'
+      preLoaderRoute: typeof ApiXanaduV1SplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/desktop/workspace/$workspaceId/': {
       id: '/desktop/workspace/$workspaceId/'
       path: '/desktop/workspace/$workspaceId'
@@ -2087,6 +2107,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiSceneV1SplatRoute: ApiSceneV1SplatRoute,
   ApiSpacesV1SplatRoute: ApiSpacesV1SplatRoute,
   ApiWorkbenchV1SplatRoute: ApiWorkbenchV1SplatRoute,
+  ApiXanaduV1SplatRoute: ApiXanaduV1SplatRoute,
   DesktopWorkspaceWorkspaceIdBacklinksRoute:
     DesktopWorkspaceWorkspaceIdBacklinksRoute,
   DesktopWorkspaceWorkspaceIdCompiledRoute:
@@ -2128,12 +2149,3 @@ const rootRouteChildren: RootRouteChildren = {
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()
-
-import type { getRouter } from './router.tsx'
-import type { createStart } from '@tanstack/react-start'
-declare module '@tanstack/react-start' {
-  interface Register {
-    ssr: true
-    router: Awaited<ReturnType<typeof getRouter>>
-  }
-}

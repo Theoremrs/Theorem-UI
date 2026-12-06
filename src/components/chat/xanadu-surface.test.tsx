@@ -395,7 +395,7 @@ test('X23/X27: participant bar shows same-family counts, distinct identities, di
     '[data-participant-id="agent:p"] button',
   )!
   await click(pBtn)
-  expect(addressed).toBe('agent:p')
+  expect(String(addressed)).toBe('agent:p')
 })
 
 test('X34/X35/X47: expressive terminal keeps runtime truth orthogonal to agent signal, respects reduced motion and explicit handoff', async () => {

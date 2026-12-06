@@ -1,0 +1,360 @@
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act } from 'react'
+import { render, waitFor } from '../../../test/blocks/render'
+import { installFakeTheorem } from '@/stories/fake-theorem'
+import type { ResponseBlock } from './response-blocks'
+import { useXanaduSurface } from './xanadu-surface'
+import { XanaduThreadWorkspaceView } from './xanadu-workspace'
+
+const page = (
+  window as unknown as { happyDOM: { setURL: (url: string) => void } }
+).happyDOM
+
+beforeAll(() => page.setURL('http://localhost:3000/'))
+afterAll(() => page.setURL('about:blank'))
+
+const SAMPLE_BLOCK: ResponseBlock = {
+  blockId: 'blk_alpha',
+  revisionId: 'rev_alpha',
+  contentDigest: 'sha256:alpha',
+  kind: 'paragraph',
+  markdown: 'Alpha claim settled.',
+  messageId: 'msg_1',
+  partId: 'part_1',
+  position: 0,
+}
+
+function ProbeThread() {
+  const surface = useXanaduSurface()
+  return (
+    <div data-slot="probe-thread" data-enabled={String(surface.enabled)}>
+      <button
+        type="button"
+        data-slot="probe-move"
+        onClick={() => surface.onMoveToMargin?.(SAMPLE_BLOCK)}
+      >
+        Move alpha
+      </button>
+      <button
+        type="button"
+        data-slot="probe-select"
+        onClick={() => surface.onToggleSelectSeed?.(SAMPLE_BLOCK)}
+      >
+        Select alpha
+      </button>
+    </div>
+  )
+}
+
+function makeQueryClient() {
+  return new QueryClient({
+    defaultOptions: {
+      queries: { retry: false },
+      mutations: { retry: false },
+    },
+  })
+}
+
+const BOOTSTRAP = {
+  'GET /api/chat/v1/bootstrap': () => ({
+    contract: 'theorem.chat/1',
+    tenantId: 't1',
+    principalId: 'alice',
+    csrfToken: 'csrf_test_token',
+    sessionId: 'sess_1',
+    capabilities: [],
+  }),
+}
+
+describe('XanaduThreadWorkspaceView mounted integration', () => {
+  test('keeps ordinary chat uncluttered when empty, then mounts margin on move and removes on undo', async () => {
+    let placements: unknown[] = []
+    const restore = installFakeTheorem({
+      ...BOOTSTRAP,
+      'GET /api/xanadu/v1/threads/:threadId/placements': () => ({ placements }),
+      'GET /api/xanadu/v1/blocks/:blockId/traces': () => ({ traces: [] }),
+      'POST /api/xanadu/v1/lineage/traverse': () => ({
+        items: [],
+        edgesVisited: 0,
+      }),
+      'GET /api/xanadu/v1/threads/:threadId/roster': () => ({
+        threadId: 'thread_a',
+        participants: [],
+        activeFamilyCounts: {},
+      }),
+      'GET /api/xanadu/v1/threads/:threadId/terminals': () => ({
+        terminals: [],
+      }),
+      'POST /api/xanadu/v1/placements': () => {
+        const rec = {
+          schema: 'theorem.chat/1',
+          placementId: 'place_1',
+          tenantId: 't1',
+          threadId: 'thread_a',
+          surface: { kind: 'margin' },
+          blockId: SAMPLE_BLOCK.blockId,
+          revisionId: SAMPLE_BLOCK.revisionId,
+          sourceThreadId: 'thread_a',
+          sourceMessageId: SAMPLE_BLOCK.messageId,
+          ordinal: 0,
+          state: { status: 'active' },
+          revision: 1,
+          createdAtMs: 100,
+          updatedAtMs: 100,
+        }
+        placements = [rec]
+        return { record: rec }
+      },
+      'POST /api/xanadu/v1/placements/:placementId/undo': (
+        _params,
+        request,
+      ) => {
+        expect(request.headers.get('if-match')).toBe('1')
+        placements = []
+        return {
+          record: {
+            placementId: 'place_1',
+            revision: 2,
+            state: { status: 'undone', undoneAtMs: 200 },
+          },
+        }
+      },
+    })
+
+    const qc = makeQueryClient()
+    const mounted = await render(
+      <QueryClientProvider client={qc}>
+        <XanaduThreadWorkspaceView
+          threadId="thread_a"
+          threadTitle="Alpha thread"
+          projectId="proj_1"
+          settledBlocks={[SAMPLE_BLOCK]}
+        >
+          <ProbeThread />
+        </XanaduThreadWorkspaceView>
+      </QueryClientProvider>,
+    )
+
+    try {
+      // Ordinary chat renders no extra workspace chrome when everything is empty.
+      expect(
+        mounted.container
+          .querySelector('[data-slot="probe-thread"]')
+          ?.getAttribute('data-enabled'),
+      ).toBe('true')
+      expect(
+        mounted.container.querySelector('[data-slot="xanadu-side-rail"]'),
+      ).toBeNull()
+
+      // Move settled block to margin -> side rail mounts with the placement.
+      const moveBtn = mounted.container.querySelector(
+        '[data-slot="probe-move"]',
+      ) as HTMLButtonElement
+      await act(async () => {
+        moveBtn.click()
+      })
+
+      await waitFor(() =>
+        Boolean(
+          mounted.container.querySelector('[data-placement-id="place_1"]'),
+        ),
+      )
+
+      // Undo placement -> sends If-Match: 1 and clears margin without touching source.
+      const undoBtn = mounted.container.querySelector(
+        '[data-slot="xanadu-undo-placement"]',
+      ) as HTMLButtonElement
+      await act(async () => {
+        undoBtn.click()
+      })
+
+      await waitFor(
+        () =>
+          mounted.container.querySelector('[data-placement-id="place_1"]') ===
+          null,
+      )
+    } finally {
+      await mounted.unmount()
+      restore()
+    }
+  })
+
+  test('renders roster, expressive terminal, and starts seeded discussion navigating to new thread', async () => {
+    const navigated: string[] = []
+    let handoffCalled = false
+    let signalResolved = false
+
+    const restore = installFakeTheorem({
+      ...BOOTSTRAP,
+      'GET /api/xanadu/v1/threads/:threadId/placements': () => ({
+        placements: [],
+      }),
+      'GET /api/xanadu/v1/blocks/:blockId/traces': () => ({ traces: [] }),
+      'POST /api/xanadu/v1/lineage/traverse': () => ({
+        items: [],
+        edgesVisited: 0,
+      }),
+      'GET /api/xanadu/v1/threads/:threadId/roster': () => ({
+        threadId: 'thread_a',
+        participants: [
+          {
+            schema: 'theorem.chat/1',
+            membershipId: 'mem_1',
+            tenantId: 't1',
+            threadId: 'thread_a',
+            participantId: 'claude-reviewer',
+            displayName: 'Claude Reviewer',
+            kind: 'peer_agent',
+            modelFamily: 'Claude',
+            modelId: 'claude-sonnet-4-6',
+            provider: 'anthropic',
+            audience: { kind: 'whole_activity' },
+            capabilities: [],
+            accessibleThreadIds: ['thread_a'],
+            budgetLimitMicros: 1000,
+            budgetSpentMicros: 0,
+            invitedBy: 'alice',
+            state: 'active',
+            revision: 1,
+            createdAtMs: 1,
+            updatedAtMs: 1,
+          },
+        ],
+        activeFamilyCounts: { Claude: 1 },
+      }),
+      'GET /api/xanadu/v1/threads/:threadId/terminals': () => ({
+        terminals: [
+          {
+            presence: {
+              schema: 'theorem.chat/1',
+              presenceId: 'term_1',
+              tenantId: 't1',
+              sessionId: 'sess_1',
+              ptyId: 'pty_1',
+              cwd: '/repo',
+              ownerPrincipal: 'alice',
+              activeController: 'agent-1',
+              observers: ['alice', 'agent-1'],
+              surface: { kind: 'margin', threadId: 'thread_a' },
+              outputCursor: 0,
+              runtimeState: {
+                state: 'completed',
+                exitCode: 0,
+                verified: false,
+              },
+              signals: [
+                {
+                  signalId: 'sig_1',
+                  authorPrincipal: 'agent-1',
+                  kind: 'verified_concern',
+                  summary: 'Checksum mismatch',
+                  evidence: 'sha256 differed',
+                  intendedAudience: 'owner',
+                  attention: { status: 'unacknowledged' },
+                  seq: 1,
+                  createdAtMs: 50,
+                },
+              ],
+              lastSignalSeq: 1,
+              revision: 2,
+              createdAtMs: 10,
+              updatedAtMs: 50,
+            },
+            presentation: {
+              runtimeLabel: 'Completed (exit 0, unverified)',
+              runtimeIcon: 'check-circle-dashed',
+              signalLabel: 'Verified concern: Checksum mismatch',
+              signalIcon: 'alert-octagon',
+              tone: 'critical',
+              persistentAttention: true,
+              shouldPulse: true,
+              accessibleLabel:
+                'Completed (exit 0, unverified) — Verified concern: Checksum mismatch',
+            },
+          },
+        ],
+      }),
+      'POST /api/xanadu/v1/terminals/:presenceId/handoff': () => {
+        handoffCalled = true
+        return { record: { presenceId: 'term_1', revision: 3 } }
+      },
+      'PATCH /api/xanadu/v1/terminals/:presenceId/signals/:signalId': () => {
+        signalResolved = true
+        return { record: { presenceId: 'term_1', revision: 3 } }
+      },
+      'POST /api/xanadu/v1/discussions/from-seeds': () => ({
+        record: {
+          thread: { threadId: 'thread_seeded', title: 'Seeded', revision: 1 },
+          branch: { branchId: 'b_1' },
+          placements: [],
+          lineage: [],
+          parentThreadIds: ['thread_a'],
+        },
+      }),
+    })
+
+    const qc = makeQueryClient()
+    const mounted = await render(
+      <QueryClientProvider client={qc}>
+        <XanaduThreadWorkspaceView
+          threadId="thread_a"
+          projectId="proj_1"
+          currentPrincipal="alice"
+          settledBlocks={[SAMPLE_BLOCK]}
+          onNavigateThread={(id) => navigated.push(id)}
+        >
+          <ProbeThread />
+        </XanaduThreadWorkspaceView>
+      </QueryClientProvider>,
+    )
+
+    try {
+      await waitFor(() =>
+        Boolean(
+          mounted.container.querySelector(
+            '[data-slot="xanadu-participants"]',
+          ) &&
+          mounted.container.querySelector('[data-slot="expressive-terminal"]'),
+        ),
+      )
+
+      // Request terminal handoff & resolve signal
+      const handoffBtn = mounted.container.querySelector(
+        '[data-slot="terminal-request-handoff"]',
+      ) as HTMLButtonElement
+      await act(async () => {
+        handoffBtn.click()
+      })
+      await waitFor(() => handoffCalled)
+
+      const resolveBtn = Array.from(
+        mounted.container.querySelectorAll('button'),
+      ).find((b) => b.textContent === 'Resolve') as HTMLButtonElement
+      await act(async () => {
+        resolveBtn.click()
+      })
+      await waitFor(() => signalResolved)
+
+      // Select seed and start discussion -> navigates to thread_seeded
+      const selectBtn = mounted.container.querySelector(
+        '[data-slot="probe-select"]',
+      ) as HTMLButtonElement
+      await act(async () => {
+        selectBtn.click()
+      })
+
+      const startBtn = mounted.container.querySelector(
+        '[data-slot="xanadu-start-discussion"]',
+      ) as HTMLButtonElement
+      expect(startBtn).toBeTruthy()
+      await act(async () => {
+        startBtn.click()
+      })
+      await waitFor(() => navigated.includes('thread_seeded'))
+    } finally {
+      await mounted.unmount()
+      restore()
+    }
+  })
+})

@@ -2,6 +2,7 @@
 import { RailMark } from './rail-marks'
 import { LifeBackdrop } from '@/components/life/life-backdrop'
 import { Thread } from '@/components/assistant-ui/elements/thread.aui'
+import { XanaduThreadWorkspace } from '@/components/chat/xanadu-workspace'
 import { useArtifactRuntimes } from '@/components/artifacts/artifact-runtime'
 import { Suspense, lazy, useCallback } from 'react'
 import type React from 'react'
@@ -141,7 +142,9 @@ export function ModeView({
       {projectHome && <ProjectHome key={projectId} projectId={projectId} />}
       <div hidden={!showThread} className="h-full">
         <LifeBackdrop>
-          <Thread covered={mode !== 'chat'} concealed={concealed} />
+          <XanaduThreadWorkspace>
+            <Thread covered={mode !== 'chat'} concealed={concealed} />
+          </XanaduThreadWorkspace>
         </LifeBackdrop>
       </div>
       <Suspense
