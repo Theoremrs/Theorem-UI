@@ -111,7 +111,8 @@ index 4b29f11..e71a904 100644
 +}
 `
 
-function createStoryFixture() {
+/** The Review panel's owners over the committed sample files: Scm, Delegations and Documents in memory. */
+export function createStoryFixture() {
   const answers = { workspaceId: 'story-ws', requestId: 'story-req' }
   const files = new Map<string, string>(Object.entries(SAMPLE_FILES))
   const staged = new Set<string>(['src/components/ide/follow.ts'])

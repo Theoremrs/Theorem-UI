@@ -1,0 +1,225 @@
+{
+  "result": "failed",
+  "failures": [
+    "the documents owner holds the draft and the disk does not",
+    "the draft survived the remount: same file, still dirty, drawn, and held by the owner"
+  ],
+  "checks": 17,
+  "fault": null,
+  "rows": [
+    {
+      "check": "/ide?<target> resolves to /code keeping the query and fragment",
+      "ok": true,
+      "from": "/ide?file=journey-c9ff8541.txt&line=1&journey=c9ff8541#L1",
+      "to": "http://localhost:3171/code?file=journey-c9ff8541.txt&line=1&journey=c9ff8541#L1",
+      "evidence": [
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/journey-fault-unscoped-operation-ids/ide-068-1796527275772-0002-location.json"
+      ]
+    },
+    {
+      "check": "the redirect replaces the /ide entry (one history entry for the visit, not two)",
+      "ok": true,
+      "history_before": 2,
+      "history_after": 3,
+      "evidence": [
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/journey-fault-unscoped-operation-ids/ide-068-1796527275772-0001-location.json",
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/journey-fault-unscoped-operation-ids/ide-068-1796527275772-0002-location.json"
+      ]
+    },
+    {
+      "check": "opening the file moves focus to the opened Editor",
+      "ok": true,
+      "focus_target": "code:editor",
+      "focus_accessible": {
+        "role": "textbox",
+        "name": "Editor (journey-c9ff8541.txt) input"
+      },
+      "evidence": [
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/journey-fault-unscoped-operation-ids/ide-068-1796527275772-0004-layout.json"
+      ]
+    },
+    {
+      "check": "the Editor holds an unsaved draft (view dirty, text drawn)",
+      "ok": true,
+      "dirty": true,
+      "evidence": [
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/journey-fault-unscoped-operation-ids/ide-068-1796527275772-0005-view-editor.json"
+      ]
+    },
+    {
+      "check": "the documents owner holds the draft and the disk does not",
+      "ok": false,
+      "owner_revision": "0",
+      "evidence": [
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/journey-fault-unscoped-operation-ids/ide-068-1796527275772-0006-file-journey-c9ff8541.txt.json",
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/journey-fault-unscoped-operation-ids/ide-068-1796527275772-0007-disk-journey-c9ff8541.txt.json"
+      ]
+    },
+    {
+      "check": "the Terminal is attached to the PTY: the typed line reached the process exactly once",
+      "ok": true,
+      "lines_before": 0,
+      "lines_after": 1,
+      "evidence": [
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/journey-fault-unscoped-operation-ids/ide-068-1796527275772-0010-terminal-recorder.json",
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/journey-fault-unscoped-operation-ids/ide-068-1796527275772-0011-terminal-recorder.json",
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/journey-fault-unscoped-operation-ids/ide-068-1796527275772-0012-view-terminal.json"
+      ]
+    },
+    {
+      "check": "split: the group shows two panels side by side with the Editor one of them",
+      "ok": true,
+      "editor_rect": {
+        "x": 768.84375,
+        "y": 35,
+        "width": 333.078125,
+        "height": 844
+      },
+      "evidence": [
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/journey-fault-unscoped-operation-ids/ide-068-1796527275772-0014-view-editor.json",
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/journey-fault-unscoped-operation-ids/ide-068-1796527275772-0015-layout.json"
+      ]
+    },
+    {
+      "check": "maximize then restore: the Editor grows, then the companion composer is reachable again",
+      "ok": true,
+      "split_width": 333.078125,
+      "maximized_width": 695.5,
+      "evidence": [
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/journey-fault-unscoped-operation-ids/ide-068-1796527275772-0016-view-editor.json",
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/journey-fault-unscoped-operation-ids/ide-068-1796527275772-0017-layout.json"
+      ]
+    },
+    {
+      "check": "closing the tab unmounted the Editor view, reopening mounted the same view again",
+      "ok": true,
+      "closed_mounted": false,
+      "reopened_mounted_elements": 1,
+      "evidence": [
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/journey-fault-unscoped-operation-ids/ide-068-1796527275772-0018-view-editor.json",
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/journey-fault-unscoped-operation-ids/ide-068-1796527275772-0020-view-editor.json"
+      ]
+    },
+    {
+      "check": "the draft survived the remount: same file, still dirty, drawn, and held by the owner",
+      "ok": false,
+      "resource": {
+        "kind": "file",
+        "workspace_id": "chatproj_sha256-bd80d83f2780d379d705c37b2",
+        "resource_id": "journey-c9ff8541.txt",
+        "path": "journey-c9ff8541.txt"
+      },
+      "dirty": true,
+      "evidence": [
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/journey-fault-unscoped-operation-ids/ide-068-1796527275772-0020-view-editor.json",
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/journey-fault-unscoped-operation-ids/ide-068-1796527275772-0021-file-journey-c9ff8541.txt.json"
+      ]
+    },
+    {
+      "check": "the PTY survived the remount: same process and incarnation, while closed and after",
+      "ok": true,
+      "before": {
+        "pid": "38607",
+        "incarnation": "5853cc2d-910d-4d2a-9466-6bfdc386540f",
+        "epoch": 1
+      },
+      "closed": {
+        "pid": "38607",
+        "incarnation": "5853cc2d-910d-4d2a-9466-6bfdc386540f"
+      },
+      "after": {
+        "pid": "38607",
+        "incarnation": "5853cc2d-910d-4d2a-9466-6bfdc386540f",
+        "epoch": 1
+      },
+      "evidence": [
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/journey-fault-unscoped-operation-ids/ide-068-1796527275772-0009-process.json",
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/journey-fault-unscoped-operation-ids/ide-068-1796527275772-0019-process.json",
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/journey-fault-unscoped-operation-ids/ide-068-1796527275772-0022-process.json"
+      ]
+    },
+    {
+      "check": "the reopened Terminal is attached to the same PTY: a new line reaches it exactly once, the old one is not replayed",
+      "ok": true,
+      "lines": 2,
+      "evidence": [
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/journey-fault-unscoped-operation-ids/ide-068-1796527275772-0023-view-terminal.json",
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/journey-fault-unscoped-operation-ids/ide-068-1796527275772-0024-terminal-recorder.json"
+      ]
+    },
+    {
+      "check": "the composer is reachable in companion placement after the moves (hit test)",
+      "ok": true,
+      "composer": {
+        "visible": true,
+        "input_rect": {
+          "x": 306.1875,
+          "y": 748.828125,
+          "width": 439.46875,
+          "height": 48
+        },
+        "center_hit_point": {
+          "x": 525.921875,
+          "y": 772.828125
+        },
+        "center_hit_target": "composer-input",
+        "draft": ""
+      },
+      "evidence": [
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/journey-fault-unscoped-operation-ids/ide-068-1796527275772-0025-layout.json"
+      ]
+    },
+    {
+      "check": "every panel still reads one workspace runtime, the same one",
+      "ok": true,
+      "instances": [
+        {
+          "instance_id": "claude-e2e:sha256:b0e0f97713db8bd0cb9a2359cd4beed7cf8ba273acc0b09be90b195c5e5492e2\u0000chatproj_sha256:bd80d83f2780d379d705c37b2",
+          "workspace_id": "chatproj_sha256-bd80d83f2780d379d705c37b2"
+        }
+      ],
+      "evidence": [
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/journey-fault-unscoped-operation-ids/ide-068-1796527275772-0013-instances.json",
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/journey-fault-unscoped-operation-ids/ide-068-1796527275772-0026-instances.json"
+      ]
+    },
+    {
+      "check": "a second project gets its own runtime and workspace, never the first one",
+      "ok": true,
+      "rebound": true,
+      "first": {
+        "instance_id": "claude-e2e:sha256:b0e0f97713db8bd0cb9a2359cd4beed7cf8ba273acc0b09be90b195c5e5492e2\u0000chatproj_sha256:bd80d83f2780d379d705c37b2",
+        "workspace_id": "chatproj_sha256-bd80d83f2780d379d705c37b2"
+      },
+      "second": {
+        "instance_id": "claude-e2e:sha256:b0e0f97713db8bd0cb9a2359cd4beed7cf8ba273acc0b09be90b195c5e5492e2\u0000chatproj_sha256:783d3f67a838671dce43763b6",
+        "workspace_id": "chatproj_sha256-783d3f67a838671dce43763b6"
+      },
+      "evidence": [
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/journey-fault-unscoped-operation-ids/ide-068-1796527275772-0027-instances.json"
+      ]
+    },
+    {
+      "check": "the second workspace's Editor shows none of the first's file, draft or unsaved mark",
+      "ok": true,
+      "resource": null,
+      "dirty": false,
+      "evidence": [
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/journey-fault-unscoped-operation-ids/ide-068-1796527275772-0028-view-editor.json"
+      ]
+    },
+    {
+      "check": "switching back binds the first runtime again",
+      "ok": true,
+      "instances": [
+        {
+          "instance_id": "claude-e2e:sha256:b0e0f97713db8bd0cb9a2359cd4beed7cf8ba273acc0b09be90b195c5e5492e2\u0000chatproj_sha256:bd80d83f2780d379d705c37b2",
+          "workspace_id": "chatproj_sha256-bd80d83f2780d379d705c37b2"
+        }
+      ],
+      "evidence": [
+        "file:///Users/travisgilbert/Tech Dev Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/docs/plans/evidence/ide-068-live/journey-fault-unscoped-operation-ids/ide-068-1796527275772-0029-instances.json"
+      ]
+    }
+  ]
+}

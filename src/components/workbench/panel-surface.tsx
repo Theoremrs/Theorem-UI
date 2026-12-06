@@ -103,6 +103,21 @@ export const PanelMountOverrideContext = createContext<
   PanelMountOverride | undefined
 >(undefined)
 
+/**
+ * Story seam: the owners a mounted panel talks to, in place of the adapter built over the runtime's
+ * services (`createAdapter`). The Rust panel, its input, overlay, focus and continuity stay real;
+ * only the answers to its effects come from the factory (the stories' fixture host).
+ */
+export type PanelAdapterFactory = (args: {
+  kind: SinglePanelKind
+  runtime: WorkspaceRuntime
+  dispatch: (message: Inbound) => void
+}) => Adapter
+
+export const PanelAdapterContext = createContext<
+  PanelAdapterFactory | undefined
+>(undefined)
+
 function createFeed(): SemanticsFeed & { push: (update: string) => void } {
   const listeners = new Set<(update: string) => void>()
   const feed = {
@@ -204,6 +219,7 @@ export function PanelSurface({
   onHost,
 }: PanelSurfaceProps) {
   const override = useContext(PanelMountOverrideContext)
+  const adapterFactory = useContext(PanelAdapterContext)
   const hostId = `wb-panel-${useId().replace(/[^A-Za-z0-9_-]/g, '')}`
   const host = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
@@ -306,64 +322,70 @@ export function PanelSurface({
         if (!disposed) mounted.dispatch(JSON.stringify(message))
       }
 
-      const {
-        environment,
-        files,
-        documents: documentOwner,
-        scm,
-        language,
-        runner,
-        search,
-        delegations,
-        terminalHost,
-        layout,
-        watch,
-        store,
-        projectId,
-        createTerminalSession,
-      } = runtime
+      if (adapterFactory) {
+        // The factory's host announces its own workspace and capabilities.
+        adapter = adapterFactory({ kind, runtime, dispatch })
+        sink.effect = (json) => adapter?.perform(JSON.parse(json) as Effect)
+      } else {
+        const {
+          environment,
+          files,
+          documents: documentOwner,
+          scm,
+          language,
+          runner,
+          search,
+          delegations,
+          terminalHost,
+          layout,
+          watch,
+          store,
+          projectId,
+          createTerminalSession,
+        } = runtime
 
-      const documents = createDocumentsPort({
-        documents: documentOwner,
-        files,
-        history: (flush) => createHistory(environment, { flush }),
-      })
-
-      adapter = createAdapter({
-        environment,
-        files,
-        terminal: { create: createTerminalSession, host: terminalHost },
-        layout,
-        documents,
-        scm: createScmPort(scm),
-        language: languagePortFor(language, documents),
-        run: createRunPort(runner),
-        search: createSearchPort(search),
-        artifacts: createArtifactsPort(projectId),
-        delegations: createDelegationsPort(delegations),
-        clipboard: createClipboardPort(),
-        appearance: createAppearancePort(useAppearance),
-        dispatch,
-        account: watch,
-        retiring: [store],
-      })
-      sink.effect = (json) => adapter?.perform(JSON.parse(json) as Effect)
-
-      let announced: string | undefined
-      const announce = () => {
-        const { workspaceId: workspace, epoch } = environment.identity
-        const key = `${workspace}/${epoch ?? ''}`
-        if (key === announced) return
-        announced = key
-        dispatch({
-          channel: 'host',
-          type: 'workspaceChanged',
-          workspace,
-          ...(epoch ? { environment: epoch } : {}),
+        const documents = createDocumentsPort({
+          documents: documentOwner,
+          files,
+          history: (flush) => createHistory(environment, { flush }),
         })
+
+        adapter = createAdapter({
+          environment,
+          files,
+          terminal: { create: createTerminalSession, host: terminalHost },
+          layout,
+          documents,
+          scm: createScmPort(scm),
+          language: languagePortFor(language, documents),
+          run: createRunPort(runner),
+          search: createSearchPort(search),
+          artifacts: createArtifactsPort(projectId),
+          delegations: createDelegationsPort(delegations),
+          clipboard: createClipboardPort(),
+          appearance: createAppearancePort(useAppearance),
+          dispatch,
+          account: watch,
+          retiring: [store],
+        })
+        sink.effect = (json) => adapter?.perform(JSON.parse(json) as Effect)
+
+        let announced: string | undefined
+        const announce = () => {
+          const { workspaceId: workspace, epoch } = environment.identity
+          const key = `${workspace}/${epoch ?? ''}`
+          if (key === announced) return
+          announced = key
+          dispatch({
+            channel: 'host',
+            type: 'workspaceChanged',
+            workspace,
+            ...(epoch ? { environment: epoch } : {}),
+          })
+        }
+        announce()
+        unsubscribeEnv = environment.subscribe(announce)
       }
-      announce()
-      unsubscribeEnv = environment.subscribe(announce)
 
       const hostHandle: PanelHostHandle = {
         revealFile: (workspace, path, line, column) =>
@@ -454,7 +476,7 @@ export function PanelSurface({
       handle.current = undefined
       setMountedHandle(undefined)
     }
-  }, [kind, runtime, continuityKey, override, feed, icons])
+  }, [kind, runtime, continuityKey, override, adapterFactory, feed, icons])
 
   useEffect(() => {
     mountedHandle?.set_visible(shown)
@@ -548,6 +570,7 @@ export function PanelSurface({
         }}
         name={`workbench-panel-${kind}-input`}
         aria-label={`${label} input`}
+        data-label={`${label} input`}
         autoCapitalize="off"
         autoComplete="off"
         autoCorrect="off"

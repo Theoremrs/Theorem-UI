@@ -1,0 +1,27 @@
+{
+  "observed_at": "2026-12-06T03:19:18.496Z",
+  "readback_class": [
+    "owner"
+  ],
+  "source": "theorem-ide-host:documents.head",
+  "raw": {
+    "status": 200,
+    "ok": true,
+    "body": {
+      "authority": {
+        "durable": true,
+        "kind": "redcore",
+        "location": "/tmp/ti04/ide-host/root/chatproj_sha256-bd80d83f2780d379d705c37b2/authority"
+      },
+      "content_hash": "239a32341904a1d3afa1230f9e7debe17bb10ffd59d5f6d31953d1e98f7eaed0",
+      "disk_hash": "572e3172cf4de79562df9d4488cd887c9beba2ecd3dee99cd62e9e56d348bcff",
+      "document_id": "doc_fe9edf902fa817a134e97fe9c86d3fd1",
+      "path_generation": 0,
+      "resource_id": "journey-e4e3de7a.txt",
+      "retired": false,
+      "revision": 8,
+      "text": "draft-068 IDE-068 journey e4e3de7a\n",
+      "workspace_id": "chatproj_sha256-bd80d83f2780d379d705c37b2"
+    }
+  }
+}

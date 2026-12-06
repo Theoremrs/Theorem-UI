@@ -1,0 +1,4 @@
+Fault: src/components/pages/code-modules.tsx EditorView, the initial path `runtime?.getPanelContinuity(instancePath)?.filePath ?? configuredPath` -> `configuredPath` (a moved Editor ignores its view continuity in the shared runtime).
+Run: STORY_ORIGIN=http://localhost:3171 node scripts/story-oracle.mjs interact code-composition-split
+Restored from a cp in the same command (cmp identical).
+Detected by: "moved: the Editor draft survived (same path, still modified, text present)" false. Every other behavior check stayed true.

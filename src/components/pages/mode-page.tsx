@@ -88,7 +88,8 @@ function VaultModePage({
   )
 }
 
-function ModeSurface({
+/** One mode page's arrangement drawn in use; the stories render the Code composition through it. */
+export function ModeSurface({
   source,
   notice,
 }: {

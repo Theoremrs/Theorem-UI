@@ -38,6 +38,13 @@ const KIT_TOLERANCE = {
   note: 'Package-bound reference: the same Astryx component from the same package, so its parts, sizes and spacing should land on the reference. Colours, font and radius are Theorem\'s theme by design (the accent, the surface, IBM Plex for the system face), so those pixels differ, and the kit\'s Slider shows its value as text where Astryx shows a tooltip. The differing share is reported, never a verdict.',
 }
 
+/** The commit the Code composition references were captured from (`refs/code-composition-*@<pin>.png`). */
+const COMPOSITION_PIN = 'COMPOSITION_PIN'
+const COMPOSITION_TOLERANCE = {
+  threshold: 0.1,
+  note: 'Self-reference for regression (lane original, ledger C06): the same story captured from this tree at the pinned commit, same container, same Chromium. Expected to differ by under 1% (glyph anti-aliasing); a larger share is a regression to look at. The differing share is reported, never a verdict.',
+}
+
 export const STORIES: readonly StoryMeta[] = [
   {
     id: 'design-oracle-empty',
@@ -165,6 +172,35 @@ export const STORIES: readonly StoryMeta[] = [
     title: 'Theorem Code 1.0: T3-derived Review panel, editable source pane, and workspace tabs',
     lane: 'translation',
     viewport: { width: 1440, height: 900 },
+  },
+  // IDE-068 / TR-I04-03 (ledger row C06): self-references for regression, captured from this tree at the pin in
+  // each name; they hold the composition still, they are not an upstream fidelity reference.
+  {
+    id: 'code-composition-split',
+    title: 'Theorem Code: the /code composition, Editor, Review, Files and Terminal each in a region beside the conversation, one workspace runtime',
+    lane: 'original',
+    reference: `code-composition-split@${COMPOSITION_PIN}.png`,
+    viewport: { width: 1440, height: 900 },
+    tolerance: COMPOSITION_TOLERANCE,
+    evidenceDir: 'code-composition/split',
+  },
+  {
+    id: 'code-composition-moved',
+    title: 'Theorem Code: the same panel instances moved to other regions (Terminal and Files above, Review and Editor below)',
+    lane: 'original',
+    reference: `code-composition-moved@${COMPOSITION_PIN}.png`,
+    viewport: { width: 1440, height: 900 },
+    tolerance: COMPOSITION_TOLERANCE,
+    evidenceDir: 'code-composition/moved',
+  },
+  {
+    id: 'code-composition-history',
+    title: 'Theorem Code: a history snapshot of src/main.rs open read-only in the Editor of the Code template, revealed through the Follow bridge',
+    lane: 'original',
+    reference: `code-composition-history@${COMPOSITION_PIN}.png`,
+    viewport: { width: 1440, height: 900 },
+    tolerance: COMPOSITION_TOLERANCE,
+    evidenceDir: 'code-composition/history',
   },
   {
     id: 'code-voice-waveform',

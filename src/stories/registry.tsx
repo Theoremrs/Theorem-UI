@@ -168,6 +168,11 @@ import {
 } from '@/components/workbench/workbench-delta-parity-story'
 import { WorkbenchChangesReviewStory } from '@/components/workbench/workbench-review-story'
 import {
+  CodeCompositionHistoryStory,
+  CodeCompositionMovedStory,
+  CodeCompositionSplitStory,
+} from '@/components/code/code-composition-story'
+import {
   CodeReviewStory,
   CodeVoiceWaveformStory,
 } from '@/components/code/code-review-story'
@@ -1686,6 +1691,21 @@ export const REGISTRY: Readonly<Record<string, ComponentType>> = {
   'workbench-delta-parity-before': WorkbenchDeltaParityBeforeStory,
   'workbench-changes-review': WorkbenchChangesReviewStory,
   'code-review': CodeReviewStory,
+  'code-composition-split': () => (
+    <WithRuntime>
+      <CodeCompositionSplitStory />
+    </WithRuntime>
+  ),
+  'code-composition-moved': () => (
+    <WithRuntime>
+      <CodeCompositionMovedStory />
+    </WithRuntime>
+  ),
+  'code-composition-history': () => (
+    <WithRuntime>
+      <CodeCompositionHistoryStory />
+    </WithRuntime>
+  ),
   'code-voice-waveform': CodeVoiceWaveformStory,
   'workbench-theo-blocks': WorkbenchTheoBlocksStory,
   'workbench-terminal-readability': () => (

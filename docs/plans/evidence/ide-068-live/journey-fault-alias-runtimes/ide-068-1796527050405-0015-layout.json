@@ -1,0 +1,42 @@
+{
+  "observed_at": "2026-12-06T03:17:47.924Z",
+  "readback_class": [
+    "dom",
+    "hit_test",
+    "a11y"
+  ],
+  "source": "mounted:http://localhost:3171/code",
+  "raw": {
+    "viewport": {
+      "width": 1440,
+      "height": 900,
+      "device_scale_factor": 1
+    },
+    "focus_target": "Switch to tabbed view",
+    "composer": {
+      "visible": true,
+      "input_rect": {
+        "x": 306.1875,
+        "y": 748.828125,
+        "width": 439.46875,
+        "height": 48
+      },
+      "center_hit_point": {
+        "x": 525.921875,
+        "y": 772.828125
+      },
+      "center_hit_target": "composer-input",
+      "draft": ""
+    },
+    "terminal_input_rect": {
+      "x": 1116.921875,
+      "y": 49,
+      "width": 310.078125,
+      "height": 822
+    },
+    "focus_accessible": {
+      "role": "button",
+      "name": "Switch to tabbed view"
+    }
+  }
+}

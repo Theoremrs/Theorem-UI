@@ -1,0 +1,5 @@
+Fault: src/components/code/code-editor-pane.tsx, `const readOnlyReason = isHistorical` -> `false && isHistorical` (the historical snapshot loses its read-only reason).
+Run: STORY_ORIGIN=http://localhost:3171 node scripts/story-oracle.mjs interact code-composition-history
+Restored from a cp in the same command (cmp identical).
+Detected by: "snapshot: no editable textbox in the Editor (accessibility tree)" false; "snapshot: no write controls" false.
+Not detected by: "snapshot: typing changes nothing" (stayed true).

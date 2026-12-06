@@ -1,0 +1,14 @@
+{
+  "observed_at": "2026-12-06T03:21:22.142Z",
+  "readback_class": [
+    "dom"
+  ],
+  "source": "mounted:http://localhost:3171 window.location",
+  "raw": {
+    "href": "http://localhost:3171/code",
+    "pathname": "/code",
+    "search": "",
+    "hash": "",
+    "history_length": 2
+  }
+}

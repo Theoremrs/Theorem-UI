@@ -1,0 +1,122 @@
+{
+  "mounts": [
+    {
+      "module": "editor",
+      "instance": "editor",
+      "workspace_id": "story-workspace",
+      "runtime": "story-account\u0000project-theorem",
+      "editor_path": "src/main.rs",
+      "editor_modified": "false",
+      "editor_historical": "false",
+      "panel_kind": "document",
+      "continuity_key": "editor",
+      "input_label": "Editor (main.rs) input",
+      "rect": {
+        "x": 490.265625,
+        "y": 0,
+        "width": 521.796875,
+        "height": 521.421875
+      },
+      "shown": true,
+      "focused": false,
+      "rendered_text": "1 fn main() {                                                       \n2     println!(\"hello\");                                            \n3 }                                                                 \n4                                                                   \n                                                                    \n                                                                    \n                                                                    \n                                                                    \n                                                                    \n                                                                    \n                                                                    \n                                                                    \n                                                                    \n                                                                    \n                                                                    \n                                                                    \n                                                                    \n                                                                    \n                                                                    \n                                                                    \n                                                                    \n                                                                    \n                                                                    \n                                                                    \n                                                                    \n                                                                    \n                                                                    \n                                                                    \nsrc/main.rs                        Ln 1, Col 1 (graphemes) | LF | r1"
+    },
+    {
+      "module": "review",
+      "instance": "review",
+      "workspace_id": "story-workspace",
+      "runtime": "story-account\u0000project-theorem",
+      "editor_path": null,
+      "editor_modified": null,
+      "editor_historical": null,
+      "panel_kind": null,
+      "continuity_key": null,
+      "input_label": null,
+      "rect": {
+        "x": 1013.0625,
+        "y": 0,
+        "width": 426.9375,
+        "height": 521.421875
+      },
+      "shown": true,
+      "focused": false,
+      "rendered_text": null
+    },
+    {
+      "module": "files",
+      "instance": "files",
+      "workspace_id": "story-workspace",
+      "runtime": "story-account\u0000project-theorem",
+      "editor_path": null,
+      "editor_modified": null,
+      "editor_historical": null,
+      "panel_kind": "files",
+      "continuity_key": "files",
+      "input_label": "Files input",
+      "rect": {
+        "x": 490.265625,
+        "y": 522.421875,
+        "width": 379.5,
+        "height": 377.578125
+      },
+      "shown": true,
+      "focused": false,
+      "rendered_text": "    .github/                                      \n    docs/                                         \n    src/                                          \n    target/                                       \n    .env                                          \n    Cargo.toml                                    \n    latest@                                       \n    package.json                                  \n    README.md                                     \n                                                  \n                                                  \n                                                  \n                                                  \n                                                  \n                                                  \n                                                  \n                                                  \n                                                  \n                                                  \n                                                  \n                                                  "
+    },
+    {
+      "module": "terminal",
+      "instance": "terminal",
+      "workspace_id": "story-workspace",
+      "runtime": "story-account\u0000project-theorem",
+      "editor_path": null,
+      "editor_modified": null,
+      "editor_historical": null,
+      "panel_kind": "shell",
+      "continuity_key": "terminal",
+      "input_label": "Terminal input",
+      "rect": {
+        "x": 870.765625,
+        "y": 522.421875,
+        "width": 569.234375,
+        "height": 377.578125
+      },
+      "shown": true,
+      "focused": false,
+      "rendered_text": "Shell on story | workspace story-workspace                              \nNothing starts until you choose a row. Enter chooses.                   \n                                                                        \nExisting sessions (Enter attaches)                                      \n  sh-1  Shell  running  program 1                                       \n  story-workspace @ story | native | not kept by Herdr, ends with the   \n  host                                                                  \n                                                                        \nStart a new process                                                     \n  Start Shell                                                           \n  story-workspace @ story | native | not kept by Herdr, ends with the   \n  host                                                                  \n                                                                        \n                                                                        \n                                                                        \n                                                                        \n                                                                        \n                                                                        \n                                                                        \n                                                                        "
+    }
+  ],
+  "layout": {
+    "viewport": {
+      "width": 1440,
+      "height": 900,
+      "device_scale_factor": 1
+    },
+    "focus_target": "composer-input",
+    "composer": {
+      "visible": true,
+      "input_rect": {
+        "x": 22.1875,
+        "y": 769.828125,
+        "width": 444.890625,
+        "height": 48
+      },
+      "center_hit_point": {
+        "x": 244.6328125,
+        "y": 793.828125
+      },
+      "center_hit_target": "composer-input",
+      "draft": ""
+    },
+    "terminal_input_rect": {
+      "x": 884.765625,
+      "y": 536.421875,
+      "width": 545.234375,
+      "height": 355.578125
+    },
+    "focus_accessible": {
+      "role": "textbox",
+      "name": "Message input"
+    }
+  },
+  "aria": "- region \"Conversation\":\n  - paragraph: Theorem Project context attached\n  - status\n  - group: Search saved passages\n  - paragraph: Show me two ways to browse the apps I've built.\n  - text: Theorem 42s\n  - button \"Details\"\n  - paragraph: Two layouts are ready. Choose one, or combine the details you like.\n  - text: Theorem\n  - dialog \"Gallery prototype\":\n    - button \"Save as page\"\n    - button \"Download App source\"\n    - button \"Expand\"\n    - alert: The request could not be completed.\n  - text: harbor headland lighthouse cove\n  - button \"Copy\" [disabled]\n  - button \"Read aloud\" [disabled]\n  - button \"Regenerate\"\n  - button \"More\"\n  - button \"App gallery · 2 options Needs your choice\"\n  - textbox \"Message input\":\n    - paragraph: Write a message…\n  - button \"Add Attachment\"\n  - button \"More options\"\n  - 'combobox \"Model: Research model (default)\"': Research model (default)\n  - button \"Start voice input\"\n  - button \"Send message\" [disabled]\n- separator \"Resize\"\n- region \"Editor\":\n  - region \"main.rs\":\n    - textbox \"src/main.rs\":\n      - status: src/main.rs Ln 1, Col 1 (graphemes) | LF | r1\n      - group \"Caret\"\n  - textbox \"Editor (main.rs) input\"\n- separator \"Resize\"\n- region \"Review\":\n  - region \"Code review\":\n    - article:\n      - button \"Review source\": Working tree\n      - button \"Collapse rustyredcore_THG/crates/theorem-ide-runtime/src/scm.rs\" [expanded]\n      - button \"Changed files\": rustyredcore_THG/crates/theorem-ide-runtime/src/scm.rs\n      - group \"13 additions, 1 deletion\"\n      - button \"Copy path rustyredcore_THG/crates/theorem-ide-runtime/src/scm.rs\"\n      - button \"Edit file\"\n      - button \"Stage\"\n      - button \"Discard changes in rustyredcore_THG/crates/theorem-ide-runtime/src/scm.rs\": Discard\n      - button \"Refresh diff\"\n      - list \"Diff lines for rustyredcore_THG/crates/theorem-ide-runtime/src/scm.rs\":\n        - listitem: let message = required_string(&arguments, \"message\")?;\n        - listitem: let amend = arguments.get(\"amend\").and_then(Value::as_bool).unwrap_or(false);\n        - listitem: \"- run_git_commit(repo, &message, amend)\"\n        - listitem: \"+ if let Some(expected_head) = arguments.get(\\\"expected_head\\\").and_then(Value::as_str) {\"\n        - listitem: + let actual_head = head_oid(repo)?.unwrap_or_default();\n        - listitem: \"+ if actual_head != expected_head {\"\n        - listitem: + return Err(RuntimeError::precondition(\"head_mismatch\", \"HEAD moved\"));\n        - listitem: \"+ }\"\n        - listitem: \"+ }\"\n        - listitem: \"+ if let Some(expected_tree) = arguments.get(\\\"expected_index_tree\\\").and_then(Value::as_str) {\"\n        - listitem: + let actual_tree = write_index_tree(repo)?;\n        - listitem: \"+ if actual_tree != expected_tree {\"\n        - listitem: + return Err(RuntimeError::precondition(\"index_mismatch\", \"Index changed\"));\n        - listitem: \"+ }\"\n        - listitem: \"+ }\"\n        - listitem: + run_git_commit(repo, &message, amend)\n        - listitem: \"}\"\n    - article:\n      - button \"Collapse src/components/ide/follow.ts\" [expanded]\n      - text: src/components/ide/follow.ts\n      - group \"13 additions, 1 deletion\"\n      - button \"Copy path src/components/ide/follow.ts\"\n      - button \"Edit file\"\n      - button \"Stage\"\n      - button \"Discard changes in src/components/ide/follow.ts\": Discard\n      - list \"Diff lines for src/components/ide/follow.ts\":\n        - listitem: \"- import { connectToChild } from 'penpal'\"\n        - listitem: \"+ export function revealInCode(target: WorkbenchRevealTarget) {\"\n        - listitem: + const state = useFollow.getState()\n        - listitem: + return state.reveal(target)\n        - listitem: \"+ }\"\n        - listitem: +\n        - listitem: \"+ export function notifyAgentEdit(edit: AgentEditEvent) {\"\n        - listitem: + const state = useFollow.getState()\n        - listitem: \"+ if (state.isDirtyBuffer(edit.path)) {\"\n        - listitem: + state.pauseFollowing(\"Paused while editing dirty buffer\")\n        - listitem: + return\n        - listitem: \"+ }\"\n        - listitem: \"+ void state.reveal({ kind: \\\"file\\\", workspaceId: edit.workspaceId, path: edit.path })\"\n        - listitem: \"+ }\"\n- separator \"Resize\"\n- region \"Files\":\n  - region \"Files\":\n    - tree \"Files\":\n      - treeitem \".github\" [level=1] [selected]\n      - treeitem \"docs\" [level=1]\n      - treeitem \"src\" [level=1]\n      - treeitem \"target\" [level=1]\n      - treeitem \".env\" [level=1]\n      - treeitem \"Cargo.toml\" [level=1]\n      - treeitem \"latest (symlink)\" [level=1]\n      - treeitem \"package.json\" [level=1]\n      - treeitem \"README.md\" [level=1]\n  - textbox \"Files input\"\n- separator \"Resize\"\n- region \"Terminal\":\n  - region \"Terminal\":\n    - region \"Shell\":\n      - status: Choose a session or a profile. Nothing has started.\n      - listbox \"Shell sessions and profiles\":\n        - option \"sh-1 Shell running program 1. story-workspace @ story | native | not kept by Herdr, ends with the host\" [selected]\n        - option \"Start Shell. story-workspace @ story | native | not kept by Herdr, ends with the host\"\n  - textbox \"Terminal input\"\n- button \"save-moved\"\n- button \"Theo, the agent’s face. Press to poke it; drag to carry it; Escape sends it home.\"\n- status: Theo is attend\n- button \"Kit, the agent's figure. Press to pet it, or drag it somewhere.\":\n  - status \"Kit · listening · leaning in\": Kit, listening · leaning in"
+}

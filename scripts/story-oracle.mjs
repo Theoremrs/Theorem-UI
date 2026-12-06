@@ -208,6 +208,7 @@ async function collage(story) {
   mkdirSync(dirname(out), { recursive: true })
   writeFileSync(out, await image.png().toBuffer())
   console.log(`${story.id}: ${(ratio * 100).toFixed(1)}% differs at ${threshold}, ${out}`)
+  return { ratio, out }
 }
 
 async function diff(story) {
@@ -1953,6 +1954,8 @@ Object.assign(SCENARIOS, (await import('./story-oracle-features.mjs')).scenarios
 Object.assign(SCENARIOS, (await import('./story-oracle-responses.mjs')).scenarios({ snap }))
 // SIM-001 and SIM-002: Studio's Fractal Explorer, in its own module.
 Object.assign(SCENARIOS, (await import('./story-oracle-studio.mjs')).scenarios({ pageText, has, sees, snap, CHORD }))
+// IDE-068 / TR-I04-03: the Code composition stories, read through the mounted adapter's own page readers; each state is shot and diffed against its reference.
+Object.assign(SCENARIOS, (await import('./story-oracle-code.mjs')).scenarios({ renderPath, collage, EVIDENCE, listed: () => listed }))
 
 async function interact(story) {
   const scenarios = SCENARIOS[story.id]

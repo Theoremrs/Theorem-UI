@@ -30,6 +30,7 @@ export const OBSERVATION_READBACK = Object.freeze({
   'observe.operations': { classes: ['owner'], requires: 'host', source: 'workspace host documents.history' },
   'observe.view': { classes: ['dom', 'a11y'], requires: 'browser', source: 'mounted /code module elements and focus' },
   'observe.instances': { classes: ['dom'], requires: 'browser', source: 'workspace runtimes bound by mounted /code modules' },
+  'observe.location': { classes: ['dom'], requires: 'browser', source: 'window.location and history.length of the mounted page' },
   'observe.layout': { classes: ['dom', 'hit_test', 'a11y'], requires: 'browser', source: 'getBoundingClientRect, elementFromPoint and document.activeElement' },
   'observe.block_document': { classes: ['owner'], requires: 'browser', source: 'native document owner GET /api/documents/v2/documents/:id' },
   'observe.terminal_recorder': { classes: ['pty'], requires: 'terminal', source: 'journal written by the process reading the Herdr PTY' },

@@ -1,0 +1,100 @@
+{
+  "observed_at": "2026-12-06T03:19:25.686Z",
+  "readback_class": [
+    "dom",
+    "a11y"
+  ],
+  "source": "mounted:http://localhost:3171/code",
+  "raw": {
+    "mounts": [
+      {
+        "module": "review",
+        "instance": "review",
+        "workspace_id": "chatproj_sha256-bd80d83f2780d379d705c37b2",
+        "runtime": "claude-e2e:sha256:b0e0f97713db8bd0cb9a2359cd4beed7cf8ba273acc0b09be90b195c5e5492e2\u0000chatproj_sha256:bd80d83f2780d379d705c37b2",
+        "editor_path": null,
+        "editor_modified": null,
+        "editor_historical": null,
+        "panel_kind": null,
+        "continuity_key": null,
+        "input_label": null,
+        "rect": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "shown": false,
+        "focused": false,
+        "rendered_text": null
+      },
+      {
+        "module": "editor",
+        "instance": "editor",
+        "workspace_id": "chatproj_sha256-bd80d83f2780d379d705c37b2",
+        "runtime": "claude-e2e:sha256:b0e0f97713db8bd0cb9a2359cd4beed7cf8ba273acc0b09be90b195c5e5492e2\u0000chatproj_sha256:bd80d83f2780d379d705c37b2",
+        "editor_path": "journey-e4e3de7a.txt",
+        "editor_modified": "true",
+        "editor_historical": "false",
+        "panel_kind": "document",
+        "continuity_key": "editor",
+        "input_label": "Editor (journey-e4e3de7a.txt) input",
+        "rect": {
+          "x": 768.84375,
+          "y": 35,
+          "width": 333.078125,
+          "height": 844
+        },
+        "shown": true,
+        "focused": false,
+        "rendered_text": "1 draft-068 IDE-068 journey e4e3de7a        \n2                                           \n                                            \n                                            \n                                            \n                                            \n                                            \n                                            \n                                            \n                                            \n                                            \n                                            \n                                            \n                                            \n                                            \n                                            \n                                            \n                                            \n                                            \n                                            \n                                            \n                                            \n                                            \n                                            \n                                            \n                                            \n                                            \n                                            \n                                            \n                                            \n                                            \n                                            \n                                            \n                                            \n                                            \n                                            \n                                            \n                                            \n                                            \n                                            \n                                            \n                                            \n                                            \n                                            \n                                            \n                                            \n                                            \njourney-e4e3de7a.txt [modified] Ln 1, Col 11"
+      },
+      {
+        "module": "files",
+        "instance": "files",
+        "workspace_id": "chatproj_sha256-bd80d83f2780d379d705c37b2",
+        "runtime": "claude-e2e:sha256:b0e0f97713db8bd0cb9a2359cd4beed7cf8ba273acc0b09be90b195c5e5492e2\u0000chatproj_sha256:bd80d83f2780d379d705c37b2",
+        "editor_path": null,
+        "editor_modified": null,
+        "editor_historical": null,
+        "panel_kind": "files",
+        "continuity_key": "files",
+        "input_label": "Files input",
+        "rect": {
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        "shown": false,
+        "focused": false,
+        "rendered_text": "    journey-e4e3de7a.txt                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        "
+      },
+      {
+        "module": "terminal",
+        "instance": "terminal",
+        "workspace_id": "chatproj_sha256-bd80d83f2780d379d705c37b2",
+        "runtime": "claude-e2e:sha256:b0e0f97713db8bd0cb9a2359cd4beed7cf8ba273acc0b09be90b195c5e5492e2\u0000chatproj_sha256:bd80d83f2780d379d705c37b2",
+        "editor_path": null,
+        "editor_modified": null,
+        "editor_historical": null,
+        "panel_kind": "shell",
+        "continuity_key": "terminal",
+        "input_label": "Terminal input",
+        "rect": {
+          "x": 1102.921875,
+          "y": 35,
+          "width": 334.078125,
+          "height": 844
+        },
+        "shown": true,
+        "focused": false,
+        "rendered_text": "Terminal                    [End process]\npty-068-e4e3de7a                         \n                                         \n                                         \n                                         \n                                         \n                                         \n                                         \n                                         \n                                         \n                                         \n                                         \n                                         \n                                         \n                                         \n                                         \n                                         \n                                         \n                                         \n                                         \n                                         \n                                         \n                                         \n                                         \n                                         \n                                         \n                                         \n                                         \n                                         \n                                         \n                                         \n                                         \n                                         \n                                         \n                                         \n                                         \n                                         \n                                         \n                                         \n                                         \n                                         \n                                         \n                                         \n                                         \n                                         \n                                         "
+      }
+    ],
+    "focused_accessible": {
+      "role": "button",
+      "name": "Switch to tabbed view"
+    }
+  }
+}

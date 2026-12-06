@@ -60,7 +60,7 @@ async function signIn(context, ui, account, timeout) {
 }
 
 /** Reads every mounted Code module from the page. Runs in the page. */
-function readMountsInPage() {
+export function readMountsInPage() {
   const active = document.activeElement
   const rectOf = (el) => {
     const r = el.getBoundingClientRect()
@@ -96,7 +96,7 @@ function readMountsInPage() {
 }
 
 /** Composer, terminal input and focus, from geometry and hit-testing. Runs in the page. */
-function readLayoutInPage() {
+export function readLayoutInPage() {
   const rectOf = (el) => {
     if (!el) return null
     const r = el.getBoundingClientRect()
@@ -115,7 +115,13 @@ function readLayoutInPage() {
       el.tagName.toLowerCase()
     )
   }
-  const composer = document.querySelector('[aria-label="Message input"]')
+  // The shown composer: the shell keeps more than one mounted (a closed sheet's stays, hidden), and a
+  // person can only reach the one on screen.
+  const composers = [...document.querySelectorAll('[aria-label="Message input"]')]
+  const composer =
+    composers.find((el) => el.getClientRects().length > 0 && (typeof el.checkVisibility !== 'function' || el.checkVisibility())) ??
+    composers[0] ??
+    null
   const composerRect = rectOf(composer)
   let hit = null
   let hitPoint = null
@@ -153,7 +159,7 @@ function readLayoutInPage() {
 }
 
 /** The focused node as Chrome's accessibility tree has it (role and computed name). */
-async function focusedAccessible(page) {
+export async function focusedAccessible(page) {
   const cdp = await page.context().newCDPSession(page)
   try {
     const { nodes } = await cdp.send('Accessibility.getFullAXTree')
@@ -211,7 +217,9 @@ export async function connectMounted({ ui, account, stateFile, chrome, fault, ti
      * what handles it.
      */
     async openFromFiles(path) {
-      await page.getByRole('tab', { name: 'Files', exact: true }).first().click()
+      // In the tabbed Code template Files is a tab; in a split arrangement it is already shown.
+      const tab = page.getByRole('tab', { name: 'Files', exact: true })
+      if (await tab.count()) await tab.first().click()
       const files = page.locator('[data-code-module="files"]').first()
       const item = files.getByRole('treeitem', { name: path, exact: true }).first()
       await item.waitFor({ state: 'visible', timeout: 30_000 })
@@ -231,8 +239,130 @@ export async function connectMounted({ ui, account, stateFile, chrome, fault, ti
       if (!box) throw new Error(`The ${instance} module has no on-screen box`)
       await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
     },
+    /**
+     * The panel tab group's own controls (pages/puck-config Tabs): the tab bar's Close and Reopen
+     * buttons, Split and Maximize. A closed tab's panel unmounts and a reopened one mounts again, so
+     * close then reopen moves the view out of the page and back, the way a region move remounts it.
+     */
+    /**
+     * The tab whose panel carries this module, found by the panel's id (`aria-controls`), never by its
+     * accessible name: a tab with unsaved work also carries an "Unsaved changes" mark in its name.
+     */
+    tabOf(instance) {
+      const panel = page.locator('[role="tabpanel"]', {
+        has: page.locator(`[data-code-module][data-module-instance=${JSON.stringify(instance)}]`),
+      })
+      return panel.first().getAttribute('id').then((id) => (id ? page.locator(`[role="tab"][aria-controls=${JSON.stringify(id)}]`).first() : null))
+    },
+    async tabLabel(instance) {
+      const tab = await session.tabOf(instance)
+      return tab ? (await tab.innerText()).trim() : null
+    },
+    async closeTab(instance) {
+      const tab = await session.tabOf(instance)
+      if (!tab) throw new Error(`No tab carries the ${instance} module`)
+      const label = (await tab.innerText()).trim()
+      // The tab's own Close control sits beside it in the tab bar (pages/puck-config Tabs).
+      await tab.locator('xpath=..').getByRole('button', { name: /^Close / }).first().click()
+      await page.locator(`[data-code-module][data-module-instance=${JSON.stringify(instance)}]`).waitFor({ state: 'detached', timeout: 30_000 })
+      return label
+    },
+    async reopenTab(label, instance) {
+      await page.getByRole('button', { name: `Reopen ${label}`, exact: true }).first().click()
+      await page.locator(`[data-code-module][data-module-instance=${JSON.stringify(instance)}]`).waitFor({ state: 'attached', timeout: 30_000 })
+    },
+    async showTab(instance) {
+      const tab = await session.tabOf(instance)
+      if (!tab) throw new Error(`No tab carries the ${instance} module`)
+      await tab.click()
+    },
+    /** Presses the tab group's Split control; returns whether the group is split afterwards. */
+    async toggleSplit() {
+      const control = page.getByRole('button', { name: /^(Split panels side by side|Switch to tabbed view)$/ }).first()
+      await control.click()
+      return (await control.getAttribute('aria-pressed')) === 'true'
+    },
+    /** Presses the tab group's Maximize control; returns whether the group is maximized afterwards. */
+    async toggleMaximize() {
+      const control = page.getByRole('button', { name: /^(Maximize panel|Restore panel size)$/ }).first()
+      await control.click()
+      return (await control.getAttribute('aria-pressed')) === 'true'
+    },
+    /**
+     * A row of the Terminal's chooser, by its accessible name: pressed where the overlay places it
+     * (the overlay is inert to the pointer; the grid beneath takes the press), then Enter.
+     */
+    async chooseTerminalRow(pattern) {
+      const option = page
+        .locator('[data-code-module="terminal"]')
+        .first()
+        .getByRole('option', { name: new RegExp(pattern) })
+        .first()
+      await option.waitFor({ state: 'attached', timeout: 30_000 })
+      const box = await option.boundingBox()
+      if (!box) throw new Error(`The Terminal row matching ${pattern} has no on-screen box`)
+      await page.mouse.click(box.x + Math.min(box.width / 2, 40), box.y + box.height / 2)
+      await page.keyboard.press('Enter')
+    },
+    /**
+     * Makes another of the account's projects the active one, the way choosing it in the sidebar does
+     * (the shell store's setProjectId), creating it under `title` when no project has that title.
+     * Returns its id, the project that was active before, and whether the modules came to show a runtime
+     * other than the one they showed before (waited for up to 30 s, never thrown on: which runtime they
+     * bind is for a readback to say).
+     */
+    async switchProject({ projectId, title }) {
+      const runtimes = () =>
+        page.evaluate(() => [...document.querySelectorAll('[data-code-module][data-workspace-runtime]')].map((el) => el.getAttribute('data-workspace-runtime')))
+      const before = await runtimes()
+      const chosen = await page.evaluate(
+        async ({ projectId, title }) => {
+          const client = await import('/src/lib/theorem/client.ts')
+          const shell = await import('/src/components/shell/shell-state.ts')
+          const organization = await import('/src/lib/theorem/organization.ts')
+          const listed = await client.theorem().chat.projects.list({ limit: 100 })
+          // The active project as the shell resolves it: the chosen one, else the account's inbox.
+          const previous = shell.useShell.getState().projectId ?? organization.inboxOf(listed.items)?.projectId ?? null
+          let id = projectId
+          if (!id) {
+            id = listed.items.find((p) => p.title === title)?.projectId
+            if (!id) {
+              const { record } = await client.mutate((headers) => client.theorem().chat.projects.create({ title, ...headers }))
+              id = record.projectId
+            }
+          }
+          shell.useShell.getState().setProjectId(id)
+          return { id, previous }
+        },
+        { projectId: projectId ?? null, title: title ?? null },
+      )
+      const rebound = await page
+        .waitForFunction(
+          (previous) => {
+            const now = [...document.querySelectorAll('[data-code-module][data-workspace-runtime]')].map((el) => el.getAttribute('data-workspace-runtime'))
+            return now.length > 0 && now.every((key) => !previous.includes(key))
+          },
+          before,
+          { timeout: 30_000 },
+        )
+        .then(() => true, () => false)
+      return { projectId: chosen.id, previousProjectId: chosen.previous, rebound }
+    },
+    async location() {
+      return page.evaluate(() => ({
+        href: window.location.href,
+        pathname: window.location.pathname,
+        search: window.location.search,
+        hash: window.location.hash,
+        history_length: window.history.length,
+      }))
+    },
+    async navigate(target) {
+      await page.goto(new URL(target, ui).href, { waitUntil: 'domcontentloaded', timeout })
+      await page.locator('[data-code-module][data-workspace-id]').first().waitFor({ state: 'attached', timeout })
+    },
     async setComposerDraft(text) {
-      const composer = page.locator('[aria-label="Message input"]').first()
+      const composer = page.locator('[aria-label="Message input"]').filter({ visible: true }).first()
       await composer.click()
       await page.keyboard.press(process.platform === 'darwin' ? 'Meta+a' : 'Control+a')
       await page.keyboard.press('Backspace')

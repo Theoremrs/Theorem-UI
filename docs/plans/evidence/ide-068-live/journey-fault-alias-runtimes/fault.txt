@@ -1,0 +1,3 @@
+Fault: src/lib/workbench/workspace-runtime.ts acquireWorkspaceRuntime keyed by account only (`const key = account`), so every project of the account aliases one runtime.
+Injected with sed from a cp and restored in the same command; git diff of the file was empty afterwards.
+Expected: the two-workspace checks fail. Observed: journey-summary.json result "failed" (exit 1).

@@ -1,0 +1,3 @@
+Fault: terminal/src/workbench.rs Core::build without model.set_client(page_session()), so every mount mints operation ids from panel and effect ids alone (the pre-fix behaviour); the wasm was rebuilt with it (terminal/build.sh).
+Injected with sed from a cp; the source and the previously built src/terminal-wasm were restored in the same command (cmp of the .wasm matched).
+Expected: the owner draft checks fail (the host refuses the reused operation id as duplicate_operation). Observed: journey-summary.json result "failed" (exit 1), owner revision 0.

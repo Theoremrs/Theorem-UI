@@ -1,0 +1,11 @@
+{
+  "observed_at": "2026-12-06T03:19:55.874Z",
+  "readback_class": [
+    "fs"
+  ],
+  "source": "filesystem:/tmp/ti04/ide-host/root/chatproj_sha256-bd80d83f2780d379d705c37b2/checkout/journey-dc99c034.txt",
+  "raw": {
+    "path": "/tmp/ti04/ide-host/root/chatproj_sha256-bd80d83f2780d379d705c37b2/checkout/journey-dc99c034.txt",
+    "bytes_base64": "SURFLTA2OCBqb3VybmV5IGRjOTljMDM0Cg=="
+  }
+}

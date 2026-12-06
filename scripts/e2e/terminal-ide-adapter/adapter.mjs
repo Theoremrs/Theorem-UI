@@ -882,6 +882,64 @@ async function handle(method, params) {
       return { outcome: 'accepted', operation_id: `press-${randomUUID()}`, path: 'mounted:pointer press at the view centre' }
     }
 
+    // Adapter extensions (not contract actions) for the IDE-068 route journey. Each drives a control a
+    // person uses on the mounted page; what results is read back through observe.*, never assumed.
+    if (act === 'navigate') {
+      if (!fx.mounted) throw new BlockedError(`ui.action navigate ${MOUNT_ONLY}`)
+      await fx.mounted.navigate(String(params.path))
+      return { outcome: 'accepted', operation_id: `nav-${randomUUID()}`, path: 'mounted:page.goto' }
+    }
+    if (act === 'type') {
+      if (!fx.mounted) throw new BlockedError(`ui.action type ${MOUNT_ONLY}`)
+      await fx.mounted.page.keyboard.type(String(params.text ?? ''), { delay: 20 })
+      return { outcome: 'accepted', operation_id: `type-${randomUUID()}`, path: 'mounted:keyboard to the focused control' }
+    }
+    if (act === 'tab.show' || act === 'tab.close') {
+      const instance = mountedView(fx, params.view_id)
+      if (act === 'tab.show') {
+        await fx.mounted.showTab(instance)
+        return { outcome: 'accepted', operation_id: `tab-${randomUUID()}`, path: 'mounted:tab press' }
+      }
+      const label = await fx.mounted.closeTab(instance)
+      return { outcome: 'accepted', operation_id: `tab-${randomUUID()}`, label, path: 'mounted:tab bar Close' }
+    }
+    if (act === 'tab.reopen') {
+      const instance = mountedView(fx, params.view_id)
+      await fx.mounted.reopenTab(String(params.label), instance)
+      return { outcome: 'accepted', operation_id: `tab-${randomUUID()}`, path: 'mounted:tab bar Reopen' }
+    }
+    if (act === 'tabs.split' || act === 'tabs.maximize') {
+      if (!fx.mounted) throw new BlockedError(`ui.action ${act} ${MOUNT_ONLY}`)
+      const on = act === 'tabs.split' ? await fx.mounted.toggleSplit() : await fx.mounted.toggleMaximize()
+      return { outcome: 'accepted', operation_id: `tabs-${randomUUID()}`, pressed: on, path: `mounted:tab bar ${act === 'tabs.split' ? 'Split' : 'Maximize'}` }
+    }
+    if (act === 'terminal.choose') {
+      if (!fx.mounted) throw new BlockedError(`ui.action terminal.choose ${MOUNT_ONLY}`)
+      await fx.mounted.chooseTerminalRow(String(params.option))
+      fx.issuedViews.add('code:terminal')
+      return { outcome: 'accepted', operation_id: `choose-${randomUUID()}`, view_id: 'code:terminal', path: 'mounted:Terminal chooser row press + Enter' }
+    }
+    if (act === 'project.switch') {
+      if (!fx.mounted) throw new BlockedError(`ui.action project.switch ${MOUNT_ONLY}`)
+      const { projectId, previousProjectId, rebound } = await fx.mounted.switchProject({ projectId: params.project_id, title: params.title })
+      return {
+        outcome: 'accepted',
+        operation_id: `project-${randomUUID()}`,
+        project_id: projectId,
+        previous_project_id: previousProjectId,
+        rebound,
+        path: 'mounted:shell setProjectId',
+      }
+    }
+    if (act === 'view.adopt') {
+      // Names a mounted module this run will act on (code:<instance>) once a readback shows it mounted.
+      if (!fx.mounted) throw new BlockedError(`ui.action view.adopt ${MOUNT_ONLY}`)
+      const instance = String(params.view_id).replace(/^code:/, '')
+      if (!(await fx.mounted.mounts()).some((m) => m.instance === instance)) throw new Error(`No mounted module ${instance}`)
+      fx.issuedViews.add(`code:${instance}`)
+      return { outcome: 'accepted', operation_id: `adopt-${randomUUID()}`, view_id: `code:${instance}`, path: 'mounted:module element' }
+    }
+
     if (act === 'key') {
       if (!fx.mounted) throw new BlockedError(`ui.action key ${MOUNT_ONLY}`)
       await fx.mounted.page.keyboard.press(params.key)
@@ -1176,6 +1234,14 @@ async function handle(method, params) {
     return {
       instances: [...seen].map(([instance_id, workspace_id]) => ({ instance_id, workspace_id })),
       evidence: evidenceOf(['dom'], `mounted:${UI_ORIGIN}/code data-workspace-runtime`, 'instances', { mounts: all }),
+    }
+  }
+
+  if (method === 'observe.location') {
+    const location = await fx.mounted.location()
+    return {
+      ...location,
+      evidence: evidenceOf(['dom'], `mounted:${UI_ORIGIN} window.location`, 'location', location),
     }
   }
 

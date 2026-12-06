@@ -1,8 +1,9 @@
 // Drives the acceptance adapter against a mounted /code page and checks two properties from its
-// real readbacks: opening a file yields exactly one mounted view (reopening reuses it), and a
-// pointer press into the opened view puts focus in it. Used for the TR-I04-04 mutation check: run it with
+// real readbacks: opening a file yields exactly one mounted view (reopening reuses it), opening it
+// moves focus to that view (SPEC 15.8 expected focus target, IDE-028), and a pointer press into the
+// opened view puts focus in it. Used for the TR-I04-04 mutation check: run it with
 // THEOREM_IDE_ADAPTER_FAULT=duplicate-view or wrong-focus and it must fail; without a fault it
-// must pass. Exit 0 = both properties held; 1 = a property failed; 2 = blocked or infrastructure.
+// must pass. Exit 0 = every property held; 1 = a property failed; 2 = blocked or infrastructure.
 //
 //   node scripts/e2e/terminal-ide-adapter/self-check.mjs
 //
@@ -58,9 +59,6 @@ try {
 
   const opened = await must('ui.action', { fixture_id: fixtureId, action: 'open', resource: file })
   const afterOpen = await must('observe.layout', { fixture_id: fixtureId })
-  // Where opening leaves focus is reported, not asserted: the property checked is that a press into
-  // the opened view puts focus in that view.
-  console.log(JSON.stringify({ observed: 'focus after open', focus_target: afterOpen.focus_target, focus_accessible: afterOpen.focus_accessible, evidence: afterOpen.evidence.uri }))
   await must('ui.action', { fixture_id: fixtureId, action: 'press_view', view_id: opened.view_id })
   const view = await must('observe.view', { fixture_id: fixtureId, view_id: opened.view_id })
   const layout = await must('observe.layout', { fixture_id: fixtureId })
@@ -81,6 +79,13 @@ try {
     second: again.view_id,
     mounted_elements: viewAgain.mounted_elements,
     evidence: viewAgain.evidence.uri,
+  })
+  // An explicit open hands the keyboard to the opened editor (SPEC 15.8: moving and opening keep "the
+  // expected focus target"; IDE-028 coherent focus), so typing goes to it without a press first.
+  check('opening a file moves focus to the opened view', afterOpen.focus_target === opened.view_id, {
+    focus_target: afterOpen.focus_target,
+    focus_accessible: afterOpen.focus_accessible,
+    evidence: afterOpen.evidence.uri,
   })
   check('a press into the opened view puts focus in it', view.focused === true && layout.focus_target === opened.view_id, {
     focused: view.focused,
