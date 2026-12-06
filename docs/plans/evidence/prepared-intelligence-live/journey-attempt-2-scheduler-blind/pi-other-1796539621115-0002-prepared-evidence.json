@@ -1,0 +1,30 @@
+{
+  "observed_at": "2026-12-06T06:47:08.536Z",
+  "readback_class": [
+    "dom"
+  ],
+  "source": "mounted:http://localhost:3181/code [data-code-module=review] [data-prepared-evidence]",
+  "raw": {
+    "review_mounted": true,
+    "section": true,
+    "status": null,
+    "buttons": [],
+    "watches": [
+      {
+        "topic": "deps-eb426be5",
+        "status": null,
+        "refused": true,
+        "role": "alert",
+        "rows": [],
+        "links": [],
+        "receipt_id": null,
+        "receipt": null,
+        "limits": null,
+        "ran": null,
+        "run_failed": null,
+        "text": "deps-eb426be5\n\nNot in scope: this account may not read this watch, or there is no such watch. Nothing about it is shown."
+      }
+    ],
+    "diagnostics": null
+  }
+}

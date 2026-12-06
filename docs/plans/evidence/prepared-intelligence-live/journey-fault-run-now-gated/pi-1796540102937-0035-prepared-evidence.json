@@ -1,0 +1,97 @@
+{
+  "observed_at": "2026-12-06T06:56:41.250Z",
+  "readback_class": [
+    "dom"
+  ],
+  "source": "mounted:http://localhost:3181/code [data-code-module=review] [data-prepared-evidence]",
+  "raw": {
+    "review_mounted": true,
+    "section": true,
+    "status": null,
+    "buttons": [
+      "Run now",
+      "Run now",
+      "Run now",
+      "Run now"
+    ],
+    "watches": [
+      {
+        "topic": "deps-13dc9bbe",
+        "status": "current",
+        "refused": false,
+        "role": null,
+        "rows": [
+          "topic_document:02b5e14f7fda9d53db6b01d5dbafefeb5293234ac31d8e4b19d3d2c2004cd2c6",
+          "topic_document:68da7e4e9ef8bf57cc9e217022086b9eea78483c0c33d02d8e40cbe4dbf2ea7a"
+        ],
+        "links": [
+          "http://127.0.0.1:8487/a",
+          "http://127.0.0.1:8487/b"
+        ],
+        "receipt_id": "dependency_watch_receipt:502a2a709e4be38294beba8f764e8cca00ecf4122b10998504212c8545b63d4a",
+        "receipt": "Receiptdependency_watch_receipt:502a2a709e4be38294beba8f764e8cca00ecf4122b10998504212c8545b63d4a · generation 3 · automatic runBasiscommitted sha256:df331 · live sha256:df331Committed2026-12-06 06:52 UTCEnginelotus@aa81339c813e",
+        "limits": "These are model verdicts (kept or not): they carry no confidence score, and they are suggestions, not diagnostics.3 sources evaluated; 3 computed in this run, 0 reused from the previous result.Model: openrouter/deepseek/deepseek-v4-flash-0731.",
+        "ran": null,
+        "run_failed": null,
+        "text": "deps-13dc9bbe · deps-13dc9bbe.toml\ncurrent\nRun now\n\nCurrent: the committed result answers the current inputs\n\nhttp://127.0.0.1:8487/a\nkept · topic-fetch:topic_work:9bca3ebacb6269037e7c71390ffe8dec46e700ff3ffd836ec053bebebe6f5cab:0 · sha256:f31a20cd325648a01e7c4ee97d79a872c7beb9edfe8c1ddc8fb32b7b58ab761a · fetched 2026-12-06 06:51 UTC\nhttp://127.0.0.1:8487/b\nkept · topic-fetch:topic_work:346943e10d45a602af074b863641a8e6a98cc84389218a012ac10f8cd037dfb9:0 · sha256:f07618f6cd3b07681b9d96bd2dd3f27790d2c204c499db81cf5372dd542d5e75 · fetched 2026-12-06 06:51 UTC\nReceipt\ndependency_watch_receipt:502a2a709e4be38294beba8f764e8cca00ecf4122b10998504212c8545b63d4a · generation 3 · automatic run\nBasis\ncommitted sha256:df331 · live sha256:df331\nCommitted\n2026-12-06 06:52 UTC\nEngine\nlotus@aa81339c813e\nThese are model verdicts (kept or not): they carry no confidence score, and they are suggestions, not diagnostics.\n3 sources evaluated; 3 computed in this run, 0 reused from the previous result.\nModel: openrouter/deepseek/deepseek-v4-flash-0731."
+      },
+      {
+        "topic": "deps-16fdf12a",
+        "status": "current",
+        "refused": false,
+        "role": null,
+        "rows": [
+          "topic_document:1bac442e0d57a06ff38d22dc1d2e7c1ae801ca3d3990183655cd94c6dfc93961"
+        ],
+        "links": [
+          "http://127.0.0.1:8487/a"
+        ],
+        "receipt_id": "dependency_watch_receipt:5d610aede47f9e153a07a5bc709a3a3e5c60ed7a89e9a5df7e18ac54759f499f",
+        "receipt": "Receiptdependency_watch_receipt:5d610aede47f9e153a07a5bc709a3a3e5c60ed7a89e9a5df7e18ac54759f499f · generation 1 · automatic runBasiscommitted sha256:5bf81 · live sha256:5bf81Committed2026-12-06 06:56 UTCEnginelotus@aa81339c813e",
+        "limits": "These are model verdicts (kept or not): they carry no confidence score, and they are suggestions, not diagnostics.3 sources evaluated; 3 computed in this run, 0 reused from the previous result.Model: openrouter/deepseek/deepseek-v4-flash-0731.",
+        "ran": null,
+        "run_failed": null,
+        "text": "deps-16fdf12a · deps-16fdf12a.toml\ncurrent\nRun now\n\nCurrent: the committed result answers the current inputs\n\nhttp://127.0.0.1:8487/a\nkept · topic-fetch:topic_work:fd67393ada860f12c4afa7e4fd08f5b7e148d025f42a7d41800087b672b45706:0 · sha256:f31a20cd325648a01e7c4ee97d79a872c7beb9edfe8c1ddc8fb32b7b58ab761a · fetched 2026-12-06 06:55 UTC\nReceipt\ndependency_watch_receipt:5d610aede47f9e153a07a5bc709a3a3e5c60ed7a89e9a5df7e18ac54759f499f · generation 1 · automatic run\nBasis\ncommitted sha256:5bf81 · live sha256:5bf81\nCommitted\n2026-12-06 06:56 UTC\nEngine\nlotus@aa81339c813e\nThese are model verdicts (kept or not): they carry no confidence score, and they are suggestions, not diagnostics.\n3 sources evaluated; 3 computed in this run, 0 reused from the previous result.\nModel: openrouter/deepseek/deepseek-v4-flash-0731."
+      },
+      {
+        "topic": "deps-34865338",
+        "status": "current",
+        "refused": false,
+        "role": null,
+        "rows": [
+          "topic_document:92581e43c94c8ca9d1322683489c8c34fd4c30830e121fef37950af0b1234c68",
+          "topic_document:bf31bb1420f617ab120b655b1e8b6fa61fe6193cfe043e872d9b58ea20255d30"
+        ],
+        "links": [
+          "http://127.0.0.1:8487/a",
+          "http://127.0.0.1:8487/b"
+        ],
+        "receipt_id": "dependency_watch_receipt:add0124c1983cba29f283716ec61604970fd95460dca0bfdd57e00b315c80f04",
+        "receipt": "Receiptdependency_watch_receipt:add0124c1983cba29f283716ec61604970fd95460dca0bfdd57e00b315c80f04 · generation 2 · explicit runBasiscommitted sha256:152fd · live sha256:152fdCommitted2026-12-06 06:54 UTCEnginelotus@aa81339c813e",
+        "limits": "These are model verdicts (kept or not): they carry no confidence score, and they are suggestions, not diagnostics.3 sources evaluated; 3 computed in this run, 0 reused from the previous result.Model: openrouter/deepseek/deepseek-v4-flash-0731.",
+        "ran": null,
+        "run_failed": null,
+        "text": "deps-34865338 · deps-34865338.toml\ncurrent\nRun now\n\nCurrent: the committed result answers the current inputs\n\nhttp://127.0.0.1:8487/a\nkept · topic-fetch:topic_work:6d18a4cde666f0923daa18a844cf68d16b95744b90f46c755958c7ca8cf7e3c4:0 · sha256:f31a20cd325648a01e7c4ee97d79a872c7beb9edfe8c1ddc8fb32b7b58ab761a · fetched 2026-12-06 06:53 UTC\nhttp://127.0.0.1:8487/b\nkept · topic-fetch:topic_work:8e2c7eb151428c502ea461fb3a63330ecec32e442668cb4cfb3004982c67d20d:0 · sha256:f07618f6cd3b07681b9d96bd2dd3f27790d2c204c499db81cf5372dd542d5e75 · fetched 2026-12-06 06:53 UTC\nReceipt\ndependency_watch_receipt:add0124c1983cba29f283716ec61604970fd95460dca0bfdd57e00b315c80f04 · generation 2 · explicit run\nBasis\ncommitted sha256:152fd · live sha256:152fd\nCommitted\n2026-12-06 06:54 UTC\nEngine\nlotus@aa81339c813e\nThese are model verdicts (kept or not): they carry no confidence score, and they are suggestions, not diagnostics.\n3 sources evaluated; 3 computed in this run, 0 reused from the previous result.\nModel: openrouter/deepseek/deepseek-v4-flash-0731."
+      },
+      {
+        "topic": "deps-eb426be5",
+        "status": "current",
+        "refused": false,
+        "role": null,
+        "rows": [
+          "topic_document:c37238a08e1674efa34a8c7bc2fc45a4bd4283968829f8763940929e590feae7"
+        ],
+        "links": [
+          "http://127.0.0.1:8487/a"
+        ],
+        "receipt_id": "dependency_watch_receipt:a9d88f68967aa4e2eb6f277d1dc56b3caff6fd54cd49ee5d39cb5397fc250814",
+        "receipt": "Receiptdependency_watch_receipt:a9d88f68967aa4e2eb6f277d1dc56b3caff6fd54cd49ee5d39cb5397fc250814 · generation 3 · automatic runBasiscommitted sha256:a2291 · live sha256:a2291Committed2026-12-06 06:54 UTCEnginelotus@aa81339c813e",
+        "limits": "These are model verdicts (kept or not): they carry no confidence score, and they are suggestions, not diagnostics.3 sources evaluated; 3 computed in this run, 0 reused from the previous result.Model: openrouter/deepseek/deepseek-v4-flash-0731.",
+        "ran": null,
+        "run_failed": null,
+        "text": "deps-eb426be5 · deps-eb426be5.toml\ncurrent\nRun now\n\nCurrent: the committed result answers the current inputs\n\nhttp://127.0.0.1:8487/a\nkept · topic-fetch:topic_work:77069700b0d6cce84ad0e157dc8a2ea7b42d60b6d5fe1f4591d251475ffb59a0:0 · sha256:f31a20cd325648a01e7c4ee97d79a872c7beb9edfe8c1ddc8fb32b7b58ab761a · fetched 2026-12-06 06:54 UTC\nReceipt\ndependency_watch_receipt:a9d88f68967aa4e2eb6f277d1dc56b3caff6fd54cd49ee5d39cb5397fc250814 · generation 3 · automatic run\nBasis\ncommitted sha256:a2291 · live sha256:a2291\nCommitted\n2026-12-06 06:54 UTC\nEngine\nlotus@aa81339c813e\nThese are model verdicts (kept or not): they carry no confidence score, and they are suggestions, not diagnostics.\n3 sources evaluated; 3 computed in this run, 0 reused from the previous result.\nModel: openrouter/deepseek/deepseek-v4-flash-0731."
+      }
+    ],
+    "diagnostics": null
+  }
+}

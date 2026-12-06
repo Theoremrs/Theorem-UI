@@ -171,6 +171,65 @@ export async function focusedAccessible(page) {
   }
 }
 
+/** The Search Everywhere dialog as the page shows it: query, provider lines, results. Runs in the page. */
+export function readSearchInPage() {
+  const dialog = document.querySelector('[data-search-everywhere]')
+  if (!dialog) return { open: false }
+  const input = dialog.querySelector('[role="combobox"]')
+  return {
+    open: true,
+    label: dialog.getAttribute('aria-label'),
+    query: input?.value ?? null,
+    focused_in_dialog: Boolean(document.activeElement?.closest('[data-search-everywhere]')),
+    chord: dialog.querySelector('[data-search-chord]')?.getAttribute('data-search-chord') ?? null,
+    notice: dialog.querySelector('[data-search-notice]')?.textContent ?? '',
+    providers: [...dialog.querySelectorAll('[data-provider]')].map((el) => ({
+      id: el.getAttribute('data-provider'),
+      state: el.getAttribute('data-provider-state'),
+      role: el.getAttribute('role'),
+      text: el.textContent.trim(),
+    })),
+    results: [...dialog.querySelectorAll('[data-result]')].map((el) => ({
+      key: el.getAttribute('data-result'),
+      kind: el.getAttribute('data-result-kind'),
+      text: el.innerText.trim(),
+      highlighted: el.hasAttribute('data-highlighted'),
+    })),
+  }
+}
+
+/** Review's prepared evidence and the Diagnostics panel beside it. Runs in the page. */
+export function readPreparedEvidenceInPage() {
+  const review = document.querySelector('[data-code-module="review"]')
+  const section = review?.querySelector('[data-prepared-evidence]') ?? null
+  const diagnostics = document.querySelector('[data-code-module="diagnostics"]')
+  return {
+    review_mounted: Boolean(review),
+    section: Boolean(section),
+    status: section?.querySelector(':scope > [role="status"], :scope > [role="alert"]')?.textContent ?? null,
+    buttons: section ? [...section.querySelectorAll('button')].map((b) => b.textContent.trim()) : [],
+    watches: section
+      ? [...section.querySelectorAll('[data-watch]')].map((w) => ({
+          topic: w.getAttribute('data-watch'),
+          status: w.getAttribute('data-watch-status'),
+          refused: w.hasAttribute('data-watch-refused'),
+          role: w.getAttribute('role'),
+          rows: [...w.querySelectorAll('[data-watch-row]')].map((r) => r.getAttribute('data-watch-row')),
+          links: [...w.querySelectorAll('a')].map((a) => a.getAttribute('href')),
+          receipt_id: w.querySelector('[data-watch-receipt]')?.getAttribute('data-watch-receipt') ?? null,
+          receipt: w.querySelector('[data-watch-receipt]')?.textContent ?? null,
+          limits: w.querySelector('[data-watch-limits]')?.textContent ?? null,
+          ran: w.querySelector('[data-watch-ran]')?.textContent ?? null,
+          run_failed: w.querySelector('[data-watch-run-failed]')?.textContent ?? null,
+          text: w.innerText,
+        }))
+      : [],
+    diagnostics: diagnostics
+      ? { holds_evidence: Boolean(diagnostics.querySelector('[data-prepared-evidence], [data-watch]')), text: diagnostics.innerText }
+      : null,
+  }
+}
+
 export async function connectMounted({ ui, account, stateFile, chrome, fault, timeout = 120_000 }) {
   if (fault && !FAULT_SCRIPTS[fault]) throw new Error(`Unknown THEOREM_IDE_ADAPTER_FAULT "${fault}"; known: ${FAULTS.join(', ')}`)
   const executablePath = chrome || (existsSync(MAC_CHROME) ? MAC_CHROME : undefined)
@@ -347,6 +406,66 @@ export async function connectMounted({ ui, account, stateFile, chrome, fault, ti
         )
         .then(() => true, () => false)
       return { projectId: chosen.id, previousProjectId: chosen.previous, rebound }
+    },
+    /** Search Everywhere, read from the page. */
+    async search() {
+      return page.evaluate(readSearchInPage)
+    },
+    /** Review's prepared evidence, read from the page (the Review tab is shown first when it is a tab). */
+    async preparedEvidence() {
+      return page.evaluate(readPreparedEvidenceInPage)
+    },
+    /** Shows the Review module: its tab when /code arranges it as one. */
+    async showReview() {
+      const review = page.locator('[data-code-module="review"]').first()
+      if (!(await review.isVisible().catch(() => false))) {
+        const tab = page.getByRole('tab', { name: /^Review/ })
+        if (await tab.count()) await tab.first().click()
+      }
+      await review.waitFor({ state: 'visible', timeout: 30_000 })
+    },
+    /** The rail's Search Everywhere entry, pressed. */
+    async openSearchFromRail() {
+      await page.getByRole('button', { name: 'Search Everywhere', exact: true }).first().click()
+      await page.locator('[data-search-everywhere]').waitFor({ state: 'visible', timeout: 15_000 })
+    },
+    /** A result of this kind in the open picker (the nth), pressed as a person presses it. */
+    async chooseSearchResult(kind, index = 0) {
+      const item = page.locator(`[data-search-everywhere] [data-result-kind=${JSON.stringify(kind)}]`).nth(index)
+      await item.waitFor({ state: 'visible', timeout: 30_000 })
+      const text = (await item.innerText()).trim()
+      await item.click()
+      return text
+    },
+    /** Review's Run now for one watch, pressed; false when the control is disabled. */
+    async pressRunNow(topicId) {
+      const run = page.locator(`[data-code-module="review"] [data-watch=${JSON.stringify(topicId)}] [data-watch-run]`).first()
+      await run.waitFor({ state: 'visible', timeout: 30_000 })
+      // A disabled control is reported, not waited on: whether the press was possible is the answer.
+      if (!(await run.isEnabled())) return false
+      await run.click()
+      return true
+    },
+    /**
+     * One operation against Theorem's native /graphql as the signed-in person, through the product's own
+     * client (lib/theorem/graphql, with lib/theorem/client mutate for a mutation): the owner's answer or
+     * its errors, never thrown.
+     */
+    async graphql(query, variables, { mutation = false } = {}) {
+      return page.evaluate(
+        async ({ query, variables, mutation }) => {
+          const { graphql, GraphQLRequestError } = await import('/src/lib/theorem/graphql.ts')
+          const { mutate } = await import('/src/lib/theorem/client.ts')
+          try {
+            const data = mutation ? await mutate((headers) => graphql(query, variables, headers)) : await graphql(query, variables)
+            return { data }
+          } catch (error) {
+            if (error instanceof GraphQLRequestError) return { errors: error.errors }
+            return { errors: [{ message: String(error?.message ?? error) }] }
+          }
+        },
+        { query, variables, mutation },
+      )
     },
     async location() {
       return page.evaluate(() => ({

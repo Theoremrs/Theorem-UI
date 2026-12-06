@@ -1,0 +1,48 @@
+{
+  "observed_at": "2026-12-06T06:54:11.118Z",
+  "readback_class": [
+    "dom",
+    "a11y"
+  ],
+  "source": "mounted:http://localhost:3181/code [data-search-everywhere]",
+  "raw": {
+    "open": true,
+    "label": "Search Everywhere",
+    "query": "deps-34865338",
+    "focused_in_dialog": true,
+    "chord": "Mod+Shift+E",
+    "notice": "",
+    "providers": [
+      {
+        "id": "text",
+        "state": "done",
+        "role": null,
+        "text": "Text: 0 results"
+      },
+      {
+        "id": "maintained",
+        "state": "done",
+        "role": null,
+        "text": "Maintained: 2 results"
+      }
+    ],
+    "results": [
+      {
+        "key": "maintained:watch:deps-34865338",
+        "kind": "maintained",
+        "text": "deps-34865338.toml: deps-34865338\n1 maintained row",
+        "highlighted": true
+      },
+      {
+        "key": "maintained:watch:deps-34865338:topic_document:92581e43c94c8ca9d1322683489c8c34fd4c30830e121fef37950af0b1234c68",
+        "kind": "evidence",
+        "text": "127.0.0.1:8487/a: Kept\nEvidence for deps-34865338 · receipt topic-fetch:",
+        "highlighted": false
+      }
+    ],
+    "focus_accessible": {
+      "role": "combobox",
+      "name": "Search Everywhere"
+    }
+  }
+}

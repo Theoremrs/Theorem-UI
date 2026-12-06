@@ -1,0 +1,35 @@
+{
+  "observed_at": "2026-12-06T06:40:01.225Z",
+  "readback_class": [
+    "dom",
+    "a11y"
+  ],
+  "source": "mounted:http://localhost:3181/code [data-search-everywhere]",
+  "raw": {
+    "open": true,
+    "label": "Search Everywhere",
+    "query": "deps-13dc9bbe",
+    "focused_in_dialog": true,
+    "chord": "Mod+Shift+E",
+    "notice": "",
+    "providers": [
+      {
+        "id": "text",
+        "state": "failed",
+        "role": "alert",
+        "text": "Text: failed: This principal has no grant for the tenant execution host"
+      },
+      {
+        "id": "maintained",
+        "state": "loading",
+        "role": null,
+        "text": "Maintained: searching…"
+      }
+    ],
+    "results": [],
+    "focus_accessible": {
+      "role": "combobox",
+      "name": "Search Everywhere"
+    }
+  }
+}

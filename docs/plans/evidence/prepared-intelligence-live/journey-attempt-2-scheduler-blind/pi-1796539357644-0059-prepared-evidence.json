@@ -1,0 +1,47 @@
+{
+  "observed_at": "2026-12-06T06:46:56.108Z",
+  "readback_class": [
+    "dom"
+  ],
+  "source": "mounted:http://localhost:3181/code [data-code-module=review] [data-prepared-evidence]",
+  "raw": {
+    "review_mounted": true,
+    "section": true,
+    "status": null,
+    "buttons": [
+      "Run now",
+      "Run now"
+    ],
+    "watches": [
+      {
+        "topic": "deps-13dc9bbe",
+        "status": "current",
+        "refused": false,
+        "role": null,
+        "rows": [],
+        "links": [],
+        "receipt_id": "dependency_watch_receipt:c30bc46f9545d35a9eb6846422a4abd8b7e8e1336d2acf732b03a859c7eefffb",
+        "receipt": "Receiptdependency_watch_receipt:c30bc46f9545d35a9eb6846422a4abd8b7e8e1336d2acf732b03a859c7eefffb · generation 2 · explicit runBasiscommitted sha256:e38e8 · live sha256:e38e8Committed2026-12-06 06:40 UTCEnginelotus@aa81339c813e",
+        "limits": "These are model verdicts (kept or not): they carry no confidence score, and they are suggestions, not diagnostics.0 sources evaluated; 0 computed in this run, 0 reused from the previous result.",
+        "ran": null,
+        "run_failed": null,
+        "text": "deps-13dc9bbe · deps-13dc9bbe.toml\ncurrent\nRun now\n\nCurrent: the committed result answers the current inputs\n\nNo committed rows.\n\nReceipt\ndependency_watch_receipt:c30bc46f9545d35a9eb6846422a4abd8b7e8e1336d2acf732b03a859c7eefffb · generation 2 · explicit run\nBasis\ncommitted sha256:e38e8 · live sha256:e38e8\nCommitted\n2026-12-06 06:40 UTC\nEngine\nlotus@aa81339c813e\nThese are model verdicts (kept or not): they carry no confidence score, and they are suggestions, not diagnostics.\n0 sources evaluated; 0 computed in this run, 0 reused from the previous result."
+      },
+      {
+        "topic": "deps-eb426be5",
+        "status": "current",
+        "refused": false,
+        "role": null,
+        "rows": [],
+        "links": [],
+        "receipt_id": "dependency_watch_receipt:26fd8ea9251af8e6d7d5803b7c9133e24a1bb747931ff33563cd0432499272e5",
+        "receipt": "Receiptdependency_watch_receipt:26fd8ea9251af8e6d7d5803b7c9133e24a1bb747931ff33563cd0432499272e5 · generation 1 · explicit runBasiscommitted sha256:9f4d5 · live sha256:9f4d5Committed2026-12-06 06:46 UTCEnginelotus@aa81339c813e",
+        "limits": "These are model verdicts (kept or not): they carry no confidence score, and they are suggestions, not diagnostics.0 sources evaluated; 0 computed in this run, 0 reused from the previous result.",
+        "ran": "Ran now: stage run, commit committed; receipt dependency_watch_receipt:26fd8ea9251af8e6d7d5803b7c9133e24a1bb747931ff33563cd0432499272e5, generation 1",
+        "run_failed": null,
+        "text": "deps-eb426be5 · deps-eb426be5.toml\ncurrent\nRun now\n\nCurrent: the committed result answers the current inputs\n\nRan now: stage run, commit committed; receipt dependency_watch_receipt:26fd8ea9251af8e6d7d5803b7c9133e24a1bb747931ff33563cd0432499272e5, generation 1\n\nNo committed rows.\n\nReceipt\ndependency_watch_receipt:26fd8ea9251af8e6d7d5803b7c9133e24a1bb747931ff33563cd0432499272e5 · generation 1 · explicit run\nBasis\ncommitted sha256:9f4d5 · live sha256:9f4d5\nCommitted\n2026-12-06 06:46 UTC\nEngine\nlotus@aa81339c813e\nThese are model verdicts (kept or not): they carry no confidence score, and they are suggestions, not diagnostics.\n0 sources evaluated; 0 computed in this run, 0 reused from the previous result."
+      }
+    ],
+    "diagnostics": null
+  }
+}

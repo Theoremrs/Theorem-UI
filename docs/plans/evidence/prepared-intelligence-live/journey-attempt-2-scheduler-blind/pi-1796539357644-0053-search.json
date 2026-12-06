@@ -1,0 +1,42 @@
+{
+  "observed_at": "2026-12-06T06:46:51.182Z",
+  "readback_class": [
+    "dom",
+    "a11y"
+  ],
+  "source": "mounted:http://localhost:3181/code [data-search-everywhere]",
+  "raw": {
+    "open": true,
+    "label": "Search Everywhere",
+    "query": "deps-eb426be5",
+    "focused_in_dialog": true,
+    "chord": "Mod+Shift+E",
+    "notice": "",
+    "providers": [
+      {
+        "id": "text",
+        "state": "done",
+        "role": null,
+        "text": "Text: 0 results"
+      },
+      {
+        "id": "maintained",
+        "state": "done",
+        "role": null,
+        "text": "Maintained: 1 result"
+      }
+    ],
+    "results": [
+      {
+        "key": "maintained:watch:deps-eb426be5",
+        "kind": "maintained",
+        "text": "deps-eb426be5.toml: deps-eb426be5\n0 maintained rows · stale",
+        "highlighted": true
+      }
+    ],
+    "focus_accessible": {
+      "role": "combobox",
+      "name": "Search Everywhere"
+    }
+  }
+}

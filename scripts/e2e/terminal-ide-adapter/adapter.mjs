@@ -814,6 +814,28 @@ async function handle(method, params) {
     return { outcome: 'accepted', operation_id: opId }
   }
 
+  // Adapter extension: a topic config written through the topic owner's native upsertTopic as the signed-in
+  // person (the seed for the prepared-intelligence journey); the owner's answer is returned as it came.
+  if (method === 'owner.topic.upsert') {
+    if (!fx.mounted) throw new BlockedError(`owner.topic.upsert ${MOUNT_ONLY}`)
+    const read = await fx.mounted.graphql('mutation($config: JSON!) { upsertTopic(config: $config) }', { config: params.config }, { mutation: true })
+    return { ...read, evidence: evidenceOf(['owner'], `owner:${UI_ORIGIN}/graphql upsertTopic`, `topic-${params.config?.id}`, read) }
+  }
+
+  // Adapter extension: a source change reported to the topic owner (triggerTopicsForEvent), as the graph reports
+  // one; the scheduler takes the topic on its next tick.
+  if (method === 'owner.topic.trigger') {
+    if (!fx.mounted) throw new BlockedError(`owner.topic.trigger ${MOUNT_ONLY}`)
+    // Literals, as the owner's own tests write this mutation: JSON.stringify quotes each value safely.
+    const q = (v) => JSON.stringify(v)
+    const read = await fx.mounted.graphql(
+      `mutation { triggerTopicsForEvent(nodeId: ${q(String(params.node_id))}, labels: ${q((params.labels ?? []).map(String))}, changedProperties: ${q((params.changed_properties ?? []).map(String))}) }`,
+      {},
+      { mutation: true },
+    )
+    return { ...read, evidence: evidenceOf(['owner'], `owner:${UI_ORIGIN}/graphql triggerTopicsForEvent`, `trigger-${params.node_id}`, read) }
+  }
+
   if (method === 'owner.document.edit') {
     const res = params.resource
     const head = await hostOp(fx, res.workspace_id, 'documents.head', { resource_id: res.resource_id }, params.actor_id)
@@ -1114,6 +1136,29 @@ async function handle(method, params) {
       return { outcome: 'accepted', operation_id: opId, path: 'owner-api:host terminal.control' }
     }
 
+    // Adapter extensions (not contract actions) for the prepared-intelligence journey (IDE-015, IDE-072).
+    if (act === 'search.rail') {
+      if (!fx.mounted) throw new BlockedError(`ui.action search.rail ${MOUNT_ONLY}`)
+      await fx.mounted.openSearchFromRail()
+      return { outcome: 'accepted', operation_id: `search-rail-${randomUUID()}`, path: 'mounted:rail Search Everywhere button' }
+    }
+    if (act === 'search.choose') {
+      if (!fx.mounted) throw new BlockedError(`ui.action search.choose ${MOUNT_ONLY}`)
+      const text = await fx.mounted.chooseSearchResult(String(params.kind), Number(params.index ?? 0))
+      return { outcome: 'accepted', operation_id: `search-choose-${randomUUID()}`, chosen: text, path: 'mounted:press on a Search Everywhere result' }
+    }
+    if (act === 'review.show') {
+      if (!fx.mounted) throw new BlockedError(`ui.action review.show ${MOUNT_ONLY}`)
+      await fx.mounted.showReview()
+      return { outcome: 'accepted', operation_id: `review-show-${randomUUID()}`, path: 'mounted:Review tab' }
+    }
+    if (act === 'review.run_now') {
+      if (!fx.mounted) throw new BlockedError(`ui.action review.run_now ${MOUNT_ONLY}`)
+      const pressed = await fx.mounted.pressRunNow(String(params.topic_id))
+      if (!pressed) return { outcome: 'refused', code: 'control_disabled', path: "mounted:Review prepared evidence's Run now" }
+      return { outcome: 'accepted', operation_id: `run-now-${randomUUID()}`, path: "mounted:Review prepared evidence's Run now" }
+    }
+
     throw new BlockedError(`ui.action "${act}" is not wired to a mounted interaction`)
   }
 
@@ -1234,6 +1279,28 @@ async function handle(method, params) {
     return {
       instances: [...seen].map(([instance_id, workspace_id]) => ({ instance_id, workspace_id })),
       evidence: evidenceOf(['dom'], `mounted:${UI_ORIGIN}/code data-workspace-runtime`, 'instances', { mounts: all }),
+    }
+  }
+
+  if (method === 'observe.search') {
+    const search = await fx.mounted.search()
+    search.focus_accessible = await fx.mounted.focusedAccessible()
+    return { ...search, evidence: evidenceOf(['dom', 'a11y'], `mounted:${UI_ORIGIN}/code [data-search-everywhere]`, 'search', search) }
+  }
+
+  if (method === 'observe.prepared_evidence') {
+    const read = await fx.mounted.preparedEvidence()
+    return { ...read, evidence: evidenceOf(['dom'], `mounted:${UI_ORIGIN}/code [data-code-module=review] [data-prepared-evidence]`, 'prepared-evidence', read) }
+  }
+
+  if (method === 'observe.watch') {
+    const topicId = String(params.topic_id)
+    const read = await fx.mounted.graphql('query($topicId: String!) { dependencyWatch(topicId: $topicId) }', { topicId })
+    return {
+      topic_id: topicId,
+      watch: read.data?.dependencyWatch ?? null,
+      errors: read.errors ?? null,
+      evidence: evidenceOf(['owner'], `owner:${UI_ORIGIN}/graphql dependencyWatch(${topicId})`, `watch-${topicId}`, read),
     }
   }
 
