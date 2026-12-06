@@ -683,7 +683,25 @@ export function NoteEditor({
   const engine = useMemo(() => isEngineNote(note), [note])
   if (engine)
     return (
-      <NoteEngineEditor note={note} className={className} paneKey={toolsKey} />
+      <NoteEngineEditor
+        note={note}
+        className={className}
+        paneKey={toolsKey}
+        // A Theorem without the engine's routes cannot open the blocks: the
+        // note's Markdown projection is still shown, read-only, as it was
+        // before the engine took block trees.
+        fallback={
+          <HostObjectContext value={host}>
+            <MarkdownBlocks
+              markdown={note.markdown}
+              editable={false}
+              onChange={() => undefined}
+              exclude={note.documentId}
+              documentId={note.documentId}
+            />
+          </HostObjectContext>
+        }
+      />
     )
   return (
     <HostObjectContext value={host}>
