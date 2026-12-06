@@ -39,10 +39,10 @@ const KIT_TOLERANCE = {
 }
 
 /** The commit the Code composition references were captured from (`refs/code-composition-*@<pin>.png`). */
-const COMPOSITION_PIN = 'COMPOSITION_PIN'
+const COMPOSITION_PIN = '0b7d52c3'
 const COMPOSITION_TOLERANCE = {
   threshold: 0.1,
-  note: 'Self-reference for regression (lane original, ledger C06): the same story captured from this tree at the pinned commit, same container, same Chromium. Expected to differ by under 1% (glyph anti-aliasing); a larger share is a regression to look at. The differing share is reported, never a verdict.',
+  note: 'Self-reference for regression (lane original, ledger C06): the same story captured from this tree at the pinned commit, same container, same Chromium. Expected to differ by under 0.1% (measured: at most 15 pixels on a clean recapture; panel content moved 24px differs by 0.86%); a larger share is a regression to look at. The differing share is reported, never a verdict.',
 }
 
 export const STORIES: readonly StoryMeta[] = [

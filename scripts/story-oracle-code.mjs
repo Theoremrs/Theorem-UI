@@ -3,8 +3,12 @@ import { mkdirSync, writeFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { focusedAccessible, readLayoutInPage, readMountsInPage } from './e2e/terminal-ide-adapter/mounted.mjs'
 
-/** A state's render may differ from its reference by this share of pixels (at the story's pixelmatch threshold). */
-const STATE_BUDGET = 0.01
+/**
+ * A state's render may differ from its reference by this share of pixels (at the story's pixelmatch threshold).
+ * Measured at the pin: clean recaptures differ by at most 15 of 1,296,000 pixels; the panels' content moved
+ * down 24px differs by 0.86%, so a 1% budget let that through. 0.1% keeps two orders of margin either way.
+ */
+const STATE_BUDGET = 0.001
 
 export function scenarios(h) {
   const { renderPath, collage, EVIDENCE, listed } = h

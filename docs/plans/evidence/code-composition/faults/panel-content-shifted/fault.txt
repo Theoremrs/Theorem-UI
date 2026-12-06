@@ -1,0 +1,8 @@
+Fault: src/components/workbench/panel-surface.tsx, the panel content column gets `pt-6` (every Ratzilla panel's content drawn 24px lower).
+Restored from a cp in the same command (cmp identical), once per run.
+
+Static (story-oracle.mjs diff, number only): split 0.9%, moved 0.8%, history 0.0% (its Editor shows the historical view, not a Rust panel) -> static-diff.txt.
+Exact: split 11132 px (0.859%), moved 10571 px (0.816%); clean recaptures 2-15 px.
+This showed the first state budget (1%) let a 24px move through; it is now 0.1%.
+
+Interaction (interact code-composition-split, budget 0.1%): initial differs 0.8% -> "initial: render matches its reference" false (split-initial-collage.png); the run then stopped at the open step (the Files row press no longer opened Cargo.toml in the shifted panel; locator timeout, exit 1) -> oracle.log.

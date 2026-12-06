@@ -1,0 +1,21 @@
+code-composition-split-initial: 0.8% differs at 0.1, docs/plans/evidence/code-composition/split/initial/collage.png
+node:internal/modules/run_main:123
+    triggerUncaughtException(
+    ^
+
+locator.waitFor: Timeout 20000ms exceeded.
+Call log:
+  - waiting for locator('[data-code-module="editor"][data-editor-path="Cargo.toml"]') to be visible
+
+    at code-composition-split (scripts/story-oracle-code.mjs:78:90)
+    at async file:///Users/travisgilbert/Tech%20Dev%20Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/scripts/story-oracle.mjs:1972:22
+    at async withPage (scripts/story-oracle.mjs:133:20)
+    at async interact (scripts/story-oracle.mjs:1968:20)
+    at async file:///Users/travisgilbert/Tech%20Dev%20Local/Creative/worktrees/terminal-ide-0.3/theorem-ui/scripts/story-oracle.mjs:2127:29 {
+  log: [
+    `  - waiting for locator('[data-code-module="editor"][data-editor-path="Cargo.toml"]') to be visible`
+  ],
+  name: 'TimeoutError'
+}
+
+Node.js v22.23.1
