@@ -6,7 +6,8 @@
 // pageText/parsePage persistence).
 import { Render } from '@puckeditor/core'
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test'
-import { act } from 'react'
+import { act, useState } from 'react'
+import type { ReactNode } from 'react'
 import { cleanup, render } from '../../../test/workspace'
 import * as thread from '@/components/assistant-ui/elements/thread.aui'
 import { useComposerReferences } from '@/components/chat/composer-references'
@@ -499,7 +500,12 @@ function createLivePanelHarness() {
           modified: false,
         }),
         act: () => JSON.stringify({ outcome: 'accepted' }),
-        focus: () => {},
+        // As the real handle does: keyboard focus moves to the panel's own input.
+        focus: () =>
+          host
+            .closest('[data-ratzilla-panel]')
+            ?.querySelector('textarea')
+            ?.focus({ preventScroll: true }),
       }
 
       return {
@@ -1230,5 +1236,258 @@ describe('SPEC-THEOREM-CODE-1.0: 8-row Composability Acceptance Test', () => {
       view.container.querySelectorAll('[role="tab"]'),
     ).map((el) => el.textContent.trim())
     expect(tabTexts).toEqual(['Review', 'app.ts', 'Files', 'Terminal'])
+  })
+})
+
+const editorInput = (root: HTMLElement) =>
+  root.querySelector<HTMLTextAreaElement>(
+    '[data-code-module="editor"] textarea',
+  )
+const filesInput = (root: HTMLElement) =>
+  root.querySelector<HTMLTextAreaElement>(
+    '[data-code-module="files"] textarea',
+  )
+
+describe('IDE-068 / SPEC 15.8: an explicit open moves focus to the opened editor', () => {
+  test('Opening a file from Files in the tabbed Code page focuses the Editor input, not the document body', async () => {
+    const { runtime } = await createInMemoryWorkspaceRuntime(
+      'project:test',
+      'project-test',
+    )
+    const harness = createLivePanelHarness()
+    const view = await renderPage(
+      CODE_TEMPLATE.layout,
+      runtime,
+      harness.override,
+    )
+    await flushAsync()
+
+    const filesTab = Array.from(
+      view.container.querySelectorAll<HTMLButtonElement>('[role="tab"]'),
+    ).find((tab) => tab.textContent.trim() === 'Files')
+    expect(filesTab).toBeDefined()
+    await act(async () => {
+      filesTab!.click()
+    })
+    await flushAsync()
+    filesInput(view.container)!.focus()
+    expect(document.activeElement).toBe(filesInput(view.container))
+
+    await act(async () => {
+      harness.mountedByKey.get('files')!.selectFile('src/app.ts')
+    })
+    await flushAsync()
+
+    // The Files tab hid; the Editor shows the file and owns the keyboard.
+    const editor = view.container.querySelector<HTMLElement>(
+      '[data-code-module="editor"]',
+    )
+    expect(editor?.dataset.editorPath).toBe('src/app.ts')
+    expect(editor?.closest('[role="tabpanel"]')?.hasAttribute('hidden')).toBe(
+      false,
+    )
+    expect(document.activeElement).toBe(editorInput(view.container))
+    expect(document.activeElement).not.toBe(document.body)
+  })
+
+  test('A preview reveal (agent follow) opens the file without taking focus from Files', async () => {
+    const { runtime } = await createInMemoryWorkspaceRuntime(
+      'project:test',
+      'project-test',
+    )
+    const harness = createLivePanelHarness()
+    const layout: LayoutData = {
+      root: { props: { fill: true, frames: 'flush' } },
+      content: [
+        {
+          type: 'theorem.split',
+          props: {
+            id: 'focus-split',
+            direction: 'row',
+            ratio: 30,
+            height: 560,
+            first: [
+              {
+                type: 'theorem.code.files',
+                props: { id: 'files-1', title: 'Files', v: 1 },
+              },
+            ],
+            second: [
+              {
+                type: 'theorem.code.editor',
+                props: { id: 'ed-1', title: 'Editor', v: 1, path: '' },
+              },
+            ],
+          },
+        },
+      ],
+    }
+    const view = await renderPage(layout, runtime, harness.override)
+    await flushAsync()
+    filesInput(view.container)!.focus()
+
+    await act(async () => {
+      await useFollow.getState().requestReveal({
+        kind: 'file',
+        workspaceId: 'project-test',
+        projectId: 'project:test',
+        path: 'src/shared.ts',
+        preview: true,
+      })
+    })
+    await flushAsync()
+
+    expect(
+      view.container.querySelector<HTMLElement>('[data-code-module="editor"]')
+        ?.dataset.editorPath,
+    ).toBe('src/shared.ts')
+    expect(document.activeElement).toBe(filesInput(view.container))
+
+    // The same open made explicitly from Files moves focus to the Editor.
+    await act(async () => {
+      harness.mountedByKey.get('files-1')!.selectFile('src/app.ts')
+    })
+    await flushAsync()
+    expect(document.activeElement).toBe(editorInput(view.container))
+  })
+})
+
+/**
+ * As `renderPage`, with the runtime the page reads held in state, so a test can hand it over after the
+ * first render (the way a remounted module waits for its lease) or swap it for another workspace's.
+ */
+async function renderPageSwitchingRuntime(
+  layout: LayoutData,
+  initial: WorkspaceRuntime | undefined,
+  panelOverride: PanelMountOverride,
+) {
+  let setRuntime: (runtime: WorkspaceRuntime | undefined) => void = () => {}
+  function Runtime({ children }: { children: ReactNode }) {
+    const [runtime, set] = useState(initial)
+    setRuntime = set
+    return (
+      <WorkspaceRuntimeContext.Provider value={runtime}>
+        {children}
+      </WorkspaceRuntimeContext.Provider>
+    )
+  }
+  const prepared = prepareLayout(
+    layout,
+    (type) => moduleById(type),
+    (type) => LAYOUT_TYPES.has(type),
+  )
+  const view = await render(
+    <Runtime>
+      <PanelMountOverrideContext.Provider value={panelOverride}>
+        <PageRuntimeProvider>
+          <PageScopeProvider layout={layout}>
+            <Render
+              config={config}
+              data={prepared}
+              metadata={{ arranging: false, page: 'Pages/Test.page.json' }}
+            />
+          </PageScopeProvider>
+        </PageRuntimeProvider>
+      </PanelMountOverrideContext.Provider>
+    </Runtime>,
+  )
+  return {
+    view,
+    use: async (runtime: WorkspaceRuntime | undefined) => {
+      await act(async () => setRuntime(runtime))
+      await flushAsync()
+    },
+  }
+}
+
+const FILES_BESIDE_EDITOR: LayoutData = {
+  root: { props: { fill: true, frames: 'flush' } },
+  content: [
+    {
+      type: 'theorem.split',
+      props: {
+        id: 'scope-split',
+        direction: 'row',
+        ratio: 30,
+        height: 560,
+        first: [
+          {
+            type: 'theorem.code.files',
+            props: { id: 'files-1', title: 'Files', v: 1 },
+          },
+        ],
+        second: [
+          {
+            type: 'theorem.code.editor',
+            props: { id: 'ed-1', title: 'Editor', v: 1, path: '' },
+          },
+        ],
+      },
+    },
+  ],
+}
+
+describe('TR-I04-03: an Editor view belongs to the runtime of its account and workspace', () => {
+  test('an Editor mounted before its runtime arrives (a reopened tab waiting for its lease) shows the file the runtime kept for it', async () => {
+    const { runtime } = await createInMemoryWorkspaceRuntime(
+      'project:test',
+      'project-test',
+    )
+    runtime.setPanelContinuity('ed-1', { filePath: 'src/app.ts' })
+    const harness = createLivePanelHarness()
+    const page = await renderPageSwitchingRuntime(
+      FILES_BESIDE_EDITOR,
+      undefined,
+      harness.override,
+    )
+    await flushAsync()
+    await page.use(runtime)
+    const editor = page.view.container.querySelector<HTMLElement>(
+      '[data-code-module="editor"]',
+    )
+    expect(editor?.dataset.workspaceRuntime).toBe(runtime.key)
+    expect(editor?.dataset.editorPath).toBe('src/app.ts')
+  })
+
+  test("another workspace's runtime gets an Editor with none of the first one's file, draft mark or tab state", async () => {
+    const a = (await createInMemoryWorkspaceRuntime('project:a', 'project-a'))
+      .runtime
+    const b = (await createInMemoryWorkspaceRuntime('project:b', 'project-b'))
+      .runtime
+    expect(b.key).not.toBe(a.key)
+    const harness = createLivePanelHarness()
+    const page = await renderPageSwitchingRuntime(
+      FILES_BESIDE_EDITOR,
+      a,
+      harness.override,
+    )
+    await flushAsync()
+    await act(async () => {
+      harness.mountedByKey.get('files-1')!.selectFile('src/app.ts')
+    })
+    await flushAsync()
+    await act(async () => {
+      await harness.mountedByKey.get('ed-1')!.applyEdit('draft ', 0, 0)
+    })
+    await flushAsync()
+    const editorIn = () =>
+      page.view.container.querySelector<HTMLElement>(
+        '[data-code-module="editor"]',
+      )
+    expect(editorIn()?.dataset.editorPath).toBe('src/app.ts')
+    expect(editorIn()?.dataset.editorModified).toBe('true')
+
+    await page.use(b)
+    expect(editorIn()?.dataset.workspaceRuntime).toBe(b.key)
+    expect(editorIn()?.dataset.editorPath).toBe('')
+    expect(editorIn()?.dataset.editorModified).toBe('false')
+    expect(
+      page.view.container.querySelector('[aria-label="Unsaved changes"]'),
+    ).toBeNull()
+
+    // Back on the first workspace, its Editor takes up the file it kept.
+    await page.use(a)
+    expect(editorIn()?.dataset.workspaceRuntime).toBe(a.key)
+    expect(editorIn()?.dataset.editorPath).toBe('src/app.ts')
   })
 })

@@ -176,16 +176,26 @@ function WorkspaceUnavailable({
  * runtime. Supports multiple simultaneous Editor instances on the same file
  * with independent cursors/selections and live shared document synchronization.
  */
-function EditorModule({
+function EditorModule(props: ModuleViewProps) {
+  const workspace = useCodeWorkspace()
+  // The view's own state (its file, draft mark, history target) belongs to one account and workspace's
+  // runtime (TR-I04-03): another workspace's runtime, or the runtime arriving after the view mounted (a
+  // reopened tab waits for its lease), starts the view afresh from that runtime's continuity.
+  return (
+    <EditorView key={workspace.runtime?.key ?? ''} {...props} workspace={workspace} />
+  )
+}
+
+function EditorView({
   path: instancePath,
   settings,
   inputs,
   output,
   emit,
   arranging,
-}: ModuleViewProps) {
-  const { projectId, workspaceId, runtime, access, loading } =
-    useCodeWorkspace()
+  workspace,
+}: ModuleViewProps & { workspace: ReturnType<typeof useCodeWorkspace> }) {
+  const { projectId, workspaceId, runtime, access, loading } = workspace
   const threadId = useShell((s) => s.chatThreadId)
   const draftKey = threadId
     ? `thread:${threadId}`
@@ -213,6 +223,16 @@ function EditorModule({
   >()
 
   const hostRef = useRef<PanelHostHandle | undefined>(undefined)
+  const [hostReady, setHostReady] = useState(false)
+  // An explicit open (Files, Review's Edit file, Edit current working copy) hands the keyboard to
+  // this editor once its tab shows (SPEC 15.8 expected focus target, IDE-028). A preview or agent
+  // follow reveal never takes focus (SPEC 10.2, presence never steals focus).
+  const focusPendingRef = useRef(false)
+  const [focusRequest, setFocusRequest] = useState(0)
+  const requestFocus = useCallback(() => {
+    focusPendingRef.current = true
+    setFocusRequest((n) => n + 1)
+  }, [])
   const pendingRevealRef = useRef<
     { workspaceId: string; path: string; line?: number } | undefined
   >(undefined)
@@ -265,6 +285,7 @@ function EditorModule({
 
   const handleHost = useCallback((host: PanelHostHandle | undefined) => {
     hostRef.current = host
+    setHostReady(Boolean(host))
     const pending = pendingRevealRef.current
     if (host && pending) {
       pendingRevealRef.current = undefined
@@ -300,6 +321,7 @@ function EditorModule({
     if (!loc || !isSafeWorkspacePath(loc.path)) return
     openFileInHost(workspaceId, loc.path, loc.line)
     activateTab()
+    requestFocus()
   })
 
   useModuleAction('reveal', (payload) => {
@@ -408,10 +430,26 @@ function EditorModule({
         }
         openFileInHost(workspaceId, target.path, target.startLine)
         activateTab()
+        if (!target.preview) requestFocus()
         return { ok: true, intentId: intent.intentId, viewId: instancePath }
       },
     })
-  }, [workspaceId, projectId, runtime, instancePath, openFileInHost, activateTab])
+  }, [
+    workspaceId,
+    projectId,
+    runtime,
+    instancePath,
+    openFileInHost,
+    activateTab,
+    requestFocus,
+  ])
+
+  useEffect(() => {
+    if (!focusPendingRef.current || !visible || historicalTarget || !hostReady)
+      return
+    focusPendingRef.current = false
+    hostRef.current?.focus()
+  }, [focusRequest, visible, historicalTarget, hostReady])
 
   const routeReference = useCallback(
     (targetDraftKey: string, reference: ComposerReference) => {
@@ -507,6 +545,7 @@ function EditorModule({
             onAttachFeedback={handleHistoricalFeedback}
             onEditCurrentWorkingCopy={(filePath, line) => {
               openFileInHost(workspaceId, filePath, line)
+              requestFocus()
             }}
           />
         </div>
