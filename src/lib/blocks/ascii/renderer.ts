@@ -64,6 +64,32 @@ export class TextmodeAsciiRenderer {
     viewId: 'default',
     cameraRevision: 1,
   }
+  private contextLost = false
+  private readonly handleContextLost = (event: Event): void => {
+    event.preventDefault()
+    this.contextLost = true
+    this.available = false
+    this.ready = false
+    this.unavailableReason = 'webgl-context-lost'
+  }
+  private readonly handleContextRestored = (): void => {
+    if (this.disposed) return
+    this.contextLost = false
+    this.unavailableReason = undefined
+    if (this.sourceTexture) {
+      try {
+        this.sourceTexture.dispose()
+      } catch { /* ignore */ }
+      this.sourceTexture = null
+    }
+    if (this.tm) {
+      try {
+        this.tm.destroy()
+      } catch { /* ignore */ }
+      this.tm = null
+    }
+    this.initializeTextmode()
+  }
   private lastReceipt: AsciiFrameReceipt | null = null
   private lastTransfer: AsciiTransferReceipt = {
     mode: 'canvas-copy',
@@ -88,6 +114,8 @@ export class TextmodeAsciiRenderer {
     })
     this.canvas.width = Math.round(this.width * this.dpr)
     this.canvas.height = Math.round(this.height * this.dpr)
+    this.canvas.addEventListener('webglcontextlost', this.handleContextLost)
+    this.canvas.addEventListener('webglcontextrestored', this.handleContextRestored)
     this.initializeTextmode()
   }
 
@@ -138,7 +166,7 @@ export class TextmodeAsciiRenderer {
   }
 
   get isReady(): boolean {
-    return this.ready && this.available && !this.disposed
+    return this.ready && this.available && !this.contextLost && !this.disposed
   }
 
   get currentMode(): AsciiPresentationMode {
@@ -530,6 +558,8 @@ export class TextmodeAsciiRenderer {
     if (this.disposed) return
     this.disposed = true
     this.ready = false
+    this.canvas.removeEventListener('webglcontextlost', this.handleContextLost)
+    this.canvas.removeEventListener('webglcontextrestored', this.handleContextRestored)
     this.resolveReady()
     if (this.sourceTexture) {
       try {

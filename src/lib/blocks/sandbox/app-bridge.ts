@@ -321,11 +321,17 @@ const context = connectToPage().then((port) => {
         ?.getAttribute('data-theorem-source') ?? undefined
     // A view's own selection (a brush, a chosen node) stands until the view
     // clears it; a click inside the view does not replace it.
+    const chosenEntityId =
+      typeof chosen?.state?.entityId === 'string'
+        ? chosen.state.entityId
+        : chosen?.ids?.[0] !== undefined
+          ? String(chosen.ids[0])
+          : undefined
     void call<PageMethods, 'frame.selection'>(rpc, 'frame.selection', {
       text: text.slice(0, 4096),
       rowId: rowId?.slice(0, 200),
       field: field?.slice(0, 200),
-      entityId: entityId?.slice(0, 200),
+      entityId: (entityId ?? chosenEntityId)?.slice(0, 200),
       entityLabel: (entityLabel ?? chosen?.label)?.slice(0, 200),
       cellId: cellId?.slice(0, 200),
       source: source?.slice(0, 300),
@@ -595,6 +601,24 @@ const theorem = {
     chosen = selection
     await context
     reportSelection()
+  },
+  /** Announce stage tone (`dark` | `light`), presentation mode, or degraded status to the host shell. */
+  stage: async (info: {
+    tone?: 'dark' | 'light'
+    presentationMode?: string
+    title?: string
+    degradedReason?: string
+  }) => {
+    await call<PageMethods, 'frame.stage'>((await context).cells.rpc, 'frame.stage', {
+      ...(info.tone !== undefined && { tone: info.tone }),
+      ...(info.presentationMode !== undefined && {
+        presentationMode: info.presentationMode.slice(0, 64),
+      }),
+      ...(info.title !== undefined && { title: info.title.slice(0, 200) }),
+      ...(info.degradedReason !== undefined && {
+        degradedReason: info.degradedReason.slice(0, 200),
+      }),
+    })
   },
   /** Resolves once the page has connected this app. */
   ready: context.then(() => undefined),
