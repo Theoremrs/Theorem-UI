@@ -86,6 +86,40 @@ function Harness() {
           ),
         }))
       }}
+      onEditSlot={(slotId, prompt) => {
+        setArtifact((prev) => ({
+          ...prev,
+          revision: (prev.revision ?? 1) + 1,
+          mediaSlots: prev.mediaSlots.map((slot) =>
+            slot.slotId === slotId
+              ? {
+                  ...slot,
+                  originAssetId: slot.assetId,
+                  assetId: 'asset:sha256:v3-edited',
+                  generationId: 'gen-3',
+                  prompt,
+                }
+              : slot,
+          ),
+        }))
+      }}
+      onSubmitFeedback={({ summary, slotId }) => {
+        setArtifact((prev) => ({
+          ...prev,
+          feedback: [
+            ...(prev.feedback ?? []),
+            {
+              feedbackId: `fb-${(prev.feedback?.length ?? 0) + 1}`,
+              artifactRevision: prev.revision ?? 1,
+              slotId,
+              source: 'human_review',
+              status: 'open',
+              summary,
+              authorPrincipal: 'user:Travis-Gilbert',
+            },
+          ],
+        }))
+      }}
       onUpdateInstallationState={(installationId, key, value) => {
         setInstallations((prev) =>
           prev.map((inst) =>
@@ -135,5 +169,24 @@ describe('MixedArtifactSurface (W-06..W-08, I-08, AC-14, AC-18)', () => {
     })
     expect(alphaFilter.value).toBe('blocked')
     expect(betaFilter.value).toBe('all')
+
+    // Human feedback submission and slot editing preserve procedural source cleanly.
+    const feedbackInput = container.querySelector<HTMLInputElement>(
+      'input[aria-label="Artifact feedback note"]',
+    )!
+    await act(async () => {
+      setInputValue(feedbackInput, 'Add warm amber lantern')
+    })
+    await act(async () => {
+      feedbackInput
+        .closest('form')!
+        .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    })
+    expect(container.textContent).toContain('Add warm amber lantern')
+
+    await click(buttonNamed(container, 'Edit slot')!)
+    expect(container.textContent).toContain('asset:sha256:v3-edited')
+    expect(container.textContent).toContain('edited from asset:sha256:v2')
+    expect(sourceBox.value).toBe('(scene (title "Theorem v2") (columns 3))')
   })
 })

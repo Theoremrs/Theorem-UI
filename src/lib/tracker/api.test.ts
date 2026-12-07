@@ -103,4 +103,69 @@ describe('native tracker & media HTTP client', () => {
     expect(res.asset.assetId).toBe('asset:sha256:abc')
     expect(urls).toEqual(['/api/media/v1/generate'])
   })
+
+  it('calls native mixed artifact feedback and slot-edit endpoints', async () => {
+    const urls: string[] = []
+    const client = createTrackerClient({
+      fetchImpl: (async (input: RequestInfo | URL) => {
+        const url = String(input)
+        urls.push(url)
+        return new Response(
+          JSON.stringify({
+            artifact: {
+              artifactId: 'poster-1',
+              tenantId: 't1',
+              title: 'Poster',
+              proceduralSource: '(scene)',
+              parameters: {},
+              mediaSlots: {},
+              revision: 2,
+              feedback: [],
+            },
+            feedback: {
+              feedbackId: 'fb:1',
+              artifactRevision: 1,
+              slotId: 'hero',
+              source: 'human_review',
+              status: 'open',
+              summary: 'Add amber lantern',
+              issues: ['missing lantern'],
+              authorPrincipal: 'user:Travis-Gilbert',
+              createdAtMs: 1,
+            },
+            asset: {
+              assetId: 'asset:sha256:def',
+              digest: 'def',
+              mediaType: 'image/png',
+              byteLength: 256,
+              generationId: 'gen-2',
+              modelId: 'google/gemini-2.5-flash-image',
+              prompt: 'Add amber lantern',
+              originAssetId: 'asset:sha256:abc',
+              contentUrl: '/api/media/v1/assets/asset%3Asha256%3Adef',
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )
+      }) as typeof fetch,
+    })
+
+    const fb = await client.recordArtifactFeedback('poster-1', {
+      summary: 'Add amber lantern',
+      slotId: 'hero',
+      issues: ['missing lantern'],
+    })
+    expect(fb.feedback.feedbackId).toBe('fb:1')
+
+    const edited = await client.editArtifactMediaSlot('poster-1', 'hero', {
+      modelId: 'google/gemini-2.5-flash-image',
+      prompt: 'Add amber lantern',
+      addressedFeedbackIds: ['fb:1'],
+    })
+    expect(edited.asset.originAssetId).toBe('asset:sha256:abc')
+    expect(urls).toEqual([
+      '/api/artifacts/v1/mixed/poster-1/feedback',
+      '/api/artifacts/v1/mixed/poster-1/slots/hero/edit',
+    ])
+  })
 })
