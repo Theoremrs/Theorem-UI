@@ -22,6 +22,7 @@ const ALL = [
   op('documents.save'),
   op('documents.close'),
   op('documents.reconcile'),
+  op('documents.history'),
 ]
 
 async function setup() {
@@ -58,6 +59,7 @@ async function setup() {
       save: method('save', () => ({})),
       close: method('close', () => ({})),
       reconcile: method('reconcile', () => ({})),
+      history: method('history', () => ({ document_id: 'd1', revisions: [] })),
     },
   } as never
   const { environment } = testEnvironment(host, new FakeLive())
@@ -262,6 +264,79 @@ describe('AC-16: a reload brings the checkpointed draft back, never as accepted'
     })
     expect(after.state.pending[0]!.reason).toContain('revision 1')
     expect(after.state.pending[0]!.reason).toContain('revision 5')
+  })
+})
+
+// IDE-068/069: an edit whose answer was lost, then the page reloaded. The operation id persists with
+// what was sent, and the reload asks the host's revision history what became of it.
+describe('a sent edit kept across a reload is reconciled with the host history', () => {
+  const record = (insert: string) => ({
+    document_id: 'd1',
+    revision: 2,
+    parent_revision: 1,
+    content_hash: 'h2',
+    kind: 'edit',
+    operation_id: 'typed-1',
+    actor: 'local',
+    provenance: 'documents.edit',
+    path: 'a.txt',
+    edits: [{ start: 0, end: 0, insert, removed: '' }],
+  })
+  async function committedThenLost(history: unknown[]) {
+    const ctx = await setup()
+    // The host commits the edit; its answer never arrives.
+    ctx.on('edit', () => {
+      ctx.state.revision = 2
+      ctx.state.text = 'typed hello'
+      throw new Error('socket closed')
+    })
+    const before = await ctx.open()
+    const sent = await before.edit({
+      requestId: 'r',
+      operationId: 'typed-1',
+      baseRevision: seq(1),
+      edits: insert('typed '),
+    })
+    expect(sent.outcome).toBe('uncertain')
+    await before.flushLocal()
+    const editsBefore = ctx.count('edit')
+    ctx.on('history', () => ({ document_id: 'd1', revisions: history }))
+    const after = await ctx.open(ctx.owner())
+    return { ...ctx, after, editsBefore }
+  }
+
+  test('the host committed it as sent: settled, never applied or sent again', async () => {
+    const { after, count, editsBefore } = await committedThenLost([
+      record('typed '),
+    ])
+    expect(after.state.pending).toEqual([])
+    expect(after.state.text).toBe('typed hello')
+    expect(after.state.revision).toEqual(seq(2))
+    expect(count('edit')).toBe(editsBefore)
+    expect(await after.flushLocal()).toEqual({ state: 'accepted' })
+  })
+
+  test('the host committed another edit under the id: kept and refused, not settled', async () => {
+    const { after, count, editsBefore } = await committedThenLost([
+      record('other '),
+    ])
+    expect(after.state.pending).toHaveLength(1)
+    expect(after.state.pending[0]).toMatchObject({
+      operationId: 'typed-1',
+      state: 'refused',
+      edits: insert('typed '),
+    })
+    expect(after.state.pending[0]!.reason).toContain('different')
+    expect(count('edit')).toBe(editsBefore)
+  })
+
+  test('the host has no record of it: kept as restored for the person to settle', async () => {
+    const { after } = await committedThenLost([])
+    expect(after.state.pending).toHaveLength(1)
+    expect(after.state.pending[0]).toMatchObject({
+      operationId: 'typed-1',
+      state: 'restored',
+    })
   })
 })
 

@@ -49,8 +49,17 @@ export interface PendingEdit {
   baseRevision: Revision
   /** UTF-16 ranges against the text at `baseRevision`, as the caller sent them. */
   edits: TextChange[]
+  /** Unicode-scalar ranges as the host was sent them, once sent: the record a reload checks the host's history against. */
+  sent?: ScalarEdit[]
   state: PendingState
   reason?: string
+}
+
+/** One replacement in Unicode-scalar offsets, the host's unit. */
+export interface ScalarEdit {
+  start: number
+  end: number
+  insert: string
 }
 
 export interface DocumentState {
@@ -536,6 +545,64 @@ export function createDocuments(
         : { state: 'accepted' }
   }
 
+  /**
+   * An edit sent before a reload may have been committed with its answer lost. The host's revision
+   * history is the receipt: one committed exactly as sent (its base and scalar edits) is settled, since
+   * the head already holds it; one committed under its id with another edit is refused; one the
+   * history does not name stays restored for the person to settle. Nothing is applied or sent here.
+   */
+  async function reconcileSent(session: Session) {
+    const sent = [...session.pending.values()].filter(
+      (entry) => entry.state === 'restored' && entry.sent,
+    )
+    const history = docs().history
+    if (sent.length === 0 || !history) return
+    const from =
+      Math.min(...sent.map((entry) => Number(entry.baseRevision.value))) + 1
+    let revisions: RevisionRecord[]
+    try {
+      const answer = (await history(
+        {
+          ...env.headers(crypto.randomUUID()),
+          body: { document_id: session.documentId, from_revision: from },
+        },
+        once,
+      )) as { revisions?: RevisionRecord[] }
+      revisions = answer.revisions ?? []
+    } catch (error) {
+      console.warn(
+        'The document history could not be read:',
+        readableReason(error),
+      )
+      return
+    }
+    for (const entry of sent) {
+      const record = revisions.find(
+        (candidate) => candidate.operation_id === entry.operationId,
+      )
+      if (!record) continue
+      const same =
+        record.parent_revision === entry.baseRevision.value &&
+        record.edits.length === entry.sent!.length &&
+        record.edits.every(
+          (edit, index) =>
+            edit.start === entry.sent![index]!.start &&
+            edit.end === entry.sent![index]!.end &&
+            edit.insert === entry.sent![index]!.insert,
+        )
+      if (same) {
+        session.pending.delete(entry.operationId)
+      } else {
+        session.pending.set(entry.operationId, {
+          ...entry,
+          state: 'refused',
+          reason: `The host accepted operation ${entry.operationId} at revision ${record.revision} with a different edit; this one was not applied`,
+        })
+      }
+    }
+    remember(session)
+  }
+
   function serial<T>(session: Session, task: () => Promise<T>): Promise<T> {
     const next = session.queue.then(task, task)
     session.queue = next.catch(() => undefined)
@@ -774,6 +841,7 @@ export function createDocuments(
       session.savedRevision = raw.revision
     }
     await restore(session)
+    await reconcileSent(session)
     watch(session)
     sessions.set(path, session)
     return accepted(answers, session)
@@ -823,6 +891,7 @@ export function createDocuments(
             `${restored.length} edit${restored.length === 1 ? '' : 's'} kept on this device ${restored.length === 1 ? 'has' : 'have'} not been reconciled with revision ${session.revision}; settle ${restored.length === 1 ? 'it' : 'them'} first`,
           )
         }
+        let sent: ScalarEdit[] | undefined
         const hold = (state: PendingState, reason?: string) => {
           session.known.add(operationId)
           session.behind.delete(operationId)
@@ -830,6 +899,7 @@ export function createDocuments(
             operationId,
             baseRevision,
             edits: edits.map((change) => ({ ...change })),
+            ...(sent ? { sent: sent.map((change) => ({ ...change })) } : {}),
             state,
             reason,
           })
@@ -860,6 +930,7 @@ export function createDocuments(
               : 'A range splits a character',
           )
         }
+        sent = scalar
         hold('inflight')
         session.senders.set(operationId, own)
         const done = await run(
@@ -883,21 +954,20 @@ export function createDocuments(
             fingerprint: JSON.stringify([session.path, base, scalar]),
           },
         )
-        // The host journals every operation it accepted and refuses an id it has seen. Operation ids
-        // are unique per edit (and the idempotency fingerprint ties one to its base and ranges), so a
-        // duplicate is this very edit, applied earlier; the host applies an edit only at its base, so
-        // it is at base + 1. Its answer is that acceptance, not a refusal that would hold the editor.
-        const duplicate =
-          done.outcome === 'refused' && done.code === 'duplicate_operation'
-        if (done.outcome === 'accepted' || duplicate) {
-          const head: Head =
-            done.outcome === 'accepted'
-              ? (done.value as unknown as Head)
-              : { document_id: session.documentId, revision: base + 1 }
+        // A retry of an operation id the host already accepted is answered from the authority's receipt:
+        // `replayed` only when the receipt is this very edit (document, actor, base, edits), at its original
+        // revision, with the current head beside it. A different payload under the id is `operation_reused`
+        // (refused below); a bare `duplicate_operation` means the host saw the id but holds no receipt.
+        if (done.outcome === 'accepted') {
+          const answer = done.value as unknown as Head & {
+            replayed?: boolean
+            head?: { revision: number }
+          }
+          const latest = answer.head?.revision ?? answer.revision
           if (session.revision === base) {
-            if (head.revision === base + 1) {
+            if (answer.revision === base + 1) {
               session.text = applyEdits(session.text, checked.edits)
-              session.revision = head.revision
+              session.revision = answer.revision
               // Broadcast accepted edit to sibling views holding the same session (e.g. split editors).
               emitExcept(session, own, {
                 kind: 'changed',
@@ -910,14 +980,14 @@ export function createDocuments(
               })
             } else {
               // Someone else's revision sits between: take the host's text, and the edit is not applied as sent.
-              adopt(session, head)
+              adopt(session, answer)
               emit(session, {
                 kind: 'resync',
                 resource: resourceOf(session),
                 revision: seq(session.revision),
                 text: session.text,
               })
-              const reason = `The host is at revision ${head.revision}`
+              const reason = `The host is at revision ${answer.revision}`
               session.senders.delete(operationId)
               hold('conflicted', reason)
               return conflict(
@@ -932,7 +1002,19 @@ export function createDocuments(
           session.senders.delete(operationId)
           session.pending.delete(operationId)
           remember(session)
+          // Later revisions by others are read after this edit is acknowledged, so the editor never sees
+          // a resync while its own edit is still unanswered.
+          if (answer.replayed && latest > session.revision) {
+            queueMicrotask(() => void refreshQuietly(session))
+          }
           return accepted(answers, { revision: seq(session.revision) })
+        }
+        if (done.outcome === 'refused' && done.code === 'duplicate_operation') {
+          // Seen, with no receipt: whether it applied is unknown. Kept as sent until the stream or a reread
+          // settles it; never applied here and never answered as accepted.
+          const reason = `${done.reason}; whether it applied is not known`
+          hold('uncertain', reason)
+          return { ...answers, outcome: 'uncertain', reason }
         }
         if (done.outcome === 'refused' && STALE.has(done.code)) {
           // The host's answer was a stale-revision refusal: re-read, so the conflict carries the real head.

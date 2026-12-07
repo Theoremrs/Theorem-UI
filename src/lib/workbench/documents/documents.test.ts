@@ -478,19 +478,114 @@ describe('edit', () => {
     })
   })
 
-  test('a duplicate_operation refusal is this edit already applied: accepted at base + 1, and the next edit is sent (IDE-068)', async () => {
+  // IDE-068: the host answers a retried operation id from the authority's receipt.
+  test('a replayed acceptance is this edit, applied once, and the next edit is sent at its revision', async () => {
     const { open, on, state, count } = await setup()
     const doc = await open()
-    const events: DocumentEvent[] = []
-    doc.on((event) => events.push(event))
-    // The host applied the edit before, and its answer and live record never
-    // arrived; asked again under the same operation id, it refuses it as seen.
+    const sibling = await open()
+    const seen: DocumentEvent[] = []
+    sibling.on((event) => seen.push(event))
+    // The first answer was lost; the retry is matched against the receipt.
     on('edit', () => {
       state.revision = 2
       state.text = 'xhello'
+      return {
+        document_id: 'd1',
+        operation_id: 'lost',
+        replayed: true,
+        revision: 2,
+        content_hash: 'h2',
+        head: { document_id: 'd1', revision: 2 },
+      }
+    })
+    const done = await doc.edit({
+      requestId: 'r',
+      operationId: 'lost',
+      baseRevision: seq(1),
+      edits: [{ start: 0, end: 0, insert: 'x' }],
+    })
+    expect(done).toMatchObject({ outcome: 'accepted', value: { revision: seq(2) } })
+    expect(doc.state.text).toBe('xhello')
+    expect(doc.state.pending).toEqual([])
+    expect(seen.filter((event) => event.kind === 'changed')).toHaveLength(1)
+
+    on('edit', (request) => {
+      expect(request.base_revision).toBe(2)
+      state.revision = 3
+      state.text = 'xyhello'
+      return { document_id: 'd1', revision: 3, text: 'xyhello' }
+    })
+    const next = await doc.edit({
+      requestId: 'r2',
+      operationId: 'after',
+      baseRevision: seq(2),
+      edits: [{ start: 1, end: 1, insert: 'y' }],
+    })
+    expect(next).toMatchObject({ outcome: 'accepted', value: { revision: seq(3) } })
+    expect(count('edit')).toBe(2)
+    expect(doc.state.text).toBe('xyhello')
+  })
+
+  test('a replayed acceptance behind a later edit by another actor adopts the head, never re-applying', async () => {
+    const { open, on, state } = await setup()
+    const doc = await open()
+    on('edit', () => {
+      // Ours is revision 2; another actor's revision 3 came after it.
+      state.revision = 3
+      state.text = 'xhello!'
+      return {
+        document_id: 'd1',
+        operation_id: 'lost',
+        replayed: true,
+        revision: 2,
+        content_hash: 'h2',
+        head: { document_id: 'd1', revision: 3 },
+      }
+    })
+    const done = await doc.edit({
+      requestId: 'r',
+      operationId: 'lost',
+      baseRevision: seq(1),
+      edits: [{ start: 0, end: 0, insert: 'x' }],
+    })
+    expect(done).toMatchObject({ outcome: 'accepted', value: { revision: seq(2) } })
+    await Bun.sleep(0)
+    expect(doc.state.text).toBe('xhello!')
+    expect(doc.state.revision).toEqual(seq(3))
+    expect(doc.state.pending).toEqual([])
+  })
+
+  test('an operation id the host accepted with another payload is refused and the draft is kept', async () => {
+    const { open, on, state } = await setup()
+    const doc = await open()
+    on('edit', () => {
+      throw new HttpError(409, {
+        code: 'operation_reused',
+        message: 'operation reused was already accepted with a different edits',
+        detail: { operation_id: 'reused', mismatch: ['edits'] },
+      })
+    })
+    const done = await doc.edit({
+      requestId: 'r',
+      operationId: 'reused',
+      baseRevision: seq(1),
+      edits: [{ start: 0, end: 0, insert: 'x' }],
+    })
+    expect(done).toMatchObject({ outcome: 'refused', code: 'operation_reused' })
+    expect(doc.state.text).toBe('hello')
+    expect(state.text).toBe('hello')
+    expect(doc.state.pending).toMatchObject([
+      { operationId: 'reused', state: 'refused', edits: [{ start: 0, end: 0, insert: 'x' }] },
+    ])
+  })
+
+  test('a duplicate the host holds no receipt for stays uncertain, unapplied, with the draft kept', async () => {
+    const { open, on } = await setup()
+    const doc = await open()
+    on('edit', () => {
       throw new HttpError(409, {
         code: 'duplicate_operation',
-        detail: { operation_id: 'seen' },
+        detail: { operation_id: 'seen', evidence: 'unavailable' },
       })
     })
     const done = await doc.edit({
@@ -499,32 +594,12 @@ describe('edit', () => {
       baseRevision: seq(1),
       edits: [{ start: 0, end: 0, insert: 'x' }],
     })
-    expect(done).toMatchObject({
-      outcome: 'accepted',
-      value: { revision: seq(2) },
-    })
-    expect(doc.state.text).toBe('xhello')
-    expect(doc.state.revision).toEqual(seq(2))
-    expect(doc.state.pending).toEqual([])
-
-    // Nothing is held, so the editor's next edit goes out at revision 2.
-    on('edit', (request) => {
-      state.revision = 3
-      state.text = 'xyhello'
-      return { document_id: 'd1', revision: 3, text: 'xyhello', request }
-    })
-    const next = await doc.edit({
-      requestId: 'r2',
-      operationId: 'after',
-      baseRevision: seq(2),
-      edits: [{ start: 1, end: 1, insert: 'y' }],
-    })
-    expect(next).toMatchObject({
-      outcome: 'accepted',
-      value: { revision: seq(3) },
-    })
-    expect(count('edit')).toBe(2)
-    expect(doc.state.text).toBe('xyhello')
+    expect(done.outcome).toBe('uncertain')
+    expect(doc.state.text).toBe('hello')
+    expect(doc.state.revision).toEqual(seq(1))
+    expect(doc.state.pending).toMatchObject([
+      { operationId: 'seen', state: 'uncertain', edits: [{ start: 0, end: 0, insert: 'x' }] },
+    ])
   })
 
   test('edits are sent one after another, each checked against the revision it meets', async () => {
