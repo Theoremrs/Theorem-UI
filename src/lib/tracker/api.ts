@@ -311,5 +311,107 @@ export function createTrackerClient(opts: ClientOptions = {}) {
         opts,
       )
     },
+
+    listMixedArtifacts() {
+      return requestJson<{ artifacts: MixedArtifactWire[] }>(
+        '/api/artifacts/v1/mixed',
+        { method: 'GET', headers: buildHeaders(opts, false) },
+        opts,
+      )
+    },
+
+    getMixedArtifact(artifactId: string) {
+      return requestJson<{ artifact: MixedArtifactWire }>(
+        `/api/artifacts/v1/mixed/${encodeURIComponent(artifactId)}`,
+        { method: 'GET', headers: buildHeaders(opts, false) },
+        opts,
+      )
+    },
+
+    recordArtifactFeedback(
+      artifactId: string,
+      payload: {
+        summary: string
+        issues?: string[]
+        slotId?: string
+        source?: 'human_review' | 'visual_inspection' | 'page_check' | 'program_evaluator' | 'self_critique'
+        status?: 'open' | 'addressed' | 'approved' | 'rejected'
+      },
+    ) {
+      return requestJson<{ artifact: MixedArtifactWire; feedback: ArtifactFeedbackWire }>(
+        `/api/artifacts/v1/mixed/${encodeURIComponent(artifactId)}/feedback`,
+        {
+          method: 'POST',
+          headers: buildHeaders(opts, true, `artifact-feedback:${artifactId}`),
+          body: JSON.stringify(payload),
+        },
+        opts,
+      )
+    },
+
+    editArtifactMediaSlot(
+      artifactId: string,
+      slotId: string,
+      payload: {
+        modelId: string
+        prompt: string
+        sourceAssetId?: string
+        addressedFeedbackIds?: string[]
+      },
+    ) {
+      return requestJson<{ artifact: MixedArtifactWire; asset: MediaAssetWire }>(
+        `/api/artifacts/v1/mixed/${encodeURIComponent(artifactId)}/slots/${encodeURIComponent(slotId)}/edit`,
+        {
+          method: 'POST',
+          headers: buildHeaders(opts, true, `artifact-slot-edit:${artifactId}:${slotId}`),
+          body: JSON.stringify(payload),
+        },
+        opts,
+      )
+    },
   }
+}
+
+export type ArtifactFeedbackWire = {
+  feedbackId: string
+  artifactRevision: number
+  slotId?: string | null
+  source: 'human_review' | 'visual_inspection' | 'page_check' | 'program_evaluator' | 'self_critique'
+  status: 'open' | 'addressed' | 'approved' | 'rejected'
+  summary: string
+  issues: string[]
+  authorPrincipal: string
+  createdAtMs: number
+  addressedByRevision?: number | null
+}
+
+export type ArtifactRevisionWire = {
+  revision: number
+  changeKind: string
+  summary: string
+  slotId?: string | null
+  assetId?: string | null
+  originAssetId?: string | null
+  actor: string
+  recordedAtMs: number
+}
+
+export type MixedArtifactWire = {
+  artifactId: string
+  tenantId: string
+  title: string
+  proceduralSource: string
+  parameters: Record<string, unknown>
+  mediaSlots: Record<
+    string,
+    {
+      slotId: string
+      assetId: string
+      generationId: string
+      prompt: string
+    }
+  >
+  revision: number
+  feedback?: ArtifactFeedbackWire[]
+  revisionHistory?: ArtifactRevisionWire[]
 }

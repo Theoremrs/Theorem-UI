@@ -259,7 +259,7 @@ export function ComponentStackEditor({
       {resolution.rejectedOverrides.length > 0 ? (
         <div
           role="alert"
-          className="border-l-2 border-amber-400/70 bg-amber-500/10 px-3 py-2 text-[11px]"
+          className="rounded-md bg-amber-500/12 px-3 py-2 text-[11px]"
         >
           <strong>Owner-sealed overrides refused:</strong>
           <ul className="mt-1 list-disc pl-4">

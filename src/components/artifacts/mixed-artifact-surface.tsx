@@ -17,15 +17,30 @@ export type DurableMediaSlot = {
   originAssetId?: string
 }
 
+export type ArtifactFeedbackItem = {
+  feedbackId: string
+  artifactRevision: number
+  slotId?: string
+  source: string
+  status: 'open' | 'addressed' | 'approved' | 'rejected'
+  summary: string
+  issues?: string[]
+  authorPrincipal: string
+  addressedByRevision?: number
+}
+
 export type MixedEditableArtifactModel = {
   artifactId: string
   title: string
+  revision?: number
   /** Structured/procedural source (e.g. scene graph, layout spec, diagram code). */
   proceduralSource: string
   /** Editable parameters preserved independently of generated images. */
   parameters: Record<string, string | number>
   /** Durable generated image slots (regenerating updates only the slot ref). */
   mediaSlots: DurableMediaSlot[]
+  /** Structured review/visual feedback attached to specific revisions or slots. */
+  feedback?: ArtifactFeedbackItem[]
 }
 
 export type AppInstallationState = {
@@ -43,6 +58,8 @@ export type MixedArtifactSurfaceProps = {
   onUpdateProceduralSource: (nextSource: string) => void
   onUpdateParameter: (key: string, value: string | number) => void
   onRegenerateSlot: (slotId: string, prompt: string) => Promise<void> | void
+  onEditSlot?: (slotId: string, prompt: string) => Promise<void> | void
+  onSubmitFeedback?: (payload: { summary: string; slotId?: string }) => Promise<void> | void
   onUpdateInstallationState?: (
     installationId: string,
     key: string,
@@ -56,17 +73,31 @@ export function MixedArtifactSurface({
   onUpdateProceduralSource,
   onUpdateParameter,
   onRegenerateSlot,
+  onEditSlot,
+  onSubmitFeedback,
   onUpdateInstallationState,
 }: MixedArtifactSurfaceProps) {
   const [slotPrompts, setSlotPrompts] = useState<Record<string, string>>(() =>
     Object.fromEntries(artifact.mediaSlots.map((slot) => [slot.slotId, slot.prompt])),
   )
   const [regeneratingSlotId, setRegeneratingSlotId] = useState<string | null>(null)
+  const [feedbackDraft, setFeedbackDraft] = useState('')
+  const [feedbackSlot, setFeedbackSlot] = useState('')
 
   async function triggerRegenerate(slotId: string) {
     setRegeneratingSlotId(slotId)
     try {
       await onRegenerateSlot(slotId, slotPrompts[slotId] ?? '')
+    } finally {
+      setRegeneratingSlotId(null)
+    }
+  }
+
+  async function triggerEdit(slotId: string) {
+    if (!onEditSlot) return
+    setRegeneratingSlotId(slotId)
+    try {
+      await onEditSlot(slotId, slotPrompts[slotId] ?? '')
     } finally {
       setRegeneratingSlotId(null)
     }
@@ -181,11 +212,114 @@ export function MixedArtifactSurface({
                 >
                   {regeneratingSlotId === slot.slotId ? 'Regenerating…' : 'Regenerate slot'}
                 </button>
+                {onEditSlot ? (
+                  <button
+                    type="button"
+                    disabled={regeneratingSlotId === slot.slotId}
+                    onClick={() => void triggerEdit(slot.slotId)}
+                    className="shrink-0 whitespace-nowrap rounded bg-muted px-2.5 py-1 font-medium hover:bg-hover"
+                  >
+                    Edit slot
+                  </button>
+                ) : null}
               </div>
             </article>
           ))}
         </div>
       </div>
+
+      {(artifact.feedback && artifact.feedback.length > 0) || onSubmitFeedback ? (
+        <div
+          className="space-y-3 border-t border-border pt-5"
+          data-slot="artifact-feedback"
+        >
+          <div className="flex items-baseline justify-between gap-2">
+            <h4 className="font-semibold">
+              Feedback &amp; iteration ({artifact.feedback?.length ?? 0})
+            </h4>
+            {artifact.revision !== undefined ? (
+              <span className="font-mono text-[10px] opacity-70">rev {artifact.revision}</span>
+            ) : null}
+          </div>
+
+          {artifact.feedback && artifact.feedback.length > 0 ? (
+            <ul className="divide-y divide-border">
+              {artifact.feedback.map((item) => (
+                <li
+                  key={item.feedbackId}
+                  data-feedback-id={item.feedbackId}
+                  className="space-y-1 py-2 first:pt-0 last:pb-0"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-medium">{item.summary}</span>
+                    <span className="flex items-center gap-1.5 text-[10px] opacity-75">
+                      <span>rev {item.artifactRevision}</span>
+                      {item.slotId ? <span>slot:{item.slotId}</span> : null}
+                      <span
+                        className={`rounded px-1.5 py-0.5 ${
+                          item.status === 'open' ? 'bg-amber-500/12' : 'bg-muted/70'
+                        }`}
+                      >
+                        {item.status}
+                        {item.addressedByRevision ? ` @ rev ${item.addressedByRevision}` : ''}
+                      </span>
+                    </span>
+                  </div>
+                  <p className="text-[10px] opacity-70">
+                    {item.source} · {item.authorPrincipal}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+
+          {onSubmitFeedback ? (
+            <form
+              className="flex flex-wrap items-center gap-2"
+              onSubmit={(event) => {
+                event.preventDefault()
+                const summary = feedbackDraft.trim()
+                if (!summary) return
+                void onSubmitFeedback({
+                  summary,
+                  slotId: feedbackSlot || undefined,
+                })
+                setFeedbackDraft('')
+              }}
+            >
+              {artifact.mediaSlots.length > 0 ? (
+                <select
+                  aria-label="Feedback target slot"
+                  value={feedbackSlot}
+                  onChange={(event) => setFeedbackSlot(event.target.value)}
+                  className="rounded bg-muted/70 px-2 py-1 text-xs"
+                >
+                  <option value="">Whole artifact</option>
+                  {artifact.mediaSlots.map((slot) => (
+                    <option key={slot.slotId} value={slot.slotId}>
+                      Slot: {slot.slotId}
+                    </option>
+                  ))}
+                </select>
+              ) : null}
+              <input
+                type="text"
+                aria-label="Artifact feedback note"
+                value={feedbackDraft}
+                onChange={(event) => setFeedbackDraft(event.target.value)}
+                placeholder="Request a refinement for the next iteration..."
+                className="min-w-48 flex-1 rounded bg-muted/60 px-2.5 py-1 focus:outline-1 focus:outline-ring"
+              />
+              <button
+                type="submit"
+                className="shrink-0 whitespace-nowrap rounded bg-muted px-2.5 py-1 font-medium hover:bg-hover"
+              >
+                Send feedback
+              </button>
+            </form>
+          ) : null}
+        </div>
+      ) : null}
 
       {installations.length > 0 ? (
         <div

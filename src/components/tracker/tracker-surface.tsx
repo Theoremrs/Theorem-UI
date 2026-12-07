@@ -339,7 +339,7 @@ export function TrackerSurface({
         <div
           role="note"
           data-slot="conformance-without-acceptance-notice"
-          className="border-l-2 border-amber-400/60 bg-amber-500/[0.06] px-3 py-2 text-xs"
+          className="rounded-md bg-amber-500/12 px-3 py-2 text-xs"
         >
           100% specification conformance does not complete the feature while Feature Acceptance is
           unresolved. Recommended next transition:{' '}
