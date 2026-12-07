@@ -56,6 +56,8 @@ export interface WorkspaceAccessError {
 export interface ReviewContinuity {
   source: 'working' | 'staged' | 'branch' | 'run'
   runTarget?: { runId: string; delegationId?: string; label?: string }
+  /** The conversation run that started while this Review was mounted for this runtime. */
+  implicitRunId?: string
 }
 
 export interface PanelContinuityRecord {

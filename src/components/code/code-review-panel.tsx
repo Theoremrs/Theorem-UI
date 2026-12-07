@@ -121,6 +121,65 @@ function closestElement(node: Node | null): HTMLElement | null {
   return node instanceof HTMLElement ? node : node.parentElement
 }
 
+const RUN_UNATTRIBUTED =
+  'Run attribution unavailable: this turn has no recorded delegation or change-set snapshot. Switch to Working tree or Branch comparison to inspect checkout edits.'
+
+/** A part of a run Review could not read, named so it is never shown as an empty file. */
+interface ReviewGap {
+  readonly subject: string
+  readonly code: string
+  readonly reason: string
+}
+
+/** One load's answer and what it was read for. */
+interface LoadedReview {
+  readonly identity: string
+  readonly status: ScmStatusResult | null
+  readonly indexReview: IndexReview | null
+  readonly files: readonly ParsedDiffFile[]
+  readonly patchHashes: ReadonlyMap<string, string>
+  readonly snapshots: ReadonlyMap<string, { before: string; after: string }>
+  readonly error: string | null
+  readonly unavailable: string | null
+  readonly partial: readonly ReviewGap[]
+}
+
+const NO_FILES: readonly ParsedDiffFile[] = []
+const NO_HASHES: ReadonlyMap<string, string> = new Map()
+const NO_SNAPSHOTS: ReadonlyMap<string, { before: string; after: string }> =
+  new Map()
+const NO_PARTIAL: readonly ReviewGap[] = []
+
+const ownerIds = new WeakMap<object, number>()
+let nextOwnerId = 0
+/** A stable id per owner object, so another workspace's owner never matches this one's identity. */
+function ownerId(owner: object | undefined): string {
+  if (!owner) return '-'
+  let id = ownerIds.get(owner)
+  if (id === undefined) {
+    id = ++nextOwnerId
+    ownerIds.set(owner, id)
+  }
+  return String(id)
+}
+
+/** What a Review load is read for: the workspace, the owners, the source and the run or base it names. */
+export function reviewLoadIdentity(input: {
+  workspaceId: string
+  source: ReviewSourceKind
+  runId?: string
+  delegationId?: string
+  baseBranch: string
+  scm?: object
+  delegations?: object
+}): string {
+  const scope =
+    input.source === 'run'
+      ? `${input.runId ?? ''}/${input.delegationId ?? ''}/${ownerId(input.delegations)}`
+      : `${ownerId(input.scm)}/${input.source === 'branch' ? input.baseBranch : ''}`
+  return `${input.workspaceId}\u0000${input.source}\u0000${scope}`
+}
+
 export function CodeReviewPanel({
   workspaceId,
   draftKey,
@@ -150,20 +209,37 @@ export function CodeReviewPanel({
 
   const [baseBranch, setBaseBranch] = useState<string>('main')
   const [branches, setBranches] = useState<BranchInfo[]>([])
-  const [status, setStatus] = useState<ScmStatusResult | null>(null)
-  const [indexReview, setIndexReview] = useState<IndexReview | null>(null)
-  const [files, setFiles] = useState<ParsedDiffFile[]>([])
-  const [patchHashes, setPatchHashes] = useState<ReadonlyMap<string, string>>(
-    () => new Map(),
+  const targetRunId = runTarget?.runId
+  const targetDelegationId = runTarget?.delegationId
+  // What Review shows is one load's answer, tagged with what it was read for (TR-I04-03). It is shown,
+  // and its actions offered, only while Review still shows that source, run, base and owner; a load
+  // that finishes after the person moved on writes nothing.
+  const loadIdentity = useMemo(
+    () =>
+      reviewLoadIdentity({
+        workspaceId,
+        source,
+        runId: targetRunId,
+        delegationId: targetDelegationId,
+        baseBranch,
+        scm,
+        delegations,
+      }),
+    [workspaceId, source, targetRunId, targetDelegationId, baseBranch, scm, delegations],
   )
-  const [historicalSnapshots, setHistoricalSnapshots] = useState<
-    ReadonlyMap<string, { before: string; after: string }>
-  >(() => new Map())
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [unavailableReason, setUnavailableReason] = useState<string | null>(
-    null,
-  )
+  const [loaded, setLoaded] = useState<LoadedReview | null>(null)
+  const [loadingIdentity, setLoadingIdentity] = useState<string | null>(null)
+  const loadGeneration = useRef(0)
+  const shown = loaded?.identity === loadIdentity ? loaded : null
+  const status = shown?.status ?? null
+  const indexReview = shown?.indexReview ?? null
+  const files = shown?.files ?? NO_FILES
+  const patchHashes = shown?.patchHashes ?? NO_HASHES
+  const historicalSnapshots = shown?.snapshots ?? NO_SNAPSHOTS
+  const error = shown?.error ?? null
+  const unavailableReason = shown?.unavailable ?? null
+  const partial = shown?.partial ?? NO_PARTIAL
+  const loading = !shown || loadingIdentity === loadIdentity
   const [scmNotice, setScmNotice] = useState<{
     tone: 'error' | 'info'
     message: string
@@ -171,9 +247,26 @@ export function CodeReviewPanel({
   const [commitMessage, setCommitMessage] = useState('')
   const [committing, setCommitting] = useState(false)
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set())
-  const [selectedFilePath, setSelectedFilePath] = useState<string | null>(null)
-  const [textSelection, setTextSelection] = useState<DiffTextSelection | null>(
-    null,
+  const [selectedFile, setSelectedFile] = useState<{
+    identity: string
+    path: string
+  } | null>(null)
+  const selectedFilePath =
+    selectedFile?.identity === loadIdentity ? selectedFile.path : null
+  const setSelectedFilePath = useCallback(
+    (path: string) => setSelectedFile({ identity: loadIdentity, path }),
+    [loadIdentity],
+  )
+  const [heldSelection, setHeldSelection] = useState<{
+    identity: string
+    selection: DiffTextSelection
+  } | null>(null)
+  const textSelection =
+    heldSelection?.identity === loadIdentity ? heldSelection.selection : null
+  const setTextSelection = useCallback(
+    (selection: DiffTextSelection | null) =>
+      setHeldSelection(selection ? { identity: loadIdentity, selection } : null),
+    [loadIdentity],
   )
   const [copiedPath, setCopiedPath] = useState<string | null>(null)
   const panelRef = useRef<HTMLElement | null>(null)
@@ -199,20 +292,28 @@ export function CodeReviewPanel({
     }
   }, [scm])
 
-  const targetRunId = runTarget?.runId
-  const targetDelegationId = runTarget?.delegationId
-
   const loadReview = useCallback(async () => {
-    setLoading(true)
-    setError(null)
-    setUnavailableReason(null)
+    const generation = ++loadGeneration.current
+    const identity = loadIdentity
+    const current = () => generation === loadGeneration.current
+    const settle = (answer: Omit<LoadedReview, 'identity'>) => {
+      if (current()) setLoaded({ identity, ...answer })
+    }
+    const empty = {
+      status: null,
+      indexReview: null,
+      files: NO_FILES,
+      patchHashes: NO_HASHES,
+      snapshots: NO_SNAPSHOTS,
+      error: null,
+      unavailable: null,
+      partial: NO_PARTIAL,
+    } satisfies Omit<LoadedReview, 'identity'>
+    setLoadingIdentity(identity)
     try {
       if (source === 'run') {
         if (!targetRunId || !delegations) {
-          setFiles([])
-          setUnavailableReason(
-            'Run attribution unavailable: this turn has no recorded delegation or change-set snapshot. Switch to Working tree or Branch comparison to inspect checkout edits.',
-          )
+          settle({ ...empty, unavailable: RUN_UNATTRIBUTED })
           return
         }
         let delegationIds: string[] = targetDelegationId
@@ -229,44 +330,46 @@ export function CodeReviewPanel({
           } catch {
             delegationIds = []
           }
+          if (!current()) return
         }
         if (delegationIds.length === 0) {
-          setFiles([])
-          setUnavailableReason(
-            'Run attribution unavailable: this turn has no recorded delegation or change-set snapshot. Switch to Working tree or Branch comparison to inspect checkout edits.',
-          )
+          settle({ ...empty, unavailable: RUN_UNATTRIBUTED })
           return
         }
         const parsed: ParsedDiffFile[] = []
         const snaps = new Map<string, { before: string; after: string }>()
+        const gaps: ReviewGap[] = []
         for (const delegationId of delegationIds) {
           const listRes = await delegations.changes({
             runId: targetRunId,
             delegationId,
           })
+          if (!current()) return
           if (listRes.outcome !== 'accepted') {
+            const code =
+              listRes.outcome === 'refused' ? listRes.code : listRes.outcome
             if (delegationIds.length === 1) {
-              setFiles([])
-              const code =
-                listRes.outcome === 'refused' ? listRes.code : listRes.outcome
-              setUnavailableReason(
-                `Run attribution unavailable (${code}): ${listRes.reason}`,
-              )
+              settle({
+                ...empty,
+                unavailable: `Run attribution unavailable (${code}): ${listRes.reason}`,
+              })
               return
             }
+            gaps.push({ subject: `delegation ${delegationId}`, code, reason: listRes.reason })
             continue
           }
           for (const entry of listRes.value) {
+            const change =
+              entry.change === 'add'
+                ? 'added'
+                : entry.change === 'delete'
+                  ? 'deleted'
+                  : 'modified'
             if (entry.binary) {
               parsed.push(
                 diffSnapshotTexts({
                   path: entry.path,
-                  status:
-                    entry.change === 'add'
-                      ? 'added'
-                      : entry.change === 'delete'
-                        ? 'deleted'
-                        : 'modified',
+                  status: change,
                   before: '',
                   after: '',
                   binary: true,
@@ -274,61 +377,55 @@ export function CodeReviewPanel({
               )
               continue
             }
-            const beforeText = entry.hasBefore
-              ? await delegations
-                  .content({
-                    runId: targetRunId,
-                    delegationId,
-                    path: entry.path,
-                    side: 'before',
-                  })
-                  .then((r) => (r.outcome === 'accepted' ? r.value.text : ''))
-              : ''
-            const afterText = entry.hasAfter
-              ? await delegations
-                  .content({
-                    runId: targetRunId,
-                    delegationId,
-                    path: entry.path,
-                    side: 'after',
-                  })
-                  .then((r) => (r.outcome === 'accepted' ? r.value.text : ''))
-              : ''
+            const side = async (which: 'before' | 'after', present: boolean) => {
+              if (!present) return ''
+              const read = await delegations.content({
+                runId: targetRunId,
+                delegationId,
+                path: entry.path,
+                side: which,
+              })
+              if (read.outcome === 'accepted') return read.value.text
+              gaps.push({
+                subject: `${entry.path} (${which})`,
+                code: read.outcome === 'refused' ? read.code : read.outcome,
+                reason: read.reason,
+              })
+              return null
+            }
+            const beforeText = await side('before', entry.hasBefore)
+            const afterText = await side('after', entry.hasAfter)
+            if (!current()) return
+            // A side that could not be read is named in the gaps, never diffed as an empty file.
+            if (beforeText === null || afterText === null) continue
             snaps.set(entry.path, { before: beforeText, after: afterText })
             parsed.push(
               diffSnapshotTexts({
                 path: entry.path,
-                status:
-                  entry.change === 'add'
-                    ? 'added'
-                    : entry.change === 'delete'
-                      ? 'deleted'
-                      : 'modified',
+                status: change,
                 before: beforeText,
                 after: afterText,
               }),
             )
           }
         }
-        setHistoricalSnapshots(snaps)
-        setFiles(parsed)
+        settle({ ...empty, files: parsed, snapshots: snaps, partial: gaps })
         return
       }
 
       if (!scm) {
-        setFiles([])
-        setUnavailableReason('SCM owner is not connected for this workspace.')
+        settle({ ...empty, unavailable: 'SCM owner is not connected for this workspace.' })
         return
       }
 
       const statusRes = await scm.status({
         requestId: `code-status-${Date.now()}`,
       })
+      if (!current()) return
       if (statusRes.outcome !== 'accepted') {
-        setError(statusRes.reason)
+        settle({ ...empty, error: statusRes.reason })
         return
       }
-      setStatus(statusRes.value)
       const dirtyCount =
         statusRes.value.staged.length +
         statusRes.value.unstaged.length +
@@ -340,12 +437,14 @@ export function CodeReviewPanel({
         dirtyCount,
       })
 
+      let reviewed: IndexReview | null = null
       if (source === 'staged') {
         const rev = await scm.review({
           requestId: `code-review-${Date.now()}`,
           status: statusRes.value,
         })
-        if (rev.outcome === 'accepted') setIndexReview(rev.value)
+        if (!current()) return
+        if (rev.outcome === 'accepted') reviewed = rev.value
       }
 
       const diffRes = await scm.diff({
@@ -355,8 +454,9 @@ export function CodeReviewPanel({
           ? { base: baseBranch, mergeBase: true }
           : {}),
       })
+      if (!current()) return
       if (diffRes.outcome !== 'accepted') {
-        setError(diffRes.reason)
+        settle({ ...empty, status: statusRes.value, indexReview: reviewed, error: diffRes.reason })
         return
       }
       const parsed = parseUnifiedDiff(diffRes.value.text)
@@ -366,8 +466,13 @@ export function CodeReviewPanel({
       if (source === 'working' && diffRes.value.patchSha256 && parsed.length === 1) {
         hashes.set(parsed[0]!.path, diffRes.value.patchSha256)
       }
-      setPatchHashes(hashes)
-      setFiles(parsed)
+      settle({
+        ...empty,
+        status: statusRes.value,
+        indexReview: reviewed,
+        files: parsed,
+        patchHashes: hashes,
+      })
 
       // Reconcile staleness on any collected feedback items for this draft/source (AC-09).
       const liveMap = new Map<
@@ -384,11 +489,12 @@ export function CodeReviewPanel({
         .getState()
         .reconcile(draftKey, source, workspaceId, { files: liveMap })
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : String(caught))
+      settle({ ...empty, error: caught instanceof Error ? caught.message : String(caught) })
     } finally {
-      setLoading(false)
+      if (current()) setLoadingIdentity(null)
     }
   }, [
+    loadIdentity,
     source,
     targetRunId,
     targetDelegationId,
@@ -601,7 +707,7 @@ export function CodeReviewPanel({
         bottom: rect.bottom,
       },
     })
-  }, [filesByPath])
+  }, [filesByPath, setTextSelection])
 
   useEffect(() => {
     if (typeof document === 'undefined') return
@@ -623,7 +729,7 @@ export function CodeReviewPanel({
       document.removeEventListener('selectionchange', schedule)
       document.removeEventListener('keydown', onKeyDown)
     }
-  }, [captureSelection])
+  }, [captureSelection, setTextSelection])
 
   const referenceFromSelection = (sel: DiffTextSelection): ComposerReference => {
     const item = buildReviewFeedbackItem({
@@ -1010,6 +1116,23 @@ export function CodeReviewPanel({
             >
               <p className="font-medium text-ink">Attribution unavailable</p>
               <p className="mt-1">{unavailableReason}</p>
+            </div>
+          )}
+
+          {partial.length > 0 && (
+            <div
+              data-slot="review-partial"
+              role="status"
+              className="m-3 rounded-lg border border-separator bg-raised p-3 text-xs tracking-normal text-ink-muted"
+            >
+              <p className="font-medium text-ink">Part of this run could not be read</p>
+              <ul className="mt-1 flex flex-col gap-0.5">
+                {partial.map((gap) => (
+                  <li key={gap.subject}>
+                    <span className="font-mono">{gap.subject}</span>: {gap.code}, {gap.reason}
+                  </li>
+                ))}
+              </ul>
             </div>
           )}
 

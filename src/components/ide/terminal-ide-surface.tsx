@@ -89,8 +89,25 @@ export function TerminalIdeSurface({
   const [activeTab, setActiveTab] = useState<CodeTabId>('review')
   const [layoutMode, setLayoutMode] = useState<CodeLayoutMode>('tabbed')
   const [reviewSource, setReviewSource] = useState<ReviewSourceKind>('working')
-  const [runTarget, setRunTarget] = useState<ActiveRunTarget | undefined>()
-  const [lastRunId, setLastRunId] = useState<string | undefined>()
+  // Review's run belongs to the runtime it was chosen in (TR-I04-03): another workspace never shows it.
+  const runtimeKey = runtime?.key
+  const [heldRun, setHeldRun] = useState<{
+    runtime?: string
+    target?: ActiveRunTarget
+    implicitRunId?: string
+  }>({})
+  const ownRun = heldRun.runtime === runtimeKey ? heldRun : {}
+  const runTarget = ownRun.target
+  const implicitRunId = ownRun.implicitRunId
+  const setRunTarget = useCallback(
+    (target: ActiveRunTarget) =>
+      setHeldRun((held) => ({
+        ...(held.runtime === runtimeKey ? held : {}),
+        runtime: runtimeKey,
+        target,
+      })),
+    [runtimeKey],
+  )
   const [historicalTarget, setHistoricalTarget] = useState<
     EditorTarget | undefined
   >()
@@ -106,43 +123,38 @@ export function TerminalIdeSurface({
     { workspaceId: string; path: string; line?: number } | undefined
   >(undefined)
 
-  const firstChatRun = useMemo(
-    () => chatRuns.split(' ').filter(Boolean)[0],
-    [chatRuns],
-  )
-
-  // Remember the latest run id across completion and refresh Review when an agent run settles.
-  const prevChatRunsRef = useRef(chatRuns)
+  // The conversation's working run becomes the implicit run only when it starts while this runtime's
+  // Review is mounted; a run already working when the workspace changes is not taken over.
+  const firstChatRun = chatRuns.split(' ').filter(Boolean)[0]
+  const seenRuns = useRef<{ runtime?: string; runs: string }>({ runs: '' })
   useEffect(() => {
-    const prev = prevChatRunsRef.current
-    prevChatRunsRef.current = chatRuns
-    if (firstChatRun) {
-      let cancelled = false
-      queueMicrotask(() => {
-        if (!cancelled) setLastRunId(firstChatRun)
-      })
-      return () => {
-        cancelled = true
+    if (!runtimeKey) return
+    const seen = seenRuns.current
+    seenRuns.current = { runtime: runtimeKey, runs: chatRuns }
+    if (seen.runtime !== runtimeKey || seen.runs === chatRuns) return
+    let cancelled = false
+    queueMicrotask(() => {
+      if (cancelled) return
+      if (firstChatRun) {
+        setHeldRun((held) => ({
+          ...(held.runtime === runtimeKey ? held : {}),
+          runtime: runtimeKey,
+          implicitRunId: firstChatRun,
+        }))
+      } else if (seen.runs) {
+        // Agent run just finished: refresh Review diff from the live checkout.
+        setRefreshSignal((n) => n + 1)
       }
+    })
+    return () => {
+      cancelled = true
     }
-    if (prev && !chatRuns) {
-      // Agent run just finished: refresh Review diff from the live checkout.
-      let cancelled = false
-      queueMicrotask(() => {
-        if (!cancelled) setRefreshSignal((n) => n + 1)
-      })
-      return () => {
-        cancelled = true
-      }
-    }
-    return undefined
-  }, [chatRuns, firstChatRun])
+  }, [runtimeKey, chatRuns, firstChatRun])
 
   const effectiveRunTarget = useMemo(() => {
     if (runTarget) return runTarget
-    const runId = firstChatRun ?? lastRunId
-    return runId ? { runId } : undefined
-  }, [runTarget, firstChatRun, lastRunId])
+    return implicitRunId ? { runId: implicitRunId } : undefined
+  }, [runTarget, implicitRunId])
 
   // Sync active project/workspace scope with the Follow/Reveal bridge.
   useEffect(() => {
@@ -317,7 +329,7 @@ export function TerminalIdeSurface({
       },
     })
     return unregister
-  }, [workspaceId, projectId, runtime, openInTerminalIde])
+  }, [workspaceId, projectId, runtime, openInTerminalIde, setRunTarget])
 
   const handleAttachToDraft = useCallback(
     (targetDraftKey: string, reference: ComposerReference) => {
@@ -480,6 +492,7 @@ export function TerminalIdeSurface({
           className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
         >
           <CodeReviewPanel
+            key={runtime.key}
             workspaceId={workspaceId}
             draftKey={draftKey}
             scm={runtime.scm}

@@ -616,40 +616,32 @@ function ReviewModule({
     (target: ActiveRunTarget) => keepReview({ runTarget: { ...target } }),
     [keepReview],
   )
-  const [lastRunId, setLastRunId] = useState<string | undefined>()
   const [refreshSignal, setRefreshSignal] = useState(0)
 
   useReportPanelTab({ label: 'Review' })
 
-  const firstChatRun = useMemo(
-    () => chatRuns.split(' ').filter(Boolean)[0],
-    [chatRuns],
-  )
-
-  const prevChatRunsRef = useRef(chatRuns)
+  // The conversation's working run becomes Review's implicit run only when it starts while this
+  // workspace's Review is mounted, and it is kept with this runtime's instance, not in the component:
+  // another workspace never inherits it, and a run already working in another project's thread when
+  // this Review opens is not taken (TR-I04-03).
+  const implicitRunId = kept?.implicitRunId
+  const firstChatRun = chatRuns.split(' ').filter(Boolean)[0]
+  const seenRuns = useRef<{ runtime?: string; runs: string }>({ runs: '' })
   useEffect(() => {
-    const prev = prevChatRunsRef.current
-    prevChatRunsRef.current = chatRuns
-    if (firstChatRun) {
-      let cancelled = false
-      queueMicrotask(() => {
-        if (!cancelled) setLastRunId(firstChatRun)
-      })
-      return () => {
-        cancelled = true
-      }
+    if (!runtime) return
+    const seen = seenRuns.current
+    seenRuns.current = { runtime: runtime.key, runs: chatRuns }
+    if (seen.runtime !== runtime.key || seen.runs === chatRuns) return
+    let cancelled = false
+    queueMicrotask(() => {
+      if (cancelled) return
+      if (firstChatRun) keepReview({ implicitRunId: firstChatRun })
+      else if (seen.runs) setRefreshSignal((n) => n + 1)
+    })
+    return () => {
+      cancelled = true
     }
-    if (prev && !chatRuns) {
-      let cancelled = false
-      queueMicrotask(() => {
-        if (!cancelled) setRefreshSignal((n) => n + 1)
-      })
-      return () => {
-        cancelled = true
-      }
-    }
-    return undefined
-  }, [chatRuns, firstChatRun])
+  }, [runtime, chatRuns, firstChatRun, keepReview])
 
   const inputRunTarget = useMemo((): ActiveRunTarget | undefined => {
     const raw = inputs.run
@@ -667,9 +659,8 @@ function ReviewModule({
   const effectiveRunTarget = useMemo(() => {
     if (runTarget) return runTarget
     if (inputRunTarget) return inputRunTarget
-    const runId = firstChatRun ?? lastRunId
-    return runId ? { runId } : undefined
-  }, [runTarget, inputRunTarget, firstChatRun, lastRunId])
+    return implicitRunId ? { runId: implicitRunId } : undefined
+  }, [runTarget, inputRunTarget, implicitRunId])
 
   // Live-refresh Review whenever files change or documents save on the shared environment.
   useEffect(() => {
@@ -877,6 +868,7 @@ function ReviewModule({
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-sheet"
     >
       <CodeReviewPanel
+        key={runtime.key}
         workspaceId={workspaceId}
         draftKey={draftKey}
         scm={runtime.scm}
