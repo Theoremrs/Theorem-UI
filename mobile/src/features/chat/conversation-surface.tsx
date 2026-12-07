@@ -1,10 +1,16 @@
 // SOURCING: @assistant-ui/react-native ThreadPrimitive (Root, MessagesFlatList with its forwarded FlatList ref and composed onScroll), ComposerPrimitive (Input, Send, Cancel), AuiIf, AssistantRuntimeProvider; react-native KeyboardAvoidingView; react-native-screens SafeAreaView (the bottom inset native tabs documents)
+// UPSTREAM-ADAPTED: t3code@f07f6bc789a311ef2c6eb441f0f966399f146c82 apps/mobile/src/components/ComposerSurface.tsx,
+//   ComposerToolbar.tsx (surface + action row composition). Departures recorded in
+//   docs/plans/theorem-ios-t3-adoption/IMPORT-MANIFEST.md: the resting shape is the
+//   approved two-row continuous squircle (../composer/squircle.ts), not upstream's pill;
+//   Theorem's runtime keeps the draft, outbox, Queue and Stop (no second send path).
 //
 // One conversation screen for every recipient: Theorem's agent, Claude Code or
 // Codex on a computer. The screen owns a measured, keyboard-aware composer above
-// the native tabs. Native glass is decoration: accessibility/material changes do
-// not remount the input. The current runtime owns drafts, queued sends and Stop;
-// presence and recovery stay outside the writing area.
+// the native tabs, which sit directly under it as the stable destinations. Native
+// glass is decoration: accessibility/material changes do not remount the input.
+// The current runtime owns drafts, queued sends and Stop; presence and recovery
+// stay outside the writing area.
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   KeyboardAvoidingView,
@@ -12,6 +18,7 @@ import {
   Pressable,
   StyleSheet,
   View,
+  useWindowDimensions,
   type FlatList,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
@@ -28,18 +35,18 @@ import {
 } from '@assistant-ui/react-native'
 import { fonts, radius, space, touchTarget, type as typeScale } from '@/theme/tokens'
 import { Button } from '@/ui/button'
-import { ControlMaterial } from '@/ui/control-material'
+import { ControlMaterial, useControlMaterialKind } from '@/ui/control-material'
 import { Text } from '@/ui/text'
 import { useTheme } from '@/ui/theme'
 import { TheoPresence } from '../theo/theo-presence'
 import { theoStateOf, type TheoSignals } from '../theo/presence'
 import { MessageView } from './message-view'
 import { AppChecks } from '../apps/app-checks'
+import { composerGeometry } from '../composer/squircle'
 
 /** Distance from the end, in points, past which the jump-to-latest button shows. */
 const JUMP_THRESHOLD = 240
 const ROUND = 36
-const INPUT_MAX_HEIGHT = 180
 
 export type Recipient = {
   /** Who the message goes to: "Theorem", "Claude Code", "Codex". */
@@ -99,7 +106,7 @@ export function RecipientChip({ recipient }: { recipient: Recipient }) {
     return (
       <View
         accessible
-        accessibilityLabel={`To ${label}`}
+        accessibilityLabel={`Recipient: ${label}`}
         style={styles.chip}
       >
         {content}
@@ -108,7 +115,7 @@ export function RecipientChip({ recipient }: { recipient: Recipient }) {
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`To ${label}`}
+      accessibilityLabel={`Recipient: ${label}`}
       accessibilityHint="Choose who receives the message"
       onPress={recipient.onPress}
       hitSlop={{ top: 6, bottom: 6 }}
@@ -254,13 +261,18 @@ export function ConversationSurface({
 }) {
   const { palette, scheme, reduceMotion } = useTheme()
   const headerHeight = useHeaderHeight()
+  // Geometry follows Dynamic Type and the window; the input instance never changes with it.
+  const { fontScale, width: windowWidth } = useWindowDimensions()
+  const shape = composerGeometry({ fontScale, windowWidth })
+  const material = useControlMaterialKind()
   const list = useRef<FlatList>(null)
   // The transcript mounts once the composer is measured, so its first scroll to
   // the latest message already has the space under it. Growing that space after
   // the scroll can race the scroll's echo and leave the list short of the end.
   const [composerHeight, setComposerHeight] = useState<number>()
   const [farFromEnd, setFarFromEnd] = useState(false)
-  const [inputHeight, setInputHeight] = useState<number>(touchTarget)
+  const [contentHeight, setContentHeight] = useState(0)
+  const inputHeight = Math.max(shape.inputMinHeight, Math.min(shape.inputMaxHeight, contentHeight))
   // The notice stack floats above the composer; the transcript reserves its
   // height too, so the last lines are not hidden behind it (Details included).
   const [notesHeight, setNotesHeight] = useState(0)
@@ -345,7 +357,7 @@ export function ConversationSurface({
               <View
                 onLayout={(event) => setComposerHeight(event.nativeEvent.layout.height)}
                 pointerEvents="box-none"
-                style={styles.dock}
+                style={[styles.dock, { paddingHorizontal: shape.horizontalMargin }]}
               >
                 {queue?.items.length ? (
                   <View style={styles.queue}>
@@ -364,21 +376,37 @@ export function ConversationSurface({
                     ) : null}
                   </View>
                 ) : null}
-                <ControlMaterial style={styles.card} cornerRadius={radius.composer}>
+                {/* One material surface: the writing area on top, the action row directly
+                    under it (reference-resting-squircle.png). The identifiers name what an
+                    evidence driver reads; they are not styling hooks. */}
+                <ControlMaterial
+                  testID={`composer-surface.${material}`}
+                  cornerRadius={shape.cornerRadius}
+                  cornerCurve={shape.cornerCurve}
+                  style={[
+                    styles.card,
+                    {
+                      minHeight: shape.restingHeight,
+                      paddingVertical: shape.paddingVertical,
+                      paddingHorizontal: shape.paddingHorizontal,
+                    },
+                  ]}
+                >
                   <ComposerPrimitive.Input
+                    testID="composer-input"
                     accessibilityLabel={placeholder}
                     placeholder={placeholder}
                     placeholderTextColor={palette.inkFaint}
                     multiline
                     submitMode="none"
-                    scrollEnabled={inputHeight >= INPUT_MAX_HEIGHT}
-                    onContentSizeChange={(event) => {
-                      const height = Math.ceil(event.nativeEvent.contentSize.height)
-                      setInputHeight(Math.max(touchTarget, Math.min(INPUT_MAX_HEIGHT, height)))
-                    }}
-                    style={[styles.input, { color: palette.ink, height: inputHeight }]}
+                    scrollEnabled={inputHeight >= shape.inputMaxHeight}
+                    onContentSizeChange={(event) => setContentHeight(Math.ceil(event.nativeEvent.contentSize.height))}
+                    style={[
+                      styles.input,
+                      { color: palette.ink, height: inputHeight, minHeight: shape.inputMinHeight, maxHeight: shape.inputMaxHeight },
+                    ]}
                   />
-                  <View style={styles.controls}>
+                  <View testID="composer-controls" style={[styles.controls, { minHeight: shape.controlsMinHeight }]}>
                     {leadingControls}
                     <RecipientChip recipient={recipient} />
                     <View style={styles.spacer} />
@@ -386,8 +414,10 @@ export function ConversationSurface({
                     <AuiIf condition={(s) => s.thread.isRunning}>
                       {/* Stop is the only control that interrupts; leaving this screen does not. It is never the Send button. */}
                       <ComposerPrimitive.Cancel
+                        testID="composer-stop"
                         accessibilityRole="button"
                         accessibilityLabel={stopLabel}
+                        accessibilityHint="Stops the current run. Leaving this screen never does."
                         hitSlop={(touchTarget - ROUND) / 2}
                         style={({ pressed }) => [
                           styles.round,
@@ -467,8 +497,9 @@ function SendButton({
     return (
       <Pressable
         {...shared}
-        accessibilityLabel={`Queue for ${name} until the run ends`}
-        accessibilityHint="Adds your message after the current run without interrupting it"
+        testID="composer-queue"
+        accessibilityLabel="Queue"
+        accessibilityHint={`Sends to ${name} after the current run, without interrupting it`}
         disabled={inactive}
         onPress={onQueue}
       >
@@ -478,7 +509,9 @@ function SendButton({
   return (
     <ComposerPrimitive.Send
       {...shared}
-      accessibilityLabel={`Send to ${name}`}
+      testID="composer-send"
+      accessibilityLabel="Send"
+      accessibilityHint={`Sends your message to ${name}`}
       disabled={blocked || undefined}
     >
       {glyph}
@@ -517,11 +550,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: space.sm,
     paddingBottom: space.sm,
   },
-  card: {
-    borderRadius: radius.composer,
-    padding: space.sm,
-    gap: space.xs,
-  },
+  card: {},
   lifted: {
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 4 },
@@ -529,16 +558,15 @@ const styles = StyleSheet.create({
     elevation: 3,
   },
   input: {
-    minHeight: touchTarget,
-    maxHeight: INPUT_MAX_HEIGHT,
     paddingHorizontal: space.sm,
-    paddingTop: space.sm,
-    paddingBottom: space.xs,
+    paddingTop: 10,
+    paddingBottom: 10,
     textAlignVertical: 'top',
     fontFamily: fonts.ui,
     ...typeScale.prose,
   },
-  controls: { flexDirection: 'row', alignItems: 'center', gap: space.xs, minHeight: touchTarget },
+  // Wraps instead of hiding an action when large text or a narrow window runs out of room.
+  controls: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: space.xs },
   spacer: { flex: 1 },
   chip: {
     flexDirection: 'row',
