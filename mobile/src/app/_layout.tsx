@@ -80,10 +80,7 @@ function Navigation() {
       >
         <Stack.Protected guard={signedIn}>
           <Stack.Screen name="(tabs)" />
-          <Stack.Screen
-            name="settings"
-            options={{ presentation: 'modal', headerShown: true, title: 'Settings' }}
-          />
+          <Stack.Screen name="settings" options={{ presentation: 'modal' }} />
           <Stack.Screen
             name="computer"
             options={{ presentation: 'modal', headerShown: true, title: 'Add a computer' }}
