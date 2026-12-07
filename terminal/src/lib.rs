@@ -49,6 +49,7 @@ use theorem_workbench_text::visible::visible;
 use tui_markdown::{Options, StyleSheet};
 use wasm_bindgen::prelude::*;
 
+mod activity;
 mod blocks;
 mod cabinet;
 mod cabinet_panel;
@@ -58,6 +59,7 @@ pub mod preview;
 mod theo;
 mod workbench;
 
+pub use activity::{ActivityHandle, mount_activity};
 pub use cabinet::{CabinetHandle, mount_cabinet};
 pub use workbench::{WorkbenchHandle, mount_workbench};
 
@@ -171,6 +173,14 @@ struct Palette {
     diff_added_mark: Option<Color>,
     #[serde(deserialize_with = "optional_colour")]
     diff_removed_mark: Option<Color>,
+    /// The caret's colour; the accent when the page sends none.
+    #[serde(deserialize_with = "optional_colour")]
+    cursor: Option<Color>,
+    /// The sixteen ANSI colours, normal then bright, where the person set them;
+    /// each one left out (null, or no list) is derived from the roles
+    /// (`workbench::ansi_of`).
+    #[serde(deserialize_with = "optional_ansi")]
+    ansi: [Option<Color>; 16],
     /// A tool call's block, the one ground besides a diff's and the selected row's.
     #[serde(deserialize_with = "optional_colour")]
     call: Option<Color>,
@@ -195,6 +205,9 @@ impl Palette {
     }
     fn diff_removed_mark(&self) -> Color {
         self.diff_removed_mark.unwrap_or(self.syntax_keyword)
+    }
+    fn cursor(&self) -> Color {
+        self.cursor.unwrap_or(self.sage)
     }
     fn call(&self) -> Color {
         self.call.unwrap_or(self.raised)
@@ -265,6 +278,8 @@ const SLATE: Palette = Palette {
     text_disabled: None,
     diff_added_mark: None,
     diff_removed_mark: None,
+    cursor: None,
+    ansi: [None; 16],
     call: None,
     call_ink: None,
 };
@@ -296,9 +311,46 @@ fn optional_colour<'de, D: serde::Deserializer<'de>>(
         .transpose()
 }
 
+/// Sixteen entries, each a `#rrggbb` string or null, or no list at all.
+fn optional_ansi<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<[Option<Color>; 16], D::Error> {
+    let Some(texts) = Option::<Vec<Option<String>>>::deserialize(deserializer)? else {
+        return Ok([None; 16]);
+    };
+    if texts.len() != 16 {
+        return Err(serde::de::Error::custom(format!(
+            "sixteen ANSI colours, not {}",
+            texts.len()
+        )));
+    }
+    let mut out = [None; 16];
+    for (slot, text) in out.iter_mut().zip(texts) {
+        *slot = text
+            .map(|t| t.parse().map_err(serde::de::Error::custom))
+            .transpose()?;
+    }
+    Ok(out)
+}
+
 /// The colours to draw in.
 fn palette() -> Palette {
     PALETTE.get()
+}
+
+/// Draws with `p` as the palette for the length of `draw`, then puts back the
+/// one before: a workspace or a pane whose appearance differs from the page's
+/// is drawn in its own, transcript and all, while every other terminal keeps
+/// the page's.
+pub(crate) fn with_palette<R>(p: Palette, draw: impl FnOnce() -> R) -> R {
+    struct Restore(Palette);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            PALETTE.set(self.0);
+        }
+    }
+    let _restore = Restore(PALETTE.replace(p));
+    draw()
 }
 
 /// Sets every terminal's colours: JSON with terminal-theme.ts's
@@ -2613,6 +2665,7 @@ fn tool_row_extra(
 /// has one tab and draws its header in place of the bar.
 struct App {
     tabbed: bool,
+    read_only: bool,
     sessions: Vec<Session>,
     active: usize,
     focused: bool,
@@ -2639,6 +2692,7 @@ impl App {
     fn new(tabbed: bool) -> Self {
         Self {
             tabbed,
+            read_only: false,
             sessions: Vec::new(),
             active: 0,
             focused: false,
@@ -2700,7 +2754,7 @@ impl App {
             Block::new().style(Style::new().bg(palette().canvas()).fg(palette().ink)),
             area,
         );
-        let referenced = self
+        let referenced = !self.read_only && self
             .sessions
             .get(self.active)
             .is_some_and(|session| !session.snapshot.references.is_empty());
@@ -2709,7 +2763,7 @@ impl App {
             Constraint::Fill(1),
             Constraint::Length(1),
             Constraint::Length(u16::from(referenced)),
-            Constraint::Length(3),
+            Constraint::Length(if self.read_only { 0 } else { 3 }),
         ])
         .areas(area);
 
@@ -2741,7 +2795,9 @@ impl App {
         if referenced {
             session.draw_references(frame.buffer_mut(), references);
         }
-        self.cursor = Some(session.draw_prompt(frame.buffer_mut(), prompt, self.focused));
+        if !self.read_only {
+            self.cursor = Some(session.draw_prompt(frame.buffer_mut(), prompt, self.focused));
+        }
     }
 
     /// The tab bar: Ratatui's Tabs, with a spinner on running tabs, a close
@@ -3093,6 +3149,11 @@ impl TerminalHandle {
             .borrow_mut()
             .set_state(tab, json)
             .map_err(|error| JsValue::from_str(&error.to_string()))
+    }
+
+    /// Draw the transcript without a prompt or input cursor.
+    pub fn set_read_only(&self, read_only: bool) {
+        self.app.borrow_mut().read_only = read_only;
     }
 
     /// Handles a keydown; true when the terminal used it.

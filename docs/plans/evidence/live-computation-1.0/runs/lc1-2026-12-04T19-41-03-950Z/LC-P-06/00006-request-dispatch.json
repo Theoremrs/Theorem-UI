@@ -1,0 +1,5 @@
+{
+  "operation": "set-step-size",
+  "value": 0.08,
+  "expectedConstructionRevision": "0"
+}

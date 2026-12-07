@@ -64,7 +64,12 @@ pub enum Page {
 pub enum NameFor {
     Save,
     Rename(String),
+    /// A name for the focused panel's tab; blank gives it back its own title.
+    Tab,
 }
+
+/// The longest name a tab takes.
+pub const TAB_NAME_CHARS: usize = 40;
 
 /// What the Layouts page asks the root to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -111,6 +116,8 @@ pub enum PickerMsg {
     SaveAs,
     /// Ask for a new name for the highlighted saved arrangement.
     RenameSelected,
+    /// Ask for a name for the focused panel's tab, starting from what it shows.
+    NameTab(String),
     /// Ask once, then delete the highlighted saved arrangement.
     DeleteSelected,
     /// Pin the selected More tools entry to the main rows, or unpin it.
@@ -143,6 +150,51 @@ pub enum PickerOutcome {
     /// A presentation row was chosen. The picker has closed; the root swaps
     /// the panel the chooser was opened for.
     Presentation(PanelKind),
+    /// The tab name entry was confirmed. The picker has closed; blank means
+    /// the tab goes back to its own title.
+    TabName(String),
+}
+
+/// What choosing a row would do, read from its descriptor without doing it.
+/// A preview is a projection: producing one dispatches nothing and holds no
+/// key, so a person can read it for any row, including one that would change
+/// something, before deciding to choose it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RowPreview {
+    pub action: ActionId,
+    pub title: String,
+    /// True when the action's intent may emit an effect (create, start or
+    /// destroy); false for the intents that only bring something into view.
+    pub changes_state: bool,
+    /// Why the action cannot run now; None when it can.
+    pub unavailable: Option<String>,
+    /// The capabilities the action needs, by name.
+    pub requires: Vec<String>,
+    /// A person's to do: a model-origin request is refused whatever id it names.
+    pub human_only: bool,
+}
+
+impl RowPreview {
+    /// The preview of `row`, or None when the registry has no such action
+    /// (layout and presentation rows are not registry actions).
+    pub fn of(row: &PickerRow, registry: &Registry) -> Option<Self> {
+        let (_, action) = registry.action(&row.action)?;
+        Some(Self {
+            action: row.action.clone(),
+            title: row.title.clone(),
+            changes_state: row.intent.may_emit_effect(),
+            unavailable: match &row.availability {
+                Availability::Available => None,
+                Availability::Unavailable { reason } => Some(reason.clone()),
+            },
+            requires: action
+                .requires
+                .iter()
+                .map(|c| c.as_str().to_owned())
+                .collect(),
+            human_only: action.human_only,
+        })
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -290,6 +342,17 @@ impl Picker {
             .collect()
     }
 
+    /// What choosing the highlighted row would do, without choosing it.
+    pub fn preview(
+        &self,
+        registry: &Registry,
+        caps: &Capabilities,
+        pinned: &BTreeSet<PanelKind>,
+    ) -> Option<RowPreview> {
+        let rows = self.rows(registry, caps, pinned);
+        RowPreview::of(rows.get(self.selected)?, registry)
+    }
+
     /// The page and place of the available row whose action is `action`, on
     /// the main page (pinned tools included) or under More tools.
     fn row_position(
@@ -381,6 +444,10 @@ impl Picker {
     /// entry row; `None` when it can.
     fn name_problem(&self, name: &str) -> Option<String> {
         let name = name.trim();
+        if self.naming == Some(NameFor::Tab) {
+            return (name.chars().count() > TAB_NAME_CHARS)
+                .then(|| format!("A tab name is at most {TAB_NAME_CHARS} characters."));
+        }
         if name.is_empty() {
             return Some("A name is needed.".into());
         }
@@ -423,6 +490,7 @@ impl Picker {
             filter: self.filter.clone(),
             more: self.page != Page::Main,
             heading: match self.page {
+                Page::Name if self.naming == Some(NameFor::Tab) => None,
                 Page::Layouts | Page::Name => Some(HEADING_LAYOUTS.to_owned()),
                 Page::Presentations => Some(HEADING_PRESENTATIONS.to_owned()),
                 Page::Main | Page::More => None,
@@ -430,6 +498,7 @@ impl Picker {
             entry: self.naming.as_ref().map(|n| match n {
                 NameFor::Save => "Save layout as".to_owned(),
                 NameFor::Rename(from) => visible(&format!("Rename \"{from}\" to")),
+                NameFor::Tab => "Name this tab (empty: its own title)".to_owned(),
             }),
             reason: self.reason.as_deref().map(visible),
             pin_shortcut: self.pin_shortcut.clone(),
@@ -623,6 +692,10 @@ impl Picker {
                 self.reason = None;
                 PickerOutcome::Nothing
             }
+            PickerMsg::NameTab(shown) if self.open => {
+                self.start_name(NameFor::Tab, shown);
+                PickerOutcome::Nothing
+            }
             PickerMsg::SaveAs if self.open => {
                 self.start_name(NameFor::Save, String::new());
                 PickerOutcome::Nothing
@@ -668,6 +741,10 @@ impl Picker {
                 }
                 let name = self.filter.trim().to_owned();
                 match self.naming.take() {
+                    Some(NameFor::Tab) => {
+                        self.reset();
+                        PickerOutcome::TabName(name)
+                    }
                     Some(NameFor::Rename(from)) => {
                         self.page = Page::Layouts;
                         self.filter.clear();
@@ -753,6 +830,7 @@ impl Picker {
             | PickerMsg::Layouts
             | PickerMsg::Presentations
             | PickerMsg::SaveAs
+            | PickerMsg::NameTab(_)
             | PickerMsg::RenameSelected
             | PickerMsg::DeleteSelected
             | PickerMsg::TogglePin
@@ -944,6 +1022,64 @@ mod tests {
             );
         }
         assert!(!picker.is_open());
+    }
+
+    /// SDK-013, IDE-016: a row that would change something can be read about
+    /// (what it changes, what it needs, why it is unavailable) without being
+    /// chosen, and highlighting and previewing it produce no choice.
+    #[test]
+    fn previewing_a_row_that_changes_something_chooses_nothing() {
+        let reg = registry();
+        let (caps, pins) = (all_caps(), no_pins());
+        let stop = PickerRow {
+            action: ActionId::new("shell.end"),
+            panel: PanelKind::new("shell"),
+            title: "End process".into(),
+            intent: ActionIntent::Destroy,
+            availability: Availability::Available,
+            pinned: false,
+            chooses: Chooses::Opens,
+            pinnable: false,
+            shortcut: None,
+            glyph: None,
+        };
+        let preview = RowPreview::of(&stop, &reg).expect("a registry action");
+        assert!(preview.changes_state);
+        assert_eq!(preview.action, ActionId::new("shell.end"));
+
+        // A row that only brings a view forward reads as such.
+        let mut picker = Picker::default();
+        picker.update(PickerMsg::Open, &reg, &caps, &pins);
+        let first = picker
+            .preview(&reg, &caps, &pins)
+            .expect("a highlighted row");
+        assert!(!first.changes_state);
+
+        // Moving the highlight and previewing it never produce a choice.
+        for msg in [PickerMsg::Next, PickerMsg::Next, PickerMsg::Prev] {
+            let outcome = picker.update(msg.clone(), &reg, &caps, &pins);
+            assert!(!matches!(outcome, PickerOutcome::Chosen(_)), "{msg:?}");
+            let _ = picker.preview(&reg, &caps, &pins);
+        }
+        assert!(picker.is_open());
+
+        // A layout row is not a registry action, so it has no preview.
+        let layout = PickerRow {
+            action: ActionId::new("picker.layout.apply:Wide"),
+            ..stop
+        };
+        assert_eq!(RowPreview::of(&layout, &reg), None);
+    }
+
+    #[test]
+    fn an_unavailable_row_previews_its_reason() {
+        let reg = registry();
+        let (caps, pins) = (Capabilities::of(["files"]), no_pins());
+        let mut picker = Picker::default();
+        picker.update(PickerMsg::Open, &reg, &caps, &pins);
+        picker.update(PickerMsg::Next, &reg, &caps, &pins); // Shell
+        let preview = picker.preview(&reg, &caps, &pins).expect("a row");
+        assert!(preview.unavailable.is_some());
     }
 
     #[test]

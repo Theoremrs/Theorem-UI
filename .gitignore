@@ -28,3 +28,12 @@ terminal/target
 
 # Versioned build outputs
 release-assets/
+
+# The native Nushell bridge workspace (nushell/).
+nushell/target
+
+# Pinned isolated runtime closures (luma.gl 10.0.0 and cables.gl core)
+!packages/cables-runtime/dist/
+!packages/cables-runtime/dist/**
+!packages/luma-v10/dist/
+!packages/luma-v10/dist/**

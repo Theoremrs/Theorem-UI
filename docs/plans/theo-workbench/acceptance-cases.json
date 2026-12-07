@@ -2196,7 +2196,8 @@
       "required_observations": "Preserve one agent identity, distinct run IDs, accurate grouping, and no invented collaboration.",
       "status": "not_run",
       "blocker": "No durable agent identity or project-level run list exists at c1a0e4b26; see gate-0 ownership map 2.1 and 5.",
-      "evidence": []
+      "evidence": [],
+      "progress": "Gate 3: the agent's name and representation come from one profile on Theorem's organization record (Theoremrs/Theorem#1176), shown in the activity drawer and edited in the Agent profile dialog. Not run live."
     },
     {
       "id": "UAE-AC-02",
@@ -2214,9 +2215,20 @@
       "delivery_gate": "Gate 1",
       "procedure": "Observe a native side chat, a delegated specialist, and an external terminal session together.",
       "required_observations": "Each uses its existing owner; instrumented and uninstrumented states remain distinguishable.",
-      "status": "not_run",
-      "blocker": "No activity projection over conversation, delegation and terminal owners yet; ownership map 2.1.",
-      "evidence": []
+      "status": "pass",
+      "evidence": [
+        {
+          "environment": "Signed-in Theorem workbench and expanded Ratatui Activity, durable conversation and run owners, local streaming test model and a real Herdr PTY",
+          "browser": "Chromium 156",
+          "observed": [
+            "A turn sent through the native workbench side chat admitted a specialist and both model calls remained open.",
+            "The drawer's signed-in project inventory response named the specialist and its exact parent run ID.",
+            "The same Activity view showed the side chat and its specialist as Working, and a separate Herdr terminal as Running, by its own report.",
+            "Activity also retained a generic row for the same conversation and marked that row no longer listed."
+          ],
+          "result": "pass"
+        }
+      ]
     },
     {
       "id": "UAE-AC-03",
@@ -2233,9 +2245,24 @@
       "delivery_gate": "Gate 2",
       "procedure": "Repeatedly open a compact entry using double-click, keyboard, and touch-equivalent controls; expand and restore.",
       "required_observations": "Assert unchanged run/resource IDs and no extra launch request.",
-      "status": "not_run",
-      "blocker": "No typed reveal operation or compact activity entry yet; ownership map 2.3.",
-      "evidence": []
+      "status": "pass",
+      "evidence": [
+        {
+          "build": "Theorem-UI continuation with the compact Open work fix, Theorem server 653deafcea",
+          "environment": "Local OpenID test tenant, durable conversation owner and local streaming test model",
+          "browser": "Chromium 156, desktop and touch-enabled contexts",
+          "observed": [
+            "Double-clicking the live compact row, activating its Open work button by keyboard, and tapping it all opened the drawer on the same thread.",
+            "Expand, restore, and repeated open kept the selected thread and left the underlying conversation in place.",
+            "The native project inventory returned the same single run ID before and after. The browser sent no launch or conversation message."
+          ],
+          "limitations": [
+            "The touch-equivalent input was exercised in a touch-enabled Chromium context."
+          ],
+          "result": "pass",
+          "evidence_tier": "signed-in browser interaction"
+        }
+      ]
     },
     {
       "id": "UAE-AC-04",
@@ -2252,9 +2279,32 @@
       "delivery_gate": "Gate 1",
       "procedure": "Close and reopen a running side-chat view and a terminal view after more output occurs.",
       "required_observations": "Verify work continued. Separately Stop and verify acknowledgment, affected child scope, and final outcome.",
-      "status": "not_run",
-      "blocker": "Side-chat Host unmount cancels the chat (side-chats.tsx:45-50); ownership map 2.5.",
-      "evidence": []
+      "status": "pass",
+      "evidence": [
+        {
+          "environment": "Signed-in Theorem workbench, durable conversation owner and local streaming test model",
+          "browser": "Chromium 156",
+          "observed": [
+            "The native Ratatui close control left the side chat's server run active and sent no cancel request.",
+            "The chooser reopened the saved side chat, displaying the original turn without sending another message.",
+            "A second side chat produced and saved its response while the pane was closed. Reopen showed the new output in the original thread.",
+            "A live Herdr PTY produced output while its Activity drawer was closed. Reopen painted it under the same terminal ID and binding epoch.",
+            "The separate Stop control displayed Stop requested while the browser held its request. One cancel reached the owner, whose receipt named the same run and whose journal reported cancelled."
+          ],
+          "result": "partial"
+        },
+        {
+          "environment": "Signed-in Ratatui workbench and rebuilt native conversation and run owners, local streaming test model",
+          "browser": "Chromium 156",
+          "observed": [
+            "Before Stop, the inventory listed the side-chat run, its active delegated child and an unrelated active run.",
+            "The workbench sent run_and_delegated_children. The owner returned exactly the side-chat and delegated run IDs and replayed the same receipt on retry.",
+            "The native journals settled both target runs as cancelled while the unrelated run stayed active.",
+            "A separate signed-in run with no child returned and replayed a singleton receipt."
+          ],
+          "result": "pass"
+        }
+      ]
     },
     {
       "id": "UAE-AC-05",
@@ -2272,8 +2322,9 @@
       "procedure": "Type a draft for agent A while viewing B and receiving output from C.",
       "required_observations": "Confirm recipient, draft, focus, order, and scroll remain unchanged; subsequent submission reaches A once.",
       "status": "not_run",
-      "blocker": "Needs multiple real runs with independent drafts; Gate 1 inventory not built.",
-      "evidence": []
+      "blocker": "The mounted composer, native Ratatui render, and workbench-port regressions cover addressed drafts and stale recipient refusal. Requires the signed-in three-run browser scenario to observe recipient, focus, order, scroll and one delivery together.",
+      "evidence": [],
+      "progress": "Gate 2: owner events never change the selection, order or focus in the activity view (arrangement.test.ts, activity-view.test.tsx)."
     },
     {
       "id": "UAE-AC-06",
@@ -2289,9 +2340,29 @@
       "delivery_gate": "Gate 1",
       "procedure": "Issue an agent command to an exact terminal while the user changes focus.",
       "required_observations": "The target remains fixed. Try a duplicate label and a deleted ID; no input reaches a fallback pane.",
-      "status": "not_run",
-      "blocker": "Terminal refusals other than stale_epoch flatten to failed; no typed fallback-free target check yet; ownership map 2.4.",
-      "evidence": []
+      "status": "pass",
+      "evidence": [
+        {
+          "build": "Theorem-UI d634c66c, Theorem server and IDE host 653deafcea",
+          "platform": "macOS 27.0.1",
+          "environment": "Local OpenID test tenant, live IDE host and Herdr Core 0.1.17, local streaming test model",
+          "browser": "Chromium 156, two contexts sharing one signed-in credential",
+          "command": [
+            "Start scripts/e2e/stack.mjs with the built server, IDE host and Herdr binaries.",
+            "Issue claimed terminal.input for the first session while the second browser clicks into the second session with the same shell label.",
+            "Read both owner transcripts, then end the disposable second session and retry by its deleted ID."
+          ],
+          "result": "pass",
+          "evidence_tier": "live two-browser integration",
+          "observed": [
+            "The marker appeared on the first terminal's painted grid and was absent from the duplicate terminal's host transcript after the focus change.",
+            "A write naming the deleted terminal returned 404. A run from another project could not claim the first terminal."
+          ],
+          "limitations": [
+            "The test dispatched the agent write on behalf of a real running assignment through the authenticated typed endpoint; the local model supplied run activity."
+          ]
+        }
+      ]
     },
     {
       "id": "UAE-AC-07",
@@ -2308,9 +2379,30 @@
       "delivery_gate": "Gate 1 and Gate 2",
       "procedure": "Give an agent an input claim on a terminal, type into it from the person's own views (two views of the same terminal), select/copy output, close a view and disconnect a client.",
       "required_observations": "Every view of the person's own types without locking another out (R28); the person's input stops further agent input until released; the agent's stale claim is fenced and it reacquires through the owner before typing again; closing a view or losing a client kills no process and leaves no lease to expire.",
-      "status": "not_run",
-      "blocker": "No agent input claim exists yet (Gate 0 decision 1, 2026-11-26: no lease; R28 stands). Gate 1 builds the claim; ownership map 2.4 and 7 item 1.",
-      "evidence": [],
+      "status": "pass",
+      "evidence": [
+        {
+          "build": "Theorem-UI d634c66c, Theorem server and IDE host 653deafcea",
+          "platform": "macOS 27.0.1",
+          "environment": "Local OpenID test tenant, live IDE host and Herdr Core 0.1.17, local streaming test model",
+          "browser": "Chromium 156, two contexts sharing one signed-in credential",
+          "command": [
+            "Start scripts/e2e/stack.mjs with the built server, IDE host and Herdr binaries.",
+            "Open the claimed PTY in two workbench views. Drag-select and copy the agent's output, type from each browser, close a drawer and disconnect its browser.",
+            "Hand back control at the owner, reacquire, verify the old grant is fenced, then cancel the owning runs with the drawer closed."
+          ],
+          "result": "pass",
+          "evidence_tier": "live two-browser integration",
+          "observed": [
+            "Selection and copy returned the painted marker on the actual browser clipboard without interrupting the agent claim.",
+            "Both views typed into the same process. Human input fenced agent input until explicit hand-back, and the replacement grant invalidated the old grant.",
+            "Closing and disconnecting the second view preserved the process and binding epoch. Cancelling each owning run released its grant without a mounted drawer."
+          ],
+          "limitations": [
+            "Both browser contexts used one product credential under local OpenID. The provider response was scripted and the terminal and arbitration were live."
+          ]
+        }
+      ],
       "spec_note": "Restated from the companion's AC-07, which assumed a lease, to match Gate 0 decision 1."
     },
     {
@@ -2347,8 +2439,9 @@
       "procedure": "Deliver duplicate/out-of-order events, equal offsets on different resources/epochs, a cursor gap, and a late view response.",
       "required_observations": "Reconcile without losing valid output, duplicating events, applying stale content, or launching work.",
       "status": "not_run",
-      "blocker": "Activity projection and per-resource cursors are not built; existing terminal epoch handling covers only part of this.",
-      "evidence": []
+      "blocker": "No owner feeds the projection yet; needs live terminal and run streams with injected faults.",
+      "evidence": [],
+      "progress": "Gate 1: activity projection drops duplicates and out-of-order steps per resource, keeps equal offsets on other resources and epochs, never merges a new epoch, holds changes after a gap until a snapshot, and view bindings refuse late results by generation. Unit tested with synthetic events."
     },
     {
       "id": "UAE-AC-10",
@@ -2383,9 +2476,22 @@
       "delivery_gate": "Gate 1",
       "procedure": "Disconnect the observation channel while the host continues.",
       "required_observations": "Mark the display stale, recover current state, and keep stopped/completed/unknown outcomes accurate.",
-      "status": "not_run",
-      "blocker": "Needs a live host and the Gate 1 activity projection; no deployed host on the cloud runner.",
-      "evidence": []
+      "status": "pass",
+      "evidence": [
+        {
+          "environment": "Signed-in product browser, native IDE host and Herdr Core 0.1.17",
+          "browser": "Chromium 156",
+          "procedure": "Abort the browser's workspace live request and hold only that route offline. Read the terminal through a second signed-in context and let the original stream reconnect.",
+          "observed": [
+            "Activity reported that it was reconnecting and its listing could be out of date.",
+            "The same terminal and epoch produced output while the browser could not see it. Reconnecting recovered that output without launching a terminal.",
+            "When the host dropped the test session from its inventory during a second outage, Activity kept the selected pane and disclosed a lost terminal with an unknown outcome.",
+            "In the separate workbench end test, an owner-reported exit appeared as ended and started no replacement."
+          ],
+          "result": "pass",
+          "evidence_tier": "signed-in browser with live terminal owner"
+        }
+      ]
     },
     {
       "id": "UAE-AC-12",
@@ -2403,8 +2509,19 @@
       "procedure": "Refresh a client, then separately restart an execution host.",
       "required_observations": "Demonstrate which resources reconnect, which resume through supported checkpoints, and which ended. Restored panes never masquerade as resumed runs.",
       "status": "not_run",
-      "blocker": "Needs a live host restart fault and per-provider continuation capability records, which are not enumerated yet.",
-      "evidence": []
+      "blocker": "The pinned Herdr build did not produce the kept-terminal replacement in the end/replacement test. Continuation evidence for checkpoint-backed providers remains open.",
+      "evidence": [
+        {
+          "environment": "Signed-in product browser and isolated IDE host backed by Herdr Core 0.1.17",
+          "observed": [
+            "The browser disclosed the connection gap when the IDE host process stopped. Herdr kept the shell running.",
+            "The restarted host adopted the same terminal ID. The drawer reattached at the next epoch, and a new command returned the original PID and a retained shell variable.",
+            "A separate browser refresh reopened the same terminal and epoch. Input reached the original shell PID after selecting its pane.",
+            "A separately ended Herdr process was shown ended and did not silently start a replacement."
+          ],
+          "result": "partial"
+        }
+      ]
     },
     {
       "id": "UAE-AC-13",
@@ -2421,7 +2538,8 @@
       "required_observations": "Verify exact versus current revision semantics and resolution after switching chats.",
       "status": "not_run",
       "blocker": "Artifact resolution is thread-only at c1a0e4b26; ownership map 2.6 and the durable-artifacts plan.",
-      "evidence": []
+      "evidence": [],
+      "progress": "Gate 3: a panel opens at the newest or a chosen revision and, kept open, reads its revisions from the conversation it came from (readArtifactVersions). Opening from a run is not built. Not run live."
     },
     {
       "id": "UAE-AC-14",
@@ -2437,8 +2555,28 @@
       "procedure": "Change a live App parameter; move inline → docked → expanded → restored; inspect source; close/reopen.",
       "required_observations": "Count startup executions and verify retained state and runtime identity.",
       "status": "not_run",
-      "blocker": "Runtime attachment is owned by the message subtree (ArtifactReferrer); ownership map 2.7.",
-      "evidence": []
+      "blocker": "The live iframe transfer is verified in a browser fixture. The production Dockview arrangement, scrolling and occlusion behavior, and sustained runtime retention still need integrated evidence.",
+      "evidence": [
+        {
+          "build": "207ef615",
+          "platform": "macOS arm64",
+          "environment": "Vite dev server, fixture App document via the story transport, production App renderer and runtime host",
+          "browser": "Chromium 156.0.8078.4 and Firefox 157.0 via playwright-core 1.64.1",
+          "steps": [
+            "Run scripts/story-oracle.mjs interact agent-artifact-runtime with each browser.",
+            "Click the in-frame counter, move the runtime to the panel, expand from the answer and inspect source.",
+            "Restore, close the panel and answer, then reopen and move the runtime to the panel again."
+          ],
+          "observed": [
+            "The same runtime id and in-frame startup token persisted through all four checks in each browser.",
+            "The counter stayed at 1 and the host held one iframe after each move."
+          ],
+          "limitations": [
+            "The story mounts the real ArtifactPanel with fixture placement and document responses. The signed-in Dockview shell and durable owner were outside this check."
+          ]
+        }
+      ],
+      "progress": "The authored App iframe executes in both browsers with the product runtime host. The handoff’s happy-dom test remains the component-level regression for the same runtime."
     },
     {
       "id": "UAE-AC-15",
@@ -2454,8 +2592,9 @@
       "procedure": "Commit a new revision while an old view is selected.",
       "required_observations": "Keep the old view fixed; distinguish panel retention from revision selection; deliberately compare and follow current work.",
       "status": "not_run",
-      "blocker": "No per-view revision or presentation state yet; ownership map 3.",
-      "evidence": []
+      "blocker": "A pinned revision has a browser panel state. Requires observing a concurrent commit, comparison and explicit follow in the product.",
+      "evidence": [],
+      "progress": "The viewer steps to exact committed revisions, including the newest, and follows again only when asked. A comparison holds two exact source revisions through an incoming commit. Opening current work preserves a fixed panel, and Open beside creates a separate identified view. Component tests passed. Chromium and Firefox verified one live App runtime while moving between two panels in the fixture. The full browser case remains open."
     },
     {
       "id": "UAE-AC-16",
@@ -2471,8 +2610,9 @@
       "procedure": "Stream temporarily invalid source into an executable artifact.",
       "required_observations": "Retain the last valid result and accurate running revision; update only through the supported runtime operation.",
       "status": "not_run",
-      "blocker": "Depends on the Gate 3 runtime host independent of the answer/panel boundary.",
-      "evidence": []
+      "blocker": "Needs a real browser for a TypeScript App whose next revision fails to build while the earlier frame keeps running; the runtime host it depended on is built (ownership map 2.7).",
+      "evidence": [],
+      "progress": "Runtime host branch: the runtime reports committed, running, building and failed revisions separately (artifact-runtime-revisions.ts) and each view states them locally, naming the running revision as itself (unit tests). artifact-runtime-ac14.test.tsx streams a next revision whose part names no document yet: the newest answer keeps the running App (no new frame) and reads Writing v2 · still running v1. Content, running state and view preferences have separate receipts (What’s saved)."
     },
     {
       "id": "UAE-AC-17",
@@ -2528,8 +2668,9 @@
       "procedure": "Narrow and widen the container; expand the composer; use keyboard, screen reader semantics, touch, and reduced motion.",
       "required_observations": "Preserve arrangement, usable input, readable state, and equivalent actions.",
       "status": "not_run",
-      "blocker": "Compact and drawer surfaces are not built; screen reader pass also needs manual assistive technology.",
-      "evidence": []
+      "blocker": "The signed-in reduced-motion run could not confirm the keyboard-selected row before its narrow and wide checks. The manual screen-reader journey remains open.",
+      "evidence": [],
+      "progress": "Gate 2: placement follows the measured container (a right drawer shows at the bottom below 720px without overwriting the saved choice), the view ends above the measured composer, every state is named in text, every double-click has an Open work button, the resize edge steps with the arrow keys, and Escape closes only from the view's own chrome. Covered by arrangement.test.ts and activity-view.test.tsx in happy-dom."
     },
     {
       "id": "UAE-AC-20",
@@ -2563,9 +2704,20 @@
       "delivery_gate": "Gate 3",
       "procedure": "Rename/customize an agent, run it again, and restart the client.",
       "required_observations": "Verify durable identity, saved characteristics, unchanged active-run configuration, and accurate attribution.",
-      "status": "not_run",
-      "blocker": "No durable agent-profile authority exists yet; Gate 0 decision 2 (2026-11-26) chose to extend the Theorem backend organization record (ownership map 5 and 7 item 2).",
-      "evidence": []
+      "status": "pass",
+      "evidence": [
+        {
+          "environment": "Signed-in Theorem workbench, durable organization and conversation owners, local streaming test model",
+          "browser": "Chromium 156",
+          "observed": [
+            "The Agent profile control remained clickable above an already open terminal drawer.",
+            "Saving a new name, description, characteristics and working preference advanced the organization revision while preserving the agent ID and role bindings.",
+            "The run already at the model retained its original actor and full admission scope after the save.",
+            "A restarted browser showed the saved name and characteristics. A new run completed with the original actor and the new organization revision and hash."
+          ],
+          "result": "pass"
+        }
+      ]
     },
     {
       "id": "UAE-AC-22",
@@ -2579,9 +2731,20 @@
       "delivery_gate": "Gate 4",
       "procedure": "Fail an explicitly configured provider and exercise concurrent runs/scoped retrieval.",
       "required_observations": "Preserve the binding; do not create empty fallback memory or leak another agent's data.",
-      "status": "not_run",
-      "blocker": "Portable state gate; no second provider and no agent-scoped memory binding exist yet.",
-      "evidence": []
+      "status": "pass",
+      "evidence": [
+        {
+          "environment": "Signed-in Theorem Agents dialog and native conversation, memory and evaluation owners with a local streaming test model",
+          "browser": "Chromium 156",
+          "observed": [
+            "Two primary-agent runs stayed active while a separate agent's explicit lexical binding failed its required vector capability.",
+            "The scoped queries returned the primary agent's test memory only to the primary agent. The separate agent retained its own imported memory, which the primary listing did not expose.",
+            "Submitting a turn to the failed agent returned chat_agent_knowledge_unavailable and the project inventory still contained only the two admitted runs.",
+            "The failed agent kept its binding and memory listing. The signed-in Agents dialog identified the retained provider and the missing vector capability."
+          ],
+          "result": "pass"
+        }
+      ]
     },
     {
       "id": "UAE-AC-23",
@@ -2596,8 +2759,21 @@
       "procedure": "Export/import a template and selected memory with external payloads.",
       "required_observations": "Check lineage, required bindings, missing-object handling, and independence from window geometry.",
       "status": "not_run",
-      "blocker": "Portable state gate; export/import is not designed beyond the spec.",
-      "evidence": []
+      "blocker": "The selected-memory exporter records a link to an external memory but omits its content hash even when the source agent can read that memory.",
+      "evidence": [
+        {
+          "environment": "Signed-in Theorem Agents dialog and durable package and memory owners",
+          "browser": "Chromium 156",
+          "observed": [
+            "The dialog downloaded a template and a selected-memory package with no workspace geometry. The selected package contained exactly the selected memory and its hash.",
+            "The receiving host reported the optional external memory, and refused a missing required role and an incomplete package with a valid package hash.",
+            "Both imports minted new identities with the original agent and package hash in their lineage. The imported memories were scoped to each copy and the source memories were unchanged.",
+            "The linked memory existed in the source agent's scope but its external dependency omitted the content hash."
+          ],
+          "result": "partial"
+        }
+      ],
+      "progress": "Gate 4: theorem.agent-package with a content hash, template and selected_memory modes (checkpoint is refused), lineage, role and model requirements and dependencies. Selected memories carry their links as optional dependencies; an import check reports missing bindings before import; an import is always a copy with a new agent id and the source in its lineage; a tampered package is refused. The package holds no window geometry. The UI exports, checks and imports from the Agents dialog."
     },
     {
       "id": "UAE-AC-24",
@@ -2611,9 +2787,413 @@
       "delivery_gate": "Gate 5",
       "procedure": "Evaluate two provider configurations from one fixed snapshot.",
       "required_observations": "Verify candidate isolation, recorded differences, and unchanged source-agent memory.",
+      "status": "pass",
+      "evidence": [
+        {
+          "environment": "Signed-in Theorem Agents dialog and native evaluation owner with a durable test memory",
+          "browser": "Chromium 156",
+          "observed": [
+            "Embedded and lexical configurations evaluated the same snapshot and both retrieved the expected memory.",
+            "Repeating the evaluation in reverse candidate order retained the snapshot hash and differences. Each candidate kept exactly one additional probe in its own copy.",
+            "Reading the source agent again returned the same memories and organization revision.",
+            "The signed-in Agents dialog displayed both providers from the same snapshot and reported that the source was unchanged."
+          ],
+          "result": "pass"
+        }
+      ]
+    },
+    {
+      "id": "IAW-AC-01",
+      "spec": "SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0",
+      "spec_case": "§11.1",
+      "title": "The rail is the only persistent application chrome in full workspace mode",
+      "requirements": [
+        "§3.1"
+      ],
+      "oracle_class": "mounted web",
+      "delivery_gate": "Immersive workspace M1-M6",
+      "procedure": "Open the full agent workspace.",
+      "required_observations": "Only the left navigation rail persists; no sheet, inset, title bar or shadow of the workspace's own.",
       "status": "not_run",
-      "blocker": "Provider experiment gate; isolated evaluation forks do not exist yet.",
-      "evidence": []
+      "evidence": [],
+      "progress": "Source and component tests at 55f7d41: 'the full workspace is immersive: no sheet, inset or shadow of its own'. Seen in the story fixture during M1-M5; not recorded against a signed-in shell.",
+      "blocker": "Needs a signed-in workbench with live terminal and conversation owners; only deterministic core tests and the story fixture were run."
+    },
+    {
+      "id": "IAW-AC-02",
+      "spec": "SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0",
+      "spec_case": "§11.2",
+      "title": "Terminals fill the viewport with minimal seams",
+      "requirements": [
+        "§3.2"
+      ],
+      "oracle_class": "rendered geometry",
+      "delivery_gate": "Immersive workspace M1-M6",
+      "procedure": "Open several panes in the immersive workspace and measure the seams.",
+      "required_observations": "Panes meet with one SEAM-wide page-drawn seam, no row between stacked panes, a margin column at either side.",
+      "status": "not_run",
+      "evidence": [],
+      "progress": "Deterministic: stacked_panes_meet_with_no_row_between_them, the_immersive_workspace_keeps_a_margin_column_at_either_side (17476bb, 55f7d41); 'every seam is SEAM wide, whichever way the panes meet'. Not measured in a signed-in session.",
+      "blocker": "Needs a signed-in workbench with live terminal and conversation owners; only deterministic core tests and the story fixture were run."
+    },
+    {
+      "id": "IAW-AC-03",
+      "spec": "SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0",
+      "spec_case": "§11.3",
+      "title": "No global composer in the immersive workspace",
+      "requirements": [
+        "§3.1",
+        "§4.1"
+      ],
+      "oracle_class": "mounted web",
+      "delivery_gate": "Immersive workspace M1-M6",
+      "procedure": "Open the immersive workspace.",
+      "required_observations": "No composer outside a pane; input goes to the pane that owns focus.",
+      "status": "not_run",
+      "evidence": [],
+      "progress": "Source: the immersive presentation renders no conversation sheet (55f7d41). Story fixture shows only the Theo pane's own input.",
+      "blocker": "Needs a signed-in workbench with live terminal and conversation owners; only deterministic core tests and the story fixture were run."
+    },
+    {
+      "id": "IAW-AC-04",
+      "spec": "SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0",
+      "spec_case": "§11.4",
+      "title": "Direct text entry into several independent terminals",
+      "requirements": [
+        "§4.1",
+        "§4.2"
+      ],
+      "oracle_class": "live owner/provider",
+      "delivery_gate": "Immersive workspace M1-M6",
+      "procedure": "Type into two terminals in turn, each bound to its own session.",
+      "required_observations": "Each session receives only its own input; switching does not move input to another.",
+      "status": "not_run",
+      "evidence": [],
+      "progress": "Existing process-panel tests cover per-session input (workbench-process tests/process.rs). Not run against live Herdr sessions in this work.",
+      "blocker": "Needs a signed-in workbench with live terminal and conversation owners; only deterministic core tests and the story fixture were run."
+    },
+    {
+      "id": "IAW-AC-05",
+      "spec": "SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0",
+      "spec_case": "§11.5",
+      "title": "Split, resize, rearrange, maximize and restore panes",
+      "requirements": [
+        "§3.2",
+        "§3.3"
+      ],
+      "oracle_class": "deterministic reducer/replay plus browser interaction",
+      "delivery_gate": "Immersive workspace M1-M6",
+      "procedure": "Use the pane controls, drag a seam, carry a tab onto another pane and to a side, maximize and restore.",
+      "required_observations": "Each operation changes only the layout; the panes keep their sessions.",
+      "status": "not_run",
+      "evidence": [],
+      "progress": "Deterministic: split_controls_add_a_focused_pane_the_picker_fills, maximize_toggles_from_its_control, a_seam_grabbed_from_the_page_follows_the_pointer, a_tab_carried_onto_another_panes_tabs_joins_them, a_tab_carried_to_a_panes_side_becomes_a_new_pane_there (17476bb, 9eb7954). Browser interaction not recorded against a signed-in shell.",
+      "blocker": "Needs a signed-in workbench with live terminal and conversation owners; only deterministic core tests and the story fixture were run."
+    },
+    {
+      "id": "IAW-AC-06",
+      "spec": "SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0",
+      "spec_case": "§11.6",
+      "title": "Switching panes keeps unfinished input and ongoing work",
+      "requirements": [
+        "§4.2"
+      ],
+      "oracle_class": "live owner/provider",
+      "delivery_gate": "Immersive workspace M1-M6",
+      "procedure": "Leave a half-typed line in one terminal, work in another, return.",
+      "required_observations": "The line and the process are as left.",
+      "status": "not_run",
+      "evidence": [],
+      "progress": "Panels keep their own state while inactive (only the active tab is drawn; nothing is torn down). Not run live.",
+      "blocker": "Needs a signed-in workbench with live terminal and conversation owners; only deterministic core tests and the story fixture were run."
+    },
+    {
+      "id": "IAW-AC-07",
+      "spec": "SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0",
+      "spec_case": "§11.7",
+      "title": "Closing a view does not end execution",
+      "requirements": [
+        "§4.3"
+      ],
+      "oracle_class": "live owner/provider",
+      "delivery_gate": "Immersive workspace M1-M6",
+      "procedure": "Close a pane on a running process; reopen it from the session list.",
+      "required_observations": "The process kept running; the pane reattaches by identity; no second process.",
+      "status": "not_run",
+      "evidence": [],
+      "progress": "Deterministic: closing_the_pane_detaches_with_the_claim_and_never_ends, a_destroy_close_still_only_detaches (workbench-process), choosing_a_session_another_pane_shows_focuses_that_pane_instead_of_a_second_view (9eb7954).",
+      "blocker": "Needs a signed-in workbench with live terminal and conversation owners; only deterministic core tests and the story fixture were run."
+    },
+    {
+      "id": "IAW-AC-08",
+      "spec": "SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0",
+      "spec_case": "§11.8",
+      "title": "Terminal theme derives from the editable appearance system",
+      "requirements": [
+        "§5.1",
+        "§5.2"
+      ],
+      "oracle_class": "browser interaction",
+      "delivery_gate": "Immersive workspace M1-M6",
+      "procedure": "Choose a terminal theme and move its controls in Settings > Appearance > Terminal; restyle the workspace and one pane with a preset.",
+      "required_observations": "The application level, the workspace level and the pane level each restyle what they own; unset fields inherit.",
+      "status": "pass",
+      "evidence": [
+        {
+          "environment": "Local dev server, story workbench-immersive (story fixture host: a native story shell, no signed-in owners), revision 01acaa3 on claude/vibrant-darwin-yrkrry",
+          "browser": "Chromium (pre-installed Playwright)",
+          "observed": [
+            "A right-click on the Changes tab opened 'Restyle Changes'; setting its Background turned only that pane.",
+            "Workspace scope restyled every pane and the page-drawn seams followed.",
+            "The Settings Terminal section persisted a keyword colour to the appearance record in localStorage."
+          ],
+          "result": "pass"
+        },
+        {
+          "environment": "Local dev server, story workbench-immersive and /settings/appearance (story fixture host, no signed-in owners), the generative-theme commit over 104a904 on claude/vibrant-darwin-yrkrry",
+          "browser": "Chromium (pre-installed Playwright)",
+          "observed": [
+            "Settings: the Burgundy preset turned the preview (canvas, call block, panel, diff rows) and the accent hue slider moved by keyboard; the record saved as {theme:{preset:'burgundy',accent:55}} and the accent showed its reset.",
+            "An application theme (Moss) reached every pane of the story, Theo's canvas included.",
+            "A right-click on the Changes tab opened 'Restyle Changes'; Plum turned only that pane.",
+            "Workspace scope with Burgundy turned every pane, and Theo's central canvas followed the workspace's ground instead of staying the page's blue-black."
+          ],
+          "result": "pass"
+        }
+      ],
+      "progress": "Unit: terminal-appearance.test.ts (23 tests: resolution, pinned background as ground, presets readable without fallback, preset restart, accent, contrast, depth). Rust: a_pane_with_a_theme_of_its_own_is_drawn_in_it_and_its_neighbours_are_not; theos_canvas_follows_the_workspaces_background_and_a_restyled_panes_own."
+    },
+    {
+      "id": "IAW-AC-09",
+      "spec": "SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0",
+      "spec_case": "§11.9",
+      "title": "ANSI styling stays compatible with external programs",
+      "requirements": [
+        "§5.2"
+      ],
+      "oracle_class": "deterministic",
+      "delivery_gate": "Immersive workspace M1-M6",
+      "procedure": "Resolve the ANSI palette for a theme and draw program output with it.",
+      "required_observations": "Sixteen distinct ANSI colours, brights differ from normals, a person's own choices are drawn as set.",
+      "status": "pass",
+      "evidence": [
+        {
+          "environment": "bun test and cargo test at 01acaa3 on claude/vibrant-darwin-yrkrry",
+          "observed": [
+            "The Rust derivation and the TypeScript mirror agree on the pinned slate palette."
+          ],
+          "result": "pass"
+        }
+      ],
+      "progress": "the_bright_ansi_colours_differ_from_the_normal_ones_and_the_pages_own_win (Rust); 'derive as the Rust terminal derives them', 'every bright differs from its normal' (TS); the slate ANSI pin in terminal-appearance.test.ts."
+    },
+    {
+      "id": "IAW-AC-10",
+      "spec": "SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0",
+      "spec_case": "§11.10",
+      "title": "Structured code and agent output are highlighted",
+      "requirements": [
+        "§5.3"
+      ],
+      "oracle_class": "mounted web",
+      "delivery_gate": "Immersive workspace M1-M6",
+      "procedure": "View code, a diff and agent output in their panes.",
+      "required_observations": "Highlighting comes from the owners' structure, not guessed from terminal text.",
+      "status": "not_run",
+      "evidence": [],
+      "progress": "Existing Markdown, Changes and conversation owners highlight their structured content. No structured test-result event exists to highlight test output semantically; arbitrary terminal output is not reinterpreted.",
+      "blocker": "No structured event for test results; not run live."
+    },
+    {
+      "id": "IAW-AC-11",
+      "spec": "SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0",
+      "spec_case": "§11.11",
+      "title": "Appearance changes apply without restarting sessions",
+      "requirements": [
+        "§5.4"
+      ],
+      "oracle_class": "browser interaction",
+      "delivery_gate": "Immersive workspace M1-M6",
+      "procedure": "Restyle a pane while its terminal is attached.",
+      "required_observations": "The new palette draws at once; the session is not reattached or restarted.",
+      "status": "pass",
+      "evidence": [
+        {
+          "environment": "Local dev server, story workbench-immersive (story fixture host: a native story shell, no signed-in owners), revision 01acaa3 on claude/vibrant-darwin-yrkrry",
+          "browser": "Chromium (pre-installed Playwright)",
+          "observed": [
+            "The pane restyled in place while the story shell stayed attached; no reload or reattach."
+          ],
+          "result": "pass"
+        }
+      ],
+      "progress": "Palettes are sent to the core (set_workspace_palette, set_pane_palette); no session effect is emitted."
+    },
+    {
+      "id": "IAW-AC-12",
+      "spec": "SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0",
+      "spec_case": "§11.12",
+      "title": "Theo uses the existing expressive face",
+      "requirements": [
+        "§6.1"
+      ],
+      "oracle_class": "browser interaction",
+      "delivery_gate": "Immersive workspace M1-M6",
+      "procedure": "Open the immersive workspace with the face shown.",
+      "required_observations": "The face driver carries Theo's one face to the workspace perch.",
+      "status": "pass",
+      "evidence": [
+        {
+          "environment": "Local dev server, story workbench-immersive (story fixture host: a native story shell, no signed-in owners), revision 01acaa3 on claude/vibrant-darwin-yrkrry",
+          "browser": "Chromium (pre-installed Playwright)",
+          "observed": [
+            "A single workspace perch was present and the face was drawn over the Theo pane (M5 browser check)."
+          ],
+          "result": "pass"
+        }
+      ],
+      "progress": "WorkbenchPresence renders [data-face-perch=\"workspace\"]; components/face/driver carries the face."
+    },
+    {
+      "id": "IAW-AC-13",
+      "spec": "SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0",
+      "spec_case": "§11.13",
+      "title": "Theo moves independently across pane boundaries",
+      "requirements": [
+        "§6.2",
+        "§6.3"
+      ],
+      "oracle_class": "deterministic plus browser interaction",
+      "delivery_gate": "Immersive workspace M1-M6",
+      "procedure": "Move the pointer onto Theo; change the focused surface.",
+      "required_observations": "Theo leaves the pointer's way, across a seam if that is nearest, and follows its working surface.",
+      "status": "not_run",
+      "evidence": [],
+      "progress": "presence.test.ts: 'it follows its working surface to another pane', 'it moves out of the pointer’s way, across the seam if that is nearest'; workbench-presence.test.tsx 'it moves out of the pointer’s way'. Not recorded in a signed-in session.",
+      "blocker": "Needs a signed-in workbench with live terminal and conversation owners; only deterministic core tests and the story fixture were run."
+    },
+    {
+      "id": "IAW-AC-14",
+      "spec": "SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0",
+      "spec_case": "§11.14",
+      "title": "Presence never obstructs interaction or moves focus",
+      "requirements": [
+        "§6.4"
+      ],
+      "oracle_class": "deterministic plus browser interaction",
+      "delivery_gate": "Immersive workspace M1-M6",
+      "procedure": "Click and type through and around the face and marks.",
+      "required_observations": "Clicks reach the terminal under them; focus never changes; caret, strips and selection stay clear.",
+      "status": "not_run",
+      "evidence": [],
+      "progress": "The layer and every mark are pointer-events-none and take no focus; 'it never covers the caret, a selection or any strip' (presence.test.ts). Selection geometry is not yet exposed to the layer, so a live selection is not avoided.",
+      "blocker": "Selection geometry not exposed; not run live."
+    },
+    {
+      "id": "IAW-AC-15",
+      "spec": "SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0",
+      "spec_case": "§11.15",
+      "title": "Agents have independently configurable representations",
+      "requirements": [
+        "§6.2",
+        "§7.3"
+      ],
+      "oracle_class": "deterministic",
+      "delivery_gate": "Immersive workspace M1-M6",
+      "procedure": "Give two agents different representation kinds and modes.",
+      "required_observations": "Each is drawn as its own kind and keeps its own mode.",
+      "status": "not_run",
+      "evidence": [],
+      "progress": "presence-roster.test.ts; workbench-presence.test.tsx 'each keeps its own mode, and marks stay while the face is off'; Settings > Companions rows per agent (6bcc45b). Needs a served multi-agent organization to run live.",
+      "blocker": "Needs an organization record with several agents."
+    },
+    {
+      "id": "IAW-AC-16",
+      "spec": "SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0",
+      "spec_case": "§11.16",
+      "title": "Independent agent tasks stay distinguishable",
+      "requirements": [
+        "§7.3",
+        "§7.5"
+      ],
+      "oracle_class": "live owner/provider",
+      "delivery_gate": "Immersive workspace M1-M6",
+      "procedure": "Run two agents' conversations in two panes.",
+      "required_observations": "One representation per agent, near its own pane, with no implied collaboration.",
+      "status": "not_run",
+      "evidence": [],
+      "progress": "presence-roster: one representation per agent, grouped by recorded binding; terminals bring nobody. Not run live.",
+      "blocker": "Needs a signed-in workbench with live terminal and conversation owners; only deterministic core tests and the story fixture were run."
+    },
+    {
+      "id": "IAW-AC-17",
+      "spec": "SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0",
+      "spec_case": "§11.17",
+      "title": "Operational state comes from authoritative runtime events",
+      "requirements": [
+        "§7.4",
+        "§7.5"
+      ],
+      "oracle_class": "live owner/provider",
+      "delivery_gate": "Immersive workspace M1-M6",
+      "procedure": "Run a conversation; ask it for approval.",
+      "required_observations": "Marks say working or waiting only when the organization read says so; never from terminal output.",
+      "status": "not_run",
+      "evidence": [],
+      "progress": "executionOfThreads reads attention.running and review/approval reasons only; 'a state shows only as its owner reports it, in words as well as a glyph'. Not run live.",
+      "blocker": "Needs a signed-in workbench with live terminal and conversation owners; only deterministic core tests and the story fixture were run."
+    },
+    {
+      "id": "IAW-AC-18",
+      "spec": "SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0",
+      "spec_case": "§11.18",
+      "title": "Reconnecting restores observation without duplicating execution",
+      "requirements": [
+        "§4.3",
+        "§8"
+      ],
+      "oracle_class": "live restart fault",
+      "delivery_gate": "Immersive workspace M1-M6",
+      "procedure": "Reload the page; restart the host.",
+      "required_observations": "Views reattach by identity; nothing relaunches; gone terminals say so.",
+      "status": "not_run",
+      "evidence": [],
+      "progress": "Deterministic: restored_terminal_views_reattach_by_identity_once_and_never_start_a_shell (01acaa3), serialize_then_restore_attaches_by_identity_and_does_not_relaunch, a_host_restart_reattaches_the_same_herdr_session_without_relaunching, a_restored_pane_whose_terminal_is_gone_says_so_and_offers_the_chooser.",
+      "blocker": "Needs a signed-in workbench with live terminal and conversation owners; only deterministic core tests and the story fixture were run."
+    },
+    {
+      "id": "IAW-AC-19",
+      "spec": "SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0",
+      "spec_case": "§11.19",
+      "title": "Saved arrangements can be reopened",
+      "requirements": [
+        "§8"
+      ],
+      "oracle_class": "deterministic plus browser interaction",
+      "delivery_gate": "Immersive workspace M1-M6",
+      "procedure": "Save an arrangement with restyled panes; reopen it.",
+      "required_observations": "Layout, split ratios, tab names and appearance records come back.",
+      "status": "not_run",
+      "evidence": [],
+      "progress": "appearances_are_kept_with_the_layout_and_a_pane_keeps_its_own_when_carried; a_changed_layout_is_kept_once_it_settles_and_only_after_the_record_is_read; pins_survive_a_save_and_a_restore.",
+      "blocker": "Needs a signed-in workbench with live terminal and conversation owners; only deterministic core tests and the story fixture were run."
+    },
+    {
+      "id": "IAW-AC-20",
+      "spec": "SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0",
+      "spec_case": "§11.20",
+      "title": "Reduced-motion and hidden-presence modes stay fully functional",
+      "requirements": [
+        "§9"
+      ],
+      "oracle_class": "deterministic plus browser interaction",
+      "delivery_gate": "Immersive workspace M1-M6",
+      "procedure": "Turn on reduced motion; set each agent hidden.",
+      "required_observations": "Representations rest still or are not drawn; every working function is unchanged.",
+      "status": "not_run",
+      "evidence": [],
+      "progress": "Reduced motion maps free to still; 'hidden: the perch tells the face not to be drawn in the workspace'; the layer takes no input in any mode.",
+      "blocker": "Needs a signed-in workbench with live terminal and conversation owners; only deterministic core tests and the story fixture were run."
     }
   ],
   "execution_record": {
@@ -2630,10 +3210,18 @@
     "recorded_at": "2026-11-17",
     "tally": "37 pass, 25 not_run, 0 fail"
   },
-  "companion_cases": {
-    "spec": "SPEC-UNIFIED-AGENT-EXPERIENCE-1.0",
-    "id_prefix": "UAE-",
-    "note": "Cases from Section 14 of the unified agent experience companion. Their own spec numbers AC-01..AC-24 collide with this file's ids, so they are recorded as UAE-AC-01..UAE-AC-24 with spec_case naming the original number. The tally in execution_record counts workbench cases only. UAE-AC-01..21 gate the companion's first coherent release (Gates 0-3) as applicable to supported providers; UAE-AC-22..23 gate portable state; UAE-AC-24 gates provider experiments. A case needing live evidence stays not_run when only mocks or replay are available. The UAE- prefix was confirmed by the owner on 2026-11-26 (Gate 0 decision 3).",
-    "added": "2026-11-26, Gate 0, against c1a0e4b26"
-  }
+  "companion_cases": [
+    {
+      "spec": "SPEC-UNIFIED-AGENT-EXPERIENCE-1.0",
+      "id_prefix": "UAE-",
+      "note": "Cases from Section 14 of the unified agent experience companion. Their own spec numbers AC-01..AC-24 collide with this file's ids, so they are recorded as UAE-AC-01..UAE-AC-24 with spec_case naming the original number. The tally in execution_record counts workbench cases only. UAE-AC-01..21 gate the companion's first coherent release (Gates 0-3) as applicable to supported providers; UAE-AC-22..23 gate portable state; UAE-AC-24 gates provider experiments. A case needing live evidence stays not_run when only mocks or replay are available. The UAE- prefix was confirmed by the owner on 2026-11-26 (Gate 0 decision 3).",
+      "added": "2026-11-26, Gate 0, against c1a0e4b26"
+    },
+    {
+      "spec": "SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0",
+      "id_prefix": "IAW-",
+      "note": "Acceptance criteria from Section 11 of the immersive agent workspace extension, recorded as IAW-AC-01..IAW-AC-20 in the order the spec lists them. pass means evidence of the case's own oracle class was observed; the story fixture is not a signed-in owner, so a case needing live owners stays not_run.",
+      "added": "2026-11-30, against 01acaa3 on claude/vibrant-darwin-yrkrry"
+    }
+  ]
 }

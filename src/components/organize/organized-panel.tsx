@@ -32,9 +32,19 @@ import { CSS } from '@dnd-kit/utilities'
 import { Link, useNavigate, useParams } from '@tanstack/react-router'
 import { Folder, FolderOpen } from 'lucide-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { createContext, useContext, useEffect, useMemo, useState } from 'react'
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import type { ReactNode } from 'react'
-import { ThreadFromFailure } from '@/components/assistant-ui/elements/thread-list.aui'
+import {
+  ThreadFromFailure,
+  ThreadListItemByRemoteId,
+} from '@/components/assistant-ui/elements/thread-list.aui'
 import { ThreadSearch } from '@/components/assistant-ui/elements/thread-search'
 import type { SearchableThread } from '@/components/assistant-ui/elements/thread-search'
 import { focusComposer } from '@/components/chat/composer-references'
@@ -72,8 +82,10 @@ import { DocumentTile, FolderTile } from '@/components/ui/folder'
 import { FilesystemItem, FilesystemMarks } from '@/components/ui/filesystem-item'
 import { ProjectGlyph, SessionGlyph } from './glyphs'
 import { ProjectStateDialog } from './project-state-dialog'
+import { UnreadMark, useUnread } from './session-status'
 import { SessionTypeDialog } from './session-type-dialog'
 import {
+  StatusMark,
   TREE_TICK,
   OrganizeTree,
   ThreadRow,
@@ -576,12 +588,102 @@ function PinnedTile({
   index,
   count,
   current,
+  thread,
 }: {
   pin: Pin
   title: string
   index: number
   count: number
   current: boolean
+  thread?: ThreadEntry
+}) {
+  if (pin.kind === 'thread' && thread) {
+    return (
+      <ThreadListItemByRemoteId remoteId={thread.threadId}>
+        {(scoped) => (
+          <PinnedThreadTile
+            pin={pin}
+            title={title}
+            index={index}
+            count={count}
+            current={current}
+            thread={thread}
+            scoped={scoped}
+          />
+        )}
+      </ThreadListItemByRemoteId>
+    )
+  }
+  return (
+    <PinnedTileBody
+      pin={pin}
+      title={title}
+      index={index}
+      count={count}
+      current={current}
+    />
+  )
+}
+
+function PinnedThreadTile({
+  pin,
+  title,
+  index,
+  count,
+  current,
+  thread,
+  scoped,
+}: {
+  pin: Pin
+  title: string
+  index: number
+  count: number
+  current: boolean
+  thread: ThreadEntry
+  scoped: boolean
+}) {
+  const { served } = useOrganize()
+  const openHere = useAuiState((s) => s.thread.isRunning)
+  const itemRunning = useAuiState((s) => s.threadListItem.isRunning)
+  const running =
+    thread.attention.running || (scoped ? itemRunning : current && openHere)
+  const rowRef = useRef<HTMLLIElement>(null)
+  const unread = useUnread(thread, served, rowRef)
+  return (
+    <PinnedTileBody
+      ref={rowRef}
+      pin={pin}
+      title={title}
+      index={index}
+      count={count}
+      current={current}
+      thread={thread}
+      unread={unread}
+      running={running}
+    />
+  )
+}
+
+function PinnedTileBody({
+  ref,
+  pin,
+  title,
+  index,
+  count,
+  current,
+  thread,
+  unread = false,
+  running = false,
+}: {
+  ref?: React.Ref<HTMLLIElement>
+  pin: Pin
+  title: string
+  index: number
+  count: number
+  current: boolean
+  thread?: ThreadEntry
+  unread?: boolean
+  running?: boolean
 }) {
   const togglePin = useSidebarPrefs((s) => s.togglePin)
   const link =
@@ -594,29 +696,43 @@ function PinnedTile({
     ) : (
       <Link to="/c/$threadId" params={{ threadId: pin.id }} />
     )
+  const attention = thread?.attention.reasons[0]
   return (
-    <li className="min-w-0">
+    <li ref={ref} className="min-w-0">
       <ContextMenu.Root>
         <ContextMenu.Trigger
           data-pinned-tile={pin.kind}
+          data-unread={unread || undefined}
           aria-current={current ? 'page' : undefined}
           title={title}
-          className="group flex w-full min-w-0 flex-col items-center gap-1 rounded-lg px-1 pt-2 pb-1 text-ink outline-none transition-colors duration-100 hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus aria-[current=page]:bg-hover"
+          className="group relative flex w-full min-w-0 flex-col items-center gap-1 rounded-lg px-1 pt-2 pb-1 text-ink outline-none transition-colors duration-100 hover:bg-hover focus-visible:outline-2 focus-visible:outline-focus aria-[current=page]:bg-hover"
           render={link}
         >
           {pin.kind === 'project' ? (
             <FolderTile className="mt-0.5" />
           ) : (
-            <DocumentTile>
-              <SessionGlyph
-                threadId={pin.id}
-                className="size-2.5 text-ink-muted dark:text-raised"
-              />
-            </DocumentTile>
+            <span className="relative inline-flex">
+              <DocumentTile>
+                <SessionGlyph
+                  threadId={pin.id}
+                  className="size-2.5 text-ink-muted dark:text-raised"
+                />
+              </DocumentTile>
+              {(unread || attention || running) && (
+                <span className="absolute -end-1.5 -top-1 flex items-center gap-0.5">
+                  {unread && <UnreadMark />}
+                  {thread && <StatusMark thread={thread} running={running} hideClass="" />}
+                </span>
+              )}
+            </span>
           )}
           <span
             data-appearance-recipe="ui.meta"
-            className="line-clamp-2 w-full text-center text-[11px] leading-3.5 break-words"
+            className={cn(
+              'line-clamp-2 w-full text-center text-[11px] leading-3.5 break-words',
+              unread && 'font-semibold',
+              running && 'shimmer motion-reduce:animate-none',
+            )}
           >
             {title}
           </span>
@@ -670,6 +786,7 @@ function PinnedRow({
   index,
   count,
   current,
+  thread,
   threads,
 }: {
   pin: Pin
@@ -677,8 +794,101 @@ function PinnedRow({
   index: number
   count: number
   current: boolean
+  /** The pinned session itself, so unread and run/attention state show here too. */
+  thread?: ThreadEntry
   /** A pinned project's threads, which open under it as they do under Projects. */
   threads?: readonly ThreadEntry[]
+}) {
+  if (pin.kind === 'thread' && thread) {
+    return (
+      <ThreadListItemByRemoteId remoteId={thread.threadId}>
+        {(scoped) => (
+          <PinnedThreadRow
+            pin={pin}
+            title={title}
+            index={index}
+            count={count}
+            current={current}
+            thread={thread}
+            scoped={scoped}
+          />
+        )}
+      </ThreadListItemByRemoteId>
+    )
+  }
+  return (
+    <PinnedRowBody
+      pin={pin}
+      title={title}
+      index={index}
+      count={count}
+      current={current}
+      threads={threads}
+    />
+  )
+}
+
+function PinnedThreadRow({
+  pin,
+  title,
+  index,
+  count,
+  current,
+  thread,
+  scoped,
+}: {
+  pin: Pin
+  title: string
+  index: number
+  count: number
+  current: boolean
+  thread: ThreadEntry
+  scoped: boolean
+}) {
+  const { served } = useOrganize()
+  const openHere = useAuiState((s) => s.thread.isRunning)
+  const itemRunning = useAuiState((s) => s.threadListItem.isRunning)
+  const running =
+    thread.attention.running || (scoped ? itemRunning : current && openHere)
+  const rowRef = useRef<HTMLLIElement>(null)
+  const unread = useUnread(thread, served, rowRef)
+  return (
+    <PinnedRowBody
+      ref={rowRef}
+      pin={pin}
+      title={title}
+      index={index}
+      count={count}
+      current={current}
+      thread={thread}
+      unread={unread}
+      running={running}
+    />
+  )
+}
+
+function PinnedRowBody({
+  ref,
+  pin,
+  title,
+  index,
+  count,
+  current,
+  thread,
+  threads,
+  unread = false,
+  running = false,
+}: {
+  ref?: React.Ref<HTMLLIElement>
+  pin: Pin
+  title: string
+  index: number
+  count: number
+  current: boolean
+  thread?: ThreadEntry
+  threads?: readonly ThreadEntry[]
+  unread?: boolean
+  running?: boolean
 }) {
   const togglePin = useSidebarPrefs((s) => s.togglePin)
   const [open, setOpen] = useSectionOpen(`pinned:${pin.id}`, false)
@@ -704,7 +914,7 @@ function PinnedRow({
     </>
   )
   return (
-    <SidebarMenuItem className="group/pin">
+    <SidebarMenuItem ref={ref} className="group/pin">
       <ContextMenu.Root>
         <ContextMenu.Trigger
           render={
@@ -712,10 +922,13 @@ function PinnedRow({
               data-pinned-row={pin.kind}
               data-nav-walk=""
               data-nav-row={current ? 'also' : undefined}
+              data-unread={unread || undefined}
               aria-current={current ? 'page' : undefined}
               className={cn(
-                'relative z-[1] [--nav-pad-end:2rem] hover:bg-hover data-[nav-row=also]:bg-hover',
-                folder && '[--nav-pad-start:calc(var(--nav-row-pad)+var(--nav-icon)+var(--nav-gap))]',
+                'relative z-[1] hover:bg-hover data-[nav-row=also]:bg-hover',
+                thread ? '[--nav-pad-end:0.25rem]' : '[--nav-pad-end:2rem]',
+                folder &&
+                  '[--nav-pad-start:calc(var(--nav-row-pad)+var(--nav-icon)+var(--nav-gap))]',
               )}
               render={link}
             />
@@ -726,7 +939,23 @@ function PinnedRow({
           ) : (
             <SessionGlyph threadId={pin.id} className="text-ink-muted" />
           )}
-          <span className="min-w-0 flex-1 truncate">{title}</span>
+          <span
+            className={cn(
+              'min-w-0 flex-1 truncate',
+              unread && 'font-semibold',
+              running && 'shimmer motion-reduce:animate-none',
+            )}
+          >
+            {title}
+          </span>
+          {unread && <UnreadMark />}
+          {thread && (
+            <StatusMark
+              thread={thread}
+              running={running}
+              hideClass="group-hover/pin:invisible group-has-data-popup-open/pin:invisible"
+            />
+          )}
         </ContextMenu.Trigger>
         <MenuPopup anchor={undefined} className="min-w-48">
           {items}
@@ -791,6 +1020,7 @@ function PinnedModule({ config }: NavModuleProps) {
     pin: Pin
     title: string
     current: boolean
+    thread: ThreadEntry | undefined
     threads: readonly ThreadEntry[] | undefined
   }
   const shelf = pins.flatMap((pin): Shelved[] => {
@@ -802,6 +1032,7 @@ function PinnedModule({ config }: NavModuleProps) {
               pin,
               title: project.title,
               current: openProjectId === pin.id,
+              thread: undefined,
               threads:
                 views.projects.find((p) => p.project.projectId === pin.id)
                   ?.threads ?? [],
@@ -816,6 +1047,7 @@ function PinnedModule({ config }: NavModuleProps) {
             pin,
             title: thread.title || 'New chat',
             current: openThreadId === pin.id,
+            thread,
             threads: undefined,
           },
         ]
@@ -844,12 +1076,13 @@ function PinnedModule({ config }: NavModuleProps) {
         <CollapsiblePanel className={panelMotion}>
           {tiles ? (
             <ul aria-label="Pinned" className="grid grid-cols-3 gap-1 px-1 pt-1">
-              {shelf.map(({ pin, title, current }) => (
+              {shelf.map(({ pin, title, current, thread }) => (
                 <PinnedTile
                   key={`${pin.kind}:${pin.id}`}
                   pin={pin}
                   title={title}
                   current={current}
+                  thread={thread}
                   index={pins.indexOf(pin)}
                   count={pins.length}
                 />
@@ -857,12 +1090,13 @@ function PinnedModule({ config }: NavModuleProps) {
             </ul>
           ) : (
             <SidebarMenu aria-label="Pinned">
-              {shelf.map(({ pin, title, current, threads }) => (
+              {shelf.map(({ pin, title, current, thread, threads }) => (
                 <PinnedRow
                   key={`${pin.kind}:${pin.id}`}
                   pin={pin}
                   title={title}
                   current={current}
+                  thread={thread}
                   threads={threads}
                   index={pins.indexOf(pin)}
                   count={pins.length}
@@ -927,12 +1161,16 @@ function ProjectsModule({ config }: NavModuleProps) {
   } = useOrganize()
   const projectLimit = limitOf(config.limit)
   const [allProjects, setAllProjects] = useState(false)
-  const { threadId: openThreadId } = useParams({ strict: false })
-  const openProjectId = openThreadId
-    ? views.projects.find(({ threads }) =>
-        threads.some((thread) => thread.threadId === openThreadId),
-      )?.project.projectId
-    : undefined
+  const { projectId: routeProjectId, threadId: openThreadId } = useParams({
+    strict: false,
+  })
+  const openProjectId =
+    routeProjectId ??
+    (openThreadId
+      ? views.projects.find(({ threads }) =>
+          threads.some((thread) => thread.threadId === openThreadId),
+        )?.project.projectId
+      : undefined)
   const hiddenProjects = allProjects
     ? 0
     : views.projects.filter(

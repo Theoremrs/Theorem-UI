@@ -168,9 +168,18 @@ export type Ladder = {
   brand: string
 }
 
-/** The ladder for one palette's terminal roles. */
-export function terminalLadder(roles: TerminalRoles): Ladder {
+/**
+ * A register's ratio with the text contrast scaled by `contrast` (a generated
+ * theme's control, terminal-generate.ts): never past 21:1, and never below
+ * 4.5:1 for text that must be read, nor below its own ratio where that is lower.
+ */
+const scaled = (ratio: number, contrast: number) =>
+  Math.min(21, Math.max(Math.min(ratio, 4.5), ratio * contrast))
+
+/** The ladder for one palette's terminal roles; `contrast` scales every text register (1 is the measured ladder). */
+export function terminalLadder(roles: TerminalRoles, contrast = 1): Ladder {
   const { chrome, state, syntax } = roles
+  const read = (key: keyof typeof READ) => scaled(READ[key], contrast)
   const panel = at(chrome.bg)
   const raised = at(chrome.raised)
   const canvas = canvasOf(chrome.bg)
@@ -184,13 +193,13 @@ export function terminalLadder(roles: TerminalRoles): Ladder {
         lowestReading((l) => [hex(withL(muted, l))], selected, ratio, muted.l),
       ),
     )
-  const secondary = text(READ.secondary)
-  const metadata = text(READ.metadata)
-  const disabled = text(READ.disabled)
+  const secondary = text(read('secondary'))
+  const metadata = text(read('metadata'))
+  const disabled = text(read('disabled'))
   // The disabled text is never lighter than the secondary: the two are one hue and chroma
   // placed by contrast, secondary at the higher one.
-  const primary = lift(chrome.bright, selected, READ.primary)
-  const body = lift(chrome.text, selected, READ.body)
+  const primary = lift(chrome.bright, selected, read('primary'))
+  const body = lift(chrome.text, selected, read('body'))
   const line = lift(chrome.line, selected, READ.line)
 
   const hues = {
@@ -209,7 +218,7 @@ export function terminalLadder(roles: TerminalRoles): Ladder {
   const registerL = lowestReading(
     (l) => Object.values(registerAt(l)),
     selected,
-    READ.register,
+    read('register'),
     0.5,
   )
   const registers = registerAt(registerL)
@@ -243,7 +252,7 @@ export function terminalLadder(roles: TerminalRoles): Ladder {
     h: mark.h,
   })
   // pi's call target is in its block's hue; this one too, lifted to read as brightly.
-  const callText = lift(brand, call, READ.call)
+  const callText = lift(brand, call, read('call'))
 
   const texts = [
     chrome.text,
@@ -285,8 +294,8 @@ export function terminalLadder(roles: TerminalRoles): Ladder {
  * What the Rust terminal reads (terminal/src/lib.rs `Palette`): the role
  * palette of `wasmPalette` with the ladder laid over it.
  */
-export function ladderPalette(roles: TerminalRoles) {
-  const ladder = terminalLadder(roles)
+export function ladderPalette(roles: TerminalRoles, contrast = 1) {
+  const ladder = terminalLadder(roles, contrast)
   const { surfaces, line, text, registers, accent, brand } = ladder
   return {
     ...wasmPalette(roles),

@@ -77,7 +77,21 @@ pub(crate) fn nodes(p: &ProcessPanel, area: Rect, cx: &ViewCtx) -> Vec<Node> {
             retry.actions = vec![action("shell.start", true, None)];
             vec![alert, retry]
         }
-        Stage::Bound(b) => live(b, area, cx),
+        Stage::Bound(b) => {
+            let listing = p.catalog.snapshot(&b.workspace);
+            let control = match listing
+                .sessions
+                .iter()
+                .find(|session| session.session == b.session)
+                .and_then(|session| session.agent_input.as_deref())
+            {
+                Some("agent") => "agent input: claimed",
+                Some("human") => "agent input: stopped until hand-back",
+                Some("none") => "agent input: no claim",
+                _ => "agent input: controller unavailable",
+            };
+            live(b, area, cx, control)
+        }
     };
     // A node has one parent: whatever another node owns is not the root's.
     let owned: Vec<NodeId> = children
@@ -198,7 +212,7 @@ fn not_running(b: &Bound) -> &'static str {
     }
 }
 
-fn live(b: &Bound, area: Rect, cx: &ViewCtx) -> Vec<Node> {
+fn live(b: &Bound, area: Rect, cx: &ViewCtx, control: &str) -> Vec<Node> {
     let g = draw::geo(area);
     let mut status = Node::new("status", Aria::Status, &draw::status_line(b), g.header);
     status.state.busy = b.attaching() || b.end == EndAsk::Pending;
@@ -238,9 +252,18 @@ fn live(b: &Bound, area: Rect, cx: &ViewCtx) -> Vec<Node> {
             .join("\n"),
     );
     let (row, col) = b.screen.cursor_position();
+    let (rows, cols) = b.screen.size();
+    // API-03: what this is a read of. The text above is the emulated screen,
+    // not the raw output log, and a screen is evidence of what is shown, not
+    // a parsed result.
     let mut notes = vec![
         process_words(b),
         format!("Cursor at row {}, column {}.", row + 1, col + 1),
+        format!(
+            "Emulated screen of binding epoch {}, {cols} columns by {rows} rows.",
+            b.epoch
+        ),
+        format!("{}.", capitalise(control)),
     ];
     if !b.screen.cursor_visible() {
         notes.push("The program hid the cursor.".into());
@@ -250,6 +273,19 @@ fn live(b: &Bound, area: Rect, cx: &ViewCtx) -> Vec<Node> {
     }
     if b.screen.bracketed_paste() {
         notes.push("Bracketed paste on.".into());
+    }
+    // The agent's observation of who holds the keyboard: the revision it must
+    // quote back after a person has typed here.
+    if b.control.fenced {
+        notes.push(format!(
+            "A person is typing here (control revision {}); agent input is fenced until they hand the terminal back.",
+            b.control.revision
+        ));
+    } else if b.control.revision > 0 {
+        notes.push(format!(
+            "A person typed here earlier; control revision {}. Agent input needs option \"{}\".",
+            b.control.revision, b.control.revision
+        ));
     }
     term.state.description = Some(notes.join(" "));
 
@@ -318,8 +354,20 @@ fn live(b: &Bound, area: Rect, cx: &ViewCtx) -> Vec<Node> {
             Some("No unconfirmed input, or this view cannot send.".into()),
         )
     }];
+    let mut handback = Node::new("handback", Aria::Button, "Hand back to the agent", g.footer);
+    handback.state.description =
+        Some("Lets an agent type here again after you typed. A person's own action.".into());
+    handback.actions = vec![if b.control.fenced {
+        action(crate::ACTION_SHELL_HAND_BACK, true, None)
+    } else {
+        action(
+            crate::ACTION_SHELL_HAND_BACK,
+            false,
+            Some("Nothing was typed here that needs handing back.".into()),
+        )
+    }];
     let mut toolbar = Node::new("actions", Aria::Toolbar, "Shell actions", area);
-    let buttons = vec![end, resend];
+    let buttons = vec![end, resend, handback];
     toolbar.children = ids(&buttons);
     out.push(toolbar);
     out.extend(buttons);
@@ -342,4 +390,12 @@ fn live(b: &Bound, area: Rect, cx: &ViewCtx) -> Vec<Node> {
         out.push(fresh);
     }
     out
+}
+
+fn capitalise(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
 }

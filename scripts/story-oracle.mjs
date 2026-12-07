@@ -66,8 +66,10 @@ const list = async () => {
 }
 
 async function withPage(story, run, { reducedMotion = 'reduce', deviceScaleFactor = 1 } = {}) {
-  // Firefox is the stock one installed here, over WebDriver BiDi, as scripts/e2e/lib.mjs launches it.
-  const browser = await ENGINE.launch(ENGINE === firefox ? { channel: 'moz-firefox' } : {})
+  // Local Firefox uses the installed browser. CI installs the lockfile's Playwright build.
+  const browser = await ENGINE.launch(
+    ENGINE === firefox && !process.env.CI ? { channel: 'moz-firefox' } : {},
+  )
   engineVersion = browser.version()
   try {
     const context = await browser.newContext({
@@ -1949,6 +1951,8 @@ const SCENARIOS = {
 Object.assign(SCENARIOS, (await import('./story-oracle-features.mjs')).scenarios({ pageText, has, sees, hasWrapped, wrappedIncludes, recordEffects, effectsSince, snap, layoutOf, markedAt, CHORD }))
 // The interactive-responses stories are the app thread, not a workbench grid; their scenarios read the whole document.
 Object.assign(SCENARIOS, (await import('./story-oracle-responses.mjs')).scenarios({ snap }))
+// SIM-001 and SIM-002: Studio's Fractal Explorer, in its own module.
+Object.assign(SCENARIOS, (await import('./story-oracle-studio.mjs')).scenarios({ pageText, has, sees, snap, CHORD }))
 
 async function interact(story) {
   const scenarios = SCENARIOS[story.id]

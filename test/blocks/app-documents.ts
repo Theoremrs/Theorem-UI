@@ -50,6 +50,7 @@ export async function appDocumentFixture(
       title: 'Comparison',
       revision: { position: held.position ?? 1, contentDigest: digest },
       readOnly: false,
+      retired: false,
       createdPosition: 1,
       updatedPosition: 1,
       actors: [],

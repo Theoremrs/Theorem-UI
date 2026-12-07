@@ -22,6 +22,7 @@ import type { ThemeState } from '@/lib/blocks/sandbox/theme'
 import type { AppSelection } from '@/lib/blocks/sandbox/protocol'
 import { cellParts, transpileCell } from './cells'
 import type { ObservableCell, ObservableNotebook } from './forms'
+import { stageOutputOf } from './lifecycle'
 import { inlineCode, notebookPage, scriptJson } from './page'
 
 type Bundler = Pick<typeof Esbuild, 'build'>
@@ -125,7 +126,10 @@ function compileNotebook(notebook: ObservableRun, saved?: SavedView) {
   const cells = notebook.cells
     .flatMap((cell, index) => compileCell(cell, index, imports))
     .join(',\n')
-  const options = `{ data: ${scriptJson(notebook.data ?? {})}${saved ? `, saved: ${scriptJson(saved)}` : ''} }`
+  // The mark is a nomination of an output the stage can hold: a marked cell
+  // whose output is prose, or nothing, stays in the document (lifecycle.ts).
+  const stage = stageOutputOf(notebook).cell
+  const options = `{ data: ${scriptJson(notebook.data ?? {})}${saved ? `, saved: ${scriptJson(saved)}` : ''}${stage ? `, stage: ${scriptJson(stage)}` : ''} }`
   return {
     script: inlineCode(`window.__theoremNotebook.start([\n${cells}\n], ${options})`),
     imports: [...imports].sort(),

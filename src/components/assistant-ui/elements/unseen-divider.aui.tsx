@@ -32,10 +32,14 @@ export function useUnseenFrom(covered: boolean) {
       watching.current = undefined;
       return;
     }
-    const { mark: markHere, show, kept, keepUnread } = useSeenThreads.getState();
-    // Opening another thread ends a mark made on the last one.
-    if (kept && kept !== threadId) keepUnread(undefined);
-    const keptHere = () => useSeenThreads.getState().kept === threadId;
+    const { mark: markHere, show, clearUnreadHolds } = useSeenThreads.getState();
+    // Running again on the thread it was showing (a new element, a cover
+    // coming down, StrictMode) is not a fresh look: the visit carries on.
+    const previous = watching.current;
+    // Opening another thread (or a thread that was marked unread while off screen)
+    // ends any previous unread holds so this fresh look counts as seen.
+    if (previous?.threadId !== threadId) clearUnreadHolds();
+    const keptHere = () => Boolean(useSeenThreads.getState().kept[threadId]);
     // A look starts and ends here and on Theorem, which holds it for every device.
     const mark = (id: string, atMs: number) => {
       // Marked unread during the look: the owner means to come back to it.
@@ -44,20 +48,19 @@ export function useUnseenFrom(covered: boolean) {
       if (useSeenThreads.getState().showing === id) show(undefined);
       void markThreadSeen(client, id).catch(() => {});
     };
-    // Running again on the thread it was showing (a new element, a cover
-    // coming down, StrictMode) is not a fresh look: the visit carries on.
-    const previous = watching.current;
     const state = {
       threadId,
       shown: previous?.threadId === threadId && previous.shown,
     };
     watching.current = state;
 
+    const isVisible = () =>
+      !covered &&
+      document.visibilityState === "visible" &&
+      list.getClientRects().length > 0;
+
     const sync = () => {
-      const shown =
-        !covered &&
-        document.visibilityState === "visible" &&
-        list.getClientRects().length > 0;
+      const shown = isVisible();
       if (shown === state.shown) return;
       state.shown = shown;
       if (shown) {
@@ -72,10 +75,32 @@ export function useUnseenFrom(covered: boolean) {
       } else mark(threadId, Date.now());
     };
     sync();
+    // Marking the visible thread unread cleared `showing`; if it is later
+    // marked read while still on screen, resynchronize `showing` so subsequent
+    // replies do not raise an unread badge on the active conversation.
+    let wasKept = keptHere();
+    const unsubscribe = useSeenThreads.subscribe((store) => {
+      const nowKept = Boolean(store.kept[threadId]);
+      const released = wasKept && !nowKept;
+      wasKept = nowKept;
+      if (released) {
+        const shown = isVisible();
+        state.shown = shown;
+        if (shown) {
+          setVisit({
+            threadId,
+            since: store.at[threadId],
+            openedAt: Date.now(),
+          });
+          show(threadId);
+        }
+      }
+    });
     const resize = new ResizeObserver(sync);
     resize.observe(list);
     document.addEventListener("visibilitychange", sync);
     return () => {
+      unsubscribe();
       resize.disconnect();
       document.removeEventListener("visibilitychange", sync);
       // Leaving for another thread, a new chat or another page is the last

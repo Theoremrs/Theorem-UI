@@ -1,4 +1,5 @@
 // SOURCING: assistant-ui ComposerPrimitive.TriggerPopover through the vendored registry element ComposerTriggerPopover in directive mode (the editor writes the pick at the caret and calls onInserted), with its TriggerAdapter and TriggerMatcher seams and the popover's scope context for the typed query; the composer's context references (./composer-references), which the runtime sends as the turn's contextReferences, kept in step with the composer's text (useAuiState) and its composer.send event, in a zustand store of the chips an @ added; the Index's items binding (q, the Index's own search) for documents and a bounded title search of the CRM's readable records of each declared type (useCrmRecordSearch, which leaves out types this sign-in cannot read); TanStack Query, with no earlier query's results kept for a later one
+import { useConversationRecipient } from '@/lib/theorem/conversation-recipient'
 import {
   defaultDirectiveFormatter,
   unstable_useTriggerPopoverScopeContext,
@@ -340,7 +341,8 @@ export function pruneMentionCites(text: string) {
 /** Keeps the chips an "@" added in step with the composer's text. */
 function useMentionCitesFollowText() {
   const text = useAuiState((state) => state.composer.text)
-  const conversation = useAuiState((state) => state.threads.mainThreadId)
+  const thread = useAuiState((state) => state.threads.mainThreadId)
+  const conversation = useConversationRecipient()?.draftKey ?? thread
   const shown = useRef(conversation)
   // A send takes its references with the turn and clears the text. Its event
   // arrives a microtask after the text is cleared, so an empty composer waits

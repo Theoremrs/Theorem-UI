@@ -1,0 +1,7 @@
+{
+  "status": "conflict",
+  "reason": "Stale active binding revision: prepared against binding-1, live is binding-2.",
+  "activeBindingRevision": "binding-2",
+  "constructionRevision": "1",
+  "runId": "run-sess-LC-P-06-1"
+}

@@ -1,0 +1,76 @@
+{
+  "schema": "theorem.immersive.evidence-expected/1",
+  "binding": {
+    "spec": {
+      "id": "THEOREM-IMMERSIVE-ARTIFACT-FRAMEWORK",
+      "version": "1.1",
+      "sha256": "f37db8ec11fe30e9916012f65c399f3673ba578c5073c263d6d022b566d983c6"
+    },
+    "criteria": {
+      "sha256": "71d68f032fe1e04e6edd9811a206c46bc32932ab5299f654fc84154356fc72f6",
+      "ids": [
+        "AC-01",
+        "AC-02",
+        "AC-03",
+        "AC-04",
+        "AC-05",
+        "AC-06",
+        "AC-07",
+        "AC-08",
+        "AC-09",
+        "AC-10",
+        "AC-11",
+        "AC-12",
+        "AC-13",
+        "AC-14",
+        "AC-15",
+        "AC-16",
+        "AC-17",
+        "AC-18",
+        "AC-19",
+        "AC-20",
+        "AC-21",
+        "AC-22",
+        "AC-23",
+        "AC-24",
+        "AC-25",
+        "AC-26",
+        "AC-27",
+        "AC-28"
+      ],
+      "denominator": "28 mandatory criteria; no percentage or weights approved"
+    },
+    "candidate": {
+      "ui": {
+        "commit": "c804645390fea881d1a947aa15b7ddccc1e70d97",
+        "buildSha256": "0496d89ad47866887e249cf6b92fa930f0937f20b5646a9844c454d6352e6902",
+        "dirty": true,
+        "patchSha256": "952c3011c841801766e167b062dce3d9012fbd53bc522d6aa1329f2e94c26201"
+      },
+      "backend": {
+        "commit": "c804645390fea881d1a947aa15b7ddccc1e70d97",
+        "buildSha256": "de53a498e04e6480d6e0c2871db8bb436416b9bd936942f3271dd1469f1302fe",
+        "dirty": true,
+        "patchSha256": "6e453d84523b7a30bbc9b0a0d2cfc41e2f15eda7632b557446042d0984b6b084"
+      }
+    },
+    "suite": {
+      "sha256": "ca358fa0cdb690c365259df2df2ad4f69e4e9add5d29e8ec34a83a561bb42af8"
+    },
+    "adapter": {
+      "sha256": "3bb2ea2ede5cff7c53e0be334cd611321bd4d8c6850ae970c03e60f4fe9534b5"
+    },
+    "dependencies": {
+      "lockSha256": "6123b29a2d1fb4854723df25ae767ef42a942596dbf2f0249244b23c8a35ce39",
+      "sceneryVersion": "3.0.0",
+      "sceneryIntegrity": "sha512-lQDR1EzfYHmmK0EbR1ZqkQ8ohRO8w4BfDFRJDefqhWSAbIxErR90xbjxNm5EGRaHZ6KD3G62sk0LUH8UhGendQ=="
+    },
+    "environment": {
+      "id": "local-macos-vite-chromium-1.1",
+      "sha256": "f7ce26399f1c5bdd365558619106c12384817d25c89bf756210018dce04dfc41"
+    },
+    "run": {
+      "id": "run-immersive-1.1-2026-12-03T03-23-35-491Z"
+    }
+  }
+}

@@ -135,6 +135,116 @@ export interface FrameError {
   stack?: string
 }
 
+/**
+ * Explicit interactive-readiness signal sent by an App once its state is
+ * hydrated/restored and its main subject/controls are rendered and ready for input.
+ * Distinct from `window.theorem.ready` (which resolves when the bridge opens).
+ */
+export interface FrameReadySignal {
+  /** Renderer/artifact class announcing readiness. */
+  kind?: 'app' | 'procedural' | 'scene' | '3d'
+  hydrated?: boolean
+  /** Whether live handoff/saved state restoration completed before rendering. */
+  stateRestored?: boolean
+  subjectRendered?: boolean
+  /** Explicit confirmation from a 3D/scene renderer that its first useful subject rendered. */
+  firstSubjectRendered?: boolean
+  /** Whether GPU shaders compiled cleanly (for WebGL/WebGPU scenes). */
+  shadersReady?: boolean
+  /** Whether required assets loaded or none were pending. */
+  assetsReady?: boolean
+  /** Count of rendered primitives (triangles/edges/curves/points) on the first committed frame. */
+  drawnPrimitives?: number
+  interactionReady?: boolean
+  stateSchemaVersion?: string
+  /** Current construction/world revision when backed by a live construction. */
+  constructionRevision?: number
+  /** Digest of the adopted/rendered package state when applicable. */
+  packageDigest?: string
+}
+
+/**
+ * Policy declared by a frame or renderer adapter controlling whether a layout
+ * resize fallback may promote a standby candidate without explicit readiness.
+ */
+export interface FrameReadinessPolicy {
+  explicitOnly: boolean
+  kind?: 'app' | 'procedural' | 'scene' | '3d'
+  requireSceneEvidence?: boolean
+}
+
+/**
+ * Active pointer-drag or IME-composition lifecycle reported from inside an
+ * iframe so the host can safely defer standby swaps across the iframe boundary.
+ */
+export interface FrameInteractionState {
+  kind: 'pointer' | 'composition'
+  active: boolean
+}
+
+/**
+ * Serializable live simulation/procedural/camera/timeline state exported by an
+ * active frame and adopted by a standby replacement before atomic swap.
+ */
+export interface FrameHandoffSnapshot {
+  schema: string
+  /** When true, standby MUST explicitly adopt this snapshot or swap aborts. */
+  required?: boolean
+  revision?: number
+  stateDigest?: string
+  payload: Record<string, unknown>
+}
+
+export type FrameHandoffAdoptionResult =
+  | {
+      ok: true
+      adoptedSchema?: string
+      revision?: number
+      stateDigest?: string
+      summary?: string
+    }
+  | {
+      ok: false
+      reason: string
+    }
+
+/** Actions an agent may execute directly against an already-running live construction world. */
+export type LiveConstructionAction =
+  | 'inspect'
+  | 'set_params'
+  | 'prepare'
+  | 'activate'
+  | 'extract_component'
+  | 'install_component'
+
+export interface LiveConstructionRequest {
+  action: LiveConstructionAction
+  nodeId?: string
+  params?: Record<string, unknown>
+  label?: string
+  plan?: Record<string, unknown>
+  preparedId?: string
+  opType?: string
+  name?: string
+  description?: string
+  version?: string
+  component?: Record<string, unknown>
+}
+
+export interface LiveConstructionResult {
+  ok: boolean
+  worldId?: string
+  instanceId?: string
+  revision?: number
+  activeBindingRevision?: string
+  stateDigest?: string
+  status?: string
+  reason?: string
+  preservedConcurrentEdits?: Array<string>
+  preparedId?: string
+  data?: Record<string, unknown>
+}
+
 /** The most uncaught errors one load of a frame reports. */
 export const MAX_FRAME_ERRORS = 20
 
@@ -200,6 +310,12 @@ export interface PageMethods {
   'frame.error': { params: FrameError; result: null }
   /** A notebook cell first showed its value or its failure. */
   'frame.status': { params: CellStatus; result: null }
+  /** Explicit interactive-readiness signal distinct from bridge connection. */
+  'frame.ready': { params: FrameReadySignal; result: null }
+  /** Declares whether layout-resize fallback readiness is disallowed for this frame. */
+  'frame.readiness_policy': { params: FrameReadinessPolicy; result: null }
+  /** In-iframe pointer drag or IME composition begin/end lifecycle for safe swap deferral. */
+  'frame.interaction_state': { params: FrameInteractionState; result: null }
   /** `fills`: the page is laid out by its viewport and has no height of its own. */
   'frame.resize': { params: { height: number; fills?: boolean }; result: null }
   /** A static copy of the frame, for where a live frame would cost too much. */
@@ -369,12 +485,26 @@ export const MAX_OUTLINE = 128 * 1024
 /** Where a frame is shown: in a reply, in the side panel, or expanded over the page. */
 export type PresentationMode = 'inline' | 'panel' | 'expanded'
 
+/** A region of a frame a host overlay covers, in CSS px from the frame's top-left. */
+export interface PresentationExclusion {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
 /** A frame's presentation: where it is shown and the CSS pixels it has to fill. */
 export interface Presentation {
   mode: PresentationMode
   width: number
   /** The height it may fill without the page scrolling past it. */
   height: number
+  /** Device pixels per CSS pixel, for backing buffers only. */
+  dpr?: number
+  /** Host overlays to keep clear of, in CSS px from the frame's top-left. */
+  exclusions?: Array<PresentationExclusion>
+  /** Whether the frame is on screen; a hidden frame should pause drawing. */
+  visible?: boolean
 }
 
 /** What a control is, as the agent reads it. */
@@ -450,6 +580,21 @@ export interface SandboxMethods {
   'frame.design': {
     params: { captureId: string; scheme?: 'light' | 'dark'; canvas?: string }
     result: unknown
+  }
+  /** Export live simulation/procedural/camera state for standby replacement handoff. */
+  'frame.export_state': {
+    params: Record<string, never>
+    result: FrameHandoffSnapshot | null
+  }
+  /** Adopt live state exported from the active frame before atomic standby swap. */
+  'frame.adopt_state': {
+    params: { snapshot: FrameHandoffSnapshot }
+    result: FrameHandoffAdoptionResult
+  }
+  /** Address an already-running live construction world through the real app.control product path. */
+  'world.operate': {
+    params: LiveConstructionRequest
+    result: LiveConstructionResult
   }
 }
 

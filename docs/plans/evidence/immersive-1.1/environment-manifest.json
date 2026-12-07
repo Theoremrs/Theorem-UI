@@ -1,0 +1,36 @@
+{
+  "schema": "theorem.immersive.environment-manifest/1",
+  "id": "local-macos-vite-chromium-1.1",
+  "baseUrl": "http://127.0.0.1:3481",
+  "platform": "darwin-arm64",
+  "nodeVersion": "v22.23.1",
+  "pythonVersion": "Python 3.15.0",
+  "playwrightCoreVersion": "1.64.1",
+  "files": [
+    {
+      "path": "scripts/e2e/immersive-1.1-adapter.mjs",
+      "sha256": "3bb2ea2ede5cff7c53e0be334cd611321bd4d8c6850ae970c03e60f4fe9534b5",
+      "bytes": 59024
+    },
+    {
+      "path": "scripts/e2e/immersive-1.1-store-daemon.mjs",
+      "sha256": "abff878a95867f3936d5bb8fd45702affcbb507428d093581b7d5b086e88ca7d",
+      "bytes": 4779
+    },
+    {
+      "path": "scripts/e2e/run-immersive-1.1-acceptance.mjs",
+      "sha256": "d481dd8c0b113cee2c89555c779a4bc97bb4a906b7b6705350d883910b122cfc",
+      "bytes": 6447
+    },
+    {
+      "path": "node_modules/playwright-core/package.json",
+      "sha256": "8aa1c9863fa8dea324e674254158cdc79440f4124ef2d84d38053013541cb7d6",
+      "bytes": 876
+    },
+    {
+      "path": "bun.lock",
+      "sha256": "6123b29a2d1fb4854723df25ae767ef42a942596dbf2f0249244b23c8a35ce39",
+      "bytes": 404098
+    }
+  ]
+}

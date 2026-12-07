@@ -26,5 +26,8 @@ ropey = { version = "1.6.1", default-features = false, features = ["cr_lines"] }
 
 [dev-dependencies]
 theorem-workbench-dock = { path = "../workbench-dock" }
+# IDE-001: the editor beside two real terminal panes.
+theorem-workbench-process = { path = "../workbench-process" }
+theorem-workbench-vt = { path = "../workbench-vt" }
 serde_json = "1"
 unicode-width = "0.2"

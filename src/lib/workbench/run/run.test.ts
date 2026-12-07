@@ -195,6 +195,131 @@ describe('stop', () => {
   })
 })
 
+describe('cancel after one atomic effect completed (SDK-027)', () => {
+  /** A run that wrote its first step and keeps running whatever it is sent. */
+  const slow = () => () => ({
+    state: 'running',
+    stdout: 'step 1 done\n',
+    stderr: '',
+  })
+
+  test('the completed output is kept, a stopped run is cancelled, and the stop is sent once', async () => {
+    const { runner, on, count } = await setup()
+    let stopped = false
+    on('subscribe', () => ({
+      state: stopped ? 'exited' : 'running',
+      stdout: 'step 1 done\n',
+      stderr: '',
+      ...(stopped ? { exit_code: 143 } : {}),
+    }))
+    on('stop', () => {
+      stopped = true
+      return {}
+    })
+    const done = await runner.cancel({ requestId: 'r', handle: 'h1' })
+    expect(done).toMatchObject({
+      outcome: 'accepted',
+      value: {
+        handle: 'h1',
+        status: 'cancelled',
+        state: 'exited',
+        exitCode: 143,
+        completed: { stdout: 'step 1 done\n', stderr: '' },
+      },
+    })
+    expect(count('stop')).toBe(1)
+  })
+
+  test('a stop the host took but a run it still holds as running is a request, not a cancelled outcome', async () => {
+    const { runner, on } = await setup()
+    on('subscribe', slow())
+    on('stop', () => ({}))
+    const done = await runner.cancel({ requestId: 'r', handle: 'h1' })
+    expect(done).toMatchObject({
+      outcome: 'accepted',
+      value: {
+        status: 'requested',
+        state: 'running',
+        completed: { stdout: 'step 1 done\n' },
+      },
+    })
+    if (done.outcome === 'accepted')
+      expect(done.value.remaining).toContain('not known to have stopped')
+  })
+
+  test('a lost answer is uncertain whatever the host then says, the stop is not repeated, and the output stays recorded', async () => {
+    const { runner, on, count } = await setup()
+    let stopped = false
+    on('subscribe', () => ({
+      state: stopped ? 'exited' : 'running',
+      stdout: 'step 1 done\n',
+      stderr: '',
+    }))
+    on('stop', () => {
+      stopped = true
+      throw new HttpError(undefined)
+    })
+    const done = await runner.cancel({ requestId: 'r', handle: 'h1' })
+    expect(done).toMatchObject({
+      outcome: 'accepted',
+      value: {
+        status: 'uncertain',
+        state: 'exited',
+        completed: { stdout: 'step 1 done\n' },
+      },
+    })
+    if (done.outcome === 'accepted')
+      expect(done.value.remaining).toContain('not known')
+    expect(count('stop')).toBe(1)
+  })
+
+  test('a run that had ended is reported so, and nothing is sent to stop it', async () => {
+    const { runner, on, count } = await setup()
+    on('subscribe', () => ({
+      state: 'exited',
+      exit_code: 0,
+      stdout: 'all done\n',
+      stderr: '',
+    }))
+    expect(await runner.cancel({ requestId: 'r', handle: 'h1' })).toMatchObject(
+      {
+        outcome: 'accepted',
+        value: {
+          status: 'ended_first',
+          exitCode: 0,
+          completed: { stdout: 'all done\n' },
+        },
+      },
+    )
+    expect(count('stop')).toBe(0)
+  })
+
+  test('a refused stop is the refusal, and an unreadable run still gets its stop with the output unknown', async () => {
+    const refusing = await setup()
+    refusing.on('subscribe', slow())
+    refusing.on('stop', () => {
+      throw new HttpError(404, { code: 'run_not_found' })
+    })
+    expect(
+      await refusing.runner.cancel({ requestId: 'r', handle: 'h1' }),
+    ).toMatchObject({ outcome: 'refused', code: 'run_not_found' })
+
+    const blind = await setup()
+    blind.on('subscribe', () => {
+      throw new HttpError(500)
+    })
+    blind.on('stop', () => ({}))
+    const done = await blind.runner.cancel({ requestId: 'r', handle: 'h1' })
+    expect(done).toMatchObject({
+      outcome: 'accepted',
+      value: { status: 'requested' },
+    })
+    if (done.outcome === 'accepted')
+      expect(done.value.completed).toBeUndefined()
+    expect(blind.count('stop')).toBe(1)
+  })
+})
+
 describe('what the host did not list', () => {
   test('each operation is refused as missing_capability, naming it, with no call', async () => {
     const { runner, calls } = await setup([])

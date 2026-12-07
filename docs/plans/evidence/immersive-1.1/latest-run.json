@@ -1,0 +1,15 @@
+{
+  "runId": "run-immersive-1.1-2026-12-03T20-32-35-619Z",
+  "outDir": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/runs/run-immersive-1.1-2026-12-03T20-32-35-619Z",
+  "reportPath": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/runs/run-immersive-1.1-2026-12-03T20-32-35-619Z/report.json",
+  "tapPath": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/runs/run-immersive-1.1-2026-12-03T20-32-35-619Z/product-tests.tap",
+  "environmentManifestPath": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/manifests/run-immersive-1.1-2026-12-03T20-32-35-619Z/environment-manifest.json",
+  "expectedBindingPath": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/manifests/run-immersive-1.1-2026-12-03T20-32-35-619Z/expected-binding.json",
+  "status": "blocked",
+  "exitCode": 2,
+  "counts": {
+    "passed": 10,
+    "blocked": 1
+  },
+  "updatedAt": "2026-12-03T20:36:18.632Z"
+}

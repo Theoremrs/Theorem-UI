@@ -42,6 +42,8 @@ import {
 } from '@/components/review/review-target'
 import type { ComposerReview } from '@/components/review/review-target'
 import { Button } from '@/components/ui/button'
+import { useOrganizationAgentsDialog } from '@/components/agent/agents-dialog-store'
+import { useConversationRecipient } from '@/lib/theorem/conversation-recipient'
 import { useAppearance } from '@/lib/appearance'
 import { appearancePair } from '@/lib/appearance-policy'
 import { attendKit } from '@/lib/kit/store'
@@ -94,6 +96,9 @@ export const Composer: FC<{
   // While the composer answers a review, sending submits the review and the
   // chat's own send is left out.
   const review = useComposerReview()
+  const boundRecipient = useConversationRecipient()
+  const recipient = layout === 'sidecar' ? null : boundRecipient
+  const openAgents = useOrganizationAgentsDialog((state) => state.setOpen)
   const shellRef = useRef<HTMLDivElement>(null)
   const surface = useComposerSurface()
   const preferredLayout = useAppearance((state) => state.appearance.layout)
@@ -140,6 +145,11 @@ export const Composer: FC<{
             if (review.canSend) review.send()
             return
           }
+          if (recipient && !recipient.available) {
+            event.preventDefault()
+            toastManager.add({ type: 'error', title: 'Choose a recipient before sending' })
+            return
+          }
           if (busyInput.onSubmit(event)) return
           if (recovery) {
             event.preventDefault()
@@ -171,6 +181,9 @@ export const Composer: FC<{
             <div
               ref={shellRef}
               data-slot="aui_composer-shell"
+              // The composer stands over whatever a scene draws behind it, so a
+              // frame is told to keep its own content clear of it (D3).
+              data-runtime-exclusion=""
               data-appearance-part="composer"
               data-appearance-radius-role="composer"
               data-surface-role="composer"
@@ -185,6 +198,16 @@ export const Composer: FC<{
             />
           }
         >
+          {recipient?.selected && !review && (
+            <button
+              type="button"
+              onClick={() => openAgents(true)}
+              className="self-start px-1 text-start text-xs text-ink-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-focus"
+            >
+              To {recipient.name ?? recipient.selected}
+              {!recipient.available && ' (unavailable)'}
+            </button>
+          )}
           <div className="appearance-composer-context appearance-reading-plane">
             <Context review={review} />
           </div>
@@ -193,6 +216,7 @@ export const Composer: FC<{
             data-appearance-part="editor-track"
           >
             <ComposerEditor
+              key={recipient?.draftKey}
               label="Message input"
               placeholder="Write a message…"
               className={cn('aui-composer-input w-full', dictating && 'hidden')}

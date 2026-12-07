@@ -50,7 +50,12 @@ export const Route = createFileRoute('/story/$id')({
     }
     const story = import.meta.env.DEV ? findStory(params.id) : undefined
     if (!story) throw notFound()
-    return { kind: 'component' as const, id: story.id, title: story.title }
+    return {
+      kind: 'component' as const,
+      id: story.id,
+      title: story.title,
+      live: story.live ?? [],
+    }
   },
   head: ({ loaderData }) => ({
     meta: [{ title: `${loaderData?.title ?? 'Story'} · Theorem stories` }],
@@ -71,21 +76,28 @@ function Story() {
       />
     </Suspense>
   ) : (
-    <ComponentStory id={story.id} />
+    <ComponentStory id={story.id} live={story.live} />
   )
 }
 
-function ComponentStory({ id }: { id: string }) {
+function ComponentStory({
+  id,
+  live = [],
+}: {
+  id: string
+  /** Path prefixes this story reaches for real, past the fake. */
+  live?: ReadonlyArray<string>
+}) {
   // Installed during the first render, before the story's first query runs.
   // The effect installs it again, since React's development remount runs the
   // effect's cleanup, and takes it out when the story closes, so the app it
   // links into reaches Theorem again.
   const [routes] = useState(() => {
     const answers = storyRoutes(Date.now(), findStory(id)?.routes)
-    installFakeTheorem(answers)
+    installFakeTheorem(answers, { live })
     return answers
   })
-  useEffect(() => installFakeTheorem(routes), [routes])
+  useEffect(() => installFakeTheorem(routes, { live }), [routes, live])
   return (
     <div data-story={id} className="min-h-dvh bg-background text-ink">
       <Suspense>

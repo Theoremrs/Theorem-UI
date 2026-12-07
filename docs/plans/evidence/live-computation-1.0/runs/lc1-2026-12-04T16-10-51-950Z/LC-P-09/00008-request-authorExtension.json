@@ -1,0 +1,4 @@
+{
+  "sessionId": "sess-LC-P-09-1",
+  "prompt": "Add a new reusable instrument to this running experiment. It accepts a gradient vector of any supported finite dimension and reports its squared Euclidean magnitude. Preserve the optimizer and current run. Create executable source and a reusable component, activate through the supported prepared path, and add a meaningful subject-bound view. Do not use a prewritten demonstration template."
+}

@@ -1,0 +1,12 @@
+{
+  "status": "applied",
+  "operationId": "connect-op-9",
+  "edge": {
+    "id": "wire/2-3",
+    "from": "sink",
+    "to": "source",
+    "delay": {
+      "modelTicks": 1
+    }
+  }
+}

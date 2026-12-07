@@ -8,6 +8,9 @@
 //
 //   E2E_SERVER_BIN=<path to rustyred-thg-server> node scripts/e2e/stack.mjs
 //
+// Pass --built after `bun run build` to serve the deployable Nitro output
+// instead of the dev server with the same API and sign-in configuration.
+//
 // Then, in another shell: node scripts/e2e/review.mjs
 //
 // With E2E_IDENTITY=neon, people sign in the way production offers: GitHub
@@ -17,6 +20,11 @@
 // refused. GitHub is offered with a placeholder client, so choosing it fails at
 // GitHub. The accounts' passwords are in secrets.json under neonPasswords.
 // Generated secrets stay in E2E_DATA_DIR, in a file only this user can read.
+//
+// With E2E_TWO_WORKSPACES set, the second test person (OTHER_ACCOUNT in
+// config.mjs) is admitted too, with a workspace of their own, while models stay
+// real: for checking that one workspace's classes and records never reach the
+// other's.
 //
 // With E2E_CONTEXT_STANDIN set, for scripts/e2e/crm-context.mjs, no real model
 // is called at all: scripts/e2e/context-standin.mjs sits in OpenRouter's place,
@@ -34,7 +42,9 @@
 //
 // With E2E_SCRIPTED_MODEL set, for scripts/e2e/project-context.mjs, Theorem's
 // catalog also lists fixture/scripted, served by scripts/e2e/scripted-model.mjs:
-// a model that follows a rule, so a scenario can say what a turn will do.
+// a model that follows a rule, so a scenario can say what a turn will do. It is
+// the deployment's default model too, so /models reports it as the default and
+// a turn that names no model runs on it.
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import {
@@ -95,6 +105,14 @@ const root = resolve(import.meta.dirname, '../..')
 const server = process.env.E2E_SERVER_BIN
 if (!server || !existsSync(server)) {
   console.error('Set E2E_SERVER_BIN to a built rustyred-thg-server.')
+  process.exit(1)
+}
+// `--built` and E2E_UI_BUILT=1 both serve the built UI; see the ui start below.
+const built =
+  process.argv.includes('--built') || Boolean(process.env.E2E_UI_BUILT)
+const builtEntry = '.output/server/index.mjs'
+if (built && !existsSync(join(root, builtEntry))) {
+  console.error('Run `bun run build` before starting the stack with --built.')
   process.exit(1)
 }
 
@@ -251,7 +269,9 @@ const catalogWriters = [
   'E2E_CONTEXT_STANDIN',
 ].filter((name) => process.env[name])
 if (catalogWriters.length > 1) {
-  console.error(`${catalogWriters.join(' and ')} each write the catalog. Set one.`)
+  console.error(
+    `${catalogWriters.join(' and ')} each write the catalog. Set one.`,
+  )
   process.exit(1)
 }
 if (process.env.E2E_SCRIPTED_MODEL) {
@@ -288,6 +308,13 @@ if (process.env.E2E_SCRIPTED_MODEL) {
   )
   // The scripted model checks no credential; the catalog wants one named.
   serverEnv.FIXTURE_API_KEY = 'scripted-model-not-a-secret'
+  // This stack has no OpenRouter credential, so the organization's shipped
+  // default (an OpenRouter row) could not be bound: /models answered
+  // chat_model_credential_missing and the composer had nothing to run. Make the
+  // fixture the front role's model, through the provider/model pin an operator
+  // uses. Assigned after provider-keys.env is merged in above, so a pin from
+  // that file does not decide what this stack's default is.
+  serverEnv.THEOREMWEB_CHAT_MODEL = `${SCRIPTED_MODEL.provider}/${SCRIPTED_MODEL.model}`
 }
 if (process.env.E2E_KEY_STANDIN) {
   start('standin', process.execPath, ['scripts/e2e/provider-standin.mjs'], {
@@ -298,18 +325,25 @@ if (process.env.E2E_KEY_STANDIN) {
   })
   await ready('standin', `${STANDIN}/__calls`)
   const endpoint = { endpoint: `${STANDIN}/api/v1` }
+  const standinModels = process.env.E2E_STANDIN_MODELS
+    ? process.env.E2E_STANDIN_MODELS.split(',').map((model) => model.trim())
+    : STANDIN_MODELS
   serverEnv.THEOREM_MODELS_JSON = join(DATA_DIR, 'standin-models.json')
   writeFileSync(
     serverEnv.THEOREM_MODELS_JSON,
     JSON.stringify({
       models: {
         openrouter: Object.fromEntries(
-          STANDIN_MODELS.map((model) => [model, endpoint]),
+          standinModels.map((model) => [model, endpoint]),
         ),
       },
     }),
   )
-  delete serverEnv.OPENROUTER_API_KEY
+  if (process.env.E2E_KEY_STANDIN_PRELOAD) {
+    serverEnv.OPENROUTER_API_KEY = secret.testProviderKey
+  } else {
+    delete serverEnv.OPENROUTER_API_KEY
+  }
 }
 
 // For scripts/e2e/crm-context.mjs: every OpenRouter model answers from
@@ -380,7 +414,9 @@ start('server', server, [], {
   RUSTY_RED_TENANT_ADMISSION: 'allowlist',
   // The other account's tenant, for scenarios about what one tenant cannot see of another's.
   RUSTY_RED_TENANT_ALLOWLIST:
-    process.env.E2E_CONTEXT_STANDIN || process.env.E2E_FOREIGN_TENANT
+    process.env.E2E_CONTEXT_STANDIN ||
+    process.env.E2E_TWO_WORKSPACES ||
+    process.env.E2E_FOREIGN_TENANT
       ? `${ACCOUNT},${OTHER_ACCOUNT}`
       : ACCOUNT,
   RUSTY_RED_SESSION_SIGNING_KEY_HEX: secret.sessionSigningKey,
@@ -403,13 +439,31 @@ start('server', server, [], {
 await ready('server', `${API}/.well-known/oauth-authorization-server`)
 
 const { THEOREM_API_TOKEN: _deploymentToken, ...uiEnv } = process.env
+// A stack can serve the built UI instead of the dev server (`bun run build`,
+// then --built or E2E_UI_BUILT=1). Nothing is hot-reloaded, so nothing reloads under a
+// scenario, and a long run does not race whoever is editing the worktree.
 start(
   'ui',
-  process.execPath,
-  ['node_modules/.bin/vite', 'dev', '--port', String(UI_PORT), '--strictPort'],
+  built ? (process.env.E2E_BUN ?? 'bun') : process.execPath,
+  built
+    ? ['run', builtEntry]
+    : [
+        'node_modules/.bin/vite',
+        'dev',
+        '--port',
+        String(UI_PORT),
+        '--strictPort',
+      ],
   {
     ...uiEnv,
     ...signIn.ui,
+    ...(built && {
+      NODE_ENV: 'production',
+      HOST: '127.0.0.1',
+      NITRO_HOST: '127.0.0.1',
+      PORT: String(UI_PORT),
+      NITRO_PORT: String(UI_PORT),
+    }),
     THEOREM_API_URL: API,
     THEOREM_OAUTH_CLIENT_ID: CLIENT_ID,
     THEOREM_SESSION_SECRET: secret.uiSessionSecret,

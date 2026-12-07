@@ -1,0 +1,191 @@
+{
+  "recordedAt": "2026-12-04T17:00:58.996Z",
+  "appPath": "docs/plans/evidence/live-computation-1.0/apps/architectural-sequence.app.html",
+  "pageErrors": [],
+  "sliderAudit": {
+    "host": {
+      "rangeInputs": 0,
+      "roleSliders": 0
+    },
+    "appFrame": {
+      "rangeInputs": 0,
+      "roleSliders": 0
+    }
+  },
+  "lcr01Shots": [
+    {
+      "id": "01-plan-wide",
+      "time": 0,
+      "stateDigest": "fnv1a32:f6378b07",
+      "renderTrace": {
+        "visibleEdges": 2309,
+        "visiblePoints": 0,
+        "triangles": 3256,
+        "cameraPosition": [
+          0,
+          34,
+          0.6
+        ],
+        "orthoBlend": 1
+      },
+      "compTrace": {
+        "mode": "radial-iris",
+        "opacity": 0,
+        "assetId": "asset:pavilion-plate",
+        "hasScene": true
+      }
+    },
+    {
+      "id": "02-plan-close",
+      "time": 2.8,
+      "stateDigest": "fnv1a32:336b0291",
+      "renderTrace": {
+        "visibleEdges": 2309,
+        "visiblePoints": 0,
+        "triangles": 3256,
+        "cameraPosition": [
+          0,
+          26.03,
+          2.19
+        ],
+        "orthoBlend": 1
+      },
+      "compTrace": {
+        "mode": "radial-iris",
+        "opacity": 0,
+        "assetId": "asset:pavilion-plate",
+        "hasScene": true
+      }
+    },
+    {
+      "id": "03-extrude",
+      "time": 5.4,
+      "stateDigest": "fnv1a32:9eba5cbb",
+      "renderTrace": {
+        "visibleEdges": 2309,
+        "visiblePoints": 0,
+        "triangles": 3256,
+        "cameraPosition": [
+          4.6,
+          11.5,
+          13.8
+        ],
+        "orthoBlend": 0.22
+      },
+      "compTrace": {
+        "mode": "radial-iris",
+        "opacity": 0,
+        "assetId": "asset:pavilion-plate",
+        "hasScene": true
+      }
+    },
+    {
+      "id": "04-walkthrough",
+      "time": 10.2,
+      "stateDigest": "fnv1a32:13d6b525",
+      "renderTrace": {
+        "visibleEdges": 2309,
+        "visiblePoints": 0,
+        "triangles": 3256,
+        "cameraPosition": [
+          -0.71,
+          2.56,
+          4.51
+        ],
+        "orthoBlend": 0
+      },
+      "compTrace": {
+        "mode": "radial-iris",
+        "opacity": 0,
+        "assetId": "asset:pavilion-plate",
+        "hasScene": true
+      }
+    },
+    {
+      "id": "05-iris-blend",
+      "time": 14.1,
+      "stateDigest": "fnv1a32:baf9dcd2",
+      "renderTrace": {
+        "visibleEdges": 2309,
+        "visiblePoints": 0,
+        "triangles": 3256,
+        "cameraPosition": [
+          0,
+          2.75,
+          -1.99
+        ],
+        "orthoBlend": 0
+      },
+      "compTrace": {
+        "mode": "radial-iris",
+        "opacity": 0.438,
+        "assetId": "asset:pavilion-plate",
+        "hasScene": true
+      }
+    },
+    {
+      "id": "06-plate-hold",
+      "time": 15.8,
+      "stateDigest": "fnv1a32:16015959",
+      "renderTrace": {
+        "visibleEdges": 2309,
+        "visiblePoints": 0,
+        "triangles": 3256,
+        "cameraPosition": [
+          0,
+          2.75,
+          -3.18
+        ],
+        "orthoBlend": 0
+      },
+      "compTrace": {
+        "mode": "radial-iris",
+        "opacity": 1,
+        "assetId": "asset:pavilion-plate",
+        "hasScene": true
+      }
+    }
+  ],
+  "lcr02Causal": {
+    "beforeEdges": 2309,
+    "afterDisconnectCanopiesEdges": 1429,
+    "causalPixelDiff": 1.635,
+    "beforeDigest": "fnv1a32:13d6b525",
+    "afterDisconnectDigest": "fnv1a32:61f3a5b9",
+    "afterUndoDigest": "fnv1a32:10c11bc7",
+    "undoRestoredExactOutput": true,
+    "directEditEdges": 1477,
+    "directEditCameraPos": [
+      0.388,
+      2.563,
+      4.512
+    ]
+  },
+  "lcr05MultiView": {
+    "worldId": "world:architectural-pavilion-sequence",
+    "runId": "run:architectural-pavilion-sequence:1",
+    "mountedViews": 3,
+    "timeBefore": 10.2,
+    "timeAfterSingleAdvance": 10.45
+  },
+  "lcr07DeterministicExport": {
+    "mp4Path": "docs/plans/evidence/live-computation-1.0/recovery/proof1/proof1-architectural-sequence.mp4",
+    "mp4Bytes": 6212896,
+    "mp4Sha256": "17f441bed923fa1163a95cfdf201e7de92db95090442fb922774260b45b96013",
+    "fps": 15,
+    "durationSeconds": 16,
+    "totalFrames": 240
+  },
+  "lcr08DurableSigkillReopen": {
+    "storePid1": 54658,
+    "killSignal": "SIGKILL",
+    "storePid2": 54681,
+    "putStatus": 200,
+    "getStatus": 200,
+    "expectedDigest": "fnv1a32:0fc2913d",
+    "reopenedDigest": "fnv1a32:0fc2913d",
+    "digestMatch": true,
+    "reopenMeanPixelDiff": 0,
+    "assetSha256Preserved": true
+  }
+}

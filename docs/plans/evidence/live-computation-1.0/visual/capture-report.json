@@ -1,0 +1,85 @@
+{
+  "capturedAt": "2026-12-04T16:10:51.195Z",
+  "baseUrl": "http://127.0.0.1:3491",
+  "sliderAudit": {
+    "rangeInputs": 0,
+    "roleSliders": 0
+  },
+  "consoleErrors": [
+    "Failed to load resource: the server responded with a status of 404 ()",
+    "Failed to load resource: the server responded with a status of 503 ()"
+  ],
+  "pageErrors": [],
+  "desktopLight": {
+    "step": 0,
+    "position": [
+      3,
+      2
+    ],
+    "objective": 25,
+    "gradientNormSq": 292,
+    "alpha": 0.1,
+    "gpuAvailable": true,
+    "gpuLabel": "luma.gl 10.0.0 · apple / metal-3",
+    "gpuDispatches": 0,
+    "gpuReadbackDelta": null,
+    "gpuStateBufferId": "gpu-state-pos:workbench-gd",
+    "gpuShaderShaShort": "f868798eed77",
+    "cablesOutput": 1.0488944427261528,
+    "cablesOpInstanceId": "telemetry-op-1",
+    "observerInstalled": false,
+    "activeBindingRevision": "binding-1",
+    "constructionRevision": "0",
+    "runId": "run:live-compute-1",
+    "sliceDSummary": null,
+    "sliceCSummary": "Smilodon study (CC0): canine 180.3 mm, jaw 22.4°, GLB e218d467",
+    "liveAnnouncement": "WebGPU ready on apple metal-3."
+  },
+  "desktopDarkLiveStatus": {
+    "step": 4,
+    "position": [
+      1.2288000000000001,
+      0.0031999999999999963
+    ],
+    "objective": 1.5099904000000002,
+    "gradientNormSq": 6.0404531200000005,
+    "alpha": 0.1,
+    "gpuAvailable": true,
+    "gpuLabel": "luma.gl 10.0.0 · apple / metal-3",
+    "gpuDispatches": 4,
+    "gpuReadbackDelta": 5.8370070916835286e-8,
+    "gpuStateBufferId": "gpu-state-pos:workbench-gd",
+    "gpuShaderShaShort": "f868798eed77",
+    "cablesOutput": 0.2727031786670665,
+    "cablesOpInstanceId": "telemetry-op-1",
+    "observerInstalled": true,
+    "activeBindingRevision": "binding-2",
+    "constructionRevision": "0",
+    "runId": "run:live-compute-1",
+    "sliceDSummary": "Slice D WebGPU: tabular sum=28.66 J (mean 4.78), 3D cloud centroid=(8.0, 21.0, 33.0) mm",
+    "sliceCSummary": "Smilodon study (CC0): canine 180.3 mm, jaw 22.4°, GLB e218d467",
+    "liveAnnouncement": "Slice D WebGPU checks passed: tabular mean 4.78 J."
+  },
+  "gpuDeviceInfo": {
+    "type": "webgpu",
+    "vendor": "apple",
+    "architecture": "metal-3",
+    "description": "",
+    "fallback": false,
+    "shadingLanguage": "wgsl"
+  },
+  "gpuDispatchCount": 4,
+  "gpuStateBufferIds": [
+    "gpu-state-pos:workbench-gd"
+  ],
+  "gpuShaderSha256": "f868798eed77cb5b7e44b4b5721e07d8bb241b0870f9bf6ca2372b61f4503fff",
+  "cablesRuntimePackage": "cables",
+  "cablesCustomOpsCount": 1,
+  "files": [
+    "desktop-light-initial.png",
+    "desktop-dark-live-stack.png",
+    "tablet-light.png",
+    "phone-dark.png",
+    "collage-live-computation-1.0.png"
+  ]
+}

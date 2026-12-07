@@ -20,14 +20,14 @@ const thread = (id: string): ResourceRef => ({
   thread: id,
 })
 
-function setup() {
+function setup(recipient?: NonNullable<Parameters<typeof createConversation>[0]['runtime']['recipient']>) {
   const stub = new StubRuntime()
   const answers: unknown[] = []
   const inputs: unknown[] = []
   const asked: [string, string | undefined][] = []
   let frame: (() => void) | undefined
   const conversation = createConversation({
-    runtime: stub.runtime,
+    runtime: { ...stub.runtime, ...(recipient && { recipient }) },
     services: {
       answerApproval: async (request) => void answers.push(request),
       sendInput: async (request) => {
@@ -127,6 +127,17 @@ describe('send', () => {
     const payload = { clientMessageId: 'c1', text: 'hi', attachments: [] }
     await perform('conversationSend', payload)
     await perform('conversationSend', payload)
+    expect(stub.appends).toHaveLength(1)
+  })
+
+  test('refuses the previous recipient’s draft when the destination changed', async () => {
+    const { perform, stub } = setup(() => ({ name: 'Bo', draftKey: 'bo', available: true }))
+    const payload = { clientMessageId: 'c1', text: 'a private draft', attachments: [] }
+    expect(await perform('conversationSend', { ...payload, draftKey: 'ada' }))
+      .toMatchObject({ outcome: 'refused', code: 'recipient_changed' })
+    expect(stub.appends).toHaveLength(0)
+    expect(await perform('conversationSend', { ...payload, clientMessageId: 'c2', draftKey: 'bo' }))
+      .toMatchObject({ outcome: 'accepted' })
     expect(stub.appends).toHaveLength(1)
   })
 
@@ -781,6 +792,38 @@ describe('followed runs', () => {
     ]
     stub.emit()
     expect(followed(heard).at(-1)).toEqual([])
+  })
+
+  const ended = (heard: HostMessage[]) =>
+    heard.flatMap((message) =>
+      message.type === 'runsEnded' ? [message.runs] : [],
+    )
+
+  test('runs that finish in the open thread are said to have ended, a switch ends none', () => {
+    const { port, stub } = setup()
+    const heard: HostMessage[] = []
+    port.subscribe?.((message) => heard.push(message))
+    stub.messages = [assistant('m1', 'working', { runId: 'run-1' })]
+    stub.emit()
+    expect(ended(heard)).toEqual([])
+
+    stub.messages = [
+      assistant('m1', 'done', {
+        runId: 'run-1',
+        status: { type: 'complete', reason: 'stop' },
+      }),
+    ]
+    stub.emit()
+    expect(ended(heard)).toEqual([['run-1']])
+
+    // A working run in a thread the person leaves is out of view, not finished.
+    stub.messages = [assistant('m2', 'working', { runId: 'run-2' })]
+    stub.emit()
+    stub.threadId = 'thread-2'
+    stub.messages = []
+    stub.emit()
+    expect(followed(heard).at(-1)).toEqual([])
+    expect(ended(heard)).toEqual([['run-1']])
   })
 
   test('a stopped subscription hears no more', () => {

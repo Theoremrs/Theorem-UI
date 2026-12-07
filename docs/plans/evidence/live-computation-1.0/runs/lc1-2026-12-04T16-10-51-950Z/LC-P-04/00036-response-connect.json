@@ -1,0 +1,10 @@
+{
+  "status": "rejected",
+  "operationId": "connect-op-8",
+  "reasons": [
+    {
+      "code": "instantaneous-cycle",
+      "message": "Instantaneous feedback from sink to source is forbidden without an explicit delay boundary."
+    }
+  ]
+}

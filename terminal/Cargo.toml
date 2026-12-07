@@ -36,6 +36,7 @@ theorem-workbench-markdown = { path = "crates/workbench-markdown" }
 theorem-workbench-ide = { path = "crates/workbench-ide" }
 theorem-workbench-composer = { path = "crates/workbench-composer" }
 theorem-workbench-vt = { path = "crates/workbench-vt" }
+theorem-workbench-studio = { path = "crates/workbench-studio" }
 keybinds = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

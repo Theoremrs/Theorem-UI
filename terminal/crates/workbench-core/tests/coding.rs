@@ -67,6 +67,7 @@ impl Panel for Probe {
                 ResourceRef::None,
                 EffectBody::ConversationSend(ConversationSend {
                     client_message_id: "c".into(),
+                    draft_key: None,
                     text,
                     attachments: vec![],
                     references: vec![],

@@ -207,7 +207,7 @@ export function installNavigation() {
   ))
   view('notes', 'Notes', 'notes', () => (
     <Whole>
-      <NotesPanel />
+      <NotesPanel switcher={<ProjectSwitcher stay />} />
     </Whole>
   ))
   view('pages', 'Pages', 'pages', () => (

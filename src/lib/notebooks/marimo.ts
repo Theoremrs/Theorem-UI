@@ -165,6 +165,43 @@ export function outputHtml({ mime, data }: RetainedOutput): string {
 /** An output with nothing in it, as marimo records a cell that displays nothing. */
 const shows = (output: RetainedOutput) => output.data !== '' && output.data != null
 
+/**
+ * A recorded output's form controls, made inert: a recording is a run that has
+ * finished, so a slider or a button inside it must not promise a kernel to move
+ * it (TR-14). Only controls are touched — a value, a chart, a sentence stays
+ * readable and selectable, because reading a recording is the point of keeping
+ * one.
+ *
+ * It is carried into the page as its own source (`recordingScript`), so the rule
+ * a test runs and the rule the page runs are one function. It reads nothing but
+ * the document it is given.
+ */
+export function neutralizeRecordedControls(root: ParentNode): number {
+  const selector =
+    '.output input, .output select, .output textarea, .output button, .output [role="slider"], .output [role="checkbox"], .output [role="switch"], .output [contenteditable]'
+  const controls = [...root.querySelectorAll(selector)]
+  for (const control of controls) {
+    if ('disabled' in control)
+      (control as unknown as { disabled: boolean }).disabled = true
+    control.setAttribute('aria-disabled', 'true')
+    control.setAttribute('tabindex', '-1')
+  }
+  return controls.length
+}
+
+/** That a page is a recording, where a machine reads it. */
+const RECORDING_META = '<meta name="theorem:recording" content="">'
+
+/** The page's own copy of `neutralizeRecordedControls`, run as it parses. */
+const recordingScript = () =>
+  `<script>(${neutralizeRecordedControls.toString()})(document)</script>`
+
+/** How a recorded control reads once it is inert: present, and plainly not live. */
+const RECORDING_STYLE = `
+.output :is(input, select, textarea, button, [role="slider"], [role="checkbox"], [role="switch"], [contenteditable]) { cursor: default }
+.output :is(input, select, textarea, button)[disabled] { opacity: .65 }
+`
+
 /** A recorded cell's outputs, each in its own block. */
 const cellOutputsHtml = (outputs: Array<RetainedOutput>) =>
   outputs
@@ -177,7 +214,11 @@ const cellOutputsHtml = (outputs: Array<RetainedOutput>) =>
 
 /**
  * The hosted document that shows a notebook's recorded outputs, one section
- * per cell that produced any. It runs no Python.
+ * per cell that produced any. It runs no Python — and says so: the page is
+ * marked a recording and the controls a run's outputs carried are made inert as
+ * it parses, so nothing here advertises a live control with no running
+ * execution path behind it. What a recording cannot do is named in
+ * `marimoStatus`; this is that same limit, enforced rather than only described.
  */
 export function retainedOutputsDocument(
   notebook: MarimoNotebook,
@@ -192,7 +233,15 @@ export function retainedOutputsDocument(
     )
     .join('\n')
   return hostedAppDocument(
-    notebookPage({ title: notebook.title, form: 'marimo', theme, main }),
+    notebookPage({
+      title: notebook.title,
+      form: 'marimo',
+      theme,
+      main,
+      style: RECORDING_STYLE,
+      head: RECORDING_META,
+      scripts: recordingScript(),
+    }),
     esbuild,
   )
 }

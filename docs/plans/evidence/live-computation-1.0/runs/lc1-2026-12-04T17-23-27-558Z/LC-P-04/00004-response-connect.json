@@ -1,0 +1,9 @@
+{
+  "status": "applied",
+  "operationId": "connect-op-1",
+  "edge": {
+    "id": "wire/1-1",
+    "from": "source",
+    "to": "sink"
+  }
+}

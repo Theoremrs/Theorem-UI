@@ -92,7 +92,10 @@ Each row names the operation Gate 0 asked about, its current owner, what exists,
 | Owner today | The assistant message's React subtree. |
 | What exists | The live App runs in the answer: `ArtifactMessage` to `InlineArtifact` (a `<dialog>` that becomes modal for expansion without remounting, `src/components/artifacts/inline-artifact.tsx:48-111`) to `DocumentApp` to a `BlockFrame` iframe (`src/components/blocks/document-app.tsx:211-345`, `:541-556`; `src/components/blocks/block-frame.tsx:152`). The docked panel refers back rather than starting a second runtime (`artifact-panel.tsx:75-77`, `:131-135`, guard from PR #128); `ArtifactReferrer` focuses the inline dialog by DOM query or switches to chat and polls for it (`src/components/artifacts/artifact-referrer.tsx:19-56`). The cabinet's Open latest uses the same guard (`src/components/cabinet/original-view.tsx:134-135`). |
 | Other frames | A pinned older revision runs its own `PinnedAppFrame` by design (`artifact-panel.tsx:137-145`); the landmark preview mounts one non-interactive (`app-revision-frame.tsx:202-230`), and the referrer's own comment says a preview frame re-runs App startup (`artifact-referrer.tsx:10-11`); scenes mount a sandbox in the reply and another in the panel, and declare no live session, so the guard does not cover them (inferred, `artifact-renderers.tsx:181-210`, `artifact-registry.tsx:154-158`). |
-| Gap | No runtime owner with attach and detach. The dock cannot host the live App, only refer to it. **Blocks AR-08 to AR-12, UAE-AC-14.** Keep the referral guard until a runtime host above the message exists (spec 5.2, fifth row). |
+| Gap (as read at Gate 0) | No runtime owner with attach and detach. The dock cannot host the live App, only refer to it. **Blocks AR-08 to AR-12, UAE-AC-14.** Keep the referral guard until a runtime host above the message exists (spec 5.2, fifth row). |
+| Built (branch `claude/unified-agent-runtime-host`) | **Owner:** `ArtifactRuntimeHost`, mounted once in `SignedInChat` inside the conversation's runtime provider (`src/components/artifacts/artifact-runtime-host.tsx`), over the records in `artifact-runtime.ts`. **AR-08:** each runtime's subtree (for an App, one `DocumentAppView`) renders by portal into an element the host creates and appends to its stage once; a view renders only a slot, and the host lays the element over the holder's slot each frame, clipped to clipping ancestors and to what is marked `data-runtime-occluder` (the composer). The element is never reparented, so the frame is never reloaded by a move. Expanding from the answer opens the host's own expanded view inside the stage, switched to modal with the same `close()`/`showModal()` the inline dialog used. Tab order is bridged by focus guards and the slot carries `aria-owns`. **AR-09:** one holder per runtime; another view is passive and offers Move here, Show where it runs, and Start a separate copy (a non-primary runtime with `lineage {from, revision}`); a renderer may declare `shared` views (implemented and tested with a fake renderer; no shipped renderer declares it). **AR-10:** `DocumentAppView` reports committed, running, building, failed, stopped and editing; each view states them (`artifact-runtime-revisions.ts`), names the running revision as itself, and a newest part still being written keeps the previous runtime. **AR-11:** a What's saved list with three receipts: content (the document store's acknowledgement), running state (not checkpointed), this view (panel layout on this device, which does not save the App's state). **AR-12:** closing a view detaches it and never stops the runtime; a runtime with no view keeps running hidden (`visibility: hidden`, inert) and the three most recent such runtimes are kept, older ones released and marked as started again when reopened. Dockview hosts only slots, so its `always` renderer and hidden tabs change only whether a slot is visible. |
+| Still on the referral guard | The cabinet's Open latest (`original-view.tsx`): it is a Base UI modal dialog above the stage, so a hosted App could not show there. Scenes: they declare no live session and still mount a sandbox in the reply and the panel. A pinned older revision (`PinnedAppFrame`) and the landmark preview keep their own frames by design. Without a mounted host (stories, fixtures, any surface outside the signed-in shell) the App runs in its answer and the panel refers, as before. |
+| Needs a real browser | That a frame keeps its document across the stage's non-modal to modal switch, under `visibility: hidden`, and while its slot moves between the answer, a Dockview panel (including hidden and maximized groups) and the expanded view; clipping while the conversation scrolls under the composer; screen reader order through `aria-owns`; z-order against Dockview floating groups, which can sit under a hosted App. The happy-dom tests cannot load the App's frame. |
 
 ## 3. Contract mapping: Section 6 entities
 
@@ -167,6 +170,549 @@ The question each decision answered is kept so later readers see what was weighe
 2. **Agent profile owner: extend `Organization`.** The alternative was a separate agents resource in the backend. Gate 3 first confirms the record can hold more than one agent per organization.
 3. **Acceptance IDs: keep the `UAE-` prefix.** The alternative was renumbering as `AC-63` onward.
 
+## 7a. Gate 1 status (2026-11-26)
+
+| Gap | What Gate 1 built | Still open |
+| --- | --- | --- |
+| 2.4 input control | `workbench-process/src/control.rs`: one agent claim per terminal (`code.claim`, `code.release`), granted to the run that `code.start`s it; the person's key or paste stops agent input until `shell.hand_back` (human only); a rebind fences old claims by epoch; a claim ends when its run leaves the page's working runs. No lease, no timed expiry (decision 1). Agent actions that name no panel are refused as `AmbiguousTarget` when more than one panel fits, and Create, Start and Destroy honour `on`. | Only one browser client is modelled: claims live in the page, not with the terminal host, so a second client does not see them. Host-side claims need the terminal host. |
+| 2.5 side-chat lifetime | Close, a project switch and a `Hosts` unmount detach (stop reading, never cancel). Only the side chat's own Stop cancels. A closed side chat with a stored thread is kept in session storage and listed as detached; the picker reopens it on its own thread (`SideChatOpen.reopen`), resuming a live run through history. | The record is per browser tab session. A thread-level "side chat of" mark in Theorem would let any client list them. |
+| 2.1 run inventory | `src/lib/workbench/activity/`: a read model with per-resource ordering, dedupe by source, resource, epoch and seq, gap handling that waits for a snapshot, stale observation, and view generations against late results; an inventory from the organization read, terminal listings, side chats and delegations that always states its gaps. | Theorem has no project-wide run list (backend). Nothing mounts the activity view yet; Gate 2's drawer is its first surface. |
+
+## 7b. Gate 2 status (2026-11-26)
+
+| Gap | What Gate 2 built | Still open |
+| --- | --- | --- |
+| 2.3 reveal and surfaces | `src/components/activity/activity-view.tsx`: one arrangement shown as a compact preview above the composer, a bottom or right drawer, and an expanded full view, opened from the command palette (Agent activity). Open work navigates to an existing thread or shows the workspace; it never launches. The view sits inside the sheet frame, ends above the measured composer, goes inert with the sheet, and returns focus to its opener on close. | The compact entry is TSX, not the spec's Ratatui component. Expand shows the view's own full layout, not the Rust workbench with the same selection. No agent-initiated reveal, pinning or comparison split yet. |
+| 2.1 run inventory, mounted | `use-activity.ts` reads the organization always and, while the view is open, the workspace's own terminal listing and side-chat record, lent through `sources.ts` while the workbench is mounted. `arrangement.ts` keeps insertion order, saved manual order and removals per project and scope, leaves finished work in place marked as no longer listed, and never moves the selection on an owner event. | Delegated runs are not listed (they are read per run). Without the workbench mounted, terminals and side chats are absent, and the view says so. |
+
+## 7c. Gate 3 status (2026-11-26)
+
+| Gap | What Gate 3 built | Still open |
+| --- | --- | --- |
+| 5 profile authority | Theorem (Theoremrs/Theorem#1176): `OrganizationDefinition` gains an optional `profile` (name, representation, description, characteristics, working preferences, instruction references), validated and bounded, saved through `PUT /v1/theorem/organization/profile` with an expected revision and a 409 on a stale save. Changing it bumps the organization revision and leaves roles and models alone, so running work keeps the version it started with (AG-04). Here: `src/lib/theorem/agent-profile.ts` reads and saves it, `agent-profile-dialog.tsx` edits it (command palette, and the agent's name in the activity drawer). | Closed in Gate 4 (section 7e): further agents, copies with lineage, and runs that read working preferences. |
+| 2.6 artifact view state | `artifact-view.ts` records each panel's view as separate choices: follow the newest, the revision shown when not following, and keep open across chats. A chosen revision stays fixed while newer ones arrive, with a quiet "Newer version" action. | One view per artifact (the panel id is the artifact id); two views of the same artifact side by side are not possible. |
+| 2.6 reopen after changing chats | A kept panel survives a chat change and a saved layout, records its origin conversation on the panel, and reads revisions from it (`readArtifactVersions`). A live App there refers to its answer and goes to that chat. | Superseded by the runtime host (section 2.7): a kept panel now attaches to the App's runtime, which asks nothing of the conversation on screen when it is not its own. |
+
+## 7d. Gates 4 and 5: what they waited on (2026-11-26)
+
+Recorded before the work started. The owner settled the open choice: an organization may hold several agents when its own setting allows it. Section 7e is what was built.
+
+| Gate | Needed |
+| --- | --- |
+| 4 template export | A package format and an export route on the organization. |
+| 4 import as a copy | A second agent identity to mint (PT-03). |
+| 4 selected memory | Memory scoping per agent (DB-04), and an export that names payloads as dependencies (PT-02). |
+| 4 host-supplied store and standalone embedded Rusty Red | Provider resolution in the DB-03 order, with a failed explicit binding kept and shown. |
+| 5 second knowledge provider and evaluation forks | A materially different provider declaring its capabilities (DB-05), and isolated candidate forks from one snapshot (11.3). |
+| 5 advanced arrangements | Two views of one artifact, remote handoff, cross-window presentation. |
+
+## 7e. Gates 4 and 5 status (2026-11-26)
+
+Backend: Theoremrs/Theorem, branch `claude/unified-agent-portability`, stacked on #1176. UI: this branch.
+
+| Gap | What was built | Still open |
+| --- | --- | --- |
+| Several agents | `OrganizationSettings.multiple_agents` (off by default). With it on, `OrganizationDefinition.agents` holds further agents, each with its own profile, knowledge binding and lineage; the existing fields stay the primary agent. Roles, tools, models and policy stay the organization's. Turning the setting off with further agents present is refused. A send may name `agent`; the turn is seated on that agent's profile and memory, and an unknown agent is refused. Here: the Agents dialog (command palette) lists, adds, edits and removes agents, and "Talk to" makes the composer send as one; the identity chip then names it. | Agents share the organization's roles; per-agent roles are not modelled. |
+| Working preferences | A seated turn's front role context carries the agent's profile layer: name, description, characteristics and working preferences, marked as manner only, never authority. | Instruction references are saved but not resolved into the prompt. |
+| Memory scope (DB-04) | The `agent_scope` metadata key carries a memory's agent; unscoped memories belong to the primary. Writes, lists, recall in the personal context and the context bridge, and export filter by scope. | Section 14 records the later native tool and code-mode scope wiring. |
+| Knowledge binding (DB-03) | Each agent binds a provider: explicit, else the host-supplied one (`THEOREM_HOST_KNOWLEDGE_PROVIDER`), else `rustyred.embedded`. A failed explicit binding is kept, shown in the dialog, and refuses that agent's turns (`chat_agent_knowledge_unavailable`) rather than falling back. | Only shipped providers resolve; a host provider is named by configuration, not registered at run time. |
+| Template and selected memory (PT-01 to PT-04) | `theorem.agent-package`: a content hash, the mode, the agent's identity, profile and lineage, role and model requirements, knowledge binding, and dependencies. Selected memories carry their links as optional dependencies. An import check reports what the host is missing; an import is always a copy with a new id and the source in its lineage, and is rolled back if its memories cannot be written. A tampered or foreign package is refused. Here: export downloads a template or ticked memories; import reads a file, shows the check, then imports. | Checkpoint packages are refused. A model the host cannot route is reported and does not block. |
+| Second provider and evaluation (DB-05, 11.3) | `theorem.lexical` beside `rustyred.embedded`, each declaring its retrieval features. An evaluation copies the agent's memories into one fixed snapshot, runs each candidate in its own store, and reports recall, time, the snapshot hash and differences, with the source memory and organization revision checked unchanged. Here: "Try another knowledge provider" compares and shows the result. | An evaluation is storage only; it does not adopt the winner. |
+| Advanced arrangements | The runtime host (section 2.7): a live App can be shown in its answer, a dock panel or the expanded view without starting again, with one interactive view and passive others, and a separate copy with lineage. | Two dock panels of one artifact are still not possible (the panel id is the artifact id). Remote handoff and cross-window presentation are not built; a runtime lives in one page. |
+
 ## 8. Overlap note
 
 A separate local working session titled "Extensible connected workspace spec" may cover some of the same ground. It was not readable from here; compare before Gate 1 starts.
+
+## 9. Continuation record, 2026-11-27
+
+The inspected UI heads were #178, #179, #182 and #183. #176 is in main and #180 was integrated into #179's branch. The UI continuation starts from #183 at `096cf8da`. The backend continuation starts from #1178 at `6e794f929` and incorporates main through `62e887c265`.
+
+| Work | Evidence |
+| --- | --- |
+| Open work targets the registered terminal or side chat | The terminal is resolved in the current host list and attaches by session ID. Side chats use the conversation owner's ID and ask that owner to reattach the stored thread when detached. Both open or focus the existing Rust workbench presentation. The Rust suite passed 277 tests, including one attach per terminal, one reopen per stored side chat, and no new launch or send. React tests exercise duplicate labels and a delayed reveal losing to a newer request. |
+| Terminal host build and behavior | The locked host build required regenerating one missing dependency edge. On `ab95d95b48`, `two_views_of_one_terminal_both_type_and_resize_with_no_refusal` passed against the HTTP host with a real native PTY. This establishes the multiple-human-view behavior the agent-claim implementation must preserve. |
+| Composer and visual evidence | The RTL/CJK reading and editor tracks align while retaining the wider composer shell. Chromium reflow and touch/rhythm checks passed. The response-style conflict assertion now checks the explanation independently of the random request UUID. Composer CI captures the four existing activity stories and runs the App continuity story in Chromium and Firefox. |
+| App runtime transfer | The `agent-artifact-runtime` fixture executes one real sandboxed iframe. The startup token, runtime ID and incremented counter persisted through attach, expansion, source inspection, restore and closing/reopening every view in Chromium 156 and Firefox 157. [UAE-AC-14](../acceptance-cases.json) records the fixture evidence and the remaining Dockview integration check. |
+| External checks | Backend `c36bbb02b1` provisions the exact PDFium binary the locked reader expects and verifies the archive digest. Workflow lint and archive extraction passed. The Cloudflare log for `137fe225-e06f-457c-8723-17a3ad552be6` shows the preview trigger ran `npx wrangler preview` without a build-generated configuration. The source already emits a `previews` block when the Cloudflare build runs. The Workers Builds trigger still needs to run that build and pass its generated config to the preview command. |
+
+The first full Composer unit run exposed two citation tests that matched links outside their source entry. Both now scope the check to the rendered entry, and the full suite passed all 1,279 tests. Chromium interaction, continuity, runtime, composition, reflow and touch/rhythm checks passed. Hosted checks have not run on these local continuation branches. The acceptance ledger still records all 24 cases as `not_run` for their full required scenarios.
+
+The remaining release work starts at the owners. Move the page-local agent claim into the terminal registry's serialized input path and fence agent writes there by the binding epoch and acknowledged grant. The run owner must release that grant on terminal outcome, including when nobody is watching. Feed the mounted activity projection from authoritative project runs, delegation and terminal events before promoting the drawer's selected pane to an operational surface. The compact Ratatui component, conversation-bound recipients and drafts, memory admission before ranking and traversal, and durable artifact view identity remain open. The App retention policy and concurrent copy persistence also need their own acceptance evidence.
+
+
+## 10. Host terminal claims and project run inventory, 2026-11-27
+
+The PTY registry issues the agent grant for the exact terminal and binding
+epoch. The workbench keeps the acknowledged grant as a receipt. Agent writes
+carry that receipt and the original input ID to the host. The human views
+retain independent input and resize. A human key or paste revokes the agent
+grant until hand-back. The product relay ties requests to a durable run and
+the authenticated conversation project. The run owner sends settlement without
+a mounted browser, and a competing claim checks durable status if settlement
+delivery was missed.
+
+Activity reads the project run inventory independently of the active thread
+and the mounted workbench. A specialist inherits its parent conversation's
+access and project. The signed-in owner can also see their headless runs
+recorded against a product project. The cursor names an authorized row and
+the response declares scope and completeness. The current workspace's terminal
+owner is queried observationally, including when only a tab elsewhere has it
+open. Side-chat view state comes from the mounted conversation port.
+
+The host HTTP suite passed all four tests on the host claim change, including
+a real PTY, two human views, explicit release, stale-claim refusals and
+settlement without killing the shell. The host also passed 18 terminal unit
+tests. The core and process suites passed 575 tests on the pinned Rust
+toolchain. The focused frontend suite passed 303 tests, and TypeScript,
+WebAssembly and generated wire checks passed. Chromium showed a project lead, its specialist
+and an external terminal from fixture owner responses. Both tested mutations
+of the current-run deduplication predicate were caught. Selection showed the
+human takeover state. These tests exercised the boundaries individually.
+The checked-in ledger retains the full-case live criteria for UAE-AC-02,
+UAE-AC-06 and UAE-AC-07. The frontend still labels the scope of terminal and
+side-chat observations in All work.
+
+
+The authenticated server inventory test covers the authorized cursor, a lead
+and its specialist, earlier attempts, private-run exclusion and the exact
+terminal workspace. Its executable build was stopped as the shared Cargo
+volume reached 9.8 GiB free. Another checkout held the pool lock while the
+volume fell to 7.2 GiB free, so the queued test-target compile check was also
+stopped. An earlier server package check passed before the final changes.
+The wider UI run reported 14 failures and one error outside the focused
+activity, adapter and terminal suites. The combined signed-in acceptance
+scenarios remain pending.
+
+The `agent-activity-inventory` story feeds the same project inventory and
+terminal observation hooks used by the product. Its fixture shows a current
+lead, the lead's specialist, an earlier completed run and a terminal under
+human control. It provides a UI preview while the signed-in checks run.
+
+The Linux Sprite `theorem-ide-host-build` ran all four
+`theorem-ide-host` HTTP integration tests from backend commit
+`1d7e9dfed3` with Rust 1.100.0. All four passed, including the real PTY
+claim and settlement test and the independent two-view input and resize
+test.
+
+## 11. Ratatui Activity surfaces, 2026-11-27
+
+The existing terminal renderer and WASM loader under `src/components/terminal`
+remain the presentation path. The drawer uses the existing workbench to show a
+selected shell or side chat. It reveals a terminal by workspace and session ID.
+The workbench mounts once, moves into the drawer, and returns to its previous
+placement on close. It waits for the owner to resolve the work before showing
+the pane. Regular threads and runs use the established Ratatui transcript with
+authorized history and no prompt. Open work navigates to the existing thread.
+
+The compact list draws its observed rows through the terminal crate's shared
+Ratzilla screen. Its browser buttons provide the semantic actions. The preview
+consumes inventory observations and never attaches to a session or takes input
+control. The fixture drawer replays recorded shell output in the same renderer.
+
+The WASM build and TypeScript check passed. The 87 focused Bun tests passed,
+including moving the mounted workspace between the drawer and dock, waiting for
+the host to resolve the exact terminal, and preserving Escape inside work
+content. Chromium showed the shell through expand and restore, the compact
+Ratatui rows, and the specialist's own transcript. These browser checks used
+fixture data.
+
+## 12. The full Activity drawer is a terminal surface, 2026-11-27
+
+The existing Ratatui/Ratzilla terminal now draws the Activity header and scope
+controls, work index, selected work title and actions, and visibility footer.
+The same renderer draws the compact Activity disclosure. Rust chooses the
+layout, scrolls the index, and returns the selected work rectangle and named
+control bounds. The browser positions accessible controls at those bounds and
+mounts the already-owned workspace or read-only transcript into the selected
+rectangle. The native grid also displays inventory scope, unavailable work,
+and the selected owner's loading state.
+
+The focused TypeScript check, WASM build, and all 87 focused Bun tests passed.
+Chromium exercised the complete grid, visibility disclosure, shell mount
+through expand and restore, thread transcript, and compact rows with fixture
+inventory and terminal observations. The Linux PTY host suite result from
+section 10 still applies. The combined signed-in inventory and claim relay
+checks remain open. The Sprite backend build initially failed on Rust 2024
+syntax in an edition 2021 crate. Backend commit `c6484e3a50` corrects the
+syntax. The retry on `theorem-ide-host-build` stalled in the Sprite's ext4
+filesystem before producing the authenticated test or server executable.
+
+## 13. Fresh Sprite acceptance run, 2026-11-28
+
+The isolated `theorem-activity-acceptance-20261128` Sprite staged backend
+`c6484e3a50` and UI `4deb9eba` from verified archives. Rust 1.100.0 built the
+PTY host on Linux and all four `environment_http` tests passed. Chromium
+156.0.8078.4 launched successfully. Herdr 0.1.17 and PDFium 7897 matched
+their pinned checksums.
+
+The long-running build made substantially more progress with a foreground
+Sprite session attached. The build retry included the ALSA development files
+required by the product server's audio dependency. This run uses the product
+server, UI, and Herdr host with a test OpenID issuer and scripted model.
+
+The server library compiled. Linking the executable stalled in kernel
+filesystem reads on the Sprite. After 85 minutes the primary linker had read
+15.5 GB and written no executable. LLD, using the same Rust objects, reached
+the same filesystem wait. Its termination signal remained pending in the
+kernel. The primary link and signed-in runner were preserved under
+`/home/sprite/activity-acceptance` on the Sprite. The signed-in inventory and
+claim relay scenarios did not run. The authenticated server library tests
+also remain pending.
+
+
+## 14. Conversation recipients and memory scope, 2026-11-28
+
+The main composer has a visible recipient from its conversation binding.
+The organization roster opens for inspection without moving the recipient.
+Only **Message agent** changes the binding. The previous target keeps its
+text, quote, completed attachments and context references. A refused replay
+returns its text to the original recipient. Undelivered run input can only
+become a new turn under its original recipient. A local thread keeps its binding
+when the conversation owner assigns the durable ID.
+
+The Ratatui conversation pane draws its own address and stores inactive
+drafts against the host's conversation and recipient key. Its send carries
+that key. The conversation owner refuses a stale key before submitting
+words or attachments. Side chats address the primary agent on their own
+runtime. The signed-in UI and Ratatui workbench share the recipient authority.
+
+The pinned organization seat now reaches native memory tools, context recall
+and code mode. Records are admitted before ranking or graph traversal.
+Writes use the seat, guard explicit IDs and tag derived document records.
+The scoped native pipeline withholds tenant-only retrieval lanes and checks
+scope on deferred tool results. The existing provider binding still governs
+which knowledge provider answers.
+
+The mounted UI test sent one addressed message with the expected agent ID,
+with separate drafts in two conversations. The Ratatui render test showed
+the named recipient and restored its actual text after a switch. The
+workbench-port test refused a stale recipient. The focused Bun suites passed
+259 tests, all 278 Ratatui tests passed, TypeScript passed, and wire types
+regenerated successfully. The 22 native memory pipeline tests passed,
+including addressed writes, exact opens, and a cross-agent write refusal.
+The 16 focused Rust owner tests passed, covering cross-agent edges, write
+collisions, scoped document projections, and archive and generated ID
+isolation. The rebuilt WebAssembly rendered the recipient in the Ratatui
+composer browser fixture.
+
+The recorded browser and provider scenarios for UAE-AC-05 and UAE-AC-22
+remain open. They require a signed-in stack with concurrent runs, recipient
+and focus observation during background output, and an injected provider
+failure. The Sprite link stall described above still blocks that stack run.
+
+### Local authenticated backend verification
+
+The local executable test passed on backend `653deafcea`.
+
+```sh
+cargo test --locked --manifest-path rustyredcore_THG/Cargo.toml -p rustyred-thg-server --lib project_inventory_uses_durable_runs_and_conversation_ownership_without_a_mount
+```
+
+The authenticated Axum fixture returned the owned lead, delegated child,
+and earlier run with a working page cursor and no private run or private
+child. The terminal authorization helper admitted the owned run for the
+project workspace and refused a different workspace and the private child.
+The same binary also passed the native graph read isolation, native memory
+admission, and settlement relay operation tests. The signed-in browser check
+still needs the local product stack on the Sprite with the actual PTY relay.
+
+
+## 15. Fixed artifact revisions, 2026-11-28
+
+The artifact panel previously clamped a missing revision index to the first
+available entry, so a fixed view opened the wrong revision. It now shows an
+unavailable state, retains the pin, and switches to the current revision when
+the person chooses **Show current revision**. The regression reproduced the
+wrong rendered artifact, then passed alongside the focused view and runtime
+checks. This addresses the missing-revision behavior for UAE-AC-15. Its full
+browser scenario remains open.
+
+Saved HTML App revisions now show source before an explicit **Run this
+revision** action. The action starts an isolated, read-only preview of the
+pinned source. Existing posters remain available to historical previews
+without running their source. Tests verify that opening history leaves the
+current App's one live runtime intact and starts the saved App only when
+asked. This covers the HTML App viewer behavior in AR-06.
+
+Revision navigation now selects an exact committed revision, including the
+newest entry. **Follow current work** is an explicit action. The viewer can
+compare two revisions whose source it has, using the existing text diff.
+Both sides keep their selected revision IDs if another revision arrives.
+The comparison reads saved source and does not open an execution surface.
+Reference-only revisions without available source do not get a comparison
+option. The mounted regression steps to the newest revision, compares it to
+an earlier one, simulates a new commit, and then explicitly follows it.
+The focused artifact suite passed 28 cases. Chromium 156 kept the same
+iframe, startup token, and counter state through fixing and following the
+revision, expanding, restoring, and reopening the fixture App.
+
+## 16. Independent artifact panels, 2026-11-28
+
+An artifact can now have multiple dock panels. Opening an exact revision or
+current work focuses a suitable existing panel when available. If the
+existing panel stays fixed, stays open across chats, or belongs to another
+conversation, the second opening creates a separate view. **Open beside**
+creates an independent panel with the same starting revision. Dockview
+preserves its view ID and the artifact's resource ID on restore. A revision
+change, follow action, or close operates on the selected panel only.
+Fixing the latest HTML App revision shows that revision's saved source and
+leaves its live runtime mounted.
+
+A second live App panel attaches to the existing runtime as a passive view.
+In the Chromium and Firefox fixtures, moving the interactive attachment to
+that panel and closing it preserved the same iframe, startup token, and
+counter. The fixture uses the product runtime host and artifact panel with
+controlled placement. The signed-in Dockview layout and cross-window
+transfer remain open acceptance work. The focused viewer, runtime host, and
+responsive Dockview suites passed 46 tests.
+
+## 17. Terminal readability across the workspace, 2026-11-28
+
+The continuation merged Theorem-UI main `4d56356b` at `d04c99a8`.
+`WorkbenchSurface` and the compact, bottom and right Activity mounts now
+consume the same terminal type recipe, font probe and palette loader as
+`TerminalScreen`. The CSS rule reaches both Ratzilla's measurement probe and
+its rendered rows. Workbench pointer geometry and PTY resize requests now
+derive from the Ratzilla frame instead of an additional host-size observer.
+Theo continues to render its conversation through the shared Rust `Session`.
+
+Chromium 156 captured the standalone `terminal-reading` story, the full
+`workbench-terminal-readability` story, the expanded compact Activity
+preview, and both placements of `agent-activity-readability`. The transcript
+views replayed the parser fixture from terminal-readability-v2. With Vitesse
+dark and Paper Mono at 100% code scale, the grid advances were 7.5625 px
+wide and 17.5 px high, with 12.5 px type, weight 450, bold 600, and kerning
+and ligatures off. The standalone image differed from the approved
+`c1a0e4b26` reference by 326 of 2,304,000 pixels at the original Pixelmatch
+threshold of 0.2. The differences were confined to code tokens inside the
+diff block. The transcript canvas was `#121212`.
+
+At 125% code scale, the mounted grids remeasured to 9.453125 × 21.875 px.
+Pointer clicks changed the Activity placement at both scales and a
+double-click on the painted workbench chooser attached the intended
+fixture terminal. The fixture host received one resize after the scale
+change, from a 43 × 48 screen to 34 × 38, matching the rendered viewport.
+A live switch to Menlo remeasured the standalone terminal, workbench and
+both grids inside the Activity drawer with the same new cell advance.
+The PTY observations cover the workbench request sent to the fixture owner.
+The signed-in external host scenarios keep their existing acceptance status.
+
+TypeScript, the rebuilt WebAssembly, 298 focused Bun tests and 278 native
+terminal tests passed. The Chromium runtime fixture also passed the
+artifact-pane continuity checks after the merge.
+
+## 18. Signed-in workspace and host checks, 2026-11-28
+
+The local stack ran Theorem backend `653deafcea`, the matching IDE host,
+Herdr Core 0.1.17, and Theorem-UI `d634c66c`. The UI used its product
+OpenID sign-in, and a local streaming model sent synthetic responses
+through the product model path. The non-streaming model path refused its
+response before publication in the first attempt. Its request worker sets
+the step's stop flag on successful receipt and the publication check reads
+the same flag.
+
+Two Chromium contexts shared one signed-in credential. The project inventory
+returned two active runs and one completed run with the workbench closed.
+Paging at one row preserved that membership. A different project's run
+stayed outside the result, and an anonymous request returned 401. The signed-in
+Activity drawer showed the completed run before Theo mounted. A separately
+issued OpenID credential for the same test account could not read the first
+credential's conversation-owned runs.
+
+The live Herdr host accepted a claim for the active run's exact session and
+refused a cross-project claim. Attaching to a second terminal with the same
+display label did not redirect the command. Input for its deleted ID returned
+404. A second run could not take the held claim. Human input stopped agent
+input, explicit hand-back allowed a new claim, and the old grant stayed
+fenced. The product API refused a client settlement request. Cancelling the
+owning run released its claim while the workbench was closed, and the other
+run then acquired it.
+
+In the two-browser check, the second view clicked into the duplicate shell
+while the host delivered the agent's command to the first. The painted
+marker and both owner transcripts confirmed exact routing. The second view
+then opened the first shell, selected the marker in the painted terminal,
+and copied it to the browser clipboard while the claim stayed active.
+Both views typed into the same process. Closing and disconnecting the
+second view preserved the process and epoch, and the first view confirmed
+hand-back, grant replacement and release on cancellation. The acceptance
+ledger records UAE-AC-06 and UAE-AC-07 as passed in this environment.
+
+The live drawer exposed a Ratatui panic when the tab strip occupied the
+final row and left a running process with a zero-row body. The process pane
+now omits its End process control when there is no header area. The regression
+reproduced the out-of-bounds write before the fix and confirmed the same
+process output and control return as space is restored. All 137 process-pane
+tests passed and the WebAssembly build completed. The in-app browser kept the
+same workbench mount and Herdr epoch visible after resizing the bottom drawer
+through a zero-height terminal body and restoring it.
+
+Chromium 156 captured the full Theo workbench, compact Activity, and the
+bottom and right drawers inside the signed-in conversation. Vitesse dark and
+Paper Mono at 100% code scale matched the approved terminal's 12.5 px type
+at weight 450, 7.5625 × 17.5 px cell geometry, and settings for kerning,
+ligatures, and stylistic sets. Pointer clicks on the painted shell accepted
+keyboard input in both drawers. The bottom drawer's 65 × 16 resize request
+and right drawer's 51 × 13 request matched the visible terminal geometry
+and `stty size` in the live Herdr process. Both placements, expansion, and
+restore retained the same workbench mount, terminal session, and binding
+epoch.
+
+## 19. Fresh sign-in and compact Activity, 2026-11-28
+
+Two separate OpenID sign-ins resolved to the same verified account and
+different credential keys. Before the backend fix the second credential
+lost the previous credential's project inventory. The upgraded server
+loaded the same persisted graph and returned the completed run after a
+fresh sign-in. The signed-in project Activity view opened the correct
+history and rendered the saved response. A separate signed-in account
+could read neither the run nor its history and did not see the inventory
+row. The new session rejected a CSRF token from the earlier session with
+403. This covers read recovery from a matching saved turn admission. The
+run and terminal mutation checks retain their credential scope.
+
+In Chromium, a compact Activity row for a live native conversation opened
+its drawer using double-click, Enter on Open work, and a touch-equivalent
+tap. Expansion and restore kept the selected conversation. The underlying
+page and the owner-reported run ID were unchanged. No browser request
+launched work or sent another message. The compact button and double-click
+now share the same drawer action. This passes UAE-AC-03.
+
+Revealing an active Herdr terminal from Activity with Theo initially
+closed now keeps the requested terminal focused through the first paint.
+The normal startup path still opens the standard tabs. The signed-in
+browser showed the exact existing terminal after opening it from the
+drawer.
+
+Compact Activity also listed the active Herdr session before any
+workbench mounted. It queries the same owner at a lower cadence while
+the drawer is closed. No attach, launch or resize was requested until
+an explicit open.
+
+Closing a bound side-chat tab now tells the conversation owner to detach
+when the workbench has no other view of that conversation. Before the
+fix, the owner still considered it open and the chooser offered Join.
+The signed-in browser used the close control, verified the server run
+remained active without a cancel request, and reopened the original
+thread through Reopen without sending another turn. Explicit Stop
+displayed its pending state while the owner request was held. The
+workspace then received one receipt naming the original run, whose
+durable state became cancelled. A second side chat saved new output
+after its view detached and showed it on reopen. A live Herdr process
+also produced output after its drawer closed. The reopened pane painted
+it under the same terminal ID and binding epoch. The child cancellation scope
+and affected IDs remain required for UAE-AC-04.
+
+## 20. Live terminal observation
+
+The signed-in browser's workspace live request was interrupted while
+the Herdr process and the terminal owner's read endpoints kept working.
+Activity marked its listing as reconnecting. The same terminal binding
+produced output during the fault, and the drawer recovered that output
+after reconnecting. On a second fault, the host stopped listing the
+test terminal. The drawer now keeps the already-revealed pane selected,
+so it can report the terminal's loss without inventing an exit status
+or attaching a replacement. This passes UAE-AC-11.
+
+In the isolated live IDE-host restart, the first build detached the
+selected terminal as though the workspace had changed. Reattach was then
+fenced by an old detach that raced the new binding. A same-account,
+same-workspace Herdr pane now reattaches by its exact saved session ID
+after an environment epoch change. It drops its old input claim and
+waits for the owner to admit the new binding. The browser showed the
+next epoch and a new shell command returned the original PID and a
+variable set before the restart. A separate browser refresh recovered
+the same session at the same epoch and accepted a command in the
+original process. An explicit reveal or pane click now returns the
+keyboard from the tool picker, while automatic startup focus changes
+preserve a picker the person opened. The replacement assertion and
+other providers remain open in UAE-AC-12.
+
+The two-browser host claim checks also passed on the updated stack.
+Exact input routing, clipboard selection, human takeover, hand-back,
+and claim release on cancellation were verified again with disposable
+Herdr sessions and signed-in native runs.
+
+## 21. Live agent profile revision
+
+The signed-in Chromium workbench exposed a stacking conflict. An already
+visible terminal drawer intercepted the Activity profile control at the same
+layer. Activity now opens above that drawer using its existing overlay.
+
+The profile dialog saved a new name, characteristics and working preference
+while an admitted conversation run was at the test model. The durable
+organization kept the same agent ID and role bindings. The active run's
+actor and admission scope remained identical. After restarting Chromium,
+the dialog read back the saved profile and a new run completed with the
+same actor and the new organization revision and hash. UAE-AC-21 passed on
+the signed-in local candidate using the native owners and a scripted model.
+
+## 22. Three owners in one Activity view
+
+Signed-in Chromium sent a turn through a native workbench side chat. The
+scripted model recorded an intent and delegated one child through the native
+organization owner. Activity read the active parent and child from the durable
+project inventory. An independent Herdr PTY ran under the real workspace host.
+The expanded Ratatui Activity showed both native runs as working and the Herdr
+row as running by its own report. The generic thread row seen before Activity
+learned it was a side chat stayed in the arrangement as unlisted. UAE-AC-02
+passed for simultaneous visibility and source attribution.
+
+## 23. Live knowledge provider evaluation
+
+The signed-in native memory owner stored a test decision. Embedded and lexical
+candidates both retrieved it from the same hashed snapshot. Reversing candidate
+order preserved the hash and the reported provider and retrieval differences.
+Each candidate learned one probe in its own copy. The source memory listing
+and organization record read back unchanged. The Agents dialog showed both
+candidate results for the same snapshot. UAE-AC-24 passed.
+
+## 24. Live agent package round trips
+
+Signed-in Chromium downloaded and imported a template and a selected-memory
+package without workspace geometry. The receiving host reported the optional
+linked memory and refused a missing required role and an incomplete package
+whose package hash was valid. Both imports minted separate agent IDs with
+the source and package hash in their lineage. The imported memories stayed
+in their respective copies and the source listing was unchanged.
+
+The exported optional dependency omitted the content hash for a linked
+memory readable in the source scope. UAE-AC-23 remains open on the external
+payload identity requirement.
+
+## 25. Explicit knowledge provider failure
+
+The signed-in conversation owner held two primary-agent runs while a second
+agent's configured lexical provider failed its required vector capability.
+Scoped retrieval found a test decision for the primary agent only, and the
+second agent retained its imported memory separately. A send to the failed
+agent was refused before a third run appeared. Its memory and explicit binding
+read back intact, and the Agents dialog displayed the missing capability.
+UAE-AC-22 passed for an explicitly incompatible provider configuration.
+
+## 26. Scoped Stop with a live delegated child
+
+The signed-in workbench reproduced a 400 refusal of the explicit Stop scope
+on the prior build. It now sends `run_and_delegated_children`. The native
+owner records the targeted run IDs in the durable cancellation event.
+Delegation admission and Stop compete for the same parent journal position.
+A child that has yet to start can settle without calling its model.
+
+On the rebuilt candidate, the workbench stopped a side chat while its child
+was at the scripted provider and an unrelated run was active. The receipt
+named exactly the two target runs and replayed unchanged for the same key.
+Their journals reported cancelled and the unrelated run remained active.
+The singleton signed-in request also passed. With the earlier live detach
+and reopen checks, this completes UAE-AC-04.
+
+The rebuilt stack also preserved a completed run and its transcript after a
+fresh OpenID sign-in to the same account. The two-browser Herdr rerun confirmed
+exact terminal input routing, selection and copy, human takeover, hand-back,
+and host claim release after Stop. It kept the same terminal process alive.
+
+On the native build, five focused Rust checks passed, including the active
+delegation, the fresh credential, and Stop during an active provider call
+or a keepalive-only stream. The separate late research usage check failed
+before its second provider request and before its Stop command. Two test
+binaries built before the change reproduced that same failure.

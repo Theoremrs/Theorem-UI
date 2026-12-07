@@ -88,6 +88,22 @@ export function askReferences(
     Theorem.DocumentSummary,
     'documentId' | 'documentKind' | 'revision'
   >,
+  /** Objects the person `@`-named in the question, sent as context after the passage. */
+  mentions: ReadonlyArray<object> = [],
+): AskReference[] {
+  return [
+    ...passageReferences(note, excerpt, document),
+    ...(mentions as AskReference[]),
+  ]
+}
+
+function passageReferences(
+  note: { workspaceId: string; path: string; title: string; text: string },
+  excerpt: Excerpt,
+  document?: Pick<
+    Theorem.DocumentSummary,
+    'documentId' | 'documentKind' | 'revision'
+  >,
 ): AskReference[] {
   const passage = fit(excerpt.text, PASSAGE_BYTES)
   if (document)

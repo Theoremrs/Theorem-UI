@@ -1,0 +1,79 @@
+{
+  "measuredAt": "2026-12-02T01:38:59.487Z",
+  "profile": {
+    "device": "Apple M1-class, 8 GB, 60 Hz display",
+    "viewports": {
+      "wide": {
+        "width": 1440,
+        "height": 900,
+        "touch": false
+      },
+      "narrow": {
+        "width": 390,
+        "height": 844,
+        "touch": true
+      }
+    },
+    "workload": {
+      "bodies": 100,
+      "constraints": 100,
+      "annotations": 10,
+      "trace": 1024
+    },
+    "budgets": {
+      "inputFeedbackP95": 50,
+      "inputFeedbackP99": 100,
+      "frameP95": 25,
+      "durableAckP95": 2000,
+      "cycleHeapGrowth": 0.1
+    },
+    "samples": {
+      "warmupSeconds": 10,
+      "windowSeconds": 300,
+      "inputsPerSecond": 5
+    }
+  },
+  "run": {
+    "windowSeconds": 300,
+    "warmupSeconds": 10,
+    "inputsPerSecond": 5,
+    "pointerSamplesSent": 1500,
+    "viewport": {
+      "width": 1440,
+      "height": 900
+    },
+    "realBackend": true
+  },
+  "machine": {
+    "cpu": "Apple M1 Max",
+    "cores": 10,
+    "memoryGb": 32,
+    "chrome": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36"
+  },
+  "measured": {
+    "input": {
+      "samples": 1500,
+      "p50": 0.1,
+      "p95": 0.2,
+      "p99": 0.3,
+      "worst": 0.9
+    },
+    "frames": {
+      "samples": 18001,
+      "p50": 16.7,
+      "p95": 16.7,
+      "p99": 16.8
+    },
+    "durable": {
+      "blocked": "the running backend has no /api/apps/v1/artifacts routes (it answered 404), so no save can be acknowledged"
+    },
+    "cycles": {
+      "cycles": 100,
+      "heapBefore": 82069,
+      "heapAfter": 85132,
+      "growth": 3.73,
+      "runtimes": 1,
+      "frames": 1
+    }
+  }
+}

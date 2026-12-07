@@ -1,0 +1,21 @@
+{
+  "patchRef": {
+    "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/live-computation-1.0/docs/plans/evidence/live-computation-1.0/runs/lc1-2026-12-04T19-41-03-950Z/LC-P-03/adapter-evidence/002-sess-LC-P-03-1-patch.json",
+    "sha256": "3185c2466e9c3fc3e6a7fd135022d1cb874f75f64af1e97bac201489172fe142",
+    "mediaType": "application/json"
+  },
+  "operatorSourceRef": {
+    "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/live-computation-1.0/docs/plans/evidence/live-computation-1.0/runs/lc1-2026-12-04T19-41-03-950Z/LC-P-03/adapter-evidence/003-sess-LC-P-03-1-op.js",
+    "sha256": "d23651e988e67446125be25026eb4a7983ab9a64f111a4c78f2c8fd839ff7df2",
+    "mediaType": "text/javascript"
+  },
+  "runtimePackage": "cables",
+  "opInstanceId": "cables-inst-sess-LC-P-03-1",
+  "runtimeEvidenceRefs": [
+    {
+      "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/live-computation-1.0/docs/plans/evidence/live-computation-1.0/runs/lc1-2026-12-04T19-41-03-950Z/LC-P-03/adapter-evidence/004-sess-LC-P-03-1-cables-export.json",
+      "sha256": "b70e76e02011a2c4db800810a11dd14a6cb4292da2bfcc80b6bdcd9ef9f82616",
+      "mediaType": "application/json"
+    }
+  ]
+}

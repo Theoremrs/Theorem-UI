@@ -9,7 +9,7 @@ import {
 } from '@/lib/navigation/registry'
 import { cleanup, click, render, waitFor } from '../../../../test/blocks/render'
 import { useShell } from '../shell-state'
-import { NavigationPanel } from './compositor'
+import { NavHeaderControls, NavigationPanel } from './compositor'
 
 const removals: Array<() => void> = []
 afterEach(async () => {
@@ -203,4 +203,105 @@ test('search shown as a button opens its field, and the choice is kept until res
 
   await act(async () => useShell.getState().restoreNavigation('test'))
   expect(useShell.getState().navigationSearch.test).toBeUndefined()
+})
+
+function OwnHeaderView() {
+  return (
+    <div data-testid="own-header-view">
+      <NavHeaderControls />
+      <p>Main view</p>
+    </div>
+  )
+}
+
+test('an ownHeader composition keeps Customize and Restore defaults reachable when its main module is hidden, unavailable, or fails', async () => {
+  removals.push(registerNavProvider({ id: 'acme', label: 'Acme' }))
+  removals.push(
+    registerComposition({
+      id: 'test',
+      label: 'Test',
+      ownHeader: true,
+      modules: [{ id: 'main', module: 'acme.main', label: 'Main' }],
+    }),
+  )
+  let removeMain = registerNavModule({
+    id: 'acme.main',
+    label: 'Main',
+    provider: 'acme',
+    role: 'view',
+    scopes: ['test'],
+    Component: OwnHeaderView,
+  })
+  const { container } = await render(panel)
+
+  // While the main view renders NavHeaderControls, no duplicate fallback header appears.
+  expect(
+    container.querySelectorAll('[aria-label="Customize Test sidebar"]').length,
+  ).toBe(1)
+
+  // Hiding the main view falls back to the compositor header so Customize and Restore stay reachable.
+  await click(container.querySelector('[aria-label="Customize Test sidebar"]')!)
+  const toggle = await waitFor(() =>
+    document.querySelector<HTMLElement>('[aria-label="Show Main"]'),
+  )
+  await click(toggle)
+  await waitFor(() =>
+    container.querySelector('[data-testid="own-header-view"]')
+      ? undefined
+      : true,
+  )
+  const fallbackCustomize = await waitFor(
+    () =>
+      container.querySelector<HTMLElement>(
+        '[data-nav-header] [aria-label="Customize Test sidebar"]',
+      ) ?? undefined,
+  )
+  await click(fallbackCustomize)
+  const restore = await waitFor(() =>
+    [...document.querySelectorAll('button')].find(
+      (button) => button.textContent === 'Restore defaults',
+    ),
+  )
+  await click(restore)
+  await waitFor(
+    () => container.querySelector('[data-testid="own-header-view"]') ?? undefined,
+  )
+  expect(container.querySelector('[data-nav-header]')).toBeNull()
+
+  // Removing the provider (unavailable module) mounts the fallback header too.
+  await act(async () => removeMain())
+  await waitFor(
+    () =>
+      container.querySelector(
+        '[data-nav-header] [aria-label="Customize Test sidebar"]',
+      ) ?? undefined,
+  )
+
+  // A crashing module inside ModuleBoundary also exposes the fallback header.
+  const original = console.error
+  console.error = () => {}
+  try {
+    await act(async () => {
+      removeMain = registerNavModule({
+        id: 'acme.main',
+        label: 'Main',
+        provider: 'acme',
+        role: 'view',
+        scopes: ['test'],
+        Component: Broken,
+      })
+    })
+    await waitFor(
+      () =>
+        container.querySelector(
+          '[data-nav-header] [aria-label="Customize Test sidebar"]',
+        ) ?? undefined,
+    )
+    expect(container.querySelector('[data-nav-status]')?.textContent).toContain(
+      'Main stopped working',
+    )
+  } finally {
+    console.error = original
+    removals.push(removeMain)
+  }
 })

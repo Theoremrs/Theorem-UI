@@ -81,21 +81,26 @@ const wakeLabel = (later: Later, views: OrganizedViews) => {
  * when it needs someone, a spinner while it runs, nothing at rest. The row
  * has no hover tooltip; its marks carry their meaning as screen-reader text.
  */
-function StatusMark({
+export function StatusMark({
   thread,
   running,
   hint,
+  hideClass = 'group-hover/thread:invisible group-has-data-popup-open/thread:invisible',
 }: {
   thread: ThreadEntry
   running: boolean
   hint?: string
+  hideClass?: string
 }) {
   const [reason] = thread.attention.reasons
   if (hint)
     return (
       <span
         data-appearance-recipe="metadata"
-        className="max-w-24 shrink-0 truncate text-ink-muted group-hover/thread:invisible group-has-data-popup-open/thread:invisible"
+        className={cn(
+          'max-w-24 shrink-0 truncate text-ink-muted',
+          hideClass,
+        )}
       >
         {hint}
       </span>
@@ -103,7 +108,10 @@ function StatusMark({
   if (reason)
     return (
       <span
-        className="flex size-5 shrink-0 items-center justify-center group-hover/thread:invisible group-has-data-popup-open/thread:invisible"
+        className={cn(
+          'flex size-5 shrink-0 items-center justify-center',
+          hideClass,
+        )}
       >
         <span aria-hidden className="size-2 rounded-full bg-attention" />
         <span className="sr-only">
@@ -114,7 +122,10 @@ function StatusMark({
   if (running)
     return (
       <span
-        className="flex size-5 shrink-0 items-center justify-center group-hover/thread:invisible group-has-data-popup-open/thread:invisible"
+        className={cn(
+          'flex size-5 shrink-0 items-center justify-center',
+          hideClass,
+        )}
       >
         <span
           aria-hidden

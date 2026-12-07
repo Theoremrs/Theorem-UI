@@ -55,6 +55,8 @@ pub enum Choice {
     RestoreConfirm,
     Dismiss,
     Retry,
+    /// Another view of this document in a panel of its own.
+    OpenView,
     Close,
 }
 
@@ -140,7 +142,7 @@ const fn sends(
     }
 }
 
-const TABLE: [Descriptor; 35] = [
+const TABLE: [Descriptor; 36] = [
     sends(
         Choice::Save,
         "document.save",
@@ -420,6 +422,14 @@ const TABLE: [Descriptor; 35] = [
         "Try again",
         "Enter",
         Some("documents"),
+        Listed::Local,
+    ),
+    local(
+        Choice::OpenView,
+        "document.openView",
+        "Open in another view",
+        "",
+        None,
         Listed::Local,
     ),
     local(

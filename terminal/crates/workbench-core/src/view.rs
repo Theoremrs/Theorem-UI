@@ -3,7 +3,10 @@
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Direction, Rect};
-use theorem_workbench_dock::{GroupFrame, Presentation, SolvedFrame, Suppressed, TabFrame};
+use ratatui::style::Style;
+use theorem_workbench_dock::{
+    GroupFrame, PaneControl, Presentation, SolvedFrame, Suppressed, TabFrame,
+};
 
 use crate::icons::{PlacedIcon, take_icons};
 use crate::ids::PanelInstanceId;
@@ -52,6 +55,7 @@ fn draw_frame(model: &Model, area: Rect, buf: &mut Buffer, theme: &Theme) {
         }
     }
     draw_gutters(model, frame, buf, theme);
+    draw_tab_drop(model, buf, theme);
     draw_notice(model, area, buf, theme);
     strip_unsafe(buf);
 }
@@ -75,6 +79,21 @@ fn strip_unsafe(buf: &mut Buffer) {
                 .collect();
             cell.set_symbol(if kept.is_empty() { " " } else { &kept });
         }
+    }
+}
+
+/// Where a carried tab would land: the cells it would take, tinted with the
+/// selection's ground so the text under them stays readable.
+fn draw_tab_drop(model: &Model, buf: &mut Buffer, theme: &Theme) {
+    let Some((_, rect)) = model.tab_drop() else {
+        return;
+    };
+    let ground = theme.selection.bg.or(theme.focus.bg).or(theme.focus.fg);
+    if let Some(bg) = ground {
+        buf.set_style(
+            rect.intersection(buf.area),
+            ratatui::style::Style::default().bg(bg),
+        );
     }
 }
 
@@ -105,6 +124,16 @@ fn draw_group(
     picker: Option<&crate::panel::PickerView>,
     window: bool,
 ) {
+    // A pane with an appearance of its own is drawn in it, strip and body;
+    // the gutters around it take their ground from the cells it drew.
+    let theme = group
+        .active
+        .as_ref()
+        .and_then(|p| model.pane_theme(&PanelInstanceId::new(p.0.clone())))
+        .unwrap_or(theme);
+    if model.pane_theme_is_set(group) {
+        buf.set_style(group.tab_strip.union(group.body), theme.bg);
+    }
     let tabs = model
         .dock()
         .group(group.id)
@@ -119,20 +148,22 @@ fn draw_group(
         draw_tab(tab, &label, group.focused && window, buf, theme);
     }
     draw_strip_marks(group, frame, buf, theme);
+    draw_controls(group, frame, buf, theme, group.focused && window);
 
     let active = group
         .active
         .as_ref()
         .map(|p| PanelInstanceId::new(p.0.clone()))
-        .and_then(|id| model.panels.get(&id));
+        .and_then(|id| model.panels.get(&id).map(|entry| (id, entry)));
     match active {
-        Some(entry) => entry.panel.view(
+        Some((id, entry)) => entry.panel.view(
             group.body,
             buf,
             &ViewCtx {
                 theme,
                 workspace: &model.workspace,
                 focused: group.focused && window,
+                panel: Some(&id),
                 picker,
                 capabilities: &model.caps,
             },
@@ -189,10 +220,14 @@ fn draw_strip_marks(group: &GroupFrame, frame: &SolvedFrame, buf: &mut Buffer, t
     if presentation.is_empty() && overflow.is_empty() {
         return;
     }
+    // The strip's end before its pane controls, if it has them.
+    let end = group
+        .controls
+        .first()
+        .map_or(strip.right(), |c| c.rect.x.saturating_sub(1));
     // The cells after the last tab, plus that tab's trailing space.
     let used = group.tabs.last().map_or(strip.x, |t| t.rect.right());
-    let room =
-        usize::from(strip.right().saturating_sub(used)) + usize::from(!group.tabs.is_empty());
+    let room = usize::from(end.saturating_sub(used)) + usize::from(!group.tabs.is_empty());
     let width = |s: &String| s.chars().count();
     let pick = |list: &[String], level: usize| -> String {
         list.get(level.min(list.len().saturating_sub(1)))
@@ -215,7 +250,7 @@ fn draw_strip_marks(group: &GroupFrame, frame: &SolvedFrame, buf: &mut Buffer, t
         _ => (pick(&presentation, usize::MAX), String::new(), 0),
     });
     let total = width(&p) + gap + width(&o);
-    let Some(start) = (usize::from(strip.right())).checked_sub(total) else {
+    let Some(start) = (usize::from(end)).checked_sub(total) else {
         return;
     };
     let mut x = u16::try_from(start).unwrap_or(strip.x).max(strip.x);
@@ -227,6 +262,37 @@ fn draw_strip_marks(group: &GroupFrame, frame: &SolvedFrame, buf: &mut Buffer, t
         buf.set_stringn(x, strip.y, &p, width(&p), theme.selected);
     }
 }
+
+/// The pane controls at the end of a strip: split right, split down, and
+/// maximize (restore while this group is the maximized one). Quiet until their
+/// group has the keyboard.
+fn draw_controls(
+    group: &GroupFrame,
+    frame: &SolvedFrame,
+    buf: &mut Buffer,
+    theme: &Theme,
+    focused: bool,
+) {
+    let style = if focused { theme.text } else { theme.muted };
+    for c in &group.controls {
+        let glyph = match c.control {
+            PaneControl::SplitRight => SPLIT_RIGHT,
+            PaneControl::SplitDown => SPLIT_DOWN,
+            PaneControl::Maximize if frame.presentation == Presentation::Maximized => RESTORE,
+            PaneControl::Maximize => MAXIMIZE,
+        };
+        buf.set_stringn(c.rect.x, c.rect.y, glyph, 1, style);
+    }
+}
+
+/// A square cut by a vertical line: a pane beside this one.
+const SPLIT_RIGHT: &str = "\u{25eb}";
+/// A square cut by a horizontal line: a pane under this one.
+const SPLIT_DOWN: &str = "\u{229f}";
+/// Arrows out to the corners: take the whole workspace.
+const MAXIMIZE: &str = "\u{2922}";
+/// Arrows in from the corners: back among the others.
+const RESTORE: &str = "\u{2921}";
 
 fn draw_tab(
     tab: &TabFrame,
@@ -265,7 +331,95 @@ fn draw_tab(
 /// Stands where a modified tab's leading space is.
 const MODIFIED: &str = "\u{25cf}";
 
+/// The style most of `rect` is drawn on: its commonest background, over the
+/// frame's ground.
+fn ground(buf: &Buffer, rect: Rect, theme: &Theme) -> Style {
+    let rect = rect.intersection(buf.area);
+    let mut counts: Vec<(ratatui::style::Color, usize)> = Vec::new();
+    for y in rect.top()..rect.bottom() {
+        for x in rect.left()..rect.right() {
+            if let Some(cell) = buf.cell((x, y)) {
+                match counts.iter_mut().find(|(c, _)| *c == cell.bg) {
+                    Some((_, n)) => *n += 1,
+                    None => counts.push((cell.bg, 1)),
+                }
+            }
+        }
+    }
+    counts
+        .into_iter()
+        .max_by_key(|(_, n)| *n)
+        .map_or(theme.bg, |(bg, _)| theme.bg.bg(bg))
+}
+
 fn draw_gutters(model: &Model, frame: &SolvedFrame, buf: &mut Buffer, theme: &Theme) {
+    // The immersive workspace's seams are the page's to draw, in pixels, at
+    // the middle of each gutter and margin. Each side of that middle is room
+    // inside the frame of the pane beside it, so it takes that pane's ground:
+    // the strip's on the strip row, the body's below it. The ground is the
+    // colour most of the strip or body is drawn on, so a cursor or a selected
+    // row at the pane's edge stays inside the pane.
+    if model.immersive {
+        let grounds: Vec<(Rect, Rect, Style, Style)> = frame
+            .groups
+            .iter()
+            .filter(|g| !g.overlay)
+            .map(|g| {
+                (
+                    g.rect,
+                    g.tab_strip,
+                    ground(buf, g.tab_strip, theme),
+                    ground(buf, g.body, theme),
+                )
+            })
+            .collect();
+        let ground_at = |x: Option<u16>, y: u16| -> Style {
+            x.and_then(|x| {
+                grounds.iter().find(|(rect, ..)| {
+                    x >= rect.left() && x < rect.right() && y >= rect.top() && y < rect.bottom()
+                })
+            })
+            .map_or(theme.bg, |(_, strip, strip_ground, body_ground)| {
+                if y >= strip.top() && y < strip.bottom() {
+                    *strip_ground
+                } else {
+                    *body_ground
+                }
+            })
+        };
+        let mut blank = |x: u16, y: u16, style: Style| {
+            if let Some(cell) = buf.cell_mut((x, y)) {
+                cell.set_symbol(" ").set_style(style);
+            }
+        };
+        for splitter in &frame.splitters {
+            if splitter.direction != Direction::Horizontal {
+                continue;
+            }
+            let r = splitter.rect;
+            let middle = r.left() + r.width / 2;
+            for y in r.top()..r.bottom() {
+                let left = ground_at(r.left().checked_sub(1), y);
+                let right = ground_at(Some(r.right()), y);
+                for x in r.left()..r.right() {
+                    blank(x, y, if x < middle { left } else { right });
+                }
+            }
+        }
+        let area = frame.area;
+        let margin = crate::notice::IMMERSIVE_MARGIN_COLS;
+        for y in area.top()..area.bottom() {
+            let left = ground_at(Some(area.left()), y);
+            let right = ground_at(area.right().checked_sub(1), y);
+            for x in area.left().saturating_sub(margin)..area.left() {
+                blank(x, y, left);
+            }
+            for x in area.right()..area.right().saturating_add(margin) {
+                blank(x, y, right);
+            }
+        }
+        return;
+    }
     for splitter in &frame.splitters {
         let dragging = model.drag.as_ref().is_some_and(|d| d.path == splitter.path);
         let style = if dragging { theme.focus } else { theme.line };

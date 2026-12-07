@@ -50,7 +50,8 @@ export function activate(
 ): Activation {
   const action = primaryAction(node)
   if (!action) return { ran: false, why: 'no-action' }
-  if (!action.enabled || node.state.disabled) return { ran: false, why: 'unavailable' }
+  if (!action.enabled || node.state.disabled)
+    return { ran: false, why: 'unavailable' }
   if (!handle?.act) return { ran: false, why: 'no-entry-point' }
   try {
     const answer = JSON.parse(handle.act(action.id, panel)) as {
@@ -156,7 +157,9 @@ const NodeView = memo(function NodeView({
     words = (
       <Spoken
         text={node.name}
-        settleMs={placed.role === 'alert' ? 0 : node.id === 'notice' ? 0 : settleMs}
+        settleMs={
+          placed.role === 'alert' ? 0 : node.id === 'notice' ? 0 : settleMs
+        }
       />
     )
   return (
@@ -170,6 +173,12 @@ const NodeView = memo(function NodeView({
         // The input field is this node's owner while it holds its text: one owner per node.
         aria-hidden={mirrored ? 'true' : undefined}
         data-node={node.id}
+        // The resource this node stands for, as `workbench.read` gives it, so what is read by assistive access and by the agent is one fact.
+        data-binding={
+          node.binding.type === 'none'
+            ? undefined
+            : JSON.stringify(node.binding)
+        }
         data-undrawn={rect ? undefined : ''}
       >
         {words}

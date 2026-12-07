@@ -13,6 +13,7 @@ use theorem_workbench_core::effect::{
 };
 
 use crate::model::RECENT;
+use crate::status::shown;
 
 /// Names one request from the user's action to its result.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -350,6 +351,9 @@ pub enum Refusal {
     NotInConflict,
     /// `confirm` with nothing waiting to be confirmed.
     NothingToConfirm,
+    /// A switch or merge rewrites files on disk while the editor holds unsaved drafts of
+    /// these paths. Not asked for: the person saves or settles them first.
+    UnsavedDrafts(Vec<String>),
 }
 
 impl Refusal {
@@ -367,6 +371,7 @@ impl Refusal {
             Self::NoRestorePoint => "no_restore_id",
             Self::NotInConflict => "not_in_conflict",
             Self::NothingToConfirm => "nothing_to_confirm",
+            Self::UnsavedDrafts(_) => "unsaved_drafts",
         }
     }
 
@@ -387,6 +392,16 @@ impl Refusal {
             Self::NoRestorePoint => "There is no discarded change to restore".into(),
             Self::NotInConflict => "The file is not in conflict".into(),
             Self::NothingToConfirm => "There is nothing waiting to be confirmed".into(),
+            Self::UnsavedDrafts(paths) => {
+                let mut named: Vec<String> = paths.iter().take(3).map(|p| shown(p)).collect();
+                if paths.len() > 3 {
+                    named.push(format!("{} more", paths.len() - 3));
+                }
+                format!(
+                    "The editor holds unsaved drafts of {}. Nothing was changed: save or settle them first, so no draft is left under files that change on disk",
+                    named.join(", ")
+                )
+            }
         }
     }
 }

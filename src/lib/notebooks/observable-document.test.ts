@@ -506,3 +506,71 @@ test('a downloaded notebook gives each Observable declaration its own cell, as N
   expect(source).toMatch(/javascript" pinned="">\s*viewof a = Inputs\.range\(\[0, 1\]\)\s*<\/script>/)
   expect(source).toMatch(/javascript" pinned="">\s*viewof b = Inputs\.range\(\[0, 1\]\)\s*<\/script>/)
 })
+
+test('a cell that carries the theorem.stage mark is the notebook’s stage, and the others stay in its document (contract §7)', async () => {
+  const notebook = {
+    title: 'Fit',
+    cells: [
+      { id: 'prose', kind: 'md' as const, source: '# Fit\n\nThe curve, fitted.' },
+      {
+        id: 'chart',
+        kind: 'js' as const,
+        source: '// theorem.stage\n`the curve`',
+      },
+      { id: 'notes', kind: 'md' as const, source: 'The rest is still here.' },
+    ],
+  }
+  const main = await run(notebook)
+  const staged = main.querySelector('[data-cell-id="chart"]')!
+  expect(staged.hasAttribute('data-stage')).toBe(true)
+  // The rest of the notebook is drawn, and stays inspectable: nothing else is
+  // the stage, and the mark changes no cell's own source.
+  expect(
+    [...main.querySelectorAll('.cell[data-stage]')].map(
+      (cell) => cell.getAttribute('data-cell-id'),
+    ),
+  ).toEqual(['chart'])
+  const prose = main.querySelector('[data-cell-id="prose"]')!
+  await waitFor(() => prose.textContent.includes('The curve, fitted.'))
+  // A notebook that nominates nothing stays a document at any size.
+  const plain = await run({
+    title: 'Notes',
+    cells: [{ id: 'only', kind: 'md' as const, source: 'Just a note.' }],
+  })
+  expect(plain.querySelectorAll('[data-stage]')).toHaveLength(0)
+  // A mark on an output the stage cannot hold is not a stage either: the cell
+  // stays in the document, and the page is told nothing fills the room.
+  const marked = {
+    title: 'Notes',
+    cells: [
+      {
+        id: 'prose',
+        kind: 'md' as const,
+        source: '<!-- theorem.stage -->\n# Fit',
+      },
+    ],
+  }
+  const markedPage = await observablePage(marked, LIGHT, { esbuild })
+  expect(markedPage).not.toContain('stage: "prose"')
+  const markedMain = await run(marked)
+  expect(markedMain.querySelectorAll('[data-stage]')).toHaveLength(0)
+})
+
+test('the frame a staged notebook runs in draws that cell over the room a host fills, and only there', async () => {
+  const page = await observablePage(
+    {
+      title: 'Fit',
+      cells: [
+        { id: 'chart', kind: 'js', source: '// theorem.stage\n`the curve`' },
+      ],
+    },
+    LIGHT,
+    { esbuild },
+  )
+  // The nomination travels with the cells to the frame's own start call.
+  expect(page).toContain('stage: "chart"')
+  // And the page's stylesheet takes the room only for a surface a host filled:
+  // inline, a notebook keeps the document presentation it has always had.
+  expect(page).toContain("[data-theorem-presentation='expanded'] .cell[data-stage]")
+  expect(page).not.toContain("[data-theorem-presentation='inline'] .cell[data-stage]")
+})

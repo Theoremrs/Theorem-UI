@@ -1,7 +1,13 @@
 // SOURCING: bun:test over the shell state's persistence, against happy-dom's
 // localStorage.
-import { expect, test } from 'bun:test'
+import { afterEach, expect, test } from 'bun:test'
 import { PANEL_WIDTH, useShell } from './shell-state'
+
+const initial = useShell.getState()
+afterEach(() => {
+  useShell.setState(initial, true)
+  localStorage.removeItem('theorem-ui:shell')
+})
 
 test('a reload opens the panel on its own list, not the files', async () => {
   localStorage.setItem(

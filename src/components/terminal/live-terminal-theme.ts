@@ -15,7 +15,8 @@ import {
 } from './terminal-theme'
 import type { TerminalTheme, Workspace } from './terminal-theme'
 import { FALLBACK_ROLES, terminalRoles } from './terminal-roles'
-import { editorFor } from './terminal-editor'
+import { GITHUB_DARK, editorFor } from './terminal-editor'
+import type { TerminalEditor } from './terminal-editor'
 import type { TerminalRoles } from './terminal-roles'
 
 /**
@@ -26,9 +27,12 @@ import type { TerminalRoles } from './terminal-roles'
 export const useTerminalTheme = create<{
   theme: TerminalTheme
   roles: TerminalRoles
+  /** The editor the roles' code colours are drawn as: a theme starting from the page's keeps it. */
+  editor: TerminalEditor
 }>(() => ({
   theme: SLATE,
   roles: FALLBACK_ROLES,
+  editor: GITHUB_DARK,
 }))
 
 /** The workspace's tokens as the browser resolves them on the root. */
@@ -58,8 +62,8 @@ function follow() {
   followed = key
   let theme: TerminalTheme
   let roles: TerminalRoles
+  const editor = editorFor(palette)
   try {
-    const editor = editorFor(palette)
     theme = terminalTheme(workspace, editor)
     roles = terminalRoles(workspace, editor)
     if (roles.diagnostics.some((d) => d.startsWith('fallback')))
@@ -72,7 +76,7 @@ function follow() {
   const root = document.documentElement
   for (const [name, value] of Object.entries(terminalCss(theme)))
     root.style.setProperty(name, value)
-  useTerminalTheme.setState({ theme, roles })
+  useTerminalTheme.setState({ theme, roles, editor })
 }
 
 // The cabinet imports this module statically, so it can load during server

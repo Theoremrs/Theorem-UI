@@ -37,6 +37,7 @@ const QUIET_STEP_DATA = new Set([
 /** Data parts that belong to a stretch of work and draw a card inside it: a specialist's assignment, its review, the goal, a host call. */
 const SHOWN_STEP_DATA = new Set([
   'theorem-host_call',
+  'theorem-tool_progress',
   'theorem-reasoning_summary',
   'theorem-delegation',
   'theorem-review',

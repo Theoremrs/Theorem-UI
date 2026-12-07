@@ -1,0 +1,319 @@
+/**
+ * Canonical domain-independent data contracts for `@theorem/procedural`
+ * (TouchDesigner-inspired live procedural operator graph, WebGL2 depth-occluded
+ * line/point/surface renderer, explicit timing, cables signal integration,
+ * authored operator extensions, and durable package round-trip).
+ */
+
+export type Vec2 = [number, number]
+export type Vec3 = [number, number, number]
+export type Mat4 = [
+  number, number, number, number,
+  number, number, number, number,
+  number, number, number, number,
+  number, number, number, number,
+]
+
+export type OperatorFamily =
+  | 'TIMING'
+  | 'SIGNAL'
+  | 'GEOMETRY'
+  | 'CAMERA'
+  | 'RENDER'
+  | 'COMP'
+
+export type PortDataKind =
+  | 'timing'
+  | 'number'
+  | 'vec3'
+  | 'geometry'
+  | 'camera'
+  | 'render'
+  | 'composite'
+  | 'any'
+
+export interface ProceduralPortDef {
+  readonly name: string
+  readonly kind: PortDataKind
+  readonly optional?: boolean
+  readonly description?: string
+}
+
+export interface TimingSignal {
+  readonly time: number
+  readonly duration: number
+  readonly normalized: number
+  readonly fps: number
+  readonly seed: number
+  readonly playing: boolean
+}
+
+export interface EdgeSegment {
+  readonly a: Vec3
+  readonly b: Vec3
+  readonly color: Vec3
+  readonly alpha: number
+  readonly highlight?: boolean
+}
+
+export interface SolidTriangle {
+  readonly a: Vec3
+  readonly b: Vec3
+  readonly c: Vec3
+  readonly fillColor: Vec3
+  readonly alpha: number
+}
+
+export interface ProceduralMesh {
+  readonly id: string
+  readonly groupId: string
+  readonly tags?: ReadonlyArray<string>
+  readonly triangles: ReadonlyArray<SolidTriangle>
+  readonly edges: ReadonlyArray<EdgeSegment>
+}
+
+export interface ProceduralCurve {
+  readonly id: string
+  readonly groupId: string
+  readonly tags?: ReadonlyArray<string>
+  readonly points: ReadonlyArray<Vec3>
+  readonly color: Vec3
+  readonly alpha: number
+  readonly closed?: boolean
+  readonly alphas?: ReadonlyArray<number>
+}
+
+export interface ProceduralPointCloud {
+  readonly id: string
+  readonly groupId: string
+  readonly tags?: ReadonlyArray<string>
+  readonly points: ReadonlyArray<Vec3>
+  readonly colors: ReadonlyArray<Vec3>
+  readonly sizes: ReadonlyArray<number>
+  readonly alphas: ReadonlyArray<number>
+}
+
+export interface SceneGeometryStream {
+  readonly kind: 'geometry'
+  readonly meshes: Array<ProceduralMesh>
+  readonly curves: Array<ProceduralCurve>
+  readonly points: Array<ProceduralPointCloud>
+  readonly metadata: Record<string, unknown>
+}
+
+export interface GeometrySummary {
+  readonly meshCount: number
+  readonly triangleCount: number
+  readonly edgeCount: number
+  readonly visibleEdgeCount: number
+  readonly curveCount: number
+  readonly pointCount: number
+  readonly visiblePointCount: number
+  readonly boundsMin: Vec3
+  readonly boundsMax: Vec3
+  readonly groups: Array<string>
+}
+
+export interface CameraPose {
+  readonly kind: 'camera'
+  readonly position: Vec3
+  readonly target: Vec3
+  readonly up: Vec3
+  readonly fovDeg: number
+  /** 1 = pure orthographic projection (floor plan), 0 = pure perspective projection (3D room). */
+  readonly orthoBlend: number
+  readonly orthoHeight: number
+  readonly near: number
+  readonly far: number
+}
+
+export interface RenderScenePayload {
+  readonly kind: 'render'
+  readonly geometry: SceneGeometryStream
+  readonly camera: CameraPose
+  readonly backgroundColor: Vec3
+  readonly occludedLineAlpha: number
+  readonly showHiddenLines: boolean
+  readonly lineBrightness: number
+  readonly pointScale: number
+  readonly focalWorldPoint?: Vec3
+}
+
+export interface CompositeOutput {
+  readonly kind: 'composite'
+  readonly scene: RenderScenePayload | null
+  readonly assetId: string | null
+  readonly opacity: number
+  readonly mode: 'crossfade' | 'radial-iris' | 'horizontal-wipe'
+  readonly feather: number
+  readonly focalScreenHint?: Vec2
+}
+
+export interface ProceduralNodeSpec {
+  readonly id: string
+  readonly opType: string
+  readonly family: OperatorFamily
+  readonly label: string
+  readonly params: Record<string, unknown>
+  readonly bypass?: boolean
+  readonly position?: { readonly x: number; readonly y: number }
+  readonly authoredSourceId?: string
+}
+
+export interface ProceduralEdgeSpec {
+  readonly id: string
+  readonly fromNode: string
+  readonly fromPort: string
+  readonly toNode: string
+  readonly toPort: string
+  readonly converter?: string
+}
+
+export interface AuthoredOperatorSpec {
+  readonly id: string
+  readonly opType: string
+  readonly family: OperatorFamily
+  readonly label: string
+  readonly description: string
+  readonly inputs: ReadonlyArray<ProceduralPortDef>
+  readonly outputs: ReadonlyArray<ProceduralPortDef>
+  readonly defaultParams: Record<string, unknown>
+  /** Executable JavaScript body receiving `(inputs, params, ctx)` and returning an object of output ports. */
+  readonly source: string
+  readonly sourceSha256?: string
+  readonly author?: string
+  readonly createdAt?: string
+}
+
+export interface ReusableComponentPackage {
+  readonly schema: 'theorem.procedural-component/1'
+  readonly id: string
+  readonly name: string
+  readonly description: string
+  readonly version: string
+  readonly operator: AuthoredOperatorSpec
+  readonly digest: string
+  readonly extractedFrom?: {
+    readonly packageId: string
+    readonly nodeId: string
+    readonly extractedAt: string
+  }
+}
+
+export interface ProceduralAssetEntry {
+  readonly id: string
+  readonly name: string
+  readonly mimeType: string
+  readonly dataUrl: string
+  readonly sha256: string
+  readonly width?: number
+  readonly height?: number
+  readonly license?: string
+  readonly provenance?: string
+}
+
+export interface ProceduralShotMarker {
+  readonly id: string
+  readonly label: string
+  readonly time: number
+  readonly description?: string
+}
+
+export interface ProceduralTimelineConfig {
+  readonly duration: number
+  readonly fps: number
+  readonly seed: number
+  readonly currentTime: number
+  readonly playing: boolean
+  /** When true, the artifact is a continuous field (Run/Pause) rather than a finite seekable sequence. */
+  readonly continuous?: boolean
+}
+
+export interface ProceduralPackage {
+  readonly schema: 'theorem.procedural-package/1'
+  readonly id: string
+  readonly title: string
+  readonly description: string
+  readonly worldId: string
+  readonly runId: string
+  readonly revision: number
+  readonly activeBindingRevision: string
+  readonly timeline: ProceduralTimelineConfig
+  readonly shots: ReadonlyArray<ProceduralShotMarker>
+  readonly nodes: ReadonlyArray<ProceduralNodeSpec>
+  readonly edges: ReadonlyArray<ProceduralEdgeSpec>
+  readonly authoredOperators: ReadonlyArray<AuthoredOperatorSpec>
+  readonly reusableComponents: ReadonlyArray<ReusableComponentPackage>
+  readonly assets: ReadonlyArray<ProceduralAssetEntry>
+  readonly outputNodeId: string
+  readonly savedAt: string
+}
+
+export interface NodeEvaluationTrace {
+  readonly nodeId: string
+  readonly opType: string
+  readonly family: OperatorFamily
+  readonly label: string
+  readonly bypassed: boolean
+  readonly durationMs: number
+  readonly outputKeys: ReadonlyArray<string>
+  readonly summary: string
+  readonly preview: Record<string, unknown>
+  readonly error?: string
+}
+
+export interface GraphEvaluationResult {
+  readonly worldId: string
+  readonly runId: string
+  readonly revision: number
+  readonly activeBindingRevision: string
+  readonly time: number
+  readonly seed: number
+  readonly evaluationOrder: ReadonlyArray<string>
+  readonly nodeOutputs: ReadonlyMap<string, Record<string, unknown>>
+  readonly traces: ReadonlyArray<NodeEvaluationTrace>
+  readonly outputNodeId: string
+  readonly composite: CompositeOutput | null
+  readonly renderScene: RenderScenePayload | null
+  readonly stateDigest: string
+}
+
+export interface OperatorContext {
+  readonly time: TimingSignal
+  readonly seed: number
+  readonly nodeId: string
+  readonly math: {
+    readonly clamp: (v: number, lo: number, hi: number) => number
+    readonly lerp: (a: number, b: number, t: number) => number
+    readonly smoothstep: (edge0: number, edge1: number, x: number) => number
+    readonly dist3: (a: Vec3, b: Vec3) => number
+    readonly len3: (v: Vec3) => number
+    readonly sub3: (a: Vec3, b: Vec3) => Vec3
+    readonly add3: (a: Vec3, b: Vec3) => Vec3
+    readonly dot3: (a: Vec3, b: Vec3) => number
+    readonly scale3: (v: Vec3, s: number) => Vec3
+  }
+  readonly geometry: {
+    readonly empty: () => SceneGeometryStream
+    readonly clone: (stream: SceneGeometryStream) => SceneGeometryStream
+    readonly merge: (streams: ReadonlyArray<SceneGeometryStream | null | undefined>) => SceneGeometryStream
+    readonly summary: (stream: SceneGeometryStream) => GeometrySummary
+  }
+}
+
+export interface OperatorDefinition {
+  readonly opType: string
+  readonly family: OperatorFamily
+  readonly label: string
+  readonly description: string
+  readonly inputs: ReadonlyArray<ProceduralPortDef>
+  readonly outputs: ReadonlyArray<ProceduralPortDef>
+  readonly defaultParams: Record<string, unknown>
+  readonly authored?: boolean
+  readonly source?: string
+  readonly evaluate: (
+    inputs: Record<string, unknown>,
+    params: Record<string, unknown>,
+    ctx: OperatorContext,
+  ) => Record<string, unknown>
+}

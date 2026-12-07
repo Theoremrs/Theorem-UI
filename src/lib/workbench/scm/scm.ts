@@ -122,6 +122,18 @@ export interface ConflictSides {
   binary?: boolean
 }
 
+/**
+ * What a person reviewed before committing: the head, the staged rows and the staged diff,
+ * reduced to a digest. The host reports no index generation or tree id, so this is built
+ * from reads (`scm.status`, `scm.diff` staged) and compared by another read at commit time.
+ */
+export interface IndexReview {
+  head: string
+  /** The staged paths, so a mismatch can say what moved. */
+  staged: string[]
+  digest: string
+}
+
 interface Request {
   requestId: string
 }
@@ -157,9 +169,26 @@ export interface Scm {
   restore: (
     request: Request & { restoreId: string },
   ) => Promise<Completion<Stated & { restoreId: string }>>
-  /** `amend` is refused unless the host advertises `scm.commit.amend`. */
+  /**
+   * Reads the staged side as a person would review it: status, plus the staged diff when
+   * anything is staged. `status` spares the status read when the caller just made one.
+   */
+  review: (
+    request: Request & { status?: ScmStatusResult },
+  ) => Promise<Completion<IndexReview>>
+  /**
+   * `amend` is refused unless the host advertises `scm.commit.amend`. With `reviewed`, the
+   * index is read again first and a commit is sent only if it is still what was reviewed;
+   * otherwise it is refused as `index_changed` and nothing is sent. The host takes no
+   * expected head or index revision, so a change between that read and the commit is not
+   * seen here.
+   */
   commit: (
-    request: Request & { message: string; amend?: boolean },
+    request: Request & {
+      message: string
+      amend?: boolean
+      reviewed?: IndexReview
+    },
   ) => Promise<Completion<Stated>>
   branches: (request: Request) => Promise<Completion<BranchInfo[]>>
   switchBranch: (
@@ -178,12 +207,19 @@ export interface Scm {
   conflict: (
     request: Request & { path: string },
   ) => Promise<Completion<Stated & ConflictSides>>
-  /** Settles a conflicted path: a side, or the text the person merged (`merged` needs `text`). */
+  /**
+   * Settles a conflicted path: a side, or the text the person merged (`merged` needs `text`).
+   * With `shown`, the conflict is read again first and the resolution is sent only if base,
+   * ours and theirs are still what the person was shown; otherwise it is refused as
+   * `conflict_changed` (or `not_in_conflict`) and nothing is sent. The host's resolve takes
+   * no stage ids, so a change between that read and the resolve is not seen here.
+   */
   resolve: (
     request: Request & {
       path: string
       take: 'ours' | 'theirs' | 'merged'
       text?: string
+      shown?: ConflictSides
     },
   ) => Promise<Completion<Stated & { path: string }>>
   fetch: (
@@ -257,6 +293,40 @@ export function stateOf(answer: unknown): RepoState | undefined {
 const stated = <T extends object>(answer: unknown, value: T): T & Stated => {
   const state = stateOf(answer)
   return state ? { ...value, state } : value
+}
+
+async function digestOf(parts: unknown): Promise<string> {
+  const bytes = new TextEncoder().encode(JSON.stringify(parts))
+  const hash = await crypto.subtle.digest('SHA-256', bytes)
+  return [...new Uint8Array(hash)]
+    .map((byte) => byte.toString(16).padStart(2, '0'))
+    .join('')
+}
+
+/** The review of an index: head, every staged and conflicted row, and the staged diff text. */
+export async function reviewOf(
+  status: ScmStatusResult,
+  stagedDiff: string,
+): Promise<IndexReview> {
+  const rows = [...status.staged, ...status.conflicted]
+    .map((entry) => [entry.path, entry.index, entry.originalPath ?? null])
+    .sort((a, b) => String(a[0]).localeCompare(String(b[0])))
+  return {
+    head: status.head,
+    staged: status.staged.map((entry) => entry.path),
+    digest: await digestOf([status.head, rows, stagedDiff]),
+  }
+}
+
+/** Whether two reads of a conflict show the same base, ours and theirs. */
+function sameSides(a: ConflictSides, b: ConflictSides): boolean {
+  return (
+    a.conflict === b.conflict &&
+    (a.binary ?? false) === (b.binary ?? false) &&
+    a.base === b.base &&
+    a.ours === b.ours &&
+    a.theirs === b.theirs
+  )
 }
 
 /** A path that stays inside the workspace: relative, with no `..` segment. */
@@ -424,7 +494,7 @@ export function createScm(env: Environment<ScmClient>): Scm {
           (answer) => stated(answer, { name }),
         )
 
-  return {
+  const owner: Scm = {
     status: ({ requestId }) =>
       ask(
         requestId,
@@ -570,7 +640,26 @@ export function createScm(env: Environment<ScmClient>): Scm {
             (answer) => stated(answer, { restoreId }),
           ),
 
-    async commit({ requestId, message, amend }) {
+    async review({ requestId, status }) {
+      let read = status
+      if (read === undefined) {
+        const done = await owner.status({ requestId: `${requestId}:status` })
+        if (done.outcome !== 'accepted') return done
+        read = done.value
+      }
+      let text = ''
+      if (read.staged.length > 0) {
+        const diff = await owner.diff({
+          requestId: `${requestId}:diff`,
+          staged: true,
+        })
+        if (diff.outcome !== 'accepted') return diff
+        text = diff.value.text
+      }
+      return accepted({ workspaceId, requestId }, await reviewOf(read, text))
+    },
+
+    async commit({ requestId, message, amend, reviewed }) {
       if (message.trim() === '') {
         return refused(
           { workspaceId, requestId },
@@ -586,6 +675,21 @@ export function createScm(env: Environment<ScmClient>): Scm {
             { workspaceId, requestId },
             'missing_capability',
             availability.reason,
+          )
+        }
+      }
+      if (reviewed) {
+        const now = await owner.review({ requestId: `${requestId}:review` })
+        if (now.outcome !== 'accepted') return now
+        if (now.value.digest !== reviewed.digest) {
+          const moved =
+            now.value.head !== reviewed.head
+              ? `HEAD moved from ${reviewed.head.slice(0, 10)} to ${now.value.head.slice(0, 10)}`
+              : `the index changed (${reviewed.staged.length} staged file${reviewed.staged.length === 1 ? '' : 's'} reviewed, ${now.value.staged.length} now)`
+          return refused(
+            { workspaceId, requestId },
+            'index_changed',
+            `${moved} since the staged changes were reviewed. Nothing was committed: refresh and review the staged changes, then commit again`,
           )
         }
       }
@@ -677,7 +781,7 @@ export function createScm(env: Environment<ScmClient>): Scm {
       )
     },
 
-    async resolve({ requestId, path, take, text }) {
+    async resolve({ requestId, path, take, text, shown }) {
       if (outsideWorkspace(path)) return outside(requestId, path)
       const resolution: ScmResolveRequest | undefined =
         take !== 'merged'
@@ -691,6 +795,27 @@ export function createScm(env: Environment<ScmClient>): Scm {
           'missing_text',
           'Taking the merged result needs its text',
         )
+      }
+      if (shown) {
+        const now = await owner.conflict({
+          requestId: `${requestId}:conflict`,
+          path,
+        })
+        if (now.outcome !== 'accepted') return now
+        if (!now.value.conflict) {
+          return refused(
+            { workspaceId, requestId },
+            'not_in_conflict',
+            `${path} is no longer in conflict. Nothing was resolved`,
+          )
+        }
+        if (!sameSides(shown, now.value)) {
+          return refused(
+            { workspaceId, requestId },
+            'conflict_changed',
+            `The sides of ${path} changed after they were shown. Nothing was resolved: open the conflict again`,
+          )
+        }
       }
       return ask(
         requestId,
@@ -806,4 +931,5 @@ export function createScm(env: Environment<ScmClient>): Scm {
       )
     },
   }
+  return owner
 }

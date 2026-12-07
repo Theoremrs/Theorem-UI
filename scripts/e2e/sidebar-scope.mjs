@@ -11,8 +11,9 @@
 // Needs the stack with the other account admitted (E2E_FOREIGN_TENANT=1) and a
 // server that serves the organization routes.
 import { randomUUID } from 'node:crypto'
+import { join } from 'node:path'
 import { OTHER_ACCOUNT, UI } from './config.mjs'
-import { READ, check, finish, log, open } from './lib.mjs'
+import { READ, SHOTS, check, finish, log, open } from './lib.mjs'
 import { turns } from './turns.mjs'
 
 const run = randomUUID().slice(0, 8)
@@ -148,7 +149,7 @@ check(
     (await row.locator('[data-unread-mark]').count()) > 0 ||
     (await page.locator(`:is(a[href="/c/${awayId}"],a[href="/c/${encodeURIComponent(awayId)}"])[data-unread]`).count()) > 0,
 )
-await page.screenshot({ path: '/Volumes/SSD Samsung/tmp/adaptive-sidebar-shots/states/unread-row.png' })
+await page.screenshot({ path: join(SHOTS, 'sidebar-scope-unread-row.png') })
 
 // Selected and unread at once: the IDE covers the open conversation.
 await page.goto(`${UI}/c/${awayId}`, { waitUntil: 'domcontentloaded' })
@@ -198,7 +199,7 @@ const ideState = {
 }
 log('IDE row while the conversation is covered', JSON.stringify(ideState))
 check('in the IDE the covered open session is selected and unread together', ideState.selected && ideState.unread, JSON.stringify(ideState))
-await page.screenshot({ path: '/Volumes/SSD Samsung/tmp/adaptive-sidebar-shots/states/selected-unread-ide.png' })
+await page.screenshot({ path: join(SHOTS, 'sidebar-scope-selected-unread-ide.png') })
 await mine.write('POST', `/threads/${awayId}/seen`)
 
 // ---- Provider removal while a run continues ---------------------------------
@@ -246,7 +247,7 @@ check(
   'the run carries on with the provider gone',
   Boolean(runAfterRemoval.thread?.activeRunId) || runAfterRemoval.thread?.lastRun?.runId === busy.thread?.activeRunId,
 )
-await page.screenshot({ path: '/Volumes/SSD Samsung/tmp/adaptive-sidebar-shots/states/provider-removed.png' })
+await page.screenshot({ path: join(SHOTS, 'sidebar-scope-provider-removed.png') })
 await page.evaluate(async () => {
   const { installActiveWork } = await import('/src/components/organize/active-work.tsx')
   installActiveWork()

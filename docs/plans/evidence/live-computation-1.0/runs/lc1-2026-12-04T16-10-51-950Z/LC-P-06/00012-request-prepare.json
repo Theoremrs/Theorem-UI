@@ -1,0 +1,7 @@
+{
+  "kind": "observer-build",
+  "slot": "measurement",
+  "expectedConstructionRevision": "1",
+  "expectedActiveBindingRevision": "binding-1",
+  "variant": "norm-v2"
+}

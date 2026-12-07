@@ -56,7 +56,60 @@ function withoutFaceOperations(operations: TurnPayload['clientOperations']) {
   return undefined
 }
 
-function legacyTurnBody(payload: TurnPayload, answer: Answer | undefined) {
+/** Explicit record when a legacy fallback drops advertised artifact capabilities (TR-09 / D-05). */
+export interface CapabilityDegradationRecord {
+  readonly threadId: string
+  readonly idempotencyKey: string
+  readonly reason: string
+  readonly droppedCapabilities: ReadonlyArray<string>
+  readonly droppedOperations: ReadonlyArray<string>
+  readonly at: string
+}
+
+const degradations: Array<CapabilityDegradationRecord> = []
+
+function recordCapabilityDegradation(entry: CapabilityDegradationRecord): void {
+  degradations.push(entry)
+  const g = globalThis as unknown as {
+    __theoremCapabilityDegradations?: Array<CapabilityDegradationRecord>
+  }
+  if (!Array.isArray(g.__theoremCapabilityDegradations)) {
+    g.__theoremCapabilityDegradations = []
+  }
+  g.__theoremCapabilityDegradations.push(entry)
+  if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+    console.warn(
+      `[theorem] Capability degradation recorded on thread ${entry.threadId}: ${entry.reason}`,
+      entry,
+    )
+  }
+}
+
+export function readCapabilityDegradations(): ReadonlyArray<CapabilityDegradationRecord> {
+  return [...degradations]
+}
+
+export function clearCapabilityDegradations(): void {
+  degradations.length = 0
+  const g = globalThis as unknown as {
+    __theoremCapabilityDegradations?: Array<CapabilityDegradationRecord>
+  }
+  if (Array.isArray(g.__theoremCapabilityDegradations)) {
+    g.__theoremCapabilityDegradations.length = 0
+  }
+}
+
+interface LegacyRetryPlan {
+  readonly body: string
+  readonly reason: string
+  readonly droppedCapabilities: ReadonlyArray<string>
+  readonly droppedOperations: ReadonlyArray<string>
+}
+
+function legacyTurnBody(
+  payload: TurnPayload,
+  answer: Answer | undefined,
+): LegacyRetryPlan | undefined {
   const surface = payload.clientSurface
   if (
     surface &&
@@ -66,13 +119,23 @@ function legacyTurnBody(payload: TurnPayload, answer: Answer | undefined) {
   ) {
     // Servers before the artifact capability registry accept only the surface
     // revision and cap operation declarations at sixteen.
-    const { capabilities: _capabilities, ...clientSurface } = surface
+    const { capabilities: dropped, ...clientSurface } = surface
     const clientOperations = withoutFaceOperations(payload.clientOperations)
-    return JSON.stringify({
-      ...payload,
-      clientSurface,
-      ...(clientOperations ? { clientOperations } : {}),
-    })
+    const droppedOps = clientOperations
+      ? (payload.clientOperations ?? [])
+          .filter((op) => !clientOperations.includes(op))
+          .map((op) => op.name)
+      : []
+    return {
+      body: JSON.stringify({
+        ...payload,
+        clientSurface,
+        ...(clientOperations ? { clientOperations } : {}),
+      }),
+      reason: answer.detail,
+      droppedCapabilities: dropped.filter((item): item is string => typeof item === 'string'),
+      droppedOperations: droppedOps,
+    }
   }
   if (
     answer?.code === 'client_operations_invalid' &&
@@ -80,8 +143,17 @@ function legacyTurnBody(payload: TurnPayload, answer: Answer | undefined) {
       `at most ${LEGACY_OPERATION_LIMIT} client operations may be declared`
   ) {
     const clientOperations = withoutFaceOperations(payload.clientOperations)
-    if (clientOperations)
-      return JSON.stringify({ ...payload, clientOperations })
+    if (clientOperations) {
+      const droppedOps = (payload.clientOperations ?? [])
+        .filter((op) => !clientOperations.includes(op))
+        .map((op) => op.name)
+      return {
+        body: JSON.stringify({ ...payload, clientOperations }),
+        reason: answer.detail,
+        droppedCapabilities: [],
+        droppedOperations: droppedOps,
+      }
+    }
   }
   return undefined
 }
@@ -98,6 +170,7 @@ export class RefusedSend extends TheoremError {
     readonly text: string,
     statusCode: number,
     body: unknown,
+    readonly agent?: string,
   ) {
     super({ statusCode, body })
   }
@@ -150,7 +223,9 @@ export function createSendRecovery(
   transport: typeof fetch,
 ) {
   const slot = (threadId: string) => `${PREFIX}${threadId}`
-  const refusedSlot = (threadId: string) => `${REFUSED_PREFIX}${threadId}`
+  const refusedSlot = (threadId: string, agent?: string) => agent
+    ? `${REFUSED_PREFIX}recipient:${JSON.stringify([threadId, agent])}`
+    : `${REFUSED_PREFIX}${threadId}`
   const read = (threadId: string): PendingSend | undefined => {
     const value = storage.getItem(slot(threadId))
     return value ? (JSON.parse(value) as PendingSend) : undefined
@@ -212,18 +287,33 @@ export function createSendRecovery(
       existing && existing.body !== body ? new Request(request, { body: existing.body }) : request,
     )
     let answer = await turnAnswer(response)
-    const retryBody =
+    const retryPlan =
       !existing && response.status === 422
         ? legacyTurnBody(payload, answer)
         : undefined
-    if (retryBody) {
+    if (retryPlan) {
+      // Explicit degradation record (D-05 / TR-09): a fallback that drops
+      // artifact capabilities must be observable and excluded from framework passes.
+      recordCapabilityDegradation({
+        threadId,
+        idempotencyKey: pending.key,
+        reason: retryPlan.reason,
+        droppedCapabilities: retryPlan.droppedCapabilities,
+        droppedOperations: retryPlan.droppedOperations,
+        at: new Date().toISOString(),
+      })
       // These old-contract refusals come from validation before the turn commits.
       // Persist the exact retry body before it can be accepted under this key.
       storage.setItem(
         slot(threadId),
-        JSON.stringify({ ...pending, body: retryBody, originalBody: body }),
+        JSON.stringify({
+          ...pending,
+          body: retryPlan.body,
+          originalBody: body,
+          degraded: true,
+        }),
       )
-      response = await transport(new Request(request, { body: retryBody }))
+      response = await transport(new Request(request, { body: retryPlan.body }))
       answer = await turnAnswer(response)
     }
     if (settles(response, answer, existing !== undefined))
@@ -267,8 +357,8 @@ export function createSendRecovery(
       const body = await response.json().catch(() => undefined)
       if (!response.ok) {
         if (!read(threadId) && body?.code !== 'chat_run_start_pending') {
-          const { text: refused } = JSON.parse(pending.body)
-          throw new RefusedSend(refused, response.status, body)
+          const { text: refused, agent } = JSON.parse(pending.body)
+          throw new RefusedSend(refused, response.status, body, agent)
         }
         throw new TheoremError({ statusCode: response.status, body })
       }
@@ -307,13 +397,13 @@ export function createSendRecovery(
       }
     },
     /** Keeps a refused send's text, which only this holds, for its chat's composer. */
-    holdRefused(threadId: string, text: string) {
-      const held = storage.getItem(refusedSlot(threadId))
-      storage.setItem(refusedSlot(threadId), held ? `${held}\n\n${text}` : text)
+    holdRefused(threadId: string, text: string, agent?: string) {
+      const held = storage.getItem(refusedSlot(threadId, agent))
+      storage.setItem(refusedSlot(threadId, agent), held ? `${held}\n\n${text}` : text)
     },
-    takeRefused(threadId: string) {
-      const text = storage.getItem(refusedSlot(threadId))
-      if (text !== null) storage.removeItem(refusedSlot(threadId))
+    takeRefused(threadId: string, agent?: string) {
+      const text = storage.getItem(refusedSlot(threadId, agent))
+      if (text !== null) storage.removeItem(refusedSlot(threadId, agent))
       return text ?? undefined
     },
   }

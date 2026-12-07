@@ -12,10 +12,12 @@ use terminput::{MouseButton, MouseEvent, MouseEventKind, ScrollDirection};
 use theorem_workbench_core::completion::{Completion, CompletionPayload, Outcome};
 use theorem_workbench_core::effect::{
     ClipboardWrite, Effect, EffectBody, InputKind, TerminalAbandonOpen, TerminalBackend,
-    TerminalClaim, TerminalOpen,
+    TerminalClaim, TerminalControlAction, TerminalOpen,
 };
 use theorem_workbench_core::host::{ConnectionState, HostMessage};
-use theorem_workbench_core::ids::{ActionId, EffectId, Generation, ResourceRef, WorkspaceIdentity};
+use theorem_workbench_core::ids::{
+    ActionId, Actor, EffectId, Generation, ResourceRef, WorkspaceIdentity,
+};
 use theorem_workbench_core::semantics::Node;
 use theorem_workbench_core::stale::Binding;
 use theorem_workbench_core::{Button, Ctx, Panel, PanelMsg, PanelPointer, PointerKind, ViewCtx};
@@ -172,11 +174,33 @@ impl ProcessPanel {
     // ---- identity -------------------------------------------------------
 
     fn adopt(&mut self, now: &WorkspaceIdentity) {
-        if now.workspace == self.identity.workspace && now.environment == self.identity.environment
-        {
+        let same_workspace =
+            now.workspace == self.identity.workspace && now.account == self.identity.account;
+        if same_workspace && now.environment == self.identity.environment {
             self.identity.generation = now.generation;
             return;
         }
+        // The environment epoch changes on a host restart. The owning host
+        // can still attach the exact Herdr session, but the old attachment
+        // and input authorization belong to the previous epoch.
+        let reconnect = match &self.stage {
+            Stage::Bound(b)
+                if same_workspace
+                    && now.environment.is_some()
+                    && self.identity.environment.is_some()
+                    && b.backend == TerminalBackend::Herdr
+                    && b.epoch != 0
+                    && !b.gone
+                    && !b.status.program_ended() =>
+            {
+                Some(Saved {
+                    workspace: b.workspace.clone(),
+                    session: b.session.clone(),
+                    backend: b.backend,
+                })
+            }
+            _ => None,
+        };
         let was_set = self.identity.is_set();
         let previous = std::mem::replace(&mut self.identity, now.clone());
         if !was_set {
@@ -184,7 +208,14 @@ impl ProcessPanel {
             // on its first call that may start work.
             return;
         }
-        self.leave_for_workspace(&previous);
+        if let Some(saved) = reconnect {
+            // A detach for the retired host must not run against the
+            // replacement attachment. Restore through the new host directly.
+            self.stage = Stage::Restoring(saved);
+            self.note = None;
+        } else {
+            self.leave_for_workspace(&previous);
+        }
     }
 
     /// The host named another workspace: detach from what this pane was
@@ -236,7 +267,15 @@ impl ProcessPanel {
         )
     }
 
-    fn open(&mut self, cx: &mut Ctx, choice: Choice, follows: Option<String>) {
+    /// Opens a terminal from a choice. `grant` names the agent run the open is
+    /// for, issued an input claim once bound; a person's open grants no one.
+    fn open(
+        &mut self,
+        cx: &mut Ctx,
+        choice: Choice,
+        follows: Option<String>,
+        grant: Option<String>,
+    ) {
         let (cols, rows) = self.size();
         // Open and attach are one effect: the pane names its attachment now
         // and the answer carries it back.
@@ -279,6 +318,7 @@ impl ProcessPanel {
                     prefix,
                     attachment,
                     operation,
+                    grant,
                 });
             }
             Err(error) => {
@@ -357,6 +397,7 @@ impl ProcessPanel {
                         backend: p.backend,
                         argv: p.argv.clone(),
                     },
+                    None,
                     None,
                 );
             }
@@ -445,7 +486,7 @@ impl ProcessPanel {
             return;
         };
         match failure.intent {
-            Intent::Open(choice) => self.open(cx, choice, None),
+            Intent::Open(choice) => self.open(cx, choice, None, None),
             Intent::Attach { session, backend } => self.attach_to(cx, session, backend),
         }
     }
@@ -511,8 +552,9 @@ impl ProcessPanel {
         let Some(bytes) = encode_key(&event, &modes) else {
             return;
         };
-        if let Err(block) = b.send(cx, &bytes, InputKind::Human) {
-            b.notice = Some(block_note(&block));
+        match b.send(cx, &bytes, InputKind::Human) {
+            Ok(()) => b.intervene(),
+            Err(block) => b.notice = Some(block_note(&block)),
         }
     }
 
@@ -558,7 +600,7 @@ impl ProcessPanel {
         };
         self.back_to_chooser(cx, None);
         match choice {
-            Some(choice) => self.open(cx, choice, Some(old)),
+            Some(choice) => self.open(cx, choice, Some(old), None),
             None => {
                 self.note = Some(format!(
                     "{old} is not running. Choose a profile to start a new shell; it is a different process."
@@ -577,8 +619,9 @@ impl ProcessPanel {
         if b.gate().is_err() {
             return;
         }
-        if let Err(block) = b.send(cx, text.as_bytes(), InputKind::Human) {
-            b.notice = Some(block_note(&block));
+        match b.send(cx, text.as_bytes(), InputKind::Human) {
+            Ok(()) => b.intervene(),
+            Err(block) => b.notice = Some(block_note(&block)),
         }
     }
 
@@ -591,8 +634,9 @@ impl ProcessPanel {
             return;
         }
         let bytes = encode_paste(&text, &b.screen.input_modes());
-        if let Err(block) = b.send(cx, &bytes, InputKind::Human) {
-            b.notice = Some(block_note(&block));
+        match b.send(cx, &bytes, InputKind::Human) {
+            Ok(()) => b.intervene(),
+            Err(block) => b.notice = Some(block_note(&block)),
         }
     }
 
@@ -787,6 +831,9 @@ impl ProcessPanel {
             Some(CompletionPayload::Terminal(t)) => Some(t),
             _ => None,
         };
+        if b.control_complete(c.effect, &c.outcome, c.payload.as_ref()) {
+            return;
+        }
         if let Some(failure) = b.complete(cx, c.effect, c.outcome, opened) {
             let (session, backend) = (b.session.clone(), b.backend);
             self.stage = Stage::Failed(failure_of(failure, session, backend));
@@ -823,15 +870,28 @@ impl ProcessPanel {
                 b.profile = Some(op.choice);
                 b.follows = op.follows;
                 b.opened(cx, &t);
+                if let Some(run) = &op.grant {
+                    let _ = b.request_control(
+                        cx,
+                        Actor::Agent {
+                            run_id: run.clone(),
+                        },
+                        TerminalControlAction::Claim,
+                    );
+                }
                 self.stage = Stage::Bound(Box::new(b));
             }
             Outcome::Uncertain { reason } => {
+                // Whether the open happened is unknown, so it grants no one:
+                // the run claims again once the terminal shows as open.
                 self.stage = Stage::Opening(Opening {
                     uncertain: Some(reason),
+                    grant: None,
                     ..op
                 });
             }
             Outcome::Refused { code, reason } => {
+                // An open that did not happen grants no one: a retry is the person's.
                 let kind = if code == "terminal_backend_unavailable" {
                     FailureKind::Unavailable
                 } else {
@@ -858,6 +918,17 @@ impl ProcessPanel {
     // ---- host -----------------------------------------------------------
 
     fn on_host(&mut self, message: HostMessage, cx: &mut Ctx) {
+        if let HostMessage::RunsEnded { runs } = &message {
+            if let Some(b) = self.bound_mut()
+                && b.agent_grant
+                    .as_ref()
+                    .is_some_and(|(run, _, _)| runs.contains(run))
+            {
+                b.agent_grant = None;
+            }
+            cx.invalidate();
+            return;
+        }
         if let HostMessage::ConnectionChanged { workspace, state } = &message
             && *workspace == self.identity.workspace
         {
@@ -930,6 +1001,9 @@ impl ProcessPanel {
             ACTION_CODE_START => self.start_coding(cx),
             ACTION_CODE_SEND => self.type_coding(cx, true),
             ACTION_CODE_STOP => self.type_coding(cx, false),
+            crate::ACTION_CODE_CLAIM => self.claim_input(cx),
+            crate::ACTION_CODE_RELEASE => self.release_input(cx),
+            crate::ACTION_SHELL_HAND_BACK => self.hand_back(cx),
             _ => {}
         }
     }
@@ -977,13 +1051,17 @@ impl ProcessPanel {
             return;
         };
         argv.push(task);
+        let grant = match cx.actor() {
+            Actor::Agent { run_id } => Some(run_id.clone()),
+            Actor::Human => None,
+        };
         let choice = Choice {
             id: p.id.clone(),
             label: p.label.clone(),
             backend: p.backend,
             argv: Some(argv),
         };
-        self.open(cx, choice, None);
+        self.open(cx, choice, None, grant);
         if !matches!(self.stage, Stage::Opening(_)) {
             let why = self.note.clone().unwrap_or_else(|| "Not started.".into());
             cx.refuse(why);
@@ -1019,6 +1097,58 @@ impl ProcessPanel {
         named.filter(|id| CODING_PROFILES.iter().any(|(_, label)| id == label))
     }
 
+    fn claim_input(&mut self, cx: &mut Ctx) {
+        let actor = cx.actor().clone();
+        if actor == Actor::Human {
+            cx.refuse("code.claim is an agent's request; the person types without one.");
+            return;
+        }
+        if let Some(b) = self.bound()
+            && b.control.fenced
+        {
+            cx.refuse(b.agent_refusal(None).unwrap_or_default());
+            return;
+        }
+        self.request_terminal_control(cx, actor, TerminalControlAction::Claim);
+    }
+
+    fn release_input(&mut self, cx: &mut Ctx) {
+        let actor = cx.actor().clone();
+        let Actor::Agent { run_id } = &actor else {
+            cx.refuse("code.release gives up an agent's claim; the person holds none.");
+            return;
+        };
+        let Some(control_id) = self.bound().and_then(|b| current_claim(b, run_id)) else {
+            cx.refuse("This run holds no input claim on this terminal.");
+            return;
+        };
+        self.request_terminal_control(cx, actor, TerminalControlAction::Release { control_id });
+    }
+
+    fn hand_back(&mut self, cx: &mut Ctx) {
+        if cx.actor() != &Actor::Human {
+            cx.refuse("Only the person can hand back terminal input.");
+            return;
+        }
+        self.request_terminal_control(cx, Actor::Human, TerminalControlAction::HandBack);
+    }
+
+    fn request_terminal_control(
+        &mut self,
+        cx: &mut Ctx,
+        actor: Actor,
+        action: TerminalControlAction,
+    ) {
+        let Some(b) = self.bound_mut() else {
+            cx.refuse("This shell is not attached to a terminal.");
+            return;
+        };
+        if let Err(block) = b.request_control(cx, actor, action) {
+            cx.refuse(block_note(&block).text);
+        }
+        cx.invalidate();
+    }
+
     /// `code.send` pastes the words and presses Enter; `code.stop` sends
     /// Ctrl-C, which asks the program to stop and never ends the process.
     fn type_coding(&mut self, cx: &mut Ctx, send: bool) {
@@ -1039,6 +1169,22 @@ impl ProcessPanel {
             cx.refuse("The person is being asked whether to end this process.");
             return;
         }
+        if let Actor::Agent { .. } = cx.actor()
+            && let Some(why) = b.agent_refusal(cx.args().option())
+        {
+            cx.refuse(why);
+            return;
+        }
+        let claim = match cx.actor() {
+            Actor::Agent { run_id } => match current_claim(b, run_id) {
+                Some(claim) => Some(claim),
+                None => {
+                    cx.refuse("This run holds no input claim. Ask the host with code.claim.");
+                    return;
+                }
+            },
+            Actor::Human => None,
+        };
         let bytes: Vec<Vec<u8>> = if send {
             let Some(text) = text else {
                 cx.refuse("code.send needs the words to send as input.");
@@ -1048,6 +1194,14 @@ impl ProcessPanel {
         } else {
             vec![b"\x03".to_vec()]
         };
+        if let Some(claim) = claim {
+            // Paste and Enter are one host write under one claim.
+            let command = String::from_utf8(bytes.concat()).expect("coding input is UTF-8");
+            if let Err(block) = b.agent_input(cx, command, claim) {
+                cx.refuse(block_note(&block).text);
+            }
+            return;
+        }
         for chunk in bytes {
             if let Err(block) = b.send(cx, &chunk, InputKind::Human) {
                 let note = block_note(&block);
@@ -1140,6 +1294,10 @@ fn block_note(block: &Block) -> Note {
         ),
         Block::Attaching => Note::new(Tone::Muted, "Still attaching; nothing was sent."),
         Block::Ending => Note::new(Tone::Muted, "Ending the process; nothing was sent."),
+        Block::Fenced => Note::new(
+            Tone::Warning,
+            "A person typed here and has not handed the terminal back; agent input was held out.",
+        ),
         Block::Full => Note::new(
             Tone::Error,
             "Too many unanswered inputs; this one was not sent.",
@@ -1147,11 +1305,7 @@ fn block_note(block: &Block) -> Note {
     }
 }
 
-fn failure_of(
-    failure: AttachFailure,
-    session: String,
-    backend: TerminalBackend,
-) -> Failure {
+fn failure_of(failure: AttachFailure, session: String, backend: TerminalBackend) -> Failure {
     let kind = match failure.code.as_deref() {
         Some("terminal_session_not_found") => FailureKind::NotFound,
         Some("terminal_backend_unavailable") => FailureKind::Unavailable,
@@ -1291,8 +1445,7 @@ impl Panel for ProcessPanel {
     }
 
     fn text_entry(&self) -> bool {
-        self.bound()
-            .is_some_and(|b| b.running() && !b.attaching())
+        self.bound().is_some_and(|b| b.running() && !b.attaching())
     }
 
     /// Escape belongs to the pane wherever it means something here: out of a
@@ -1303,12 +1456,7 @@ impl Panel for ProcessPanel {
         match &self.stage {
             Stage::Choosing => false,
             Stage::Restoring(_) | Stage::Opening(_) | Stage::Failed(_) => true,
-            Stage::Bound(b) => {
-                self.text_entry()
-                    || b.end != EndAsk::No
-                    || !b.running()
-                    || b.gone
-            }
+            Stage::Bound(b) => self.text_entry() || b.end != EndAsk::No || !b.running() || b.gone,
         }
     }
 
@@ -1372,6 +1520,15 @@ pub(crate) fn terminal_name(profile_id: &str, unique: &str) -> Option<String> {
     let mut hasher = DefaultHasher::new();
     unique.hash(&mut hasher);
     Some(format!("{slug}-{:08x}", hasher.finish() as u32))
+}
+
+/// A cached receipt only permits a request with the original fence. The
+/// owner still decides whether the claim is current when the bytes arrive.
+fn current_claim(b: &Bound, run_id: &str) -> Option<String> {
+    b.agent_grant
+        .as_ref()
+        .filter(|(run, epoch, _)| run == run_id && *epoch == b.epoch)
+        .map(|(_, _, claim)| claim.clone())
 }
 
 #[cfg(test)]

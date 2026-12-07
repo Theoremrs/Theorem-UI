@@ -2,7 +2,10 @@
 import {
   Children,
   Component,
+  createContext,
+  useCallback,
   useContext,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -115,11 +118,23 @@ function ModuleFrame({
   )
 }
 
+/**
+ * Lets an `ownHeader` composition detect when its view module stops rendering
+ * `NavHeaderControls` (hidden, unavailable, or failed) and mount a fallback
+ * header so Customize and Restore defaults stay reachable.
+ */
+const OwnHeaderContext = createContext<(() => () => void) | null>(null)
+
 /** The header's own controls: customize the panel, and hide it. A view that draws its own header places these in it. */
 export function NavHeaderControls() {
   const host = useContext(NavHostContext)
   // A view drawn outside a navigation panel (a story) has nothing to customize.
   const placed = useContext(PlacedContext)
+  const registerOwnHeader = useContext(OwnHeaderContext)
+  useLayoutEffect(() => {
+    if (!placed || !registerOwnHeader) return
+    return registerOwnHeader()
+  }, [placed, registerOwnHeader])
   if (!placed) return null
   return (
     <div className="flex shrink-0 items-center gap-0.5">
@@ -350,6 +365,11 @@ export function NavigationPanel({
 
   const [query, setQuery] = useState('')
   const searching = query.trim() !== ''
+  const [ownHeaderCount, setOwnHeaderCount] = useState(0)
+  const registerOwnHeader = useCallback(() => {
+    setOwnHeaderCount((count) => count + 1)
+    return () => setOwnHeaderCount((count) => Math.max(0, count - 1))
+  }, [])
   const listRef = useRef<HTMLDivElement>(null)
   const pillRef = useRef<HTMLDivElement>(null)
   useGlideHighlight(listRef, pillRef, '[data-nav-row="primary"]', 'data-nav-row')
@@ -378,7 +398,18 @@ export function NavigationPanel({
         <Scopes providers={scopes} composition={id}>
           {composition?.ownHeader ? (
             <div className="flex min-h-0 flex-1 flex-col">
-              {frames([...header, ...body], 'body')}
+              {ownHeaderCount === 0 && (
+                <NavHeader
+                  composition={composition}
+                  label={label}
+                  query={query}
+                  onQueryChange={setQuery}
+                  modules={null}
+                />
+              )}
+              <OwnHeaderContext.Provider value={registerOwnHeader}>
+                {frames([...header, ...body], 'body')}
+              </OwnHeaderContext.Provider>
             </div>
           ) : (
             <>

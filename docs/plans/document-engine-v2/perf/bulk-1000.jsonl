@@ -1,0 +1,14 @@
+{"kind":"runtime","loro":"1.19.1","profile":"release","reps":5,"blocks":1000,"stride":10,"family":"all"}
+{"metric":"edit_only","blocks":1000,"edits":79,"bytes":0,"median_ms":3.326,"min_ms":3.219,"max_ms":3.750,"runs_ms":[3.750,3.326,3.222,3.447,3.219]}
+{"metric":"update_encode","blocks":1000,"edits":79,"bytes":6836,"median_ms":0.128,"min_ms":0.107,"max_ms":0.165,"runs_ms":[0.143,0.128,0.107,0.165,0.118]}
+{"metric":"edit_and_encode","blocks":1000,"edits":79,"bytes":6836,"median_ms":3.219,"min_ms":3.090,"max_ms":3.818,"runs_ms":[3.204,3.818,3.090,3.219,3.585]}
+{"metric":"merge","blocks":1000,"edits":79,"bytes":6836,"median_ms":2.472,"min_ms":2.260,"max_ms":2.794,"runs_ms":[2.531,2.472,2.366,2.260,2.794]}
+{"kind":"runtime","loro":"1.19.1","profile":"release","reps":5,"blocks":1000,"stride":10,"family":"parks"}
+{"metric":"edit_only","blocks":1000,"edits":79,"bytes":0,"median_ms":2.066,"min_ms":2.014,"max_ms":2.304,"runs_ms":[2.304,2.014,2.276,2.066,2.049]}
+{"kind":"runtime","loro":"1.13.9","profile":"release","reps":5,"blocks":1000,"stride":10,"family":"all"}
+{"metric":"edit_only","blocks":1000,"edits":79,"bytes":0,"median_ms":3.156,"min_ms":2.970,"max_ms":3.596,"runs_ms":[3.596,3.091,3.156,3.293,2.970]}
+{"metric":"update_encode","blocks":1000,"edits":79,"bytes":6836,"median_ms":0.110,"min_ms":0.104,"max_ms":0.133,"runs_ms":[0.133,0.110,0.129,0.108,0.104]}
+{"metric":"edit_and_encode","blocks":1000,"edits":79,"bytes":6836,"median_ms":3.079,"min_ms":2.963,"max_ms":3.530,"runs_ms":[3.530,3.025,3.079,3.375,2.963]}
+{"metric":"merge","blocks":1000,"edits":79,"bytes":6836,"median_ms":2.587,"min_ms":2.479,"max_ms":2.798,"runs_ms":[2.798,2.690,2.479,2.587,2.484]}
+{"kind":"runtime","loro":"1.13.9","profile":"release","reps":5,"blocks":1000,"stride":10,"family":"parks"}
+{"metric":"edit_only","blocks":1000,"edits":79,"bytes":0,"median_ms":1.981,"min_ms":1.909,"max_ms":2.183,"runs_ms":[2.183,1.981,1.931,1.909,1.982]}

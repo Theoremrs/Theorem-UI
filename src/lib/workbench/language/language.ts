@@ -12,7 +12,10 @@ export type LanguageClient = HostClient & {
     language: Pick<
       TheoremClient['ide']['language'],
       'hover' | 'complete' | 'format'
-    >
+    > & {
+      /** The host's document-symbols operation; the SDK client does not yet carry it, so it is read when the host has it. */
+      documentSymbols?: (request: never) => PromiseLike<unknown>
+    }
     navigation: Pick<
       TheoremClient['ide']['navigation'],
       | 'definition'
@@ -102,6 +105,34 @@ export interface DiagnosticsResult {
   findings: Finding[]
 }
 
+/** One entry of a document's outline, normalized from the provider's symbols (LSP DocumentSymbol numbering for `kind`). */
+export interface StructureItem {
+  /** Stable identity where the provider gave one; otherwise the path of names from the root. */
+  id: string
+  name: string
+  /** LSP SymbolKind number, or undefined when the provider sent none. */
+  kind?: number
+  detail?: string
+  /** Where the symbol is; absent when the provider sent no usable range. */
+  range?: Range
+  /** What to select when the item is chosen. */
+  selectionRange?: Range
+  children: StructureItem[]
+}
+
+/** A document's outline and where it came from: `semantic` is a language provider's own answer; `syntactic` is parser inference, which is not compiler truth. */
+export interface StructureResult {
+  items: StructureItem[]
+  provider?: string
+  source: 'semantic' | 'syntactic'
+  /** What a language-specific provider covers (`rust`); absent for a general provider. */
+  scope?: string
+  /** The document revision the host computed it against. */
+  revision?: number
+  /** True while the provider is still indexing; the items are usable but incomplete. */
+  partial: boolean
+}
+
 export interface PlanResult {
   planId?: string
 }
@@ -133,6 +164,8 @@ export interface Language {
     request: DocumentRequest,
   ) => Promise<Completion<DiagnosticsResult>>
   format: (request: DocumentRequest) => Promise<Completion<PlanResult>>
+  /** The outline of the document at `revision`; refused `missing_capability` when the host lists no `language.symbols`. */
+  symbols: (request: DocumentRequest) => Promise<Completion<StructureResult>>
   rename: (
     request: PositionRequest & { newName: string },
   ) => Promise<Completion<PlanResult>>
@@ -243,6 +276,27 @@ function itemOf(value: unknown): CompletionItem[] {
   ]
 }
 
+function symbolOf(value: unknown, parent: string): StructureItem[] {
+  const body = raw(value)
+  const name = str(body.name)
+  if (name === undefined || name === '') return []
+  const range = rangeOf(body.range)
+  const selectionRange = rangeOf(body.selection_range ?? body.selectionRange)
+  const id = str(body.id) ?? `${parent}/${name}`
+  const children = Array.isArray(body.children) ? body.children : []
+  return [
+    {
+      id,
+      name,
+      ...(num(body.kind) !== undefined ? { kind: num(body.kind) } : {}),
+      ...(str(body.detail) ? { detail: str(body.detail) } : {}),
+      ...(range ? { range } : {}),
+      ...(selectionRange ? { selectionRange } : {}),
+      children: children.flatMap((child) => symbolOf(child, id)),
+    },
+  ]
+}
+
 const SEVERITIES = new Set(['error', 'warning', 'info', 'hint'])
 
 export function createLanguage(env: Environment<LanguageClient>): Language {
@@ -302,6 +356,37 @@ export function createLanguage(env: Environment<LanguageClient>): Language {
         (answer) => {
           const body = raw(answer)
           return { contents: str(body.contents) ?? '', ...placeOf(body) }
+        },
+      )
+    },
+
+    async symbols(request) {
+      const bad = invalid(request)
+      if (bad) return bad
+      return ask(
+        request.requestId,
+        'language.symbols',
+        false,
+        (headers) => {
+          const call = api().language.documentSymbols
+          if (!call) throw new Error('The client has no documentSymbols')
+          return call({ ...headers, body: doc(request) } as never)
+        },
+        (answer) => {
+          const body = raw(answer)
+          const symbols = Array.isArray(body.symbols) ? body.symbols : []
+          const provider = str(body.provider)
+          const scope = str(body.scope)
+          return {
+            items: symbols.flatMap((symbol) => symbolOf(symbol, '')),
+            ...(provider ? { provider } : {}),
+            source: body.source === 'syntactic' ? 'syntactic' : 'semantic',
+            ...(scope ? { scope } : {}),
+            ...(num(body.revision) !== undefined
+              ? { revision: num(body.revision) }
+              : {}),
+            partial: body.partial === true,
+          } satisfies StructureResult
         },
       )
     },

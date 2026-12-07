@@ -55,7 +55,7 @@ test('completion and limits arrive as data parts the renderers can pick up', () 
     { partId: 'run:completion', type: 'completion', payload: { stopReason: 'max_output_tokens', limits } },
   ])
   expect(parts).toEqual([
-    { type: 'data', name: 'theorem-limits', data: { limits } },
-    { type: 'data', name: 'theorem-completion', data: { stopReason: 'max_output_tokens', limits } },
+    { type: 'data', id: 'run:limits', name: 'theorem-limits', data: { limits } },
+    { type: 'data', id: 'run:completion', name: 'theorem-completion', data: { stopReason: 'max_output_tokens', limits } },
   ])
 })

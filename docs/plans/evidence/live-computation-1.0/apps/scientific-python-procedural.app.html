@@ -1,0 +1,717 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Anisotropic Helmholtz &amp; BFGS Spectral Observatory (Scientific Python)</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0c0e13;
+      color: #eef1f6;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+    }
+    #root {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      display: grid;
+      grid-template-columns: 1fr 310px;
+      background: radial-gradient(circle at 30% 20%, #171d29 0%, #0b0d12 72%);
+    }
+    .stage {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      padding: 20px;
+    }
+    .figure-frame {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 14px;
+      background: rgba(10, 12, 18, 0.85);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      overflow: hidden;
+    }
+    #preview-canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    #figure-img {
+      position: relative;
+      z-index: 2;
+      max-width: 100%;
+      max-height: 100%;
+      object-fit: contain;
+      display: none;
+    }
+    .stage-overlay {
+      position: absolute;
+      left: 16px;
+      top: 14px;
+      z-index: 3;
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      pointer-events: none;
+    }
+    .pill {
+      padding: 5px 10px;
+      border-radius: 999px;
+      font-size: 11px;
+      letter-spacing: 0.02em;
+      background: rgba(14, 17, 24, 0.82);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      color: #d7deeb;
+      backdrop-filter: blur(10px);
+    }
+    .pill.ok {
+      border-color: rgba(102, 224, 168, 0.45);
+      color: #9bf2c7;
+    }
+    .sidebar {
+      border-left: 1px solid rgba(255, 255, 255, 0.09);
+      background: rgba(13, 16, 23, 0.92);
+      padding: 18px 16px 88px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      overflow-y: auto;
+    }
+    h1 {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+    .sub {
+      margin: 4px 0 0;
+      font-size: 12px;
+      color: #94a0b8;
+      line-height: 1.4;
+    }
+    .group {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding: 10px 11px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid rgba(255, 255, 255, 0.07);
+    }
+    .group-title {
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: #8b96ad;
+      font-weight: 600;
+    }
+    label.param {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 4px 8px;
+      font-size: 12px;
+      color: #cfd7e6;
+    }
+    label.param input[type="range"] {
+      grid-column: 1 / -1;
+      width: 100%;
+      accent-color: #f09a56;
+    }
+    .val {
+      font-variant-numeric: tabular-nums;
+      color: #f4b17b;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+    }
+    button.run-btn {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid rgba(240, 154, 86, 0.55);
+      background: linear-gradient(135deg, rgba(240, 154, 86, 0.28), rgba(224, 114, 62, 0.22));
+      color: #fff3e8;
+      font-weight: 600;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    button.run-btn:disabled {
+      opacity: 0.5;
+      cursor: wait;
+    }
+    .metric-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 11px;
+      line-height: 1.35;
+    }
+    .metric-row .k { color: #8c98b0; }
+    .metric-row .v {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: #e9eef8;
+      text-align: right;
+      word-break: break-all;
+    }
+    .status-line {
+      font-size: 11px;
+      color: #a9b4c9;
+      line-height: 1.4;
+    }
+    .error-line {
+      font-size: 11px;
+      color: #ff9c9c;
+      line-height: 1.4;
+    }
+  </style>
+</head>
+<body>
+  <div id="root">
+    <div class="stage">
+      <div class="figure-frame" data-scientific-stage data-settled="false">
+        <canvas id="preview-canvas"></canvas>
+        <img id="figure-img" data-scientific-figure alt="Matplotlib Helmholtz eigenmode and BFGS contour figure" />
+        <div class="stage-overlay">
+          <span id="env-pill" class="pill">scientific python · ready</span>
+          <span id="job-pill" class="pill">awaiting explicit compute</span>
+        </div>
+      </div>
+    </div>
+    <aside class="sidebar">
+      <div>
+        <h1>Spectral Helmholtz &amp; BFGS Lab</h1>
+        <p class="sub">Explicit boundary compute over Theorem&rsquo;s pinned NumPy, SciPy &amp; Matplotlib environment. Dragging parameters previews the analytic lattice without submitting jobs.</p>
+      </div>
+      <div class="group">
+        <div class="group-title">Operator Parameters</div>
+        <label class="param">
+          <span>Anisotropy &alpha;</span><span class="val" id="val-alpha">1.50</span>
+          <input id="ctrl-alpha" type="range" min="0.5" max="3.0" step="0.25" value="1.5" />
+        </label>
+        <label class="param">
+          <span>Anisotropy &beta;</span><span class="val" id="val-beta">0.75</span>
+          <input id="ctrl-beta" type="range" min="0.5" max="3.0" step="0.25" value="0.75" />
+        </label>
+        <label class="param">
+          <span>Valley Curvature &gamma;</span><span class="val" id="val-gamma">0.60</span>
+          <input id="ctrl-gamma" type="range" min="0.2" max="1.6" step="0.1" value="0.6" />
+        </label>
+      </div>
+      <button id="btn-run" class="run-btn" type="button">Compute in Scientific Python</button>
+      <div id="status" class="status-line">Ready. Click to execute real NumPy/SciPy/Matplotlib through /api/compute/v1/calls.</div>
+      <div id="error" class="error-line" hidden></div>
+      <div class="group" id="metrics-box">
+        <div class="group-title">Verified Numerical Oracle</div>
+        <div class="metric-row"><span class="k">&lambda;<sub>1,1</sub> NumPy</span><span class="v" id="m-lam1">—</span></div>
+        <div class="metric-row"><span class="k">&lambda;<sub>1,1</sub> Analytic</span><span class="v" id="m-lam1-exact">—</span></div>
+        <div class="metric-row"><span class="k">Max |&Delta;&lambda;| (6 modes)</span><span class="v" id="m-eig-err">—</span></div>
+        <div class="metric-row"><span class="k">SciPy BFGS min</span><span class="v" id="m-min">—</span></div>
+        <div class="metric-row"><span class="k">Analytic min</span><span class="v" id="m-min-exact">—</span></div>
+      </div>
+      <div class="group" id="receipt-box">
+        <div class="group-title">Pinned Compute Receipt</div>
+        <div class="metric-row"><span class="k">Job ID</span><span class="v" id="r-job">—</span></div>
+        <div class="metric-row"><span class="k">Environment</span><span class="v" id="r-env">—</span></div>
+        <div class="metric-row"><span class="k">Lock Digest</span><span class="v" id="r-lock">—</span></div>
+        <div class="metric-row"><span class="k">Figure Bytes</span><span class="v" id="r-bytes">—</span></div>
+        <div class="metric-row"><span class="k">Targets</span><span class="v" id="r-targets">—</span></div>
+      </div>
+    </aside>
+  </div>
+
+  <script type="text/theorem-source" data-path="main.js">
+    const PYTHON_SOURCE = `
+import math
+import theorem
+import numpy as np
+import scipy.linalg as la
+import scipy.optimize as opt
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+
+p = theorem.params
+alpha = float(p['alpha'])
+beta = float(p['beta'])
+gamma = float(p['gamma'])
+n = int(p['grid_n'])
+
+# 1. Build 2D anisotropic Dirichlet Laplacian on n x n interior lattice
+d1 = np.zeros((n, n), dtype=float)
+for i in range(n):
+    d1[i, i] = 2.0
+    if i > 0:
+        d1[i, i - 1] = -1.0
+    if i + 1 < n:
+        d1[i, i + 1] = -1.0
+eye = np.eye(n, dtype=float)
+L = alpha * np.kron(eye, d1) + beta * np.kron(d1, eye)
+
+# NumPy and SciPy symmetric eigensolvers
+np_vals, np_vecs = np.linalg.eigh(L)
+sp_vals = la.eigvalsh(L)
+
+# Exact analytical eigenvalues of 2D Dirichlet Laplacian
+exact_all = []
+for pi in range(1, n + 1):
+    for qi in range(1, n + 1):
+        lam = 4.0 * alpha * (math.sin(pi * math.pi / (2.0 * (n + 1))) ** 2) + \\
+              4.0 * beta * (math.sin(qi * math.pi / (2.0 * (n + 1))) ** 2)
+        exact_all.append(lam)
+exact_all.sort()
+
+np_top6 = [float(v) for v in np_vals[:6]]
+sp_top6 = [float(v) for v in sp_vals[:6]]
+exact_top6 = [float(v) for v in exact_all[:6]]
+max_eig_err = float(max(abs(a - b) for a, b in zip(np_top6, exact_top6)))
+numpy_scipy_diff = float(max(abs(a - b) for a, b in zip(np_top6, sp_top6)))
+
+# 2. SciPy BFGS optimization on curved anisotropic valley with exact global minimum
+x0_star = 0.75
+y0_base = -0.40
+y0_star = y0_base + gamma * (x0_star ** 2)
+
+traj = []
+def potential(xy):
+    x, y = float(xy[0]), float(xy[1])
+    return (x - x0_star) ** 2 + 12.0 * ((y - y0_base - gamma * (x ** 2)) ** 2)
+
+def potential_grad(xy):
+    x, y = float(xy[0]), float(xy[1])
+    r = y - y0_base - gamma * (x ** 2)
+    gx = 2.0 * (x - x0_star) - 48.0 * gamma * x * r
+    gy = 24.0 * r
+    return np.array([gx, gy], dtype=float)
+
+start_xy = np.array([-0.85, 0.75], dtype=float)
+traj.append(start_xy.copy())
+res = opt.minimize(
+    potential,
+    start_xy,
+    jac=potential_grad,
+    method='BFGS',
+    callback=lambda xk: traj.append(xk.copy()),
+    options={'gtol': 1e-12, 'maxiter': 200},
+)
+traj_arr = np.array(traj, dtype=float)
+min_xy = [float(res.x[0]), float(res.x[1])]
+min_err = float(math.hypot(min_xy[0] - x0_star, min_xy[1] - y0_star))
+
+# 3. Render dark-studio Matplotlib figure
+fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.2, 5.8), dpi=140)
+fig.patch.set_facecolor('#0d1017')
+for ax in (ax1, ax2):
+    ax.set_facecolor('#111622')
+    for spine in ax.spines.values():
+        spine.set_color('#2f394d')
+    ax.tick_params(colors='#9aa6be', labelsize=8.5)
+
+mode_grid = np_vecs[:, 0].reshape((n, n))
+if mode_grid.mean() < 0:
+    mode_grid = -mode_grid
+im = ax1.imshow(mode_grid, origin='lower', cmap='magma', interpolation='bicubic')
+ax1.contour(mode_grid, levels=10, colors='#ffd8b0', linewidths=0.7, alpha=0.65)
+ax1.set_title(
+    f'Principal Eigenmode ψ₁,₁  (λ₁,₁ = {np_top6[0]:.6f})',
+    color='#eef2fa',
+    fontsize=10.5,
+    pad=10,
+)
+ax1.set_xlabel('Lattice x', color='#9aa6be', fontsize=9)
+ax1.set_ylabel('Lattice y', color='#9aa6be', fontsize=9)
+cbar = fig.colorbar(im, ax=ax1, fraction=0.046, pad=0.04)
+cbar.ax.tick_params(colors='#9aa6be', labelsize=8)
+
+gx = np.linspace(-1.25, 1.35, 220)
+gy = np.linspace(-0.95, 1.15, 220)
+XX, YY = np.meshgrid(gx, gy)
+ZZ = (XX - x0_star) ** 2 + 12.0 * ((YY - y0_base - gamma * (XX ** 2)) ** 2)
+ax2.contourf(XX, YY, np.log1p(ZZ), levels=26, cmap='inferno')
+ax2.contour(XX, YY, np.log1p(ZZ), levels=12, colors='#ffffff', linewidths=0.35, alpha=0.22)
+ax2.plot(traj_arr[:, 0], traj_arr[:, 1], '-o', color='#7fe0ff', lw=1.8, ms=3.2, label='SciPy BFGS')
+ax2.plot([start_xy[0]], [start_xy[1]], 'o', color='#ffffff', ms=6, label='Start')
+ax2.plot([x0_star], [y0_star], 'x', color='#88f5b5', ms=9, mew=2.0, label='Exact Min')
+ax2.set_title(
+    f'Curved Valley Potential V(x,y)  (γ = {gamma:.2f})',
+    color='#eef2fa',
+    fontsize=10.5,
+    pad=10,
+)
+ax2.set_xlabel('x', color='#9aa6be', fontsize=9)
+ax2.set_ylabel('y', color='#9aa6be', fontsize=9)
+leg = ax2.legend(loc='upper right', fontsize=8.5, facecolor='#111622', edgecolor='#2f394d')
+for txt in leg.get_texts():
+    txt.set_color('#e6ecf7')
+
+fig.suptitle(
+    f'Theorem Scientific Python · α={alpha:.2f}, β={beta:.2f}, γ={gamma:.2f} · max |Δλ|={max_eig_err:.2e}',
+    color='#f4b17b',
+    fontsize=11,
+    y=0.97,
+)
+plt.tight_layout(rect=[0, 0, 1, 0.93])
+saved = theorem.save('contour_field', fig)
+plt.close(fig)
+
+theorem.result({
+    'alpha': alpha,
+    'beta': beta,
+    'gamma': gamma,
+    'grid_n': n,
+    'numpy_eigenvalues_top6': np_top6,
+    'scipy_eigenvalues_top6': sp_top6,
+    'exact_eigenvalues_top6': exact_top6,
+    'max_eigen_error': max_eig_err,
+    'numpy_scipy_diff': numpy_scipy_diff,
+    'bfgs_minimum': min_xy,
+    'exact_minimum': [float(x0_star), float(y0_star)],
+    'bfgs_error': min_err,
+    'bfgs_converged': bool(res.success),
+    'bfgs_nit': int(res.nit),
+    'figure_output': saved,
+})
+`.trim()
+
+    const state = {
+      alpha: 1.5,
+      beta: 0.75,
+      gamma: 0.6,
+      gridN: 12,
+      running: false,
+      submitCount: 0,
+      jobId: null,
+      discovery: null,
+      receipt: null,
+      result: null,
+      figureBytes: 0,
+      figureMediaType: null,
+      figureObjectUrl: null,
+      error: null,
+    }
+
+    const el = {
+      stage: document.querySelector('[data-scientific-stage]'),
+      canvas: document.getElementById('preview-canvas'),
+      img: document.getElementById('figure-img'),
+      envPill: document.getElementById('env-pill'),
+      jobPill: document.getElementById('job-pill'),
+      alpha: document.getElementById('ctrl-alpha'),
+      beta: document.getElementById('ctrl-beta'),
+      gamma: document.getElementById('ctrl-gamma'),
+      valAlpha: document.getElementById('val-alpha'),
+      valBeta: document.getElementById('val-beta'),
+      valGamma: document.getElementById('val-gamma'),
+      runBtn: document.getElementById('btn-run'),
+      status: document.getElementById('status'),
+      error: document.getElementById('error'),
+      mLam1: document.getElementById('m-lam1'),
+      mLam1Exact: document.getElementById('m-lam1-exact'),
+      mEigErr: document.getElementById('m-eig-err'),
+      mMin: document.getElementById('m-min'),
+      mMinExact: document.getElementById('m-min-exact'),
+      rJob: document.getElementById('r-job'),
+      rEnv: document.getElementById('r-env'),
+      rLock: document.getElementById('r-lock'),
+      rBytes: document.getElementById('r-bytes'),
+      rTargets: document.getElementById('r-targets'),
+    }
+
+    function drawPreviewLattice() {
+      const canvas = el.canvas
+      const rect = canvas.getBoundingClientRect()
+      const dpr = Math.min(window.devicePixelRatio || 1, 2)
+      const w = Math.max(1, Math.round(rect.width * dpr))
+      const h = Math.max(1, Math.round(rect.height * dpr))
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w
+        canvas.height = h
+      }
+      const ctx = canvas.getContext('2d')
+      ctx.clearRect(0, 0, w, h)
+      const grad = ctx.createRadialGradient(w * 0.5, h * 0.45, 20, w * 0.5, h * 0.5, Math.max(w, h) * 0.65)
+      grad.addColorStop(0, '#182032')
+      grad.addColorStop(1, '#0a0c12')
+      ctx.fillStyle = grad
+      ctx.fillRect(0, 0, w, h)
+      const cols = 18
+      const rows = 12
+      ctx.strokeStyle = 'rgba(240, 154, 86, 0.22)'
+      ctx.lineWidth = Math.max(1, dpr * 0.8)
+      for (let i = 1; i < cols; i++) {
+        const u = i / cols
+        ctx.beginPath()
+        for (let j = 0; j <= rows; j++) {
+          const v = j / rows
+          const wave = Math.sin(u * Math.PI * state.alpha) * Math.sin(v * Math.PI * state.beta) * 18 * dpr
+          const x = u * w + wave * 0.35
+          const y = v * h + wave * state.gamma
+          if (j === 0) ctx.moveTo(x, y)
+          else ctx.lineTo(x, y)
+        }
+        ctx.stroke()
+      }
+    }
+
+    function syncParamLabels() {
+      el.valAlpha.textContent = state.alpha.toFixed(2)
+      el.valBeta.textContent = state.beta.toFixed(2)
+      el.valGamma.textContent = state.gamma.toFixed(2)
+      el.alpha.value = String(state.alpha)
+      el.beta.value = String(state.beta)
+      el.gamma.value = String(state.gamma)
+      drawPreviewLattice()
+    }
+
+    function setError(message) {
+      state.error = message
+      if (message) {
+        el.error.hidden = false
+        el.error.textContent = message
+      } else {
+        el.error.hidden = true
+        el.error.textContent = ''
+      }
+    }
+
+    function publishInspectState() {
+      window.__SCIENTIFIC_APP_STATE__ = {
+        alpha: state.alpha,
+        beta: state.beta,
+        gamma: state.gamma,
+        gridN: state.gridN,
+        running: state.running,
+        submitCount: state.submitCount,
+        jobId: state.jobId,
+        discovery: state.discovery,
+        receipt: state.receipt,
+        result: state.result,
+        figureBytes: state.figureBytes,
+        figureMediaType: state.figureMediaType,
+        settled: el.stage.getAttribute('data-settled') === 'true',
+        error: state.error,
+      }
+    }
+
+    async function refreshDiscovery() {
+      try {
+        const disc = await window.theorem.compute.call({ action: 'discover' })
+        state.discovery = disc
+        const std = disc?.standard_environment
+        if (std?.id) {
+          const shortLock = std.lock_digest ? String(std.lock_digest).slice(0, 19) : 'unpinned'
+          el.envPill.textContent = `${std.id} · ${std.python_version ?? 'python'} · ${shortLock}`
+          el.rEnv.textContent = `${std.id} (${std.python_version ?? '?'})`
+          el.rLock.textContent = String(std.lock_digest ?? '—')
+        }
+        const targets = Array.isArray(disc?.targets) ? disc.targets : []
+        el.rTargets.textContent = targets
+          .map((p) => `${p.target}:${p.ready ? 'ready' : 'unavailable'}`)
+          .join(' · ') || 'local'
+      } catch (err) {
+        el.envPill.textContent = 'discover pending'
+        el.rTargets.textContent = String(err?.message ?? err)
+      }
+      publishInspectState()
+    }
+
+    async function loadJobResult(jobId) {
+      const resultView = await window.theorem.compute.call({ action: 'result', job: jobId })
+      const receiptView = await window.theorem.compute.call({ action: 'receipt', job: jobId })
+      if (resultView?.state !== 'succeeded') {
+        throw new Error(`Job ${jobId} ended in state ${resultView?.state ?? 'unknown'}: ${resultView?.python_error?.message ?? resultView?.stderr_tail ?? ''}`)
+      }
+      const outputs = Array.isArray(resultView.outputs) ? resultView.outputs : []
+      const figOut = outputs.find((o) => String(o.name ?? '').includes('contour_field')) ?? outputs[0]
+      if (!figOut?.name) throw new Error(`Job ${jobId} produced no Matplotlib figure output.`)
+      const out = await window.theorem.compute.output(jobId, figOut.name)
+      const bytes = out.bytes instanceof Uint8Array ? out.bytes : new Uint8Array(out.bytes)
+      if (state.figureObjectUrl) URL.revokeObjectURL(state.figureObjectUrl)
+      const blob = new Blob([bytes], { type: out.mediaType || 'image/png' })
+      state.figureObjectUrl = URL.createObjectURL(blob)
+      el.img.src = state.figureObjectUrl
+      el.img.style.display = 'block'
+      await new Promise((resolve, reject) => {
+        if (el.img.complete && el.img.naturalWidth > 0) return resolve()
+        el.img.onload = () => resolve()
+        el.img.onerror = () => reject(new Error('Matplotlib figure failed to decode'))
+      })
+
+      state.jobId = jobId
+      state.receipt = receiptView
+      state.result = resultView.result
+      state.figureBytes = bytes.length
+      state.figureMediaType = out.mediaType
+
+      const r = resultView.result
+      el.mLam1.textContent = Number(r.numpy_eigenvalues_top6[0]).toFixed(8)
+      el.mLam1Exact.textContent = Number(r.exact_eigenvalues_top6[0]).toFixed(8)
+      el.mEigErr.textContent = Number(r.max_eigen_error).toExponential(2)
+      el.mMin.textContent = `(${Number(r.bfgs_minimum[0]).toFixed(6)}, ${Number(r.bfgs_minimum[1]).toFixed(6)})`
+      el.mMinExact.textContent = `(${Number(r.exact_minimum[0]).toFixed(6)}, ${Number(r.exact_minimum[1]).toFixed(6)})`
+      el.rJob.textContent = jobId
+      if (receiptView?.environment) {
+        el.rEnv.textContent = `${receiptView.environment.id ?? 'scientific'} (${receiptView.environment.python_version ?? '?'})`
+        el.rLock.textContent = String(receiptView.environment.lock_digest ?? '—')
+      }
+      el.rBytes.textContent = `${bytes.length.toLocaleString()} B (${out.mediaType})`
+      el.jobPill.textContent = `job ${jobId.slice(0, 14)}… · settled`
+      el.jobPill.classList.add('ok')
+      el.stage.setAttribute('data-settled', 'true')
+      el.status.textContent = `Settled job ${jobId} in pinned scientific Python (${bytes.length.toLocaleString()} byte Matplotlib figure).`
+      publishInspectState()
+    }
+
+    async function runComputation() {
+      if (state.running) return
+      state.running = true
+      el.runBtn.disabled = true
+      setError(null)
+      el.status.textContent = 'Submitting to Theorem compute (/api/compute/v1/calls)...'
+      el.jobPill.textContent = 'running in Python…'
+      el.jobPill.classList.remove('ok')
+      publishInspectState()
+      try {
+        await refreshDiscovery()
+        state.submitCount += 1
+        const submitted = await window.theorem.compute.call({
+          action: 'submit',
+          request: {
+            source: PYTHON_SOURCE,
+            environment: { id: 'scientific' },
+            inputs: {
+              operator: {
+                value: {
+                  alpha: state.alpha,
+                  beta: state.beta,
+                  gamma: state.gamma,
+                  grid_n: state.gridN,
+                },
+              },
+            },
+            params: {
+              alpha: state.alpha,
+              beta: state.beta,
+              gamma: state.gamma,
+              grid_n: state.gridN,
+            },
+            seed: 20261204,
+            outputs: ['contour_field'],
+            target: 'local',
+            label: 'LC-AC-10 Helmholtz eigenmodes + SciPy BFGS valley',
+          },
+        })
+        const jobId = submitted?.id
+        if (!jobId) throw new Error('Compute submit returned no job id.')
+        el.status.textContent = `Waiting on scientific Python job ${jobId}…`
+        let waitView = await window.theorem.compute.call({
+          action: 'wait',
+          job: jobId,
+          wait_seconds: 60,
+        })
+        while (waitView && !['succeeded', 'failed', 'cancelled', 'interrupted'].includes(waitView.state)) {
+          waitView = await window.theorem.compute.call({
+            action: 'wait',
+            job: jobId,
+            wait_seconds: 60,
+          })
+        }
+        await loadJobResult(jobId)
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err)
+        setError(msg)
+        el.status.textContent = 'Computation failed.'
+      } finally {
+        state.running = false
+        el.runBtn.disabled = false
+        publishInspectState()
+      }
+    }
+
+    el.alpha.addEventListener('input', () => {
+      state.alpha = Number(el.alpha.value)
+      syncParamLabels()
+      publishInspectState()
+    })
+    el.beta.addEventListener('input', () => {
+      state.beta = Number(el.beta.value)
+      syncParamLabels()
+      publishInspectState()
+    })
+    el.gamma.addEventListener('input', () => {
+      state.gamma = Number(el.gamma.value)
+      syncParamLabels()
+      publishInspectState()
+    })
+    el.runBtn.addEventListener('click', () => { void runComputation() })
+    window.addEventListener('resize', drawPreviewLattice)
+
+    window.theorem.controls.register({
+      name: 'alpha',
+      label: 'Anisotropy alpha',
+      kind: 'number',
+      min: 0.5,
+      max: 3.0,
+      step: 0.25,
+      read: () => state.alpha,
+      set: (v) => { state.alpha = Number(v); syncParamLabels(); publishInspectState() },
+    })
+    window.theorem.controls.register({
+      name: 'beta',
+      label: 'Anisotropy beta',
+      kind: 'number',
+      min: 0.5,
+      max: 3.0,
+      step: 0.25,
+      read: () => state.beta,
+      set: (v) => { state.beta = Number(v); syncParamLabels(); publishInspectState() },
+    })
+    window.theorem.controls.register({
+      name: 'gamma',
+      label: 'Valley curvature gamma',
+      kind: 'number',
+      min: 0.2,
+      max: 1.6,
+      step: 0.1,
+      read: () => state.gamma,
+      set: (v) => { state.gamma = Number(v); syncParamLabels(); publishInspectState() },
+    })
+    window.theorem.controls.register({
+      name: 'compute',
+      label: 'Run scientific Python computation',
+      kind: 'action',
+      invoke: () => { void runComputation() },
+    })
+    window.theorem.controls.register({
+      name: 'openJob',
+      label: 'Reopen settled job by id',
+      kind: 'text',
+      read: () => state.jobId ?? '',
+      set: (jobId) => {
+        if (typeof jobId === 'string' && jobId.trim()) {
+          void loadJobResult(jobId.trim()).catch((e) => setError(String(e)))
+        }
+      },
+    })
+
+    syncParamLabels()
+    publishInspectState()
+    void (async () => {
+      await window.theorem.ready
+      await refreshDiscovery()
+    })()
+  </script>
+</body>
+</html>

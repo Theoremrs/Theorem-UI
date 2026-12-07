@@ -10,6 +10,8 @@ export {
   type CheckpointDatabase,
   type Checkpoints,
   type LocalStore,
+  type StoreBatch,
+  type StoreWrite,
   type StoredRecord,
   type OpenCheckpointDatabase,
 } from './checkpoint'
@@ -21,3 +23,9 @@ export {
   type LayoutDocument,
   type LayoutRecord,
 } from './layout'
+export {
+  createRevisionedLayout,
+  type LayoutIntent,
+  type LayoutRoutes,
+  type RevisionedLayout,
+} from './sync'

@@ -25,9 +25,12 @@ export function useUnread(
   const onScreen = useSeenThreads((state) => state.showing === thread.threadId)
   const lastVisit = useSeenThreads((state) => state.at[thread.threadId])
   const reached = useSeen(row)
+  // Theorem's word decides when it serves unread; an older organization route
+  // or fixture that omits `unread` falls back to the browser's saved visit.
+  const serverUnread = served && thread.unread !== undefined
   // An unread mark is only possible after a visit and newer activity.
   const check =
-    !served &&
+    !serverUnread &&
     reached &&
     !onScreen &&
     lastVisit !== undefined &&
@@ -47,7 +50,7 @@ export function useUnread(
     void refetch()
   }, [check, dataUpdatedAt, thread.lastMessageAtMs, refetch])
   if (onScreen) return false
-  if (served) return Boolean(thread.unread)
+  if (serverUnread) return Boolean(thread.unread)
   return (
     lastVisit !== undefined &&
     tree?.lastReplyAtMs !== undefined &&

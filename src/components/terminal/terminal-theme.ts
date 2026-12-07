@@ -208,12 +208,21 @@ function raise(h: number) {
 /** How far below its anchor the slate sits in a light workspace. */
 const SHADE = { light: slate.l - GITHUB_SHARP.anchor.light }
 
+/**
+ * How a generated theme departs from the slate's relationships
+ * (terminal-generate.ts): `depth` scales the lightness steps of the raised
+ * rows, rules and idle cursor from the background; `contrast` scales the
+ * contrast each text colour keeps on it, never below 4.5:1. Both default to 1,
+ * the slate's own.
+ */
+export type ThemeShape = { depth?: number; contrast?: number }
+
 /** `colour` in the background's terms: lightness above it, chroma as a share of it, hue from it. */
-function step(name: keyof TerminalTheme, bg: Oklch): Oklch {
+function step(name: keyof TerminalTheme, bg: Oklch, depth = 1): Oklch {
   const colour = at(SLATE[name])
   return {
     mode: 'oklch',
-    l: bg.l + colour.l - slate.l,
+    l: bg.l + (colour.l - slate.l) * depth,
     c: slate.c > 0 ? (bg.c * colour.c) / slate.c : 0,
     h: bg.h! + colour.h! - slate.h!,
   }
@@ -242,8 +251,9 @@ function text(
   name: keyof TerminalTheme,
   bg: string,
   raised: string,
+  contrast = 1,
 ) {
-  const ratio = wcagContrast(SLATE[name], SLATE.bg)
+  const ratio = Math.max(READABLE, wcagContrast(SLATE[name], SLATE.bg) * contrast)
   let low = 0
   let high = 1
   for (let i = 0; i < 30; i++) {
@@ -296,12 +306,28 @@ function chromaFor(
   distance: number,
   floor: number,
 ) {
-  const away = (c: number) => deltaE(hex({ mode: 'oklch', l, c, h }), from)
-  let nearest = floor
-  for (let c = floor; c <= 0.2; c += 0.0005)
-    if (away(c) < away(nearest)) nearest = c
-  for (let c = nearest; c <= 0.2; c += 0.0005) if (away(c) >= distance) return c
-  return 0.2
+  // On the grid floor + k·STEP, the distance falls to its nearest point and
+  // only grows past it, so both points are found by bisection on k.
+  const STEP = 0.0005
+  const top = Math.floor((0.2 - floor) / STEP + 1e-9)
+  const c = (k: number) => floor + k * STEP
+  const away = (k: number) => deltaE(hex({ mode: 'oklch', l, c: c(k), h }), from)
+  let low = 0
+  let high = top
+  while (low < high) {
+    const mid = (low + high) >> 1
+    if (away(mid + 1) < away(mid)) low = mid + 1
+    else high = mid
+  }
+  const nearest = low
+  if (away(top) < distance) return 0.2
+  high = top
+  while (low < high) {
+    const mid = (low + high) >> 1
+    if (away(mid) >= distance) high = mid
+    else low = mid + 1
+  }
+  return c(Math.max(nearest, low))
 }
 
 const readsOn = (tint: string, texts: string[]) =>
@@ -401,11 +427,19 @@ export function terminalTheme(
   workspace: Workspace,
   editor: TerminalEditor = GITHUB_DARK,
 ): TerminalTheme {
+  return themeOnGround(groundOf(workspace, editor), editor)
+}
+
+/** The terminal's background in `workspace`, drawn with `editor`. */
+export function groundOf(
+  workspace: Workspace,
+  editor: TerminalEditor = GITHUB_DARK,
+) {
   const around = measure(workspace)
   const h = around.tint.h + HUE_STEP
   const ground = at(editor.ground)
   const overGround = ground.l - CANVAS_STEP
-  const bg = hex(
+  return hex(
     editor.onGround
       ? { ...ground, l: overGround }
       : {
@@ -417,14 +451,26 @@ export function terminalTheme(
           h,
         },
   )
+}
+
+/**
+ * Every terminal colour placed on the background `bg`, by the slate's
+ * relationships: the one function a workspace's terminal and a generated
+ * theme (terminal-generate.ts) both go through.
+ */
+export function themeOnGround(
+  bg: string,
+  editor: TerminalEditor = GITHUB_DARK,
+  { depth = 1, contrast = 1 }: ThemeShape = {},
+): TerminalTheme {
   const surface = at(bg)
-  const raised = hex(step('raised', surface))
+  const raised = hex(step('raised', surface, depth))
   const { code: CODE, comment: COMMENT } = codeColours(editor, bg, raised)
-  const line = hex(step('line', surface))
+  const line = hex(step('line', surface, depth))
   const grey = (name: 'ink' | 'bright' | 'muted') =>
-    text(step(name, surface), name, bg, raised)
+    text(step(name, surface), name, bg, raised, contrast)
   const status = (name: 'sage' | 'gold' | 'error') =>
-    text(at(SLATE[name]), name, bg, raised)
+    text(at(SLATE[name]), name, bg, raised, contrast)
   const ink = grey('ink')
   const mark = text(
     { mode: 'oklch', l: 0.5, c: at(SLATE.mark).c, h: markHue(surface) },
@@ -465,7 +511,7 @@ export function terminalTheme(
     ink,
     bright: grey('bright'),
     muted: grey('muted'),
-    idle: hex(step('idle', surface)),
+    idle: hex(step('idle', surface, depth)),
     sage: status('sage'),
     gold: status('gold'),
     error: status('error'),

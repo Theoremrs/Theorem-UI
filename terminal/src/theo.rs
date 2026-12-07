@@ -60,7 +60,7 @@ use theorem_workbench_text::visible::visible;
 use crate::blocks::{Activity, BlockKind};
 use crate::{
     Approval, Branches, DiffLine, Message, Open, Output, Part, Sent, Session, Snapshot, Token, now,
-    palette,
+    palette, with_palette,
 };
 
 // ---- the transcript as text, for the semantic tree ----------------------------------------
@@ -147,6 +147,15 @@ fn run_words(owner: &Owner) -> String {
 
 // ---- the owner's snapshot ---------------------------------------------------------------
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Recipient {
+    name: String,
+    draft_key: String,
+    previous_draft_key: Option<String>,
+    available: bool,
+}
+
 /// The conversation owner's snapshot (`src/lib/workbench/conversation/
 /// conversation.ts`, `ConversationSnapshot`), read as far as the panel draws and
 /// acts on it. A field the owner does not send reads as empty.
@@ -154,6 +163,7 @@ fn run_words(owner: &Owner) -> String {
 #[serde(rename_all = "camelCase", default)]
 struct Owner {
     conversation_id: String,
+    recipient: Option<Recipient>,
     loading: bool,
     messages: Vec<OwnerMessage>,
     run: OwnerRun,
@@ -694,7 +704,7 @@ impl Directory {
         &self.1
     }
 
-    fn project(&self) -> Option<String> {
+    pub(crate) fn project(&self) -> Option<String> {
         self.0.borrow().as_ref().map(|l| l.project.clone())
     }
 }
@@ -808,6 +818,7 @@ struct Pending {
     state: PendingState,
     /// The draft that went, so a refusal can put it back whole.
     draft: Option<Draft>,
+    draft_key: Option<String>,
     /// The message the draft was an edit of.
     editing: Option<String>,
 }
@@ -817,7 +828,10 @@ struct Pending {
 enum Tracked {
     /// A send, input or edit: the pending entry's client message id.
     Turn(String),
-    Stop,
+    Stop {
+        thread: String,
+        run_id: Option<String>,
+    },
     Approval,
     Retry,
     NewConversation,
@@ -967,6 +981,9 @@ pub(crate) struct TheoPanel {
     /// the agent run that asked: sent as the first message once the owner
     /// names the conversation.
     first_task: Option<(String, Actor)>,
+    /// An existing thread to reattach on the first tick; pending while awaiting the owner.
+    reopen_on_tick: Option<String>,
+    opening_existing: bool,
     /// Words for a working run the owner has not yet named, with the client
     /// id they are shown under and who sent them: they go once it is named.
     awaiting_run: Vec<(String, String, Actor)>,
@@ -995,6 +1012,8 @@ pub(crate) struct TheoPanel {
     area: Cell<Rect>,
     focused: Cell<bool>,
     composer: RefCell<Composer>,
+    draft_key: Option<String>,
+    drafts: BTreeMap<String, Draft>,
     /// Where the composer was last drawn, in frame cells.
     composer_area: Cell<Rect>,
     /// Whether the delegation list has the keys (Up and Down choose, Enter
@@ -1073,6 +1092,8 @@ impl TheoPanel {
             existing: Vec::new(),
             listed: false,
             first_task: None,
+            reopen_on_tick: state["reopen"].as_str().map(str::to_owned),
+            opening_existing: state["reopen"].is_string(),
             awaiting_run: Vec::new(),
             kind,
             directory,
@@ -1093,6 +1114,8 @@ impl TheoPanel {
             area: Cell::new(Rect::default()),
             focused: Cell::new(false),
             composer: RefCell::new(composer),
+            draft_key: state["draftKey"].as_str().map(str::to_owned),
+            drafts: BTreeMap::new(),
             composer_area: Cell::new(Rect::default()),
             in_list: false,
             picked: 0,
@@ -1117,7 +1140,7 @@ impl TheoPanel {
     }
 
     fn bound(&self) -> bool {
-        !self.project.is_empty() && !self.thread.is_empty()
+        !self.opening_existing && !self.project.is_empty() && !self.thread.is_empty()
     }
 
     /// The conversation the panel is bound to. A side chat that has asked the
@@ -1160,6 +1183,11 @@ impl TheoPanel {
         self.project = project.to_owned();
         self.thread = thread.to_owned();
         self.revision = Some(revision);
+        self.switch_draft(owner.recipient.as_ref());
+        if let Some(recipient) = &owner.recipient {
+            let label = format!("Message to {}", visible(&recipient.name));
+            self.composer.borrow_mut().set_label(&label);
+        }
         let was_working = self.owner.working();
         self.owner = owner;
         // A turn that ended may have changed the work tree: the footer reads it again.
@@ -1182,6 +1210,36 @@ impl TheoPanel {
         {
             self.session.borrow_mut().pin = Some(index);
         }
+    }
+
+    fn switch_draft(&mut self, recipient: Option<&Recipient>) {
+        let next = recipient.map(|recipient| recipient.draft_key.clone());
+        let previous = recipient.and_then(|recipient| recipient.previous_draft_key.as_deref());
+        if self.draft_key == next {
+            return;
+        }
+        if previous.is_some() && self.draft_key.as_deref() == previous {
+            for pending in &mut self.pending {
+                if pending.draft_key == self.draft_key {
+                    pending.draft_key.clone_from(&next);
+                }
+            }
+            self.draft_key = next;
+            return;
+        }
+        let draft = self.composer.borrow_mut().take();
+        if let Some(previous) = self.draft_key.take()
+            && (!draft.text.is_empty() || !draft.references.is_empty() || !draft.attachments.is_empty())
+        {
+            self.drafts.insert(previous, draft);
+        }
+        self.editing = None;
+        if let Some(saved) = next.as_ref().and_then(|key| self.drafts.remove(key))
+            .or_else(|| previous.and_then(|key| self.drafts.remove(key))) {
+            self.editing = saved.editing.clone();
+            self.composer.borrow_mut().put_back(saved);
+        }
+        self.draft_key = next;
     }
 
     fn refresh(&self) {
@@ -1207,6 +1265,8 @@ impl TheoPanel {
             Policy::Blocked {
                 reason: "loading the conversation".to_owned(),
             }
+        } else if self.owner.recipient.as_ref().is_some_and(|recipient| !recipient.available) {
+            Policy::Blocked { reason: "choose an available recipient".to_owned() }
         } else if self.owner.working() {
             Policy::Running {
                 can_steer: self.owner.run.run_id.is_some(),
@@ -1357,6 +1417,7 @@ impl TheoPanel {
                     .collect();
                 EffectBody::ConversationSend(ConversationSend {
                     client_message_id: id.clone(),
+                    draft_key: self.draft_key.clone(),
                     text: text.clone(),
                     attachments: held,
                     references,
@@ -1365,8 +1426,9 @@ impl TheoPanel {
         };
         // The draft a refusal put back is the same message: sending it again replaces its
         // failed row. Other failed rows stay until they are sent again or removed.
-        self.pending
-            .retain(|p| !matches!(p.state, PendingState::Refused(_)) || p.text != text);
+        self.pending.retain(|p| {
+            p.draft_key != self.draft_key || !matches!(p.state, PendingState::Refused(_)) || p.text != text
+        });
         if self.emit(cx, body, Tracked::Turn(id.clone())) {
             let editing = self.editing.take();
             let draft = {
@@ -1379,6 +1441,7 @@ impl TheoPanel {
                 text,
                 state: PendingState::Sending,
                 draft: Some(draft),
+                draft_key: self.draft_key.clone(),
                 editing,
             });
         }
@@ -1666,7 +1729,7 @@ impl TheoPanel {
                     _ => QueueState::Queued,
                 },
             });
-        let mine = self.pending.iter().map(|p| QueueRow {
+        let mine = self.pending.iter().filter(|p| p.draft_key == self.draft_key).map(|p| QueueRow {
             id: p.client_message_id.clone(),
             text: p.text.clone(),
             kept: false,
@@ -1744,6 +1807,7 @@ impl TheoPanel {
             } else {
                 EffectBody::ConversationSend(ConversationSend {
                     client_message_id: row.id.clone(),
+                    draft_key: self.draft_key.clone(),
                     text: row.text.clone(),
                     attachments: Vec::new(),
                     references: Vec::new(),
@@ -1802,6 +1866,7 @@ impl TheoPanel {
         }
         Ok(EffectBody::ConversationSend(ConversationSend {
             client_message_id: id.to_owned(),
+            draft_key: self.draft_key.clone(),
             text: text.to_owned(),
             attachments: Vec::new(),
             references: Vec::new(),
@@ -1829,6 +1894,7 @@ impl TheoPanel {
                 text,
                 state: PendingState::Sending,
                 draft: None,
+                draft_key: self.draft_key.clone(),
                 editing: None,
             });
             return Ok(());
@@ -1847,6 +1913,7 @@ impl TheoPanel {
             text,
             state: PendingState::Sending,
             draft: None,
+            draft_key: self.draft_key.clone(),
             editing: None,
         });
         Ok(())
@@ -1861,6 +1928,12 @@ impl TheoPanel {
             (false, _) => None,
         };
         for (id, text, actor) in std::mem::take(&mut self.awaiting_run) {
+            if let Some(pending) = self.pending.iter_mut().find(|pending| pending.client_message_id == id)
+                && pending.draft_key != self.draft_key
+            {
+                pending.state = PendingState::Refused("The conversation recipient changed".into());
+                continue;
+            }
             let body = match &run_id {
                 Some(run_id) => EffectBody::ConversationInput(ConversationInput {
                     run_id: run_id.clone(),
@@ -1869,6 +1942,7 @@ impl TheoPanel {
                 }),
                 None => EffectBody::ConversationSend(ConversationSend {
                     client_message_id: id.clone(),
+                    draft_key: self.draft_key.clone(),
                     text,
                     attachments: Vec::new(),
                     references: Vec::new(),
@@ -1895,7 +1969,11 @@ impl TheoPanel {
             cx.refuse("code.start needs the task as input.");
             return;
         };
-        if self.kind != Kind::Side || self.bound() || self.first_task.is_some() {
+        if self.kind != Kind::Side
+            || self.bound()
+            || self.opening_existing
+            || self.first_task.is_some()
+        {
             cx.refuse("code.start makes a new side chat; this one already has a conversation.");
             return;
         }
@@ -2282,7 +2360,12 @@ impl TheoPanel {
                 .map_or_else(|| model.clone(), |c| c.label.clone());
             items.push((FooterItem::Model, visible(&label)));
         }
-        items.push((FooterItem::Stop, "\u{25A0} stop".to_owned()));
+        let stop = if self.stop_pending() {
+            "Stop requested"
+        } else {
+            "\u{25A0} stop"
+        };
+        items.push((FooterItem::Stop, stop.to_owned()));
         items
     }
 
@@ -2494,7 +2577,18 @@ impl TheoPanel {
         }
     }
 
+    fn stop_pending(&self) -> bool {
+        self.owner.working()
+            && self.tracked.values().any(|effect| {
+                matches!(effect, Tracked::Stop { thread, run_id }
+                    if thread == &self.thread && run_id == &self.owner.run.run_id)
+            })
+    }
+
     fn stop(&mut self, cx: &mut Ctx) {
+        if self.stop_pending() {
+            return;
+        }
         if !self.owner.working() {
             self.session.borrow_mut().notify("no run is working");
             return;
@@ -2502,8 +2596,11 @@ impl TheoPanel {
         let run_id = self.owner.run.run_id.clone();
         self.emit(
             cx,
-            EffectBody::ConversationCancel(ConversationCancel { run_id }),
-            Tracked::Stop,
+            EffectBody::ConversationCancel(ConversationCancel { run_id: run_id.clone() }),
+            Tracked::Stop {
+                thread: self.thread.clone(),
+                run_id,
+            },
         );
     }
 
@@ -2650,11 +2747,29 @@ impl TheoPanel {
     /// Ask the owner for a side chat of the scope the person chose. The effect
     /// names the project and no thread: the owner makes the id.
     fn new_side_chat(&mut self, scope: SideChatScope, cx: &mut Ctx) -> Result<(), String> {
+        self.open_side_chat(SideChatOpen { scope: Some(scope), reopen: None }, cx)
+    }
+
+    /// Ask the owner to show a closed side chat's thread again. Its run, if
+    /// one still works there, was never stopped by the close.
+    fn reopen_side_chat(&mut self, chat: &SideChatInfo, cx: &mut Ctx) -> Result<(), String> {
+        let Some(thread) = chat.thread_id.clone() else {
+            return Err("that side chat has no stored thread to reopen".into());
+        };
+        self.open_side_chat(
+            SideChatOpen {
+                scope: Some(chat.scope),
+                reopen: Some(thread),
+            },
+            cx,
+        )
+    }
+
+    fn open_side_chat(&mut self, open: SideChatOpen, cx: &mut Ctx) -> Result<(), String> {
         if self.side_project().is_none() {
             return Err("the project is not known yet".into());
         }
         let resource = self.resource();
-        let open = SideChatOpen { scope: Some(scope) };
         match cx.emit(|id| Effect::new(id, resource, EffectBody::ConversationSideChat(open))) {
             Ok(id) => {
                 self.tracked.insert(id, Tracked::NewSideChat);
@@ -2687,6 +2802,9 @@ impl TheoPanel {
     /// What the chooser offers: a new side chat of each scope, then the ones
     /// that exist.
     fn rows(&self) -> Vec<ChooserRow> {
+        if self.opening_existing {
+            return Vec::new();
+        }
         let mut rows: Vec<ChooserRow> = SCOPES.iter().map(|s| ChooserRow::New(*s)).collect();
         rows.extend((0..self.existing.len()).map(ChooserRow::Existing));
         rows
@@ -2702,6 +2820,10 @@ impl TheoPanel {
                 let Some(chat) = self.existing.get(at).cloned() else {
                     return;
                 };
+                if chat.detached {
+                    let _ = self.reopen_side_chat(&chat, cx);
+                    return;
+                }
                 if self.side_project().is_none() {
                     return;
                 }
@@ -2762,10 +2884,15 @@ impl TheoPanel {
                         // already begun another. The row keeps what it was, so
                         // retrying it is still the same kind of message.
                         let editing = self.pending[at].editing.clone();
-                        if let Some(draft) = self.pending[at].draft.take()
-                            && self.composer.borrow_mut().put_back(draft)
-                        {
-                            self.editing = editing;
+                        if let Some(draft) = self.pending[at].draft.take() {
+                            let key = self.pending[at].draft_key.clone();
+                            if key == self.draft_key {
+                                if self.composer.borrow_mut().put_back(draft) {
+                                    self.editing = editing;
+                                }
+                            } else if let Some(key) = key {
+                                self.drafts.entry(key).or_insert(draft);
+                            }
                         }
                     }
                 }
@@ -2882,7 +3009,7 @@ impl TheoPanel {
                 }
             }
             Tracked::Control
-            | Tracked::Stop
+            | Tracked::Stop { .. }
             | Tracked::Retry
             | Tracked::NewConversation
             | Tracked::NewSideChat
@@ -2913,6 +3040,10 @@ impl TheoPanel {
                             self.project = project;
                         }
                         self.thread = opened.conversation_id;
+                        if self.opening_existing {
+                            self.session.borrow_mut().notice = None;
+                            self.opening_existing = false;
+                        }
                         self.revision = None;
                         self.owner = Owner::default();
                     }
@@ -3357,6 +3488,13 @@ fn event_of(input: &KeyInput) -> Option<KeyEvent> {
 }
 
 impl Panel for TheoPanel {
+    fn close_last_view(&mut self, cx: &mut Ctx) {
+        if self.kind == Kind::Side && self.bound() {
+            let resource = self.resource();
+            let _ = cx.emit(|id| Effect::new(id, resource, EffectBody::ConversationSideClose));
+        }
+    }
+
     fn update(&mut self, msg: PanelMsg, cx: &mut Ctx) {
         match msg {
             PanelMsg::Key(input) => self.on_key(&input, cx),
@@ -3409,6 +3547,10 @@ impl Panel for TheoPanel {
             PanelMsg::Pointer(p) => self.on_pointer(p, cx),
             PanelMsg::Completion(c) => {
                 let opening = matches!(self.tracked.get(&c.effect), Some(Tracked::NewSideChat));
+                if opening && self.opening_existing && !matches!(c.outcome, Outcome::Accepted) {
+                    self.opening_existing = false;
+                    self.thread.clear();
+                }
                 self.completed(c);
                 if opening {
                     self.send_first_task(cx);
@@ -3524,7 +3666,19 @@ impl Panel for TheoPanel {
                 _ => {}
             },
             PanelMsg::Tick => {
+                if let Some(thread) = self.reopen_on_tick.take() {
+                    self.session.borrow_mut().notify("Reopening the side chat");
+                    let target = SideChatOpen {
+                        scope: None,
+                        reopen: Some(thread),
+                    };
+                    if self.open_side_chat(target, cx).is_err() {
+                        self.opening_existing = false;
+                        self.thread.clear();
+                    }
+                }
                 if self.kind == Kind::Side
+                    && !self.opening_existing
                     && !self.bound()
                     && !self.listed
                     && self.directory.project().is_some()
@@ -3585,175 +3739,189 @@ impl Panel for TheoPanel {
     }
 
     fn view(&self, area: Rect, buf: &mut Buffer, cx: &ViewCtx) {
-        self.area.set(area);
-        self.focused.set(cx.focused);
-        let p = palette();
-        // The conversation sits on the canvas, a step below the panels it stands between.
-        Block::new()
-            .style(Style::new().bg(p.canvas()).fg(p.ink))
-            .render(area, buf);
-        if self.kind == Kind::Side && !self.bound() {
-            draw_chooser(
-                area,
-                buf,
-                cx.focused,
-                &self.rows(),
-                &self.existing,
-                self.choice,
-            );
-            return;
-        }
-        if area.height < 6 {
-            return;
-        }
-        let mut session = self.session.borrow_mut();
-        let referenced = !session.snapshot.references.is_empty();
-        // The delegations a run made list under the transcript: a heading and
-        // up to MAX_LISTED_DELEGATIONS rows, only while the transcript keeps
-        // three rows and the box four.
-        let delegations = if self.bound() && !self.unreadable && !self.owner.loading {
-            self.owner.delegations()
-        } else {
-            vec![]
-        };
-        // Over the box, the messages sent while the run works and a waiting approval;
-        // under it, the footer. The transcript keeps three rows and the box four; the
-        // footer goes in first, then the approval, then as many queued rows as fit.
-        let live = self.bound() && !self.unreadable && !self.owner.loading;
-        let queue = if live { self.queue() } else { Vec::new() };
-        let available = area
-            .height
-            .saturating_sub(1 + u16::from(referenced) + 4 + 3);
-        let footer_rows = u16::from(live && available >= 1);
-        let approval_rows = {
-            let wanted = if live { self.approval_rows() } else { 0 };
-            if footer_rows + wanted <= available {
-                wanted
-            } else {
-                0
-            }
-        };
-        let queue_rows = (queue.len().min(MAX_QUEUE_ROWS) as u16)
-            .min(available.saturating_sub(footer_rows + approval_rows));
-        let extra = footer_rows + approval_rows + queue_rows;
-        let strip = {
-            let wanted = if delegations.is_empty() {
-                0
-            } else {
-                1 + delegations.len().min(MAX_LISTED_DELEGATIONS) as u16
-            };
-            let spare = area
-                .height
-                .saturating_sub(1 + u16::from(referenced) + 4 + 3 + extra);
-            let strip = wanted.min(spare);
-            if strip < 2 { 0 } else { strip }
-        };
-        // The box grows with the draft, to a bounded share of the panel, and
-        // never takes the transcript's last three rows.
-        let room = area
-            .height
-            .saturating_sub(1 + u16::from(referenced) + strip + 3 + extra);
-        let wanted = {
-            let composer = self.composer.borrow();
-            // Two borders and a margin each side.
-            composer.desired_height(area.width.saturating_sub(4), MAX_TEXT_ROWS) + 2
-        };
-        let box_height = wanted.min(room).min(area.height / 2).max(4.min(room));
-        let [
-            body,
-            list,
-            status,
-            references,
-            queued,
-            asking,
-            prompt,
-            footer,
-        ] = Layout::vertical([
-            Constraint::Fill(1),
-            Constraint::Length(strip),
-            Constraint::Length(1),
-            Constraint::Length(u16::from(referenced)),
-            Constraint::Length(queue_rows),
-            Constraint::Length(approval_rows),
-            Constraint::Length(box_height),
-            Constraint::Length(footer_rows),
-        ])
-        .areas(area);
-        // The approval is asked over the box, so the status row does not ask it again.
-        session.approval_elsewhere = approval_rows > 0;
-        session.draw_body(buf, body);
-        let empty_state = if !self.bound() {
-            Some("Connecting to the conversation…")
-        } else if self.unreadable {
-            Some("Conversation unavailable. Reopen the thread to retry.")
-        } else if self.owner.loading {
-            Some("Loading conversation…")
-        } else if self.owner.messages.is_empty() {
-            Some("Start a message or open a thread from Threads.")
-        } else {
-            None
-        };
-        if let Some(text) = empty_state.filter(|_| body.height > 0) {
-            let note = body.inner(ratatui::layout::Margin::new(1, 0));
-            ratatui::widgets::Paragraph::new(text)
-                .style(Style::new().fg(p.muted))
-                .wrap(ratatui::widgets::Wrap { trim: true })
-                .render(note, buf);
-        }
-        self.draw_delegations(buf, list, &delegations, cx.focused);
-        // The face takes the first cells of the status row when the page has
-        // one; the row's own text starts after them, in the row it already was.
-        let status = {
-            let row = status.intersection(buf.area);
-            let face = self.directory.face();
-            if face.wanted() && row.height == 1 && row.width >= FACE_MIN_ROW {
-                face.report(
-                    FaceCells {
-                        x: row.x,
-                        y: row.y,
-                        w: FACE_COLUMNS,
-                        h: 1,
-                    },
+        // A pane restyled on its own draws its conversation in its palette, not
+        // only its strip; otherwise it is the workspace's, set for the frame.
+        let own = cx.panel.and_then(|id| crate::workbench::pane_palette(id.as_str()));
+        let draw = || {
+            self.area.set(area);
+            self.focused.set(cx.focused);
+            let p = palette();
+            // The conversation sits on the canvas, a step below the panels it stands between.
+            Block::new()
+                .style(Style::new().bg(p.canvas()).fg(p.ink))
+                .render(area, buf);
+            if self.kind == Kind::Side && !self.bound() {
+                let session = self.session.borrow();
+                draw_chooser(
+                    area,
+                    buf,
                     cx.focused,
+                    &self.rows(),
+                    &self.existing,
+                    self.choice,
+                    session.notice.as_ref().map(|(text, _)| text.as_str()),
                 );
-                Rect::new(
-                    status.x + FACE_COLUMNS,
-                    status.y,
-                    status.width - FACE_COLUMNS,
-                    status.height,
-                )
-            } else {
-                status
+                return;
             }
+            if area.height < 6 {
+                return;
+            }
+            let mut session = self.session.borrow_mut();
+            let referenced = !session.snapshot.references.is_empty();
+            // The delegations a run made list under the transcript: a heading and
+            // up to MAX_LISTED_DELEGATIONS rows, only while the transcript keeps
+            // three rows and the box four.
+            let delegations = if self.bound() && !self.unreadable && !self.owner.loading {
+                self.owner.delegations()
+            } else {
+                vec![]
+            };
+            // Over the box, the messages sent while the run works and a waiting approval;
+            // under it, the footer. The transcript keeps three rows and the box four; the
+            // footer goes in first, then the approval, then as many queued rows as fit.
+            let live = self.bound() && !self.unreadable && !self.owner.loading;
+            let queue = if live { self.queue() } else { Vec::new() };
+            let available = area
+                .height
+                .saturating_sub(1 + u16::from(referenced) + 4 + 3);
+            let footer_rows = u16::from(live && available >= 1);
+            let approval_rows = {
+                let wanted = if live { self.approval_rows() } else { 0 };
+                if footer_rows + wanted <= available {
+                    wanted
+                } else {
+                    0
+                }
+            };
+            let queue_rows = (queue.len().min(MAX_QUEUE_ROWS) as u16)
+                .min(available.saturating_sub(footer_rows + approval_rows));
+            let extra = footer_rows + approval_rows + queue_rows;
+            let strip = {
+                let wanted = if delegations.is_empty() {
+                    0
+                } else {
+                    1 + delegations.len().min(MAX_LISTED_DELEGATIONS) as u16
+                };
+                let spare = area
+                    .height
+                    .saturating_sub(1 + u16::from(referenced) + 4 + 3 + extra);
+                let strip = wanted.min(spare);
+                if strip < 2 { 0 } else { strip }
+            };
+            // The box grows with the draft, to a bounded share of the panel, and
+            // never takes the transcript's last three rows.
+            let room = area
+                .height
+                .saturating_sub(1 + u16::from(referenced) + strip + 3 + extra);
+            let wanted = {
+                let composer = self.composer.borrow();
+                // Two borders and a margin each side.
+                composer.desired_height(area.width.saturating_sub(4), MAX_TEXT_ROWS) + 2
+            };
+            let box_height = wanted.min(room).min(area.height / 2).max(4.min(room));
+            let [
+                body,
+                list,
+                status,
+                references,
+                queued,
+                asking,
+                prompt,
+                footer,
+            ] = Layout::vertical([
+                Constraint::Fill(1),
+                Constraint::Length(strip),
+                Constraint::Length(1),
+                Constraint::Length(u16::from(referenced)),
+                Constraint::Length(queue_rows),
+                Constraint::Length(approval_rows),
+                Constraint::Length(box_height),
+                Constraint::Length(footer_rows),
+            ])
+            .areas(area);
+            // The approval is asked over the box, so the status row does not ask it again.
+            session.approval_elsewhere = approval_rows > 0;
+            session.draw_body(buf, body);
+            let empty_state = if !self.bound() {
+                Some("Connecting to the conversation…")
+            } else if self.unreadable {
+                Some("Conversation unavailable. Reopen the thread to retry.")
+            } else if self.owner.loading {
+                Some("Loading conversation…")
+            } else if self.owner.messages.is_empty() {
+                Some("Start a message or open a thread from Threads.")
+            } else {
+                None
+            };
+            if let Some(text) = empty_state.filter(|_| body.height > 0) {
+                let note = body.inner(ratatui::layout::Margin::new(1, 0));
+                ratatui::widgets::Paragraph::new(text)
+                    .style(Style::new().fg(p.muted))
+                    .wrap(ratatui::widgets::Wrap { trim: true })
+                    .render(note, buf);
+            }
+            self.draw_delegations(buf, list, &delegations, cx.focused);
+            // The face takes the first cells of the status row when the page has
+            // one; the row's own text starts after them, in the row it already was.
+            let status = {
+                let row = status.intersection(buf.area);
+                let face = self.directory.face();
+                if face.wanted() && row.height == 1 && row.width >= FACE_MIN_ROW {
+                    face.report(
+                        FaceCells {
+                            x: row.x,
+                            y: row.y,
+                            w: FACE_COLUMNS,
+                            h: 1,
+                        },
+                        cx.focused,
+                    );
+                    Rect::new(
+                        status.x + FACE_COLUMNS,
+                        status.y,
+                        status.width - FACE_COLUMNS,
+                        status.height,
+                    )
+                } else {
+                    status
+                }
+            };
+            // The composer's footer says why the box cannot send and what Enter
+            // and Esc do, editing included; the row keeps what only it knows: a
+            // waiting approval, the run's activity, the branch, a notice.
+            if self.bound() && !self.unreadable && !self.owner.loading {
+                session.hint_in_footer = true;
+                session.draw_status(buf, status);
+            }
+            if referenced {
+                session.draw_references(buf, references);
+            }
+            drop(session);
+            self.draw_queue(buf, queued, &queue, cx.focused);
+            self.draw_approval(buf, asking);
+            self.draw_footer_row(buf, footer);
+            // The prompt is the composer's, in the drawer's rounded box. The
+            // caret is the root's overlay (`Panel::caret`), never a cell of this grid.
+            let recipient = self.owner.recipient.as_ref().map_or("primary agent", |recipient| &recipient.name);
+            let title = format!(" To {} ", visible(recipient));
+            let block = Block::new()
+                .borders(Borders::ALL)
+                .border_type(BorderType::Rounded)
+                .border_style(Style::new().fg(if cx.focused { p.sage } else { p.line }))
+                .title(Line::from(title).style(Style::new().fg(p.muted)));
+            let inner = block.inner(prompt);
+            block.render(prompt, buf);
+            let inner = inner.inner(ratatui::layout::Margin::new(1, 0));
+            self.composer_area.set(inner);
+            let mut composer = self.composer.borrow_mut();
+            composer.set_focused(cx.focused);
+            composer.resize(inner);
+            composer.draw(inner, buf, cx.theme);
         };
-        // The composer's footer says why the box cannot send and what Enter
-        // and Esc do, editing included; the row keeps what only it knows: a
-        // waiting approval, the run's activity, the branch, a notice.
-        if self.bound() && !self.unreadable && !self.owner.loading {
-            session.hint_in_footer = true;
-            session.draw_status(buf, status);
+        match own {
+            Some(p) => with_palette(p, draw),
+            None => with_palette(palette(), draw),
         }
-        if referenced {
-            session.draw_references(buf, references);
-        }
-        drop(session);
-        self.draw_queue(buf, queued, &queue, cx.focused);
-        self.draw_approval(buf, asking);
-        self.draw_footer_row(buf, footer);
-        // The prompt is the composer's, in the drawer's rounded box. The
-        // caret is the root's overlay (`Panel::caret`), never a cell of this grid.
-        let block = Block::new()
-            .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .border_style(Style::new().fg(if cx.focused { p.sage } else { p.line }));
-        let inner = block.inner(prompt);
-        block.render(prompt, buf);
-        let inner = inner.inner(ratatui::layout::Margin::new(1, 0));
-        self.composer_area.set(inner);
-        let mut composer = self.composer.borrow_mut();
-        composer.set_focused(cx.focused);
-        composer.resize(inner);
-        composer.draw(inner, buf, cx.theme);
     }
 
     /// Where the text caret is, for the root's hollow overlay. The root times
@@ -3804,6 +3972,8 @@ impl Panel for TheoPanel {
                     area.height.min(CHOOSER_TOP as u16 + rows.len() as u16),
                 ),
             );
+            chooser.state.busy = self.opening_existing;
+            chooser.state.description = self.session.borrow().notice.as_ref().map(|(text, _)| text.clone());
             for (at, row) in rows.iter().enumerate() {
                 let (title, detail) = row.words(&self.existing);
                 let mut item = Node::new(
@@ -4414,6 +4584,7 @@ impl Panel for TheoPanel {
                         ("footer:effort", Role::Button, format!("Effort: {text}"))
                     }
                     FooterItem::Model => ("footer:model", Role::Button, format!("Model: {text}")),
+                    FooterItem::Stop if self.stop_pending() => ("footer:stop", Role::Status, text),
                     FooterItem::Stop => ("footer:stop", Role::Button, "Stop the run".to_owned()),
                 };
                 let mut node = Node::new(id, role, &name, *rect);
@@ -4432,7 +4603,7 @@ impl Panel for TheoPanel {
                         node.shortcut = Some("Alt+M".to_owned());
                         node.actions = vec![act("theo.model", "Choose the model", true, "")];
                     }
-                    FooterItem::Stop => {
+                    FooterItem::Stop if !self.stop_pending() => {
                         node.shortcut = Some("Esc".to_owned());
                         node.state.disabled = !working;
                         node.actions = vec![act(
@@ -4492,13 +4663,14 @@ impl Panel for TheoPanel {
             .flatten()
             .or_else(|| self.anchor.clone());
         json!({
-            "conversation": self.thread,
+            "conversation": if self.opening_existing { "" } else { &self.thread },
             "project": self.project,
             "anchor": anchor,
             "expanded": session.disclosed.iter().collect::<Vec<_>>(),
             "allOutput": session.expanded,
             "activity": session.level.word(),
             "draft": self.composer.borrow().serialize(),
+            "draftKey": self.draft_key,
         })
     }
 
@@ -4528,6 +4700,7 @@ fn draw_chooser(
     rows: &[ChooserRow],
     existing: &[SideChatInfo],
     choice: usize,
+    notice: Option<&str>,
 ) {
     let p = palette();
     let mut lines = vec![
@@ -4536,7 +4709,9 @@ fn draw_chooser(
             Style::new().fg(p.bright).add_modifier(Modifier::BOLD),
         )),
         Line::from(Span::styled(
-            " up and down choose, enter starts or joins; nothing typed here reaches the main conversation",
+            notice.unwrap_or(
+                " up and down choose, enter starts or joins; nothing typed here reaches the main conversation",
+            ),
             Style::new().fg(p.muted),
         )),
     ];
@@ -4604,7 +4779,11 @@ impl ChooserRow {
             ),
             Self::Existing(at) => match existing.get(at) {
                 Some(chat) => (
-                    format!("Join {}", visible(&chat.conversation_id)),
+                    format!(
+                        "{} {}",
+                        if chat.detached { "Reopen" } else { "Join" },
+                        visible(&chat.conversation_id)
+                    ),
                     match chat.scope {
                         SideChatScope::Fresh => "a fresh side chat",
                         SideChatScope::Continued => "continues the main conversation",
@@ -4629,6 +4808,7 @@ pub(crate) fn register(
         Box::new(TheoPanel::new(Kind::Main, main.clone(), state))
     });
     let side = directory.clone();
+    factories.register_opener("side-chat", |target| matches!(target, OpenTarget::SideChat { .. }));
     factories.register("side-chat", move |state, _| {
         Box::new(TheoPanel::new(Kind::Side, side.clone(), state))
     });
@@ -4840,6 +5020,7 @@ mod tests {
                         | EffectKind::ConversationApproval
                         | EffectKind::ConversationCreate
                         | EffectKind::ConversationSideChat
+                        | EffectKind::ConversationSideClose
                         | EffectKind::ConversationSwitchBranch
                 )
             })
@@ -5206,6 +5387,8 @@ mod tests {
             panic!("{fx:?}")
         };
         assert_eq!(cancel.run_id.as_deref(), Some("run-2"));
+        let stop = effects[0].clone();
+        assert!(r.drawn().contains("Stop requested"));
         let fx = update(
             &mut r.m,
             Msg::Action {
@@ -5213,7 +5396,13 @@ mod tests {
                 actor: Actor::Human,
             },
         );
-        assert_eq!(conversation_effects(&fx).len(), 1, "{fx:?}");
+        assert!(conversation_effects(&fx).is_empty(), "{fx:?}");
+        r.send(Msg::Completion(Completion::new(
+            stop.id,
+            stop.resource,
+            Outcome::Accepted,
+        )));
+        assert!(!r.drawn().contains("Stop requested"));
     }
 
     #[test]
@@ -5747,6 +5936,7 @@ mod tests {
                     scope: theorem_workbench_core::effect::SideChatScope::Forked,
                     from: Some("t1".into()),
                     thread_id: None,
+                    detached: false,
                 }],
             },
         ));
@@ -5758,6 +5948,50 @@ mod tests {
         r.enter();
         r.show(4, "side-9", json!({"messages": [user("s1", "side words")]}));
         assert!(r.drawn().contains("side words"), "{}", r.drawn());
+    }
+
+    #[test]
+    fn a_closed_side_chat_is_reopened_on_its_own_thread_when_chosen() {
+        let mut r = rig();
+        r.show(1, "t1", json!({}));
+        r.send(Msg::Action {
+            id: ActionId::new("side-chat.choose"),
+            actor: Actor::Human,
+        });
+        r.send(Msg::Tick);
+        let list = r
+            .seen
+            .iter()
+            .find(|e| matches!(e.body, EffectBody::ConversationSideList))
+            .cloned()
+            .expect("the chooser asks which side chats exist");
+        let mut done = Completion::new(list.id, list.resource.clone(), Outcome::Accepted);
+        done.payload = Some(CompletionPayload::ConversationSideList(
+            theorem_workbench_core::completion::ConversationSideList {
+                chats: vec![theorem_workbench_core::completion::SideChatInfo {
+                    conversation_id: "side-9".into(),
+                    scope: theorem_workbench_core::effect::SideChatScope::Fresh,
+                    from: None,
+                    thread_id: Some("thread-side".into()),
+                    detached: true,
+                }],
+            },
+        ));
+        r.send(Msg::Completion(done));
+        assert!(r.drawn().contains("Reopen side-9"), "{}", r.drawn());
+        let before = r.seen.len();
+        for _ in 0..3 {
+            r.key(Key::Down, Mods::NONE);
+        }
+        r.enter();
+        let open = r.seen[before..]
+            .iter()
+            .find_map(|e| match &e.body {
+                EffectBody::ConversationSideChat(open) => Some(open.clone()),
+                _ => None,
+            })
+            .expect("choosing a closed side chat asks to reopen it");
+        assert_eq!(open.reopen.as_deref(), Some("thread-side"));
     }
 
     #[test]
@@ -6073,6 +6307,29 @@ mod tests {
     }
 
     #[test]
+    fn closing_a_running_side_chat_detaches_its_exact_owner_without_stopping() {
+        let mut r = rig();
+        let side = started_side_chat(&mut r, "start");
+        r.send(snapshot(
+            5,
+            "side-1",
+            json!({"run": {"state": "streaming", "runId": "r-9"}}),
+        ));
+        let before = r.seen.len();
+        r.send(Msg::Dock(theorem_workbench_core::DockMsg::ClosePanel(
+            theorem_workbench_core::PanelInstanceId::new(side),
+        )));
+
+        let effects = conversation_effects(&r.seen[before..]);
+        assert_eq!(effects.len(), 1);
+        assert!(matches!(effects[0].body, EffectBody::ConversationSideClose));
+        assert_eq!(
+            effects[0].resource,
+            ResourceRef::Conversation { project: PROJECT.into(), thread: "side-1".into() }
+        );
+    }
+
+    #[test]
     fn code_stop_stops_a_working_side_chat_and_refuses_an_idle_one() {
         let mut r = rig();
         let side = started_side_chat(&mut r, "start");
@@ -6202,6 +6459,33 @@ mod tests {
             Some(EffectBody::ConversationSend(send)) => send,
             other => panic!("expected a send, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn pane_restores_the_draft_for_the_recipient_it_names() {
+        let mut r = rig();
+        let recipient = |name: &str, key: &str| json!({
+            "recipient": {"name":name, "draftKey":key, "available":true},
+        });
+        r.show(1, "t1", recipient("Ada", "t1-ada"));
+        r.typed("Only for Ada");
+        assert!(r.drawn().contains("To Ada"));
+        r.show(2, "t1", json!({
+            "recipient": {"name":"Ada", "draftKey":"t1-ada-durable", "previousDraftKey":"t1-ada", "available":true},
+        }));
+        assert_eq!(draft_json(&r)["text"], "Only for Ada");
+        r.show(3, "t1", recipient("Bo", "t1-bo"));
+        assert_eq!(draft_json(&r)["text"], "");
+        r.typed("Only for Bo");
+        r.show(4, "t1", recipient("Ada", "t1-ada-durable"));
+        assert_eq!(draft_json(&r)["text"], "Only for Ada");
+        assert!(r.node("Message to Ada").is_some());
+        let effects = r.enter();
+        let send = send_effect(&effects);
+        assert_eq!(send.text, "Only for Ada");
+        assert_eq!(send.draft_key.as_deref(), Some("t1-ada-durable"));
+        r.show(5, "t1", recipient("Bo", "t1-bo"));
+        assert_eq!(draft_json(&r)["text"], "Only for Bo");
     }
 
     fn shift_enter(r: &mut Rig) -> Vec<Effect> {
@@ -7344,7 +7628,12 @@ mod tests {
         let fx = r.key(Key::Char('c'), Mods::CTRL);
         assert_eq!(fx[0].kind(), EffectKind::ConversationCancel);
         assert_eq!(draft_json(&r)["text"], json!("keep"));
-        // Esc stops it too, as the footer says.
+        // Esc can ask for Stop after the earlier request gets its answer.
+        r.send(Msg::Completion(Completion::new(
+            fx[0].id,
+            fx[0].resource.clone(),
+            Outcome::Accepted,
+        )));
         let fx = r.key(Key::Esc, Mods::NONE);
         assert_eq!(fx[0].kind(), EffectKind::ConversationCancel);
         // Idle: Ctrl+C clears the draft.

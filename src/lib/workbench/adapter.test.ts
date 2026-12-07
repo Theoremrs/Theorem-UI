@@ -35,7 +35,12 @@ import {
   stubHost,
   testEnvironment,
 } from './environment/test-host'
-import { createCheckpoints, createLayout, WORKBENCH_SCHEMA } from './layout'
+import {
+  createCheckpoints,
+  createLayout,
+  createLocalStore,
+  WORKBENCH_SCHEMA,
+} from './layout'
 import { memoryDatabase } from './layout/test-storage'
 import type {
   Completion,
@@ -138,6 +143,13 @@ const SAMPLES: { [TKind in EffectKind]: PayloadOf<TKind> } = {
     kind: 'human',
     inputId: 'ib',
     claim: { attachment: 'a', epoch: 1 },
+  },
+  terminalAgentControl: { action: { kind: 'claim' }, epoch: 1 },
+  terminalAgentInput: {
+    bytes: 'test\r',
+    inputId: 'agent-input',
+    controlId: 'fence',
+    epoch: 1,
   },
   terminalAbandonOpen: { open: 0 },
   terminalAdmit: { session: 'hc-9' },
@@ -256,7 +268,9 @@ const TERMINAL = { type: 'terminal', workspace: 'w1', session: 't1' } as const
 function effectOf(
   id: number,
   kind: EffectKind,
-  extra: Partial<Pick<Effect, 'resource' | 'revision' | 'generation'>> = {},
+  extra: Partial<
+    Pick<Effect, 'resource' | 'revision' | 'generation' | 'actor'>
+  > = {},
 ): Effect {
   const payload = SAMPLES[kind]
   return {
@@ -372,7 +386,9 @@ async function setup(
     'threads',
   ],
   fileOverrides: Record<string, unknown> = {},
-  terminalList: Partial<Pick<TerminalHost, 'canList' | 'list'>> & {
+  terminalList: Partial<
+    Pick<TerminalHost, 'canList' | 'list' | 'agentOperation'>
+  > & {
     herdr?: boolean | Record<string, unknown>
   } = {},
 ) {
@@ -531,7 +547,11 @@ describe('routing', () => {
     // Abandoning an open unbinds the terminal, so it has its own tests among the terminals.
     // An admission needs the terminal host's own call, so it has its own tests among the terminals.
     const kinds = KINDS.filter(
-      (kind) => kind !== 'terminalAbandonOpen' && kind !== 'terminalAdmit',
+      (kind) =>
+        kind !== 'terminalAbandonOpen' &&
+        kind !== 'terminalAdmit' &&
+        kind !== 'terminalAgentControl' &&
+        kind !== 'terminalAgentInput',
     )
     await performAll(t, kinds, (kind, index) =>
       effectOf(
@@ -554,6 +574,58 @@ describe('routing', () => {
         calls: 1,
       })
     }
+  })
+
+  test('agent input and control reach the host under the bound terminal and run', async () => {
+    const operations: [string, Record<string, unknown>][] = []
+    const t = await setup(
+      {},
+      undefined,
+      {},
+      {
+        async agentOperation(op, body, requestId) {
+          operations.push([op, body])
+          return {
+            outcome: 'accepted',
+            workspaceId: 'w1',
+            requestId,
+            value:
+              op === 'terminal.control'
+                ? { control_id: 'fence' }
+                : { accepted: true },
+          }
+        },
+      },
+    )
+    t.adapter.perform(effectOf(1, 'terminalOpen'))
+    await t.settle()
+    const actor = { type: 'agent' as const, runId: 'run-exact' }
+    t.adapter.perform(effectOf(2, 'terminalAgentControl', { actor }))
+    await t.settle()
+    t.adapter.perform(effectOf(3, 'terminalAgentInput', { actor }))
+    await t.settle()
+    expect(operations).toEqual([
+      [
+        'terminal.control',
+        { action: 'claim', session: 't1', epoch: 1, run_id: 'run-exact' },
+      ],
+      [
+        'terminal.input',
+        {
+          kind: 'agent',
+          session: 't1',
+          epoch: 1,
+          bytes: 'test\r',
+          run_id: 'run-exact',
+          input_id: 'agent-input',
+          control_id: 'fence',
+        },
+      ],
+    ])
+    expect(t.completions().find((c) => c.effect === 2)?.payload).toEqual({
+      type: 'terminalAgentGrant',
+      controlId: 'fence',
+    })
   })
 
   test('a document keep goes to the documents owner with its kept edits, and only there', async () => {
@@ -1016,12 +1088,16 @@ describe('layout', () => {
     }
     const { environment } = testEnvironment(host)
     await environment.settled()
+    const database = memoryDatabase()
+    const store = createLocalStore({
+      directory: 'd',
+      open: async () => database,
+    })
     const layout = createLayout({
       environment: environment as never,
-      checkpoints: createCheckpoints({
-        directory: 'd',
-        open: async () => memoryDatabase(),
-      }),
+      checkpoints: createCheckpoints({ directory: 'd', store }),
+      store,
+      scope: { account: 'tenant-1:person-1', tenant: 'tenant-1' },
     })
     const t = await setup({ layout })
     t.adapter.perform(
@@ -1172,6 +1248,7 @@ describe('terminals', () => {
       {
         inputId: 'ib',
         claim: { attachment: 'a', epoch: 1 },
+        target: { terminalId: 't1' },
       },
     ])
     expect(t.port.seen.input).toBeUndefined()
@@ -1211,6 +1288,7 @@ describe('terminals', () => {
       {
         inputId: 'i',
         claim: { attachment: 'a', epoch: 1 },
+        target: { terminalId: 't1' },
       },
     ])
     expect(t.port.seen.attach).toEqual([
@@ -1640,6 +1718,13 @@ describe('host events', () => {
         },
         { id: 'Claude Code (Herdr)', argv: ['claude'], available: false },
         { id: 'Codex (Herdr)', argv: ['codex'], available: false },
+        {
+          id: 'Nushell',
+          backend: 'herdr',
+          argv: ['nu'],
+          available: false,
+          unavailableReason: expect.any(String),
+        },
       ],
     })
 
@@ -1774,6 +1859,7 @@ describe('host events', () => {
           { ...row('hc-1', 'herdr'), command: 'claude' },
           { ...row('hc-2', 'herdr'), command: '/usr/local/bin/codex' },
           { ...row('hc-3', 'herdr'), command: 'zsh' },
+          { ...row('hc-4', 'herdr'), command: '/usr/bin/nu' },
         ],
         adoption: { state: 'settled' },
       }
@@ -1795,6 +1881,7 @@ describe('host events', () => {
         ['hc-1', 'Claude Code (Herdr)'],
         ['hc-2', 'Codex (Herdr)'],
         ['hc-3', 'Herdr shell'],
+        ['hc-4', 'Nushell'],
       ])
 
       answer = {
@@ -2229,7 +2316,7 @@ describe('host events', () => {
           .at(-1)!
           .profiles.filter((p) => p.backend === 'herdr')
           .map((p) => p.available),
-      ).toEqual([true, true, true])
+      ).toEqual([true, true, true, true])
 
       answer = {
         sessions: [row('pty-1', 'native')],
@@ -2251,6 +2338,11 @@ describe('host events', () => {
       const last = sessionLists(t).at(-1)!
       expect(last.sessions.map((s) => s.session)).toEqual(['hc-1', 'pty-1'])
       expect(last.profiles.filter((p) => p.backend === 'herdr')).toEqual([
+        expect.objectContaining({
+          available: false,
+          unavailableReason:
+            'Herdr terminals cannot be reached: the core closed the connection. Retry to reconnect.',
+        }),
         expect.objectContaining({
           available: false,
           unavailableReason:
@@ -3040,9 +3132,23 @@ describe('telling the agent its terminal stopped working', () => {
 
   test('sending to a human-started session already working tells the run when it finishes', async () => {
     const told: SessionNotice[] = []
-    const t = await setup({
-      sessions: createSessionWatch((notice) => told.push(notice)),
-    })
+    const t = await setup(
+      {
+        sessions: createSessionWatch((notice) => told.push(notice)),
+      },
+      undefined,
+      {},
+      {
+        async agentOperation(_op, _body, requestId) {
+          return {
+            outcome: 'accepted',
+            workspaceId: 'w1',
+            requestId,
+            value: { accepted: true },
+          }
+        },
+      },
+    )
     t.adapter.perform(effectOf(909, 'terminalAttach'))
     await t.settle()
     t.port.state.profile = { id: 'Claude Code (Herdr)', backend: 'native' }
@@ -3051,7 +3157,7 @@ describe('telling the agent its terminal stopped working', () => {
       status: { state: 'working' },
     }
     t.adapter.perform({
-      ...effectOf(910, 'terminalInput'),
+      ...effectOf(910, 'terminalAgentInput'),
       actor: agent,
     })
     await t.settle()

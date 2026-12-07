@@ -31,6 +31,8 @@ export type MarkupItem = {
   near?: string
   /** A highlight's label, shown as its title. */
   label?: string
+  /** A passage the person wrote a note on, not one they asked about. */
+  person?: boolean
 }
 
 type Range = { from: number; to: number }
@@ -108,9 +110,14 @@ function decorate(
     )
       continue
     const active_ = item.kind === 'passage' && item.id === active
+    const classes = [
+      CLASSES[item.kind],
+      item.person && 'is-person',
+      active_ && 'is-active',
+    ]
     decorations.push(
       Decoration.inline(range.from, range.to, {
-        class: active_ ? `${CLASSES[item.kind]} is-active` : CLASSES[item.kind],
+        class: classes.filter(Boolean).join(' '),
         'data-markup': item.id,
         ...(item.label && { title: item.label }),
       }),

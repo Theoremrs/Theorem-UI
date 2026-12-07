@@ -1,4 +1,4 @@
-// SOURCING: hand-roll — the mount of the Rust workbench (terminal/src/workbench.rs, Ratzilla on the DOM backend, loaded by terminal-screen's loadWasm exactly as the terminal drawer loads it): no library models a host element that forwards keys, pointer, wheel, IME and paste into a wasm Elm core. The owners are src/lib/workbench (connectEnvironment, createFiles, createLayout, createCheckpoints, createAdapter) and the terminal owner is that folder's terminalHost and TerminalSession from connectTerminalHost. The platform's ResizeObserver measures the host.
+// The Rust workbench uses the shared terminal screen for typography and cell geometry.
 import {
   createContext,
   useCallback,
@@ -9,7 +9,7 @@ import {
   useState,
 } from 'react'
 import type { ReactNode } from 'react'
-import { loadWasm } from '@/components/terminal/terminal-screen'
+import { CellProbe, loadWasm } from '@/components/terminal/terminal-screen'
 import { bootstrap, mutate, mutateThread, theorem } from '@/lib/theorem/client'
 import { readOrganization } from '@/lib/theorem/organization'
 import { createAdapter } from '@/lib/workbench/adapter'
@@ -34,6 +34,7 @@ import { createThreads } from '@/lib/workbench/threads/threads'
 import { conversationServices } from '@/lib/workbench/conversation/runtime'
 import { createSideChatModel } from '@/lib/workbench/conversation/side-chat-model'
 import { createSideChats } from '@/lib/workbench/conversation/side-chats'
+import { registerActivitySource } from '@/lib/workbench/activity/sources'
 import { useConversationRuntime } from '@/lib/workbench/conversation/use-conversation-runtime'
 import { createLanguage } from '@/lib/workbench/language/language'
 import { deliverReducedMotion, languagePortFor } from './mount-wiring'
@@ -57,14 +58,23 @@ import {
 import { createScm } from '@/lib/workbench/scm/scm'
 import { createScmPort } from '@/lib/workbench/scm/port'
 import { TerminalSession } from '@/lib/workbench/terminal'
-import type { ArrangementMsg, Effect, Inbound } from '@/lib/workbench/wire'
+import type {
+  ArrangementMsg,
+  Effect,
+  Inbound,
+  TerminalBackend,
+} from '@/lib/workbench/wire'
 import type { WorkbenchHandle } from '@/terminal-wasm/theorem_terminal'
 import { createArtifactsPort, createClipboardPort } from './ports'
 import { pointerJson } from './pointer-json'
 import { isMac, isPasteChord } from './paste-chord'
 import { WorkbenchCabinet } from '@/components/cabinet/workbench-cabinet'
 import { WorkbenchFace } from './workbench-face'
+import { WorkbenchAppearance } from './workbench-appearance'
+import type { TerminalPalette } from '@/lib/workbench/terminal-appearance'
 import { IconLayer } from './icon-layer'
+import { WorkspacePresence } from './workbench-presence'
+import { WorkbenchSeams } from './workbench-seams'
 import { createIconStore } from './icon-layer/store'
 import { SemanticOverlay } from './semantic-overlay'
 import { settle, typedSince } from './semantic-overlay/mirror'
@@ -81,6 +91,16 @@ export interface SurfaceHost {
   arrangements: () => { name: string; builtin: boolean }[]
   terminalViews: () => string
   restoreTerminalViews: (json: string) => void
+  revealTerminal: (
+    workspace: string,
+    session: string,
+    backend: TerminalBackend,
+  ) => boolean
+  revealSideChat: (
+    project: string,
+    conversation: string,
+    reopen?: string,
+  ) => boolean
   /** The person's key overrides (the core's `Overrides`, JSON): what the key table is rebuilt from. */
   setKeys: (overridesJson: string) => void
 }
@@ -181,6 +201,8 @@ export function WorkbenchSurface({
   loadArrangements = false,
   shown = true,
   companion = false,
+  immersive = false,
+  focusOnMount = true,
   children,
 }: {
   connect: (dispatch: Dispatch, surface: SurfaceHost) => Adapter
@@ -188,6 +210,12 @@ export function WorkbenchSurface({
   shown?: boolean
   /** Whether it stands beside the conversation rather than taking the whole sheet; the core decides what that leaves out. */
   companion?: boolean
+  /**
+   * The immersive workspace (SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0 §M1): panes tiled edge to
+   * edge with their controls in each strip, the seams drawn by the page (workbench-seams.tsx).
+   */
+  immersive?: boolean
+  focusOnMount?: boolean
   /** Called once, after the first frame is on the page: what a story or an oracle waits for. */
   onDrawn?: () => void
   /** The project whose artifacts the Artifacts panel shows; absent, the panel's page side is not mounted. */
@@ -198,9 +226,6 @@ export function WorkbenchSurface({
 }) {
   const hostId = `workbench-${useId().replace(/[^A-Za-z0-9_-]/g, '')}`
   const host = useRef<HTMLDivElement>(null)
-  // One cell wide and one line tall in the grid's own font: it changes size when the person's text
-  // size changes, which the host's box does not.
-  const probe = useRef<HTMLSpanElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const [inputElement, setInputElement] = useState<HTMLTextAreaElement | null>(
     null,
@@ -213,13 +238,16 @@ export function WorkbenchSurface({
   // The same handle as state, for the page parts that are drawn over the grid once it is up.
   const [mountedHandle, setMountedHandle] = useState<WorkbenchHandle>()
   const [root, setRoot] = useState<HTMLDivElement | null>(null)
+  const [workspacePalette, setWorkspacePalette] = useState<TerminalPalette>()
   const arranging = useRef(loadArrangements)
   const latest = useRef(connect)
   const drawn = useRef(onDrawn)
+  const mountFocus = useRef(focusOnMount)
   useEffect(() => {
     latest.current = connect
     drawn.current = onDrawn
     arranging.current = loadArrangements
+    mountFocus.current = focusOnMount
   })
 
   const [feed] = useState(createFeed)
@@ -258,6 +286,11 @@ export function WorkbenchSurface({
           restoreTerminalViews: (json) => {
             if (!disposed) mounted.restore_terminal_views(json)
           },
+          revealTerminal: (workspace, session, backend) =>
+            !disposed && mounted.reveal_terminal(workspace, session, backend),
+          revealSideChat: (project, conversation, reopen) =>
+            !disposed &&
+            mounted.reveal_side_chat(project, conversation, reopen),
           setKeys: (json) => {
             if (!disposed) mounted.set_keys(json)
           },
@@ -267,7 +300,6 @@ export function WorkbenchSurface({
       // The adapter is ready (and can take the load's effect): read the account's saved arrangements.
       if (arranging.current)
         mounted.arrangement(JSON.stringify({ type: 'load' }))
-      mounted.resize()
       // The keyboard works from load: take focus unless the person is already typing elsewhere.
       const active = document.activeElement
       const typing =
@@ -275,25 +307,12 @@ export function WorkbenchSurface({
         active !== input.current &&
         (active.isContentEditable ||
           ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName))
-      if (!typing) input.current?.focus({ preventScroll: true })
+      if (mountFocus.current && !typing)
+        input.current?.focus({ preventScroll: true })
       mounted.when_drawn(() => {
         if (!disposed) drawn.current?.()
       })
     })
-    const observer = new ResizeObserver(() => handle.current?.resize())
-    observer.observe(element)
-    // Ratzilla's DOM backend measures a cell and rebuilds the grid only on a window `resize` event,
-    // so a change of the grid's font size (the probe's box) is announced the way it expects; the
-    // frame loop then follows the grid it built. The first report is the starting size.
-    let probed: string | undefined
-    const textSize = new ResizeObserver(([entry]) => {
-      if (!entry) return
-      const size = `${entry.contentRect.width}x${entry.contentRect.height}`
-      if (probed !== undefined && probed !== size)
-        window.dispatchEvent(new Event('resize'))
-      probed = size
-    })
-    if (probe.current) textSize.observe(probe.current)
     // The wheel needs preventDefault, which React's passive listener cannot do.
     const wheel = (event: WheelEvent) => {
       event.preventDefault()
@@ -305,8 +324,6 @@ export function WorkbenchSurface({
       sink.effect = () => {}
       sink.icons = () => {}
       stopMotion()
-      observer.disconnect()
-      textSize.disconnect()
       element.removeEventListener('wheel', wheel)
       adapter?.dispose()
       handle.current?.set_visible(false)
@@ -331,11 +348,16 @@ export function WorkbenchSurface({
     mountedHandle?.set_companion(companion)
   }, [companion, mountedHandle])
 
+  useEffect(() => {
+    mountedHandle?.set_immersive(immersive)
+  }, [immersive, mountedHandle])
+
   return (
     <FeedContext.Provider value={feed}>
       <div
         ref={setRoot}
-        className="relative flex h-full min-h-0 w-full flex-1 flex-col font-mono text-[length:calc(12.5px*var(--appearance-scale-code,1))]"
+        data-terminal-type=""
+        className="relative flex h-full min-h-0 w-full flex-1 flex-col"
         onKeyDown={(event) => {
           // Keys pressed during an IME composition belong to the composition, never to the
           // workbench; some browsers report them only as keyCode 229.
@@ -353,15 +375,12 @@ export function WorkbenchSurface({
           }
         }}
       >
-        <span
-          ref={probe}
-          aria-hidden="true"
-          className="pointer-events-none invisible absolute top-0 left-0 h-[1lh] w-[1ch]"
-        />
+        <CellProbe />
         <div
           ref={host}
           id={hostId}
           aria-hidden="true"
+          data-terminal-grid=""
           data-base-ui-swipe-ignore=""
           // A press on a non-focusable element would move focus to the page; the input keeps it.
           // The press goes in from `mousedown`, the one event whose `detail` is the click count.
@@ -380,10 +399,7 @@ export function WorkbenchSurface({
             handle.current?.pointer(pointerJson('move', event))
           }
           onContextMenu={(event) => event.preventDefault()}
-          // `normal` is the leading Ratzilla measures a cell with and pitches rows by. Under the
-          // page's inherited 1.5 a line box is taller than its row: it overlaps the next row, runs
-          // past the host's last row and sets every row's background low.
-          className="relative min-h-0 flex-1 cursor-default touch-none overflow-hidden bg-term leading-[normal] whitespace-pre text-term-ink outline-none"
+          className="relative min-h-0 flex-1 cursor-default touch-none overflow-hidden bg-term whitespace-pre text-term-ink outline-none"
         />
         {/* The host-input service (ARCHITECTURE section 8): the one real text control. It takes
             IME composition, typed text and paste, and forwards what was committed. It sits
@@ -450,6 +466,10 @@ export function WorkbenchSurface({
         />
         {/* Over the grid, under whatever the page draws over it (the cabinet, the face). */}
         <IconLayer store={icons} handle={mountedHandle} />
+        {/* The seams, under the icons' layer in order but never over a cell the core drew. */}
+        {mountedHandle ? (
+          <WorkbenchSeams host={mountedHandle} palette={workspacePalette} />
+        ) : null}
         {mountedHandle && project ? (
           <WorkbenchCabinet
             host={mountedHandle}
@@ -459,6 +479,18 @@ export function WorkbenchSurface({
           />
         ) : null}
         {mountedHandle ? <WorkbenchFace host={mountedHandle} /> : null}
+        {/* The look the layout records for the workspace and each pane, and its editor. */}
+        {mountedHandle ? (
+          <WorkbenchAppearance
+            host={mountedHandle}
+            root={root}
+            onWorkspacePalette={setWorkspacePalette}
+          />
+        ) : null}
+        {/* Theo loose in the immersive workspace; the layer reads the core's frame and renders nothing elsewhere. */}
+        {mountedHandle && immersive ? (
+          <WorkspacePresence host={mountedHandle} />
+        ) : null}
         {children?.(feed, {
           handle: mountedHandle,
           root,
@@ -493,6 +525,8 @@ export function Workbench({
   projectTitle = 'This project',
   shown = true,
   companion = false,
+  immersive = false,
+  focusOnMount = true,
   children,
 }: {
   projectId: string
@@ -501,6 +535,9 @@ export function Workbench({
   shown?: boolean
   /** Whether it stands beside the conversation (WorkbenchSurface). */
   companion?: boolean
+  /** The immersive workspace (WorkbenchSurface). */
+  immersive?: boolean
+  focusOnMount?: boolean
   children?: (feed: SemanticsFeed) => ReactNode
 }) {
   const runtime = useConversationRuntime()
@@ -509,8 +546,9 @@ export function Workbench({
   // changes" pattern, so the switch happens in the same render).
   const ownSideChats = () => ({
     projectId,
-    chats: createSideChats((request) =>
-      createSideChatModel(projectId, request),
+    chats: createSideChats(
+      (request) => createSideChatModel(projectId, request),
+      projectId,
     ),
   })
   const [side, setSide] = useState(ownSideChats)
@@ -568,6 +606,10 @@ export function Workbench({
         const layout = createLayout({
           environment,
           checkpoints,
+          // The same account store the device copy and the drafts are in: a save's frozen bytes outlive
+          // this page, so a layout edit made just before a reload is still sent after it.
+          store,
+          scope: { account, tenant: identity.tenantId },
           onStatus: (status) => {
             if (!disposed && !stopped) setLayoutStatus(status)
           },
@@ -616,6 +658,53 @@ export function Workbench({
           workspaceId,
           client: theorem(),
           onAccountChange: (listener) => watch.onChange(() => listener()),
+        })
+        // The drawer and compact preview read these owners' listings.
+        const stopActivity = registerActivitySource(projectId, {
+          terminals: async () => {
+            if (!(await host.canList())) return undefined
+            const listed = await host.list()
+            return listed.sessions.map((row) => ({
+              workspace: workspaceId,
+              session: row.session,
+              label: row.name || row.command || `Terminal ${row.session}`,
+              state: row.state,
+              agentInput: row.agent_input,
+              exitCode: row.exit_code ?? null,
+            }))
+          },
+          revealTerminal: async (resource, signal) => {
+            if (!(await host.canList())) return false
+            const { sessions } = await host.list()
+            if (signal.aborted || stopped || watch.current !== account)
+              return false
+            const row = sessions.find(
+              ({ session }) => `${workspaceId}/${session}` === resource,
+            )
+            return row
+              ? surface.revealTerminal(workspaceId, row.session, row.backend)
+              : false
+          },
+          revealSideChat: async (resource) => {
+            const chat = conversation
+              .sideChats()
+              .find((row) => (row.threadId ?? row.conversationId) === resource)
+            return Boolean(
+              chat &&
+              (!chat.detached || chat.threadId) &&
+              surface.revealSideChat(
+                projectId,
+                chat.conversationId,
+                chat.detached ? chat.threadId : undefined,
+              ),
+            )
+          },
+          sideChats: () =>
+            conversation.sideChats().map((chat) => ({
+              conversationId: chat.conversationId,
+              ...(chat.threadId ? { threadId: chat.threadId } : {}),
+              ...(chat.detached ? { detached: true } : {}),
+            })),
         })
         const refresh = () => void watch.refresh()
         window.addEventListener('focus', refresh)
@@ -695,6 +784,7 @@ export function Workbench({
           },
           stop() {
             stopped = true
+            stopActivity()
             window.removeEventListener('focus', refresh)
             window.removeEventListener('pagehide', saveTerminalViews)
             watch.dispose()
@@ -784,6 +874,8 @@ export function Workbench({
           project={{ id: projectId, title: projectTitle }}
           shown={shown}
           companion={companion}
+          immersive={immersive}
+          focusOnMount={focusOnMount}
         >
           {(feed, parts) => (
             <>

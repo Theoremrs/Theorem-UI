@@ -15,8 +15,14 @@
 
 use ratatui::layout::Rect;
 
+/// The columns the immersive workspace keeps at either side of the dock.
+pub const IMMERSIVE_MARGIN_COLS: u16 = 1;
+/// The columns between side-by-side panes in the immersive workspace: half
+/// of it is room inside each pane's frame, the seam is drawn at its middle.
+pub const IMMERSIVE_GUTTER_COLS: u16 = 2;
+
 use crate::arrangement::ArrangementNotice;
-use crate::ids::Actor;
+use crate::ids::{Actor, PanelInstanceId};
 use crate::model::{Model, Notice};
 use crate::registry::Refusal;
 use crate::theme::Theme;
@@ -81,6 +87,17 @@ pub(crate) fn describe(notice: &Notice) -> Option<(String, NoticeSeverity)> {
         Notice::Refused(Refusal::UnknownPanel(panel)) => (
             format!("There is no open panel \"{}\".", panel.as_str()),
             Error,
+        ),
+        Notice::Refused(Refusal::AmbiguousTarget { candidates }) => (
+            format!(
+                "More than one panel could be meant; name one of: {}.",
+                candidates
+                    .iter()
+                    .map(PanelInstanceId::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            Warning,
         ),
         Notice::Refused(Refusal::UnknownAction(id)) => {
             (format!("There is no action \"{}\".", id.as_str()), Error)
@@ -213,11 +230,24 @@ impl Model {
     }
 
     /// The cells the dock is solved in for a frame of `full`: all of it, less
-    /// the notice row while one shows.
+    /// the notice row while one shows. The immersive workspace also keeps a
+    /// column at either side, the margin the page draws the outer seams in
+    /// (`set_immersive`), so a pane at the edge has the room inside its frame
+    /// that a pane beside a gutter has.
     pub fn dock_area_in(&self, full: Rect) -> Rect {
-        match self.notice_row(full) {
+        let area = match self.notice_row(full) {
             Some(_) => Rect::new(full.x, full.y, full.width, full.height - 1),
             None => full,
+        };
+        if self.immersive && area.width > 2 * IMMERSIVE_MARGIN_COLS {
+            Rect::new(
+                area.x + IMMERSIVE_MARGIN_COLS,
+                area.y,
+                area.width - 2 * IMMERSIVE_MARGIN_COLS,
+                area.height,
+            )
+        } else {
+            area
         }
     }
 

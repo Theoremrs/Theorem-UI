@@ -1,0 +1,6 @@
+{
+  "maxFindings": 80,
+  "minTargetSize": 24,
+  "lineHeight": { "min": 1.35, "max": 1.85 },
+  "readingMeasure": { "min": 45, "max": 90 }
+}

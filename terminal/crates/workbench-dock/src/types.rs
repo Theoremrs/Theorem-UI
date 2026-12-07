@@ -41,6 +41,15 @@ pub struct Tab {
     pub panel: PanelId,
     pub kind: PanelKind,
     pub title: String,
+    /// The name the person gave this tab, shown in place of any title the
+    /// panel or its kind gives. Saved with the layout; absent until named.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// How this pane's terminal looks where it differs from the workspace's:
+    /// the host's own record, which the dock stores and saves as given and
+    /// never reads. It travels with the tab when the tab moves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub appearance: Option<serde_json::Value>,
     #[serde(default)]
     pub view_state: serde_json::Value,
     /// Set on restore when the caller does not know `kind`. Never saved: the
@@ -55,6 +64,8 @@ impl Tab {
             panel: panel.into(),
             kind,
             title: title.to_owned(),
+            name: None,
+            appearance: None,
             view_state: serde_json::Value::Null,
             unavailable: false,
         }
@@ -85,6 +96,15 @@ pub struct DockConfig {
     pub min_rows: u16,
     /// Longest a tab label may be, in cells, close button included.
     pub max_tab_cells: u16,
+    /// Thickness, in columns, of the gutter between side-by-side groups.
+    pub gutter_cols: u16,
+    /// Thickness, in rows, of the gutter between stacked groups. Zero leaves
+    /// the seam to the page, which draws it between the rows and gives the
+    /// splitter a pixel handle (the immersive workspace).
+    pub gutter_rows: u16,
+    /// Whether each group's strip ends in its pane controls (split right,
+    /// split down, maximize).
+    pub pane_controls: bool,
 }
 
 impl Default for DockConfig {
@@ -98,6 +118,9 @@ impl Default for DockConfig {
             main_to_tools: 2.0,
             min_rows: 4,
             max_tab_cells: 24,
+            gutter_cols: 1,
+            gutter_rows: 1,
+            pane_controls: false,
         }
     }
 }

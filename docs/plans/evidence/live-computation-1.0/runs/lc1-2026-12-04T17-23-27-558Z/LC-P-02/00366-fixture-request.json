@@ -1,0 +1,36 @@
+{
+  "kind": "diagonal-quadratic",
+  "name": "seed-2654435769-case-1",
+  "generationSeed": 2654435769,
+  "coefficients": [
+    0.125,
+    0.5,
+    2,
+    8,
+    8,
+    2,
+    8
+  ],
+  "center": [
+    2,
+    2,
+    -3,
+    0,
+    2,
+    0.5,
+    2
+  ],
+  "initial": [
+    -2,
+    -0.5,
+    5,
+    -0.5,
+    5,
+    -4,
+    -2
+  ],
+  "alpha": 0.1125,
+  "steps": 5,
+  "backend": "luma-webgpu",
+  "paused": true
+}

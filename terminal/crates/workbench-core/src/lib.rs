@@ -15,6 +15,7 @@ pub mod completion;
 pub mod draft;
 pub mod effect;
 pub mod factory;
+pub mod geometry;
 pub mod host;
 pub mod icons;
 pub mod ids;
@@ -53,7 +54,10 @@ pub use ids::{
     ActionId, Actor, Capability, EffectId, EffectIds, Generation, PanelInstanceId, PanelKind,
     ResourceKind, ResourceRef, Revision, WorkspaceIdentity,
 };
-pub use model::{Counters, Focus, FollowStatus, Model, Notice, RestoreError, Viewport};
+pub use model::{
+    AppearanceRequest, Counters, Focus, FollowStatus, Model, Notice, RestoreError, TabDrop,
+    Viewport,
+};
 pub use msg::{DockMsg, Inbound, Msg, Pointer};
 pub use notice::{NoticeLine, NoticeSeverity};
 pub use panel::{

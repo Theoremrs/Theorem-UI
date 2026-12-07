@@ -1,11 +1,18 @@
 import { Outlet } from '@tanstack/react-router'
+import { AgentProfileDialog } from '@/components/agent/agent-profile-dialog'
+import { OrganizationAgentsDialog } from '@/components/agent/organization-agents-dialog'
 import { ArtifactLibraryPublication } from '@/components/artifacts/openui/publication'
+import { ArtifactRuntimeHost } from '@/components/artifacts/artifact-runtime-host'
+import { ConversationRecipientProvider } from '@/lib/theorem/conversation-recipient'
 import { CapabilityRecordsPublication } from '@/lib/artifacts/capabilities/publication'
 import { PreferencesSync } from '@/lib/theorem/models'
 import { TheoremRuntimeProvider } from '@/lib/theorem/runtime'
 import { ChatShell } from './chat-shell'
 import { CommandPalette } from './command-palette'
 import { useShellMode } from './modes'
+import { DailyHost } from '@/components/notes/daily/daily-host'
+import { UrlChoice } from '@/components/notes/media/url-choice'
+import { QueryPickerHost } from '@/components/notes/queries/query-block'
 import { useWorkbenchPlacement } from '@/components/workbench/use-workbench-placement'
 
 export default function SignedInChat({
@@ -26,12 +33,24 @@ export default function SignedInChat({
       refreshVisible={mode === 'chat' || placement !== undefined}
       onThreadIdChange={onThreadIdChange}
     >
-      <ChatShell projectId={projectId} threadId={threadId} />
-      <CommandPalette />
-      <PreferencesSync />
-      <ArtifactLibraryPublication />
-      <CapabilityRecordsPublication />
-      <Outlet />
+      <ConversationRecipientProvider>
+        <ChatShell projectId={projectId} threadId={threadId} />
+        {/* Owns every live artifact runtime above the answer, the dock and the
+            expanded view, so moving between them never starts one again. */}
+        <ArtifactRuntimeHost />
+        <CommandPalette />
+        {/* Mounted wherever the palette is, which opens it. */}
+        <AgentProfileDialog />
+        <OrganizationAgentsDialog />
+        <DailyHost />
+        {/* One of each for every editor: a pasted link's choice and the query picker. */}
+        <UrlChoice />
+        <QueryPickerHost />
+        <PreferencesSync />
+        <ArtifactLibraryPublication />
+        <CapabilityRecordsPublication />
+        <Outlet />
+      </ConversationRecipientProvider>
     </TheoremRuntimeProvider>
   )
 }

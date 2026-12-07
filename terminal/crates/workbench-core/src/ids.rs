@@ -142,6 +142,12 @@ pub enum ResourceRef {
         delegation_id: String,
         path: String,
     },
+    /// A Simulation Studio view of a workspace (`view` names it: `fractal`).
+    /// The pane shows a computation of its own; no owner holds it.
+    Studio {
+        workspace: String,
+        view: String,
+    },
 }
 
 /// The kind of resource a panel kind binds to, without the ids.
@@ -161,6 +167,7 @@ pub enum ResourceKind {
     Revision,
     Untitled,
     Delegation,
+    Studio,
 }
 
 impl ResourceRef {
@@ -174,7 +181,8 @@ impl ResourceRef {
             | Self::Directory { workspace, .. }
             | Self::Commit { workspace, .. }
             | Self::Revision { workspace, .. }
-            | Self::Untitled { workspace, .. } => Some(workspace),
+            | Self::Untitled { workspace, .. }
+            | Self::Studio { workspace, .. } => Some(workspace),
             Self::None
             | Self::Conversation { .. }
             | Self::Project { .. }
@@ -196,6 +204,7 @@ impl ResourceRef {
             Self::Revision { .. } => ResourceKind::Revision,
             Self::Untitled { .. } => ResourceKind::Untitled,
             Self::Delegation { .. } => ResourceKind::Delegation,
+            Self::Studio { .. } => ResourceKind::Studio,
         }
     }
 }

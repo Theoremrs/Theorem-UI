@@ -17,7 +17,6 @@ import {
   TerminalScreen,
   addReference,
   restartSession,
-  stopSession,
   useSessionAction,
 } from './terminal-screen'
 import type { TerminalAction } from './terminal-screen'
@@ -207,7 +206,9 @@ export function useTerminalTabs(shown: boolean, close: () => void) {
         shell.openTerminalTab(projectId)
         return
       case 'closeTab':
-        stopSession(action.tab)
+        // Closing a view never stops its agent (SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0 §5.2):
+        // the run goes on, as it does while the drawer is closed, and stays in the activity view.
+        // Stopping it is the session's own cancel.
         shell.closeTerminalTab(projectId, action.tab)
         return
       case 'selectTab':

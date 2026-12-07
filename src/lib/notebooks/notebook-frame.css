@@ -234,3 +234,36 @@ form[class^='inputs-'] {
 marimo-island {
   display: block;
 }
+
+/*
+ * A notebook that nominates an output for the stage (a cell whose source
+ * carries the `theorem.stage` mark). Inline, and for a notebook that nominates
+ * nothing, the document keeps its own flow at every size. When a host fills the
+ * surface (`panel` or `expanded`, from the presentation the page is sent), the
+ * nominated cell takes the room and the rest of the notebook follows below it
+ * in the same flow: one scroll owner, and the other outputs stay inspectable.
+ */
+[data-theorem-presentation='panel'] .cell[data-stage],
+[data-theorem-presentation='expanded'] .cell[data-stage] {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  /* The frame's own viewport, less this document's padding. Dynamic units, so
+     a browser bar appearing does not shorten the stage (Modern Web Guidance:
+     responsive-design). */
+  height: calc(100dvh - 36px);
+  min-height: 0;
+}
+
+[data-theorem-presentation='panel'] .cell[data-stage] > *,
+[data-theorem-presentation='expanded'] .cell[data-stage] > * {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* A vector output fills the room it is given, as one picture. */
+[data-theorem-presentation='panel'] .cell[data-stage] svg,
+[data-theorem-presentation='expanded'] .cell[data-stage] svg {
+  width: 100%;
+  height: 100%;
+}

@@ -54,6 +54,16 @@ pub enum DockMsg {
         path: Vec<bool>,
         delta: i32,
     },
+    /// Take hold of the splitter at `path`, as a press on its gutter does:
+    /// the pointer moves that follow drag it until the pointer comes up. The
+    /// page's pixel handle on a seam with no cells of its own sends this.
+    GrabSplitter(Vec<bool>),
+    /// An empty pane beside (`Right`) or under (`Down`) `group`, focused, with
+    /// the picker open in it.
+    Split {
+        group: GroupId,
+        side: NavDirection,
+    },
 }
 
 #[derive(Clone, PartialEq)]
@@ -77,6 +87,9 @@ pub enum Msg {
     /// side or bottom of the sheet) rather than taking the whole sheet. A
     /// companion leaves out what the sheet beside it already shows.
     Companion(bool),
+    /// Whether the workbench is the immersive workspace: panes tiled edge to
+    /// edge with page-drawn seams, each strip carrying its pane controls.
+    Immersive(bool),
     Host(HostMessage),
     Completion(Completion),
     Action {

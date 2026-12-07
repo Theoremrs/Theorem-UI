@@ -7,8 +7,20 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react'
+import type { ReactNode } from 'react'
 import { useAui, useAuiState } from '@assistant-ui/react'
+import { SavedReceipts } from '@/components/artifacts/saved-receipts'
 import { askAbout } from '@/components/chat/composer-references'
+import {
+  Menu,
+  MenuGroup,
+  MenuGroupLabel,
+  MenuItem,
+  MenuPopup,
+  MenuSeparator,
+  MenuTrigger,
+} from '@/components/coss/menu'
+import { Icon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import { documentAppDatabases } from '@/lib/blocks/app-db'
 import * as checker from '@/lib/blocks/app-checker'
@@ -29,7 +41,7 @@ import type {
   DossierState,
   FrameError,
 } from '@/lib/blocks/sandbox/protocol'
-import { describeError } from '@/lib/theorem/client'
+import { describeError, mutate, theorem } from '@/lib/theorem/client'
 import { appDocumentFor } from '@/lib/theorem/apps'
 import {
   APP_PENDING_CONTEXT_MESSAGE,
@@ -52,12 +64,37 @@ import type { ConversationMessage, Displayed } from '@/lib/theorem/app-dossier'
 import { hold, queued, sent, undelivered, useQueued } from '@/lib/theorem/dossier-queue'
 import type { Queued } from '@/lib/theorem/dossier-queue'
 import type { AppDocument, AppSnapshot } from '@/lib/theorem/apps'
+import type {
+  Receipt,
+  RuntimeRevisions,
+} from '@/components/artifacts/artifact-runtime-revisions'
+import { persistenceReceipts } from '@/components/artifacts/artifact-runtime-revisions'
+import type { RuntimeSurface } from '@/components/artifacts/artifact-runtime'
+import { cn } from '@/lib/utils'
 import { AppElement } from './app-element'
 import { AppProblems } from './app-problems'
-import { BlockFrame } from './block-frame'
+import { BlockFrame, detectExplicitReadinessPolicy } from './block-frame'
+import type {
+  FrameRoom,
+  StandbyFailure,
+  SwapStatusSnapshot,
+  VisibleActivationReceipt,
+} from './block-frame'
 import { BlockMessage } from './block-status'
 import { appDeclarations } from './html-app-handler'
 import { SourceEditor } from './source-editor'
+
+/** What the running App shows, as a runtime host reports it (artifact-runtime-revisions). */
+export type AppRunReport = {
+  /** The revision the frame was built from. */
+  running?: string
+  /** The saved revision is being built to run. */
+  building: boolean
+  /** The saved revision did not build; an earlier one may still run. */
+  failed: boolean
+  /** The frame runs the saved revision's own source. */
+  current?: boolean
+}
 
 function errorText(error: unknown): string {
   return describeError(error, 'document')
@@ -94,7 +131,7 @@ function useHostedPreview(snapshot: AppSnapshot, ready: Promise<void> | undefine
     shown?: Shown
     failed?: { html: string; problems: Array<AppProblem>; error?: string }
   }>({})
-  const urls = useRef(new Set<string>())
+  const urls = useRef<Array<string>>([])
   useEffect(() => {
     if (!ready) return
     let active = true
@@ -102,8 +139,13 @@ function useHostedPreview(snapshot: AppSnapshot, ready: Promise<void> | undefine
       ([page]) => {
         if (!active) return
         const src = URL.createObjectURL(new Blob([page], { type: 'text/html' }))
-        for (const url of urls.current) URL.revokeObjectURL(url)
-        urls.current = new Set([src])
+        // Keep the previous blob URL alive while double-buffered standby swaps,
+        // revoking only older retired URLs beyond the active + standby pair.
+        urls.current.push(src)
+        while (urls.current.length > 2) {
+          const retired = urls.current.shift()
+          if (retired) URL.revokeObjectURL(retired)
+        }
         setState({ shown: { html, src, page, snapshot: building.current } })
       },
       (failure: unknown) => {
@@ -122,9 +164,9 @@ function useHostedPreview(snapshot: AppSnapshot, ready: Promise<void> | undefine
     }
   }, [html, ready])
   useEffect(() => {
-    const made = urls.current
     return () => {
-      for (const url of made) URL.revokeObjectURL(url)
+      for (const url of urls.current) URL.revokeObjectURL(url)
+      urls.current = []
     }
   }, [])
   const failed = state.failed?.html === html ? state.failed : undefined
@@ -193,16 +235,72 @@ function AppPreview({
   onSelection,
   dossier,
   displayedRef,
+  onStart,
+  onReport,
+  chrome,
+  elsewhere = false,
+  presentation,
 }: {
   app: AppDocument
   snapshot: AppSnapshot
   onSelection: (value: AppSelectionContext | undefined) => void
   dossier: AppDossier
   displayedRef: { current: Displayed }
+  /** Called each time a frame starts the App: its startup runs. */
+  onStart?: () => void
+  onReport?: (report: AppRunReport) => void
+  /** Everything the view says about the App besides what this frame explains. */
+  chrome: ReactNode
+  /** Its conversation is not the one on screen: no Ask to fix there. */
+  elsewhere?: boolean
+  /** Where a runtime host shows this frame; absent, the page around it decides. */
+  presentation?: FrameRoom
 }) {
   const { state, error: stateError } = useDocumentReplica(app)
   const preview = useHostedPreview(snapshot, state?.ready)
   const { shown } = preview
+  const [swapStatus, setSwapStatus] = useState<SwapStatusSnapshot>()
+  const [standbyFailure, setStandbyFailure] = useState<StandbyFailure>()
+  const postedActivations = useRef(new Set<string>())
+  const activeRunId = useAuiState((s) => {
+    const thread = s.optional.thread
+    if (!thread?.isRunning) return undefined
+    const last = thread.messages.at(-1)
+    const custom = (
+      last?.metadata as { custom?: Record<string, unknown> } | undefined
+    )?.custom
+    return typeof custom?.theoremRunId === 'string'
+      ? custom.theoremRunId
+      : undefined
+  })
+  const activeRunIdRef = useRef(activeRunId)
+  useEffect(() => {
+    activeRunIdRef.current = activeRunId
+  })
+  const handleActivated = useCallback(
+    (receipt: VisibleActivationReceipt) => {
+      setStandbyFailure(undefined)
+      const runId = activeRunIdRef.current
+      if (!runId || !receipt.documentId || !receipt.sourceRevision) return
+      const key = `${runId}:${receipt.documentId}:${receipt.sourceRevision}:${receipt.visibleActive ? 'v' : 'h'}`
+      if (postedActivations.current.has(key)) return
+      postedActivations.current.add(key)
+      void mutate((headers) =>
+        theorem().chat.runs.command({
+          runId,
+          command: 'artifact-activation',
+          receipt: { ...receipt },
+          ...headers,
+        } as unknown as Parameters<
+          ReturnType<typeof theorem>['chat']['runs']['command']
+        >[0]),
+      ).catch(() => {})
+    },
+    [],
+  )
+  const handleStandbyFailed = useCallback((failure: StandbyFailure) => {
+    setStandbyFailure(failure)
+  }, [])
   // What a question names: the revision running, not merely the latest saved.
   useEffect(() => {
     displayedRef.current = {
@@ -211,6 +309,43 @@ function AppPreview({
     }
   })
   const types = useTypeCheck(snapshot.html, preview.current)
+  const runningPosition =
+    swapStatus?.activeRevision !== undefined
+      ? String(swapStatus.activeRevision)
+      : shown && String(shown.snapshot.revision.position)
+  const failedBuild = Boolean(
+    preview.problems.length || preview.error || standbyFailure,
+  )
+  const runsCurrent =
+    preview.current && !swapStatus?.preparing && !standbyFailure
+  const report = useRef(onReport)
+  useEffect(() => {
+    report.current = onReport
+  })
+  useEffect(() => {
+    report.current?.({
+      running: runningPosition || undefined,
+      building: (!runsCurrent && !failedBuild) || Boolean(swapStatus?.preparing),
+      failed: !runsCurrent && failedBuild,
+      current: runsCurrent,
+    })
+  }, [runningPosition, runsCurrent, failedBuild, swapStatus?.preparing])
+  const start = useRef(onStart)
+  useEffect(() => {
+    start.current = onStart
+  })
+  const connected = useCallback(
+    (connection: Parameters<typeof hosted.followTheme>[0]) => {
+      start.current?.()
+      const unfollow = hosted.followTheme(connection)
+      const untrack = trackRunningApp(app.documentId, snapshot.title, connection)
+      return () => {
+        untrack()
+        unfollow()
+      }
+    },
+    [app.documentId, snapshot.title],
+  )
   const [thrown, setThrown] = useState<{
     src: string
     problems: Array<AppProblem>
@@ -286,8 +421,19 @@ function AppPreview({
   )
   // What the frame threw belongs to the revision in it; it is listed with the
   // source's own problems only while that revision is the current one.
+  const standbyProblems: Array<AppProblem> = standbyFailure
+    ? [
+        standbyFailure.error && shown
+          ? traceFrameError(standbyFailure.error, hosted.hostedBuild(shown.page))
+          : {
+              kind: 'runtime',
+              message: standbyFailure.reason,
+            },
+      ]
+    : []
   const problems = [
     ...preview.problems,
+    ...standbyProblems,
     ...(preview.current
       ? [
           ...types.problems,
@@ -296,39 +442,102 @@ function AppPreview({
       : []),
   ]
   const error = preview.error || stateError
-  return (
+  // What the frame threw belongs to the revision in it, and it is listed with
+  // the source's own problems only while that revision is the current one.
+  const told = (
     <>
       {error && <BlockMessage tone="error">{error}</BlockMessage>}
       <AppProblems
         problems={problems}
-        kept={Boolean(shown) && !preview.current}
+        kept={Boolean(shown) && (!preview.current || Boolean(standbyFailure))}
         checking={types.checking}
         checkError={types.error}
-        onFix={() => {
-          const current = app.getSnapshot()
-          if (current && !current.pendingState)
-            askAbout(appRepairReference(current, problems))
-        }}
+        onFix={
+          elsewhere
+            ? undefined
+            : () => {
+                const current = app.getSnapshot()
+                if (current && !current.pendingState)
+                  askAbout(appRepairReference(current, problems))
+              }
+        }
       />
-      {shown && host ? (
+      {!shown && !error && !problems.length && (
+        <div role="status" className="flex items-center gap-2 text-xs text-ink-muted">
+          <progress
+            aria-label="Preparing interactive artifact"
+            className="h-1.5 w-24 overflow-hidden rounded-full accent-current motion-reduce:animate-none"
+          />
+          <span>Preparing interactive artifact…</span>
+        </div>
+      )}
+    </>
+  )
+  const readinessPolicy = useMemo(
+    () => (shown ? detectExplicitReadinessPolicy(shown.html) : undefined),
+    [shown?.html],
+  )
+  // A holder fills the stage: the frame is the whole rectangle, and what the
+  // App has to say about itself floats over it rather than shortening it (D2).
+  const fills = presentation !== undefined && presentation.mode !== 'inline'
+  return (
+    <>
+      {fills ? (
+        <AppFloatingChrome>
+          {chrome}
+          <div className="flex flex-col gap-2">{told}</div>
+        </AppFloatingChrome>
+      ) : (
+        <>
+          {chrome}
+          {told}
+        </>
+      )}
+      {shown && host && (
         <BlockFrame
           src={shown.src}
           host={host}
           title={snapshot.title}
-          onConnection={(connection) => {
-            const unfollow = hosted.followTheme(connection)
-            // So the agent's app.control reaches this App's named controls.
-            const untrack = trackRunningApp(app.documentId, snapshot.title, connection)
-            return () => {
-              untrack()
-              unfollow()
-            }
-          }}
+          onConnection={connected}
+          presentation={presentation}
+          doubleBuffer={carriesSource(shown.html)}
+          readinessPolicy={readinessPolicy}
+          candidateRevision={Number(shown.snapshot.revision.position)}
+          documentId={app.documentId}
+          onActivated={handleActivated}
+          onStandbyFailed={handleStandbyFailed}
+          onSwapStatus={setSwapStatus}
+          className={fills ? 'absolute inset-0' : undefined}
         />
-      ) : (
-        !error && !problems.length && <p role="status">Loading App…</p>
       )}
     </>
+  )
+}
+
+/**
+ * Everything a view says about its App, drawn over the frame a holder fills
+ * (D2): one stack over the frame's own rectangle and outside its flow, so the
+ * frame keeps the whole room rather than being shortened by what the App has to
+ * report. What stands between the parts lets a press through to the frame; each
+ * part takes its own. The host's own standing control keeps the start corner —
+ * the stage publishes its width as `--artifact-host-chrome-inline-size` — so
+ * the two cannot cover each other.
+ */
+function AppFloatingChrome({ children }: { children: ReactNode }) {
+  return (
+    <div
+      data-slot="app-chrome"
+      className="flex flex-col gap-2 overflow-y-auto p-2 [&>*]:pointer-events-auto"
+      style={{
+        position: 'absolute',
+        inset: 0,
+        insetInlineStart: 'var(--artifact-host-chrome-inline-size, 0px)',
+        zIndex: 2,
+        pointerEvents: 'none',
+      }}
+    >
+      {children}
+    </div>
   )
 }
 
@@ -486,6 +695,9 @@ function AppToolbar({
   selected,
   reload,
   attention,
+  editing,
+  hosted = false,
+  receipts,
 }: {
   snapshot: AppSnapshot
   pinnedPosition?: number | string
@@ -494,12 +706,48 @@ function AppToolbar({
   attention: boolean
   toggle: () => void
   edit: () => void
-  about: () => void
+  /** Left out when the App's conversation is not the one on screen. */
+  about?: () => void
   selected: boolean
   reload: () => void
+  /** The source editor is open, with an edit that is not saved. */
+  editing?: boolean
+  /** A runtime host draws this App: a healthy one shows one menu, not a row (D4). */
+  hosted?: boolean
+  /** The separate saves of this running App, shown inside that menu (AR-11). */
+  receipts?: ReadonlyArray<Receipt>
 }) {
   const changed =
-    pinnedPosition !== undefined && String(pinnedPosition) !== String(snapshot.revision.position)
+    pinnedPosition !== undefined &&
+    String(pinnedPosition) !== String(snapshot.revision.position)
+  // What a person has to reach without opening anything. An open unsaved edit
+  // keeps the row only where a host draws the App: a view in place has always
+  // shown the row it shows.
+  const needsPerson = !running || changed || attention || (hosted && editing)
+  // Hosted and healthy: the actions and the receipts are one small menu over
+  // the stage, so nothing standing in the view is a control row.
+  if (hosted && !needsPerson)
+    return (
+      <div
+        data-slot="app-actions"
+        // Over the frame's own corner: what it draws keeps clear of it (D3).
+        data-runtime-exclusion=""
+        // The frame's end corner, where it stood when the row was in flow: the
+        // stack over a filled frame puts it there (D2).
+        className="flex self-end"
+      >
+        <AppActions
+          running={running}
+          toggle={toggle}
+          edit={edit}
+          about={about}
+          selected={selected}
+          reload={reload}
+          pending={Boolean(snapshot.pendingState)}
+          receipts={receipts ?? []}
+        />
+      </div>
+    )
   return (
     <div
       data-slot="app-toolbar"
@@ -516,18 +764,73 @@ function AppToolbar({
       <Button size="xs" variant="ghost" onClick={edit}>
         Edit source
       </Button>
-      <Button
-        size="xs"
-        variant="ghost"
-        onClick={about}
-        disabled={snapshot.pendingState}
-      >
-        {selected ? 'Ask about selection' : 'Ask about this App'}
-      </Button>
+      {about && (
+        <Button
+          size="xs"
+          variant="ghost"
+          onClick={about}
+          disabled={snapshot.pendingState}
+        >
+          {selected ? 'Ask about selection' : 'Ask about this App'}
+        </Button>
+      )}
       <Button size="xs" variant="ghost" onClick={reload}>
         Reload
       </Button>
     </div>
+  )
+}
+
+/**
+ * The one control a healthy hosted App shows (D4): a menu with the same
+ * actions the visible row offers, each calling that same function, and the
+ * receipts of what is saved. Base UI's menu owns the keyboard: Tab reaches the
+ * trigger without opening it, ArrowDown opens onto the items, Escape closes and
+ * returns to the trigger, and the popup flips rather than clipping.
+ */
+function AppActions({
+  running,
+  toggle,
+  edit,
+  about,
+  selected,
+  reload,
+  pending,
+  receipts,
+}: {
+  running: boolean
+  toggle: () => void
+  edit: () => void
+  about?: () => void
+  selected: boolean
+  reload: () => void
+  pending: boolean
+  receipts: ReadonlyArray<Receipt>
+}) {
+  return (
+    <Menu>
+      <MenuTrigger
+        aria-label="App actions"
+        className="inline-flex size-8 items-center justify-center rounded-md text-ink-muted transition-colors outline-none hover:bg-surface-hover hover:text-ink focus-visible:ring-2 focus-visible:ring-focus pointer-coarse:size-11"
+      >
+        <Icon.More aria-hidden className="size-4" />
+      </MenuTrigger>
+      <MenuPopup align="end" className="min-w-56">
+        <MenuItem onClick={toggle}>{running ? 'Stop App' : 'Run App'}</MenuItem>
+        <MenuItem onClick={edit}>Edit source</MenuItem>
+        {about && (
+          <MenuItem disabled={pending} onClick={about}>
+            {selected ? 'Ask about selection' : 'Ask about this App'}
+          </MenuItem>
+        )}
+        <MenuItem onClick={reload}>Reload</MenuItem>
+        <MenuSeparator />
+        <MenuGroup>
+          <MenuGroupLabel>What’s saved</MenuGroupLabel>
+          <SavedReceipts receipts={receipts} className="mx-1 mb-1" />
+        </MenuGroup>
+      </MenuPopup>
+    </Menu>
   )
 }
 
@@ -579,17 +882,21 @@ function useAppDossier(
   app: AppDocument,
   openSource: (reveal: { file: string; line: number }) => void,
   displayedRef: { current: Displayed },
+  elsewhere = false,
 ): AppDossier {
   const aui = useAui()
-  const available = useAuiState((s) => s.optional.thread !== undefined)
+  // A runtime kept while its conversation is not on screen asks nothing of
+  // the conversation that is.
+  const threadShown = useAuiState((s) => s.optional.thread !== undefined)
+  const available = threadShown && !elsewhere
   const running = useAuiState((s) => s.optional.thread?.isRunning ?? false)
   const conversation = useAuiState((s) => s.optional.threads?.mainThreadId)
   const messages = useAuiState(
     (s) => s.optional.thread?.messages ?? NO_MESSAGES,
   ) as ReadonlyArray<ConversationMessage>
-  const latest = useRef({ aui, openSource, running, conversation })
+  const latest = useRef({ aui, openSource, running, conversation, elsewhere })
   useEffect(() => {
-    latest.current = { aui, openSource, running, conversation }
+    latest.current = { aui, openSource, running, conversation, elsewhere }
   })
   // What this App is holding in this conversation, from the queue's store: a
   // revision flip unmounts this view and mounts the next, and the questions
@@ -601,6 +908,8 @@ function useAppDossier(
     const listeners = new Set<(next: DossierState) => void>()
     const send = (question: Omit<Queued, 'id' | 'failed'>) => {
       const { thread } = latest.current.aui
+      if (latest.current.elsewhere)
+        throw new Error('This App’s conversation is not the one open.')
       if (!thread.source)
         throw new Error('This App is not shown in a conversation.')
       if (question.conversation !== latest.current.conversation)
@@ -650,6 +959,8 @@ function useAppDossier(
           conversation: latest.current.conversation,
           documentId: app.documentId,
         }
+        if (latest.current.elsewhere)
+          throw new Error('This App’s conversation is not the one open.')
         if (!latest.current.aui.thread.source)
           throw new Error('This App is not shown in a conversation.')
         if (latest.current.running) {
@@ -674,7 +985,7 @@ function useAppDossier(
   // sending, so two views of one App in one conversation each see what the
   // other has already sent.
   useEffect(() => {
-    if (running) return
+    if (running || elsewhere) return
     const next = queued(conversation, app.documentId).find(
       (question) => question.failed === undefined && question.conversation === conversation,
     )
@@ -687,7 +998,7 @@ function useAppDossier(
       const reason = error instanceof Error ? error.message : String(error)
       undelivered(next, reason)
     }
-  }, [running, held, dossier, conversation, app.documentId])
+  }, [running, elsewhere, held, dossier, conversation, app.documentId])
   useEffect(() => {
     dossier.set(withHeld(dossierState(messages, app.documentId, available), held))
   }, [dossier, messages, available, app.documentId, held])
@@ -698,10 +1009,37 @@ export function DocumentAppView({
   app,
   pinnedPosition,
   initiallyRunning = false,
+  elsewhere = false,
+  onStart,
+  onRevisions,
+  presentation,
+  hosted = false,
+  surface,
+  names,
 }: {
   app: AppDocument
   pinnedPosition?: number | string
   initiallyRunning?: boolean
+  /** Its conversation is not the one on screen: it asks nothing of the one that is. */
+  elsewhere?: boolean
+  /** Called each time a frame executes the App's startup. */
+  onStart?: () => void
+  /** What runs, what is saved and what is being edited, for a runtime host. */
+  onRevisions?: (revisions: RuntimeRevisions) => void
+  /**
+   * Where a runtime host shows this App: the holder's mode and the element its
+   * frame fills (D1). Given, the stage is the holder's rectangle.
+   */
+  presentation?: FrameRoom
+  /**
+   * A runtime host draws this view: its chrome is one menu, and its frame obeys
+   * the holder (D1, D4). True before the holder publishes a room, too.
+   */
+  hosted?: boolean
+  /** The surface a runtime host draws this view on, for what a view saves (AR-11). */
+  surface?: RuntimeSurface
+  /** What a runtime host calls a revision: the thread's versions, where it has them. */
+  names?: (position: string) => string | undefined
 }) {
   const { snapshot, error, attempt } = useAppSnapshot(app, pinnedPosition)
   const [edit, setEdit] = useState<Edit>()
@@ -715,6 +1053,44 @@ export function DocumentAppView({
       if (current) setEdit({ html: current.html, base: current, reveal })
     },
     displayedRef,
+    elsewhere,
+  )
+  const [run, setRun] = useState<AppRunReport>({
+    building: false,
+    failed: false,
+  })
+  const committed = snapshot && String(snapshot.revision.position)
+  const pending = Boolean(snapshot?.pendingState)
+  const saveError = error || snapshot?.saveError
+  // What runs, what is saved and what is being edited: reported to a runtime
+  // host, and the receipts this view's own chrome shows.
+  const revisions = useMemo<RuntimeRevisions>(
+    () => ({
+      committed: committed || undefined,
+      ...(running
+        ? {
+            running: run.running,
+            building: run.building,
+            failed: run.failed,
+            runsCommittedSource: run.current,
+          }
+        : { building: false, failed: false }),
+      stopped: !running,
+      editing: edit !== undefined,
+      content: { pending, ...(saveError && { error: saveError }) },
+    }),
+    [committed, running, run, edit, pending, saveError],
+  )
+  const reportRevisions = useRef(onRevisions)
+  useEffect(() => {
+    reportRevisions.current = onRevisions
+  })
+  useEffect(() => {
+    reportRevisions.current?.(revisions)
+  }, [revisions])
+  const receipts = useMemo(
+    () => persistenceReceipts(revisions, surface ?? 'inline', names),
+    [revisions, surface, names],
   )
   // What was pointed at, while it is still this revision that is on screen.
   const pointed = snapshot && selectionForSource(snapshot, selection)
@@ -724,8 +1100,11 @@ export function DocumentAppView({
         {error ?? 'Loading App…'}
       </BlockMessage>
     )
-  return (
-    <section aria-label={snapshot.title} className="flex flex-col gap-3">
+  // Everything this view says about the App, in reading order: a holder that
+  // fills the frame draws it in one stack over the frame, and a view in place
+  // draws it above the frame (D2).
+  const chrome = (
+    <>
       <AppToolbar
         snapshot={snapshot}
         pinnedPosition={pinnedPosition}
@@ -735,14 +1114,22 @@ export function DocumentAppView({
           setSelection(undefined)
         }}
         edit={() => setEdit({ html: snapshot.html, base: snapshot })}
-        about={() =>
-          void attempt(async () => {
-            askAbout(appContextReference(app.getSnapshot()!, selection))
-          })
+        // Asking adds to the composer on screen, which belongs to another
+        // conversation when this App's is elsewhere.
+        about={
+          elsewhere
+            ? undefined
+            : () =>
+                void attempt(async () => {
+                  askAbout(appContextReference(app.getSnapshot()!, selection))
+                })
         }
         selected={Boolean(selectionForSource(snapshot, selection))}
         reload={() => void attempt(() => app.load())}
         attention={Boolean(error || snapshot.saveError)}
+        editing={edit !== undefined}
+        hosted={hosted}
+        receipts={receipts}
       />
       {snapshot.pendingState && (
         <p role="status" className="text-sm text-ink-muted">
@@ -777,6 +1164,18 @@ export function DocumentAppView({
           attempt={attempt}
         />
       )}
+    </>
+  )
+  return (
+    <section
+      aria-label={snapshot.title}
+      className={cn(
+        'flex flex-col gap-3',
+        // A hosted view is the holder's rectangle: the frame fills it, and the
+        // chrome that floats over the stage takes no height from it (D2).
+        presentation && 'relative h-full min-h-0',
+      )}
+    >
       {running ? (
         <AppPreview
           app={app}
@@ -784,12 +1183,20 @@ export function DocumentAppView({
           onSelection={setSelection}
           dossier={dossier}
           displayedRef={displayedRef}
+          onStart={onStart}
+          onReport={setRun}
+          chrome={chrome}
+          elsewhere={elsewhere}
+          presentation={presentation}
         />
       ) : (
-        <p className="text-sm text-ink-muted">
-          Run this App to use its controls. Changes to its declared state are
-          saved in this document.
-        </p>
+        <>
+          {chrome}
+          <p className="text-sm text-ink-muted">
+            Run this App to use its controls. Changes to its declared state are
+            saved in this document.
+          </p>
+        </>
       )}
     </section>
   )

@@ -1,4 +1,4 @@
-// SOURCING: @xyflow/react custom node, NodeResizer and parentId subflows, coss ui input. Translated from the program canvas's GroupNodeView (program-annotations.tsx).
+// SOURCING: @xyflow/react custom node, NodeResizer and parentId subflows, coss ui input, canvas-colors for the JSON Canvas group colour and frame-background for its image. Translated from the program canvas's GroupNodeView (program-annotations.tsx).
 import { useQueryClient } from '@tanstack/react-query'
 import { NodeResizer } from '@xyflow/react'
 import type { Node, NodeProps } from '@xyflow/react'
@@ -7,7 +7,10 @@ import { Input } from '@/components/coss/input'
 import { Icon } from '@/components/icons'
 import { Button } from '@/components/ui/button'
 import type { Theorem } from '@/lib/theorem/client'
-import { editSpace, removeGroups, upsertGroup } from '@/lib/theorem/spaces'
+import { editFrameOp, removeFramesOp } from '@/lib/theorem/canvas-ops'
+import { editSpace } from '@/lib/theorem/spaces'
+import { colorOf } from './canvas-colors'
+import { FrameBackground } from './frame-background'
 
 export type GroupNodeData = { spaceId: string; group: Theorem.SpaceGroup }
 export type GroupNode = Node<GroupNodeData, 'frame'>
@@ -26,14 +29,29 @@ export function GroupNodeView({ data, selected }: NodeProps<GroupNode>) {
       editSpace(
         queryClient,
         spaceId,
-        upsertGroup({ ...group, label: label || undefined }),
+        editFrameOp({ ...group, label: label || undefined }),
       )
   }
+  const tint = colorOf(group.color)
   return (
     <div
-      className="size-full rounded-2xl border border-separator bg-ink/4 data-[selected=true]:border-focus"
+      className="relative size-full rounded-2xl border border-separator bg-ink/4 data-[selected=true]:border-focus"
       data-selected={selected}
+      style={
+        tint
+          ? {
+              borderColor: selected ? undefined : tint,
+              backgroundColor: `color-mix(in oklab, ${tint} 8%, transparent)`,
+            }
+          : undefined
+      }
     >
+      {group.background && (
+        <FrameBackground
+          src={group.background}
+          fill={group.background_style ?? 'cover'}
+        />
+      )}
       <NodeResizer
         isVisible={selected}
         minWidth={200}
@@ -41,7 +59,7 @@ export function GroupNodeView({ data, selected }: NodeProps<GroupNode>) {
         lineClassName="!border-focus"
         handleClassName="!size-2 !rounded-sm !border-focus !bg-raised"
       />
-      <header className="flex h-9 items-center gap-1 ps-3 pe-1">
+      <header className="relative flex h-9 items-center gap-1 ps-3 pe-1">
         <Input
           unstyled
           aria-label="Group label"
@@ -61,7 +79,7 @@ export function GroupNodeView({ data, selected }: NodeProps<GroupNode>) {
           title="Ungroup"
           className="nodrag opacity-0 transition-opacity hover:opacity-100 focus-visible:opacity-100 [.react-flow__node:hover_&]:opacity-100"
           onClick={() =>
-            editSpace(queryClient, spaceId, removeGroups(new Set([group.id])))
+            editSpace(queryClient, spaceId, removeFramesOp(new Set([group.id])))
           }
         >
           <Icon.Close className="size-3.5" />

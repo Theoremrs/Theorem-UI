@@ -34,6 +34,7 @@ export const THEO_COMPOSER_OWNER: NonNullable<FixtureOptions['owner']> = {
  */
 export const THEO_COMPOSER_CONVERSATION: ConversationSnapshot = {
   conversationId: 'composer-thread',
+  recipient: { name: 'Theo', draftKey: 'composer-thread/theo', available: true },
   revision: 1,
   loading: false,
   queued: [

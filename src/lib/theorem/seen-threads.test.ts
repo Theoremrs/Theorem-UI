@@ -39,19 +39,38 @@ describe('firstUnseen', () => {
 describe('keepUnread', () => {
   test('ends the look on the open thread and holds while it shows again', () => {
     const store = useSeenThreads.getState()
+    store.clearUnreadHolds()
     store.show('open')
     store.keepUnread('open')
     expect(useSeenThreads.getState().showing).toBeUndefined()
-    expect(useSeenThreads.getState().kept).toBe('open')
+    expect(useSeenThreads.getState().kept.open).toBe(true)
     useSeenThreads.getState().show('open')
-    expect(useSeenThreads.getState().kept).toBe('open')
-    useSeenThreads.getState().keepUnread(undefined)
-    expect(useSeenThreads.getState().kept).toBeUndefined()
+    expect(useSeenThreads.getState().kept.open).toBe(true)
+    useSeenThreads.getState().releaseUnread('open')
+    expect(useSeenThreads.getState().kept.open).toBeUndefined()
   })
 
-  test('leaves another thread on screen alone', () => {
-    useSeenThreads.getState().show('reading')
-    useSeenThreads.getState().keepUnread('elsewhere')
+  test('marking another thread unread preserves the open thread hold and leaves showing alone', () => {
+    const store = useSeenThreads.getState()
+    store.clearUnreadHolds()
+    store.show('reading')
+    store.keepUnread('elsewhere')
     expect(useSeenThreads.getState().showing).toBe('reading')
+    expect(useSeenThreads.getState().kept.elsewhere).toBe(true)
+
+    store.keepUnread('reading')
+    expect(useSeenThreads.getState().showing).toBeUndefined()
+    expect(useSeenThreads.getState().kept.reading).toBe(true)
+
+    store.keepUnread('third')
+    expect(useSeenThreads.getState().kept.reading).toBe(true)
+    expect(useSeenThreads.getState().kept.third).toBe(true)
+
+    store.releaseUnread('third')
+    expect(useSeenThreads.getState().kept.reading).toBe(true)
+    expect(useSeenThreads.getState().kept.third).toBeUndefined()
+
+    store.clearUnreadHolds()
+    expect(useSeenThreads.getState().kept).toEqual({})
   })
 })

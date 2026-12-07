@@ -13,6 +13,13 @@ export type StoryMeta = {
   reference?: string
   /** Width and height the reference's region is read at. */
   viewport: { width: number; height: number }
+  /**
+   * API path prefixes this story reaches for real, past the story fake. Only a
+   * story whose subject IS Theorem's own interface names one (`python-analysis`
+   * submits to the real compute route); every other story is answered from the
+   * committed fixtures.
+   */
+  live?: ReadonlyArray<string>
   /** The region of the reference this story answers: left, top, width, height. */
   region?: readonly [number, number, number, number]
   /** The part of the render that answers the reference, when the story shows more than the component: left, top, width, height. The collage shows it at twice its size. */
@@ -184,9 +191,16 @@ export const STORIES: readonly StoryMeta[] = [
     },
     evidenceDir: 'workbench-theo-composer',
   },
+  {
+    id: 'workbench-terminal-readability',
+    title: 'Full Theo workbench with the terminal readability transcript',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
+  },
   { id: 'workbench-delta-parity-before', title: 'Workbench: the same fixture as workbench-delta-parity in the colours from before the ladder', lane: 'translation', viewport: { width: 1568, height: 914 } },
   { id: 'workbench-threads-withheld', title: 'Workbench: the Threads panel where the host grants no delete, tags, pin or admission', lane: 'translation', viewport: { width: 1280, height: 640 } },
   { id: 'workbench-terminal', title: 'Workbench: a recorded terminal session with an alternate screen and a resize', lane: 'original', viewport: { width: 1280, height: 640 } },
+  { id: 'workbench-immersive', title: 'Workbench: the immersive full-screen workspace, panes tiled edge to edge with page-drawn seams and pane controls', lane: 'original', viewport: { width: 1440, height: 900 } },
   { id: 'workbench-terminal-adoption-pending', title: 'Workbench: the Shell chooser while the host is still looking for terminals', lane: 'original', viewport: { width: 1600, height: 640 } },
   { id: 'workbench-terminal-adoption-unavailable', title: 'Workbench: the Shell chooser when the host cannot list its terminals, with a reason', lane: 'original', viewport: { width: 1600, height: 640 } },
   { id: 'workbench-terminal-adoption-settled', title: 'Workbench: the Shell chooser when the host has settled and has no terminals', lane: 'original', viewport: { width: 1600, height: 640 } },
@@ -224,6 +238,7 @@ export const STORIES: readonly StoryMeta[] = [
   { id: 'workbench-replace', title: 'Workbench: Replace across the workspace from Search, asked with a preview, confirmed, run file by file, with a dirty file skipped, stopped between files and summarised', lane: 'original', viewport: { width: 1280, height: 640 } },
   { id: 'workbench-resize', title: 'Workbench: the window resized through three sizes, then the text enlarged, without clipping', lane: 'original', viewport: { width: 1440, height: 900 } },
   { id: 'workbench-keyboard-journey', title: 'Workbench: the keyboard-only journey (tools, a document, changes, a pane, an approval, a terminal) and paste and copy on each surface', lane: 'original', viewport: { width: 1440, height: 900 } },
+  { id: 'workbench-studio-fractal', title: 'Workbench: Studio opened by its chord, the Fractal Explorer driven by keys (SIM-001, SIM-002)', lane: 'original', viewport: { width: 1440, height: 900 } },
   { id: 'workbench-changes', title: 'Workbench: Changes with a diff open and a commit draft', lane: 'original', viewport: { width: 1280, height: 640 } },
   { id: 'workbench-semantic-overlay', title: 'Workbench: the accessible overlay over the grid, read through the browser accessibility tree', lane: 'original', viewport: { width: 1280, height: 640 } },
   {
@@ -408,9 +423,38 @@ export const STORIES: readonly StoryMeta[] = [
   },
   {
     id: 'chromeless-gray-scott-kit',
-    title: 'Chromeless artifacts: the Gray–Scott App on @theorem/ui, study C, built from its source',
+    title:
+      'Chromeless artifacts: the Gray–Scott App on @theorem/ui, study C, built from its source',
     lane: 'original',
     viewport: { width: 1280, height: 1100 },
+  },
+  {
+    id: 'presentation-gradient-descent',
+    title:
+      'Artifact presentation: the gradient-descent exemplar filling the workspace (contract §10)',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
+  },
+  {
+    id: 'presentation-notebook',
+    title:
+      'Artifact presentation: the Observable exemplar, its stage output filling the workspace (AP-11)',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
+  },
+  {
+    id: 'presentation-marimo',
+    title:
+      'Artifact presentation: a marimo recording hosted, its static limits said plainly (AP-11)',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
+  },
+  {
+    id: 'composer-glass',
+    title:
+      'Composer over a full-bleed focused scene: the liquid-glass composer floating at the workspace foot (WP8)',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
   },
   {
     id: 'kit-button',
@@ -630,10 +674,156 @@ export const STORIES: readonly StoryMeta[] = [
     viewport: { width: 1280, height: 720 },
   },
   {
+    id: 'agent-artifact-runtime',
+    title: 'Live App runtime continuity',
+    lane: 'original',
+    viewport: { width: 1280, height: 800 },
+    routes: { runtimeApp: true },
+  },
+  {
+    id: 'agent-activity-compact',
+    title: 'Agent activity: the compact preview above the composer',
+    lane: 'original',
+    viewport: { width: 1280, height: 800 },
+  },
+  {
+    id: 'agent-activity-drawer',
+    title: 'Agent activity: the bottom drawer, a working thread selected',
+    lane: 'original',
+    viewport: { width: 1280, height: 800 },
+  },
+  {
+    id: 'agent-activity-inventory',
+    title: 'Agent activity: project runs and terminal control',
+    lane: 'original',
+    viewport: { width: 1280, height: 800 },
+    routes: { projectInventory: true },
+  },
+  {
+    id: 'agent-activity-readability',
+    title: 'Agent activity drawer with the terminal readability transcript',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
+    routes: { terminalReadability: true },
+  },
+  {
+    id: 'agent-activity-right-all',
+    title: 'Agent activity: the right drawer over All work, with project labels',
+    lane: 'original',
+    viewport: { width: 1280, height: 800 },
+  },
+  {
+    id: 'agent-activity-workspace',
+    title: 'Agent activity: the full agent workspace, a thread waiting for approval',
+    lane: 'original',
+    viewport: { width: 1280, height: 800 },
+  },
+  {
     id: 'tool-calls-check',
     title: 'Tool calls: an App check with its problems',
     lane: 'original',
     viewport: { width: 760, height: 560 },
+  },
+  {
+    id: 'immersive-construction',
+    title:
+      'Immersive artifact: a construction in the workspace, with the composer floating over it',
+    lane: 'original',
+    viewport: { width: 1280, height: 900 },
+  },
+  {
+    id: 'reference-gradient-descent',
+    title:
+      'Reference construction: gradient descent, the loss landscape as the page',
+    lane: 'original',
+    viewport: { width: 1280, height: 900 },
+  },
+  {
+    id: 'reference-pendulum',
+    title:
+      'Reference construction: a pendulum in a Rapier world, full-bleed, with checkpoints',
+    lane: 'original',
+    viewport: { width: 1280, height: 900 },
+  },
+  {
+    id: 'reference-trust-toy',
+    title:
+      'Reference construction: a spring network built with create, duplicate, delete and extract',
+    lane: 'original',
+    viewport: { width: 1280, height: 900 },
+  },
+  {
+    id: 'python-analysis',
+    title:
+      "Scientific Python: a NumPy/SciPy analysis of the bowl, run on Theorem's compute route, with its figure as the page",
+    lane: 'original',
+    viewport: { width: 1280, height: 900 },
+    // The compute route AND the session bootstrap: a write to Theorem's
+    // interface is made with the CSRF token Theorem issued, so the token has to
+    // come from Theorem too.
+    live: ['/api/compute/v1', '/api/chat/v1/bootstrap'],
+  },
+  {
+    id: 'immersive-journey',
+    title:
+      'Immersive artifact: building a pendulum by conversation, controls and direct acts, with no inspector',
+    lane: 'original',
+    viewport: { width: 1280, height: 900 },
+  },
+  {
+    id: 'immersive-adapters',
+    title:
+      'Immersive artifact: one model, a Rapier world stepping it, drawn by three and by Phaser',
+    lane: 'original',
+    viewport: { width: 1280, height: 900 },
+  },
+  {
+    id: 'reference-trust-rule',
+    title:
+      'Reference construction: a trust rule played by a Phaser game — change a strategy or who pays whom, and watch the next rounds',
+    lane: 'original',
+    viewport: { width: 1280, height: 900 },
+  },
+  {
+    id: 'scenery-hopfield',
+    title:
+      'SceneryStack 1.1: Hopfield associative memory — 8×8 binary neuron grid over the 2D overlap energy landscape',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
+  },
+  {
+    id: 'scenery-gradient-descent',
+    title:
+      'SceneryStack 1.1: Gradient descent on a rotated quadratic bowl with direct-manipulation iterate and step vector',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
+  },
+  {
+    id: 'scenery-workbench',
+    title:
+      'SceneryStack 1.1: Acceptance & multi-view live workbench across all fixtures and rendered primitives',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
+  },
+  {
+    id: 'live-computation-workbench',
+    title:
+      'Live Computation 1.0: SceneryStack 3.0 direct-manipulation gradient descent with luma.gl 10.0.0 WebGPU compute, embedded cables.gl patch, live observer activation, and Slice C/D checks',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
+  },
+  {
+    id: 'live-app-host',
+    title:
+      'Ordinary Theorem App Host: compiles and mounts any ordinary Theorem App HTML document inside PinnedAppFrame behind the floating glass composer',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
+    live: [
+      '/api/compute/v1',
+      '/api/apps/v1/artifacts',
+      '/api/media/v1',
+      '/api/chat/v1/bootstrap',
+    ],
   },
   ...ARTIFACT_STORIES.map(({ id, title }): StoryMeta => ({
     id,

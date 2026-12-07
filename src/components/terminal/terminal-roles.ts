@@ -308,10 +308,26 @@ export function terminalRoles(
   workspace: Workspace,
   editor: TerminalEditor = GITHUB_DARK,
 ): TerminalRoles {
+  return rolesOfTheme(
+    () => terminalTheme(workspace, editor),
+    () => at(workspace['sheet-from']).l < 0.5,
+    editor,
+  )
+}
+
+/**
+ * The role contract for a theme already placed (a workspace's, or one a person
+ * generated: terminal-generate.ts), checked and repaired as above, with the
+ * same fallback when it cannot be made to read.
+ */
+export function rolesOfTheme(
+  theme: () => TerminalTheme,
+  dark: () => boolean,
+  editor: TerminalEditor = GITHUB_DARK,
+): TerminalRoles {
   let roles: TerminalRoles
   try {
-    const dark = at(workspace['sheet-from']).l < 0.5
-    roles = resolve(terminalTheme(workspace, editor), dark, editor)
+    roles = resolve(theme(), dark(), editor)
   } catch (error) {
     return {
       ...FALLBACK_ROLES,

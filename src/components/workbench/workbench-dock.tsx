@@ -2,7 +2,14 @@
 // conversation edge for its overlay and can also dock beside the sheet.
 // The bottom placement spans the frame, with the composer lifted above it.
 import { createDraggable } from 'animejs'
-import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react'
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
+import { createPortal } from 'react-dom'
 import type {
   KeyboardEvent as ReactKeyboardEvent,
   ReactNode,
@@ -404,24 +411,50 @@ function useBottomClearance(
 export function WorkbenchDock({
   placement,
   frame,
+  activityHost,
+  activityShown = false,
   children,
 }: {
   placement: Placement | undefined
   frame: HTMLElement | null
+  activityHost?: HTMLDivElement | null
+  activityShown?: boolean
   /** The workbench, told whether it shows and whether it stands beside the conversation. */
-  children: (view: { shown: boolean; companion: boolean }) => ReactNode
+  children: (view: {
+    shown: boolean
+    companion: boolean
+    /** Full screen: the panes tile edge to edge, the page draws their seams (workbench-seams.tsx). */
+    immersive: boolean
+  }) => ReactNode
 }) {
   const region = useRef<HTMLDivElement>(null)
+  const parked = useRef<HTMLDivElement>(null)
+  const [surface, setSurface] = useState<HTMLDivElement>()
+  useLayoutEffect(() => {
+    const node = document.createElement('div')
+    node.className = 'h-full min-h-0 min-w-0'
+    setSurface(node)
+    return () => node.remove()
+  }, [])
+  useLayoutEffect(() => {
+    const owner = activityHost ?? parked.current
+    if (surface && owner && surface.parentElement !== owner) owner.append(surface)
+  }, [activityHost, surface])
   const width = useShell((s) => s.sideWidth)
   const share = useShell((s) => s.terminalHeight)
   const attachment = useShell((s) => s.workbenchAttachment)
   const ground = useTerminalTheme((s) => s.roles.chrome.bg)
+  const seam = useTerminalTheme((s) => s.roles.chrome.deep)
   const viewport = useViewportWidth()
-  const drawn = dockPresentation(placement, viewport)
+  const dockPlacement = activityHost ? undefined : placement
+  const drawn = dockPresentation(dockPlacement, viewport)
   const bottom = drawn === 'bottom'
   const sideDrawer = drawn === 'side' && attachment === 'drawer'
   const drawer = bottom || sideDrawer
   const dockedSide = drawn === 'side' && !sideDrawer
+  // The immersive workspace has no sheet of its own: its panes meet the rail and the window's
+  // edges across the same seam they meet each other across.
+  const immersive = drawn === 'full'
 
   useCloseOnOutsideDoubleClick(drawer, closeWorkbench)
   useColumnEdges(sideDrawer, frame, region)
@@ -459,13 +492,21 @@ export function WorkbenchDock({
         data-active-surface={drawn === 'full' ? '' : undefined}
         // The drawers' shared hook leaves a double-click inside any drawer alone.
         data-terminal-drawer={drawer ? '' : undefined}
-        hidden={placement === undefined}
-        style={drawer ? { background: ground } : undefined}
+        hidden={dockPlacement === undefined}
+        style={
+          drawer
+            ? { background: ground }
+            : immersive
+              ? { background: seam }
+              : undefined
+        }
         className={cn(
-          'min-h-0 min-w-0 flex-col overflow-hidden rounded-xl',
+          'min-h-0 min-w-0 flex-col overflow-hidden',
           drawn && 'flex',
-          !drawer && 'relative bg-sheet shadow-sheet',
-          drawn === 'full' && 'my-(--sheet-inset) me-(--sheet-inset) flex-1',
+          !immersive && 'rounded-xl',
+          !drawer && 'relative',
+          !drawer && !immersive && 'bg-sheet shadow-sheet',
+          immersive && 'flex-1',
           dockedSide &&
             'my-(--sheet-inset) me-(--sheet-inset) w-(--dock-width) shrink-0',
           drawer && 'absolute',
@@ -492,14 +533,18 @@ export function WorkbenchDock({
             onClose={closeWorkbench}
           />
         )}
-        <div className="min-h-0 flex-1">
-          {children({
-            shown: drawn !== undefined,
-            // The page's conversation remains available beside either drawer.
-            companion: drawn === 'side' || drawn === 'bottom',
-          })}
-        </div>
+        <div ref={parked} className="min-h-0 flex-1" />
       </div>
+      {surface &&
+        createPortal(
+          children({
+            shown: activityHost ? activityShown : drawn !== undefined,
+            companion:
+              Boolean(activityHost) || drawn === 'side' || drawn === 'bottom',
+            immersive: !activityHost && immersive,
+          }),
+          surface,
+        )}
     </>
   )
 }

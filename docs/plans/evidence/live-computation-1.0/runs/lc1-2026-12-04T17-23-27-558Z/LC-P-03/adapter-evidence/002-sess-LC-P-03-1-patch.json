@@ -1,0 +1,33 @@
+{
+  "ops": [
+    {
+      "opId": "theorem-op-d23651e988e67446",
+      "id": "cables-inst-sess-LC-P-03-1",
+      "attribs": {},
+      "uiAttribs": {
+        "subPatch": "0"
+      },
+      "portsIn": [
+        {
+          "name": "x",
+          "value": 1.25
+        },
+        {
+          "name": "gain",
+          "value": -2
+        },
+        {
+          "name": "bias",
+          "value": 0.5
+        }
+      ],
+      "portsOut": [
+        {
+          "name": "result",
+          "value": -2
+        }
+      ]
+    }
+  ],
+  "settings": {}
+}

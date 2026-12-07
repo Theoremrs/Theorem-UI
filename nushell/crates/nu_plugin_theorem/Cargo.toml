@@ -1,0 +1,25 @@
+[package]
+name = "nu_plugin_theorem"
+version = "0.1.0"
+description = "Theorem commands for Nushell 0.116.1, projected from the workspace host's own operation listing"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "nu_plugin_theorem"
+path = "src/main.rs"
+
+[dependencies]
+theorem-bridge = { path = "../theorem-bridge" }
+nu-plugin.workspace = true
+nu-protocol.workspace = true
+serde_json.workspace = true
+ureq = { version = "3", default-features = false, features = ["rustls", "json"] }
+
+[dev-dependencies]
+nu-plugin-test-support.workspace = true
+
+[lints]
+workspace = true

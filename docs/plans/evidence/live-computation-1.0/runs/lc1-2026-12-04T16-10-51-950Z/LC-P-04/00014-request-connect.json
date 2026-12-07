@@ -1,0 +1,8 @@
+{
+  "from": "incompatible-source",
+  "to": "sink",
+  "sourceOverride": {
+    "dtype": "u32"
+  },
+  "replace": true
+}

@@ -1,0 +1,378 @@
+{
+  "schema": "theorem.immersive.live-cohort-report/1",
+  "specVersion": "1.1",
+  "startedAt": "2026-12-03T19:59:07.838Z",
+  "provenance": "diagnostic-real-model-turnkey",
+  "officialAcceptance": false,
+  "humanFeatureAcceptance": "not-assessed",
+  "model": "openrouter/deepseek/deepseek-v4-flash-0731",
+  "uiEndpoint": "http://localhost:3109",
+  "capabilitiesPublished": true,
+  "mode": "p11",
+  "trials": [
+    {
+      "trialId": "AUTH-01",
+      "kind": "p11-diagnostic",
+      "promptId": "AUTH-01",
+      "family": "optimization",
+      "probe": "quadratic-point",
+      "prompt": "Build an explorable flat energy landscape E(x,y)=x²/2+y²/16. Start the current point at (2,4). I should be able to grab that point, place it somewhere else, and take one gradient-descent step with step size 0.35. Make the landscape the workspace, with the explanation attached to the point.",
+      "status": "failed",
+      "totalDurationMs": 787059,
+      "attempts": [
+        {
+          "attempt": 0,
+          "label": "AUTH-01-attempt0",
+          "runId": "harnessrun:chat-a3a3eb054b6c279dcb6654c0b2ec61d8",
+          "modelUsed": "openrouter/deepseek/deepseek-v4-flash-0731",
+          "durationMs": 366152,
+          "outcome": "failed",
+          "contractMarkers": {
+            "actualPromptInRequest": true,
+            "sceneryApiReference": true,
+            "executableImportExample": true,
+            "sharedControlPreset": true,
+            "noSliderRule": true,
+            "fullWorkspaceRule": true,
+            "writeAppOffered": true
+          },
+          "modelRequestRef": {
+            "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v2/AUTH-01/AUTH-01-attempt0-model-requests.json",
+            "sha256": "1f3cb16b6145470f184e4181096bb122e4cb9d70d2a57d50a5b92cacff0e2098",
+            "bytes": 3675473
+          },
+          "authoredRef": null,
+          "detectedSceneryImports": [],
+          "hasArtifact": false,
+          "zeroSliders": true,
+          "usesScenery": false,
+          "noErrorOverlay": true,
+          "inspection": {
+            "hostInfo": {
+              "hasFocusedWorkspace": false,
+              "hasRuntime": false,
+              "runtimeDataset": null,
+              "workspaceRect": {
+                "x": 284,
+                "y": 3,
+                "width": 1153,
+                "height": 894,
+                "top": 3,
+                "right": 1437,
+                "bottom": 897,
+                "left": 284
+              },
+              "sceneRect": null,
+              "composerRect": {
+                "x": 511.9375,
+                "y": 727.8125,
+                "width": 697.125,
+                "height": 145.15625,
+                "top": 727.8125,
+                "right": 1209.0625,
+                "bottom": 872.96875,
+                "left": 511.9375
+              },
+              "capabilityDegradations": []
+            },
+            "frameInfo": {
+              "present": false
+            },
+            "beforeScreenshot": {
+              "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v2/AUTH-01/AUTH-01-attempt0-before.png",
+              "sha256": "e4f20b8bd8e857bb5f41553ad94dcc38289e835f70af68b4d3d49b0f60121310",
+              "bytes": 173278
+            },
+            "realInteraction": {
+              "exercised": false
+            }
+          }
+        },
+        {
+          "attempt": 1,
+          "label": "AUTH-01-repair1",
+          "runId": "harnessrun:chat-cfaafe77949f82593533bbc535aa4d40",
+          "modelUsed": "openrouter/deepseek/deepseek-v4-flash-0731",
+          "durationMs": 365719,
+          "outcome": "failed",
+          "contractMarkers": {
+            "actualPromptInRequest": true,
+            "sceneryApiReference": true,
+            "executableImportExample": true,
+            "sharedControlPreset": true,
+            "noSliderRule": true,
+            "fullWorkspaceRule": true,
+            "writeAppOffered": true
+          },
+          "modelRequestRef": {
+            "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v2/AUTH-01/AUTH-01-repair1-model-requests.json",
+            "sha256": "1bfee3a0d5fe3e3d85f1b33a3520b470b1f2066bd5cc95a635ded094bc99bc44",
+            "bytes": 10349439
+          },
+          "authoredRef": null,
+          "detectedSceneryImports": [],
+          "hasArtifact": false,
+          "zeroSliders": true,
+          "usesScenery": false,
+          "noErrorOverlay": true,
+          "inspection": {
+            "hostInfo": {
+              "hasFocusedWorkspace": false,
+              "hasRuntime": false,
+              "runtimeDataset": null,
+              "workspaceRect": {
+                "x": 284,
+                "y": 3,
+                "width": 1153,
+                "height": 894,
+                "top": 3,
+                "right": 1437,
+                "bottom": 897,
+                "left": 284
+              },
+              "sceneRect": null,
+              "composerRect": {
+                "x": 511.9375,
+                "y": 727.84375,
+                "width": 697.125,
+                "height": 145.15625,
+                "top": 727.84375,
+                "right": 1209.0625,
+                "bottom": 873,
+                "left": 511.9375
+              },
+              "capabilityDegradations": []
+            },
+            "frameInfo": {
+              "present": false
+            },
+            "beforeScreenshot": {
+              "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v2/AUTH-01/AUTH-01-repair1-before.png",
+              "sha256": "0e7f3dc19cf5491db627c1de629816f0e97e4124445c934e51ccff9a844c21e5",
+              "bytes": 211554
+            },
+            "realInteraction": {
+              "exercised": false
+            }
+          }
+        }
+      ]
+    },
+    {
+      "trialId": "AUTH-02",
+      "kind": "p11-diagnostic",
+      "promptId": "AUTH-02",
+      "family": "painted-field",
+      "probe": "paint-field",
+      "prompt": "Build an explorable 5 by 5 field of unit square cells, initially empty. Let me paint the cells directly with density 2 and see the total material change as I paint. The field should be the workspace; label the total next to the material.",
+      "status": "passed-diagnostic",
+      "totalDurationMs": 743922,
+      "attempts": [
+        {
+          "attempt": 0,
+          "label": "AUTH-02-attempt0",
+          "runId": "harnessrun:chat-d75ad54df059e994c5da53be8399114c",
+          "modelUsed": "openrouter/deepseek/deepseek-v4-flash-0731",
+          "durationMs": 369415,
+          "outcome": "failed",
+          "contractMarkers": {
+            "actualPromptInRequest": true,
+            "sceneryApiReference": true,
+            "executableImportExample": true,
+            "sharedControlPreset": true,
+            "noSliderRule": true,
+            "fullWorkspaceRule": true,
+            "writeAppOffered": true
+          },
+          "modelRequestRef": {
+            "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v2/AUTH-02/AUTH-02-attempt0-model-requests.json",
+            "sha256": "9a75545b4dead3b32ecaa4b4ff4cc79ceb904d08ccda06ce2fa0db08cdd56cd5",
+            "bytes": 4339385
+          },
+          "authoredRef": null,
+          "detectedSceneryImports": [],
+          "hasArtifact": false,
+          "zeroSliders": true,
+          "usesScenery": false,
+          "noErrorOverlay": true,
+          "inspection": {
+            "hostInfo": {
+              "hasFocusedWorkspace": false,
+              "hasRuntime": false,
+              "runtimeDataset": null,
+              "workspaceRect": {
+                "x": 284,
+                "y": 3,
+                "width": 1153,
+                "height": 894,
+                "top": 3,
+                "right": 1437,
+                "bottom": 897,
+                "left": 284
+              },
+              "sceneRect": null,
+              "composerRect": {
+                "x": 511.9375,
+                "y": 727.8125,
+                "width": 697.125,
+                "height": 145.15625,
+                "top": 727.8125,
+                "right": 1209.0625,
+                "bottom": 872.96875,
+                "left": 511.9375
+              },
+              "capabilityDegradations": []
+            },
+            "frameInfo": {
+              "present": false
+            },
+            "beforeScreenshot": {
+              "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v2/AUTH-02/AUTH-02-attempt0-before.png",
+              "sha256": "894a58d6969e5971083564c4433c37f522f1b23a2fe14f5bc6e3255717767a03",
+              "bytes": 164327
+            },
+            "realInteraction": {
+              "exercised": false
+            }
+          }
+        },
+        {
+          "attempt": 1,
+          "label": "AUTH-02-repair1",
+          "runId": "harnessrun:chat-db35e249566b7368bb51d1edf7694bfd",
+          "modelUsed": "openrouter/deepseek/deepseek-v4-flash-0731",
+          "durationMs": 343744,
+          "outcome": "completed",
+          "contractMarkers": {
+            "actualPromptInRequest": true,
+            "sceneryApiReference": true,
+            "executableImportExample": true,
+            "sharedControlPreset": true,
+            "noSliderRule": true,
+            "fullWorkspaceRule": true,
+            "writeAppOffered": true
+          },
+          "modelRequestRef": {
+            "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v2/AUTH-02/AUTH-02-repair1-model-requests.json",
+            "sha256": "7efc575ea5e049b02ea877586d54ffa1db0af427e3ffd8986ba0e75d862aaa71",
+            "bytes": 7652960
+          },
+          "authoredRef": {
+            "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v2/AUTH-02/AUTH-02-repair1-authored.html",
+            "sha256": "a497c1717a48e3d1fa81207c73aff875a2ed5522b8df5f1ad23b837c694f2d18",
+            "bytes": 5825,
+            "title": "Paintable density field"
+          },
+          "detectedSceneryImports": [
+            "scenerystack/dot",
+            "scenerystack/scenery",
+            "@theorem/scenery",
+            "@theorem/scenery"
+          ],
+          "hasArtifact": true,
+          "zeroSliders": true,
+          "usesScenery": true,
+          "noErrorOverlay": true,
+          "inspection": {
+            "hostInfo": {
+              "hasFocusedWorkspace": true,
+              "hasRuntime": true,
+              "runtimeDataset": {
+                "slot": "artifact-runtime",
+                "runtimeId": "runtime-1",
+                "visible": "true"
+              },
+              "workspaceRect": {
+                "x": 284,
+                "y": 3,
+                "width": 1153,
+                "height": 894,
+                "top": 3,
+                "right": 1437,
+                "bottom": 897,
+                "left": 284
+              },
+              "sceneRect": {
+                "x": 284,
+                "y": 3,
+                "width": 1153,
+                "height": 894,
+                "top": 3,
+                "right": 1437,
+                "bottom": 897,
+                "left": 284
+              },
+              "composerRect": {
+                "x": 1397,
+                "y": 11,
+                "width": 32,
+                "height": 32,
+                "top": 11,
+                "right": 1429,
+                "bottom": 43,
+                "left": 1397
+              },
+              "capabilityDegradations": []
+            },
+            "frameInfo": {
+              "present": true,
+              "url": "blob:http://localhost:3109/4a5a7c4f-4a72-4041-8fb3-13e98c5c30ca",
+              "rangeInputs": 0,
+              "visibleAriaSliders": 0,
+              "ariaSliders": [],
+              "sceneryStages": 0,
+              "canvases": 0,
+              "svgs": 0,
+              "sceneryRegistry": null,
+              "textPreview": "",
+              "hasErrorOverlay": false
+            },
+            "beforeScreenshot": {
+              "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v2/AUTH-02/AUTH-02-repair1-before.png",
+              "sha256": "9a4b2de563ffffa280b14513ba64e09d862fbe9a7de0028c4983009f47c8640f",
+              "bytes": 68283
+            },
+            "realInteraction": {
+              "exercised": true,
+              "dragFrom": [
+                861,
+                378
+              ],
+              "dragTo": [
+                921,
+                343
+              ],
+              "pixelsChanged": true,
+              "beforeSha256": "9a4b2de563ffffa280b14513ba64e09d862fbe9a7de0028c4983009f47c8640f",
+              "afterSha256": "7b9f81139998e0426e393093acbaee538899014398b8b622a353a8f38a70e62d"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "finishedAt": "2026-12-03T20:24:38.821Z",
+  "summary": {
+    "all": {
+      "total": 2,
+      "passedDiagnostic": 1,
+      "failed": 1,
+      "firstAttemptPassed": 0,
+      "contractDeliveredInAll": true
+    },
+    "p11Diagnostic": {
+      "total": 2,
+      "passedDiagnostic": 1,
+      "failed": 1,
+      "firstAttemptPassed": 0,
+      "contractDeliveredInAll": true
+    },
+    "unfamiliarCohort": {
+      "total": 0,
+      "passedDiagnostic": 0,
+      "failed": 0,
+      "firstAttemptPassed": 0,
+      "contractDeliveredInAll": true
+    }
+  }
+}

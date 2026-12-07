@@ -1,0 +1,52 @@
+{
+  "schema": "theorem-doc-session/compat-fixtures/v1",
+  "loroVersion": "1.13.9",
+  "capturedBy": "THEOREM_CAPTURE_COMPAT=1 cargo nextest run --locked -p theorem-doc-session --test it -E 'test(compat_fixtures)' --manifest-path rustyredcore_THG/Cargo.toml",
+  "snapshot": {
+    "file": "full-snapshot.loro",
+    "sha256": "196dcd099ca155e01985dbb3777fa27d7beea45cf617f48af99c131b76c39597",
+    "description": "Canonical full snapshot (ExportMode::Snapshot) of the eight-block baseline: every mark family, nested paragraphs, a code block with attributes, and Unicode/emoji/CJK text."
+  },
+  "updates": [
+    {
+      "file": "update-01-text.loro",
+      "sha256": "bf3417964c65450515a408d3113beca5f4252af97256e0a52093b8bdfb02d211",
+      "description": "Text inserts and deletes in two blocks, at character boundaries a byte-offset editor would have to recompute."
+    },
+    {
+      "file": "update-02-marks.loro",
+      "sha256": "8c30be229935e63de2d30b89dc4cc7ec730e7bfac8b41d07b115ce8a9596a874",
+      "description": "Overlapping bold and italic runs, a code mark, and the link mark cleared through unmark, which takes scalar offsets where the caller holds bytes."
+    },
+    {
+      "file": "update-03-tree-move.loro",
+      "sha256": "0f045c4aa3df94b39aa45c5e431ca28750d04d33b82271b59adeb25eb64dcaa8",
+      "description": "A sibling reorder through the fractional index and a reparent under the heading, both by stable tree identity."
+    },
+    {
+      "file": "update-04-kind-conversion.loro",
+      "sha256": "7bd243b941533220fafd47cce38c217f4c612e2a9c37ccdcbf7884b0ee3c5c93",
+      "description": "Two registry conversions: list to checklist, paragraph to quote."
+    },
+    {
+      "file": "update-05-attrs.loro",
+      "sha256": "dfc474de12c170f615b1861f8ea844cce259ed08d2b1e76938ce475c1c610a57",
+      "description": "Attribute changes on two blocks and a new marked paragraph inserted before the divider."
+    },
+    {
+      "file": "update-06-trash.loro",
+      "sha256": "1da3aa8f15b192aa541b94402604255ec0da50fe3bc57c77c4b9d9c4ec2a2f52",
+      "description": "A parked block: it leaves the document outline but keeps its identity under the theorem.trash root."
+    },
+    {
+      "file": "update-07-unicode.loro",
+      "sha256": "1897536fd079fa7a9d63b98755810f5ac46adae8536c9b21dcc2b37e7f8adbe8",
+      "description": "Emoji, CJK and combining text appended to the deepest block, a split inside the emoji cluster on a character boundary, and a mark across the split."
+    }
+  ],
+  "state": {
+    "file": "expected-state.json",
+    "sha256": "0cde6d40db28a436f53c0c9b28df68d4fd85a34a82de9dc0ce041b5270e12364",
+    "description": "The semantic state recorded after the snapshot and after each update: document-order blocks with marks and attributes, every tree node with its parent and parking marker, and the version vector."
+  }
+}

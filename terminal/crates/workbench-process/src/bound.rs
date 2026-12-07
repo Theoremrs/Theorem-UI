@@ -8,15 +8,16 @@ use std::collections::BTreeMap;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use ratatui::layout::Rect;
-use theorem_workbench_core::completion::{Outcome, TerminalOpened};
+use theorem_workbench_core::completion::{CompletionPayload, Outcome, TerminalOpened};
 use theorem_workbench_core::effect::{
-    Effect, EffectBody, InputKind, TerminalAttach, TerminalBackend, TerminalClaim, TerminalInput,
-    TerminalInputBytes, TerminalResize,
+    Effect, EffectBody, InputKind, TerminalAgentControl, TerminalAgentInput, TerminalAttach,
+    TerminalBackend, TerminalClaim, TerminalControlAction, TerminalInput, TerminalInputBytes,
+    TerminalResize,
 };
 use theorem_workbench_core::host::{
     ConnectivityState, HostMessage, ProgramReport, TerminalAdoption, TerminalModes,
 };
-use theorem_workbench_core::ids::{EffectId, Generation, ResourceRef};
+use theorem_workbench_core::ids::{Actor, EffectId, Generation, ResourceRef};
 use theorem_workbench_core::{Ctx, EmitError};
 use theorem_workbench_vt::Screen;
 
@@ -138,11 +139,27 @@ pub(crate) enum Delivery {
     Pending,
     /// The outcome is unknown. Resent only by a person, with the same id.
     Unknown(String),
+    /// An agent's input whose outcome was unknown when a person typed into
+    /// the terminal. It is kept, shown and never resent: the person's input
+    /// wins, and the agent must observe the terminal again before it acts.
+    Held(String),
+}
+
+/// Where a terminal stands between the person at the keyboard and an agent
+/// run steering it. Human input always wins: a person typing or pasting
+/// fences agent input to this terminal until the person hands it back. The
+/// revision counts the person's interventions so the agent proves it
+/// observed the terminal after the latest one.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Control {
+    pub revision: u64,
+    pub fenced: bool,
 }
 
 #[derive(Clone, Debug)]
 pub(crate) struct Sent {
     pub body: Wire,
+    pub actor: Actor,
     pub delivery: Delivery,
 }
 
@@ -152,6 +169,7 @@ pub(crate) struct Sent {
 pub(crate) enum Wire {
     Text(TerminalInput),
     Bytes(TerminalInputBytes),
+    Agent(TerminalAgentInput),
 }
 
 impl Wire {
@@ -159,6 +177,7 @@ impl Wire {
         match self {
             Self::Text(t) => EffectBody::TerminalInput(t.clone()),
             Self::Bytes(b) => EffectBody::TerminalInputBytes(b.clone()),
+            Self::Agent(input) => EffectBody::TerminalAgentInput(input.clone()),
         }
     }
 }
@@ -199,6 +218,9 @@ pub(crate) enum Block {
     Attaching,
     /// An End was asked of the host; keys would go to a program being ended.
     Ending,
+    /// A person typed here and has not handed the terminal back: agent input
+    /// is held out, not interleaved with theirs.
+    Fenced,
     Full,
 }
 
@@ -229,6 +251,9 @@ pub(crate) struct Bound {
     /// `Uncertain`.
     pub initial: Option<Option<String>>,
     pub inputs: BTreeMap<EffectId, Sent>,
+    /// A receipt from the host, scoped to its binding epoch.
+    pub agent_grant: Option<(String, u64, String)>,
+    control_requests: BTreeMap<EffectId, (Actor, TerminalControlAction, u64)>,
     /// What the body asks of the program's grid, as (cols, rows).
     pub want: (u16, u16),
     requested: Option<(u16, u16)>,
@@ -238,6 +263,8 @@ pub(crate) struct Bound {
     pub end: EndAsk,
     end_effect: Option<EffectId>,
     pub selecting: bool,
+    /// Who holds the keyboard: see [`Control`].
+    pub control: Control,
     /// The previous program of this pane, when this one was started to follow
     /// a lost one.
     pub follows: Option<String>,
@@ -283,6 +310,8 @@ impl Bound {
             attaches: BTreeMap::new(),
             initial: Some(None),
             inputs: BTreeMap::new(),
+            agent_grant: None,
+            control_requests: BTreeMap::new(),
             want: (cols, rows),
             requested: None,
             resize: None,
@@ -291,6 +320,7 @@ impl Bound {
             end: EndAsk::No,
             end_effect: None,
             selecting: false,
+            control: Control::default(),
             follows: None,
             gone: false,
             report: ProgramReport::Unavailable,
@@ -441,6 +471,81 @@ impl Bound {
         cx.emit(|id| Effect::new(id, resource, body).with_generation(generation))
     }
 
+    fn emit_as(&self, cx: &mut Ctx, actor: Actor, body: EffectBody) -> Result<EffectId, EmitError> {
+        let resource = self.resource();
+        let generation = Generation(self.epoch);
+        cx.emit_as(actor, |id| {
+            Effect::new(id, resource, body).with_generation(generation)
+        })
+    }
+
+    pub(crate) fn request_control(
+        &mut self,
+        cx: &mut Ctx,
+        actor: Actor,
+        action: TerminalControlAction,
+    ) -> Result<(), Block> {
+        self.gate()?;
+        let epoch = self.epoch;
+        let body = EffectBody::TerminalAgentControl(TerminalAgentControl {
+            epoch,
+            action: action.clone(),
+        });
+        let effect = self
+            .emit_as(cx, actor.clone(), body)
+            .map_err(|_| Block::Full)?;
+        self.control_requests.insert(effect, (actor, action, epoch));
+        Ok(())
+    }
+
+    pub(crate) fn control_complete(
+        &mut self,
+        effect: EffectId,
+        outcome: &Outcome,
+        payload: Option<&CompletionPayload>,
+    ) -> bool {
+        let Some((actor, action, epoch)) = self.control_requests.remove(&effect) else {
+            return false;
+        };
+        if epoch != self.epoch {
+            return true;
+        }
+        match outcome {
+            Outcome::Accepted => match (actor, action, payload) {
+                (
+                    Actor::Agent { run_id },
+                    TerminalControlAction::Claim,
+                    Some(CompletionPayload::TerminalAgentGrant(grant)),
+                ) => {
+                    self.agent_grant = Some((run_id, epoch, grant.control_id.clone()));
+                    self.notice = Some(Note::new(
+                        Tone::Muted,
+                        "The host granted this run terminal input.",
+                    ));
+                }
+                (Actor::Human, TerminalControlAction::HandBack, _) => self.hand_back(),
+                (_, TerminalControlAction::Release { control_id }, _)
+                    if self
+                        .agent_grant
+                        .as_ref()
+                        .is_some_and(|(_, _, held)| *held == control_id) =>
+                {
+                    self.agent_grant = None;
+                }
+                _ => {}
+            },
+            Outcome::Refused { reason, .. }
+            | Outcome::Failed { reason }
+            | Outcome::Uncertain { reason } => {
+                self.notice = Some(Note::new(
+                    Tone::Warning,
+                    format!("Terminal control: {reason}"),
+                ));
+            }
+        }
+        true
+    }
+
     pub(crate) fn running(&self) -> bool {
         self.status == Status::Running
     }
@@ -539,12 +644,36 @@ impl Bound {
                 claim,
             }),
         };
-        match self.emit(cx, body.effect_body()) {
+        self.send_wire(cx, body, Actor::Human)
+    }
+
+    pub(crate) fn agent_input(
+        &mut self,
+        cx: &mut Ctx,
+        bytes: String,
+        control_id: String,
+    ) -> Result<(), Block> {
+        self.gate()?;
+        if self.control.fenced {
+            return Err(Block::Fenced);
+        }
+        let body = Wire::Agent(TerminalAgentInput {
+            bytes,
+            control_id,
+            epoch: self.epoch,
+            input_id: self.mint(),
+        });
+        self.send_wire(cx, body, cx.actor().clone())
+    }
+
+    fn send_wire(&mut self, cx: &mut Ctx, body: Wire, actor: Actor) -> Result<(), Block> {
+        match self.emit_as(cx, actor.clone(), body.effect_body()) {
             Ok(effect) => {
                 self.inputs.insert(
                     effect,
                     Sent {
                         body,
+                        actor,
                         delivery: Delivery::Pending,
                     },
                 );
@@ -568,12 +697,13 @@ impl Bound {
             let Some(sent) = self.inputs.remove(&old) else {
                 continue;
             };
-            match self.emit(cx, sent.body.effect_body()) {
+            match self.emit_as(cx, sent.actor.clone(), sent.body.effect_body()) {
                 Ok(effect) => {
                     self.inputs.insert(
                         effect,
                         Sent {
                             body: sent.body,
+                            actor: sent.actor,
                             delivery: Delivery::Pending,
                         },
                     );
@@ -583,6 +713,76 @@ impl Bound {
                 }
             }
         }
+    }
+
+    /// A person typed or pasted here. Agent input to this terminal is fenced
+    /// until [`Bound::hand_back`]; agent input whose outcome was unknown is
+    /// held, not resent behind the person's words. Input the host already
+    /// has may finish: it cannot be taken back.
+    pub(crate) fn intervene(&mut self) {
+        self.control.revision += 1;
+        self.control.fenced = true;
+        // The host fences the run on the person's input; this pane forgets
+        // the grant, so the agent must claim again after the handback.
+        self.agent_grant = None;
+        let mut held = 0;
+        for sent in self.inputs.values_mut() {
+            if matches!(sent.actor, Actor::Agent { .. })
+                && let Delivery::Unknown(reason) = &sent.delivery
+            {
+                sent.delivery = Delivery::Held(reason.clone());
+                held += 1;
+            }
+        }
+        if held > 0 {
+            self.notice = Some(Note::new(
+                Tone::Warning,
+                format!(
+                    "{held} agent input(s) with an unknown outcome are held: you typed here. They will not be resent."
+                ),
+            ));
+        }
+    }
+
+    /// The person gives the terminal back. Held agent input is discarded, by
+    /// name, since it was written for a terminal that has since changed. The
+    /// agent still has to observe the new revision before it acts.
+    pub(crate) fn hand_back(&mut self) {
+        if !self.control.fenced {
+            return;
+        }
+        self.control.fenced = false;
+        let before = self.inputs.len();
+        self.inputs
+            .retain(|_, s| !matches!(s.delivery, Delivery::Held(_)));
+        let dropped = before - self.inputs.len();
+        self.notice = Some(Note::new(
+            Tone::Muted,
+            if dropped == 0 {
+                "Handed back to the agent.".to_owned()
+            } else {
+                format!(
+                    "Handed back to the agent. {dropped} held agent input(s) were discarded, not sent."
+                )
+            },
+        ));
+    }
+
+    /// Why an agent may not type now, or none when it may. `seen` is the
+    /// revision it says it observed.
+    pub(crate) fn agent_refusal(&self, seen: Option<&str>) -> Option<String> {
+        let revision = self.control.revision;
+        if self.control.fenced {
+            return Some(format!(
+                "Human intervened: a person typed into this terminal (revision {revision}) and has not handed it back. Nothing was sent."
+            ));
+        }
+        if revision > 0 && seen.and_then(|s| s.parse::<u64>().ok()) != Some(revision) {
+            return Some(format!(
+                "Human intervened: the terminal changed under a person's hands. Read the terminal again, then repeat this action with option \"{revision}\" (its current revision). Nothing was sent."
+            ));
+        }
+        None
     }
 
     pub(crate) fn unknown_inputs(&self) -> usize {
@@ -601,11 +801,7 @@ impl Bound {
 
     /// One resize in flight; the latest wanted size follows it.
     pub(crate) fn pump_resize(&mut self, cx: &mut Ctx) {
-        if !self.size_known
-            || self.resize.is_some()
-            || !self.running()
-            || self.attaching()
-        {
+        if !self.size_known || self.resize.is_some() || !self.running() || self.attaching() {
             return;
         }
         let (rows, cols) = self.screen.size();

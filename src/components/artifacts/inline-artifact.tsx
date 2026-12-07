@@ -32,6 +32,7 @@ export function InlineArtifact({
   artifactId,
   partId,
   current,
+  expand,
 }: {
   title: string
   actions?: ReactNode
@@ -39,6 +40,12 @@ export function InlineArtifact({
   artifactId?: string
   partId?: string
   current?: boolean
+  /**
+   * Expansion owned elsewhere: a hosted runtime expands into the runtime
+   * host's own view (artifact-runtime-host), so this dialog stays in the
+   * answer and its toggle asks the host.
+   */
+  expand?: { expanded: boolean; toggle: () => void }
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const toggle = useRef<HTMLButtonElement>(null)
@@ -116,21 +123,35 @@ export function InlineArtifact({
         'backdrop:bg-black/40 supports-backdrop-filter:backdrop:backdrop-blur-xs',
       )}
     >
-      {/* Over the frame's corner while inline (styles.css, "Host actions"). */}
-      <div data-host-actions="" className="flex shrink-0 items-center justify-end gap-1 pb-1">
+      {/* Over the frame's corner while inline (styles.css, "Host actions") —
+          unless a runtime host draws this App, which portals its frame into the
+          stage over the answer: a floating row would be under that frame, so a
+          person could not press Expand at all (WP5's finding). Then the row is a
+          real line, and the frame starts below it. */}
+      <div
+        data-host-actions=""
+        data-floating={expand ? undefined : ''}
+        className="flex shrink-0 items-center justify-end gap-1 pb-1"
+      >
         {actions}
         <Button
           ref={toggle}
           type="button"
           variant="ghost"
           size="icon-sm"
-          aria-expanded={full}
+          aria-expanded={expand ? expand.expanded : full}
           {...OPENS_WHOLE}
-          onClick={() => place(!full)}
+          onClick={() => (expand ? expand.toggle() : place(!full))}
           className="text-ink-muted hover:text-ink pointer-coarse:size-11"
         >
-          {full ? <Icon.Close aria-hidden /> : <Icon.Expand aria-hidden />}
-          <span className="sr-only">{full ? 'Collapse' : 'Expand'}</span>
+          {(expand ? expand.expanded : full) ? (
+            <Icon.Close aria-hidden />
+          ) : (
+            <Icon.Expand aria-hidden />
+          )}
+          <span className="sr-only">
+            {(expand ? expand.expanded : full) ? 'Collapse' : 'Expand'}
+          </span>
         </Button>
       </div>
       <div {...{ [PRESENTATION_ROOM]: '' }} className={cn('min-h-0 w-full', full && 'flex-1 overflow-auto')}>

@@ -1,0 +1,282 @@
+{
+  "generatedAt": "2026-12-04T19:40:11.217Z",
+  "frozenHostCommit": "4ae5254b3015513c34ffafaeafd0a45b47add6fc",
+  "officialAcceptance": false,
+  "humanAcceptance": "not-assessed",
+  "hostDiffBytes": 0,
+  "criteria": {
+    "AIC-01": {
+      "status": "pass",
+      "pavilion": {
+        "dockRect": {
+          "x": 439,
+          "y": 590,
+          "width": 402,
+          "height": 54,
+          "bottom": 644
+        },
+        "composerGapPx": 12,
+        "hasTopBar": false,
+        "defaultHandles": 0,
+        "sliders": 0,
+        "viewText": "Walkthrough"
+      },
+      "observatory": {
+        "dockRect": {
+          "x": 459,
+          "y": 590,
+          "width": 363,
+          "height": 54,
+          "bottom": 644
+        },
+        "composerGapPx": 12,
+        "hasTopBar": false,
+        "defaultHandles": 0,
+        "sliders": 0,
+        "viewText": "Sweep"
+      },
+      "luminousField": {
+        "dockRect": {
+          "x": 482,
+          "y": 590,
+          "width": 316,
+          "height": 54,
+          "bottom": 644
+        },
+        "composerGapPx": 12,
+        "playText": "Run",
+        "timeText": "00:04",
+        "viewText": "Vortex"
+      }
+    },
+    "AIC-02": {
+      "status": "pass",
+      "hostDiffBytes": 0,
+      "desktopPromotedDock": [
+        "harmonic-resonance-tuner"
+      ],
+      "desktopOverflowMore": [
+        "boost-filament-energy",
+        "dampen-vortex-surge"
+      ],
+      "phoneOverflowMore": [
+        "harmonic-resonance-tuner",
+        "boost-filament-energy",
+        "dampen-vortex-surge"
+      ],
+      "presenterCheck": {
+        "open": true,
+        "presenterId": "presenter:harmonic-resonance-tuner",
+        "fields": 5,
+        "sliders": 0,
+        "summary": "Balanced Vortex · Curl 1.35 (Below surge threshold) · Swirl 4.60m · Driver 0.55 Hz / 0.96"
+      },
+      "refusalCheck": {
+        "status": "refused",
+        "reason": "Requires curl strength >= 1.50 (currently 1.35). Raise curl in Harmonic Resonance Tuner first."
+      },
+      "causalExecution": {
+        "beforeCurl": 1.35,
+        "curlAfterPeak": 1.85,
+        "dampenStatus": "applied",
+        "curlAfterDampen": 1.05,
+        "undoDepth": 2
+      }
+    },
+    "AIC-03": {
+      "status": "pass",
+      "handlesBeforeSelect": 0,
+      "offscreenDetachedHandlesGuarded": true,
+      "handlesAfterSelect": 1,
+      "afterHandle": {
+        "radius": 2.04,
+        "undoDepth": 1
+      },
+      "afterInspector": {
+        "radius": 2.4,
+        "undoDepth": 2
+      },
+      "agentControlRpc": {
+        "listedCount": 7,
+        "setOutcome": "applied",
+        "setVal": 1.58
+      },
+      "afterAgent": {
+        "radius": 1.58,
+        "undoDepth": 3
+      },
+      "afterUndoAll": {
+        "radius": 1.92,
+        "undoDepth": 0
+      }
+    },
+    "AIC-04": {
+      "status": "pass",
+      "composerHeightCollapsed": 120,
+      "composerHeightExpanded": 144,
+      "dockGapAboveExpandedComposerPx": 12,
+      "sameComposerDomNode": true,
+      "draftPreserved": true,
+      "draftLength": 145,
+      "selectedSubjectPreserved": true
+    },
+    "AIC-08": {
+      "status": "pass",
+      "measurements": {
+        "dusk": {
+          "minTextOverBrightAndDark": 12.73,
+          "minMutedOverBrightAndDark": 7.17,
+          "primaryActionContrast": 9.42,
+          "solidFallbackActive": false
+        },
+        "graphite": {
+          "minTextOverBrightAndDark": 13.28,
+          "minMutedOverBrightAndDark": 7.84,
+          "primaryActionContrast": 9,
+          "solidFallbackActive": false
+        },
+        "pearl": {
+          "minTextOverBrightAndDark": 12.09,
+          "minMutedOverBrightAndDark": 5.91,
+          "primaryActionContrast": 6.19,
+          "solidFallbackActive": false
+        },
+        "dusk-solid-bright-plate": {
+          "minTextOverBrightAndDark": 14.62,
+          "minMutedOverBrightAndDark": 8.24,
+          "primaryActionContrast": 9.42,
+          "solidFallbackActive": true
+        }
+      }
+    },
+    "AIC-10": {
+      "status": "pass",
+      "revBefore": 7,
+      "revAfter": 7,
+      "digestPreserved": true,
+      "restoredDefaultDock": true
+    },
+    "AIC-07": {
+      "status": "pass",
+      "composerSpaceIgnored": true,
+      "numericInputSpaceIgnored": true,
+      "escapeRestoredFocusToTrigger": true
+    },
+    "AIC-09": {
+      "status": "pass",
+      "countWithExtra": 2,
+      "countAfterUnmount": 1,
+      "worldDisposed": false,
+      "revPreserved": true,
+      "timePreserved": true
+    },
+    "AIC-05": {
+      "status": "pass",
+      "desktop": {
+        "width": 1280,
+        "height": 800,
+        "dockButtons": [
+          {
+            "label": "Play animation",
+            "w": 92,
+            "h": 40
+          },
+          {
+            "label": "Playback time 00:10 of 00:16. Open exact time and stepping.",
+            "w": 107,
+            "h": 40
+          },
+          {
+            "label": "Current view Walkthrough. Change view or shot.",
+            "w": 126,
+            "h": 40
+          },
+          {
+            "label": "More artifact actions",
+            "w": 40,
+            "h": 40
+          }
+        ]
+      },
+      "phone": {
+        "width": 390,
+        "height": 844,
+        "dockButtons": [
+          {
+            "label": "Play animation",
+            "w": 44,
+            "h": 44
+          },
+          {
+            "label": "Playback time 00:10 of 00:16. Open exact time and stepping.",
+            "w": 96,
+            "h": 44
+          },
+          {
+            "label": "Current view Walkthrough. Change view or shot.",
+            "w": 117,
+            "h": 44
+          },
+          {
+            "label": "More artifact actions",
+            "w": 44,
+            "h": 44
+          }
+        ],
+        "pavilionGapPx": 10,
+        "observatoryGapPx": 10,
+        "textScaled125InspectorSheet": {
+          "panelRect": {
+            "x": 12,
+            "y": 134,
+            "w": 366,
+            "h": 454,
+            "bottom": 588
+          },
+          "dockTop": 598,
+          "inputVisible": true,
+          "horizontalOverflow": false
+        }
+      }
+    },
+    "AIC-06": {
+      "status": "pass",
+      "instanceA": "world:architectural-pavilion-sequence#inst-1",
+      "instanceB": "world:helical-field-observatory#inst-1",
+      "busyWhilePending": true,
+      "crossInstanceRefusal": {
+        "status": "stale-instance",
+        "contributionId": "pending.canopy.audit",
+        "instanceId": "world:helical-field-observatory#inst-1",
+        "dispatchSeq": 1,
+        "reason": "Instance mismatch: expected \"world:architectural-pavilion-sequence#inst-1\", received \"world:helical-field-observatory#inst-1\"."
+      },
+      "settledA": {
+        "status": "applied",
+        "radius": 2.34,
+        "revision": 2
+      },
+      "slotBUntouched": {
+        "revision": 1,
+        "orbitRadius": 13.5
+      }
+    }
+  },
+  "artifacts": [
+    "shared-controls-3up-desktop.png",
+    "themes-3up-comparison.png",
+    "phone-3up-responsive.png",
+    "pavilion-desktop-default.png",
+    "pavilion-view-picker.png",
+    "pavilion-selected-handle-and-inspector.png",
+    "observatory-desktop-default.png",
+    "luminous-desktop-default.png",
+    "luminous-trail-field.mp4",
+    "luminous-trail-field-4up.png",
+    "aic02-contributed-dock-and-presenter.png",
+    "aic02-more-menu-and-refusal.png",
+    "aic04-expanded-composer-and-construction.png",
+    "aic08-solid-over-bright-plate.png",
+    "aic10-custom-top-bar-override.png"
+  ]
+}

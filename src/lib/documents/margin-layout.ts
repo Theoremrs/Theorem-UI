@@ -69,12 +69,14 @@ export type NoteText = {
   blocks: readonly string[]
   /** What the agent marked, in a line that wraps like the rest. */
   summary?: string
+  /** A one-line link to the object the note names. */
+  link?: boolean
   actions?: boolean
 }
 
 /**
  * A note's height: its text as `measure` lays it out (pretext, at
- * NOTE_TEXT_WIDTH), and its actions row.
+ * NOTE_TEXT_WIDTH), and its one-line link and actions rows.
  */
 export function noteHeight(
   note: NoteText,
@@ -90,6 +92,58 @@ export function noteHeight(
     (note.question ? measure(note.question, true) + NOTE.gapQuestion : 0) +
     body +
     (note.summary ? NOTE.gapRow + measure(note.summary, false) : 0) +
+    (note.link ? NOTE.gapRow + NOTE.actions : 0) +
     (note.actions ? NOTE.gapRow + NOTE.actions : 0)
+  )
+}
+
+/**
+ * A Notes page's marginalia, as the Paper reference draws them (artboard 01):
+ * a sheet tinted by who wrote it, a 2px rule on its leading edge, 12px above
+ * and below, 14px either side; a one-line head, Inter 14 on a 21px line, the
+ * kind of note at 11/14 and its actions at 12/16, 10px apart. The note paints
+ * with these values, so the height worked out here is the height it paints at.
+ */
+export const PAPER_NOTE = {
+  /** The widest a note runs; a narrower pane gives it less. */
+  width: 382,
+  /** The narrowest a note runs before notes go under their passages. */
+  minWidth: 280,
+  padBlock: 12,
+  padInline: 14,
+  rule: 2,
+  head: 16,
+  line: 21,
+  small: 14,
+  gap: 10,
+  gapParagraph: 6,
+  actions: 16,
+} as const
+
+/** The width a Paper note's text wraps at, for a note `width` wide. */
+export const paperTextWidth = (width: number) =>
+  width - PAPER_NOTE.rule - 2 * PAPER_NOTE.padInline
+
+/**
+ * A Paper note's height: its one-line head, its text and its kind line as
+ * `measure` lays them out (pretext, at paperTextWidth), and its one-line link
+ * and actions rows.
+ */
+export function paperNoteHeight(
+  note: Omit<NoteText, 'question'>,
+  measure: (text: string, size: 'body' | 'small') => number,
+) {
+  const body = note.blocks.reduce(
+    (sum, block, i) =>
+      sum + measure(block, 'body') + (i ? PAPER_NOTE.gapParagraph : 0),
+    0,
+  )
+  return (
+    2 * PAPER_NOTE.padBlock +
+    PAPER_NOTE.head +
+    (note.blocks.length ? PAPER_NOTE.gap + body : 0) +
+    (note.link ? PAPER_NOTE.gap + PAPER_NOTE.actions : 0) +
+    (note.summary ? PAPER_NOTE.gap + measure(note.summary, 'small') : 0) +
+    (note.actions ? PAPER_NOTE.gap + PAPER_NOTE.actions : 0)
   )
 }

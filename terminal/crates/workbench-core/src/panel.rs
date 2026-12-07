@@ -71,6 +71,11 @@ pub struct PanelPointer {
 pub enum OpenTarget {
     /// A file of a workspace, as a document.
     File { workspace: String, path: String },
+    /// Another view of a file a panel already shows: the same document, so
+    /// the owner's one document session, in a second panel (a split beside
+    /// the first). Closing either view detaches only that view. It is never
+    /// focused in place of opening: that is what `File` does.
+    FileView { workspace: String, path: String },
     /// A file at a line and column (a transcript's file reference, a
     /// diagnostic), both counted from 1, the column in UTF-16 code units. It is the same document as `File`, so
     /// a panel already showing the file is focused.
@@ -111,14 +116,25 @@ pub enum OpenTarget {
         session: String,
         backend: crate::effect::TerminalBackend,
     },
+    /// A side chat from its owner's list. A detached view names its stored thread.
+    SideChat {
+        project: String,
+        conversation: String,
+        reopen: Option<String>,
+    },
+    /// A Simulation Studio view (`fractal`: the Fractal Explorer), in a pane
+    /// of the workspace's main region. A `studio` pane serves it.
+    Studio { workspace: String, view: String },
 }
 
 impl OpenTarget {
     /// The resource a panel showing this target is bound to. A panel already
-    /// bound to it is focused instead of opening a second one.
+    /// bound to it is focused instead of opening a second one, except for a
+    /// target that asks for another view ([`opens_another_view`](Self::opens_another_view)).
     pub fn resource(&self) -> ResourceRef {
         match self {
             Self::File { workspace, path }
+            | Self::FileView { workspace, path }
             | Self::FileAt {
                 workspace, path, ..
             } => ResourceRef::Document {
@@ -164,13 +180,34 @@ impl OpenTarget {
                 workspace: workspace.clone(),
                 session: session.clone(),
             },
+            Self::SideChat {
+                project,
+                conversation,
+                ..
+            } => ResourceRef::Conversation {
+                project: project.clone(),
+                thread: conversation.clone(),
+            },
+            Self::Studio { workspace, view } => ResourceRef::Studio {
+                workspace: workspace.clone(),
+                view: view.clone(),
+            },
         }
+    }
+
+    /// Whether the target asks for a new panel even when one already shows the
+    /// resource: a second view of one document.
+    pub fn opens_another_view(&self) -> bool {
+        matches!(self, Self::FileView { .. })
     }
 
     /// Where the target opens when it is not the kind's own place: a terminal
     /// session is read beside the conversation, not in the tools group.
     pub fn main_region(&self) -> bool {
-        matches!(self, Self::Terminal { .. })
+        matches!(
+            self,
+            Self::Terminal { .. } | Self::SideChat { .. } | Self::Studio { .. }
+        )
     }
 
     /// The panel kind named when nothing serves the target: the placeholder
@@ -179,19 +216,22 @@ impl OpenTarget {
     pub fn fallback_kind(&self) -> &'static str {
         match self {
             Self::File { .. }
+            | Self::FileView { .. }
             | Self::FileAt { .. }
             | Self::Revision { .. }
             | Self::Untitled { .. } => "document",
             Self::Commit { .. } => "diff",
             Self::Delegation { .. } => "delegation",
             Self::Terminal { .. } => "shell",
+            Self::SideChat { .. } => "side-chat",
+            Self::Studio { .. } => "studio",
         }
     }
 
     /// The view state a constructor of a serving kind is built from.
     pub fn state(&self) -> Value {
         match self {
-            Self::File { workspace, path } => {
+            Self::File { workspace, path } | Self::FileView { workspace, path } => {
                 serde_json::json!({ "workspace": workspace, "path": path })
             }
             Self::FileAt {
@@ -228,6 +268,16 @@ impl OpenTarget {
             } => serde_json::json!({
                 "runId": run_id, "delegationId": delegation_id, "path": path
             }),
+            Self::SideChat {
+                project,
+                conversation,
+                reopen,
+            } => serde_json::json!({
+                "project": project, "conversation": conversation, "reopen": reopen
+            }),
+            Self::Studio { workspace, view } => {
+                serde_json::json!({ "workspace": workspace, "view": view })
+            }
             Self::Terminal {
                 workspace,
                 session,
@@ -256,7 +306,9 @@ impl OpenTarget {
     /// A tab title: the last part of the path.
     pub fn title(&self) -> String {
         match self {
-            Self::File { path, .. } | Self::FileAt { path, .. } => last_part(path),
+            Self::File { path, .. } | Self::FileView { path, .. } | Self::FileAt { path, .. } => {
+                last_part(path)
+            }
             Self::Commit { commit, .. } => short(commit),
             Self::Revision { commit, path, .. } => {
                 format!("{} @ {}", last_part(path), short(commit))
@@ -264,6 +316,8 @@ impl OpenTarget {
             Self::Untitled { .. } => "Untitled".to_owned(),
             Self::Delegation { path, .. } => last_part(path),
             Self::Terminal { session, .. } => session.clone(),
+            Self::SideChat { .. } => "Side chat".into(),
+            Self::Studio { .. } => "Studio".into(),
         }
     }
 
@@ -271,6 +325,7 @@ impl OpenTarget {
     pub fn describe(&self) -> String {
         match self {
             Self::File { path, .. } => format!("the file \"{path}\""),
+            Self::FileView { path, .. } => format!("another view of the file \"{path}\""),
             Self::FileAt {
                 path, line, column, ..
             } => format!("the file \"{path}\" at {line}:{column}"),
@@ -283,6 +338,8 @@ impl OpenTarget {
                 format!("the changes a delegation made to \"{path}\"")
             }
             Self::Terminal { session, .. } => format!("the terminal \"{session}\""),
+            Self::SideChat { .. } => "the side chat".into(),
+            Self::Studio { view, .. } => format!("the Studio view \"{view}\""),
         }
     }
 }
@@ -715,6 +772,9 @@ pub struct ViewCtx<'a> {
     pub workspace: &'a WorkspaceIdentity,
     /// This panel owns the keyboard and the window has focus.
     pub focused: bool,
+    /// The panel being drawn, where the root knows it: a host that keeps
+    /// something per pane (its appearance) reads it by this.
+    pub panel: Option<&'a PanelInstanceId>,
     /// Present while the tool picker is open.
     pub picker: Option<&'a PickerView>,
     /// What the host offers now: the root's own set, never a copy. A context
@@ -744,6 +804,7 @@ impl<'a> ViewCtx<'a> {
             theme,
             workspace,
             focused: false,
+            panel: None,
             picker: None,
             capabilities: &NO_CAPABILITIES,
         }
@@ -823,4 +884,8 @@ pub trait Panel {
     /// when a `Destroy` action is running; without it the root refuses any
     /// effect that a `Destroy` action emits.
     fn teardown(&mut self, _cx: &mut Ctx, _destroy: bool) {}
+
+    /// The last panel in this workbench showing the resource is closing.
+    /// Shared observations can detach here without taking work away from a remaining view.
+    fn close_last_view(&mut self, _cx: &mut Ctx) {}
 }

@@ -1,8 +1,9 @@
-// SOURCING: dockview-react via DockShell (desktop layout), the Life field under the desktop sheet (LifeSheet) seen through the side panel's frosted glass (styles.css glass-panel; under liquid glass, glass/liquid-glass curved on all four edges, a card lifted off the sheet after the AG-UI Dojo's floating sidebar the owner's review named), Base UI Drawer (the panel's card over a sheet too narrow to dock it, with the rail on a phone), Base UI useMediaQuery, the shell's ModeView (assistant-ui Thread in chat mode), AgentComposer (Base UI Popover), NotePanel (Milkdown Crepe), WorkspaceFilePanel, WorkspaceCommands (the folder dialogs and their shortcuts), the workbench docked full screen, beside or under the sheet (WorkbenchDock) and the SideTerminal's gallery, the Vault (React.lazy, so cosmos.gl loads only when it opens)
+// SOURCING: dockview-react via DockShell (desktop layout), the Life field under the desktop sheet (LifeSheet) seen through the side panel's frosted glass (styles.css glass-panel; under liquid glass, glass/liquid-glass curved on all four edges, a card lifted off the sheet after the AG-UI Dojo's floating sidebar the owner's review named), Base UI Drawer (the panel's card over a sheet too narrow to dock it, with the rail on a phone), Base UI useMediaQuery, the shell's ModeView (assistant-ui Thread in chat mode), AgentComposer (Base UI Popover), the shared context menu (context-actions, coss Menu), NotePanel (Milkdown Crepe), WorkspaceFilePanel, WorkspaceCommands (the folder dialogs and their shortcuts), the workbench docked full screen, beside or under the sheet (WorkbenchDock) and the SideTerminal's gallery, the Vault (React.lazy, so cosmos.gl loads only when it opens)
 import { useThreadDisplayTitle } from '@/lib/theorem/thread-title'
 import type { SplitviewApi, SplitviewReadyEvent } from 'dockview-react'
 import { useParams } from '@tanstack/react-router'
 import { AgentComposer } from '@/components/canvas/agent-composer'
+import { ContextActionsMenu } from '@/components/context-actions/context-menu'
 import { NavHostContext } from './navigation/placed'
 import { ContextPanel } from './sidebar'
 import { DockShell } from './dock'
@@ -11,11 +12,13 @@ import { Icon } from '@/components/icons'
 import { ThemeToggle } from '@/components/settings/theme-toggle'
 import { LifeSheet } from '@/components/life/life-backdrop'
 import { FloatingCard, FLOATING_CARD_VARS } from './floating-card'
+import { ComposerFloatHost } from './composer-float'
 import './chat-shell.css'
 import { LayoutPriority, Orientation, SplitviewReact } from 'dockview-react'
 import { modeLabel, navigatorMode, useShellMode } from './modes'
 import { useProjectHomeTitle } from '@/components/projects/project-home'
 import { PANEL_WIDTH, useShell } from './shell-state'
+import { WorkspaceSurface } from './workspace-surface'
 import { Rail, useRailPresentation } from './rail'
 import {
   SideTerminal,
@@ -30,10 +33,12 @@ import { ThreadListPrimitive } from '@assistant-ui/react'
 import { TooltipIconButton } from '@/components/assistant-ui/elements/tooltip-icon-button'
 import { WorkspaceCommands } from '@/components/workspace/workspace-commands'
 import { cn } from '@/lib/utils'
+import { useWorkspaceRole } from '@/lib/workspace-role'
 import {
   Suspense,
   createContext,
   lazy,
+  useCallback,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -43,6 +48,8 @@ import {
 } from 'react'
 import type { CSSProperties } from 'react'
 
+import { ActivityView } from '@/components/activity/activity-view'
+import { useAgentIdentityControl } from '@/components/agent/agent-profile-dialog'
 import { ModePage } from '@/components/pages/mode-page'
 import { IdePageShown, OnIdePage } from '@/components/ide/ide-page'
 import { IdeStatusBar } from '@/components/ide/ide-status-bar'
@@ -162,6 +169,7 @@ function DockView() {
     // composer above it while the sidebar retains its full height.
     <div
       data-workbench-anchor=""
+      data-workspace-area=""
       className="relative h-full pb-(--workbench-reserve,0px)"
     >
       {/* Dockview layers its panels with z-index; isolate keeps them under the page. */}
@@ -183,6 +191,9 @@ function DockView() {
           </OnIdePage>
         </div>
       )}
+      {/* Last, so the scene a focused artifact opens stands over the
+          conversation it took the workspace from (workspace-surface.tsx). */}
+      <WorkspaceSurface />
     </div>
   )
 }
@@ -196,8 +207,11 @@ const PANEL = 'panel'
  * card is a liquid pane curved on all four edges.
  */
 function GlassPanel() {
+  // Writing in Notes sets the navigation on the ground beside the page.
+  const writing = useWorkspaceRole((s) => s.role) === 'writing'
+  const grounded = useShellMode() === 'notes' && writing
   return (
-    <FloatingCard>
+    <FloatingCard grounded={grounded}>
       <ContextPanel />
     </FloatingCard>
   )
@@ -409,7 +423,9 @@ function SheetSplit({
  * panel and dock stay mounted under it for the same reason.
  */
 function DesktopShell(route: DockRoute) {
+  const agentIdentity = useAgentIdentityControl()
   const mode = useShellMode()
+  const workspaceRole = useWorkspaceRole((s) => s.role)
   const {
     placement,
     requestedPlacement,
@@ -424,6 +440,7 @@ function DesktopShell(route: DockRoute) {
   // The row the workbench writes its sizes to (workbench-dock.tsx), kept as
   // the element so the workbench has it in its first layout effects.
   const [frame, setFrame] = useState<HTMLDivElement | null>(null)
+  const [sheetFrame, setSheetFrame] = useState<HTMLDivElement | null>(null)
   const savedFocus = useRef<HTMLElement | null>(null)
   const previousPlacement = useRef(placement)
   useLayoutEffect(() => {
@@ -460,7 +477,16 @@ function DesktopShell(route: DockRoute) {
   const [workbenchMounted, setWorkbenchMounted] = useState(
     requestedPlacement !== undefined,
   )
-  if (requestedPlacement !== undefined && !workbenchMounted)
+  const [activitySlot, setActivitySlot] = useState<{
+    host: HTMLDivElement
+    shown: boolean
+  } | null>(null)
+  const setActivityHost = useCallback(
+    (host: HTMLDivElement | null, shown: boolean) =>
+      setActivitySlot(host ? { host, shown } : null),
+    [],
+  )
+  if ((requestedPlacement !== undefined || activitySlot) && !workbenchMounted)
     setWorkbenchMounted(true)
   const { documentId } = useParams({ strict: false })
   const view = `${mode}:${route.threadId}:${documentId}`
@@ -480,6 +506,9 @@ function DesktopShell(route: DockRoute) {
       data-appearance-part="shell"
       data-appearance-width-role="usable"
       data-rail-presentation={railLabels ? 'labels' : 'icons'}
+      data-workspace-role={
+        mode === 'notes' && !full ? workspaceRole : undefined
+      }
       className={cn(
         `appearance-shell flex h-full w-full ${FLOATING_CARD_VARS} [--sheet-h:calc(100dvh-2*var(--sheet-inset))] [--sheet-inset:3px]`,
         railLabels && '[--spacing-rail:var(--spacing-rail-expanded)]',
@@ -502,6 +531,7 @@ function DesktopShell(route: DockRoute) {
             'relative my-(--sheet-inset) me-(--sheet-inset) min-h-0 min-w-0 flex-1 data-[covered]:opacity-40',
             dockedSide && 'me-0',
           )}
+          ref={setSheetFrame}
           data-appearance-part="sheet-frame"
           data-covered={covered || undefined}
           hidden={full}
@@ -545,10 +575,25 @@ function DesktopShell(route: DockRoute) {
               </div>
             )}
           </div>
+          {/* Agent activity overlays the sheet without reflowing it, ending above the composer.
+              It is not there in the Vault or with the workspace full, which cover the sheet. */}
+          {!vault && !full && (
+            <ActivityView
+              projectId={route.projectId}
+              frame={sheetFrame}
+              identity={agentIdentity}
+              workbenchHost={setActivityHost}
+            />
+          )}
         </div>
         {workbenchMounted && (
-          <WorkbenchDock placement={requestedPlacement} frame={frame}>
-            {({ shown, companion }) => (
+          <WorkbenchDock
+            placement={requestedPlacement}
+            frame={frame}
+            activityHost={activitySlot?.host}
+            activityShown={activitySlot?.shown}
+          >
+            {({ shown, companion, immersive }) => (
               <Suspense
                 fallback={
                   <p role="status" className="p-3 text-sm">
@@ -561,6 +606,8 @@ function DesktopShell(route: DockRoute) {
                   projectId={route.projectId}
                   shown={shown}
                   companion={companion}
+                  immersive={immersive}
+                  focusOnMount={!activitySlot}
                 />
               </Suspense>
             )}
@@ -582,7 +629,13 @@ export function ChatShell({
   return (
     <div className="flex h-dvh w-full overflow-hidden bg-rail text-ink">
       <DesktopShell projectId={projectId} threadId={threadId} />
+      {/* The real composer's element moves here (composer-float.tsx) while a
+          focused artifact owns the workspace: above the runtime stage, below
+          menus and drawers, at the workspace's foot. Outside the conversation's
+          isolated column, which is what traps the composer under the scene. */}
+      <ComposerFloatHost />
       <AgentComposer projectId={projectId} />
+      <ContextActionsMenu />
       <WorkspaceCommands />
       <SideTerminal />
     </div>

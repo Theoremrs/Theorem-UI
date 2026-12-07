@@ -1,4 +1,6 @@
 // SOURCING: the real components, wrapped only in the providers the app itself gives them. Loaded lazily by the story route so none of this reaches production. Artifact stories hand a committed OpenUI program to the thread's own part renderers inside an assistant-ui external-store message; the activity and composer stories hand committed messages to the thread itself the same way, converted by the SDK's toAssistantMessages.
+import { RuntimeAppStory } from './fixtures/runtime-app'
+import { TERMINAL_READABILITY_CONVERSATION } from './fixtures/terminal-readability'
 import { AppearanceControls } from './appearance-controls'
 import { ReactFlow, ReactFlowProvider, applyNodeChanges } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
@@ -33,6 +35,8 @@ import {
   evidenceMessages,
   writingMessages,
 } from './fixtures/responses'
+import { ActivityView } from '@/components/activity/activity-view'
+import { useActivityView } from '@/lib/workbench/activity/arrangement'
 import { ArtifactPanel } from '@/components/artifacts/artifact-panel'
 import { useArtifactView } from '@/components/artifacts/artifact-view'
 import {
@@ -65,6 +69,8 @@ import {
   WorkbenchBranchesStory,
   WorkbenchChangesStory,
   WorkbenchSearchStory,
+  EVERY_TOOL,
+  FixtureStory,
   WorkbenchDiagnosticsStory,
   WorkbenchRunStory,
   WorkbenchRunListStory,
@@ -84,6 +90,7 @@ import {
   WorkbenchMarkdownVisualStory,
   WorkbenchPickerStory,
   WorkbenchTerminalStory,
+  WorkbenchImmersiveStory,
 } from '@/components/workbench/workbench-story'
 import { WorkbenchTerminalProgramReportStory } from '@/components/workbench/workbench-program-report-story'
 import { WorkbenchAppearanceStory } from '@/components/workbench/workbench-appearance-story'
@@ -99,6 +106,8 @@ import {
 } from '@/components/workbench/workbench-state-stories'
 import { WorkbenchAgentOperationsStory } from '@/components/workbench/workbench-agent-story'
 import {
+  Hooks as WorkbenchEvidenceHooks,
+  record as recordWorkbenchEffect,
   WorkbenchAddSelectionStory,
   WorkbenchFollowStory,
   WorkbenchDocumentHistoryStory,
@@ -112,7 +121,7 @@ import {
   WorkbenchDefaultArrangementStory,
 } from '@/components/workbench/workbench-feature-stories'
 import { WorkbenchResizeStory } from '@/components/workbench/workbench-resize-story'
-import { WorkbenchKeyboardJourneyStory } from '@/components/workbench/workbench-keyboard-journey-story'
+import { WorkbenchKeyboardJourneyStory, WorkbenchStudioFractalStory } from '@/components/workbench/workbench-keyboard-journey-story'
 import { PALETTE_MATRIX_REGISTRY } from '@/components/workbench/workbench-palette-stories'
 import { FaceFeel } from '@/components/face/face-feel'
 import { useNote } from '@/lib/theorem/notes'
@@ -132,6 +141,19 @@ import {
 import type { ActivityState } from './fixtures/activity'
 import { ARTIFACT_STORIES } from './fixtures/artifacts'
 import { SCENE_STORY_RENDERS } from './scene-stories'
+import { ImmersiveConstructionStory } from './immersive-construction-story'
+import { PythonAnalysisStory } from './python-analysis-story'
+import { ReferenceGradientDescentStory } from './reference-gradient-descent-story'
+import { ReferencePendulumStory } from './reference-pendulum-story'
+import { ReferenceTrustToyStory } from './reference-trust-toy-story'
+import { ImmersiveJourneyStory } from './immersive-journey-story'
+import { ImmersiveAdaptersStory } from './immersive-adapters-story'
+import { ReferenceTrustRuleStory } from './reference-trust-rule-story'
+import { SceneryHopfieldStory } from './scenery-hopfield-story'
+import { SceneryGradientDescentStory } from './scenery-gradient-descent-story'
+import { SceneryWorkbenchStory } from './scenery-workbench-story'
+import { LiveComputationWorkbenchStory } from './live-computation-workbench-story'
+import { LiveAppHostStory } from './live-app-host-story'
 import type { ArtifactStory } from './fixtures/artifacts'
 import {
   ResponseDetailsStory,
@@ -159,6 +181,12 @@ import { KIT_CONTROLS, kitControlApp } from './fixtures/kit-controls'
 import { FRAME_COUNTER } from './fixtures/frame-counter'
 import { grayScottDirection } from './fixtures/gray-scott-study'
 import type { GrayScottDirection } from './fixtures/gray-scott-study'
+import { GradientDescentStory } from './fixtures/presentation-gradient-descent'
+import {
+  MarimoNotebookStory,
+  ZigzagNotebookStory,
+} from './fixtures/presentation-notebook'
+import { ComposerGlassStory } from './composer-glass'
 
 // The table's settings route is not needed to boot every conversation fixture.
 const SettingsAiStory = lazy(() =>
@@ -962,6 +990,63 @@ function PlanCardStory() {
   )
 }
 
+/**
+ * Agent activity over a stand-in sheet: a conversation column with a composer at its foot, so the
+ * view's placement above the composer shows. The fake Theorem serves the organization fixture, where
+ * the Theorem project has one thread working and one waiting for approval.
+ */
+function activityStory(state: Partial<ReturnType<typeof useActivityView.getState>>) {
+  return function ActivityStory() {
+    const [frame, setFrame] = useState<HTMLDivElement | null>(null)
+    useLayoutEffect(() => {
+      useActivityView.setState({
+        open: false,
+        expanded: false,
+        placement: 'bottom',
+        scope: 'project',
+        selected: null,
+        arranged: undefined,
+        origin: null,
+        ...state,
+      })
+    }, [])
+    return (
+      <div
+        ref={setFrame}
+        className="relative h-dvh w-full bg-rail text-ink [--sheet-inset:3px]"
+      >
+        <div
+          data-appearance-part="sheet-frame"
+          className="absolute inset-(--sheet-inset) overflow-hidden rounded-xl bg-sheet shadow-sheet"
+        >
+          <div className="mx-auto flex h-full max-w-(--spacing-reading) flex-col justify-end gap-4 p-4">
+            <p className="text-sm text-ink-muted">
+              The conversation stays where it is while the activity view is open.
+            </p>
+            <div
+              data-appearance-part="composer"
+              className="min-h-24 rounded-2xl border border-separator bg-composer p-3 text-sm text-ink-faint"
+            >
+              Message input
+            </div>
+          </div>
+        </div>
+        <ActivityView
+          projectId="project-theorem"
+          frame={frame}
+          workbenchPreview={(entry) =>
+            entry.source === 'terminal' && (
+              <div className="min-h-0 flex-1 overflow-hidden rounded-md">
+                <WorkbenchTerminalStory embedded />
+              </div>
+            )
+          }
+        />
+      </div>
+    )
+  }
+}
+
 /** The same plan from Theorem's copy, one root claimed and the other deviating, at the reading width. */
 function PlanCardUnderWayStory() {
   return (
@@ -1603,8 +1688,27 @@ export const REGISTRY: Readonly<Record<string, ComponentType>> = {
   'workbench-delta-parity-before': WorkbenchDeltaParityBeforeStory,
   'workbench-changes-review': WorkbenchChangesReviewStory,
   'workbench-theo-blocks': WorkbenchTheoBlocksStory,
+  'workbench-terminal-readability': () => (
+    <FixtureStory
+      id="workbench-terminal-readability"
+      width="100vw"
+      height="100dvh"
+      options={{
+        granted: [...EVERY_TOOL, 'threads'],
+        transcript: true,
+        conversation: TERMINAL_READABILITY_CONVERSATION,
+        threads: true,
+        terminal: true,
+      }}
+      script={[]}
+      wait={['Threads', 'Changes']}
+      onEffect={recordWorkbenchEffect}
+      extra={<WorkbenchEvidenceHooks />}
+    />
+  ),
   'workbench-theo-composer': WorkbenchTheoComposerStory,
   'workbench-terminal': WorkbenchTerminalStory,
+  'workbench-immersive': WorkbenchImmersiveStory,
   'workbench-terminal-adoption-pending': WorkbenchTerminalAdoptionPendingStory,
   'workbench-terminal-adoption-unavailable':
     WorkbenchTerminalAdoptionUnavailableStory,
@@ -1639,6 +1743,7 @@ export const REGISTRY: Readonly<Record<string, ComponentType>> = {
   'workbench-replace': WorkbenchReplaceStory,
   'workbench-resize': WorkbenchResizeStory,
   'workbench-keyboard-journey': WorkbenchKeyboardJourneyStory,
+  'workbench-studio-fractal': WorkbenchStudioFractalStory,
   'workbench-appearance': WorkbenchAppearanceStory,
   'workbench-markdown-visual': WorkbenchMarkdownVisualStory,
   'workbench-markdown-source': WorkbenchMarkdownSourceStory,
@@ -1695,6 +1800,9 @@ export const REGISTRY: Readonly<Record<string, ComponentType>> = {
   'chat-program': programStory,
   'chromeless-gray-scott': grayScottStory,
   'chromeless-gray-scott-kit': grayScottKitStory,
+  'presentation-gradient-descent': GradientDescentStory,
+  'presentation-notebook': ZigzagNotebookStory,
+  'presentation-marimo': MarimoNotebookStory,
   ...kitControlStories,
   'presentation-frame-counter': frameCounterStory,
   'chromeless-study-strip': grayScottStudy('strip', 'corner'),
@@ -1707,6 +1815,19 @@ export const REGISTRY: Readonly<Record<string, ComponentType>> = {
     ARTIFACT_STORIES.map((story) => [story.id, artifactStory(story)]),
   ),
   ...SCENE_STORY_RENDERS,
+  'immersive-construction': ImmersiveConstructionStory,
+  'reference-gradient-descent': ReferenceGradientDescentStory,
+  'python-analysis': PythonAnalysisStory,
+  'reference-pendulum': ReferencePendulumStory,
+  'reference-trust-toy': ReferenceTrustToyStory,
+  'immersive-journey': ImmersiveJourneyStory,
+  'immersive-adapters': ImmersiveAdaptersStory,
+  'reference-trust-rule': ReferenceTrustRuleStory,
+  'scenery-hopfield': SceneryHopfieldStory,
+  'scenery-gradient-descent': SceneryGradientDescentStory,
+  'scenery-workbench': SceneryWorkbenchStory,
+  'live-computation-workbench': LiveComputationWorkbenchStory,
+  'live-app-host': LiveAppHostStory,
   'activity-approval-high': threadStory(
     'approval',
     activityMessages('approval', 'high'),
@@ -1716,6 +1837,32 @@ export const REGISTRY: Readonly<Record<string, ComponentType>> = {
   'tool-calls-check': threadStory('finished', appCheckMessages()),
   'plan-card': PlanCardStory,
   'plan-card-under-way': PlanCardUnderWayStory,
+  'agent-artifact-runtime': RuntimeAppStory,
+  'composer-glass': ComposerGlassStory,
+  'agent-activity-compact': activityStory({}),
+  'agent-activity-drawer': activityStory({
+    open: true,
+    selected: 'thread:thread-python-sdk',
+  }),
+  'agent-activity-readability': activityStory({
+    open: true,
+    selected: 'thread:thread-python-sdk',
+  }),
+  'agent-activity-inventory': activityStory({
+    open: true,
+    selected: 'terminal:project-theorem/fixture-terminal',
+  }),
+  'agent-activity-right-all': activityStory({
+    open: true,
+    placement: 'right',
+    scope: 'all',
+    selected: 'thread:thread-atlas-0',
+  }),
+  'agent-activity-workspace': activityStory({
+    open: true,
+    expanded: true,
+    selected: 'thread:thread-app-gallery',
+  }),
   'face-bench': FaceBench,
   'face-book': FaceBook,
   'face-in-shell': ShellCompareStory,

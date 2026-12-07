@@ -2,9 +2,12 @@
 // source text, for the App build (export.ts) to bundle into an App that
 // imports it. A library's modules import each other as `./name`, with or
 // without the extension; `index` is its entry.
+import { APP_LIBRARIES } from './app-libraries'
 import annotateCss from './annotate/annotate.css?raw'
 import annotateAnchors from './annotate/anchors.ts?raw'
 import annotateAnnotation from './annotate/annotation.tsx?raw'
+import annotateClaim from './annotate/claim.tsx?raw'
+import annotateEvidence from './annotate/evidence.ts?raw'
 import annotateGlass from './annotate/glass.tsx?raw'
 import annotateHooks from './annotate/hooks.ts?raw'
 import annotateIndex from './annotate/index.ts?raw'
@@ -20,6 +23,36 @@ import runtimeOperations from './artifact-runtime/operations.ts?raw'
 import runtimeSession from './artifact-runtime/session.ts?raw'
 import runtimeTypes from './artifact-runtime/types.ts?raw'
 import runtimeValues from './artifact-runtime/values.ts?raw'
+import sdkContract from './sdk/adapters/contract.ts?raw'
+import sdkActivation from './sdk/activation.ts?raw'
+import sdkCodec from './sdk/codec.ts?raw'
+import sdkComposition from './sdk/composition.ts?raw'
+import sdkConstruction from './sdk/construction.ts?raw'
+import sdkConstructionOps from './sdk/construction-ops.ts?raw'
+import sdkCoupled from './sdk/coupled.ts?raw'
+import sdkDurable from './sdk/durable.ts?raw'
+import sdkCompare from './sdk/feedback/compare.ts?raw'
+import sdkConnection from './sdk/feedback/connection.ts?raw'
+import sdkEdit from './sdk/feedback/edit.ts?raw'
+import sdkGrabbable from './sdk/feedback/grabbable.ts?raw'
+import sdkMeasure from './sdk/feedback/measure.ts?raw'
+import sdkGeometry from './sdk/geometry.ts?raw'
+import sdkGesture from './sdk/gesture.ts?raw'
+import sdkIndex from './sdk/index.ts?raw'
+import sdkInput from './sdk/input.ts?raw'
+import sdkInteraction from './sdk/interaction.ts?raw'
+import sdkLiveCompute from './sdk/live-compute.ts?raw'
+import sdkMass from './sdk/mass.ts?raw'
+import sdkOperations from './sdk/operations.ts?raw'
+import sdkParticipation from './sdk/participation.ts?raw'
+import sdkPort from './sdk/port.ts?raw'
+import sdkPorts from './sdk/ports.ts?raw'
+import sdkPrepared from './sdk/prepared.ts?raw'
+import sdkRefusal from './sdk/refusal.ts?raw'
+import sdkRun from './sdk/run.ts?raw'
+import sdkScience from './sdk/science.ts?raw'
+import sdkSemantics from './sdk/semantics.ts?raw'
+import sdkTypes from './sdk/types.ts?raw'
 import spatialArrange from './spatial/arrange.ts?raw'
 import spatialBits from './spatial/bits.ts?raw'
 import spatialChromeCss from './spatial/chrome.css?raw'
@@ -34,21 +67,97 @@ import spatialRoute from './spatial/route.ts?raw'
 import spatialTimeline from './spatial/timeline.ts?raw'
 import spatialTrace from './spatial/trace.ts?raw'
 import spatialView from './spatial/view.ts?raw'
+import cablesCoreBundle from '../../../packages/cables-runtime/dist/cables-core.mjs?raw'
+import cablesIndex from './cables/index.ts?raw'
+import lumaIndex from './luma/index.ts?raw'
+import lumaSliceD from './luma/slice-d.ts?raw'
+import phaserExecution from './phaser/execution.ts?raw'
+import phaserGame from './phaser/game.ts?raw'
+import phaserIndex from './phaser/index.ts?raw'
+import phaserRenderer from './phaser/renderer.ts?raw'
+import proceduralGeometryOps from './procedural/geometry-ops.ts?raw'
+import proceduralIndex from './procedural/index.ts?raw'
+import proceduralInteractionProfile from './procedural/interaction-profile.ts?raw'
+import proceduralOperators from './procedural/operators.ts?raw'
+import proceduralTypes from './procedural/types.ts?raw'
+import proceduralWebglRenderer from './procedural/webgl-renderer.ts?raw'
+import proceduralWorkspaceUi from './procedural/workspace-ui.tsx?raw'
+import proceduralWorld from './procedural/world.ts?raw'
+import rapierIndex from './rapier/index.ts?raw'
+import sceneryBinding from './scenery/binding.ts?raw'
+import sceneryCompare from './scenery/components/compare.ts?raw'
+import sceneryConnect from './scenery/components/connect.ts?raw'
+import sceneryControls from './scenery/components/controls.ts?raw'
+import sceneryEdit from './scenery/components/edit.ts?raw'
+import sceneryGrab from './scenery/components/grab.ts?raw'
+import sceneryPaint from './scenery/components/paint.ts?raw'
+import sceneryProbe from './scenery/components/probe.ts?raw'
+import sceneryIndex from './scenery/index.ts?raw'
+import sceneryInit from './scenery/init.ts?raw'
+import sceneryLayout from './scenery/layout.ts?raw'
+import sceneryRecipes from './scenery/recipes.ts?raw'
+import sceneryRegistry from './scenery/registry.ts?raw'
+import scenerySurface from './scenery/surface.tsx?raw'
+import sceneryTimer from './scenery/timer.ts?raw'
+import sceneryTransform from './scenery/transform.ts?raw'
+import threeIndex from './three/index.ts?raw'
+import uiCanvas from './ui/canvas.tsx?raw'
 import uiControls from './ui/controls.tsx?raw'
+import uiDock from './ui/dock.ts?raw'
 import uiIndex from './ui/index.ts?raw'
 import uiMount from './ui/mount.tsx?raw'
+import uiObstacles from './ui/obstacles.ts?raw'
+import uiPresentation from './ui/presentation.ts?raw'
 import uiReach from './ui/reach.ts?raw'
 import uiStageCss from './ui/stage.css?raw'
 import uiStage from './ui/stage.tsx?raw'
 import uiThemeCss from './ui/theme.css?raw'
 import uiTheme from './ui/theme.tsx?raw'
 
-/** Each library's modules by file name. */
+const lumaAppV10Bridge = `export {
+  luma,
+  Buffer,
+  Device,
+  Shader,
+  ComputePipeline,
+  CommandEncoder,
+} from '@luma.gl/core'
+export { webgpuAdapter } from '@luma.gl/core/webgpu'
+export { webgl2Adapter } from '@luma.gl/core/webgl'
+export { Computation } from '@luma.gl/engine'
+export {
+  GPUGraph,
+  CompiledGPUGraph,
+  PreparedGPUGraphExecution,
+  GPUCommandGraph,
+  gpuGraph,
+  GPUGraphReduction,
+  GPUGraphGroupAggregation,
+  validateGPUGraph,
+  inspectGPUGraphCompilation,
+} from '@luma.gl/graph'
+export { GPUGraphState, GPUCopyOperation, GPUExpressionOperation } from '@luma.gl/graph/gpu-core'
+export {
+  GPUVector,
+  GPUData,
+  CPUData,
+  CPUVector,
+  makeGPUVectorFromCPUVector,
+  makeCPUVectorFromGPUVector,
+} from '@luma.gl/graph/gpu-data'
+`
+
+const cablesAppRuntimeBridge = `export { default, CABLES, Op, Patch } from './cables-core.mjs'
+`
+
+/** Each library's modules by file name, with a subdirectory a path (`adapters/contract.ts`). */
 export const librarySources: Record<string, Record<string, string>> = {
   '@theorem/annotate': {
     'annotate.css': annotateCss,
     'anchors.ts': annotateAnchors,
     'annotation.tsx': annotateAnnotation,
+    'claim.tsx': annotateClaim,
+    'evidence.ts': annotateEvidence,
     'glass.tsx': annotateGlass,
     'hooks.ts': annotateHooks,
     'index.ts': annotateIndex,
@@ -56,6 +165,35 @@ export const librarySources: Record<string, Record<string, string>> = {
     'note.tsx': annotateNote,
     'paths.ts': annotatePaths,
     'place.ts': annotatePlace,
+  },
+  '@theorem/cables': {
+    'cables-core.mjs': cablesCoreBundle,
+    'index.ts': cablesIndex,
+    'runtime.ts': cablesAppRuntimeBridge,
+  },
+  '@theorem/luma': {
+    'index.ts': lumaIndex,
+    'slice-d.ts': lumaSliceD,
+    'v10.ts': lumaAppV10Bridge,
+  },
+  '@theorem/phaser': {
+    'execution.ts': phaserExecution,
+    'game.ts': phaserGame,
+    'index.ts': phaserIndex,
+    'renderer.ts': phaserRenderer,
+  },
+  '@theorem/procedural': {
+    'geometry-ops.ts': proceduralGeometryOps,
+    'index.ts': proceduralIndex,
+    'interaction-profile.ts': proceduralInteractionProfile,
+    'operators.ts': proceduralOperators,
+    'types.ts': proceduralTypes,
+    'webgl-renderer.ts': proceduralWebglRenderer,
+    'workspace-ui.tsx': proceduralWorkspaceUi,
+    'world.ts': proceduralWorld,
+  },
+  '@theorem/rapier': {
+    'index.ts': rapierIndex,
   },
   '@theorem/runtime': {
     'context.ts': runtimeContext,
@@ -66,6 +204,61 @@ export const librarySources: Record<string, Record<string, string>> = {
     'session.ts': runtimeSession,
     'types.ts': runtimeTypes,
     'values.ts': runtimeValues,
+  },
+  '@theorem/scenery': {
+    'binding.ts': sceneryBinding,
+    'components/compare.ts': sceneryCompare,
+    'components/connect.ts': sceneryConnect,
+    'components/controls.ts': sceneryControls,
+    'components/edit.ts': sceneryEdit,
+    'components/grab.ts': sceneryGrab,
+    'components/paint.ts': sceneryPaint,
+    'components/probe.ts': sceneryProbe,
+    'index.ts': sceneryIndex,
+    'init.ts': sceneryInit,
+    'layout.ts': sceneryLayout,
+    'recipes.ts': sceneryRecipes,
+    'registry.ts': sceneryRegistry,
+    'surface.tsx': scenerySurface,
+    'timer.ts': sceneryTimer,
+    'transform.ts': sceneryTransform,
+  },
+  '@theorem/sdk': {
+    // The adapter CONTRACT only: the engines its implementations need
+    // (`rapier.ts`, `three.ts`, `phaser.ts`) are not served, and neither is
+    // `adapters/phaser-execution.ts`, which is a Phaser game — an App that wants
+    // a world imports the library that carries the engine it chose.
+    'adapters/contract.ts': sdkContract,
+    'activation.ts': sdkActivation,
+    'codec.ts': sdkCodec,
+    'composition.ts': sdkComposition,
+    'construction-ops.ts': sdkConstructionOps,
+    'construction.ts': sdkConstruction,
+    'coupled.ts': sdkCoupled,
+    'durable.ts': sdkDurable,
+    // The visible half of an operation, projected over the modules above.
+    'feedback/compare.ts': sdkCompare,
+    'feedback/connection.ts': sdkConnection,
+    'feedback/edit.ts': sdkEdit,
+    'feedback/grabbable.ts': sdkGrabbable,
+    'feedback/measure.ts': sdkMeasure,
+    'geometry.ts': sdkGeometry,
+    'gesture.ts': sdkGesture,
+    'index.ts': sdkIndex,
+    'input.ts': sdkInput,
+    'interaction.ts': sdkInteraction,
+    'live-compute.ts': sdkLiveCompute,
+    'mass.ts': sdkMass,
+    'operations.ts': sdkOperations,
+    'participation.ts': sdkParticipation,
+    'port.ts': sdkPort,
+    'ports.ts': sdkPorts,
+    'prepared.ts': sdkPrepared,
+    'refusal.ts': sdkRefusal,
+    'run.ts': sdkRun,
+    'science.ts': sdkScience,
+    'semantics.ts': sdkSemantics,
+    'types.ts': sdkTypes,
   },
   '@theorem/spatial': {
     'arrange.ts': spatialArrange,
@@ -83,10 +276,17 @@ export const librarySources: Record<string, Record<string, string>> = {
     'trace.ts': spatialTrace,
     'view.ts': spatialView,
   },
+  '@theorem/three': {
+    'index.ts': threeIndex,
+  },
   '@theorem/ui': {
+    'canvas.tsx': uiCanvas,
     'controls.tsx': uiControls,
+    'dock.ts': uiDock,
     'index.ts': uiIndex,
     'mount.tsx': uiMount,
+    'obstacles.ts': uiObstacles,
+    'presentation.ts': uiPresentation,
     'reach.ts': uiReach,
     'stage.css': uiStageCss,
     'stage.tsx': uiStage,
@@ -95,11 +295,37 @@ export const librarySources: Record<string, Record<string, string>> = {
   },
 }
 
-/** A library module by the path an import names, with its extension found. */
-export function libraryModule(library: string, name: string): { file: string; source: string } | undefined {
+/**
+ * A library module by the path an import names, with its extension found. The
+ * name is the module's own path inside the library, so a library may keep its
+ * modules in subdirectories (`adapters/contract`) and its modules may import
+ * them the way the files on disk do.
+ */
+export function libraryModule(
+  library: string,
+  name: string,
+): { file: string; source: string } | undefined {
   const modules = librarySources[library]
   if (!modules) return undefined
   for (const file of [name, `${name}.ts`, `${name}.tsx`])
     if (Object.hasOwn(modules, file)) return { file, source: modules[file]! }
+  return undefined
+}
+
+/**
+ * A served module by the path a build names it with
+ * (`@theorem/sdk/adapters/contract`), which is the library and the module path
+ * inside it. Every place that reads a library module by path goes through this
+ * one split, so a module in a subdirectory is found the same way wherever it is
+ * resolved, loaded or digested.
+ */
+export function libraryModuleAt(
+  path: string,
+): { library: string; file: string; source: string } | undefined {
+  for (const library of Object.keys(APP_LIBRARIES)) {
+    if (!path.startsWith(`${library}/`)) continue
+    const module = libraryModule(library, path.slice(library.length + 1))
+    return module && { library, ...module }
+  }
   return undefined
 }

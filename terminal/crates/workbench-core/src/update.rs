@@ -99,6 +99,23 @@ pub fn update(model: &mut Model, msg: Msg) -> Vec<Effect> {
             model.companion = on;
             vec![]
         }
+        Msg::Immersive(on) => {
+            model.immersive = on;
+            // Side by side keeps a two-column gutter, a column of room inside
+            // each frame the page draws across it; stacked panes meet with no
+            // row between them, and the page draws that seam in pixels.
+            if on {
+                model
+                    .dock
+                    .set_chrome(crate::notice::IMMERSIVE_GUTTER_COLS, 0, true);
+            } else {
+                let base = dock::DockConfig::default();
+                model
+                    .dock
+                    .set_chrome(base.gutter_cols, base.gutter_rows, base.pane_controls);
+            }
+            vec![]
+        }
         Msg::Host(message) => model.on_host(message),
         Msg::Completion(completion) => model.on_completion(completion),
         Msg::Action { id, actor } => model.run_action(id, actor, None),
@@ -168,6 +185,11 @@ pub(crate) struct CtxOut {
 /// How far the keyboard moves a splitter at a time.
 const RESIZE_COLS: i32 = 2;
 const RESIZE_ROWS: i32 = 1;
+/// Terminal output handed to panes in one tick, across every session. At
+/// sixty frames a second this is about 15 MiB/s, more than a pane can show;
+/// a source faster than that waits in its own bounded queue and, past that,
+/// is reset from a snapshot rather than parsed late (SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0 §9).
+pub(crate) const PTY_TICK_BUDGET: usize = 256 * 1024;
 
 impl Model {
     // --- calling panels ---
@@ -261,8 +283,49 @@ impl Model {
         }
         if out.close && !silent {
             effects.extend(self.close_panel(id, destroying));
+        } else if !silent
+            && !destroying
+            && bound_after != bound_before
+            && matches!(bound_after, ResourceRef::Terminal { .. })
+            && let Some(shown) = self.shown_elsewhere(id, &bound_after)
+        {
+            // Reopening a terminal another pane already shows focuses that pane
+            // instead of opening a duplicate view (SPEC-THEOREM-IMMERSIVE-AGENT-
+            // WORKSPACE-1.0 §5.2): this one detaches, the session runs on.
+            effects.extend(self.close_panel(id, false));
+            let r = self.dock.focus_panel(&Self::dock_id(&shown));
+            self.dock_result(r);
+            self.dirty = true;
         }
         effects
+    }
+
+    /// Another live view bound to `resource`, other than `id`.
+    /// The panel a press on a pane's tab strip is about: the tab pressed, or
+    /// the pane's active tab for the strip's free cells.
+    fn strip_panel(&self, hit: &Hit) -> Option<PanelInstanceId> {
+        let panel = match hit {
+            Hit::Tab { panel, .. } | Hit::TabClose { panel, .. } => Some(panel.clone()),
+            Hit::TabStrip { group } => self
+                .dock
+                .group(*group)
+                .and_then(|g| g.active())
+                .map(|t| t.panel.clone()),
+            _ => None,
+        }?;
+        let id = PanelInstanceId::new(panel.0);
+        (!self.is_picker_panel(&id)).then_some(id)
+    }
+
+    fn shown_elsewhere(
+        &self,
+        id: &PanelInstanceId,
+        resource: &ResourceRef,
+    ) -> Option<PanelInstanceId> {
+        self.panels
+            .iter()
+            .find(|(other, e)| *other != id && e.available && e.binding().resource == *resource)
+            .map(|(other, _)| other.clone())
     }
 
     /// A reference a panel collected goes to the draft of the conversation panel
@@ -667,6 +730,13 @@ impl Model {
         if !terminal {
             return;
         }
+        // Runs that finished before this panel existed: a claim it is asked
+        // for must still be refused to them.
+        if let Some(message) = self.retained.ended_runs() {
+            self.call(id, Mode::Silent, |p, cx| {
+                p.update(PanelMsg::Host(message), cx)
+            });
+        }
         let Some((_, message)) = self.retained.sessions.iter().find(|(w, _)| *w == workspace)
         else {
             return;
@@ -858,9 +928,10 @@ impl Model {
     }
 
     pub(crate) fn on_tick(&mut self) -> Vec<Effect> {
-        let mut effects = self.drain_pty();
+        let mut effects = self.drain_pty_within(PTY_TICK_BUDGET);
         let ids: Vec<PanelInstanceId> = self.panels.keys().cloned().collect();
         effects.extend(ids.iter().flat_map(|id| self.send(id, PanelMsg::Tick)));
+        effects.extend(self.keep_layout());
         effects
     }
 
@@ -896,6 +967,9 @@ impl Model {
             return vec![];
         }
         // The tab strip's and the picker's own semantic actions.
+        if let Some(effects) = self.pane_node_action(&id) {
+            return effects;
+        }
         if let Some(effects) = self.tab_node_action(&id) {
             return effects;
         }
@@ -968,11 +1042,30 @@ impl Model {
                 // Only the panel the action is for: the one named, else the
                 // focused one. A panel of that kind elsewhere is not guessed.
                 let target = match on {
-                    Some(panel) => self
-                        .panels
-                        .get(&panel)
-                        .is_some_and(|e| e.kind == kind && e.available)
-                        .then_some(panel),
+                    // A panel named that does not exist is said so, as it is
+                    // for Create, Start and Destroy, not told to focus one.
+                    // A named panel of another kind, or one that is not
+                    // available, is said so too, as Create, Start and Destroy do.
+                    Some(panel) => match self.panels.get(&panel) {
+                        None => {
+                            self.notify(Notice::Refused(Refusal::UnknownPanel(panel)));
+                            return vec![];
+                        }
+                        Some(e) if e.kind != kind || !e.available => {
+                            self.notify(Notice::Refused(Refusal::Unavailable {
+                                reason: format!(
+                                    "Panel {} is not an available {title} panel.",
+                                    panel.as_str()
+                                ),
+                            }));
+                            return vec![];
+                        }
+                        Some(_) => Some(panel),
+                    },
+                    None if !actor.is_human() => match self.agent_target(&[kind.as_str()]) {
+                        Ok(target) => target,
+                        Err(()) => return vec![],
+                    },
                     None => self.focus_owner().filter(|p| {
                         self.panels
                             .get(p)
@@ -991,7 +1084,34 @@ impl Model {
                 })
             }
             ActionIntent::Create | ActionIntent::Start | ActionIntent::Destroy => {
-                let Some(target) = self.target_of_kind(&kind) else {
+                // The panel named, when one is (API-05: the caller's target
+                // is fixed at dispatch). An agent that names none gets the
+                // one panel of the kind, or is told the candidates; it never
+                // gets the person's focused one by default (API-06).
+                let target = match on {
+                    Some(panel) => match self.panels.get(&panel) {
+                        None => {
+                            self.notify(Notice::Refused(Refusal::UnknownPanel(panel)));
+                            return vec![];
+                        }
+                        Some(e) if e.kind != kind || !e.available => {
+                            self.notify(Notice::Refused(Refusal::Unavailable {
+                                reason: format!(
+                                    "Panel {} is not an available {title} panel.",
+                                    panel.as_str()
+                                ),
+                            }));
+                            return vec![];
+                        }
+                        Some(_) => Some(panel),
+                    },
+                    None if !actor.is_human() => match self.agent_target(&[kind.as_str()]) {
+                        Ok(target) => target,
+                        Err(()) => return vec![],
+                    },
+                    None => self.target_of_kind(&kind),
+                };
+                let Some(target) = target else {
                     self.notify(Notice::NoPanel(id));
                     return vec![];
                 };
@@ -1002,6 +1122,27 @@ impl Model {
                     Mode::Normal
                 };
                 self.call(&target, mode, |p, cx| p.update(PanelMsg::Action(id), cx))
+            }
+        }
+    }
+
+    /// The panel an agent's action is for when it named none: the one open,
+    /// available panel of `kinds`, or none when there is no such panel. With
+    /// more than one, the agent is refused with the candidates and nothing is
+    /// done (API-06); the person's focus never decides for it.
+    fn agent_target(&mut self, kinds: &[&str]) -> Result<Option<PanelInstanceId>, ()> {
+        let candidates: Vec<PanelInstanceId> = self
+            .panels
+            .iter()
+            .filter(|(_, e)| e.available && kinds.contains(&e.kind.as_str()))
+            .map(|(id, _)| id.clone())
+            .collect();
+        match candidates.len() {
+            0 => Ok(None),
+            1 => Ok(candidates.into_iter().next()),
+            _ => {
+                self.notify(Notice::Refused(Refusal::AmbiguousTarget { candidates }));
+                Err(())
             }
         }
     }
@@ -1048,6 +1189,49 @@ impl Model {
     /// could emit an effect.
     pub(crate) fn open_panel(&mut self, kind: &PanelKind) -> Option<PanelInstanceId> {
         self.open_panel_with(kind, &Value::Null, None)
+    }
+
+    /// Reveal an existing terminal in this workspace from a host listing.
+    pub fn reveal_terminal(
+        &mut self,
+        workspace: String,
+        session: String,
+        backend: crate::effect::TerminalBackend,
+    ) -> bool {
+        if workspace != self.workspace.workspace || session.is_empty() {
+            return false;
+        }
+        self.reveal_work(OpenTarget::Terminal {
+            workspace,
+            session,
+            backend,
+        })
+    }
+
+    /// Reveal a side chat already known by the project's conversation owner.
+    pub fn reveal_side_chat(
+        &mut self,
+        project: String,
+        conversation: String,
+        reopen: Option<String>,
+    ) -> bool {
+        if project.is_empty() || conversation.is_empty() || reopen.as_deref() == Some("") {
+            return false;
+        }
+        self.reveal_work(OpenTarget::SideChat {
+            project,
+            conversation,
+            reopen,
+        })
+    }
+
+    fn reveal_work(&mut self, target: OpenTarget) -> bool {
+        let opened = self.open_target(target);
+        if opened && let Some(panel) = self.focus_owner() {
+            self.rest_picker_for_focus(&panel);
+        }
+        self.settle();
+        opened
     }
 
     pub fn terminal_views(&self) -> Vec<TerminalView> {
@@ -1161,7 +1345,14 @@ impl Model {
             title,
         );
         tab.unavailable = !available;
-        let at = match self.group_of_role(role) {
+        // An empty pane the person split off and focused is where the next
+        // view goes, whatever its role: they asked for it there.
+        let asked = Some(self.dock.focused()).filter(|g| {
+            self.dock
+                .group(*g)
+                .is_some_and(|g| g.keeps_empty() && g.tabs().is_empty())
+        });
+        let at = match asked.or_else(|| self.group_of_role(role)) {
             Some(group) => OpenAt::Group(group),
             None => OpenAt::Split {
                 group: self.dock.focused(),
@@ -1198,11 +1389,13 @@ impl Model {
     /// else open the kind a registered opener names, where its descriptor places it; else
     /// the placeholder, with the reason. Never an effect: the new panel loads
     /// on its own first tick (R06).
-    fn open_target(&mut self, target: OpenTarget) {
+    fn open_target(&mut self, target: OpenTarget) -> bool {
         let resource = target.resource();
         let bound = self
             .panels
             .iter()
+            // A target that asks for another view never matches a bound panel.
+            .filter(|_| !target.opens_another_view())
             .find(|(_, e)| {
                 // Only a panel that opens files shows the target: one that
                 // reads the same document for another reason (a list of its
@@ -1234,7 +1427,9 @@ impl Model {
                     p.update(PanelMsg::Reveal { line, column }, cx)
                 });
             }
+            return true;
         }
+        false
     }
 
     /// The placeholder for a target nothing in this build opens. It keeps the
@@ -1290,6 +1485,50 @@ impl Model {
         } else {
             DockMsg::FocusPanel(panel)
         }))
+    }
+
+    /// `pane.split.right.<group>`, `pane.split.down.<group>` and
+    /// `pane.maximize.<group>`: a pane's controls on the semantic tree, each
+    /// the operation a click on that control does. None when `id` is not one.
+    fn pane_node_action(&mut self, id: &ActionId) -> Option<Vec<Effect>> {
+        use crate::panels::{
+            ACTION_PANE_MAXIMIZE, ACTION_PANE_SPLIT_DOWN, ACTION_PANE_SPLIT_RIGHT,
+        };
+        let name = id.as_str();
+        let (raw, control) = [
+            (ACTION_PANE_SPLIT_RIGHT, dock::PaneControl::SplitRight),
+            (ACTION_PANE_SPLIT_DOWN, dock::PaneControl::SplitDown),
+            (ACTION_PANE_MAXIMIZE, dock::PaneControl::Maximize),
+        ]
+        .into_iter()
+        .find_map(|(prefix, control)| name.strip_prefix(prefix).map(|raw| (raw, control)))?;
+        let Some(group) = raw
+            .parse::<u32>()
+            .ok()
+            .map(GroupId::from_raw)
+            .filter(|g| self.dock.group(*g).is_some())
+        else {
+            self.notify(Notice::Refused(Refusal::UnknownAction(id.clone())));
+            return Some(vec![]);
+        };
+        Some(self.pane_control(group, control))
+    }
+
+    /// What a pane control does to its group.
+    fn pane_control(&mut self, group: GroupId, control: dock::PaneControl) -> Vec<Effect> {
+        match control {
+            dock::PaneControl::SplitRight => self.split_pane(group, dock::NavDirection::Right),
+            dock::PaneControl::SplitDown => self.split_pane(group, dock::NavDirection::Down),
+            dock::PaneControl::Maximize => {
+                if self.dock.maximized() == Some(group) {
+                    self.dock.unmaximize();
+                } else {
+                    let r = self.dock.maximize(group);
+                    self.dock_result(r);
+                }
+                vec![]
+            }
+        }
     }
 
     /// `theo.delegation.open.<delegation>`: handed to the conversation panel the
@@ -1386,6 +1625,14 @@ impl Model {
                 vec![]
             }
             PickerOutcome::Layout(choice) => self.on_layout_choice(choice),
+            PickerOutcome::TabName(name) => {
+                self.leave_picker();
+                if let Some(id) = self.naming_tab.take() {
+                    let named = self.dock.set_tab_name(&Self::dock_id(&id), Some(&name));
+                    self.dirty |= named;
+                }
+                vec![]
+            }
             PickerOutcome::Presentation(kind) => {
                 // The keyboard goes back to the panel before the swap, so the
                 // panel that is swapped is the one that has it.
@@ -1402,6 +1649,33 @@ impl Model {
                 effects
             }
         }
+    }
+
+    /// `panel.rename`: the name entry for the focused panel's tab (or `on`'s),
+    /// starting from what the tab shows.
+    fn name_tab(&mut self, on: Option<PanelInstanceId>) -> Vec<Effect> {
+        // Any tab the dock holds may be named, a placeholder's too; the
+        // picker's own tab is not one a person keeps.
+        let target = on
+            .or_else(|| {
+                self.focus_owner()
+                    .filter(|id| !self.is_picker_panel(id))
+                    .or_else(|| self.before_picker.clone())
+            })
+            .filter(|id| !self.is_picker_panel(id))
+            .filter(|id| self.dock.tab_title(&Self::dock_id(id)).is_some());
+        let Some(id) = target else {
+            return self.refuse("Focus a tab to name it first.");
+        };
+        let registered = self
+            .dock
+            .tab_title(&Self::dock_id(&id))
+            .unwrap_or_default()
+            .to_owned();
+        let shown = self.tab_label(&id, &registered).title;
+        self.naming_tab = Some(id);
+        let _ = self.picker_msg(PickerMsg::Open);
+        self.picker_msg(PickerMsg::NameTab(shown))
     }
 
     /// A layout row or the name entry was confirmed in the picker.
@@ -1469,6 +1743,15 @@ impl Model {
             }
         } else {
             self.before_picker = Some(owner);
+        }
+    }
+
+    /// A direct reveal or click gives the newly selected pane the keyboard.
+    /// Automatic focus changes from loading default panels leave the picker alone.
+    fn rest_picker_for_focus(&mut self, panel: &PanelInstanceId) {
+        if self.picker.holds_keys() && !self.is_picker_panel(panel) {
+            self.picker
+                .update(PickerMsg::Rest, &self.registry, &self.caps, &self.pinned);
         }
     }
 
@@ -1546,19 +1829,24 @@ impl Model {
         } else {
             Mode::Forbid(self.destroying.clone())
         };
-        let out = self.run_ctx(id, mode, |cx| entry.panel.teardown(cx, destroy));
+        let resource = entry.binding().resource;
+        let last_view = !self
+            .panels
+            .values()
+            .any(|other| other.binding().resource == resource);
+        let out = self.run_ctx(id, mode, |cx| {
+            entry.panel.teardown(cx, destroy);
+            if last_view {
+                entry.panel.close_last_view(cx);
+            }
+        });
         self.origins.retain(|e, _| self.in_flight.is_pending(*e));
         self.searches.retain(|_, panel| panel != id);
-        let resource = entry.binding().resource;
         if destroy {
             self.retained.forget(&resource);
         }
         // A document nobody has open any more keeps no local state.
-        if !self
-            .panels
-            .values()
-            .any(|e| e.binding().resource == resource)
-        {
+        if last_view {
             self.retained.forget_local(&resource);
         }
         self.dirty = true;
@@ -1708,6 +1996,8 @@ impl Model {
             ("resize", "taller") => self.resize_focused([Down, Up], RESIZE_ROWS),
             ("resize", "shorter") => self.resize_focused([Down, Up], -RESIZE_ROWS),
             ("drawer", "close") => self.close_drawer(),
+            ("split", "right") => return self.split_pane(self.dock.focused(), Right),
+            ("split", "down") => return self.split_pane(self.dock.focused(), Down),
             ("maximize", _) => {
                 if self.dock.maximized().is_some() {
                     self.dock.unmaximize();
@@ -1718,6 +2008,19 @@ impl Model {
             }
             ("panel", "presentation" | "presentation.next") => {
                 return self.presentation_action(id, on);
+            }
+            ("panel", "rename") => return self.name_tab(on),
+            ("panel", "appearance") => {
+                let panel =
+                    on.or_else(|| self.focus_owner().filter(|id| !self.is_picker_panel(id)));
+                let Some(panel) = panel else {
+                    return self.refuse("Focus a pane to restyle it first.");
+                };
+                self.appearance_request =
+                    Some(crate::model::AppearanceRequest { panel: Some(panel) });
+            }
+            ("appearance", _) => {
+                self.appearance_request = Some(crate::model::AppearanceRequest { panel: None });
             }
             ("follow", "pause") => self.set_following(false),
             ("follow", "resume") => self.set_following(true),
@@ -1795,7 +2098,17 @@ impl Model {
             }
             return effects;
         }
-        let Some(target) = on.or_else(|| self.focus_owner()) else {
+        let target = match on {
+            Some(panel) => Some(panel),
+            None if !self.acting.is_human() => {
+                match self.agent_target(&[SIDE_CHAT_KIND, SHELL_KIND]) {
+                    Ok(target) => target,
+                    Err(()) => return vec![],
+                }
+            }
+            None => self.focus_owner(),
+        };
+        let Some(target) = target else {
             self.notify(Notice::Refused(Refusal::Unavailable {
                 reason: format!(
                     "{} needs the side chat or shell panel to act on.",
@@ -2050,6 +2363,8 @@ impl Model {
                 self.dock_result(r);
             }
             DockMsg::CloseDrawer => self.close_drawer(),
+            DockMsg::GrabSplitter(path) => self.grab_splitter(path, None),
+            DockMsg::Split { group, side } => return self.split_pane(group, side),
             DockMsg::ResizeSplit { path, delta } => {
                 if let Some(vp) = vp {
                     let r = self.dock.resize_split(
@@ -2073,10 +2388,27 @@ impl Model {
         };
         match p.kind {
             PointerKind::Down(Button::Left) => self.pointer_down(p, hit),
+            // A secondary press on a pane's tabs asks to restyle that pane;
+            // one in its body is the panel's (a terminal program may want it).
+            PointerKind::Down(Button::Right) if self.strip_panel(&hit).is_some() => {
+                let panel = self.strip_panel(&hit);
+                // The tab comes forward, so the pane shows what is being restyled.
+                if let Some(id) = &panel {
+                    self.rest_picker_for_focus(id);
+                    let r = self.dock.focus_panel(&Self::dock_id(id));
+                    self.dock_result(r);
+                }
+                self.appearance_request = Some(crate::model::AppearanceRequest { panel });
+                self.dirty = true;
+                vec![]
+            }
             PointerKind::Down(_) => self.pointer_body(p, &hit, true),
             PointerKind::Move => {
                 if let Some(drag) = self.drag.clone() {
                     self.drag_to(&drag, p);
+                    vec![]
+                } else if self.tab_drag.is_some() {
+                    self.carry_tab(p, &hit);
                     vec![]
                 } else if let Some(id) = self.capture.clone() {
                     self.pointer_to(&id, p)
@@ -2086,6 +2418,10 @@ impl Model {
             }
             PointerKind::Up(_) => {
                 self.drag = None;
+                if let Some(carried) = self.tab_drag.take() {
+                    self.drop_tab(carried);
+                    return vec![];
+                }
                 match self.capture.take() {
                     Some(id) => self.pointer_to(&id, p),
                     None => vec![],
@@ -2099,8 +2435,22 @@ impl Model {
         match hit {
             Hit::TabClose { panel, .. } => self.close_panel(&PanelInstanceId::new(panel.0), false),
             Hit::Tab { panel, .. } => {
+                let id = PanelInstanceId::new(panel.0.clone());
+                self.rest_picker_for_focus(&id);
                 let r = self.dock.focus_panel(&panel);
                 self.dock_result(r);
+                // A double press names the tab; a press may become a drag.
+                if p.clicks >= 2 {
+                    self.tab_drag = None;
+                    return self.name_tab(Some(id));
+                }
+                self.tab_drag = Some(crate::model::TabDrag {
+                    panel,
+                    x: p.x,
+                    y: p.y,
+                    moving: false,
+                    drop: None,
+                });
                 vec![]
             }
             Hit::TabStrip { group } => {
@@ -2113,31 +2463,141 @@ impl Model {
                 self.dock_result(r);
                 self.capture = self.active_of(group);
                 match self.capture.clone() {
-                    Some(id) => self.pointer_to(&id, p),
+                    Some(id) => {
+                        self.rest_picker_for_focus(&id);
+                        self.pointer_to(&id, p)
+                    }
                     None => vec![],
                 }
             }
             Hit::Splitter { path } => {
-                let found = self
-                    .frame
-                    .as_ref()
-                    .and_then(|f| f.splitters.iter().find(|s| s.path == path))
-                    .map(|s| (s.direction, s.rect));
-                if let Some((axis, rect)) = found {
-                    let grab = match axis {
-                        Direction::Horizontal => i32::from(p.x) - i32::from(rect.x),
-                        Direction::Vertical => i32::from(p.y) - i32::from(rect.y),
-                    };
-                    self.drag = Some(Drag {
-                        path,
-                        axis,
-                        grab,
-                        start: Box::new(self.dock.clone()),
-                    });
-                }
+                self.grab_splitter(path, Some(p));
                 vec![]
             }
+            Hit::Control { group, control } => self.pane_control(group, control),
             Hit::Outside => vec![],
+        }
+    }
+
+    /// A held tab follows the pointer: past a cell it is being carried, and
+    /// the pane under it says where it would land. Over a pane's tabs it joins
+    /// them; over a body, its outer quarter on a side makes a new pane there
+    /// and its middle joins the pane's tabs.
+    fn carry_tab(&mut self, p: Pointer, hit: &Hit) {
+        let Some(drag) = self.tab_drag.as_mut() else {
+            return;
+        };
+        if !drag.moving && (p.x.abs_diff(drag.x) + p.y.abs_diff(drag.y)) < 2 {
+            return;
+        }
+        drag.moving = true;
+        let drop = match hit {
+            Hit::Tab { group, .. } | Hit::TabStrip { group } | Hit::TabClose { group, .. } => {
+                Some(crate::model::TabDrop::Into(*group))
+            }
+            Hit::Body { group } => self.frame.as_ref().and_then(|f| f.group(*group)).map(|g| {
+                use dock::NavDirection::{Down, Left, Right, Up};
+                let r = g.rect;
+                let (dx, dy) = (p.x.saturating_sub(r.x), p.y.saturating_sub(r.y));
+                let (qw, qh) = ((r.width / 4).max(1), (r.height / 4).max(1));
+                let side = if dx < qw {
+                    Some(Left)
+                } else if dx >= r.width.saturating_sub(qw) {
+                    Some(Right)
+                } else if dy < qh {
+                    Some(Up)
+                } else if dy >= r.height.saturating_sub(qh) {
+                    Some(Down)
+                } else {
+                    None
+                };
+                match side {
+                    Some(side) => crate::model::TabDrop::Split(*group, side),
+                    None => crate::model::TabDrop::Into(*group),
+                }
+            }),
+            _ => None,
+        };
+        let drag = self.tab_drag.as_mut().expect("held above");
+        if drag.drop != drop {
+            drag.drop = drop;
+            self.dirty = true;
+        }
+    }
+
+    /// Let go of a carried tab where it was going. A press that never
+    /// travelled is only the focus it already gave.
+    fn drop_tab(&mut self, carried: crate::model::TabDrag) {
+        self.dirty |= carried.moving;
+        let Some(drop) = carried.drop.filter(|_| carried.moving) else {
+            return;
+        };
+        match drop {
+            crate::model::TabDrop::Into(group) => {
+                let r = self.dock.move_tab(&carried.panel, group, None);
+                self.dock_result(r);
+            }
+            crate::model::TabDrop::Split(group, side) => {
+                if self.dock.maximized().is_some() {
+                    self.dock.unmaximize();
+                }
+                match self.dock.move_tab_to_split(&carried.panel, group, side) {
+                    Ok(_) => {}
+                    Err(e) => self.notify(Notice::Dock(e)),
+                }
+            }
+        }
+        let r = self.dock.focus_panel(&carried.panel);
+        self.dock_result(r);
+    }
+
+    /// Take hold of the splitter at `path`. `at` is the press that took it,
+    /// when it landed on the gutter's cells; the pointer then stays where it
+    /// went down inside the gutter. A grab from a pixel handle has no cell of
+    /// its own and holds the seam itself.
+    fn grab_splitter(&mut self, path: Vec<bool>, at: Option<Pointer>) {
+        let found = self
+            .frame
+            .as_ref()
+            .and_then(|f| f.splitters.iter().find(|s| s.path == path))
+            .map(|s| (s.direction, s.rect));
+        let Some((axis, rect)) = found else {
+            return;
+        };
+        let grab = match (axis, at) {
+            (Direction::Horizontal, Some(p)) => i32::from(p.x) - i32::from(rect.x),
+            (Direction::Vertical, Some(p)) => i32::from(p.y) - i32::from(rect.y),
+            (_, None) => 0,
+        };
+        self.drag = Some(Drag {
+            path,
+            axis,
+            grab,
+            start: Box::new(self.dock.clone()),
+        });
+    }
+
+    /// An empty pane beside or under `group`, focused, with the picker open in
+    /// it: the person composes the workspace by choosing what fills it. The
+    /// new pane takes `group`'s role, except that a split of Files makes tools.
+    pub(crate) fn split_pane(&mut self, group: GroupId, side: dock::NavDirection) -> Vec<Effect> {
+        let role = match self.dock.group(group).map(dock::Group::role) {
+            Some(dock::Role::Files) | None => dock::Role::Tools,
+            Some(role) => role,
+        };
+        if self.dock.maximized().is_some() {
+            self.dock.unmaximize();
+        }
+        match self.dock.split_empty(group, side, Some(role)) {
+            Ok(id) => {
+                let r = self.dock.focus_group(id);
+                self.dock_result(r);
+                self.picker_msg(PickerMsg::Open)
+            }
+            Err(e) => {
+                self.notify(Notice::Dock(e));
+                vec![]
+            }
         }
     }
 
@@ -2336,6 +2796,7 @@ impl Model {
                             | ResourceRef::Commit { .. }
                             | ResourceRef::Revision { .. }
                             | ResourceRef::Delegation { .. }
+                            | ResourceRef::Studio { .. }
                     )
                 })
                 .map(|(id, _)| id.clone())
@@ -2395,6 +2856,9 @@ impl Model {
                 self.dirty = true;
             }
             return vec![];
+        }
+        if let HostMessage::RunsEnded { runs } = &message {
+            self.retained.keep_ended_runs(runs);
         }
         if let HostMessage::WorkspaceChanged {
             workspace,
@@ -2710,6 +3174,31 @@ impl Model {
         effects
     }
 
+    /// Hand queued frames to their panes, one from each session in turn,
+    /// until `budget` bytes have gone: a frame's terminal work is bounded,
+    /// and what is left waits for the next tick in its queue (whose own
+    /// bounds still apply). A frame that starts within the budget is handed
+    /// over whole.
+    pub(crate) fn drain_pty_within(&mut self, budget: usize) -> Vec<Effect> {
+        let mut effects = vec![];
+        let mut spent = 0;
+        while spent < budget {
+            let Some((resource, popped)) = self.queues.pty.pop_fair() else {
+                break;
+            };
+            match popped {
+                Popped::Gap { items, weight } => {
+                    effects.extend(self.request_reset(&resource, items, weight))
+                }
+                Popped::Item(frame) => {
+                    spent += frame.bytes.len().max(1);
+                    effects.extend(self.deliver_frame(frame));
+                }
+            }
+        }
+        effects
+    }
+
     fn deliver_frame(&mut self, frame: PtyFrame) -> Vec<Effect> {
         let targets = self.bound_to(Some(&frame.resource));
         if targets.is_empty() {
@@ -2792,6 +3281,7 @@ fn host_route(message: &HostMessage) -> (Option<&ResourceRef>, Option<Revision>)
         | TerminalSessions { .. }
         | ThreadsChanged { .. }
         | FollowedRuns { .. }
+        | RunsEnded { .. }
         | SearchPage { .. }
         | DiagnosticsSet { .. }
         | DiagnosticsCleared { .. }

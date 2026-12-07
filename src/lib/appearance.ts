@@ -13,6 +13,11 @@ import {
 } from './appearance-policy'
 import type { Material, SurfaceRole } from './appearance-policy'
 import { paletteTokens } from '../../scripts/palettes'
+import {
+  lookProperties,
+  resolveLook,
+  terminalOverrideSchema,
+} from './workbench/terminal-appearance'
 
 export const APPEARANCE_STORAGE_KEY = 'theorem-ui:appearance'
 export const APPEARANCE_VERSION = 1
@@ -224,11 +229,43 @@ export const EDITABLE_COLOR_ROLES = [
   },
 ] as const satisfies readonly { token: string; label: string; hint: string }[]
 
+const hue = z.number().min(0).max(360)
+
+/**
+ * How a made palette was made (scripts/palettes.ts `PaletteRecipe`): the
+ * built-in it started from, the controls moved and the colours pinned. The
+ * colours themselves are still saved whole beside it, so a palette paints the
+ * same whatever later changes the generator; the recipe is what the editor
+ * moves from.
+ */
+export const paletteRecipeSchema = z.strictObject({
+  base: paletteSchema,
+  hue: hue.optional(),
+  tint: z.number().min(0).max(3).optional(),
+  depth: z.number().min(0.4).max(2).optional(),
+  contrast: z.number().min(0.85).max(1.3).optional(),
+  accent: hue.optional(),
+  colour: z.number().min(0.4).max(1.5).optional(),
+  success: hue.optional(),
+  warning: hue.optional(),
+  error: hue.optional(),
+  action: hue.optional(),
+  insight: hue.optional(),
+  pins: z
+    .strictObject({
+      light: customColors.optional(),
+      dark: customColors.optional(),
+    })
+    .optional(),
+})
+export type PaletteRecipeInput = z.infer<typeof paletteRecipeSchema>
+
 export const customPaletteSchema = z
   .strictObject({
     name: z.string().trim().min(1).max(60),
     light: customColors,
     dark: customColors,
+    recipe: paletteRecipeSchema.optional(),
   })
   .superRefine((palette, context) => {
     const colors = completeCustomPalette(palette)
@@ -281,6 +318,9 @@ const appearanceOptionsSchema = z
     motion,
     preview: previewPreferenceSchema,
     css: customCssSchema,
+    // How every terminal looks before a workspace or a pane says otherwise
+    // (lib/workbench/terminal-appearance).
+    terminal: terminalOverrideSchema,
     scales: z
       .strictObject({ content: scale, ui: scale, code: scale })
       .partial(),
@@ -375,6 +415,7 @@ export function resolveAppearance({ preset, overrides }: AppearanceSelection) {
     layout: overrides.layout ?? 'conversation',
     motion: overrides.motion ?? 'system',
     css: overrides.css ?? '',
+    terminal: overrides.terminal,
     scales: { content: 1, ui: 1, code: 1, ...overrides.scales },
     materials: {
       ...defaults.materials,
@@ -610,7 +651,11 @@ function applyAppearance(appearance: ResolvedAppearance) {
     '--appearance-measure-comfortable': font && `${font.comfortableMeasure}em`,
     '--appearance-measure-wide': font && `${font.wideMeasure}em`,
   }
-  for (const [name, value] of Object.entries(properties)) {
+  for (const [name, value] of Object.entries({
+    ...properties,
+    // The application's terminal type; a workspace's sits on its own root.
+    ...lookProperties(resolveLook(appearance.terminal)),
+  })) {
     if (value) root.style.setProperty(name, value)
     else root.style.removeProperty(name)
   }

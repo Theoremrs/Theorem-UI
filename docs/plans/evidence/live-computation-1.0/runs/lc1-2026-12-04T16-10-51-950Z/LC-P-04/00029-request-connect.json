@@ -1,0 +1,6 @@
+{
+  "from": "centimeter-source",
+  "to": "sink",
+  "converter": "cm-to-m",
+  "replace": true
+}

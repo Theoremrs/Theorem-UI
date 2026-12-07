@@ -7,8 +7,12 @@ import { READ, check } from './lib.mjs'
 const LOOK_MS = 3_000
 const LOOKS = 100
 
-/** The record the agent writes as it starts: provider, model and why that one. */
-function actingPayload(value) {
+/** The record the agent writes as it starts: provider, model and why that one.
+ *
+ * Exported for a scenario that types its message itself (the composer oracles)
+ * rather than through `send`, and still has to say which model the run used.
+ */
+export function actingPayload(value) {
   if (!value || typeof value !== 'object') return undefined
   if ('model_source' in value && 'model' in value) return value
   for (const inner of Object.values(value)) {
@@ -19,7 +23,8 @@ function actingPayload(value) {
 }
 
 export function turns({ context, page }) {
-  const api = (path, init) => context.request.fetch(`${UI}/api/chat/v1${path}`, { ...READ, ...init })
+  const api = (path, init) =>
+    context.request.fetch(`${UI}/api/chat/v1${path}`, { ...READ, ...init })
   const json = async (path) => (await api(path)).json()
   const pause = (ms) => page.waitForTimeout(ms)
 
@@ -37,15 +42,24 @@ export function turns({ context, page }) {
     const { revision } = await json('/preferences')
     const saved = await api('/preferences', {
       method: 'PUT',
-      headers: await writing({ 'Content-Type': 'application/json', 'If-Match': String(revision) }),
+      headers: await writing({
+        'Content-Type': 'application/json',
+        'If-Match': String(revision),
+      }),
       data: { starredModels, defaultModel },
     })
-    check(`Theorem saved preferences (${defaultModel ?? 'no default'})`, saved.ok(), String(saved.status()))
+    check(
+      `Theorem saved preferences (${defaultModel ?? 'no default'})`,
+      saved.ok(),
+      String(saved.status()),
+    )
   }
 
   const written = () =>
     page.waitForResponse(
-      (response) => response.url().endsWith('/preferences') && response.request().method() === 'PUT',
+      (response) =>
+        response.url().endsWith('/preferences') &&
+        response.request().method() === 'PUT',
       { timeout: 30_000 },
     )
 
@@ -57,17 +71,22 @@ export function turns({ context, page }) {
     check(`Theorem took the pick of ${name}`, saved.ok())
   }
 
-  const threadId = () => decodeURIComponent(new URL(page.url()).pathname.split('/').pop())
+  const threadId = () =>
+    decodeURIComponent(new URL(page.url()).pathname.split('/').pop())
   const lastRunOf = async () => {
     if (!new URL(page.url()).pathname.startsWith('/c/')) return undefined
-    return (await json(`/threads/${encodeURIComponent(threadId())}`)).thread?.lastRun
+    return (await json(`/threads/${encodeURIComponent(threadId())}`)).thread
+      ?.lastRun
   }
 
   /**
    * Send a message, wait for its run to be recorded, and say which model it ran on.
    * `box` is the composer to type in and `keys` what sends from it.
    */
-  async function send(text, { box = page.getByRole('textbox').first(), keys = 'Enter' } = {}) {
+  async function send(
+    text,
+    { box = page.getByRole('textbox').first(), keys = 'Enter' } = {},
+  ) {
     const before = (await lastRunOf())?.runId
     await box.click()
     await box.fill(text)
@@ -84,17 +103,66 @@ export function turns({ context, page }) {
     return { run: await lastRunOf(), acting: {} }
   }
 
-  /** Wait for the thread's latest run to end, and return it. `looks` of three seconds each; default five minutes. */
-  async function ended({ looks = LOOKS } = {}) {
+  /** Wait for the latest run to end, optionally excluding the previous run. */
+  async function ended({ looks = LOOKS, afterRunId } = {}) {
     for (let look = 0; look < looks; look++) {
-      const current = await json(`/threads/${encodeURIComponent(threadId())}`).catch(() => undefined)
-      if (current && !current.liveRun && current.thread?.lastRun?.outcome) return current.thread.lastRun
+      const current = await json(
+        `/threads/${encodeURIComponent(threadId())}`,
+      ).catch(() => undefined)
+      const run = current?.thread?.lastRun
+      if (!current?.liveRun && run?.outcome && run.runId !== afterRunId)
+        return run
       await pause(LOOK_MS)
     }
     return lastRunOf()
   }
 
-  const ranOn = ({ acting }) => `${acting.provider}/${acting.model} (${acting.model_source})`
+  const ranOn = ({ acting }) =>
+    `${acting.provider}/${acting.model} (${acting.model_source})`
 
-  return { api, ended, json, lastRunOf, pick, picker, pickerOn, ranOn, send, setPreferences, threadId, writing, written }
+  /** What a run did, in order: each program the agent wrote and each call's outcome. */
+  async function steps(runId) {
+    const snapshot = await json(`/runs/${encodeURIComponent(runId)}`)
+    const out = []
+    for (const event of snapshot.events ?? []) {
+      const part = event.payload?.part
+      if (event.kind === 'program' && part?.source)
+        out.push(`program: ${part.source.replace(/\s+/g, ' ').slice(0, 240)}`)
+      if (event.kind === 'host-call' && part?.outcome)
+        out.push(
+          `${part.name}: ${part.outcome.kind}${part.outcome.error_class ? ` (${part.outcome.error_class})` : ''} ${(part.outcome.reason ?? '').slice(0, 240)}`.trim(),
+        )
+    }
+    return out
+  }
+
+  /** The text of the thread's last assistant message, as Theorem stored it. */
+  async function lastReply() {
+    const { messages = [] } = await json(
+      `/threads/${encodeURIComponent(threadId())}`,
+    )
+    const last = [...messages].reverse().find((m) => m.role === 'assistant')
+    return (last?.parts ?? [])
+      .filter((p) => p.type === 'text' && typeof p.payload?.text === 'string')
+      .map((p) => p.payload.text)
+      .join('\n')
+  }
+
+  return {
+    api,
+    ended,
+    json,
+    lastReply,
+    lastRunOf,
+    pick,
+    picker,
+    pickerOn,
+    ranOn,
+    send,
+    setPreferences,
+    steps,
+    threadId,
+    writing,
+    written,
+  }
 }
