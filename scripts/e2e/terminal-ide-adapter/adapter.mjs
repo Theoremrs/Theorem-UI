@@ -254,6 +254,12 @@ function runGit(cwd, args) {
 }
 
 /** The host the stack's server is bound to, from its hosts file: the one the mounted page reaches. */
+/** Where a resource lives on disk: under the checkout the host verified for its workspace. */
+function checkoutPath(fx, res) {
+  const checkout = fx.checkouts?.[res.workspace_id] ?? path.join(fx.checkoutRoot, res.workspace_id, 'checkout')
+  return path.join(checkout, res.resource_id)
+}
+
 function stackHost() {
   if (!UI_HOSTS_FILE || !fs.existsSync(UI_HOSTS_FILE)) {
     throw new BlockedError(`THEOREM_IDE_UI_HOSTS_FILE (${UI_HOSTS_FILE}) does not name the stack's environment-hosts.json`)
@@ -429,6 +435,7 @@ async function handle(method, params) {
     }
 
     const createdPaths = []
+    const checkouts = {}
     const openWs = async (wsId, filesMap) => {
       const res = await fetch(`${origin}/api/environment/v1/workspaces`, {
         method: 'POST',
@@ -443,7 +450,12 @@ async function handle(method, params) {
       if (!res.ok) {
         throw new Error(`Failed to open workspace ${wsId}: ${res.status} ${await res.text()}`)
       }
-      const checkout = path.join(checkoutRoot, wsId, 'checkout')
+      // The checkout the host verified for this workspace: its primary root as workspace.describe
+      // reports it (a rebound workspace's root is wherever it was bound), else the host's own layout.
+      const described = await hostOp({ origin, hostToken, tenant }, wsId, 'workspace.describe', {}, principalId)
+      const primaryRoot = described.ok ? (described.body?.roots ?? []).find((r) => r.kind === 'primary')?.path : undefined
+      const checkout = primaryRoot ?? path.join(checkoutRoot, wsId, 'checkout')
+      checkouts[wsId] = checkout
       const refs = {}
       for (const [name, b64Str] of Object.entries(filesMap)) {
         const dest = path.join(checkout, name)
@@ -502,6 +514,7 @@ async function handle(method, params) {
       fixtureId,
       root,
       checkoutRoot,
+      checkouts,
       port,
       origin,
       tenant,
@@ -720,7 +733,7 @@ async function handle(method, params) {
 
   if (method === 'fixture.external_write') {
     const res = params.resource
-    const abs = path.join(fx.checkoutRoot, res.workspace_id, 'checkout', res.resource_id)
+    const abs = checkoutPath(fx, res)
     const before = fs.statSync(abs, { bigint: true })
     const data = Buffer.from(params.bytes_base64, 'base64')
     fs.writeFileSync(abs, data)
@@ -984,13 +997,28 @@ async function handle(method, params) {
       return { outcome: 'accepted', operation_id: `vp-${randomUUID()}`, path: 'mounted:page.setViewportSize' }
     }
 
+    // Save and undo go through the mounted Editor's own chords (document.save Mod+S, document.undo
+    // Mod+Z; Mod is Cmd on a Mac page, Ctrl elsewhere): the view is given the keyboard the way a person
+    // does (a press on it when it is not already focused), then the chord. What results is read back
+    // through observe.view / observe.file / observe.disk / observe.operations, never assumed here.
+    if (act === 'save' || act === 'undo') {
+      const instance = mountedView(fx, params.view_id)
+      const shown = (await fx.mounted.mounts()).find((m) => m.instance === instance && m.shown)
+      if (!shown) throw new BlockedError(`ui.action ${act}: the view ${params.view_id} is not shown`)
+      if (!shown.focused) await fx.mounted.pressModule(instance)
+      await fx.mounted.page.keyboard.press(act === 'save' ? 'ControlOrMeta+s' : 'ControlOrMeta+z')
+      return {
+        outcome: 'accepted',
+        operation_id: `${act}-${randomUUID()}`,
+        path: `mounted:the Editor's document.${act} chord`,
+      }
+    }
+
     if (
       [
         'close_view',
         'edit.replace',
-        'save',
         'retry_save',
-        'undo',
         'preview.open',
         'request_markdown_source',
         'editor.menu.open',
@@ -1179,7 +1207,7 @@ async function handle(method, params) {
 
   if (method === 'observe.disk') {
     const res = params.resource
-    const abs = path.join(fx.checkoutRoot, res.workspace_id, 'checkout', res.resource_id)
+    const abs = checkoutPath(fx, res)
     const bytes = fs.readFileSync(abs)
     return {
       workspace_id: res.workspace_id,

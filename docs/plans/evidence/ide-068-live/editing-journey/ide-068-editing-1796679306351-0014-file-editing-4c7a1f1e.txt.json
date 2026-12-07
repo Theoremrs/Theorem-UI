@@ -1,0 +1,27 @@
+{
+  "observed_at": "2026-12-07T21:35:40.103Z",
+  "readback_class": [
+    "owner"
+  ],
+  "source": "theorem-ide-host:documents.head",
+  "raw": {
+    "status": 200,
+    "ok": true,
+    "body": {
+      "authority": {
+        "durable": true,
+        "kind": "redcore",
+        "location": "/Users/travisgilbert/.theorem/e2e/ide-host/root/chatproj_sha256-5787ec26b434a0dc36df989f6/authority"
+      },
+      "content_hash": "12b80c914322b6d05a9ec26b2c83873bb1c7c1a7b78a7f907dde7dfd4220bb6b",
+      "disk_hash": "09ee84ce51476ce9e1f3f4a68710892e85f5ca63be12a1080f6b61b394e5cdc2",
+      "document_id": "doc_92475aef856ec73d86673e48e0266abe",
+      "path_generation": 0,
+      "resource_id": "editing-4c7a1f1e.txt",
+      "retired": false,
+      "revision": 8,
+      "text": "alpha betafirst line 4c7a1f1e\nsecond line\nOTHER-4c7a1f1e\n",
+      "workspace_id": "chatproj_sha256-5787ec26b434a0dc36df989f6"
+    }
+  }
+}

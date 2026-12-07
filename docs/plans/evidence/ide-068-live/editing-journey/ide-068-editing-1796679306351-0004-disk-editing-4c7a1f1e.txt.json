@@ -1,0 +1,11 @@
+{
+  "observed_at": "2026-12-07T21:35:37.632Z",
+  "readback_class": [
+    "fs"
+  ],
+  "source": "filesystem:/Volumes/SSD Samsung/theorem-e2e/ide-host/sandbox-theorem-ui/editing-4c7a1f1e.txt",
+  "raw": {
+    "path": "/Volumes/SSD Samsung/theorem-e2e/ide-host/sandbox-theorem-ui/editing-4c7a1f1e.txt",
+    "bytes_base64": "Zmlyc3QgbGluZSA0YzdhMWYxZQpzZWNvbmQgbGluZQo="
+  }
+}
