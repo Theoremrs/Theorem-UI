@@ -83,6 +83,10 @@ impl Outcome {
     }
 }
 
+/// The owner's own codes that confirm it terminated the requested remaining work (SDK §6.3).
+/// A cancellation *request* is not one of these: only a reply carrying the owner's word is.
+const CANCELLATION_CODES: [&str; 2] = ["cancelled", "canceled"];
+
 /// What came back from one request, before interpretation.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Reply {
@@ -142,27 +146,41 @@ pub fn interpret(reply: Reply, effect: Effect) -> Outcome {
             code: "forbidden".into(),
             reason: reason(),
         },
+        // An expiry decides before any code word: §6.3 says a presentation-request expiry is not
+        // proof that an external mutation failed, and it is no more proof that one was cancelled.
+        408 => lost(effect, reason()),
+        // 409 is this API's conflict status whatever the body calls itself: reporting a revision
+        // conflict as a confirmed termination would claim something about the world the owner did
+        // not say.
         409 => Outcome::Conflict {
             code: problem("code").unwrap_or_else(|| "conflict".into()),
             reason: reason(),
         },
-        408 => lost(effect, reason()),
         400..=499 => {
-            let code = problem("code").unwrap_or_else(|| {
-                if status == 404 {
-                    "not_found".into()
-                } else {
-                    format!("http_{status}")
-                }
-            });
-            if code == "stale_revision" {
+            let code = problem("code");
+            if code
+                .as_deref()
+                .is_some_and(|c| CANCELLATION_CODES.contains(&c))
+            {
+                // The owner says it terminated the requested remaining work. That is its own
+                // outcome, distinct from a refusal: whatever already happened stays recorded.
+                Outcome::Cancelled { reason: reason() }
+            } else if code.as_deref() == Some("stale_revision") {
+                // A refusal the owner names as stale state is a conflict, not a rejection: the
+                // inspected revision moved, and §6.3 asks for refresh or reconciliation.
                 Outcome::Conflict {
-                    code,
+                    code: "stale_revision".into(),
                     reason: reason(),
                 }
             } else {
                 Outcome::Rejected {
-                    code,
+                    code: code.unwrap_or_else(|| {
+                        if status == 404 {
+                            "not_found".into()
+                        } else {
+                            format!("http_{status}")
+                        }
+                    }),
                     reason: reason(),
                 }
             }
@@ -196,6 +214,26 @@ pub fn accepted_if_running(outcome: Outcome) -> Outcome {
     }
 }
 
+/// Promotes a completed dispatch that answered with a non-empty `handle` to `accepted`, keeping
+/// the owner's whole answer.
+///
+/// Unlike [`accepted_if_running`] this never downgrades an answer with no handle: an operation
+/// chosen by name may legitimately complete without returning work, and reporting `uncertain` for
+/// it would claim an unknown effect where the owner confirmed one.
+#[must_use]
+pub fn accepted_with_handle(outcome: Outcome) -> Outcome {
+    let Outcome::Completed(value) = outcome else {
+        return outcome;
+    };
+    match value.field("handle").and_then(Exact::as_str) {
+        Some(handle) if !handle.is_empty() => Outcome::Accepted {
+            handle: handle.to_owned(),
+            value,
+        },
+        _ => Outcome::Completed(value),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -222,6 +260,87 @@ mod tests {
         assert_eq!(
             interpret(status(408, json!({})), Effect::Write).word(),
             "uncertain"
+        );
+    }
+
+    #[test]
+    fn the_owner_word_cancelled_is_a_cancellation_and_not_a_refusal() {
+        // SDK §6.3: "Cancelled — Owner confirms termination of the requested remaining work" and
+        // "a cancellation request is not a cancelled outcome". Only the owner's own word decides.
+        for code_status in [400u16, 422, 499] {
+            assert_eq!(
+                interpret(
+                    status(
+                        code_status,
+                        json!({"code": "cancelled", "detail": "the owner stopped it"})
+                    ),
+                    Effect::Write
+                ),
+                Outcome::Cancelled {
+                    reason: "the owner stopped it".into()
+                },
+                "HTTP {code_status}"
+            );
+        }
+        // A status the host never documents as a cancellation is still whatever its own code said.
+        assert_eq!(
+            interpret(status(499, json!({})), Effect::Write),
+            Outcome::Rejected {
+                code: "http_499".into(),
+                reason: "The host answered HTTP 499".into()
+            }
+        );
+        // Asking to cancel is not the same as being cancelled: a refusal that names no
+        // cancellation stays a refusal.
+        assert_eq!(
+            interpret(
+                status(
+                    403,
+                    json!({"code": "cancel_not_permitted", "detail": "no scope"})
+                ),
+                Effect::Read
+            )
+            .word(),
+            "rejected"
+        );
+    }
+
+    #[test]
+    fn an_expiry_is_never_a_cancellation_or_a_confirmation() {
+        // §6.3: "presentation-request expiry is not proof that an external mutation failed". The
+        // 408 arm decides before any code word, so a host that answers 408 with `cancelled` still
+        // leaves a write uncertain rather than confirming it stopped.
+        assert_eq!(
+            interpret(status(408, json!({"code": "cancelled"})), Effect::Write).word(),
+            "uncertain"
+        );
+        // Where the owner's word is explicit, it decides: a 409 is the status a conflict usually
+        // carries, and `stale_revision` is the code that names one.
+        assert_eq!(
+            interpret(
+                status(409, json!({"code": "stale_revision", "detail": "moved"})),
+                Effect::Write
+            )
+            .word(),
+            "conflict"
+        );
+        // A 409 stays a conflict even when its body says `cancelled`: reporting a revision conflict
+        // as a confirmed termination would claim more than the owner said.
+        assert_eq!(
+            interpret(
+                status(409, json!({"code": "cancelled", "detail": "moved"})),
+                Effect::Write
+            )
+            .word(),
+            "conflict"
+        );
+        // A 409 that names nothing is still a conflict, with the default code kept.
+        assert_eq!(
+            interpret(status(409, json!({})), Effect::Write),
+            Outcome::Conflict {
+                code: "conflict".into(),
+                reason: "The host answered HTTP 409".into()
+            }
         );
     }
 
@@ -264,10 +383,33 @@ mod tests {
             interpret(
                 status(400, json!({"code": "stale_revision"})),
                 Effect::Write
-            )
-            .word(),
-            "conflict"
+            ),
+            Outcome::Conflict {
+                code: "stale_revision".into(),
+                reason: "The host answered HTTP 400".into()
+            },
+            "a 400 the owner names stale is still a conflict, with the host's code kept"
         );
+    }
+
+    #[test]
+    fn a_generic_dispatch_is_promoted_only_when_the_owner_handed_back_work() {
+        let with = interpret(status(200, json!({"handle": "j1"})), Effect::Write);
+        assert!(matches!(
+            accepted_with_handle(with.clone()),
+            Outcome::Accepted { handle, .. } if handle == "j1"
+        ));
+        // An answer with no handle stays completed: the owner confirmed an outcome, and nothing
+        // here may invent an unknown one.
+        let without = interpret(status(200, json!({"state": "committed"})), Effect::Write);
+        assert_eq!(accepted_with_handle(without.clone()), without);
+        // A refusal is not promoted whatever it carries.
+        let refused = interpret(status(409, json!({"handle": "j1"})), Effect::Write);
+        assert_eq!(accepted_with_handle(refused).word(), "conflict");
+        // The run-owner rule is stricter on purpose: a start that returned no handle leaves work
+        // nobody can stop.
+        assert_eq!(accepted_if_running(with).word(), "accepted");
+        assert_eq!(accepted_if_running(without).word(), "uncertain");
     }
 
     #[test]

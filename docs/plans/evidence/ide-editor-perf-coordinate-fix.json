@@ -1,0 +1,208 @@
+{
+  "case": "IDE-032 editor fixture, before and after the coordinate fix",
+  "specification": "SPEC-THEOREM-IDE-0.1.md 12.1; record in ide-ratatui-code-editor.md section 7",
+  "generatedAt": "2026-11-30T22:30:57+00:00",
+  "implementationRevision": "86b8e9056e",
+  "note": "`before` is this working tree with the change reverted (clean HEAD); `after` includes it. No file was edited differently between the two runs.",
+  "command": "IDE_PERF_ONLY=editor cargo test --offline --release --test ide_perf -- --ignored --nocapture",
+  "instrument": "terminal/tests/ide_perf.rs: update, then view (whole workbench frame into a ratatui Buffer), then semantics. NOT browser input-to-paint: the DOM write, layout, paint and compositing in Ratzilla are not measured, and no analysis or language service runs beside it.",
+  "budgets": {
+    "inputToPaintP95Ms": 50,
+    "source": "SPEC-THEOREM-IDE-0.1.md 12.1",
+    "appliesTo": "the measured update+view span, which is the closest available proxy and not the spec's browser input-to-paint"
+  },
+  "machine": {
+    "os": "macOS 27.0.1 aarch64",
+    "cpuModel": "Apple M1 Max",
+    "logicalCores": 10,
+    "memoryGiB": 32,
+    "rustc": "rustc 1.96.1 (31fca3adb 2026-06-26)",
+    "cargo": "cargo 1.96.1 (356927216 2026-06-26)",
+    "profile": "release (cargo test --release), one thread per test, no other load deliberately applied",
+    "note": "a laptop shared with the other agents on this branch; the editor runs were not otherwise loaded. The recorded baseline in ide-performance.json is a 4-core Xeon 2.1 GHz Linux container on the same toolchain and the same fixture."
+  },
+  "baselineForComparison": {
+    "file": "docs/plans/evidence/ide-performance.json",
+    "revision": "9af464d",
+    "machine": "Linux 6.18.44 container, 4-core Xeon @ 2.10GHz, 15.7 GiB, rustc 1.96.1",
+    "editorP95Ms": {
+      "typeCharMidFileToFrame": 161.079,
+      "moveDownToFrame": 190.996,
+      "pageDownToFrame": 275.194,
+      "undoToFrame": 163.835,
+      "jumpDocumentEndAndStartToFrame": 3379.992,
+      "semanticTreeAfterEdit": 220.784,
+      "typeCharMidFileUpdateOnly": 60.714
+    }
+  },
+  "before": {
+    "editor": {
+      "fixture": {
+        "bytes": 2154668,
+        "kinds": "long ASCII, CJK, combining marks, ZWJ emoji, flags, tabs",
+        "lines": 10000
+      },
+      "jumpDocumentEndAndStartToFrame": {
+        "maxMs": 3912.11,
+        "meanMs": 1795.384,
+        "p50Ms": 2772.363,
+        "p95Ms": 3912.11,
+        "p99Ms": 3912.11,
+        "plannedSamples": 51,
+        "samples": 9,
+        "stoppedAtTimeCap": true
+      },
+      "linesMovedBeforeSampling": {
+        "planned": 5000,
+        "reached": 2744,
+        "wallSeconds": 60.05920975
+      },
+      "moveDownToFrame": {
+        "maxMs": 301.06,
+        "meanMs": 134.985,
+        "p50Ms": 120.095,
+        "p95Ms": 234.92,
+        "p99Ms": 301.06,
+        "plannedSamples": 200,
+        "samples": 96,
+        "stoppedAtTimeCap": true
+      },
+      "openAndFirstFrameMs": 3.7229170000000003,
+      "pageDownToFrame": {
+        "maxMs": 431.103,
+        "meanMs": 200.874,
+        "p50Ms": 188.18,
+        "p95Ms": 392.761,
+        "p99Ms": 431.103,
+        "plannedSamples": 101,
+        "samples": 63,
+        "stoppedAtTimeCap": true
+      },
+      "semanticTreeAfterEdit": {
+        "maxMs": 726.154,
+        "meanMs": 209.492,
+        "p50Ms": 182.654,
+        "p95Ms": 353.542,
+        "p99Ms": 726.154,
+        "plannedSamples": 200,
+        "samples": 50,
+        "stoppedAtTimeCap": true
+      },
+      "typeCharMidFileToFrame": {
+        "maxMs": 327.331,
+        "meanMs": 147.847,
+        "p50Ms": 138.653,
+        "p95Ms": 237.795,
+        "p99Ms": 327.331,
+        "plannedSamples": 200,
+        "samples": 50,
+        "stoppedAtTimeCap": true
+      },
+      "typeCharMidFileUpdateOnly": {
+        "maxMs": 85.889,
+        "meanMs": 47.103,
+        "p50Ms": 41.531,
+        "p95Ms": 70.51,
+        "p99Ms": 85.889,
+        "plannedSamples": 200,
+        "samples": 50,
+        "stoppedAtTimeCap": true
+      },
+      "undoToFrame": {
+        "maxMs": 489.612,
+        "meanMs": 143.588,
+        "p50Ms": 120.26,
+        "p95Ms": 263.474,
+        "p99Ms": 489.612,
+        "plannedSamples": 101,
+        "samples": 92,
+        "stoppedAtTimeCap": true
+      }
+    }
+  },
+  "after": {
+    "editor": {
+      "fixture": {
+        "bytes": 2154668,
+        "kinds": "long ASCII, CJK, combining marks, ZWJ emoji, flags, tabs",
+        "lines": 10000
+      },
+      "jumpDocumentEndAndStartToFrame": {
+        "maxMs": 2.127,
+        "meanMs": 0.625,
+        "p50Ms": 0.522,
+        "p95Ms": 1.794,
+        "p99Ms": 2.127,
+        "plannedSamples": 51,
+        "samples": 51,
+        "stoppedAtTimeCap": false
+      },
+      "linesMovedBeforeSampling": {
+        "planned": 5000,
+        "reached": 5000,
+        "wallSeconds": 1.169605958
+      },
+      "moveDownToFrame": {
+        "maxMs": 6.55,
+        "meanMs": 0.811,
+        "p50Ms": 0.614,
+        "p95Ms": 1.631,
+        "p99Ms": 3.502,
+        "plannedSamples": 200,
+        "samples": 200,
+        "stoppedAtTimeCap": false
+      },
+      "openAndFirstFrameMs": 3.625417,
+      "pageDownToFrame": {
+        "maxMs": 6.481,
+        "meanMs": 1.785,
+        "p50Ms": 1.273,
+        "p95Ms": 4.12,
+        "p99Ms": 5.678,
+        "plannedSamples": 101,
+        "samples": 101,
+        "stoppedAtTimeCap": false
+      },
+      "semanticTreeAfterEdit": {
+        "maxMs": 3.873,
+        "meanMs": 0.514,
+        "p50Ms": 0.343,
+        "p95Ms": 1.105,
+        "p99Ms": 2.455,
+        "plannedSamples": 200,
+        "samples": 200,
+        "stoppedAtTimeCap": false
+      },
+      "typeCharMidFileToFrame": {
+        "maxMs": 5.212,
+        "meanMs": 0.945,
+        "p50Ms": 0.678,
+        "p95Ms": 2.092,
+        "p99Ms": 3.182,
+        "plannedSamples": 200,
+        "samples": 200,
+        "stoppedAtTimeCap": false
+      },
+      "typeCharMidFileUpdateOnly": {
+        "maxMs": 2.331,
+        "meanMs": 0.227,
+        "p50Ms": 0.145,
+        "p95Ms": 0.579,
+        "p99Ms": 1.063,
+        "plannedSamples": 200,
+        "samples": 200,
+        "stoppedAtTimeCap": false
+      },
+      "undoToFrame": {
+        "maxMs": 1.844,
+        "meanMs": 0.592,
+        "p50Ms": 0.49,
+        "p95Ms": 1.392,
+        "p99Ms": 1.503,
+        "plannedSamples": 101,
+        "samples": 101,
+        "stoppedAtTimeCap": false
+      }
+    }
+  }
+}

@@ -1,21 +1,38 @@
 //! The real transport: the workspace host's operation route, authenticated by an admitted context.
 //!
-//! Unverified against a live host from this repository (no host is reachable here). The headers
-//! follow the SDK's route: `Authorization: Bearer`, `X-CSRF-Token` from
-//! `GET /api/environment/v1/bootstrap`, and `Idempotency-Key`.
+//! Two headers go out on every request: `Authorization: Bearer <the context's binding>` and, on an
+//! operation, `Idempotency-Key`. There is no `X-CSRF-Token` and no bootstrap pre-flight.
+//!
+//! The rule, from the workbench 0.3 review of SDK §4.3: **the execution-context bearer *is* the
+//! admission for this transport.** A CSRF token defends a browser that attaches ambient cookie
+//! credentials automatically, so that a cross-site page can make the user's origin send an
+//! authenticated request. A shell process is not that caller. Its binding lives in a host-owned
+//! file a cross-site page cannot read, it is presented as an explicit `Authorization` header on
+//! every request, and no cross-origin page can attach that header without the host's CORS consent.
+//! The browser SDK client keeps its own CSRF path; this transport never uses cookies, so it never
+//! needs a token.
+//!
+//! The practical consequence for a caller: an operation request leaves the process on the first
+//! attempt, so a write whose answer never arrives is `uncertain` (§6.3) rather than a pre-send
+//! refusal. Nothing here retries it.
 
-use std::sync::OnceLock;
 use std::time::Duration;
 
 use theorem_bridge::context::Context;
 use theorem_bridge::outcome::Reply;
-use theorem_bridge::transport::Transport;
+use theorem_bridge::transport::{Admission, Transport};
+
+/// The header names and placeholders this transport sets, in the order it sets them. A value is
+/// never named: the bearer goes out on the wire and nowhere else.
+const SENDS: [&str; 2] = [
+    "Authorization: Bearer <withheld>",
+    "Idempotency-Key: <per request>",
+];
 
 /// Sends to the host the context names. One request per call; no retries.
 pub struct HttpTransport {
     context: Context,
     agent: ureq::Agent,
-    csrf: OnceLock<Result<String, String>>,
 }
 
 impl std::fmt::Debug for HttpTransport {
@@ -35,11 +52,7 @@ impl HttpTransport {
             .timeout_global(Some(Duration::from_secs(30)))
             .build()
             .into();
-        Self {
-            context,
-            agent,
-            csrf: OnceLock::new(),
-        }
+        Self { context, agent }
     }
 
     fn url(&self, tail: &str) -> String {
@@ -55,36 +68,6 @@ impl HttpTransport {
 
     fn bearer(&self) -> String {
         format!("Bearer {}", self.context.bearer())
-    }
-
-    fn csrf(&self) -> Result<&str, &str> {
-        self.csrf
-            .get_or_init(|| {
-                let reply = self
-                    .agent
-                    .get(self.url("/bootstrap"))
-                    .header("Authorization", self.bearer())
-                    .call();
-                match reply {
-                    Ok(mut r) if r.status().is_success() => r
-                        .body_mut()
-                        .read_json::<serde_json::Value>()
-                        .ok()
-                        .and_then(|b| {
-                            b.get("csrfToken")
-                                .and_then(|t| t.as_str())
-                                .map(str::to_owned)
-                        })
-                        .ok_or_else(|| "the host's bootstrap named no CSRF token".to_owned()),
-                    Ok(r) => Err(format!(
-                        "the host's bootstrap answered HTTP {}",
-                        r.status().as_u16()
-                    )),
-                    Err(e) => Err(e.to_string()),
-                }
-            })
-            .as_deref()
-            .map_err(String::as_str)
     }
 }
 
@@ -103,6 +86,16 @@ impl Transport for HttpTransport {
         self.context.host.trim_end_matches('/').to_owned()
     }
 
+    fn admission(&self) -> Admission {
+        Admission::Admitted {
+            context: self.context.view(),
+        }
+    }
+
+    fn sends(&self) -> Vec<String> {
+        SENDS.iter().map(|s| (*s).to_owned()).collect()
+    }
+
     fn capabilities(&self) -> Reply {
         let url = self.url(&format!("{}/capabilities", self.workspace()));
         reply(
@@ -114,26 +107,15 @@ impl Transport for HttpTransport {
     }
 
     fn operation(&self, operation: &str, body: &serde_json::Value, idempotency_key: &str) -> Reply {
-        // Without a CSRF token nothing is sent, so nothing can have been applied: a refusal, with
-        // its own code (a lost bootstrap is not proof of being signed out).
-        let csrf = match self.csrf() {
-            Ok(token) => token.to_owned(),
-            Err(why) => {
-                return Reply::Status {
-                    status: 400,
-                    body: Some(serde_json::json!({
-                        "code": "csrf_unavailable",
-                        "detail": format!("Not sent: the host's bootstrap gave no CSRF token ({why})"),
-                    })),
-                };
-            }
-        };
+        // The bearer is the whole admission, so the operation request is the first request this
+        // call makes: no pre-flight stands between a caller and the owner, and a lost answer means
+        // the request may have been applied (`Reply::Lost`, which `interpret` reports as
+        // `uncertain` for a write) rather than never having left.
         let url = self.url(&format!("{}/operations/{operation}", self.workspace()));
         reply(
             self.agent
                 .post(url)
                 .header("Authorization", self.bearer())
-                .header("X-CSRF-Token", csrf)
                 .header("Idempotency-Key", idempotency_key)
                 .send_json(body),
         )

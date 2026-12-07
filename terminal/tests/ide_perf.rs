@@ -593,3 +593,131 @@ fn measure_declared_fixtures() {
         std::fs::write(&path, text).expect("write measurements");
     }
 }
+
+/// Cost attribution for the editor fixture (IDE-032), measured in the crate
+/// that owns the coordinates rather than through the workbench.
+///
+/// The 2.15 MB / 10 000-line fixture first failed at 161 ms p95 typing and
+/// 3 380 ms jump-to-ends. Neither cost was in the editing widget's painter. Two
+/// walks in `workbench-text` grew with the whole document rather than with the
+/// range a caller actually asked about:
+///
+/// * `Coords::grapheme_index` walks clusters from offset 0 to the requested
+///   scalar. `position_at` needed a *column*: the clusters between a line start
+///   and the caret. Counting that as a difference of two absolute indices
+///   walks the text before the line and discards it, and the editor panel calls
+///   `position()` twice a frame (the status bar and the semantic tree), so one
+///   keystroke paid four document-length walks.
+/// * `layout::line_rows` re-wraps a whole line by slicing it to a `String` and
+///   segmenting every cluster. `rows_between`, `advance` and `top` call it once
+///   per line between the viewport top and the caret.
+///
+/// The column now uses the bounded `Coords::clusters_between`, which measures
+/// only the range asked about. This probe keeps both forms side by side so the
+/// regression cannot come back quietly: the unbounded walk must still be shown
+/// to scale with document distance (that is the cost center, and it is why the
+/// bounded form exists), and the bounded one must stay near-flat.
+#[test]
+#[ignore = "a measurement, not a check: cargo test --release --test ide_perf -- --ignored --nocapture"]
+fn editor_column_cost_is_bounded_while_the_absolute_index_is_not() {
+    use std::time::Instant;
+    use theorem_workbench_text::layout::line_rows;
+    use theorem_workbench_text::{EditSession, SessionConfig, Snap};
+
+    let text = big_text(DECLARED.lines);
+    let mut s = EditSession::new(&text, 1, SessionConfig::new("bench"));
+    let (width, height) = (290usize, 50usize);
+    s.set_viewport(width, height);
+    let tab = s.config().tab_width;
+    let coords = s.coords();
+    let rope = s.rope();
+    let lines = coords.line_count();
+
+    let mut out = serde_json::Map::new();
+    // (depth, unbounded walk for one column, bounded count, re-wrap to the caret)
+    let mut samples: Vec<(f64, f64, f64, f64)> = Vec::new();
+    for depth in [0.1f64, 0.25, 0.5, 0.75, 1.0] {
+        // The fixture's trailing line is empty; stay on a content line so every
+        // sample measures a real span, never the empty-range shortcut.
+        let line = ((lines as f64 * depth) as usize).min(lines - 2);
+        // A real column: the line start to the line end, so both forms count the
+        // same non-empty span. A caret at the line start would make the range empty
+        // and measure only the early return, not a column count.
+        let (start, line_end) = coords.line_range(line).unwrap_or((0, 0));
+        let end = coords.snap_grapheme(line_end, Snap::Backward);
+        // The old column: a difference of two absolute indices, each walking
+        // from offset 0. The new one: the range asked about, timed as a batch
+        // of 1 000 so it reads above the clock's resolution instead of as a
+        // rounded zero.
+        const BATCH: usize = 1_000;
+        let t = Instant::now();
+        std::hint::black_box(coords.grapheme_index(end) - coords.grapheme_index(start));
+        let unbounded = ms(t.elapsed());
+        let t = Instant::now();
+        for _ in 0..BATCH {
+            std::hint::black_box(coords.clusters_between(start, end));
+        }
+        let bounded = ms(t.elapsed()) / BATCH as f64;
+        // `reveal_at`'s worst span: re-wrap every line from the top of the
+        // document to the caret. `rows_between` bounds this by the viewport
+        // height and returns early, so it is the ceiling rather than the cost.
+        let t = Instant::now();
+        let mut rows = 0usize;
+        for l in 0..=line {
+            rows += line_rows(rope, l, width, tab).len();
+        }
+        let rewind = ms(t.elapsed());
+        samples.push((depth, unbounded, bounded, rewind));
+        out.insert(
+            format!("line{line}"),
+            json!({
+                "depthFraction": depth,
+                "columnByAbsoluteIndexMs": unbounded,
+                "columnByBoundedCountUs": bounded * 1_000.0,
+                "rewrapUpToCaretMs": rewind,
+                "rowsRewrapped": rows,
+            }),
+        );
+        eprintln!(
+            "depth {depth:>4}: column by absolute index = {:>8.2} ms; bounded = {:>6.2} µs; re-wrap 0..{line} ({rows} rows) = {:>7.2} ms",
+            unbounded,
+            bounded * 1_000.0,
+            rewind
+        );
+    }
+    let v = Value::Object(out);
+    println!("{}", serde_json::to_string_pretty(&v).expect("json"));
+
+    let (Some(shallow), Some(deep)) = (samples.first(), samples.last()) else {
+        panic!("no samples");
+    };
+    // The absolute-index form scales with distance from the top of the file.
+    // That is the document-size problem the bounded count removed.
+    assert!(
+        deep.1 > shallow.1 * 4.0,
+        "the absolute-index column should scale with document distance: \
+         depth {:.0} cost {:.2} ms, depth {:.0} cost {:.2} ms",
+        shallow.0,
+        shallow.1,
+        deep.0,
+        deep.1
+    );
+    // The bounded form measures the same column and must not: at the deepest
+    // sample it costs a fraction of the walk it replaced. Ten times is a
+    // conservative floor against the orders of magnitude measured here, and still
+    // catches the regression if a caller goes back to counting from offset 0.
+    assert!(
+        deep.2 * 10.0 < deep.1,
+        "the bounded column should be materially cheaper than the absolute \
+         index at the same depth: bounded {:.3} ms vs unbounded {:.2} ms at depth {:.0}",
+        deep.2,
+        deep.1,
+        deep.0
+    );
+    assert!(
+        deep.2 < 1.0,
+        "one bounded column count at the end of a 10 000-line document should \
+         cost under a millisecond, not {:.3} ms",
+        deep.2
+    );
+}
