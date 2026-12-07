@@ -122,26 +122,19 @@ export function PreparedEvidence({ workspaceId }: { workspaceId: string }) {
     }
   }
 
+  // Nothing to show takes no room: the section appears only with a watch's
+  // evidence, or with the reason it could not be read.
+  if (!failure && (!entries || entries.length === 0)) return null
+
   return (
     <section
       aria-label="Prepared evidence"
       data-prepared-evidence=""
       className="flex max-h-[45%] min-h-0 shrink-0 flex-col overflow-y-auto border-t border-separator bg-sheet px-3 py-2 text-xs"
     >
-      <h2 className="pb-1 text-[11px] font-semibold tracking-wide text-ink-muted uppercase">
-        Prepared evidence
-      </h2>
-      {failure ? (
+      {failure || !entries ? (
         <p role="alert" data-prepared-failure="" className="text-ink-muted">
           Prepared evidence could not be read: {failure}
-        </p>
-      ) : !entries ? (
-        <p role="status" className="text-ink-faint">
-          Reading prepared evidence…
-        </p>
-      ) : entries.length === 0 ? (
-        <p role="status" className="text-ink-faint">
-          No dependency watch is bound to this workspace.
         </p>
       ) : (
         <ul className="flex flex-col gap-3">
