@@ -11,6 +11,7 @@ import {
 import type { ConnectionOutcome } from '@/components/connections/connection-return'
 import { GithubSection } from '@/components/connections/github-card'
 import { McpServers } from '@/components/connections/mcp-servers'
+import { PersonalContextSection } from '@/components/connections/personal-context'
 import { OtherConnections } from '@/components/connections/other-connections'
 import { ThisMachine } from '@/components/connections/this-machine'
 import { SettingsPage } from '@/components/settings/settings-frame'
@@ -77,6 +78,7 @@ function ConnectionsSettings() {
         />
       )}
       <GithubSection />
+      <PersonalContextSection />
       <McpServers excludeGithub />
       <OtherConnections />
       <ThisMachine />
