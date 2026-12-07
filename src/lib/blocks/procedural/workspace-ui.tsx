@@ -45,6 +45,7 @@ import type {
   ArtifactThemeId,
   ExclusionBox,
 } from './interaction-profile'
+import { OperatorProbe, probeAnchors, readProbeSource, resolvePickedProducer } from './operator-probe'
 import { ProceduralPlayCanvasRenderer } from './playcanvas-renderer'
 import type { ProceduralPresentationMode } from './playcanvas-renderer'
 import type { ProceduralRenderReceipt } from './webgl-renderer'
@@ -376,6 +377,10 @@ export function ProceduralStageView({
 }: ProceduralStageViewProps) {
   const scopeId = useId().replace(/[^a-zA-Z0-9_-]/g, '')
   const containerRef = useRef<HTMLDivElement | null>(null)
+  const stageViewId = `stage-3d-${scopeId}`
+  const [anchors, setAnchors] = useState<Array<{ id: string; x: number; y: number }>>([])
+  const probeSelection = useRef<(Record<string, unknown> & { stateDigest: string }) | null>(null)
+  const displayedEvaluation = useRef<GraphEvaluationResult | null>(null)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const dockRef = useRef<HTMLElement | null>(null)
   const panelRef = useRef<HTMLElement | null>(null)
@@ -510,21 +515,21 @@ export function ProceduralStageView({
 
   // Register views on the single canonical world (unmount never disposes world: AIC-09)
   useEffect(() => {
-    const unmountStage = world.mountView('stage-3d')
+    const unmountStage = world.mountView(stageViewId)
     return () => unmountStage()
-  }, [world])
+  }, [world, stageViewId])
 
   useEffect(() => {
     if (activePanel !== 'construction') return
-    const unmount = world.mountView('operator-graph')
+    const unmount = world.mountView(`operator-graph-${scopeId}`, false)
     return () => unmount()
-  }, [world, activePanel])
+  }, [world, activePanel, scopeId])
 
   useEffect(() => {
     if (activePanel !== 'inspector') return
-    const unmount = world.mountView('data-inspector')
+    const unmount = world.mountView(`data-inspector-${scopeId}`, false)
     return () => unmount()
-  }, [world, activePanel])
+  }, [world, activePanel, scopeId])
 
   // Subscribe to canonical world mutations
   useEffect(() => {
@@ -681,6 +686,14 @@ export function ProceduralStageView({
             data: {
               title: world.title,
               timeline: world.getTimeline(),
+              selectedOutput: probeSelection.current?.instanceId === world.instanceId ? {
+                ...probeSelection.current,
+                status: probeSelection.current.stateDigest === latest.stateDigest &&
+                  probeSelection.current.revision === latest.revision && probeSelection.current.activeBindingRevision === latest.activeBindingRevision &&
+                  probeSelection.current.time === latest.time && probeSelection.current.tick === world.currentTick &&
+                  probeSelection.current.resourceId === latest.traces.find(t => t.nodeId === probeSelection.current?.nodeId)?.resourceId
+                    ? 'current' : 'stale-frame',
+              } : null,
               nodes: world.listNodes().map((n) => ({
                 id: n.id,
                 opType: n.opType,
@@ -1018,10 +1031,22 @@ export function ProceduralStageView({
       evaluation.composite,
       (id) => world.getAsset(id)?.dataUrl,
     )
+    displayedEvaluation.current = evaluation
     lastRenderReceiptRef.current = receipt
     onRenderReceiptRef.current?.(receipt)
     maybeAnnounceSceneReady(receipt, true)
   }, [evaluation, world, viewport, presentationMode, maybeAnnounceSceneReady])
+
+  useEffect(() => {
+    const renderer = rendererRef.current
+    if (!renderer || activePanel !== 'inspector' || inspectorTab !== 'operator') return
+    const points = probeAnchors(evaluation, selectedNodeId).flatMap(({ id, point }) => {
+      const p = renderer.projectWorldToScreen(point)
+      return p.visible && p.x >= 0 && p.y >= 0 && p.x < viewport.width && p.y < viewport.height
+        ? [{ id, x: p.x, y: p.y }] : []
+    })
+    setAnchors(points)
+  }, [activePanel, inspectorTab, selectedNodeId, evaluation, viewport, presentationMode])
 
   // Single shared playback loop (never advances per view; reducedMotion slows/pauses cleanly)
   useEffect(() => {
@@ -1040,12 +1065,12 @@ export function ProceduralStageView({
     const tick = (now: number) => {
       const dt = Math.min(0.1, Math.max(0, (now - lastTs) / 1000)) * speedScale
       lastTs = now
-      world.advanceClock(dt, true)
+      world.tickCoordinator(dt, stageViewId, true)
       rafId = window.requestAnimationFrame(tick)
     }
     rafId = window.requestAnimationFrame(tick)
     return () => window.cancelAnimationFrame(rafId)
-  }, [timeline.playing, appearance.reducedMotion, world])
+  }, [timeline.playing, appearance.reducedMotion, world, stageViewId])
 
   const handles = useMemo(
     () => (resolveHandles ? resolveHandles(evaluation, world) : []),
@@ -1105,6 +1130,7 @@ export function ProceduralStageView({
   const selectSubject = useCallback(
     (openInspector = false, trigger?: HTMLElement | null) => {
       setSelectedSubject(true)
+      probeSelection.current = null
       const bridge = getTheoremBridge()
       void bridge?.select?.({
         label: world.title,
@@ -1127,6 +1153,7 @@ export function ProceduralStageView({
   const clearSelection = useCallback(() => {
     setSelectedSubject(false)
     setSelectedHandleId(null)
+    probeSelection.current = null
     if (activePanel === 'inspector') {
       setActivePanel(null)
     }
@@ -1548,7 +1575,7 @@ export function ProceduralStageView({
   )
 
   const selectedTrace: NodeEvaluationTrace | undefined = useMemo(
-    () => evaluation.traces.find((tr) => tr.nodeId === selectedNodeId) ?? evaluation.traces[0],
+    () => evaluation.traces.find((tr) => tr.nodeId === selectedNodeId),
     [evaluation.traces, selectedNodeId],
   )
 
@@ -1557,13 +1584,58 @@ export function ProceduralStageView({
     [nodes, selectedTrace, selectedNodeId],
   )
 
-  const authoredSource = useMemo(() => {
-    if (!selectedNode) return null
-    const authored = world.listAuthoredOperators().find((a) => a.opType === selectedNode.opType)
-    if (authored) return authored.source
-    if (typeof selectedNode.params.source === 'string') return selectedNode.params.source
-    return null
-  }, [selectedNode, world])
+  const authoredOperator = useMemo(() => {
+    if (activePanel !== 'inspector' || inspectorTab !== 'operator' || !selectedNode) return undefined
+    return readProbeSource(world, selectedNode.id)
+  }, [activePanel, inspectorTab, selectedNode, world])
+
+  function editProbedParam(nodeId: string, key: string, value: number | boolean) {
+    try {
+      const receipt = world.setNodeParamsFenced(nodeId, { [key]: value }, {
+        label: `Edit ${nodeId}.${key}`, expectedRevision: evaluation.revision,
+        expectedBindingRevision: evaluation.activeBindingRevision, writeSet: [nodeId],
+      })
+      if (receipt.status !== 'applied' && receipt.status !== 'already-applied') notify(receipt.reason ?? receipt.status)
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Parameter edit failed.')
+    }
+  }
+
+  function publishProbeSelection(frame: GraphEvaluationResult, nodeId: string, label: string, detail: Record<string, unknown>) {
+    if (world.getLatestEvaluation() !== frame || world.revision !== frame.revision) {
+      notify('The frame changed. Select the value again.')
+      return
+    }
+    const trace = frame.traces.find(t => t.nodeId === nodeId)
+    const authored = readProbeSource(world, nodeId)
+    const sourceSpan = authored && { sourceId: authored.id, start: 0, end: authored.source.length, sourceSha256: authored.sourceSha256 }
+    const state = { ...detail, nodeId, sourceSpan, resourceId: trace?.resourceId,
+      instanceId: world.instanceId, worldId: frame.worldId, runId: frame.runId, revision: frame.revision,
+      activeBindingRevision: frame.activeBindingRevision, time: frame.time, tick: world.currentTick, stateDigest: frame.stateDigest }
+    probeSelection.current = state
+    void getTheoremBridge()?.select?.({ label, ids: typeof detail.subjectId === 'string' ? [detail.subjectId, nodeId] : [nodeId], state })
+  }
+
+  async function inspectCanvasPoint(x: number, y: number, canvas: HTMLCanvasElement) {
+    const renderer = rendererRef.current
+    const frame = displayedEvaluation.current
+    if (!renderer || !frame) return
+    const token = renderer.getTelemetry().sourceFrameToken
+    const hit = await renderer.pickAt(x, y)
+    if (!hit || hit.status === 'unavailable') { notify('Picking is unavailable in this renderer.'); return }
+    if (hit.status === 'stale-frame' || !token || token !== hit.binding.sourceFrameToken ||
+        token !== renderer.getTelemetry().sourceFrameToken || renderer !== rendererRef.current ||
+        displayedEvaluation.current !== frame || world.getLatestEvaluation() !== frame || frame.revision !== world.revision) {
+      notify('The frame changed. Select the subject again.')
+      return
+    }
+    const producer = hit.pickedId && resolvePickedProducer(frame, hit.pickedId)
+    if (!producer) { notify('No producing operator resolved at this point.'); return }
+    setSelectedNodeId(producer.nodeId)
+    setInspectorTab('operator')
+    openPanel('inspector', canvas)
+    publishProbeSelection(frame, producer.nodeId, producer.subjectId, { ...producer, sourceFrameToken: token })
+  }
 
   const commitTimeInput = () => {
     const parsed = Number.parseFloat(timeInput)
@@ -1785,8 +1857,19 @@ export function ProceduralStageView({
         ref={canvasRef}
         id={`scene-${scopeId}`}
         tabIndex={0}
-        aria-label={`${world.title}. Press Enter or click to select the subject; press Space to play or pause. Open More actions for exact values, construction, and appearance.`}
-        onClick={() => {
+        aria-label={`${world.title}. Press Enter or click to select the subject; press Space to play or pause. Double-click a rendered object to inspect its operator. Open More actions for exact values, construction, and appearance.`}
+        onDoubleClick={event => {
+          const canvas = event.currentTarget
+          const bounds = canvas.getBoundingClientRect()
+          void inspectCanvasPoint(event.clientX - bounds.left, event.clientY - bounds.top, canvas)
+        }}
+        onClick={event => {
+          if (activePanel === 'inspector' && inspectorTab === 'operator') {
+            const canvas = event.currentTarget
+            const bounds = canvas.getBoundingClientRect()
+            void inspectCanvasPoint(event.clientX - bounds.left, event.clientY - bounds.top, canvas)
+            return
+          }
           if (activePanel !== null && activePanel !== 'inspector') {
             closePanel(false)
             return
@@ -1809,6 +1892,12 @@ export function ProceduralStageView({
           height: '100%',
         }}
       />
+
+      {activePanel === 'inspector' && inspectorTab === 'operator' && anchors.map((point, index) => (
+        <span aria-hidden="true" key={index} data-probe-subject={point.id} style={{ pointerEvents: 'none',
+          position: 'absolute', left: point.x, top: point.y, transform: 'translate(-50%, -50%)', width: 12, height: 12,
+          borderRadius: '50%', border: `2px solid ${tokens.accent}`, boxShadow: `0 0 0 1px ${tokens.solid}` }} />
+      ))}
 
       {/* Screen-reader polite status announcements */}
       <div
@@ -2778,38 +2867,14 @@ export function ProceduralStageView({
                 </select>
               </label>
 
-              {selectedTrace && (
-                <div
-                  style={{
-                    borderRadius: 12,
-                    background: tokens.control,
-                    padding: 10,
-                    fontSize: 12,
-                  }}
-                >
-                  <div style={{ fontWeight: 600, marginBottom: 4 }}>{selectedTrace.label}</div>
-                  <div style={{ fontSize: 11, color: tokens.muted, marginBottom: 6 }} translate="no">
-                    {selectedTrace.opType} · {selectedTrace.durationMs.toFixed(2)}ms · rev {world.revision}
-                  </div>
-                  <div style={{ fontSize: 12, marginBottom: 6 }}>{selectedTrace.summary}</div>
-                  <pre
-                    style={{
-                      margin: 0,
-                      padding: 8,
-                      borderRadius: 8,
-                      background: 'rgba(0,0,0,0.22)',
-                      color: tokens.text,
-                      fontSize: 11,
-                      overflowX: 'auto',
-                      maxHeight: 130,
-                      fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
-                    }}
-                    translate="no"
-                  >
-                    {JSON.stringify(selectedTrace.preview, null, 2)}
-                  </pre>
-                </div>
-              )}
+              <OperatorProbe key={selectedNodeId} evaluation={evaluation} nodeId={selectedNodeId} edges={edges}
+                authored={authoredOperator} tick={world.currentTick} tokens={tokens} onSelectNode={setSelectedNodeId}
+                onPickPath={(port, path) => {
+                  publishProbeSelection(evaluation, selectedNodeId, path.subjectId, { port, pathId: path.id, subjectId: path.subjectId, producedBy: path.producerNodeId })
+                }}
+                onPickCell={cell => {
+                  publishProbeSelection(evaluation, selectedNodeId, `${selectedNodeId}.${cell.port} (${cell.x}, ${cell.y})`, { ...cell })
+                }} />
 
               {selectedNode && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -2826,10 +2891,8 @@ export function ProceduralStageView({
                             type="checkbox"
                             checked={val}
                             onChange={(e) =>
-                              world.setNodeParams(
-                                selectedNode.id,
-                                { [key]: e.target.checked },
-                                `Toggle ${selectedNode.id}.${key}`,
+                              editProbedParam(
+                                selectedNode.id, key, e.target.checked,
                               )
                             }
                             style={{ width: 18, height: 18, accentColor: tokens.accent }}
@@ -2842,10 +2905,8 @@ export function ProceduralStageView({
                             onChange={(e) => {
                               const parsed = Number.parseFloat(e.target.value)
                               if (Number.isFinite(parsed)) {
-                                world.setNodeParams(
-                                  selectedNode.id,
-                                  { [key]: parsed },
-                                  `Edit ${selectedNode.id}.${key}`,
+                                editProbedParam(
+                                  selectedNode.id, key, parsed,
                                 )
                               }
                             }}
@@ -2854,28 +2915,6 @@ export function ProceduralStageView({
                         )}
                       </label>
                     ))}
-                </div>
-              )}
-
-              {authoredSource && (
-                <div>
-                  <div style={{ fontSize: 11, color: tokens.muted, marginBottom: 4 }}>Authored operator source</div>
-                  <pre
-                    style={{
-                      margin: 0,
-                      padding: 8,
-                      borderRadius: 10,
-                      background: tokens.control,
-                      color: tokens.text,
-                      fontSize: 11,
-                      overflowX: 'auto',
-                      maxHeight: 140,
-                      fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
-                    }}
-                    translate="no"
-                  >
-                    {authoredSource}
-                  </pre>
                 </div>
               )}
 
