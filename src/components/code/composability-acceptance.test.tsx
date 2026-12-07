@@ -1023,8 +1023,13 @@ describe('SPEC-THEOREM-CODE-1.0: 8-row Composability Acceptance Test', () => {
       ;(plusButtons()[0] as HTMLButtonElement).click()
     })
     await flushAsync()
+    // It is the workbench's own launcher menu, not a second implementation.
+    const launcher = document.querySelector<HTMLElement>(
+      '[data-slot="workbench-launcher-menu"]',
+    )
+    expect(launcher).not.toBeNull()
     const items = [
-      ...document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+      ...launcher!.querySelectorAll<HTMLElement>('[role="menuitem"]'),
     ]
     // The menu names each kind of panel, not whatever document a panel last showed.
     expect(

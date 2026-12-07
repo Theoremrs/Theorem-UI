@@ -3,7 +3,9 @@
 // component per module in the catalog, two layout components whose slots
 // hold instances, and the placeholder for a module this app does not have.
 // The root's settings say whether the page fills the window and whether its
-// instances sit in cards or flush (./layout-parts).
+// instances sit in cards or flush (./layout-parts). A tab group's + is the
+// workbench's launcher menu (components/workbench/launcher-menu), listing the
+// group's panels.
 import type {
   ComponentConfig,
   Config,
@@ -11,7 +13,7 @@ import type {
   Fields,
   PuckContext,
 } from '@puckeditor/core'
-import { Columns2, Maximize2, Minimize2, Plus, X } from 'lucide-react'
+import { Columns2, Maximize2, Minimize2, X } from 'lucide-react'
 import type { KeyboardEvent, ReactNode } from 'react'
 import {
   useCallback,
@@ -40,8 +42,9 @@ import {
 } from './layout-parts'
 import type { PageMetadata, SplitProps } from './layout-parts'
 import { MissingModule, ModuleInstance } from './module-instance'
-import { Menu } from '@base-ui/react/menu'
-import { ChromeMenuPopup, menuItem } from '@/components/shell/chrome-menu'
+import { Icon } from '@/components/icons'
+import { LauncherMenu } from '@/components/workbench/launcher-menu'
+import type { LauncherEntry } from '@/components/workbench/launcher-menu'
 import { PanelSlotContext } from './panel-chrome'
 import type { PanelTabMeta } from './panel-chrome'
 import { ResourceField } from './resource-field'
@@ -154,6 +157,14 @@ const FILL_SLOT =
   'flex size-full min-h-0 min-w-0 flex-col gap-3 [&>*]:min-h-0 [&>*]:flex-1'
 
 const TAB_KEYS = ['A', 'B', 'C', 'D'] as const
+
+/** The launcher's icon for a panel the Code page names; others take Panels. */
+const PANEL_ICONS: Record<string, LauncherEntry['icon']> = {
+  Review: Icon.CodeReview,
+  Editor: Icon.Edit,
+  Files: Icon.Files,
+  Terminal: Icon.Terminal,
+}
 type TabKey = (typeof TAB_KEYS)[number]
 
 function TabSlotBridge({
@@ -452,42 +463,24 @@ function Tabs(
                 )
               })}
             </div>
-            {/* One way to open a panel, as a browser's new-tab button: every
-              panel this group can show, open ones brought to the front. */}
-            <Menu.Root>
-              <Menu.Trigger
-                aria-label="Open a panel"
-                title="Open a panel"
-                className="flex size-6 shrink-0 items-center justify-center rounded-md text-ink-muted outline-none hover:bg-hover hover:text-ink focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-focus data-popup-open:bg-hover"
-              >
-                <Plus aria-hidden="true" className="size-3.5" />
-              </Menu.Trigger>
-              <Menu.Portal>
-                <Menu.Positioner
-                  side="bottom"
-                  align="start"
-                  sideOffset={4}
-                  className="z-50"
-                >
-                  <ChromeMenuPopup className="min-w-40">
-                    {candidateKeys.map((key) => (
-                      <Menu.Item
-                        key={key}
-                        className={menuItem}
-                        onClick={() => activateTab(key)}
-                      >
-                        <span className="min-w-0 flex-1 truncate">
-                          {kindOf(key)}
-                        </span>
-                        {openKeys.includes(key) && (
-                          <span className="text-xs text-ink-faint">Open</span>
-                        )}
-                      </Menu.Item>
-                    ))}
-                  </ChromeMenuPopup>
-                </Menu.Positioner>
-              </Menu.Portal>
-            </Menu.Root>
+            {/* The workbench's own + launcher, with this group's panels as
+              its entries: one way to open any of them, open ones brought to
+              the front. */}
+            <LauncherMenu
+              label="Open a panel"
+              title="Open a panel"
+              align="start"
+              triggerClassName="flex size-6 shrink-0 items-center justify-center rounded-md text-ink-muted outline-none hover:bg-hover hover:text-ink focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-focus data-popup-open:bg-hover"
+              groups={[
+                candidateKeys.map((key) => ({
+                  id: key,
+                  label: kindOf(key),
+                  icon: PANEL_ICONS[kindOf(key)] ?? Icon.Panels,
+                  trailing: openKeys.includes(key) ? 'Open' : undefined,
+                  onSelect: () => activateTab(key),
+                })),
+              ]}
+            />
           </div>
 
           <div className="flex shrink-0 items-center gap-0.5">

@@ -1,12 +1,13 @@
-// SOURCING: Base UI Menu (@base-ui/react/menu) for a temporary compact launcher
+// SOURCING: the shared launcher menu (./launcher-menu, Base UI Menu) for a temporary compact launcher
 // anchored beside the workbench's single open-work tab row. Selecting an item
 // runs the workbench core's native action (`handle.act`) and closes the menu at
 // once — never leaving a resting "Add tool" tab or adding a second tab strip.
-import { Menu } from '@base-ui/react/menu'
 import { useState } from 'react'
 import { Icon } from '@/components/icons'
 import { useShell } from '@/components/shell/shell-state'
 import { cn } from '@/lib/utils'
+import { LauncherMenu } from './launcher-menu'
+import type { LauncherEntry } from './launcher-menu'
 
 export interface WorkbenchLauncherHost {
   act: (action: string, panel?: string) => string
@@ -15,7 +16,8 @@ export interface WorkbenchLauncherHost {
 
 type CatalogEntry = {
   action: string
-  availability?: { type: 'available' } | { type: 'unavailable'; reason?: string }
+  availability?:
+    { type: 'available' } | { type: 'unavailable'; reason?: string }
 }
 
 function readUnavailable(host: WorkbenchLauncherHost): Map<string, string> {
@@ -36,9 +38,6 @@ function readUnavailable(host: WorkbenchLauncherHost): Map<string, string> {
   }
   return unavailable
 }
-
-const launcherItem =
-  'flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-term-ink outline-none select-none data-[highlighted]:bg-term-raised data-[highlighted]:text-term-bright data-[disabled]:cursor-not-allowed data-[disabled]:opacity-45'
 
 /**
  * Compact `+` launcher and expand/return control aligned on the right end of
@@ -76,18 +75,19 @@ export function WorkbenchLauncher({
     queueMicrotask(focusInput)
   }
 
-  const reasonFor = (action: string) => unavailable.get(action)
-
-  const renderTrailing = (action: string, shortcut?: string) => {
-    const reason = reasonFor(action)
-    if (reason) {
-      return <span className="text-[11px] text-term-muted">Unavailable</span>
-    }
-    if (shortcut) {
-      return <span className="text-[11px] text-term-muted">{shortcut}</span>
-    }
-    return null
-  }
+  const tool = (
+    action: string,
+    label: string,
+    icon: LauncherEntry['icon'],
+    shortcut?: string,
+  ): LauncherEntry => ({
+    id: action,
+    label,
+    icon,
+    trailing: shortcut,
+    unavailable: unavailable.get(action),
+    onSelect: () => run(action),
+  })
 
   return (
     <div
@@ -98,120 +98,29 @@ export function WorkbenchLauncher({
         immersive ? 'right-[76px]' : 'right-1',
       )}
     >
-      <Menu.Root
+      <LauncherMenu
         onOpenChange={(open) => {
           if (open) setUnavailable(readUnavailable(host))
         }}
-      >
-        <Menu.Trigger
-          aria-label="Open launcher"
-          title="Open tool or terminal"
-          className="inline-flex size-5 cursor-pointer items-center justify-center rounded text-xs text-term-muted transition-colors hover:bg-term-raised hover:text-term-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus data-popup-open:bg-term-raised data-popup-open:text-term-ink"
-        >
-          <Icon.Add className="size-3.5" />
-        </Menu.Trigger>
-        <Menu.Portal>
-          <Menu.Positioner
-            side="bottom"
-            align="end"
-            sideOffset={4}
-            className="z-50"
-          >
-            <Menu.Popup
-              finalFocus={false}
-              data-slot="workbench-launcher-menu"
-              data-terminal-type=""
-              className="min-w-52 rounded-lg border border-term-line bg-term p-1 font-mono text-xs text-term-ink shadow-lg outline-none"
-            >
-              <Menu.Item
-                className={launcherItem}
-                disabled={Boolean(reasonFor('shell.open'))}
-                title={reasonFor('shell.open')}
-                onClick={() => run('shell.open')}
-              >
-                <Icon.Terminal className="size-3.5 shrink-0 text-term-muted" />
-                <span className="min-w-0 flex-1">Terminal</span>
-                {renderTrailing('shell.open', '⌥⌘S')}
-              </Menu.Item>
-              <Menu.Item
-                className={launcherItem}
-                disabled={Boolean(reasonFor('shell.new'))}
-                title={reasonFor('shell.new')}
-                onClick={() => run('shell.new')}
-              >
-                <Icon.Add className="size-3.5 shrink-0 text-term-muted" />
-                <span className="min-w-0 flex-1">New terminal</span>
-                {renderTrailing('shell.new')}
-              </Menu.Item>
-              <Menu.Item
-                className={launcherItem}
-                disabled={Boolean(reasonFor('ide.open'))}
-                title={reasonFor('ide.open')}
-                onClick={() => run('ide.open')}
-              >
-                <Icon.Ide className="size-3.5 shrink-0 text-term-muted" />
-                <span className="min-w-0 flex-1">IDE</span>
-                {renderTrailing('ide.open', '⌥⌘E')}
-              </Menu.Item>
-              <Menu.Item
-                className={launcherItem}
-                disabled={Boolean(reasonFor('cabinet.open'))}
-                title={reasonFor('cabinet.open')}
-                onClick={() => run('cabinet.open')}
-              >
-                <Icon.Apps className="size-3.5 shrink-0 text-term-muted" />
-                <span className="min-w-0 flex-1">Gallery</span>
-                {renderTrailing('cabinet.open')}
-              </Menu.Item>
-              {immersive ? (
-                <Menu.Item
-                  className={launcherItem}
-                  disabled={Boolean(reasonFor('theo.focus'))}
-                  title={reasonFor('theo.focus')}
-                  onClick={() => run('theo.focus')}
-                >
-                  <Icon.Chat className="size-3.5 shrink-0 text-term-muted" />
-                  <span className="min-w-0 flex-1">Theo</span>
-                  {renderTrailing('theo.focus')}
-                </Menu.Item>
-              ) : null}
-              <Menu.Item
-                className={launcherItem}
-                disabled={Boolean(reasonFor('changes.open'))}
-                title={reasonFor('changes.open')}
-                onClick={() => run('changes.open')}
-              >
-                <Icon.Fork className="size-3.5 shrink-0 text-term-muted" />
-                <span className="min-w-0 flex-1">Changes</span>
-                {renderTrailing('changes.open', '⌥⌘G')}
-              </Menu.Item>
-              <Menu.Item
-                className={launcherItem}
-                disabled={Boolean(reasonFor('side-chat.choose'))}
-                title={reasonFor('side-chat.choose')}
-                onClick={() => run('side-chat.choose')}
-              >
-                <Icon.Conversation className="size-3.5 shrink-0 text-term-muted" />
-                <span className="min-w-0 flex-1">Side chat</span>
-                {renderTrailing('side-chat.choose', '⌥⌘L')}
-              </Menu.Item>
-              <Menu.Separator className="my-1 h-px bg-term-line" />
-              <Menu.Item
-                className={launcherItem}
-                disabled={Boolean(reasonFor('shell.choose'))}
-                title={reasonFor('shell.choose')}
-                onClick={() => run('shell.choose')}
-              >
-                <Icon.Settings className="size-3.5 shrink-0 text-term-muted" />
-                <span className="min-w-0 flex-1">
-                  Change profile / Attach session
-                </span>
-                {renderTrailing('shell.choose')}
-              </Menu.Item>
-            </Menu.Popup>
-          </Menu.Positioner>
-        </Menu.Portal>
-      </Menu.Root>
+        groups={[
+          [
+            tool('shell.open', 'Terminal', Icon.Terminal, '⌥⌘S'),
+            tool('shell.new', 'New terminal', Icon.Add),
+            tool('ide.open', 'IDE', Icon.Ide, '⌥⌘E'),
+            tool('cabinet.open', 'Gallery', Icon.Apps),
+            ...(immersive ? [tool('theo.focus', 'Theo', Icon.Chat)] : []),
+            tool('changes.open', 'Changes', Icon.Fork, '⌥⌘G'),
+            tool('side-chat.choose', 'Side chat', Icon.Conversation, '⌥⌘L'),
+          ],
+          [
+            tool(
+              'shell.choose',
+              'Change profile / Attach session',
+              Icon.Settings,
+            ),
+          ],
+        ]}
+      />
       <button
         type="button"
         aria-label={immersive ? 'Return to drawer' : 'Expand workspace'}
