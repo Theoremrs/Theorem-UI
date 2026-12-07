@@ -1,0 +1,31 @@
+{
+  "schema": "acceptance-authoring-validation/1",
+  "checkedAt": "2026-12-06T23:34:19.254115+00:00",
+  "harnessCommand": "node --test acceptance/harness.test.mjs",
+  "harnessExitCode": 0,
+  "harnessTestsPassed": 7,
+  "harnessClaim": "Acceptance checker only; not product execution",
+  "syntaxChecks": {
+    "scenarios.mjs": 0,
+    "run.mjs": 0,
+    "oracles.mjs": 0,
+    "harness.test.mjs": 0
+  },
+  "productCommand": "node acceptance/run.mjs --evidence-dir acceptance/authoring-evidence",
+  "productExitCode": 2,
+  "productCriteria": {
+    "passed": 0,
+    "failed": 0,
+    "blocked": 22,
+    "not-run": 0
+  },
+  "productScenariosExecuted": 0,
+  "missing": "Real native iOS / Theorem owner / independent host Git adapter",
+  "humanAssessment": "not-assessed",
+  "reviewCorrections": [
+    "Voice control is gated by a real capability; unavailable voice exposes Send",
+    "Git oracle checks union of index paths, selected index, and full worktree equality",
+    "Recovery compares applied cursor to owner.eventCursor, not thread revision/ETag",
+    "Accepted commands settle before independent effect assertions"
+  ]
+}

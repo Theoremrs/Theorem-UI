@@ -1,0 +1,111 @@
+{
+  "schema": "theorem-ios-t3-handoff-manifest/1",
+  "version": "1.0.0",
+  "change_id": "theorem-ios-t3-adoption",
+  "created_at": "2026-12-06T23:37:01.337185+00:00",
+  "source_pins": {
+    "T3": "f07f6bc789a311ef2c6eb441f0f966399f146c82",
+    "Theorem": "91b05addc5f596603b745113bd2d0d2df05143fa",
+    "Theorem-UI": "7ee6093b2d66b41da728da6a4a1e2a846e641312"
+  },
+  "authoring_validation": {
+    "checker_tests_passed": 7,
+    "checker_tests_failed": 0,
+    "syntax_files_checked": 5,
+    "requirements": 18,
+    "fixed_scenarios": 18,
+    "property_families": 4,
+    "supplemental_procedures": 25,
+    "product_scenarios_executed": 0,
+    "product_criteria_blocked": 22,
+    "native_acceptance": "not-assessed",
+    "source_review": "no material contradiction found by separate reviewer; shared authority, not independent acceptance"
+  },
+  "files": [
+    {
+      "path": "EVIDENCE-POLICY.md",
+      "bytes": 5723,
+      "sha256": "5712fd3bf10e103477b4f6801b81a8a03b46a8828fdb5dfbd634301a4156d155"
+    },
+    {
+      "path": "HANDOFF.md",
+      "bytes": 9918,
+      "sha256": "690b6e1b16ff35339a090228f51f2ef5f5d045cadf02e29ca6a83d8e80f5aade"
+    },
+    {
+      "path": "README.md",
+      "bytes": 2351,
+      "sha256": "c2941b3810909b7b2e78f07bdd3e1fcafa7c11dfe4e504dacd8326956a208ce1"
+    },
+    {
+      "path": "T3-SOURCE-MAP.md",
+      "bytes": 33033,
+      "sha256": "d5a26cf19e7d2cef9dc8999708b16852554c9950a5431898bd854365503c051e"
+    },
+    {
+      "path": "THEOREM-INTEGRATION-MAP.md",
+      "bytes": 32753,
+      "sha256": "2cee699c814a8e75d770730b3cdf2b405bbaf17df34b1287d42c2b3e3559d27b"
+    },
+    {
+      "path": "acceptance/ADAPTER.md",
+      "bytes": 17684,
+      "sha256": "861dc7a64915e3babc4c80edd62538e2a524e5aebd0b9fffeee596670b2dba87"
+    },
+    {
+      "path": "acceptance/authoring-evidence/harness-output.txt",
+      "bytes": 726,
+      "sha256": "90e40cd867b5d715f68496e826fc60da67a977ee71df7e963dd5460c41e43a8c"
+    },
+    {
+      "path": "acceptance/authoring-evidence/report.json",
+      "bytes": 3366,
+      "sha256": "4230703ca309cd7558a9e236c5435de968c0d34b01c371036a139f2794793822"
+    },
+    {
+      "path": "acceptance/authoring-evidence/validation.json",
+      "bytes": 1121,
+      "sha256": "48aa1e5a72ad7a03268fe1cb710f3ac742867c07d7c0485197b2f8e939c40180"
+    },
+    {
+      "path": "acceptance/harness.test.mjs",
+      "bytes": 4924,
+      "sha256": "203547302ac92acaa2a52e77d088c08c562b6110a646a1dbba0bfd7ae173dd70"
+    },
+    {
+      "path": "acceptance/oracles.mjs",
+      "bytes": 4025,
+      "sha256": "8bf9ef23566aeb01bf17ee969443955b9439cd160c6c0b2bee45e717c2bde4cf"
+    },
+    {
+      "path": "acceptance/run.mjs",
+      "bytes": 6543,
+      "sha256": "980aa12b2da0c45391e214b62b0fd36a7498c25ea630db3e434aaf117d768051"
+    },
+    {
+      "path": "acceptance/scenarios.mjs",
+      "bytes": 18672,
+      "sha256": "aa3f02c60b6a2fac6a80edbda2d6660aa89396615bfb7173b55f5c8d40904f7d"
+    },
+    {
+      "path": "acceptance-catalog.json",
+      "bytes": 35735,
+      "sha256": "35ebbff14237596089831afc095e8bd25a37571572f0ae3dd5195f8a070199e7"
+    },
+    {
+      "path": "references/reference-composer-navigation.png",
+      "bytes": 241396,
+      "sha256": "390d9ed7c5a881bde0d27e5b5f828c02570fbffaaa90face16e5e5682095a2cc"
+    },
+    {
+      "path": "references/reference-resting-squircle.png",
+      "bytes": 255837,
+      "sha256": "00d002c0a6707f41517a387b1b4750b84c4c83e490fd20142dcc88627a44a513"
+    },
+    {
+      "path": "theorem-ios-t3-adoption-v1.0.md",
+      "bytes": 32736,
+      "sha256": "b87f3fab5122102613f64f861be7217394d04819ce2aee33ec271c748ae751ba"
+    }
+  ]
+}

@@ -1,0 +1,67 @@
+# Theorem iOS T3 adoption: implementation evidence (v1.0)
+
+This record covers what was built, what ran, and what remains unproven. It follows `EVIDENCE-POLICY.md`. Unit-level support is not acceptance. Every product criterion in `acceptance-catalog.json` stays **blocked** until a real native, owner and Git adapter executes it.
+
+## Candidates
+
+| Repository | Base | Candidate |
+| --- | --- | --- |
+| Theorem-UI | `7ee6093b2d66b41da728da6a4a1e2a846e641312` | branch `claude/theorem-ios-t3-adoption-v1` (see the pull request for the exact head) |
+| Theorem | `91b05addc5f596603b745113bd2d0d2df05143fa` | branch for this adoption (see the pull request for the exact head) |
+
+The T3 donor is `pingdotgg/t3code@f07f6bc789a311ef2c6eb441f0f966399f146c82` (MIT). Every adapted file and departure is listed in `IMPORT-MANIFEST.md`.
+
+## Acceptance package
+
+| Check | Result |
+| --- | --- |
+| `node --test acceptance/t3-adoption-v1/harness.test.mjs` (checker self-tests) | 7 of 7 pass. These test the checker, not the product. |
+| `node acceptance/t3-adoption-v1/run.mjs` (product scenarios) | Exit 2. **22 of 22 criteria blocked, 0 executed.** No adapter is connected. |
+
+No adapter was written to turn these green. The `ui()` boundary needs an instrumented native build. On this Mac, `xcrun simctl list` hung for more than 120 seconds (Xcode 27.2, 27B52), so no simulator was available to drive.
+
+## What the regression suite shows (unit level)
+
+`bun test src` in `mobile/`: **344 pass, 6 fail, 350 tests across 38 files**, on SDK 0.6.0-alpha.19. The 6 failures are the pre-existing tmux script tests, which need a `tmux` binary that this Mac does not have. The base candidate failed the same 6.
+
+`bun run typecheck` (app and tests) is clean. `bun run export:ios` bundles the iOS JavaScript with exit 0. That proves the bundle builds, not that the app runs.
+
+Criterion support by test file. Each line is unit-level evidence toward the criterion named, not a pass:
+
+| Test file | Supports |
+| --- | --- |
+| `features/git/scm-intents.test.ts` | MT3-T18, MT3-P02, MT3-X05, MT3-X09 |
+| `features/git/scm-client.test.ts` | MT3-T18, MT3-T07, MT3-T08 |
+| `features/git/scm-wire.test.ts` (the real SDK `WorkspaceScm` over a client that records the request it sends) | MT3-T05, MT3-T07, MT3-T18, MT3-X05 |
+| `features/git/commit-draft.test.ts` | MT3-T05, MT3-T07, MT3-X02 |
+| `features/git/branch-list.test.ts`, `branch-names.test.ts` | MT3-T15, MT3-X03 |
+| `features/git/agent-workspaces.test.ts` | MT3-T15 |
+| `features/git/scheduler.test.ts` | MT3-X20 (phone side only) |
+| `features/git/git-actions.test.ts` | MT3-T08. MT3-T16 stays blocked (no PR owner). |
+| `features/chat/thread-organization.test.ts` | MT3-T10, MT3-X08 |
+| `features/settings/registry.test.ts` | MT3-T09, MT3-X07 |
+| `features/composer/squircle.test.ts` | MT3-T11, MT3-X14 |
+
+## Owner-side evidence (Theorem)
+
+- **SCM safety** (`theorem-ide-runtime`): a per-checkout lock, `expected_head` / `expected_branch` / `expected_content` checked under the lock, a selected-file commit by compare-and-swap, durable operation receipts with replay and reconciliation, never-forced push, fast-forward-only pull, branch paging with worktree occupancy, and `scm.worktrees` and `scm.receipt` reads. Its 16 real-Git tests run in disposable repositories. The crate's library tests passed 233 of 233 when the owner child reported. The `ide-host` router test proves that a refusal crosses HTTP as a 409 with its code, that a commit replays under its `operation_id`, and that `scm.receipt` reports the host's actor rather than a forged one.
+- **The phone's request against the real owner:** `theorem-ide-runtime` test `the_phone_commit_request_commits_the_reviewed_file_once_and_its_resend_replays` (commit `eb9ede803`) sends the iOS app's exact commit body against the `git-selection` fixture: the reviewed path, both fences, the blob id `status({oids})` reported, and an operation id. Git shows that only `selected.txt` was committed and that the staged and unstaged neighbours are untouched. The JSON-round-tripped resend replays the same commit, so the history holds two commits, and content edited after review is refused as `stale_content`. The crate passed 235 of 235 with this test.
+- **Archive during a run** (`theorem-harness-runtime`, `rustyred-thg-server`): archive is refused with 409 `chat_thread_run_active` while the linked run is in progress. Nothing is written and the run keeps running. Idle archive and restore still succeed.
+
+## Human, device and provider gates (not done here)
+
+- Visual acceptance of the resting squircle and its Liquid Glass material against `references/reference-resting-squircle.png`: the user's judgment.
+- A native build on a simulator or device, normal OAuth sign-in, keyboard and Dynamic Type behavior, and VoiceOver review.
+- Reduce Transparency fallback on a device.
+- The tmux-backed terminal tests, on a machine with `tmux`.
+- Pull requests: no owner routes exist yet (see below), and any live-provider claim needs a dedicated sandbox repository.
+- An independent reviewer to bind the suite, adapter and witnesses before any official acceptance.
+
+## Owner gaps reported, not papered over
+
+- **Pull requests:** there are no product routes to list, read, create or merge pull requests, or to post inline comments, with provider tokens held on the server. The phone shows an Unavailable card that names what is missing.
+- **agent_workspace actor:** `actor` comes from the arguments, defaults to `"anonymous"`, and is forbidden by the schema. Release and handoff are withheld on the phone until the owner binds the acting person.
+- **Thread to workspace binding:** no owner binding exists, so Git uses an explicit workspace selector and never derives one.
+- **Sidebar marks** are per tenant and thread, not per person.
+- **`ide.settings`** has no typed get and is held in memory only.
+- **Security:** `with_live_host` lets a client-supplied `repository` win over the bound checkout. The phone never sends `repository`. The owner should not widen this, and should bind it.

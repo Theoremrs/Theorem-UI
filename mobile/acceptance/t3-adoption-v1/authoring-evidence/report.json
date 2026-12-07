@@ -1,0 +1,130 @@
+{
+  "schema": "theorem-mobile-acceptance-report/1",
+  "runId": "179ced31-e8ef-4224-a161-8513f9adf280",
+  "startedAt": "2026-12-06T23:34:19.247Z",
+  "claim": "diagnostic; independently governed feature acceptance is separate",
+  "seed": 20261206,
+  "generatedCasesPerProperty": 12,
+  "criteria": [
+    {
+      "id": "MT3-T01",
+      "status": "blocked",
+      "reason": "No native/owner/Git acceptance adapter supplied."
+    },
+    {
+      "id": "MT3-T02",
+      "status": "blocked",
+      "reason": "No native/owner/Git acceptance adapter supplied."
+    },
+    {
+      "id": "MT3-T03",
+      "status": "blocked",
+      "reason": "No native/owner/Git acceptance adapter supplied."
+    },
+    {
+      "id": "MT3-T04",
+      "status": "blocked",
+      "reason": "No native/owner/Git acceptance adapter supplied."
+    },
+    {
+      "id": "MT3-T05",
+      "status": "blocked",
+      "reason": "No native/owner/Git acceptance adapter supplied."
+    },
+    {
+      "id": "MT3-T06",
+      "status": "blocked",
+      "reason": "No native/owner/Git acceptance adapter supplied."
+    },
+    {
+      "id": "MT3-T07",
+      "status": "blocked",
+      "reason": "No native/owner/Git acceptance adapter supplied."
+    },
+    {
+      "id": "MT3-T08",
+      "status": "blocked",
+      "reason": "No native/owner/Git acceptance adapter supplied."
+    },
+    {
+      "id": "MT3-T09",
+      "status": "blocked",
+      "reason": "No native/owner/Git acceptance adapter supplied."
+    },
+    {
+      "id": "MT3-T10",
+      "status": "blocked",
+      "reason": "No native/owner/Git acceptance adapter supplied."
+    },
+    {
+      "id": "MT3-T11",
+      "status": "blocked",
+      "reason": "No native/owner/Git acceptance adapter supplied."
+    },
+    {
+      "id": "MT3-T12",
+      "status": "blocked",
+      "reason": "No native/owner/Git acceptance adapter supplied."
+    },
+    {
+      "id": "MT3-T13",
+      "status": "blocked",
+      "reason": "No native/owner/Git acceptance adapter supplied."
+    },
+    {
+      "id": "MT3-T14",
+      "status": "blocked",
+      "reason": "No native/owner/Git acceptance adapter supplied."
+    },
+    {
+      "id": "MT3-T15",
+      "status": "blocked",
+      "reason": "No native/owner/Git acceptance adapter supplied."
+    },
+    {
+      "id": "MT3-T16",
+      "status": "blocked",
+      "reason": "No native/owner/Git acceptance adapter supplied."
+    },
+    {
+      "id": "MT3-T17",
+      "status": "blocked",
+      "reason": "No native/owner/Git acceptance adapter supplied."
+    },
+    {
+      "id": "MT3-T18",
+      "status": "blocked",
+      "reason": "No native/owner/Git acceptance adapter supplied."
+    },
+    {
+      "id": "MT3-P01",
+      "status": "blocked",
+      "reason": "No native/owner/Git acceptance adapter supplied."
+    },
+    {
+      "id": "MT3-P02",
+      "status": "blocked",
+      "reason": "No native/owner/Git acceptance adapter supplied."
+    },
+    {
+      "id": "MT3-P03",
+      "status": "blocked",
+      "reason": "No native/owner/Git acceptance adapter supplied."
+    },
+    {
+      "id": "MT3-P04",
+      "status": "blocked",
+      "reason": "No native/owner/Git acceptance adapter supplied."
+    }
+  ],
+  "adapter": null,
+  "runs": [],
+  "humanAssessment": "not-assessed",
+  "completedAt": "2026-12-06T23:34:19.249Z",
+  "counts": {
+    "passed": 0,
+    "failed": 0,
+    "blocked": 22,
+    "not-run": 0
+  }
+}
