@@ -56,7 +56,9 @@ People sign in at the personal Theorem (`travis-theorem-personal.fly.dev`), whic
 openssl rand -hex 32 | bunx wrangler secret put THEOREM_SESSION_SECRET --name theorem-ui
 ```
 
-The issuer does not have to be Theorem. `THEOREM_OAUTH_ISSUER`, `THEOREM_OAUTH_SCOPE` and `THEOREM_OAUTH_RESOURCE` point sign-in at another OAuth 2.1 issuer, such as WorkOS AuthKit; `.env.example` says what each is. Unset, sign-in is as above.
+The sign-in authority is pinned in `vite.config.ts`: Theorem's own issuer, read from its OpenID provider document (`THEOREM_OAUTH_DISCOVERY=oidc`). The RFC 8414 document on the same host names the MCP serving tier's authority (WorkOS AuthKit, when configured), which does not issue these sessions; reading it there stops sign-in, because its issuer does not match.
+
+The issuer does not have to be Theorem. `THEOREM_OAUTH_ISSUER`, `THEOREM_OAUTH_DISCOVERY`, `THEOREM_OAUTH_SCOPE` and `THEOREM_OAUTH_RESOURCE` point sign-in at another OAuth 2.1 issuer, such as WorkOS AuthKit; `.env.example` says what each is. Unset, sign-in is as above.
 
 Browser Q8 model downloads use an optional [private R2 binding](docs/semantic-q8-assets.md#provision-and-seed-r2). Configure `THEOREM_SEMANTIC_Q8_R2_BUCKET` in the Worker build environment after seeding the bucket; the weights do not ship in the Worker bundle.
 
