@@ -9,6 +9,7 @@ import viteReact from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { nitro } from 'nitro/vite'
 import svgr from 'vite-plugin-svgr'
+import { theoremVars } from './theorem-vars'
 
 // `bun run deploy:cloudflare` builds for Workers; every other build is the Bun server.
 const cloudflare = process.env.NITRO_PRESET === 'cloudflare_module'
@@ -171,22 +172,8 @@ export default {};
   },
 }
 
-// The personal Theorem serves the API and is its OAuth issuer; it grants the
-// theorem-ui client models:invoke. The sign-in authority is pinned here rather
-// than inferred: Theorem's own issuer, read from its OpenID provider document,
-// because the RFC 8414 document on the same host names the MCP serving tier's
-// authority (WorkOS AuthKit), which did not issue these sessions
-// (src/server/theorem-auth.ts).
-const theoremAuthority = 'https://travis-theorem-personal.fly.dev'
-const theoremVars = {
-  THEOREM_API_URL: theoremAuthority,
-  THEOREM_OAUTH_ISSUER: theoremAuthority,
-  THEOREM_OAUTH_DISCOVERY: 'oidc',
-  THEOREM_OAUTH_CLIENT_ID: 'theorem-ui',
-  THEOREM_OAUTH_RESOURCE: `${theoremAuthority}/mcp`,
-  // The iOS app's sign-in callback on theorem.rs (mobile/docs/sign-in.md).
-  THEOREM_IOS_APP_IDS: 'K5CTABMVHN.rs.theorem.app',
-}
+// The Worker's plain variables, including the pinned sign-in authority, live in
+// theorem-vars.ts so the predeploy authority gate checks exactly what deploys.
 
 // The browser Q8 producer's code assets (scripts/semantic-q8/stage.mjs) are
 // small, pinned, and ship with the build as public assets. Its model weights
