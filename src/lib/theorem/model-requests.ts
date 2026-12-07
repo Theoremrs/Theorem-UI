@@ -8,6 +8,36 @@ import { hasStatus } from './client'
 const count = z.number().int().nonnegative()
 const exclusion = z.object({ path: z.string(), reason: z.string() })
 
+const toolRouting = z.object({
+  transport: z.enum(['native_functions', 'compatibility_text', 'none']),
+  reason: z.enum([
+    'native_tools_declared',
+    'catalog_does_not_declare_native_tools',
+    'native_tools_disabled_by_policy',
+    'provider_reports_no_native_tools',
+    'provider_tool_support_unknown',
+    'no_catalog_row',
+    'no_operations_offered',
+  ]),
+  capabilityRow: z
+    .object({
+      provider: z.string(),
+      modelId: z.string(),
+      requestShape: z.string(),
+      nativeTools: z.boolean(),
+      catalogEvidence: z.object({
+        source: z.enum(['live_directory', 'last_known_good', 'release_bootstrap']),
+        refreshedAtUnixSeconds: count.nullable(),
+        nativeToolsAdvertised: z.boolean().nullable(),
+        nativeToolsOverride: z.enum(['inherit', 'enable', 'disable']).nullable(),
+        providerOutputLimit: count.nullable(),
+        localOutputCap: count.nullable(),
+        outputCapClamped: z.boolean(),
+      }).optional(),
+    })
+    .nullable(),
+})
+
 export const modelRequestSummaryShape = z.object({
   requestId: z.string(),
   sequence: count,
@@ -22,6 +52,8 @@ export const modelRequestSummaryShape = z.object({
   exclusions: z.array(exclusion),
   messageCount: count,
   toolCount: count,
+  toolRouting: toolRouting.optional(),
+  backendBuildRevision: z.string().optional(),
 })
 
 const requestListShape = z.object({
