@@ -277,10 +277,10 @@ function SharedCanvasInner<TNode extends Node, TEdge extends Edge>({
         setActiveEditorNode(canvasViewId, null)
       }}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2 text-xs">
         <div className="flex items-center gap-2">
           <span className="font-medium">{title}</span>
-          <span className="rounded border px-1.5 py-0.5 text-[11px] opacity-75">
+          <span className="rounded bg-muted/70 px-1.5 py-0.5 text-[11px] opacity-75">
             LOD: {lod}
           </span>
           {canvases && canvases.length > 0 && onSelectCanvas && (
@@ -290,7 +290,7 @@ function SharedCanvasInner<TNode extends Node, TEdge extends Edge>({
                 aria-label="Switch saved canvas"
                 value={canvasId}
                 onChange={(e) => onSelectCanvas(e.target.value)}
-                className="rounded border bg-transparent px-1.5 py-0.5 text-xs"
+                className="rounded bg-muted/70 px-1.5 py-0.5 text-xs"
               >
                 {canvases.map((c) => (
                   <option key={c.id} value={c.id}>
@@ -317,21 +317,21 @@ function SharedCanvasInner<TNode extends Node, TEdge extends Edge>({
               type="button"
               aria-pressed={outlineMode}
               onClick={handleToggleOutline}
-              className="min-h-6 min-w-6 rounded border px-2 py-0.5 text-xs focus-visible:outline-2 focus-visible:outline-offset-2"
+              className="min-h-6 min-w-6 rounded px-2 py-0.5 text-xs hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2"
             >
               Outline
             </button>
             <button
               type="button"
               onClick={handleFitView}
-              className="min-h-6 min-w-6 rounded border px-2 py-0.5 text-xs focus-visible:outline-2 focus-visible:outline-offset-2"
+              className="min-h-6 min-w-6 rounded px-2 py-0.5 text-xs hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2"
             >
               Fit view
             </button>
           </div>
           {(onCreateCanvas || onDuplicateCanvas || onArchiveCanvas) && (
             <>
-              <span role="separator" aria-orientation="vertical" className="mx-1 h-4 border-l" />
+              <span role="separator" aria-orientation="vertical" className="mx-1 h-4 border-l border-border" />
               <div role="group" aria-label="Canvas lifecycle" className="flex items-center gap-1">
                 {onCreateCanvas && (
                   <button
@@ -340,7 +340,7 @@ function SharedCanvasInner<TNode extends Node, TEdge extends Edge>({
                       onCreateCanvas()
                       setStatusMessage('Created new canvas')
                     }}
-                    className="min-h-6 min-w-6 rounded border px-2 py-0.5 text-xs focus-visible:outline-2 focus-visible:outline-offset-2"
+                    className="min-h-6 min-w-6 rounded px-2 py-0.5 text-xs hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2"
                   >
                     New canvas
                   </button>
@@ -352,7 +352,7 @@ function SharedCanvasInner<TNode extends Node, TEdge extends Edge>({
                       onDuplicateCanvas()
                       setStatusMessage(`Duplicated ${title}`)
                     }}
-                    className="min-h-6 min-w-6 rounded border px-2 py-0.5 text-xs focus-visible:outline-2 focus-visible:outline-offset-2"
+                    className="min-h-6 min-w-6 rounded px-2 py-0.5 text-xs hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2"
                   >
                     Duplicate
                   </button>
@@ -364,7 +364,7 @@ function SharedCanvasInner<TNode extends Node, TEdge extends Edge>({
                       onArchiveCanvas()
                       setStatusMessage(`Archived ${title}`)
                     }}
-                    className="min-h-6 min-w-6 rounded border px-2 py-0.5 text-xs focus-visible:outline-2 focus-visible:outline-offset-2"
+                    className="min-h-6 min-w-6 rounded px-2 py-0.5 text-xs hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2"
                   >
                     Archive
                   </button>

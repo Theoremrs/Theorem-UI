@@ -210,21 +210,21 @@ export function ComponentStackEditor({
       data-slot="component-stack-editor"
       data-nesting-kind={nestingKind}
       data-program-content-id={programContentId}
-      className="space-y-3 rounded-lg border p-3 text-xs"
+      className="space-y-4 rounded-lg border border-border p-4 text-xs"
     >
       <header className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h3 className="font-semibold">{nodeLabel}</h3>
+          <h3 className="text-sm font-semibold">{nodeLabel}</h3>
           <p className="text-[11px] opacity-75">
             Nesting: <code>{nestingKind}</code> — {foldInfo.description}
           </p>
         </div>
-        <div role="toolbar" aria-label="Node nesting and bundle actions" className="flex flex-wrap gap-1.5">
+        <div role="toolbar" aria-label="Node nesting and bundle actions" className="flex flex-wrap gap-1">
           <button
             type="button"
             aria-expanded={!folded}
             onClick={() => setFolded((prev) => !prev)}
-            className="rounded border px-2 py-0.5 hover:bg-muted"
+            className="rounded bg-muted/70 px-2 py-1 hover:bg-selected"
           >
             {folded ? 'Open stack' : 'Fold view'}
           </button>
@@ -232,7 +232,7 @@ export function ComponentStackEditor({
             <button
               type="button"
               onClick={onSemanticPackage}
-              className="rounded border px-2 py-0.5 hover:bg-muted"
+              className="rounded bg-muted/70 px-2 py-1 hover:bg-selected"
             >
               Package compound
             </button>
@@ -241,7 +241,7 @@ export function ComponentStackEditor({
             <button
               type="button"
               onClick={onSemanticUnpack}
-              className="rounded border px-2 py-0.5 hover:bg-muted"
+              className="rounded bg-muted/70 px-2 py-1 hover:bg-selected"
             >
               Unpack compound
             </button>
@@ -249,7 +249,7 @@ export function ComponentStackEditor({
           <button
             type="button"
             onClick={handleExportBundle}
-            className="rounded border px-2 py-0.5 hover:bg-muted"
+            className="rounded bg-muted/70 px-2 py-1 hover:bg-selected"
           >
             Bundle JSON
           </button>
@@ -257,7 +257,10 @@ export function ComponentStackEditor({
       </header>
 
       {resolution.rejectedOverrides.length > 0 ? (
-        <div role="alert" className="rounded border border-amber-500/40 bg-amber-500/10 p-2 text-[11px]">
+        <div
+          role="alert"
+          className="border-l-2 border-amber-400/70 bg-amber-500/10 px-3 py-2 text-[11px]"
+        >
           <strong>Owner-sealed overrides refused:</strong>
           <ul className="mt-1 list-disc pl-4">
             {resolution.rejectedOverrides.map((rej) => (
@@ -271,7 +274,10 @@ export function ComponentStackEditor({
 
       {!folded ? (
         <>
-          <ul className="space-y-1.5" aria-label="Components">
+          <ul
+            className="divide-y divide-border border-t border-border"
+            aria-label="Components"
+          >
             {ordered.map((entry, idx) => {
               const promoted = promotedPorts.find((p) => p.componentId === entry.id)
               return (
@@ -279,7 +285,7 @@ export function ComponentStackEditor({
                   key={entry.id}
                   data-component-id={entry.id}
                   data-slot-kind={entry.slot}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded border p-2"
+                  className="flex flex-wrap items-center justify-between gap-2 py-2.5"
                 >
                   <div className="flex items-center gap-2">
                     <input
@@ -289,11 +295,11 @@ export function ComponentStackEditor({
                       onChange={() => toggleComponent(entry.id)}
                     />
                     <span className="font-medium">{entry.label}</span>
-                    <span className="rounded border px-1 text-[10px] opacity-75">
+                    <span className="rounded bg-muted/70 px-1.5 py-0.5 text-[10px] opacity-80">
                       {entry.slot}
                     </span>
                     {entry.executionStage !== undefined ? (
-                      <span className="rounded border px-1 text-[10px]">
+                      <span className="rounded bg-muted/70 px-1.5 py-0.5 text-[10px]">
                         stage {entry.executionStage}
                       </span>
                     ) : (
@@ -307,7 +313,7 @@ export function ComponentStackEditor({
                       disabled={idx === 0}
                       aria-label={`Move ${entry.label} up`}
                       onClick={() => moveDisplayOrder(entry.id, -1)}
-                      className="rounded border px-1.5 py-0.5 disabled:opacity-40"
+                      className="rounded px-1.5 py-0.5 hover:bg-muted disabled:opacity-35"
                     >
                       Up
                     </button>
@@ -316,7 +322,7 @@ export function ComponentStackEditor({
                       disabled={idx === ordered.length - 1}
                       aria-label={`Move ${entry.label} down`}
                       onClick={() => moveDisplayOrder(entry.id, 1)}
-                      className="rounded border px-1.5 py-0.5 disabled:opacity-40"
+                      className="rounded px-1.5 py-0.5 hover:bg-muted disabled:opacity-35"
                     >
                       Down
                     </button>
@@ -324,7 +330,7 @@ export function ComponentStackEditor({
                       <button
                         type="button"
                         onClick={() => onDemotePort(promoted.portId)}
-                        className="rounded border px-1.5 py-0.5"
+                        className="rounded bg-muted/70 px-2 py-0.5 hover:bg-selected"
                       >
                         Demote port ({promoted.suppliedBy})
                       </button>
@@ -341,7 +347,7 @@ export function ComponentStackEditor({
                             suppliedBy: 'local_override',
                           })
                         }
-                        className="rounded border px-1.5 py-0.5"
+                        className="rounded bg-muted/70 px-2 py-0.5 hover:bg-selected"
                       >
                         Promote to port
                       </button>
@@ -362,24 +368,30 @@ export function ComponentStackEditor({
               value={newToolId}
               onChange={(event) => setNewToolId(event.target.value)}
               placeholder="Attach tool capability in scope (no scheduled node)"
-              className="flex-1 rounded border px-2 py-1"
+              className="flex-1 rounded bg-muted/60 px-2.5 py-1.5 focus:outline-1 focus:outline-ring"
             />
-            <button type="submit" className="rounded border px-2.5 py-1 font-medium">
+            <button
+              type="submit"
+              className="shrink-0 whitespace-nowrap rounded bg-muted px-2.5 py-1.5 font-medium hover:bg-hover"
+            >
               Attach tool
             </button>
           </form>
 
-          <p className="text-[11px] opacity-75" data-slot="tool-scope-summary">
+          <p className="text-[11px] opacity-70" data-slot="tool-scope-summary">
             Tools in scope ({resolution.enabledTools.length}):{' '}
             {resolution.enabledTools.map((t) => `${t.id}@${t.revision}`).join(', ') || 'none'} ·
             scheduledInvocationCreated={String(resolution.scheduledInvocationCreated)}
           </p>
 
           {graphLispSource ? (
-            <div className="space-y-1.5 rounded border p-2" data-slot="graph-lisp-source-map">
+            <div
+              className="space-y-2 border-t border-border pt-3"
+              data-slot="graph-lisp-source-map"
+            >
               <div className="flex items-center justify-between">
                 <span className="font-medium">Graph Lisp source view</span>
-                <span className="text-[10px] opacity-75">
+                <span className="text-[10px] opacity-70">
                   {nodeSpans.length} mapped span(s)
                 </span>
               </div>
@@ -390,7 +402,7 @@ export function ComponentStackEditor({
                       key={`${span.exprId}:${span.portId ?? 'node'}`}
                       type="button"
                       onClick={() => setSelectedSpanExprId(span.exprId)}
-                      className={`rounded border px-1.5 py-0.5 text-[10px] ${
+                      className={`rounded bg-muted/70 px-1.5 py-0.5 text-[10px] hover:bg-selected ${
                         selectedSpanExprId === span.exprId ? 'font-semibold underline' : ''
                       }`}
                     >
@@ -400,7 +412,7 @@ export function ComponentStackEditor({
                   ))}
                 </div>
               ) : null}
-              <pre className="max-h-40 overflow-auto rounded bg-muted/40 p-2 font-mono text-[11px]">
+              <pre className="max-h-40 overflow-auto rounded-md bg-code p-2.5 font-mono text-[11px]">
                 {graphLispSource}
               </pre>
             </div>

@@ -178,7 +178,7 @@ export function MultiCanvasBar({
         value={currentSpaceId}
         disabled={busy}
         onChange={(event) => onSelectCanvas(event.target.value)}
-        className="max-w-[180px] rounded border bg-transparent px-1.5 py-0.5 text-xs"
+        className="max-w-[180px] rounded bg-muted/70 px-1.5 py-0.5 text-xs"
       >
         {canvases.some((c) => c.id === currentSpaceId) ? null : (
           <option value={currentSpaceId}>{currentTitle}</option>
@@ -194,7 +194,7 @@ export function MultiCanvasBar({
         type="button"
         disabled={busy}
         onClick={() => openDialogSafe(createDialogRef.current)}
-        className="shrink-0 whitespace-nowrap rounded border px-2 py-0.5 font-medium hover:bg-muted"
+        className="shrink-0 whitespace-nowrap rounded px-2 py-0.5 font-medium hover:bg-muted"
       >
         New canvas
       </button>
@@ -206,7 +206,7 @@ export function MultiCanvasBar({
           setDuplicateTitle(`${currentTitle} (Copy)`)
           openDialogSafe(duplicateDialogRef.current)
         }}
-        className="shrink-0 whitespace-nowrap rounded border px-2 py-0.5 hover:bg-muted"
+        className="shrink-0 whitespace-nowrap rounded px-2 py-0.5 hover:bg-muted"
       >
         Duplicate
       </button>
@@ -215,7 +215,7 @@ export function MultiCanvasBar({
         type="button"
         disabled={busy}
         onClick={() => void handleArchiveToggle()}
-        className="shrink-0 whitespace-nowrap rounded border px-2 py-0.5 hover:bg-muted"
+        className="shrink-0 whitespace-nowrap rounded px-2 py-0.5 hover:bg-muted"
       >
         {isArchived ? 'Restore' : 'Archive'}
       </button>

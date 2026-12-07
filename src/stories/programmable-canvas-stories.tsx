@@ -212,7 +212,7 @@ export function ProgrammableCanvasStackStory() {
           onSemanticUnpack={() => {}}
         />
 
-        <div className="h-[640px] overflow-hidden rounded-lg border">
+        <div className="h-[640px] overflow-hidden rounded-lg border border-border">
           <SharedCanvasHost
             canvasId={activeCanvasId}
             canvasViewId="story-view-primary"
@@ -319,18 +319,18 @@ export function ProgrammableCanvasTrackerStory() {
             Protected Dual Assessment &amp; Continuing Assignment Handoffs
           </h1>
         </div>
-        <div role="toolbar" aria-label="Preview caller role" className="flex gap-1.5 text-xs">
+        <div role="toolbar" aria-label="Preview caller role" className="flex gap-1 text-xs">
           <button
             type="button"
             onClick={() => setRole('implementer')}
-            className={`rounded border px-2.5 py-1 ${role === 'implementer' ? 'font-semibold underline' : ''}`}
+            className={`rounded px-2.5 py-1 ${role === 'implementer' ? 'bg-selected font-semibold' : 'bg-muted/50 hover:bg-muted'}`}
           >
             View as Implementer (read-only official bars)
           </button>
           <button
             type="button"
             onClick={() => setRole('acceptance_assessor')}
-            className={`rounded border px-2.5 py-1 ${role === 'acceptance_assessor' ? 'font-semibold underline' : ''}`}
+            className={`rounded px-2.5 py-1 ${role === 'acceptance_assessor' ? 'bg-selected font-semibold' : 'bg-muted/50 hover:bg-muted'}`}
           >
             View as Human Assessor
           </button>

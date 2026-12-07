@@ -70,7 +70,7 @@ export function AssignmentHandoffPanel({
       aria-label={`Assignment handoffs for ${assignment.featureTitle}`}
       data-slot="assignment-handoff-panel"
       data-assignment-id={assignment.assignmentId}
-      className="space-y-3 rounded-lg border p-3 text-xs"
+      className="space-y-4 rounded-lg border border-border p-4 text-xs"
     >
       <header className="flex flex-wrap items-center justify-between gap-2">
         <div>
@@ -84,21 +84,24 @@ export function AssignmentHandoffPanel({
         <button
           type="button"
           onClick={onMarkReadyForReview}
-          className="rounded border px-2 py-1 font-medium hover:bg-muted"
+          className="rounded bg-muted px-2.5 py-1 font-medium hover:bg-hover"
         >
           Mark ready for review
         </button>
       </header>
 
       {assignment.handoffPacket ? (
-        <div className="space-y-1 rounded border p-2" data-slot="handoff-packet-card">
+        <div
+          className="space-y-1.5 border-t border-border pt-3"
+          data-slot="handoff-packet-card"
+        >
           <div className="font-medium">
             Handoff packet <code>{assignment.handoffPacket.packetId}</code>
           </div>
           {assignment.handoffPacket.unresolvedGaps.length > 0 ? (
             <div>
-              <span className="font-medium">Unresolved gaps:</span>
-              <ul className="list-disc pl-4">
+              <span className="font-medium opacity-85">Unresolved gaps:</span>
+              <ul className="list-disc pl-4 opacity-80">
                 {assignment.handoffPacket.unresolvedGaps.map((gap) => (
                   <li key={gap}>{gap}</li>
                 ))}
@@ -107,8 +110,8 @@ export function AssignmentHandoffPanel({
           ) : null}
           {assignment.handoffPacket.priorDecisions.length > 0 ? (
             <div>
-              <span className="font-medium">Prior decisions:</span>
-              <ul className="list-disc pl-4">
+              <span className="font-medium opacity-85">Prior decisions:</span>
+              <ul className="list-disc pl-4 opacity-80">
                 {assignment.handoffPacket.priorDecisions.map((dec) => (
                   <li key={dec}>{dec}</li>
                 ))}
@@ -118,34 +121,36 @@ export function AssignmentHandoffPanel({
         </div>
       ) : null}
 
-      <div className="space-y-1.5" data-slot="attempt-list">
+      <div className="space-y-2 border-t border-border pt-3" data-slot="attempt-list">
         <div className="font-medium">Attempts ({assignment.attempts.length})</div>
-        {assignment.attempts.map((attempt) => (
-          <div
-            key={attempt.attemptId}
-            data-attempt-id={attempt.attemptId}
-            className="flex flex-wrap items-center justify-between gap-2 rounded border p-2"
-          >
-            <div>
-              <span className="font-mono font-medium">{attempt.attemptId}</span> · run{' '}
-              <code>{attempt.runId}</code> · continuation <code>{attempt.continuationId}</code> ·
-              rev <code>{attempt.candidateRevision}</code> · activations: {attempt.activationCount}{' '}
-              · settled effects: {attempt.settledEffectIds.length}
+        <div className="divide-y divide-border">
+          {assignment.attempts.map((attempt) => (
+            <div
+              key={attempt.attemptId}
+              data-attempt-id={attempt.attemptId}
+              className="flex flex-wrap items-center justify-between gap-2 py-2 first:pt-0 last:pb-0"
+            >
+              <div className="opacity-90">
+                <span className="font-mono font-medium">{attempt.attemptId}</span> · run{' '}
+                <code>{attempt.runId}</code> · continuation <code>{attempt.continuationId}</code> ·
+                rev <code>{attempt.candidateRevision}</code> · activations: {attempt.activationCount}{' '}
+                · settled effects: {attempt.settledEffectIds.length}
+              </div>
+              {attempt.status === 'parked' || attempt.status === 'running' ? (
+                <button
+                  type="button"
+                  onClick={() => onResumeSameRun(attempt.attemptId)}
+                  className="rounded bg-muted px-2 py-0.5 font-medium hover:bg-hover"
+                >
+                  Resume same run
+                </button>
+              ) : null}
             </div>
-            {attempt.status === 'parked' || attempt.status === 'running' ? (
-              <button
-                type="button"
-                onClick={() => onResumeSameRun(attempt.attemptId)}
-                className="rounded border px-2 py-0.5 font-medium"
-              >
-                Resume same run
-              </button>
-            ) : null}
-          </div>
-        ))}
+          ))}
+        </div>
       </div>
 
-      <div className="grid gap-2 md:grid-cols-2">
+      <div className="grid gap-4 border-t border-border pt-3 md:grid-cols-2">
         <form
           onSubmit={(e) => {
             e.preventDefault()
@@ -153,7 +158,7 @@ export function AssignmentHandoffPanel({
             onSubmitClaim(claimText.trim())
             setClaimText('')
           }}
-          className="space-y-1.5 rounded border p-2"
+          className="space-y-1.5"
         >
           <div className="font-medium">Implementer claim (never mutates official %)</div>
           <input
@@ -162,9 +167,12 @@ export function AssignmentHandoffPanel({
             value={claimText}
             onChange={(e) => setClaimText(e.target.value)}
             placeholder="Describe verified candidate changes"
-            className="w-full rounded border px-2 py-1"
+            className="w-full rounded bg-muted/60 px-2.5 py-1.5 focus:outline-1 focus:outline-ring"
           />
-          <button type="submit" className="rounded border px-2 py-0.5 font-medium">
+          <button
+            type="submit"
+            className="rounded bg-muted px-2.5 py-1 font-medium hover:bg-hover"
+          >
             Submit claim
           </button>
         </form>
@@ -176,7 +184,7 @@ export function AssignmentHandoffPanel({
             onStartFreshAttempt(nextRevision.trim(), assignment.handoffPacket?.packetId)
             setNextRevision('')
           }}
-          className="space-y-1.5 rounded border p-2"
+          className="space-y-1.5"
         >
           <div className="font-medium">Fresh attempt (new run &amp; continuation)</div>
           <input
@@ -185,15 +193,18 @@ export function AssignmentHandoffPanel({
             value={nextRevision}
             onChange={(e) => setNextRevision(e.target.value)}
             placeholder="Candidate revision SHA"
-            className="w-full rounded border px-2 py-1"
+            className="w-full rounded bg-muted/60 px-2.5 py-1.5 focus:outline-1 focus:outline-ring"
           />
-          <button type="submit" className="rounded border px-2 py-0.5 font-medium">
+          <button
+            type="submit"
+            className="rounded bg-muted px-2.5 py-1 font-medium hover:bg-hover"
+          >
             Start fresh attempt
           </button>
         </form>
       </div>
 
-      <div className="rounded border p-2" data-slot="official-review-controls">
+      <div className="border-t border-border pt-3" data-slot="official-review-controls">
         <div className="mb-1.5 font-medium">Official review &amp; acceptance (separated authority)</div>
         {isImplementer ? (
           <p className="text-[11px] opacity-75">
@@ -208,7 +219,7 @@ export function AssignmentHandoffPanel({
               aria-label="Official score percent"
               value={reviewPercent}
               onChange={(e) => setReviewPercent(Number(e.target.value))}
-              className="w-20 rounded border px-2 py-1"
+              className="w-20 rounded bg-muted/60 px-2 py-1 focus:outline-1 focus:outline-ring"
             />
             <input
               type="text"
@@ -216,13 +227,13 @@ export function AssignmentHandoffPanel({
               value={reviewRationale}
               onChange={(e) => setReviewRationale(e.target.value)}
               placeholder="Evidence-backed rationale"
-              className="flex-1 rounded border px-2 py-1"
+              className="flex-1 rounded bg-muted/60 px-2.5 py-1 focus:outline-1 focus:outline-ring"
             />
             {canAssessConformance && onRecordConformanceReview ? (
               <button
                 type="button"
                 onClick={() => onRecordConformanceReview(reviewPercent, reviewRationale)}
-                className="rounded border px-2 py-1 font-medium"
+                className="rounded bg-muted px-2.5 py-1 font-medium hover:bg-hover"
               >
                 Record conformance review
               </button>
@@ -231,7 +242,7 @@ export function AssignmentHandoffPanel({
               <button
                 type="button"
                 onClick={() => onRecordAcceptanceDecision(reviewPercent, reviewRationale)}
-                className="rounded border px-2 py-1 font-medium"
+                className="rounded bg-muted px-2.5 py-1 font-medium hover:bg-hover"
               >
                 Record human acceptance
               </button>

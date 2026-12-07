@@ -71,6 +71,8 @@ export type MetricViewProps = {
   metric: TrackerMetricViewModel
   presentation?: MetricPresentation
   surface?: 'page' | 'canvas' | 'thread' | 'app'
+  /** Omit outer card chrome when already inside a single-container surface. */
+  bare?: boolean
 }
 
 /**
@@ -81,6 +83,7 @@ export function SharedMetricView({
   metric,
   presentation = 'bar',
   surface = 'app',
+  bare = false,
 }: MetricViewProps) {
   const max = metric.max ?? 100
   const pct = Math.max(0, Math.min(max, metric.value))
@@ -94,16 +97,18 @@ export function SharedMetricView({
       data-surface={surface}
       data-source-mode={metric.sourceMode}
       data-pinned={metric.pinnedRevision ? 'true' : 'false'}
-      className="rounded-lg border p-3 text-xs"
+      className={bare ? 'text-xs' : 'rounded-lg border border-border p-3 text-xs'}
     >
       <div className="mb-1.5 flex items-center justify-between gap-2">
         <span className="font-medium">{metric.title}</span>
         <span className="flex items-center gap-1.5 text-[11px] opacity-75">
           <span>{metric.sourceMode}</span>
           {metric.pinnedRevision ? (
-            <span className="rounded border px-1">pinned {metric.pinnedRevision}</span>
+            <span className="rounded bg-muted/70 px-1.5 py-0.5">
+              pinned {metric.pinnedRevision}
+            </span>
           ) : (
-            <span className="rounded border px-1">live</span>
+            <span className="rounded bg-muted/70 px-1.5 py-0.5">live</span>
           )}
         </span>
       </div>
@@ -243,9 +248,9 @@ export function TrackerSurface({
       data-installation-id={installationId}
       data-feature-id={assessment.featureId}
       data-caller-role={callerRole}
-      className="space-y-4 rounded-xl border p-4 text-sm"
+      className="space-y-4 rounded-lg border border-border p-4 text-sm"
     >
-      <header className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
         <div>
           <h2 className="text-base font-semibold">{assessment.title}</h2>
           <p className="text-xs opacity-75">
@@ -260,7 +265,7 @@ export function TrackerSurface({
               aria-label="Metric presentation"
               value={presentation}
               onChange={(e) => setPresentation(e.target.value as MetricPresentation)}
-              className="rounded border bg-transparent px-1.5 py-0.5"
+              className="rounded bg-muted/70 px-1.5 py-0.5"
             >
               <option value="bar">Bar</option>
               <option value="ring">Ring</option>
@@ -270,7 +275,7 @@ export function TrackerSurface({
           </label>
           <span
             data-slot="feature-completion-badge"
-            className="rounded border px-2 py-0.5 font-medium"
+            className="rounded bg-muted px-2 py-0.5 font-medium"
           >
             {assessment.featureComplete ? 'Accepted & Complete' : 'In Progress'}
           </span>
@@ -278,9 +283,10 @@ export function TrackerSurface({
       </header>
 
       {/* Two separately governed official progress metrics (W-10) */}
-      <section aria-label="Official assessments" className="grid gap-3 md:grid-cols-2">
+      <section aria-label="Official assessments" className="grid gap-4 md:grid-cols-2">
         <div className="space-y-2">
           <SharedMetricView
+            bare
             presentation={presentation}
             metric={{
               metricId: `${assessment.featureId}:conformance`,
@@ -296,7 +302,7 @@ export function TrackerSurface({
             <button
               type="button"
               onClick={() => openAssessDialog('specification_conformance')}
-              className="rounded border px-2.5 py-1 text-xs"
+              className="rounded bg-muted px-2.5 py-1 text-xs hover:bg-hover"
             >
               Publish official conformance
             </button>
@@ -305,6 +311,7 @@ export function TrackerSurface({
 
         <div className="space-y-2">
           <SharedMetricView
+            bare
             presentation={presentation}
             metric={{
               metricId: `${assessment.featureId}:acceptance`,
@@ -320,7 +327,7 @@ export function TrackerSurface({
             <button
               type="button"
               onClick={() => openAssessDialog('feature_acceptance')}
-              className="rounded border px-2.5 py-1 text-xs"
+              className="rounded bg-muted px-2.5 py-1 text-xs hover:bg-hover"
             >
               Publish feature acceptance
             </button>
@@ -332,7 +339,7 @@ export function TrackerSurface({
         <div
           role="note"
           data-slot="conformance-without-acceptance-notice"
-          className="rounded border p-2.5 text-xs"
+          className="border-l-2 border-amber-400/60 bg-amber-500/[0.06] px-3 py-2 text-xs"
         >
           100% specification conformance does not complete the feature while Feature Acceptance is
           unresolved. Recommended next transition:{' '}
@@ -341,9 +348,12 @@ export function TrackerSurface({
       )}
 
       {calculatedMetrics.length > 0 && (
-        <section aria-label="Calculated and manual metrics" className="grid gap-3 md:grid-cols-2">
+        <section
+          aria-label="Calculated and manual metrics"
+          className="grid gap-4 border-t border-border pt-3 md:grid-cols-2"
+        >
           {calculatedMetrics.map((m) => (
-            <SharedMetricView key={m.metricId} metric={m} presentation={presentation} />
+            <SharedMetricView key={m.metricId} bare metric={m} presentation={presentation} />
           ))}
         </section>
       )}
@@ -351,7 +361,7 @@ export function TrackerSurface({
       {/* Implementer claim submission — explicitly separated from official assessment bars */}
       {callerRole === 'implementer' && onSubmitClaim && (
         <form
-          className="space-y-2 rounded border p-3 text-xs"
+          className="space-y-2 border-t border-border pt-3 text-xs"
           onSubmit={(e) => {
             e.preventDefault()
             if (!claimSummary.trim()) return
@@ -374,9 +384,12 @@ export function TrackerSurface({
               value={claimSummary}
               onChange={(e) => setClaimSummary(e.target.value)}
               placeholder="Summarize implemented changes and evidence..."
-              className="flex-1 rounded border bg-transparent px-2 py-1"
+              className="flex-1 rounded bg-muted/60 px-2.5 py-1.5 focus:outline-1 focus:outline-ring"
             />
-            <button type="submit" className="rounded border px-2.5 py-1">
+            <button
+              type="submit"
+              className="shrink-0 rounded bg-muted px-2.5 py-1.5 font-medium hover:bg-hover"
+            >
               Submit claim
             </button>
           </div>
@@ -384,7 +397,10 @@ export function TrackerSurface({
       )}
 
       {/* External GitHub observations (W-11 / AC-31) */}
-      <section aria-label="External observations" className="space-y-1.5 text-xs">
+      <section
+        aria-label="External observations"
+        className="space-y-1.5 border-t border-border pt-3 text-xs"
+      >
         <h3 className="font-medium">
           External observations ({assessment.externalObservations.length})
         </h3>
@@ -392,9 +408,9 @@ export function TrackerSurface({
           Repository deliveries create linked evidence and review opportunities only; they never
           auto-advance official bars.
         </p>
-        <ul className="space-y-1">
+        <ul className="divide-y divide-border">
           {assessment.externalObservations.map((obs) => (
-            <li key={obs.observationId} className="rounded border px-2.5 py-1.5">
+            <li key={obs.observationId} className="py-1.5 first:pt-0 last:pb-0">
               <strong>{obs.provider}</strong> · {obs.repository} · {obs.eventKind}
               {obs.commitSha ? ` @ ${obs.commitSha}` : ''}
               {obs.reviewRequested ? ' · review requested' : ''}
@@ -404,7 +420,10 @@ export function TrackerSurface({
       </section>
 
       {assessment.handoffPacket && (
-        <section aria-label="Fresh attempt handoff packet" className="space-y-1.5 rounded border p-3 text-xs">
+        <section
+          aria-label="Fresh attempt handoff packet"
+          className="space-y-1.5 border-t border-border pt-3 text-xs"
+        >
           <div className="flex items-center justify-between">
             <h3 className="font-medium">
               Handoff packet {assessment.handoffPacket.packetId} (assignment{' '}
@@ -414,7 +433,7 @@ export function TrackerSurface({
               <button
                 type="button"
                 onClick={onStartFreshAttempt}
-                className="rounded border px-2 py-0.5"
+                className="rounded bg-muted px-2 py-0.5 hover:bg-hover"
               >
                 Start fresh attempt
               </button>
