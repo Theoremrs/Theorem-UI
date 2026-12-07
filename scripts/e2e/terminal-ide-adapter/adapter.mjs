@@ -56,7 +56,50 @@ const UI_STATE = process.env.THEOREM_IDE_UI_STATE
 const UI_ISOLATED = process.env.THEOREM_IDE_UI_ISOLATED === '1'
 const CHROME = process.env.THEOREM_IDE_CHROME
 const FAULT = process.env.THEOREM_IDE_ADAPTER_FAULT || null
+// The stack host's workspace may be bound to a sandbox checkout outside its root; it is named here.
+const UI_SANDBOX_ROOT = process.env.THEOREM_IDE_UI_SANDBOX_ROOT
+// Every request this adapter makes of a host is bounded; a wedged host is an infrastructure failure.
+const RPC_TIMEOUT_MS = Number(process.env.THEOREM_IDE_ADAPTER_RPC_TIMEOUT_MS || 30_000)
 let mounted = null
+
+/** True when `candidate` resolves (through links) to `root` or a path inside it. */
+function inside(root, candidate) {
+  const real = (p) => {
+    try {
+      return fs.realpathSync(p)
+    } catch {
+      return path.resolve(p)
+    }
+  }
+  const r = real(root)
+  const c = real(candidate)
+  return c === r || c.startsWith(r + path.sep)
+}
+
+/**
+ * A fixture writes only inside a declared sandbox root, and never inside one of the repositories under
+ * test: a checkout the host reports anywhere else is refused, not written to.
+ */
+function assertSandboxed(checkout, allowedRoots) {
+  const roots = allowedRoots.filter(Boolean)
+  if (!roots.some((root) => inside(root, checkout))) {
+    throw new BlockedError(`The workspace checkout ${checkout} is not inside a declared sandbox root (${roots.join(', ') || 'none declared'}); the fixture writes nothing there`)
+  }
+  for (const repo of [UI_REPO, THEOREM_REPO, TERMIDE_REPO].filter(Boolean)) {
+    if (inside(repo, checkout) || inside(checkout, repo)) {
+      throw new BlockedError(`The workspace checkout ${checkout} overlaps the repository under test ${repo}; the fixture writes nothing there`)
+    }
+  }
+}
+
+/** `name` joined under `checkout`, refused when it would escape it. */
+function within(checkout, name) {
+  const dest = path.resolve(checkout, name)
+  if (!dest.startsWith(path.resolve(checkout) + path.sep)) {
+    throw new Error(`${name} escapes the fixture checkout ${checkout}`)
+  }
+  return dest
+}
 
 let herdrSeq = 0
 
@@ -173,6 +216,7 @@ async function waitForHost(origin, token, tenant, timeoutMs = 15000) {
   while (Date.now() < deadline) {
     try {
       const res = await fetch(`${origin}/api/environment/v1/operations`, {
+        signal: AbortSignal.timeout(RPC_TIMEOUT_MS),
         headers: {
           Authorization: `Bearer ${token}`,
           'x-theorem-tenant': tenant,
@@ -227,6 +271,7 @@ async function hostOp(fx, workspaceId, operation, body, actor, bearerOverride) {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(RPC_TIMEOUT_MS),
     },
   )
   const text = await res.text()
@@ -256,8 +301,9 @@ function runGit(cwd, args) {
 /** The host the stack's server is bound to, from its hosts file: the one the mounted page reaches. */
 /** Where a resource lives on disk: under the checkout the host verified for its workspace. */
 function checkoutPath(fx, res) {
-  const checkout = fx.checkouts?.[res.workspace_id] ?? path.join(fx.checkoutRoot, res.workspace_id, 'checkout')
-  return path.join(checkout, res.resource_id)
+  const checkout = fx.checkouts?.[res.workspace_id]
+  if (!checkout) throw new Error(`No checkout was verified for workspace ${res.workspace_id}`)
+  return within(checkout, res.resource_id)
 }
 
 function stackHost() {
@@ -438,6 +484,7 @@ async function handle(method, params) {
     const checkouts = {}
     const openWs = async (wsId, filesMap) => {
       const res = await fetch(`${origin}/api/environment/v1/workspaces`, {
+        signal: AbortSignal.timeout(RPC_TIMEOUT_MS),
         method: 'POST',
         headers: {
           Authorization: `Bearer ${hostToken}`,
@@ -452,13 +499,18 @@ async function handle(method, params) {
       }
       // The checkout the host verified for this workspace: its primary root as workspace.describe
       // reports it (a rebound workspace's root is wherever it was bound), else the host's own layout.
+      // Fails closed: no description, no primary root, or a root outside the sandbox writes nothing.
       const described = await hostOp({ origin, hostToken, tenant }, wsId, 'workspace.describe', {}, principalId)
-      const primaryRoot = described.ok ? (described.body?.roots ?? []).find((r) => r.kind === 'primary')?.path : undefined
-      const checkout = primaryRoot ?? path.join(checkoutRoot, wsId, 'checkout')
+      if (!described.ok) {
+        throw new BlockedError(`workspace.describe for ${wsId} failed (${described.status}); the fixture does not guess its checkout`)
+      }
+      const checkout = (described.body?.roots ?? []).find((r) => r.kind === 'primary')?.path
+      if (!checkout) throw new BlockedError(`workspace.describe for ${wsId} names no primary root`)
+      assertSandboxed(checkout, mounted ? [UI_HOST_ROOT, UI_SANDBOX_ROOT] : [checkoutRoot])
       checkouts[wsId] = checkout
       const refs = {}
       for (const [name, b64Str] of Object.entries(filesMap)) {
-        const dest = path.join(checkout, name)
+        const dest = within(checkout, name)
         if (mounted && fs.existsSync(dest)) {
           throw new Error(`Refusing to overwrite ${dest} in the shared stack workspace; release the earlier fixture`)
         }
@@ -662,6 +714,61 @@ async function handle(method, params) {
   }
 
   if (method === 'fault.trigger') {
+    if (params.boundary === 'owner-response' && params.mode === 'drop-after-commit') {
+      // The next request for `operation` reaches the owner for real; its answer is then cut before the
+      // mounted page reads it, as a lost response would be. What the owner answered is kept as the receipt.
+      if (!fx.mounted) throw new BlockedError(`owner-response ${MOUNT_ONLY}`)
+      const operation = String(params.operation ?? 'documents.edit')
+      const pattern = `**/operations/${operation}*`
+      fx.dropped ??= []
+      // One request only (`times: 1`); unrouting from inside the handler would let Playwright fall the
+      // in-flight route through to the network and the cut would never happen.
+      const handler = async (route) => {
+        let sent = null
+        try {
+          sent = JSON.parse(route.request().postData() ?? 'null')
+        } catch {}
+        let answer
+        try {
+          const response = await route.fetch({ timeout: 30_000 })
+          answer = { status: response.status(), body: await response.text().catch(() => null) }
+        } catch (error) {
+          answer = { status: null, error: String(error).slice(0, 300) }
+        }
+        const cut = { operation, at_ms: Date.now(), operation_id: sent?.operation_id ?? null, base_revision: sent?.base_revision ?? null, ...answer }
+        try {
+          await route.abort('connectionreset')
+          cut.cut = true
+        } catch (error) {
+          // The answer reached the page after all: recorded, so the journey cannot claim a cut that did not happen.
+          cut.cut = false
+          cut.cut_error = String(error).slice(0, 200)
+        }
+        fx.dropped.push(cut)
+        // How the page settles the cut edit: every later answer for the same operation id, as the page read it.
+        cut.retries = []
+        const follow = async (response) => {
+          const request = response.request()
+          if (!request.url().includes(`/operations/${operation}`)) return
+          let id = null
+          try {
+            id = JSON.parse(request.postData() ?? 'null')?.operation_id ?? null
+          } catch {}
+          if (id !== cut.operation_id) return
+          let body = null
+          try {
+            body = await response.json()
+          } catch {}
+          cut.retries.push({ at_ms: Date.now(), status: response.status(), replayed: body?.replayed ?? null, revision: body?.revision ?? null, code: body?.code ?? body?.error?.code ?? null })
+        }
+        fx.mounted.page.on('response', follow)
+      }
+      await fx.mounted.page.route(pattern, handler, { times: 1 })
+      return { triggered: true, armed: operation, path: 'mounted:page.route fetch-then-abort' }
+    }
+    if (params.boundary === 'owner-response' && params.mode === 'observe') {
+      return { dropped: fx.dropped ?? [] }
+    }
     if (params.boundary === 'browser-transport') {
       if (!fx.mounted) throw new BlockedError(`browser-transport ${MOUNT_ONLY}`)
       // A real transport cut of the mounted page: the browser context goes offline.
@@ -697,6 +804,7 @@ async function handle(method, params) {
         throw new Error(`Restarted theorem-ide-host did not become ready: ${err.message}\n${stderr}`)
       }
       const reopened = await fetch(`${fx.origin}/api/environment/v1/workspaces`, {
+        signal: AbortSignal.timeout(RPC_TIMEOUT_MS),
         method: 'POST',
         headers: {
           Authorization: `Bearer ${fx.hostToken}`,
@@ -1227,17 +1335,23 @@ async function handle(method, params) {
     const hist = await hostOp(fx, res.workspace_id, 'documents.history', { resource_id: res.resource_id }, fx.principalId)
     if (!hist.ok) throw new Error(`documents.history failed: ${JSON.stringify(hist.body)}`)
     // One event per committed owner revision carrying an operation identity; nothing from adapter receipts.
+    // `revisions` counts the committed revisions bearing the id: more than one is an operation applied twice.
     const events = []
     for (const rev of hist.body?.revisions || []) {
-      if (rev.operation_id && !events.some((e) => e.operation_id === rev.operation_id)) {
-        events.push({
-          operation_id: rev.operation_id,
-          outcome: 'accepted',
-          resource_id: res.resource_id,
-          actor_id: rev.actor,
-          accepted_revision: String(rev.revision),
-        })
+      if (!rev.operation_id) continue
+      const seen = events.find((e) => e.operation_id === rev.operation_id)
+      if (seen) {
+        seen.revisions += 1
+        continue
       }
+      events.push({
+        operation_id: rev.operation_id,
+        outcome: 'accepted',
+        resource_id: res.resource_id,
+        actor_id: rev.actor,
+        accepted_revision: String(rev.revision),
+        revisions: 1,
+      })
     }
     return {
       events,

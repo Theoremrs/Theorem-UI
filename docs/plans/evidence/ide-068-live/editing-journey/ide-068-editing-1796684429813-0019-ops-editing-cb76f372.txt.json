@@ -1,0 +1,198 @@
+{
+  "observed_at": "2026-12-07T23:00:57.834Z",
+  "readback_class": [
+    "owner"
+  ],
+  "source": "theorem-ide-host:documents.history",
+  "raw": {
+    "status": 200,
+    "ok": true,
+    "body": {
+      "document_id": "doc_6ec7fc5fda80c147a5216c348bcc58c1",
+      "revisions": [
+        {
+          "actor": "human:fx-62030",
+          "content_hash": "dd9513d448499197d2d443594bcac83522d41494f5cf52933ce0d3b7bd787a3b",
+          "document_id": "doc_6ec7fc5fda80c147a5216c348bcc58c1",
+          "edits": [],
+          "kind": "create",
+          "operation_id": "create:doc_6ec7fc5fda80c147a5216c348bcc58c1",
+          "path": "editing-cb76f372.txt",
+          "provenance": "documents.open",
+          "revision": 0
+        },
+        {
+          "actor": "identity:b73a7f1dfab2",
+          "content_hash": "9f4ce8566e7ee3f3e2bab2d52b46410bf51cbbf988b84068e0956d6a3cb331fe",
+          "document_id": "doc_6ec7fc5fda80c147a5216c348bcc58c1",
+          "edits": [
+            {
+              "end": 0,
+              "insert": "alpha ",
+              "removed": "",
+              "start": 0
+            }
+          ],
+          "kind": "edit",
+          "operation_id": "s1a252bd14f4a0ce03324a1e7.p2.1-1",
+          "parent_revision": 0,
+          "path": "editing-cb76f372.txt",
+          "provenance": "documents.edit",
+          "revision": 1
+        },
+        {
+          "actor": "identity:b73a7f1dfab2",
+          "content_hash": "6fc02c87a447ab492164c66b768db7ca8099bdcc00e1f44c8576c80a016244b4",
+          "document_id": "doc_6ec7fc5fda80c147a5216c348bcc58c1",
+          "edits": [
+            {
+              "end": 6,
+              "insert": "b",
+              "removed": "",
+              "start": 6
+            }
+          ],
+          "kind": "edit",
+          "operation_id": "s1a252bd14f4a0ce03324a1e7.p2.1-2",
+          "parent_revision": 1,
+          "path": "editing-cb76f372.txt",
+          "provenance": "documents.edit",
+          "revision": 2
+        },
+        {
+          "actor": "identity:b73a7f1dfab2",
+          "content_hash": "1dff288ed54a311c7de7af938d346a986de47225dfa22d1808e1871c251bf4f2",
+          "document_id": "doc_6ec7fc5fda80c147a5216c348bcc58c1",
+          "edits": [
+            {
+              "end": 7,
+              "insert": "e",
+              "removed": "",
+              "start": 7
+            }
+          ],
+          "kind": "edit",
+          "operation_id": "s1a252bd14f4a0ce03324a1e7.p2.1-3",
+          "parent_revision": 2,
+          "path": "editing-cb76f372.txt",
+          "provenance": "documents.edit",
+          "revision": 3
+        },
+        {
+          "actor": "identity:b73a7f1dfab2",
+          "content_hash": "df1e5e880b3b1f6f5715c2a10cce13e8b90e41b9459f59bfaabf768a465aeb54",
+          "document_id": "doc_6ec7fc5fda80c147a5216c348bcc58c1",
+          "edits": [
+            {
+              "end": 8,
+              "insert": "t",
+              "removed": "",
+              "start": 8
+            }
+          ],
+          "kind": "edit",
+          "operation_id": "s1a252bd14f4a0ce03324a1e7.p2.1-4",
+          "parent_revision": 3,
+          "path": "editing-cb76f372.txt",
+          "provenance": "documents.edit",
+          "revision": 4
+        },
+        {
+          "actor": "identity:b73a7f1dfab2",
+          "content_hash": "cd121f023f92a5663208579382bb2786f646a436bb7b8c9bf1bc95f07ba5a263",
+          "document_id": "doc_6ec7fc5fda80c147a5216c348bcc58c1",
+          "edits": [
+            {
+              "end": 9,
+              "insert": "a",
+              "removed": "",
+              "start": 9
+            }
+          ],
+          "kind": "edit",
+          "operation_id": "s1a252bd14f4a0ce03324a1e7.p2.1-5",
+          "parent_revision": 4,
+          "path": "editing-cb76f372.txt",
+          "provenance": "documents.edit",
+          "revision": 5
+        },
+        {
+          "actor": "identity:b73a7f1dfab2",
+          "content_hash": "2fa33c3287c4753b155ed9f6254f872d9c4436bf24b00e502f71d67109e1e036",
+          "document_id": "doc_6ec7fc5fda80c147a5216c348bcc58c1",
+          "edits": [
+            {
+              "end": 10,
+              "insert": " ",
+              "removed": "",
+              "start": 10
+            }
+          ],
+          "kind": "edit",
+          "operation_id": "s1a252bd14f4a0ce03324a1e7.p2.1-6",
+          "parent_revision": 5,
+          "path": "editing-cb76f372.txt",
+          "provenance": "documents.edit",
+          "revision": 6
+        },
+        {
+          "actor": "agent:other-cb76f372",
+          "content_hash": "cf87cc3998d386809fa26089078e049ee4b1404dbd5989480376e0e0ca754591",
+          "document_id": "doc_6ec7fc5fda80c147a5216c348bcc58c1",
+          "edits": [
+            {
+              "end": 52,
+              "insert": "OTHER-cb76f372\n",
+              "removed": "",
+              "start": 52
+            }
+          ],
+          "kind": "edit",
+          "operation_id": "owner-edit-8ebfb710-aba5-45cc-9d9a-5ab13e59e798",
+          "parent_revision": 6,
+          "path": "editing-cb76f372.txt",
+          "provenance": "documents.edit",
+          "revision": 7
+        },
+        {
+          "actor": "identity:b73a7f1dfab2",
+          "content_hash": "306b6ed08d383223538d6e5e69928b76bc792273c42333a3ad22f4b773799341",
+          "document_id": "doc_6ec7fc5fda80c147a5216c348bcc58c1",
+          "edits": [
+            {
+              "end": 11,
+              "insert": "",
+              "removed": " ",
+              "start": 10
+            }
+          ],
+          "kind": "edit",
+          "operation_id": "s1a252bd14f4a0ce03324a1e7.p2.1-7",
+          "parent_revision": 7,
+          "path": "editing-cb76f372.txt",
+          "provenance": "documents.edit",
+          "revision": 8
+        },
+        {
+          "actor": "identity:b73a7f1dfab2",
+          "content_hash": "689bf34101253f4be4cade49dfd836db5ff6467e48e4cfe6a06a2b657363ac96",
+          "document_id": "doc_6ec7fc5fda80c147a5216c348bcc58c1",
+          "edits": [
+            {
+              "end": 10,
+              "insert": "",
+              "removed": "beta",
+              "start": 6
+            }
+          ],
+          "kind": "edit",
+          "operation_id": "s1a252bd14f4a0ce03324a1e7.p2.1-8",
+          "parent_revision": 8,
+          "path": "editing-cb76f372.txt",
+          "provenance": "documents.edit",
+          "revision": 9
+        }
+      ]
+    }
+  }
+}
