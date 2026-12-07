@@ -19,3 +19,13 @@ export function canUseLiquidGlass({
     return false
   }
 }
+
+/**
+ * What a control surface actually renders, named for evidence: the native
+ * Liquid Glass view, or the intentional solid semantic surface used under
+ * Reduce Transparency and on systems without the effect. A blurred bitmap or
+ * CSS imitation is neither, and nothing here reports one.
+ */
+export type MaterialKind = 'native-liquid-glass' | 'opaque'
+
+export const materialKind = (glass: boolean): MaterialKind => (glass ? 'native-liquid-glass' : 'opaque')

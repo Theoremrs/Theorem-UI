@@ -89,7 +89,7 @@ export function ConversationPane({
       {titled ? (
         <>
           <Stack.Screen options={{ title }} />
-          <ShareToolbar threadId={threadId} />
+          <ShareToolbar threadId={threadId} git />
         </>
       ) : null}
       <ConversationSurface

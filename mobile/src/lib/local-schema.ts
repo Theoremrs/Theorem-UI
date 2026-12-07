@@ -31,6 +31,15 @@ CREATE TABLE IF NOT EXISTS outbox_state (
   paused INTEGER NOT NULL DEFAULT 0,
   updated_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS scm_intent (
+  operation_id TEXT PRIMARY KEY NOT NULL,
+  account_key TEXT NOT NULL,
+  target_key TEXT NOT NULL,
+  body TEXT NOT NULL,
+  state TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS scm_intent_account ON scm_intent (account_key, target_key);
 CREATE TABLE IF NOT EXISTS kv (
   key TEXT PRIMARY KEY NOT NULL,
   value TEXT NOT NULL
