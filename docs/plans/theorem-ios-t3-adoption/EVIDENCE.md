@@ -39,8 +39,21 @@ Criterion support by test file. Each line is unit-level evidence toward the crit
 | `features/git/scheduler.test.ts` | MT3-X20 (phone side only) |
 | `features/git/git-actions.test.ts` | MT3-T08. MT3-T16 stays blocked (no PR owner). |
 | `features/chat/thread-organization.test.ts` | MT3-T10, MT3-X08 |
-| `features/settings/registry.test.ts` | MT3-T09, MT3-X07 |
+| `features/settings/registry.test.ts` | MT3-T09, MT3-X07, MT3-X22 (generation inheritance, phone side only) |
 | `features/composer/squircle.test.ts` | MT3-T11, MT3-X14 |
+
+Retained regression suites. These were kept passing through the adoption and support criteria the T3 UI must not break:
+
+| Test file | Supports | What it does not cover |
+| --- | --- | --- |
+| `features/chat/outbox.test.ts`, `queue.test.ts`, `outbox-store.test.ts` | MT3-T01, MT3-P02 (phone side): a send keeps its id, an uncertain send retries only under that id, and a refusal is never resent | The owner's dedupe of a lost acknowledgement |
+| `features/chat/binding.test.ts` | MT3-T03: releasing a view or backgrounding detaches and never stops; Stop is explicit | A live run on the owner |
+| `features/chat/approval.test.ts` | MT3-T04 (presentation only) | The approval race and the no-replay rule, which belong to the owner and SDK |
+| `lib/journal-store.test.ts` | MT3-T01, MT3-X09: another principal, tenant or authority never loads a journal, and a journal carrying a credential is refused | |
+| `ui/material-policy.test.ts` | MT3-T13: Reduce Transparency and a missing native API fall back to a solid usable surface | On-device rendering |
+| `features/library/related.test.ts`, `library/model.test.ts` | MT3-T17: object references and links | |
+| `features/agents/agents.test.ts` | MT3-T14 (tmux scripts) | Its 6 tmux tests fail here because this Mac has no `tmux` |
+| `features/intake`, `phone-actions`, `presence`, `screen-share`, `theo` tests | MT3-X19: the existing phone flows | Device runs of App Intents, Live Activities and capture |
 
 ## Owner-side evidence (Theorem)
 
