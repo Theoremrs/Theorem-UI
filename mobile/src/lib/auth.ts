@@ -88,8 +88,12 @@ export async function restore(): Promise<void> {
 
 let metadata: Promise<AuthorizationServer> | undefined
 
+/** The authority's own sign-in endpoints. They come from its OpenID document:
+ * when WorkOS is configured, the RFC 8414 document at
+ * `/.well-known/oauth-authorization-server` names WorkOS (for MCP clients) and
+ * fails the issuer check below. The check stays exact either way. */
 function authorizationServer(): Promise<AuthorizationServer> {
-  metadata ??= fetch(`${config.authority}/.well-known/oauth-authorization-server`, {
+  metadata ??= fetch(`${config.authority}/.well-known/openid-configuration`, {
     headers: { accept: 'application/json' },
   })
     .then(async (response) => {
