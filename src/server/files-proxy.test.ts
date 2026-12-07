@@ -39,7 +39,8 @@ test('Files token refresh returns its rotated session through the H3 response', 
   )
   globalThis.fetch = (async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : input)
-    if (url.pathname === '/.well-known/oauth-authorization-server')
+    // Theorem's own issuer is read from its OpenID provider document.
+    if (url.pathname === '/.well-known/openid-configuration')
       return Response.json({
         issuer: 'https://files-authority.test',
         authorization_endpoint: 'https://files-authority.test/oauth/authorize',
