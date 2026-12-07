@@ -262,7 +262,7 @@ async function identity() {
 }
 const signIn = await identity()
 
-const serverEnv = { ...process.env, ...providerKeys() }
+const serverEnv = { ...process.env, ...(process.env.E2E_CONTEXT_STANDIN ? {} : providerKeys()) }
 const catalogWriters = [
   'E2E_KEY_STANDIN',
   'E2E_SCRIPTED_MODEL',

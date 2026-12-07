@@ -93,7 +93,9 @@ function sinceAsked(body) {
 const PROPOSE = 'saved_records_propose_change'
 
 const offers = (body, name) =>
-  (body?.tools ?? []).some((tool) => (tool?.function?.name ?? tool?.name) === name)
+  (body?.tools ?? []).some(
+    (tool) => (tool?.function?.name ?? tool?.name) === name,
+  )
 
 const parsed = (message) => {
   try {
@@ -105,16 +107,39 @@ const parsed = (message) => {
 
 /** The day the person asked to move the materials list to, if they did. */
 const movedTo = (body) =>
-  /move .*materials list.* to (\w+day)/i.exec(text(sinceAsked(body).asked?.content))?.[1]
+  /move .*materials list.* to (\w+day)/i.exec(
+    text(sinceAsked(body).asked?.content),
+  )?.[1]
 
 /** The tool call to make for this request, when it needs one it has not made. */
 function callFor(body) {
   const { asked, after } = sinceAsked(body)
   const results = after.filter((message) => message.role === 'tool').map(parsed)
+  if (
+    text(asked?.content).includes('How do the two ideas work together?') &&
+    results.length === 0 &&
+    offers(body, 'codemode_py')
+  ) {
+    return {
+      name: 'codemode_py',
+      arguments: {
+        code: [
+          "hits = search_tools(query='xanadu_graph_read')['hits']",
+          "bound = describe_tool(target=hits[0]['canonical_id'])['binding_id']",
+          "sources = invoke(binding=bound, arguments={'operation':'sources'})['result']['sources']",
+          'source = sources[0]',
+          "invoke(binding=bound, arguments={'operation':'read_content', 'block_id':source['blockId'], 'revision_id':source['revisionId'], 'max_bytes':1024})['result']",
+        ].join('\n'),
+      },
+    }
+  }
   const day = movedTo(body)
   if (day && offers(body, PROPOSE)) {
     if (results.length === 0)
-      return { name: LOOK_UP, arguments: { types: ['Commitment', 'Interaction'] } }
+      return {
+        name: LOOK_UP,
+        arguments: { types: ['Commitment', 'Interaction'] },
+      }
     if (results.length > 1) return
     const found = results[0]?.records ?? []
     const target = found.find(
@@ -124,7 +149,9 @@ function callFor(body) {
     )
     if (!target) return
     const support = found
-      .filter((entry) => /planning call/i.test(entry.record?.fields?.summary ?? ''))
+      .filter((entry) =>
+        /planning call/i.test(entry.record?.fields?.summary ?? ''),
+      )
       .map((entry) => entry.reference)
     return {
       name: PROPOSE,
@@ -174,6 +201,24 @@ function lookedUp(body) {
 
 /** One sentence per admitted record, from its serialized content and nothing else. */
 function reply(body) {
+  const question = text(sinceAsked(body).asked?.content)
+  if (question.includes('How do courtyards cool a house?')) {
+    return [
+      'Shade keeps direct sun off the courtyard floor.',
+      'Evaporation cools moving air.',
+      'A shaded bench stays comfortable at midday.',
+      'A night breeze carries stored heat away.',
+    ].join('\n\n')
+  }
+  if (question.includes('What changes with a thicker wall?')) {
+    return 'Thermal mass delays the indoor temperature peak.\n\nUNSELECTED_WALL_CANARY'
+  }
+  if (question.includes('How do the two ideas work together?')) {
+    const sources = spansOf(body, 'xanadu_block')
+    return sources.length === 2
+      ? 'Shade reduces incoming heat while thermal mass delays the remaining peak.'
+      : 'I could not find both pinned sources.'
+  }
   const outcome = proposed(body)
   if (outcome) return outcome
   const found = lookedUp(body)
