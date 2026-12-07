@@ -1,14 +1,19 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { installFakeTheorem } from '@/stories/fake-theorem'
 import {
+  cancelExecutionLane,
   getThreadRoster,
   handoffTerminal,
+  listActivityEvents,
   listBlockTraces,
   listThreadPlacements,
   listThreadTerminals,
   moveChatBlockPlacement,
   placeChatBlock,
+  postActivityContribution,
   queryRlmGraph,
+  registerTerminalPresence,
+  requestParticipantReply,
   startDiscussionFromSeeds,
   traverseLineage,
   undoChatBlockPlacement,
@@ -286,6 +291,100 @@ describe('lib/theorem/xanadu native HTTP client', () => {
         activeFamilyCounts: {},
       })
       expect(await listThreadTerminals('t1')).toEqual([])
+    } finally {
+      restore()
+    }
+  })
+
+  test('dispatches passive contributions, direct peer lane requests, targeted cancel, event cursor replay, and terminal registration', async () => {
+    const restore = installFakeTheorem({
+      ...BOOTSTRAP,
+      'POST /api/xanadu/v1/threads/:threadId/contributions': (
+        { threadId },
+        request,
+      ) =>
+        request.json().then((body) => {
+          expect(threadId).toBe('t1')
+          expect(body).toEqual({
+            text: 'Side observation',
+            addressedParticipantId: 'peer-1',
+          })
+          return {
+            record: { messageId: 'msg_obs' },
+            receipt: { receiptId: 'r1', revision: 2 },
+            event: {
+              eventId: 'ev1',
+              threadId: 't1',
+              activitySeq: 1,
+              kind: 'CONTRIBUTION.COMMITTED',
+              payloadDigest: 'sha256:1',
+            },
+          }
+        }),
+      'POST /api/xanadu/v1/threads/:threadId/participants/:membershipId/request': (
+        { threadId, membershipId },
+        request,
+      ) =>
+        request.json().then((body) => {
+          expect(threadId).toBe('t1')
+          expect(membershipId).toBe('mem_1')
+          expect(body).toEqual({ text: 'Check thermal peak' })
+          return {
+            lane: { laneId: 'lane_1', participantId: 'peer-1' },
+            message: { messageId: 'msg_req' },
+            receipt: { receiptId: 'r2', revision: 1 },
+            run: { runId: 'run_peer_1' },
+          }
+        }),
+      'POST /api/xanadu/v1/lanes/:laneId/cancel': ({ laneId }, request) =>
+        request.json().then((body) => {
+          expect(laneId).toBe('lane_1')
+          expect(body).toEqual({ reason: 'stop lane' })
+          return { record: { laneId: 'lane_1', state: 'cancelled' } }
+        }),
+      'GET /api/xanadu/v1/threads/:threadId/events': ({ threadId }) => ({
+        threadId,
+        events: [
+          {
+            eventId: 'ev2',
+            threadId,
+            activitySeq: 2,
+            laneId: 'lane_1',
+            kind: 'LANE.STARTED',
+            payloadDigest: 'sha256:2',
+            laneState: 'running',
+          },
+        ],
+        latestSeq: 2,
+        truncated: false,
+      }),
+      'POST /api/xanadu/v1/terminals/register': (_params, request) =>
+        request.json().then((body) => {
+          expect(body.sessionId).toBe('sess-9')
+          expect(body.ptyId).toBe('pty-9')
+          return {
+            record: { presenceId: 'chatterm_9', revision: 1, ...body },
+            receipt: { receiptId: 'r3', revision: 1 },
+          }
+        }),
+    })
+    try {
+      const c = await postActivityContribution('t1', 'Side observation', 'peer-1')
+      expect(c.event?.kind).toBe('CONTRIBUTION.COMMITTED')
+      const r = await requestParticipantReply('t1', 'mem_1', 'Check thermal peak')
+      expect(r.run.runId).toBe('run_peer_1')
+      const x = await cancelExecutionLane('lane_1', 'stop lane')
+      expect(x.record.state).toBe('cancelled')
+      const ev = await listActivityEvents('t1', 1, 20)
+      expect(ev.latestSeq).toBe(2)
+      expect(ev.events[0]?.laneId).toBe('lane_1')
+      const t = await registerTerminalPresence({
+        sessionId: 'sess-9',
+        ptyId: 'pty-9',
+        cwd: '/repo',
+        surface: { kind: 'main_thread', threadId: 't1' },
+      })
+      expect(t.record.presenceId).toBe('chatterm_9')
     } finally {
       restore()
     }

@@ -127,9 +127,19 @@ export const ReplyText: FC<{
       {blocks.map((block) => {
         const traces = xanadu.tracesByBlockId.get(block.blockId) ?? []
         const isTraced = traces.length > 0
+        const isTraceActive =
+          isTraced && xanadu.activeTraceBlockId === block.blockId
         const isSelected = xanadu.selectedBlockIds.has(block.blockId)
         const isBeingDragged =
           xanadu.draggingBlock?.block.blockId === block.blockId
+        const blockClass = [
+          'group/block relative',
+          isTraced ? 'aui-response-block-trace' : '',
+          isSelected ? 'aui-response-block-selected' : '',
+          isBeingDragged ? 'opacity-45' : '',
+        ]
+          .filter(Boolean)
+          .join(' ')
         return (
           <div
             key={block.blockId}
@@ -144,7 +154,13 @@ export const ReplyText: FC<{
             onFocus={() => {
               if (isTraced) xanadu.setActiveTraceBlockId(block.blockId)
             }}
-            onBlur={() => {
+            onBlur={(event) => {
+              if (
+                event.relatedTarget instanceof Node &&
+                event.currentTarget.contains(event.relatedTarget)
+              ) {
+                return
+              }
               if (xanadu.activeTraceBlockId === block.blockId) {
                 xanadu.setActiveTraceBlockId(null)
               }
@@ -161,16 +177,11 @@ export const ReplyText: FC<{
             data-block-message={block.messageId}
             data-block-state="settled"
             data-block-trace={isTraced ? 'moved' : undefined}
+            data-trace-active={isTraceActive ? 'true' : undefined}
             data-block-selected={isSelected ? 'true' : undefined}
             data-block-dragging={isBeingDragged ? 'true' : undefined}
             tabIndex={isTraced ? 0 : undefined}
-            className={
-              isTraced
-                ? `group/block relative aui-response-block-trace${isBeingDragged ? ' opacity-45' : ''}`
-                : isSelected
-                  ? `group/block relative aui-response-block-selected${isBeingDragged ? ' opacity-45' : ''}`
-                  : `group/block relative${isBeingDragged ? ' opacity-45' : ''}`
-            }
+            className={blockClass}
           >
             {xanadu.enabled && (
               <div

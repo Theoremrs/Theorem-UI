@@ -2,8 +2,8 @@ import { createContext, useContext, useMemo, useState } from 'react'
 import type { DragEvent, FC, PropsWithChildren } from 'react'
 import { TextMessagePartProvider } from '@assistant-ui/react'
 import { MarkdownText } from '../assistant-ui/elements/markdown-text'
-import { connectorEnds, connectorPath } from '@/lib/blocks/annotate/paths'
 import type { Box } from '@/lib/blocks/annotate/anchors'
+import type { Point } from '@/lib/blocks/annotate/paths'
 import type { ResponseBlock } from './response-blocks'
 
 /**
@@ -194,10 +194,39 @@ export const XanaduSurfaceProvider: FC<
 export const XANADU_DRAG_MIME = 'application/x-theorem-response-block+json'
 export const XANADU_TERMINAL_DRAG_MIME = 'application/x-theorem-terminal+json'
 
-/** Pure helper computing a curved SVG connector path between two bounding boxes using `@/lib/blocks/annotate/paths`. */
+/**
+ * Pure helper computing a smooth curvilinear SVG highlight line between two
+ * points. When origin and target sit nearly level, blends in a shallow arch so
+ * the connector stays curvilinear instead of collapsing to a flat straight bar.
+ */
+export function curvilinearTracePath(from: Point, to: Point): string {
+  const [x1, y1] = from
+  const [x2, y2] = to
+  const dx = x2 - x1
+  const dy = y2 - y1
+  const round = (v: number) => Math.round(v * 10) / 10
+  const levelFactor = Math.max(0, 1 - Math.abs(dy) / 36)
+  const arch = levelFactor * Math.min(26, Math.max(14, Math.abs(dx) * 0.13))
+  if (arch > 0.5) {
+    const c1x = x1 + dx * 0.38
+    const c2x = x2 - dx * 0.38
+    return `M${round(x1)},${round(y1)}C${round(c1x)},${round(y1 - arch)} ${round(c2x)},${round(y2 - arch)} ${round(x2)},${round(y2)}`
+  }
+  const mx = (x1 + x2) / 2
+  return `M${round(x1)},${round(y1)}C${round(mx)},${round(y1)} ${round(mx)},${round(y2)} ${round(x2)},${round(y2)}`
+}
+
+/** Pure helper computing a curvilinear SVG connector path between two bounding boxes. */
 export function traceConnectorSvgPath(originBox: Box, targetBox: Box): string {
-  const { from, to } = connectorEnds(originBox, targetBox, 4)
-  return connectorPath('curve', from, to)
+  const from: Point = [
+    originBox.x + originBox.width + 10,
+    originBox.y + originBox.height / 2,
+  ]
+  const to: Point = [
+    targetBox.x - 10,
+    targetBox.y + Math.min(20, targetBox.height / 2),
+  ]
+  return curvilinearTracePath(from, to)
 }
 
 // ── Margin panel & lineage navigation (XR-013, XR-014, X18, X19, X20) ──────
@@ -223,6 +252,7 @@ export type XanaduMarginPanelProps = {
   onContinuePlacement?: (placement: MarginPlacement) => void
   onOpenSource?: (placement: MarginPlacement) => void
   discussion?: React.ReactNode
+  commentsForPlacement?: (placement: MarginPlacement) => React.ReactNode
   onPromoteSideThread?: (threadId: string) => void
   onCloseSideThread?: () => void
   onReorderPlacement?: (
@@ -254,6 +284,7 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
   onContinuePlacement,
   onOpenSource,
   discussion,
+  commentsForPlacement,
   onPromoteSideThread,
   onCloseSideThread,
   onReorderPlacement,
@@ -360,7 +391,11 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
             onClick={onStartDiscussionFromSeeds}
             className="inline-flex items-center gap-1.5 text-xs font-medium text-[#d4b67f] transition-opacity hover:opacity-100"
           >
-            <span>Combine {selectedSeedCount} into thread</span>
+            <span>
+              {selectedSeedCount === 1
+                ? 'Start side discussion'
+                : `Combine ${selectedSeedCount} into thread`}
+            </span>
             <span aria-hidden="true">↗</span>
           </button>
         </div>
@@ -415,9 +450,15 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
             d={leaderPath}
             fill="none"
             stroke="currentColor"
-            strokeWidth="1.5"
+            strokeWidth="1.75"
+            strokeOpacity="0.9"
+            strokeLinecap="round"
+            style={{
+              filter:
+                'drop-shadow(0 0 3px color-mix(in oklab, currentColor 45%, transparent))',
+            }}
           />
-          <circle cx="220" cy="24" r="3.5" fill="currentColor" />
+          <circle cx="220" cy="24" r="3" fill="currentColor" />
         </svg>
       )}
 
@@ -539,6 +580,7 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
                     </button>
                   )}
                 </div>
+                {commentsForPlacement?.(placement)}
               </li>
             )
           })}

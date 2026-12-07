@@ -1237,6 +1237,53 @@ const ReviewAnswerPart: DataMessagePartComponent = ({ data }) => {
   return reviewId ? <ReviewAnswerCard reviewId={reviewId} /> : null
 }
 
+const XanaduParticipantPart: DataMessagePartComponent = ({ data }) => {
+  const payload = object(data)
+  const displayName = str(payload.displayName) ?? str(payload.participantId)
+  const modelId = str(payload.modelId)
+  if (!displayName) return null
+  return (
+    <div
+      data-slot="xanadu-message-attribution"
+      data-participant-id={str(payload.participantId)}
+      data-lane-id={str(payload.laneId)}
+      className="mt-1.5 flex items-center gap-1.5 text-[11px] text-ink-muted"
+    >
+      <span className="font-medium text-[#b89b6a]">@{displayName}</span>
+      {modelId && <span className="opacity-75">· {modelId}</span>}
+    </div>
+  )
+}
+
+const XanaduAddressPart: DataMessagePartComponent = ({ data }) => {
+  const payload = object(data)
+  const displayName = str(payload.displayName) ?? str(payload.participantId)
+  if (!displayName) return null
+  return (
+    <div
+      data-slot="xanadu-message-address"
+      data-participant-id={str(payload.participantId)}
+      className="mt-1 text-[11px] text-[#b89b6a]"
+    >
+      Direct request to @{displayName}
+    </div>
+  )
+}
+
+const XanaduContributionPart: DataMessagePartComponent = ({ data }) => {
+  const payload = object(data)
+  if (payload.nonInvoking !== true) return null
+  const addressed = str(payload.addressedParticipantId)
+  return (
+    <div
+      data-slot="xanadu-contribution-badge"
+      className="mt-1 text-[11px] text-ink-muted"
+    >
+      {addressed ? `Note to @${addressed} · no model run` : 'Note · no model run'}
+    </div>
+  )
+}
+
 const RENDERERS = (
   [
     [ARTIFACT_PART, ArtifactPart],
@@ -1257,6 +1304,9 @@ const RENDERERS = (
     // A change the assistant proposes to a saved record: nothing is saved until the person approves.
     ['theorem-record_change_proposal', RecordChangeProposalPart],
     ['theorem-record_change_outcome', RecordChangeOutcomePart],
+    ['theorem-xanadu_participant', XanaduParticipantPart],
+    ['theorem-xanadu_address', XanaduAddressPart],
+    ['theorem-xanadu_contribution', XanaduContributionPart],
     ...DELEGATION_RENDERERS,
   ] satisfies Array<[string, DataMessagePartComponent]>
 )

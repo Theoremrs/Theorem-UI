@@ -24,7 +24,9 @@ import {
   listThreadTerminals,
   moveChatBlockPlacement,
   placeChatBlock,
+  postActivityContribution,
   relocateTerminal,
+  requestParticipantReply,
   startDiscussionFromSeeds,
   toActiveParticipant,
   toBlockTraceLink,
@@ -43,10 +45,11 @@ import type {
   ThreadTerminalItem,
 } from '@/lib/theorem/xanadu'
 import { AdjacentDiscussion } from './adjacent-discussion'
-import { connectorPath } from '@/lib/blocks/annotate/paths'
+import { PinnedComments } from './pinned-comments'
 import { extractAllBlocks } from './response-blocks'
 import type { ResponseBlock, ResponseBlockKind } from './response-blocks'
 import {
+  curvilinearTracePath,
   ExpressiveTerminalCard,
   XANADU_DRAG_MIME,
   XanaduMarginPanel,
@@ -149,6 +152,12 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
     threadId?: string
     blockId: string | null
   }>({ threadId, blockId: null })
+  const [addressedState, setAddressedState] = useState<{
+    threadId?: string
+    participantId: string | null
+  }>({ threadId, participantId: null })
+  const [directDraft, setDirectDraft] = useState('')
+  const [directNotice, setDirectNotice] = useState<string | null>(null)
   const [sideThreadState, setSideThreadState] = useState<{
     parentThreadId?: string
     sideThreadId: string | null
@@ -161,6 +170,8 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
   const [traceCurve, setTraceCurve] = useState<{
     blockId: string
     d: string
+    fromX: number
+    fromY: number
     toX: number
     toY: number
   } | null>(null)
@@ -176,6 +187,15 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
 
   const activeTraceBlockId =
     traceState.threadId === threadId ? traceState.blockId : null
+  const addressedParticipantId =
+    addressedState.threadId === threadId ? addressedState.participantId : null
+  const setAddressedParticipantId = useCallback(
+    (participantId: string | null) => {
+      setAddressedState({ threadId, participantId })
+      setDirectNotice(null)
+    },
+    [threadId],
+  )
   const openSideThreadId =
     sideThreadState.parentThreadId === threadId
       ? sideThreadState.sideThreadId
@@ -506,6 +526,52 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
       state: 'muted' | 'left'
     }) => updateParticipantState(record.membershipId, record.revision, state),
     onSuccess: () => invalidateThreadXanadu(),
+  })
+
+  const directRequestMutation = useMutation({
+    mutationFn: ({
+      membershipId,
+      text,
+    }: {
+      membershipId: string
+      text: string
+    }) => {
+      if (!threadId) throw new Error('No active thread')
+      return requestParticipantReply(threadId, membershipId, text)
+    },
+    onSuccess: () => {
+      setDirectDraft('')
+      setDirectNotice('Direct request sent on participant lane.')
+      invalidateThreadXanadu()
+    },
+    onError: (err) => {
+      setDirectNotice(
+        err instanceof Error ? err.message : 'Direct request could not start.',
+      )
+    },
+  })
+
+  const contributionMutation = useMutation({
+    mutationFn: ({
+      text,
+      participantId,
+    }: {
+      text: string
+      participantId?: string
+    }) => {
+      if (!threadId) throw new Error('No active thread')
+      return postActivityContribution(threadId, text, participantId)
+    },
+    onSuccess: () => {
+      setDirectDraft('')
+      setDirectNotice('Note posted without starting a model run.')
+      invalidateThreadXanadu()
+    },
+    onError: (err) => {
+      setDirectNotice(
+        err instanceof Error ? err.message : 'Note could not be posted.',
+      )
+    },
   })
 
   const relocateTerminalMutation = useMutation({
@@ -975,25 +1041,75 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
         width: tRect.width,
         height: tRect.height,
       }
-      const from: [number, number] = [
-        originBox.x + originBox.width + 12,
-        originBox.y + originBox.height / 2,
-      ]
-      const to: [number, number] = [
-        targetBox.x - 10,
-        targetBox.y + Math.min(28, targetBox.height / 2),
-      ]
-      const d = connectorPath('curve', from, to)
+      // Anchor at the actual rendered text glyph extent of the passage so the
+      // curvilinear highlight line springs directly from the words themselves
+      // rather than an invisible full-width block column edge.
+      const collectTextRects = (root: HTMLElement): DOMRect[] => {
+        if (
+          typeof document.createRange !== 'function' ||
+          typeof document.createTreeWalker !== 'function'
+        ) {
+          return []
+        }
+        const out: DOMRect[] = []
+        try {
+          const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+          const range = document.createRange()
+          let node = walker.nextNode()
+          while (node) {
+            if (node.textContent && node.textContent.trim().length > 0) {
+              range.selectNodeContents(node)
+              for (const r of Array.from(range.getClientRects())) {
+                if (r.width > 1 && r.height > 1) out.push(r)
+              }
+            }
+            node = walker.nextNode()
+          }
+        } catch {
+          return []
+        }
+        return out
+      }
+      let fromX = originBox.x + originBox.width + 10
+      let fromY = originBox.y + originBox.height / 2
+      const originProse =
+        originEl.querySelector<HTMLElement>('.aui-md') ?? originEl
+      const originTextRects = collectTextRects(originProse)
+      if (originTextRects.length > 0) {
+        const lastRect = originTextRects[originTextRects.length - 1]!
+        const firstRect = originTextRects[0]!
+        const maxRight = Math.min(
+          oRect.right,
+          Math.max(...originTextRects.map((r) => r.right)),
+        )
+        fromX = maxRight - wsRect.left + 12
+        fromY = (firstRect.top + lastRect.bottom) / 2 - wsRect.top
+      }
+      let toY = targetBox.y + Math.min(20, targetBox.height / 2)
+      const targetProse =
+        targetEl.querySelector<HTMLElement>('.aui-md') ?? targetEl
+      const targetTextRects = collectTextRects(targetProse)
+      if (targetTextRects.length > 0) {
+        const firstRect = targetTextRects[0]!
+        toY = (firstRect.top + firstRect.bottom) / 2 - wsRect.top
+      }
+      const from: [number, number] = [fromX, fromY]
+      const to: [number, number] = [targetBox.x - 10, toY]
+      const d = curvilinearTracePath(from, to)
       setTraceCurve((prev) =>
         prev &&
         prev.blockId === activeTraceBlockId &&
         prev.d === d &&
+        prev.fromX === from[0] &&
+        prev.fromY === from[1] &&
         prev.toX === to[0] &&
         prev.toY === to[1]
           ? prev
           : {
               blockId: activeTraceBlockId,
               d,
+              fromX: from[0],
+              fromY: from[1],
               toX: to[0],
               toY: to[1],
             },
@@ -1050,6 +1166,8 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
           <div className="shrink-0 px-4 pt-2 pb-1">
             <XanaduParticipantBar
               participants={participants}
+              addressedParticipantId={addressedParticipantId}
+              onAddressParticipant={setAddressedParticipantId}
               onMuteParticipant={(membershipId) => {
                 const rec = participantRecords.find(
                   (p) => p.membershipId === membershipId,
@@ -1073,6 +1191,85 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
                 }
               }}
             />
+            {addressedParticipantId &&
+              (() => {
+                const target = participantRecords.find(
+                  (p) =>
+                    p.participantId === addressedParticipantId &&
+                    p.state === 'active',
+                )
+                if (!target) return null
+                const busy =
+                  directRequestMutation.isPending ||
+                  contributionMutation.isPending
+                return (
+                  <form
+                    data-slot="xanadu-direct-request"
+                    data-participant-id={target.participantId}
+                    onSubmit={(event) => {
+                      event.preventDefault()
+                      const text = directDraft.trim()
+                      if (!text || busy) return
+                      directRequestMutation.mutate({
+                        membershipId: target.membershipId,
+                        text,
+                      })
+                    }}
+                    className="mt-2 flex flex-wrap items-center gap-2 text-xs"
+                  >
+                    <input
+                      type="text"
+                      aria-label={`Direct request to ${target.displayName}`}
+                      placeholder={`Ask @${target.displayName} (${target.modelId}) directly…`}
+                      value={directDraft}
+                      disabled={busy}
+                      onChange={(e) => setDirectDraft(e.target.value)}
+                      className="min-w-[14rem] flex-1 rounded-md border border-edge bg-transparent px-2.5 py-1 text-xs text-ink placeholder:text-ink-muted/70 focus:outline-none focus-visible:border-[#b89b6a]"
+                    />
+                    <button
+                      type="submit"
+                      data-slot="xanadu-send-direct-request"
+                      disabled={!directDraft.trim() || busy}
+                      className="text-[#d4b67f] transition-opacity hover:opacity-100 disabled:opacity-40"
+                    >
+                      Ask @{target.displayName}
+                    </button>
+                    <button
+                      type="button"
+                      data-slot="xanadu-post-contribution"
+                      disabled={!directDraft.trim() || busy}
+                      onClick={() => {
+                        const text = directDraft.trim()
+                        if (!text || busy) return
+                        contributionMutation.mutate({
+                          text,
+                          participantId: target.participantId,
+                        })
+                      }}
+                      className="text-ink-muted transition-colors hover:text-ink disabled:opacity-40"
+                    >
+                      Post note
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Clear direct recipient"
+                      onClick={() => setAddressedParticipantId(null)}
+                      className="text-ink-muted hover:text-ink"
+                    >
+                      ×
+                    </button>
+                    {directNotice && (
+                      <span
+                        role="status"
+                        data-slot="xanadu-direct-status"
+                        className="w-full text-[11px] text-ink-muted"
+                      >
+                        {directNotice}
+                      </span>
+                    )}
+                  </form>
+                )
+              })()}
           </div>
         )}
         <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row">
@@ -1085,6 +1282,12 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
             >
               <XanaduMarginPanel
                 placements={placements}
+                commentsForPlacement={(placement) => (
+                  <PinnedComments
+                    placement={placement}
+                    principal={currentPrincipal}
+                  />
+                )}
                 sideThread={
                   openSideThreadId
                     ? {
@@ -1215,19 +1418,31 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
             data-slot="xanadu-trace-leader"
             data-for-block={visibleTraceCurve.blockId}
             aria-hidden="true"
-            className="pointer-events-none absolute inset-0 z-20 h-full w-full overflow-visible text-[#b89b6a]"
+            className="pointer-events-none absolute inset-0 z-20 hidden h-full w-full overflow-visible text-[#b89b6a] md:block"
           >
             <path
               d={visibleTraceCurve.d}
               fill="none"
               stroke="currentColor"
-              strokeWidth="1.5"
+              strokeWidth="1.75"
+              strokeOpacity="0.9"
               strokeLinecap="round"
+              style={{
+                filter:
+                  'drop-shadow(0 0 3px color-mix(in oklab, currentColor 45%, transparent))',
+              }}
+            />
+            <circle
+              cx={visibleTraceCurve.fromX}
+              cy={visibleTraceCurve.fromY}
+              r="2.5"
+              fill="currentColor"
+              fillOpacity="0.8"
             />
             <circle
               cx={visibleTraceCurve.toX}
               cy={visibleTraceCurve.toY}
-              r="3.5"
+              r="3"
               fill="currentColor"
             />
           </svg>
