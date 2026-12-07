@@ -13,7 +13,14 @@ import type {
 } from '@puckeditor/core'
 import { Columns2, Maximize2, Minimize2, Plus, X } from 'lucide-react'
 import type { KeyboardEvent, ReactNode } from 'react'
-import { useCallback, useContext, useId, useMemo, useRef, useState } from 'react'
+import {
+  useCallback,
+  useContext,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import type { InstanceProps, SettingSpec } from '@/lib/modules/contract'
 import { MISSING_TYPE } from '@/lib/modules/layout'
 import { useWorkAvailable } from '@/components/work/settings'
@@ -265,10 +272,7 @@ function Tabs(
   })
 
   const outerPresentation = usePagePresentation()
-  const innerPresentation = useMemo(
-    () => ({ fill: true, flush: true }),
-    [],
-  )
+  const innerPresentation = useMemo(() => ({ fill: true, flush: true }), [])
   const height = outerPresentation.fill
     ? '100%'
     : Math.max(160, Number(props.height) || 560)
@@ -310,9 +314,7 @@ function Tabs(
         ? secondaryKey
         : openKeys.find((key) => key !== effectiveActive)
       : undefined
-  const isSplit = Boolean(
-    splitOpen && effectiveActive && effectiveSecondary,
-  )
+  const isSplit = Boolean(splitOpen && effectiveActive && effectiveSecondary)
 
   const closeTab = (key: TabKey) => {
     setClosedKeys((prev) => {
@@ -363,8 +365,7 @@ function Tabs(
           'flex min-h-0 min-w-0 flex-col overflow-hidden bg-sheet',
           maximized
             ? 'theorem-panel-maximized'
-            : !outerPresentation.flush &&
-                'rounded-xl border border-separator',
+            : !outerPresentation.flush && 'rounded-xl border border-separator',
         )}
         style={maximized ? undefined : { height }}
       >
@@ -464,10 +465,14 @@ function Tabs(
                 type="button"
                 aria-pressed={isSplit}
                 aria-label={
-                  isSplit ? 'Switch to tabbed view' : 'Split panels side by side'
+                  isSplit
+                    ? 'Switch to tabbed view'
+                    : 'Split panels side by side'
                 }
                 title={
-                  isSplit ? 'Switch to tabbed view' : 'Split panels side by side'
+                  isSplit
+                    ? 'Switch to tabbed view'
+                    : 'Split panels side by side'
                 }
                 onClick={() => setSplitOpen((open) => !open)}
                 className={cn(
@@ -536,7 +541,8 @@ function Tabs(
             })}
             {openKeys.length === 0 && (
               <div className="flex h-full items-center justify-center p-4 text-xs text-ink-muted">
-                All panels in this group are closed. Use the bar above to reopen one.
+                All panels in this group are closed. Use the bar above to reopen
+                one.
               </div>
             )}
           </div>
