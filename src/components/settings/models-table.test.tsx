@@ -195,6 +195,16 @@ test('the default order is natural A-Z on the display name, not starred first', 
   ])
 })
 
+test('an unstarred live-only model is still listed in settings', async () => {
+  const live = parseModelList({ models: [
+    entry('openrouter/fixture/live-only', 'Live-only model', { source: 'openrouter' }),
+    entry('openrouter/fixture/favorite', 'Favorite model'),
+  ], openrouter: { status: 'live' } })
+  const { container } = await mount(live.models, ['openrouter/fixture/favorite'])
+  expect(shownNames(container)).toEqual(['Favorite model', 'Live-only model'])
+  expect(buttonLabeled(container, 'Star Live-only model')).not.toBeNull()
+})
+
 test('starring under the default order does not move the row or the picked model', async () => {
   const { container } = await mount(
     catalog,

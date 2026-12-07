@@ -116,3 +116,12 @@ selection reason, resolved capability fields, and capture-time backend
 revision. It does not infer missing metadata from the current model picker
 or server build. Body reads remain lazy, and Copy and Download still export
 only the captured provider JSON.
+
+
+OpenRouter's public catalog is not restricted to favorites or bundled model
+IDs. The AI settings table lists eligible public routes when an OpenRouter
+credential is available. A stale cache and an unavailable release snapshot
+are shown as different states. Reply Details explains the admitted catalog
+source and time alongside the tool carrier and backend revision, and shows
+when the provider's ceiling constrained a local cap. Older receipts without
+catalog evidence still render.

@@ -177,13 +177,23 @@ const transportReason = {
   native_tools_declared: 'The catalog declares native tools.',
   catalog_does_not_declare_native_tools:
     'The catalog does not declare native tools.',
+  native_tools_disabled_by_policy: 'A route override disables native tools.',
+  provider_reports_no_native_tools: 'The provider does not list native tools.',
+  provider_tool_support_unknown: 'The provider did not report tool support.',
   no_catalog_row: 'No model capability row was resolved.',
   no_operations_offered: 'This request did not offer operations.',
+}
+
+const catalogSource = {
+  live_directory: 'Live provider catalog',
+  last_known_good: 'Last successful provider catalog',
+  release_bootstrap: 'Bundled provider snapshot',
 }
 
 function RequestRouting({ request }: { request: ModelRequestSummary }) {
   const routing = request.toolRouting
   const row = routing?.capabilityRow
+  const evidence = row?.catalogEvidence
   return (
     <>
       <dt className="text-ink-muted">Tool transport</dt>
@@ -205,6 +215,18 @@ function RequestRouting({ request }: { request: ModelRequestSummary }) {
             ? 'No row resolved'
             : 'Not recorded'}
       </dd>
+      {evidence && <>
+        <dt className="text-ink-muted">Capability source</dt>
+        <dd>
+          {catalogSource[evidence.source]}
+          {evidence.refreshedAtUnixSeconds != null && (
+            <> · {new Date(evidence.refreshedAtUnixSeconds * 1000).toLocaleString()}</>
+          )}
+          {evidence.outputCapClamped && (
+            <> · Output cap limited by provider ({evidence.providerOutputLimit} tokens)</>
+          )}
+        </dd>
+      </>}
       <dt className="text-ink-muted">Backend build</dt>
       <dd className="min-w-0 break-all font-mono select-all">
         {request.backendBuildRevision ?? 'Not recorded'}

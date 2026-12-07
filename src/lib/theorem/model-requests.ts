@@ -13,6 +13,9 @@ const toolRouting = z.object({
   reason: z.enum([
     'native_tools_declared',
     'catalog_does_not_declare_native_tools',
+    'native_tools_disabled_by_policy',
+    'provider_reports_no_native_tools',
+    'provider_tool_support_unknown',
     'no_catalog_row',
     'no_operations_offered',
   ]),
@@ -22,6 +25,15 @@ const toolRouting = z.object({
       modelId: z.string(),
       requestShape: z.string(),
       nativeTools: z.boolean(),
+      catalogEvidence: z.object({
+        source: z.enum(['live_directory', 'last_known_good', 'release_bootstrap']),
+        refreshedAtUnixSeconds: count.nullable(),
+        nativeToolsAdvertised: z.boolean().nullable(),
+        nativeToolsOverride: z.enum(['inherit', 'enable', 'disable']).nullable(),
+        providerOutputLimit: count.nullable(),
+        localOutputCap: count.nullable(),
+        outputCapClamped: z.boolean(),
+      }).optional(),
     })
     .nullable(),
 })

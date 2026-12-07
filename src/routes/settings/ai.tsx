@@ -71,7 +71,7 @@ function ModelsSections() {
       </div>}
       <DefaultModel catalog={catalog} defaultRef={list?.defaultRef} />
       <SettingsSection title="In the model picker">
-        {list?.openrouter === 'cached' && (
+        {(list?.openrouter === 'cached' || list?.openrouter === 'stale') && (
           <p className="text-xs text-ink-muted">
             OpenRouter did not answer; this is the last list Theorem saw.
           </p>
