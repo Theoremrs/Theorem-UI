@@ -1,7 +1,12 @@
 // The native Files owner supplies the selection, preview and GitHub state.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useDeferredValue, useMemo, useState } from 'react'
+import type { Dispatch, SetStateAction } from 'react'
 import { Input } from '@/components/coss/input'
+import { crmTypes, isPrivate } from '@/components/crm/model'
+import { useCrmRecordSearch } from '@/components/crm/record-search'
+import { recordTitle } from '@/components/records/model'
+import { useDataModel } from '@/components/records/queries'
 import {
   SettingsBox,
   SettingsSection,
@@ -28,6 +33,9 @@ type Note = {
 }
 type Preview = {
   documents: Array<{ path: string; revision: { position: number } }>
+  goals?: Array<{ recordId: string; value: string }>
+  spaces?: Array<{ spaceId: string; title?: string }>
+  partial?: boolean
 }
 type RemoteOperation =
   | { type: 'create'; repository: string }
@@ -98,6 +106,14 @@ function Selection({ profile }: { profile: Profile | null }) {
     () => new Set(profile?.documentIds ?? []),
   )
   const [showNotes, setShowNotes] = useState(false)
+  const [showGoals, setShowGoals] = useState(false)
+  const [showSpaces, setShowSpaces] = useState(false)
+  const [selectedGoals, setSelectedGoals] = useState(
+    () => new Set(profile?.goalIds),
+  )
+  const [selectedSpaces, setSelectedSpaces] = useState(
+    () => new Set(profile?.spaceIds),
+  )
   const openFolder = useOpenFolder()
   const notes = useQuery({
     queryKey: ['personal-context', 'selectable-notes'],
@@ -117,8 +133,8 @@ function Selection({ profile }: { profile: Profile | null }) {
         schema,
         expectedRevision: profile?.revision ?? null,
         documentIds: [...selected],
-        goalIds: profile?.goalIds ?? [],
-        spaceIds: profile?.spaceIds ?? [],
+        goalIds: [...selectedGoals],
+        spaceIds: [...selectedSpaces],
       }),
     onSuccess: (saved) => client.setQueryData(profileKey, saved),
   })
@@ -129,16 +145,23 @@ function Selection({ profile }: { profile: Profile | null }) {
         profileRevision: profile?.revision,
       }),
   })
+  const differs = (choice: Set<string>, saved: string[] = []) =>
+    choice.size !== saved.length || saved.some((id) => !choice.has(id))
   const dirty =
-    selected.size !== (profile?.documentIds.length ?? 0) ||
-    profile?.documentIds.some((id) => !selected.has(id))
+    differs(selected, profile?.documentIds) ||
+    differs(selectedGoals, profile?.goalIds) ||
+    differs(selectedSpaces, profile?.spaceIds)
   return (
     <SettingsBox>
       <div className="flex flex-col gap-3 p-3">
         <p>
           {selected.size
             ? `${selected.size} note${selected.size === 1 ? '' : 's'} selected`
-            : 'No notes selected. Nothing is shared by default.'}
+            : 'No notes selected.'}
+        </p>
+        <p className="text-sm text-ink-muted">
+          {selectedGoals.size} Goals and {selectedSpaces.size} Spaces selected.
+          Nothing is shared by default.
         </p>
         <div className="flex flex-wrap items-center gap-2">
           <Button
@@ -147,6 +170,20 @@ function Selection({ profile }: { profile: Profile | null }) {
             onClick={() => setShowNotes(!showNotes)}
           >
             {showNotes ? 'Hide notes' : 'Choose notes'}
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => setShowGoals(!showGoals)}
+          >
+            {showGoals ? 'Hide Goals' : 'Choose Goals'}
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => setShowSpaces(!showSpaces)}
+          >
+            {showSpaces ? 'Hide Spaces' : 'Choose Spaces'}
           </Button>
           <Button
             size="sm"
@@ -198,9 +235,22 @@ function Selection({ profile }: { profile: Profile | null }) {
             {describeError(selection.error ?? preview.error ?? notes.error)}
           </p>
         )}
+        {showGoals && (
+          <GoalChoices selected={selectedGoals} onChange={setSelectedGoals} />
+        )}
+        {showSpaces && (
+          <SpaceChoices
+            selected={selectedSpaces}
+            onChange={setSelectedSpaces}
+          />
+        )}
         {!dirty && preview.data && (
           <div className="flex flex-col gap-2">
-            <p>Only these notes are included in the saved selection.</p>
+            <p>
+              {preview.data.partial
+                ? 'Only these notes can be included. Some selected notes have sources outside the allowed scope.'
+                : 'Only these notes are included in the saved selection.'}
+            </p>
             <ul className="max-h-40 overflow-auto text-sm">
               {preview.data.documents.map(({ path, revision }) => (
                 <li key={path}>
@@ -208,6 +258,23 @@ function Selection({ profile }: { profile: Profile | null }) {
                 </li>
               ))}
             </ul>
+            {!!preview.data.goals?.length && (
+              <p>
+                Selected Goal statuses:{' '}
+                {preview.data.goals
+                  .map((goal) => goal.value.replaceAll('_', ' '))
+                  .join(', ')}
+              </p>
+            )}
+            {!!preview.data.spaces?.length && (
+              <ul className="max-h-32 overflow-auto text-sm">
+                {preview.data.spaces.map((space) => (
+                  <li key={space.spaceId}>
+                    {space.title ?? 'Selected Space with linked sources'}
+                  </li>
+                ))}
+              </ul>
+            )}
             <p className="text-sm text-ink-muted">
               To create the local Git folder, run this in a terminal with
               Theorem signed in. Choose your own folder path.
@@ -234,6 +301,145 @@ function Selection({ profile }: { profile: Profile | null }) {
       {profile && <ReviewFile profile={profile} />}
       {profile && <Remote profile={profile} dirty={!!dirty} />}
     </SettingsBox>
+  )
+}
+
+type ChoiceProps = {
+  selected: Set<string>
+  onChange: Dispatch<SetStateAction<Set<string>>>
+}
+
+function Choice({
+  id,
+  label,
+  selected,
+  onChange,
+}: ChoiceProps & { id: string; label: string }) {
+  return (
+    <label className="flex items-start gap-2">
+      <input
+        type="checkbox"
+        checked={selected.has(id)}
+        onChange={(event) => {
+          const checked = event.target.checked
+          onChange((previous) => {
+            const next = new Set(previous)
+            if (checked) next.add(id)
+            else next.delete(id)
+            return next
+          })
+        }}
+      />
+      <span className="break-all">{label}</span>
+    </label>
+  )
+}
+
+function GoalChoices(props: ChoiceProps) {
+  const [query, setQuery] = useState('')
+  const model = useDataModel()
+  const types = useMemo(
+    () => crmTypes(model.data).filter((type) => type.label_singular === 'Goal'),
+    [model.data],
+  )
+  const search = useCrmRecordSearch(types, useDeferredValue(query))
+  return (
+    <fieldset className="flex flex-col gap-2">
+      <legend>Select Goal statuses</legend>
+      <p className="text-sm text-ink-muted">
+        Only the status is written to the repository.
+      </p>
+      <Input
+        aria-label="Search Goals"
+        placeholder="Search Goals"
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+      />
+      {model.isPending && <p role="status">Loading Goal types…</p>}
+      {model.error && <p role="alert">{describeError(model.error)}</p>}
+      {model.data && !types.length && (
+        <p>No Goal type is available in Records.</p>
+      )}
+      {types.map((type) => {
+        const status = search.statusOf(type)
+        const goals = search
+          .recordsOf(type)
+          .filter((record) => !isPrivate(record))
+        return (
+          <div className="max-h-40 overflow-auto" key={type.object_type_id}>
+            {status === 'pending' && <p role="status">Loading Goals…</p>}
+            {status === 'denied' && (
+              <p>Goals are not available to this sign-in.</p>
+            )}
+            {status === 'failed' && (
+              <Button size="sm" variant="outline" onClick={search.retryFailed}>
+                Retry Goals
+              </Button>
+            )}
+            {status === 'ready' && !goals.length && (
+              <p>No matching Goals are available.</p>
+            )}
+            {goals.map((goal) => (
+              <Choice
+                key={goal.id}
+                id={goal.id}
+                label={recordTitle(type, goal)}
+                {...props}
+              />
+            ))}
+          </div>
+        )
+      })}
+      {!!props.selected.size && (
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => props.onChange(new Set())}
+        >
+          Clear Goal selection
+        </Button>
+      )}
+    </fieldset>
+  )
+}
+
+function SpaceChoices(props: ChoiceProps) {
+  const spaces = useQuery({
+    queryKey: ['personal-context', 'selectable-spaces'],
+    queryFn: () =>
+      theoremJson<{ spaces: Array<{ space: { id: string; title: string } }> }>(
+        '/api/spaces/v1',
+      ),
+  })
+  return (
+    <fieldset className="flex flex-col gap-2">
+      <legend>Select Spaces</legend>
+      <p className="text-sm text-ink-muted">
+        The local repository includes titles and links to selected notes. It
+        does not include the canvas layout.
+      </p>
+      {spaces.isPending && <p role="status">Loading Spaces…</p>}
+      {spaces.error && <p role="alert">{describeError(spaces.error)}</p>}
+      <div className="max-h-40 overflow-auto">
+        {spaces.data?.spaces.map(({ space }) => (
+          <Choice
+            key={space.id}
+            id={space.id}
+            label={space.title || 'Untitled Space'}
+            {...props}
+          />
+        ))}
+      </div>
+      {!!props.selected.size && (
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => props.onChange(new Set())}
+        >
+          Clear Space selection
+        </Button>
+      )}
+    </fieldset>
   )
 }
 
@@ -435,6 +641,13 @@ type Candidate = {
 type NoteConflict = { path: string; detail: string }
 type NoteReview = {
   digest: string
+  preview?: Array<{
+    oldPath: string | null
+    newPath: string | null
+    basePosition: number | null
+    before: string | null
+    after: string | null
+  }>
   plan: {
     edits: string[]
     creations: string[]
@@ -518,6 +731,7 @@ function ReviewFile({ profile }: { profile: Profile }) {
   const plan = review?.answer.plan
   const canApply =
     !!plan &&
+    !!review.answer.preview?.length &&
     !plan.conflicts.length &&
     !!(
       plan.edits.length +
@@ -586,6 +800,33 @@ function ReviewFile({ profile }: { profile: Profile }) {
         <p>
           Keep your local note, compare it with the current source in Files,
           then produce a new review.
+        </p>
+      )}
+      {review?.answer.preview?.map((edit) => (
+        <details key={edit.newPath ?? edit.oldPath}>
+          <summary>
+            {edit.newPath ?? edit.oldPath}
+            {edit.basePosition !== null && ` · revision ${edit.basePosition}`}
+          </summary>
+          <div className="grid min-w-0 gap-2 sm:grid-cols-2">
+            {[
+              ['Before', edit.before],
+              ['Proposed', edit.after],
+            ].map(([label, markdown]) => (
+              <div className="min-w-0" key={label}>
+                <p className="text-sm text-ink-muted">{label}</p>
+                <pre className="max-h-48 overflow-auto whitespace-pre-wrap">
+                  {markdown ?? 'No file'}
+                </pre>
+              </div>
+            ))}
+          </div>
+        </details>
+      ))}
+      {review && !review.answer.preview && (
+        <p>
+          Settings could not display the complete edit. Compare the local change
+          with its original revision and review it with Theorem Vault.
         </p>
       )}
       {review && canApply && !approved.data && (
