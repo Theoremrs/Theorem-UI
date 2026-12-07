@@ -1,0 +1,335 @@
+{
+  "plan": "docs/plans/expressive-procedural-grammar-1.0/SPECIFICATION.md",
+  "requirements": "docs/plans/expressive-procedural-grammar-1.0/technical-requirements.md",
+  "candidate": {
+    "ui_branch": "feat/expressive-procedural-grammar-1.0",
+    "ui_base": "f0802e5a0203af5a490fe0bcea6730f39671f609",
+    "theorem_base": "3c629f1b16deb55767b11ee2d4d2ba1bca6d7ce0"
+  },
+  "items": [
+    {
+      "id": "EPG-A01",
+      "requirement": "Legacy DAGs and v1/v2 packages reopen and evaluate identically; predecessor PAP/LC/Interaction Profile suites retained unchanged",
+      "acceptance": "A01",
+      "status": "done",
+      "oracle_class": "in_memory",
+      "implementation_mode": "in_memory",
+      "evidence_class": "in_memory",
+      "substitution_allowed": false,
+      "live_oracle_required": false,
+      "evidence": [
+        "bun test src/lib/blocks src/components/blocks: 987 pass, 1 fail (sandbox/display 'a copy leaves out what the page does not display' under the shared Bun process; passes alone 13/13). Base f0802e5a in an isolated worktree: 954 pass, 2 fail (that test plus app-check declarations drift, which this branch fixes by regenerating).",
+        "bun test src/lib/blocks/procedural/procedural.test.ts 3/3, pipeline.test.ts 8/8, interaction-profile.test.ts 5/5; src/components/blocks/progressive-artifacts.test.ts 16/16. No predecessor test edited."
+      ]
+    },
+    {
+      "id": "EPG-A02",
+      "requirement": "Typed port contract rejects missing/unknown/invalid shape/unit/conversion without changing revision; authored source hashes and sandbox enforced",
+      "acceptance": "A02",
+      "status": "done",
+      "oracle_class": "contract",
+      "implementation_mode": "in_memory",
+      "evidence_class": "contract",
+      "substitution_allowed": false,
+      "live_oracle_required": false,
+      "evidence": [
+        "material-contract.ts validateMaterialWiring/validateMaterialInputs/Outputs; operators.ts compileAuthoredOperator source-digest-mismatch",
+        "bun test src/lib/blocks/procedural/expressive-grammar.test.ts 'A02 tampered, mismatched or out-of-contract components refuse without changing revision', 'an authored source that does not match its digest refuses'; point-aggregate.test.ts A06 refusals; temporal.test.ts A09 'connects events ... to number'"
+      ]
+    },
+    {
+      "id": "EPG-A03",
+      "requirement": "Numeric aggregate consumed by independent contour/Sobel/geometry operators without colourisation",
+      "acceptance": "A03",
+      "status": "done",
+      "oracle_class": "in_memory",
+      "implementation_mode": "in_memory",
+      "evidence_class": "in_memory",
+      "substitution_allowed": false,
+      "live_oracle_required": false,
+      "evidence": [
+        "bun test src/lib/blocks/procedural/expressive-grammar.test.ts 'A03 contour and Sobel consume the numeric aggregate with no colour stage and match direct oracles' (8000 simulated rows, independent count oracle)"
+      ]
+    },
+    {
+      "id": "EPG-A04",
+      "requirement": "Hand-count fixture: boundary, empty, NaN, negative, viewport bins/sum/mean/count/no-data match oracle; categorical limits",
+      "acceptance": "A04",
+      "status": "done",
+      "oracle_class": "in_memory",
+      "implementation_mode": "in_memory",
+      "evidence_class": "in_memory",
+      "substitution_allowed": false,
+      "live_oracle_required": false,
+      "evidence": [
+        "bun test src/lib/blocks/procedural/point-aggregate.test.ts 'EPG-A04 lower edge, interior boundary and closed maximum, signed mean and empty cell'"
+      ]
+    },
+    {
+      "id": "EPG-A05",
+      "requirement": "Count conservation, permutation/chunk invariance, mean from sums/counts; palette edit does not recompute aggregate; zoom does; inspection matches source rows",
+      "acceptance": "A05",
+      "status": "done",
+      "oracle_class": "policy_property",
+      "implementation_mode": "in_memory",
+      "evidence_class": "policy_property",
+      "substitution_allowed": false,
+      "live_oracle_required": false,
+      "evidence": [
+        "bun test src/lib/blocks/procedural/point-aggregate.test.ts 'EPG-A05 independent bin enumeration, chunking, order and conservation' (19 seeds x 3 partitions)",
+        "bun test src/lib/blocks/procedural/expressive-grammar.test.ts 'A05 palette edit keeps the aggregate resource; zoom recomputes from records'"
+      ]
+    },
+    {
+      "id": "EPG-A06",
+      "requirement": "10k/100k/1m benchmark with bounded allocation and cancellation; named fallback; no per-record scene/DOM nodes; no invented performance claim",
+      "acceptance": "A06",
+      "status": "done",
+      "oracle_class": "local_process",
+      "implementation_mode": "local_process",
+      "evidence_class": "local_process",
+      "substitution_allowed": false,
+      "live_oracle_required": false,
+      "evidence": [
+        "bun scripts/benchmarks/point-aggregate.ts > docs/plans/expressive-procedural-grammar-1.0/point-benchmark.json (Apple M1 Max, CPU, Bun 1.4.3, 11 iterations + 1 warmup; aggregate and shade separate; frame and GPU transfer explicitly not measured)",
+        "bun test src/lib/blocks/procedural/expressive-grammar.test.ts 'A06 output size depends on the grid, not record count'; point-aggregate.test.ts A06 budgets and AbortSignal cancellation"
+      ],
+      "gate": "Mounted frame time and GPU transfer need the Pass 4 mounted surface; recorded as null with reason in the benchmark file."
+    },
+    {
+      "id": "EPG-A07",
+      "requirement": "Known occluder hides the exact central interval; no hidden paths in exported SVG; camera/clip/degenerate; finite bounded points; same input/seed yields same digest",
+      "acceptance": "A07",
+      "status": "done",
+      "oracle_class": "in_memory",
+      "implementation_mode": "in_memory",
+      "evidence_class": "in_memory",
+      "substitution_allowed": false,
+      "live_oracle_required": false,
+      "evidence": [
+        "bun test src/lib/blocks/procedural/vector-drawing.test.ts 6/6 (two clipped intervals, perspective, simplification across occluder, near/far/viewport clip, invalid SVG materials)"
+      ]
+    },
+    {
+      "id": "EPG-A08",
+      "requirement": "Hatch style edit changes vector paths but not geometry digest; shaded/line/ASCII share camera/selection; picking returns subject and producer",
+      "acceptance": "A08",
+      "status": "done",
+      "oracle_class": "in_memory",
+      "implementation_mode": "in_memory",
+      "evidence_class": "in_memory",
+      "substitution_allowed": false,
+      "live_oracle_required": false,
+      "evidence": [
+        "bun test src/lib/blocks/procedural/vector-drawing.test.ts 'hatches and seeded stipple retain source identity, with independent appearance and geometry'; vector-integration.test.ts 'EPG-A08 source scene and compositor share camera, subject and frame-bound vector output'"
+      ],
+      "gate": "ASCII appearance sharing the same camera in the mounted renderer is part of A17."
+    },
+    {
+      "id": "EPG-A09",
+      "requirement": "Instantaneous-cycle refusal across SCCs, self-loop, zero/negative delay, incompatible type, malformed import, edit/handoff/undo/reopen",
+      "acceptance": "A09",
+      "status": "done",
+      "oracle_class": "policy_property",
+      "implementation_mode": "in_memory",
+      "evidence_class": "policy_property",
+      "substitution_allowed": false,
+      "live_oracle_required": false,
+      "evidence": [
+        "bun test src/lib/blocks/procedural/temporal.test.ts 'EPG-A09 rejects every instantaneous cycle...' and 'generated single-writer graphs match an independent DFS cycle oracle' (128 generated graphs)"
+      ]
+    },
+    {
+      "id": "EPG-A10",
+      "requirement": "x[n+1]=0.5x[n]+1 from 0 yields 0,1,1.5,1.75; deterministic commit; two delays and multiple views independent of render order; pure evaluateAt unchanged",
+      "acceptance": "A10",
+      "status": "done",
+      "oracle_class": "in_memory",
+      "implementation_mode": "in_memory",
+      "evidence_class": "in_memory",
+      "substitution_allowed": false,
+      "live_oracle_required": false,
+      "evidence": [
+        "bun test src/lib/blocks/procedural/temporal.test.ts 'EPG-A10 prior reads, multiple views, pause and promotion share one real clock'"
+      ]
+    },
+    {
+      "id": "EPG-A11",
+      "requirement": "Same seed/events/checkpoint -> same state digest; seek/replay equals sequential; fresh process reopens canonical checkpoint",
+      "acceptance": "A11",
+      "status": "done",
+      "oracle_class": "local_process",
+      "implementation_mode": "local_process",
+      "evidence_class": "local_process",
+      "substitution_allowed": false,
+      "live_oracle_required": false,
+      "evidence": [
+        "bun test src/lib/blocks/procedural/temporal.test.ts 'EPG-A11 checkpoint/replay ... fresh Bun process reopening canonical v2'; expressive-grammar.test.ts component + Gray-Scott field-state fresh-process reopen"
+      ]
+    },
+    {
+      "id": "EPG-A12",
+      "requirement": "Fail/cancel/budget mid-tick leaves committed state, cache, revision, next tick and last-good unchanged; stale writes rejected; duplicate input idempotent",
+      "acceptance": "A12",
+      "status": "done",
+      "oracle_class": "in_memory",
+      "implementation_mode": "in_memory",
+      "evidence_class": "in_memory",
+      "substitution_allowed": false,
+      "live_oracle_required": false,
+      "evidence": [
+        "bun test src/lib/blocks/procedural/temporal.test.ts 'EPG-A12 failed candidate and cancellation preserve...' and A11 duplicate/stale input"
+      ]
+    },
+    {
+      "id": "EPG-A13",
+      "requirement": "Live edit respects activation fences; incompatible migration refuses; unrelated branch stays cached",
+      "acceptance": "A13",
+      "status": "done",
+      "oracle_class": "in_memory",
+      "implementation_mode": "in_memory",
+      "evidence_class": "in_memory",
+      "substitution_allowed": false,
+      "live_oracle_required": false,
+      "evidence": [
+        "bun test src/lib/blocks/procedural/temporal.test.ts 'EPG-A13 schema refusal, fenced compatible edit, undo, checkpoint and unrelated cache retention'"
+      ],
+      "gate": "Concurrent user input during a Pass 4 prepared swap is covered only at the world owner; the mounted replay path is A18."
+    },
+    {
+      "id": "EPG-A14-component",
+      "requirement": "Probe shows real source, upstream, resource, cache and field sample of the selected runtime node; stale pick refused",
+      "acceptance": "A14",
+      "status": "done",
+      "oracle_class": "in_memory",
+      "implementation_mode": "in_memory",
+      "evidence_class": "in_memory",
+      "substitution_allowed": false,
+      "live_oracle_required": false,
+      "evidence": [
+        "bun test src/lib/blocks/procedural/operator-probe.test.tsx 3/3 (happy-dom component render, no fixture prose)"
+      ]
+    },
+    {
+      "id": "EPG-A14-mounted",
+      "requirement": "Source/flow/probe side by side with live output in the mounted application",
+      "acceptance": "A14, A17",
+      "status": "blocked",
+      "oracle_class": "integration",
+      "implementation_mode": "not_run",
+      "evidence_class": "not_run",
+      "substitution_allowed": false,
+      "live_oracle_required": true,
+      "evidence": [
+        "workspace-ui.tsx probe wiring committed in 8877ad29; not exercised in a mounted app"
+      ],
+      "gate": "Blocked on Pass 4 (thread b605b26a, still running 2026-12-07): native write_app/patch_app/app.control authoring and mounted acceptance. scripts/e2e/expressive-grammar.mjs is not written; it must drive the Pass 4 candidate, not a story loader.",
+      "live_test_command": "THEOREM_RUN_EPG_MOUNTED=1 node scripts/e2e/expressive-grammar.mjs"
+    },
+    {
+      "id": "EPG-A15-component",
+      "requirement": "Both constructions from public primitives; reusable component with durable identity/version, independent instance parameters, fresh-process round trip with checkpoints",
+      "acceptance": "A15",
+      "status": "done",
+      "oracle_class": "local_process",
+      "implementation_mode": "local_process",
+      "evidence_class": "local_process",
+      "substitution_allowed": false,
+      "live_oracle_required": false,
+      "evidence": [
+        "bun test src/lib/blocks/procedural/expressive-grammar.test.ts 'extract, install in a structurally different world, configure instances independently, round-trip' (Atlas aggregate -> component -> Gray-Scott instrument, two instances)",
+        "bun test src/lib/blocks/procedural/authored-app.test.ts: an authored App type-checks against the generated @theorem/procedural declarations; misuse is refused"
+      ]
+    },
+    {
+      "id": "EPG-A15-mounted",
+      "requirement": "Constructions created through ordinary artifact authoring in an authenticated isolated store",
+      "acceptance": "A15, A21, A22",
+      "status": "blocked",
+      "oracle_class": "integration",
+      "implementation_mode": "not_run",
+      "evidence_class": "not_run",
+      "substitution_allowed": false,
+      "live_oracle_required": true,
+      "evidence": [],
+      "gate": "Blocked on Pass 4 (thread b605b26a, still running 2026-12-07): native write_app/patch_app/app.control authoring and mounted acceptance. scripts/e2e/expressive-grammar.mjs is not written; it must drive the Pass 4 candidate, not a story loader.",
+      "live_test_command": "THEOREM_RUN_EPG_MOUNTED=1 node scripts/e2e/expressive-grammar.mjs"
+    },
+    {
+      "id": "EPG-A16",
+      "requirement": "Inspection resolves only in-scope data; generated decoration not admitted as fact; private refs not in public export",
+      "acceptance": "A16",
+      "status": "done",
+      "oracle_class": "in_memory",
+      "implementation_mode": "in_memory",
+      "evidence_class": "in_memory",
+      "substitution_allowed": false,
+      "live_oracle_required": false,
+      "evidence": [
+        "point-aggregate.ts lineage WeakMap: detached/deserialized aggregates cannot inspect source; ledger.origin carries observed/simulated/derived",
+        "bun test src/lib/blocks/procedural/vector-drawing.test.ts SVG export carries only numeric paths and colours; operator-probe.test.tsx 'keyboard inspection reports original in-scope rows'"
+      ]
+    },
+    {
+      "id": "EPG-A17",
+      "requirement": "Mounted desktop/mobile, light/dark, selected/unselected, keyboard/touch/reduced motion, no composer occlusion, no default new chrome; human signoff separate",
+      "acceptance": "A17",
+      "status": "blocked",
+      "oracle_class": "integration",
+      "implementation_mode": "not_run",
+      "evidence_class": "not_run",
+      "substitution_allowed": false,
+      "live_oracle_required": true,
+      "evidence": [],
+      "gate": "Blocked on Pass 4 (thread b605b26a, still running 2026-12-07): native write_app/patch_app/app.control authoring and mounted acceptance. scripts/e2e/expressive-grammar.mjs is not written; it must drive the Pass 4 candidate, not a story loader. Human visual signoff is a separate gate.",
+      "live_test_command": "THEOREM_RUN_EPG_MOUNTED=1 node scripts/e2e/expressive-grammar.mjs"
+    },
+    {
+      "id": "EPG-A18",
+      "requirement": "Integrated agent turn: user interacts while computation advances; agent edits via canonical control; last-good on failed source; reopen",
+      "acceptance": "A18",
+      "status": "blocked",
+      "oracle_class": "integration",
+      "implementation_mode": "not_run",
+      "evidence_class": "not_run",
+      "substitution_allowed": false,
+      "live_oracle_required": true,
+      "evidence": [],
+      "gate": "Blocked on Pass 4 (thread b605b26a, still running 2026-12-07): native write_app/patch_app/app.control authoring and mounted acceptance. scripts/e2e/expressive-grammar.mjs is not written; it must drive the Pass 4 candidate, not a story loader.",
+      "live_test_command": "THEOREM_RUN_EPG_MOUNTED=1 node scripts/e2e/expressive-grammar.mjs"
+    },
+    {
+      "id": "EPG-A19",
+      "requirement": "Close releases resources; unsupported backend named degradation; no duplicate coordinator; no per-frame inference",
+      "acceptance": "A19",
+      "status": "in_progress",
+      "oracle_class": "integration",
+      "implementation_mode": "in_memory",
+      "evidence_class": "in_memory",
+      "substitution_allowed": false,
+      "live_oracle_required": true,
+      "evidence": [
+        "world.ts dispose clears temporal state, retained checkpoints, inputs and clock-eligible views; temporal.test.ts A10 shows one coordinator across three views",
+        "All new operators declare supportedBackends ['cpu'] only; no GPU path is claimed"
+      ],
+      "gate": "Device loss and mounted resource release need the Pass 4 surface.",
+      "live_test_command": "THEOREM_RUN_EPG_MOUNTED=1 node scripts/e2e/expressive-grammar.mjs"
+    },
+    {
+      "id": "EPG-A20",
+      "requirement": "Negative controls: remove visibility test, corrupt aggregate, bypass delay, drop event, fake source trace, bypass native authoring",
+      "acceptance": "A20",
+      "status": "in_progress",
+      "oracle_class": "in_memory",
+      "implementation_mode": "in_memory",
+      "evidence_class": "in_memory",
+      "substitution_allowed": false,
+      "live_oracle_required": false,
+      "evidence": [
+        "Mutations run and restored 2026-12-07 (each detected): hiddenInterval returns null -> 3 vector tests fail; readProbeSource returns a recorded trace -> operator-probe A14 fails; delay bypass guard removed -> A20 bypass test fails; accepted events dropped -> A20 event test fails; viewport upper edge excluded -> A03 and A06 fail; component digest check skipped -> A02 fails; component instance params ignored -> A15 fails",
+        "expressive-grammar.test.ts 'a corrupted aggregate disagrees with the independent oracle'"
+      ],
+      "gate": "'Bypass native authoring' needs the Pass 4 native path."
+    }
+  ]
+}

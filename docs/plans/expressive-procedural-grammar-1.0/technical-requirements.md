@@ -1,0 +1,59 @@
+# Technical requirements
+
+SPEC-THEOREM-EXPRESSIVE-PROCEDURAL-GRAMMAR-1.0, 2026-12-07. Product flows and acceptance definitions live in [the authorized brief](SPECIFICATION.md). Tests reference these stable IDs. The checklist records execution and gates.
+
+| ID | Trigger, owner and observable obligation | Acceptance |
+|---|---|---|
+| EPG-R01 | A package using computational materials retains its frame, units, bounds, shape, meaning, source revision and producer through evaluation. Quantitative probes read the computed buffer. Large values stay within the runtime or use existing scoped asset refs. | A01, A02, A14, A16 |
+| EPG-R02 | On candidate admission the existing procedural registry checks required and declared ports, units and supported conversions. A failed check leaves the current binding and output intact. | A02, A13 |
+| EPG-R03 | Authored operators execute inside the existing App permissions boundary with declared outputs, deterministic metadata, resource limits and the original source integrity checks. | A02, A12, A19 |
+| EPG-R04 | A reusable component identifies a versioned graph by its own digest, with typed external ports. Independently configured instances round-trip in their containing packages. Original packages retain their existing semantics and hashes. | A01, A15 |
+| EPG-R05 | A point table admitted to a viewport reduces into a bounded numerical grid with explicit inclusion rules, independent sums and counts and documented empty-cell semantics. | A03–A06 |
+| EPG-R06 | Changing transfer, shading or a downstream operator preserves the aggregate resource. Existing scalar consumers can consume its values directly. | A03, A05 |
+| EPG-R07 | Zoom or resolution changes recompute from records. Bin inspection shows exact range, reduction, filter and bounded samples through the source the caller already holds. | A04, A05, A16 |
+| EPG-R08 | CPU aggregation admits bounded chunks and allocations or returns a named refusal. Benchmark separate aggregation and shading per specified workload and report the observed backend and measurement boundary. | A06, A19 |
+| EPG-R09 | Candidate strokes and occluding meshes can be supplied separately. Generated surface hatching and seeded texture retain subject identity independent of style. | A07, A08 |
+| EPG-R10 | Given a camera, the projection clips to the view and splits partially occluded strokes into visible finite segments under bounded work. | A07, A20 |
+| EPG-R11 | A selected visible path maps to its subject and producer at the selected revision/frame. Alternative appearances reuse scene and camera. | A08, A14, A16 |
+| EPG-R12 | The scoped export owner saves valid passive SVG containing only visible geometry with no private source references. | A07, A16 |
+| EPG-R13 | Every construction graph admission rejects a cycle in the subgraph of same-tick dependencies, including after import, mutation, handoff and undo. Delay has a positive capacity, compatible initial value and one writer. | A09 |
+| EPG-R14 | Each accepted stateful tick reads old delay values, evaluates, stages writes and commits once. Failure, cancellation and budget breaches preserve last-good resources and state. | A10, A12 |
+| EPG-R15 | Canonical checkpoints identify graph/config/source, tick, epoch, seed and accepted input cursor. Seek and fresh-process restart produce the same next value as uninterrupted execution. | A11, A13 |
+| EPG-R16 | Timestamped input is revision-fenced and idempotent. A coordinator advances state independently of rendering and probes. Pause, step and seek share that authority. | A10–A13, A19 |
+| EPG-R17 | Public temporal operators produce measurable numeric signals, ordered events and an iterative feedback computation. One seed and event history produce the same output across views. | A10, A11, A15 |
+| EPG-R18 | With a live artifact selected, the contextual probe displays the actual output, upstream data, execution resource and authored source span beside it. Stale selection is refused or rebound explicitly. | A14, A16, A17 |
+| EPG-R19 | Stage-first defaults, phone sheet, accessible interaction, composer and draft survive simultaneous source, graph and output presentation. | A14, A17 |
+| EPG-R20 | During a live edit, the Pass 4 native authoring and prepared activation owners fence source, parameter and input revisions. Failed edits preserve the usable frame. | A13, A18 |
+| EPG-R21 | In an authenticated isolated store, ordinary authoring produces Atlas of motion from simulated trajectories, inspectable aggregate and vector/field projections. | A15, A17, A18 |
+| EPG-R22 | The same public operators produce Living instrument with persistent feedback, derived signal, two synchronized views and independently reused component. | A10, A11, A15 |
+| EPG-R23 | Candidate-bound receipts, fresh-process observations and desktop/phone captures preserve product evidence; native, component and human results retain their classification. | A01, A15–A20 |
+
+## Ownership and binding
+
+Both assigned worktrees were clean on branch `feat/expressive-procedural-grammar-1.0`. UI starts at `f0802e5a0203af5a490fe0bcea6730f39671f609`, also the observed remote `feat/live-computation-1.0` head. Theorem starts at local-only `3c629f1b16deb55767b11ee2d4d2ba1bca6d7ce0`. No compatible backend remote branch was advertised. Pass 4 owns native authoring, mounted acceptance, composer, activation and reconciliation. Reconstruction and glTF retain their current optional producer/export boundaries. The authored Apps library closure and generated declarations must expose each public module.
+
+The computational backend is synchronous bounded CPU TypeScript. Shading uses a grid buffer. Large source records are traversed without creating render objects. Datashader (BSD-3-Clause) informed aggregation, ln and larnt (MIT) informed visibility, vsvg (MIT) informed path representation. Pd/libpd informed delayed control signals and Field informed simultaneous source and output. No external implementation is vendored. No Rust service or new JS dependency is needed for this CPU route. Dynamic GPU parity, if added, needs its own measurements. Rendering retains the predecessor PlayCanvas, ASCII and Luma pins.
+
+The reviewed predecessor materials are PAP D01–D10, PAP Test Plan and adapter contract, Live Computation 1.0 specification and evidence policy, Interaction Profile 0.1 and Progressive Interactive Artifact Streaming plan and review. The live session recall endpoint returned “sessions recall requires a durable graph store”; local specification bundles, checked-out sources and the read-only Pass 4 thread provide the binding.
+
+## Implementation record
+
+Execution and evidence live in [acceptance.checklist.json](acceptance.checklist.json); `scripts/check-spec-oracles.py` (Theorem repository) validates its oracle fields. The modules below sit under `src/lib/blocks/procedural/`, register through `createBuiltinOperators`, and are exported from `@theorem/procedural` with regenerated App declarations (`bun scripts/app-declarations.ts`).
+
+| Module | Owns | Requirements |
+|---|---|---|
+| `material-contract.ts`, `material-hash.js` | Port wiring, unit and shape checks for contract-version-1 operators; synchronous SHA-256 (bundled `@noble/hashes` 2.4.0, MIT, via `scripts/bundle-material-hash.ts`) | R01–R03 |
+| `graph-component.ts` | Multi-node component as `AuthoredOperatorSpec.language = 'theorem.procedural-graph/1'`, stored in the existing `theorem.procedural-component/1` package | R04 |
+| `point-aggregate.ts` | `data.pointAggregate`, `field.normalize`, `field.shade`, `field.sampleCell`, bin inspection | R05–R08 |
+| `vector-drawing.ts`, `vector-visibility.ts` | `draw.surfacePaths`, `draw.visiblePaths`, picking, passive SVG | R09–R12 |
+| `temporal.ts` + `world.ts` | Delays (`state.delay`, `state.eventDelay`, `state.fieldDelay`), events, signals, elementary automaton, Gray-Scott; tick/seek/checkpoint in `ProceduralWorld` | R13–R17 |
+| `operator-probe.tsx` + `workspace-ui.tsx` | Source, upstream, resource and sample probe beside output | R18 |
+
+Decisions taken during the work:
+
+- **Component admission.** A component step must be a built-in operator whose metadata is `pure`, `deterministic`, stateless and versioned. This admits the existing field operators (contour, Sobel and the rest), not only contract-version-1 operators. Authored operators and delays stay outside components. Each compile site passes the live registry, so one registry resolves every step.
+- **Field state.** The brief names Gray-Scott or a cellular automaton. A packed-integer automaton limited to 30 cells was too small for the Living instrument, so `state.fieldDelay` holds a field of up to 4,096 cells, with at most 65,536 cells across all retained slots. Its initial value is a complete field or a deterministic fill and patch. `field.grayScott` uses a periodic 9-point Laplacian and explicit Euler, and refuses `D·dt > 1`. Divergence fails the tick atomically.
+- **Cables hosts.** `cables.signal` keeps mutable host state, so the temporal admission check refuses it.
+- **Declarations.** Regenerating also absorbed declaration drift for `@theorem/ascii` that already existed at the base. The file is generated, so a conflict with Pass 4 is resolved by running the script again.
+
+Open gates: the mounted rows (A14, A15, A17, A18) and parts of A19 and A20 need the Pass 4 native authoring path. Their `live_test_command` names a script that has not been written yet, `scripts/e2e/expressive-grammar.mjs`. It must drive the Pass 4 candidate and must not use a story loader.
