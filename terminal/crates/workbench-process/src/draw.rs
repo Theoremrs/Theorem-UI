@@ -426,6 +426,28 @@ fn blank(buf: &mut Buffer, r: Rect, style: Style) {
     buf.set_style(r, style);
 }
 
+/// The visual top row for a bound terminal: quiet and human-readable while
+/// running normally (no opaque session UUIDs, backend essays, or epoch counters),
+/// surfacing full lifecycle details only while attaching, disconnected, exited,
+/// or lost.
+fn display_header(p: &ProcessPanel, b: &Bound) -> String {
+    let normal_connection = p.connection.is_none_or(|c| c == ConnectionState::Open);
+    if b.running() && !b.attaching() && normal_connection {
+        return match b.profile.as_ref().map(|c| c.label.as_str()) {
+            Some("Shell" | "Herdr shell" | "Native shell" | "herdr-shell" | "native-shell")
+            | None => "Terminal".to_owned(),
+            Some(label) => label.to_owned(),
+        };
+    }
+    let mut head = status_line(b);
+    if let Some(c) = p.connection
+        && c != ConnectionState::Open
+    {
+        head.push_str(&format!(" | connection {c:?}"));
+    }
+    head
+}
+
 fn live(p: &ProcessPanel, b: &Bound, area: Rect, buf: &mut Buffer, cx: &ViewCtx) {
     let g = geo(area);
     let header_style = if b.running() {
@@ -433,12 +455,7 @@ fn live(p: &ProcessPanel, b: &Bound, area: Rect, buf: &mut Buffer, cx: &ViewCtx)
     } else {
         cx.theme.muted
     };
-    let mut head = status_line(b);
-    if let Some(c) = p.connection
-        && c != ConnectionState::Open
-    {
-        head.push_str(&format!(" | connection {c:?}"));
-    }
+    let head = display_header(p, b);
     let button = end_button(g.header, b);
     let head_rows = header_rows(&head, area, button);
 

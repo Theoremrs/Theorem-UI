@@ -230,7 +230,9 @@ test('the drawer shows the workspace only after its owner reveals the selected s
   try {
     const { container } = await mount([], (_, visible) => shown.push(visible))
     act(() => useActivityView.getState().openView({ select: 'terminal:w/b' }))
-    await waitFor(() => row(container, 'terminal:w/b'))
+    await waitFor(
+      () => region(container)?.dataset.selectedWork === 'terminal:w/b',
+    )
     expect(requested).toEqual(['w/b'])
     expect(shown).not.toContain(true)
     await act(async () => complete(true))
@@ -258,7 +260,8 @@ test('a selected terminal keeps its revealed pane when the owner stops listing i
     await waitFor(() => visible.at(-1))
     await act(async () => useActivityView.getState().sync([], 'p', new Set(['terminal'])))
 
-    expect(row(container, 'terminal:p/shell-a')?.getAttribute('aria-pressed')).toBe('true')
+    expect(region(container)?.dataset.selectedWork).toBe('terminal:p/shell-a')
+    expect(region(container)?.textContent).toContain('Not listed as working now')
     expect(visible.at(-1)).toBe(true)
     expect(reveal).toHaveBeenCalledTimes(1)
   } finally {
@@ -405,7 +408,9 @@ test('compact Open work and double-click reveal the same running thread in the d
   await act(async () => open.click())
   expect(router.state.location.pathname).toBe('/')
   expect(region(container)).not.toBeNull()
-  expect(row(container, 'thread:a')?.getAttribute('aria-pressed')).toBe('true')
+  expect(region(container)?.dataset.selectedWork).toBe('thread:a')
+  // Work owns the area: the work finder is hidden until requested.
+  expect(container.querySelector('[data-slot="work-finder"]')).toBeNull()
 
   await act(async () => useActivityView.getState().close())
   const again = await disclosure()
@@ -415,7 +420,7 @@ test('compact Open work and double-click reveal the same running thread in the d
     entry.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })),
   )
   expect(router.state.location.pathname).toBe('/')
-  expect(row(container, 'thread:a')?.getAttribute('aria-pressed')).toBe('true')
+  expect(region(container)?.dataset.selectedWork).toBe('thread:a')
   expect(calls.filter((call) => call.method !== 'GET')).toEqual([])
 })
 
@@ -554,7 +559,7 @@ test('the compact preview counts work; its header opens the drawer on that run',
   })
   await waitFor(() => region(container))
   expect(useActivityView.getState().selected).toBe('thread:b')
-  expect(row(container, 'thread:b')?.getAttribute('aria-pressed')).toBe('true')
+  expect(region(container)?.dataset.selectedWork).toBe('thread:b')
   expect(router.state.location.pathname).toBe('/')
 })
 
@@ -619,15 +624,75 @@ test('an unmounted workspace lists a project run, its specialist and a host term
   ).toBe(true)
 })
 
-test('the view says what it cannot see', async () => {
+test('the view says what it cannot see inside the work finder disclosure', async () => {
   const { container } = await mount([thread('a')])
   act(() => useActivityView.getState().openView({ origin: null }))
   await waitFor(() => region(container))
+  const disclosure = container.querySelector<HTMLButtonElement>(
+    '[aria-expanded][data-activity-chrome]',
+  )
+  const toggle = [
+    ...container.querySelectorAll<HTMLButtonElement>('button[aria-expanded]'),
+  ].find((btn) => btn.textContent.includes('What this view cannot see'))!
+  expect(disclosure).not.toBeNull()
+  await act(async () => toggle.click())
   const text = region(container)!.textContent
   expect(text).toContain('Project runs have not been listed')
   expect(text).toContain(
     'Side-chat views are listed when the workspace is open here',
   )
+})
+
+test('full workspace removes composer clearance and hides the work finder when work is selected (DR-03, WS-01)', async () => {
+  const { container } = await mount([thread('a'), thread('b')])
+  act(() =>
+    useActivityView.getState().openView({ origin: null, select: 'thread:a' }),
+  )
+  await waitFor(() => region(container)?.dataset.selectedWork === 'thread:a')
+  // Work owns the area: no permanent Work index or coverage footer wrapping it.
+  expect(container.querySelector('[data-slot="work-finder"]')).toBeNull()
+  expect(region(container)?.textContent).not.toContain(
+    'What this view cannot see',
+  )
+  const expand = container.querySelector<HTMLButtonElement>(
+    '[aria-label="Expand to full workspace"]',
+  )!
+  await act(async () => expand.click())
+  expect(region(container)?.dataset.activityPlacement).toBe('full')
+  expect(region(container)?.style.bottom).toBe('var(--sheet-inset)')
+})
+
+test('expanding a live workspace terminal hands off directly to the immersive workbench', async () => {
+  const revealed: string[] = []
+  const unregister = registerActivitySource('p', {
+    terminals: async () => [
+      { workspace: 'w', session: 'sh-1', label: 'Shell', state: 'running' },
+    ],
+    revealTerminal: async (resource) => {
+      revealed.push(resource)
+      return true
+    },
+  })
+  try {
+    const { container } = await mount([], () => {})
+    act(() =>
+      useActivityView
+        .getState()
+        .openView({ origin: null, select: 'terminal:w/sh-1' }),
+    )
+    await waitFor(
+      () => region(container)?.dataset.selectedWork === 'terminal:w/sh-1',
+    )
+    const expand = container.querySelector<HTMLButtonElement>(
+      '[aria-label="Expand to full workspace"]',
+    )!
+    await act(async () => expand.click())
+    await waitFor(() => useShell.getState().workbench === 'full')
+    expect(useActivityView.getState().open).toBe(false)
+    expect(revealed).toContain('w/sh-1')
+  } finally {
+    act(unregister)
+  }
 })
 
 test('work that finishes under focus keeps its row and the preview until focus leaves', async () => {

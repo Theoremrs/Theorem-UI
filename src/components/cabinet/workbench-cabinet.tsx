@@ -61,12 +61,14 @@ export function WorkbenchCabinet({
   projectId,
   projectTitle,
   expanded = false,
+  active = true,
 }: {
   host: WorkbenchCabinetHost
   overlay: HTMLElement | null
   projectId: string
   projectTitle: string
   expanded?: boolean
+  active?: boolean
 }) {
   const [published, setPublished] = useState<Published>()
   const sink = useRef<((action: CabinetAction) => void) | undefined>(undefined)
@@ -80,6 +82,7 @@ export function WorkbenchCabinet({
   // The panel's geometry changes at most once a frame; the epoch says whether
   // it did. Actions are drained on the same tick, while a controller listens.
   useEffect(() => {
+    if (!active) return
     let epoch = 0
     let frame = 0
     const tick = () => {
@@ -97,9 +100,9 @@ export function WorkbenchCabinet({
     }
     frame = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(frame)
-  }, [host])
+  }, [host, active])
 
-  if (!overlay || !published?.geometry) return null
+  if (!active || !overlay || !published?.geometry) return null
   return createPortal(
     <Layer
       // A new project starts a new controller.
@@ -168,12 +171,18 @@ function Layer({
   const gestures = useScrollGestures(surface, cellOf(geometry)[1])
   return (
     // A zero-size anchor at the grid's corner: its children are positioned in
-    // the grid's cells and nothing of it takes the grid's pointer. Keys typed
-    // in its controls belong to them, not to the workbench behind.
+    // the grid's cells and nothing of it takes the grid's pointer. Bare keys
+    // typed in its controls belong to them, while workbench switching chords
+    // (Alt+Cmd/Ctrl+* and Ctrl+`) still reach the workbench behind.
     <div
       data-workbench-cabinet=""
       className="absolute top-0 left-0 size-0 font-mono text-[0.78125rem] text-term-ink"
-      onKeyDown={(event) => event.stopPropagation()}
+      onKeyDown={(event) => {
+        const workbenchChord =
+          (event.altKey && (event.metaKey || event.ctrlKey)) ||
+          (event.ctrlKey && !event.metaKey && !event.altKey && event.key === '`')
+        if (!workbenchChord) event.stopPropagation()
+      }}
       {...gestures}
     >
       <CabinetOverlay

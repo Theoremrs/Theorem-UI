@@ -9,6 +9,8 @@ export interface ActivitySource {
   /** Reveal an exact listed session in the workbench, if the host still serves it. */
   revealTerminal?: (resource: string, signal: AbortSignal) => Promise<boolean>
   revealSideChat?: (resource: string, signal: AbortSignal) => Promise<boolean>
+  /** Run a human-initiated built-in workbench action (`side-chat.choose`, `changes.open`, `cabinet.open`, etc.). */
+  act?: (action: string, panel?: string) => string
 }
 
 const sources = new Map<string, ActivitySource>()

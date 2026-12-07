@@ -70,6 +70,10 @@ pub fn register(
 pub fn actions() -> Vec<ActionDescriptor> {
     use ActionIntent::{Create, Destroy, Start};
     vec![
+        // Open the profile/session chooser deliberately from an existing terminal.
+        ActionDescriptor::new("shell.profiles", "Change profile / Attach session", Start)
+            .emits(EffectKind::TerminalDetach)
+            .emits(EffectKind::TerminalAbandonOpen),
         // The selected session row of the chooser.
         ActionDescriptor::new("shell.attach", "Attach to session", Create)
             .emits(EffectKind::TerminalAttach),

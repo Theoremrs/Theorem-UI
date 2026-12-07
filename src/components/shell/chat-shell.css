@@ -16,11 +16,13 @@
   flex: none;
   height: 100%;
 }
-.appearance-vault-header {
+.appearance-vault-header,
+.appearance-compact-theme {
   display: none;
 }
 @media (max-width: 38rem) {
-  .appearance-vault-header {
+  .appearance-vault-header,
+  .appearance-compact-theme {
     display: block;
   }
   .appearance-docked-rail {

@@ -93,6 +93,12 @@ import {
   WorkbenchImmersiveStory,
 } from '@/components/workbench/workbench-story'
 import { WorkbenchTerminalProgramReportStory } from '@/components/workbench/workbench-program-report-story'
+import {
+  PresenceExpandedSingleStory,
+  PresenceExpandedSplitStory,
+  PresenceInlineJourneyStory,
+} from '@/components/workbench/presence-journey-story'
+import { PresenceTwoAgentsTaskStory } from '@/components/workbench/presence-two-agents-story'
 import { WorkbenchAppearanceStory } from '@/components/workbench/workbench-appearance-story'
 import { WorkbenchSemanticOverlayStory } from '@/components/workbench/workbench-semantic-overlay-story'
 import {
@@ -1863,6 +1869,10 @@ export const REGISTRY: Readonly<Record<string, ComponentType>> = {
     expanded: true,
     selected: 'thread:thread-app-gallery',
   }),
+  'presence-inline-journey': PresenceInlineJourneyStory,
+  'presence-expanded-single': PresenceExpandedSingleStory,
+  'presence-expanded-split': PresenceExpandedSplitStory,
+  'presence-two-agents-task': PresenceTwoAgentsTaskStory,
   'face-bench': FaceBench,
   'face-book': FaceBook,
   'face-in-shell': ShellCompareStory,

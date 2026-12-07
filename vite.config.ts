@@ -374,6 +374,10 @@ const config = defineConfig({
           handler: './src/server/dictation-proxy.ts',
           method: 'GET',
         },
+        '/api/environment/v1/workspaces/:workspace/terminal/stream': {
+          handler: './src/server/terminal-stream-proxy.ts',
+          method: 'GET',
+        },
         ...(!cloudflare && {
           '/desktop/session': {
             handler: './src/server/desktop/session.ts',

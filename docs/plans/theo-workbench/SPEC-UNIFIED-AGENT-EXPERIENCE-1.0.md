@@ -1,10 +1,17 @@
 # Theorem — Unified Agent Experience
 
 **Specification:** SPEC-UNIFIED-AGENT-EXPERIENCE-1.0  
-**Date:** 25 November 2026  
+**Revision:** 1.1 — inline-terminal preservation and immersive expansion  
+**Date:** 2 December 2026; original specification dated 25 November 2026  
 **Status:** Proposed implementation specification; approved product direction, with defaults selected below for implementation.  
 **Audience:** Product design, Theorem-UI, Rust workbench, harness/runtime, and artifact maintainers.  
 **Delivery:** A coherent first release followed by durable-agent portability and advanced workspace capabilities. No application changes or runtime acceptance tests were performed while writing this specification.
+
+## Presentation correction — 2 December 2026
+
+The original inline command terminal and the current Pi agent-terminal treatment are the baseline. Extend that experience into the immersive workspace. A deliberate click, keyboard activation, or touch opens the same work directly; the optional drawer is an additional placement. The full workspace contains the existing application rail and tightly joined working panes, with direct local input. The ordinary conversation composer is preserved outside that presentation.
+
+The accompanying [Agent presence redesign brief](AGENT-PRESENCE-REDESIGN-BRIEF.md) supplies the visual references, current source evidence, implementation sequence, and PRES-01–10 acceptance cases. This revision removes the prior mandatory overview/list, drawer-first, double-click-first, and artificial exclusive human-lease requirements. Existing execution, artifact, authorization, storage, and portability contracts remain effective. It is the first presentation redesign to consume Gemini's design framework; Nu-first capability integration remains a separate track.
 
 ## 1. Product contract
 
@@ -20,7 +27,7 @@ The defining user experience is: see who is doing what; open the relevant work; 
 | --- | --- |
 | UX-01 | Use Dockview for major TSX application surfaces and the existing Rust workbench dock for panes within the agent workspace. Each rectangle has one layout owner. |
 | UX-02 | Navigation, opening, expanding, and closing a view must not implicitly launch, restart, stop, or duplicate execution. |
-| UX-03 | Default to one readable selected surface with a stable overview of other relevant runs. Allow deliberate comparison and additional splitting. |
+| UX-03 | Preserve the original inline terminal. Open its work directly into a readable immersive surface; retain a saved arrangement or add panes deliberately. Other work is findable on request; a persistent overview/list is optional. |
 | UX-04 | Preserve selection, input target, pane order, geometry, and inspected scroll position during unrelated activity. |
 | UX-05 | There is no first-class Needs you destination, attention inbox, unresolved-decision counter, blocker-priority lane, or automatic focus takeover. |
 | UX-06 | Report waiting, failure, disconnection, and completion truthfully within the affected work. Existing authorization remains effective. |
@@ -61,15 +68,15 @@ Two distinctions are deliberate. Rex documents a block-close operation that ends
 
 ## 3. User-facing surfaces
 
-### 3.1 Compact agent activity
+### 3.1 Inline terminal and compact agent activity
 
-The compact Ratatui/Ratzilla component is a readable preview of real work. Each entry contains the agent's representation and name, a short assignment label, an observed activity or result, and a useful excerpt or preview. Two runs by the same agent share its identity while displaying different assignments.
+The existing inline Ratatui/Ratzilla command terminal remains the primary command presentation in its conversation/tool-call context. Preserve its compact frame, content-sized width, real output, status, copy behavior, and useful disclosure. Agent identity supports the content without a compulsory metadata row. Non-command work uses its actual agent/task presentation. An optional work-count shortcut does not replace the inline content. Two runs by the same agent share identity while retaining distinct assignments.
 
-**CP-01 — Selection.** A single click on an entry header selects that entry and its preview. A separate disclosure expands or collapses an inline preview. Selection does not navigate or submit input.
+**CP-01 — Disclosure and selection.** The existing inline disclosure folds or reveals output. Text selection and copying retain ordinary behavior. An optional work finder can select entries, but selection in that finder is not a required step before opening the inline terminal's work.
 
-**CP-02 — Opening.** Double-clicking the entry header reveals its run in the preferred work surface. The initial preference is the drawer. A visible Open work action performs the same operation through pointer, Enter, Space, or touch. Double-clicking selectable code/output retains normal text selection; touch requires no double-tap gesture.
+**CP-02 — Opening.** One activation of a small Open workspace affordance in the existing terminal header reveals the same work directly in the immersive workspace. Keyboard and touch have equivalent actions. An explicitly saved drawer preference may be restored; a drawer or activity list is never a required intermediate step. Double-click is optional and never overrides normal output word selection.
 
-**CP-03 — Continuity.** Opening resolves the existing run and its useful resource, preserving a previously chosen presentation. It focuses workspace chrome, not terminal input. Repeated opening reveals the existing view rather than creating another execution.
+**CP-03 — Continuity.** Opening resolves canonical command-call/resource/run/session bindings and preserves the chosen presentation, applicable draft/caret, selection, history anchor, and local application state. Explicit user activation can focus the supported input in the selected work; the activation key is not submitted as terminal input. Observation-only content remains observational. Repeated opening reveals existing work without another execution. Command text and display labels never supply execution identity.
 
 **CP-04 — Honest previews.** Previews are observational and never resize a PTY, acquire input control, or create another interactive runtime. Background previews may update more slowly than the selected surface.
 
@@ -79,23 +86,21 @@ Agent representations may be expressive and user-created. Artifact previews may 
 
 **DR-01 — Placement.** The bottom drawer overlays the intended page/sidebar area. It leaves the composer's input and actions visible, reachable, and unobstructed, including when the composer grows or the keyboard appears. It does not reflow the underlying page. A right-side drawer supports the user's docked or overlay preference.
 
-**DR-02 — Default arrangement.** Show the selected run's main surface with a stable list or small previews of other runs. The initial scope is the current project/workspace. An explicit All work scope can include other authorized projects; show project labels where needed to disambiguate.
+**DR-02 — Default arrangement.** Show the actual selected work or the user's saved working panes. A management column, scope tabs, and repeated action rows are not required. Finding other work and choosing an authorized project scope remain available through an optional picker or contextual control, with project labels where needed.
 
-**DR-03 — Expansion.** Expand opens the full agent workspace with the same selection, view state, and run bindings. Restore returns to the prior drawer placement and size. Responsive compression changes the effective presentation without overwriting the saved arrangement.
+**DR-03 — Expansion.** Expand changes presentation to the immersive workbench with the same work, selection, applicable view state, and run bindings. It does not merely enlarge the Activity manager. Full workspace placement uses the content area beside the application rail and does not reserve conversation-composer clearance. Return restores the actual origin: inline conversation or a previously chosen drawer, including its saved position and size. Responsive adaptation preserves the saved arrangement.
 
 **DR-04 — Closing and focus.** Close detaches the drawer view. It restores focus to the originating control when possible. Escape closes only when workspace chrome owns the key; terminal, editor, and nested controls retain their own Escape behavior. Clicking usable conversation content does not implicitly close the drawer.
 
 ### 3.3 Full agent workspace
 
-> **Extended 2026-11-30** by [SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0](SPEC-THEOREM-IMMERSIVE-AGENT-WORKSPACE-1.0.md). The full workspace is immersive: tiled terminals fill the viewport beside the navigation rail, with no global composer; panes are composed directly; terminal appearance follows the application, workspace and pane levels; and agents have representations that never take input or focus. WS-01 to WS-06 still hold. Its acceptance criteria are recorded as `IAW-AC-01` to `IAW-AC-20`; see the [implementation record](immersive-workspace.md).
-
-**WS-01 — Composition.** One selected work surface occupies the primary area. A stable overview shows other relevant runs. Pinning a second view enables comparison; users can then split further. Visible pane count never limits the number of executions.
+**WS-01 — Composition.** The retained application rail and actual working panes define the immersive workspace. One pane can fill the working area. Saved or deliberately added panes share tight seams. Preserve the existing Pi agent-terminal treatment. There is no compulsory global heading, top-level tab strip, work index, avatar column, coverage footer, or shared composer. Application-local tools appear as needed. Visible pane count never limits execution count.
 
 **WS-02 — Order.** Within a chosen grouping, initial order follows insertion. Manual order persists. New work joins predictably; output volume, failure, waiting, and completion do not reorder existing items. A new event cannot change the user's selected run.
 
 **WS-03 — Relationships.** Show delegation, dependency, or handoff relationships only when backed by explicit records. Unrelated runs can share the space without appearing to collaborate. Do not draw a hierarchy merely because several agents are visible.
 
-**WS-04 — Work selection.** The first opening chooses a meaningful available surface: changes, a document, browser, terminal, or another registered representation. Once the user chooses a presentation, retain that choice for the view. Details such as traces and raw tool events are available on request.
+**WS-04 — Work selection.** Opening from an inline terminal reveals that originating work and its canonical agent/session context; it does not substitute an unrelated preferred view. A completed command opens its retained result, not a new shell. Subsequent choices of changes, documents, browser, terminal, or another registered presentation are retained. Traces and raw tool details remain available on request.
 
 **WS-05 — Completion.** Completed work remains in place with its useful result until the user removes it from the current arrangement or changes scope. Completion does not collapse a pane, erase the output, or produce celebratory motion or sound by default.
 
@@ -115,11 +120,9 @@ Documents use a readable measure. Charts, applications, and spatial scenes can f
 
 **IN-01 — Explicit recipients.** Looking at an agent does not change the main composer's recipient. Message agent is an explicit action that establishes a visible recipient and preserves drafts per target. A conversation pane with its own input must clearly identify that input's recipient. Drafts are never silently moved between agents.
 
-**IN-02 — Terminal control.** Opening, focusing, or selecting output in an observational terminal view does not acquire input control. Take control is an explicit action; a terminal explicitly started for the human can grant that client control as part of creation. Once control is acknowledged, focusing its input surface routes typing to that terminal. Show the target and current controller. Read-only previews cannot capture keystrokes. Multi-terminal broadcast is an explicit, separately scoped operation and is outside the first release.
+**IN-02 — Terminal control.** A supported, authorized interactive terminal accepts ordinary typing and paste into its focused input. Such human input or direct manipulation fences subsequent conflicting agent writes to that target until explicit handback, following Application SDK §11.3. Selecting/copying output does not take control or pause work. Read-only command records and passive previews remain observational. Target binding is explicit and no activation keystroke is replayed as input. Multi-terminal broadcast remains separately scoped and outside the first release.
 
-**IN-03 — Shared input.** One controller owns a terminal's input and PTY size at a time. Human takeover stops further agent input to that terminal until control is released. This does not claim to undo a command already received by the process. Readers can remain attached without acquiring control. Closing the controlling view releases its control claim without killing the process. Client loss expires the claim under the provider's declared lease policy. The host fences input/resize from old claims; an agent reacquires control through the owner before sending more input. Unsupported arbitration leaves competing attachments observational.
-
-*Gate 0 decision 1 (2026-11-26, the owner): no lease.* There is no view- or client-level control lease, and workbench R28 stands: every view of the person's own may type, paste and resize. Control is arbitrated between the person and agents, not between views. An agent's input to a terminal needs an explicit control claim issued by the owner (API-05). Input from the person stops further agent input to that terminal until the person releases it, and the agent reacquires a claim through the owner before it sends more. An agent's claim ends when its run ends, when the person takes over, or when it releases it; there is no timed expiry. PTY size follows the same rule: any of the person's views may resize and the latest resize wins (R28), an agent resizes only while it holds a claim, and a passive thumbnail never resizes. Where this paragraph and IN-02, IN-03, Section 8.3 or UI-05 differ, this paragraph holds. IN-02's rule that opening, focusing or selecting output in a view never sends input is unchanged.
+**IN-03 — Shared input.** Preserve supported same-user multi-view typing, paste, and resize without adding an artificial exclusive, expiring human lease. The existing provider orders input/resize and fences stale or unauthorized agent writes. Human intervention affects the addressed target; unrelated work continues. Already accepted commands keep their actual outcomes. Closing a view detaches it without killing the process or implicitly handing the target back to an agent. Resume uses explicit handback and fresh owner state. Report genuinely unsupported provider behavior locally.
 
 **IN-04 — Agent-created surfaces.** Creating auxiliary work preserves the user's focus and visible geometry by default. Register the work in the background or an existing tab group; an explicit request such as “show tests beside this” can authorize a new visible split. Record the creating run, parent resource, and session so the agent can inspect its resources and manage its own views by identity. User retention/pinning prevents automatic cleanup of a view. Creation grants no authority over unrelated resources. Reveal to the user is a separate action supported by the current instruction context.
 
@@ -139,7 +142,7 @@ The following sections define the shared contracts and implementation work. Exis
 
 Adopt this file as a companion in `docs/plans/theo-workbench/`. On implementation, amend the placement statements in the existing workbench specification Sections 0, 2, and 4.1 and in its architecture Sections 1 and 11 item 3. Those statements assume replacement of the entire chat interior, including its Dockview composition. This specification instead gives Dockview ownership of general application composition and treats the Rust workbench as a revealable major surface with its own inner layout. [T1], [T2]
 
-The selected-agent composition in Section 3 is the default when entering from agent activity. Existing Files, Changes, editors, conversation, and tool-picker capabilities remain available as registered workbench presentations and deliberate layouts. Theia retirement and capability-parity obligations remain separate; this amendment does not restore a permanent second IDE or delete those obligations.
+The originating-work composition in Section 3 is the default when entering from the inline terminal. Existing Files, Changes, editors, conversation, and tool-picker capabilities remain available as registered workbench presentations and deliberate layouts. Theia retirement and capability-parity obligations remain separate; this amendment does not restore a permanent second IDE or delete those obligations.
 
 Preserve existing resource owners, effect/completion semantics, generated wire types, draft preservation, semantic accessibility, and the Artifact Cabinet's representation contract. Update the existing technical requirements and acceptance ledger with cross-references to this document's IDs. Do not maintain contradictory placement rules in two specifications.
 
@@ -264,15 +267,15 @@ The same resources people use must be inspectable and operable by agents through
 | Create view / close view | Resource/view ID; attach/detach presentation only. |
 | Start assignment / start terminal / run artifact | Explicit resource definition, workspace/provider, configuration, and operation ID; creates execution through its owner. |
 | Message agent | Agent/run or conversation ID and message ID; explicit delivery/queue semantics. |
-| Take terminal control | Terminal ID, epoch, requesting controller identity, and request ID; the owner grants/returns a fencing claim after authorization and arbitration. |
-| Terminal input / resize | Terminal ID, epoch, owner-issued control claim, and operation/input identity; ordered and validated by the host. |
-| Release terminal control | Terminal ID, epoch, owner-issued control claim, and request ID; releases that claim without ending the process. |
+| Human intervention / agent handback | Exact target/session and caller; ordinary human input fences subsequent conflicting agent writes, and explicit handback resumes through the existing owner with fresh state. |
+| Terminal input / resize | Terminal ID, epoch, authorized caller and operation/input identity, plus existing provider fencing where applicable; ordered and validated by the host. |
+| Detach input/view attachment | Exact target/attachment and caller; releases that attachment without ending execution or silently resuming agent input. |
 | Edit / commit artifact | Artifact ID, base revision, mutation ID, and typed edit; resolves through document/artifact authority. |
 | Pause / resume / stop | Run/runtime ID and supported scope; asynchronous acknowledgment and actual result. |
 
 **API-05.** The invocation envelope includes caller/run identity, authorized scope, exact target, request/operation ID, applicable base revision or epoch, and any required input-control claim. Capture the caller's default target at dispatch. User focus cannot change a background agent's destination.
 
-An acquisition request does not require an existing control claim. Only the terminal owner issues that claim; a client cannot mint it. Subsequent input, resize, and release use the granted claim, and input is withheld until acquisition is acknowledged.
+Existing provider control or fencing tokens remain owner-issued where required; a client cannot mint them. Preserve their real semantics without adding an artificial exclusive human lease. Same-user view interaction follows IN-02/03 and the newer SDK contract.
 
 **API-06.** Names are discovery conveniences. Multiple matches produce a typed ambiguous-target result and candidate IDs without acting. A missing or stale resource never falls back to the currently focused pane or to another project's resource.
 
@@ -282,7 +285,7 @@ An acquisition request does not require an existing control claim. Only the term
 
 **API-09.** Authorization is applied by the resource owner for every read, write, subscription, and export. Adapter status reports cannot grant capabilities or satisfy an approval. Scope follows the target resource and caller, not the currently displayed project name.
 
-**API-10.** Resource creation, view placement, view selection, keyboard focus, and message recipient are separate effects. Agent-originated operations default to background placement and preserve the latter three. An explicit user navigation instruction such as “show that run” may activate the requested surface and focus its chrome; it never implicitly enters terminal input or changes the composer recipient. The host derives that authority from the user action/instruction context; a model-supplied boolean alone cannot grant it.
+**API-10.** Resource creation, view placement, view selection, keyboard focus, and message recipient are separate effects. Agent-originated operations default to background placement and preserve the latter three. Explicit user navigation can activate the requested surface; direct expansion may focus its supported local input without submitting text or changing an unrelated composer's recipient. The host derives that authority from the user action/instruction context; a model-supplied boolean alone cannot grant it.
 
 ### 8.3 External terminal agents
 
@@ -290,7 +293,7 @@ Native Theorem agents use structured owner events. External CLI agents use an ex
 
 An OSC 7501 adapter is an optional interoperability path inspired by Rex's Program Status Protocol. It must bound and validate incoming records, distinguish report provenance, and keep reported state separate from Theorem's authoritative run outcomes. Adopting the protocol does not require adopting Rex's UI or its program-resume mechanism. [R4]
 
-For shared terminals, one controller determines the authoritative PTY size. Other views render the existing screen through their own viewport. A passive thumbnail never triggers resize. Moving the interactive view transfers the size role deliberately; stale controllers lose input/resize authority. Existing host-side terminal providers remain responsible for process lifetime.
+A terminal has one actual PTY size at a time. Supported interactive views may request resize through the existing provider's ordering/active-view policy; this does not require an exclusive human lease. Passive thumbnails never resize the PTY. Preserve stale-input fencing and host ownership of process lifetime.
 
 ## 9. Artifact working surfaces
 
@@ -408,9 +411,9 @@ Compare correctness/evidence, latency, resource use, and required persistence pr
 
 **UI-03.** Double-click, drag, hover, and character expression are never the only route to an action or its meaning. Touch targets and text scaling follow the host's accessibility rules. Reduced motion disables decorative loops without hiding activity or connection state.
 
-**UI-04.** Layout responds to the actual container. Respect renderer minimum sizes; collapse the overview or use tabs/focused views before shrinking text to fit. A retained wide arrangement survives temporary narrowing. On narrow/mobile surfaces, show one principal work surface with direct access to run switching, conversation, and Open work; do not squeeze the desktop grid onto the screen.
+**UI-04.** Layout responds to the actual container. Respect renderer minimum sizes; reveal one focused working view with on-demand switching before shrinking text to fit. A retained wide arrangement survives temporary narrowing. On narrow/mobile surfaces, keep the originating work, local input, and return action usable; do not squeeze the desktop grid onto the screen or add a mandatory global tab strip.
 
-**UI-05.** Resize the host surface using measured pixels and pass measured cell metrics to the Rust dock. Only the inner owner computes cell geometry. An interactive terminal's PTY resize follows its control owner; decorative previews remain observational.
+**UI-05.** Resize the host surface using measured pixels and pass measured cell metrics to the Rust dock. Only the inner owner computes cell geometry. Interactive PTY resize follows the existing provider's ordering/active-view policy; decorative previews remain observational.
 
 **UI-06.** Use virtualized/paged history, event-driven redraw, bounded per-source queues, and coalesced preview refresh. Foreground interaction takes priority over offscreen decoration. Do not render every agent at a full animation rate solely to make the workspace look busy.
 
@@ -430,7 +433,7 @@ For each workload, publish output/event rate and resource complexity so the meas
 
 ## 13. Delivery plan and integration seams
 
-The first coherent release comprises Gates 0–3. Gates 4–5 add portability and provider experiments. Each gate has an independently reviewable outcome. Feature delivery must preserve the existing owner's invariants throughout; do not briefly introduce duplicate execution as a migration shortcut.
+The first coherent release comprises Gates 0–3. Gates 4–5 add portability and provider experiments. The inline-terminal preservation and expansion slice is the first redesign to consume the new design framework; work on the existing-owner journey need not wait for wider inventory, Nu, IDE, or Studio integrations. Each gate has an independently reviewable outcome. Feature delivery preserves existing owner invariants throughout, including no duplicate execution during migration.
 
 ### Gate 0 — Reconcile authority and contracts
 
@@ -452,11 +455,11 @@ Primary seams: `src/lib/workbench/agent/sessions.ts`, `conversation/port.ts`, `c
 
 ### Gate 2 — Deliver compact, drawer, and full-workspace interaction
 
-Connect Open work/reveal operations to the existing shell and workbench. Implement the selected-surface default, stable overview, deliberate comparison, persistent order, local state, and responsive adaptation. Add keyboard/touch equivalents, explicit terminal control, and calm status behavior.
+Preserve the original inline terminal and connect its expansion action to the immersive workbench. Retain the Pi terminal treatment, direct local input, stable view state, tight splits, and deliberate additional surfaces. Supply keyboard/touch equivalents and optional work discovery without a mandatory activity list. Use the design framework and the original command-live fixture; collect PRES-01–10 evidence from the accompanying redesign brief.
 
 Primary seams: `src/components/shell/chat-shell.tsx`, `src/components/shell/dock.tsx`, `src/components/workbench/workbench.tsx`, its semantic overlay, and the existing `workbench-core`/`workbench-dock` crates. Keep major TSX geometry and inner Rust geometry independent.
 
-**Exit:** the same run moves through compact preview, drawer, and full workspace with stable input, history, and resource identity. The composer remains usable above/beside the drawer, and background events do not alter focus or arrangement.
+**Exit:** the original inline terminal opens directly into the same work in the immersive workspace, accepts supported direct input, gains one deliberate adjacent surface, and returns with identity and state intact. The optional drawer leaves the conversation composer usable; the full workspace omits it while preserving its draft. A recorded journey proves visual continuity; live owner evidence proves execution continuity. Background events preserve focus and arrangement.
 
 ### Gate 3 — Deliver durable artifacts and basic agent identity
 
@@ -480,8 +483,6 @@ Add one materially different knowledge/retrieval provider and isolated evaluatio
 
 ## 14. Acceptance and evidence
 
-> The immersive workspace extension adds its own Section 11 criteria to the same acceptance file as `IAW-AC-01` to `IAW-AC-20`.
-
 Add these cases to the existing workbench acceptance system rather than creating a parallel testing authority. Record each as pass, fail, or not run. Each result includes source revision, build, environment/provider, reproduction steps, observed IDs/cursors, and relevant receipts or captures.
 
 Source inspection proves wiring. Deterministic reducer/replay tests prove ordering, stale-result handling, and layout state. Browser interaction proves accessible behavior and focus. Live owner/provider tests prove persistence, input control, stop semantics, and actual continuation. A gate requiring live evidence remains unproven when only mocks or replay are available.
@@ -490,11 +491,11 @@ Source inspection proves wiring. Deterministic reducer/replay tests prove orderi
 | --- | --- | --- |
 | AC-01 | Start two assignments for one named agent and another unrelated assignment. Preserve one agent identity, distinct run IDs, accurate grouping, and no invented collaboration. | ID-01, WS-03, AG-01 |
 | AC-02 | Observe a native side chat, a delegated specialist, and an external terminal session together. Each uses its existing owner; instrumented and uninstrumented states remain distinguishable. | OW-01–02, ST-01, API-01–03 |
-| AC-03 | Repeatedly open a compact entry using double-click, keyboard, and touch-equivalent controls; expand and restore. Assert unchanged run/resource IDs and no extra launch request. | CP-01–04, DR-03, UX-02 |
+| AC-03 | Activate the original inline terminal's workspace affordance with click, keyboard, and touch; expand directly and return. Preserve command/run/resource/session identity, applicable draft/caret/history/selection, and recognizable rendering. Assert no extra launch or input replay. | CP-01–04, DR-03, UX-02, PRES-01–06/10 |
 | AC-04 | Close and reopen a running side-chat view and a terminal view after more output occurs. Verify work continued. Separately Stop and verify acknowledgment, affected child scope, and final outcome. | IN-06–07, RC-01–02 |
 | AC-05 | Type a draft for agent A while viewing B and receiving output from C. Confirm recipient, draft, focus, order, and scroll remain unchanged; subsequent submission reaches A once. | UX-04, IN-01, WS-02 |
 | AC-06 | Issue an agent command to an exact terminal while the user changes focus. The target remains fixed. Try a duplicate label and a deleted ID; no input reaches a fallback pane. | API-05–07 |
-| AC-07 | Take terminal control, select/copy output, close the controlling view, and disconnect a client. Verify lease release/expiry, stale-controller fencing, explicit reacquisition, and no process kill. *Restated by Gate 0 decision 1 (no lease, see IN-03): recorded as `UAE-AC-07` in the acceptance file.* | IN-02–03, UI-05 |
+| AC-07 | Type/paste or directly manipulate a target and verify subsequent conflicting agent writes are fenced until explicit handback. Selection/copy alone does not interrupt. Same-user interactive views retain supported input/resize without an artificial exclusive human lease. Closing/disconnecting a view does not kill the process or silently resume agent input. | IN-02–03, UI-05, PRES-07 |
 | AC-08 | Create auxiliary work while the user reads. Preserve visible geometry and focus. An explicit show-beside instruction can place it deliberately; closing agent-created views leaves user-retained views intact. | IN-04, API-10 |
 | AC-09 | Deliver duplicate/out-of-order events, equal offsets on different resources/epochs, a cursor gap, and a late view response. Reconcile without losing valid output, duplicating events, applying stale content, or launching work. | EV-01–04, ST-02 |
 | AC-10 | Lose the response to an accepted terminal input or external effect. Inspect its receipt/outcome and reconcile; do not blindly resend. | RC-03, API-07 |
@@ -519,9 +520,9 @@ AC-01–21 gate the first coherent release as applicable to its supported provid
 
 Use three real assignments: a code change, an unrelated research task, and an external terminal task. Give at least one agent a user-created identity. Produce an interactive artifact with a visible parameter and a saved result.
 
-1. Begin in the normal conversation and compact activity component.
-2. Open the code run into the drawer; keep the composer usable.
-3. Retain another run beside it, then expand the whole agent workspace.
+1. Begin in the normal conversation with the original inline terminal rendering real work.
+2. Activate its workspace affordance once; reveal the same work directly in the immersive workspace, preserving the Pi agent-terminal treatment. Exercise an optional drawer separately.
+3. Open another run beside it using tight working panes. The full workspace has direct local input and no shared composer.
 4. Inspect older output while the other assignments continue. Focus and order remain stable.
 5. Open the produced artifact beside conversation through Dockview; change its parameter.
 6. Move/expand the artifact, inspect its source, and return to the same live instance.
@@ -534,9 +535,9 @@ The demonstration is successful when people can identify the agents, their assig
 
 ## 15. Defaults selected and bounded follow-ups
 
-The following choices resolve ordinary design ambiguity for implementation: drawer is the initial Open work destination; project/workspace is the initial scope; order follows insertion; selecting a run is observational; agent-created auxiliary work stays in the background; historical links select historical revisions; panel retention and revision-following are separate; executable artifacts initially support one interactive attachment per runtime unless their renderer proves more.
+The following choices resolve ordinary design ambiguity for implementation: the inline terminal opens directly into the immersive workspace unless a user deliberately saved another placement; the drawer is optional; project/workspace is the initial discovery scope; order follows insertion; selecting output is observational; supported direct input fences conflicting agent writes; agent-created auxiliary work stays in the background; historical links select historical revisions; panel retention and revision-following are separate; executable artifacts initially support one interactive attachment per runtime unless their renderer proves more. Existing same-user terminal view behavior is preserved.
 
-Remaining work is technical verification rather than a new product approval round: map owner inventory endpoints, establish the terminal provider's arbitration/lease semantics, identify the artifact runtime transfer mechanism, measure reference-device performance, and enumerate which providers support restart continuation. Record each result in Gate 0 or its relevant delivery gate. Do not fill a missing capability with optimistic UI wording.
+Remaining work is technical verification rather than a new product approval round: bind inline command calls to their canonical work, verify existing terminal input/resize and human-interruption semantics, map owner inventory endpoints, identify artifact runtime transfer mechanisms, measure reference-device performance, and enumerate supported restart continuation. Record results at the relevant gate. Do not fill a missing capability with optimistic UI wording.
 
 Optional future capabilities include cross-window handoff, more than one connected interactive artifact view, richer saved arrangements, advanced character authoring, and checkpoint migration across compatible hosts. They inherit the identity, attention, and lifecycle rules in this specification.
 
@@ -564,7 +565,7 @@ Official external documentation was checked on 25 November 2026. Repository link
 [T11]: https://github.com/Theoremrs/Theorem-UI/blob/c1a0e4b26acb4beb7e6595fcd47b9fc89c20f3cd/src/components/artifacts/artifact-model.ts
 [T12]: https://github.com/Theoremrs/Theorem-UI/blob/c1a0e4b26acb4beb7e6595fcd47b9fc89c20f3cd/src/components/artifacts/artifact-referrer.tsx
 [T13]: https://github.com/Theoremrs/Theorem-UI/blob/c1a0e4b26acb4beb7e6595fcd47b9fc89c20f3cd/src/components/artifacts/artifact-registry.tsx
-[P1]: (private handoff held outside this repository; link withheld from the public copy)
-[P2]: (private handoff held outside this repository; link withheld from the public copy)
-[P3]: (private handoff held outside this repository; link withheld from the public copy)
-[A1]: (private handoff held outside this repository; link withheld from the public copy)
+[P1]: https://chatgpt.com/library?file_id=libfile_fde3_f-807268925874819189459bbfd30babba_6878dc7caa4481919060e74e27ae75e5&account_id=personal
+[P2]: https://chatgpt.com/library?file_id=libfile_fde3_f-1135d3399d548191a12879a3ba431277_6878dc7caa4481919060e74e27ae75e5&account_id=personal
+[P3]: https://chatgpt.com/library?file_id=libfile_fde3_f-8d6790097a488191934fe0e73f6c5d1e_6878dc7caa4481919060e74e27ae75e5&account_id=personal
+[A1]: https://chatgpt.com/library?file_id=libfile_fde3_f-59acf029ad048191b1407ac2cb6eca82_6878dc7caa4481919060e74e27ae75e5&account_id=personal

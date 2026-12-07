@@ -145,10 +145,19 @@ export function seatPoint(
   const cos = Math.cos(theta)
   const sin = Math.sin(theta)
   const n = shape.round
-  const rim = Math.pow(
-    Math.pow(Math.abs(cos), n) + Math.pow(Math.abs(sin), n),
-    -1 / n,
-  )
+  let rim: number
+  if (n === 2) {
+    rim = 1
+  } else if (n === 4) {
+    const c2 = cos * cos
+    const s2 = sin * sin
+    rim = 1 / Math.sqrt(Math.sqrt(c2 * c2 + s2 * s2))
+  } else {
+    rim = Math.pow(
+      Math.pow(Math.abs(cos), n) + Math.pow(Math.abs(sin), n),
+      -1 / n,
+    )
+  }
   const turnAt = ((theta / TAU) % 1) * 8
   const index = Math.floor(turnAt) & 7
   const part = turnAt - Math.floor(turnAt)
