@@ -334,7 +334,10 @@ try {
   else console.log(JSON.stringify({ step: 'journey', error: String(error) }))
   code = 2
 } finally {
-  if (fixtureId) await call('fixture.release', { fixture_id: fixtureId })
+  if (fixtureId) {
+    const released = await call('fixture.release', { fixture_id: fixtureId })
+    console.log(JSON.stringify({ step: 'fixture.release', ...(released.result ?? released) }))
+  }
   child.stdin.end()
   const failed = checks.filter((c) => !c.ok).map((c) => c.check)
   console.log(JSON.stringify({ summary: { checks: checks.length, failed, exit: code } }))

@@ -424,6 +424,48 @@ export async function connectMounted({ ui, account, stateFile, chrome, fault, ti
       }
       await review.waitFor({ state: 'visible', timeout: 30_000 })
     },
+    /** Review's source, chosen from its own Review source menu as a person chooses it. */
+    async chooseReviewSource(label) {
+      const review = page.locator('[data-code-module="review"]').first()
+      await review.locator('[aria-label="Review source"]').first().click()
+      const item = page.getByRole('menuitemradio', { name: label, exact: true }).or(page.getByRole('menuitem', { name: label, exact: true }))
+      await item.first().click()
+      await review.locator(`[data-slot="code-review-panel"][data-review-source]`).first().waitFor({ state: 'visible', timeout: 15_000 })
+    },
+    /** What Review shows now, read from the page: its source, run, loading state and visible text. */
+    async reviewShown() {
+      return page.evaluate(() => {
+        const panel = document.querySelector('[data-code-module="review"] [data-slot="code-review-panel"]')
+        if (!panel) return null
+        const loading = [...panel.querySelectorAll('[role="status"]')].some((el) => (el.textContent ?? '').includes('Loading review'))
+        return {
+          source: panel.getAttribute('data-review-source'),
+          run: panel.getAttribute('data-review-run'),
+          loading,
+          commit_offered: Boolean(panel.querySelector('#code-commit-msg')),
+          text: (panel.textContent ?? '').slice(0, 6000),
+        }
+      })
+    },
+    /** Review's Stage control for one file, pressed; false when Review offers none for it. */
+    async stageInReview(filePath) {
+      const button = page.locator(`[data-code-module="review"] button[title=${JSON.stringify(`Stage ${filePath}`)}]`).first()
+      if (!(await button.count())) return false
+      await button.click()
+      return true
+    },
+    /** Review's commit bar: the message typed and Commit staged pressed; false when Review offers no commit. */
+    async commitInReview(message) {
+      const review = page.locator('[data-code-module="review"]').first()
+      const input = review.locator('#code-commit-msg').first()
+      if (!(await input.count())) return false
+      await input.fill(message)
+      const button = review.getByRole('button', { name: /Commit staged/ }).first()
+      if (!(await button.isEnabled())) return false
+      await button.click()
+      await review.getByRole('button', { name: /Committing/ }).first().waitFor({ state: 'detached', timeout: 30_000 }).catch(() => {})
+      return true
+    },
     /** The rail's Search Everywhere entry, pressed. */
     async openSearchFromRail() {
       await page.getByRole('button', { name: 'Search Everywhere', exact: true }).first().click()

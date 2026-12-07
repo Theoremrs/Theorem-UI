@@ -38,6 +38,7 @@ export const OBSERVATION_READBACK = Object.freeze({
   'observe.git': { classes: ['fs'], requires: 'host', source: 'git rev-parse / write-tree / show on the fixture repository' },
   'observe.build': { classes: ['fs'], requires: 'build', source: 'production .output inventory' },
   'observe.search': { classes: ['dom', 'a11y'], requires: 'browser', source: 'mounted Search Everywhere dialog: query, provider lines, results, focus' },
+  'observe.review': { classes: ['dom'], requires: 'browser', source: "mounted Review module: data-review-source, its file rows, staged marks and the Commit offer" },
   'observe.prepared_evidence': { classes: ['dom'], requires: 'browser', source: "mounted Review module's prepared-evidence section and the Diagnostics panel" },
   'observe.watch': { classes: ['owner'], requires: 'browser', source: 'dependency-watch owner dependencyWatch(topicId) over the signed-in /graphql' },
   'observe.preview': { classes: ['synthetic'], requires: 'browser', source: 'none: no mounted Markdown preview readback is wired' },

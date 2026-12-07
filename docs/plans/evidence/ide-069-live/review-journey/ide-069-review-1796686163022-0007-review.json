@@ -1,0 +1,14 @@
+{
+  "observed_at": "2026-12-07T23:30:05.668Z",
+  "readback_class": [
+    "dom"
+  ],
+  "source": "mounted:/code Review panel",
+  "raw": {
+    "source": "working",
+    "run": null,
+    "loading": true,
+    "commit_offered": false,
+    "text": "Working treeLoading review…"
+  }
+}

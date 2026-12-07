@@ -285,17 +285,29 @@ async function hostOp(fx, workspaceId, operation, body, actor, bearerOverride) {
 }
 
 function runGit(cwd, args) {
-  return execFileSync('git', args, {
-    cwd,
-    encoding: 'utf8',
-    env: {
-      ...process.env,
-      GIT_AUTHOR_NAME: 'Theorem Acceptance',
-      GIT_AUTHOR_EMAIL: 'acceptance@theorem.local',
-      GIT_COMMITTER_NAME: 'Theorem Acceptance',
-      GIT_COMMITTER_EMAIL: 'acceptance@theorem.local',
-    },
-  }).trim()
+  // The host's own SCM reads the same repository; a brief index.lock from it is waited out (bounded),
+  // anything else fails at once.
+  const until = Date.now() + 10_000
+  for (;;) {
+    try {
+      return execFileSync('git', args, {
+        cwd,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: {
+          ...process.env,
+          GIT_AUTHOR_NAME: 'Theorem Acceptance',
+          GIT_AUTHOR_EMAIL: 'acceptance@theorem.local',
+          GIT_COMMITTER_NAME: 'Theorem Acceptance',
+          GIT_COMMITTER_EMAIL: 'acceptance@theorem.local',
+        },
+      }).trim()
+    } catch (error) {
+      const stderr = String(error?.stderr ?? '')
+      if (!stderr.includes('index.lock') || Date.now() > until) throw error
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200)
+    }
+  }
 }
 
 /** The host the stack's server is bound to, from its hosts file: the one the mounted page reaches. */
@@ -481,6 +493,7 @@ async function handle(method, params) {
     }
 
     const createdPaths = []
+    let gitBase = null
     const checkouts = {}
     const openWs = async (wsId, filesMap) => {
       const res = await fetch(`${origin}/api/environment/v1/workspaces`, {
@@ -524,6 +537,17 @@ async function handle(method, params) {
           path: name,
         }
       }
+      if (features.git_tracked && wsId === workspaceId) {
+        // The mounted sandbox clone already is a repository: these files are committed there with an
+        // explicit pathspec, only when nothing else is staged, and release returns HEAD to this base.
+        if (!mounted) throw new BlockedError('git_tracked is for the mounted sandbox clone; use git for a fixture repository')
+        if (runGit(checkout, ['diff', '--cached', '--name-only']).trim()) {
+          throw new BlockedError(`The sandbox ${checkout} has staged changes that are not this fixture's; refusing to commit beside them`)
+        }
+        gitBase = { checkout, head: runGit(checkout, ['rev-parse', 'HEAD']).trim(), names: Object.keys(filesMap) }
+        runGit(checkout, ['add', '--', ...Object.keys(filesMap)])
+        runGit(checkout, ['commit', '-m', `acceptance fixture ${fixtureId}`, '--', ...Object.keys(filesMap)])
+      }
       if (features.git && wsId === workspaceId) {
         if (fs.existsSync(path.join(checkout, '.git'))) {
           throw new BlockedError(`The workspace checkout ${checkout} already has a repository; the git fixture needs its own`)
@@ -548,7 +572,22 @@ async function handle(method, params) {
       return { checkout, refs }
     }
 
-    const primary = await openWs(workspaceId, params.files || {})
+    let primary
+    try {
+      primary = await openWs(workspaceId, params.files || {})
+    } catch (error) {
+      // A setup that fails part way leaves nothing behind in the shared sandbox.
+      if (gitBase) {
+        try {
+          runGit(gitBase.checkout, ['reset', '--quiet', 'HEAD', '--', ...gitBase.names])
+          if (runGit(gitBase.checkout, ['rev-parse', 'HEAD']) !== gitBase.head) {
+            runGit(gitBase.checkout, ['reset', '--quiet', '--keep', gitBase.head])
+          }
+        } catch {}
+      }
+      if (mounted) for (const p of createdPaths.reverse()) fs.rmSync(p, { recursive: true, force: true })
+      throw error
+    }
     let secondWorkspace = undefined
     if (features.second_workspace) {
       const ws2 = `ws2-${fixtureId.slice(0, 8)}`
@@ -582,6 +621,7 @@ async function handle(method, params) {
       secondWorkspace,
       mounted,
       createdPaths,
+      gitBase,
       terminal: null,
       blockDocument: null,
       // Routing only: which handles this adapter issued. No observation reads these.
@@ -671,6 +711,7 @@ async function handle(method, params) {
   }
 
   if (method === 'fixture.release') {
+    let leftover = []
     const fx = fixtures.get(params.fixture_id)
     if (fx) {
       if (fx.hostProc) {
@@ -683,18 +724,50 @@ async function handle(method, params) {
         if (fx.terminal) {
           await hostOp(fx, fx.workspaceId, 'terminal.kill', { session: fx.terminal.sessionId }, fx.principalId).catch(() => {})
         }
-        for (const p of fx.createdPaths.reverse()) {
-          try {
-            fs.rmSync(p, { recursive: true, force: true })
-          } catch {}
+        const made = fx.createdPaths.reverse()
+        const remove = () => {
+          for (const p of made) {
+            try {
+              fs.rmSync(p, { recursive: true, force: true })
+            } catch {}
+          }
         }
+        if (fx.gitBase) {
+          // Back to the base only when every commit since it touched this fixture's paths alone;
+          // otherwise the sandbox is left as it is and reported.
+          const { checkout, head, names } = fx.gitBase
+          const touched = runGit(checkout, ['diff', '--name-only', head, 'HEAD']).split('\n').filter(Boolean)
+          if (touched.every((name) => names.includes(name))) {
+            try {
+              // The fixture's own paths only: their index and working changes go, then HEAD returns.
+              runGit(checkout, ['reset', '--quiet', 'HEAD', '--', ...names])
+              runGit(checkout, ['checkout', 'HEAD', '--', ...names])
+              runGit(checkout, ['reset', '--quiet', '--keep', head])
+            } catch (error) {
+              leftover.push(`git:${checkout} not returned to ${head}: ${String(error).slice(0, 200)}`)
+            }
+          } else {
+            leftover.push(`git:${checkout} HEAD moved with paths outside the fixture: ${touched.join(', ')}`)
+          }
+        }
+        remove()
+        // A path something writes back after it was removed is reported, then removed again: the
+        // sandbox is left clean, and the write is not hidden.
+        const reappeared = new Set()
+        const until = Date.now() + 3000
+        while (Date.now() < until) {
+          await new Promise((r) => setTimeout(r, 250))
+          for (const p of made) if (fs.existsSync(p)) reappeared.add(p)
+          remove()
+        }
+        leftover.push(...reappeared)
       }
       try {
         fs.rmSync(fx.root, { recursive: true, force: true })
       } catch {}
       fixtures.delete(params.fixture_id)
     }
-    return { released: true }
+    return leftover.length ? { released: true, reappeared_after_removal: leftover } : { released: true }
   }
 
   const fx = fixtures.get(params.fixture_id)
@@ -1295,7 +1368,32 @@ async function handle(method, params) {
       return { outcome: 'accepted', operation_id: `run-now-${randomUUID()}`, path: "mounted:Review prepared evidence's Run now" }
     }
 
+    if (act === 'review.source') {
+      if (!fx.mounted) throw new BlockedError(`ui.action review.source ${MOUNT_ONLY}`)
+      await fx.mounted.chooseReviewSource(String(params.label))
+      return { outcome: 'accepted', operation_id: `review-source-${randomUUID()}`, path: "mounted:Review's source menu" }
+    }
+    if (act === 'review.stage') {
+      if (!fx.mounted) throw new BlockedError(`ui.action review.stage ${MOUNT_ONLY}`)
+      const pressed = await fx.mounted.stageInReview(String(params.path))
+      if (!pressed) return { outcome: 'refused', code: 'control_absent', path: "mounted:Review's Stage" }
+      return { outcome: 'accepted', operation_id: `review-stage-${randomUUID()}`, path: "mounted:Review's Stage" }
+    }
+    if (act === 'review.commit') {
+      if (!fx.mounted) throw new BlockedError(`ui.action review.commit ${MOUNT_ONLY}`)
+      const pressed = await fx.mounted.commitInReview(String(params.message))
+      if (!pressed) return { outcome: 'refused', code: 'control_absent', path: "mounted:Review's Commit staged" }
+      return { outcome: 'accepted', operation_id: `review-commit-${randomUUID()}`, path: "mounted:Review's Commit staged" }
+    }
+
     throw new BlockedError(`ui.action "${act}" is not wired to a mounted interaction`)
+  }
+
+  if (method === 'observe.review') {
+    if (!fx.mounted) throw new BlockedError(`observe.review ${MOUNT_ONLY}`)
+    const shown = await fx.mounted.reviewShown()
+    if (!shown) throw new BlockedError('observe.review: no Review panel is mounted')
+    return { ...shown, evidence: evidenceOf(['dom'], 'mounted:/code Review panel', 'review', shown) }
   }
 
   if (method === 'observe.file') {
@@ -1555,17 +1653,28 @@ async function handle(method, params) {
   if (method === 'observe.git') {
     const head = runGit(fx.checkout, ['rev-parse', 'HEAD'])
     const index = runGit(fx.checkout, ['write-tree'])
+    const names = Object.keys(fx.files)
     const headFiles = {}
-    for (const name of Object.keys(fx.files)) {
-      const content = execFileSync('git', ['show', `HEAD:${name}`], { cwd: fx.checkout })
-      headFiles[name] = content.toString('base64')
+    for (const name of names) {
+      // A fixture file HEAD does not hold yet is reported absent, not read as a failure.
+      try {
+        headFiles[name] = execFileSync('git', ['show', `HEAD:${name}`], { cwd: fx.checkout, stdio: ['ignore', 'pipe', 'ignore'] }).toString('base64')
+      } catch {
+        headFiles[name] = null
+      }
     }
-    return {
+    const read = {
       head,
       index,
+      head_tree: runGit(fx.checkout, ['rev-parse', 'HEAD^{tree}']),
+      head_subject: runGit(fx.checkout, ['log', '-1', '--format=%s']),
+      head_parent: runGit(fx.checkout, ['rev-parse', 'HEAD~1']),
+      // Only this fixture's paths: the rest of the checkout is not this journey's to read.
+      staged: runGit(fx.checkout, ['diff', '--cached', '--name-only', '--', ...names]).split('\n').filter(Boolean),
+      unstaged: runGit(fx.checkout, ['diff', '--name-only', '--', ...names]).split('\n').filter(Boolean),
       head_files: headFiles,
-      evidence: evidenceOf(['fs'], `git:${fx.checkout}`, 'git', { head, index, head_files: headFiles }),
     }
+    return { ...read, evidence: evidenceOf(['fs'], `git:${fx.checkout}`, 'git', read) }
   }
 
   throw new BlockedError(`Observation "${method}" has no real readback wired`)
