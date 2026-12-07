@@ -58,7 +58,6 @@ import {
   useCodeHeaderClaimed,
 } from '@/components/code/code-page-context'
 import type { CodeCompactHeaderSlot } from '@/components/code/code-page-context'
-import { CodeStatusBar } from '@/components/code/code-status-bar'
 import { CodeSearchEverywhere } from '@/components/code/search-everywhere'
 
 const Workbench = lazy(() =>
@@ -200,7 +199,6 @@ function DockView() {
               </CodeCompactHeaderContext.Provider>
             </CodePageShown>
           </div>
-          {code && <CodeStatusBar />}
           {code && <CodeSearchEverywhere />}
         </div>
       )}

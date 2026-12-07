@@ -433,7 +433,7 @@ describe('AC-08 & AC-14: CodeEditorPane historical disclosure & ComposerVoice wa
     expect(received).toEqual(['speech:hello'])
   })
 
-  test('CodeStatusBar omits redundant Terminal toggle, renders compact 18px chrome, and toggles Follow state', async () => {
+  test('CodeStatusBar is the Code sidebar toolbar: branch, changes, Settings and Follow at sidebar size', async () => {
     useFollow.setState({
       workbenchStatus: {
         workspaceId: 'ws-1',
@@ -457,15 +457,18 @@ describe('AC-08 & AC-14: CodeEditorPane historical disclosure & ComposerVoice wa
     await act(async () => {
       await router.load()
     })
-    const footer = container.querySelector('footer[data-slot="code-status-bar"]')
+    const footer = container.querySelector('[role="toolbar"][data-slot="code-status-bar"]')
     expect(footer).not.toBeNull()
-    expect(footer?.className).toContain('h-[18px]')
-    // Left rail owns the persistent Terminal trigger; status bar does not duplicate it.
+    expect(footer?.getAttribute('aria-label')).toBe('Code status')
+    // Sized like the sidebar's own controls, not the old 18px strip.
+    expect(footer?.className).not.toContain('h-[18px]')
+    expect(footer?.querySelector('a[aria-label="Settings"]')?.className).toContain('size-8')
+    // Left rail owns the persistent Terminal trigger; the toolbar does not duplicate it.
     expect(footer?.querySelector('[aria-label="Terminal"]')).toBeNull()
-    expect(footer?.querySelector('a[aria-label="Settings"]')).not.toBeNull()
     expect(footer?.textContent).toContain('feat/terminal-ide-0.3')
     expect(footer?.textContent).toContain('2 changed')
-    expect(footer?.textContent).toContain('src/app.ts')
+    // The open file is the Editor's own tab; the narrow sidebar does not repeat it.
+    expect(footer?.textContent).not.toContain('src/app.ts')
     expect(footer?.textContent).toContain('Follow on')
 
     const followBtn = footer?.querySelector<HTMLButtonElement>('button[aria-pressed]')

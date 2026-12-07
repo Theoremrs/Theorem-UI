@@ -9,6 +9,7 @@ import { IndexPanel } from '@/components/index/index-panel'
 import { NewProjectDialog } from '@/components/organize/new-project-dialog'
 import { OrganizedPanel } from '@/components/organize/organized-panel'
 import { SessionsPanel } from '@/components/organize/sessions-panel'
+import { CodeStatusBar } from '@/components/code/code-status-bar'
 import { Button } from '@/components/ui/button'
 import { FoldersSection } from '@/components/workspace/folders'
 import {
@@ -221,6 +222,8 @@ export function ContextPanel({
           <FoldersSection fill={filesShown} />
         )}
         {sections}
+        {/* Code's branch, changes and Follow, as the sidebar's own toolbar. */}
+        {mode === 'code' && <CodeStatusBar />}
         {footer}
       </Sidebar>
     </SidebarProvider>
