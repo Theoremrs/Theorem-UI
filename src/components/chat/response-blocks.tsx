@@ -163,7 +163,13 @@ export const ReplyText: FC<{
             data-block-trace={isTraced ? 'moved' : undefined}
             data-block-selected={isSelected ? 'true' : undefined}
             tabIndex={isTraced ? 0 : undefined}
-            className={isTraced ? 'aui-response-block-trace' : undefined}
+            className={
+              isTraced
+                ? 'group/block aui-response-block-trace'
+                : isSelected
+                  ? 'group/block aui-response-block-selected'
+                  : 'group/block'
+            }
           >
             <TextMessagePartProvider text={block.markdown}>
               <MarkdownText />
@@ -171,15 +177,40 @@ export const ReplyText: FC<{
             {xanadu.enabled && (
               <div
                 data-slot="xanadu-block-actions"
-                className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]"
+                className={
+                  isTraced || isSelected
+                    ? 'mt-1.5 flex flex-wrap items-center gap-3 text-xs text-ink-muted'
+                    : 'mt-1 flex flex-wrap items-center gap-3 text-xs text-ink-muted opacity-0 transition-opacity group-hover/block:opacity-100 group-focus-within/block:opacity-100'
+                }
               >
+                {traces.map((trace) => (
+                  <button
+                    key={trace.placementId}
+                    type="button"
+                    data-slot="xanadu-trace-link"
+                    data-destination-thread={trace.destinationThreadId}
+                    onClick={() => xanadu.onNavigateDestination?.(trace)}
+                    className="inline-flex items-center gap-1.5 text-ink-muted transition-colors hover:text-ink"
+                  >
+                    <span aria-hidden="true">⑂</span>
+                    <span>
+                      {trace.mountedInMargin
+                        ? 'In margin'
+                        : `Developed in ${trace.destinationTitle}`}
+                    </span>
+                  </button>
+                ))}
                 {xanadu.onMoveToMargin && (
                   <button
                     type="button"
                     data-drag-handle="response-block"
                     aria-label="Move block to margin"
                     onClick={() => xanadu.onMoveToMargin?.(block)}
-                    className="rounded border px-1.5 py-0.5 opacity-70 hover:opacity-100"
+                    className={
+                      isTraced
+                        ? 'opacity-0 transition-opacity hover:text-ink group-hover/block:opacity-100 group-focus-within/block:opacity-100'
+                        : 'transition-colors hover:text-ink'
+                    }
                   >
                     Move to margin
                   </button>
@@ -190,23 +221,17 @@ export const ReplyText: FC<{
                     aria-pressed={isSelected}
                     aria-label="Select block for discussion"
                     onClick={() => xanadu.onToggleSelectSeed?.(block)}
-                    className="rounded border px-1.5 py-0.5 opacity-70 hover:opacity-100"
+                    className={
+                      isSelected
+                        ? 'font-medium text-[#d4b67f]'
+                        : isTraced
+                          ? 'opacity-0 transition-opacity hover:text-ink group-hover/block:opacity-100 group-focus-within/block:opacity-100'
+                          : 'transition-colors hover:text-ink'
+                    }
                   >
-                    {isSelected ? 'Selected' : 'Select seed'}
+                    {isSelected ? 'Selected as seed' : 'Select seed'}
                   </button>
                 )}
-                {traces.map((trace) => (
-                  <button
-                    key={trace.placementId}
-                    type="button"
-                    data-slot="xanadu-trace-link"
-                    data-destination-thread={trace.destinationThreadId}
-                    onClick={() => xanadu.onNavigateDestination?.(trace)}
-                    className="rounded border border-dashed px-1.5 py-0.5 opacity-80 hover:opacity-100"
-                  >
-                    In {trace.destinationTitle}
-                  </button>
-                ))}
               </div>
             )}
           </div>

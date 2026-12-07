@@ -352,6 +352,30 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
     onSuccess: (_data, vars) => invalidateThreadXanadu(vars.blockId),
   })
 
+  const continuePlacementMutation = useMutation({
+    mutationFn: async (placement: MarginPlacement) => {
+      if (!projectId) {
+        throw new Error('No active project to continue discussion')
+      }
+      return startDiscussionFromSeeds({
+        projectId,
+        seeds: [
+          {
+            kind: 'chat_block' as const,
+            threadId: placement.sourceThreadId,
+            messageId: placement.sourceMessageId,
+            blockId: placement.blockId,
+            revisionId: placement.revisionId,
+          },
+        ],
+      })
+    },
+    onSuccess: (envelope) => {
+      void queryClient.invalidateQueries({ queryKey: xanaduKeys.all })
+      onNavigateThread?.(envelope.record.thread.threadId)
+    },
+  })
+
   const startDiscussionMutation = useMutation({
     mutationFn: async () => {
       if (!threadId || !projectId || selectedSeeds.size === 0) {
@@ -371,12 +395,7 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
     },
     onSuccess: (envelope) => {
       const createdThreadId = envelope.record.thread.threadId
-      for (const blockId of selectedSeeds.keys()) {
-        void queryClient.invalidateQueries({
-          queryKey: xanaduKeys.traces(blockId),
-        })
-      }
-      invalidateThreadXanadu()
+      void queryClient.invalidateQueries({ queryKey: xanaduKeys.all })
       setSeedState({ threadId, seeds: EMPTY_SEEDS })
       onNavigateThread?.(createdThreadId)
     },
@@ -479,29 +498,37 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
     return traces.find((t) => !t.mountedInMargin) ?? null
   }, [activeTraceBlockId, tracesByBlockId])
 
-  const ancestors = useMemo<LineageNavItem[]>(
-    () =>
-      (ancestorsQuery.data?.steps ?? [])
-        .map((step) =>
-          toLineageNavItem(step, ancestorsQuery.data?.edges ?? [], titleLookup),
-        )
-        .filter((item): item is LineageNavItem => item !== undefined),
-    [ancestorsQuery.data, titleLookup],
-  )
+  const ancestors = useMemo<LineageNavItem[]>(() => {
+    const seen = new Set<string>()
+    const result: LineageNavItem[] = []
+    for (const step of ancestorsQuery.data?.steps ?? []) {
+      const item = toLineageNavItem(
+        step,
+        ancestorsQuery.data?.edges ?? [],
+        titleLookup,
+      )
+      if (!item || seen.has(item.threadId)) continue
+      seen.add(item.threadId)
+      result.push(item)
+    }
+    return result
+  }, [ancestorsQuery.data, titleLookup])
 
-  const descendants = useMemo<LineageNavItem[]>(
-    () =>
-      (descendantsQuery.data?.steps ?? [])
-        .map((step) =>
-          toLineageNavItem(
-            step,
-            descendantsQuery.data?.edges ?? [],
-            titleLookup,
-          ),
-        )
-        .filter((item): item is LineageNavItem => item !== undefined),
-    [descendantsQuery.data, titleLookup],
-  )
+  const descendants = useMemo<LineageNavItem[]>(() => {
+    const seen = new Set<string>()
+    const result: LineageNavItem[] = []
+    for (const step of descendantsQuery.data?.steps ?? []) {
+      const item = toLineageNavItem(
+        step,
+        descendantsQuery.data?.edges ?? [],
+        titleLookup,
+      )
+      if (!item || seen.has(item.threadId)) continue
+      seen.add(item.threadId)
+      result.push(item)
+    }
+    return result
+  }, [descendantsQuery.data, titleLookup])
 
   const participantRecords =
     rosterQuery.data?.participants ?? EMPTY_PARTICIPANTS
@@ -622,7 +649,7 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
           className="flex h-full min-h-0 w-full flex-col"
         >
           {showParticipants && (
-            <div className="shrink-0 border-b border-border/50 px-3 py-1.5">
+            <div className="shrink-0 px-4 pt-2 pb-1">
               <XanaduParticipantBar
                 participants={participants}
                 addressedParticipantId={addressedParticipantId}
@@ -653,11 +680,11 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
             </div>
           )}
           <div className="flex min-h-0 flex-1 overflow-hidden">
-            <div className="min-w-0 flex-1 h-full">{children}</div>
+            <div className="h-full min-w-0 flex-1">{children}</div>
             {showSideRail && (
               <div
                 data-slot="xanadu-side-rail"
-                className="flex w-72 shrink-0 flex-col gap-3 overflow-y-auto border-l border-border/50 p-3"
+                className="flex w-76 shrink-0 flex-col gap-5 overflow-y-auto px-5 pt-14 pb-8"
               >
                 <XanaduMarginPanel
                   placements={placements}
@@ -670,6 +697,12 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
                   onDropTerminal={handleDropTerminal}
                   onUndoPlacement={(placement) =>
                     undoMutation.mutate(placement)
+                  }
+                  onContinuePlacement={
+                    projectId
+                      ? (placement) =>
+                          continuePlacementMutation.mutate(placement)
+                      : undefined
                   }
                   onReorderPlacement={handleReorderPlacement}
                   onStartDiscussionFromSeeds={

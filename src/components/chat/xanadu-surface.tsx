@@ -155,6 +155,7 @@ export type XanaduMarginPanelProps = {
   }) => void
   onDropTerminal?: (presenceId: string) => void
   onUndoPlacement?: (placement: MarginPlacement) => void
+  onContinuePlacement?: (placement: MarginPlacement) => void
   onReorderPlacement?: (
     placement: MarginPlacement,
     direction: 'up' | 'down',
@@ -177,6 +178,7 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
   onDropBlock,
   onDropTerminal,
   onUndoPlacement,
+  onContinuePlacement,
   onReorderPlacement,
   onStartDiscussionFromSeeds,
   onNavigateLineage,
@@ -243,21 +245,25 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
       onDragOver={handleDragOver}
       onDragLeave={() => setDragOver(false)}
       onDrop={handleDrop}
-      className="flex flex-col gap-3 rounded-lg border border-border/60 p-3 text-sm"
+      className={
+        dragOver
+          ? 'flex flex-col gap-5 rounded-xl bg-white/[0.03] px-2 py-1 text-sm transition-colors'
+          : 'flex flex-col gap-5 text-sm'
+      }
     >
-      <div className="flex items-center justify-between gap-2">
-        <span className="font-medium">Margin</span>
-        {selectedSeedCount > 0 && onStartDiscussionFromSeeds && (
+      {selectedSeedCount > 0 && onStartDiscussionFromSeeds && (
+        <div className="flex items-center justify-between gap-2">
           <button
             type="button"
             data-slot="xanadu-start-discussion"
             onClick={onStartDiscussionFromSeeds}
-            className="rounded border px-2 py-0.5 text-xs font-medium"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-[#d4b67f] transition-opacity hover:opacity-100"
           >
-            Start discussion ({selectedSeedCount})
+            <span>Continue with {selectedSeedCount} selected</span>
+            <span aria-hidden="true">↗</span>
           </button>
-        )}
-      </div>
+        </div>
+      )}
 
       {leaderPath && (
         <svg
@@ -265,8 +271,8 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
           data-for-block={activeTraceBlockId ?? undefined}
           aria-hidden="true"
           width="440"
-          height="80"
-          className="pointer-events-none h-8 w-full overflow-visible"
+          height="56"
+          className="pointer-events-none -my-2 h-7 w-full overflow-visible text-[#b89b6a]"
         >
           <path
             d={leaderPath}
@@ -274,6 +280,7 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
             stroke="currentColor"
             strokeWidth="1.5"
           />
+          <circle cx="220" cy="24" r="3.5" fill="currentColor" />
         </svg>
       )}
 
@@ -281,84 +288,110 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
         <div
           data-slot="xanadu-destination-preview"
           data-destination-thread={focusedTracePreview.destinationThreadId}
-          className="rounded border border-dashed p-2 text-xs"
+          className="rounded-xl border border-[#b89b6a]/70 bg-white/[0.02] px-4 py-3.5 text-sm"
         >
-          <div className="font-medium">
-            Destination: {focusedTracePreview.destinationTitle}
+          <div className="text-xs text-ink-muted">Derived conversation</div>
+          <div className="mt-1 font-medium text-ink">
+            {focusedTracePreview.destinationTitle}
           </div>
           {focusedTracePreview.previewExcerpt && (
-            <p className="mt-1 opacity-80">
-              {focusedTracePreview.previewExcerpt}
-            </p>
+            <>
+              <hr className="my-2.5 border-white/10" />
+              <p className="text-[0.875rem] leading-relaxed text-ink/90">
+                {focusedTracePreview.previewExcerpt}
+              </p>
+            </>
           )}
           {onOpenAlongside && (
             <button
               type="button"
               data-slot="xanadu-open-alongside"
               onClick={() => onOpenAlongside(focusedTracePreview)}
-              className="mt-1.5 rounded border px-2 py-0.5 text-xs"
+              className="mt-3 flex w-full items-center justify-between text-xs text-ink-muted transition-colors hover:text-ink"
             >
-              Open alongside
+              <span>Explore lineage</span>
+              <span aria-hidden="true">↗</span>
             </button>
           )}
         </div>
       )}
 
       {placements.length === 0 ? (
-        <p className="text-xs opacity-60">
-          Drag a settled response block or terminal here, or use Move to margin.
-        </p>
+        !focusedTracePreview &&
+        ancestors.length === 0 &&
+        descendants.length === 0 && (
+          <p className="text-xs text-ink-muted">
+            Drag a settled block here or choose Move to margin.
+          </p>
+        )
       ) : (
-        <ul className="flex flex-col gap-2">
-          {placements.map((placement, idx) => (
-            <li
-              key={placement.placementId}
-              data-slot="xanadu-margin-item"
-              data-placement-id={placement.placementId}
-              data-block-id={placement.blockId}
-              data-block-revision={placement.revisionId}
-              data-highlighted={
-                activeTraceBlockId === placement.blockId ? 'true' : 'false'
-              }
-              className="rounded border p-2"
-            >
-              <TextMessagePartProvider text={placement.markdown}>
-                <MarkdownText />
-              </TextMessagePartProvider>
-              <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
-                {onReorderPlacement && idx > 0 && (
-                  <button
-                    type="button"
-                    aria-label="Move margin block up"
-                    onClick={() => onReorderPlacement(placement, 'up')}
-                    className="rounded border px-1.5 py-0.5"
-                  >
-                    Up
-                  </button>
-                )}
-                {onReorderPlacement && idx < placements.length - 1 && (
-                  <button
-                    type="button"
-                    aria-label="Move margin block down"
-                    onClick={() => onReorderPlacement(placement, 'down')}
-                    className="rounded border px-1.5 py-0.5"
-                  >
-                    Down
-                  </button>
-                )}
-                {onUndoPlacement && (
-                  <button
-                    type="button"
-                    data-slot="xanadu-undo-placement"
-                    onClick={() => onUndoPlacement(placement)}
-                    className="rounded border px-1.5 py-0.5"
-                  >
-                    Undo placement
-                  </button>
-                )}
-              </div>
-            </li>
-          ))}
+        <ul className="flex flex-col gap-5">
+          {placements.map((placement, idx) => {
+            const highlighted = activeTraceBlockId === placement.blockId
+            return (
+              <li
+                key={placement.placementId}
+                data-slot="xanadu-margin-item"
+                data-placement-id={placement.placementId}
+                data-block-id={placement.blockId}
+                data-block-revision={placement.revisionId}
+                data-highlighted={highlighted ? 'true' : 'false'}
+                className={
+                  highlighted
+                    ? 'group/margin border-l-2 border-[#b89b6a]/80 pl-3 text-[0.9375rem] leading-relaxed text-ink transition-colors'
+                    : 'group/margin text-[0.9375rem] leading-relaxed text-ink/85 transition-colors hover:text-ink'
+                }
+              >
+                <TextMessagePartProvider text={placement.markdown}>
+                  <MarkdownText />
+                </TextMessagePartProvider>
+                <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-ink-muted">
+                  {onContinuePlacement && (
+                    <button
+                      type="button"
+                      data-slot="xanadu-continue-placement"
+                      onClick={() => onContinuePlacement(placement)}
+                      className="inline-flex items-center gap-1 text-ink-muted transition-colors hover:text-[#d4b67f]"
+                    >
+                      <span>Continue thread</span>
+                      <span aria-hidden="true">↗</span>
+                    </button>
+                  )}
+                  {onUndoPlacement && (
+                    <button
+                      type="button"
+                      data-slot="xanadu-undo-placement"
+                      aria-label="Undo placement"
+                      onClick={() => onUndoPlacement(placement)}
+                      className="opacity-0 transition-opacity hover:text-ink group-hover/margin:opacity-100 group-focus-within/margin:opacity-100"
+                    >
+                      Undo
+                    </button>
+                  )}
+                  {onReorderPlacement && idx > 0 && (
+                    <button
+                      type="button"
+                      aria-label="Move margin block up"
+                      onClick={() => onReorderPlacement(placement, 'up')}
+                      className="opacity-0 transition-opacity hover:text-ink group-hover/margin:opacity-100 group-focus-within/margin:opacity-100"
+                    >
+                      ↑
+                    </button>
+                  )}
+                  {onReorderPlacement && idx < placements.length - 1 && (
+                    <button
+                      type="button"
+                      aria-label="Move margin block down"
+                      onClick={() => onReorderPlacement(placement, 'down')}
+                      className="opacity-0 transition-opacity hover:text-ink group-hover/margin:opacity-100 group-focus-within/margin:opacity-100"
+                    >
+                      ↓
+                    </button>
+                  )}
+                </div>
+              </li>
+            )
+          })}
         </ul>
       )}
 
@@ -366,11 +399,11 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
         <nav
           data-slot="xanadu-lineage-nav"
           aria-label="Idea lineage"
-          className="flex flex-col gap-2 border-t pt-2 text-xs"
+          className="flex flex-col gap-2.5 border-t border-white/10 pt-3 text-xs"
         >
           {ancestors.length > 0 && (
             <div>
-              <div className="font-medium opacity-70">Ancestors</div>
+              <div className="text-ink-muted">From</div>
               <ul className="mt-1 flex flex-col gap-1">
                 {ancestors.map((item) => (
                   <li key={`anc-${item.nodeKey}`}>
@@ -379,9 +412,9 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
                       data-slot="xanadu-lineage-ancestor"
                       data-thread-id={item.threadId}
                       onClick={() => onNavigateLineage?.(item)}
-                      className="underline-offset-2 hover:underline"
+                      className="text-left text-ink/80 underline-offset-2 transition-colors hover:text-ink hover:underline"
                     >
-                      {item.title} ({item.relation}, gen {item.depth})
+                      {item.title}
                     </button>
                   </li>
                 ))}
@@ -390,7 +423,7 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
           )}
           {descendants.length > 0 && (
             <div>
-              <div className="font-medium opacity-70">Descendants</div>
+              <div className="text-ink-muted">Developed into</div>
               <ul className="mt-1 flex flex-col gap-1">
                 {descendants.map((item) => (
                   <li key={`desc-${item.nodeKey}`}>
@@ -399,9 +432,9 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
                       data-slot="xanadu-lineage-descendant"
                       data-thread-id={item.threadId}
                       onClick={() => onNavigateLineage?.(item)}
-                      className="underline-offset-2 hover:underline"
+                      className="text-left text-ink/80 underline-offset-2 transition-colors hover:text-ink hover:underline"
                     >
-                      {item.title} ({item.relation}, gen {item.depth})
+                      {item.title}
                     </button>
                   </li>
                 ))}
@@ -447,10 +480,10 @@ export const XanaduParticipantBar: FC<XanaduParticipantBarProps> = ({
     <div
       data-slot="xanadu-participants"
       aria-label="Conversation participants"
-      className="flex flex-wrap items-center gap-2 text-xs"
+      className="flex flex-wrap items-center gap-3 text-xs text-ink-muted"
     >
       <div
-        className="flex items-center gap-1"
+        className="flex items-center gap-1.5"
         data-slot="xanadu-family-summary"
       >
         {familyCounts.map(([family, count]) => (
@@ -458,13 +491,13 @@ export const XanaduParticipantBar: FC<XanaduParticipantBarProps> = ({
             key={family}
             data-model-family={family}
             data-family-count={count}
-            className="rounded border px-1.5 py-0.5 font-medium"
+            className="font-medium text-ink/80"
           >
             {count > 1 ? `${family} ×${count}` : family}
           </span>
         ))}
       </div>
-      <div className="flex flex-wrap items-center gap-1">
+      <div className="flex flex-wrap items-center gap-2.5">
         {participants.map((p) => {
           const addressed = addressedParticipantId === p.participantId
           return (
@@ -472,7 +505,7 @@ export const XanaduParticipantBar: FC<XanaduParticipantBarProps> = ({
               key={p.membershipId}
               data-participant-id={p.participantId}
               data-participant-state={p.state}
-              className="inline-flex items-center gap-1 rounded border px-1.5 py-0.5"
+              className="group/participant inline-flex items-center gap-1.5"
             >
               <button
                 type="button"
@@ -480,6 +513,11 @@ export const XanaduParticipantBar: FC<XanaduParticipantBarProps> = ({
                 disabled={p.state !== 'active'}
                 onClick={() =>
                   onAddressParticipant?.(addressed ? null : p.participantId)
+                }
+                className={
+                  addressed
+                    ? 'font-medium text-[#d4b67f]'
+                    : 'transition-colors hover:text-ink'
                 }
               >
                 @{p.displayName}
@@ -490,7 +528,7 @@ export const XanaduParticipantBar: FC<XanaduParticipantBarProps> = ({
                   type="button"
                   aria-label={`Mute ${p.displayName}`}
                   onClick={() => onMuteParticipant(p.membershipId)}
-                  className="opacity-70 hover:opacity-100"
+                  className="hidden hover:text-ink group-hover/participant:inline group-focus-within/participant:inline"
                 >
                   mute
                 </button>
@@ -500,7 +538,7 @@ export const XanaduParticipantBar: FC<XanaduParticipantBarProps> = ({
                   type="button"
                   aria-label={`Remove ${p.displayName}`}
                   onClick={() => onLeaveParticipant(p.membershipId)}
-                  className="opacity-70 hover:opacity-100"
+                  className="hidden hover:text-ink group-hover/participant:inline group-focus-within/participant:inline"
                 >
                   leave
                 </button>
