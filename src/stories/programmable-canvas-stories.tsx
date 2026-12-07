@@ -450,6 +450,7 @@ export function ProgrammableCanvasArtifactsStory() {
   const [artifact, setArtifact] = useState<MixedEditableArtifactModel>({
     artifactId: 'artifact:sunset-dock-poster',
     title: 'Sunset Dock Architectural Poster (Generated & Edited Durable Media Slots)',
+    revision: 4,
     proceduralSource: `(scene
   (title "Sunset Dock — Programmable Canvas 1.0")
   (grid :columns 2 :gutter 24)
@@ -482,6 +483,18 @@ export function ProgrammableCanvasArtifactsStory() {
         modelId: 'google/gemini-2.5-flash-image',
         generationId: 'gen-1796620196-vIAjGo1BBoCpXojQhuf9',
         originAssetId: 'asset:sha256:eea9110b7ffe8443',
+      },
+    ],
+    feedback: [
+      {
+        feedbackId: 'fb:sunset-1',
+        artifactRevision: 2,
+        slotId: 'hero-edited',
+        source: 'visual_inspection',
+        status: 'addressed',
+        summary: 'Add a small warm glowing amber lantern at the end of the pier reflecting on the water',
+        authorPrincipal: 'agent:artifact-builder',
+        addressedByRevision: 3,
       },
     ],
   })
@@ -529,6 +542,24 @@ export function ProgrammableCanvasArtifactsStory() {
           }))
         }
         onRegenerateSlot={() => {}}
+        onEditSlot={() => {}}
+        onSubmitFeedback={({ summary, slotId }) =>
+          setArtifact((prev) => ({
+            ...prev,
+            feedback: [
+              ...(prev.feedback ?? []),
+              {
+                feedbackId: `fb:story-${(prev.feedback?.length ?? 0) + 1}`,
+                artifactRevision: prev.revision ?? 1,
+                slotId,
+                source: 'human_review',
+                status: 'open',
+                summary,
+                authorPrincipal: 'user:Travis-Gilbert',
+              },
+            ],
+          }))
+        }
         onUpdateInstallationState={(installationId, key, value) => {
           setInstallations((prev) =>
             prev.map((inst) =>
