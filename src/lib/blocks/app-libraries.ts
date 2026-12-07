@@ -96,14 +96,9 @@ const phaserAdapter: AppLibrary = {
   types: ['phaser'],
 }
 
-/** Optional luma.gl 10.0.0 WebGPU compute & Slice D library (LC-AC-02, LC-D-04). */
+/** Optional luma.gl 10.0.0 WebGPU compute & Slice D library (LC-AC-02, LC-D-04, bundled pinned closure; host keeps @luma.gl@9.3.6). */
 const lumaCompute: AppLibrary = {
-  dependencies: {
-    '@luma.gl/core': '10.0.0',
-    '@luma.gl/engine': '10.0.0',
-    '@luma.gl/graph': '10.0.0',
-    '@luma.gl/shaders': '10.0.0',
-  },
+  dependencies: {},
   types: [],
 }
 
@@ -113,7 +108,23 @@ const cablesRuntime: AppLibrary = {
   types: [],
 }
 
-/** Optional TouchDesigner-style live procedural graph, WebGL2 depth-occluded renderer & stage UI. */
+/** Optional pinned PlayCanvas 2.24.3 retained 3D scene provider (PlayCanvas Artifact Pipeline 1.0). */
+const playcanvasRuntime: AppLibrary = {
+  dependencies: {
+    playcanvas: '2.24.3',
+  },
+  types: [],
+}
+
+/** Optional pinned textmode.js 0.18.2 raster ASCII & semantic glyph presenter (PlayCanvas Artifact Pipeline 1.0). */
+const asciiRuntime: AppLibrary = {
+  dependencies: {
+    'textmode.js': '0.18.2',
+  },
+  types: [],
+}
+
+/** Optional TouchDesigner-style live procedural graph, WebGL2/PlayCanvas renderer & stage UI. */
 const procedural: AppLibrary = {
   dependencies: {},
   types: ['react'],
@@ -121,18 +132,22 @@ const procedural: AppLibrary = {
 
 /**
  * Exact default pins for direct third-party imports required to never resolve
- * to an unbounded `latest` tag (TR-25 / D-01).
+ * to an unbounded `latest` tag (TR-25 / D-01, PAP-1.0 D01/D02).
  */
 export const DEFAULT_PINNED_PACKAGES: Record<string, string> = {
+  playcanvas: '2.24.3',
   scenerystack: '3.0.0',
+  'textmode.js': '0.18.2',
 }
 
 /** Each library an App can import by name. */
 export const APP_LIBRARIES: Record<string, AppLibrary> = {
   '@theorem/annotate': annotate,
+  '@theorem/ascii': asciiRuntime,
   '@theorem/cables': cablesRuntime,
   '@theorem/luma': lumaCompute,
   '@theorem/phaser': phaserAdapter,
+  '@theorem/playcanvas': playcanvasRuntime,
   '@theorem/procedural': procedural,
   '@theorem/rapier': rapier,
   '@theorem/runtime': runtime,

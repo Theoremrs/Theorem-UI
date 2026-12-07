@@ -372,9 +372,10 @@ const ThreadRoot: FC<{
         className="appearance-thread-viewport relative flex flex-1 flex-col overflow-x-hidden overflow-y-auto"
       >
         {/* A direct child of the viewport, so the rail sits in the gutter
-            beside the centred track; hidden where there is no gutter. */}
-        {!isEmpty && (
-          <div className="contents" inert={concealed}>
+            beside the centred track; hidden where there is no gutter or while
+            an artifact stage conceals the conversation. */}
+        {!isEmpty && !concealed && (
+          <div className="contents">
             <ConversationMapAui className="@max-4xl:hidden" />
           </div>
         )}
@@ -412,8 +413,10 @@ const ThreadRoot: FC<{
 
           <ThreadPrimitive.ViewportFooter
             ref={footerRef}
-            // Covers the messages scrolling under it, a hosted App's included.
-            data-runtime-occluder=""
+            // Covers the messages scrolling under it, a hosted App's included,
+            // except when an expanded workspace covers the thread (then this
+            // footer is behind the stage and must not clip it).
+            data-runtime-occluder={covered || concealed ? undefined : ''}
             className={cn(
               'appearance-composer-track aui-thread-viewport-footer flex flex-col overflow-visible pb-4 md:pb-6',
               !isEmpty && 'sticky bottom-0 mt-auto',

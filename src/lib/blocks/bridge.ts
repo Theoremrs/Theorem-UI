@@ -37,6 +37,7 @@ import type {
   FrameInteractionState,
   FrameReadinessPolicy,
   FrameReadySignal,
+  FrameStageInfo,
   ListedFile,
   ModelTrace,
   PageMethods,
@@ -143,6 +144,8 @@ export interface BridgeHost {
   onReadinessPolicy?: (policy: FrameReadinessPolicy) => void
   /** The frame reported in-iframe pointer drag or IME composition begin/end. */
   onInteractionState?: (state: FrameInteractionState) => void
+  /** The frame announced its canvas tone, presentation mode, or degraded status. */
+  onStage?: (info: FrameStageInfo) => void
   /** A static copy of the frame, unsanitized: snapshots.ts cleans it before showing it. */
   onSnapshot?: (html: string, outline?: string) => void
   /** The page's conversation, where questions asked from inside the App go. */
@@ -279,6 +282,12 @@ const params = {
   interactionState: z.object({
     kind: z.enum(['pointer', 'composition']),
     active: z.boolean(),
+  }),
+  stage: z.object({
+    tone: z.enum(['dark', 'light']).optional(),
+    presentationMode: z.string().max(64).optional(),
+    title: z.string().max(200).optional(),
+    degradedReason: z.string().max(200).optional(),
   }),
   resize: z.object({
     height: z.number().finite().nonnegative(),
@@ -625,6 +634,11 @@ export function serveBridge(rpc: Rpc, host: BridgeHost): () => void {
       return null
     },
   )
+
+  serve<PageMethods, 'frame.stage'>(rpc, 'frame.stage', (raw) => {
+    host.onStage?.(params.stage.parse(raw))
+    return null
+  })
 
   serve<PageMethods, 'frame.resize'>(rpc, 'frame.resize', (raw) => {
     const { height, fills } = params.resize.parse(raw)

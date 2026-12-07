@@ -813,6 +813,14 @@ export const STORIES: readonly StoryMeta[] = [
     viewport: { width: 1440, height: 900 },
   },
   {
+    id: 'playcanvas-artifact-pipeline',
+    title:
+      'PlayCanvas Artifact Pipeline 1.0: PlayCanvas 2.24.3 retained 3D organism & flow graph driven by @theorem/luma 10.0.0 WebGPU compute and @theorem/ascii textmode.js 0.18.2',
+    lane: 'original',
+    viewport: { width: 1440, height: 900 },
+    live: ['/api/apps/v1/artifacts'],
+  },
+  {
     id: 'live-app-host',
     title:
       'Ordinary Theorem App Host: compiles and mounts any ordinary Theorem App HTML document inside PinnedAppFrame behind the floating glass composer',

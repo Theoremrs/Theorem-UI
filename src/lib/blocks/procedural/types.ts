@@ -1,8 +1,9 @@
 /**
  * Canonical domain-independent data contracts for `@theorem/procedural`
- * (TouchDesigner-inspired live procedural operator graph, WebGL2 depth-occluded
- * line/point/surface renderer, explicit timing, cables signal integration,
- * authored operator extensions, and durable package round-trip).
+ * (TouchDesigner-inspired live procedural operator graph, PlayCanvas & WebGL2
+ * renderers, `@theorem/ascii` presentation, explicit timing, cables signal
+ * integration, authored operator extensions, open value families, and durable
+ * v1/v2 package round-trip).
  */
 
 export type Vec2 = [number, number]
@@ -21,6 +22,10 @@ export type OperatorFamily =
   | 'CAMERA'
   | 'RENDER'
   | 'COMP'
+  | 'FIELD'
+  | 'MEDIA'
+  | 'DATA'
+  | 'STYLE'
 
 export type PortDataKind =
   | 'timing'
@@ -30,7 +35,26 @@ export type PortDataKind =
   | 'camera'
   | 'render'
   | 'composite'
+  | 'field'
+  | 'table'
+  | 'tensor'
+  | 'semantic-graph'
+  | 'instances'
+  | 'image'
+  | 'glyphs'
+  | 'asset'
+  | 'checkpoint'
+  | 'scene-atoms'
   | 'any'
+
+export interface OperatorMetadata {
+  readonly version?: string
+  readonly supportedBackends?: ReadonlyArray<'cpu' | 'webgpu' | 'webgl2'>
+  readonly pure?: boolean
+  readonly timeDependent?: boolean
+  readonly deterministic?: boolean
+  readonly costEstimate?: 'low' | 'medium' | 'high'
+}
 
 export interface ProceduralPortDef {
   readonly name: string
@@ -46,6 +70,128 @@ export interface TimingSignal {
   readonly fps: number
   readonly seed: number
   readonly playing: boolean
+}
+
+export interface ScalarField2D {
+  readonly kind: 'field'
+  readonly id: string
+  readonly width: number
+  readonly height: number
+  readonly values: ReadonlyArray<number>
+  readonly units?: string
+  readonly bounds?: readonly [number, number, number, number]
+  readonly provenance?: string
+  readonly uncertainty?: number | string
+}
+
+export interface SemanticGraphNode {
+  readonly id: string
+  readonly label?: string
+  readonly value: number
+  readonly unit?: string
+  readonly provenance?: string
+  readonly uncertainty?: number | string
+  readonly [key: string]: unknown
+}
+
+export interface SemanticGraphEdge {
+  readonly id?: string
+  readonly source: string
+  readonly target: string
+  readonly weight?: number
+  readonly unit?: string
+  readonly label?: string
+  readonly provenance?: string
+  readonly uncertainty?: number | string
+  readonly [key: string]: unknown
+}
+
+export interface SemanticGraphData {
+  readonly nodes: ReadonlyArray<SemanticGraphNode>
+  readonly edges: ReadonlyArray<SemanticGraphEdge>
+}
+
+export interface VisualTopologyOverlay {
+  readonly kind: 'visual-topology'
+  readonly decorative: true
+  readonly encoding: string
+  readonly triangles?: ReadonlyArray<readonly [number, number, number]>
+  readonly links?: ReadonlyArray<readonly [string, string]>
+}
+
+export type SceneAtomKind = 'Captured' | 'Generated' | 'Asserted'
+
+export interface SceneAtomRecord {
+  readonly id: string
+  readonly kind: SceneAtomKind
+  readonly runId: string
+  readonly evidenceRef: string
+  readonly label?: string
+  readonly position?: Vec3
+  readonly metadata?: Record<string, unknown>
+}
+
+export interface ReconstructionProjectionRecord {
+  readonly sourceRunId: string
+  readonly projectedRunId: string
+  readonly sourceAtoms: ReadonlyArray<SceneAtomRecord>
+  readonly projectedAtoms: ReadonlyArray<SceneAtomRecord>
+}
+
+export interface ProceduralMutationDelta {
+  readonly deltaId: string
+  readonly seq: number
+  readonly timestamp: number
+  readonly nodeId: string
+  readonly params: Record<string, unknown>
+  readonly label: string
+  readonly operationKey?: string
+}
+
+export interface SetNodeParamsOptions {
+  readonly label?: string
+  readonly expectedRevision?: number
+  readonly expectedBindingRevision?: string
+  readonly writeSet?: ReadonlyArray<string>
+  readonly operationKey?: string
+  readonly legacyMode?: boolean
+}
+
+export interface NodeMutationReceipt {
+  readonly status: 'applied' | 'already-applied' | 'conflict' | 'failed'
+  readonly reason?: string
+  readonly revision: number
+  readonly activeBindingRevision: string
+  readonly deltaId?: string
+  readonly deltaSeq?: number
+  readonly operationKey?: string
+}
+
+export interface PublicationSnapshot {
+  readonly constructionRevision: number
+  readonly bindingEpoch: number
+  readonly resourceMap: Record<string, string>
+  readonly resourceMapSha256: string
+  readonly receiptRevision: number
+}
+
+export interface ProceduralProvenanceRecord {
+  readonly origin: string
+  readonly license: string
+  readonly sha256: string
+  readonly kind?: string
+  readonly name?: string
+}
+
+export interface MaterializedAssetRef {
+  readonly id: string
+  readonly name: string
+  readonly mimeType: string
+  readonly sha256: string
+  readonly blobDigest: string
+  readonly sizeBytes: number
+  readonly origin: string
+  readonly license: string
 }
 
 export interface EdgeSegment {
@@ -181,6 +327,8 @@ export interface AuthoredOperatorSpec {
   /** Executable JavaScript body receiving `(inputs, params, ctx)` and returning an object of output ports. */
   readonly source: string
   readonly sourceSha256?: string
+  readonly legacyDigest?: string
+  readonly license?: string
   readonly author?: string
   readonly createdAt?: string
 }
@@ -206,6 +354,7 @@ export interface ProceduralAssetEntry {
   readonly mimeType: string
   readonly dataUrl: string
   readonly sha256: string
+  readonly blobDigest?: string
   readonly width?: number
   readonly height?: number
   readonly license?: string
@@ -247,7 +396,40 @@ export interface ProceduralPackage {
   readonly assets: ReadonlyArray<ProceduralAssetEntry>
   readonly outputNodeId: string
   readonly savedAt: string
+  readonly semanticGraph?: SemanticGraphData
+  readonly legacyDigest?: string
 }
+
+export interface ProceduralPackageV2 {
+  readonly schema: 'theorem.procedural-package/2'
+  readonly id: string
+  readonly title: string
+  readonly description: string
+  readonly worldId: string
+  readonly runId: string
+  readonly revision: number
+  readonly bindingEpoch: number
+  readonly activeBindingRevision: string
+  readonly timeline: ProceduralTimelineConfig
+  readonly shots: ReadonlyArray<ProceduralShotMarker>
+  readonly nodes: ReadonlyArray<ProceduralNodeSpec>
+  readonly edges: ReadonlyArray<ProceduralEdgeSpec>
+  readonly authoredOperators: ReadonlyArray<AuthoredOperatorSpec>
+  readonly reusableComponents: ReadonlyArray<ReusableComponentPackage>
+  readonly assets: ReadonlyArray<ProceduralAssetEntry>
+  readonly assetRefs: ReadonlyArray<MaterializedAssetRef>
+  readonly provenance: ReadonlyArray<ProceduralProvenanceRecord>
+  readonly semanticGraph?: SemanticGraphData
+  readonly reconstructionProjection?: ReconstructionProjectionRecord
+  readonly outputNodeId: string
+  readonly sourceSha256: string
+  readonly packageSha256: string
+  readonly legacyDigest?: string
+  readonly migratedFrom?: 'theorem.procedural-package/1'
+  readonly savedAt: string
+}
+
+export type AnyProceduralPackage = ProceduralPackage | ProceduralPackageV2
 
 export interface NodeEvaluationTrace {
   readonly nodeId: string
@@ -255,6 +437,8 @@ export interface NodeEvaluationTrace {
   readonly family: OperatorFamily
   readonly label: string
   readonly bypassed: boolean
+  readonly cached?: boolean
+  readonly resourceId?: string
   readonly durationMs: number
   readonly outputKeys: ReadonlyArray<string>
   readonly summary: string
@@ -298,6 +482,112 @@ export interface OperatorContext {
     readonly clone: (stream: SceneGeometryStream) => SceneGeometryStream
     readonly merge: (streams: ReadonlyArray<SceneGeometryStream | null | undefined>) => SceneGeometryStream
     readonly summary: (stream: SceneGeometryStream) => GeometrySummary
+    readonly box?: (opts: {
+      readonly id?: string
+      readonly groupId?: string
+      readonly width: number
+      readonly height: number
+      readonly depth: number
+      readonly center?: Vec3
+      readonly color?: Vec3 | string
+      readonly fillColor?: Vec3 | string
+      readonly alpha?: number
+      readonly openFront?: boolean
+      readonly openTop?: boolean
+      readonly openBottom?: boolean
+      readonly solid?: boolean
+      readonly baysZ?: number
+      readonly baysX?: number
+      readonly highlight?: boolean
+    }) => SceneGeometryStream
+    readonly cylinder?: (opts: {
+      readonly id?: string
+      readonly groupId?: string
+      readonly radiusTop: number
+      readonly radiusBottom?: number
+      readonly height: number
+      readonly radialSegments?: number
+      readonly rings?: number
+      readonly verticalRibs?: number
+      readonly axis?: 'x' | 'y' | 'z'
+      readonly center?: Vec3
+      readonly color?: Vec3 | string
+      readonly fillColor?: Vec3 | string
+      readonly alpha?: number
+      readonly solid?: boolean
+      readonly openEnded?: boolean
+      readonly highlight?: boolean
+    }) => SceneGeometryStream
+    readonly grid?: (opts: {
+      readonly id?: string
+      readonly groupId?: string
+      readonly width: number
+      readonly depth: number
+      readonly divisionsX: number
+      readonly divisionsZ: number
+      readonly y?: number
+      readonly centerX?: number
+      readonly centerZ?: number
+      readonly color?: Vec3 | string
+      readonly alpha?: number
+    }) => SceneGeometryStream
+    readonly curve?: (opts: {
+      readonly id?: string
+      readonly groupId?: string
+      readonly points: ReadonlyArray<Vec3>
+      readonly color?: Vec3 | string
+      readonly alpha?: number
+      readonly closed?: boolean
+      readonly alphas?: ReadonlyArray<number>
+    }) => SceneGeometryStream
+    readonly pointField?: (opts: {
+      readonly id?: string
+      readonly groupId?: string
+      readonly points: ReadonlyArray<Vec3>
+      readonly colors?: ReadonlyArray<Vec3>
+      readonly color?: Vec3 | string
+      readonly sizes?: ReadonlyArray<number>
+      readonly size?: number
+      readonly alphas?: ReadonlyArray<number>
+      readonly alpha?: number
+    }) => SceneGeometryStream
+    readonly transform?: (
+      stream: SceneGeometryStream,
+      opts: { translate?: Vec3; rotateY?: number; scale?: Vec3 },
+    ) => SceneGeometryStream
+    readonly hexToRgb?: (hex: string | Vec3 | undefined, fallback?: Vec3) => Vec3
+  }
+  readonly field?: {
+    readonly sobel: (
+      width: number,
+      height: number,
+      values: ReadonlyArray<number>,
+    ) => ReadonlyArray<{
+      readonly x: number
+      readonly y: number
+      readonly gx: number
+      readonly gy: number
+      readonly magnitude: number
+      readonly angle: number
+    }>
+    readonly contour: (
+      width: number,
+      height: number,
+      values: ReadonlyArray<number>,
+      threshold: number,
+    ) => ReadonlyArray<readonly [number, number]>
+    readonly streamline: (spec: {
+      readonly id: string
+      readonly bounds: readonly [number, number, number, number]
+      readonly start: readonly [number, number]
+      readonly vector: readonly [number, number]
+      readonly step: number
+      readonly maxSteps: number
+    }) => {
+      readonly caseId: string
+      readonly points: ReadonlyArray<{ readonly x: number; readonly y: number; readonly t: number }>
+      readonly termination: 'boundary' | 'max-steps' | 'stationary'
+    }
   }
 }
 
@@ -309,6 +599,7 @@ export interface OperatorDefinition {
   readonly inputs: ReadonlyArray<ProceduralPortDef>
   readonly outputs: ReadonlyArray<ProceduralPortDef>
   readonly defaultParams: Record<string, unknown>
+  readonly metadata?: OperatorMetadata
   readonly authored?: boolean
   readonly source?: string
   readonly evaluate: (

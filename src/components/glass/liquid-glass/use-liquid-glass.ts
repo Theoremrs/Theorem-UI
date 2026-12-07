@@ -205,6 +205,13 @@ class Glass {
     entry.key = ''
   }
 
+  refreshMaterials() {
+    this.theme++
+    for (const [element, entry] of this.entries)
+      Object.assign(entry, readMaterial(element), { key: '' })
+    this.wake()
+  }
+
   remove(element: HTMLElement) {
     const entry = this.entries.get(element)
     if (!entry) return
@@ -482,6 +489,11 @@ class Glass {
 }
 
 let glass: Glass | undefined
+
+/** Re-read computed CSS material tokens for every live liquid glass pane. */
+export function refreshLiquidGlass() {
+  glass?.refreshMaterials()
+}
 
 /**
  * Makes `ref`'s element liquid glass: the Life field and the sheet behind

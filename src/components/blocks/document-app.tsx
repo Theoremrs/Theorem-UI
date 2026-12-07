@@ -10,6 +10,7 @@ import {
 import type { ReactNode } from 'react'
 import { useAui, useAuiState } from '@assistant-ui/react'
 import { SavedReceipts } from '@/components/artifacts/saved-receipts'
+import { useArtifactComposerSlot } from '@/components/artifacts/artifact-composer-slot'
 import { askAbout } from '@/components/chat/composer-references'
 import {
   Menu,
@@ -34,12 +35,15 @@ import type { AppProblem } from '@/lib/blocks/app-source'
 import { traceFrameError } from '@/lib/blocks/app-trace'
 import { documentAppHost, useDocumentReplica } from '@/lib/blocks/document-app'
 import * as hosted from '@/lib/blocks/hosted-app'
-import { trackRunningApp } from '@/lib/blocks/running-apps'
+import { runningApp, trackRunningApp } from '@/lib/blocks/running-apps'
 import type { AppDossier } from '@/lib/blocks/bridge'
+import { call } from '@/lib/blocks/sandbox/protocol'
 import type {
   AppSelection,
   DossierState,
   FrameError,
+  FrameStageInfo,
+  SandboxMethods,
 } from '@/lib/blocks/sandbox/protocol'
 import { describeError, mutate, theorem } from '@/lib/theorem/client'
 import { appDocumentFor } from '@/lib/theorem/apps'
@@ -237,6 +241,8 @@ function AppPreview({
   displayedRef,
   onStart,
   onReport,
+  onStage,
+  onActivationReceipt,
   chrome,
   elsewhere = false,
   presentation,
@@ -249,6 +255,8 @@ function AppPreview({
   /** Called each time a frame starts the App: its startup runs. */
   onStart?: () => void
   onReport?: (report: AppRunReport) => void
+  onStage?: (info: FrameStageInfo) => void
+  onActivationReceipt?: (receipt: VisibleActivationReceipt) => void
   /** Everything the view says about the App besides what this frame explains. */
   chrome: ReactNode
   /** Its conversation is not the one on screen: no Ask to fix there. */
@@ -280,6 +288,7 @@ function AppPreview({
   const handleActivated = useCallback(
     (receipt: VisibleActivationReceipt) => {
       setStandbyFailure(undefined)
+      onActivationReceipt?.(receipt)
       const runId = activeRunIdRef.current
       if (!runId || !receipt.documentId || !receipt.sourceRevision) return
       const key = `${runId}:${receipt.documentId}:${receipt.sourceRevision}:${receipt.visibleActive ? 'v' : 'h'}`
@@ -296,7 +305,7 @@ function AppPreview({
         >[0]),
       ).catch(() => {})
     },
-    [],
+    [onActivationReceipt],
   )
   const handleStandbyFailed = useCallback((failure: StandbyFailure) => {
     setStandbyFailure(failure)
@@ -398,6 +407,7 @@ function AppPreview({
           databases,
         ),
         onError,
+        onStage,
         dossier,
         onSelection: (selection: AppSelection) => {
           const context = captureAppSelection(
@@ -416,6 +426,7 @@ function AppPreview({
       databases,
       onSelection,
       onError,
+      onStage,
       dossier,
     ],
   )
@@ -691,12 +702,15 @@ function AppToolbar({
   running,
   toggle,
   edit,
+  inspect,
+  inspectOpen,
   about,
   selected,
   reload,
   attention,
   editing,
   hosted = false,
+  expanded = false,
   receipts,
 }: {
   snapshot: AppSnapshot
@@ -706,6 +720,8 @@ function AppToolbar({
   attention: boolean
   toggle: () => void
   edit: () => void
+  inspect?: () => void
+  inspectOpen?: boolean
   /** Left out when the App's conversation is not the one on screen. */
   about?: () => void
   selected: boolean
@@ -714,6 +730,8 @@ function AppToolbar({
   editing?: boolean
   /** A runtime host draws this App: a healthy one shows one menu, not a row (D4). */
   hosted?: boolean
+  /** Live focused workspace: user state saves advance the document normally without replacing the quiet actions menu. */
+  expanded?: boolean
   /** The separate saves of this running App, shown inside that menu (AR-11). */
   receipts?: ReadonlyArray<Receipt>
 }) {
@@ -722,8 +740,10 @@ function AppToolbar({
     String(pinnedPosition) !== String(snapshot.revision.position)
   // What a person has to reach without opening anything. An open unsaved edit
   // keeps the row only where a host draws the App: a view in place has always
-  // shown the row it shows.
-  const needsPerson = !running || changed || attention || (hosted && editing)
+  // shown the row it shows. In a live expanded workspace, normal app-state saves
+  // advance the revision while the person works and stay inside the quiet menu.
+  const needsPerson =
+    !running || (changed && !expanded) || attention || (hosted && editing)
   // Hosted and healthy: the actions and the receipts are one small menu over
   // the stage, so nothing standing in the view is a control row.
   if (hosted && !needsPerson)
@@ -740,6 +760,8 @@ function AppToolbar({
           running={running}
           toggle={toggle}
           edit={edit}
+          inspect={inspect}
+          inspectOpen={inspectOpen}
           about={about}
           selected={selected}
           reload={reload}
@@ -792,6 +814,8 @@ function AppActions({
   running,
   toggle,
   edit,
+  inspect,
+  inspectOpen,
   about,
   selected,
   reload,
@@ -801,6 +825,8 @@ function AppActions({
   running: boolean
   toggle: () => void
   edit: () => void
+  inspect?: () => void
+  inspectOpen?: boolean
   about?: () => void
   selected: boolean
   reload: () => void
@@ -811,6 +837,7 @@ function AppActions({
     <Menu>
       <MenuTrigger
         aria-label="App actions"
+        data-stage-pill=""
         className="inline-flex size-8 items-center justify-center rounded-md text-ink-muted transition-colors outline-none hover:bg-surface-hover hover:text-ink focus-visible:ring-2 focus-visible:ring-focus pointer-coarse:size-11"
       >
         <Icon.More aria-hidden className="size-4" />
@@ -818,6 +845,11 @@ function AppActions({
       <MenuPopup align="end" className="min-w-56">
         <MenuItem onClick={toggle}>{running ? 'Stop App' : 'Run App'}</MenuItem>
         <MenuItem onClick={edit}>Edit source</MenuItem>
+        {inspect && (
+          <MenuItem onClick={inspect}>
+            {inspectOpen ? 'Hide source & execution' : 'Inspect source & execution'}
+          </MenuItem>
+        )}
         {about && (
           <MenuItem disabled={pending} onClick={about}>
             {selected ? 'Ask about selection' : 'Ask about this App'}
@@ -1005,6 +1037,257 @@ function useAppDossier(
   return dossier
 }
 
+function detectDarkStageFromHtml(html: string): boolean {
+  return /@theorem\/(procedural|playcanvas|ascii|luma)\b/.test(html)
+}
+
+function MountedAppInspectorDrawer({
+  documentId,
+  snapshot,
+  activationReceipt,
+  stageInfo,
+  tab,
+  onTab,
+  onEditSource,
+  onClose,
+}: {
+  documentId: string
+  snapshot: AppSnapshot
+  activationReceipt?: VisibleActivationReceipt
+  stageInfo?: FrameStageInfo
+  tab: 'source' | 'execution' | 'output'
+  onTab: (tab: 'source' | 'execution' | 'output') => void
+  onEditSource: () => void
+  onClose: () => void
+}) {
+  const [worldReport, setWorldReport] = useState<Record<string, unknown> | null>(null)
+  const [inspectError, setInspectError] = useState<string | null>(null)
+  const sourceEntries = useMemo(() => {
+    const parsed = appSourcesOf(snapshot.html)
+    return parsed ? Object.entries(parsed.files) : []
+  }, [snapshot.html])
+
+  useEffect(() => {
+    if (tab === 'source') return
+    let alive = true
+    const rpc = runningApp(documentId)
+    if (!rpc) {
+      setWorldReport(null)
+      return
+    }
+    void call<SandboxMethods, 'world.operate'>(rpc, 'world.operate', { action: 'inspect' })
+      .then((res) => {
+        if (!alive) return
+        if (res.ok && res.data) {
+          setWorldReport(res.data as Record<string, unknown>)
+          setInspectError(null)
+        } else {
+          setWorldReport(null)
+          setInspectError(res.reason ?? null)
+        }
+      })
+      .catch((err) => {
+        if (!alive) return
+        setInspectError(err instanceof Error ? err.message : String(err))
+      })
+    return () => {
+      alive = false
+    }
+  }, [documentId, tab, snapshot.revision.position])
+
+  const traces = Array.isArray(worldReport?.traces)
+    ? (worldReport.traces as Array<{
+        nodeId?: string
+        opType?: string
+        label?: string
+        durationMs?: number
+        cached?: boolean
+        summary?: string
+        error?: string
+      }>)
+    : []
+  const semanticGraph = worldReport?.semanticGraph as
+    | {
+        nodes?: Array<{
+          id: string
+          label?: string
+          value: number
+          unit?: string
+          provenance?: string
+          uncertainty?: number | string
+        }>
+        edges?: Array<{ source: string; target: string; weight?: number; unit?: string }>
+      }
+    | null
+    | undefined
+  const rendererInfo = worldReport?.renderer as Record<string, unknown> | null | undefined
+
+  return (
+    <section
+      data-mounted-app-inspector=""
+      data-runtime-exclusion=""
+      aria-label="Artifact source and execution inspector"
+      className="pointer-events-auto fixed inset-x-0 bottom-0 z-[32] flex max-h-[34vh] flex-col border-t border-white/15 bg-[#090e18]/96 text-slate-100 shadow-[0_-16px_40px_-12px_rgba(0,0,0,0.8)] backdrop-blur-md"
+    >
+      <div className="flex items-center justify-between gap-2 border-b border-white/10 px-3 py-1.5">
+        <div role="tablist" aria-label="Inspector views" className="flex items-center gap-1">
+          {(['source', 'execution', 'output'] as const).map((t) => (
+            <button
+              key={t}
+              type="button"
+              role="tab"
+              aria-selected={tab === t}
+              onClick={() => onTab(t)}
+              className={cn(
+                'min-h-8 rounded-md px-2.5 text-xs font-medium capitalize transition focus-visible:outline-2 focus-visible:outline-sky-300',
+                tab === t
+                  ? 'bg-sky-400/20 text-sky-100 ring-1 ring-sky-300/30'
+                  : 'text-slate-300 hover:bg-white/10 hover:text-white',
+              )}
+            >
+              {t}
+            </button>
+          ))}
+          <span className="ml-2 font-mono text-[11px] tabular-nums text-slate-400">
+            rev {String(snapshot.revision.position)} · {snapshot.revision.contentDigest.slice(0, 10)}
+          </span>
+        </div>
+        <div className="flex items-center gap-1.5">
+          {tab === 'source' && (
+            <button
+              type="button"
+              onClick={onEditSource}
+              className="min-h-8 rounded-md bg-white/10 px-2.5 text-xs font-medium text-slate-100 hover:bg-white/18 focus-visible:outline-2 focus-visible:outline-sky-300"
+            >
+              Edit source
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close source and execution inspector"
+            className="inline-flex min-h-8 min-w-8 items-center justify-center rounded-md text-slate-300 hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-sky-300"
+          >
+            ✕
+          </button>
+        </div>
+      </div>
+      <div className="min-h-0 flex-1 overflow-auto p-3 font-mono text-xs leading-relaxed">
+        {tab === 'source' && (
+          <div className="space-y-3">
+            {sourceEntries.length > 0 ? (
+              sourceEntries.map(([path, source]) => (
+                <div key={path} className="rounded-lg border border-white/10 bg-[#0d1424]/90 p-2.5">
+                  <div className="mb-1.5 text-[11px] font-semibold text-sky-200">{path}</div>
+                  <pre className="overflow-x-auto whitespace-pre-wrap text-[11px] text-slate-200">
+                    {source}
+                  </pre>
+                </div>
+              ))
+            ) : (
+              <pre className="overflow-x-auto whitespace-pre-wrap text-[11px] text-slate-200">
+                {snapshot.html}
+              </pre>
+            )}
+          </div>
+        )}
+        {tab === 'execution' && (
+          <div className="space-y-2.5 text-slate-200">
+            <div className="flex flex-wrap gap-3 text-[11px] text-slate-300">
+              <span>
+                Backend:{' '}
+                <strong className="text-sky-200">
+                  {String(rendererInfo?.backend ?? stageInfo?.presentationMode ?? 'sandbox-iframe')}
+                </strong>
+              </span>
+              {rendererInfo?.effectivePresentationMode !== undefined && (
+                <span>
+                  Presentation:{' '}
+                  <strong className="text-emerald-200">
+                    {String(rendererInfo.effectivePresentationMode)}
+                  </strong>
+                </span>
+              )}
+              {activationReceipt && (
+                <span>
+                  Activation:{' '}
+                  <strong className="text-emerald-200">
+                    rev {activationReceipt.sourceRevision} ·{' '}
+                    {activationReceipt.subjectRendered ? 'subject rendered' : 'pending'} ·{' '}
+                    {activationReceipt.visibleActive ? 'visible' : 'hidden'}
+                  </strong>
+                </span>
+              )}
+              {(rendererInfo?.degradedReason || stageInfo?.degradedReason) && (
+                <span className="text-amber-300">
+                  Fallback: {String(rendererInfo?.degradedReason ?? stageInfo?.degradedReason)}
+                </span>
+              )}
+            </div>
+            {traces.length > 0 ? (
+              <div className="space-y-1">
+                {traces.map((tr, i) => (
+                  <div
+                    key={`${tr.nodeId ?? i}`}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded border border-white/8 bg-white/[0.03] px-2 py-1 text-[11px]"
+                  >
+                    <span>
+                      <span className="text-sky-300">{tr.nodeId}</span>{' '}
+                      <span className="text-slate-400">({tr.opType})</span>{' '}
+                      <span className="text-slate-200">{tr.summary}</span>
+                    </span>
+                    <span className="tabular-nums text-slate-400">
+                      {tr.cached ? 'cached' : `${tr.durationMs ?? 0} ms`}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-slate-400">
+                {inspectError ?? 'No live procedural execution traces reported by this App.'}
+              </p>
+            )}
+          </div>
+        )}
+        {tab === 'output' && (
+          <div className="space-y-2 text-slate-200">
+            {semanticGraph?.nodes && semanticGraph.nodes.length > 0 ? (
+              <div className="grid gap-1.5 sm:grid-cols-2">
+                {semanticGraph.nodes.map((node) => (
+                  <div
+                    key={node.id}
+                    className="rounded border border-white/10 bg-white/[0.03] px-2.5 py-1.5 text-[11px]"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-slate-100">{node.label ?? node.id}</span>
+                      <span className="tabular-nums text-emerald-300">
+                        {node.value}
+                        {node.unit ? ` ${node.unit}` : ''}
+                      </span>
+                    </div>
+                    {(node.uncertainty !== undefined || node.provenance) && (
+                      <div className="mt-0.5 text-[10.5px] text-slate-400">
+                        {node.uncertainty !== undefined ? `±${node.uncertainty} · ` : ''}
+                        {node.provenance ?? ''}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-slate-400">
+                {worldReport
+                  ? `Active selection: ${JSON.stringify(worldReport.selection ?? null)}`
+                  : 'No semantic output records reported by this App.'}
+              </p>
+            )}
+          </div>
+        )}
+      </div>
+    </section>
+  )
+}
+
 export function DocumentAppView({
   app,
   pinnedPosition,
@@ -1059,6 +1342,10 @@ export function DocumentAppView({
     building: false,
     failed: false,
   })
+  const [stageInfo, setStageInfo] = useState<FrameStageInfo>()
+  const [lastActivation, setLastActivation] = useState<VisibleActivationReceipt>()
+  const [inspectorOpen, setInspectorOpen] = useState(false)
+  const [inspectorTab, setInspectorTab] = useState<'source' | 'execution' | 'output'>('source')
   const committed = snapshot && String(snapshot.revision.position)
   const pending = Boolean(snapshot?.pendingState)
   const saveError = error || snapshot?.saveError
@@ -1094,6 +1381,128 @@ export function DocumentAppView({
   )
   // What was pointed at, while it is still this revision that is on screen.
   const pointed = snapshot && selectionForSource(snapshot, selection)
+  const isExpanded = presentation?.mode === 'expanded' && running && Boolean(snapshot)
+  const effectiveStageTone: 'dark' | null =
+    stageInfo?.tone === 'dark' ||
+    (stageInfo?.tone !== 'light' && Boolean(snapshot && detectDarkStageFromHtml(snapshot.html)))
+      ? 'dark'
+      : null
+
+  const askAboutSelection = useCallback(() => {
+    if (elsewhere) return
+    void attempt(async () => {
+      askAbout(appContextReference(app.getSnapshot()!, selection))
+    })
+  }, [elsewhere, attempt, app, selection])
+
+  const mountedSelectionCap = useMemo(() => {
+    if (!isExpanded || !pointed || elsewhere) return null
+    const sel = pointed.selection
+    const name =
+      sel.entityLabel ||
+      sel.entityId ||
+      sel.ids?.[0] ||
+      sel.text.slice(0, 48) ||
+      snapshot?.title ||
+      'Selected item'
+    const rawValue = sel.state?.value
+    const rawUnit = typeof sel.state?.unit === 'string' ? sel.state.unit : ''
+    const rawUncertainty = sel.state?.uncertainty
+    const reading =
+      typeof rawValue === 'number' && Number.isFinite(rawValue)
+        ? `${rawValue}${rawUnit ? ` ${rawUnit}` : ''}${rawUncertainty !== undefined ? ` (±${rawUncertainty})` : ''}`
+        : null
+    const provenance =
+      typeof sel.state?.provenance === 'string' ? sel.state.provenance : null
+
+    return (
+      <div
+        data-mounted-selection-cap=""
+        data-runtime-exclusion=""
+        data-pap-controls=""
+        role="region"
+        aria-label="Selected artifact object"
+        className={cn(
+          'mb-1.5 flex flex-wrap items-center justify-between gap-2 rounded-2xl border px-3 py-1.5 shadow-[0_8px_24px_-10px_rgba(0,0,0,0.62)] backdrop-blur-md',
+          effectiveStageTone === 'dark'
+            ? 'border-white/18 bg-[#0b1220]/90 text-slate-100'
+            : 'border-line bg-surface-raised/95 text-ink',
+        )}
+      >
+        <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
+          <span className="truncate font-semibold">{name}</span>
+          {reading && (
+            <span className="rounded-md bg-emerald-400/15 px-1.5 py-0.5 font-mono text-xs tabular-nums text-emerald-200">
+              {reading}
+            </span>
+          )}
+          {provenance && (
+            <span className="hidden truncate text-[11px] text-slate-300 md:inline">
+              {provenance}
+            </span>
+          )}
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            data-ask-selection-btn=""
+            disabled={Boolean(snapshot?.pendingState)}
+            onClick={askAboutSelection}
+            className="min-h-8 rounded-lg bg-sky-500/25 px-2.5 text-xs font-medium text-sky-100 ring-1 ring-sky-300/35 transition hover:bg-sky-500/35 focus-visible:outline-2 focus-visible:outline-sky-300 pointer-coarse:min-h-11"
+          >
+            Ask about {name.length > 22 ? `${name.slice(0, 21)}…` : name}
+          </button>
+          <button
+            type="button"
+            aria-label="Clear selection"
+            onClick={() => setSelection(undefined)}
+            className="inline-flex min-h-8 min-w-8 items-center justify-center rounded-lg text-slate-300 hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-sky-300 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+          >
+            ✕
+          </button>
+        </div>
+      </div>
+    )
+  }, [
+    isExpanded,
+    pointed,
+    elsewhere,
+    snapshot?.title,
+    snapshot?.pendingState,
+    effectiveStageTone,
+    askAboutSelection,
+    setSelection,
+  ])
+
+  const ownsComposerSlotRef = useRef(false)
+  useEffect(() => {
+    if (!isExpanded) {
+      if (ownsComposerSlotRef.current) {
+        ownsComposerSlotRef.current = false
+        useArtifactComposerSlot.getState().clearArtifactSlot()
+      }
+      return
+    }
+    ownsComposerSlotRef.current = true
+    useArtifactComposerSlot.getState().setArtifactSlot({
+      active: true,
+      draggable: true,
+      stageTone: effectiveStageTone,
+      tools: null,
+      contextBar: mountedSelectionCap,
+      bottomInsetPx: inspectorOpen ? Math.round((typeof window !== 'undefined' ? window.innerHeight : 900) * 0.34) + 12 : 0,
+    })
+  }, [isExpanded, effectiveStageTone, mountedSelectionCap, inspectorOpen])
+
+  useEffect(() => {
+    return () => {
+      if (ownsComposerSlotRef.current) {
+        ownsComposerSlotRef.current = false
+        useArtifactComposerSlot.getState().clearArtifactSlot()
+      }
+    }
+  }, [])
+
   if (!snapshot)
     return (
       <BlockMessage tone={error ? 'error' : undefined}>
@@ -1114,6 +1523,8 @@ export function DocumentAppView({
           setSelection(undefined)
         }}
         edit={() => setEdit({ html: snapshot.html, base: snapshot })}
+        inspect={hosted ? () => setInspectorOpen((open) => !open) : undefined}
+        inspectOpen={inspectorOpen}
         // Asking adds to the composer on screen, which belongs to another
         // conversation when this App's is elsewhere.
         about={
@@ -1129,6 +1540,7 @@ export function DocumentAppView({
         attention={Boolean(error || snapshot.saveError)}
         editing={edit !== undefined}
         hosted={hosted}
+        expanded={isExpanded}
         receipts={receipts}
       />
       {snapshot.pendingState && (
@@ -1185,6 +1597,8 @@ export function DocumentAppView({
           displayedRef={displayedRef}
           onStart={onStart}
           onReport={setRun}
+          onStage={setStageInfo}
+          onActivationReceipt={setLastActivation}
           chrome={chrome}
           elsewhere={elsewhere}
           presentation={presentation}
@@ -1197,6 +1611,21 @@ export function DocumentAppView({
             saved in this document.
           </p>
         </>
+      )}
+      {inspectorOpen && snapshot && (
+        <MountedAppInspectorDrawer
+          documentId={app.documentId}
+          snapshot={snapshot}
+          activationReceipt={lastActivation}
+          stageInfo={stageInfo}
+          tab={inspectorTab}
+          onTab={setInspectorTab}
+          onEditSource={() => {
+            setInspectorOpen(false)
+            setEdit({ html: snapshot.html, base: snapshot })
+          }}
+          onClose={() => setInspectorOpen(false)}
+        />
       )}
     </section>
   )

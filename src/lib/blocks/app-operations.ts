@@ -52,7 +52,7 @@ export const APP_OPERATIONS = [
     // One operation for both, since a send admits sixteen and Kit, the face,
     // the workbench and the present one take the rest (client-surface.ts).
     description:
-      "Builds and checks an App in the browser (`html`, `artifact`, or `documentId`). Returns build/type/runtime diagnostics, text, and `outline`. `design: true` checks light/dark layout; `picture: true` adds an image. Pass `library` to read declarations: window.theorem, @theorem/procedural, @theorem/scenery, @theorem/sdk, @theorem/luma, @theorem/cables, @theorem/ui, @theorem/runtime, @theorem/annotate, @theorem/rapier, @theorem/three, @theorem/phaser, @theorem/spatial.",
+      "Builds and checks an App in the browser (`html`, `artifact`, or `documentId`). Returns build/type/runtime diagnostics, text, and `outline`. `design: true` checks light/dark layout; `picture: true` adds an image. Pass `library` to read declarations: window.theorem, @theorem/procedural, @theorem/playcanvas, @theorem/ascii, @theorem/scenery, @theorem/sdk, @theorem/luma, @theorem/cables, @theorem/ui, @theorem/runtime, @theorem/annotate, @theorem/rapier, @theorem/three, @theorem/phaser, @theorem/spatial.",
     effect: 'read',
     inputSchema: {
       type: 'object',
@@ -98,7 +98,7 @@ export const APP_OPERATIONS = [
           minLength: 1,
           maxLength: 100,
           description:
-            'Read declarations instead of checking: window.theorem, @theorem/procedural, @theorem/scenery, @theorem/sdk, @theorem/luma, @theorem/cables, @theorem/ui, @theorem/runtime, @theorem/annotate, @theorem/rapier, @theorem/three, @theorem/phaser, or @theorem/spatial.',
+            'Read declarations instead of checking: window.theorem, @theorem/procedural, @theorem/playcanvas, @theorem/ascii, @theorem/scenery, @theorem/sdk, @theorem/luma, @theorem/cables, @theorem/ui, @theorem/runtime, @theorem/annotate, @theorem/rapier, @theorem/three, @theorem/phaser, or @theorem/spatial.',
         },
         file: {
           type: 'string',
@@ -113,7 +113,7 @@ export const APP_OPERATIONS = [
   {
     name: APP_CONTROL,
     description:
-      "Reads and changes a running App on screen. Control actions: `list`, `set`, `invoke` (`theorem.controls.register` / @theorem/ui `control`). Live construction actions for running `@theorem/procedural` worlds: `world.inspect`, `world.set_params`, `world.prepare` (dual-fence extension plan), `world.activate` (`preparedId`; preserves unrelated human edits, returns `conflict` on overlap), `world.extract_component`, `world.install_component`. Pass `documentId` when multiple Apps are open.",
+      "Reads and changes a running App on screen. Control actions: `list`, `set`, `invoke` (`theorem.controls.register` / @theorem/ui `control`). Live construction actions for running `@theorem/procedural` worlds: `world.inspect`, `world.set_params` (supports `expectedRevision`/`expectedBindingRevision`/`writeSet`/`operationKey`), `world.prepare` (dual-fence extension plan), `world.activate` (`preparedId`, optional `operationKey`; preserves unrelated human edits, returns `conflict` on overlap), `world.cancel_prepared`, `world.extract_component`, `world.install_component`. Pass `documentId` when multiple Apps are open.",
     effect: 'presentation',
     inputSchema: {
       type: 'object',
@@ -130,6 +130,7 @@ export const APP_OPERATIONS = [
             'world.set_params',
             'world.prepare',
             'world.activate',
+            'world.cancel_prepared',
             'world.extract_component',
             'world.install_component',
           ],
@@ -150,6 +151,11 @@ export const APP_OPERATIONS = [
         nodeId: { type: 'string', minLength: 1, maxLength: 200 },
         params: { type: 'object' },
         label: { type: 'string', maxLength: 200 },
+        expectedRevision: { type: 'integer', minimum: 0 },
+        expectedBindingRevision: { type: 'string', maxLength: 200 },
+        writeSet: { type: 'array', items: { type: 'string' } },
+        operationKey: { type: 'string', maxLength: 200 },
+        legacyMode: { type: 'boolean' },
         plan: { type: 'object' },
         preparedId: { type: 'string', minLength: 1, maxLength: 200 },
         opType: { type: 'string', minLength: 1, maxLength: 200 },
@@ -410,6 +416,7 @@ const WORLD_ACTIONS = new Set<string>([
   'world.set_params',
   'world.prepare',
   'world.activate',
+  'world.cancel_prepared',
   'world.extract_component',
   'world.install_component',
 ])
@@ -446,6 +453,19 @@ async function controlApp(args: Record<string, unknown>, host: AppOperationHost)
           ? { params: args.params as Record<string, unknown> }
           : {}),
         ...(typeof args.label === 'string' && { label: args.label }),
+        ...(typeof args.expectedRevision === 'number' && {
+          expectedRevision: args.expectedRevision,
+        }),
+        ...(typeof args.expectedBindingRevision === 'string' && {
+          expectedBindingRevision: args.expectedBindingRevision,
+        }),
+        ...(Array.isArray(args.writeSet)
+          ? { writeSet: args.writeSet.map(String) }
+          : {}),
+        ...(typeof args.operationKey === 'string' && {
+          operationKey: args.operationKey,
+        }),
+        ...(args.legacyMode === true && { legacyMode: true }),
         ...(args.plan && typeof args.plan === 'object'
           ? { plan: args.plan as Record<string, unknown> }
           : {}),

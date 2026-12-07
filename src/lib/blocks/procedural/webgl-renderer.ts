@@ -259,8 +259,16 @@ export interface ProceduralRenderReceipt {
   readonly hasCompositeImage: boolean
   readonly width: number
   readonly height: number
-  /** True only when WebGL2 shaders are ready, canvas has non-zero size, and meaningful subject geometry or composite image rendered. */
+  /** True only when GPU shaders are ready, canvas has non-zero size, and meaningful subject geometry or composite image rendered. */
   readonly subjectRendered: boolean
+  readonly engine?: 'playcanvas' | 'webgl2-fallback'
+  readonly backend?: string
+  readonly presentationMode?: 'shaded' | 'raster-ascii' | 'semantic-glyphs'
+  readonly effectivePresentationMode?: 'shaded' | 'raster-ascii' | 'semantic-glyphs'
+  readonly degradedReason?: string
+  readonly deviceLost?: boolean
+  readonly sourceFrameToken?: string
+  readonly frameMs?: number
 }
 
 export class ProceduralWebGLRenderer {
@@ -269,10 +277,10 @@ export class ProceduralWebGLRenderer {
   private readonly gl: WebGL2RenderingContext
   private readonly ctx2d: CanvasRenderingContext2D
 
-  private readonly solidProg: WebGLProgram
-  private readonly lineProg: WebGLProgram
-  private readonly pointProg: WebGLProgram
-  private readonly vbo: WebGLBuffer
+  private solidProg: WebGLProgram
+  private lineProg: WebGLProgram
+  private pointProg: WebGLProgram
+  private vbo: WebGLBuffer
   private readonly imageCache = new Map<string, HTMLImageElement>()
 
   private lastVp: Mat4 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
@@ -280,6 +288,25 @@ export class ProceduralWebGLRenderer {
   private cssHeight = 720
   private dpr = 1
   private disposed = false
+  private contextLost = false
+  private readonly onContextLost = (event: Event): void => {
+    event.preventDefault()
+    this.contextLost = true
+  }
+  private readonly onContextRestored = (): void => {
+    if (this.disposed) return
+    try {
+      this.solidProg = linkProgram(this.gl, SOLID_VS, SOLID_FS)
+      this.lineProg = linkProgram(this.gl, LINE_VS, LINE_FS)
+      this.pointProg = linkProgram(this.gl, POINT_VS, POINT_FS)
+      const vbo = this.gl.createBuffer()
+      if (!vbo) throw new Error('WebGL2 createBuffer failed after context restore.')
+      this.vbo = vbo
+      this.contextLost = false
+    } catch {
+      this.contextLost = true
+    }
+  }
 
   constructor(canvas: HTMLCanvasElement) {
     this.outputCanvas = canvas
@@ -304,6 +331,8 @@ export class ProceduralWebGLRenderer {
     const vbo = gl.createBuffer()
     if (!vbo) throw new Error('ProceduralWebGLRenderer: createBuffer failed.')
     this.vbo = vbo
+    this.glCanvas.addEventListener('webglcontextlost', this.onContextLost)
+    this.glCanvas.addEventListener('webglcontextrestored', this.onContextRestored)
   }
 
   resize(cssWidth: number, cssHeight: number, dpr = 1): void {
@@ -343,7 +372,7 @@ export class ProceduralWebGLRenderer {
   }
 
   isReady(): boolean {
-    return !this.disposed && !this.gl.isContextLost()
+    return !this.disposed && !this.contextLost && !this.gl.isContextLost()
   }
 
   render(
@@ -352,7 +381,7 @@ export class ProceduralWebGLRenderer {
   ): ProceduralRenderReceipt {
     const pw = this.outputCanvas.width
     const ph = this.outputCanvas.height
-    if (this.disposed || this.gl.isContextLost()) {
+    if (this.disposed || this.contextLost || this.gl.isContextLost()) {
       return {
         shadersReady: false,
         drawnTriangles: 0,
@@ -364,6 +393,8 @@ export class ProceduralWebGLRenderer {
         width: pw,
         height: ph,
         subjectRendered: false,
+        deviceLost: this.contextLost || this.gl.isContextLost(),
+        degradedReason: this.contextLost || this.gl.isContextLost() ? 'webgl-context-lost' : undefined,
       }
     }
     const gl = this.gl
@@ -657,6 +688,8 @@ export class ProceduralWebGLRenderer {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    this.glCanvas.removeEventListener('webglcontextlost', this.onContextLost)
+    this.glCanvas.removeEventListener('webglcontextrestored', this.onContextRestored)
     this.gl.deleteBuffer(this.vbo)
     this.gl.deleteProgram(this.solidProg)
     this.gl.deleteProgram(this.lineProg)

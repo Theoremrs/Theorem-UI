@@ -31,13 +31,16 @@ export function selectionForSource(
     : undefined
 }
 
-/** Whether a selection names anything: text, a row, a field, an entity, a notebook cell or a place in the source. */
+/** Whether a selection names anything: text, a row, a field, an entity, a view selection, a notebook cell or a place in the source. */
 const says = (selection: AppSelection) =>
   Boolean(
     selection.text ||
     selection.rowId ||
     selection.field ||
     selection.entityId ||
+    selection.entityLabel ||
+    (selection.ids && selection.ids.length > 0) ||
+    (selection.state && Object.keys(selection.state).length > 0) ||
     selection.cellId ||
     selection.source,
   )
@@ -56,12 +59,21 @@ function revisionReference(
   selection: (AppSelection & { locator?: NotebookCellLocator }) | undefined,
   label: string,
 ): TheoremContextReference {
-  const named =
+  const rawNamed =
     selection?.entityLabel ||
+    selection?.entityId ||
+    selection?.ids?.[0] ||
     selection?.text.slice(0, 60) ||
     (selection?.cellId && `cell ${selection.cellId}`) ||
     // `Table.tsx:21:13` is named by its file and line.
     selection?.source?.replace(/:\d+$/, '')
+  const stateValue = selection?.state?.value
+  const stateUnit = typeof selection?.state?.unit === 'string' ? selection.state.unit : ''
+  const valueSuffix =
+    typeof stateValue === 'number' && Number.isFinite(stateValue)
+      ? ` (${stateValue}${stateUnit ? ` ${stateUnit}` : ''})`
+      : ''
+  const named = rawNamed ? `${rawNamed}${valueSuffix}` : undefined
   return {
     label: named ? `${label}: ${named}` : label,
     location: {

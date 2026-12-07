@@ -153,6 +153,7 @@ import { SceneryHopfieldStory } from './scenery-hopfield-story'
 import { SceneryGradientDescentStory } from './scenery-gradient-descent-story'
 import { SceneryWorkbenchStory } from './scenery-workbench-story'
 import { LiveComputationWorkbenchStory } from './live-computation-workbench-story'
+import { PlayCanvasArtifactPipelineStory } from './playcanvas-artifact-pipeline-story'
 import { LiveAppHostStory } from './live-app-host-story'
 import type { ArtifactStory } from './fixtures/artifacts'
 import {
@@ -1827,6 +1828,7 @@ export const REGISTRY: Readonly<Record<string, ComponentType>> = {
   'scenery-gradient-descent': SceneryGradientDescentStory,
   'scenery-workbench': SceneryWorkbenchStory,
   'live-computation-workbench': LiveComputationWorkbenchStory,
+  'playcanvas-artifact-pipeline': PlayCanvasArtifactPipelineStory,
   'live-app-host': LiveAppHostStory,
   'activity-approval-high': threadStory(
     'approval',

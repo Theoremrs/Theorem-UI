@@ -182,6 +182,14 @@ export interface FrameInteractionState {
   active: boolean
 }
 
+/** Visual stage metadata an App may announce so host chrome and floating composer adapt cleanly. */
+export interface FrameStageInfo {
+  tone?: 'dark' | 'light'
+  presentationMode?: string
+  title?: string
+  degradedReason?: string
+}
+
 /**
  * Serializable live simulation/procedural/camera/timeline state exported by an
  * active frame and adopted by a standby replacement before atomic swap.
@@ -214,6 +222,7 @@ export type LiveConstructionAction =
   | 'set_params'
   | 'prepare'
   | 'activate'
+  | 'cancel_prepared'
   | 'extract_component'
   | 'install_component'
 
@@ -222,6 +231,11 @@ export interface LiveConstructionRequest {
   nodeId?: string
   params?: Record<string, unknown>
   label?: string
+  expectedRevision?: number
+  expectedBindingRevision?: string
+  writeSet?: Array<string>
+  operationKey?: string
+  legacyMode?: boolean
   plan?: Record<string, unknown>
   preparedId?: string
   opType?: string
@@ -316,6 +330,8 @@ export interface PageMethods {
   'frame.readiness_policy': { params: FrameReadinessPolicy; result: null }
   /** In-iframe pointer drag or IME composition begin/end lifecycle for safe swap deferral. */
   'frame.interaction_state': { params: FrameInteractionState; result: null }
+  /** Optional stage metadata (dark/light canvas tone, presentation mode, degraded notice). */
+  'frame.stage': { params: FrameStageInfo; result: null }
   /** `fills`: the page is laid out by its viewport and has no height of its own. */
   'frame.resize': { params: { height: number; fills?: boolean }; result: null }
   /** A static copy of the frame, for where a live frame would cost too much. */
@@ -590,6 +606,16 @@ export interface SandboxMethods {
   'frame.adopt_state': {
     params: { snapshot: FrameHandoffSnapshot }
     result: FrameHandoffAdoptionResult
+  }
+  /** Export post-snapshot concurrent mutation deltas since `sinceSeq` (`PAP-T08`). */
+  'frame.export_deltas_since': {
+    params: { sinceSeq: number }
+    result: Array<Record<string, unknown>>
+  }
+  /** Reconcile post-snapshot concurrent mutation deltas idempotently on standby (`PAP-T08`). */
+  'frame.apply_deltas': {
+    params: { deltas: Array<Record<string, unknown>> }
+    result: { appliedDeltaIds: Array<string> }
   }
   /** Address an already-running live construction world through the real app.control product path. */
   'world.operate': {

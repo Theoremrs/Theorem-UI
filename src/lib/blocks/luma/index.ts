@@ -22,6 +22,18 @@ import type { CapabilityReadiness, QuadraticProblem } from '@theorem/sdk'
 import { Buffer, Computation, luma, webgpuAdapter } from './v10'
 import type { Device } from './v10'
 
+export { Buffer, Computation, luma, webgpuAdapter, webgl2Adapter } from './v10'
+export type {
+  Device,
+  LumaBuffer,
+  LumaBufferConstructor,
+  LumaCommandEncoder,
+  LumaComputation,
+  LumaComputationConstructor,
+  LumaComputePass,
+  LumaStatic,
+} from './v10'
+
 export {
   runLumaPointCloudTransform,
   runLumaTabularReduction,
@@ -34,6 +46,26 @@ export type {
   LumaTabularReductionInput,
   LumaTabularReductionResult,
 } from './slice-d'
+export {
+  LUMA_AFFINE_FIELD_WGSL,
+  LUMA_WAVE_FIELD_WGSL,
+  LumaAffineFieldEngine,
+  LumaWaveFieldEngine,
+  evaluateAffineFieldCpuReference,
+  evaluateAffineSamplesCpuReference,
+  evaluateWaveFieldCpuReference,
+  runAffineFieldWithoutWebGpu,
+} from './field-compute'
+export type {
+  LumaAffineFieldResult,
+  LumaAffineFieldSpec,
+  LumaEvaluatedPoint3D,
+  LumaFieldDispatchRecord,
+  LumaFieldResourceCounts,
+  LumaFieldTransferRecord,
+  LumaSamplePoint2D,
+  LumaWaveFieldStepResult,
+} from './field-compute'
 
 export const LUMA_V10_PIN = Object.freeze({
   version: '10.0.0',
