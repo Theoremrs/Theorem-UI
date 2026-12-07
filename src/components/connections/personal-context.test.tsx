@@ -83,6 +83,15 @@ test('a scoped offline file is previewed before any native application', async (
     if (pathname === `${scoped}/reviews`)
       return Response.json({
         digest: 'server-review',
+        preview: [
+          {
+            oldPath: 'notes/selected.md',
+            newPath: 'notes/selected.md',
+            basePosition: 7,
+            before: 'Original selected note',
+            after: 'Proposed selected note',
+          },
+        ],
         plan: {
           edits: ['notes/selected.md'],
           creations: [],
@@ -135,6 +144,8 @@ test('a scoped offline file is previewed before any native application', async (
         container.querySelector('[role=alert]'),
     )
     expect(result.textContent).toBe('Apply reviewed changes')
+    expect(container.textContent).toContain('Original selected note')
+    expect(container.textContent).toContain('Proposed selected note')
     const apply = await waitFor(() =>
       buttonNamed(container, 'Apply reviewed changes'),
     )
