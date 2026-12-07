@@ -1,8 +1,10 @@
 // SOURCING: @theoremharness/sdk generated `pullRequests` errors (409 ConflictError carries a
 // PullRequestRefusal or a Problem; 502 is pr_outcome_unknown) and the server's contract in Theorem
-// rustyred-thg-server theorem_work_pulls.rs: every refusal and every non-5xx GitHub answer means
-// nothing was written; a 502 leaves the key pending, and the same request under the same key looks
-// GitHub up before it writes, never writing twice. No upstream file.
+// rustyred-thg-server theorem_work_pulls.rs: a typed refusal, and GitHub refusing a first attempt,
+// mean nothing was written; a 502 leaves the key pending, and the same request under the same key
+// looks GitHub up before it writes, never writing twice. Servers before that file's
+// could_not_check/could_not_record answered a failed lookup or store write with the cause's own
+// code while the key stayed pending, so codes are trusted only as listed below. No upstream file.
 //
 // How a pull-request write's answer is read, and how GitHub's current state settles an
 // unconfirmed one. Never sends anything.
@@ -85,15 +87,53 @@ function factsOf(body: Record<string, unknown> | undefined): Record<string, unkn
 }
 
 /**
- * How a failed pull-request write is read.
- *
- * - Any 502, or `pr_outcome_unknown`: GitHub did not answer the write, or its answer could not
- *   be read, so it may have happened. Only the same request under the same key settles it.
- * - `idempotency_key_reused`: the key already names a different request, which may have run.
- * - A 4xx with a code (403 and 429 included): the server's contract says nothing was written.
- * - 401, 408, 425, a 4xx without a code, any other 5xx, or no answer: not known.
+ * The server's typed pull-request refusals. It answers one only after checking GitHub, and on a
+ * resend only after its lookup found nothing under the key, so one settles a resent write too.
  */
-export function classifyPrFailure(error: unknown): Exclude<SendResult, { kind: 'ok' }> {
+const PR_REFUSALS: ReadonlySet<string> = new Set(['stale_pr_head', 'pr_not_mergeable', 'merge_method_not_allowed', 'pr_already_merged', 'pr_already_exists'])
+
+/**
+ * What a first send is refused with when nothing was written: checks made before the key is
+ * recorded as pending, and GitHub refusing the write itself. Not here: store failures
+ * (`work_write_conflict`, `work_store_unavailable`), which can follow a write GitHub took, and any
+ * code this list does not name.
+ */
+const FIRST_SEND_REFUSALS: ReadonlySet<string> = new Set([
+  ...PR_REFUSALS,
+  'csrf_token_required',
+  'csrf_token_refused',
+  'idempotency_key_required',
+  'repo_not_reachable',
+  'work_disabled',
+  'work_invalid',
+  'work_not_found',
+  'work_github_disabled',
+  'work_github_forbidden',
+  'work_github_not_found',
+  'work_github_rejected',
+  'work_github_rate_limited',
+])
+
+const detailOf = (body: Record<string, unknown> | undefined) =>
+  typeof body?.detail === 'string' ? body.detail : typeof body?.title === 'string' ? body.title : undefined
+
+/** The server's detail as a sentence, so the phone's own words can follow it. */
+const sentence = (text: string) => (/[.!?]$/.test(text.trim()) ? text.trim() : `${text.trim()}.`)
+
+/**
+ * How a failed pull-request write is read. `resent` is true when this send repeats an operation
+ * id that was sent before, whose write may already be on GitHub.
+ *
+ * - Any 502, or `pr_outcome_unknown`: the write may have happened. Only the same request under the
+ *   same key settles it.
+ * - `idempotency_key_reused`: the key already names a different request, which may have run.
+ * - `work_request_in_flight`: an earlier send under this key is still running and may yet write.
+ * - A typed pull-request refusal: nothing was written, on a first send or a resend.
+ * - Another listed code on a first send: nothing was written. On a resend the same code can come
+ *   from a lookup that failed while the earlier write stood, so it stays unconfirmed.
+ * - Any other code, 401, 408, 425, a 4xx without a code, any other 5xx, or no answer: not known.
+ */
+export function classifyPrFailure(error: unknown, context: { resent: boolean }): Exclude<SendResult, { kind: 'ok' }> {
   const status = statusOf(error)
   const body = bodyOf(error)
   const code = typeof body?.code === 'string' ? body.code : undefined
@@ -104,25 +144,34 @@ export function classifyPrFailure(error: unknown): Exclude<SendResult, { kind: '
     }
   if (code === 'idempotency_key_reused')
     return { kind: 'uncertain', reason: 'Theorem already holds a different request under this key, and it may have run. Check the pull request on GitHub.' }
-  if (status !== undefined && status >= 400 && status < 500 && code !== undefined && ![401, 408, 425].includes(status)) {
-    const detail = typeof body?.detail === 'string' ? body.detail : typeof body?.title === 'string' ? body.title : undefined
+  // A 409 with a code, shaped like a refusal, but the earlier send under this key has not finished.
+  if (code === 'work_request_in_flight')
+    return { kind: 'uncertain', reason: 'An earlier send of this request is still running. Check its outcome in a moment.' }
+  if (code !== undefined && (PR_REFUSALS.has(code) || (!context.resent && FIRST_SEND_REFUSALS.has(code)))) {
     const facts = factsOf(body)
-    return { kind: 'refused', code, message: refusalMessage(code, body) ?? detail ?? 'Theorem declined this request. Nothing was written.', ...(facts ? { facts } : {}) }
+    return { kind: 'refused', code, message: refusalMessage(code, body) ?? detailOf(body) ?? 'Theorem declined this request. Nothing was written.', ...(facts ? { facts } : {}) }
   }
+  if (code !== undefined && context.resent && FIRST_SEND_REFUSALS.has(code))
+    return {
+      kind: 'uncertain',
+      reason: `${sentence(detailOf(body) ?? 'Theorem declined this send')} The earlier send may still have gone through, so check the pull request on GitHub before doing anything else.`,
+    }
   if (status === 401)
     return { kind: 'uncertain', reason: 'Theorem asked you to sign in again. After signing in, send it again: the same key never writes twice.' }
   if (status !== undefined && status >= 500)
     return { kind: 'uncertain', reason: 'Theorem failed while handling this. It may have finished before failing.' }
+  if (code !== undefined)
+    return { kind: 'uncertain', reason: `${sentence(detailOf(body) ?? `Theorem answered ${code}`)} It is not known whether this went through.` }
   return { kind: 'uncertain', reason: 'No answer from Theorem.' }
 }
 
 /** Runs one pull-request write and reads its answer. Never retries. */
-export async function sendPr(run: () => Promise<unknown>): Promise<SendResult> {
+export async function sendPr(run: () => Promise<unknown>, context: { resent: boolean }): Promise<SendResult> {
   try {
     const result = await run()
     return { kind: 'ok', result: plain(result) }
   } catch (error) {
-    return classifyPrFailure(error)
+    return classifyPrFailure(error, context)
   }
 }
 

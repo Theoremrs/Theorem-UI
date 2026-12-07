@@ -129,11 +129,14 @@ export function describePullRequestError(error: unknown): string {
   return refusalMessage(code, body) ?? describeError(error)
 }
 
-/** One pull-request write under its operation id, with the CSRF token read before anything was journaled. */
+/**
+ * One pull-request write under its operation id, with the CSRF token read before anything was
+ * journaled. `resent` says whether the id was sent before, which changes what a refusal proves.
+ */
 const prSender =
-  (operation: PrOperation, csrfToken: string) =>
+  (operation: PrOperation, csrfToken: string, resent: boolean) =>
   (operationId: string, request: Record<string, unknown>): Promise<SendResult> =>
-    sendPr(() => sendPrWrite(pullRequests(), operation, operationId, request, csrfToken))
+    sendPr(() => sendPrWrite(pullRequests(), operation, operationId, request, csrfToken), { resent })
 
 /**
  * Journals and sends one pull-request write. The CSRF token is read first: if that read fails,
@@ -155,7 +158,7 @@ export async function runPrIntent(
     ...(input.workflowId !== undefined ? { workflowId: input.workflowId, phase: input.phase ?? 0 } : {}),
     nowMs: Date.now(),
   })
-  return sendIntent(scmIntents(), intent, prSender(input.operation, csrfToken))
+  return sendIntent(scmIntents(), intent, prSender(input.operation, csrfToken, false))
 }
 
 /**
@@ -166,7 +169,7 @@ export async function resendStoredIntent(intent: ScmIntent, host: GitHost | unde
   const operation = intent.operation
   if (isPrOperation(operation)) {
     const { csrfToken } = await theorem().session.bootstrap()
-    return resendIntent(scmIntents(), intent, prSender(operation, csrfToken))
+    return resendIntent(scmIntents(), intent, prSender(operation, csrfToken, true))
   }
   if (!host) throw new Error('The workspace host is not available to send this to.')
   return resendIntent(scmIntents(), intent, (id, request) => sendScm(() => host.write(operation, id, request)))

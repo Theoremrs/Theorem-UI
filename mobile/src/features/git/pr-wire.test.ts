@@ -118,9 +118,9 @@ describe('a journaled pull-request write through the SDK', () => {
 })
 
 describe("how Theorem's answers to a pull-request write are read", () => {
-  const send = (reply: () => Response | Promise<Response>) => {
+  const send = (reply: () => Response | Promise<Response>, resent = false) => {
     const { api } = recordingClient(reply)
-    return sendPr(() => sendPrWrite(api, 'pr.merge', id, merge, 'csrf'))
+    return sendPr(() => sendPrWrite(api, 'pr.merge', id, merge, 'csrf'), { resent })
   }
 
   test('a moved head is a typed refusal that names both commits', async () => {
@@ -173,6 +173,8 @@ describe("how Theorem's answers to a pull-request write are read", () => {
     // GitHub answered, but its answer could not be read: it may have merged.
     expect((await send(() => json(502, { type: 'x', title: 'Unreadable', status: 502, code: 'work_github_unreadable', correlationId: 'r7' }))).kind).toBe('uncertain')
     expect((await send(() => json(409, { type: 'x', title: 'Reused', status: 409, code: 'idempotency_key_reused', correlationId: 'r8' }))).kind).toBe('uncertain')
+    // The same key still running elsewhere: it may yet write.
+    expect((await send(() => json(409, { type: 'x', title: 'In flight', status: 409, code: 'work_request_in_flight', correlationId: 'r11' }))).kind).toBe('uncertain')
     expect((await send(() => json(503, { type: 'x', title: 'Down', status: 503 }))).kind).toBe('uncertain')
     expect((await send(() => json(401, { type: 'x', title: 'Sign in', status: 401, code: 'unauthorized', correlationId: 'r9' }))).kind).toBe('uncertain')
     expect(
@@ -184,15 +186,38 @@ describe("how Theorem's answers to a pull-request write are read", () => {
     ).toBe('uncertain')
   })
 
+  test('a store failure after GitHub took the write, or a code not known to mean nothing was written, is not a refusal', async () => {
+    // An older server's settle write refused by the store after GitHub opened or merged.
+    expect((await send(() => json(409, { type: 'x', title: 'Conflict', status: 409, code: 'work_write_conflict', correlationId: 'r12', detail: 'the store refused the write; try again' }))).kind).toBe('uncertain')
+    expect((await send(() => json(422, { type: 'x', title: 'New', status: 422, code: 'some_future_code', correlationId: 'r13' }))).kind).toBe('uncertain')
+  })
+
+  test('a resend settles only on a typed refusal', async () => {
+    // An older server answered a resend whose GitHub lookup failed with the lookup's own code while
+    // the earlier write stood. Only a typed refusal comes after a lookup that found nothing.
+    const limited = await send(() => json(429, { type: 'x', title: 'Slow down', status: 429, code: 'work_github_rate_limited', correlationId: 'r14', detail: 'GitHub answered 429: API rate limit exceeded' }), true)
+    expect(limited).toMatchObject({ kind: 'uncertain' })
+    expect(limited.kind === 'uncertain' && limited.reason).toStartWith('GitHub answered 429: API rate limit exceeded. The earlier send may still have gone through')
+    expect((await send(() => json(403, { type: 'x', title: 'Not reachable', status: 403, code: 'repo_not_reachable', correlationId: 'r15' }), true)).kind).toBe('uncertain')
+    expect(
+      await send(
+        () => json(409, { type: '/problems/stale_pr_head', title: 'Moved', status: 409, code: 'stale_pr_head', correlationId: 'r16', number: 12, expectedHeadSha: HEAD, actualHeadSha: 'f'.repeat(40) }),
+        true,
+      ),
+    ).toMatchObject({ kind: 'refused', code: 'stale_pr_head' })
+    // A newer server answers the same lookup failure as an unknown outcome.
+    expect((await send(() => json(502, { type: 'x', title: 'Unknown', status: 502, code: 'pr_outcome_unknown', correlationId: 'r17' }), true)).kind).toBe('uncertain')
+  })
+
   test('one attempt per send: a 502 is not retried by the client', async () => {
     const { api, sent } = recordingClient(() => json(502, { type: 'x', title: 'Unknown', status: 502, code: 'pr_outcome_unknown', correlationId: 'r10' }))
-    await sendPr(() => sendPrWrite(api, 'pr.create', id, open, 'csrf'))
+    await sendPr(() => sendPrWrite(api, 'pr.create', id, open, 'csrf'), { resent: false })
     expect(sent).toHaveLength(1)
   })
 
   test('a confirmed answer is kept as plain JSON numbers', async () => {
     const { api } = recordingClient()
-    const result = await sendPr(() => sendPrWrite(api, 'pr.create', id, open, 'csrf'))
+    const result = await sendPr(() => sendPrWrite(api, 'pr.create', id, open, 'csrf'), { resent: false })
     expect(result).toMatchObject({ kind: 'ok', result: { number: 12, head: { sha: HEAD } } })
   })
 })
