@@ -1,4 +1,9 @@
 // SOURCING: the real components, wrapped only in the providers the app itself gives them. Loaded lazily by the story route so none of this reaches production. Artifact stories hand a committed OpenUI program to the thread's own part renderers inside an assistant-ui external-store message; the activity and composer stories hand committed messages to the thread itself the same way, converted by the SDK's toAssistantMessages.
+import {
+  ProgrammableCanvasArtifactsStory,
+  ProgrammableCanvasStackStory,
+  ProgrammableCanvasTrackerStory,
+} from './programmable-canvas-stories'
 import { RuntimeAppStory } from './fixtures/runtime-app'
 import { TERMINAL_READABILITY_CONVERSATION } from './fixtures/terminal-readability'
 import { AppearanceControls } from './appearance-controls'
@@ -1905,6 +1910,9 @@ export const REGISTRY: Readonly<Record<string, ComponentType>> = {
   'note-kinds': NoteKindsStory,
   'canvas-note-types': CanvasNoteTypesStory,
   'program-note': ProgramNoteStory,
+  'programmable-canvas-stack': ProgrammableCanvasStackStory,
+  'programmable-canvas-tracker': ProgrammableCanvasTrackerStory,
+  'programmable-canvas-artifacts': ProgrammableCanvasArtifactsStory,
   'response-details': ResponseDetailsStory,
   'response-styles-settings': ResponseStylesSettingsStory,
   'cpu-gpu-tradeoff': () => <NotebookStory id="cpu-gpu-tradeoff" />,

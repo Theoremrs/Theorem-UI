@@ -336,6 +336,26 @@ export function storyRoutes(now: number, options: StoryRouteOptions = {}): FakeR
       notes.set(id, await writtenMarkdown(request))
       return { document: (await snapshot(id))?.summary }
     },
+    [`GET /api/spaces/v1`]: () => ({
+      spaces: [
+        ...[...spaces.values()].map((entry) => ({
+          revision: entry.revision,
+          space: {
+            id: entry.space.id,
+            title: entry.space.title,
+            archived: false,
+          },
+        })),
+        {
+          revision: 2,
+          space: { id: 'canvas:architecture', title: 'Architecture Exploration', archived: false },
+        },
+        {
+          revision: 1,
+          space: { id: 'canvas:sprint-review', title: 'Sprint Review Board', archived: false },
+        },
+      ],
+    }),
     [`GET /api/spaces/v1/:spaceId`]: ({ spaceId = '' }) =>
       spaces.get(decodeURIComponent(spaceId)) ?? missing(),
     [`PUT /api/spaces/v1/:spaceId`]: async ({ spaceId = '' }, request) => {

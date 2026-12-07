@@ -131,8 +131,16 @@ export function SharedMetricView({
             max={max}
             aria-label={metric.title}
             aria-valuetext={labelText}
+            className="sr-only"
+          />
+          <div
+            aria-hidden="true"
             className="progress-ring h-20 w-20 rounded-full"
-            style={{ ['--value' as string]: pct }}
+            style={{
+              background: `conic-gradient(var(--color-success, #22c55e) ${Math.round((pct / max) * 360)}deg, color-mix(in srgb, currentColor 14%, transparent) 0deg)`,
+              WebkitMask: 'radial-gradient(farthest-side, transparent calc(100% - 7px), #000 calc(100% - 6px))',
+              mask: 'radial-gradient(farthest-side, transparent calc(100% - 7px), #000 calc(100% - 6px))',
+            }}
           />
           <span aria-hidden="true" className="absolute text-sm font-semibold tabular-nums">
             {pct}

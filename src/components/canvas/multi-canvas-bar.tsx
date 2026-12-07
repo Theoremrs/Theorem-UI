@@ -194,7 +194,7 @@ export function MultiCanvasBar({
         type="button"
         disabled={busy}
         onClick={() => openDialogSafe(createDialogRef.current)}
-        className="rounded border px-2 py-0.5 font-medium hover:bg-muted"
+        className="shrink-0 whitespace-nowrap rounded border px-2 py-0.5 font-medium hover:bg-muted"
       >
         New canvas
       </button>
@@ -206,7 +206,7 @@ export function MultiCanvasBar({
           setDuplicateTitle(`${currentTitle} (Copy)`)
           openDialogSafe(duplicateDialogRef.current)
         }}
-        className="rounded border px-2 py-0.5 hover:bg-muted"
+        className="shrink-0 whitespace-nowrap rounded border px-2 py-0.5 hover:bg-muted"
       >
         Duplicate
       </button>
@@ -215,12 +215,12 @@ export function MultiCanvasBar({
         type="button"
         disabled={busy}
         onClick={() => void handleArchiveToggle()}
-        className="rounded border px-2 py-0.5 hover:bg-muted"
+        className="shrink-0 whitespace-nowrap rounded border px-2 py-0.5 hover:bg-muted"
       >
         {isArchived ? 'Restore' : 'Archive'}
       </button>
 
-      <label className="flex items-center gap-1 pl-1 text-[11px] opacity-80">
+      <label className="flex shrink-0 items-center gap-1 pl-1 whitespace-nowrap text-[11px] opacity-80">
         <input
           type="checkbox"
           checked={includeArchived}
