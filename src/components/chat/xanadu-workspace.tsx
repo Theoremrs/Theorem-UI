@@ -485,7 +485,17 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
       moveChatBlockPlacement(placement.placementId, placement.revision, {
         newOrdinal,
       }),
-    onSuccess: (_data, vars) => invalidateThreadXanadu(vars.placement.blockId),
+    onSuccess: (_data, vars) => {
+      if (
+        vars.placement.destinationThreadId &&
+        vars.placement.destinationThreadId !== threadId
+      ) {
+        void queryClient.invalidateQueries({
+          queryKey: xanaduKeys.placements(vars.placement.destinationThreadId),
+        })
+      }
+      invalidateThreadXanadu(vars.placement.blockId)
+    },
   })
 
   const undoMutation = useMutation({

@@ -605,4 +605,157 @@ describe('XanaduThreadWorkspaceView mounted integration', () => {
       restore()
     }
   })
+
+  test('reordering placements inside an open adjacent side thread invalidates and refreshes side-thread placements', async () => {
+    const secondBlock: ResponseBlock = {
+      ...SAMPLE_BLOCK,
+      blockId: 'blk_beta',
+      revisionId: 'rev_beta',
+      markdown: 'Beta claim settled.',
+      position: 1,
+    }
+    let sidePlacements = [
+      {
+        schema: 'theorem.chat/1',
+        placementId: 'place_first',
+        tenantId: 't1',
+        threadId: 'thread_side',
+        surface: { kind: 'discussion' },
+        blockId: SAMPLE_BLOCK.blockId,
+        revisionId: SAMPLE_BLOCK.revisionId,
+        sourceThreadId: 'thread_a',
+        sourceMessageId: SAMPLE_BLOCK.messageId,
+        ordinal: 0,
+        state: { status: 'active' },
+        revision: 1,
+        createdAtMs: 100,
+        updatedAtMs: 100,
+      },
+      {
+        schema: 'theorem.chat/1',
+        placementId: 'place_second',
+        tenantId: 't1',
+        threadId: 'thread_side',
+        surface: { kind: 'discussion' },
+        blockId: secondBlock.blockId,
+        revisionId: secondBlock.revisionId,
+        sourceThreadId: 'thread_a',
+        sourceMessageId: secondBlock.messageId,
+        ordinal: 1,
+        state: { status: 'active' },
+        revision: 1,
+        createdAtMs: 101,
+        updatedAtMs: 101,
+      },
+    ]
+
+    const restore = installFakeTheorem({
+      ...BOOTSTRAP,
+      'GET /api/xanadu/v1/threads/:threadId/placements': ({ threadId }) => ({
+        placements: threadId === 'thread_side' ? sidePlacements : [],
+      }),
+      'GET /api/xanadu/v1/blocks/:blockId/traces': () => ({ traces: [] }),
+      'POST /api/xanadu/v1/lineage/traverse': () => ({
+        seed: { resource: { kind: 'conversation', threadId: 'thread_a' } },
+        steps: [],
+        edges: [],
+        truncated: false,
+        snapshotMarker: '0',
+        nodesVisited: 0,
+        edgesVisited: 0,
+      }),
+      'GET /api/xanadu/v1/threads/:threadId/roster': () => ({
+        threadId: 'thread_a',
+        participants: [],
+        activeFamilyCounts: {},
+      }),
+      'GET /api/xanadu/v1/threads/:threadId/terminals': () => ({
+        terminals: [],
+      }),
+      'GET /api/chat/v1/threads/:threadId': ({ threadId }) => ({
+        thread: {
+          threadId,
+          title: 'Side thread',
+          selectedBranchId: 'b_side',
+          revision: 1,
+        },
+        branches: [],
+        messages: [],
+      }),
+      'POST /api/xanadu/v1/discussions/from-seeds': () => ({
+        record: {
+          thread: {
+            threadId: 'thread_side',
+            title: 'Side thread',
+            revision: 1,
+          },
+          branch: { branchId: 'b_side' },
+          placements: sidePlacements,
+          lineage: [],
+          parentThreadIds: ['thread_a'],
+        },
+      }),
+      'PATCH /api/xanadu/v1/placements/:placementId': (params, request) => {
+        expect(params.placementId).toBe('place_second')
+        expect(request.headers.get('if-match')).toBe('1')
+        sidePlacements = [
+          { ...sidePlacements[1]!, ordinal: 0, revision: 2 },
+          { ...sidePlacements[0]!, ordinal: 1, revision: 1 },
+        ]
+        return { record: sidePlacements[0]! }
+      },
+    })
+
+    const qc = makeQueryClient()
+    const mounted = await render(
+      <QueryClientProvider client={qc}>
+        <XanaduThreadWorkspaceView
+          threadId="thread_a"
+          threadTitle="Alpha thread"
+          projectId="proj_1"
+          settledBlocks={[SAMPLE_BLOCK, secondBlock]}
+        >
+          <ProbeThread />
+        </XanaduThreadWorkspaceView>
+      </QueryClientProvider>,
+    )
+
+    try {
+      const moveBtn = mounted.container.querySelector(
+        '[data-slot="probe-move"]',
+      ) as HTMLButtonElement
+      await act(async () => {
+        moveBtn.click()
+      })
+      await waitFor(
+        () =>
+          mounted.container.querySelectorAll('[data-slot="xanadu-margin-item"]')
+            .length === 2,
+      )
+      const initialIds = Array.from(
+        mounted.container.querySelectorAll<HTMLElement>(
+          '[data-slot="xanadu-margin-item"]',
+        ),
+      ).map((el) => el.dataset.placementId)
+      expect(initialIds).toEqual(['place_first', 'place_second'])
+
+      const moveUpBtn = mounted.container.querySelector<HTMLButtonElement>(
+        'button[aria-label="Move passage up"]',
+      )!
+      await act(async () => {
+        moveUpBtn.click()
+      })
+      await waitFor(() => {
+        const ids = Array.from(
+          mounted.container.querySelectorAll<HTMLElement>(
+            '[data-slot="xanadu-margin-item"]',
+          ),
+        ).map((el) => el.dataset.placementId)
+        return ids[0] === 'place_second' && ids[1] === 'place_first'
+      })
+    } finally {
+      await mounted.unmount()
+      restore()
+    }
+  })
 })

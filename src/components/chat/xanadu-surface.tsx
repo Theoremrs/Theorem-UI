@@ -146,10 +146,48 @@ export function useXanaduSurface(): XanaduSurfaceContextValue {
 
 export const XanaduSurfaceProvider: FC<
   PropsWithChildren<Omit<XanaduSurfaceContextValue, 'enabled'>>
-> = ({ children, ...value }) => {
+> = ({
+  children,
+  tracesByBlockId,
+  selectedBlockIds,
+  activeTraceBlockId,
+  setActiveTraceBlockId,
+  isDraggingBlock,
+  setIsDraggingBlock,
+  draggingBlock,
+  onStartPointerDrag,
+  onMoveToMargin,
+  onToggleSelectSeed,
+  onNavigateDestination,
+}) => {
   const ctx = useMemo<XanaduSurfaceContextValue>(
-    () => ({ enabled: true, ...value }),
-    [value],
+    () => ({
+      enabled: true,
+      tracesByBlockId,
+      selectedBlockIds,
+      activeTraceBlockId,
+      setActiveTraceBlockId,
+      isDraggingBlock,
+      setIsDraggingBlock,
+      draggingBlock,
+      onStartPointerDrag,
+      onMoveToMargin,
+      onToggleSelectSeed,
+      onNavigateDestination,
+    }),
+    [
+      tracesByBlockId,
+      selectedBlockIds,
+      activeTraceBlockId,
+      setActiveTraceBlockId,
+      isDraggingBlock,
+      setIsDraggingBlock,
+      draggingBlock,
+      onStartPointerDrag,
+      onMoveToMargin,
+      onToggleSelectSeed,
+      onNavigateDestination,
+    ],
   )
   return (
     <XanaduSurfaceContext.Provider value={ctx}>
