@@ -241,9 +241,9 @@ test('X18/X19: moving a settled block to margin leaves a legible gray trace, rev
       container.querySelectorAll('[data-block-state="settled"]').length === 2,
   )
 
-  // Move block 1 via keyboard-accessible button (equivalent to drag).
+  // Pull block 1 out via keyboard-accessible button (equivalent to drag).
   const moveButtons = container.querySelectorAll<HTMLButtonElement>(
-    'button[aria-label="Move block to margin"]',
+    'button[aria-label="Pull block out to a thread"]',
   )
   expect(moveButtons).toHaveLength(2)
   await click(moveButtons[0]!)

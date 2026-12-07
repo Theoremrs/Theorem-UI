@@ -143,6 +143,10 @@ export const ReplyText: FC<{
                 }),
               )
               event.dataTransfer.effectAllowed = 'move'
+              xanadu.setIsDraggingBlock?.(true)
+            }}
+            onDragEnd={() => {
+              xanadu.setIsDraggingBlock?.(false)
             }}
             onMouseEnter={() => {
               if (isTraced) xanadu.setActiveTraceBlockId(block.blockId)
@@ -165,10 +169,12 @@ export const ReplyText: FC<{
             tabIndex={isTraced ? 0 : undefined}
             className={
               isTraced
-                ? 'group/block aui-response-block-trace'
+                ? 'group/block aui-response-block-trace cursor-grab active:cursor-grabbing'
                 : isSelected
-                  ? 'group/block aui-response-block-selected'
-                  : 'group/block'
+                  ? 'group/block aui-response-block-selected cursor-grab active:cursor-grabbing'
+                  : xanadu.enabled
+                    ? 'group/block cursor-grab active:cursor-grabbing'
+                    : 'group/block'
             }
           >
             <TextMessagePartProvider text={block.markdown}>
@@ -194,9 +200,10 @@ export const ReplyText: FC<{
                   >
                     <span aria-hidden="true">⑂</span>
                     <span>
-                      {trace.mountedInMargin
-                        ? 'In margin'
-                        : `Developed in ${trace.destinationTitle}`}
+                      {trace.destinationTitle &&
+                      trace.destinationTitle !== 'Seeded discussion'
+                        ? `Developed in ${trace.destinationTitle}`
+                        : 'Developed elsewhere'}
                     </span>
                   </button>
                 ))}
@@ -204,7 +211,7 @@ export const ReplyText: FC<{
                   <button
                     type="button"
                     data-drag-handle="response-block"
-                    aria-label="Move block to margin"
+                    aria-label="Pull block out to a thread"
                     onClick={() => xanadu.onMoveToMargin?.(block)}
                     className={
                       isTraced
@@ -212,7 +219,7 @@ export const ReplyText: FC<{
                         : 'transition-colors hover:text-ink'
                     }
                   >
-                    Move to margin
+                    Pull out to thread
                   </button>
                 )}
                 {xanadu.onToggleSelectSeed && (
@@ -229,7 +236,7 @@ export const ReplyText: FC<{
                           : 'transition-colors hover:text-ink'
                     }
                   >
-                    {isSelected ? 'Selected as seed' : 'Select seed'}
+                    {isSelected ? 'Selected' : 'Combine'}
                   </button>
                 )}
               </div>

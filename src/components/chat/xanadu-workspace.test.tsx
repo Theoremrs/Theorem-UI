@@ -38,6 +38,13 @@ function ProbeThread() {
       </button>
       <button
         type="button"
+        data-slot="probe-drag-start"
+        onClick={() => surface.setIsDraggingBlock?.(true)}
+      >
+        Start drag
+      </button>
+      <button
+        type="button"
         data-slot="probe-select"
         onClick={() => surface.onToggleSelectSeed?.(SAMPLE_BLOCK)}
       >
@@ -68,11 +75,17 @@ const BOOTSTRAP = {
 }
 
 describe('XanaduThreadWorkspaceView mounted integration', () => {
-  test('keeps ordinary chat uncluttered when empty, then mounts margin on move and removes on undo', async () => {
-    let placements: unknown[] = []
+  test('keeps ordinary chat uncluttered when empty, opens drop zone on drag, pulls block into adjacent child thread, and supports placement undo', async () => {
+    const placementsByThread: Record<string, unknown[]> = {
+      thread_a: [],
+      thread_child: [],
+    }
+    const navigated: string[] = []
     const restore = installFakeTheorem({
       ...BOOTSTRAP,
-      'GET /api/xanadu/v1/threads/:threadId/placements': () => ({ placements }),
+      'GET /api/xanadu/v1/threads/:threadId/placements': ({ threadId }) => ({
+        placements: (threadId ? placementsByThread[threadId] : undefined) ?? [],
+      }),
       'GET /api/xanadu/v1/blocks/:blockId/traces': () => ({ traces: [] }),
       'POST /api/xanadu/v1/lineage/traverse': () => ({
         seed: { resource: { kind: 'conversation', threadId: 'thread_a' } },
@@ -91,13 +104,23 @@ describe('XanaduThreadWorkspaceView mounted integration', () => {
       'GET /api/xanadu/v1/threads/:threadId/terminals': () => ({
         terminals: [],
       }),
-      'POST /api/xanadu/v1/placements': () => {
+      'GET /api/chat/v1/threads/:threadId': ({ threadId }) => ({
+        thread: {
+          threadId,
+          title: 'Child thread',
+          selectedBranchId: 'b_child',
+          revision: 1,
+        },
+        branches: [],
+        messages: [],
+      }),
+      'POST /api/xanadu/v1/discussions/from-seeds': () => {
         const rec = {
           schema: 'theorem.chat/1',
           placementId: 'place_1',
           tenantId: 't1',
-          threadId: 'thread_a',
-          surface: { kind: 'margin' },
+          threadId: 'thread_child',
+          surface: { kind: 'discussion' },
           blockId: SAMPLE_BLOCK.blockId,
           revisionId: SAMPLE_BLOCK.revisionId,
           sourceThreadId: 'thread_a',
@@ -108,15 +131,27 @@ describe('XanaduThreadWorkspaceView mounted integration', () => {
           createdAtMs: 100,
           updatedAtMs: 100,
         }
-        placements = [rec]
-        return { record: rec }
+        placementsByThread.thread_child = [rec]
+        return {
+          record: {
+            thread: {
+              threadId: 'thread_child',
+              title: 'Child thread',
+              revision: 1,
+            },
+            branch: { branchId: 'b_child' },
+            placements: [rec],
+            lineage: [],
+            parentThreadIds: ['thread_a'],
+          },
+        }
       },
       'POST /api/xanadu/v1/placements/:placementId/undo': (
         _params,
         request,
       ) => {
         expect(request.headers.get('if-match')).toBe('1')
-        placements = []
+        placementsByThread.thread_child = []
         return {
           record: {
             placementId: 'place_1',
@@ -135,6 +170,7 @@ describe('XanaduThreadWorkspaceView mounted integration', () => {
           threadTitle="Alpha thread"
           projectId="proj_1"
           settledBlocks={[SAMPLE_BLOCK]}
+          onNavigateThread={(id) => navigated.push(id)}
         >
           <ProbeThread />
         </XanaduThreadWorkspaceView>
@@ -152,7 +188,18 @@ describe('XanaduThreadWorkspaceView mounted integration', () => {
         mounted.container.querySelector('[data-slot="xanadu-side-rail"]'),
       ).toBeNull()
 
-      // Move settled block to margin -> side rail mounts with the placement.
+      // Starting a drag reveals the drop zone beside the main thread even when empty.
+      const dragBtn = mounted.container.querySelector(
+        '[data-slot="probe-drag-start"]',
+      ) as HTMLButtonElement
+      await act(async () => {
+        dragBtn.click()
+      })
+      expect(
+        mounted.container.querySelector('[data-slot="xanadu-drop-hint"]'),
+      ).toBeTruthy()
+
+      // Pulling the settled block out creates a child thread and opens it alongside (no navigation away).
       const moveBtn = mounted.container.querySelector(
         '[data-slot="probe-move"]',
       ) as HTMLButtonElement
@@ -162,23 +209,35 @@ describe('XanaduThreadWorkspaceView mounted integration', () => {
 
       await waitFor(() =>
         Boolean(
-          mounted.container.querySelector('[data-placement-id="place_1"]'),
+          mounted.container.querySelector('[data-placement-id="place_1"]') &&
+          mounted.container.querySelector(
+            '[data-slot="xanadu-side-thread-composer"]',
+          ),
         ),
       )
+      expect(navigated).toEqual([])
 
-      // Undo placement -> sends If-Match: 1 and clears margin without touching source.
+      // Placement-only undo sends If-Match: 1 and clears placement without altering source.
       const undoBtn = mounted.container.querySelector(
         '[data-slot="xanadu-undo-placement"]',
       ) as HTMLButtonElement
       await act(async () => {
         undoBtn.click()
       })
-
       await waitFor(
         () =>
           mounted.container.querySelector('[data-placement-id="place_1"]') ===
           null,
       )
+
+      // Promoting the adjacent thread navigates to it in full view.
+      const promoteBtn = mounted.container.querySelector(
+        '[data-slot="xanadu-promote-side-thread"]',
+      ) as HTMLButtonElement
+      await act(async () => {
+        promoteBtn.click()
+      })
+      expect(navigated).toEqual(['thread_child'])
     } finally {
       await mounted.unmount()
       restore()
@@ -293,6 +352,16 @@ describe('XanaduThreadWorkspaceView mounted integration', () => {
         signalResolved = true
         return { record: { presenceId: 'term_1', revision: 3 } }
       },
+      'GET /api/chat/v1/threads/:threadId': ({ threadId }) => ({
+        thread: {
+          threadId,
+          title: 'Seeded',
+          selectedBranchId: 'b_1',
+          revision: 1,
+        },
+        branches: [],
+        messages: [],
+      }),
       'POST /api/xanadu/v1/discussions/from-seeds': () => ({
         record: {
           thread: { threadId: 'thread_seeded', title: 'Seeded', revision: 1 },
@@ -346,7 +415,7 @@ describe('XanaduThreadWorkspaceView mounted integration', () => {
       })
       await waitFor(() => signalResolved)
 
-      // Select seed and start discussion -> navigates to thread_seeded
+      // Select seed and combine -> opens thread_seeded alongside; Open ↗ promotes to full view.
       const selectBtn = mounted.container.querySelector(
         '[data-slot="probe-select"]',
       ) as HTMLButtonElement
@@ -361,7 +430,20 @@ describe('XanaduThreadWorkspaceView mounted integration', () => {
       await act(async () => {
         startBtn.click()
       })
-      await waitFor(() => navigated.includes('thread_seeded'))
+      await waitFor(() =>
+        Boolean(
+          mounted.container.querySelector(
+            '[data-slot="xanadu-side-thread-header"][data-thread-id="thread_seeded"]',
+          ),
+        ),
+      )
+      const promoteBtn = mounted.container.querySelector(
+        '[data-slot="xanadu-promote-side-thread"]',
+      ) as HTMLButtonElement
+      await act(async () => {
+        promoteBtn.click()
+      })
+      expect(navigated).toContain('thread_seeded')
     } finally {
       await mounted.unmount()
       restore()

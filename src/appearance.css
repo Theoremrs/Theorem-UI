@@ -412,7 +412,16 @@
 }
 
 .appearance-thread-viewport {
-  scrollbar-gutter: stable both-edges;
+  scrollbar-width: none;
+}
+.appearance-thread-viewport::-webkit-scrollbar {
+  display: none;
+}
+.xanadu-scroll-hidden {
+  scrollbar-width: none;
+}
+.xanadu-scroll-hidden::-webkit-scrollbar {
+  display: none;
 }
 /* Resolve the shell limit against the thread viewport before descendants
    use the conversation as their size container. */

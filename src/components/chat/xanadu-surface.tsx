@@ -89,12 +89,28 @@ export type ExpressiveTerminalView = {
   outputTail: string
 }
 
+export type SideThreadMessage = {
+  id: string
+  role: 'user' | 'assistant'
+  text: string
+}
+
+export type SideThreadView = {
+  threadId: string
+  title: string
+  messages: readonly SideThreadMessage[]
+  isRunning?: boolean
+  sending?: boolean
+}
+
 export type XanaduSurfaceContextValue = {
   enabled: boolean
   tracesByBlockId: ReadonlyMap<string, readonly BlockTraceLink[]>
   selectedBlockIds: ReadonlySet<string>
   activeTraceBlockId: string | null
   setActiveTraceBlockId: (blockId: string | null) => void
+  isDraggingBlock?: boolean
+  setIsDraggingBlock?: (dragging: boolean) => void
   onMoveToMargin?: (block: ResponseBlock) => void
   onToggleSelectSeed?: (block: ResponseBlock) => void
   onNavigateDestination?: (trace: BlockTraceLink) => void
@@ -142,6 +158,8 @@ export function traceConnectorSvgPath(originBox: Box, targetBox: Box): string {
 
 export type XanaduMarginPanelProps = {
   placements: readonly MarginPlacement[]
+  sideThread?: SideThreadView | null
+  isDraggingBlock?: boolean
   activeTraceBlockId?: string | null
   focusedTracePreview?: BlockTraceLink | null
   ancestors?: readonly LineageNavItem[]
@@ -156,6 +174,9 @@ export type XanaduMarginPanelProps = {
   onDropTerminal?: (presenceId: string) => void
   onUndoPlacement?: (placement: MarginPlacement) => void
   onContinuePlacement?: (placement: MarginPlacement) => void
+  onSendSideMessage?: (text: string) => void
+  onPromoteSideThread?: (threadId: string) => void
+  onCloseSideThread?: () => void
   onReorderPlacement?: (
     placement: MarginPlacement,
     direction: 'up' | 'down',
@@ -169,6 +190,8 @@ export type XanaduMarginPanelProps = {
 
 export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
   placements,
+  sideThread = null,
+  isDraggingBlock = false,
   activeTraceBlockId,
   focusedTracePreview,
   ancestors = [],
@@ -179,6 +202,9 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
   onDropTerminal,
   onUndoPlacement,
   onContinuePlacement,
+  onSendSideMessage,
+  onPromoteSideThread,
+  onCloseSideThread,
   onReorderPlacement,
   onStartDiscussionFromSeeds,
   onNavigateLineage,
@@ -187,9 +213,11 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
   destinationBox,
 }) => {
   const [dragOver, setDragOver] = useState(false)
+  const [draft, setDraft] = useState('')
 
   const handleDragOver = (event: DragEvent<HTMLElement>) => {
     event.preventDefault()
+    event.dataTransfer.dropEffect = 'move'
     setDragOver(true)
   }
 
@@ -222,6 +250,13 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
     }
   }
 
+  const submitSideDraft = () => {
+    const trimmed = draft.trim()
+    if (!trimmed || !onSendSideMessage || sideThread?.sending) return
+    setDraft('')
+    onSendSideMessage(trimmed)
+  }
+
   const mountedMatch = activeTraceBlockId
     ? placements.find((p) => p.blockId === activeTraceBlockId)
     : undefined
@@ -241,16 +276,30 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
       data-slot="xanadu-margin"
       data-layout={compact ? 'compact' : 'side'}
       data-drag-over={dragOver ? 'true' : 'false'}
-      aria-label="Xanadu margin and lineage"
+      data-dragging-block={isDraggingBlock ? 'true' : 'false'}
+      aria-label="Adjacent thread and lineage"
       onDragOver={handleDragOver}
       onDragLeave={() => setDragOver(false)}
       onDrop={handleDrop}
       className={
         dragOver
-          ? 'flex flex-col gap-5 rounded-xl bg-white/[0.03] px-2 py-1 text-sm transition-colors'
-          : 'flex flex-col gap-5 text-sm'
+          ? 'flex min-h-[240px] flex-col gap-5 rounded-xl bg-[#b89b6a]/[0.07] px-3 py-2 text-sm transition-colors'
+          : isDraggingBlock && !sideThread && placements.length === 0
+            ? 'flex min-h-[240px] flex-col justify-center gap-3 rounded-xl border border-dashed border-[#b89b6a]/45 px-4 py-6 text-sm transition-colors'
+            : 'flex flex-col gap-5 text-sm'
       }
     >
+      {isDraggingBlock && !sideThread && placements.length === 0 && (
+        <p
+          data-slot="xanadu-drop-hint"
+          className="text-center text-xs text-ink-muted"
+        >
+          {dragOver
+            ? 'Release to start a thread here'
+            : 'Drop here to pull into a new thread'}
+        </p>
+      )}
+
       {selectedSeedCount > 0 && onStartDiscussionFromSeeds && (
         <div className="flex items-center justify-between gap-2">
           <button
@@ -259,9 +308,45 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
             onClick={onStartDiscussionFromSeeds}
             className="inline-flex items-center gap-1.5 text-xs font-medium text-[#d4b67f] transition-opacity hover:opacity-100"
           >
-            <span>Continue with {selectedSeedCount} selected</span>
+            <span>Combine {selectedSeedCount} into thread</span>
             <span aria-hidden="true">↗</span>
           </button>
+        </div>
+      )}
+
+      {sideThread && (
+        <div
+          data-slot="xanadu-side-thread-header"
+          data-thread-id={sideThread.threadId}
+          className="flex items-center justify-between gap-2 text-xs text-ink-muted"
+        >
+          <span className="truncate font-medium text-ink">
+            {sideThread.title}
+          </span>
+          <span className="flex shrink-0 items-center gap-3">
+            {onPromoteSideThread && (
+              <button
+                type="button"
+                data-slot="xanadu-promote-side-thread"
+                onClick={() => onPromoteSideThread(sideThread.threadId)}
+                className="inline-flex items-center gap-1 transition-colors hover:text-ink"
+              >
+                <span>Open</span>
+                <span aria-hidden="true">↗</span>
+              </button>
+            )}
+            {onCloseSideThread && (
+              <button
+                type="button"
+                aria-label="Close adjacent thread"
+                data-slot="xanadu-close-side-thread"
+                onClick={onCloseSideThread}
+                className="transition-colors hover:text-ink"
+              >
+                ×
+              </button>
+            )}
+          </span>
         </div>
       )}
 
@@ -309,22 +394,14 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
               onClick={() => onOpenAlongside(focusedTracePreview)}
               className="mt-3 flex w-full items-center justify-between text-xs text-ink-muted transition-colors hover:text-ink"
             >
-              <span>Explore lineage</span>
+              <span>Open alongside</span>
               <span aria-hidden="true">↗</span>
             </button>
           )}
         </div>
       )}
 
-      {placements.length === 0 ? (
-        !focusedTracePreview &&
-        ancestors.length === 0 &&
-        descendants.length === 0 && (
-          <p className="text-xs text-ink-muted">
-            Drag a settled block here or choose Move to margin.
-          </p>
-        )
-      ) : (
+      {placements.length > 0 && (
         <ul className="flex flex-col gap-5">
           {placements.map((placement, idx) => {
             const highlighted = activeTraceBlockId === placement.blockId
@@ -346,7 +423,7 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
                   <MarkdownText />
                 </TextMessagePartProvider>
                 <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-ink-muted">
-                  {onContinuePlacement && (
+                  {!sideThread && onContinuePlacement && (
                     <button
                       type="button"
                       data-slot="xanadu-continue-placement"
@@ -371,7 +448,7 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
                   {onReorderPlacement && idx > 0 && (
                     <button
                       type="button"
-                      aria-label="Move margin block up"
+                      aria-label="Move passage up"
                       onClick={() => onReorderPlacement(placement, 'up')}
                       className="opacity-0 transition-opacity hover:text-ink group-hover/margin:opacity-100 group-focus-within/margin:opacity-100"
                     >
@@ -381,7 +458,7 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
                   {onReorderPlacement && idx < placements.length - 1 && (
                     <button
                       type="button"
-                      aria-label="Move margin block down"
+                      aria-label="Move passage down"
                       onClick={() => onReorderPlacement(placement, 'down')}
                       className="opacity-0 transition-opacity hover:text-ink group-hover/margin:opacity-100 group-focus-within/margin:opacity-100"
                     >
@@ -393,6 +470,79 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
             )
           })}
         </ul>
+      )}
+
+      {sideThread && sideThread.messages.length > 0 && (
+        <div
+          data-slot="xanadu-side-thread-messages"
+          className="flex flex-col gap-4 border-t border-white/10 pt-4"
+        >
+          {sideThread.messages.map((msg) => (
+            <div
+              key={msg.id}
+              data-role={msg.role}
+              className={
+                msg.role === 'user'
+                  ? 'text-[0.875rem] leading-relaxed text-ink-muted'
+                  : 'text-[0.9375rem] leading-relaxed text-ink/90'
+              }
+            >
+              {msg.role === 'user' ? (
+                <p>{msg.text}</p>
+              ) : (
+                <TextMessagePartProvider text={msg.text}>
+                  <MarkdownText />
+                </TextMessagePartProvider>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {sideThread?.isRunning && (
+        <p className="text-xs text-ink-muted">Developing…</p>
+      )}
+
+      {sideThread && onSendSideMessage && (
+        <form
+          data-slot="xanadu-side-thread-composer"
+          onSubmit={(event) => {
+            event.preventDefault()
+            submitSideDraft()
+          }}
+          className="border-t border-white/10 pt-3"
+        >
+          <textarea
+            rows={2}
+            value={draft}
+            aria-label="Continue this thread"
+            placeholder="Continue this thread…"
+            disabled={sideThread.sending}
+            onChange={(event) => setDraft(event.target.value)}
+            onKeyDown={(event) => {
+              if (
+                event.key === 'Enter' &&
+                !event.shiftKey &&
+                !event.nativeEvent.isComposing
+              ) {
+                event.preventDefault()
+                submitSideDraft()
+              }
+            }}
+            className="w-full resize-none bg-transparent text-sm leading-relaxed text-ink placeholder:text-ink-muted/60 focus:outline-none"
+          />
+          {draft.trim().length > 0 && (
+            <div className="mt-1 flex justify-end">
+              <button
+                type="submit"
+                disabled={sideThread.sending}
+                className="text-xs font-medium text-[#d4b67f] transition-opacity hover:opacity-100 disabled:opacity-40"
+              >
+                Send ↵
+              </button>
+            </div>
+          )}
+        </form>
       )}
 
       {(ancestors.length > 0 || descendants.length > 0) && (
@@ -446,6 +596,8 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
     </aside>
   )
 }
+
+export const XanaduSideThreadPanel = XanaduMarginPanel
 
 // ── Participant presence bar (M4, XR-015, X23, X27) ────────────────────────
 

@@ -10,7 +10,7 @@ import { useAuiState } from '@assistant-ui/react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { FC, PropsWithChildren } from 'react'
 import { useShell } from '@/components/shell/shell-state'
-import { bootstrap, theorem } from '@/lib/theorem/client'
+import { bootstrap, mutateThread, theorem } from '@/lib/theorem/client'
 import {
   primaryProjectId,
   useOrganization,
@@ -54,9 +54,12 @@ import type {
   BlockTraceLink,
   LineageNavItem,
   MarginPlacement,
+  SideThreadMessage,
+  SideThreadView,
 } from './xanadu-surface'
 
 const EMPTY_SEEDS: ReadonlyMap<string, ResponseBlock> = new Map()
+const EMPTY_PLACEMENTS: readonly ChatBlockPlacementRecord[] = []
 const EMPTY_PARTICIPANTS: readonly ActivityParticipantRecord[] = []
 const EMPTY_TERMINALS: readonly ThreadTerminalItem[] = []
 
@@ -122,6 +125,11 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
     threadId?: string
     participantId: string | null
   }>({ threadId, participantId: null })
+  const [sideThreadState, setSideThreadState] = useState<{
+    parentThreadId?: string
+    sideThreadId: string | null
+  }>({ parentThreadId: threadId, sideThreadId: null })
+  const [isDraggingBlock, setIsDraggingBlock] = useState(false)
 
   const selectedSeeds =
     seedState.threadId === threadId ? seedState.seeds : EMPTY_SEEDS
@@ -129,6 +137,16 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
     traceState.threadId === threadId ? traceState.blockId : null
   const addressedParticipantId =
     addressedState.threadId === threadId ? addressedState.participantId : null
+  const openSideThreadId =
+    sideThreadState.parentThreadId === threadId
+      ? sideThreadState.sideThreadId
+      : null
+
+  const setOpenSideThreadId = useCallback(
+    (sideThreadId: string | null) =>
+      setSideThreadState({ parentThreadId: threadId, sideThreadId }),
+    [threadId],
+  )
 
   const setActiveTraceBlockId = useCallback(
     (blockId: string | null) => setTraceState({ threadId, blockId }),
@@ -159,10 +177,38 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
     staleTime: 10_000,
   })
 
-  // Resolve settled block content for cross-thread placements (e.g. seeded discussions).
+  const sideThreadSnapshotQuery = useQuery({
+    queryKey: ['xanadu', 'side-thread', openSideThreadId ?? ''] as const,
+    queryFn: () => theorem().chat.threads.get({ threadId: openSideThreadId! }),
+    enabled: Boolean(openSideThreadId),
+    retry: false,
+    staleTime: 2_000,
+    refetchInterval: (query) => {
+      const data = query.state.data
+      return data?.liveRun ? 1_500 : false
+    },
+  })
+
+  const sideThreadPlacementsQuery = useQuery({
+    queryKey: xanaduKeys.placements(openSideThreadId ?? ''),
+    queryFn: () => listThreadPlacements(openSideThreadId!),
+    enabled: Boolean(openSideThreadId),
+    retry: false,
+    staleTime: 5_000,
+  })
+
+  const activeSidePlacementsRaw = useMemo(
+    () =>
+      openSideThreadId
+        ? (sideThreadPlacementsQuery.data ?? EMPTY_PLACEMENTS)
+        : (placementsQuery.data ?? EMPTY_PLACEMENTS),
+    [openSideThreadId, placementsQuery.data, sideThreadPlacementsQuery.data],
+  )
+
+  // Resolve settled block content for cross-thread placements (e.g. pulled-out child threads).
   const externalSourceThreadIds = useMemo(() => {
     const ids = new Set<string>()
-    for (const p of placementsQuery.data ?? []) {
+    for (const p of activeSidePlacementsRaw) {
       if (
         p.state.status === 'active' &&
         p.sourceThreadId !== threadId &&
@@ -172,7 +218,7 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
       }
     }
     return Array.from(ids).sort()
-  }, [localBlocksById, placementsQuery.data, threadId])
+  }, [activeSidePlacementsRaw, localBlocksById, threadId])
 
   const sourceThreadQueries = useQueries({
     queries: externalSourceThreadIds.map((srcThreadId) => ({
@@ -313,14 +359,40 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
     [queryClient, threadId],
   )
 
-  const placeMutation = useMutation({
-    mutationFn: (block: {
+  const pullBlockToSideMutation = useMutation({
+    mutationFn: async (block: {
       blockId: string
       revisionId: string
       messageId: string
     }) => {
       if (!threadId) throw new Error('No active thread')
-      return placeChatBlock({
+      if (openSideThreadId) {
+        await placeChatBlock({
+          targetThreadId: openSideThreadId,
+          surface: { kind: 'discussion' },
+          sourceThreadId: threadId,
+          sourceMessageId: block.messageId,
+          blockId: block.blockId,
+          expectedRevisionId: block.revisionId,
+        })
+        return { openedThreadId: openSideThreadId }
+      }
+      if (projectId) {
+        const envelope = await startDiscussionFromSeeds({
+          projectId,
+          seeds: [
+            {
+              kind: 'chat_block' as const,
+              threadId,
+              messageId: block.messageId,
+              blockId: block.blockId,
+              revisionId: block.revisionId,
+            },
+          ],
+        })
+        return { openedThreadId: envelope.record.thread.threadId }
+      }
+      await placeChatBlock({
         targetThreadId: threadId,
         surface: { kind: 'margin', anchorMessageId: block.messageId },
         sourceThreadId: threadId,
@@ -328,8 +400,43 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
         blockId: block.blockId,
         expectedRevisionId: block.revisionId,
       })
+      return { openedThreadId: null }
     },
-    onSuccess: (_data, vars) => invalidateThreadXanadu(vars.blockId),
+    onSuccess: (result, vars) => {
+      setIsDraggingBlock(false)
+      if (result.openedThreadId) {
+        setOpenSideThreadId(result.openedThreadId)
+      }
+      void queryClient.invalidateQueries({ queryKey: xanaduKeys.all })
+      invalidateThreadXanadu(vars.blockId)
+    },
+    onError: () => {
+      setIsDraggingBlock(false)
+    },
+  })
+
+  const sendSideMessageMutation = useMutation({
+    mutationFn: async (text: string) => {
+      if (!openSideThreadId) throw new Error('No adjacent thread open')
+      const snap =
+        sideThreadSnapshotQuery.data ??
+        (await theorem().chat.threads.get({ threadId: openSideThreadId }))
+      return mutateThread(openSideThreadId, (headers) =>
+        theorem().chat.messages.send({
+          ...headers,
+          threadId: openSideThreadId,
+          branchId: snap.thread.selectedBranchId,
+          text,
+        }),
+      )
+    },
+    onSuccess: () => {
+      if (openSideThreadId) {
+        void queryClient.invalidateQueries({
+          queryKey: ['xanadu', 'side-thread', openSideThreadId],
+        })
+      }
+    },
   })
 
   const reorderMutation = useMutation({
@@ -349,13 +456,16 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
   const undoMutation = useMutation({
     mutationFn: (placement: MarginPlacement) =>
       undoChatBlockPlacement(placement.placementId, placement.revision),
-    onSuccess: (_data, vars) => invalidateThreadXanadu(vars.blockId),
+    onSuccess: (_data, vars) => {
+      void queryClient.invalidateQueries({ queryKey: xanaduKeys.all })
+      invalidateThreadXanadu(vars.blockId)
+    },
   })
 
   const continuePlacementMutation = useMutation({
     mutationFn: async (placement: MarginPlacement) => {
       if (!projectId) {
-        throw new Error('No active project to continue discussion')
+        throw new Error('No active project to continue thread')
       }
       return startDiscussionFromSeeds({
         projectId,
@@ -372,14 +482,14 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
     },
     onSuccess: (envelope) => {
       void queryClient.invalidateQueries({ queryKey: xanaduKeys.all })
-      onNavigateThread?.(envelope.record.thread.threadId)
+      setOpenSideThreadId(envelope.record.thread.threadId)
     },
   })
 
   const startDiscussionMutation = useMutation({
     mutationFn: async () => {
       if (!threadId || !projectId || selectedSeeds.size === 0) {
-        throw new Error('Select at least one block to seed a discussion')
+        throw new Error('Select at least one block to start a thread')
       }
       const seeds = Array.from(selectedSeeds.values()).map((block) => ({
         kind: 'chat_block' as const,
@@ -397,7 +507,7 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
       const createdThreadId = envelope.record.thread.threadId
       void queryClient.invalidateQueries({ queryKey: xanaduKeys.all })
       setSeedState({ threadId, seeds: EMPTY_SEEDS })
-      onNavigateThread?.(createdThreadId)
+      setOpenSideThreadId(createdThreadId)
     },
   })
 
@@ -458,10 +568,10 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
 
   const activePlacementRecords = useMemo<ChatBlockPlacementRecord[]>(
     () =>
-      (placementsQuery.data ?? [])
+      activeSidePlacementsRaw
         .filter((p) => p.state.status === 'active')
         .sort((a, b) => a.ordinal - b.ordinal),
-    [placementsQuery.data],
+    [activeSidePlacementsRaw],
   )
 
   const placements = useMemo<MarginPlacement[]>(
@@ -470,11 +580,41 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
         toMarginPlacement(
           record,
           blocksById,
-          threadTitle ?? titleLookup?.(record.threadId) ?? 'Margin',
+          titleLookup?.(record.threadId) ?? threadTitle ?? 'Thread',
         ),
       ),
     [activePlacementRecords, blocksById, threadTitle, titleLookup],
   )
+
+  const sideThreadView = useMemo<SideThreadView | null>(() => {
+    if (!openSideThreadId) return null
+    const snap = sideThreadSnapshotQuery.data
+    const messages: SideThreadMessage[] = []
+    for (const msg of snap?.messages ?? []) {
+      if (msg.role !== 'user' && msg.role !== 'assistant') continue
+      const text = msg.parts
+        .filter((part) => part.type === 'text')
+        .map((part) => (part.payload as { text?: unknown } | undefined)?.text)
+        .filter((t): t is string => typeof t === 'string' && t.length > 0)
+        .join('\n\n')
+      if (text) {
+        messages.push({ id: msg.messageId, role: msg.role, text })
+      }
+    }
+    return {
+      threadId: openSideThreadId,
+      title:
+        snap?.thread.title || titleLookup?.(openSideThreadId) || 'New thread',
+      messages,
+      isRunning: Boolean(snap?.liveRun),
+      sending: sendSideMessageMutation.isPending,
+    }
+  }, [
+    openSideThreadId,
+    sendSideMessageMutation.isPending,
+    sideThreadSnapshotQuery.data,
+    titleLookup,
+  ])
 
   const tracesByBlockId = useMemo(() => {
     const map = new Map<string, BlockTraceLink[]>()
@@ -554,13 +694,13 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
   const handleMoveToMargin = useCallback(
     (block: ResponseBlock) => {
       if (!threadId) return
-      placeMutation.mutate({
+      pullBlockToSideMutation.mutate({
         blockId: block.blockId,
         revisionId: block.revisionId,
         messageId: block.messageId,
       })
     },
-    [placeMutation, threadId],
+    [pullBlockToSideMutation, threadId],
   )
 
   const handleToggleSelectSeed = useCallback(
@@ -593,13 +733,13 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
     [placements, reorderMutation],
   )
 
-  const handleNavigateDestination = useCallback(
+  const handleOpenDestinationAlongside = useCallback(
     (trace: BlockTraceLink) => {
       if (trace.destinationThreadId && trace.destinationThreadId !== threadId) {
-        onNavigateThread?.(trace.destinationThreadId)
+        setOpenSideThreadId(trace.destinationThreadId)
       }
     },
-    [onNavigateThread, threadId],
+    [setOpenSideThreadId, threadId],
   )
 
   const handleNavigateLineage = useCallback(
@@ -622,6 +762,8 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
   )
 
   const showSideRail =
+    isDraggingBlock ||
+    openSideThreadId !== null ||
     placements.length > 0 ||
     ancestors.length > 0 ||
     descendants.length > 0 ||
@@ -637,9 +779,11 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
       selectedBlockIds={selectedBlockIds}
       activeTraceBlockId={activeTraceBlockId}
       setActiveTraceBlockId={setActiveTraceBlockId}
+      isDraggingBlock={isDraggingBlock}
+      setIsDraggingBlock={setIsDraggingBlock}
       onMoveToMargin={threadId ? handleMoveToMargin : undefined}
       onToggleSelectSeed={threadId ? handleToggleSelectSeed : undefined}
-      onNavigateDestination={handleNavigateDestination}
+      onNavigateDestination={handleOpenDestinationAlongside}
     >
       {!showSideRail && !showParticipants ? (
         children
@@ -684,16 +828,20 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
             {showSideRail && (
               <div
                 data-slot="xanadu-side-rail"
-                className="flex w-76 shrink-0 flex-col gap-5 overflow-y-auto px-5 pt-14 pb-8"
+                className="xanadu-scroll-hidden flex w-80 shrink-0 flex-col gap-5 overflow-y-auto px-5 pt-14 pb-8"
               >
                 <XanaduMarginPanel
                   placements={placements}
+                  sideThread={sideThreadView}
+                  isDraggingBlock={isDraggingBlock}
                   activeTraceBlockId={activeTraceBlockId}
                   focusedTracePreview={focusedTracePreview}
                   ancestors={ancestors}
                   descendants={descendants}
                   selectedSeedCount={selectedSeeds.size}
-                  onDropBlock={(payload) => placeMutation.mutate(payload)}
+                  onDropBlock={(payload) =>
+                    pullBlockToSideMutation.mutate(payload)
+                  }
                   onDropTerminal={handleDropTerminal}
                   onUndoPlacement={(placement) =>
                     undoMutation.mutate(placement)
@@ -704,6 +852,20 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
                           continuePlacementMutation.mutate(placement)
                       : undefined
                   }
+                  onSendSideMessage={
+                    openSideThreadId
+                      ? (text) => sendSideMessageMutation.mutate(text)
+                      : undefined
+                  }
+                  onPromoteSideThread={
+                    onNavigateThread
+                      ? (targetId) => {
+                          setOpenSideThreadId(null)
+                          onNavigateThread(targetId)
+                        }
+                      : undefined
+                  }
+                  onCloseSideThread={() => setOpenSideThreadId(null)}
                   onReorderPlacement={handleReorderPlacement}
                   onStartDiscussionFromSeeds={
                     projectId && selectedSeeds.size > 0
@@ -711,7 +873,7 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
                       : undefined
                   }
                   onNavigateLineage={handleNavigateLineage}
-                  onOpenAlongside={handleNavigateDestination}
+                  onOpenAlongside={handleOpenDestinationAlongside}
                 />
                 {terminalViews.map((view, idx) => {
                   const raw = terminalItems[idx]
