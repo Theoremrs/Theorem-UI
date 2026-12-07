@@ -20,6 +20,7 @@ type Profile = {
   documentIds: string[]
   goalIds: string[]
   spaceIds: string[]
+  parent?: { profileId: string; revision: number }
 }
 type Note = {
   path: string
@@ -456,16 +457,30 @@ function ReviewFile({ profile }: { profile: Profile }) {
         candidate?: Candidate
       } | null
       const candidate = bundle?.candidate
+      const profileId = bundle?.profileId
       if (
-        bundle?.profileId !== 'personal' ||
+        typeof profileId !== 'string' ||
+        !/^[a-zA-Z0-9_-]{1,96}$/.test(profileId) ||
         candidate?.schema !== schema ||
-        candidate.profileRevision !== profile.revision ||
         typeof candidate.reviewKey !== 'string' ||
         typeof candidate.archive !== 'string'
       )
         throw new Error(
           'This review file does not match your current personal selection.',
         )
+      const reviewRoot = root.replace(/personal$/, profileId)
+      const source =
+        profileId === 'personal'
+          ? profile
+          : await theoremJson<Profile>(reviewRoot)
+      if (
+        candidate.profileRevision !== source.revision ||
+        (profileId !== 'personal' &&
+          (source.parent?.profileId !== 'personal' ||
+            source.parent.revision !== profile.revision))
+      ) {
+        throw new Error('The selection for this review has changed.')
+      }
       // Do not trust a receipt or preview supplied with the uploaded file.
       const checked = {
         schema,
@@ -475,22 +490,26 @@ function ReviewFile({ profile }: { profile: Profile }) {
         changes: candidate.changes,
       }
       const answer = await change<NoteReview>(
-        root + '/reviews',
+        reviewRoot + '/reviews',
         'POST',
         checked,
       )
-      return { checked, answer }
+      return { checked, answer, reviewRoot }
     },
   })
   const approved = useMutation({
-    mutationFn: ({ checked, answer }: NonNullable<typeof reviewed.data>) =>
+    mutationFn: ({
+      checked,
+      answer,
+      reviewRoot,
+    }: NonNullable<typeof reviewed.data>) =>
       change<{
         changed: number
         created: number
         renamed: number
         quarantined: unknown[]
         conflicts: NoteConflict[]
-      }>(root + '/applications', 'POST', {
+      }>(reviewRoot + '/applications', 'POST', {
         ...checked,
         reviewedDigest: answer.digest,
       }),
@@ -510,9 +529,9 @@ function ReviewFile({ profile }: { profile: Profile }) {
     <div className="flex flex-col gap-3 border-t border-separator p-3">
       <p className="font-medium">Review an edit</p>
       <p className="text-sm text-ink-muted">
-        Save a candidate with{' '}
-        <code>theorem vault personal review --candidate-out</code>. The selected
-        file contains the exact note bytes to review.
+        Save a proposal with <code>theorem vault personal prepare</code>. It can
+        be prepared offline without credentials. Preview the file here before
+        accepting the exact note bytes.
       </p>
       <div className="flex flex-wrap items-center gap-2">
         <input
