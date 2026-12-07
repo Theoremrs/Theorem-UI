@@ -236,10 +236,12 @@ export function createSendRecovery(
   const rememberOwner = async (response: Response) => {
     if (!response.ok) return
     const session = await response.clone().json().catch(() => undefined)
-    if (typeof session?.csrfToken !== 'string' || !session.csrfToken ||
-        typeof session.tenantId !== 'string' || !session.tenantId ||
-        typeof session.principalId !== 'string' || !session.principalId) return
+    if (typeof session?.csrfToken !== 'string' || !session.csrfToken) return
+    // The latest answer for a token says who holds it. One that names no
+    // account leaves the token with no known owner, not with the last one's.
     owners.delete(session.csrfToken)
+    if (typeof session.tenantId !== 'string' || !session.tenantId ||
+        typeof session.principalId !== 'string' || !session.principalId) return
     owners.set(session.csrfToken, { tenantId: session.tenantId, principalId: session.principalId })
     const oldest = owners.keys().next().value
     if (owners.size > 32 && oldest !== undefined) owners.delete(oldest)
