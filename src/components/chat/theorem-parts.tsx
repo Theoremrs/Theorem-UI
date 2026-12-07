@@ -9,7 +9,11 @@
 import { useAui, useAuiState, useAssistantDataUI } from '@assistant-ui/react'
 import { renderGenerativeUI } from '@assistant-ui/generative-ui/react'
 import { styledGenerativeUILibrary } from '@/components/assistant-ui/elements/generative-ui'
-import { a2uiActionMessage, openUrlOf, presentation } from '@/lib/generative/a2ui'
+import {
+  a2uiActionMessage,
+  openUrlOf,
+  presentation,
+} from '@/lib/generative/a2ui'
 import type { GenerativeUIAction } from '@assistant-ui/generative-ui/react'
 import { inVocabulary, PRESENT } from '@/lib/generative/operations'
 import { reviseViews } from '@/lib/generative/view-instances'
@@ -90,6 +94,7 @@ import type {
   TheoremApproval,
 } from '@/lib/theorem/approval'
 import { StoredAttachment } from '@/components/chat/stored-attachment'
+import { RESPONSE_BLOCKS_PART } from '@/components/chat/response-blocks'
 import { DRAFT_PLAN } from '@/lib/theorem/plans'
 import { cn, humanize } from '@/lib/utils'
 import { appearancePair } from '@/lib/appearance-policy'
@@ -300,7 +305,11 @@ export function toolCallEntries(
     const check = appCheckSummary(part.data, running)
     if (!check) return []
     // Why the check fell short, then what it found.
-    const output = [appCheckEvidence(part.data), check.reason, appCheckProblems(part.data)]
+    const output = [
+      appCheckEvidence(part.data),
+      check.reason,
+      appCheckProblems(part.data),
+    ]
       .filter(Boolean)
       .join('\n')
     return [
@@ -364,25 +373,39 @@ export function appCheckSummary(
           ? `Read ${library} declarations`
           : `Could not read ${library} declarations`,
       pending,
-      wrong: !pending && !(applied && str(result.library) && typeof result.text === 'string'),
+      wrong:
+        !pending &&
+        !(applied && str(result.library) && typeof result.text === 'string'),
       reason: str(receipt.reason),
     }
   }
   const answer = (words: string, wrong: boolean, reason?: string) => ({
-    words, pending, wrong, reason,
+    words,
+    pending,
+    wrong,
+    reason,
   })
   if (pending) return answer('Checking the App', false)
-  if (!applied) return answer('The App was not checked', true, str(receipt.reason))
+  if (!applied)
+    return answer('The App was not checked', true, str(receipt.reason))
   if (typeof result.built !== 'boolean')
     return answer('The App check returned no inspection result', true)
   if (!result.built) return answer('The App does not build', true)
   const problems = Array.isArray(result.problems) ? result.problems.length : 0
-  const found = problems + (typeof result.omitted === 'number' ? result.omitted : 0)
+  const found =
+    problems + (typeof result.omitted === 'number' ? result.omitted : 0)
   if (found > 0)
-    return answer(`Checked the App: ${found === 1 ? '1 problem' : `${found} problems`}`, true)
+    return answer(
+      `Checked the App: ${found === 1 ? '1 problem' : `${found} problems`}`,
+      true,
+    )
   const reason = str(result.typeCheckError)
   if (reason !== undefined)
-    return answer('Checked the App: its types could not be checked', true, reason)
+    return answer(
+      'Checked the App: its types could not be checked',
+      true,
+      reason,
+    )
   if (result.started === false)
     return answer('Built the App; it was not run', false)
   if (result.started !== true)
@@ -390,10 +413,16 @@ export function appCheckSummary(
   const cells = object(result.cells)
   const failed = Array.isArray(cells.failed) ? cells.failed.length : 0
   if (failed)
-    return answer(`Built and ran the App: ${failed} ${failed === 1 ? 'cell' : 'cells'} failed`, true)
+    return answer(
+      `Built and ran the App: ${failed} ${failed === 1 ? 'cell' : 'cells'} failed`,
+      true,
+    )
   const remaining = Array.isArray(cells.pending) ? cells.pending.length : 0
   if (remaining)
-    return answer(`Built and ran the App: ${remaining} ${remaining === 1 ? 'cell' : 'cells'} still pending`, false)
+    return answer(
+      `Built and ran the App: ${remaining} ${remaining === 1 ? 'cell' : 'cells'} still pending`,
+      false,
+    )
   return answer(
     Array.isArray(result.problems)
       ? 'Built and ran the App: no reported problems'
@@ -410,28 +439,44 @@ export function appCheckEvidence(data: unknown): string | undefined {
   if (receipt.outcome !== 'applied') return undefined
   const library = str(result.library)
   if (library)
-    return [
-      str(result.file) && `File: ${str(result.file)}`,
-      str(result.digest) && `API digest: ${str(result.digest)}`,
-    ].filter(Boolean).join('\n') || undefined
+    return (
+      [
+        str(result.file) && `File: ${str(result.file)}`,
+        str(result.digest) && `API digest: ${str(result.digest)}`,
+      ]
+        .filter(Boolean)
+        .join('\n') || undefined
+    )
   if (typeof result.built !== 'boolean') return undefined
   const facts = [
     `Build: ${result.built ? 'completed' : 'failed'}`,
     `Types: ${result.typesChecked === true ? 'checked' : result.typesChecked === false ? 'not checked' : 'not reported'}`,
     `Run: ${result.started === true ? 'started' : result.started === false ? 'not run' : 'not reported'}`,
   ]
-  if (typeof result.ranMs === 'number') facts.push(`Observed for: ${result.ranMs} ms`)
+  if (typeof result.ranMs === 'number')
+    facts.push(`Observed for: ${result.ranMs} ms`)
   const cells = object(result.cells)
-  for (const [key, label] of [['ready', 'Ready cells'], ['failed', 'Failed cells'], ['pending', 'Pending cells']] as const) {
+  for (const [key, label] of [
+    ['ready', 'Ready cells'],
+    ['failed', 'Failed cells'],
+    ['pending', 'Pending cells'],
+  ] as const) {
     const ids = cells[key]
-    if (Array.isArray(ids)) facts.push(`${label}: ${ids.filter((id) => typeof id === 'string').join(', ') || 'none'}`)
+    if (Array.isArray(ids))
+      facts.push(
+        `${label}: ${ids.filter((id) => typeof id === 'string').join(', ') || 'none'}`,
+      )
   }
-  if (str(result.revision)) facts.push(`Saved revision: ${str(result.revision)}`)
+  if (str(result.revision))
+    facts.push(`Saved revision: ${str(result.revision)}`)
   if (result.picture) facts.push('Picture: reconstructed check-frame capture')
   const rendered = object(result.rendered)
-  if (typeof rendered.elements === 'number') facts.push(`Elements reported: ${rendered.elements}`)
-  if (typeof rendered.text === 'string') facts.push(`Rendered text:\n${rendered.text || '(empty)'}`)
-  if (typeof rendered.outline === 'string') facts.push(`Element outline:\n${rendered.outline || '(empty)'}`)
+  if (typeof rendered.elements === 'number')
+    facts.push(`Elements reported: ${rendered.elements}`)
+  if (typeof rendered.text === 'string')
+    facts.push(`Rendered text:\n${rendered.text || '(empty)'}`)
+  if (typeof rendered.outline === 'string')
+    facts.push(`Element outline:\n${rendered.outline || '(empty)'}`)
   return facts.join('\n')
 }
 
@@ -471,8 +516,12 @@ const ClientOperationPart: DataMessagePartComponent = ({ data }) => {
         ? [object(part.data)]
         : [],
     )
-    const index = presented.findIndex((other) => other === call || other.requestRef === call.requestRef)
-    return index < 0 ? object(call.args) : (reviseViews(presented.map((other) => object(other.args)))[index] ?? {})
+    const index = presented.findIndex(
+      (other) => other === call || other.requestRef === call.requestRef,
+    )
+    return index < 0
+      ? object(call.args)
+      : (reviseViews(presented.map((other) => object(other.args)))[index] ?? {})
   }, [parts, call])
   const trees = useMemo(() => presentation(args, inVocabulary).trees, [args])
   if (str(call.operation) !== PRESENT || !trees.length) return null
@@ -485,13 +534,19 @@ const ClientOperationPart: DataMessagePartComponent = ({ data }) => {
     if (message && !aui.thread.getState().isRunning) aui.thread.append(message)
   }
   return (
-    <div data-slot="theorem-present" className="aui-p-present my-2 flex flex-col gap-3">
+    <div
+      data-slot="theorem-present"
+      className="aui-p-present my-2 flex flex-col gap-3"
+    >
       {trees.map(({ key, tree }) => (
         <Fragment key={key}>
           {/* The part arrives once Theorem has admitted the call, so its tree is
               whole while the call waits on its receipt, and a View must mount
               to answer it. */}
-          {renderGenerativeUI(tree, styledGenerativeUILibrary, { status: 'done', dispatch })}
+          {renderGenerativeUI(tree, styledGenerativeUILibrary, {
+            status: 'done',
+            dispatch,
+          })}
         </Fragment>
       ))}
     </div>
@@ -760,11 +815,15 @@ export const Activity: FC<{
   const running = useAuiState((s) => s.message.status?.type === 'running')
   const reconnecting = useAuiState(
     (s) =>
-      (s.message.metadata.custom as { theoremReconnecting?: unknown } | undefined)
-        ?.theoremReconnecting === true,
+      (
+        s.message.metadata.custom as
+          { theoremReconnecting?: unknown } | undefined
+      )?.theoremReconnecting === true,
   )
   const runId = useAuiState((s) => {
-    const id = (s.message.metadata.custom as { theoremRunId?: unknown } | undefined)?.theoremRunId
+    const id = (
+      s.message.metadata.custom as { theoremRunId?: unknown } | undefined
+    )?.theoremRunId
     return typeof id === 'string' ? id : undefined
   })
   // Select the store's own content array; deriving inside the selector would
@@ -1213,13 +1272,18 @@ const RENDERERS = (
     ['theorem-expression_refused', Inert],
     // The page's client operations: a check of an App shows as a chip.
     // A ui.present tree is model-supplied; a render failure stays in its slot.
-    ['theorem-client_operation', guarded('theorem-client_operation', ClientOperationPart)],
+    [
+      'theorem-client_operation',
+      guarded('theorem-client_operation', ClientOperationPart),
+    ],
     // A TypeScript program the agent wrote is shown as one, closed, with its
     // source inside. What it did shows up as its calls and their artifacts.
     ['theorem-program', ProgramPart],
     // Response style, frameworks, and suggestions are available in the
     // reply's More menu rather than the transcript.
     ['theorem-response_style', Inert],
+    // A message's settled blocks are drawn in place of its text parts.
+    [RESPONSE_BLOCKS_PART, Inert],
   ])
 
 function DataRenderer({

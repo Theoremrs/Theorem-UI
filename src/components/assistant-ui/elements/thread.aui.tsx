@@ -5,7 +5,7 @@ import { ThreadReviewCards } from '@/components/review/review-card'
 import { UserMessageAttachments } from '@/components/assistant-ui/elements/attachment.aui'
 import { File, getFileHref } from '@/components/assistant-ui/elements/file'
 import { Image } from '@/components/assistant-ui/elements/image'
-import { MarkdownText } from '@/components/assistant-ui/elements/markdown-text'
+import { ReplyText } from '@/components/chat/response-blocks'
 import {
   QuoteBlock,
   SelectionToolbar,
@@ -32,7 +32,6 @@ import {
   followComposerBox,
   useComposerFloat,
 } from '@/components/shell/composer-float'
-import { SavedPassageSearch } from '@/components/chat/saved-passage-search'
 import { ReadAloud } from '@/components/chat/read-aloud'
 import {
   ResponseDetailsDialog,
@@ -396,8 +395,6 @@ const ThreadRoot: FC<{
             <ProjectContextChip />
 
             <ThreadLoadEarlier />
-
-            {!isEmpty && <SavedPassageSearch />}
 
             <div
               data-slot="aui_message-group"
@@ -796,7 +793,12 @@ const MessageParts: FC<{ work?: boolean }> = ({ work = false }) => {
             )
           }
           case 'text':
-            return <MarkdownText />
+            return (
+              <ReplyText
+                partId={(part as { id?: string }).id}
+                running={part.status.type === 'running'}
+              />
+            )
           case 'reasoning':
             return <Reasoning {...part} />
           case 'tool-call':
