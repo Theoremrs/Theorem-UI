@@ -18,6 +18,9 @@ import { pendulumMapper } from './reference/pendulum-draw'
 const FRAME = new DOMRect(0, 0, 600, 600)
 
 let measured: ReturnType<typeof spyOn> | undefined
+// Restored after each test: a canvas stub left on the prototype breaks every
+// later file in the same `bun test` process that draws or measures text.
+let drawn: ReturnType<typeof spyOn> | undefined
 
 function surfaces() {
   measured ??= spyOn(
@@ -47,7 +50,7 @@ function surfaces() {
     strokeStyle: '',
     font: '',
   }
-  spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(
+  drawn ??= spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(
     (() => context) as unknown as HTMLCanvasElement['getContext'],
   )
 }
@@ -56,6 +59,8 @@ afterEach(async () => {
   await cleanup()
   measured?.mockRestore()
   measured = undefined
+  drawn?.mockRestore()
+  drawn = undefined
 })
 
 const settle = async (ms = 60) =>
