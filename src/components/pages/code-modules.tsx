@@ -3,7 +3,14 @@
 // acquires the shared account- and workspace-scoped WorkspaceRuntime so placing
 // panels independently across a page shares one Environment, Documents, Files,
 // Scm, Delegations, and TerminalHost without embedding monolithic nested apps.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from 'react'
 import {
   focusComposer,
   useComposerReferences,
@@ -38,6 +45,7 @@ import type {
 } from '@/components/workbench/panel-surface'
 import { Workbench } from '@/components/workbench/workbench'
 import { useWorkspaceRuntime } from '@/lib/workbench/workspace-runtime'
+import type { ReviewContinuity } from '@/lib/workbench/workspace-runtime'
 import type { Item } from '@/lib/modules/contract'
 import { builtin } from '@/lib/modules/registry'
 import type { ModuleDefinition, ModuleViewProps } from '@/lib/modules/registry'
@@ -583,8 +591,31 @@ function ReviewModule({
   useFollowRuns(chatRunsRaw)
   const chatRuns = chatRunsRaw ?? ''
 
-  const [reviewSource, setReviewSource] = useState<ReviewSourceKind>('working')
-  const [runTarget, setRunTarget] = useState<ActiveRunTarget | undefined>()
+  // What Review shows belongs to the workspace runtime, under this module's instance (TR-I04-03): a
+  // move keeps it, and another workspace's Review starts with none of it.
+  const [, rerender] = useReducer((n: number) => n + 1, 0)
+  const kept = runtime?.getPanelContinuity(instancePath)?.review
+  const reviewSource: ReviewSourceKind = kept?.source ?? 'working'
+  const runTarget: ActiveRunTarget | undefined = kept?.runTarget
+  const keepReview = useCallback(
+    (patch: Partial<ReviewContinuity>) => {
+      if (!runtime) return
+      const previous = runtime.getPanelContinuity(instancePath)?.review
+      runtime.setPanelContinuity(instancePath, {
+        review: { source: 'working', ...previous, ...patch },
+      })
+      rerender()
+    },
+    [runtime, instancePath],
+  )
+  const setReviewSource = useCallback(
+    (source: ReviewSourceKind) => keepReview({ source }),
+    [keepReview],
+  )
+  const setRunTarget = useCallback(
+    (target: ActiveRunTarget) => keepReview({ runTarget: { ...target } }),
+    [keepReview],
+  )
   const [lastRunId, setLastRunId] = useState<string | undefined>()
   const [refreshSignal, setRefreshSignal] = useState(0)
 
@@ -741,7 +772,14 @@ function ReviewModule({
         }
       },
     })
-  }, [workspaceId, projectId, instancePath, activateTab])
+  }, [
+    workspaceId,
+    projectId,
+    instancePath,
+    activateTab,
+    setReviewSource,
+    setRunTarget,
+  ])
 
   const handleAttachToDraft = useCallback(
     (targetDraftKey: string, reference: ComposerReference) => {

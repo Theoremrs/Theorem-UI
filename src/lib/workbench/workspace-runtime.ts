@@ -52,9 +52,17 @@ export interface WorkspaceAccessError {
  * Per-instance panel continuity state preserved across React unmount/remount
  * when a user moves a module between regions, splits, or tabs.
  */
+/** What a Review module is showing: its diff source and, for an agent run, which run. */
+export interface ReviewContinuity {
+  source: 'working' | 'staged' | 'branch' | 'run'
+  runTarget?: { runId: string; delegationId?: string; label?: string }
+}
+
 export interface PanelContinuityRecord {
   /** Serialized Rust panel state (`Panel::serialize()` JSON). */
   stateJson?: string
+  /** Review's chosen source and run (Code Review module). */
+  review?: ReviewContinuity
   /** Selected/open workspace file path (Files / Editor). */
   filePath?: string
   /** Active PTY session id (Terminal). */

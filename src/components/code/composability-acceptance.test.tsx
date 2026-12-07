@@ -1606,4 +1606,56 @@ describe('TR-I04-03: an Editor view belongs to the runtime of its account and wo
     expect(editorIn()?.dataset.workspaceRuntime).toBe(a.key)
     expect(editorIn()?.dataset.editorPath).toBe('src/app.ts')
   })
+
+  test("Review's run target belongs to the runtime that chose it: another workspace's Review does not show it, and the first gets it back", async () => {
+    const a = (await createInMemoryWorkspaceRuntime('project:a', 'project-a'))
+      .runtime
+    const b = (await createInMemoryWorkspaceRuntime('project:b', 'project-b'))
+      .runtime
+    const page = await renderPageSwitchingRuntime(
+      REVIEW_ALONE,
+      a,
+      createLivePanelHarness().override,
+    )
+    await flushAsync()
+    const reviewIn = () =>
+      page.view.container.querySelector<HTMLElement>(
+        '[data-slot="code-review-panel"]',
+      )
+    expect(reviewIn()?.dataset.reviewSource).toBe('working')
+
+    // A delegated run's changes are revealed in workspace a's Review.
+    await act(async () => {
+      await useFollow.getState().requestReveal({
+        kind: 'delegation-changes',
+        workspaceId: a.workspaceId,
+        projectId: a.projectId,
+        runId: 'run-a-1',
+        delegationId: 'del-a-1',
+      })
+    })
+    await flushAsync()
+    expect(reviewIn()?.dataset.reviewSource).toBe('run')
+    expect(reviewIn()?.dataset.reviewRun).toBe('run-a-1')
+
+    // Workspace b's Review has chosen nothing.
+    await page.use(b)
+    expect(reviewIn()?.dataset.reviewSource).toBe('working')
+    expect(reviewIn()?.dataset.reviewRun ?? '').toBe('')
+
+    // Back on a, the run a's Review was showing.
+    await page.use(a)
+    expect(reviewIn()?.dataset.reviewSource).toBe('run')
+    expect(reviewIn()?.dataset.reviewRun).toBe('run-a-1')
+  })
 })
+
+const REVIEW_ALONE: LayoutData = {
+  root: { props: { fill: true, frames: 'flush' } },
+  content: [
+    {
+      type: 'theorem.code.review',
+      props: { id: 'rev-1', title: 'Review', v: 1 },
+    },
+  ],
+}

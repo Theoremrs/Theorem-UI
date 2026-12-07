@@ -49,9 +49,11 @@ import { diffSnapshotTexts, parseUnifiedDiff } from './unified-diff-parser'
 import type { ParsedDiffFile } from './unified-diff-parser'
 import type { ComposerReference } from '@/components/chat/composer-references'
 
+import type { ReviewContinuity } from '@/lib/workbench/workspace-runtime'
+
 const EMPTY_FEEDBACK: readonly ReviewFeedbackItem[] = []
 
-export type ReviewSourceKind = 'working' | 'staged' | 'branch' | 'run'
+export type ReviewSourceKind = ReviewContinuity['source']
 
 const REVIEW_SOURCE_OPTIONS: ReadonlyArray<
   DropdownSelectOption<ReviewSourceKind>
@@ -62,11 +64,9 @@ const REVIEW_SOURCE_OPTIONS: ReadonlyArray<
   { value: 'run', label: 'Agent run' },
 ]
 
-export interface ActiveRunTarget {
-  readonly runId: string
-  readonly delegationId?: string
-  readonly label?: string
-}
+export type ActiveRunTarget = Readonly<
+  NonNullable<ReviewContinuity['runTarget']>
+>
 
 export interface CodeReviewPanelProps {
   workspaceId: string
@@ -818,6 +818,7 @@ export function CodeReviewPanel({
       aria-label="Code review"
       data-slot="code-review-panel"
       data-review-source={source}
+      data-review-run={runTarget?.runId}
       onMouseUp={() => captureSelection()}
       onKeyUp={() => captureSelection()}
       className="@container/review flex h-full min-h-0 flex-col bg-sheet tracking-normal text-ink"
