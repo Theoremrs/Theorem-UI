@@ -47,6 +47,16 @@ import type {
 } from './interaction-profile'
 import { ProceduralPlayCanvasRenderer } from './playcanvas-renderer'
 import type { ProceduralPresentationMode } from './playcanvas-renderer'
+import { computeFittedCameraOrbit, computeGeometryBounds } from './framing'
+import {
+  ProceduralStatePersistenceCoordinator,
+  buildFreshSelectionBinding,
+  computeProceduralPersistKey,
+} from './state-persistence'
+import type {
+  PersistedSelectionIdentity,
+  PersistenceStatusSnapshot,
+} from './state-persistence'
 import type { ProceduralRenderReceipt } from './webgl-renderer'
 import type { ExtensionEditPlan, ProceduralWorld } from './world'
 import type {
@@ -430,7 +440,16 @@ export function ProceduralStageView({
   const selectedHandleIdRef = useRef<string | null>(null)
   selectedHandleIdRef.current = selectedHandleId
   const stateHydratedRef = useRef(false)
-  const lastPersistedKeyRef = useRef('')
+  const pendingRestoredSelectionRef = useRef<PersistedSelectionIdentity | null>(null)
+  const persistenceCoordinatorRef = useRef<ProceduralStatePersistenceCoordinator | null>(null)
+  const [persistenceStatus, setPersistenceStatus] = useState<PersistenceStatusSnapshot>({
+    dirty: false,
+    inFlight: false,
+    lastDurableKey: '',
+    lastDurableSeq: 0,
+    lastError: null,
+    conflict: null,
+  })
   const [selectedNodeId, setSelectedNodeId] = useState<string>(() => world.listNodes()[0]?.id ?? '')
   const [inspectorTab, setInspectorTab] = useState<'subject' | 'operator'>('subject')
   const [timeInput, setTimeInput] = useState(() => world.getTimeline().currentTime.toFixed(1))
@@ -528,66 +547,151 @@ export function ProceduralStageView({
     })
   }, [presentationMode, world.title, deviceLossStatus.reason])
 
-  // Hydrate persisted world snapshot from `window.theorem.state('procedural-world')`
-  // on fresh reopen so edited params, camera, representation, and live extensions survive reload.
-  const stateCollectionRef = useRef<{
-    get?: (key: string) => unknown
-    set?: (key: string, value: unknown) => Promise<void>
-  } | null>(null)
+  // Hydrate & coordinate durable persistence via `window.theorem.state('procedural-world')`
+  // with monotonic write sequencing, conflict fencing, unmount-before-debounce flush,
+  // and fresh presented-frame selection rebinding.
   const [stateReady, setStateReady] = useState(false)
 
+  const readPersistedUiState = useCallback(() => {
+    const tl = world.getTimeline()
+    const currentPick = pickedEntityRef.current
+    return {
+      presentationMode: presentationModeRef.current,
+      selection: currentPick
+        ? {
+            id: currentPick.id,
+            label: currentPick.label,
+            selectedHandleId: selectedHandleIdRef.current,
+          }
+        : null,
+      timelinePlaying: tl.playing,
+      timelineTimeSec: tl.currentTime,
+    }
+  }, [world])
+
+  const refreshSelectionOnFreshFrame = useCallback(
+    (targetId: string, fallbackLabel: string) => {
+      const renderer = rendererRef.current
+      let freshReceipt: ProceduralRenderReceipt | null = lastRenderReceiptRef.current
+      if (renderer) {
+        const latest = world.getLatestEvaluation()
+        freshReceipt = renderer.render(
+          latest.composite,
+          (id) => world.getAsset(id)?.dataUrl,
+        )
+        lastRenderReceiptRef.current = freshReceipt
+        onRenderReceiptRef.current?.(freshReceipt)
+      }
+      const bound = buildFreshSelectionBinding(
+        world,
+        targetId,
+        fallbackLabel,
+        freshReceipt?.sourceFrameToken
+          ? {
+              sourceFrameToken: freshReceipt.sourceFrameToken,
+              sceneRevision: freshReceipt.sceneRevision ?? world.revision,
+            }
+          : null,
+      )
+      if (!bound) return
+      const refreshed: PickedStageEntity = {
+        id: bound.id,
+        label: bound.label,
+        ...(bound.value !== undefined ? { value: bound.value } : {}),
+        ...(bound.unit !== undefined ? { unit: bound.unit } : {}),
+        ...(bound.provenance !== undefined ? { provenance: bound.provenance } : {}),
+        ...(bound.uncertainty !== undefined ? { uncertainty: bound.uncertainty } : {}),
+        sourceFrameToken: bound.sourceFrameToken,
+        sceneRevision: bound.sceneRevision,
+        ...(bound.metadata ? { metadata: bound.metadata } : {}),
+      }
+      setPickedEntity(refreshed)
+      pickedEntityRef.current = refreshed
+      void getTheoremBridge()?.select?.({
+        label: refreshed.label,
+        ids: [refreshed.id],
+        state: {
+          entityId: refreshed.id,
+          entityLabel: refreshed.label,
+          ...(refreshed.value !== undefined ? { value: refreshed.value } : {}),
+          ...(refreshed.unit ? { unit: refreshed.unit } : {}),
+          ...(refreshed.provenance ? { provenance: refreshed.provenance } : {}),
+          ...(refreshed.uncertainty !== undefined ? { uncertainty: refreshed.uncertainty } : {}),
+          sourceFrameToken: refreshed.sourceFrameToken,
+          sceneRevision: refreshed.sceneRevision,
+          presentationMode: presentationModeRef.current,
+          worldId: world.worldId,
+          instanceId: world.instanceId,
+          revision: world.revision,
+        },
+      })
+    },
+    [world],
+  )
+
   useEffect(() => {
+    const coord = new ProceduralStatePersistenceCoordinator(
+      world,
+      null,
+      readPersistedUiState,
+      {
+        debounceMs: 150,
+        onStatusChange: (status) => {
+          setPersistenceStatus(status)
+        },
+        onDurableCommit: () => {
+          const currentPick = pickedEntityRef.current
+          if (currentPick) {
+            refreshSelectionOnFreshFrame(currentPick.id, currentPick.label)
+          }
+        },
+      },
+    )
+    persistenceCoordinatorRef.current = coord
+
     const openState = getTheoremBridge()?.state
     if (!openState) {
+      coord.hydrate()
       stateHydratedRef.current = true
       setStateReady(true)
-      return
+      return () => {
+        void coord.dispose()
+        if (persistenceCoordinatorRef.current === coord) {
+          persistenceCoordinatorRef.current = null
+        }
+      }
     }
+
     let alive = true
     void Promise.resolve(openState('procedural-world'))
       .then((collection) => {
         if (!alive) return
         if (collection && typeof collection === 'object') {
-          stateCollectionRef.current = collection
-          const rawJson = collection.get?.('snapshotJson')
-          const raw =
-            typeof rawJson === 'string'
-              ? (() => {
-                  try {
-                    return JSON.parse(rawJson) as unknown
-                  } catch {
-                    return null
-                  }
-                })()
-              : collection.get?.('snapshot')
-          if (raw && typeof raw === 'object') {
-            const rec = raw as {
-              package?: Record<string, unknown>
-              presentationMode?: ProceduralPresentationMode
-            }
-            const pkg = rec.package
-            if (
-              pkg &&
-              typeof pkg === 'object' &&
-              (pkg.id === world.id || pkg.worldId === world.worldId) &&
-              typeof pkg.revision === 'number' &&
-              pkg.revision >= world.revision
-            ) {
-              const adopted = world.adoptHandoff({
-                schema: 'theorem.procedural-handoff/1',
-                payload: { package: pkg },
-              })
-              if (adopted.ok) {
-                lastPersistedKeyRef.current = `${world.revision}:${world.activeBindingRevision}:${rec.presentationMode ?? presentationMode}:${world.listAuthoredOperators().length}`
-                setVersion((v) => v + 1)
-              }
-            }
-            if (
-              rec.presentationMode === 'shaded' ||
-              rec.presentationMode === 'raster-ascii' ||
-              rec.presentationMode === 'semantic-glyphs'
-            ) {
-              setPresentationMode(rec.presentationMode)
+          coord.setStore(collection)
+          const hydrated = coord.hydrate()
+          if (hydrated.adopted) {
+            setVersion((v) => v + 1)
+          }
+          if (
+            hydrated.presentationMode === 'shaded' ||
+            hydrated.presentationMode === 'raster-ascii' ||
+            hydrated.presentationMode === 'semantic-glyphs'
+          ) {
+            setPresentationMode(hydrated.presentationMode)
+            presentationModeRef.current = hydrated.presentationMode
+          }
+          if (hydrated.timeline) {
+            setTimeInput(hydrated.timeline.currentTime.toFixed(1))
+          }
+          if (hydrated.selection) {
+            pendingRestoredSelectionRef.current = hydrated.selection
+            setSelectedSubject(true)
+            setSelectedHandleId(hydrated.selection.selectedHandleId ?? null)
+            // If renderer already painted a frame, re-bind immediately against that fresh token
+            if (lastRenderReceiptRef.current?.sourceFrameToken) {
+              const target = pendingRestoredSelectionRef.current
+              pendingRestoredSelectionRef.current = null
+              refreshSelectionOnFreshFrame(target.id, target.label)
             }
           }
         }
@@ -602,72 +706,25 @@ export function ProceduralStageView({
       })
     return () => {
       alive = false
+      void coord.dispose()
+      if (persistenceCoordinatorRef.current === coord) {
+        persistenceCoordinatorRef.current = null
+      }
     }
-  }, [world])
+  }, [world, readPersistedUiState, refreshSelectionOnFreshFrame])
 
-  // Debounce-persist committed world edits & representation changes to `window.theorem.state`
-  // as an atomic JSON string (safe for LoroMap value encoding without undefined fields).
-  // Keyed on committed revision/binding/mode/operator-count (NOT per-frame animation ticks!)
-  // so continuous playback never starves the debounce timer.
-  const authoredOpCount = world.listAuthoredOperators().length
-  const persistKey = `${world.revision}:${world.activeBindingRevision}:${presentationMode}:${authoredOpCount}`
+  const persistKey = computeProceduralPersistKey(world, {
+    presentationMode,
+    selection: pickedEntity
+      ? { id: pickedEntity.id, label: pickedEntity.label, selectedHandleId }
+      : null,
+    timelinePlaying: timeline.playing,
+    timelineTimeSec: timeline.currentTime,
+  })
   useEffect(() => {
-    const store = stateCollectionRef.current
-    if (!store?.set || !stateReady || !stateHydratedRef.current) return
-    if (persistKey === lastPersistedKeyRef.current) return
-    const timer = window.setTimeout(() => {
-      lastPersistedKeyRef.current = persistKey
-      const pkg = world.exportPackage()
-      const encoded = JSON.stringify({
-        schema: 'theorem.procedural-state/1',
-        presentationMode,
-        package: pkg,
-      })
-      void store.set
-        ?.('snapshotJson', encoded)
-        ?.then(() => {
-          // Re-publish any active 3D entity selection against the newly committed
-          // document revision so the host's selection cap stays live with fresh values.
-          const currentPick = pickedEntityRef.current
-          if (currentPick) {
-            const semNode = world
-              .getSemanticGraph()
-              ?.nodes.find((n) => n.id === currentPick.id)
-            const refreshed: PickedStageEntity = semNode
-              ? {
-                  ...currentPick,
-                  label: semNode.label ?? currentPick.label,
-                  value: semNode.value,
-                  unit: semNode.unit,
-                  provenance: semNode.provenance,
-                  uncertainty: semNode.uncertainty,
-                }
-              : currentPick
-            setPickedEntity(refreshed)
-            void getTheoremBridge()?.select?.({
-              label: refreshed.label,
-              ids: [refreshed.id],
-              state: {
-                entityId: refreshed.id,
-                entityLabel: refreshed.label,
-                ...(refreshed.value !== undefined ? { value: refreshed.value } : {}),
-                ...(refreshed.unit ? { unit: refreshed.unit } : {}),
-                ...(refreshed.provenance ? { provenance: refreshed.provenance } : {}),
-                ...(refreshed.uncertainty !== undefined
-                  ? { uncertainty: refreshed.uncertainty }
-                  : {}),
-                sourceFrameToken: refreshed.sourceFrameToken,
-                sceneRevision: refreshed.sceneRevision,
-              },
-            })
-          }
-        })
-        .catch((err) => {
-          console.warn('[procedural] state persist failed', err)
-        })
-    }, 150)
-    return () => window.clearTimeout(timer)
-  }, [world, stateReady, persistKey, presentationMode])
+    if (!stateReady || !stateHydratedRef.current) return
+    persistenceCoordinatorRef.current?.schedulePersist()
+  }, [stateReady, persistKey])
 
   // Subscribe to Theorem's real presentation/exclusion bridge (`BlockFrame` -> `followPresentation`)
   useEffect(() => {
@@ -1254,7 +1311,13 @@ export function ProceduralStageView({
     lastRenderReceiptRef.current = receipt
     onRenderReceiptRef.current?.(receipt)
     maybeAnnounceSceneReady(receipt, true)
-  }, [evaluation, world, viewport, presentationMode, maybeAnnounceSceneReady])
+    // Bind any restored selection from reopen strictly onto the first fresh presented frame
+    if (pendingRestoredSelectionRef.current && receipt.sourceFrameToken) {
+      const restored = pendingRestoredSelectionRef.current
+      pendingRestoredSelectionRef.current = null
+      refreshSelectionOnFreshFrame(restored.id, restored.label)
+    }
+  }, [evaluation, world, viewport, presentationMode, maybeAnnounceSceneReady, refreshSelectionOnFreshFrame])
 
   // Single shared playback loop (never advances per view; reducedMotion slows/pauses cleanly)
   useEffect(() => {
@@ -1488,10 +1551,36 @@ export function ProceduralStageView({
     void getTheoremBridge()?.select?.(null)
   }, [activePanel])
 
+  const fitCameraToScene = useCallback(() => {
+    const camNode = world.listNodes().find((n) => n.opType === 'camera.orbit')
+    const geom = world.getLatestEvaluation().renderScene?.geometry
+    if (!camNode || !geom) return false
+    const bounds = computeGeometryBounds(geom)
+    if (bounds.empty) return false
+    const aspect = viewport.width / Math.max(1, viewport.height)
+    const pose = computeFittedCameraOrbit(bounds, {
+      aspectRatio: aspect,
+      fovDeg: typeof camNode.params.fovDeg === 'number' ? camNode.params.fovDeg : 44,
+      azimuthDeg:
+        typeof camNode.params.startAngleDeg === 'number' ? camNode.params.startAngleDeg : 42,
+    })
+    world.setNodeParams(
+      camNode.id,
+      {
+        target: pose.target,
+        radius: pose.radius,
+        elevation: pose.elevation,
+        ...(Array.isArray(camNode.params.offset) ? { offset: [0, 0, 0] } : {}),
+      },
+      'Fit camera to scene bounds',
+    )
+    return true
+  }, [world, viewport.width, viewport.height])
+
   const handleResetView = useCallback(() => {
     if (onResetView) {
       onResetView(world)
-    } else {
+    } else if (!fitCameraToScene()) {
       // Domain-independent default view reset: reset camera offset if a camera rig exposes `offset`
       const camNode = world.listNodes().find((n) => n.family === 'CAMERA' && Array.isArray(n.params.offset))
       if (camNode) {
@@ -1502,10 +1591,12 @@ export function ProceduralStageView({
       }
     }
     setSelectedSubject(false)
+    setPickedEntity(null)
+    pickedEntityRef.current = null
     setSelectedHandleId(null)
     closePanel(true)
-    notify('View reset. Your construction and playback time are preserved.')
-  }, [onResetView, world, closePanel, notify])
+    notify('View fitted. Your construction and playback time are preserved.')
+  }, [onResetView, fitCameraToScene, world, closePanel, notify])
 
   // Register shared controls on Theorem's existing `window.theorem.controls` bridge (AIC-03, AIC-06, AIC-09)
   const contributionIdsKey = contributions.map((c) => `${c.id}:${c.label}:${c.kind}`).join('|')
@@ -1750,6 +1841,10 @@ export function ProceduralStageView({
         resolveContributionPlacement(world.listContributions(), { compact: layoutMetrics.compact }),
       getActivePanel: () => activePanel,
       getSelectedSubject: () => selectedSubject,
+      getPersistenceStatus: () => persistenceCoordinatorRef.current?.getStatus() ?? persistenceStatus,
+      retryPersist: () => persistenceCoordinatorRef.current?.retryPersist() ?? Promise.resolve({ status: 'noop' }),
+      flushPersist: () => persistenceCoordinatorRef.current?.flushNow() ?? Promise.resolve({ status: 'noop' }),
+      fitView: () => fitCameraToScene(),
       selectSubject: (openInspector = false) => selectSubject(openInspector),
       clearSelection: () => clearSelection(),
       openPanel: (panel: Exclude<ActivePanelId, null>) => openPanel(panel),
@@ -2094,7 +2189,7 @@ export function ProceduralStageView({
         height: '100%',
         minHeight: '100vh',
         overflow: 'hidden',
-        background: '#050507',
+        background: 'linear-gradient(180deg, #0d1524 0%, #090e19 56%, #070a12 100%)',
         color: tokens.text,
         colorScheme: tokens.colorScheme,
         fontFamily: 'ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
@@ -2251,8 +2346,134 @@ export function ProceduralStageView({
         {liveStatus}
       </div>
 
-      {/* Quiet passive subject whisper before selection (never styled as a button) */}
-      {!selectedSubject && activePanel === null && handles.length > 0 && layoutComp.dockPosition === 'above-composer' && (
+      {/* Optional compact semantic legend chip when semantic graph carries explicit units/assumptions */}
+      {(() => {
+        const semNodes = world.getSemanticGraph()?.nodes ?? []
+        const semEdges = world.getSemanticGraph()?.edges ?? []
+        const units = Array.from(
+          new Set(
+            [
+              ...semNodes.map((n) => n.unit),
+              ...semEdges.map((e) => e.unit),
+            ].filter((u): u is string => typeof u === 'string' && u.trim().length > 0),
+          ),
+        )
+        const hasAssumptions = semNodes.some(
+          (n) =>
+            typeof n.provenance === 'string' &&
+            /assumed|illustrative|proxy|model/i.test(n.provenance),
+        )
+        if (units.length === 0 || activePanel !== null || isCompact) return null
+        return (
+          <button
+            type="button"
+            data-semantic-legend=""
+            onClick={(e) => {
+              setInspectorTab('subject')
+              openPanel('inspector', e.currentTarget)
+            }}
+            style={{
+              ...glassStyle,
+              position: 'fixed',
+              top: `${Math.max(12, layoutMetrics.safeTopY + 10)}px`,
+              left: 16,
+              zIndex: 18,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 8,
+              padding: '5px 11px',
+              borderRadius: 999,
+              color: tokens.text,
+              fontSize: 11.5,
+              fontWeight: 500,
+              letterSpacing: '0.01em',
+            }}
+          >
+            <span style={{ opacity: 0.92 }}>{units.slice(0, 3).join(' · ')}</span>
+            {hasAssumptions && (
+              <span style={{ opacity: 0.68, fontWeight: 400 }}>· Model assumptions</span>
+            )}
+          </button>
+        )
+      })()}
+
+      {/* Honest persistence error / concurrent conflict alert (never hides real save faults) */}
+      {(persistenceStatus.conflict || persistenceStatus.lastError) && (
+        <div
+          role="alert"
+          data-persistence-alert=""
+          style={{
+            position: 'fixed',
+            top: `${Math.max(12, layoutMetrics.safeTopY + 10)}px`,
+            right: 16,
+            zIndex: 36,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            padding: '7px 12px',
+            borderRadius: 12,
+            background: 'rgba(34, 16, 18, 0.94)',
+            border: '1px solid rgba(248, 113, 113, 0.55)',
+            color: '#fee2e2',
+            fontSize: 12,
+            maxWidth: 380,
+          }}
+        >
+          <span style={{ flex: 1 }}>
+            {persistenceStatus.conflict
+              ? 'External edit conflict detected. Reload latest state before overwriting.'
+              : `Save failed (${persistenceStatus.lastError}). Draft kept locally.`}
+          </span>
+          {persistenceStatus.conflict ? (
+            <button
+              type="button"
+              onClick={() => {
+                const coord = persistenceCoordinatorRef.current
+                if (!coord) return
+                coord.supersedeEpoch()
+                const hydrated = coord.hydrate()
+                if (hydrated.adopted) setVersion((v) => v + 1)
+              }}
+              style={{
+                padding: '4px 9px',
+                borderRadius: 8,
+                background: 'rgba(255,255,255,0.14)',
+                color: '#fff',
+                fontSize: 11.5,
+                fontWeight: 600,
+                whiteSpace: 'nowrap',
+              }}
+            >
+              Reload latest
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void persistenceCoordinatorRef.current?.retryPersist()}
+              style={{
+                padding: '4px 9px',
+                borderRadius: 8,
+                background: 'rgba(255,255,255,0.14)',
+                color: '#fff',
+                fontSize: 11.5,
+                fontWeight: 600,
+                whiteSpace: 'nowrap',
+              }}
+            >
+              Retry save
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Quiet passive subject whisper before selection (hidden whenever selection, panel, or alert is active) */}
+      {!selectedSubject &&
+        pickedEntity === null &&
+        activePanel === null &&
+        !persistenceStatus.lastError &&
+        !persistenceStatus.conflict &&
+        handles.length > 0 &&
+        layoutComp.dockPosition === 'above-composer' && (
         <p
           data-scene-caption=""
           style={{

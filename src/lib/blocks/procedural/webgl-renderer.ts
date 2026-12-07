@@ -268,6 +268,7 @@ export interface ProceduralRenderReceipt {
   readonly degradedReason?: string
   readonly deviceLost?: boolean
   readonly sourceFrameToken?: string
+  readonly sceneRevision?: number
   readonly frameMs?: number
 }
 

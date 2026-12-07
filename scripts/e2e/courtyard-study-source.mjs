@@ -1,21 +1,152 @@
 /**
- * Genuine P2 open-ended authored artifact:
+ * Deterministic E2E fixture artifact (`author: 'e2e-fixture'`, NOT agent-authored):
  * Architectural Courtyard Daylight, Solar Irradiance & Wind Flow Study.
  *
  * Uses ONLY the public `@theorem/procedural` and `@theorem/luma` contracts
  * (zero domain-specific code in the core engine, zero story-only loaders).
- * Keeps source numeric values, units, uncertainty, provenance, and graph
- * identity strictly distinct from visual presentation.
+ * Keeps illustrative CPU JS model assumptions, units, and provenance strictly
+ * distinct from measured data and visual presentation, and derives field
+ * samples, semantic selection readings, and thermal comfort proxy overlays from
+ * ONE single typed numerical authority.
  */
 
-export const THERMAL_COMFORT_OPERATOR_SPEC = Object.freeze({
-  id: 'op:courtyard-thermal-comfort-pmv',
-  opType: 'courtyard.thermalComfortPMV',
+export const COURTYARD_ILLUSTRATIVE_ASSUMPTIONS = Object.freeze({
+  nominalClearSkyDniWm2: 840,
+  ambientTempC: 26.5,
+  solarGainCoeffCPerWm2: 0.0055,
+  windCoolingCoeffCPerMs: 0.45,
+  southWallHeightM: 4.2,
+  computeEngine: 'cpu-js',
+  calibrationStatus: 'illustrative-assumed-not-measured',
+  provenanceLabel:
+    'Illustrative didactic model (CPU JS, assumed nominal DNI 840 W/m², ambient 26.5 °C, stylized shadow & potential-flow proxies; not measured data or standards-compliant)',
+  uncertaintyLabel: 'uncalibrated illustrative model (assumed parameters)',
+})
+
+export const COURTYARD_ZONES = Object.freeze([
+  Object.freeze({
+    id: 'zone:north-cloister',
+    label: 'North Cloister',
+    x: 0,
+    z: -6.4,
+    windFactor: 0.48,
+    basinCoolC: 0.4,
+  }),
+  Object.freeze({
+    id: 'zone:central-basin',
+    label: 'Central Basin',
+    x: 0,
+    z: 0,
+    windFactor: 1.0,
+    basinCoolC: 2.4,
+  }),
+  Object.freeze({
+    id: 'zone:west-arcade',
+    label: 'West Arcade',
+    x: -8.2,
+    z: 0.5,
+    windFactor: 0.78,
+    basinCoolC: 0.6,
+  }),
+  Object.freeze({
+    id: 'zone:south-terrace',
+    label: 'South Terrace',
+    x: 0.5,
+    z: 6.2,
+    windFactor: 0.92,
+    basinCoolC: 0.2,
+  }),
+  Object.freeze({
+    id: 'zone:east-pavilion',
+    label: 'East Pavilion',
+    x: 8.2,
+    z: -0.4,
+    windFactor: 0.84,
+    basinCoolC: 0.5,
+  }),
+])
+
+/**
+ * Single typed numerical model shared across the 2D irradiance grid, semantic
+ * selection readings, and thermal comfort proxy overlay (illustrative CPU JS).
+ */
+export function evaluateCourtyardIrradianceAt(
+  x,
+  z,
+  solarAltitudeDeg,
+  louvreAngleDeg,
+  nominalDniWm2 = COURTYARD_ILLUSTRATIVE_ASSUMPTIONS.nominalClearSkyDniWm2,
+) {
+  const altRad = (solarAltitudeDeg * Math.PI) / 180
+  const tanAlt = Math.max(0.25, Math.tan(altRad))
+  const louvreTrans = Math.max(0.14, Math.cos((louvreAngleDeg * Math.PI) / 180))
+  const dni = nominalDniWm2 * Math.max(0.2, Math.sin(altRad))
+  let factor = 1.0
+  // Stylized south parapet shadow cast northward (assumed 4.2m effective obstruction)
+  const southDist = 8.4 - z
+  if (southDist >= 0 && southDist < COURTYARD_ILLUSTRATIVE_ASSUMPTIONS.southWallHeightM / tanAlt) {
+    factor *= 0.34
+  }
+  // Stylized west arcade deep shade
+  if (x < -7.2) factor *= 0.38
+  // East pavilion louvre transmittance (cosine projection)
+  if (x > 6.6) factor *= louvreTrans
+  // Stylized north wall diffuse bounce bonus
+  if (z < -5.8) factor = Math.min(1.08, factor * 1.08)
+  return Number((dni * factor).toFixed(1))
+}
+
+export function evaluateCourtyardZoneMetrics({
+  solarAltitudeDeg = 42,
+  louvreAngleDeg = 30,
+  windSpeedMs = 3.2,
+  ambientTempC = COURTYARD_ILLUSTRATIVE_ASSUMPTIONS.ambientTempC,
+  solarGainCoeff = COURTYARD_ILLUSTRATIVE_ASSUMPTIONS.solarGainCoeffCPerWm2,
+  windCoolingCoeff = COURTYARD_ILLUSTRATIVE_ASSUMPTIONS.windCoolingCoeffCPerMs,
+} = {}) {
+  return COURTYARD_ZONES.map((z) => {
+    const irradianceWm2 = evaluateCourtyardIrradianceAt(
+      z.x,
+      z.z,
+      solarAltitudeDeg,
+      louvreAngleDeg,
+    )
+    const windMs = Number((Math.max(0.4, windSpeedMs) * z.windFactor).toFixed(2))
+    const operativeTempProxyC = Number(
+      (
+        ambientTempC +
+        irradianceWm2 * solarGainCoeff -
+        windMs * windCoolingCoeff -
+        z.basinCoolC
+      ).toFixed(1),
+    )
+    return {
+      id: z.id,
+      label: z.label,
+      x: z.x,
+      z: z.z,
+      irradianceWm2,
+      windMs,
+      basinCoolC: z.basinCoolC,
+      operativeTempProxyC,
+      provenance: COURTYARD_ILLUSTRATIVE_ASSUMPTIONS.provenanceLabel,
+      uncertainty: COURTYARD_ILLUSTRATIVE_ASSUMPTIONS.uncertaintyLabel,
+      computeEngine: COURTYARD_ILLUSTRATIVE_ASSUMPTIONS.computeEngine,
+    }
+  })
+}
+
+export const THERMAL_COMFORT_PROXY_OPERATOR_SPEC = Object.freeze({
+  id: 'op:courtyard-thermal-comfort-proxy',
+  opType: 'courtyard.thermalComfortProxy',
   family: 'GEOMETRY',
-  label: 'Thermal Comfort Relief Overlay',
+  label: 'Thermal Comfort Relief Proxy Overlay',
   description:
-    'Computes zone-level operative thermal comfort delta (°C, ±0.8 °C uncertainty) from solar irradiance and wind speed, projecting comfort-relief beacons above comfortable courtyard zones.',
-  inputs: [{ name: 'geometry', kind: 'geometry', optional: true }],
+    'Illustrative CPU JS proxy computing simplified zone operative temperature (°C, uncalibrated assumed coefficients; not standards-compliant) from upstream microclimate zoneMetrics and projecting relief beacons above comfortable zones.',
+  inputs: [
+    { name: 'geometry', kind: 'geometry', optional: true },
+    { name: 'zoneMetrics', kind: 'table', optional: true },
+  ],
   outputs: [
     { name: 'geometry', kind: 'geometry' },
     { name: 'comfortSummary', kind: 'table' },
@@ -30,7 +161,7 @@ export const THERMAL_COMFORT_OPERATOR_SPEC = Object.freeze({
     windSpeedMs: 3.2,
   },
   license: 'MIT',
-  author: 'theorem-agent',
+  author: 'e2e-fixture',
   source: `
 const base = inputs.geometry && inputs.geometry.kind === 'geometry' ? inputs.geometry : ctx.geometry.empty();
 const targetC = Number(params.comfortTargetC ?? 26.0);
@@ -38,32 +169,42 @@ const ambientC = Number(params.ambientTempC ?? 26.5);
 const windCoeff = Number(params.windCoolingCoeff ?? 0.45);
 const solarCoeff = Number(params.solarGainCoeff ?? 0.0055);
 const altRad = (Number(params.solarAltitudeDeg ?? 42) * Math.PI) / 180;
-const louvreTrans = Math.max(0.12, Math.cos((Number(params.louvreAngleDeg ?? 30) * Math.PI) / 180));
 const wind = Math.max(0.4, Number(params.windSpeedMs ?? 3.2));
-const zones = Array.isArray(params.zones) ? params.zones : [
-  { id: 'zone:north-cloister', label: 'North Cloister', x: 0, z: -6.4, shadeFactor: 0.72, windFactor: 0.48, basinCoolC: 0.4 },
-  { id: 'zone:central-basin', label: 'Central Basin', x: 0, z: 0, shadeFactor: 0.96, windFactor: 1.0, basinCoolC: 2.4 },
-  { id: 'zone:west-arcade', label: 'West Arcade', x: -8.2, z: 0.5, shadeFactor: 0.34, windFactor: 0.78, basinCoolC: 0.6 },
-  { id: 'zone:south-terrace', label: 'South Terrace', x: 0.5, z: 6.2, shadeFactor: 0.88, windFactor: 0.92, basinCoolC: 0.2 },
-  { id: 'zone:east-pavilion', label: 'East Pavilion', x: 8.2, z: -0.4, shadeFactor: louvreTrans, windFactor: 0.84, basinCoolC: 0.5 },
-];
+const upstreamMetrics = Array.isArray(inputs.zoneMetrics) ? inputs.zoneMetrics : null;
+const fallbackZones = Array.isArray(params.zones) ? params.zones : [];
+const rows = upstreamMetrics && upstreamMetrics.length > 0 ? upstreamMetrics : fallbackZones;
 const streams = [base];
 const summary = [];
-for (const z of zones) {
-  const dni = 840 * Math.sin(altRad);
-  const irr = Math.round(Math.max(45, dni * Number(z.shadeFactor ?? 0.8)));
-  const localWind = Number((wind * Number(z.windFactor ?? 0.8)).toFixed(2));
-  const opTemp = Number((ambientC + irr * solarCoeff - localWind * windCoeff - Number(z.basinCoolC ?? 0)).toFixed(1));
+const proxyProvenance = 'Illustrative didactic thermal proxy (CPU JS, assumed coefficients; not measured data or standards-compliant)';
+
+for (const z of rows) {
+  let irr;
+  let localWind;
+  let opTemp;
+  if (typeof z.irradianceWm2 === 'number' && typeof z.windMs === 'number') {
+    // Derive directly from the single upstream microclimate authority (zero duplicated shade formula)
+    irr = Number(z.irradianceWm2);
+    localWind = Number(z.windMs);
+    const basinCoolC = Number(z.basinCoolC ?? 0);
+    opTemp = Number((ambientC + irr * solarCoeff - localWind * windCoeff - basinCoolC).toFixed(1));
+  } else {
+    // Standalone reuse in another construction supplying custom params.zones
+    const dni = 840 * Math.max(0.2, Math.sin(altRad));
+    irr = Number(Math.max(45, dni * Number(z.shadeFactor ?? 0.8)).toFixed(1));
+    localWind = Number((wind * Number(z.windFactor ?? 0.8)).toFixed(2));
+    opTemp = Number((ambientC + irr * solarCoeff - localWind * windCoeff - Number(z.basinCoolC ?? 0)).toFixed(1));
+  }
   const comfortable = opTemp <= targetC;
   summary.push({
     id: z.id,
     label: z.label,
     irradianceWm2: irr,
     windMs: localWind,
-    operativeTempC: opTemp,
-    uncertaintyC: 0.8,
+    operativeTempProxyC: opTemp,
+    uncertaintyLabel: 'uncalibrated illustrative model (assumed parameters)',
     comfortable,
-    provenance: 'ASHRAE-55 simplified operative temperature + evaporative basin offset (assumed)',
+    computeEngine: 'cpu-js',
+    provenance: proxyProvenance,
   });
   const beaconColor = comfortable ? [0.22, 0.92, 0.68] : [0.98, 0.52, 0.22];
   const h = comfortable ? 2.4 : 1.5;
@@ -99,98 +240,45 @@ import {
 import type {
   AuthoredOperatorSpec,
   GraphEvaluationResult,
-  ScalarField2D,
   SemanticGraphData,
   StageDirectHandle,
 } from '@theorem/procedural'
 import { probeLumaWebGpuReadiness } from '@theorem/luma'
 
-const ASSUMPTION_PROVENANCE =
-  'ASHRAE clear-sky DNI 840 W/m² (±65 W/m²) · ambient 26.5 °C · potential-flow wind (assumed)'
+const ILLUSTRATIVE_PROVENANCE =
+  'Illustrative didactic model (CPU JS): assumed nominal DNI 840 W/m², ambient 26.5 °C, stylized shadow & potential-flow proxies — not measured data'
+const ILLUSTRATIVE_UNCERTAINTY = 'uncalibrated illustrative model'
 
-interface CourtyardZoneDef {
+interface CourtyardZoneMetricRow {
   readonly id: string
   readonly label: string
   readonly x: number
   readonly z: number
-  readonly shadeFactor: (altDeg: number, louvreDeg: number) => number
-  readonly windFactor: number
+  readonly irradianceWm2: number
+  readonly windMs: number
   readonly basinCoolC: number
+  readonly operativeTempProxyC: number
+  readonly provenance: string
+  readonly uncertainty: string
+  readonly computeEngine: string
 }
 
-const COURTYARD_ZONES: ReadonlyArray<CourtyardZoneDef> = [
-  {
-    id: 'zone:north-cloister',
-    label: 'North Cloister',
-    x: 0,
-    z: -6.4,
-    shadeFactor: (alt) => Math.min(1, Math.max(0.28, (alt - 12) / 52)),
-    windFactor: 0.48,
-    basinCoolC: 0.4,
-  },
-  {
-    id: 'zone:central-basin',
-    label: 'Central Basin',
-    x: 0,
-    z: 0,
-    shadeFactor: (alt) => Math.min(1, Math.max(0.58, alt / 46)),
-    windFactor: 1.0,
-    basinCoolC: 2.4,
-  },
-  {
-    id: 'zone:west-arcade',
-    label: 'West Arcade',
-    x: -8.2,
-    z: 0.5,
-    shadeFactor: (alt) => Math.min(0.68, Math.max(0.22, (alt - 16) / 85)),
-    windFactor: 0.78,
-    basinCoolC: 0.6,
-  },
-  {
-    id: 'zone:south-terrace',
-    label: 'South Terrace',
-    x: 0.5,
-    z: 6.2,
-    shadeFactor: (alt) => Math.min(0.95, Math.max(0.32, (alt - 8) / 48)),
-    windFactor: 0.92,
-    basinCoolC: 0.2,
-  },
-  {
-    id: 'zone:east-pavilion',
-    label: 'East Pavilion',
-    x: 8.2,
-    z: -0.4,
-    shadeFactor: (_alt, louvre) => Math.max(0.14, Math.cos((louvre * Math.PI) / 180) * 0.9),
-    windFactor: 0.84,
-    basinCoolC: 0.5,
-  },
-]
-
-function evaluateCourtyardSemanticGraph(
-  solarAltitudeDeg: number,
-  louvreAngleDeg: number,
+function buildSemanticGraphFromZoneMetrics(
+  metrics: ReadonlyArray<CourtyardZoneMetricRow>,
   windSpeedMs: number,
 ): SemanticGraphData {
-  const altRad = (solarAltitudeDeg * Math.PI) / 180
-  const dni = 840 * Math.max(0.2, Math.sin(altRad))
-  const nodes = COURTYARD_ZONES.map((z) => {
-    const irr = Math.round(Math.max(55, dni * z.shadeFactor(solarAltitudeDeg, louvreAngleDeg)))
-    const localWind = Number((windSpeedMs * z.windFactor).toFixed(2))
-    const operativeTempC = Number(
-      (26.5 + irr * 0.0055 - localWind * 0.45 - z.basinCoolC).toFixed(1),
-    )
-    return {
-      id: z.id,
-      label: z.label,
-      value: irr,
-      unit: 'W/m²',
-      uncertainty: '65 W/m²',
-      provenance: ASSUMPTION_PROVENANCE,
-      operativeTempC,
-      windSpeedMs: localWind,
-      position: [z.x, 1.4, z.z],
-    }
-  })
+  const nodes = metrics.map((m) => ({
+    id: m.id,
+    label: m.label,
+    value: m.irradianceWm2,
+    unit: 'W/m²',
+    uncertainty: m.uncertainty,
+    provenance: m.provenance,
+    operativeTempProxyC: m.operativeTempProxyC,
+    windSpeedMs: m.windMs,
+    computeEngine: m.computeEngine,
+    position: [m.x, 1.4, m.z],
+  }))
   return {
     nodes,
     edges: [
@@ -200,9 +288,9 @@ function evaluateCourtyardSemanticGraph(
         target: 'zone:central-basin',
         weight: Number((windSpeedMs * 0.82).toFixed(2)),
         unit: 'm/s',
-        label: 'WSW inflow',
-        provenance: ASSUMPTION_PROVENANCE,
-        uncertainty: '0.4 m/s',
+        label: 'WSW inflow (assumed)',
+        provenance: ILLUSTRATIVE_PROVENANCE,
+        uncertainty: ILLUSTRATIVE_UNCERTAINTY,
       },
       {
         id: 'flow:basin-to-east',
@@ -210,9 +298,9 @@ function evaluateCourtyardSemanticGraph(
         target: 'zone:east-pavilion',
         weight: Number((windSpeedMs * 0.74).toFixed(2)),
         unit: 'm/s',
-        label: 'Cooled plume',
-        provenance: ASSUMPTION_PROVENANCE,
-        uncertainty: '0.4 m/s',
+        label: 'Cooled plume (assumed)',
+        provenance: ILLUSTRATIVE_PROVENANCE,
+        uncertainty: ILLUSTRATIVE_UNCERTAINTY,
       },
       {
         id: 'flow:basin-to-north',
@@ -220,9 +308,9 @@ function evaluateCourtyardSemanticGraph(
         target: 'zone:north-cloister',
         weight: Number((windSpeedMs * 0.42).toFixed(2)),
         unit: 'm/s',
-        label: 'Thermal updraft',
-        provenance: ASSUMPTION_PROVENANCE,
-        uncertainty: '0.5 m/s',
+        label: 'Thermal updraft (assumed)',
+        provenance: ILLUSTRATIVE_PROVENANCE,
+        uncertainty: ILLUSTRATIVE_UNCERTAINTY,
       },
       {
         id: 'flow:south-to-basin',
@@ -230,9 +318,9 @@ function evaluateCourtyardSemanticGraph(
         target: 'zone:central-basin',
         weight: Number((windSpeedMs * 0.65).toFixed(2)),
         unit: 'm/s',
-        label: 'Cross-breeze',
-        provenance: ASSUMPTION_PROVENANCE,
-        uncertainty: '0.4 m/s',
+        label: 'Cross-breeze (assumed)',
+        provenance: ILLUSTRATIVE_PROVENANCE,
+        uncertainty: ILLUSTRATIVE_UNCERTAINTY,
       },
     ],
   }
@@ -253,13 +341,13 @@ const COURTYARD_MASSING_OP: AuthoredOperatorSpec = {
     windSpeedMs: 3.2,
   },
   license: 'MIT',
-  author: 'theorem-agent',
+  author: 'e2e-fixture',
   source: \`
 const louvreDeg = Number(params.louvreAngleDeg ?? 30);
 const altDeg = Number(params.solarAltitudeDeg ?? 42);
 const parts = [];
-const wallFill = [0.16, 0.17, 0.21];
-const stoneEdge = [0.88, 0.82, 0.72];
+const wallFill = [0.22, 0.24, 0.30];
+const stoneEdge = [0.90, 0.85, 0.76];
 
 // Courtyard Plinth & Travertine Paving Slab (24m x 18m)
 parts.push(ctx.geometry.box({
@@ -269,9 +357,9 @@ parts.push(ctx.geometry.box({
   height: 0.24,
   depth: 18.4,
   center: [0, -0.12, 0],
-  color: [0.58, 0.64, 0.74],
-  fillColor: [0.11, 0.13, 0.17],
-  alpha: 0.92,
+  color: [0.58, 0.66, 0.78],
+  fillColor: [0.16, 0.19, 0.25],
+  alpha: 0.94,
 }));
 
 // North Wing (9.5m tall shelter wall)
@@ -283,19 +371,19 @@ parts.push(ctx.geometry.box({
   depth: 2.2,
   center: [0, 4.75, -9.2],
   color: stoneEdge,
-  fillColor: [0.18, 0.19, 0.24],
+  fillColor: [0.25, 0.26, 0.32],
   alpha: 0.96,
 }));
 
-// South Wing (2.0m low solar-admitting parapet so interior courtyard & monuments stay open)
+// South Wing (1.8m low solar-admitting parapet so interior courtyard & monuments stay open)
 parts.push(ctx.geometry.box({
   id: 'wing:south',
   groupId: 'architecture',
   width: 24,
-  height: 2.0,
+  height: 1.8,
   depth: 1.6,
-  center: [0, 1.0, 9.2],
-  color: [0.85, 0.74, 0.56],
+  center: [0, 0.9, 9.2],
+  color: [0.88, 0.78, 0.62],
   fillColor: wallFill,
   alpha: 0.94,
 }));
@@ -321,8 +409,8 @@ for (let i = -2; i <= 2; i++) {
     height: 5.4,
     radialSegments: 14,
     center: [-8.6, 2.7, i * 3.2],
-    color: [0.92, 0.84, 0.68],
-    fillColor: [0.22, 0.21, 0.23],
+    color: [0.94, 0.87, 0.72],
+    fillColor: [0.30, 0.29, 0.31],
     alpha: 0.96,
   }));
 }
@@ -348,9 +436,9 @@ for (let k = -2; k <= 2; k++) {
     height: finPitch,
     depth: 1.5,
     center: [8.6, 4.9, k * 2.7],
-    color: [0.98, 0.76, 0.32],
-    fillColor: [0.28, 0.23, 0.14],
-    alpha: 0.92,
+    color: [0.98, 0.78, 0.36],
+    fillColor: [0.36, 0.29, 0.18],
+    alpha: 0.94,
   }));
 }
 
@@ -362,18 +450,18 @@ parts.push(ctx.geometry.box({
   height: 0.36,
   depth: 4.0,
   center: [0, 0.18, 0],
-  color: [0.28, 0.84, 0.96],
-  fillColor: [0.06, 0.24, 0.34],
+  color: [0.30, 0.86, 0.98],
+  fillColor: [0.10, 0.34, 0.46],
   alpha: 0.96,
 }));
 
 // Five pickable Microclimate Sensor Monuments with distinct semantic IDs
 const monuments = [
-  { id: 'zone:north-cloister', x: 0, z: -6.4, color: [0.98, 0.76, 0.36] },
-  { id: 'zone:central-basin', x: 0, z: 0, color: [0.32, 0.92, 0.98] },
-  { id: 'zone:west-arcade', x: -8.2, z: 0.5, color: [0.64, 0.78, 0.98] },
-  { id: 'zone:south-terrace', x: 0.5, z: 6.2, color: [0.99, 0.64, 0.26] },
-  { id: 'zone:east-pavilion', x: 8.2, z: -0.4, color: [0.96, 0.84, 0.38] },
+  { id: 'zone:north-cloister', x: 0, z: -6.4, color: [0.98, 0.78, 0.38] },
+  { id: 'zone:central-basin', x: 0, z: 0, color: [0.34, 0.92, 0.98] },
+  { id: 'zone:west-arcade', x: -8.2, z: 0.5, color: [0.66, 0.80, 0.98] },
+  { id: 'zone:south-terrace', x: 0.5, z: 6.2, color: [0.99, 0.66, 0.28] },
+  { id: 'zone:east-pavilion', x: 8.2, z: -0.4, color: [0.96, 0.85, 0.40] },
 ];
 for (const m of monuments) {
   parts.push(ctx.geometry.box({
@@ -384,7 +472,7 @@ for (const m of monuments) {
     depth: 1.5,
     center: [m.x, 0.95, m.z],
     color: m.color,
-    fillColor: [m.color[0] * 0.28, m.color[1] * 0.28, m.color[2] * 0.32],
+    fillColor: [m.color[0] * 0.38, m.color[1] * 0.38, m.color[2] * 0.42],
     alpha: 0.98,
     highlight: true,
   }));
@@ -402,7 +490,7 @@ parts.push(ctx.geometry.curve({
   id: 'solar:sightline',
   groupId: 'solar',
   points: [[0, 2.8, -2.2], sunTip],
-  color: [1.0, 0.84, 0.32],
+  color: [1.0, 0.86, 0.36],
   alpha: 0.95,
 }));
 
@@ -414,13 +502,14 @@ const COURTYARD_MICROCLIMATE_OP: AuthoredOperatorSpec = {
   id: 'op:courtyard-microclimate-field',
   opType: 'courtyard.microclimateField',
   family: 'FIELD',
-  label: 'Irradiance Contours & Wind Streamlines',
+  label: 'Irradiance Contours & Wind Streamlines (CPU JS)',
   description:
-    'Computes a 2D clear-sky solar irradiance scalar field (W/m²), extracts marching-squares isolines via ctx.field.contour, and integrates courtyard wind streamlines via ctx.field.streamline.',
+    'Single CPU JS numerical authority computing the 2D illustrative irradiance scalar field (W/m²), matching zoneMetrics at the 5 zone monuments, marching-squares isolines via ctx.field.contour, and wind streamlines via ctx.field.streamline.',
   inputs: [{ name: 'time', kind: 'number', optional: true }],
   outputs: [
     { name: 'geometry', kind: 'geometry' },
     { name: 'field', kind: 'field' },
+    { name: 'zoneMetrics', kind: 'table' },
   ],
   defaultParams: {
     solarAltitudeDeg: 42,
@@ -428,16 +517,29 @@ const COURTYARD_MICROCLIMATE_OP: AuthoredOperatorSpec = {
     windSpeedMs: 3.2,
   },
   license: 'MIT',
-  author: 'theorem-agent',
+  author: 'e2e-fixture',
   source: \`
 const altDeg = Number(params.solarAltitudeDeg ?? 42);
 const louvreDeg = Number(params.louvreAngleDeg ?? 30);
-const windSpeed = Number(params.windSpeedMs ?? 3.2);
+const windSpeed = Math.max(0.4, Number(params.windSpeedMs ?? 3.2));
 const t = Number(inputs.time ?? ctx.time.time ?? 0);
 const altRad = (altDeg * Math.PI) / 180;
 const tanAlt = Math.max(0.25, Math.tan(altRad));
 const louvreTrans = Math.max(0.14, Math.cos((louvreDeg * Math.PI) / 180));
-const dni = 840 * Math.max(0.2, Math.sin(altRad));
+const nominalDni = 840;
+const dni = nominalDni * Math.max(0.2, Math.sin(altRad));
+const provenance = 'Illustrative didactic model (CPU JS): assumed nominal DNI 840 W/m², ambient 26.5 °C, stylized shadow & potential-flow proxies — not measured data';
+const uncertainty = 'uncalibrated illustrative model';
+
+function irradianceAt(x, z) {
+  let factor = 1.0;
+  const southDist = 8.4 - z;
+  if (southDist >= 0 && southDist < 4.2 / tanAlt) factor *= 0.34;
+  if (x < -7.2) factor *= 0.38;
+  if (x > 6.6) factor *= louvreTrans;
+  if (z < -5.8) factor = Math.min(1.08, factor * 1.08);
+  return Number((dni * factor).toFixed(1));
+}
 
 const gw = 16;
 const gh = 12;
@@ -449,23 +551,39 @@ for (let iy = 0; iy < gh; iy++) {
   const z = -8.0 + (iy / (gh - 1)) * 16.0;
   for (let ix = 0; ix < gw; ix++) {
     const x = -10.5 + (ix / (gw - 1)) * 21.0;
-    let factor = 1.0;
-    // South wing shadow cast northward
-    const southDist = 8.4 - z;
-    if (southDist >= 0 && southDist < 4.2 / tanAlt) factor *= 0.34;
-    // West arcade deep morning/midday shade
-    if (x < -7.2) factor *= 0.38;
-    // East pavilion louvre transmittance
-    if (x > 6.6) factor *= louvreTrans;
-    // North wing bright wall reflection bonus
-    if (z < -5.8) factor = Math.min(1.08, factor * 1.08);
-    const irr = dni * factor;
-    values.push(Number(irr.toFixed(1)));
+    const irr = irradianceAt(x, z);
+    values.push(irr);
     const norm = ctx.math.clamp(irr / 800, 0, 1);
     samplePoints.push([x, 0.14 + norm * 0.22, z]);
     sampleColors.push([0.2 + norm * 0.8, 0.42 + norm * 0.44, 0.92 - norm * 0.65]);
   }
 }
+
+const zoneDefs = [
+  { id: 'zone:north-cloister', label: 'North Cloister', x: 0, z: -6.4, windFactor: 0.48, basinCoolC: 0.4 },
+  { id: 'zone:central-basin', label: 'Central Basin', x: 0, z: 0, windFactor: 1.0, basinCoolC: 2.4 },
+  { id: 'zone:west-arcade', label: 'West Arcade', x: -8.2, z: 0.5, windFactor: 0.78, basinCoolC: 0.6 },
+  { id: 'zone:south-terrace', label: 'South Terrace', x: 0.5, z: 6.2, windFactor: 0.92, basinCoolC: 0.2 },
+  { id: 'zone:east-pavilion', label: 'East Pavilion', x: 8.2, z: -0.4, windFactor: 0.84, basinCoolC: 0.5 },
+];
+const zoneMetrics = zoneDefs.map((z) => {
+  const irr = irradianceAt(z.x, z.z);
+  const localWind = Number((windSpeed * z.windFactor).toFixed(2));
+  const opTemp = Number((26.5 + irr * 0.0055 - localWind * 0.45 - z.basinCoolC).toFixed(1));
+  return {
+    id: z.id,
+    label: z.label,
+    x: z.x,
+    z: z.z,
+    irradianceWm2: irr,
+    windMs: localWind,
+    basinCoolC: z.basinCoolC,
+    operativeTempProxyC: opTemp,
+    provenance,
+    uncertainty,
+    computeEngine: 'cpu-js',
+  };
+});
 
 const field = {
   kind: 'field',
@@ -475,8 +593,8 @@ const field = {
   values,
   units: 'W/m²',
   bounds: [-10.5, -8.0, 10.5, 8.0],
-  provenance: 'ASHRAE clear-sky shadow cast (DNI 840 W/m²)',
-  uncertainty: '65 W/m²',
+  provenance,
+  uncertainty,
 };
 
 const parts = [
@@ -542,7 +660,7 @@ for (let s = 0; s < 5; s++) {
   }
 }
 
-return { geometry: ctx.geometry.merge(parts), field };
+return { geometry: ctx.geometry.merge(parts), field, zoneMetrics };
 \`,
 }
 
@@ -551,7 +669,7 @@ function buildCourtyardWorld(): ProceduralWorld {
     id: 'courtyard-daylight-study',
     title: 'Courtyard Daylight & Microclimate Study',
     description:
-      '24m × 18m masonry courtyard solar irradiance (W/m²), wind flow (m/s), and evaporative basin cooling study with explicit ASHRAE clear-sky assumptions and uncertainty.',
+      '24m × 18m masonry courtyard illustrative solar irradiance (W/m²) and wind flow (m/s) study computed on CPU JS with explicitly assumed clear-sky parameters.',
     outputNodeId: 'render',
     timeline: {
       duration: 24,
@@ -584,8 +702,8 @@ function buildCourtyardWorld(): ProceduralWorld {
       divisionsX: 12,
       divisionsZ: 9,
       y: 0.02,
-      color: '#4b6584',
-      alpha: 0.35,
+      color: '#5b7799',
+      alpha: 0.38,
     },
   })
   world.addNode({
@@ -603,7 +721,7 @@ function buildCourtyardWorld(): ProceduralWorld {
     id: 'microclimate_field',
     opType: 'courtyard.microclimateField',
     family: 'FIELD',
-    label: 'Solar Irradiance & Wind Field',
+    label: 'Solar Irradiance & Wind Field (CPU JS)',
     params: {
       solarAltitudeDeg: 42,
       louvreAngleDeg: 30,
@@ -623,11 +741,11 @@ function buildCourtyardWorld(): ProceduralWorld {
     family: 'CAMERA',
     label: 'Architectural 3/4 Camera',
     params: {
-      radius: 26,
-      elevation: 15.0,
-      startAngleDeg: 38,
-      angularSpeedDeg: 2.0,
-      target: [0, 2.0, 0],
+      radius: 27,
+      elevation: 18.5,
+      startAngleDeg: 42,
+      angularSpeedDeg: 1.5,
+      target: [0, 1.8, 0],
       fovDeg: 44,
     },
   })
@@ -637,7 +755,7 @@ function buildCourtyardWorld(): ProceduralWorld {
     family: 'RENDER',
     label: 'Courtyard Stage Render',
     params: {
-      backgroundColor: [0.035, 0.048, 0.072],
+      backgroundColor: [0.06, 0.085, 0.13],
       lineBrightness: 1.25,
       pointScale: 1.2,
       showHiddenLines: true,
@@ -664,7 +782,13 @@ function buildCourtyardWorld(): ProceduralWorld {
     syncingGraph = true
     lastGraphKey = key
     try {
-      world.setSemanticGraph(evaluateCourtyardSemanticGraph(alt, louvre, wind))
+      const evaluated = world.evaluateAt(world.getTimeline().currentTime)
+      const metrics = evaluated.nodeOutputs.get('microclimate_field')?.zoneMetrics as
+        | ReadonlyArray<CourtyardZoneMetricRow>
+        | undefined
+      if (Array.isArray(metrics) && metrics.length > 0) {
+        world.setSemanticGraph(buildSemanticGraphFromZoneMetrics(metrics, wind))
+      }
     } finally {
       syncingGraph = false
     }
@@ -677,12 +801,12 @@ function buildCourtyardWorld(): ProceduralWorld {
 
 function CourtyardApp() {
   const world = useMemo(() => buildCourtyardWorld(), [])
-  const [lumaStatus, setLumaStatus] = useState<string>('checking')
+  const [lumaProbe, setLumaProbe] = useState<string>('checking')
 
   useEffect(() => {
     void probeLumaWebGpuReadiness()
-      .then((probe) => setLumaStatus(probe.available ? 'webgpu' : probe.reason ?? 'cpu-fallback'))
-      .catch(() => setLumaStatus('cpu-fallback'))
+      .then((probe) => setLumaProbe(probe.available ? 'webgpu-capable' : probe.reason ?? 'webgpu-unavailable'))
+      .catch(() => setLumaProbe('webgpu-unavailable'))
   }, [])
 
   const resolveHandles = (_eval: GraphEvaluationResult, w: ProceduralWorld): ReadonlyArray<StageDirectHandle> => {
@@ -701,7 +825,7 @@ function CourtyardApp() {
         max: 75,
         step: 3,
         unit: '°',
-        description: 'Clear-sky solar altitude angle (ASHRAE DNI 840 W/m² ±65 W/m²)',
+        description: 'Assumed solar altitude angle (illustrative CPU JS nominal DNI 840 W/m²)',
         onChange: (next) => {
           w.setNodeParams('microclimate_field', { solarAltitudeDeg: next }, 'Adjust solar altitude')
           w.setNodeParams('courtyard_massing', { solarAltitudeDeg: next }, 'Sync solar ray')
@@ -733,7 +857,7 @@ function CourtyardApp() {
         max: 8.0,
         step: 0.5,
         unit: 'm/s',
-        description: 'Incoming WSW wind velocity (±0.4 m/s potential-flow assumption)',
+        description: 'Incoming WSW wind speed (stylized potential-flow assumption)',
         onChange: (next) => {
           w.setNodeParams('microclimate_field', { windSpeedMs: next }, 'Adjust wind velocity')
           w.setNodeParams('courtyard_massing', { windSpeedMs: next }, 'Sync wind parameter')
@@ -743,12 +867,17 @@ function CourtyardApp() {
   }
 
   return (
-    <div data-courtyard-study="" data-luma-status={lumaStatus} style={{ width: '100%', height: '100vh' }}>
+    <div
+      data-courtyard-study=""
+      data-irradiance-compute="cpu-js"
+      data-luma-gpu-probe={lumaProbe}
+      style={{ width: '100%', height: '100vh' }}
+    >
       <ProceduralStageView
         world={world}
         resolveHandles={resolveHandles}
         autoPlay={true}
-        subjectHint="Click any courtyard zone to inspect irradiance (W/m²), wind (m/s), and ASHRAE assumptions"
+        subjectHint="Click any courtyard zone to inspect illustrative irradiance (W/m²), wind (m/s), and model assumptions"
       />
     </div>
   )
@@ -771,7 +900,7 @@ export function buildCourtyardStudyHtml(title = 'Courtyard Daylight & Microclima
   <meta name="theorem:uses" content='state("procedural-world")' />
   <title>${title}</title>
   <style>
-    html, body, #root { margin: 0; padding: 0; width: 100%; height: 100%; background: #090c12; overflow: hidden; }
+    html, body, #root { margin: 0; padding: 0; width: 100%; height: 100%; background: #0f1621; overflow: hidden; }
   </style>
 </head>
 <body>

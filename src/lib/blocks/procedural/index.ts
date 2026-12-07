@@ -42,6 +42,30 @@ export type {
   ProceduralPresentationMode,
 } from './playcanvas-renderer'
 export {
+  computeFittedCameraOrbit,
+  computeGeometryBounds,
+} from './framing'
+export type {
+  AdaptiveOrbitFrameOptions,
+  AdaptiveOrbitPose,
+  SceneBounds3D,
+} from './framing'
+export {
+  ProceduralStatePersistenceCoordinator,
+  buildFreshSelectionBinding,
+  computeProceduralPersistKey,
+} from './state-persistence'
+export type {
+  FreshSelectionBinding,
+  HydrateResult,
+  PersistAttemptOutcome,
+  PersistedSelectionIdentity,
+  PersistedTimelineSnapshot,
+  PersistenceStatusSnapshot,
+  ProceduralPersistedSnapshotV1,
+  ProceduralStateStore,
+} from './state-persistence'
+export {
   ProceduralWebGLRenderer,
   buildViewProjection,
   projectPoint,

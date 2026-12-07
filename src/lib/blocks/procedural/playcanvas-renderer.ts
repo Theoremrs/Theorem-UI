@@ -110,7 +110,15 @@ function buildSolidMeshBranch(
 ): PlayCanvasMeshBranchInput | null {
   const triPos: Array<number> = []
   const triCol: Array<number> = []
-  const lightNorm = Math.hypot(0.25, 0.85, 0.45)
+  // Directional warm key light + cool sky zenith hemisphere + warm ground bounce + vertical contact AO
+  const keyX = 0.46
+  const keyY = 0.78
+  const keyZ = 0.42
+  const keyNorm = Math.hypot(keyX, keyY, keyZ)
+  const rimX = -0.58
+  const rimY = 0.35
+  const rimZ = -0.73
+  const rimNorm = Math.hypot(rimX, rimY, rimZ)
   for (const t of mesh.triangles) {
     if (t.alpha < 0.08) continue
     const ux = t.b[0] - t.a[0]
@@ -123,11 +131,29 @@ function buildSolidMeshBranch(
     const ny = uz * vx - ux * vz
     const nz = ux * vy - uy * vx
     const nl = Math.hypot(nx, ny, nz) || 1
-    const ndl = Math.abs((nx * 0.25 + ny * 0.85 + nz * 0.45) / (nl * lightNorm))
-    const shade = 0.72 + 0.52 * ndl
-    const r = Math.min(1, t.fillColor[0] * shade)
-    const g = Math.min(1, t.fillColor[1] * shade)
-    const b = Math.min(1, t.fillColor[2] * shade)
+    const nnx = nx / nl
+    const nny = ny / nl
+    const nnz = nz / nl
+
+    // Half-Lambert directional key (distinguishes sunlit vs shadowed planes cleanly without crushed black)
+    const rawKey = (nnx * keyX + nny * keyY + nnz * keyZ) / keyNorm
+    const keyFactor = Math.max(0, rawKey) * 0.72 + Math.max(0, rawKey * 0.5 + 0.5) * 0.24
+    const rimFactor = Math.max(0, (nnx * rimX + nny * rimY + nnz * rimZ) / rimNorm) * 0.22
+    // Hemisphere sky-vs-ground blend from vertical normal component
+    const hemiT = Math.max(0, Math.min(1, nny * 0.5 + 0.5))
+    const hemiR = 0.44 * (1 - hemiT) + 0.66 * hemiT
+    const hemiG = 0.45 * (1 - hemiT) + 0.76 * hemiT
+    const hemiB = 0.49 * (1 - hemiT) + 0.94 * hemiT
+    // Gentle ground-contact AO lift on elevated surfaces
+    const avgY = (t.a[1] + t.b[1] + t.c[1]) / 3
+    const heightAo = 0.84 + 0.16 * Math.max(0, Math.min(1, (avgY + 0.5) / 4.0))
+
+    const shadeR = (hemiR * 0.56 + keyFactor * 1.06 + rimFactor * 0.78) * heightAo
+    const shadeG = (hemiG * 0.56 + keyFactor * 1.01 + rimFactor * 0.88) * heightAo
+    const shadeB = (hemiB * 0.58 + keyFactor * 0.93 + rimFactor * 1.05) * heightAo
+    const r = Math.min(1, t.fillColor[0] * shadeR)
+    const g = Math.min(1, t.fillColor[1] * shadeG)
+    const b = Math.min(1, t.fillColor[2] * shadeB)
     triPos.push(t.a[0], t.a[1], t.a[2], t.b[0], t.b[1], t.b[2], t.c[0], t.c[1], t.c[2])
     triCol.push(r, g, b, 1, r, g, b, 1, r, g, b, 1)
   }
@@ -286,6 +312,8 @@ function collectSemanticGlyphSamples(
     const normX = proj.x / Math.max(1, cssWidth)
     const normY = proj.y / Math.max(1, cssHeight)
     if (normX < 0 || normX > 1 || normY < 0 || normY > 1) return
+    const luma = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
+    const lift = luma < 0.48 ? 0.48 / Math.max(0.14, luma) : 1.0
     samples.push({
       id: semanticId,
       normX,
@@ -294,9 +322,9 @@ function collectSemanticGlyphSamples(
       depth: proj.ndcZ,
       glyph,
       color: [
-        Math.min(255, Math.round(rgb[0] * 255)),
-        Math.min(255, Math.round(rgb[1] * 255)),
-        Math.min(255, Math.round(rgb[2] * 255)),
+        Math.min(255, Math.round(Math.min(1, rgb[0] * lift) * 255)),
+        Math.min(255, Math.round(Math.min(1, rgb[1] * lift) * 255)),
+        Math.min(255, Math.round(Math.min(1, rgb[2] * lift) * 255)),
       ],
     })
   }
@@ -614,10 +642,10 @@ export class ProceduralPlayCanvasRenderer {
       const renderer = new TextmodeAsciiRenderer(canvas, {
         width: this.cssWidth,
         height: this.cssHeight,
-        cellSize: 11,
+        cellSize: this.cssWidth < 520 ? 9 : 10,
         dpr: this.dpr,
         mode: this.presentationMode === 'semantic-glyphs' ? 'semantic-glyphs' : 'raster',
-        style: { colorMode: 'sampled', backgroundColor: [5, 5, 7] },
+        style: { colorMode: 'sampled', backgroundColor: [11, 15, 24] },
       })
       renderer.attachSourceCanvas(this.pcCanvas)
       this.asciiRenderer = renderer
@@ -784,6 +812,18 @@ export class ProceduralPlayCanvasRenderer {
     ctx.globalCompositeOperation = 'source-over'
     ctx.globalAlpha = 1
     ctx.drawImage(drawnSource, 0, 0, pw, ph)
+    // Subtle studio zenith-to-horizon atmosphere tint in shaded mode so 3D subjects
+    // sit inside a legible spatial depth field rather than an unlit black void.
+    if (this.lastEffectiveMode === 'shaded') {
+      const skyGrad = ctx.createLinearGradient(0, 0, 0, ph)
+      skyGrad.addColorStop(0, 'rgba(64, 98, 156, 0.16)')
+      skyGrad.addColorStop(0.55, 'rgba(26, 40, 68, 0.04)')
+      skyGrad.addColorStop(1, 'rgba(10, 14, 22, 0.14)')
+      ctx.globalCompositeOperation = 'screen'
+      ctx.fillStyle = skyGrad
+      ctx.fillRect(0, 0, pw, ph)
+      ctx.globalCompositeOperation = 'source-over'
+    }
     let hasCompositeImage = false
     if (composite.assetId && composite.opacity > 0.002) {
       const img = this.imageCache.get(composite.assetId)
@@ -857,9 +897,12 @@ export class ProceduralPlayCanvasRenderer {
       this.lastGeometrySignature = geometrySignature
     }
 
+    const bgR = Math.max(0.045, scene.backgroundColor[0])
+    const bgG = Math.max(0.062, scene.backgroundColor[1])
+    const bgB = Math.max(0.095, scene.backgroundColor[2])
     const pcReceipt = pc.renderScene({
       sceneRevision: this.sceneRevision,
-      backgroundColor: [scene.backgroundColor[0], scene.backgroundColor[1], scene.backgroundColor[2], 1],
+      backgroundColor: [bgR, bgG, bgB, 1],
       camera: {
         position: scene.camera.position,
         target: scene.camera.target,
@@ -901,6 +944,7 @@ export class ProceduralPlayCanvasRenderer {
       ...(asciiPass.degradedReason ? { degradedReason: asciiPass.degradedReason } : {}),
       deviceLost: this.deviceLost,
       sourceFrameToken: pcReceipt.sourceFrameToken,
+      sceneRevision: pcReceipt.sceneRevision,
       frameMs: this.lastFrameMs,
     }
   }

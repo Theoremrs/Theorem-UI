@@ -27,7 +27,7 @@ import {
   launchProductBrowser,
 } from './playcanvas-artifact-pipeline-1.0-helpers.mjs'
 import {
-  THERMAL_COMFORT_OPERATOR_SPEC,
+  THERMAL_COMFORT_PROXY_OPERATOR_SPEC,
   buildBrokenCourtyardPatchSource,
   buildCourtyardStudyHtml,
 } from './courtyard-study-source.mjs'
@@ -66,7 +66,18 @@ function lastToolResultJson(messages) {
     if (m.role === 'tool') {
       const content = typeof m.content === 'string' ? m.content : JSON.stringify(m.content)
       try {
-        return JSON.parse(content)
+        const parsed = JSON.parse(content)
+        // Unwrap codemode `{ ok, value }` envelope transparently when running under #1287 Minimal Tool Surface
+        if (
+          parsed &&
+          typeof parsed === 'object' &&
+          'value' in parsed &&
+          parsed.value &&
+          typeof parsed.value === 'object'
+        ) {
+          return parsed.value
+        }
+        return parsed
       } catch {
         return { raw: content }
       }
@@ -90,6 +101,19 @@ function makeToolCallMessage(id, name, args) {
       },
     ],
   }
+}
+
+function makeOpCallMessage(toolNames, id, opName, args) {
+  if (toolNames.includes(opName)) {
+    return makeToolCallMessage(id, opName, args)
+  }
+  // Under #1287 Minimal Tool Surface (CompactCodeMode), shelved operations
+  // (`write_app`, `patch_app`, `read_app`, `app__control`) are invoked through
+  // the single resident `codemode` primitive without native tool promotion.
+  return makeToolCallMessage(id, 'codemode', {
+    language: 'javascript',
+    code: `return await tool(${JSON.stringify(opName)}, ${JSON.stringify(args)});`,
+  })
 }
 
 function startScriptedLlmServer() {
@@ -194,7 +218,7 @@ function startScriptedLlmServer() {
           })
         } else if (state.turn1Step === 1) {
           state.turn1Step = 2
-          replyMsg = makeToolCallMessage('call_t1_write', 'write_app', {
+          replyMsg = makeOpCallMessage(toolNames, 'call_t1_write', 'write_app', {
             title: 'Courtyard Daylight & Microclimate Study',
             html: buildCourtyardStudyHtml('Courtyard Daylight & Microclimate Study'),
           })
@@ -208,7 +232,7 @@ function startScriptedLlmServer() {
             content:
               `Created the interactive 24m × 18m Courtyard Daylight & Microclimate Study (` +
               `document ${state.documentId ?? 'saved'}, rev ${state.initialRevision ?? 1}). ` +
-              `Irradiance (W/m², ±65 W/m²) and wind streamlines (m/s, ±0.4 m/s) use explicit ASHRAE clear-sky assumptions. ` +
+              `Irradiance (W/m²) and wind streamlines (m/s) are computed by a single illustrative CPU JS model with assumed parameters (not measured data). ` +
               `Click any courtyard sensor monument to inspect its zone values or adjust Solar Altitude, East Louvre Tilt, and Ambient Wind.`,
           }
         }
@@ -219,7 +243,7 @@ function startScriptedLlmServer() {
         const docId = state.documentId
         if (state.turn2Step === 0) {
           state.turn2Step = 1
-          replyMsg = makeToolCallMessage('call_t2_read_rev', 'read_app', {
+          replyMsg = makeOpCallMessage(toolNames, 'call_t2_read_rev', 'read_app', {
             documentId: docId,
           })
         } else if (state.turn2Step === 1) {
@@ -227,7 +251,7 @@ function startScriptedLlmServer() {
           const liveRev = Number(readRes?.revision ?? state.initialRevision ?? 1)
           state.preBrokenPatchRevision = liveRev
           state.turn2Step = 2
-          replyMsg = makeToolCallMessage('call_t2_broken_patch', 'patch_app', {
+          replyMsg = makeOpCallMessage(toolNames, 'call_t2_broken_patch', 'patch_app', {
             documentId: docId,
             revision: liveRev,
             upserts: [
@@ -240,7 +264,7 @@ function startScriptedLlmServer() {
         } else if (state.turn2Step === 2) {
           state.brokenPatchResult = lastToolResultJson(messages)
           state.turn2Step = 3
-          replyMsg = makeToolCallMessage('call_t2_inspect', 'app__control', {
+          replyMsg = makeOpCallMessage(toolNames, 'call_t2_inspect', 'app__control', {
             documentId: docId,
             action: 'world.inspect',
           })
@@ -263,25 +287,34 @@ function startScriptedLlmServer() {
           const liveLouvre = Number(fieldNode?.params?.louvreAngleDeg ?? 30)
           const liveWind = Number(fieldNode?.params?.windSpeedMs ?? 3.2)
           state.turn2Step = 4
-          replyMsg = makeToolCallMessage('call_t2_prepare', 'app__control', {
+          replyMsg = makeOpCallMessage(toolNames, 'call_t2_prepare', 'app__control', {
             documentId: docId,
             action: 'world.prepare',
             plan: {
               targetSlot: 'courtyard-thermal-comfort',
               touchedNodeIds: ['comfort_overlay', 'render'],
-              operator: THERMAL_COMFORT_OPERATOR_SPEC,
+              operator: THERMAL_COMFORT_PROXY_OPERATOR_SPEC,
               addNodes: [
                 {
                   id: 'comfort_overlay',
-                  opType: THERMAL_COMFORT_OPERATOR_SPEC.opType,
+                  opType: THERMAL_COMFORT_PROXY_OPERATOR_SPEC.opType,
                   family: 'GEOMETRY',
-                  label: THERMAL_COMFORT_OPERATOR_SPEC.label,
+                  label: THERMAL_COMFORT_PROXY_OPERATOR_SPEC.label,
                   params: {
                     comfortTargetC: 26.0,
                     solarAltitudeDeg: liveAlt,
                     louvreAngleDeg: liveLouvre,
                     windSpeedMs: liveWind,
                   },
+                },
+              ],
+              addEdges: [
+                {
+                  id: 'e:field-metrics-comfort',
+                  fromNode: 'microclimate_field',
+                  fromPort: 'zoneMetrics',
+                  toNode: 'comfort_overlay',
+                  toPort: 'zoneMetrics',
                 },
               ],
               ...(renderGeomEdge
@@ -304,7 +337,7 @@ function startScriptedLlmServer() {
             prepRes?.preparedId ??
             null
           state.turn2Step = 5
-          replyMsg = makeToolCallMessage('call_t2_activate', 'app__control', {
+          replyMsg = makeOpCallMessage(toolNames, 'call_t2_activate', 'app__control', {
             documentId: docId,
             action: 'world.activate',
             preparedId: state.turn2PreparedId,
@@ -313,12 +346,12 @@ function startScriptedLlmServer() {
         } else if (state.turn2Step === 5) {
           state.turn2ActivateResult = lastToolResultJson(messages)
           state.turn2Step = 6
-          replyMsg = makeToolCallMessage('call_t2_extract', 'app__control', {
+          replyMsg = makeOpCallMessage(toolNames, 'call_t2_extract', 'app__control', {
             documentId: docId,
             action: 'world.extract_component',
-            opType: THERMAL_COMFORT_OPERATOR_SPEC.opType,
-            name: 'Thermal Comfort Relief Overlay',
-            description: 'Reusable courtyard thermal comfort component.',
+            opType: THERMAL_COMFORT_PROXY_OPERATOR_SPEC.opType,
+            name: 'Thermal Comfort Relief Proxy Overlay',
+            description: 'Reusable illustrative courtyard thermal comfort proxy component.',
             version: '1.0.0',
           })
         } else {
@@ -337,14 +370,14 @@ function startScriptedLlmServer() {
               `Inspected live selection "${sel?.label ?? 'Courtyard'}" (${sel?.value ?? ''} ${sel?.unit ?? ''}, ` +
               `frame ${sel?.sourceFrameToken ?? 'live'}) at Solar Altitude ${fieldNode?.params?.solarAltitudeDeg ?? 42}°. ` +
               `Rejected the broken source patch candidate without advancing canonical head, then activated the novel ` +
-              `courtyard.thermalComfortPMV operator live and extracted it as a reusable component while preserving your edits.`,
+              `courtyard.thermalComfortProxy operator live and extracted it as a reusable component while preserving your edits.`,
           }
         }
       } else {
         // Turn 3: after fresh browser process reopen -> inspect live restored construction
         if (state.turn3Step === 0) {
           state.turn3Step = 1
-          replyMsg = makeToolCallMessage('call_t3_inspect', 'app__control', {
+          replyMsg = makeOpCallMessage(toolNames, 'call_t3_inspect', 'app__control', {
             documentId: state.documentId,
             action: 'world.inspect',
           })
@@ -359,7 +392,7 @@ function startScriptedLlmServer() {
           const data = t3World.data ?? {}
           const fieldNode = (data.nodes ?? []).find((n) => n.id === 'microclimate_field')
           const hasComfort = (data.authoredOperators ?? []).some(
-            (o) => o.opType === THERMAL_COMFORT_OPERATOR_SPEC.opType,
+            (o) => o.opType === THERMAL_COMFORT_PROXY_OPERATOR_SPEC.opType,
           )
           replyMsg = {
             role: 'assistant',
@@ -734,7 +767,7 @@ async function main() {
     // ------------------------------------------------------------------
     await typeAndSendComposer(
       page1,
-      'Build an interactive 24m x 18m architectural courtyard daylight, solar irradiance (W/m²), and wind flow study with explicit ASHRAE clear-sky assumptions and uncertainty.',
+      'Build an interactive 24m x 18m architectural courtyard daylight, solar irradiance (W/m²), and wind flow study with explicit illustrative assumptions.',
     )
 
     // Wait for courtyard iframe to mount and draw non-blank frames
@@ -924,9 +957,12 @@ async function main() {
       { delay: 6 },
     )
     await page1.locator('button.aui-composer-send, button[aria-label*="Send" i]').first().click()
-    await waitForAssistantTurnComplete(page1, 'courtyard.thermalComfortPMV', 60_000)
-    await sleep(800)
+    await waitForAssistantTurnComplete(page1, 'courtyard.thermalComfortProxy', 60_000)
+    await sleep(1000)
 
+    const bannerAfterCommit = await page1.evaluate(() =>
+      document.body.innerText.includes('Save the App changes before asking'),
+    )
     const seq3Path = join(EVIDENCE_DIR, 'seq-3-agent-extended-live.png')
     await page1.screenshot({ path: seq3Path })
     report.screenshots.push({ id: 'seq-3-agent-extended-live', path: seq3Path, at: new Date().toISOString() })
@@ -947,9 +983,11 @@ async function main() {
       status:
         mockLlm.state.brokenPatchResult?.saved === false &&
         t2ActivateWorld?.ok === true &&
-        draftAfterAskClick.includes('Why is this zone cooled?')
+        draftAfterAskClick.includes('Why is this zone cooled?') &&
+        !bannerAfterCommit
           ? 'passed'
           : 'failed',
+      pendingSaveBannerClearedAfterCommit: !bannerAfterCommit,
       draftPreservedAfterAskSelection: draftAfterAskClick.includes('Why is this zone cooled?'),
       userControlDiscovery: userEditResult,
       brokenPatchRejected: mockLlm.state.brokenPatchResult?.saved === false,
@@ -1094,16 +1132,38 @@ async function main() {
       {}
     const t3Data = t3World.data ?? mockLlm.state.turn3InspectResult?.data ?? {}
     const t3HasComfort = (t3Data.authoredOperators ?? []).some(
-      (o) => o.opType === THERMAL_COMFORT_OPERATOR_SPEC.opType,
+      (o) => o.opType === THERMAL_COMFORT_PROXY_OPERATOR_SPEC.opType,
     )
     const t3SolarAlt =
       (t3Data.nodes ?? []).find((n) => n.id === 'microclimate_field')?.params?.solarAltitudeDeg ??
       null
+    const t3CameraParams =
+      (t3Data.nodes ?? []).find((n) => n.id === 'camera')?.params ?? null
+    const t3Selection = t3Data.selection ?? null
+    const t3PresentationMode = t3Data.presentationMode ?? null
+    const t3Timeline = t3Data.timeline ?? null
+    const preReopenFrameToken = t2InspectWorld?.data?.selection?.sourceFrameToken ?? null
+    const freshFrameTokenAfterReopen =
+      Boolean(t3Selection?.sourceFrameToken) &&
+      t3Selection.sourceFrameToken !== preReopenFrameToken
     report.phases.freshProcessReopen = {
-      status: t3HasComfort && t3SolarAlt === 54 ? 'passed' : 'failed',
+      status:
+        t3HasComfort &&
+        t3SolarAlt === 54 &&
+        Boolean(t3CameraParams?.radius) &&
+        t3PresentationMode === 'shaded' &&
+        Boolean(t3Selection?.id) &&
+        freshFrameTokenAfterReopen
+          ? 'passed'
+          : 'failed',
       reopenUrl,
       restoredThermalComfortOperator: t3HasComfort,
       restoredSolarAltitudeDeg: t3SolarAlt,
+      restoredCameraParams: t3CameraParams,
+      restoredSelection: t3Selection,
+      freshFrameTokenAfterReopen,
+      restoredPresentationMode: t3PresentationMode,
+      restoredTimeline: t3Timeline,
       restoredNodeCount: (t3Data.nodes ?? []).length,
       restoredRevision: t3World.revision ?? null,
     }
