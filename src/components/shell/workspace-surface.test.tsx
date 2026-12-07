@@ -1,5 +1,5 @@
-// SOURCING: bun:test over workspace-surface.tsx, measuring the composer the
-// shell draws the way workbench-dock.tsx measures it for its drawer.
+// SOURCING: bun:test over workspace-surface.tsx, the element the shell
+// publishes as the focused workspace.
 import { afterEach, expect, spyOn, test } from 'bun:test'
 import { cleanup, render, waitFor } from '../../../test/blocks/render'
 import { useWorkspaceSurface, WorkspaceSurface } from './workspace-surface'
@@ -45,21 +45,29 @@ test('the workspace a focused artifact takes is the whole column (D3, WP8)', asy
       '[data-workspace-surface]',
     )!
     // The composer floats over the scene's foot in its own layer above the
-    // stage (composer-float.test.tsx), so nothing measures a band for it and
-    // the scene is the whole column.
+    // stage (composer-float.test.tsx), so the scene is edge to edge and
+    // nothing is written on it for a composer: no band, no height, no foot.
     expect(surface.className).toContain('inset-0')
-    expect(surface.style.getPropertyValue('--composer-band')).toBe('')
+    expect(surface.getAttribute('style')).toBeNull()
   } finally {
     rect.mockRestore()
   }
 })
 
-test('a column with no composer in it gives the focused artifact all of it (D3)', async () => {
-  const { container } = await render(<Column composer={false} />)
+test('a composer coming and going in the column never re-measures the scene (D3, WP8)', async () => {
+  // A scene is shown, and the conversation's composer grows where it stands:
+  // the scene's box is the column's still, because it is not the composer's to
+  // cut short any more.
+  const { container, rerender } = await render(<Column composer={false} />)
   const surface = container.querySelector<HTMLElement>(
     '[data-workspace-surface]',
   )!
+  await rerender(<Column composer />)
+  container
+    .querySelector<HTMLElement>('[data-appearance-part="composer"]')!
+    .setAttribute('style', 'height: 400px')
   expect(surface.className).toContain('inset-0')
+  expect(surface.getAttribute('style')).toBeNull()
 })
 
 test('the host is told which element the shell keeps for it (D1)', async () => {

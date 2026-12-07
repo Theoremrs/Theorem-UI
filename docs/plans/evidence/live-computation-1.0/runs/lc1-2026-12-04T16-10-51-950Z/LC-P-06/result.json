@@ -1,0 +1,214 @@
+{
+  "id": "LC-P-06",
+  "title": "Prepared activation fences revisions and captures current live state",
+  "criteria": [
+    "LC-AC-06"
+  ],
+  "capabilities": [
+    "canonical-read",
+    "prepare-activate",
+    "cpu-step"
+  ],
+  "candidateLanes": [
+    "ui"
+  ],
+  "dependencyLanes": [],
+  "status": "passed",
+  "startedAt": "2026-12-04T16:11:20.582Z",
+  "evidence": [
+    {
+      "path": "LC-P-06/00001-adapter-manifest.json",
+      "sha256": "eaa025f6e009d3ac833e92b26a19494ee7c817cf32db44da73d8f0b5e142a12a",
+      "mediaType": "application/json",
+      "byteLength": 2284
+    },
+    {
+      "path": "LC-P-06/adapter-evidence/001-identity-evidence.json",
+      "sha256": "88ff0eaa451d129fc88425e43e8a96b61ebd85bd719f9f29e71c37f4e19563e9",
+      "mediaType": "application/json",
+      "byteLength": 4421
+    },
+    {
+      "path": "LC-P-06/00002-fixture-request.json",
+      "sha256": "05da8490f55ed90db770fb71bd02bfdd2a028055aebfbea4509417818a85b1ea",
+      "mediaType": "application/json",
+      "byteLength": 422
+    },
+    {
+      "path": "LC-P-06/00003-initial.json",
+      "sha256": "d369633acd8d5e09f286f30d2026d777498ec65630ddb9ced8746a4eecf588db",
+      "mediaType": "application/json",
+      "byteLength": 847
+    },
+    {
+      "path": "LC-P-06/00004-request-prepare.json",
+      "sha256": "5e2181f168ce6c38d5cd946b4a0fa2daa889b377a4b912f4d79f0513d659f335",
+      "mediaType": "application/json",
+      "byteLength": 167
+    },
+    {
+      "path": "LC-P-06/00005-response-prepare.json",
+      "sha256": "ed1b9fc1d472e7ce4a848846b0e869b179925c958f67bf19aee156ed4c85191c",
+      "mediaType": "application/json",
+      "byteLength": 140
+    },
+    {
+      "path": "LC-P-06/00006-request-dispatch.json",
+      "sha256": "dd46dc183fa5a3e0c5677eb16e6963d39cf870e299ac6a166a38f400392415c5",
+      "mediaType": "application/json",
+      "byteLength": 91
+    },
+    {
+      "path": "LC-P-06/00007-response-dispatch.json",
+      "sha256": "c443547d85d23a948910dd746a6bddbab05455bea211ab714fa4b542b6a58a3e",
+      "mediaType": "application/json",
+      "byteLength": 57
+    },
+    {
+      "path": "LC-P-06/00008-human-changed-construction.json",
+      "sha256": "9f05ed03a9758706f73564a5f44a9b9ef01a857a8638a21e0aebe393208e6486",
+      "mediaType": "application/json",
+      "byteLength": 848
+    },
+    {
+      "path": "LC-P-06/00009-request-activate.json",
+      "sha256": "327eb7dfd50f0e108bcf8ed2681210ebf47cf88fd102617e58994d1169ecb737",
+      "mediaType": "application/json",
+      "byteLength": 29
+    },
+    {
+      "path": "LC-P-06/00010-response-activate.json",
+      "sha256": "33e8fb1be7afe1a8796e941537f439a7f5b72afede77c5bd3740c2ddfc0799e4",
+      "mediaType": "application/json",
+      "byteLength": 206
+    },
+    {
+      "path": "LC-P-06/00011-after-stale-construction.json",
+      "sha256": "9f05ed03a9758706f73564a5f44a9b9ef01a857a8638a21e0aebe393208e6486",
+      "mediaType": "application/json",
+      "byteLength": 848
+    },
+    {
+      "path": "LC-P-06/00012-request-prepare.json",
+      "sha256": "fb024090c28260e7c4d9bfcb33babb3905dabac8bfbdaf3361fc7a593fe71054",
+      "mediaType": "application/json",
+      "byteLength": 167
+    },
+    {
+      "path": "LC-P-06/00013-response-prepare.json",
+      "sha256": "850944c69ca0a25bbdc404baafd6c45846418205280a7bb4053e0228a3226fca",
+      "mediaType": "application/json",
+      "byteLength": 140
+    },
+    {
+      "path": "LC-P-06/00014-request-prepare.json",
+      "sha256": "2e770bc7cab09dbec4e804a8af934c7308c27ace7c34d70df05517846070ede9",
+      "mediaType": "application/json",
+      "byteLength": 167
+    },
+    {
+      "path": "LC-P-06/00015-response-prepare.json",
+      "sha256": "32ee6496afd59730ee9f2685e134576d4b6d647c7f1108005b7d547e68313c70",
+      "mediaType": "application/json",
+      "byteLength": 140
+    },
+    {
+      "path": "LC-P-06/00016-request-execute.json",
+      "sha256": "08e82e646e76a379ab95520682cd96b17f232e0c9f9d0bafd138236871c8bfdb",
+      "mediaType": "application/json",
+      "byteLength": 35
+    },
+    {
+      "path": "LC-P-06/00017-response-execute.json",
+      "sha256": "06b36063ecb25e6ab88baef61c8a963073e134bdb841e8bdbd7f4c15cfe9bdb2",
+      "mediaType": "application/json",
+      "byteLength": 120
+    },
+    {
+      "path": "LC-P-06/00018-live-state-before-activation.json",
+      "sha256": "512017868b3751207d145e5e68ee74ad3de7571cb76e5e5852f105e74ff5c9cf",
+      "mediaType": "application/json",
+      "byteLength": 902
+    },
+    {
+      "path": "LC-P-06/00019-request-activate.json",
+      "sha256": "6e0f58e9e1d4df485b871354f7407e1348ce6905095856343fc9caa93febced6",
+      "mediaType": "application/json",
+      "byteLength": 29
+    },
+    {
+      "path": "LC-P-06/00020-response-activate.json",
+      "sha256": "2b64e1e7bd2f1e159d979d83376f06abab4793dc6f42444ed571a46de443eef4",
+      "mediaType": "application/json",
+      "byteLength": 254
+    },
+    {
+      "path": "LC-P-06/00021-after-observer-activation.json",
+      "sha256": "d27c36c00eedc5db6ef4a41f91e17e4627e83b0d1706b36203042073f63e6216",
+      "mediaType": "application/json",
+      "byteLength": 902
+    },
+    {
+      "path": "LC-P-06/00022-request-activate.json",
+      "sha256": "fcbb686e26c97058f22155e46409a682e4b90213e5b3dbb98c1fac407e55bee1",
+      "mediaType": "application/json",
+      "byteLength": 29
+    },
+    {
+      "path": "LC-P-06/00023-response-activate.json",
+      "sha256": "87025a200ea0e9db0b4c225c2ccbef67ee4161338722de5bd98a2ca1a6b61e98",
+      "mediaType": "application/json",
+      "byteLength": 224
+    },
+    {
+      "path": "LC-P-06/00024-after-stale-binding.json",
+      "sha256": "d27c36c00eedc5db6ef4a41f91e17e4627e83b0d1706b36203042073f63e6216",
+      "mediaType": "application/json",
+      "byteLength": 902
+    },
+    {
+      "path": "LC-P-06/00025-request-prepare.json",
+      "sha256": "dc6014e8695dd1792bdba9ddfa81304315dc64ec298a3d9649d610a4117367cd",
+      "mediaType": "application/json",
+      "byteLength": 88
+    },
+    {
+      "path": "LC-P-06/00026-response-prepare.json",
+      "sha256": "5db070c6ca27c665a008f79c8f0e7c43a36754adb1698be670b0e7772e205c77",
+      "mediaType": "application/json",
+      "byteLength": 252
+    },
+    {
+      "path": "LC-P-06/00027-request-prepare.json",
+      "sha256": "980b763744ea8ebc9485593609e26a9152b1877869aca3ea9c37a2793181f0a3",
+      "mediaType": "application/json",
+      "byteLength": 87
+    },
+    {
+      "path": "LC-P-06/00028-response-prepare.json",
+      "sha256": "ae52f5c427219e9fabca472eeeffb533c183e52659d9a2d26a210b4cbe599760",
+      "mediaType": "application/json",
+      "byteLength": 140
+    },
+    {
+      "path": "LC-P-06/00029-request-activate.json",
+      "sha256": "4574cc453666a019d5db1df64a80e36f9ba86948822fc828de8273a8cb3e0ddf",
+      "mediaType": "application/json",
+      "byteLength": 29
+    },
+    {
+      "path": "LC-P-06/00030-response-activate.json",
+      "sha256": "ef33483cf528bc6f6778816c16ccae42c3aa53a86cb852f49f9a2f32c3b11250",
+      "mediaType": "application/json",
+      "byteLength": 183
+    },
+    {
+      "path": "LC-P-06/00031-successor.json",
+      "sha256": "9be4cf4d0117f4bee192e15310cb92ca907a1a65fd2bbbacfa30d2a0a77da221",
+      "mediaType": "application/json",
+      "byteLength": 932
+    }
+  ],
+  "finishedAt": "2026-12-04T16:11:25.830Z",
+  "officialAcceptance": false
+}

@@ -1,0 +1,357 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Durable Media Plate Studio (Surface A)</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #0b0d12;
+      color: #eef1f6;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+    }
+    #root {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      display: grid;
+      grid-template-columns: 1fr 290px;
+    }
+    .stage {
+      position: relative;
+      overflow: hidden;
+      background: #090b0f;
+    }
+    #studio-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    .hud {
+      position: absolute;
+      left: 16px;
+      top: 14px;
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      pointer-events: none;
+    }
+    .pill {
+      padding: 5px 10px;
+      border-radius: 999px;
+      font-size: 11px;
+      background: rgba(12, 15, 22, 0.8);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      color: #dbe3f0;
+      backdrop-filter: blur(10px);
+    }
+    .pill.verified {
+      border-color: rgba(102, 224, 168, 0.45);
+      color: #9bf2c7;
+    }
+    .sidebar {
+      border-left: 1px solid rgba(255, 255, 255, 0.08);
+      background: rgba(14, 17, 24, 0.94);
+      padding: 18px 15px 88px;
+      display: flex;
+      flex-direction: column;
+      gap: 13px;
+      overflow-y: auto;
+    }
+    h1 { margin: 0; font-size: 15px; font-weight: 600; }
+    .sub { margin: 4px 0 0; font-size: 12px; color: #95a1b8; line-height: 1.4; }
+    .group {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding: 10px 11px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid rgba(255, 255, 255, 0.07);
+    }
+    .group-title {
+      font-size: 10px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: #8b96ad;
+      font-weight: 600;
+    }
+    label.param {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 4px 8px;
+      font-size: 12px;
+    }
+    label.param input[type="range"] {
+      grid-column: 1 / -1;
+      width: 100%;
+      accent-color: #f09a56;
+    }
+    .val {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      color: #f4b17b;
+    }
+    .row {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 11px;
+    }
+    .row .k { color: #8c98b0; }
+    .row .v {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: #e9eef8;
+      text-align: right;
+      word-break: break-all;
+    }
+  </style>
+</head>
+<body>
+  <div id="root">
+    <div class="stage" data-plate-studio data-loaded="false">
+      <canvas id="studio-canvas"></canvas>
+      <div class="hud">
+        <span class="pill">Surface A · Procedural Plate Studio</span>
+        <span id="verified-pill" class="pill">awaiting canonical ResultRef</span>
+      </div>
+    </div>
+    <aside class="sidebar">
+      <div>
+        <h1>Durable Plate Studio</h1>
+        <p class="sub">Opens a durable generated media plate strictly by canonical ResultRef via <code>window.theorem.artifacts.open</code>. Interactive lighting parameters composite live with zero regeneration.</p>
+      </div>
+      <div class="group">
+        <div class="group-title">Live Compositor Controls</div>
+        <label class="param">
+          <span>Exposure</span><span class="val" id="v-exp">1.05</span>
+          <input id="c-exp" type="range" min="0.5" max="1.6" step="0.05" value="1.05" />
+        </label>
+        <label class="param">
+          <span>Sunset Warmth</span><span class="val" id="v-warm">0.28</span>
+          <input id="c-warm" type="range" min="0" max="1" step="0.04" value="0.28" />
+        </label>
+        <label class="param">
+          <span>Atmosphere Veil</span><span class="val" id="v-veil">0.22</span>
+          <input id="c-veil" type="range" min="0" max="0.8" step="0.04" value="0.22" />
+        </label>
+        <label class="param">
+          <span>Vignette</span><span class="val" id="v-vig">0.35</span>
+          <input id="c-vig" type="range" min="0" max="0.8" step="0.05" value="0.35" />
+        </label>
+      </div>
+      <div class="group">
+        <div class="group-title">Canonical Provenance</div>
+        <div class="row"><span class="k">Result ID</span><span class="v" id="p-id">—</span></div>
+        <div class="row"><span class="k">Content SHA-256</span><span class="v" id="p-content">—</span></div>
+        <div class="row"><span class="k">Local Verified</span><span class="v" id="p-verified">—</span></div>
+        <div class="row"><span class="k">Provider / Model</span><span class="v" id="p-model">—</span></div>
+        <div class="row"><span class="k">Request ID</span><span class="v" id="p-req">—</span></div>
+        <div class="row"><span class="k">Native Bytes</span><span class="v" id="p-bytes">—</span></div>
+      </div>
+    </aside>
+  </div>
+
+  <script type="text/theorem-source" data-path="main.js">
+    const state = {
+      exposure: 1.05,
+      warmth: 0.28,
+      veil: 0.22,
+      vignette: 0.35,
+      resultId: null,
+      resultRef: null,
+      bytesLength: 0,
+      localSha256: null,
+      openCalls: 0,
+      renderCount: 0,
+      bitmap: null,
+      error: null,
+    }
+
+    const canvas = document.getElementById('studio-canvas')
+    const ctx = canvas.getContext('2d')
+    const stageEl = document.querySelector('[data-plate-studio]')
+    const pill = document.getElementById('verified-pill')
+
+    async function sha256Hex(bytes) {
+      const buf = await crypto.subtle.digest('SHA-256', bytes)
+      return 'sha256:' + [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('')
+    }
+
+    function publish() {
+      window.__PLATE_STUDIO_STATE__ = {
+        resultId: state.resultId,
+        contentDigest: state.resultRef?.content ?? null,
+        localSha256: state.localSha256,
+        digestMatched: Boolean(state.localSha256 && state.localSha256 === state.resultRef?.content),
+        bytesLength: state.bytesLength,
+        mediaType: state.resultRef?.mediaType ?? null,
+        provider: state.resultRef?.provenance?.producer?.provider ?? null,
+        model: state.resultRef?.provenance?.producer?.model ?? null,
+        requestId: state.resultRef?.provenance?.producer?.requestId ?? null,
+        openCalls: state.openCalls,
+        renderCount: state.renderCount,
+        exposure: state.exposure,
+        warmth: state.warmth,
+        veil: state.veil,
+        vignette: state.vignette,
+        loaded: Boolean(state.bitmap),
+        error: state.error,
+      }
+    }
+
+    function renderFrame(ts = 0) {
+      const rect = canvas.getBoundingClientRect()
+      const dpr = Math.min(window.devicePixelRatio || 1, 2)
+      const w = Math.max(1, Math.round(rect.width * dpr))
+      const h = Math.max(1, Math.round(rect.height * dpr))
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w
+        canvas.height = h
+      }
+      ctx.save()
+      ctx.fillStyle = '#090b10'
+      ctx.fillRect(0, 0, w, h)
+
+      if (state.bitmap) {
+        const imgW = state.bitmap.width
+        const imgH = state.bitmap.height
+        const scale = Math.min((w * 0.92) / imgW, (h * 0.92) / imgH)
+        const drawW = imgW * scale
+        const drawH = imgH * scale
+        const dx = (w - drawW) * 0.5
+        const dy = (h - drawH) * 0.5
+
+        ctx.filter = `brightness(${state.exposure.toFixed(2)}) saturate(${(1 + state.warmth * 0.45).toFixed(2)}) contrast(1.04)`
+        ctx.drawImage(state.bitmap, dx, dy, drawW, drawH)
+        ctx.filter = 'none'
+
+        // Procedural sunset atmospheric veil + drifting light sheen (pure client composite, 0 network calls)
+        const drift = Math.sin(ts * 0.0008) * 0.08
+        const sunGrad = ctx.createRadialGradient(
+          dx + drawW * (0.28 + drift),
+          dy + drawH * 0.22,
+          drawW * 0.04,
+          dx + drawW * 0.45,
+          dy + drawH * 0.45,
+          drawW * 0.9,
+        )
+        sunGrad.addColorStop(0, `rgba(255, 178, 108, ${(state.warmth * 0.34).toFixed(3)})`)
+        sunGrad.addColorStop(0.55, `rgba(116, 152, 218, ${(state.veil * 0.22).toFixed(3)})`)
+        sunGrad.addColorStop(1, 'rgba(8, 11, 18, 0.0)')
+        ctx.globalCompositeOperation = 'screen'
+        ctx.fillStyle = sunGrad
+        ctx.fillRect(dx, dy, drawW, drawH)
+        ctx.globalCompositeOperation = 'source-over'
+
+        // Subtle vignette framing
+        const vig = ctx.createRadialGradient(w * 0.5, h * 0.5, Math.min(w, h) * 0.28, w * 0.5, h * 0.5, Math.max(w, h) * 0.65)
+        vig.addColorStop(0, 'rgba(0,0,0,0)')
+        vig.addColorStop(1, `rgba(5, 7, 11, ${state.vignette.toFixed(3)})`)
+        ctx.fillStyle = vig
+        ctx.fillRect(0, 0, w, h)
+
+        // Subtle architectural border
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)'
+        ctx.lineWidth = Math.max(1, dpr)
+        ctx.strokeRect(dx + 0.5, dy + 0.5, drawW - 1, drawH - 1)
+      }
+      ctx.restore()
+      state.renderCount += 1
+      if (state.renderCount <= 5 || state.renderCount % 20 === 0) publish()
+    }
+
+    async function loadCanonicalResult(resultId) {
+      state.error = null
+      state.openCalls += 1
+      pill.textContent = 'opening durable ResultRef…'
+      pill.classList.remove('verified')
+      try {
+        const opened = await window.theorem.artifacts.open(resultId)
+        const bytes = opened.bytes instanceof Uint8Array ? opened.bytes : new Uint8Array(opened.bytes)
+        const localDigest = await sha256Hex(bytes)
+        const blob = new Blob([bytes], { type: opened.result.mediaType || 'image/webp' })
+        const bitmap = await createImageBitmap(blob)
+        if (state.bitmap) state.bitmap.close()
+        state.bitmap = bitmap
+        state.resultId = resultId
+        state.resultRef = opened.result
+        state.bytesLength = bytes.length
+        state.localSha256 = localDigest
+
+        const prod = opened.result.provenance?.producer ?? {}
+        document.getElementById('p-id').textContent = `${resultId.slice(0, 22)}…`
+        document.getElementById('p-content').textContent = `${opened.result.content.slice(0, 22)}…`
+        document.getElementById('p-verified').textContent = localDigest === opened.result.content ? 'MATCH ✓' : 'MISMATCH'
+        document.getElementById('p-model').textContent = `${prod.provider ?? '?'} / ${prod.model ?? '?'}`
+        document.getElementById('p-req').textContent = String(prod.requestId ?? '—')
+        document.getElementById('p-bytes').textContent = `${bytes.length.toLocaleString()} B (${opened.result.mediaType})`
+
+        pill.textContent = `verified ${opened.result.content.slice(0, 18)}… · ${bytes.length.toLocaleString()} B`
+        pill.classList.add('verified')
+        stageEl.setAttribute('data-loaded', 'true')
+        renderFrame(performance.now())
+        publish()
+      } catch (err) {
+        state.error = err instanceof Error ? err.message : String(err)
+        pill.textContent = `error: ${state.error.slice(0, 48)}`
+        publish()
+      }
+    }
+
+    function bindRange(id, valId, key) {
+      const input = document.getElementById(id)
+      const label = document.getElementById(valId)
+      const update = () => {
+        state[key] = Number(input.value)
+        label.textContent = state[key].toFixed(2)
+        renderFrame(performance.now())
+        publish()
+      }
+      input.addEventListener('input', update)
+      window.theorem.controls.register({
+        name: key,
+        label: key,
+        kind: 'number',
+        min: Number(input.min),
+        max: Number(input.max),
+        step: Number(input.step),
+        read: () => state[key],
+        set: (v) => {
+          input.value = String(v)
+          update()
+        },
+      })
+    }
+
+    bindRange('c-exp', 'v-exp', 'exposure')
+    bindRange('c-warm', 'v-warm', 'warmth')
+    bindRange('c-veil', 'v-veil', 'veil')
+    bindRange('c-vig', 'v-vig', 'vignette')
+
+    window.theorem.controls.register({
+      name: 'resultId',
+      label: 'Canonical ResultRef ID',
+      kind: 'text',
+      read: () => state.resultId ?? '',
+      set: (v) => {
+        if (typeof v === 'string' && v.trim()) {
+          void loadCanonicalResult(v.trim())
+        }
+      },
+    })
+
+    window.addEventListener('resize', () => renderFrame(performance.now()))
+    void (async () => {
+      await window.theorem.ready
+      renderFrame(0)
+      publish()
+    })()
+  </script>
+</body>
+</html>

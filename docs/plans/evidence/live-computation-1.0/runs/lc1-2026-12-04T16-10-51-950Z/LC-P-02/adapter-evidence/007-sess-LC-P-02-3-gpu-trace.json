@@ -1,0 +1,224 @@
+{
+  "backend": "webgpu",
+  "engine": "luma.gl",
+  "lumaVersion": "10.0.0",
+  "deviceInfo": {
+    "type": "webgpu",
+    "vendor": "apple",
+    "architecture": "metal-3",
+    "description": "",
+    "fallback": false,
+    "shadingLanguage": "wgsl"
+  },
+  "shaderSource": "\nstruct StepParams {\n  count: u32,\n  alpha: f32,\n  _pad0: u32,\n  _pad1: u32,\n};\n\n@group(0) @binding(0) var<storage, read_write> pos: array<f32>;\n@group(0) @binding(1) var<storage, read> coeff: array<f32>;\n@group(0) @binding(2) var<storage, read> center: array<f32>;\n@group(0) @binding(3) var<uniform> params: StepParams;\n\n@compute @workgroup_size(64)\nfn main(@builtin(global_invocation_id) gid: vec3<u32>) {\n  let i = gid.x;\n  if (i >= params.count) {\n    return;\n  }\n  let grad = 2.0 * coeff[i] * (pos[i] - center[i]);\n  pos[i] = pos[i] - params.alpha * grad;\n}\n",
+  "shaderSha256": "f868798eed77cb5b7e44b4b5721e07d8bb241b0870f9bf6ca2372b61f4503fff",
+  "stateBufferIds": [
+    "gpu-state-pos:sess-LC-P-02-3"
+  ],
+  "dispatches": [
+    {
+      "sequence": 6,
+      "step": 1,
+      "stateBufferIds": [
+        "gpu-state-pos:sess-LC-P-02-3"
+      ],
+      "workgroups": [
+        1,
+        1,
+        1
+      ]
+    },
+    {
+      "sequence": 8,
+      "step": 2,
+      "stateBufferIds": [
+        "gpu-state-pos:sess-LC-P-02-3"
+      ],
+      "workgroups": [
+        1,
+        1,
+        1
+      ]
+    },
+    {
+      "sequence": 10,
+      "step": 3,
+      "stateBufferIds": [
+        "gpu-state-pos:sess-LC-P-02-3"
+      ],
+      "workgroups": [
+        1,
+        1,
+        1
+      ]
+    },
+    {
+      "sequence": 12,
+      "step": 4,
+      "stateBufferIds": [
+        "gpu-state-pos:sess-LC-P-02-3"
+      ],
+      "workgroups": [
+        1,
+        1,
+        1
+      ]
+    },
+    {
+      "sequence": 14,
+      "step": 5,
+      "stateBufferIds": [
+        "gpu-state-pos:sess-LC-P-02-3"
+      ],
+      "workgroups": [
+        1,
+        1,
+        1
+      ]
+    },
+    {
+      "sequence": 16,
+      "step": 6,
+      "stateBufferIds": [
+        "gpu-state-pos:sess-LC-P-02-3"
+      ],
+      "workgroups": [
+        1,
+        1,
+        1
+      ]
+    },
+    {
+      "sequence": 18,
+      "step": 7,
+      "stateBufferIds": [
+        "gpu-state-pos:sess-LC-P-02-3"
+      ],
+      "workgroups": [
+        1,
+        1,
+        1
+      ]
+    },
+    {
+      "sequence": 20,
+      "step": 8,
+      "stateBufferIds": [
+        "gpu-state-pos:sess-LC-P-02-3"
+      ],
+      "workgroups": [
+        1,
+        1,
+        1
+      ]
+    }
+  ],
+  "resourceEvents": [
+    {
+      "type": "create",
+      "id": "gpu-state-pos:sess-LC-P-02-3",
+      "role": "state-position",
+      "sequence": 1
+    },
+    {
+      "type": "create",
+      "id": "gpu-coeff:sess-LC-P-02-3",
+      "role": "coefficients",
+      "sequence": 2
+    },
+    {
+      "type": "create",
+      "id": "gpu-center:sess-LC-P-02-3",
+      "role": "center",
+      "sequence": 3
+    },
+    {
+      "type": "create",
+      "id": "gpu-params:sess-LC-P-02-3",
+      "role": "uniforms",
+      "sequence": 4
+    },
+    {
+      "type": "create",
+      "id": "luma-gd-comp:sess-LC-P-02-3",
+      "role": "computation",
+      "sequence": 5
+    }
+  ],
+  "readbacks": [
+    {
+      "step": 1,
+      "sequence": 7,
+      "values": [
+        1.1999999284744263,
+        0
+      ],
+      "objective": 1.4399998283386282
+    },
+    {
+      "step": 2,
+      "sequence": 9,
+      "values": [
+        0.47999992966651917,
+        0
+      ],
+      "objective": 0.23039993247986335
+    },
+    {
+      "step": 3,
+      "sequence": 11,
+      "values": [
+        0.19199995696544647,
+        0
+      ],
+      "objective": 0.0368639834747333
+    },
+    {
+      "step": 4,
+      "sequence": 13,
+      "values": [
+        0.07679998129606247,
+        0
+      ],
+      "objective": 0.005898237127075545
+    },
+    {
+      "step": 5,
+      "sequence": 15,
+      "values": [
+        0.03071998991072178,
+        0
+      ],
+      "objective": 0.0009437177801148479
+    },
+    {
+      "step": 6,
+      "sequence": 17,
+      "values": [
+        0.012287994846701622,
+        0
+      ],
+      "objective": 0.00015099481735256562
+    },
+    {
+      "step": 7,
+      "sequence": 19,
+      "values": [
+        0.004915197845548391,
+        0
+      ],
+      "objective": 0.000024159169860883548
+    },
+    {
+      "step": 8,
+      "sequence": 21,
+      "values": [
+        0.0019660789985209703,
+        0
+      ],
+      "objective": 0.000003865466628425222
+    }
+  ],
+  "step": 8,
+  "cpuFallbackInvocations": 0
+}

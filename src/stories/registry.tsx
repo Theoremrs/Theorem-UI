@@ -141,6 +141,19 @@ import {
 import type { ActivityState } from './fixtures/activity'
 import { ARTIFACT_STORIES } from './fixtures/artifacts'
 import { SCENE_STORY_RENDERS } from './scene-stories'
+import { ImmersiveConstructionStory } from './immersive-construction-story'
+import { PythonAnalysisStory } from './python-analysis-story'
+import { ReferenceGradientDescentStory } from './reference-gradient-descent-story'
+import { ReferencePendulumStory } from './reference-pendulum-story'
+import { ReferenceTrustToyStory } from './reference-trust-toy-story'
+import { ImmersiveJourneyStory } from './immersive-journey-story'
+import { ImmersiveAdaptersStory } from './immersive-adapters-story'
+import { ReferenceTrustRuleStory } from './reference-trust-rule-story'
+import { SceneryHopfieldStory } from './scenery-hopfield-story'
+import { SceneryGradientDescentStory } from './scenery-gradient-descent-story'
+import { SceneryWorkbenchStory } from './scenery-workbench-story'
+import { LiveComputationWorkbenchStory } from './live-computation-workbench-story'
+import { LiveAppHostStory } from './live-app-host-story'
 import type { ArtifactStory } from './fixtures/artifacts'
 import {
   ResponseDetailsStory,
@@ -1802,6 +1815,19 @@ export const REGISTRY: Readonly<Record<string, ComponentType>> = {
     ARTIFACT_STORIES.map((story) => [story.id, artifactStory(story)]),
   ),
   ...SCENE_STORY_RENDERS,
+  'immersive-construction': ImmersiveConstructionStory,
+  'reference-gradient-descent': ReferenceGradientDescentStory,
+  'python-analysis': PythonAnalysisStory,
+  'reference-pendulum': ReferencePendulumStory,
+  'reference-trust-toy': ReferenceTrustToyStory,
+  'immersive-journey': ImmersiveJourneyStory,
+  'immersive-adapters': ImmersiveAdaptersStory,
+  'reference-trust-rule': ReferenceTrustRuleStory,
+  'scenery-hopfield': SceneryHopfieldStory,
+  'scenery-gradient-descent': SceneryGradientDescentStory,
+  'scenery-workbench': SceneryWorkbenchStory,
+  'live-computation-workbench': LiveComputationWorkbenchStory,
+  'live-app-host': LiveAppHostStory,
   'activity-approval-high': threadStory(
     'approval',
     activityMessages('approval', 'high'),

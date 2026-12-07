@@ -1193,6 +1193,7 @@ const RENDERERS = (
     ['theorem-completion', CompletionFooter],
     // The saved records a reply was given, each at its saved revision, and what was held back.
     ['theorem-context_manifest', ContextManifestPart],
+    ['theorem-tool_progress', ToolProgressPart],
     ['theorem-skill_load', SkillLoadPart],
     // A change the assistant proposes to a saved record: nothing is saved until the person approves.
     ['theorem-record_change_proposal', RecordChangeProposalPart],
@@ -1230,6 +1231,56 @@ function DataRenderer({
 }) {
   useAssistantDataUI({ name, render })
   return null
+}
+
+const progressRecord = (value: unknown): Record<string, unknown> =>
+  value && typeof value === 'object' ? (value as Record<string, unknown>) : {}
+
+function ToolProgressPart({ data }: { data: unknown }) {
+  const payload = progressRecord(data)
+  const streaming = payload.streaming === true
+  const toolName = str(payload.toolName) ?? 'write_app'
+  const title = str(payload.title)
+  const bytes = typeof payload.bytesStreamed === 'number' ? payload.bytesStreamed : 0
+  const modules: Array<Record<string, unknown>> = Array.isArray(payload.modules)
+    ? payload.modules
+        .map((entry: unknown) => progressRecord(entry))
+        .filter((entry) => typeof entry.path === 'string')
+    : []
+  const verb = toolName === 'patch_app' ? 'Updating' : 'Building'
+  const label = title ? `${verb} ${title}` : `${verb} interactive artifact`
+  const readyCount = modules.filter((m) => m.status === 'ready').length
+  if (!streaming && modules.length === 0) return null
+  return (
+    <div
+      data-part="theorem-tool-progress"
+      data-streaming={streaming ? 'true' : 'false'}
+      className="my-1 flex flex-wrap items-center gap-2 rounded-md border border-separator/70 bg-surface-muted/40 px-2.5 py-1.5 text-xs text-ink-muted"
+    >
+      {streaming && (
+        <progress
+          aria-label={label}
+          className="h-1.5 w-16 overflow-hidden rounded-full accent-current motion-reduce:animate-none"
+        />
+      )}
+      <span className="font-medium text-ink">
+        {streaming ? `${label}…` : `${title ?? 'Artifact'} source received`}
+      </span>
+      {modules.length > 0 && (
+        <span className="tabular-nums text-ink-muted">
+          {readyCount}/{modules.length} modules
+          {modules.length <= 4
+            ? ` (${modules.map((m) => String(m.path)).join(', ')})`
+            : ''}
+        </span>
+      )}
+      {bytes > 0 && (
+        <span className="tabular-nums text-ink-muted">
+          {(bytes / 1024).toFixed(1)} KB
+        </span>
+      )}
+    </div>
+  )
 }
 
 /** Mount once inside the runtime provider. */

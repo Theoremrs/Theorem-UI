@@ -143,11 +143,34 @@ test('a revision that does not build keeps the last one running and says why', a
     expect.objectContaining({ kind: 'build', file: 'main.ts', line: 2 }),
   ])
 
-  // The repaired revision replaces the frame and the problems go.
+  // The repaired revision stages in an inert standby frame while the last
+  // working frame stays connected, then swaps atomically once ready.
   await revise(view, GOOD.replace('Hello', 'Hello again'))
-  await waitFor(() => container.querySelector('iframe') !== frame, 20_000)
-  await waitFor(() => problems(container).length === 0, 20_000)
-  expect(frame.isConnected).toBe(false)
+  const standbySlot = await waitFor(
+    () =>
+      container.querySelector<HTMLElement>('[data-slot="block-frame-standby"]'),
+    20_000,
+  )
+  expect(standbySlot.hasAttribute('inert')).toBe(true)
+  expect(frame.isConnected).toBe(true)
+  const standby = await connectAppFrame(
+    container,
+    '[data-slot="block-frame-standby"] iframe',
+  )
+  try {
+    await act(() =>
+      call<PageMethods, 'frame.ready'>(standby.rpc, 'frame.ready', {
+        hydrated: true,
+        subjectRendered: true,
+        interactionReady: true,
+      }),
+    )
+    await waitFor(() => container.querySelector('iframe') !== frame, 20_000)
+    await waitFor(() => problems(container).length === 0, 20_000)
+    expect(frame.isConnected).toBe(false)
+  } finally {
+    standby.close()
+  }
 }, 90_000)
 
 test('a plain HTML revision does not keep an earlier revision on screen', async () => {

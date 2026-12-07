@@ -1,0 +1,53 @@
+{
+  "artifactId": "art-fresh-reuse-439041101-3",
+  "componentId": "theorem.authored/grad-norm-sq-439041101-2",
+  "results": [
+    {
+      "input": [
+        1,
+        2
+      ],
+      "value": 5
+    },
+    {
+      "input": [
+        -3,
+        0.5,
+        2
+      ],
+      "value": 13.25
+    },
+    {
+      "input": [
+        0
+      ],
+      "value": 0
+    },
+    {
+      "input": [
+        1,
+        -2,
+        3,
+        -4,
+        5,
+        -6,
+        7
+      ],
+      "value": 140
+    }
+  ],
+  "authoringEvidenceRefs": [
+    {
+      "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/live-computation-1.0/docs/plans/evidence/live-computation-1.0/runs/lc1-2026-12-04T19-41-03-950Z/LC-P-09/adapter-evidence/005-fresh-agent-reuse-receipt.json",
+      "sha256": "e1931af97e2cd47fde75ca0784fab2b4f9fd8bc51476ed98800707afe264e810",
+      "mediaType": "application/json"
+    }
+  ],
+  "publicRouteEvidenceRefs": [
+    {
+      "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/live-computation-1.0/docs/plans/evidence/live-computation-1.0/runs/lc1-2026-12-04T19-41-03-950Z/LC-P-09/adapter-evidence/004-fresh-agent-public-route.png",
+      "sha256": "8f02924b80fdd008a307949a7d7696d4f124c7e58bec1e2298ce85384f6da9b7",
+      "mediaType": "image/png"
+    }
+  ]
+}

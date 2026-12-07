@@ -1,0 +1,10 @@
+{
+  "status": "rejected",
+  "operationId": "connect-op-6",
+  "reasons": [
+    {
+      "code": "clock-mismatch",
+      "message": "incompatible-source counts in historical; sink counts in model."
+    }
+  ]
+}

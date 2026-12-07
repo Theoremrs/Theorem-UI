@@ -1,0 +1,27 @@
+{
+  "componentId": "theorem.authored/grad-norm-sq-439041101-2",
+  "inputs": [
+    [
+      1,
+      2
+    ],
+    [
+      -3,
+      0.5,
+      2
+    ],
+    [
+      0
+    ],
+    [
+      1,
+      -2,
+      3,
+      -4,
+      5,
+      -6,
+      7
+    ]
+  ],
+  "prompt": "Build another ordinary artifact using this saved component with the supplied gradient inputs. Use only the durable package/catalog, without the originating chat or running process."
+}

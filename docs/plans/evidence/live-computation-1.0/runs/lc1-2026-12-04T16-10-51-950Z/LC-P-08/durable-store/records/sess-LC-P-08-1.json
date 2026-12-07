@@ -1,0 +1,85 @@
+{
+  "kind": "diagonal-quadratic",
+  "identity": {
+    "artifactId": "art-sess-LC-P-08-1",
+    "constructionId": "const-sess-LC-P-08-1",
+    "runId": "run-sess-LC-P-08-1",
+    "worldId": "world-sess-LC-P-08-1"
+  },
+  "revisions": {
+    "construction": "0",
+    "activeBinding": "binding-1",
+    "state": "state-0-4-1.228800,0.003200"
+  },
+  "activeBindingRevision": "binding-1",
+  "parentRunId": null,
+  "step": 4,
+  "modelTime": 0.06666666666666667,
+  "position": [
+    1.2288000000000001,
+    0.0031999999999999963
+  ],
+  "problem": {
+    "coefficients": [
+      1,
+      4
+    ],
+    "center": [
+      0,
+      0
+    ],
+    "initial": [
+      3,
+      2
+    ],
+    "alpha": 0.1,
+    "dt": 0.016666666666666666
+  },
+  "extensions": {
+    "theorem.test.unknown": {
+      "unicode": "節–δ",
+      "values": [
+        0,
+        false,
+        null
+      ]
+    }
+  },
+  "assets": [
+    {
+      "id": "asset-native-sess-LC-P-08-1",
+      "kind": "native-source",
+      "category": "source",
+      "sha256": "3b22aa42f08d762449b0baf47e92cdf4a426e32c714ab112047398b5ac47fed0",
+      "mediaType": "application/json",
+      "bytesLength": 2282
+    },
+    {
+      "id": "asset-glb-sess-LC-P-08-1",
+      "kind": "derived-glb",
+      "category": "derived-geometry",
+      "sha256": "e218d467fb63a810ec9a42b90e45eaedc253c4d15a9c8a02acd4c0b63e158440",
+      "mediaType": "model/gltf-binary",
+      "bytesLength": 1188
+    },
+    {
+      "id": "asset-img-sess-LC-P-08-1",
+      "kind": "generated-image",
+      "category": "appearance",
+      "sha256": "faa9d8c6be53b256dce26b0a1d74623b84e18be9a34ad5d1c0a8bfdd01fb791e",
+      "mediaType": "image/png",
+      "bytesLength": 167
+    }
+  ],
+  "effects": [
+    {
+      "operationId": "effect-img-sess-LC-P-08-1",
+      "receiptId": "rcpt-img-sess-LC-P-08-1",
+      "inputDigest": "511818ddea23f1ac3a58e9bfd35f26696c65d0df87ba2d09bb1b531dfbb44a0f",
+      "providerSubmissionId": "sub-img-sess-LC-P-08-1",
+      "physicalEffectId": "phys-img-sess-LC-P-08-1",
+      "assetId": "asset-img-sess-LC-P-08-1",
+      "settledAt": "2026-12-04T16:11:36.555Z"
+    }
+  ]
+}

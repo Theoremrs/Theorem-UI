@@ -1,0 +1,13 @@
+{
+  "status": "reconciled",
+  "receiptId": "rcpt-img-sess-LC-P-08-1",
+  "effect": {
+    "operationId": "effect-img-sess-LC-P-08-1",
+    "receiptId": "rcpt-img-sess-LC-P-08-1",
+    "inputDigest": "511818ddea23f1ac3a58e9bfd35f26696c65d0df87ba2d09bb1b531dfbb44a0f",
+    "providerSubmissionId": "sub-img-sess-LC-P-08-1",
+    "physicalEffectId": "phys-img-sess-LC-P-08-1",
+    "assetId": "asset-img-sess-LC-P-08-1",
+    "settledAt": "2026-12-04T19:42:33.994Z"
+  }
+}

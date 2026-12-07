@@ -13,6 +13,7 @@ import {
   useState,
 } from 'react'
 import { Button } from '@/components/ui/button'
+import { createAuthoritativeHost } from '@/lib/blocks/bridge'
 import type { BridgeHost } from '@/lib/blocks/bridge'
 import type { CompiledCell } from '@/lib/blocks/compile'
 import { FrameConnection, openFrame } from '@/lib/blocks/executor'
@@ -26,11 +27,182 @@ import {
   presentationRoom,
 } from '@/lib/blocks/presentation'
 import { useBlocksQueryClient } from '@/lib/blocks/query-client'
-import type { PresentationMode } from '@/lib/blocks/sandbox/protocol'
+import { call } from '@/lib/blocks/sandbox/protocol'
+import type {
+  FrameError,
+  FrameInteractionState,
+  FrameReadinessPolicy,
+  FrameReadySignal,
+  PresentationMode,
+  SandboxMethods,
+} from '@/lib/blocks/sandbox/protocol'
 import type { BlockSession } from '@/lib/blocks/session'
 import { saveSnapshot } from '@/lib/blocks/snapshots'
 import { cn } from '@/lib/utils'
 import { BlockMessage } from './block-status'
+import { StandbySwapController } from './standby-swap-controller'
+import type {
+  ReadinessSource,
+  StandbyFailure,
+  SwapStatusSnapshot,
+  VisibleActivationReceipt,
+} from './standby-swap-controller'
+
+export type {
+  ReadinessSource,
+  StandbyFailure,
+  SwapStatusSnapshot,
+  VisibleActivationReceipt,
+}
+
+/**
+ * Statically detect whether an App document requires explicit scene/renderer
+ * readiness (disabling the 180ms layout-resize fallback before scripts run).
+ */
+export function detectExplicitReadinessPolicy(
+  html?: string,
+): FrameReadinessPolicy | undefined {
+  if (!html) return undefined
+  const metaMatch =
+    /<meta\s+[^>]*name=["']theorem:readiness["'][^>]*content=["']([^"']+)["'][^>]*>/i.exec(
+      html,
+    ) ??
+    /<meta\s+[^>]*content=["']([^"']+)["'][^>]*name=["']theorem:readiness["'][^>]*>/i.exec(
+      html,
+    )
+  const declared = metaMatch?.[1]?.trim().toLowerCase()
+  if (declared === 'scene' || declared === 'procedural' || declared === '3d') {
+    return {
+      explicitOnly: true,
+      kind: declared,
+      requireSceneEvidence: true,
+    }
+  }
+  if (declared === 'explicit') {
+    return {
+      explicitOnly: true,
+      kind: 'app',
+      requireSceneEvidence: false,
+    }
+  }
+  if (
+    /from\s+['"]@theorem\/procedural['"]/.test(html) ||
+    /\bProceduralStageView\b/.test(html)
+  ) {
+    return {
+      explicitOnly: true,
+      kind: 'procedural',
+      requireSceneEvidence: true,
+    }
+  }
+  if (/from\s+['"]@theorem\/(three|luma|cables)['"]/.test(html)) {
+    return {
+      explicitOnly: true,
+      kind: '3d',
+      requireSceneEvidence: true,
+    }
+  }
+  return undefined
+}
+
+function withTimeout<T>(
+  promise: Promise<T>,
+  ms: number,
+  fallback: () => T,
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => resolve(fallback()), ms)
+    promise.then(
+      (value) => {
+        clearTimeout(timer)
+        resolve(value)
+      },
+      (error: unknown) => {
+        clearTimeout(timer)
+        reject(error)
+      },
+    )
+  })
+}
+
+/**
+ * Production standby state handoff verifier: exports live simulation/procedural
+ * state from the active owner (if connected and registered a handoff exporter)
+ * and asks the standby candidate to adopt it before atomic swap.
+ *
+ * Bounded timeouts prevent a stalled or unconnected active frame from ever
+ * deadlocking recovery into a healthy replacement revision.
+ */
+export async function handoffStandbyState(
+  standbyConnection: FrameConnection,
+  activeConnection?: FrameConnection,
+): Promise<{ ok: true } | { ok: false; reason: string }> {
+  if (!activeConnection) return { ok: true }
+  let activeRpc
+  try {
+    // If active already completed handshake, resolves in one microtask; if active
+    // never connected (e.g. broken/unresponsive initial frame), do not deadlock recovery.
+    activeRpc = await withTimeout(activeConnection.connected, 250, () => null)
+  } catch {
+    return { ok: true }
+  }
+  if (!activeRpc) return { ok: true }
+  let snapshot
+  try {
+    snapshot = await withTimeout(
+      call<SandboxMethods, 'frame.export_state'>(
+        activeRpc,
+        'frame.export_state',
+        {},
+      ),
+      2000,
+      () => null,
+    )
+  } catch {
+    // Active frame uses an older bridge or disconnected before export.
+    return { ok: true }
+  }
+  if (!snapshot) return { ok: true }
+  let standbyRpc
+  try {
+    standbyRpc = await standbyConnection.connected
+  } catch (error) {
+    return {
+      ok: false,
+      reason: `Standby candidate disconnected before state handoff: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    }
+  }
+  try {
+    const outcome = await call<SandboxMethods, 'frame.adopt_state'>(
+      standbyRpc,
+      'frame.adopt_state',
+      { snapshot },
+    )
+    if (!outcome.ok) {
+      return { ok: false, reason: outcome.reason }
+    }
+    return { ok: true }
+  } catch (error) {
+    return {
+      ok: false,
+      reason: `Standby state adoption RPC failed: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    }
+  }
+}
+
+interface MountedSlot {
+  wrapper: HTMLDivElement
+  frame: HTMLIFrameElement
+  connection: FrameConnection
+  presented: ReturnType<typeof followPresentation>
+  resize: () => void
+  undo?: () => void
+  disposeDom: () => void
+}
 
 /**
  * Where a frame is shown, as the holder of a persistent runtime publishes it
@@ -76,6 +248,16 @@ export function BlockFrame({
   hidden = false,
   limited = false,
   presentation,
+  doubleBuffer = false,
+  candidateRevision,
+  documentId,
+  artifactId,
+  cancelled = false,
+  readinessPolicy,
+  verifyStandbyReady,
+  onActivated,
+  onStandbyFailed,
+  onSwapStatus,
 }: {
   src: string
   host: BridgeHost
@@ -91,13 +273,46 @@ export function BlockFrame({
   hidden?: boolean
   /** Where a holder shows this frame; absent, the page around it decides. */
   presentation?: FrameRoom
+  /** Prepare replacement revisions in an inert, authority-fenced standby slot and swap atomically. */
+  doubleBuffer?: boolean
+  /** Source revision number associated with `src`, carried on VisibleActivationReceipt. */
+  candidateRevision?: number
+  documentId?: string
+  artifactId?: string
+  /** When true, aborts standby staging and fences late completions/writes. */
+  cancelled?: boolean
+  /** Static readiness policy (e.g. disabling layout fallback for 3D/procedural scenes). */
+  readinessPolicy?: FrameReadinessPolicy
+  /** Optional readiness/migration check run after built-in state handoff before promoting standby. */
+  verifyStandbyReady?: (
+    connection: FrameConnection,
+    signal?: FrameReadySignal,
+    activeConnection?: FrameConnection,
+  ) => Promise<{ ok: true } | { ok: false; reason: string }>
+  onActivated?: (receipt: VisibleActivationReceipt) => void
+  onStandbyFailed?: (failure: StandbyFailure) => void
+  onSwapStatus?: (status: SwapStatusSnapshot) => void
 }) {
   const container = useRef<HTMLDivElement>(null)
   const [lost, setLost] = useState(false)
   const [generation, setGeneration] = useState(0)
   const connect = useRef(onConnection)
+  const onActivatedRef = useRef(onActivated)
+  const onStandbyFailedRef = useRef(onStandbyFailed)
+  const onSwapStatusRef = useRef(onSwapStatus)
+  const verifyReadyRef = useRef(verifyStandbyReady)
+  const hiddenRef = useRef(hidden)
+  const documentIdRef = useRef(documentId)
+  const artifactIdRef = useRef(artifactId)
   useEffect(() => {
     connect.current = onConnection
+    onActivatedRef.current = onActivated
+    onStandbyFailedRef.current = onStandbyFailed
+    onSwapStatusRef.current = onSwapStatus
+    verifyReadyRef.current = verifyStandbyReady
+    hiddenRef.current = hidden
+    documentIdRef.current = documentId
+    artifactIdRef.current = artifactId
   })
   const contextual = useContext(FramePresentation)
   const mode = presentation?.mode ?? contextual
@@ -107,42 +322,156 @@ export function BlockFrame({
   // Whether a holder decides this frame's rectangle, not the page around it.
   const byHolder = useRef(presentation !== undefined)
   const presenting = useRef<ReturnType<typeof followPresentation>>(undefined)
+  const standbyPresenting = useRef<ReturnType<typeof followPresentation>>(undefined)
   // The holder decides how much height the frame gets, so a new mode or a new
   // slot is both a new measurement and a new rectangle.
   const resize = useRef<() => void>(() => {})
+  const standbyResize = useRef<() => void>(() => {})
   useEffect(() => {
     modeNow.current = mode
     heldNow.current = held
     byHolder.current = presentation !== undefined
     presenting.current?.update()
+    standbyPresenting.current?.update()
     resize.current()
+    standbyResize.current()
   }, [mode, held, presentation])
 
+  // Double-buffered standby swap controller persists across `src` revisions.
+  const controllerRef = useRef<StandbySwapController<MountedSlot> | null>(null)
+  const lastSubmittedSrcRef = useRef<string | undefined>(undefined)
+
   useLayoutEffect(() => {
+    if (!doubleBuffer) return
     const parent = container.current
     if (!parent) return
+
+    const controller = new StandbySwapController<MountedSlot>({
+      artifactId: artifactIdRef.current,
+      documentId: documentIdRef.current,
+      isHidden: () => hiddenRef.current,
+      isVisible: () => frameVisible(parent),
+      onPromote: (next, previous, receipt) => {
+        const nextSlot = next.handle
+        nextSlot.wrapper.inert = false
+        nextSlot.wrapper.removeAttribute('inert')
+        nextSlot.wrapper.dataset.slot = 'block-frame-active'
+        nextSlot.wrapper.dataset.slotState = 'active'
+        nextSlot.wrapper.style.position = 'relative'
+        nextSlot.wrapper.style.inset = ''
+        nextSlot.wrapper.style.opacity = '1'
+        nextSlot.wrapper.style.pointerEvents = ''
+        nextSlot.wrapper.style.zIndex = '1'
+
+        if (previous) {
+          const prevSlot = previous.handle
+          prevSlot.wrapper.inert = true
+          prevSlot.wrapper.setAttribute('inert', '')
+          prevSlot.wrapper.dataset.slotState = 'retiring'
+          prevSlot.wrapper.style.opacity = '0'
+          prevSlot.wrapper.style.pointerEvents = 'none'
+          prevSlot.undo?.()
+          prevSlot.undo = undefined
+          nextSlot.undo = connect.current?.(nextSlot.connection)
+        }
+        presenting.current = nextSlot.presented
+        resize.current = nextSlot.resize
+        standbyPresenting.current = undefined
+        standbyResize.current = () => {}
+        nextSlot.presented.update()
+        nextSlot.resize()
+        onActivatedRef.current?.(receipt)
+      },
+      onStandbyFailed: (failure) => {
+        standbyPresenting.current = undefined
+        standbyResize.current = () => {}
+        onStandbyFailedRef.current?.(failure)
+      },
+      onStatusChange: (status) => {
+        onSwapStatusRef.current?.(status)
+      },
+    })
+    controllerRef.current = controller
+    lastSubmittedSrcRef.current = undefined
+
+    const onPointerDown = () => controller.setUserInteracting(true)
+    const onPointerEnd = () => controller.setUserInteracting(false)
+    const onCompositionStart = () => controller.setUserInteracting(true)
+    const onCompositionEnd = () => controller.setUserInteracting(false)
+    parent.addEventListener('pointerdown', onPointerDown, true)
+    window.addEventListener('pointerup', onPointerEnd, true)
+    window.addEventListener('pointercancel', onPointerEnd, true)
+    parent.addEventListener('compositionstart', onCompositionStart, true)
+    parent.addEventListener('compositionend', onCompositionEnd, true)
+
+    return () => {
+      parent.removeEventListener('pointerdown', onPointerDown, true)
+      window.removeEventListener('pointerup', onPointerEnd, true)
+      window.removeEventListener('pointercancel', onPointerEnd, true)
+      parent.removeEventListener('compositionstart', onCompositionStart, true)
+      parent.removeEventListener('compositionend', onCompositionEnd, true)
+      presenting.current = undefined
+      standbyPresenting.current = undefined
+      resize.current = () => {}
+      standbyResize.current = () => {}
+      controller.dispose()
+      controllerRef.current = null
+      lastSubmittedSrcRef.current = undefined
+    }
+  }, [doubleBuffer, limited, generation])
+
+  useEffect(() => {
+    const controller = controllerRef.current
+    if (!controller) return
+    if (cancelled) controller.cancel()
+    else controller.resetCancellation()
+  }, [cancelled])
+
+  // Double-buffered candidate staging on `src` changes.
+  useLayoutEffect(() => {
+    if (!doubleBuffer) return
+    const parent = container.current
+    const controller = controllerRef.current
+    if (!parent || !controller) return
+    if (lastSubmittedSrcRef.current === src) return
+    if (cancelled) return
+    lastSubmittedSrcRef.current = src
+
+    const initialActive = !controller.active
+    const wrapper = document.createElement('div')
+    wrapper.dataset.slot = initialActive
+      ? 'block-frame-active'
+      : 'block-frame-standby'
+    wrapper.dataset.slotState = initialActive ? 'active' : 'standby'
+    wrapper.className = 'w-full h-full'
+    if (initialActive) {
+      wrapper.inert = false
+      wrapper.style.position = 'relative'
+      wrapper.style.opacity = '1'
+      wrapper.style.zIndex = '1'
+    } else {
+      // Global HTML `inert` removes standby from pointer events, Tab order,
+      // and accessibility tree without invalid aria-hidden on focusable elements.
+      wrapper.inert = true
+      wrapper.setAttribute('inert', '')
+      wrapper.style.position = 'absolute'
+      wrapper.style.inset = '0'
+      wrapper.style.opacity = '0'
+      wrapper.style.pointerEvents = 'none'
+      wrapper.style.zIndex = '0'
+    }
+
     const frame = document.createElement('iframe')
     frame.title = title
     openFrame(frame, limited)
     frame.className = 'block w-full border-0 bg-transparent'
-    let undo: (() => void) | undefined
-    // What the frame's own content asked for, while the room does not decide.
+    wrapper.append(frame)
+
     let content = { height: 0, fills: false }
-    /**
-     * The element whose rectangle this frame follows (D1): the holder's slot
-     * when a holder shows it, and otherwise the room it is drawn in. Read each
-     * time, so a holder that publishes after the frame has loaded still decides
-     * it, and a frame drawn in place keeps its own room.
-     */
     const room = () =>
       byHolder.current
         ? presentationRoom(parent, () => heldNow.current)
         : presentationRoom(parent)
-    /**
-     * One sizing rule (D2): inline keeps the height the frame has always had,
-     * and a frame a holder fills takes the holder's own rectangle, so a page
-     * that says it outgrew the room scrolls inside its own frame instead.
-     */
     const size = () => {
       const filled = modeNow.current !== 'inline' ? room() : null
       frame.style.height = filled
@@ -151,12 +480,287 @@ export function BlockFrame({
           ? `${inlineFillHeight()}px`
           : `${content.height}px`
     }
-    // The element that decides the frame's height: the holder's room once it
-    // has one, and the frame's own container until then.
     const observer = new ResizeObserver(() => size())
     const observe = () => {
       observer.disconnect()
       observer.observe(room() ?? parent)
+    }
+
+    let slotId = -1
+    let mountedSlot: MountedSlot | undefined
+    let disposed = false
+    let explicitReadyObserved = false
+    let explicitPolicyOnly = Boolean(readinessPolicy?.explicitOnly)
+    let layoutSeen = false
+    let settleTimer: ReturnType<typeof setTimeout> | undefined
+    const STANDBY_SETTLE_MS = 180
+
+    const scheduleFallbackLayoutReady = () => {
+      if (disposed || explicitReadyObserved || explicitPolicyOnly || !layoutSeen)
+        return
+      if (initialActive) {
+        controller.markLayoutReady(slotId)
+        return
+      }
+      if (settleTimer !== undefined) return
+      // Compatibility startup window for ordinary HTML/React apps that do not
+      // declare explicit scene readiness. 3D/procedural scenes disable this path.
+      settleTimer = setTimeout(() => {
+        settleTimer = undefined
+        if (disposed || explicitReadyObserved || explicitPolicyOnly) return
+        controller.markLayoutReady(slotId)
+      }, STANDBY_SETTLE_MS)
+    }
+
+    const disposeSlot = () => {
+      if (disposed) return
+      disposed = true
+      if (settleTimer !== undefined) {
+        clearTimeout(settleTimer)
+        settleTimer = undefined
+      }
+      window.removeEventListener('resize', size)
+      observer.disconnect()
+      mountedSlot?.presented.stop()
+      mountedSlot?.undo?.()
+      if (mountedSlot) mountedSlot.undo = undefined
+      mountedSlot?.connection.dispose()
+      wrapper.remove()
+    }
+
+    // Reserve slot identity and live AuthorityGate before creating FrameConnection.
+    let connectionRef: FrameConnection | undefined
+    const placeholderHandle = {} as MountedSlot
+    const admitted = controller.beginCandidate(
+      {
+        src,
+        revision: candidateRevision,
+        handle: placeholderHandle,
+        dispose: disposeSlot,
+        readinessPolicy,
+        verifyReady: async (signal, active) => {
+          if (!connectionRef) {
+            return { ok: false, reason: 'Frame connection unavailable' }
+          }
+          const handedOff = await handoffStandbyState(
+            connectionRef,
+            active?.handle.connection,
+          )
+          if (!handedOff.ok) return handedOff
+          if (verifyReadyRef.current) {
+            return verifyReadyRef.current(
+              connectionRef,
+              signal,
+              active?.handle.connection,
+            )
+          }
+          return { ok: true }
+        },
+      },
+      { initialActive },
+    )
+    if (!admitted) return
+    slotId = admitted.slotId
+
+    const gate = controller.authorityGateFor(slotId)
+    const authoritativeHost = createAuthoritativeHost(
+      {
+        ...host,
+        onError: (error: FrameError) => {
+          const abortedStandby = controller.reportError(slotId, error)
+          if (!abortedStandby) host.onError?.(error)
+        },
+        onResize: (height, fills) => {
+          content = { height, fills: Boolean(fills) }
+          size()
+          if (height > 0 || fills) {
+            layoutSeen = true
+            scheduleFallbackLayoutReady()
+          }
+        },
+        onReadinessPolicy: (policy: FrameReadinessPolicy) => {
+          if (policy.explicitOnly) {
+            explicitPolicyOnly = true
+            if (settleTimer !== undefined) {
+              clearTimeout(settleTimer)
+              settleTimer = undefined
+            }
+          }
+          controller.setReadinessPolicy(slotId, policy)
+        },
+        onInteractionState: (state: FrameInteractionState) => {
+          controller.setIframeInteraction(slotId, state)
+        },
+        onReady: (signal) => {
+          explicitReadyObserved = true
+          if (settleTimer !== undefined) {
+            clearTimeout(settleTimer)
+            settleTimer = undefined
+          }
+          controller.markReadySignal(slotId, signal)
+        },
+        ...(snapshotKey !== undefined && {
+          onSnapshot: (html: string) => saveSnapshot(snapshotKey, html),
+        }),
+      },
+      gate,
+    )
+
+    const connection = new FrameConnection(
+      frame,
+      authoritativeHost,
+      () => {
+        if (controller.active?.id === slotId) {
+          disposeSlot()
+          setLost(true)
+        } else {
+          controller.reportError(slotId, {
+            message: 'Standby candidate navigated away before activation.',
+          })
+        }
+      },
+    )
+    connectionRef = connection
+
+    frame.src = src
+    parent.append(wrapper)
+    const presented = followPresentation(
+      connection,
+      parent,
+      () => modeNow.current,
+      {
+        room,
+        exclusions: () => hostExclusions(parent),
+        visible: () => frameVisible(parent),
+      },
+    )
+    const slotResize = () => {
+      observe()
+      size()
+    }
+    const slot: MountedSlot = {
+      wrapper,
+      frame,
+      connection,
+      presented,
+      resize: slotResize,
+      undo: initialActive ? connect.current?.(connection) : undefined,
+      disposeDom: disposeSlot,
+    }
+    Object.assign(placeholderHandle, slot)
+    mountedSlot = placeholderHandle
+
+    if (initialActive) {
+      presenting.current = presented
+      resize.current = slotResize
+    } else {
+      standbyPresenting.current = presented
+      standbyResize.current = slotResize
+    }
+    slotResize()
+    window.addEventListener('resize', size)
+
+    void connection.connected.then(
+      () => {
+        if (disposed) return
+        controller.markConnected(slotId)
+        // Full-bleed modes already have an explicit container rectangle; arm the
+        // fallback layout settle once connected if no explicit frame.ready arrived.
+        requestAnimationFrame(() => {
+          if (disposed) return
+          if (modeNow.current !== 'inline' || frame.clientHeight > 0) {
+            layoutSeen = true
+            scheduleFallbackLayoutReady()
+          }
+        })
+      },
+      () => {
+        if (disposed) return
+        controller.reportError(slotId, {
+          message: 'Frame disconnected before completing bridge handshake.',
+        })
+      },
+    )
+  }, [src, host, title, snapshotKey, candidateRevision, doubleBuffer, limited, generation, cancelled, readinessPolicy])
+
+  // Single-frame mount path for non-double-buffered blocks (code cells, plain HTML).
+  useLayoutEffect(() => {
+    if (doubleBuffer) return
+    const parent = container.current
+    if (!parent) return
+    const frame = document.createElement('iframe')
+    frame.title = title
+    openFrame(frame, limited)
+    frame.className = 'block w-full border-0 bg-transparent'
+    let undo: (() => void) | undefined
+    let activated = false
+    let content = { height: 0, fills: false }
+    const room = () =>
+      byHolder.current
+        ? presentationRoom(parent, () => heldNow.current)
+        : presentationRoom(parent)
+    const size = () => {
+      const filled = modeNow.current !== 'inline' ? room() : null
+      frame.style.height = filled
+        ? `${filled.clientHeight}px`
+        : content.fills
+          ? `${inlineFillHeight()}px`
+          : `${content.height}px`
+    }
+    const observer = new ResizeObserver(() => size())
+    const observe = () => {
+      observer.disconnect()
+      observer.observe(room() ?? parent)
+    }
+    let singleExplicitOnly = Boolean(readinessPolicy?.explicitOnly)
+    const emitSingleActivation = (signal?: FrameReadySignal) => {
+      if (activated || !onActivatedRef.current) return
+      if (singleExplicitOnly && !signal) return
+      if (readinessPolicy?.requireSceneEvidence && signal) {
+        if (
+          signal.stateRestored !== true ||
+          signal.subjectRendered !== true ||
+          signal.firstSubjectRendered !== true ||
+          signal.shadersReady === false
+        ) {
+          return
+        }
+      }
+      activated = true
+      const visible = !hiddenRef.current && frameVisible(parent)
+      const readinessSource: ReadinessSource = signal
+        ? signal.firstSubjectRendered === true ||
+          signal.kind === 'procedural' ||
+          signal.kind === 'scene' ||
+          signal.kind === '3d'
+          ? 'explicit-scene'
+          : 'explicit-app'
+        : 'layout-fallback'
+      onActivatedRef.current({
+        ...(artifactIdRef.current !== undefined && {
+          artifactId: artifactIdRef.current,
+        }),
+        ...(documentIdRef.current !== undefined && {
+          documentId: documentIdRef.current,
+        }),
+        ...(candidateRevision !== undefined && {
+          sourceRevision: candidateRevision,
+        }),
+        candidateGeneration: 1,
+        ownerEpoch: 1,
+        built: true,
+        hydrated: signal?.hydrated ?? true,
+        stateRestored: signal?.stateRestored ?? Boolean(signal),
+        subjectRendered: signal?.subjectRendered ?? true,
+        ...(signal?.firstSubjectRendered !== undefined && {
+          firstSubjectRendered: signal.firstSubjectRendered,
+        }),
+        interactionReady: signal?.interactionReady ?? true,
+        readinessSource,
+        visibleActive: visible,
+        collapsedOrHidden: !visible,
+        activatedAtMs: Date.now(),
+      })
     }
     const connection = new FrameConnection(
       frame,
@@ -165,6 +769,14 @@ export function BlockFrame({
         onResize: (height, fills) => {
           content = { height, fills: Boolean(fills) }
           size()
+        },
+        onReadinessPolicy: (policy: FrameReadinessPolicy) => {
+          if (policy.explicitOnly) singleExplicitOnly = true
+          host.onReadinessPolicy?.(policy)
+        },
+        onReady: (signal) => {
+          host.onReady?.(signal)
+          if (signal.interactionReady !== false) emitSingleActivation(signal)
         },
         ...(snapshotKey !== undefined && {
           onSnapshot: (html: string) => saveSnapshot(snapshotKey, html),
@@ -186,8 +798,6 @@ export function BlockFrame({
       () => modeNow.current,
       {
         room,
-        // Where the host's own composer and menus stand over this frame, from
-        // its top-left: what a Dock, a Stage or a note keeps clear of (D3).
         exclusions: () => hostExclusions(parent),
         visible: () => frameVisible(parent),
       },
@@ -198,8 +808,13 @@ export function BlockFrame({
       size()
     }
     resize.current()
-    // The window's own height is what an inline filler's height is a share of.
     window.addEventListener('resize', size)
+    void connection.connected.then(
+      () => {
+        requestAnimationFrame(() => emitSingleActivation())
+      },
+      () => {},
+    )
     return () => {
       resize.current = () => {}
       window.removeEventListener('resize', size)
@@ -209,14 +824,14 @@ export function BlockFrame({
       connection.dispose()
       frame.remove()
     }
-  }, [src, host, title, snapshotKey, generation, limited])
+  }, [src, host, title, snapshotKey, generation, limited, doubleBuffer, candidateRevision, readinessPolicy])
 
   return (
     <div
       ref={container}
       hidden={hidden}
       data-slot="block-frame"
-      className={cn('w-full', className)}
+      className={cn('relative w-full', className)}
     >
       {lost && (
         <BlockMessage>

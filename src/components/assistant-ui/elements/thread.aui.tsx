@@ -29,6 +29,7 @@ import { Composer, composerSurface } from '@/components/chat/composer'
 import type { ComposerLayout, ComposerSlots } from '@/components/chat/composer'
 import {
   placeComposer,
+  followComposerBox,
   useComposerFloat,
 } from '@/components/shell/composer-float'
 import { SavedPassageSearch } from '@/components/chat/saved-passage-search'
@@ -249,12 +250,16 @@ const ComposerSlot: FC<{
   // ends below the stage, so the element has to leave it to paint over the
   // scene. It is measured where it stood, and the host reproduces the track's
   // box: the composer keeps its width, scale and inset, and its glass sees the
-  // scene through its backdrop.
+  // scene through its backdrop. It is measured again as the track, the
+  // composer and the keyboard change shape, so it never keeps a box that was
+  // right once.
   useLayoutEffect(() => {
     const element = slot.current
     const space = placeholder.current
     if (!element || !space) return
-    placeComposer({ floating, layer, slot: element, space, float })
+    const placement = { floating, layer, slot: element, space, float }
+    placeComposer(placement)
+    return followComposerBox(placement)
   }, [floating, float, layer])
 
   return (

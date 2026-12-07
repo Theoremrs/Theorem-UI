@@ -10,6 +10,7 @@ import {
 } from './presentation'
 import { rpcOver, serve } from './sandbox/protocol'
 import type { Presentation, SandboxMethods } from './sandbox/protocol'
+import { observeSizes } from '../../../test/layout'
 
 const open = new Set<() => void>()
 afterEach(() => {
@@ -336,5 +337,52 @@ test('a scroll moves the page’s overlays over the frame, so the frame is told 
     presenting.stop()
     rect.mockRestore()
     scroller.remove()
+  }
+})
+
+test('an overlay that grows over the frame tells it again, with nothing scrolled or resized (WP1)', async () => {
+  // The composer floats over the scene's foot and grows where it is: a wrapped
+  // line, an attachment, the slash menu. Nothing in the page scrolls or
+  // resizes, so neither the frame's own size, the room's, nor the window says
+  // so — the overlay's own box has to.
+  const sizes = observeSizes()
+  const { sent, connection } = frameEnd()
+  const frame = document.createElement('div')
+  const composer = document.createElement('div')
+  composer.dataset.runtimeExclusion = ''
+  document.body.append(frame, composer)
+  const boxes = new Map<Element, DOMRect>([
+    [frame, new DOMRect(0, 0, 1000, 700)],
+    [composer, new DOMRect(100, 560, 800, 116)],
+  ])
+  const rect = spyOn(
+    HTMLElement.prototype,
+    'getBoundingClientRect',
+  ).mockImplementation(function (this: HTMLElement) {
+    return boxes.get(this) ?? new DOMRect(0, 0, 0, 0)
+  })
+  const presenting = followPresentation(connection, frame, () => 'expanded', {
+    room: () => roomOfHeight({ value: 700 }),
+    exclusions: () => hostExclusions(frame),
+  })
+  try {
+    await deliver()
+    expect(sent.at(-1)?.exclusions).toEqual([
+      { x: 100, y: 560, width: 800, height: 116 },
+    ])
+    expect(sizes.watching(composer)).toBe(true)
+    // It takes two more lines of the draft: 40px taller, its foot where it was.
+    boxes.set(composer, new DOMRect(100, 520, 800, 156))
+    sizes.fire(composer)
+    await deliver()
+    expect(sent.at(-1)?.exclusions).toEqual([
+      { x: 100, y: 520, width: 800, height: 156 },
+    ])
+  } finally {
+    presenting.stop()
+    rect.mockRestore()
+    sizes.stop()
+    frame.remove()
+    composer.remove()
   }
 })

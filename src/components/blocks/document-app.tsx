@@ -41,7 +41,7 @@ import type {
   DossierState,
   FrameError,
 } from '@/lib/blocks/sandbox/protocol'
-import { describeError } from '@/lib/theorem/client'
+import { describeError, mutate, theorem } from '@/lib/theorem/client'
 import { appDocumentFor } from '@/lib/theorem/apps'
 import {
   APP_PENDING_CONTEXT_MESSAGE,
@@ -73,8 +73,13 @@ import type { RuntimeSurface } from '@/components/artifacts/artifact-runtime'
 import { cn } from '@/lib/utils'
 import { AppElement } from './app-element'
 import { AppProblems } from './app-problems'
-import { BlockFrame } from './block-frame'
-import type { FrameRoom } from './block-frame'
+import { BlockFrame, detectExplicitReadinessPolicy } from './block-frame'
+import type {
+  FrameRoom,
+  StandbyFailure,
+  SwapStatusSnapshot,
+  VisibleActivationReceipt,
+} from './block-frame'
 import { BlockMessage } from './block-status'
 import { appDeclarations } from './html-app-handler'
 import { SourceEditor } from './source-editor'
@@ -126,7 +131,7 @@ function useHostedPreview(snapshot: AppSnapshot, ready: Promise<void> | undefine
     shown?: Shown
     failed?: { html: string; problems: Array<AppProblem>; error?: string }
   }>({})
-  const urls = useRef(new Set<string>())
+  const urls = useRef<Array<string>>([])
   useEffect(() => {
     if (!ready) return
     let active = true
@@ -134,8 +139,13 @@ function useHostedPreview(snapshot: AppSnapshot, ready: Promise<void> | undefine
       ([page]) => {
         if (!active) return
         const src = URL.createObjectURL(new Blob([page], { type: 'text/html' }))
-        for (const url of urls.current) URL.revokeObjectURL(url)
-        urls.current = new Set([src])
+        // Keep the previous blob URL alive while double-buffered standby swaps,
+        // revoking only older retired URLs beyond the active + standby pair.
+        urls.current.push(src)
+        while (urls.current.length > 2) {
+          const retired = urls.current.shift()
+          if (retired) URL.revokeObjectURL(retired)
+        }
         setState({ shown: { html, src, page, snapshot: building.current } })
       },
       (failure: unknown) => {
@@ -154,9 +164,9 @@ function useHostedPreview(snapshot: AppSnapshot, ready: Promise<void> | undefine
     }
   }, [html, ready])
   useEffect(() => {
-    const made = urls.current
     return () => {
-      for (const url of made) URL.revokeObjectURL(url)
+      for (const url of urls.current) URL.revokeObjectURL(url)
+      urls.current = []
     }
   }, [])
   const failed = state.failed?.html === html ? state.failed : undefined
@@ -249,6 +259,48 @@ function AppPreview({
   const { state, error: stateError } = useDocumentReplica(app)
   const preview = useHostedPreview(snapshot, state?.ready)
   const { shown } = preview
+  const [swapStatus, setSwapStatus] = useState<SwapStatusSnapshot>()
+  const [standbyFailure, setStandbyFailure] = useState<StandbyFailure>()
+  const postedActivations = useRef(new Set<string>())
+  const activeRunId = useAuiState((s) => {
+    const thread = s.optional.thread
+    if (!thread?.isRunning) return undefined
+    const last = thread.messages.at(-1)
+    const custom = (
+      last?.metadata as { custom?: Record<string, unknown> } | undefined
+    )?.custom
+    return typeof custom?.theoremRunId === 'string'
+      ? custom.theoremRunId
+      : undefined
+  })
+  const activeRunIdRef = useRef(activeRunId)
+  useEffect(() => {
+    activeRunIdRef.current = activeRunId
+  })
+  const handleActivated = useCallback(
+    (receipt: VisibleActivationReceipt) => {
+      setStandbyFailure(undefined)
+      const runId = activeRunIdRef.current
+      if (!runId || !receipt.documentId || !receipt.sourceRevision) return
+      const key = `${runId}:${receipt.documentId}:${receipt.sourceRevision}:${receipt.visibleActive ? 'v' : 'h'}`
+      if (postedActivations.current.has(key)) return
+      postedActivations.current.add(key)
+      void mutate((headers) =>
+        theorem().chat.runs.command({
+          runId,
+          command: 'artifact-activation',
+          receipt: { ...receipt },
+          ...headers,
+        } as unknown as Parameters<
+          ReturnType<typeof theorem>['chat']['runs']['command']
+        >[0]),
+      ).catch(() => {})
+    },
+    [],
+  )
+  const handleStandbyFailed = useCallback((failure: StandbyFailure) => {
+    setStandbyFailure(failure)
+  }, [])
   // What a question names: the revision running, not merely the latest saved.
   useEffect(() => {
     displayedRef.current = {
@@ -257,9 +309,15 @@ function AppPreview({
     }
   })
   const types = useTypeCheck(snapshot.html, preview.current)
-  const runningPosition = shown && String(shown.snapshot.revision.position)
-  const failedBuild = Boolean(preview.problems.length || preview.error)
-  const runsCurrent = preview.current
+  const runningPosition =
+    swapStatus?.activeRevision !== undefined
+      ? String(swapStatus.activeRevision)
+      : shown && String(shown.snapshot.revision.position)
+  const failedBuild = Boolean(
+    preview.problems.length || preview.error || standbyFailure,
+  )
+  const runsCurrent =
+    preview.current && !swapStatus?.preparing && !standbyFailure
   const report = useRef(onReport)
   useEffect(() => {
     report.current = onReport
@@ -267,11 +325,11 @@ function AppPreview({
   useEffect(() => {
     report.current?.({
       running: runningPosition || undefined,
-      building: !runsCurrent && !failedBuild,
+      building: (!runsCurrent && !failedBuild) || Boolean(swapStatus?.preparing),
       failed: !runsCurrent && failedBuild,
       current: runsCurrent,
     })
-  }, [runningPosition, runsCurrent, failedBuild])
+  }, [runningPosition, runsCurrent, failedBuild, swapStatus?.preparing])
   const start = useRef(onStart)
   useEffect(() => {
     start.current = onStart
@@ -363,8 +421,19 @@ function AppPreview({
   )
   // What the frame threw belongs to the revision in it; it is listed with the
   // source's own problems only while that revision is the current one.
+  const standbyProblems: Array<AppProblem> = standbyFailure
+    ? [
+        standbyFailure.error && shown
+          ? traceFrameError(standbyFailure.error, hosted.hostedBuild(shown.page))
+          : {
+              kind: 'runtime',
+              message: standbyFailure.reason,
+            },
+      ]
+    : []
   const problems = [
     ...preview.problems,
+    ...standbyProblems,
     ...(preview.current
       ? [
           ...types.problems,
@@ -380,7 +449,7 @@ function AppPreview({
       {error && <BlockMessage tone="error">{error}</BlockMessage>}
       <AppProblems
         problems={problems}
-        kept={Boolean(shown) && !preview.current}
+        kept={Boolean(shown) && (!preview.current || Boolean(standbyFailure))}
         checking={types.checking}
         checkError={types.error}
         onFix={
@@ -394,9 +463,19 @@ function AppPreview({
         }
       />
       {!shown && !error && !problems.length && (
-        <p role="status">Loading App…</p>
+        <div role="status" className="flex items-center gap-2 text-xs text-ink-muted">
+          <progress
+            aria-label="Preparing interactive artifact"
+            className="h-1.5 w-24 overflow-hidden rounded-full accent-current motion-reduce:animate-none"
+          />
+          <span>Preparing interactive artifact…</span>
+        </div>
       )}
     </>
+  )
+  const readinessPolicy = useMemo(
+    () => (shown ? detectExplicitReadinessPolicy(shown.html) : undefined),
+    [shown?.html],
   )
   // A holder fills the stage: the frame is the whole rectangle, and what the
   // App has to say about itself floats over it rather than shortening it (D2).
@@ -421,6 +500,13 @@ function AppPreview({
           title={snapshot.title}
           onConnection={connected}
           presentation={presentation}
+          doubleBuffer={carriesSource(shown.html)}
+          readinessPolicy={readinessPolicy}
+          candidateRevision={Number(shown.snapshot.revision.position)}
+          documentId={app.documentId}
+          onActivated={handleActivated}
+          onStandbyFailed={handleStandbyFailed}
+          onSwapStatus={setSwapStatus}
           className={fills ? 'absolute inset-0' : undefined}
         />
       )}

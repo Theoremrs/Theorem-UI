@@ -1,0 +1,992 @@
+{
+  "schema": "theorem.procedural-package/1",
+  "id": "helical-field-observatory",
+  "title": "Helical Field Observatory",
+  "description": "Time-driven 3D parametric helical ribbon and counter-wound point-field observatory driven by a pinned cables.gl phase operator, harmonic signal modulator, continuous 12-second orbital camera rig, and the unmodified reused geom.proximityReveal component.",
+  "worldId": "world:helical-field-observatory",
+  "runId": "run:helical-field-observatory:1",
+  "revision": 1,
+  "activeBindingRevision": "binding-1",
+  "timeline": {
+    "duration": 12,
+    "fps": 30,
+    "seed": 108,
+    "currentTime": 0,
+    "playing": false
+  },
+  "shots": [
+    {
+      "id": "shot-overview",
+      "label": "Overview 0.0s",
+      "time": 0,
+      "description": "Opening orbital view across the counter-wound cyan-violet and gold-rose helical fields."
+    },
+    {
+      "id": "shot-sweep",
+      "label": "Sweep 3.5s",
+      "time": 3.5,
+      "description": "Proximity wavefront sweeps across the ascending helix braid as cables.gl phase modulation advances."
+    },
+    {
+      "id": "shot-apex",
+      "label": "Apex 7.0s",
+      "time": 7,
+      "description": "Opposite-quadrant orbital pass illuminating the counter-wound gold-rose filaments through the reveal shell."
+    },
+    {
+      "id": "shot-closure",
+      "label": "Closure 10.5s",
+      "time": 10.5,
+      "description": "Final quadrant sweep approaching full 360-degree orbital and harmonic phase closure."
+    }
+  ],
+  "nodes": [
+    {
+      "id": "time_clock",
+      "opType": "time.clock",
+      "family": "TIMING",
+      "label": "Observatory Clock",
+      "params": {
+        "timeScale": 1,
+        "offset": 0
+      },
+      "position": {
+        "x": 40,
+        "y": 220
+      }
+    },
+    {
+      "id": "cables_phase",
+      "opType": "cables.signal",
+      "family": "SIGNAL",
+      "label": "cables.gl Helix Phase",
+      "params": {
+        "opName": "Ops.Theorem.Observatory.HelixPhaseDriver",
+        "outputPort": "out",
+        "a": 0.52359878,
+        "b": 0.38,
+        "source": "const x = op.inFloat(\"x\", 0);\nconst a = op.inFloat(\"a\", 0.52359878);\nconst b = op.inFloat(\"b\", 0.38);\nconst out = op.outNumber(\"out\");\nfunction update() {\n  const t = Number(x.get());\n  const rate = Number(a.get());\n  const harmonic = Number(b.get());\n  out.set(t * rate + Math.sin(t * 1.04719755) * harmonic);\n}\nx.onChange = update;\na.onChange = update;\nb.onChange = update;\nupdate();"
+      },
+      "position": {
+        "x": 250,
+        "y": 110
+      }
+    },
+    {
+      "id": "harmonic_mod",
+      "opType": "signal.harmonicModulator",
+      "family": "SIGNAL",
+      "label": "Harmonic Field Modulator",
+      "params": {
+        "baseSpread": 0.72,
+        "breathAmplitude": 0.24,
+        "breathRate": 1.04719755,
+        "counterRatio": 0.85,
+        "phaseOffset": 3.14159265,
+        "baseBrightness": 1.18,
+        "shimmerAmplitude": 0.14
+      },
+      "position": {
+        "x": 470,
+        "y": 110
+      },
+      "authoredSourceId": "op:signal.harmonicModulator"
+    },
+    {
+      "id": "field_cyan_violet",
+      "opType": "geom.pointField",
+      "family": "GEOMETRY",
+      "label": "Cyan-Violet Helix Field",
+      "params": {
+        "count": 1350,
+        "radius": 6.1,
+        "height": 8.6,
+        "turns": 3.75,
+        "spread": 0.72,
+        "colorA": "#38bdf8",
+        "colorB": "#a78bfa",
+        "size": 4.8,
+        "alpha": 0.94,
+        "groupId": "field-cyan-violet"
+      },
+      "position": {
+        "x": 710,
+        "y": 20
+      }
+    },
+    {
+      "id": "field_gold_rose",
+      "opType": "geom.pointField",
+      "family": "GEOMETRY",
+      "label": "Gold-Rose Counter Field",
+      "params": {
+        "count": 1250,
+        "radius": 5,
+        "height": 8,
+        "turns": -3.25,
+        "spread": 0.68,
+        "colorA": "#fbbf24",
+        "colorB": "#fb7185",
+        "size": 4.4,
+        "alpha": 0.92,
+        "groupId": "field-gold-rose"
+      },
+      "position": {
+        "x": 710,
+        "y": 120
+      }
+    },
+    {
+      "id": "curve_primary_helix",
+      "opType": "geom.curve",
+      "family": "GEOMETRY",
+      "label": "Primary Orbital Helix",
+      "params": {
+        "mode": "helix",
+        "samples": 260,
+        "radius": 6.15,
+        "turns": 3.75,
+        "height": 8.6,
+        "color": "#38bdf8",
+        "alpha": 0.96,
+        "closed": false,
+        "groupId": "curve-primary-helix"
+      },
+      "position": {
+        "x": 710,
+        "y": 220
+      }
+    },
+    {
+      "id": "curve_counter_helix",
+      "opType": "geom.curve",
+      "family": "GEOMETRY",
+      "label": "Counter Orbital Helix",
+      "params": {
+        "mode": "helix",
+        "samples": 240,
+        "radius": 5.05,
+        "turns": -3.25,
+        "height": 8,
+        "color": "#fbbf24",
+        "alpha": 0.9,
+        "closed": false,
+        "groupId": "curve-counter-helix"
+      },
+      "position": {
+        "x": 710,
+        "y": 320
+      }
+    },
+    {
+      "id": "curve_datum_ring",
+      "opType": "geom.curve",
+      "family": "GEOMETRY",
+      "label": "Equatorial Datum Ring",
+      "params": {
+        "mode": "explicit",
+        "points": [
+          [
+            7.4,
+            -1.05,
+            0
+          ],
+          [
+            7.3718,
+            -1.05,
+            0.645
+          ],
+          [
+            7.2876,
+            -1.05,
+            1.285
+          ],
+          [
+            7.1479,
+            -1.05,
+            1.9153
+          ],
+          [
+            6.9537,
+            -1.05,
+            2.5309
+          ],
+          [
+            6.7067,
+            -1.05,
+            3.1274
+          ],
+          [
+            6.4086,
+            -1.05,
+            3.7
+          ],
+          [
+            6.0617,
+            -1.05,
+            4.2445
+          ],
+          [
+            5.6687,
+            -1.05,
+            4.7566
+          ],
+          [
+            5.2326,
+            -1.05,
+            5.2326
+          ],
+          [
+            4.7566,
+            -1.05,
+            5.6687
+          ],
+          [
+            4.2445,
+            -1.05,
+            6.0617
+          ],
+          [
+            3.7,
+            -1.05,
+            6.4086
+          ],
+          [
+            3.1274,
+            -1.05,
+            6.7067
+          ],
+          [
+            2.5309,
+            -1.05,
+            6.9537
+          ],
+          [
+            1.9153,
+            -1.05,
+            7.1479
+          ],
+          [
+            1.285,
+            -1.05,
+            7.2876
+          ],
+          [
+            0.645,
+            -1.05,
+            7.3718
+          ],
+          [
+            0,
+            -1.05,
+            7.4
+          ],
+          [
+            -0.645,
+            -1.05,
+            7.3718
+          ],
+          [
+            -1.285,
+            -1.05,
+            7.2876
+          ],
+          [
+            -1.9153,
+            -1.05,
+            7.1479
+          ],
+          [
+            -2.5309,
+            -1.05,
+            6.9537
+          ],
+          [
+            -3.1274,
+            -1.05,
+            6.7067
+          ],
+          [
+            -3.7,
+            -1.05,
+            6.4086
+          ],
+          [
+            -4.2445,
+            -1.05,
+            6.0617
+          ],
+          [
+            -4.7566,
+            -1.05,
+            5.6687
+          ],
+          [
+            -5.2326,
+            -1.05,
+            5.2326
+          ],
+          [
+            -5.6687,
+            -1.05,
+            4.7566
+          ],
+          [
+            -6.0617,
+            -1.05,
+            4.2445
+          ],
+          [
+            -6.4086,
+            -1.05,
+            3.7
+          ],
+          [
+            -6.7067,
+            -1.05,
+            3.1274
+          ],
+          [
+            -6.9537,
+            -1.05,
+            2.5309
+          ],
+          [
+            -7.1479,
+            -1.05,
+            1.9153
+          ],
+          [
+            -7.2876,
+            -1.05,
+            1.285
+          ],
+          [
+            -7.3718,
+            -1.05,
+            0.645
+          ],
+          [
+            -7.4,
+            -1.05,
+            0
+          ],
+          [
+            -7.3718,
+            -1.05,
+            -0.645
+          ],
+          [
+            -7.2876,
+            -1.05,
+            -1.285
+          ],
+          [
+            -7.1479,
+            -1.05,
+            -1.9153
+          ],
+          [
+            -6.9537,
+            -1.05,
+            -2.5309
+          ],
+          [
+            -6.7067,
+            -1.05,
+            -3.1274
+          ],
+          [
+            -6.4086,
+            -1.05,
+            -3.7
+          ],
+          [
+            -6.0617,
+            -1.05,
+            -4.2445
+          ],
+          [
+            -5.6687,
+            -1.05,
+            -4.7566
+          ],
+          [
+            -5.2326,
+            -1.05,
+            -5.2326
+          ],
+          [
+            -4.7566,
+            -1.05,
+            -5.6687
+          ],
+          [
+            -4.2445,
+            -1.05,
+            -6.0617
+          ],
+          [
+            -3.7,
+            -1.05,
+            -6.4086
+          ],
+          [
+            -3.1274,
+            -1.05,
+            -6.7067
+          ],
+          [
+            -2.5309,
+            -1.05,
+            -6.9537
+          ],
+          [
+            -1.9153,
+            -1.05,
+            -7.1479
+          ],
+          [
+            -1.285,
+            -1.05,
+            -7.2876
+          ],
+          [
+            -0.645,
+            -1.05,
+            -7.3718
+          ],
+          [
+            0,
+            -1.05,
+            -7.4
+          ],
+          [
+            0.645,
+            -1.05,
+            -7.3718
+          ],
+          [
+            1.285,
+            -1.05,
+            -7.2876
+          ],
+          [
+            1.9153,
+            -1.05,
+            -7.1479
+          ],
+          [
+            2.5309,
+            -1.05,
+            -6.9537
+          ],
+          [
+            3.1274,
+            -1.05,
+            -6.7067
+          ],
+          [
+            3.7,
+            -1.05,
+            -6.4086
+          ],
+          [
+            4.2445,
+            -1.05,
+            -6.0617
+          ],
+          [
+            4.7566,
+            -1.05,
+            -5.6687
+          ],
+          [
+            5.2326,
+            -1.05,
+            -5.2326
+          ],
+          [
+            5.6687,
+            -1.05,
+            -4.7566
+          ],
+          [
+            6.0617,
+            -1.05,
+            -4.2445
+          ],
+          [
+            6.4086,
+            -1.05,
+            -3.7
+          ],
+          [
+            6.7067,
+            -1.05,
+            -3.1274
+          ],
+          [
+            6.9537,
+            -1.05,
+            -2.5309
+          ],
+          [
+            7.1479,
+            -1.05,
+            -1.9153
+          ],
+          [
+            7.2876,
+            -1.05,
+            -1.285
+          ],
+          [
+            7.3718,
+            -1.05,
+            -0.645
+          ]
+        ],
+        "color": "#0ea5e9",
+        "alpha": 0.48,
+        "closed": true,
+        "groupId": "datum-ring"
+      },
+      "position": {
+        "x": 710,
+        "y": 420
+      }
+    },
+    {
+      "id": "datum_grid",
+      "opType": "geom.grid",
+      "family": "GEOMETRY",
+      "label": "Observatory Datum Grid",
+      "params": {
+        "width": 18,
+        "depth": 18,
+        "divisionsX": 12,
+        "divisionsZ": 12,
+        "y": -1.1,
+        "centerX": 0,
+        "centerZ": 0,
+        "color": "#1e3a5f",
+        "alpha": 0.34,
+        "groupId": "datum-grid"
+      },
+      "position": {
+        "x": 710,
+        "y": 520
+      }
+    },
+    {
+      "id": "merge_field",
+      "opType": "geom.merge",
+      "family": "GEOMETRY",
+      "label": "Merge Observatory Field",
+      "params": {},
+      "position": {
+        "x": 960,
+        "y": 240
+      }
+    },
+    {
+      "id": "camera_orbit",
+      "opType": "camera.orbit",
+      "family": "CAMERA",
+      "label": "Orbital Sweep Camera",
+      "params": {
+        "target": [
+          0,
+          3.5,
+          0
+        ],
+        "radius": 13.5,
+        "elevation": 3.8,
+        "angularSpeedDeg": 30,
+        "startAngleDeg": 22,
+        "fovDeg": 46
+      },
+      "position": {
+        "x": 470,
+        "y": 430
+      }
+    },
+    {
+      "id": "proximity_reveal",
+      "opType": "geom.proximityReveal",
+      "family": "GEOMETRY",
+      "label": "Proximity Reveal",
+      "params": {
+        "revealRadius": 12.5,
+        "falloffWidth": 4.5,
+        "ambientFloor": 0.02,
+        "wavefrontBoost": 0.85,
+        "wavefrontTint": "#38bdf8",
+        "pointSizeBoost": 0.85,
+        "minPointScale": 0.52,
+        "forwardBias": 0,
+        "bypassWhenOrtho": true,
+        "orthoThreshold": 0.65
+      },
+      "position": {
+        "x": 1180,
+        "y": 240
+      },
+      "authoredSourceId": "op:geom.proximityReveal"
+    },
+    {
+      "id": "render_scene",
+      "opType": "render.lineScene",
+      "family": "RENDER",
+      "label": "Observatory Line & Point Renderer",
+      "params": {
+        "backgroundColor": "#04060d",
+        "occludedLineAlpha": 0.12,
+        "showHiddenLines": true,
+        "lineBrightness": 1.18,
+        "pointScale": 1.15,
+        "focalWorldPoint": [
+          0,
+          3.5,
+          0
+        ]
+      },
+      "position": {
+        "x": 1420,
+        "y": 240
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e_clock_cables",
+      "fromNode": "time_clock",
+      "fromPort": "time",
+      "toNode": "cables_phase",
+      "toPort": "x"
+    },
+    {
+      "id": "e_clock_harmonic",
+      "fromNode": "time_clock",
+      "fromPort": "time",
+      "toNode": "harmonic_mod",
+      "toPort": "time"
+    },
+    {
+      "id": "e_cables_harmonic",
+      "fromNode": "cables_phase",
+      "fromPort": "out",
+      "toNode": "harmonic_mod",
+      "toPort": "phase"
+    },
+    {
+      "id": "e_clock_camera",
+      "fromNode": "time_clock",
+      "fromPort": "time",
+      "toNode": "camera_orbit",
+      "toPort": "time"
+    },
+    {
+      "id": "e_cables_field_cyan",
+      "fromNode": "cables_phase",
+      "fromPort": "out",
+      "toNode": "field_cyan_violet",
+      "toPort": "phase"
+    },
+    {
+      "id": "e_harmonic_spread_cyan",
+      "fromNode": "harmonic_mod",
+      "fromPort": "spread",
+      "toNode": "field_cyan_violet",
+      "toPort": "spread"
+    },
+    {
+      "id": "e_harmonic_phase_gold",
+      "fromNode": "harmonic_mod",
+      "fromPort": "counterPhase",
+      "toNode": "field_gold_rose",
+      "toPort": "phase"
+    },
+    {
+      "id": "e_harmonic_spread_gold",
+      "fromNode": "harmonic_mod",
+      "fromPort": "spread",
+      "toNode": "field_gold_rose",
+      "toPort": "spread"
+    },
+    {
+      "id": "e_cables_curve_primary",
+      "fromNode": "cables_phase",
+      "fromPort": "out",
+      "toNode": "curve_primary_helix",
+      "toPort": "phase"
+    },
+    {
+      "id": "e_harmonic_curve_counter",
+      "fromNode": "harmonic_mod",
+      "fromPort": "counterPhase",
+      "toNode": "curve_counter_helix",
+      "toPort": "phase"
+    },
+    {
+      "id": "e_merge_g0",
+      "fromNode": "field_cyan_violet",
+      "fromPort": "geometry",
+      "toNode": "merge_field",
+      "toPort": "g0"
+    },
+    {
+      "id": "e_merge_g1",
+      "fromNode": "field_gold_rose",
+      "fromPort": "geometry",
+      "toNode": "merge_field",
+      "toPort": "g1"
+    },
+    {
+      "id": "e_merge_g2",
+      "fromNode": "curve_primary_helix",
+      "fromPort": "geometry",
+      "toNode": "merge_field",
+      "toPort": "g2"
+    },
+    {
+      "id": "e_merge_g3",
+      "fromNode": "curve_counter_helix",
+      "fromPort": "geometry",
+      "toNode": "merge_field",
+      "toPort": "g3"
+    },
+    {
+      "id": "e_merge_g4",
+      "fromNode": "curve_datum_ring",
+      "fromPort": "geometry",
+      "toNode": "merge_field",
+      "toPort": "g4"
+    },
+    {
+      "id": "e_merge_g5",
+      "fromNode": "datum_grid",
+      "fromPort": "geometry",
+      "toNode": "merge_field",
+      "toPort": "g5"
+    },
+    {
+      "id": "e_merge_reveal",
+      "fromNode": "merge_field",
+      "fromPort": "geometry",
+      "toNode": "proximity_reveal",
+      "toPort": "geometry"
+    },
+    {
+      "id": "e_camera_reveal",
+      "fromNode": "camera_orbit",
+      "fromPort": "camera",
+      "toNode": "proximity_reveal",
+      "toPort": "camera"
+    },
+    {
+      "id": "e_reveal_render",
+      "fromNode": "proximity_reveal",
+      "fromPort": "geometry",
+      "toNode": "render_scene",
+      "toPort": "geometry"
+    },
+    {
+      "id": "e_camera_render",
+      "fromNode": "camera_orbit",
+      "fromPort": "camera",
+      "toNode": "render_scene",
+      "toPort": "camera"
+    },
+    {
+      "id": "e_harmonic_brightness",
+      "fromNode": "harmonic_mod",
+      "fromPort": "brightness",
+      "toNode": "render_scene",
+      "toPort": "lineBrightness"
+    }
+  ],
+  "authoredOperators": [
+    {
+      "id": "op:geom.proximityReveal",
+      "opType": "geom.proximityReveal",
+      "family": "GEOMETRY",
+      "label": "Proximity Reveal",
+      "description": "Progressively reveals 3D SceneGeometryStream meshes (edges & solid triangles), curves (per-vertex alphas), and point clouds (per-point alphas, sizes, & glow) around a camera or explicit 3D probe position, with a luminous wavefront accent and optional orthographic plan bypass.",
+      "inputs": [
+        {
+          "name": "geometry",
+          "kind": "geometry",
+          "description": "Input 3D scene geometry stream containing meshes, curves, and/or point clouds."
+        },
+        {
+          "name": "camera",
+          "kind": "camera",
+          "optional": true,
+          "description": "Optional camera pose; provides default probe position (camera.position) and orthoBlend for floor-plan bypass."
+        },
+        {
+          "name": "probePosition",
+          "kind": "vec3",
+          "optional": true,
+          "description": "Optional explicit 3D reveal center; overrides camera.position when connected, else falls back to camera.position or [0, 0, 0]."
+        }
+      ],
+      "outputs": [
+        {
+          "name": "geometry",
+          "kind": "geometry",
+          "description": "Proximity-revealed geometry stream preserving all primitives while modulating opacity, wavefront luminance, and point size."
+        }
+      ],
+      "defaultParams": {
+        "revealRadius": 12.5,
+        "falloffWidth": 6.5,
+        "ambientFloor": 0.045,
+        "wavefrontBoost": 0.55,
+        "wavefrontTint": [
+          1,
+          0.97,
+          0.9
+        ],
+        "pointSizeBoost": 0.45,
+        "minPointScale": 0.55,
+        "forwardBias": 0,
+        "bypassWhenOrtho": true,
+        "orthoThreshold": 0.65
+      },
+      "author": "agent-1-lcr03",
+      "source": "const geom = inputs.geometry;\nif (!geom || geom.kind !== 'geometry') {\n  return { geometry: ctx.geometry.empty() };\n}\n\nfunction numParam(val, fallback) {\n  if (val === undefined || val === null || val === '') return fallback;\n  const n = Number(val);\n  return Number.isFinite(n) ? n : fallback;\n}\n\nfunction parseVec3(val) {\n  if (Array.isArray(val) && val.length >= 3) {\n    const x = Number(val[0]);\n    const y = Number(val[1]);\n    const z = Number(val[2]);\n    if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)) {\n      return [x, y, z];\n    }\n  } else if (val && typeof val === 'object') {\n    const x = Number(val.x);\n    const y = Number(val.y);\n    const z = Number(val.z);\n    if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)) {\n      return [x, y, z];\n    }\n  }\n  return null;\n}\n\nfunction parseRgb(val, fallback) {\n  if (Array.isArray(val) && val.length >= 3) {\n    const r = Number(val[0]);\n    const g = Number(val[1]);\n    const b = Number(val[2]);\n    if (Number.isFinite(r) && Number.isFinite(g) && Number.isFinite(b)) {\n      return [\n        ctx.math.clamp(r, 0, 1),\n        ctx.math.clamp(g, 0, 1),\n        ctx.math.clamp(b, 0, 1),\n      ];\n    }\n  }\n  if (typeof val === 'string') {\n    const m = /^#?([0-9a-f]{6})$/i.exec(val.trim());\n    if (m) {\n      const n = parseInt(m[1], 16);\n      return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];\n    }\n  }\n  return fallback;\n}\n\nconst cam = inputs.camera && inputs.camera.kind === 'camera' ? inputs.camera : null;\nconst explicitProbe = parseVec3(inputs.probePosition);\nconst camPos = cam ? parseVec3(cam.position) : null;\nconst paramProbe = parseVec3(params.probePosition);\nlet probe = explicitProbe || camPos || paramProbe || [0, 0, 0];\n\nconst revealRadius = Math.max(\n  0.001,\n  numParam(params.nearRadius, numParam(params.revealRadius, 12.5)),\n);\nconst falloffWidth = Math.max(\n  0.001,\n  numParam(params.softness, numParam(params.falloffWidth, 6.5)),\n);\nconst ambientFloor = ctx.math.clamp(numParam(params.ambientFloor, 0.045), 0, 1);\nconst wavefrontBoost = ctx.math.clamp(numParam(params.wavefrontBoost, 0.55), 0, 2);\nconst wavefrontTint = parseRgb(params.wavefrontTint, [1.0, 0.97, 0.9]);\nconst pointSizeBoost = ctx.math.clamp(numParam(params.pointSizeBoost, 0.45), 0, 3);\nconst minPointScale = ctx.math.clamp(numParam(params.minPointScale, 0.55), 0.1, 1);\nconst forwardBias = numParam(params.forwardBias, 0);\nconst bypassWhenOrtho = params.bypassWhenOrtho !== undefined ? Boolean(params.bypassWhenOrtho) : true;\nconst orthoThreshold = ctx.math.clamp(numParam(params.orthoThreshold, 0.65), 0.05, 1);\n\nif (forwardBias !== 0 && !explicitProbe && cam && camPos) {\n  const camTarget = parseVec3(cam.target);\n  if (camTarget) {\n    const dir = ctx.math.sub3(camTarget, camPos);\n    const len = ctx.math.len3(dir);\n    if (len > 1e-6) {\n      probe = ctx.math.add3(camPos, ctx.math.scale3(dir, forwardBias / len));\n    }\n  }\n}\n\nconst orthoBlend = cam ? ctx.math.clamp(numParam(cam.orthoBlend, 0), 0, 1) : 0;\nif (bypassWhenOrtho && cam && orthoBlend > orthoThreshold) {\n  const passthrough = ctx.geometry.clone(geom);\n  return {\n    geometry: {\n      kind: 'geometry',\n      meshes: passthrough.meshes,\n      curves: passthrough.curves,\n      points: passthrough.points,\n      metadata: {\n        ...(passthrough.metadata || {}),\n        proximityReveal: {\n          probe: [probe[0], probe[1], probe[2]],\n          revealRadius,\n          falloffWidth,\n          ambientFloor,\n          bypassed: true,\n          orthoBlend,\n          orthoWeight: 0,\n        },\n      },\n    },\n  };\n}\n\nconst transitionLow = Math.max(0, orthoThreshold - 0.15);\nconst orthoWeight =\n  bypassWhenOrtho && cam\n    ? 1 - ctx.math.smoothstep(transitionLow, Math.max(transitionLow + 0.001, orthoThreshold), orthoBlend)\n    : 1;\n\nconst outerRadius = revealRadius + falloffWidth;\n\nfunction samplePoint(pt) {\n  const d = ctx.math.dist3(pt, probe);\n  const fadeOut = ctx.math.smoothstep(revealRadius, outerRadius, d);\n  const rawReveal = 1 - fadeOut;\n  const reveal = ctx.math.lerp(1, rawReveal, orthoWeight);\n  const alphaScale = ctx.math.lerp(ambientFloor, 1, reveal);\n  const wavefront = 4 * rawReveal * (1 - rawReveal) * orthoWeight;\n  return { reveal, alphaScale, wavefront };\n}\n\nlet revealedEdgeCount = 0;\nlet totalEdgeCount = 0;\nlet revealedCurveVertexCount = 0;\nlet totalCurveVertexCount = 0;\nlet revealedPointCount = 0;\nlet totalPointCount = 0;\n\nconst meshes = (geom.meshes || []).map((mesh) => {\n  const edges = (mesh.edges || []).map((e) => {\n    totalEdgeCount += 1;\n    const mid = [\n      (e.a[0] + e.b[0]) * 0.5,\n      (e.a[1] + e.b[1]) * 0.5,\n      (e.a[2] + e.b[2]) * 0.5,\n    ];\n    const resp = samplePoint(mid);\n    const baseAlpha = Number.isFinite(e.alpha) ? e.alpha : 1;\n    const nextAlpha = ctx.math.clamp(\n      baseAlpha * (resp.alphaScale + resp.wavefront * wavefrontBoost * 0.32),\n      0,\n      1,\n    );\n    if (resp.reveal >= 0.25) revealedEdgeCount += 1;\n    const tintAmt = ctx.math.clamp(resp.wavefront * wavefrontBoost * 0.65, 0, 1);\n    const c = Array.isArray(e.color) && e.color.length >= 3 ? e.color : [1, 1, 1];\n    const nextColor = [\n      ctx.math.clamp(ctx.math.lerp(c[0], wavefrontTint[0], tintAmt), 0, 1),\n      ctx.math.clamp(ctx.math.lerp(c[1], wavefrontTint[1], tintAmt), 0, 1),\n      ctx.math.clamp(ctx.math.lerp(c[2], wavefrontTint[2], tintAmt), 0, 1),\n    ];\n    const nextHighlight =\n      (Boolean(e.highlight) && resp.reveal >= 0.3) ||\n      (wavefrontBoost > 0 && resp.wavefront > 0.42);\n    return {\n      a: [e.a[0], e.a[1], e.a[2]],\n      b: [e.b[0], e.b[1], e.b[2]],\n      color: nextColor,\n      alpha: nextAlpha,\n      highlight: nextHighlight,\n    };\n  });\n\n  const triangles = (mesh.triangles || []).map((tri) => {\n    const centroid = [\n      (tri.a[0] + tri.b[0] + tri.c[0]) / 3,\n      (tri.a[1] + tri.b[1] + tri.c[1]) / 3,\n      (tri.a[2] + tri.b[2] + tri.c[2]) / 3,\n    ];\n    const resp = samplePoint(centroid);\n    const baseAlpha = Number.isFinite(tri.alpha) ? tri.alpha : 1;\n    const nextAlpha = ctx.math.clamp(baseAlpha * resp.alphaScale, 0, 1);\n    const fc = Array.isArray(tri.fillColor) && tri.fillColor.length >= 3 ? tri.fillColor : [0, 0, 0];\n    return {\n      a: [tri.a[0], tri.a[1], tri.a[2]],\n      b: [tri.b[0], tri.b[1], tri.b[2]],\n      c: [tri.c[0], tri.c[1], tri.c[2]],\n      fillColor: [fc[0], fc[1], fc[2]],\n      alpha: nextAlpha,\n    };\n  });\n\n  return {\n    id: mesh.id,\n    groupId: mesh.groupId,\n    ...(mesh.tags ? { tags: [...mesh.tags] } : {}),\n    triangles,\n    edges,\n  };\n});\n\nconst curves = (geom.curves || []).map((curve) => {\n  const pts = curve.points || [];\n  const baseCurveAlpha = Number.isFinite(curve.alpha) ? curve.alpha : 1;\n  const nextPoints = new Array(pts.length);\n  const nextAlphas = new Array(pts.length);\n  let maxAlpha = 0;\n  let waveSum = 0;\n\n  for (let i = 0; i < pts.length; i++) {\n    totalCurveVertexCount += 1;\n    const pt = pts[i];\n    nextPoints[i] = [pt[0], pt[1], pt[2]];\n    const resp = samplePoint(pt);\n    const baseVAlpha =\n      Array.isArray(curve.alphas) && Number.isFinite(curve.alphas[i])\n        ? curve.alphas[i]\n        : baseCurveAlpha;\n    const vAlpha = ctx.math.clamp(\n      baseVAlpha * (resp.alphaScale + resp.wavefront * wavefrontBoost * 0.32),\n      0,\n      1,\n    );\n    nextAlphas[i] = vAlpha;\n    if (vAlpha > maxAlpha) maxAlpha = vAlpha;\n    if (resp.reveal >= 0.25) revealedCurveVertexCount += 1;\n    waveSum += resp.wavefront;\n  }\n\n  const avgWave = pts.length > 0 ? waveSum / pts.length : 0;\n  const tintAmt = ctx.math.clamp(avgWave * wavefrontBoost * 0.5, 0, 1);\n  const c = Array.isArray(curve.color) && curve.color.length >= 3 ? curve.color : [1, 1, 1];\n  const nextColor = [\n    ctx.math.clamp(ctx.math.lerp(c[0], wavefrontTint[0], tintAmt), 0, 1),\n    ctx.math.clamp(ctx.math.lerp(c[1], wavefrontTint[1], tintAmt), 0, 1),\n    ctx.math.clamp(ctx.math.lerp(c[2], wavefrontTint[2], tintAmt), 0, 1),\n  ];\n\n  return {\n    id: curve.id,\n    groupId: curve.groupId,\n    ...(curve.tags ? { tags: [...curve.tags] } : {}),\n    points: nextPoints,\n    color: nextColor,\n    alpha: pts.length > 0 ? maxAlpha : baseCurveAlpha,\n    ...(curve.closed !== undefined ? { closed: Boolean(curve.closed) } : {}),\n    alphas: nextAlphas,\n  };\n});\n\nconst points = (geom.points || []).map((cloud) => {\n  const pts = cloud.points || [];\n  const nextPoints = new Array(pts.length);\n  const nextColors = new Array(pts.length);\n  const nextSizes = new Array(pts.length);\n  const nextAlphas = new Array(pts.length);\n\n  for (let i = 0; i < pts.length; i++) {\n    totalPointCount += 1;\n    const pt = pts[i];\n    nextPoints[i] = [pt[0], pt[1], pt[2]];\n    const resp = samplePoint(pt);\n\n    const baseAlpha =\n      Array.isArray(cloud.alphas) && Number.isFinite(cloud.alphas[i])\n        ? cloud.alphas[i]\n        : 1;\n    const pAlpha = ctx.math.clamp(\n      baseAlpha * (resp.alphaScale + resp.wavefront * wavefrontBoost * 0.35),\n      0,\n      1,\n    );\n    nextAlphas[i] = pAlpha;\n    if (resp.reveal >= 0.25) revealedPointCount += 1;\n\n    const baseSize =\n      Array.isArray(cloud.sizes) && Number.isFinite(cloud.sizes[i])\n        ? cloud.sizes[i]\n        : 4;\n    const sizeFactor =\n      ctx.math.lerp(minPointScale, 1, resp.reveal) + resp.wavefront * pointSizeBoost;\n    nextSizes[i] = Math.max(0.5, baseSize * sizeFactor);\n\n    const baseCol =\n      Array.isArray(cloud.colors) && Array.isArray(cloud.colors[i]) && cloud.colors[i].length >= 3\n        ? cloud.colors[i]\n        : [1, 1, 1];\n    const tintAmt = ctx.math.clamp(resp.wavefront * wavefrontBoost * 0.7, 0, 1);\n    nextColors[i] = [\n      ctx.math.clamp(ctx.math.lerp(baseCol[0], wavefrontTint[0], tintAmt), 0, 1),\n      ctx.math.clamp(ctx.math.lerp(baseCol[1], wavefrontTint[1], tintAmt), 0, 1),\n      ctx.math.clamp(ctx.math.lerp(baseCol[2], wavefrontTint[2], tintAmt), 0, 1),\n    ];\n  }\n\n  return {\n    id: cloud.id,\n    groupId: cloud.groupId,\n    ...(cloud.tags ? { tags: [...cloud.tags] } : {}),\n    points: nextPoints,\n    colors: nextColors,\n    sizes: nextSizes,\n    alphas: nextAlphas,\n  };\n});\n\nreturn {\n  geometry: {\n    kind: 'geometry',\n    meshes,\n    curves,\n    points,\n    metadata: {\n      ...(geom.metadata || {}),\n      proximityReveal: {\n        probe: [probe[0], probe[1], probe[2]],\n        revealRadius,\n        falloffWidth,\n        ambientFloor,\n        bypassed: false,\n        orthoBlend,\n        orthoWeight,\n        revealedEdgeCount,\n        totalEdgeCount,\n        revealedCurveVertexCount,\n        totalCurveVertexCount,\n        revealedPointCount,\n        totalPointCount,\n      },\n    },\n  },\n};",
+      "sourceSha256": "fnv1a32:76ef2282",
+      "createdAt": "2026-12-04T17:09:18.333Z"
+    },
+    {
+      "id": "op:signal.harmonicModulator",
+      "opType": "signal.harmonicModulator",
+      "family": "SIGNAL",
+      "label": "Harmonic Field Modulator",
+      "description": "Derives counter-wound helical phase, harmonic field-spread breathing, and luminous line brightness shimmer from explicit timeline and cables.gl phase signals.",
+      "inputs": [
+        {
+          "name": "phase",
+          "kind": "number",
+          "optional": true,
+          "description": "Primary helical phase in radians (from cables.signal)."
+        },
+        {
+          "name": "time",
+          "kind": "number",
+          "optional": true,
+          "description": "Explicit timeline seconds (from time.clock)."
+        }
+      ],
+      "outputs": [
+        {
+          "name": "value",
+          "kind": "number",
+          "description": "Primary scalar readout mirroring the live breathing spread."
+        },
+        {
+          "name": "counterPhase",
+          "kind": "number",
+          "description": "Counter-rotating phase angle in radians for the reverse-wound helix."
+        },
+        {
+          "name": "spread",
+          "kind": "number",
+          "description": "Time-modulated radial dispersion shared by both helical point clouds."
+        },
+        {
+          "name": "brightness",
+          "kind": "number",
+          "description": "Subtle harmonic line brightness shimmer for the WebGL2 renderer."
+        }
+      ],
+      "defaultParams": {
+        "baseSpread": 0.72,
+        "breathAmplitude": 0.24,
+        "breathRate": 1.04719755,
+        "counterRatio": 0.85,
+        "phaseOffset": 3.14159265,
+        "baseBrightness": 1.18,
+        "shimmerAmplitude": 0.14
+      },
+      "author": "agent-2-lcr04",
+      "source": "function num(val, fallback) {\n  const n = Number(val);\n  return Number.isFinite(n) ? n : fallback;\n}\nconst phase = num(inputs.phase, 0);\nconst t = num(inputs.time, ctx.time.time);\nconst baseSpread = Math.max(0.05, num(params.baseSpread, 0.72));\nconst breathAmp = ctx.math.clamp(num(params.breathAmplitude, 0.24), 0, 0.85);\nconst breathRate = num(params.breathRate, 1.04719755);\nconst counterRatio = num(params.counterRatio, 0.85);\nconst phaseOffset = num(params.phaseOffset, 3.14159265);\nconst baseBrightness = Math.max(0.2, num(params.baseBrightness, 1.18));\nconst shimmerAmp = ctx.math.clamp(num(params.shimmerAmplitude, 0.14), 0, 0.6);\n\nconst wave = Math.sin(t * breathRate);\nconst spread = Math.max(0.05, baseSpread * (1 + breathAmp * wave));\nconst counterPhase = -phase * counterRatio + phaseOffset;\nconst brightness = Math.max(0.2, baseBrightness + shimmerAmp * Math.cos(t * breathRate));\n\nreturn {\n  value: spread,\n  counterPhase,\n  spread,\n  brightness,\n};",
+      "sourceSha256": "fnv1a32:cc5401b4",
+      "createdAt": "2026-12-04T17:12:00.000Z"
+    }
+  ],
+  "reusableComponents": [
+    {
+      "schema": "theorem.procedural-component/1",
+      "id": "component:geom.proximityReveal",
+      "name": "Proximity Reveal",
+      "description": "Reusable 3D spherical proximity reveal operator for meshes, curves, and point clouds with a luminous reveal wavefront, per-vertex curve alphas, point size/glow bloom, and optional orthographic plan bypass.",
+      "version": "1.0.0",
+      "operator": {
+        "id": "op:geom.proximityReveal",
+        "opType": "geom.proximityReveal",
+        "family": "GEOMETRY",
+        "label": "Proximity Reveal",
+        "description": "Progressively reveals 3D SceneGeometryStream meshes (edges & solid triangles), curves (per-vertex alphas), and point clouds (per-point alphas, sizes, & glow) around a camera or explicit 3D probe position, with a luminous wavefront accent and optional orthographic plan bypass.",
+        "inputs": [
+          {
+            "name": "geometry",
+            "kind": "geometry",
+            "description": "Input 3D scene geometry stream containing meshes, curves, and/or point clouds."
+          },
+          {
+            "name": "camera",
+            "kind": "camera",
+            "optional": true,
+            "description": "Optional camera pose; provides default probe position (camera.position) and orthoBlend for floor-plan bypass."
+          },
+          {
+            "name": "probePosition",
+            "kind": "vec3",
+            "optional": true,
+            "description": "Optional explicit 3D reveal center; overrides camera.position when connected, else falls back to camera.position or [0, 0, 0]."
+          }
+        ],
+        "outputs": [
+          {
+            "name": "geometry",
+            "kind": "geometry",
+            "description": "Proximity-revealed geometry stream preserving all primitives while modulating opacity, wavefront luminance, and point size."
+          }
+        ],
+        "defaultParams": {
+          "revealRadius": 12.5,
+          "falloffWidth": 6.5,
+          "ambientFloor": 0.045,
+          "wavefrontBoost": 0.55,
+          "wavefrontTint": [
+            1,
+            0.97,
+            0.9
+          ],
+          "pointSizeBoost": 0.45,
+          "minPointScale": 0.55,
+          "forwardBias": 0,
+          "bypassWhenOrtho": true,
+          "orthoThreshold": 0.65
+        },
+        "author": "agent-1-lcr03",
+        "source": "const geom = inputs.geometry;\nif (!geom || geom.kind !== 'geometry') {\n  return { geometry: ctx.geometry.empty() };\n}\n\nfunction numParam(val, fallback) {\n  if (val === undefined || val === null || val === '') return fallback;\n  const n = Number(val);\n  return Number.isFinite(n) ? n : fallback;\n}\n\nfunction parseVec3(val) {\n  if (Array.isArray(val) && val.length >= 3) {\n    const x = Number(val[0]);\n    const y = Number(val[1]);\n    const z = Number(val[2]);\n    if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)) {\n      return [x, y, z];\n    }\n  } else if (val && typeof val === 'object') {\n    const x = Number(val.x);\n    const y = Number(val.y);\n    const z = Number(val.z);\n    if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)) {\n      return [x, y, z];\n    }\n  }\n  return null;\n}\n\nfunction parseRgb(val, fallback) {\n  if (Array.isArray(val) && val.length >= 3) {\n    const r = Number(val[0]);\n    const g = Number(val[1]);\n    const b = Number(val[2]);\n    if (Number.isFinite(r) && Number.isFinite(g) && Number.isFinite(b)) {\n      return [\n        ctx.math.clamp(r, 0, 1),\n        ctx.math.clamp(g, 0, 1),\n        ctx.math.clamp(b, 0, 1),\n      ];\n    }\n  }\n  if (typeof val === 'string') {\n    const m = /^#?([0-9a-f]{6})$/i.exec(val.trim());\n    if (m) {\n      const n = parseInt(m[1], 16);\n      return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];\n    }\n  }\n  return fallback;\n}\n\nconst cam = inputs.camera && inputs.camera.kind === 'camera' ? inputs.camera : null;\nconst explicitProbe = parseVec3(inputs.probePosition);\nconst camPos = cam ? parseVec3(cam.position) : null;\nconst paramProbe = parseVec3(params.probePosition);\nlet probe = explicitProbe || camPos || paramProbe || [0, 0, 0];\n\nconst revealRadius = Math.max(\n  0.001,\n  numParam(params.nearRadius, numParam(params.revealRadius, 12.5)),\n);\nconst falloffWidth = Math.max(\n  0.001,\n  numParam(params.softness, numParam(params.falloffWidth, 6.5)),\n);\nconst ambientFloor = ctx.math.clamp(numParam(params.ambientFloor, 0.045), 0, 1);\nconst wavefrontBoost = ctx.math.clamp(numParam(params.wavefrontBoost, 0.55), 0, 2);\nconst wavefrontTint = parseRgb(params.wavefrontTint, [1.0, 0.97, 0.9]);\nconst pointSizeBoost = ctx.math.clamp(numParam(params.pointSizeBoost, 0.45), 0, 3);\nconst minPointScale = ctx.math.clamp(numParam(params.minPointScale, 0.55), 0.1, 1);\nconst forwardBias = numParam(params.forwardBias, 0);\nconst bypassWhenOrtho = params.bypassWhenOrtho !== undefined ? Boolean(params.bypassWhenOrtho) : true;\nconst orthoThreshold = ctx.math.clamp(numParam(params.orthoThreshold, 0.65), 0.05, 1);\n\nif (forwardBias !== 0 && !explicitProbe && cam && camPos) {\n  const camTarget = parseVec3(cam.target);\n  if (camTarget) {\n    const dir = ctx.math.sub3(camTarget, camPos);\n    const len = ctx.math.len3(dir);\n    if (len > 1e-6) {\n      probe = ctx.math.add3(camPos, ctx.math.scale3(dir, forwardBias / len));\n    }\n  }\n}\n\nconst orthoBlend = cam ? ctx.math.clamp(numParam(cam.orthoBlend, 0), 0, 1) : 0;\nif (bypassWhenOrtho && cam && orthoBlend > orthoThreshold) {\n  const passthrough = ctx.geometry.clone(geom);\n  return {\n    geometry: {\n      kind: 'geometry',\n      meshes: passthrough.meshes,\n      curves: passthrough.curves,\n      points: passthrough.points,\n      metadata: {\n        ...(passthrough.metadata || {}),\n        proximityReveal: {\n          probe: [probe[0], probe[1], probe[2]],\n          revealRadius,\n          falloffWidth,\n          ambientFloor,\n          bypassed: true,\n          orthoBlend,\n          orthoWeight: 0,\n        },\n      },\n    },\n  };\n}\n\nconst transitionLow = Math.max(0, orthoThreshold - 0.15);\nconst orthoWeight =\n  bypassWhenOrtho && cam\n    ? 1 - ctx.math.smoothstep(transitionLow, Math.max(transitionLow + 0.001, orthoThreshold), orthoBlend)\n    : 1;\n\nconst outerRadius = revealRadius + falloffWidth;\n\nfunction samplePoint(pt) {\n  const d = ctx.math.dist3(pt, probe);\n  const fadeOut = ctx.math.smoothstep(revealRadius, outerRadius, d);\n  const rawReveal = 1 - fadeOut;\n  const reveal = ctx.math.lerp(1, rawReveal, orthoWeight);\n  const alphaScale = ctx.math.lerp(ambientFloor, 1, reveal);\n  const wavefront = 4 * rawReveal * (1 - rawReveal) * orthoWeight;\n  return { reveal, alphaScale, wavefront };\n}\n\nlet revealedEdgeCount = 0;\nlet totalEdgeCount = 0;\nlet revealedCurveVertexCount = 0;\nlet totalCurveVertexCount = 0;\nlet revealedPointCount = 0;\nlet totalPointCount = 0;\n\nconst meshes = (geom.meshes || []).map((mesh) => {\n  const edges = (mesh.edges || []).map((e) => {\n    totalEdgeCount += 1;\n    const mid = [\n      (e.a[0] + e.b[0]) * 0.5,\n      (e.a[1] + e.b[1]) * 0.5,\n      (e.a[2] + e.b[2]) * 0.5,\n    ];\n    const resp = samplePoint(mid);\n    const baseAlpha = Number.isFinite(e.alpha) ? e.alpha : 1;\n    const nextAlpha = ctx.math.clamp(\n      baseAlpha * (resp.alphaScale + resp.wavefront * wavefrontBoost * 0.32),\n      0,\n      1,\n    );\n    if (resp.reveal >= 0.25) revealedEdgeCount += 1;\n    const tintAmt = ctx.math.clamp(resp.wavefront * wavefrontBoost * 0.65, 0, 1);\n    const c = Array.isArray(e.color) && e.color.length >= 3 ? e.color : [1, 1, 1];\n    const nextColor = [\n      ctx.math.clamp(ctx.math.lerp(c[0], wavefrontTint[0], tintAmt), 0, 1),\n      ctx.math.clamp(ctx.math.lerp(c[1], wavefrontTint[1], tintAmt), 0, 1),\n      ctx.math.clamp(ctx.math.lerp(c[2], wavefrontTint[2], tintAmt), 0, 1),\n    ];\n    const nextHighlight =\n      (Boolean(e.highlight) && resp.reveal >= 0.3) ||\n      (wavefrontBoost > 0 && resp.wavefront > 0.42);\n    return {\n      a: [e.a[0], e.a[1], e.a[2]],\n      b: [e.b[0], e.b[1], e.b[2]],\n      color: nextColor,\n      alpha: nextAlpha,\n      highlight: nextHighlight,\n    };\n  });\n\n  const triangles = (mesh.triangles || []).map((tri) => {\n    const centroid = [\n      (tri.a[0] + tri.b[0] + tri.c[0]) / 3,\n      (tri.a[1] + tri.b[1] + tri.c[1]) / 3,\n      (tri.a[2] + tri.b[2] + tri.c[2]) / 3,\n    ];\n    const resp = samplePoint(centroid);\n    const baseAlpha = Number.isFinite(tri.alpha) ? tri.alpha : 1;\n    const nextAlpha = ctx.math.clamp(baseAlpha * resp.alphaScale, 0, 1);\n    const fc = Array.isArray(tri.fillColor) && tri.fillColor.length >= 3 ? tri.fillColor : [0, 0, 0];\n    return {\n      a: [tri.a[0], tri.a[1], tri.a[2]],\n      b: [tri.b[0], tri.b[1], tri.b[2]],\n      c: [tri.c[0], tri.c[1], tri.c[2]],\n      fillColor: [fc[0], fc[1], fc[2]],\n      alpha: nextAlpha,\n    };\n  });\n\n  return {\n    id: mesh.id,\n    groupId: mesh.groupId,\n    ...(mesh.tags ? { tags: [...mesh.tags] } : {}),\n    triangles,\n    edges,\n  };\n});\n\nconst curves = (geom.curves || []).map((curve) => {\n  const pts = curve.points || [];\n  const baseCurveAlpha = Number.isFinite(curve.alpha) ? curve.alpha : 1;\n  const nextPoints = new Array(pts.length);\n  const nextAlphas = new Array(pts.length);\n  let maxAlpha = 0;\n  let waveSum = 0;\n\n  for (let i = 0; i < pts.length; i++) {\n    totalCurveVertexCount += 1;\n    const pt = pts[i];\n    nextPoints[i] = [pt[0], pt[1], pt[2]];\n    const resp = samplePoint(pt);\n    const baseVAlpha =\n      Array.isArray(curve.alphas) && Number.isFinite(curve.alphas[i])\n        ? curve.alphas[i]\n        : baseCurveAlpha;\n    const vAlpha = ctx.math.clamp(\n      baseVAlpha * (resp.alphaScale + resp.wavefront * wavefrontBoost * 0.32),\n      0,\n      1,\n    );\n    nextAlphas[i] = vAlpha;\n    if (vAlpha > maxAlpha) maxAlpha = vAlpha;\n    if (resp.reveal >= 0.25) revealedCurveVertexCount += 1;\n    waveSum += resp.wavefront;\n  }\n\n  const avgWave = pts.length > 0 ? waveSum / pts.length : 0;\n  const tintAmt = ctx.math.clamp(avgWave * wavefrontBoost * 0.5, 0, 1);\n  const c = Array.isArray(curve.color) && curve.color.length >= 3 ? curve.color : [1, 1, 1];\n  const nextColor = [\n    ctx.math.clamp(ctx.math.lerp(c[0], wavefrontTint[0], tintAmt), 0, 1),\n    ctx.math.clamp(ctx.math.lerp(c[1], wavefrontTint[1], tintAmt), 0, 1),\n    ctx.math.clamp(ctx.math.lerp(c[2], wavefrontTint[2], tintAmt), 0, 1),\n  ];\n\n  return {\n    id: curve.id,\n    groupId: curve.groupId,\n    ...(curve.tags ? { tags: [...curve.tags] } : {}),\n    points: nextPoints,\n    color: nextColor,\n    alpha: pts.length > 0 ? maxAlpha : baseCurveAlpha,\n    ...(curve.closed !== undefined ? { closed: Boolean(curve.closed) } : {}),\n    alphas: nextAlphas,\n  };\n});\n\nconst points = (geom.points || []).map((cloud) => {\n  const pts = cloud.points || [];\n  const nextPoints = new Array(pts.length);\n  const nextColors = new Array(pts.length);\n  const nextSizes = new Array(pts.length);\n  const nextAlphas = new Array(pts.length);\n\n  for (let i = 0; i < pts.length; i++) {\n    totalPointCount += 1;\n    const pt = pts[i];\n    nextPoints[i] = [pt[0], pt[1], pt[2]];\n    const resp = samplePoint(pt);\n\n    const baseAlpha =\n      Array.isArray(cloud.alphas) && Number.isFinite(cloud.alphas[i])\n        ? cloud.alphas[i]\n        : 1;\n    const pAlpha = ctx.math.clamp(\n      baseAlpha * (resp.alphaScale + resp.wavefront * wavefrontBoost * 0.35),\n      0,\n      1,\n    );\n    nextAlphas[i] = pAlpha;\n    if (resp.reveal >= 0.25) revealedPointCount += 1;\n\n    const baseSize =\n      Array.isArray(cloud.sizes) && Number.isFinite(cloud.sizes[i])\n        ? cloud.sizes[i]\n        : 4;\n    const sizeFactor =\n      ctx.math.lerp(minPointScale, 1, resp.reveal) + resp.wavefront * pointSizeBoost;\n    nextSizes[i] = Math.max(0.5, baseSize * sizeFactor);\n\n    const baseCol =\n      Array.isArray(cloud.colors) && Array.isArray(cloud.colors[i]) && cloud.colors[i].length >= 3\n        ? cloud.colors[i]\n        : [1, 1, 1];\n    const tintAmt = ctx.math.clamp(resp.wavefront * wavefrontBoost * 0.7, 0, 1);\n    nextColors[i] = [\n      ctx.math.clamp(ctx.math.lerp(baseCol[0], wavefrontTint[0], tintAmt), 0, 1),\n      ctx.math.clamp(ctx.math.lerp(baseCol[1], wavefrontTint[1], tintAmt), 0, 1),\n      ctx.math.clamp(ctx.math.lerp(baseCol[2], wavefrontTint[2], tintAmt), 0, 1),\n    ];\n  }\n\n  return {\n    id: cloud.id,\n    groupId: cloud.groupId,\n    ...(cloud.tags ? { tags: [...cloud.tags] } : {}),\n    points: nextPoints,\n    colors: nextColors,\n    sizes: nextSizes,\n    alphas: nextAlphas,\n  };\n});\n\nreturn {\n  geometry: {\n    kind: 'geometry',\n    meshes,\n    curves,\n    points,\n    metadata: {\n      ...(geom.metadata || {}),\n      proximityReveal: {\n        probe: [probe[0], probe[1], probe[2]],\n        revealRadius,\n        falloffWidth,\n        ambientFloor,\n        bypassed: false,\n        orthoBlend,\n        orthoWeight,\n        revealedEdgeCount,\n        totalEdgeCount,\n        revealedCurveVertexCount,\n        totalCurveVertexCount,\n        revealedPointCount,\n        totalPointCount,\n      },\n    },\n  },\n};",
+        "sourceSha256": "fnv1a32:76ef2282",
+        "createdAt": "2026-12-04T17:09:18.333Z"
+      },
+      "extractedFrom": {
+        "packageId": "architectural-pavilion-sequence",
+        "nodeId": "proximity_reveal",
+        "extractedAt": "2026-12-04T17:09:18.333Z"
+      },
+      "digest": "fnv1a32:808c5011"
+    }
+  ],
+  "assets": [],
+  "outputNodeId": "render_scene",
+  "savedAt": "2026-12-04T17:12:00.000Z"
+}

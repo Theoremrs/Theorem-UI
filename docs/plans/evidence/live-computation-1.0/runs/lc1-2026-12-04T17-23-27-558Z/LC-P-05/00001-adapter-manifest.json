@@ -1,0 +1,70 @@
+{
+  "contract": "theorem.live-computation.adapter/1",
+  "capabilities": [
+    "canonical-read",
+    "cpu-step",
+    "gpu-step",
+    "gpu-observation",
+    "cables-runtime",
+    "native-export",
+    "process-loss",
+    "typed-connect",
+    "views",
+    "controlled-clock",
+    "resource-observation",
+    "prepare-activate",
+    "scientific-route",
+    "controlled-delivery",
+    "persistence",
+    "effect-observation",
+    "native-assets",
+    "author-extension",
+    "catalog-reuse",
+    "public-app-route"
+  ],
+  "observedBinding": {
+    "candidate": {
+      "ui": {
+        "commit": "a9410eccfb641e5411fd04051312d70f1366f3c4",
+        "buildSha256": "2c1eb4a72c0b75da8962da294dd83a2550fc3ecb0bf272bc2ddc03c25a0c58c9",
+        "dirty": true,
+        "patchSha256": "fab1767474f771934c7a1b194434e5551256055a8e343ed4a4c39d13270caf5b",
+        "execution": "executed"
+      },
+      "backend": {
+        "commit": "70d457b8fd456e289621f47898a622fc61fbf7f8",
+        "buildSha256": "f2e6bb2c32288e81086ffb2595716de9c971f4c330693894881a28c66dcceda1",
+        "dirty": true,
+        "patchSha256": "98c73553aa1654426529ec6d05d18ca834e2ea2c293c8a132b55b91c04c7eb28",
+        "execution": "executed"
+      }
+    },
+    "dependencies": {
+      "lockSha256": "6123b29a2d1fb4854723df25ae767ef42a942596dbf2f0249244b23c8a35ce39",
+      "scenery": {
+        "version": "3.0.0",
+        "sha256": "175da96483a43b9376f336d462dcb12135e2759cdd8633d2c3284dcadf864c3f",
+        "execution": "executed"
+      },
+      "luma": {
+        "version": "10.0.0",
+        "sha256": "4eab1c6842edcca5f7588a07dae77291c3daf241cfbc5013c9ee78a870bb77c4",
+        "execution": "executed"
+      },
+      "cables": {
+        "version": "1.0.0+cables.8b26a411.dev.388aec4e",
+        "sha256": "6fa9b949d5f93b8afbfad2745377c0bed4b3a7668896d4aa14c844660bcbf334",
+        "execution": "executed"
+      }
+    },
+    "environment": {
+      "id": "macos-arm64-27.0.0-chrome-webgpu-metal3",
+      "sha256": "93ec1ff316b7629b57b03d876ef59f0f314537d180dc1f517f45c16d135148d1"
+    }
+  },
+  "identityEvidence": {
+    "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/live-computation-1.0/docs/plans/evidence/live-computation-1.0/runs/lc1-2026-12-04T17-23-27-558Z/LC-P-05/adapter-evidence/001-identity-evidence.json",
+    "sha256": "a0867cbdeec4a4719b9414c4f7786a821c2d6e7acc7a5fdd9c71344dd33c21d8",
+    "mediaType": "application/json"
+  }
+}

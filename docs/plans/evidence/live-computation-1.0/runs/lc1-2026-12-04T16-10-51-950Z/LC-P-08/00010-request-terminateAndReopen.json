@@ -1,0 +1,14 @@
+{
+  "receipt": {
+    "recordId": "sess-LC-P-08-1",
+    "kind": "diagonal-quadratic",
+    "runId": "run-sess-LC-P-08-1",
+    "revisions": {
+      "construction": "0",
+      "activeBinding": "binding-1",
+      "state": "state-0-4-1.228800,0.003200"
+    },
+    "sha256": "df7bf4025d7d6aad10ffe81b531d6122f9df0502bfd3d537fac501eae8b20678",
+    "savedByPid": 95296
+  }
+}

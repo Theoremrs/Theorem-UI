@@ -1,0 +1,15 @@
+{
+  "componentId": "theorem.authored/grad-norm-sq-439041101-2",
+  "sourceRef": {
+    "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/live-computation-1.0/docs/plans/evidence/live-computation-1.0/runs/lc1-2026-12-04T16-10-51-950Z/LC-P-09/adapter-evidence/002-theorem_authored_grad_norm_sq_439041101_2.mjs",
+    "sha256": "79e0ddbbdb3d01244a3ea3891a486c344adddd9c44426ca873c44b0210250358",
+    "mediaType": "text/javascript"
+  },
+  "authoringEvidenceRefs": [
+    {
+      "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/live-computation-1.0/docs/plans/evidence/live-computation-1.0/runs/lc1-2026-12-04T16-10-51-950Z/LC-P-09/adapter-evidence/003-author-extension-receipt.json",
+      "sha256": "cab8929a9d81f083e88e0d8c4ed16fc412814344ec94a43b7eca1814f6a38c3f",
+      "mediaType": "application/json"
+    }
+  ]
+}

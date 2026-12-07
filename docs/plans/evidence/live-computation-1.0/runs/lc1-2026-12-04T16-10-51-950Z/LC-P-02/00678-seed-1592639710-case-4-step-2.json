@@ -1,0 +1,39 @@
+{
+  "identity": {
+    "artifactId": "art-sess-LC-P-02-25",
+    "constructionId": "const-sess-LC-P-02-25",
+    "runId": "run-sess-LC-P-02-25",
+    "worldId": "world-sess-LC-P-02-25"
+  },
+  "revisions": {
+    "construction": "0",
+    "activeBinding": "binding-1",
+    "state": "state-0-2--3.867227,4.760000"
+  },
+  "state": {
+    "step": 2,
+    "modelTime": 0.03333333333333333,
+    "position": [
+      -3.8672266006469727,
+      4.760000228881836
+    ],
+    "objective": 132.80442079398392
+  },
+  "definition": {
+    "coefficients": [
+      0.125,
+      4
+    ],
+    "center": [
+      -3,
+      -1
+    ],
+    "alpha": 0.275
+  },
+  "outputs": {},
+  "assets": [],
+  "effects": [],
+  "parentRunId": null,
+  "computations": [],
+  "activeComputationId": null
+}

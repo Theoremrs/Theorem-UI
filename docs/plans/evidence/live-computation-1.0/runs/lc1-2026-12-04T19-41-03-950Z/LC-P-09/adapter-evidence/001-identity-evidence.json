@@ -1,0 +1,110 @@
+{
+  "observedBinding": {
+    "candidate": {
+      "ui": {
+        "commit": "4ae5254b3015513c34ffafaeafd0a45b47add6fc",
+        "buildSha256": "2c1eb4a72c0b75da8962da294dd83a2550fc3ecb0bf272bc2ddc03c25a0c58c9",
+        "dirty": true,
+        "patchSha256": "441100c0fd8beb81ed518999b854a9b69f45803dd047f6ce6d251665ca183d55",
+        "execution": "executed"
+      },
+      "backend": {
+        "commit": "609d9ef7a79cdd62dbfec58319adb4f3d06de2b7",
+        "buildSha256": "43093c25e16abd954f5aa233bdcaa9b70f26745b9d0d51975c152eff76faced0",
+        "dirty": false,
+        "patchSha256": null,
+        "execution": "executed"
+      }
+    },
+    "dependencies": {
+      "lockSha256": "6123b29a2d1fb4854723df25ae767ef42a942596dbf2f0249244b23c8a35ce39",
+      "scenery": {
+        "version": "3.0.0",
+        "sha256": "175da96483a43b9376f336d462dcb12135e2759cdd8633d2c3284dcadf864c3f",
+        "execution": "executed"
+      },
+      "luma": {
+        "version": "10.0.0",
+        "sha256": "4eab1c6842edcca5f7588a07dae77291c3daf241cfbc5013c9ee78a870bb77c4",
+        "execution": "executed"
+      },
+      "cables": {
+        "version": "1.0.0+cables.8b26a411.dev.388aec4e",
+        "sha256": "6fa9b949d5f93b8afbfad2745377c0bed4b3a7668896d4aa14c844660bcbf334",
+        "execution": "executed"
+      }
+    },
+    "environment": {
+      "id": "macos-arm64-27.0.0-chrome-webgpu-metal3",
+      "sha256": "e245a7b24c9734794b3216080462df3ec86279b5b422a2439e4e731ef5fd1de2"
+    }
+  },
+  "details": {
+    "baseUrl": "http://127.0.0.1:3491",
+    "served": [
+      {
+        "path": "/src/lib/blocks/sdk/live-compute.ts",
+        "sha256": "bcbde1e4477cfd91a772c56a3b72188fcef3afe1f38dba05283ef52e8c4d3fed",
+        "bytes": 142393
+      },
+      {
+        "path": "/src/lib/blocks/luma/index.ts",
+        "sha256": "c98d0dbe2c080bb1e315deaa49b2226ffea494543a96caf903d1f5ce7badf07d",
+        "bytes": 49851
+      },
+      {
+        "path": "/src/lib/blocks/cables/index.ts",
+        "sha256": "1bfc84a3030d3263b838c7e62d7dcce38a820a22f6a968ab2838924169e801dc",
+        "bytes": 42802
+      },
+      {
+        "path": "/src/stories/fixtures/live-computation-workbench.tsx",
+        "sha256": "17c0e0c690c442a9f8f1c2be221f2f81a1d3a699dc78946d58cff98e6531da84",
+        "bytes": 126711
+      }
+    ],
+    "lumaManifest": {
+      "schema": "theorem.dependency-closure/1",
+      "id": "luma.gl-v10",
+      "version": "10.0.0",
+      "upstreamRepository": "https://github.com/visgl/luma.gl",
+      "upstreamTag": "v10.0.0",
+      "upstreamCommit": "c003f4449f613a24f94b013016811cb5a37c863a",
+      "license": "MIT",
+      "licenseSha256": "056a12c1fd3dc5055efce5b1efe3952cac0422d5c57b0c11a8e3735c412879c2",
+      "packages": {
+        "@luma.gl/core": "10.0.0",
+        "@luma.gl/engine": "10.0.0",
+        "@luma.gl/graph": "10.0.0",
+        "@luma.gl/shaders": "10.0.0"
+      },
+      "hostIsolation": "Isolated under packages/luma-v10; host @luma.gl/*@9.3.6 preserved untouched for src/components/face/luma.ts and @cosmos.gl/graph.",
+      "lockPath": "packages/luma-v10/bun.lock",
+      "lockSha256": "a6630018145edf860de69b285079f9a9b7fc414b18ddc0367a624b055dce9ae7",
+      "bundlePath": "packages/luma-v10/dist/luma-v10.mjs",
+      "bundleBytes": 1210535,
+      "bundleSha256": "4eab1c6842edcca5f7588a07dae77291c3daf241cfbc5013c9ee78a870bb77c4",
+      "qualified": true,
+      "closureComplete": true
+    },
+    "cablesManifest": {
+      "schema": "theorem.dependency-closure/1",
+      "id": "cables-runtime",
+      "version": "1.0.0+cables.8b26a411.dev.388aec4e",
+      "upstreamTuple": {
+        "cables-gl/cables": "8b26a411f43405e5f7a5b205eee07f599baaaf27",
+        "cables-gl/cables_dev": "388aec4ed2dcda7981282e7b3d79afe691fd6b81",
+        "cables-shared-client": "shared/client/src/{eventtarget,logger,helper}.js@388aec4ed2dcda7981282e7b3d79afe691fd6b81",
+        "cables_ui_editor": "deferred-separate-pin:ae61b60a705d1274c2e78766259eb955c7b54c9c"
+      },
+      "license": "MIT",
+      "licenseSha256": "d4fe57f8e94a0da125eac4c75e81a9806f7ba02ab0d62df85e3805f24ecf50f2",
+      "bundlePath": "packages/cables-runtime/dist/cables-core.mjs",
+      "bundleBytes": 191744,
+      "bundleSha256": "6fa9b949d5f93b8afbfad2745377c0bed4b3a7668896d4aa14c844660bcbf334",
+      "qualified": true,
+      "closureComplete": true
+    },
+    "envManifestPath": "/Users/travisgilbert/Theorem ui/.claude/worktrees/live-computation-1.0/docs/plans/evidence/live-computation-1.0/environment-manifest.json"
+  }
+}

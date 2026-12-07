@@ -1,0 +1,33 @@
+{
+  "frozenHostCommit": "1eff4c02a4fa8b0cb599ab963c09b68567bc3682",
+  "appFile": "docs/plans/evidence/live-computation-1.0/apps/luminous-trail-field-contributed.app.html",
+  "contributions": [
+    {
+      "id": "harmonic-resonance-tuner",
+      "operationId": "op.luminous.tuneHarmonicResonance",
+      "role": "field.resonance.tuner",
+      "label": "Harmonic Resonance Tuner",
+      "requestedSurface": "dock",
+      "hasCustomPresenter": true,
+      "conditionalAvailability": false
+    },
+    {
+      "id": "boost-filament-energy",
+      "operationId": "op.luminous.boostFilamentEnergy",
+      "role": "field.energy.boost",
+      "label": "Boost Filament Energy",
+      "requestedSurface": "dock",
+      "hasCustomPresenter": false,
+      "conditionalAvailability": false
+    },
+    {
+      "id": "dampen-vortex-surge",
+      "operationId": "op.luminous.dampenVortexSurge",
+      "role": "field.vortex.stabilize",
+      "label": "Dampen Vortex Surge",
+      "requestedSurface": "more",
+      "hasCustomPresenter": false,
+      "conditionalAvailability": true
+    }
+  ]
+}

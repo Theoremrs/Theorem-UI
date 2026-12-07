@@ -9,8 +9,8 @@
 // the anchor store are the layer's own coordinates.
 import type { AnchorStore, Box } from '@theorem/annotate'
 import type { StageSize } from '@theorem/ui'
-import type { Mapper, Path, Point, Settings } from './model'
-import { AXES, bowl, gradAt, here, lossAt, mapper, THETA } from './model'
+import type { Bowl, Mapper, Path, Point, Settings } from './model'
+import { AXES, bowl, gradAt, here, lossAt, mapper } from './model'
 
 /** The frame's colours, as the page set them. */
 export interface Tokens {
@@ -146,6 +146,73 @@ function peak(m: Mapper, size: StageSize, view: View): number {
 
 const MARK = 6
 
+/**
+ * One contour of the loss, as the ellipse it is: the level set
+ * \u00bd p\u1d40Ap = L. Its semi-axes are sqrt(2L / \u03bb) along the bowl's
+ * eigenvectors, and `rotation` is the steep semi-axis' angle on the stage, which
+ * is where canvas y growing down has to be taken into account. A caller draws
+ * it with `ellipse(cx, cy, steep, flat, rotation, 0, 2\u03c0)`, so the picture
+ * and the test that samples the loss along it use one geometry.
+ */
+export interface Contour {
+  centre: Point
+  /** Semi-axis along the steep eigenvector, in CSS pixels: the short one. */
+  steep: number
+  /** Semi-axis along the flat eigenvector, in CSS pixels: the long one. */
+  flat: number
+  /** The steep semi-axis' angle on the stage, in radians. */
+  rotation: number
+}
+
+/** The contour of one loss, as the ellipse a canvas draws. */
+export function contourOf(level: number, b: Bowl, m: Mapper): Contour {
+  const steepOnScreen: Point = [
+    AXES.steep[0] * m.scale,
+    -AXES.steep[1] * m.scale,
+  ]
+  return {
+    centre: m.centre,
+    steep: Math.sqrt((2 * level) / b.lSteep) * m.scale,
+    flat: Math.sqrt((2 * level) / b.lFlat) * m.scale,
+    rotation: Math.atan2(steepOnScreen[1], steepOnScreen[0]),
+  }
+}
+
+/**
+ * The contours of the loss, as the stage draws them. One place draws them and
+ * one place says what they are, so a test can hand this a recording context and
+ * sample the loss along the very ellipses a person sees.
+ */
+export function drawContours(
+  context: CanvasRenderingContext2D,
+  levels: ReadonlyArray<number>,
+  b: Bowl,
+  m: Mapper,
+  ink: string,
+  mode: 'dark' | 'light' = 'dark',
+): void {
+  context.lineWidth = 1
+  context.strokeStyle = ink
+  levels.forEach((level, index) => {
+    const contour = contourOf(level, b, m)
+    context.globalAlpha =
+      (0.05 + 0.22 * (1 - index / levels.length)) *
+      (mode === 'light' ? 1.7 : 1)
+    context.beginPath()
+    context.ellipse(
+      contour.centre[0],
+      contour.centre[1],
+      contour.steep,
+      contour.flat,
+      contour.rotation,
+      0,
+      Math.PI * 2,
+    )
+    context.stroke()
+  })
+  context.globalAlpha = 1
+}
+
 /** Where a point is on the stage. */
 function anchorBox(m: Mapper, p: Point, radius = 0): Box {
   const [x, y] = m.toScreen(p)
@@ -201,23 +268,12 @@ export function drawSurface(
   }
   context.restore()
 
-  // Equal loss: ellipses whose radii the eigenvalues decide.
+  // Equal loss: the level sets themselves, each an ellipse whose semi-axes are
+  // sqrt(2L / \u03bb) along the eigenvectors, so a line means one loss.
   const top = peak(m, size, view)
   const levels: Array<number> = []
   for (let level = 0.01; level < top; level *= 1.42) levels.push(level)
-  context.lineWidth = 1
-  context.strokeStyle = t.ink
-  levels.forEach((level, index) => {
-    const rx = Math.sqrt((2 * level) / b.lFlat) * m.scale
-    const ry = Math.sqrt((2 * level) / b.lSteep) * m.scale
-    context.globalAlpha =
-      (0.05 + 0.22 * (1 - index / levels.length)) *
-      (t.mode === 'light' ? 1.7 : 1)
-    context.beginPath()
-    context.ellipse(m.centre[0], m.centre[1], rx, ry, -THETA, 0, Math.PI * 2)
-    context.stroke()
-  })
-  context.globalAlpha = 1
+  drawContours(context, levels, b, m, t.ink, t.mode)
 
   // The minimum.
   context.strokeStyle = t.ink

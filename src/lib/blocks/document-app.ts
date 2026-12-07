@@ -111,13 +111,18 @@ export function pinnedAppHost(
   documentId: string,
   state: StateCollections,
   db?: AppDatabases,
+  revision?: Pick<AppSnapshot['revision'], 'position' | 'contentDigest'>,
 ): BridgeHost {
   const source = new TextEncoder().encode(html)
+  const artifacts = revision
+    ? appArtifacts({ documentId, revision })
+    : undefined
   return {
     state,
     db,
     recording: traceRecording,
     compute: appCompute(),
+    artifacts,
     client: {
       async read(path) {
         if (path !== 'index.html')

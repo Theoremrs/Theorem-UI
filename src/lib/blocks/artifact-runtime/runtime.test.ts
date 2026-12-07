@@ -10,6 +10,7 @@ import {
   digestOf,
   integerOf,
   integerText,
+  Operations,
   readObservationRef,
   sameObservation,
   sameSource,
@@ -290,5 +291,39 @@ describe('the identity and value contract', () => {
     expect(signalText({ type: 'bits', width: 4, hex: '9', highZ: '2' })).toBe('0b10Z1')
     expect(() => bitsValue(value)).toThrow('no number')
     expect(unresolvedBits({ type: 'bits', width: 4, hex: '9' })).toBe(false)
+  })
+})
+
+describe('a preview runs the operation and keeps nothing', () => {
+  test('evaluate answers what invoke would, without a kept result', async () => {
+    const operations = new Operations({
+      source: { kind: 'document', documentId: 'd', position: '1', contentDigest: 'sha256:d' },
+    })
+    let runs = 0
+    operations.define({
+      name: 'place',
+      version: '1',
+      summary: 'Places a point.',
+      input: { type: 'object' },
+      output: { type: 'object' },
+      reproducibility: 'deterministic',
+      recovery: ['rerun'],
+      run: (input) => {
+        runs += 1
+        return { at: (input as { at: number }).at }
+      },
+    })
+    expect(await operations.evaluate('place', { at: 2 })).toEqual({ at: 2 })
+    // Nothing was kept: the invocation that follows is the first one, so a
+    // preview can never answer a later call with something no one did.
+    const first = await operations.invoke('place', { at: 2 })
+    expect(first.reused).toBe(false)
+    expect(runs).toBe(2)
+    // The value a preview answers is the caller's own.
+    const preview = await operations.evaluate<{ at: number }>('place', { at: 3 })
+    preview.at = 99
+    expect(await operations.evaluate('place', { at: 3 })).toEqual({ at: 3 })
+    expect((await operations.invoke('place', { at: 2 })).reused).toBe(true)
+    await expect(operations.evaluate('nowhere', {})).rejects.toThrow('No operation is named nowhere')
   })
 })

@@ -1,5 +1,5 @@
-import { afterEach, expect, test } from 'bun:test'
-import { actOnControl, listControls } from './controls'
+import { afterEach, beforeEach, expect, test } from 'bun:test'
+import { actOnControl, listControls, registerControl } from './controls'
 import { createViews } from './views'
 
 type D3 = Parameters<typeof createViews>[0]
@@ -7,6 +7,17 @@ type Plot = Parameters<typeof createViews>[1]
 
 /** The views a reply's cells reach, with the notebook's own d3 and Plot (which `param` does not use). */
 const views = () => createViews({} as unknown as D3, {} as unknown as Plot)
+
+beforeEach(() => {
+  // The frame's bridge is the page's one control registry (app-bridge.ts), and
+  // a view registers its parameter through it (`theorem.controls`), never
+  // through a registry of the notebook runtime's own.
+  Object.defineProperty(window, 'theorem', {
+    value: { controls: { register: registerControl, list: listControls } },
+    writable: true,
+    configurable: true,
+  })
+})
 
 afterEach(async () => {
   // Every view leaves the page, as a cell that ran again leaves it, so one
@@ -16,6 +27,7 @@ afterEach(async () => {
   // every suite that runs after this file in the same process.
   document.body.innerHTML = ''
   document.querySelector('style[data-theorem-views]')?.remove()
+  delete (window as { theorem?: unknown }).theorem
   await new Promise((resolve) => setTimeout(resolve, 0))
 })
 

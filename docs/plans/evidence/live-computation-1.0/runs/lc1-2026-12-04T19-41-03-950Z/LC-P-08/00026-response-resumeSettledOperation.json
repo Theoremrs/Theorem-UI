@@ -1,0 +1,4 @@
+{
+  "status": "conflict",
+  "reason": "Idempotency key \"effect-img-sess-LC-P-08-1\" was settled with inputDigest 511818ddea23f1ac3a58e9bfd35f26696c65d0df87ba2d09bb1b531dfbb44a0f, not ffd4e60f52577beeabe26409d0864683d85c29ae54b3245283c502217d4c3248."
+}

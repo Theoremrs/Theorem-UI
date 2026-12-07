@@ -1,0 +1,630 @@
+{
+  "ranAt": "2026-12-04T22:08:24.669Z",
+  "officialAcceptance": false,
+  "authorityMode": "local-live-diagnostic",
+  "humanAcceptance": "not-assessed",
+  "serverBinary": "/Users/travisgilbert/.theorem/e2e/bin/rustyred-thg-server-1.1",
+  "phasesRun": [
+    "10",
+    "11",
+    "14"
+  ],
+  "lcAc10": {
+    "route": "/api/compute/v1/calls",
+    "authMode": "real OAuth PKCE browser session (claude-e2e)",
+    "standardEnvironment": {
+      "id": "scientific",
+      "pythonVersion": "3.13.12",
+      "lockDigest": "sha256:1016677e06a19fec389b7bfc7d5d5a7f4fffb1354d484712ac77eb4e54ed3730",
+      "packages": {
+        "numpy": "2.5.5",
+        "scipy": "1.18.1",
+        "matplotlib": "3.11.2"
+      }
+    },
+    "targetDiscovery": [
+      {
+        "target": "local",
+        "ready": true,
+        "configured": true,
+        "authorized": true,
+        "unavailableReason": null
+      },
+      {
+        "target": "sprite",
+        "ready": false,
+        "configured": false,
+        "authorized": false,
+        "unavailableReason": "no sprite is bound to this tenant"
+      },
+      {
+        "target": "runpod",
+        "ready": false,
+        "configured": false,
+        "authorized": false,
+        "unavailableReason": "the runpod target is not configured on this server (THEOREM_OFFLOAD_URL, THEOREM_OFFLOAD_KEY)"
+      },
+      {
+        "target": "runpod_pod",
+        "ready": false,
+        "configured": false,
+        "authorized": false,
+        "unavailableReason": "the runpod target is not configured on this server (THEOREM_OFFLOAD_URL, THEOREM_OFFLOAD_KEY)"
+      }
+    ],
+    "storyPythonAnalysis": {
+      "jobId": "cj_dfcf339963fc42a396426a73ca2e88ef",
+      "numbers": {
+        "numpy eigenvalues": "0.125000, 1.00000",
+        "scipy eigenvalues": "0.125000, 1.00000",
+        "multipliers at η 0.35": "0.650000, 0.956250",
+        "multipliers at η 1.6": "-0.600000, 0.800000",
+        "minimum": "1.05879e-22, -3.87121e-22",
+        "steep-error ratio": "0.650000"
+      },
+      "screenshot": "docs/plans/evidence/live-computation-1.0/live-gates/lc-ac-10-story-python-analysis.png"
+    },
+    "proceduralPythonApp": {
+      "jobId": "cj_238af37fd3e141da8789f3d5874f4c5c",
+      "outputName": "contour_field",
+      "outputBytes": 363411,
+      "outputSha256": "sha256:aa36416cdd9c6c9ad674709c90d5a1c015623cbf07559a9a900e087fcc853d8c",
+      "nodeMaxEigenDiff": 1.1934897514720433e-15,
+      "nodeBfgsMinError": 4.38081668848156e-15,
+      "receiptEnvironment": {
+        "id": "scientific",
+        "interpreter": "/Users/travisgilbert/.theorem/python/envs/scientific/.venv/bin/python",
+        "python_version": "3.13.12",
+        "implementation": "cpython",
+        "lock_digest": "sha256:1016677e06a19fec389b7bfc7d5d5a7f4fffb1354d484712ac77eb4e54ed3730",
+        "extras": [],
+        "requirements": [],
+        "uv_version": "uv 0.10.2 (a788db7e5 2026-02-10)"
+      },
+      "sourceDigest": "sha256:ccab43e0947dca952bf1efb1313e2084061e30f733b999ee91656fbd3e7c91bb",
+      "screenshot": "docs/plans/evidence/live-computation-1.0/live-gates/lc-ac-10-procedural-python-app.png"
+    },
+    "remoteGpuNote": "RunPod/Sprite honestly reported unavailable (the runpod target is not configured on this server (THEOREM_OFFLOAD_URL, THEOREM_OFFLOAD_KEY))"
+  },
+  "lcAc11": {
+    "route": "/api/media/v1/generate -> /api/apps/v1/artifacts/{blobs,results,resolve}",
+    "authMode": "real OAuth PKCE browser session (claude-e2e)",
+    "providerReceipt": {
+      "provider": "openai",
+      "endpoint": "https://api.openai.com/v1/images/generations",
+      "model": "gpt-image-2",
+      "requestId": "req_cc9652446a994339a350e981277d20ef",
+      "size": "1024x1024",
+      "quality": "medium",
+      "outputFormat": "webp",
+      "bytes": 116600,
+      "contentDigest": "sha256:d60d23299b24b22968825e2a82797dd795ea1135e619ecdbc7c82a78f920219e",
+      "usage": {
+        "input_tokens": 42,
+        "input_tokens_details": {
+          "image_tokens": 0,
+          "text_tokens": 42
+        },
+        "output_tokens": 1756,
+        "output_tokens_details": {
+          "image_tokens": 1756,
+          "text_tokens": 0
+        },
+        "total_tokens": 1798
+      },
+      "revisedPrompt": null,
+      "latencyMs": 30153,
+      "invocationNumber": 1,
+      "budgetMax": 1,
+      "capturedAt": "2026-12-04T22:03:48.992Z"
+    },
+    "inputDigest": "sha256:9a7ee47975df8e8fd20ed6a19305fc4b280b30374646c2c94637fe5f6105d0de",
+    "resultRef": {
+      "schema": "theorem.artifact-runtime/1",
+      "id": "sha256:e55593eb250c8eba43c301208cd0c8b0ad9174401844a43888f6f41d07e31588",
+      "content": "sha256:d60d23299b24b22968825e2a82797dd795ea1135e619ecdbc7c82a78f920219e",
+      "bytes": "116600",
+      "mediaType": "image/webp",
+      "provenance": {
+        "kind": "captured",
+        "capturedAt": "2026-12-04T22:03:48.992Z",
+        "from": {
+          "system": "openai-images",
+          "version": "gpt-image-2",
+          "locator": "https://api.openai.com/v1/images/generations"
+        },
+        "producer": {
+          "inputDigest": "sha256:9a7ee47975df8e8fd20ed6a19305fc4b280b30374646c2c94637fe5f6105d0de",
+          "model": "gpt-image-2",
+          "outputFormat": "webp",
+          "provider": "openai",
+          "quality": "medium",
+          "requestId": "req_cc9652446a994339a350e981277d20ef",
+          "size": "1024x1024"
+        },
+        "unknowns": [
+          "producer-build",
+          "provider-weights"
+        ]
+      },
+      "reproducibility": "unknown"
+    },
+    "totalPaidInvocations": 1,
+    "idempotentRetryCached": true,
+    "conflictStatus": 409,
+    "overBudgetStatus": 429,
+    "crossSurfaceReuse": {
+      "surfaceAStudioSha256": "sha256:d60d23299b24b22968825e2a82797dd795ea1135e619ecdbc7c82a78f920219e",
+      "surfaceBInspectorSha256": "sha256:d60d23299b24b22968825e2a82797dd795ea1135e619ecdbc7c82a78f920219e",
+      "surfaceCApiResolve": "available",
+      "uiGenerationCallsDuringReuseAnd8Drags": 0
+    },
+    "hardRestartDurability": {
+      "serverKilledAndConfirmedDown": true,
+      "exactByteForByteEqualAfterRestart": true,
+      "postRestartAppSha256": "sha256:d60d23299b24b22968825e2a82797dd795ea1135e619ecdbc7c82a78f920219e",
+      "postRestartPaidInvocations": 1
+    },
+    "artifacts": {
+      "nativeGeneratedImage": "docs/plans/evidence/live-computation-1.0/live-gates/lc-ac-11-generated-native.webp",
+      "surfaceAStudioScreenshot": "docs/plans/evidence/live-computation-1.0/live-gates/lc-ac-11-surface-a-studio.png",
+      "surfaceBInspectorScreenshot": "docs/plans/evidence/live-computation-1.0/live-gates/lc-ac-11-surface-b-inspector.png"
+    }
+  },
+  "lcAc14": {
+    "principalsExercised": [
+      "anonymous (no session/bearer)",
+      "claude-e2e OAuth PKCE browser session",
+      "claude-e2e (tenant:read read-only bearer)",
+      "claude-e2e (tenant:read tenant:write bearer)",
+      "tenant-b (distinct tenant:read tenant:write bearer)",
+      "stranger-e2e (real OIDC login outside tenant allowlist)"
+    ],
+    "matrix": [
+      {
+        "caseName": "unauthenticated compute discovery refused",
+        "principal": "anonymous",
+        "endpoint": "GET /api/compute/v1",
+        "expected": 401,
+        "actualStatus": 401,
+        "ok": true,
+        "note": ""
+      },
+      {
+        "caseName": "unauthenticated artifact blob read refused",
+        "principal": "anonymous",
+        "endpoint": "GET /api/apps/v1/artifacts/blobs",
+        "expected": 401,
+        "actualStatus": 401,
+        "ok": true,
+        "note": ""
+      },
+      {
+        "caseName": "unauthenticated paid media generation refused at UI server gate",
+        "principal": "anonymous",
+        "endpoint": "POST /api/media/v1/generate",
+        "expected": 401,
+        "actualStatus": 401,
+        "ok": true,
+        "note": ""
+      },
+      {
+        "caseName": "read-only principal permitted control: compute discovery",
+        "principal": "claude-e2e (tenant:read)",
+        "endpoint": "GET /api/compute/v1",
+        "expected": 200,
+        "actualStatus": 200,
+        "ok": true,
+        "note": ""
+      },
+      {
+        "caseName": "read-only principal permitted control: read tenant-a artifact blob",
+        "principal": "claude-e2e (tenant:read)",
+        "endpoint": "GET /api/apps/v1/artifacts/blobs",
+        "expected": 200,
+        "actualStatus": 200,
+        "ok": true,
+        "note": ""
+      },
+      {
+        "caseName": "read-only principal denied write: compute job submit",
+        "principal": "claude-e2e (tenant:read)",
+        "endpoint": "POST /api/compute/v1/calls (submit)",
+        "expected": 403,
+        "actualStatus": 403,
+        "ok": true,
+        "note": ""
+      },
+      {
+        "caseName": "read-only principal denied write: durable artifact putBlob",
+        "principal": "claude-e2e (tenant:read)",
+        "endpoint": "POST /api/apps/v1/artifacts/blobs",
+        "expected": 403,
+        "actualStatus": 403,
+        "ok": true,
+        "note": ""
+      },
+      {
+        "caseName": "tenant-b permitted control: write own durable blob",
+        "principal": "tenant-b (tenant:read tenant:write)",
+        "endpoint": "POST /api/apps/v1/artifacts/blobs",
+        "expected": 200,
+        "actualStatus": 200,
+        "ok": true,
+        "note": ""
+      },
+      {
+        "caseName": "cross-tenant denial: tenant-b cannot read tenant-a durable blob",
+        "principal": "tenant-b (tenant:read tenant:write)",
+        "endpoint": "GET /api/apps/v1/artifacts/blobs (tenant-a digest)",
+        "expected": "403|404",
+        "actualStatus": 404,
+        "ok": true,
+        "note": ""
+      },
+      {
+        "caseName": "cross-tenant denial: tenant-b cannot read tenant-a ResultRef",
+        "principal": "tenant-b (tenant:read tenant:write)",
+        "endpoint": "GET /api/apps/v1/artifacts/results (tenant-a result_id)",
+        "expected": "403|404",
+        "actualStatus": 404,
+        "ok": true,
+        "note": ""
+      },
+      {
+        "caseName": "cross-tenant denial: tenant-b resolve for tenant-a ResultRef returns unavailable",
+        "principal": "tenant-b (tenant:read tenant:write)",
+        "endpoint": "POST /api/apps/v1/artifacts/resolve (tenant-a ResultRef)",
+        "expected": "unavailable",
+        "actualStatus": 200,
+        "ok": true,
+        "note": "status=unavailable"
+      },
+      {
+        "caseName": "cross-tenant denial: tenant-b cannot read tenant-a Python compute job",
+        "principal": "tenant-b (tenant:read tenant:write)",
+        "endpoint": "POST /api/compute/v1/calls (result on tenant-a job)",
+        "expected": "403|404",
+        "actualStatus": 404,
+        "ok": true,
+        "note": ""
+      },
+      {
+        "caseName": "cross-tenant denial: tenant-b cannot fetch tenant-a Matplotlib PNG output",
+        "principal": "tenant-b (tenant:read tenant:write)",
+        "endpoint": "GET /api/compute/v1/jobs/:job/outputs/:name",
+        "expected": "403|404",
+        "actualStatus": 404,
+        "ok": true,
+        "note": ""
+      },
+      {
+        "caseName": "write guard: invalid CSRF token refused even for tenant:write bearer",
+        "principal": "claude-e2e (tenant:read tenant:write)",
+        "endpoint": "POST /api/apps/v1/artifacts/blobs (bad CSRF)",
+        "expected": 403,
+        "actualStatus": 403,
+        "ok": true,
+        "note": ""
+      },
+      {
+        "caseName": "paid media preflight refuses forged CSRF before provider invocation ($0 spend)",
+        "principal": "claude-e2e OAuth session (invalid CSRF)",
+        "endpoint": "POST /api/media/v1/generate (bad CSRF)",
+        "expected": 403,
+        "actualStatus": 403,
+        "ok": true,
+        "note": ""
+      },
+      {
+        "caseName": "second real OIDC browser session cannot read owner durable blob",
+        "principal": "stranger-e2e (separate real OAuth session)",
+        "endpoint": "GET /api/apps/v1/artifacts/blobs (owner digest)",
+        "expected": "401|403|404",
+        "actualStatus": 404,
+        "ok": true,
+        "note": ""
+      },
+      {
+        "caseName": "second real OIDC browser session cannot read owner durable ResultRef",
+        "principal": "stranger-e2e (separate real OAuth session)",
+        "endpoint": "GET /api/apps/v1/artifacts/results (owner result_id)",
+        "expected": "401|403|404",
+        "actualStatus": 404,
+        "ok": true,
+        "note": ""
+      },
+      {
+        "caseName": "second real OIDC browser session cannot read owner Python compute job",
+        "principal": "stranger-e2e (separate real OAuth session)",
+        "endpoint": "POST /api/compute/v1/calls (owner job)",
+        "expected": "401|403|404",
+        "actualStatus": 404,
+        "ok": true,
+        "note": ""
+      },
+      {
+        "caseName": "cross-tenant spoofing refusal: tenant-b bearer with spoofed X-Tenant-Id header denied",
+        "principal": "tenant-b (spoofing X-Tenant-Id: claude-e2e)",
+        "endpoint": "GET /api/apps/v1/artifacts/blobs (spoofed X-Tenant-Id)",
+        "expected": "403|404",
+        "actualStatus": 404,
+        "ok": true,
+        "note": ""
+      },
+      {
+        "caseName": "owner OIDC browser session permitted control: create tenant project",
+        "principal": "claude-e2e (real OAuth session)",
+        "endpoint": "POST /api/chat/v1/projects",
+        "expected": "200|201",
+        "actualStatus": 201,
+        "ok": true,
+        "note": "projectId=chatproj_sha256:f81d3fd4a91dd4913421de8f3"
+      },
+      {
+        "caseName": "second real OIDC browser session cannot enumerate owner projects (zero cross-user leakage)",
+        "principal": "stranger-e2e (separate real OAuth session)",
+        "endpoint": "GET /api/chat/v1/projects",
+        "expected": "no owner project visible",
+        "actualStatus": 200,
+        "ok": true,
+        "note": "leaked=false"
+      },
+      {
+        "caseName": "second real OIDC browser session denied access to owner project threads",
+        "principal": "stranger-e2e (separate real OAuth session)",
+        "endpoint": "GET /api/chat/v1/projects/chatproj_sha256:f81d3fd4a91dd4913421de8f3/threads",
+        "expected": "401|403|404",
+        "actualStatus": 404,
+        "ok": true,
+        "note": ""
+      }
+    ],
+    "evaluatorSeparation": {
+      "officialAcceptance": false,
+      "authorityMode": "local-live-diagnostic",
+      "humanAcceptance": "not-assessed",
+      "protectedCustodyNote": "Local runner verifies real server principal enforcement and writes strictly diagnostic evidence; official grade/waiver/custody remains separate from implementer principals."
+    }
+  },
+  "checks": [
+    {
+      "gate": "LC-AC-11",
+      "name": "signed-in GET /api/media/v1/generate reports configured OpenAI provider with 0 invocations and budgetMax=1",
+      "passed": true,
+      "detail": "{\"configured\":true,\"provider\":\"openai\",\"invocationCount\":0,\"budgetMax\":1,\"budgetRemaining\":1}"
+    },
+    {
+      "gate": "LC-AC-11",
+      "name": "bounded paid OpenAI generation succeeds (1 invocation) and stores immutable ResultRef durably",
+      "passed": true,
+      "detail": "resultId=sha256:e55593eb250c8eb… content=sha256:d60d23299b24b22… bytes=116600 reqId=req_cc9652446a994339a350e981277d20ef latencyMs=30153"
+    },
+    {
+      "gate": "LC-AC-11",
+      "name": "native generated bytes read back from rustyred-thg-server match ResultRef SHA-256 digest exactly",
+      "passed": true,
+      "detail": "bytes=116600 sha256=sha256:d60d23299b24b22968825e2a82797dd795ea1135e619ecdbc7c82a78f920219e"
+    },
+    {
+      "gate": "LC-AC-11",
+      "name": "idempotent retry returns cached ResultRef (0 extra calls), conflicting key returns 409, budget overrun returns 429",
+      "passed": true,
+      "detail": "retry=200(cached=true) conflict=409 overBudget=429"
+    },
+    {
+      "gate": "LC-AC-11",
+      "name": "canonical ResultRef reused across Surface A (Studio), Surface B (Inspector), and Surface C (API Resolve) with exact SHA-256 identity and 0 regenerations",
+      "passed": true,
+      "detail": "studioSha=sha256:d60d23299b2… inspectorSha=sha256:d60d23299b2… resolve=available uiGenCalls=0"
+    },
+    {
+      "gate": "LC-AC-11",
+      "name": "hard server kill + restart preserves exact byte-for-byte image equality with zero duplicate paid provider calls",
+      "passed": true,
+      "detail": "serverStopped=true byteEqual=true postSha=sha256:d60d23299b24b22… totalPaidInvocations=1"
+    },
+    {
+      "gate": "LC-AC-11",
+      "name": "durable ResultRef store is idempotent on identical re-write and refuses tampered record",
+      "passed": true,
+      "detail": "identical=200 tampered=400"
+    },
+    {
+      "gate": "AUTH",
+      "name": "unauthenticated browser session receives 401 before OAuth sign-in",
+      "passed": true,
+      "detail": "HTTP 401"
+    },
+    {
+      "gate": "AUTH",
+      "name": "real OAuth PKCE sign-in establishes authenticated browser session for allowed tenant",
+      "passed": true,
+      "detail": "status=200 landed=http://localhost:3495/"
+    },
+    {
+      "gate": "LC-AC-10",
+      "name": "signed-in GET /api/compute/v1 returns pinned scientific environment and honest target discovery",
+      "passed": true,
+      "detail": "env=scientific python=3.13.12 lock=sha256:1016677e06a19fec389b7bfc7d5d5a7f4fffb1354d484712ac77eb4e54ed3730 numpy=2.5.5 scipy=1.18.1 matplotlib=3.11.2 targets=local:ready,sprite:unavailable,runpod:unavailable,runpod_pod:unavailable"
+    },
+    {
+      "gate": "LC-AC-10",
+      "name": "/story/python-analysis executes real signed-in NumPy/SciPy/Matplotlib and matches declared oracles",
+      "passed": true,
+      "detail": "job=cj_dfcf339963fc42a396426a73ca2e88ef eig=0.125000, 1.00000 min=1.05879e-22, -3.87121e-22 env=\"scientific · 3.13.12 · lock 1016677e06a1\""
+    },
+    {
+      "gate": "LC-AC-10",
+      "name": "/story/python-analysis reopens job by reference with zero re-submit",
+      "passed": true,
+      "detail": "calls=result,result,receipt,receipt"
+    },
+    {
+      "gate": "LC-AC-10",
+      "name": "ordinary App parameter changes do not auto-submit Python jobs",
+      "passed": true,
+      "detail": "submits before=0 after=0"
+    },
+    {
+      "gate": "LC-AC-10",
+      "name": "ordinary Theorem App in PinnedAppFrame executes real signed-in NumPy/SciPy/Matplotlib matching independent closed-form oracles",
+      "passed": true,
+      "detail": "job=cj_238af37fd3e141da8789f3d5874f4c5c maxEigDiff=1.19e-15 minErr=4.38e-15 figBytes=363411 figSha256=sha256:aa36416cdd9c6c9… lock=sha256:1016677e06a19fec389b7bfc7d5d5a7f4fffb1354d484712ac77eb4e54ed3730"
+    },
+    {
+      "gate": "LC-AC-10",
+      "name": "fresh App instance reopens settled Python job + Matplotlib figure with zero re-submit",
+      "passed": true,
+      "detail": "submits=1 job=cj_238af37fd3e141da8789f3d5874f4c5c bytes=363411"
+    },
+    {
+      "gate": "LC-AC-14",
+      "name": "unauthenticated compute discovery refused (anonymous)",
+      "passed": true,
+      "detail": "GET /api/compute/v1 -> HTTP 401"
+    },
+    {
+      "gate": "LC-AC-14",
+      "name": "unauthenticated artifact blob read refused (anonymous)",
+      "passed": true,
+      "detail": "GET /api/apps/v1/artifacts/blobs -> HTTP 401"
+    },
+    {
+      "gate": "LC-AC-14",
+      "name": "unauthenticated paid media generation refused at UI server gate (anonymous)",
+      "passed": true,
+      "detail": "POST /api/media/v1/generate -> HTTP 401"
+    },
+    {
+      "gate": "LC-AC-14",
+      "name": "read-only principal permitted control: compute discovery (claude-e2e (tenant:read))",
+      "passed": true,
+      "detail": "GET /api/compute/v1 -> HTTP 200"
+    },
+    {
+      "gate": "LC-AC-14",
+      "name": "read-only principal permitted control: read tenant-a artifact blob (claude-e2e (tenant:read))",
+      "passed": true,
+      "detail": "GET /api/apps/v1/artifacts/blobs -> HTTP 200"
+    },
+    {
+      "gate": "LC-AC-14",
+      "name": "read-only principal denied write: compute job submit (claude-e2e (tenant:read))",
+      "passed": true,
+      "detail": "POST /api/compute/v1/calls (submit) -> HTTP 403"
+    },
+    {
+      "gate": "LC-AC-14",
+      "name": "read-only principal denied write: durable artifact putBlob (claude-e2e (tenant:read))",
+      "passed": true,
+      "detail": "POST /api/apps/v1/artifacts/blobs -> HTTP 403"
+    },
+    {
+      "gate": "LC-AC-14",
+      "name": "tenant-b permitted control: write own durable blob (tenant-b (tenant:read tenant:write))",
+      "passed": true,
+      "detail": "POST /api/apps/v1/artifacts/blobs -> HTTP 200"
+    },
+    {
+      "gate": "LC-AC-14",
+      "name": "cross-tenant denial: tenant-b cannot read tenant-a durable blob (tenant-b (tenant:read tenant:write))",
+      "passed": true,
+      "detail": "GET /api/apps/v1/artifacts/blobs (tenant-a digest) -> HTTP 404"
+    },
+    {
+      "gate": "LC-AC-14",
+      "name": "cross-tenant denial: tenant-b cannot read tenant-a ResultRef (tenant-b (tenant:read tenant:write))",
+      "passed": true,
+      "detail": "GET /api/apps/v1/artifacts/results (tenant-a result_id) -> HTTP 404"
+    },
+    {
+      "gate": "LC-AC-14",
+      "name": "cross-tenant denial: tenant-b resolve for tenant-a ResultRef returns unavailable (tenant-b (tenant:read tenant:write))",
+      "passed": true,
+      "detail": "POST /api/apps/v1/artifacts/resolve (tenant-a ResultRef) -> HTTP 200 (status=unavailable)"
+    },
+    {
+      "gate": "LC-AC-14",
+      "name": "cross-tenant denial: tenant-b cannot read tenant-a Python compute job (tenant-b (tenant:read tenant:write))",
+      "passed": true,
+      "detail": "POST /api/compute/v1/calls (result on tenant-a job) -> HTTP 404"
+    },
+    {
+      "gate": "LC-AC-14",
+      "name": "cross-tenant denial: tenant-b cannot fetch tenant-a Matplotlib PNG output (tenant-b (tenant:read tenant:write))",
+      "passed": true,
+      "detail": "GET /api/compute/v1/jobs/:job/outputs/:name -> HTTP 404"
+    },
+    {
+      "gate": "LC-AC-14",
+      "name": "write guard: invalid CSRF token refused even for tenant:write bearer (claude-e2e (tenant:read tenant:write))",
+      "passed": true,
+      "detail": "POST /api/apps/v1/artifacts/blobs (bad CSRF) -> HTTP 403"
+    },
+    {
+      "gate": "LC-AC-14",
+      "name": "paid media preflight refuses forged CSRF before provider invocation ($0 spend) (claude-e2e OAuth session (invalid CSRF))",
+      "passed": true,
+      "detail": "POST /api/media/v1/generate (bad CSRF) -> HTTP 403"
+    },
+    {
+      "gate": "LC-AC-14",
+      "name": "second real OIDC browser session cannot read owner durable blob (stranger-e2e (separate real OAuth session))",
+      "passed": true,
+      "detail": "GET /api/apps/v1/artifacts/blobs (owner digest) -> HTTP 404"
+    },
+    {
+      "gate": "LC-AC-14",
+      "name": "second real OIDC browser session cannot read owner durable ResultRef (stranger-e2e (separate real OAuth session))",
+      "passed": true,
+      "detail": "GET /api/apps/v1/artifacts/results (owner result_id) -> HTTP 404"
+    },
+    {
+      "gate": "LC-AC-14",
+      "name": "second real OIDC browser session cannot read owner Python compute job (stranger-e2e (separate real OAuth session))",
+      "passed": true,
+      "detail": "POST /api/compute/v1/calls (owner job) -> HTTP 404"
+    },
+    {
+      "gate": "LC-AC-14",
+      "name": "cross-tenant spoofing refusal: tenant-b bearer with spoofed X-Tenant-Id header denied (tenant-b (spoofing X-Tenant-Id: claude-e2e))",
+      "passed": true,
+      "detail": "GET /api/apps/v1/artifacts/blobs (spoofed X-Tenant-Id) -> HTTP 404"
+    },
+    {
+      "gate": "LC-AC-14",
+      "name": "owner OIDC browser session permitted control: create tenant project (claude-e2e (real OAuth session))",
+      "passed": true,
+      "detail": "POST /api/chat/v1/projects -> HTTP 201 (projectId=chatproj_sha256:f81d3fd4a91dd4913421de8f3)"
+    },
+    {
+      "gate": "LC-AC-14",
+      "name": "second real OIDC browser session cannot enumerate owner projects (zero cross-user leakage) (stranger-e2e (separate real OAuth session))",
+      "passed": true,
+      "detail": "GET /api/chat/v1/projects -> HTTP 200 (leaked=false)"
+    },
+    {
+      "gate": "LC-AC-14",
+      "name": "second real OIDC browser session denied access to owner project threads (stranger-e2e (separate real OAuth session))",
+      "passed": true,
+      "detail": "GET /api/chat/v1/projects/chatproj_sha256:f81d3fd4a91dd4913421de8f3/threads -> HTTP 404"
+    },
+    {
+      "gate": "LC-AC-14",
+      "name": "diagnostic report cannot self-certify officialAcceptance or humanAcceptance",
+      "passed": true,
+      "detail": "officialAcceptance=false authorityMode=local-live-diagnostic"
+    }
+  ],
+  "summary": {
+    "passed": 38,
+    "total": 38,
+    "allPassed": true
+  },
+  "phaseTimestamps": {
+    "LC-AC-10": "2026-12-04T22:08:24.669Z",
+    "LC-AC-11": "2026-12-04T22:02:34.178Z",
+    "LC-AC-14": "2026-12-04T22:08:24.669Z"
+  }
+}

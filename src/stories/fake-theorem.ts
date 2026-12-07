@@ -8,6 +8,19 @@ export type FakeAnswer = (
 /** `GET /api/chat/v1/threads/:threadId`, and what it answers. */
 export type FakeRoutes = Readonly<Record<string, FakeAnswer>>
 
+/** What a story reaches for real, beside what this fake answers. */
+export interface FakeOptions {
+  /**
+   * Path prefixes the fake leaves to the page's own fetch. A story whose whole
+   * subject IS Theorem's computation (`python-analysis`: a real NumPy/SciPy job
+   * on the real compute route) cannot be answered from committed fixtures: what
+   * it shows is the interface's own receipt. Everything else — every other
+   * `/api/` path — is still answered here, and a story that names none behaves
+   * exactly as before.
+   */
+  live?: ReadonlyArray<string>
+}
+
 const json = (status: number, body: unknown) =>
   new Response(body === undefined ? null : JSON.stringify(body), {
     status,
@@ -24,7 +37,10 @@ type Fetch = typeof window.fetch & { [PAGE_FETCH]?: typeof window.fetch }
  * A second install replaces the first instead of wrapping it, so restoring
  * either one gives the page its own fetch back.
  */
-export function installFakeTheorem(routes: FakeRoutes) {
+export function installFakeTheorem(
+  routes: FakeRoutes,
+  options: FakeOptions = {},
+) {
   const current: Fetch = window.fetch
   const real = current[PAGE_FETCH] ?? current
   const table = Object.entries(routes).map(([key, answer]) => {
@@ -39,6 +55,8 @@ export function installFakeTheorem(routes: FakeRoutes) {
     const here = window.location.origin
     const ours = here === 'null' || url.origin === here
     if (!ours || !url.pathname.startsWith('/api/')) return real(input, init)
+    if ((options.live ?? []).some((prefix) => url.pathname.startsWith(prefix)))
+      return real(input, init)
     for (const { method, pattern, answer } of table) {
       if (method !== request.method) continue
       const match = pattern.exec(url)
