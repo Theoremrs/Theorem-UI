@@ -883,8 +883,17 @@ export function createDocuments(
             fingerprint: JSON.stringify([session.path, base, scalar]),
           },
         )
-        if (done.outcome === 'accepted') {
-          const head = done.value as unknown as Head
+        // The host journals every operation it accepted and refuses an id it has seen. Operation ids
+        // are unique per edit (and the idempotency fingerprint ties one to its base and ranges), so a
+        // duplicate is this very edit, applied earlier; the host applies an edit only at its base, so
+        // it is at base + 1. Its answer is that acceptance, not a refusal that would hold the editor.
+        const duplicate =
+          done.outcome === 'refused' && done.code === 'duplicate_operation'
+        if (done.outcome === 'accepted' || duplicate) {
+          const head: Head =
+            done.outcome === 'accepted'
+              ? (done.value as unknown as Head)
+              : { document_id: session.documentId, revision: base + 1 }
           if (session.revision === base) {
             if (head.revision === base + 1) {
               session.text = applyEdits(session.text, checked.edits)

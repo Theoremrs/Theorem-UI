@@ -478,6 +478,55 @@ describe('edit', () => {
     })
   })
 
+  test('a duplicate_operation refusal is this edit already applied: accepted at base + 1, and the next edit is sent (IDE-068)', async () => {
+    const { open, on, state, count } = await setup()
+    const doc = await open()
+    const events: DocumentEvent[] = []
+    doc.on((event) => events.push(event))
+    // The host applied the edit before, and its answer and live record never
+    // arrived; asked again under the same operation id, it refuses it as seen.
+    on('edit', () => {
+      state.revision = 2
+      state.text = 'xhello'
+      throw new HttpError(409, {
+        code: 'duplicate_operation',
+        detail: { operation_id: 'seen' },
+      })
+    })
+    const done = await doc.edit({
+      requestId: 'r',
+      operationId: 'seen',
+      baseRevision: seq(1),
+      edits: [{ start: 0, end: 0, insert: 'x' }],
+    })
+    expect(done).toMatchObject({
+      outcome: 'accepted',
+      value: { revision: seq(2) },
+    })
+    expect(doc.state.text).toBe('xhello')
+    expect(doc.state.revision).toEqual(seq(2))
+    expect(doc.state.pending).toEqual([])
+
+    // Nothing is held, so the editor's next edit goes out at revision 2.
+    on('edit', (request) => {
+      state.revision = 3
+      state.text = 'xyhello'
+      return { document_id: 'd1', revision: 3, text: 'xyhello', request }
+    })
+    const next = await doc.edit({
+      requestId: 'r2',
+      operationId: 'after',
+      baseRevision: seq(2),
+      edits: [{ start: 1, end: 1, insert: 'y' }],
+    })
+    expect(next).toMatchObject({
+      outcome: 'accepted',
+      value: { revision: seq(3) },
+    })
+    expect(count('edit')).toBe(2)
+    expect(doc.state.text).toBe('xyhello')
+  })
+
   test('edits are sent one after another, each checked against the revision it meets', async () => {
     const { open } = await setup()
     const doc = await open()
