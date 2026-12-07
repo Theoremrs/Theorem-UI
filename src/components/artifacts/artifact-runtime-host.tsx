@@ -55,6 +55,7 @@ import {
 } from './artifact-runtime-revisions'
 import type { RevisionStatus, SourceDraft } from './artifact-runtime-revisions'
 import { SavedReceipts } from './saved-receipts'
+import { useArtifactComposerSlot } from './artifact-composer-slot'
 
 /**
  * What the composer is made of while a construction owns the workspace: glass,
@@ -342,6 +343,7 @@ export function visibleArea(
     '[data-runtime-occluder]',
   )) {
     if (cover.contains(slot)) continue
+    if (cover.closest('[inert]')) continue
     // Only what covers the same scrolling content counts.
     if (!ancestors.some((ancestor) => ancestor.contains(cover))) continue
     const rect = cover.getBoundingClientRect()
@@ -727,11 +729,13 @@ export function ArtifactRuntimeHost() {
   }, [expanded])
 
   const shownExpanded = expanded ? runtimes[expanded] : undefined
+  const stageTone = useArtifactComposerSlot((s) => s.stageTone)
   return createPortal(
     <dialog
       ref={stage}
       data-runtime-stage=""
       data-appearance-part="runtime-stage"
+      data-stage-tone={shownExpanded && stageTone === 'dark' ? 'dark' : undefined}
       aria-label="Running artifacts"
       className="pointer-events-none fixed inset-0 z-30 m-0 block size-full max-h-none max-w-none border-0 bg-transparent p-0 text-ink"
     >
@@ -751,6 +755,7 @@ export function ArtifactRuntimeHost() {
               type="button"
               variant="ghost"
               size="sm"
+              data-stage-pill=""
               onClick={() =>
                 useArtifactRuntimes.getState().restore(shownExpanded.id)
               }
