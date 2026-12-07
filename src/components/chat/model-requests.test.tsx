@@ -145,6 +145,15 @@ test('selected request explains the recorded transport and backend revision', as
         modelId: 'z-ai/glm-5.3',
         requestShape: 'openai_chat_completions',
         nativeTools: true,
+        catalogEvidence: {
+          source: 'last_known_good',
+          refreshedAtUnixSeconds: 1_700_000_000,
+          nativeToolsAdvertised: true,
+          nativeToolsOverride: null,
+          providerOutputLimit: 8192,
+          localOutputCap: 16000,
+          outputCapClamped: true,
+        },
       },
     },
     backendBuildRevision: 'f01767feda3e7110eb8aec34f2389786e8374f84',
@@ -172,6 +181,8 @@ test('selected request explains the recorded transport and backend revision', as
   expect(container.textContent).toContain('openrouter / z-ai/glm-5.3')
   expect(container.textContent).toContain('openai_chat_completions')
   expect(container.textContent).toContain(captured.backendBuildRevision)
+  expect(container.textContent).toContain('Last successful provider catalog')
+  expect(container.textContent).toContain('Output cap limited by provider (8192 tokens)')
 })
 
 test('an older run says capture was not recorded without inventing requests', async () => {
