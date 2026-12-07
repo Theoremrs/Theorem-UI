@@ -416,7 +416,7 @@ export function ProceduralStageView({
   const toastTimerRef = useRef<number | null>(null)
   const lastPanelTriggerRectRef = useRef<DOMRect | null>(null)
 
-  const [version, setVersion] = useState(0)
+  const [, setVersion] = useState(0)
   const [activePanel, setActivePanel] = useState<ActivePanelId>(() =>
     initialGraphOpen ? 'construction' : initialInspectorOpen ? 'inspector' : null,
   )
