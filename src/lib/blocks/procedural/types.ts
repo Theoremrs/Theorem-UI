@@ -44,6 +44,9 @@ export type PortDataKind =
   | 'glyphs'
   | 'asset'
   | 'checkpoint'
+  | 'paths'
+  | 'signal'
+  | 'events'
   | 'scene-atoms'
   | 'any'
 
@@ -53,12 +56,17 @@ export interface OperatorMetadata {
   readonly pure?: boolean
   readonly timeDependent?: boolean
   readonly deterministic?: boolean
+  readonly domain?: 'control' | 'event' | 'spatial'
+  readonly executionRate?: 'on-change' | 'tick'
+  readonly statePolicy?: 'stateless' | 'delay'
+  readonly contractVersion?: 1
   readonly costEstimate?: 'low' | 'medium' | 'high'
 }
 
 export interface ProceduralPortDef {
   readonly name: string
   readonly kind: PortDataKind
+  readonly units?: string
   readonly optional?: boolean
   readonly description?: string
 }
@@ -77,7 +85,7 @@ export interface ScalarField2D {
   readonly id: string
   readonly width: number
   readonly height: number
-  readonly values: ReadonlyArray<number>
+  readonly values: ReadonlyArray<number> | Float64Array
   readonly units?: string
   readonly bounds?: readonly [number, number, number, number]
 }
@@ -310,6 +318,8 @@ export interface ProceduralEdgeSpec {
 }
 
 export interface AuthoredOperatorSpec {
+  readonly language?: 'theorem.procedural-graph/1'
+  readonly contractVersion?: 1
   readonly id: string
   readonly opType: string
   readonly family: OperatorFamily
@@ -381,6 +391,7 @@ export interface ProceduralPackage {
   readonly runId: string
   readonly revision: number
   readonly activeBindingRevision: string
+  readonly temporalCheckpoint?: import('./temporal').TemporalCheckpoint
   readonly timeline: ProceduralTimelineConfig
   readonly shots: ReadonlyArray<ProceduralShotMarker>
   readonly nodes: ReadonlyArray<ProceduralNodeSpec>
@@ -404,6 +415,7 @@ export interface ProceduralPackageV2 {
   readonly revision: number
   readonly bindingEpoch: number
   readonly activeBindingRevision: string
+  readonly temporalCheckpoint?: import('./temporal').TemporalCheckpoint
   readonly timeline: ProceduralTimelineConfig
   readonly shots: ReadonlyArray<ProceduralShotMarker>
   readonly nodes: ReadonlyArray<ProceduralNodeSpec>
@@ -488,6 +500,7 @@ export interface OperatorDefinition {
   readonly outputs: ReadonlyArray<ProceduralPortDef>
   readonly defaultParams: Record<string, unknown>
   readonly metadata?: OperatorMetadata
+  readonly validateParams?: (params: Record<string, unknown>) => void
   readonly authored?: boolean
   readonly source?: string
   readonly evaluate: (

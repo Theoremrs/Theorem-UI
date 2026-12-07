@@ -148,7 +148,7 @@ export function computeAffineScalarField(
 export function computeSobel3x3(
   width: number,
   height: number,
-  values: ReadonlyArray<number>,
+  values: ArrayLike<number>,
 ): Array<SobelGradientSample> {
   const out: Array<SobelGradientSample> = []
   for (let y = 1; y < height - 1; y++) {
@@ -163,6 +163,7 @@ export function computeSobel3x3(
       const br = values[(y + 1) * width + (x + 1)]!
       const gx = -tl + tr - 2 * ml + 2 * mr - bl + br
       const gy = -tl - 2 * tc - tr + bl + 2 * bc + br
+      if (!Number.isFinite(gx) || !Number.isFinite(gy)) continue
       out.push({
         x,
         y,
@@ -230,6 +231,7 @@ function collectCellContourSegments(
   threshold: number,
   segments: Array<Seg2>,
 ): void {
+  if (![v00, v01, v10, v11].every(Number.isFinite)) return
   const crossings: Array<Pt2> = []
   sampleEdgeCrossing(crossings, x, y, v00, x + 1, y, v10, threshold)
   sampleEdgeCrossing(crossings, x + 1, y, v10, x + 1, y + 1, v11, threshold)
@@ -303,7 +305,7 @@ function stitchContourChains(segments: ReadonlyArray<Seg2>): Array<Array<Pt2>> {
 export function extractIsolineContour(
   width: number,
   height: number,
-  values: ReadonlyArray<number>,
+  values: ArrayLike<number>,
   threshold: number,
 ): Array<[number, number]> {
   const segments: Array<Seg2> = []

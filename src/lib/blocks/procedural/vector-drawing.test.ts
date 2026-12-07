@@ -257,7 +257,7 @@ test('EPG-A07/A16 invalid SVG materials fail before issuing a blob write', () =>
     const malformed = {
       ...paths,
       paths: [{ ...paths.paths[0]!, points: [[0, 0], point] }],
-    } as typeof paths
+    } as unknown as typeof paths
     expect(() => saveVisibleSvg(malformed, owner)).toThrow()
   }
   expect(() =>

@@ -82,8 +82,8 @@ test('EPG-A08 source scene and compositor share camera, subject and frame-bound 
     expect(frame.traces.map((t) => t.error).filter(Boolean)).toEqual([])
     const paths = frame.nodeOutputs.get('vector')!.paths as ProjectedPathSet
     const scene = frame.composite!.scene!
-    expect(scene.camera).toBe(frame.nodeOutputs.get('camera')!.camera)
-    expect(scene.geometry).toBe(frame.nodeOutputs.get('box')!.geometry)
+    expect(scene.camera).toBe(frame.nodeOutputs.get('camera')!.camera as typeof scene.camera)
+    expect(scene.geometry).toBe(frame.nodeOutputs.get('box')!.geometry as typeof scene.geometry)
     const path = paths.paths[0]!
     const matrix = buildViewProjection(scene.camera, 320 / 240)
     const first = projectPoint(matrix, path.worldPoints[0]!, 320, 240)

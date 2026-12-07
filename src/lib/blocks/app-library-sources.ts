@@ -86,7 +86,15 @@ import phaserExecution from './phaser/execution.ts?raw'
 import phaserGame from './phaser/game.ts?raw'
 import phaserIndex from './phaser/index.ts?raw'
 import phaserRenderer from './phaser/renderer.ts?raw'
+import proceduralMaterialHash from './procedural/material-hash.js?raw'
+import proceduralMaterialContract from './procedural/material-contract.ts?raw'
+import proceduralPointAggregate from './procedural/point-aggregate.ts?raw'
+import proceduralVectorDrawing from './procedural/vector-drawing.ts?raw'
+import proceduralVectorVisibility from './procedural/vector-visibility.ts?raw'
+import proceduralTemporal from './procedural/temporal.ts?raw'
+import proceduralOperatorProbe from './procedural/operator-probe.tsx?raw'
 import proceduralFieldOperators from './procedural/field-operators.ts?raw'
+import proceduralGraphComponent from './procedural/graph-component.ts?raw'
 import proceduralGeometryOps from './procedural/geometry-ops.ts?raw'
 import proceduralIndex from './procedural/index.ts?raw'
 import proceduralInteractionProfile from './procedural/interaction-profile.ts?raw'
@@ -252,7 +260,15 @@ export const librarySources: Record<string, Record<string, string>> = {
     'types.ts': playcanvasTypes,
   },
   '@theorem/procedural': {
+    'material-hash.js': proceduralMaterialHash,
+    'material-contract.ts': proceduralMaterialContract,
+    'point-aggregate.ts': proceduralPointAggregate,
+    'vector-drawing.ts': proceduralVectorDrawing,
+    'vector-visibility.ts': proceduralVectorVisibility,
+    'temporal.ts': proceduralTemporal,
+    'operator-probe.tsx': proceduralOperatorProbe,
     'field-operators.ts': proceduralFieldOperators,
+    'graph-component.ts': proceduralGraphComponent,
     'geometry-ops.ts': proceduralGeometryOps,
     'index.ts': proceduralIndex,
     'interaction-profile.ts': proceduralInteractionProfile,
