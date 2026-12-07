@@ -10,7 +10,7 @@ import { useAuiState } from '@assistant-ui/react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { FC, PropsWithChildren } from 'react'
 import { useShell } from '@/components/shell/shell-state'
-import { bootstrap } from '@/lib/theorem/client'
+import { bootstrap, theorem } from '@/lib/theorem/client'
 import {
   primaryProjectId,
   useOrganization,
@@ -43,7 +43,7 @@ import type {
   ThreadTerminalItem,
 } from '@/lib/theorem/xanadu'
 import { extractAllBlocks } from './response-blocks'
-import type { ResponseBlock } from './response-blocks'
+import type { ResponseBlock, ResponseBlockKind } from './response-blocks'
 import {
   ExpressiveTerminalCard,
   XanaduMarginPanel,
@@ -140,7 +140,7 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
     [threadId],
   )
 
-  const blocksById = useMemo(() => {
+  const localBlocksById = useMemo(() => {
     const map = new Map<string, ResponseBlock>()
     for (const block of settledBlocks) map.set(block.blockId, block)
     return map
@@ -158,6 +158,78 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
     retry: false,
     staleTime: 10_000,
   })
+
+  // Resolve settled block content for cross-thread placements (e.g. seeded discussions).
+  const externalSourceThreadIds = useMemo(() => {
+    const ids = new Set<string>()
+    for (const p of placementsQuery.data ?? []) {
+      if (
+        p.state.status === 'active' &&
+        p.sourceThreadId !== threadId &&
+        !localBlocksById.has(p.blockId)
+      ) {
+        ids.add(p.sourceThreadId)
+      }
+    }
+    return Array.from(ids).sort()
+  }, [localBlocksById, placementsQuery.data, threadId])
+
+  const sourceThreadQueries = useQueries({
+    queries: externalSourceThreadIds.map((srcThreadId) => ({
+      queryKey: ['xanadu', 'source-blocks', srcThreadId] as const,
+      queryFn: async () => {
+        const snap = await theorem().chat.threads.get({ threadId: srcThreadId })
+        const blocks: ResponseBlock[] = []
+        for (const msg of snap.messages) {
+          for (const part of msg.parts) {
+            if (part.type !== 'response_blocks') continue
+            const payload = part.payload as { blocks?: unknown } | undefined
+            if (!Array.isArray(payload?.blocks)) continue
+            for (const raw of payload.blocks) {
+              if (typeof raw !== 'object' || raw === null) continue
+              const b = raw as Record<string, unknown>
+              if (
+                typeof b.blockId === 'string' &&
+                typeof b.revisionId === 'string' &&
+                typeof b.partId === 'string' &&
+                typeof b.messageId === 'string' &&
+                typeof b.markdown === 'string' &&
+                typeof b.position === 'number'
+              ) {
+                blocks.push({
+                  blockId: b.blockId,
+                  revisionId: b.revisionId,
+                  contentDigest:
+                    typeof b.contentDigest === 'string' ? b.contentDigest : '',
+                  kind: (typeof b.kind === 'string'
+                    ? b.kind
+                    : 'other') as ResponseBlockKind,
+                  markdown: b.markdown,
+                  messageId: b.messageId,
+                  partId: b.partId,
+                  position: b.position,
+                })
+              }
+            }
+          }
+        }
+        return blocks
+      },
+      retry: false,
+      staleTime: 30_000,
+    })),
+  })
+
+  const blocksById = useMemo(() => {
+    if (sourceThreadQueries.length === 0) return localBlocksById
+    const map = new Map(localBlocksById)
+    for (const q of sourceThreadQueries) {
+      for (const block of q.data ?? []) {
+        if (!map.has(block.blockId)) map.set(block.blockId, block)
+      }
+    }
+    return map
+  }, [localBlocksById, sourceThreadQueries])
 
   const traceQueries = useQueries({
     queries: blockIds.map((blockId) => ({
