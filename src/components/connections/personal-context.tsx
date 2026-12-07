@@ -39,6 +39,7 @@ type RemoteOperation =
       previewDigest: string
     }
   | { type: 'status' | 'sync' | 'pull' | 'disconnect' }
+  | { type: 'accept_remote_base'; expectedHead: string }
 type Destination = {
   fullName: string
   repositoryId: number
@@ -47,6 +48,7 @@ type Destination = {
 }
 type RemoteResult = {
   status: string
+  head?: string
   destination?: Destination
   previewDigest?: string
   retention?: string
@@ -248,6 +250,7 @@ function Remote({ profile, dirty }: { profile: Profile; dirty: boolean }) {
   const remote = action.data
   const destination = remote?.destination
   const previewDigest = remote?.previewDigest
+  const reviewedHead = remote?.status === 'needs_review' ? remote.head : null
   const canEdit = !dirty && !action.isPending
   const canPreview =
     canEdit && repository.trim().includes('/') && !!branch.trim()
@@ -394,6 +397,27 @@ function Remote({ profile, dirty }: { profile: Profile; dirty: boolean }) {
               </pre>
             </details>
           ))}
+        </div>
+      )}
+      {reviewedHead && (
+        <div className="flex flex-col items-start gap-2">
+          <p className="text-sm text-ink-muted">
+            After you have accepted the edits, verify that this GitHub revision
+            matches the current selection before resuming sync.
+          </p>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!canEdit}
+            onClick={() =>
+              action.mutate({
+                type: 'accept_remote_base',
+                expectedHead: reviewedHead,
+              })
+            }
+          >
+            Verify reviewed revision
+          </Button>
         </div>
       )}
     </div>
