@@ -358,6 +358,7 @@ export function AppearanceSettings() {
 const DENSITY_OPTIONS = [
   { value: 'compact', label: 'Compact' },
   { value: 'comfortable', label: 'Comfortable' },
+  { value: 'spacious', label: 'Spacious' },
   { value: 'touch', label: 'Touch' },
 ] as const
 

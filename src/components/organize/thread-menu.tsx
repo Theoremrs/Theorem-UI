@@ -23,6 +23,7 @@ import {
   useLater,
   useMoveThread,
   usePlacement,
+  useThreadUnread,
 } from '@/lib/theorem/organization'
 import {
   allTypes,
@@ -85,6 +86,9 @@ export function ThreadMenuItems({
     onError: refused('Could not move this thread'),
   })
   const later = useLater({ onError: refused('Could not set Later') })
+  const unread = useThreadUnread({
+    onError: refused('Could not change whether this thread is read'),
+  })
   const filed = projects.filter((project) => !project.isInbox)
   const members = new Set(thread.memberships.map((m) => m.projectId))
   const primary = primaryProjectId(thread)
@@ -104,6 +108,19 @@ export function ThreadMenuItems({
   return (
     <>
       <PinItem threadId={thread.threadId} />
+      {served && (
+        <MenuItem
+          onClick={() =>
+            unread.mutate({
+              threadId: thread.threadId,
+              unread: !thread.unread,
+            })
+          }
+        >
+          <Icon.Mail className="size-4" />
+          {thread.unread ? 'Mark as read' : 'Mark as unread'}
+        </MenuItem>
+      )}
       <TypeSub threadId={thread.threadId} />
       <MenuSeparator />
       <MenuItem disabled={!canStartFrom} onClick={onFork}>

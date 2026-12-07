@@ -46,6 +46,7 @@ import type { WorkspaceClient } from '@/lib/workspace/types'
 import { useWorkspaceTree } from '@/lib/workspace/workspaces'
 // For its effect: the built-in modules join the catalog.
 import './builtins'
+import { NavHeaderControls } from '@/components/shell/navigation/compositor'
 
 const row =
   'group relative flex h-7 w-full items-center gap-2 rounded-md px-2 text-start text-sm transition-colors duration-100 outline-none hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus data-active:bg-pill data-active:shadow-pill'
@@ -86,8 +87,11 @@ export function PagesPanel() {
   const { client, isPending, missing } = useVaultClient()
   return (
     <div className="flex h-full flex-col">
-      <div className="flex h-12 shrink-0 items-center px-3">
-        <p className="font-heading text-[15px] font-medium">Pages</p>
+      <div className="flex min-h-12 shrink-0 items-center gap-0.5 ps-3 pe-1.5">
+        <h2 className="min-w-0 flex-1 truncate [font:var(--recipe-nav-title)]">
+          Pages
+        </h2>
+        <NavHeaderControls />
       </div>
       <nav
         aria-label="Pages"
