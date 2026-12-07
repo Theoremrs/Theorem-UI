@@ -1361,6 +1361,7 @@ impl Model {
     pub fn mount_single_panel(&mut self, kind: &PanelKind, state: &Value) -> Vec<Effect> {
         let mut effects = self.teardown_single_panel();
         self.surface_mode = SurfaceMode::SinglePanel;
+        let kind = &self.presentation_saved_in(kind, state);
         let version = self.registry.get(kind).map_or(1, |desc| desc.version);
         let (panel, available) = self.build_panel(kind, version, state);
         let id = self.mint_panel();

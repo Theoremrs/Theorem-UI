@@ -33,6 +33,10 @@ pub const ACTION_PRESENTATION_NEXT: &str = "panel.presentation.next";
 /// per listed presentation, offered on the panel's node and the chooser's rows.
 pub const PRESENTATION_USE: &str = "panel.presentation.use:";
 
+/// The field of a single hosted panel's saved state that names the
+/// presentation it was showing (see [`Model::single_panel_state`]).
+pub(crate) const PRESENTATION_KEY: &str = "presentation";
+
 /// The mark on the chooser's row for the way the panel shows the document now.
 const CURRENT_MARK: &str = "\u{25cf}";
 
@@ -51,6 +55,37 @@ pub(crate) fn document_of_state(state: &Value) -> Option<ResourceRef> {
 }
 
 impl Model {
+    /// The kind to mount for a single hosted panel asked for as `kind` from
+    /// `state`: the presentation the state was saved from when it and `kind`
+    /// are both declared ways to show the state's document, else `kind`.
+    pub(crate) fn presentation_saved_in(&self, kind: &PanelKind, state: &Value) -> PanelKind {
+        let saved = state
+            .get(PRESENTATION_KEY)
+            .and_then(Value::as_str)
+            .map(PanelKind::new)
+            .filter(|saved| saved != kind && self.factories.has(saved));
+        // The document's identity alone: a Markdown panel's state also carries
+        // the revision its view was accepted at, which is not a snapshot.
+        let resource = state
+            .get("workspace")
+            .and_then(Value::as_str)
+            .zip(state.get("path").and_then(Value::as_str))
+            .map(|(workspace, path)| ResourceRef::Document {
+                workspace: workspace.to_owned(),
+                resource_id: path.to_owned(),
+            });
+        let (Some(saved), Some(resource)) = (saved, resource) else {
+            return kind.clone();
+        };
+        let ways = self.registry.presentations_for(&resource, &self.caps);
+        let listed = |k: &PanelKind| ways.iter().any(|e| &e.kind == k);
+        if listed(kind) && listed(&saved) {
+            saved
+        } else {
+            kind.clone()
+        }
+    }
+
     /// The document panel `id` shows, or (for a placeholder that kept a
     /// document's state) the one it keeps.
     fn presented_resource(&self, id: &PanelInstanceId) -> Option<ResourceRef> {

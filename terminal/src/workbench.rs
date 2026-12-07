@@ -4775,6 +4775,94 @@ mod tests {
         );
     }
 
+    /// IDE-068: /code's Editor module mounts kind `document` and, when it is
+    /// moved, remounts from the state it saved. A Markdown file shown the other
+    /// way (the Markdown panel, Visual mode) with a block being typed in must
+    /// come back as that panel with that draft, not as the plain editor.
+    #[test]
+    fn a_moved_single_panel_keeps_the_markdown_presentation_and_its_visual_draft() {
+        use theorem_workbench_core::{
+            Completion, CompletionPayload, EffectBody, Outcome, Revision,
+            completion::DocumentOpened,
+        };
+        let text = "# Title\n\nbody\n";
+        let answer_opens = |core: &mut Core, effects: Vec<Effect>| {
+            for open in effects
+                .iter()
+                .filter(|e| matches!(e.body, EffectBody::DocumentOpen { .. }))
+            {
+                let done = Completion::new(open.id, open.resource.clone(), Outcome::Accepted)
+                    .with_revision(Revision::Seq(1))
+                    .with_payload(CompletionPayload::DocumentOpened(DocumentOpened {
+                        text: text.into(),
+                        revision: Revision::Seq(1),
+                        saved_revision: Some(Revision::Seq(1)),
+                        dirty: false,
+                        read_only: None,
+                        pending: vec![],
+                    }));
+                let done = match open.generation {
+                    Some(g) => done.with_generation(g),
+                    None => done,
+                };
+                let _ = core.update(Msg::Completion(done));
+            }
+            core.step(AREA, CELL, Theme::plain());
+        };
+        let mount = |state: &Value| {
+            let mut core = Core::single_panel(Platform::Mac, "document", state);
+            core.update(Msg::Host(HostMessage::WorkspaceChanged {
+                workspace: "ws-1".into(),
+                environment: Some("e1".into()),
+            }));
+            granted(&mut core, &["documents", "files"]);
+            let effects = core.step(AREA, CELL, Theme::plain()).effects;
+            answer_opens(&mut core, effects);
+            core
+        };
+        let hosted = |core: &Core| {
+            core.model
+                .panel_ids()
+                .next()
+                .map(|(id, kind)| (id.as_str().to_owned(), kind.as_str().to_owned()))
+                .expect("the hosted panel")
+        };
+
+        let mut core = mount(&json!({ "workspace": "ws-1", "path": "notes/a.md" }));
+        let (id, kind) = hosted(&core);
+        assert_eq!(kind, "document", "/code opens a Markdown file in the editor");
+        let (outcome, effects) = core.person_act("panel.presentation.use:markdown", Some(&id));
+        assert!(matches!(outcome, AgentOutcome::Accepted { .. }), "{outcome:?}");
+        let mut effects = effects;
+        effects.extend(core.step(AREA, CELL, Theme::plain()).effects);
+        answer_opens(&mut core, effects);
+        assert_eq!(hosted(&core).1, "markdown");
+
+        // A block opened in Visual mode and typed in, not yet committed.
+        let _ = core.press(Some(parse_chord("enter", Platform::Mac).unwrap()), None);
+        let _ = core.update(Msg::Text("moved-draft".into()));
+        core.step(AREA, CELL, Theme::plain());
+        assert!(drawn(&core).contains("moved-draft"), "{}", drawn(&core));
+
+        // The module moves: PanelSurface saves `panel_state` and remounts its
+        // kind (`document`) from it.
+        let saved = core.model.single_panel_state().expect("the panel's state");
+        let _ = core.model.teardown_single_panel();
+        let moved = mount(&saved);
+        assert_eq!(hosted(&moved).1, "markdown", "the presentation the person chose");
+        assert!(
+            drawn(&moved).contains("moved-draft"),
+            "the open block keeps what was typed: {}",
+            drawn(&moved)
+        );
+
+        // A named presentation that cannot show the document is not honoured.
+        let source = mount(&json!({
+            "workspace": "ws-1", "path": "src/a.rs", "presentation": "markdown"
+        }));
+        assert_eq!(hosted(&source).1, "document");
+    }
+
     #[test]
     fn single_panel_files_routes_open_to_host_event_and_roundtrips_selection() {
         use theorem_workbench_core::{

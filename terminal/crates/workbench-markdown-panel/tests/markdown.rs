@@ -1519,6 +1519,43 @@ fn the_view_state_survives_a_save_and_restore_of_the_layout() {
     assert_eq!(restored["view"]["selection"], state["view"]["selection"]);
 }
 
+#[test]
+fn a_visual_block_being_typed_in_survives_a_move_to_a_fresh_panel() {
+    // A move (split, maximize, another region) unmounts the panel and mounts a
+    // new one from the saved state, with drafts of its own: the text typed in
+    // the open block has not gone to the owner yet, so the saved state is all
+    // that carries it.
+    let text = "# Title\n\nbody\n";
+    let mut rig = Rig::opened(text);
+    rig.key(Key::Enter);
+    rig.typed("moved-draft");
+    let layout = rig.m.document();
+
+    let mut other = Rig::start_file("b.txt", &Drafts::new(), 200);
+    let _ = other.m.restore(layout);
+    other.id = other
+        .m
+        .panel_ids()
+        .find(|(_, k)| k.as_str() == "markdown")
+        .map(|(id, _)| id.clone())
+        .expect("the restored panel");
+    other.kind = "markdown".into();
+    let fx = other.tick();
+    other.open = of_kind(&fx, EffectKind::DocumentOpen)
+        .into_iter()
+        .find(|e| e.resource == doc())
+        .cloned();
+    other.answer_open(text, 1);
+    let s = other.screen();
+    assert!(s.contains("moved-draft"), "the open block keeps what was typed: {s}");
+    assert_eq!(
+        other.state()["view"]["open"]["typed"].as_str().map(|t| t.contains("moved-draft")),
+        Some(true),
+        "{}",
+        other.state()
+    );
+}
+
 // ---- the drafts ------------------------------------------------------------------
 
 #[test]

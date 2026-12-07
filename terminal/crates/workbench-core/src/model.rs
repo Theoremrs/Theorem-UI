@@ -600,7 +600,20 @@ impl Model {
     /// Serialized view state of the hosted panel in [`SurfaceMode::SinglePanel`].
     pub fn single_panel_state(&self) -> Option<Value> {
         let id = self.single_panel_id()?;
-        self.panels.get(id).map(|entry| entry.panel.serialize())
+        let entry = self.panels.get(id)?;
+        let mut state = entry.panel.serialize();
+        // A document shown another way remembers which way, so the host can
+        // remount the kind it hosts and get back the presentation chosen.
+        if entry.available
+            && !self.presentations_of(id).is_empty()
+            && let Value::Object(fields) = &mut state
+        {
+            fields.insert(
+                crate::presentation::PRESENTATION_KEY.to_owned(),
+                Value::String(entry.kind.as_str().to_owned()),
+            );
+        }
+        Some(state)
     }
 
     /// Current tab label (title + dirty flag) of the hosted panel in [`SurfaceMode::SinglePanel`].
