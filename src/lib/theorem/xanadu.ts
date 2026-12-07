@@ -52,7 +52,7 @@ export type ResourceRefRecord =
 
 export type ResourceLocationRecord = {
   resource: ResourceRefRecord
-  revision?: { kind: string; [key: string]: unknown }
+  revision?: number | string
   anchor?: { kind: string; id: string }
 }
 
@@ -248,6 +248,41 @@ export const xanaduKeys = {
 }
 
 const enc = encodeURIComponent
+
+export type PinnedComment = {
+  annotationId: string
+  author: { principalId: string; displayName?: string }
+  bodies: { kind: string; text?: string }[]
+  targets: { location: ResourceLocationRecord }[]
+}
+
+export function pinnedComments(
+  location: ResourceLocationRecord,
+  cursor?: string,
+) {
+  return theoremJson<{ items: PinnedComment[]; nextCursor?: string }>(
+    `${BASE}/annotations/inbound`,
+    { method: 'POST', body: { location, cursor, limit: 25 } },
+  )
+}
+
+export function commentOnPin(location: ResourceLocationRecord, text: string) {
+  return mutate((headers) =>
+    theoremJson<MutationEnvelope<PinnedComment>>(`${BASE}/annotations`, {
+      method: 'POST',
+      headers,
+      body: {
+        author: { kind: 'human', principalId: '' },
+        motivation: 'commenting',
+        bodies: [{ kind: 'textual', text }],
+        targets: [
+          { location, sourceState: { pinnedRevision: location.revision } },
+        ],
+        visibility: { kind: 'tenant' },
+      },
+    }),
+  )
+}
 
 export async function listThreadPlacements(
   threadId: string,
@@ -475,6 +510,123 @@ export function updateTerminalSignalAttention(
         method: 'PATCH',
         headers: { ...headers, 'If-Match': String(expectedRevision) },
         body: { attention },
+      },
+    ),
+  )
+}
+
+export type ActivityEventRecord = {
+  eventId: string
+  threadId: string
+  activitySeq: number
+  laneId?: string
+  laneSeq?: number
+  kind: string
+  payloadDigest: string
+  laneState?: 'running' | 'settled' | 'cancelled' | 'failed'
+  payload?: Record<string, unknown>
+  createdAtMs?: number
+}
+
+export type ActivityEventPage = {
+  threadId: string
+  events: ActivityEventRecord[]
+  latestSeq: number
+  truncated: boolean
+}
+
+export type XanaduMutationReceipt = {
+  receiptId: string
+  operation: string
+  resourceId: string
+  revision: number
+  reused?: boolean
+}
+
+export function postActivityContribution(
+  threadId: string,
+  text: string,
+  addressedParticipantId?: string,
+): Promise<{
+  record: Record<string, unknown>
+  receipt: XanaduMutationReceipt
+  event?: ActivityEventRecord
+}> {
+  return mutate((headers) =>
+    theoremJson(`${BASE}/threads/${enc(threadId)}/contributions`, {
+      method: 'POST',
+      headers,
+      body: {
+        text,
+        ...(addressedParticipantId ? { addressedParticipantId } : {}),
+      },
+    }),
+  )
+}
+
+export function requestParticipantReply(
+  threadId: string,
+  membershipId: string,
+  text: string,
+): Promise<{
+  lane: Record<string, unknown>
+  message: Record<string, unknown>
+  receipt: XanaduMutationReceipt
+  run: { runId?: string; [key: string]: unknown }
+}> {
+  return mutate((headers) =>
+    theoremJson(
+      `${BASE}/threads/${enc(threadId)}/participants/${enc(membershipId)}/request`,
+      {
+        method: 'POST',
+        headers,
+        body: { text },
+      },
+    ),
+  )
+}
+
+export function cancelExecutionLane(
+  laneId: string,
+  reason?: string,
+): Promise<{
+  record: Record<string, unknown>
+  receipt?: XanaduMutationReceipt
+}> {
+  return mutate((headers) =>
+    theoremJson(`${BASE}/lanes/${enc(laneId)}/cancel`, {
+      method: 'POST',
+      headers,
+      body: reason ? { reason } : {},
+    }),
+  )
+}
+
+export function listActivityEvents(
+  threadId: string,
+  afterSeq = 0,
+  limit = 50,
+): Promise<ActivityEventPage> {
+  return theoremJson<ActivityEventPage>(
+    `${BASE}/threads/${enc(threadId)}/events?afterSeq=${encodeURIComponent(String(afterSeq))}&limit=${encodeURIComponent(String(limit))}`,
+  )
+}
+
+export function registerTerminalPresence(input: {
+  sessionId: string
+  ptyId: string
+  runId?: string
+  cwd: string
+  initialController?: string
+  surface: TerminalSurfaceRecord
+}): Promise<MutationEnvelope<TerminalSessionPresenceRecord>> {
+  return mutate((headers) =>
+    theoremJson<MutationEnvelope<TerminalSessionPresenceRecord>>(
+      `${BASE}/terminals/register`,
+      {
+        method: 'POST',
+        headers,
+        body: input,
       },
     ),
   )

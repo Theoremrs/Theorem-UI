@@ -735,4 +735,140 @@ describe('XanaduThreadWorkspaceView mounted integration', () => {
       restore()
     }
   })
+
+  test('directly addressing an active participant dispatches direct peer lane requests and non-invoking notes', async () => {
+    const requests: string[] = []
+    const contributions: string[] = []
+    const restore = installFakeTheorem({
+      ...BOOTSTRAP,
+      'GET /api/xanadu/v1/threads/:threadId/placements': () => ({
+        placements: [],
+      }),
+      'GET /api/xanadu/v1/blocks/:blockId/traces': () => ({ traces: [] }),
+      'POST /api/xanadu/v1/lineage/traverse': () => ({
+        seed: { resource: { kind: 'conversation', threadId: 'thread_a' } },
+        steps: [],
+        edges: [],
+        truncated: false,
+        snapshotMarker: '0',
+        nodesVisited: 0,
+        edgesVisited: 0,
+      }),
+      'GET /api/xanadu/v1/threads/:threadId/roster': () => ({
+        threadId: 'thread_a',
+        participants: [
+          {
+            schema: 'theorem.chat/1',
+            membershipId: 'mem_peer',
+            tenantId: 't1',
+            threadId: 'thread_a',
+            participantId: 'peer-claude',
+            displayName: 'Peer Claude',
+            kind: 'peer_agent',
+            modelFamily: 'Claude',
+            modelId: 'claude-sonnet',
+            provider: 'anthropic',
+            audience: { kind: 'whole_activity' },
+            capabilities: ['read_context'],
+            accessibleThreadIds: ['thread_a'],
+            budgetLimitMicros: 0,
+            budgetSpentMicros: 0,
+            invitedBy: 'alice',
+            state: 'active',
+            revision: 1,
+            createdAtMs: 1,
+            updatedAtMs: 1,
+          },
+        ],
+        activeFamilyCounts: { Claude: 1 },
+      }),
+      'GET /api/xanadu/v1/threads/:threadId/terminals': () => ({
+        terminals: [],
+      }),
+      'POST /api/xanadu/v1/threads/:threadId/contributions': (_p, req) =>
+        req.json().then((body) => {
+          contributions.push(body.text)
+          return {
+            record: { messageId: 'm_note' },
+            receipt: { receiptId: 'r_note', revision: 2 },
+          }
+        }),
+      'POST /api/xanadu/v1/threads/:threadId/participants/:membershipId/request': (
+        { membershipId },
+        req,
+      ) =>
+        req.json().then((body) => {
+          expect(membershipId).toBe('mem_peer')
+          requests.push(body.text)
+          return {
+            lane: { laneId: 'lane_peer', participantId: 'peer-claude' },
+            message: { messageId: 'm_req' },
+            receipt: { receiptId: 'r_req', revision: 1 },
+            run: { runId: 'run_peer' },
+          }
+        }),
+    })
+
+    const qc = makeQueryClient()
+    const mounted = await render(
+      <QueryClientProvider client={qc}>
+        <XanaduThreadWorkspaceView
+          threadId="thread_a"
+          threadTitle="Alpha thread"
+          projectId="proj_1"
+          settledBlocks={[SAMPLE_BLOCK]}
+        >
+          <ProbeThread />
+        </XanaduThreadWorkspaceView>
+      </QueryClientProvider>,
+    )
+
+    try {
+      const peerBtn = await waitFor(() =>
+        Array.from(mounted.container.querySelectorAll('button')).find((b) =>
+          b.textContent.includes('@Peer Claude'),
+        ),
+      )
+      await act(async () => {
+        peerBtn.click()
+      })
+      const input = await waitFor(() =>
+        mounted.container.querySelector<HTMLInputElement>(
+          '[data-slot="xanadu-direct-request"] input',
+        ),
+      )
+      const setter = Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        'value',
+      )!.set!
+      await act(async () => {
+        setter.call(input, 'Passive note for peer')
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      const noteBtn = mounted.container.querySelector<HTMLButtonElement>(
+        '[data-slot="xanadu-post-contribution"]',
+      )!
+      await act(async () => {
+        noteBtn.click()
+      })
+      await waitFor(() => contributions.length === 1)
+      expect(contributions).toEqual(['Passive note for peer'])
+
+      await act(async () => {
+        setter.call(input, 'Direct question to peer')
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      const askBtn = mounted.container.querySelector<HTMLButtonElement>(
+        '[data-slot="xanadu-send-direct-request"]',
+      )!
+      await act(async () => {
+        askBtn.click()
+      })
+      await waitFor(() => requests.length === 1)
+      expect(requests).toEqual(['Direct question to peer'])
+    } finally {
+      await mounted.unmount()
+      restore()
+    }
+  })
 })

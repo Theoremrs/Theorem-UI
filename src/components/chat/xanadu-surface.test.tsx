@@ -11,6 +11,7 @@ import type { Theorem } from '@/lib/theorem/client'
 import { Thread } from '../assistant-ui/elements/thread.aui'
 import { TheoremPartRenderers } from './theorem-parts'
 import {
+  curvilinearTracePath,
   ExpressiveTerminalCard,
   XanaduMarginPanel,
   XanaduParticipantBar,
@@ -270,18 +271,19 @@ test('X18/X19: moving a settled block to margin leaves a legible gray trace, rev
   expect(marginItem.dataset.blockId).toBe('chatblock_1')
   expect(marginItem.dataset.blockRevision).toBe('chatblockrev_1')
 
-  // Focus the grayscale origin trace -> reveals SVG leader connector to the mounted margin destination (X19).
+  // Focus the grayscale origin trace -> reveals curvilinear highlight connector to the mounted margin destination (X19).
   await act(async () => {
     traceEl.focus()
   })
   await waitFor(
     () => container.querySelector('[data-slot="xanadu-trace-leader"]') !== null,
   )
-  expect(
-    container
-      .querySelector('[data-slot="xanadu-trace-leader"] path')
-      ?.getAttribute('d'),
-  ).toContain('M')
+  expect(traceEl.dataset.traceActive).toBe('true')
+  const leaderD = container
+    .querySelector('[data-slot="xanadu-trace-leader"] path')
+    ?.getAttribute('d')
+  expect(leaderD).toContain('M')
+  expect(leaderD).toContain('C')
 
   // Placement-only undo removes the margin item and clears the trace without altering the transcript (X18).
   const undoBtn = container.querySelector<HTMLButtonElement>(
@@ -473,11 +475,17 @@ test('X34/X35/X47: expressive terminal keeps runtime truth orthogonal to agent s
   await click(resolveBtn)
   expect(resolvedSignal).toBe('sig-1')
 
-  // Leader path helper uses real annotate/paths geometry.
+  // Curvilinear connector stays curved (non-collinear control points) even when
+  // origin and destination sit at the same vertical level.
+  const levelPath = curvilinearTracePath([100, 200], [420, 200])
+  expect(levelPath).toMatch(/^M100,200C/)
+  expect(levelPath).not.toContain(',200 ')
+  const offsetPath = curvilinearTracePath([100, 120], [420, 320])
+  expect(offsetPath).toBe('M100,120C260,120 260,320 420,320')
   expect(
     traceConnectorSvgPath(
       { x: 0, y: 0, width: 100, height: 20 },
       { x: 200, y: 0, width: 100, height: 20 },
     ),
-  ).toMatch(/^M/)
+  ).toMatch(/^M.*C/)
 })

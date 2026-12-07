@@ -25,6 +25,7 @@ const MODEL_SOURCE = 'life_context_model'
 const BRIEF_START = '{"brief_id"'
 
 const requests = []
+let releaseMain
 
 const answer = (res, status, body) => {
   res.writeHead(status, { 'content-type': 'application/json' })
@@ -118,17 +119,28 @@ function callFor(body) {
   if (
     text(asked?.content).includes('How do the two ideas work together?') &&
     results.length === 0 &&
-    offers(body, 'codemode_py')
+    offers(body, 'codemode')
   ) {
     return {
-      name: 'codemode_py',
+      name: 'codemode',
       arguments: {
+        language: 'python',
         code: [
-          "hits = search_tools(query='xanadu_graph_read')['hits']",
-          "bound = describe_tool(target=hits[0]['canonical_id'])['binding_id']",
-          "sources = invoke(binding=bound, arguments={'operation':'sources'})['result']['sources']",
+          "hits = search_tools(query='xanadu')['hits']",
+          "read_id = [h['canonical_id'] for h in hits if h['canonical_id'].endswith('xanadu_graph_read')][0]",
+          "roster_id = [h['canonical_id'] for h in hits if h['canonical_id'].endswith('xanadu_roster')][0]",
+          "invite_id = [h['canonical_id'] for h in hits if h['canonical_id'].endswith('xanadu_invite_peer')][0]",
+          "read_b = describe_tool(target=read_id)['binding_id']",
+          "roster_b = describe_tool(target=roster_id)['binding_id']",
+          "invite_b = describe_tool(target=invite_id)['binding_id']",
+          "sources = invoke(binding=read_b, arguments={'operation':'sources'})['result']['sources']",
           'source = sources[0]',
-          "invoke(binding=bound, arguments={'operation':'read_content', 'block_id':source['blockId'], 'revision_id':source['revisionId'], 'max_bytes':1024})['result']",
+          "content = invoke(binding=read_b, arguments={'operation':'read_content', 'block_id':source['blockId'], 'revision_id':source['revisionId'], 'max_bytes':1024})['result']",
+          "roster = invoke(binding=roster_b, arguments={})['result']",
+          "anc = invoke(binding=read_b, arguments={'operation':'ancestors', 'thread_id':roster['threadId'], 'max_depth':4, 'page_size':10})['result']",
+          "ann = invoke(binding=read_b, arguments={'operation':'annotations', 'thread_id':source['source']['threadId'], 'message_id':source['source']['messageId'], 'block_id':source['blockId'], 'revision_id':source['revisionId']})['result']",
+          "invited = invoke(binding=invite_b, arguments={'participant_id':'agent:courtyard-peer', 'display_name':'CourtyardPeer', 'model_family':'DeepSeek', 'model_id':'deepseek/deepseek-v4-flash-0731', 'provider':'openrouter'})['result']",
+          "{'content': content, 'ancestors': anc, 'annotations': ann, 'invited': invited}",
         ].join('\n'),
       },
     }
@@ -213,6 +225,9 @@ function reply(body) {
   if (question.includes('What changes with a thicker wall?')) {
     return 'Thermal mass delays the indoor temperature peak.\n\nUNSELECTED_WALL_CANARY'
   }
+  if (question.includes('[Addressed to @CourtyardPeer')) {
+    return 'Peer finding: shade and thermal mass reduce peak indoor gain together.'
+  }
   if (question.includes('How do the two ideas work together?')) {
     const sources = spansOf(body, 'xanadu_block')
     return sources.length === 2
@@ -248,6 +263,12 @@ function reply(body) {
 }
 
 createServer(async (req, res) => {
+  if (req.url === '/__xanadu_hold' && req.method === 'GET')
+    return answer(res, 200, { held: Boolean(releaseMain) })
+  if (req.url === '/__xanadu_release' && req.method === 'POST') {
+    releaseMain?.()
+    return answer(res, 200, { held: Boolean(releaseMain) })
+  }
   if (req.url === '/__requests' && req.method === 'GET')
     return answer(res, 200, requests)
   if (req.url === '/__requests' && req.method === 'DELETE') {
@@ -272,6 +293,16 @@ createServer(async (req, res) => {
     recordSpans: recordSpans(body),
     modelSpans: modelSpans(body),
   })
+  if (text(sinceAsked(body).asked?.content) === 'Hold the main courtyard calculation.') {
+    await new Promise((resolve) => {
+      const timer = setTimeout(() => releaseMain?.(), 60000)
+      releaseMain = () => {
+        clearTimeout(timer)
+        releaseMain = undefined
+        resolve()
+      }
+    })
+  }
   const next = callFor(body)
   const call = next && {
     id: `call-${requests.length}`,
