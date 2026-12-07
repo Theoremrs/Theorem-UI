@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act } from 'react'
+import { act, useEffect } from 'react'
 import { render, waitFor } from '../../../test/blocks/render'
 import { installFakeTheorem } from '@/stories/fake-theorem'
 import type { ResponseBlock } from './response-blocks'
@@ -25,8 +25,11 @@ const SAMPLE_BLOCK: ResponseBlock = {
   position: 0,
 }
 
-function ProbeThread() {
+function ProbeThread({ onMount }: { onMount?: () => void }) {
   const surface = useXanaduSurface()
+  useEffect(() => {
+    onMount?.()
+  }, [onMount])
   return (
     <div data-slot="probe-thread" data-enabled={String(surface.enabled)}>
       <button
@@ -42,6 +45,13 @@ function ProbeThread() {
         onClick={() => surface.setIsDraggingBlock?.(true)}
       >
         Start drag
+      </button>
+      <button
+        type="button"
+        data-slot="probe-pointer-drag"
+        onClick={() => surface.onStartPointerDrag?.(SAMPLE_BLOCK, 200, 200)}
+      >
+        Start pointer drag
       </button>
       <button
         type="button"
@@ -444,6 +454,152 @@ describe('XanaduThreadWorkspaceView mounted integration', () => {
         promoteBtn.click()
       })
       expect(navigated).toContain('thread_seeded')
+    } finally {
+      await mounted.unmount()
+      restore()
+    }
+  })
+
+  test('pointer drag never remounts children and drops into the right landing zone to open a child thread', async () => {
+    let mountCount = 0
+    const onMount = () => {
+      mountCount += 1
+    }
+    const placementsByThread: Record<string, unknown[]> = {
+      thread_a: [],
+      thread_dragged: [],
+    }
+    const restore = installFakeTheorem({
+      ...BOOTSTRAP,
+      'GET /api/xanadu/v1/threads/:threadId/placements': ({ threadId }) => ({
+        placements: (threadId ? placementsByThread[threadId] : undefined) ?? [],
+      }),
+      'GET /api/xanadu/v1/blocks/:blockId/traces': () => ({ traces: [] }),
+      'POST /api/xanadu/v1/lineage/traverse': () => ({
+        seed: { resource: { kind: 'conversation', threadId: 'thread_a' } },
+        steps: [],
+        edges: [],
+        truncated: false,
+        snapshotMarker: '0',
+        nodesVisited: 0,
+        edgesVisited: 0,
+      }),
+      'GET /api/xanadu/v1/threads/:threadId/roster': () => ({
+        threadId: 'thread_a',
+        participants: [],
+        activeFamilyCounts: {},
+      }),
+      'GET /api/xanadu/v1/threads/:threadId/terminals': () => ({
+        terminals: [],
+      }),
+      'GET /api/chat/v1/threads/:threadId': ({ threadId }) => ({
+        thread: {
+          threadId,
+          title: 'Dragged thread',
+          selectedBranchId: 'b_dragged',
+          revision: 1,
+        },
+        branches: [],
+        messages: [],
+      }),
+      'POST /api/xanadu/v1/discussions/from-seeds': () => {
+        const rec = {
+          schema: 'theorem.chat/1',
+          placementId: 'place_drag',
+          tenantId: 't1',
+          threadId: 'thread_dragged',
+          surface: { kind: 'discussion' },
+          blockId: SAMPLE_BLOCK.blockId,
+          revisionId: SAMPLE_BLOCK.revisionId,
+          sourceThreadId: 'thread_a',
+          sourceMessageId: SAMPLE_BLOCK.messageId,
+          ordinal: 0,
+          state: { status: 'active' },
+          revision: 1,
+          createdAtMs: 100,
+          updatedAtMs: 100,
+        }
+        placementsByThread.thread_dragged = [rec]
+        return {
+          record: {
+            thread: {
+              threadId: 'thread_dragged',
+              title: 'Dragged thread',
+              revision: 1,
+            },
+            branch: { branchId: 'b_dragged' },
+            placements: [rec],
+            lineage: [],
+            parentThreadIds: ['thread_a'],
+          },
+        }
+      },
+    })
+
+    const qc = makeQueryClient()
+    const mounted = await render(
+      <QueryClientProvider client={qc}>
+        <XanaduThreadWorkspaceView
+          threadId="thread_a"
+          threadTitle="Alpha thread"
+          projectId="proj_1"
+          settledBlocks={[SAMPLE_BLOCK]}
+        >
+          <ProbeThread onMount={onMount} />
+        </XanaduThreadWorkspaceView>
+      </QueryClientProvider>,
+    )
+
+    try {
+      expect(mountCount).toBe(1)
+      const ws = mounted.container.querySelector(
+        '[data-slot="xanadu-workspace"]',
+      ) as HTMLElement
+      ws.getBoundingClientRect = () => ({
+        left: 0,
+        top: 0,
+        right: 1000,
+        bottom: 800,
+        width: 1000,
+        height: 800,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      })
+
+      const startBtn = mounted.container.querySelector(
+        '[data-slot="probe-pointer-drag"]',
+      ) as HTMLButtonElement
+      await act(async () => {
+        startBtn.click()
+      })
+      await act(async () => {
+        window.dispatchEvent(
+          new PointerEvent('pointermove', { clientX: 850, clientY: 240 }),
+        )
+      })
+      // Dragging must show ghost & drop overlay without remounting children.
+      expect(mountCount).toBe(1)
+      expect(
+        mounted.container.querySelector('[data-slot="xanadu-drag-ghost"]'),
+      ).toBeTruthy()
+      expect(
+        mounted.container.querySelector('[data-slot="xanadu-drop-overlay"]'),
+      ).toBeTruthy()
+
+      await act(async () => {
+        window.dispatchEvent(
+          new PointerEvent('pointerup', { clientX: 850, clientY: 240 }),
+        )
+      })
+      await waitFor(() =>
+        Boolean(
+          mounted.container.querySelector(
+            '[data-slot="xanadu-side-thread-header"][data-thread-id="thread_dragged"]',
+          ),
+        ),
+      )
+      expect(mountCount).toBe(1)
     } finally {
       await mounted.unmount()
       restore()

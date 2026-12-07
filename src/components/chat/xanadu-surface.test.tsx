@@ -187,6 +187,8 @@ function InteractiveXanaduHarness({
           <XanaduMarginPanel
             placements={placements}
             activeTraceBlockId={activeTrace}
+            originBox={{ x: 0, y: 24, width: 120, height: 32 }}
+            destinationBox={{ x: 220, y: 24, width: 200, height: 48 }}
             focusedTracePreview={
               unmountedPreview && activeTrace === unmountedPreview.blockId
                 ? unmountedPreview
@@ -241,12 +243,16 @@ test('X18/X19: moving a settled block to margin leaves a legible gray trace, rev
       container.querySelectorAll('[data-block-state="settled"]').length === 2,
   )
 
-  // Pull block 1 out via keyboard-accessible button (equivalent to drag).
-  const moveButtons = container.querySelectorAll<HTMLButtonElement>(
-    'button[aria-label="Pull block out to a thread"]',
+  // Pull block 1 out via keyboard-accessible drag handle (equivalent to drag).
+  const dragHandles = container.querySelectorAll<HTMLElement>(
+    '[data-drag-handle="response-block"]',
   )
-  expect(moveButtons).toHaveLength(2)
-  await click(moveButtons[0]!)
+  expect(dragHandles).toHaveLength(2)
+  await act(async () => {
+    dragHandles[0]!.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
+    )
+  })
 
   // Block 1 now shows a legible grayscale trace at its original location AND appears in margin with exact revision!
   await waitFor(
@@ -288,12 +294,18 @@ test('X18/X19: moving a settled block to margin leaves a legible gray trace, rev
   expect(traceEl.dataset.blockTrace).toBeUndefined()
   expect(traceEl.textContent).toContain('Idea one.')
 
-  // Multi-block seed selection -> Start discussion (X12/X20).
-  const seedButtons = container.querySelectorAll<HTMLButtonElement>(
-    'button[aria-label="Select block for discussion"]',
+  // Multi-block seed selection via Shift+Click on drag handles -> Combine (X12/X20).
+  const handles = container.querySelectorAll<HTMLElement>(
+    '[data-drag-handle="response-block"]',
   )
-  await click(seedButtons[0]!)
-  await click(seedButtons[1]!)
+  await act(async () => {
+    handles[0]!.dispatchEvent(
+      new MouseEvent('click', { shiftKey: true, bubbles: true }),
+    )
+    handles[1]!.dispatchEvent(
+      new MouseEvent('click', { shiftKey: true, bubbles: true }),
+    )
+  })
   const startBtn = await waitFor(() =>
     container.querySelector<HTMLButtonElement>(
       '[data-slot="xanadu-start-discussion"]',

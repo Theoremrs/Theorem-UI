@@ -7,8 +7,8 @@ import {
 } from '@tanstack/react-query'
 import { useNavigate, useParams } from '@tanstack/react-router'
 import { useAuiState } from '@assistant-ui/react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import type { FC, PropsWithChildren } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { DragEvent, FC, PropsWithChildren } from 'react'
 import { useShell } from '@/components/shell/shell-state'
 import { bootstrap, mutateThread, theorem } from '@/lib/theorem/client'
 import {
@@ -42,21 +42,37 @@ import type {
   ChatBlockPlacementRecord,
   ThreadTerminalItem,
 } from '@/lib/theorem/xanadu'
+import { connectorPath } from '@/lib/blocks/annotate/paths'
 import { extractAllBlocks } from './response-blocks'
 import type { ResponseBlock, ResponseBlockKind } from './response-blocks'
 import {
   ExpressiveTerminalCard,
+  XANADU_DRAG_MIME,
   XanaduMarginPanel,
   XanaduParticipantBar,
   XanaduSurfaceProvider,
 } from './xanadu-surface'
 import type {
   BlockTraceLink,
+  DraggingBlockState,
   LineageNavItem,
   MarginPlacement,
   SideThreadMessage,
   SideThreadView,
 } from './xanadu-surface'
+
+const DRAG_ACTIVATION_PX = 6
+
+function dragGhostExcerpt(markdown: string): string {
+  const plain = markdown
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/^[-*+]\s+/gm, '• ')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return plain.length > 110 ? `${plain.slice(0, 107).trimEnd()}…` : plain
+}
 
 const EMPTY_SEEDS: ReadonlyMap<string, ResponseBlock> = new Map()
 const EMPTY_PLACEMENTS: readonly ChatBlockPlacementRecord[] = []
@@ -130,6 +146,25 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
     sideThreadId: string | null
   }>({ parentThreadId: threadId, sideThreadId: null })
   const [isDraggingBlock, setIsDraggingBlock] = useState(false)
+  const [draggingBlock, setDraggingBlock] = useState<DraggingBlockState | null>(
+    null,
+  )
+  const [overlayDragOver, setOverlayDragOver] = useState(false)
+  const [traceCurve, setTraceCurve] = useState<{
+    blockId: string
+    d: string
+    toX: number
+    toY: number
+  } | null>(null)
+  const workspaceRef = useRef<HTMLDivElement | null>(null)
+  const sideRailRef = useRef<HTMLDivElement | null>(null)
+  const dropOverlayRef = useRef<HTMLDivElement | null>(null)
+  const pendingDragRef = useRef<{
+    block: ResponseBlock
+    startX: number
+    startY: number
+    active: boolean
+  } | null>(null)
 
   const selectedSeeds =
     seedState.threadId === threadId ? seedState.seeds : EMPTY_SEEDS
@@ -761,8 +796,151 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
     [relocateTerminalMutation, terminalItems],
   )
 
+  const isPointInDropZone = useCallback((clientX: number, clientY: number) => {
+    const targetEl = sideRailRef.current ?? dropOverlayRef.current
+    if (targetEl) {
+      const rect = targetEl.getBoundingClientRect()
+      if (
+        rect.width > 0 &&
+        rect.height > 0 &&
+        clientX >= rect.left &&
+        clientX <= rect.right &&
+        clientY >= rect.top &&
+        clientY <= rect.bottom
+      ) {
+        return true
+      }
+    }
+    const workspace = workspaceRef.current
+    if (workspace) {
+      const rect = workspace.getBoundingClientRect()
+      if (
+        rect.width > 0 &&
+        clientX >= rect.right - Math.min(340, rect.width * 0.36) &&
+        clientX <= rect.right &&
+        clientY >= rect.top &&
+        clientY <= rect.bottom
+      ) {
+        return true
+      }
+    }
+    return false
+  }, [])
+
+  const pullBlockRef = useRef(pullBlockToSideMutation.mutate)
+  useEffect(() => {
+    pullBlockRef.current = pullBlockToSideMutation.mutate
+  }, [pullBlockToSideMutation.mutate])
+
+  const handleStartPointerDrag = useCallback(
+    (block: ResponseBlock, startX: number, startY: number) => {
+      if (!threadId) return
+      pendingDragRef.current = { block, startX, startY, active: false }
+
+      const prevUserSelect = document.body.style.userSelect
+      const cleanup = () => {
+        window.removeEventListener('pointermove', onPointerMove)
+        window.removeEventListener('pointerup', onPointerUp)
+        window.removeEventListener('pointercancel', onPointerCancel)
+        window.removeEventListener('keydown', onKeyDown)
+        document.body.style.userSelect = prevUserSelect
+        pendingDragRef.current = null
+        setDraggingBlock(null)
+        setIsDraggingBlock(false)
+      }
+
+      const onPointerMove = (event: PointerEvent) => {
+        const pending = pendingDragRef.current
+        if (!pending) return
+        if (!pending.active) {
+          const dx = event.clientX - pending.startX
+          const dy = event.clientY - pending.startY
+          if (Math.hypot(dx, dy) < DRAG_ACTIVATION_PX) return
+          pending.active = true
+          document.body.style.userSelect = 'none'
+          setIsDraggingBlock(true)
+        }
+        const overDropZone = isPointInDropZone(event.clientX, event.clientY)
+        setDraggingBlock({
+          block: pending.block,
+          clientX: event.clientX,
+          clientY: event.clientY,
+          overDropZone,
+        })
+      }
+
+      const onPointerUp = (event: PointerEvent) => {
+        const pending = pendingDragRef.current
+        const shouldDrop =
+          pending?.active && isPointInDropZone(event.clientX, event.clientY)
+        const droppedBlock = pending?.block
+        cleanup()
+        if (shouldDrop && droppedBlock) {
+          pullBlockRef.current({
+            blockId: droppedBlock.blockId,
+            revisionId: droppedBlock.revisionId,
+            messageId: droppedBlock.messageId,
+          })
+        }
+      }
+
+      const onPointerCancel = () => {
+        cleanup()
+      }
+
+      const onKeyDown = (event: KeyboardEvent) => {
+        if (event.key === 'Escape') {
+          cleanup()
+        }
+      }
+
+      window.addEventListener('pointermove', onPointerMove)
+      window.addEventListener('pointerup', onPointerUp)
+      window.addEventListener('pointercancel', onPointerCancel)
+      window.addEventListener('keydown', onKeyDown)
+    },
+    [isPointInDropZone, threadId],
+  )
+
+  const handleOverlayDragOver = useCallback(
+    (event: DragEvent<HTMLDivElement>) => {
+      event.preventDefault()
+      event.dataTransfer.dropEffect = 'move'
+      setOverlayDragOver(true)
+    },
+    [],
+  )
+
+  const handleOverlayDrop = useCallback(
+    (event: DragEvent<HTMLDivElement>) => {
+      event.preventDefault()
+      setOverlayDragOver(false)
+      setIsDraggingBlock(false)
+      const raw = event.dataTransfer.getData(XANADU_DRAG_MIME)
+      if (!raw) return
+      try {
+        const parsed = JSON.parse(raw) as {
+          blockId?: string
+          revisionId?: string
+          messageId?: string
+        }
+        if (parsed.blockId && parsed.revisionId && parsed.messageId) {
+          pullBlockToSideMutation.mutate({
+            blockId: parsed.blockId,
+            revisionId: parsed.revisionId,
+            messageId: parsed.messageId,
+          })
+        }
+      } catch {
+        // Ignore malformed payloads.
+      }
+    },
+    [pullBlockToSideMutation],
+  )
+
+  const isDraggingAny = isDraggingBlock || draggingBlock !== null
+
   const showSideRail =
-    isDraggingBlock ||
     openSideThreadId !== null ||
     placements.length > 0 ||
     ancestors.length > 0 ||
@@ -773,148 +951,330 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
 
   const showParticipants = participants.length > 0
 
+  const focusedTracePlacementId = focusedTracePreview?.placementId ?? null
+  const placementCount = placements.length
+
+  // Measure live DOM rects of the hovered/focused source block and its
+  // destination block/preview on the right, and draw a real curved SVG line
+  // connecting them across the workspace canvas.
+  useEffect(() => {
+    if (!activeTraceBlockId || !showSideRail) {
+      return
+    }
+    const ws = workspaceRef.current
+    if (!ws) {
+      return
+    }
+
+    let rafId = 0
+    const measure = () => {
+      const originEl = ws.querySelector<HTMLElement>(
+        `[data-block-id="${CSS.escape(activeTraceBlockId)}"][data-block-state="settled"]`,
+      )
+      const targetEl =
+        ws.querySelector<HTMLElement>(
+          `[data-slot="xanadu-margin-item"][data-block-id="${CSS.escape(activeTraceBlockId)}"]`,
+        ) ??
+        ws.querySelector<HTMLElement>(
+          '[data-slot="xanadu-destination-preview"]',
+        )
+
+      if (!originEl || !targetEl) {
+        setTraceCurve((prev) => (prev === null ? prev : null))
+        return
+      }
+      const wsRect = ws.getBoundingClientRect()
+      const oRect = originEl.getBoundingClientRect()
+      const tRect = targetEl.getBoundingClientRect()
+      if (oRect.width === 0 || tRect.width === 0) {
+        setTraceCurve((prev) => (prev === null ? prev : null))
+        return
+      }
+      const originBox = {
+        x: oRect.left - wsRect.left,
+        y: oRect.top - wsRect.top,
+        width: oRect.width,
+        height: oRect.height,
+      }
+      const targetBox = {
+        x: tRect.left - wsRect.left,
+        y: tRect.top - wsRect.top,
+        width: tRect.width,
+        height: tRect.height,
+      }
+      const from: [number, number] = [
+        originBox.x + originBox.width + 12,
+        originBox.y + originBox.height / 2,
+      ]
+      const to: [number, number] = [
+        targetBox.x - 10,
+        targetBox.y + Math.min(28, targetBox.height / 2),
+      ]
+      const d = connectorPath('curve', from, to)
+      setTraceCurve((prev) =>
+        prev &&
+        prev.blockId === activeTraceBlockId &&
+        prev.d === d &&
+        prev.toX === to[0] &&
+        prev.toY === to[1]
+          ? prev
+          : {
+              blockId: activeTraceBlockId,
+              d,
+              toX: to[0],
+              toY: to[1],
+            },
+      )
+    }
+
+    const scheduleMeasure = () => {
+      cancelAnimationFrame(rafId)
+      rafId = requestAnimationFrame(measure)
+    }
+
+    scheduleMeasure()
+    ws.addEventListener('scroll', scheduleMeasure, true)
+    window.addEventListener('resize', scheduleMeasure)
+    return () => {
+      cancelAnimationFrame(rafId)
+      ws.removeEventListener('scroll', scheduleMeasure, true)
+      window.removeEventListener('resize', scheduleMeasure)
+    }
+  }, [
+    activeTraceBlockId,
+    focusedTracePlacementId,
+    placementCount,
+    showSideRail,
+  ])
+
+  const visibleTraceCurve =
+    activeTraceBlockId &&
+    showSideRail &&
+    traceCurve?.blockId === activeTraceBlockId
+      ? traceCurve
+      : null
+
   return (
     <XanaduSurfaceProvider
       tracesByBlockId={tracesByBlockId}
       selectedBlockIds={selectedBlockIds}
       activeTraceBlockId={activeTraceBlockId}
       setActiveTraceBlockId={setActiveTraceBlockId}
-      isDraggingBlock={isDraggingBlock}
+      isDraggingBlock={isDraggingAny}
       setIsDraggingBlock={setIsDraggingBlock}
+      draggingBlock={draggingBlock}
+      onStartPointerDrag={threadId ? handleStartPointerDrag : undefined}
       onMoveToMargin={threadId ? handleMoveToMargin : undefined}
       onToggleSelectSeed={threadId ? handleToggleSelectSeed : undefined}
       onNavigateDestination={handleOpenDestinationAlongside}
     >
-      {!showSideRail && !showParticipants ? (
-        children
-      ) : (
-        <div
-          data-slot="xanadu-workspace"
-          className="flex h-full min-h-0 w-full flex-col"
-        >
-          {showParticipants && (
-            <div className="shrink-0 px-4 pt-2 pb-1">
-              <XanaduParticipantBar
-                participants={participants}
-                addressedParticipantId={addressedParticipantId}
-                onAddressParticipant={setAddressedParticipantId}
-                onMuteParticipant={(membershipId) => {
-                  const rec = participantRecords.find(
-                    (p) => p.membershipId === membershipId,
-                  )
-                  if (rec) {
-                    participantStateMutation.mutate({
-                      record: rec,
-                      state: 'muted',
-                    })
-                  }
-                }}
-                onLeaveParticipant={(membershipId) => {
-                  const rec = participantRecords.find(
-                    (p) => p.membershipId === membershipId,
-                  )
-                  if (rec) {
-                    participantStateMutation.mutate({
-                      record: rec,
-                      state: 'left',
-                    })
-                  }
-                }}
+      <div
+        ref={workspaceRef}
+        data-slot="xanadu-workspace"
+        className="relative flex h-full min-h-0 w-full flex-col"
+      >
+        {showParticipants && (
+          <div className="shrink-0 px-4 pt-2 pb-1">
+            <XanaduParticipantBar
+              participants={participants}
+              addressedParticipantId={addressedParticipantId}
+              onAddressParticipant={setAddressedParticipantId}
+              onMuteParticipant={(membershipId) => {
+                const rec = participantRecords.find(
+                  (p) => p.membershipId === membershipId,
+                )
+                if (rec) {
+                  participantStateMutation.mutate({
+                    record: rec,
+                    state: 'muted',
+                  })
+                }
+              }}
+              onLeaveParticipant={(membershipId) => {
+                const rec = participantRecords.find(
+                  (p) => p.membershipId === membershipId,
+                )
+                if (rec) {
+                  participantStateMutation.mutate({
+                    record: rec,
+                    state: 'left',
+                  })
+                }
+              }}
+            />
+          </div>
+        )}
+        <div className="relative flex min-h-0 flex-1 overflow-hidden">
+          <div className="h-full min-w-0 flex-1">{children}</div>
+          {showSideRail && (
+            <div
+              ref={sideRailRef}
+              data-slot="xanadu-side-rail"
+              className="xanadu-scroll-hidden flex w-80 shrink-0 flex-col gap-5 overflow-y-auto px-5 pt-14 pb-8"
+            >
+              <XanaduMarginPanel
+                placements={placements}
+                sideThread={sideThreadView}
+                isDraggingBlock={isDraggingAny}
+                pointerDragOver={Boolean(draggingBlock?.overDropZone)}
+                activeTraceBlockId={activeTraceBlockId}
+                focusedTracePreview={focusedTracePreview}
+                ancestors={ancestors}
+                descendants={descendants}
+                selectedSeedCount={selectedSeeds.size}
+                onDropBlock={(payload) =>
+                  pullBlockToSideMutation.mutate(payload)
+                }
+                onDropTerminal={handleDropTerminal}
+                onUndoPlacement={(placement) => undoMutation.mutate(placement)}
+                onContinuePlacement={
+                  projectId
+                    ? (placement) => continuePlacementMutation.mutate(placement)
+                    : undefined
+                }
+                onSendSideMessage={
+                  openSideThreadId
+                    ? (text) => sendSideMessageMutation.mutate(text)
+                    : undefined
+                }
+                onPromoteSideThread={
+                  onNavigateThread
+                    ? (targetId) => {
+                        setOpenSideThreadId(null)
+                        onNavigateThread(targetId)
+                      }
+                    : undefined
+                }
+                onCloseSideThread={() => setOpenSideThreadId(null)}
+                onReorderPlacement={handleReorderPlacement}
+                onStartDiscussionFromSeeds={
+                  projectId && selectedSeeds.size > 0
+                    ? () => startDiscussionMutation.mutate()
+                    : undefined
+                }
+                onNavigateLineage={handleNavigateLineage}
+                onOpenAlongside={handleOpenDestinationAlongside}
+                onHoverBlockId={setActiveTraceBlockId}
               />
+              {terminalViews.map((view, idx) => {
+                const raw = terminalItems[idx]
+                return (
+                  <ExpressiveTerminalCard
+                    key={view.presenceId}
+                    terminal={view}
+                    reducedMotion={reducedMotion}
+                    onRequestHandoff={
+                      raw
+                        ? () => handoffTerminalMutation.mutate(raw)
+                        : undefined
+                    }
+                    onAcknowledgeSignal={
+                      raw
+                        ? (_presenceId, signalId) =>
+                            signalAttentionMutation.mutate({
+                              item: raw,
+                              signalId,
+                              status: 'acknowledged',
+                            })
+                        : undefined
+                    }
+                    onResolveSignal={
+                      raw
+                        ? (_presenceId, signalId) =>
+                            signalAttentionMutation.mutate({
+                              item: raw,
+                              signalId,
+                              status: 'resolved',
+                            })
+                        : undefined
+                    }
+                  />
+                )
+              })}
             </div>
           )}
-          <div className="flex min-h-0 flex-1 overflow-hidden">
-            <div className="h-full min-w-0 flex-1">{children}</div>
-            {showSideRail && (
-              <div
-                data-slot="xanadu-side-rail"
-                className="xanadu-scroll-hidden flex w-80 shrink-0 flex-col gap-5 overflow-y-auto px-5 pt-14 pb-8"
+          {!showSideRail && isDraggingAny && (
+            <div
+              ref={dropOverlayRef}
+              data-slot="xanadu-drop-overlay"
+              data-drag-over={
+                overlayDragOver || draggingBlock?.overDropZone
+                  ? 'true'
+                  : 'false'
+              }
+              onDragOver={handleOverlayDragOver}
+              onDragLeave={() => setOverlayDragOver(false)}
+              onDrop={handleOverlayDrop}
+              className={
+                overlayDragOver || draggingBlock?.overDropZone
+                  ? 'absolute inset-y-4 right-4 z-30 flex w-72 flex-col items-center justify-center rounded-2xl border border-dashed border-[#b89b6a]/80 bg-[#b89b6a]/[0.1] px-6 text-center backdrop-blur-[2px] transition-colors'
+                  : 'absolute inset-y-4 right-4 z-30 flex w-72 flex-col items-center justify-center rounded-2xl border border-dashed border-[#b89b6a]/40 bg-sheet/50 px-6 text-center backdrop-blur-[1px] transition-colors'
+              }
+            >
+              <p
+                data-slot="xanadu-drop-hint"
+                className={
+                  overlayDragOver || draggingBlock?.overDropZone
+                    ? 'text-xs font-medium text-[#e0c48e]'
+                    : 'text-xs text-ink-muted'
+                }
               >
-                <XanaduMarginPanel
-                  placements={placements}
-                  sideThread={sideThreadView}
-                  isDraggingBlock={isDraggingBlock}
-                  activeTraceBlockId={activeTraceBlockId}
-                  focusedTracePreview={focusedTracePreview}
-                  ancestors={ancestors}
-                  descendants={descendants}
-                  selectedSeedCount={selectedSeeds.size}
-                  onDropBlock={(payload) =>
-                    pullBlockToSideMutation.mutate(payload)
-                  }
-                  onDropTerminal={handleDropTerminal}
-                  onUndoPlacement={(placement) =>
-                    undoMutation.mutate(placement)
-                  }
-                  onContinuePlacement={
-                    projectId
-                      ? (placement) =>
-                          continuePlacementMutation.mutate(placement)
-                      : undefined
-                  }
-                  onSendSideMessage={
-                    openSideThreadId
-                      ? (text) => sendSideMessageMutation.mutate(text)
-                      : undefined
-                  }
-                  onPromoteSideThread={
-                    onNavigateThread
-                      ? (targetId) => {
-                          setOpenSideThreadId(null)
-                          onNavigateThread(targetId)
-                        }
-                      : undefined
-                  }
-                  onCloseSideThread={() => setOpenSideThreadId(null)}
-                  onReorderPlacement={handleReorderPlacement}
-                  onStartDiscussionFromSeeds={
-                    projectId && selectedSeeds.size > 0
-                      ? () => startDiscussionMutation.mutate()
-                      : undefined
-                  }
-                  onNavigateLineage={handleNavigateLineage}
-                  onOpenAlongside={handleOpenDestinationAlongside}
-                />
-                {terminalViews.map((view, idx) => {
-                  const raw = terminalItems[idx]
-                  return (
-                    <ExpressiveTerminalCard
-                      key={view.presenceId}
-                      terminal={view}
-                      reducedMotion={reducedMotion}
-                      onRequestHandoff={
-                        raw
-                          ? () => handoffTerminalMutation.mutate(raw)
-                          : undefined
-                      }
-                      onAcknowledgeSignal={
-                        raw
-                          ? (_presenceId, signalId) =>
-                              signalAttentionMutation.mutate({
-                                item: raw,
-                                signalId,
-                                status: 'acknowledged',
-                              })
-                          : undefined
-                      }
-                      onResolveSignal={
-                        raw
-                          ? (_presenceId, signalId) =>
-                              signalAttentionMutation.mutate({
-                                item: raw,
-                                signalId,
-                                status: 'resolved',
-                              })
-                          : undefined
-                      }
-                    />
-                  )
-                })}
-              </div>
-            )}
-          </div>
+                {overlayDragOver || draggingBlock?.overDropZone
+                  ? 'Release to start a thread here'
+                  : 'Drop here to pull into a new thread'}
+              </p>
+            </div>
+          )}
         </div>
-      )}
+        {visibleTraceCurve && (
+          <svg
+            data-slot="xanadu-trace-leader"
+            data-for-block={visibleTraceCurve.blockId}
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 z-20 h-full w-full overflow-visible text-[#b89b6a]"
+          >
+            <path
+              d={visibleTraceCurve.d}
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+            />
+            <circle
+              cx={visibleTraceCurve.toX}
+              cy={visibleTraceCurve.toY}
+              r="3.5"
+              fill="currentColor"
+            />
+          </svg>
+        )}
+        {draggingBlock && (
+          <div
+            data-slot="xanadu-drag-ghost"
+            aria-hidden="true"
+            style={{
+              left: `${draggingBlock.clientX + 14}px`,
+              top: `${draggingBlock.clientY - 18}px`,
+            }}
+            className={
+              draggingBlock.overDropZone
+                ? 'pointer-events-none fixed z-50 max-w-xs rounded-xl border border-[#b89b6a]/80 bg-sheet/95 px-3.5 py-2.5 text-xs text-ink shadow-lg backdrop-blur-md'
+                : 'pointer-events-none fixed z-50 max-w-xs rounded-xl border border-white/15 bg-sheet/95 px-3.5 py-2.5 text-xs text-ink/90 shadow-lg backdrop-blur-md'
+            }
+          >
+            <p className="line-clamp-2 leading-relaxed">
+              {dragGhostExcerpt(draggingBlock.block.markdown)}
+            </p>
+            <p className="mt-1 text-[11px] text-[#d4b67f]">
+              {draggingBlock.overDropZone
+                ? openSideThreadId
+                  ? 'Release to add to thread'
+                  : 'Release to start a thread'
+                : 'Drag to right side'}
+            </p>
+          </div>
+        )}
+      </div>
     </XanaduSurfaceProvider>
   )
 }

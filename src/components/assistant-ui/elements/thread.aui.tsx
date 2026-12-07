@@ -32,7 +32,6 @@ import {
   followComposerBox,
   useComposerFloat,
 } from '@/components/shell/composer-float'
-import { SavedPassageSearch } from '@/components/chat/saved-passage-search'
 import { ReadAloud } from '@/components/chat/read-aloud'
 import {
   ResponseDetailsDialog,
@@ -396,8 +395,6 @@ const ThreadRoot: FC<{
             <ProjectContextChip />
 
             <ThreadLoadEarlier />
-
-            {!isEmpty && <SavedPassageSearch />}
 
             <div
               data-slot="aui_message-group"

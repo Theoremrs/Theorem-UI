@@ -103,6 +103,13 @@ export type SideThreadView = {
   sending?: boolean
 }
 
+export type DraggingBlockState = {
+  block: ResponseBlock
+  clientX: number
+  clientY: number
+  overDropZone: boolean
+}
+
 export type XanaduSurfaceContextValue = {
   enabled: boolean
   tracesByBlockId: ReadonlyMap<string, readonly BlockTraceLink[]>
@@ -111,6 +118,12 @@ export type XanaduSurfaceContextValue = {
   setActiveTraceBlockId: (blockId: string | null) => void
   isDraggingBlock?: boolean
   setIsDraggingBlock?: (dragging: boolean) => void
+  draggingBlock?: DraggingBlockState | null
+  onStartPointerDrag?: (
+    block: ResponseBlock,
+    startX: number,
+    startY: number,
+  ) => void
   onMoveToMargin?: (block: ResponseBlock) => void
   onToggleSelectSeed?: (block: ResponseBlock) => void
   onNavigateDestination?: (trace: BlockTraceLink) => void
@@ -148,10 +161,10 @@ export const XanaduSurfaceProvider: FC<
 export const XANADU_DRAG_MIME = 'application/x-theorem-response-block+json'
 export const XANADU_TERMINAL_DRAG_MIME = 'application/x-theorem-terminal+json'
 
-/** Pure helper computing a leader-line SVG path between two bounding boxes using `@/lib/blocks/annotate/paths`. */
+/** Pure helper computing a curved SVG connector path between two bounding boxes using `@/lib/blocks/annotate/paths`. */
 export function traceConnectorSvgPath(originBox: Box, targetBox: Box): string {
   const { from, to } = connectorEnds(originBox, targetBox, 4)
-  return connectorPath('leader', from, to)
+  return connectorPath('curve', from, to)
 }
 
 // ── Margin panel & lineage navigation (XR-013, XR-014, X18, X19, X20) ──────
@@ -160,6 +173,7 @@ export type XanaduMarginPanelProps = {
   placements: readonly MarginPlacement[]
   sideThread?: SideThreadView | null
   isDraggingBlock?: boolean
+  pointerDragOver?: boolean
   activeTraceBlockId?: string | null
   focusedTracePreview?: BlockTraceLink | null
   ancestors?: readonly LineageNavItem[]
@@ -184,6 +198,7 @@ export type XanaduMarginPanelProps = {
   onStartDiscussionFromSeeds?: () => void
   onNavigateLineage?: (item: LineageNavItem) => void
   onOpenAlongside?: (trace: BlockTraceLink) => void
+  onHoverBlockId?: (blockId: string | null) => void
   originBox?: Box
   destinationBox?: Box
 }
@@ -192,6 +207,7 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
   placements,
   sideThread = null,
   isDraggingBlock = false,
+  pointerDragOver = false,
   activeTraceBlockId,
   focusedTracePreview,
   ancestors = [],
@@ -209,6 +225,7 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
   onStartDiscussionFromSeeds,
   onNavigateLineage,
   onOpenAlongside,
+  onHoverBlockId,
   originBox,
   destinationBox,
 }) => {
@@ -261,42 +278,50 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
     ? placements.find((p) => p.blockId === activeTraceBlockId)
     : undefined
 
+  // Inline SVG leader is only rendered when explicit geometry is supplied
+  // (e.g. standalone stories/tests); the live workspace draws the real
+  // cross-column curved SVG overlay from actual DOM rects.
   const leaderPath =
     mountedMatch && originBox && destinationBox
       ? traceConnectorSvgPath(originBox, destinationBox)
-      : mountedMatch
-        ? traceConnectorSvgPath(
-            { x: 0, y: 24, width: 120, height: 32 },
-            { x: 220, y: 24, width: 200, height: 48 },
-          )
-        : null
+      : null
+
+  const isDropActive = dragOver || pointerDragOver
 
   return (
     <aside
       data-slot="xanadu-margin"
       data-layout={compact ? 'compact' : 'side'}
-      data-drag-over={dragOver ? 'true' : 'false'}
+      data-drag-over={isDropActive ? 'true' : 'false'}
       data-dragging-block={isDraggingBlock ? 'true' : 'false'}
       aria-label="Adjacent thread and lineage"
       onDragOver={handleDragOver}
       onDragLeave={() => setDragOver(false)}
       onDrop={handleDrop}
       className={
-        dragOver
-          ? 'flex min-h-[240px] flex-col gap-5 rounded-xl bg-[#b89b6a]/[0.07] px-3 py-2 text-sm transition-colors'
-          : isDraggingBlock && !sideThread && placements.length === 0
-            ? 'flex min-h-[240px] flex-col justify-center gap-3 rounded-xl border border-dashed border-[#b89b6a]/45 px-4 py-6 text-sm transition-colors'
+        isDropActive
+          ? 'flex min-h-[240px] flex-col gap-5 rounded-xl border border-dashed border-[#b89b6a]/80 bg-[#b89b6a]/[0.08] px-3 py-3 text-sm transition-colors'
+          : isDraggingBlock
+            ? 'flex min-h-[240px] flex-col gap-5 rounded-xl border border-dashed border-[#b89b6a]/45 px-3 py-3 text-sm transition-colors'
             : 'flex flex-col gap-5 text-sm'
       }
     >
-      {isDraggingBlock && !sideThread && placements.length === 0 && (
+      {isDraggingBlock && (
         <p
           data-slot="xanadu-drop-hint"
-          className="text-center text-xs text-ink-muted"
+          className={
+            isDropActive
+              ? 'rounded-lg bg-[#b89b6a]/15 px-3 py-2 text-center text-xs font-medium text-[#e0c48e]'
+              : 'rounded-lg px-3 py-2 text-center text-xs text-ink-muted'
+          }
         >
-          {dragOver
-            ? 'Release to start a thread here'
-            : 'Drop here to pull into a new thread'}
+          {isDropActive
+            ? sideThread
+              ? 'Release to add to this thread'
+              : 'Release to start a thread here'
+            : sideThread
+              ? 'Drop here to add to this thread'
+              : 'Drop here to pull into a new thread'}
         </p>
       )}
 
@@ -413,9 +438,21 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
                 data-block-id={placement.blockId}
                 data-block-revision={placement.revisionId}
                 data-highlighted={highlighted ? 'true' : 'false'}
+                onMouseEnter={() => onHoverBlockId?.(placement.blockId)}
+                onMouseLeave={() => {
+                  if (activeTraceBlockId === placement.blockId) {
+                    onHoverBlockId?.(null)
+                  }
+                }}
+                onFocus={() => onHoverBlockId?.(placement.blockId)}
+                onBlur={() => {
+                  if (activeTraceBlockId === placement.blockId) {
+                    onHoverBlockId?.(null)
+                  }
+                }}
                 className={
                   highlighted
-                    ? 'group/margin border-l-2 border-[#b89b6a]/80 pl-3 text-[0.9375rem] leading-relaxed text-ink transition-colors'
+                    ? 'group/margin text-[0.9375rem] leading-relaxed text-ink transition-colors'
                     : 'group/margin text-[0.9375rem] leading-relaxed text-ink/85 transition-colors hover:text-ink'
                 }
               >

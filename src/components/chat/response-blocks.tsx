@@ -128,26 +128,11 @@ export const ReplyText: FC<{
         const traces = xanadu.tracesByBlockId.get(block.blockId) ?? []
         const isTraced = traces.length > 0
         const isSelected = xanadu.selectedBlockIds.has(block.blockId)
+        const isBeingDragged =
+          xanadu.draggingBlock?.block.blockId === block.blockId
         return (
           <div
             key={block.blockId}
-            draggable={xanadu.enabled}
-            onDragStart={(event) => {
-              if (!xanadu.enabled) return
-              event.dataTransfer.setData(
-                XANADU_DRAG_MIME,
-                JSON.stringify({
-                  blockId: block.blockId,
-                  revisionId: block.revisionId,
-                  messageId: block.messageId,
-                }),
-              )
-              event.dataTransfer.effectAllowed = 'move'
-              xanadu.setIsDraggingBlock?.(true)
-            }}
-            onDragEnd={() => {
-              xanadu.setIsDraggingBlock?.(false)
-            }}
             onMouseEnter={() => {
               if (isTraced) xanadu.setActiveTraceBlockId(block.blockId)
             }}
@@ -159,6 +144,17 @@ export const ReplyText: FC<{
             onFocus={() => {
               if (isTraced) xanadu.setActiveTraceBlockId(block.blockId)
             }}
+            onBlur={() => {
+              if (xanadu.activeTraceBlockId === block.blockId) {
+                xanadu.setActiveTraceBlockId(null)
+              }
+            }}
+            onClick={() => {
+              if (!isTraced || traces.length === 0) return
+              const selection = window.getSelection()
+              if (selection && !selection.isCollapsed) return
+              xanadu.onNavigateDestination?.(traces[0]!)
+            }}
             data-block-id={block.blockId}
             data-block-revision={block.revisionId}
             data-block-kind={block.kind}
@@ -166,81 +162,89 @@ export const ReplyText: FC<{
             data-block-state="settled"
             data-block-trace={isTraced ? 'moved' : undefined}
             data-block-selected={isSelected ? 'true' : undefined}
+            data-block-dragging={isBeingDragged ? 'true' : undefined}
             tabIndex={isTraced ? 0 : undefined}
             className={
               isTraced
-                ? 'group/block aui-response-block-trace cursor-grab active:cursor-grabbing'
+                ? `group/block relative aui-response-block-trace${isBeingDragged ? ' opacity-45' : ''}`
                 : isSelected
-                  ? 'group/block aui-response-block-selected cursor-grab active:cursor-grabbing'
-                  : xanadu.enabled
-                    ? 'group/block cursor-grab active:cursor-grabbing'
-                    : 'group/block'
+                  ? `group/block relative aui-response-block-selected${isBeingDragged ? ' opacity-45' : ''}`
+                  : `group/block relative${isBeingDragged ? ' opacity-45' : ''}`
             }
           >
+            {xanadu.enabled && (
+              <div
+                role="button"
+                tabIndex={0}
+                draggable
+                data-drag-handle="response-block"
+                data-block-drag-handle={block.blockId}
+                aria-label="Drag block to side"
+                aria-pressed={isSelected || undefined}
+                title="Drag to the right to pull into a thread"
+                onClick={(event) => {
+                  event.stopPropagation()
+                  if (event.shiftKey) {
+                    xanadu.onToggleSelectSeed?.(block)
+                  }
+                }}
+                onPointerDown={(event) => {
+                  if (event.button !== 0 || event.shiftKey) return
+                  if (xanadu.onStartPointerDrag) {
+                    event.preventDefault()
+                    xanadu.onStartPointerDrag(
+                      block,
+                      event.clientX,
+                      event.clientY,
+                    )
+                  }
+                }}
+                onDragStart={(event) => {
+                  event.dataTransfer.setData(
+                    XANADU_DRAG_MIME,
+                    JSON.stringify({
+                      blockId: block.blockId,
+                      revisionId: block.revisionId,
+                      messageId: block.messageId,
+                    }),
+                  )
+                  event.dataTransfer.effectAllowed = 'move'
+                  xanadu.setIsDraggingBlock?.(true)
+                }}
+                onDragEnd={() => {
+                  xanadu.setIsDraggingBlock?.(false)
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault()
+                    if (event.shiftKey) {
+                      xanadu.onToggleSelectSeed?.(block)
+                    } else {
+                      xanadu.onMoveToMargin?.(block)
+                    }
+                  }
+                }}
+                className="absolute -left-7 top-0.5 flex h-6 w-6 cursor-grab select-none touch-none items-center justify-center rounded text-ink-muted opacity-0 transition-opacity hover:bg-white/[0.06] hover:text-ink group-hover/block:opacity-80 focus-visible:opacity-100 active:cursor-grabbing"
+              >
+                <svg
+                  width="10"
+                  height="14"
+                  viewBox="0 0 10 14"
+                  fill="currentColor"
+                  aria-hidden="true"
+                >
+                  <circle cx="2.5" cy="2.5" r="1.25" />
+                  <circle cx="7.5" cy="2.5" r="1.25" />
+                  <circle cx="2.5" cy="7" r="1.25" />
+                  <circle cx="7.5" cy="7" r="1.25" />
+                  <circle cx="2.5" cy="11.5" r="1.25" />
+                  <circle cx="7.5" cy="11.5" r="1.25" />
+                </svg>
+              </div>
+            )}
             <TextMessagePartProvider text={block.markdown}>
               <MarkdownText />
             </TextMessagePartProvider>
-            {xanadu.enabled && (
-              <div
-                data-slot="xanadu-block-actions"
-                className={
-                  isTraced || isSelected
-                    ? 'mt-1.5 flex flex-wrap items-center gap-3 text-xs text-ink-muted'
-                    : 'mt-1 flex flex-wrap items-center gap-3 text-xs text-ink-muted opacity-0 transition-opacity group-hover/block:opacity-100 group-focus-within/block:opacity-100'
-                }
-              >
-                {traces.map((trace) => (
-                  <button
-                    key={trace.placementId}
-                    type="button"
-                    data-slot="xanadu-trace-link"
-                    data-destination-thread={trace.destinationThreadId}
-                    onClick={() => xanadu.onNavigateDestination?.(trace)}
-                    className="inline-flex items-center gap-1.5 text-ink-muted transition-colors hover:text-ink"
-                  >
-                    <span aria-hidden="true">⑂</span>
-                    <span>
-                      {trace.destinationTitle &&
-                      trace.destinationTitle !== 'Seeded discussion'
-                        ? `Developed in ${trace.destinationTitle}`
-                        : 'Developed elsewhere'}
-                    </span>
-                  </button>
-                ))}
-                {xanadu.onMoveToMargin && (
-                  <button
-                    type="button"
-                    data-drag-handle="response-block"
-                    aria-label="Pull block out to a thread"
-                    onClick={() => xanadu.onMoveToMargin?.(block)}
-                    className={
-                      isTraced
-                        ? 'opacity-0 transition-opacity hover:text-ink group-hover/block:opacity-100 group-focus-within/block:opacity-100'
-                        : 'transition-colors hover:text-ink'
-                    }
-                  >
-                    Pull out to thread
-                  </button>
-                )}
-                {xanadu.onToggleSelectSeed && (
-                  <button
-                    type="button"
-                    aria-pressed={isSelected}
-                    aria-label="Select block for discussion"
-                    onClick={() => xanadu.onToggleSelectSeed?.(block)}
-                    className={
-                      isSelected
-                        ? 'font-medium text-[#d4b67f]'
-                        : isTraced
-                          ? 'opacity-0 transition-opacity hover:text-ink group-hover/block:opacity-100 group-focus-within/block:opacity-100'
-                          : 'transition-colors hover:text-ink'
-                    }
-                  >
-                    {isSelected ? 'Selected' : 'Combine'}
-                  </button>
-                )}
-              </div>
-            )}
           </div>
         )
       })}
