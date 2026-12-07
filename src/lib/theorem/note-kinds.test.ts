@@ -72,12 +72,25 @@ describe('noteLabel', () => {
     expect(noteLabel('Hello World!\n')).toBe('Hello World!')
   })
 
+  test('the first line as read: no escapes, entities or emphasis marks', () => {
+    // What Milkdown writes for a line typed with a leading space or a literal hash.
+    expect(noteLabel('&#x20;Agent benchmark plan\n')).toBe(
+      'Agent benchmark plan',
+    )
+    expect(noteLabel('\\# Agent benchmark plan\n')).toBe(
+      '# Agent benchmark plan',
+    )
+    expect(noteLabel('# **Bold** plan with `code`')).toBe('Bold plan with code')
+    expect(noteLabel('First line\nsecond line')).toBe('First line')
+    expect(noteLabel('Before a break  \nafter it')).toBe('Before a break')
+  })
+
   test('a note holding an embed goes by the name of what it holds', () => {
     const link = { kind: 'link', id: 'https://a.example', title: 'Article' }
     expect(noteLabel(embedFence(link))).toBe('Article')
-    expect(noteLabel(embedFence({ kind: 'link', id: 'https://a.example' }))).toBe(
-      'https://a.example',
-    )
+    expect(
+      noteLabel(embedFence({ kind: 'link', id: 'https://a.example' })),
+    ).toBe('https://a.example')
   })
 
   test('code fences are skipped, so text after one names the note', () => {

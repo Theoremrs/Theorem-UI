@@ -10,7 +10,7 @@ import {
   testEnvironment,
 } from '../environment/test-host'
 import type { Completion, Effect, Inbound } from '../wire'
-import { createCheckpoints } from './checkpoint'
+import { createCheckpoints, createLocalStore } from './checkpoint'
 import { createLayout, WORKBENCH_SCHEMA } from './layout'
 import { memoryDatabase } from './test-storage'
 
@@ -51,13 +51,14 @@ async function browser(srv: ReturnType<typeof server>) {
   ;(host.client as unknown as { workbench: unknown }).workbench = srv.workbench
   const { environment } = testEnvironment(host, new FakeLive())
   await environment.settled()
-  const checkpoints = createCheckpoints({
-    directory: 'd',
-    open: async () => memoryDatabase(),
-  })
+  const database = memoryDatabase()
+  const store = createLocalStore({ directory: 'd', open: async () => database })
+  const checkpoints = createCheckpoints({ directory: 'd', store })
   const layout = createLayout({
     environment: environment as never,
     checkpoints,
+    store,
+    scope: { account: 'tenant-1:person-1', tenant: 'tenant-1' },
   })
   const messages: Inbound[] = []
   const adapter = createAdapter({
@@ -71,6 +72,14 @@ async function browser(srv: ReturnType<typeof server>) {
     dispatch: (message) => messages.push(message),
   } satisfies AdapterOptions)
   let next = 0
+  const done = (effect: { id: number }) =>
+    messages
+      .flatMap((m) =>
+        m.channel === 'completion'
+          ? [m as Completion & { channel: string }]
+          : [],
+      )
+      .find((m) => m.effect === effect.id)
   const ask = async (
     kind: 'layoutLoad' | 'layoutSave',
     revision?: number,
@@ -87,15 +96,14 @@ async function browser(srv: ReturnType<typeof server>) {
         : { revision: { scheme: 'seq', value: revision } }),
     } as unknown as Effect
     adapter.perform(effect)
-    await new Promise((resolve) => setTimeout(resolve, 0))
-    const done = messages
-      .flatMap((m) =>
-        m.channel === 'completion'
-          ? [m as Completion & { channel: string }]
-          : [],
-      )
-      .find((m) => m.effect === effect.id)!
-    return done
+    // The owner answers through the adapter, and a save is durable on the device before it is sent: the
+    // completion trails the request by more than one turn of the event loop.
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      const answered = done(effect)
+      if (answered !== undefined) return answered
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    }
+    throw new Error(`No completion for effect ${effect.id}`)
   }
   return { ask, layout, adapter }
 }

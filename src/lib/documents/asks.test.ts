@@ -11,7 +11,9 @@ import {
 } from 'bun:test'
 import { waitFor } from '../../../test/workspace'
 import { useDocumentAsks } from './ask-store'
-import { askAbout, resumeAsks, stopAsk } from './asks'
+import type { ObjectEntry } from '@/lib/objects/library'
+import { askAbout, resumeAsks, stopAsk, writeNote } from './asks'
+import { entryReference } from './mentions'
 import type { AskedNote } from './asks'
 import { Schema } from '@milkdown/kit/prose/model'
 import { encodeNote } from '@/lib/theorem/note-canonical'
@@ -32,8 +34,9 @@ let documentFailure = false
 let savedMarkdown = 'The whole note.'
 const schema = new Schema({
   nodes: {
-    doc: { content: 'paragraph+' },
+    doc: { content: '(paragraph | heading)+' },
     paragraph: { content: 'text*' },
+    heading: { content: 'text*', attrs: { id: { default: '' } } },
     text: {},
   },
 })
@@ -287,6 +290,61 @@ test('frontmatter does not change the saved prose selection', async () => {
   expect(sends[0]?.contextReferences).toMatchObject([
     { location: { revision: '17' } },
   ])
+})
+
+test('the empty paragraph an editor keeps after a last block is not an unsaved edit', async () => {
+  const note = {
+    ...aNote(),
+    documentSource: {
+      ...documentSource(),
+      doc: schema.node('doc', null, [
+        schema.node('paragraph', null, schema.text('The whole note.')),
+        schema.node('paragraph'),
+      ]),
+    },
+  }
+  const id = ask(note, 'Explain')
+  await settled(note, id, 'done')
+  expect(sends).toHaveLength(1)
+})
+
+test('a heading id the editor derived from its text is not an unsaved edit', async () => {
+  savedMarkdown = '# Leverage points'
+  const heading = (id: string) =>
+    schema.node('heading', { id }, schema.text('Leverage points'))
+  const note = {
+    ...aNote(),
+    documentSource: {
+      documentId: 'document-42',
+      doc: schema.node('doc', null, [heading('leverage-points')]),
+      parse: (markdown: string) =>
+        schema.node('doc', null, [
+          markdown.startsWith('# ') ? heading('') : parse(markdown).child(0),
+        ]),
+    },
+  }
+  const id = ask(note, 'Explain')
+  await settled(note, id, 'done')
+  expect(sends).toHaveLength(1)
+})
+
+test('a note the person writes is kept as theirs, done, and asks Theorem nothing', () => {
+  const note = aNote()
+  const id = writeNote(
+    note.key,
+    'selected paragraph',
+    { exact: 'The whole note.' },
+    'Check the numbers.',
+  )
+  expect(stored(note, id)).toMatchObject({
+    question: '',
+    reply: 'Check the numbers.',
+    status: 'done',
+    author: 'person',
+  })
+  expect(typeof stored(note, id)?.at).toBe('number')
+  expect(sends).toHaveLength(0)
+  expect(documentReads).toHaveLength(0)
 })
 
 describe('a send whose reply was lost', () => {
@@ -557,4 +615,33 @@ test('opening a note stops an ask that never reached Theorem', async () => {
 
   expect(stored(note, id)?.status).toBe('stopped')
   expect(sends).toHaveLength(0)
+})
+
+test('objects @-named in the question travel with it as context', async () => {
+  const note = aNote()
+  const alpha = {
+    ref: 'record:project/p-1',
+    title: 'Alpha',
+    cls: { id: 'project', type: { name_singular: 'project' } },
+    record: { id: 'p-1', values: {}, relations: {} },
+  } as unknown as ObjectEntry
+  const id = askAbout(
+    note,
+    'How is @Alpha going?',
+    { part: 'selected text', text: 'The whole', at: 0 },
+    { exact: 'The whole' },
+    undefined,
+    [entryReference(alpha)],
+  )
+  await settled(note, id, 'done')
+  expect(sends[0]?.contextReferences).toMatchObject([
+    { label: 'Note · selected text' },
+    { label: 'Note' },
+    {
+      location: {
+        resource: { kind: 'record', objectType: 'project', objectId: 'p-1' },
+      },
+      label: 'Alpha',
+    },
+  ])
 })

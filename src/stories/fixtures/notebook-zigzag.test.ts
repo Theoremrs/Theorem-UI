@@ -4,10 +4,8 @@
 import { afterEach, expect, test } from 'bun:test'
 import * as esbuild from 'esbuild-wasm'
 import { bundleNotebookRuntime } from '@/lib/blocks/export'
-import {
-  notebookCellsScript,
-  stageCellOf,
-} from '@/lib/notebooks/observable-document'
+import { stageOutputOf } from '@/lib/notebooks/lifecycle'
+import { notebookCellsScript } from '@/lib/notebooks/observable-document'
 import { waitFor } from '../../../test/blocks/render'
 import { NOTEBOOK_DOCUMENTS } from './notebook-parts'
 import {
@@ -27,7 +25,10 @@ afterEach(() => {
 })
 
 test('the exemplar nominates one stage cell, and it is the one that draws', () => {
-  expect(stageCellOf(zigzagNotebook)).toBe('stage')
+  expect(stageOutputOf(zigzagNotebook)).toMatchObject({
+    cell: 'stage',
+    supported: true,
+  })
   const cells = zigzagNotebook.cells
   expect(cells.filter((cell) => cell.id === 'stage')).toHaveLength(1)
   // The nominated cell is a picture: an SVG with axes, the path and its points.

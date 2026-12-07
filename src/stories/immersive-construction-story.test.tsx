@@ -10,13 +10,16 @@ import { cleanup, render, waitFor } from '../../test/blocks/render'
 import { ImmersiveConstructionStory } from './immersive-construction-story'
 
 let measured: ReturnType<typeof spyOn> | undefined
+// Restored after each test: a canvas stub left on the prototype breaks every
+// later file in the same `bun test` process that draws or measures text.
+let drawn: ReturnType<typeof spyOn> | undefined
 
 function layout() {
   measured ??= spyOn(
     HTMLElement.prototype,
     'getBoundingClientRect',
   ).mockImplementation(() => new DOMRect(0, 0, 900, 700))
-  spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(
+  drawn ??= spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(
     (() =>
       ({
         setTransform: () => {},
@@ -40,6 +43,8 @@ afterEach(async () => {
   await cleanup()
   measured?.mockRestore()
   measured = undefined
+  drawn?.mockRestore()
+  drawn = undefined
 })
 
 describe('the construction story (TR-05)', () => {

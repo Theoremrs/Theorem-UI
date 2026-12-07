@@ -1,31 +1,40 @@
-// SOURCING: Base UI Popover (virtual anchor at the pointer), ui/button and ui/textarea, NoteExcerpt over react-markdown for the streamed answer
+// SOURCING: Base UI Popover (virtual anchor at the pointer), ui/button and ui/textarea, NoteExcerpt over react-markdown for the streamed answer, the CRM's RecordChangeProposalView for a change the answer proposes (its approval and stale-revision refusal are the proposal owner's), the CRM's findRecord to read a record's revision again before sending
 //
 // The right-click panel carried over from Theorem Web: context chips, the
 // standard actions or a free-form prompt, the answer streaming in, and the
-// result placed on the canvas as a note beside its sources.
+// result placed on the canvas as a note beside its sources. Opened from a
+// page or a collection, the answer stays in its conversation.
 import { Popover } from '@base-ui/react/popover'
 import { useNavigate } from '@tanstack/react-router'
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
+import { findRecord } from '@/components/crm/api'
+import { decodeProposalPart } from '@/components/crm/proposal'
+import type { RecordProposal } from '@/components/crm/proposal'
+import { RecordChangeProposalView } from '@/components/crm/record-change-proposal-part'
 import { Icon } from '@/components/icons'
 import { NoteExcerpt } from '@/components/notes/note-excerpt'
 import { useNoteView } from '@/components/notes/note-view'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { askOnCanvas, CANVAS_ACTIONS } from '@/lib/theorem/canvas-agent'
-import type { CanvasSource } from '@/lib/theorem/canvas-agent'
+import type {
+  CanvasRunUpdate,
+  CanvasSource,
+  RecordSource,
+} from '@/lib/theorem/canvas-agent'
 import type { Theorem } from '@/lib/theorem/client'
 import { describeError } from '@/lib/theorem/client'
-import { createNote, primeNote } from '@/lib/theorem/notes'
+import { createNote, noteKey, primeNote } from '@/lib/theorem/notes'
+import type { Note } from '@/lib/theorem/notes'
 import {
   editSpace,
   spaceIdFor,
   spaceKey,
-  upsertConnection,
-  upsertPlacement,
   userAuthorship,
 } from '@/lib/theorem/spaces'
-import type { SpaceEdit } from '@/lib/theorem/spaces'
+import type { Op } from '@/lib/theorem/spaces'
+import { connectOp, placeCardOp } from '@/lib/theorem/canvas-ops'
 import { useCanvasView } from './canvas-view'
 import { useComposer } from './composer-state'
 import type { ComposerRequest } from './composer-state'
@@ -33,11 +42,71 @@ import type { ComposerRequest } from './composer-state'
 const RESULT_SIZE = { w: 380, h: 300 }
 const RESULT_GAP = 80
 
+type Parts = CanvasRunUpdate['parts']
+
 type Run =
   | { phase: 'idle' }
-  | { phase: 'running'; text: string; threadId?: string }
-  | { phase: 'placed'; text: string; threadId: string; documentId: string }
-  | { phase: 'failed'; text: string; threadId?: string; error: string }
+  | { phase: 'running'; text: string; parts: Parts; threadId?: string }
+  | {
+      phase: 'placed'
+      text: string
+      parts: Parts
+      threadId: string
+      documentId: string
+    }
+  | { phase: 'answered'; text: string; parts: Parts; threadId: string }
+  | {
+      phase: 'failed'
+      text: string
+      parts: Parts
+      threadId?: string
+      error: string
+    }
+
+/** The record changes an answer proposes, each drawn with its own approval. */
+function proposalsIn(parts: Parts): RecordProposal[] {
+  return parts.flatMap((part) => {
+    if (part.type !== 'data' || part.name !== 'theorem-record_change_proposal')
+      return []
+    const proposal = decodeProposalPart(part.data)
+    return proposal ? [proposal] : []
+  })
+}
+
+/**
+ * Why a request may not go as it was opened: a note edited or saved since
+ * its text was chosen, or a record changed since it was right-clicked. The
+ * person chooses again rather than asking about what is no longer there.
+ */
+async function staleReason(
+  queryClient: ReturnType<typeof useQueryClient>,
+  sources: readonly CanvasSource[],
+  records: readonly RecordSource[],
+) {
+  for (const source of sources) {
+    const note = queryClient.getQueryData<Note>(noteKey(source.documentId))
+    if (note && note.revision.position !== source.revision.position)
+      return `${source.title} changed after it was chosen. Choose it again.`
+  }
+  for (const record of records) {
+    if (record.version === undefined && !record.observed) continue
+    const now = await findRecord(record.objectTypeId, record.objectId).catch(
+      () => undefined,
+    )
+    if (!now) return `${record.title} is no longer there.`
+    const moved =
+      record.version !== undefined
+        ? now.version !== record.version
+        : Object.entries(record.observed!).some(
+            ([key, value]) =>
+              JSON.stringify(now.values[key] ?? null) !==
+              JSON.stringify(value ?? null),
+          )
+    if (moved)
+      return `${record.title} changed after it was chosen. Choose it again.`
+  }
+  return undefined
+}
 
 /** Where the answer goes: right of the placed sources, else at the request point. */
 function resultRect(
@@ -69,16 +138,44 @@ function resultMarkdown(
   return `${heading}${answer.trim()}\n\n---\n\n[Open the conversation](/c/${threadId})\n`
 }
 
-function Chips({ sources }: { sources: readonly CanvasSource[] }) {
+const CHIP =
+  'inline-flex max-w-full items-center gap-1 rounded-md bg-frame py-0.5 ps-1.5 pe-0.5 text-xs text-ink-muted'
+
+function Chips({
+  sources,
+  records,
+}: {
+  sources: readonly CanvasSource[]
+  records: readonly RecordSource[]
+}) {
   const removeSource = useComposer((s) => s.removeSource)
-  if (!sources.length)
+  const removeRecord = useComposer((s) => s.removeRecord)
+  if (!sources.length && !records.length)
     return <p className="text-xs text-ink-faint">No context. Ask anything.</p>
   return (
     <div className="flex flex-wrap gap-1">
+      {records.map((record, index) => (
+        <span
+          key={`${record.objectTypeId}/${record.objectId}`}
+          className={CHIP}
+          data-record={record.objectId}
+        >
+          <Icon.Table className="size-3 shrink-0" />
+          <span className="min-w-0 truncate">{record.title}</span>
+          <button
+            type="button"
+            aria-label={`Remove ${record.title}`}
+            onClick={() => removeRecord(index)}
+            className="rounded p-0.5 hover:bg-hover hover:text-ink"
+          >
+            <Icon.Close className="size-3" />
+          </button>
+        </span>
+      ))}
       {sources.map((source, index) => (
         <span
           key={`${source.documentId}:${source.selection?.quote ?? 'all'}`}
-          className="inline-flex max-w-full items-center gap-1 rounded-md bg-frame py-0.5 ps-1.5 pe-0.5 text-xs text-ink-muted"
+          className={CHIP}
         >
           <Icon.Article className="size-3 shrink-0" />
           <span className="min-w-0 truncate">
@@ -115,31 +212,56 @@ function ComposerBody({
   const crumb = useCanvasView((s) => s.trail.at(-1))
   const spaceId = crumb?.spaceId ?? spaceIdFor(projectId)
 
-  // Closing the composer stops a run that is still streaming.
-  useEffect(() => () => abort.current?.abort(), [])
+  // Closing the composer stops a run that is still streaming. The stop waits a
+  // microtask, so StrictMode's mount, cleanup, mount in development does not
+  // stop the run the menu item just started.
+  const mounted = useRef(false)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      queueMicrotask(() => {
+        if (!mounted.current) abort.current?.abort()
+      })
+    }
+  }, [])
+
+  const records = request.records ?? []
+  const place =
+    request.place ??
+    (request.at !== undefined || request.sources.some((s) => s.placementId))
 
   const start = async (text: string, label: string) => {
     const controller = new AbortController()
     abort.current = controller
     const sources = request.sources
-    setRun({ phase: 'running', text: '' })
+    setRun({ phase: 'running', text: '', parts: [] })
     let threadId: string | undefined
     let answer = ''
+    let parts: Parts = []
     try {
+      const stale = await staleReason(queryClient, sources, records)
+      if (stale) throw new Error(stale)
       for await (const update of askOnCanvas({
         projectId,
         spaceId,
         prompt: text,
         sources,
+        records,
         signal: controller.signal,
       })) {
         threadId = update.threadId
         answer = update.text
+        parts = update.parts
         if (update.failed) throw new Error('The Theorem run did not finish')
-        setRun({ phase: 'running', text: answer, threadId })
+        setRun({ phase: 'running', text: answer, parts, threadId })
       }
       if (controller.signal.aborted || !threadId) {
         setRun({ phase: 'idle' })
+        return
+      }
+      if (!place) {
+        setRun({ phase: 'answered', text: answer, parts, threadId })
         return
       }
       const note = await createNote(
@@ -150,8 +272,8 @@ function ComposerBody({
         spaceKey(spaceId),
       )
       const placementId = `p:${crypto.randomUUID()}`
-      const edits: SpaceEdit[] = [
-        upsertPlacement({
+      const edits: Op[] = [
+        placeCardOp({
           target: 'object',
           id: placementId,
           rect: resultRect(record?.space, request),
@@ -161,7 +283,7 @@ function ComposerBody({
         ...[...new Set(sources.map((s) => s.placementId))]
           .filter((id): id is string => !!id)
           .map((from) =>
-            upsertConnection({
+            connectOp({
               id: `c:${crypto.randomUUID()}`,
               from,
               to: placementId,
@@ -176,6 +298,7 @@ function ComposerBody({
       setRun({
         phase: 'placed',
         text: answer,
+        parts,
         threadId,
         documentId: note.documentId,
       })
@@ -184,11 +307,24 @@ function ComposerBody({
       setRun({
         phase: 'failed',
         text: answer,
+        parts,
         threadId,
         error: describeError(error),
       })
     }
   }
+
+  // A menu item names its action; it runs once, as the body opens.
+  const started = useRef(false)
+  useEffect(() => {
+    if (started.current || !request.start) return
+    started.current = true
+    const action = CANVAS_ACTIONS.find((a) => a.id === request.start)
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- a menu item's action starts the run once, as the body it opened mounts.
+    if (action) void start(action.prompt, action.label)
+    // `start` reads this request, which keys this body.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [request.start])
 
   const running = run.phase === 'running'
   const setBusy = useComposer((s) => s.setBusy)
@@ -200,7 +336,7 @@ function ComposerBody({
 
   return (
     <div className="flex flex-col gap-2.5">
-      <Chips sources={request.sources} />
+      <Chips sources={request.sources} records={records} />
       {run.phase === 'idle' && (
         <>
           <div className="flex flex-wrap gap-1">
@@ -209,7 +345,7 @@ function ComposerBody({
                 key={action.id}
                 variant="outline"
                 size="xs"
-                disabled={!request.sources.length}
+                disabled={!request.sources.length && !records.length}
                 onClick={() => void start(action.prompt, action.label)}
               >
                 {action.label}
@@ -246,10 +382,16 @@ function ComposerBody({
           <div className="max-h-64 overflow-y-auto rounded-lg bg-background p-2.5">
             {run.text ? (
               <NoteExcerpt markdown={run.text} />
-            ) : (
+            ) : run.phase === 'running' ? (
               <p className="text-sm text-ink-faint shimmer">Thinking…</p>
-            )}
+            ) : null}
           </div>
+          {proposalsIn(run.parts).map((proposal) => (
+            <RecordChangeProposalView
+              key={proposal.proposalId}
+              snapshot={proposal}
+            />
+          ))}
           <div className="flex items-center gap-1.5">
             {running && (
               <Button
@@ -308,6 +450,7 @@ function ComposerBody({
 /** Mounted once in the shell; opened by right-click on the canvas or a note. */
 export function AgentComposer({ projectId }: { projectId: string }) {
   const request = useComposer((s) => s.request)
+  const seq = useComposer((s) => s.seq)
   const close = useComposer((s) => s.close)
   const anchor = request?.anchor
   return (
@@ -340,11 +483,7 @@ export function AgentComposer({ projectId }: { projectId: string }) {
             <Popover.Title className="sr-only">Ask Theorem</Popover.Title>
             {request && (
               // A new request starts a fresh body, so its run state resets.
-              <ComposerBody
-                key={`${request.anchor.x},${request.anchor.y}`}
-                request={request}
-                projectId={projectId}
-              />
+              <ComposerBody key={seq} request={request} projectId={projectId} />
             )}
           </Popover.Popup>
         </Popover.Positioner>

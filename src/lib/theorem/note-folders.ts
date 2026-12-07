@@ -1,18 +1,27 @@
-// SOURCING: theoremJson (the SDK passthrough; the vendored SDK has no client for Theorem's document collections and filings yet), @tanstack/react-query (the folders and the moves between them), the Documents v2 client for a note's current revision
+// SOURCING: the @theoremharness/sdk client (documents.collections, documents.filings and the document's own membership writes, through lib/theorem/client), @tanstack/react-query (the folders, the memberships and the moves between them), the Documents v2 client for a note's current revision
 //
-// Notes mode's folders are Theorem's document collections. Theorem keeps each
-// document in one collection at most: filing places it, and a correction to the
-// latest filing moves it. The collection Theorem makes when it files into
-// nothing, named HOME_COLLECTION, is the top level, so a note in it, or in no
-// collection, sits loose beside the folders.
+// Notes mode's folders are Theorem's document collections. A note may sit in
+// several of them (S4-4, decision G: a membership is a set), and each of those is
+// one receipted membership write: `assertMembership` adds one beside the others,
+// `retireMembership` retires exactly the one named.
+//
+// Filing is a different act, and stays one: it places a note on one shelf, and a
+// correction to the latest filing moves that one shelf (the explicit `Move to`).
+// A correction takes the shelf it moved from with it and touches no other
+// membership, so filing and membership never overwrite each other. The one shelf
+// that cannot be retired by a membership write is the filed one: an arriving item
+// is always sorted somewhere, so Theorem refuses that retire and the shelf is
+// moved instead.
+//
+// The collection Theorem makes when it files into nothing, named
+// HOME_COLLECTION, is the top level, so a note in it, or in no folder, sits loose
+// beside the folders.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { mutate, theorem } from './client'
 import type { MutationHeaders, Theorem } from './client'
 import type { NoteEntry } from './note-library'
-import { theoremJson } from './passthrough'
 
 const SCHEMA = 'theorem-document/2'
-const COLLECTIONS = '/api/documents/v2/collections'
 
 /** The name Theorem gives the collection it files into when there is none. */
 export const HOME_COLLECTION = 'Notes'
@@ -39,8 +48,11 @@ export type NoteFolders = {
   folders: NoteFolder[]
   /** The top level's collection, once Theorem has made it. */
   homeId?: string
-  /** The folder each note is in; a loose note has none. */
-  folderOf: ReadonlyMap<string, string>
+  /**
+   * The folders each note is in, in Theorem's order; a loose note has none. A
+   * note is listed in each folder it holds, never twice in one.
+   */
+  foldersOf: ReadonlyMap<string, readonly string[]>
 }
 
 const isHome = (collection: Collection) =>
@@ -51,6 +63,16 @@ export function noteFolders(collections: Collection[]): NoteFolders {
   const home = collections.find(isHome)
   const kept = collections.filter((collection) => collection !== home)
   const listed = new Set(kept.map((collection) => collection.collectionId))
+  const foldersOf = new Map<string, string[]>()
+  for (const collection of kept)
+    for (const documentId of collection.documentIds) {
+      const held = foldersOf.get(documentId)
+      if (held === undefined)
+        foldersOf.set(documentId, [collection.collectionId])
+      // One membership per note and folder, whatever the wire repeats.
+      else if (!held.includes(collection.collectionId))
+        held.push(collection.collectionId)
+    }
   return {
     folders: kept.map(({ collectionId, name, parentId }) => ({
       collectionId,
@@ -59,13 +81,7 @@ export function noteFolders(collections: Collection[]): NoteFolders {
       parentId: parentId && listed.has(parentId) ? parentId : null,
     })),
     homeId: home?.collectionId,
-    folderOf: new Map(
-      kept.flatMap((collection) =>
-        collection.documentIds.map(
-          (id) => [id, collection.collectionId] as const,
-        ),
-      ),
-    ),
+    foldersOf,
   }
 }
 
@@ -89,15 +105,54 @@ export function canNest(
   return true
 }
 
-/** The loose notes, and the notes of each folder, by the document each row opens. */
+/**
+ * The names of the folders a note is filed in, outermost first.
+ *
+ * The filing receipt names the one shelf that is the note's primary, so that is
+ * the path shown; a receipt for the top level names no folder, so a note filed
+ * there shows the one folder it is in instead. With no receipt at all only a
+ * single membership is unambiguous, and a note in several folders shows no path
+ * rather than one picked for it.
+ */
+export function folderPath(
+  folders: NoteFolders | undefined,
+  documentId: string,
+  filedId?: string,
+) {
+  if (!folders) return []
+  const held = folders.foldersOf.get(documentId) ?? []
+  const byId = new Map(folders.folders.map((f) => [f.collectionId, f]))
+  const path: string[] = []
+  const seen = new Set<string>()
+  const filed = filedId !== undefined && byId.has(filedId) ? filedId : undefined
+  let id = filed ?? (held.length === 1 ? held[0] : undefined)
+  while (id && !seen.has(id)) {
+    seen.add(id)
+    const folder = byId.get(id)
+    if (!folder) break
+    path.unshift(folder.name)
+    id = folder.parentId ?? undefined
+  }
+  return path
+}
+
+/**
+ * The loose notes, and the notes of each folder, by the document each row opens.
+ *
+ * A note is in every folder it holds, so a note in two folders is listed in
+ * both; within one folder it is listed once, however many times the wire named
+ * it.
+ */
 export function placeNotes<T extends NoteEntry>(
   entries: T[],
-  folderOf: ReadonlyMap<string, string>,
+  foldersOf: ReadonlyMap<string, readonly string[]>,
 ) {
   return {
-    loose: entries.filter((entry) => !folderOf.has(entry.opens)),
+    loose: entries.filter((entry) => !foldersOf.has(entry.opens)),
     inFolder: (collectionId: string) =>
-      entries.filter((entry) => folderOf.get(entry.opens) === collectionId),
+      entries.filter((entry) =>
+        foldersOf.get(entry.opens)?.includes(collectionId),
+      ),
   }
 }
 
@@ -140,23 +195,14 @@ export function folderRequest(
   parentId: string | null = null,
 ) {
   return {
-    path: COLLECTIONS,
-    init: {
-      method: 'POST',
-      headers,
-      body: {
-        schema: SCHEMA,
-        idempotencyKey: headers['Idempotency-Key'],
-        name,
-        kind,
-        ...(parentId === null ? {} : { parentId }),
-      },
-    },
+    ...headers,
+    schema: SCHEMA,
+    idempotencyKey: headers['Idempotency-Key'],
+    name,
+    kind,
+    ...(parentId === null ? {} : { parentId }),
   }
 }
-
-const collectionPath = (collectionId: string) =>
-  `${COLLECTIONS}/${encodeURIComponent(collectionId)}`
 
 /** A rename, a move (parentId null: to the top level), or both. */
 export type FolderChange = { name?: string; parentId?: string | null }
@@ -167,25 +213,17 @@ export function updateRequest(
   headers: MutationHeaders,
 ) {
   return {
-    path: collectionPath(collectionId),
-    init: {
-      method: 'PATCH',
-      headers,
-      body: {
-        schema: SCHEMA,
-        idempotencyKey: headers['Idempotency-Key'],
-        ...change,
-      },
-    },
+    ...headers,
+    collectionId,
+    schema: SCHEMA,
+    idempotencyKey: headers['Idempotency-Key'],
+    ...change,
   }
 }
 
 /** Deleting a folder moves what was in it up to the folder it sat in. */
 export function deleteRequest(collectionId: string, headers: MutationHeaders) {
-  return {
-    path: collectionPath(collectionId),
-    init: { method: 'DELETE', headers },
-  }
+  return { ...headers, collectionId }
 }
 
 /** File a note, at the revision the person saw; a filed note answers with its latest filing. */
@@ -194,17 +232,13 @@ export function fileRequest(
   headers: MutationHeaders,
 ) {
   return {
-    path: `/api/documents/v2/documents/${encodeURIComponent(summary.documentId)}/filings`,
-    init: {
-      method: 'POST',
-      headers: { ...headers, 'If-Match': String(summary.revision.position) },
-      body: {
-        schema: SCHEMA,
-        idempotencyKey: headers['Idempotency-Key'],
-        documentId: summary.documentId,
-        expectedRevision: summary.revision,
-      },
-    },
+    ...headers,
+    'If-Match': String(summary.revision.position),
+    documentIdPathParam: summary.documentId,
+    schema: SCHEMA,
+    idempotencyKey: headers['Idempotency-Key'],
+    documentId: summary.documentId,
+    expectedRevision: summary.revision,
   }
 }
 
@@ -215,34 +249,53 @@ export function correctionRequest(
   headers: MutationHeaders,
 ) {
   return {
-    path: `/api/documents/v2/filings/${encodeURIComponent(receiptId)}/corrections`,
-    init: {
-      method: 'POST',
-      headers,
-      body: {
-        schema: SCHEMA,
-        idempotencyKey: headers['Idempotency-Key'],
-        receiptId,
-        destinationCollectionId,
-      },
+    ...headers,
+    receiptIdPathParam: receiptId,
+    schema: SCHEMA,
+    idempotencyKey: headers['Idempotency-Key'],
+    receiptId,
+    destinationCollectionId,
+  }
+}
+
+/** Assert or retire one membership: the collection named is the only one it writes. */
+export function membershipRequest(
+  documentId: string,
+  collectionId: string,
+  headers: MutationHeaders,
+) {
+  return {
+    ...headers,
+    documentId,
+    body: {
+      schema: SCHEMA,
+      idempotencyKey: headers['Idempotency-Key'],
+      collectionId,
     },
   }
 }
 
 export const noteFoldersKey = ['theorem', 'notes', 'folders'] as const
 
-const listCollections = () =>
-  theoremJson<CollectionPage>(`${COLLECTIONS}?schema=${SCHEMA}`)
+/** Every note's filing, by the document it names. */
+const filedKey = ['theorem', 'notes', 'filed'] as const
+
+export const listCollections = async () =>
+  (await theorem().documents.collections.list({
+    schema: SCHEMA,
+  })) as CollectionPage
 
 const createCollection = (
   name: string,
   kind: Collection['kind'],
   parentId: string | null = null,
 ) =>
-  mutate((headers) => {
-    const { path, init } = folderRequest(name, kind, headers, parentId)
-    return theoremJson<Collection>(path, init)
-  })
+  mutate(
+    async (headers) =>
+      (await theorem().documents.collections.create(
+        folderRequest(name, kind, headers, parentId),
+      )) as Collection,
+  )
 
 export function useNoteFolders() {
   return useQuery({
@@ -280,10 +333,12 @@ export function useUpdateFolder() {
       collectionId: string
       change: FolderChange
     }) =>
-      mutate((headers) => {
-        const { path, init } = updateRequest(collectionId, change, headers)
-        return theoremJson<Collection>(path, init)
-      }),
+      mutate(
+        async (headers) =>
+          (await theorem().documents.collections.update(
+            updateRequest(collectionId, change, headers),
+          )) as Collection,
+      ),
     onMutate: async ({ collectionId, change }) => {
       await queryClient.cancelQueries({ queryKey: noteFoldersKey })
       const before = queryClient.getQueryData<CollectionPage>(noteFoldersKey)
@@ -312,10 +367,11 @@ export function useDeleteFolder() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (collectionId: string) =>
-      mutate((headers) => {
-        const { path, init } = deleteRequest(collectionId, headers)
-        return theoremJson<unknown>(path, init)
-      }),
+      mutate((headers) =>
+        theorem().documents.collections.delete(
+          deleteRequest(collectionId, headers),
+        ),
+      ),
     onSettled: () =>
       void queryClient.invalidateQueries({ queryKey: noteFoldersKey }),
   })
@@ -329,47 +385,62 @@ async function homeCollection(): Promise<string> {
   )
 }
 
-async function moveNote(documentId: string, to: string | null) {
+export async function moveNote(documentId: string, to: string | null) {
   const destination = to ?? (await homeCollection())
   const { summary } = await theorem().documents.get({
     documentId,
     schema: SCHEMA,
   })
-  const receipt = await mutate((headers) => {
-    const { path, init } = fileRequest(summary, headers)
-    return theoremJson<FilingReceipt>(path, init)
-  })
+  const receipt = (await mutate((headers) =>
+    theorem().documents.filings.file(fileRequest(summary, headers)),
+  )) as FilingReceipt
   if (receipt.destinationCollectionId === destination) return
-  await mutate((headers) => {
-    const { path, init } = correctionRequest(
-      receipt.receiptId,
-      destination,
-      headers,
-    )
-    return theoremJson<unknown>(path, init)
-  })
+  await mutate((headers) =>
+    theorem().documents.filings.correct(
+      correctionRequest(receipt.receiptId, destination, headers),
+    ),
+  )
 }
 
-/** The page with one note moved, so the row lands before Theorem answers. */
+/**
+ * The page with one note moved, so the row lands before Theorem answers.
+ *
+ * A correction moves the shelf the filing named, and nothing else: `from` is
+ * that shelf when the caller knows it, and a note whose shelf is unknown is
+ * added where it went without being taken out of anything. The note's other
+ * memberships stay, because filing is not a membership write.
+ */
 const moved = (
   page: CollectionPage,
   documentId: string,
   to: string | null,
+  from: string | null | undefined,
 ): CollectionPage => ({
   ...page,
   collections: page.collections.map((collection) => {
-    const documentIds = collection.documentIds.filter((id) => id !== documentId)
-    return {
-      ...collection,
-      documentIds:
-        collection.collectionId === to
-          ? [...documentIds, documentId]
-          : documentIds,
-    }
+    if (collection.collectionId === to)
+      return {
+        ...collection,
+        documentIds: collection.documentIds.includes(documentId)
+          ? collection.documentIds
+          : [...collection.documentIds, documentId],
+      }
+    if (collection.collectionId === from)
+      return {
+        ...collection,
+        documentIds: collection.documentIds.filter((id) => id !== documentId),
+      }
+    return collection
   }),
 })
 
-/** Move a note into a folder, or to the top level with `to: null`. */
+/**
+ * Move a note into a folder, or to the top level with `to: null`.
+ *
+ * This is the filing correction, not a membership write: `from` is the folder
+ * the note is filed in now, when the caller has read its receipt, so the view
+ * can take it out of exactly that one before Theorem answers.
+ */
 export function useMoveNote() {
   const queryClient = useQueryClient()
   return useMutation({
@@ -379,19 +450,121 @@ export function useMoveNote() {
     }: {
       documentId: string
       to: string | null
+      /** The folder the filing names now; the one this move takes it out of. */
+      from?: string | null
     }) => moveNote(documentId, to),
-    onMutate: async ({ documentId, to }) => {
+    onMutate: async ({ documentId, to, from }) => {
       await queryClient.cancelQueries({ queryKey: noteFoldersKey })
       const before = queryClient.getQueryData<CollectionPage>(noteFoldersKey)
       if (before)
-        queryClient.setQueryData(noteFoldersKey, moved(before, documentId, to))
+        queryClient.setQueryData(
+          noteFoldersKey,
+          moved(before, documentId, to, from),
+        )
       return { before }
     },
     onError: (_error, _move, context) => {
       if (context?.before)
         queryClient.setQueryData(noteFoldersKey, context.before)
     },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: noteFoldersKey })
+      // The correction moved the shelf the filing names.
+      void queryClient.invalidateQueries({ queryKey: filedKey })
+    },
+  })
+}
+
+/** The page with one membership asserted or retired, and no other touched. */
+const membered = (
+  page: CollectionPage,
+  documentId: string,
+  collectionId: string,
+  member: boolean,
+): CollectionPage => ({
+  ...page,
+  collections: page.collections.map((collection) => {
+    if (collection.collectionId !== collectionId) return collection
+    if (!member)
+      return {
+        ...collection,
+        documentIds: collection.documentIds.filter((id) => id !== documentId),
+      }
+    return collection.documentIds.includes(documentId)
+      ? collection
+      : { ...collection, documentIds: [...collection.documentIds, documentId] }
+  }),
+})
+
+/**
+ * Assert one membership beside the note's others (`member: true`), or retire
+ * that one (`false`). The filed shelf is not retirable: Theorem refuses it and
+ * the view goes back to what it read.
+ */
+export async function writeMembership(
+  documentId: string,
+  collectionId: string,
+  member: boolean,
+) {
+  return await mutate(async (headers) => {
+    const request = membershipRequest(documentId, collectionId, headers)
+    return member
+      ? await theorem().documents.assertMembership(request)
+      : await theorem().documents.retireMembership(request)
+  })
+}
+
+export function useMembership() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({
+      documentId,
+      collectionId,
+      member,
+    }: {
+      documentId: string
+      collectionId: string
+      member: boolean
+    }) => writeMembership(documentId, collectionId, member),
+    onMutate: async ({ documentId, collectionId, member }) => {
+      await queryClient.cancelQueries({ queryKey: noteFoldersKey })
+      const before = queryClient.getQueryData<CollectionPage>(noteFoldersKey)
+      if (before)
+        queryClient.setQueryData(
+          noteFoldersKey,
+          membered(before, documentId, collectionId, member),
+        )
+      return { before }
+    },
+    onError: (_error, _write, context) => {
+      if (context?.before)
+        queryClient.setQueryData(noteFoldersKey, context.before)
+    },
     onSettled: () =>
       void queryClient.invalidateQueries({ queryKey: noteFoldersKey }),
+  })
+}
+
+/** The folder a note's latest filing names, or undefined while no receipt says. */
+async function filedFolder(documentId: string | undefined) {
+  if (documentId === undefined) return undefined
+  const { receipts } = await theorem().documents.filings.list({
+    documentId,
+    schema: SCHEMA,
+  })
+  return receipts.at(-1)?.destinationCollectionId
+}
+
+/**
+ * The folder the note is filed in, read from its filing receipt: the receipt is
+ * what makes one of several memberships the primary, so nothing is guessed
+ * without one.
+ */
+export function useFiledFolder(documentId: string | undefined) {
+  return useQuery({
+    queryKey: [...filedKey, documentId ?? null],
+    queryFn: () => filedFolder(documentId),
+    enabled: documentId !== undefined,
+    staleTime: 10_000,
   })
 }

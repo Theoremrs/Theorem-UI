@@ -88,6 +88,26 @@ describe('CodePanel', () => {
     expect(ws.text('scripts/fit.py')).toBe(`# fit\n${FIT}`)
   })
 
+  test('edits keep CRLF, trailing spaces and the original final newline', async () => {
+    const path = 'file.md'
+    const { ws, view } = await openPanel(path, '# Heading\r\nline  \r\n')
+    expect(view.state.doc.toString()).toBe('# Heading\nline  \n')
+    act(() => view.dispatch({ changes: { from: 14, insert: '!' } }))
+    await waitFor(() => ws.text(path) === '# Heading\r\nline!  \r\n')
+  })
+
+  test('mixed line endings are readable without writing normalized bytes', async () => {
+    const path = 'file.md'
+    const original = '# Heading\r\nline\n'
+    const { ws, view, container } = await openPanel(path, original)
+    expect(view.state.readOnly).toBe(true)
+    expect(container.querySelector('[role="status"]')?.textContent).toContain(
+      'mixed line endings',
+    )
+    act(() => view.dispatch({ changes: { from: 0, insert: 'x' } }))
+    expect(ws.text(path)).toBe(original)
+  })
+
   test('a change on disk reaches the editor', async () => {
     const { ws, view } = await openPanel('scripts/fit.py', FIT)
     await ws.external('scripts/fit.py', 'y = 2\n')

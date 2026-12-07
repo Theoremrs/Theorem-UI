@@ -1,4 +1,4 @@
-// SOURCING: @tanstack/react-query over lib/theorem/passthrough (the routes in docs/plans/thread-organization-and-review.md, which the vendored SDK has no client for yet), @theoremharness/sdk projects.list and threads.list for a Theorem that predates those routes. The membership and Librarian rules are translated from mikecann/threadbear@78b77e1 (MIT, Mike Cann); Theorem enforces them, this only reads and asks.
+// SOURCING: @tanstack/react-query over the @theoremharness/sdk client (chat.sidebar and chat.librarian for the routes in docs/plans/thread-organization-and-review.md; projects.list and threads.list for a Theorem that predates those routes). The membership and Librarian rules are translated from mikecann/threadbear@78b77e1 (MIT, Mike Cann); Theorem enforces them, this only reads and asks.
 import {
   queryOptions,
   useInfiniteQuery,
@@ -11,8 +11,8 @@ import { useMemo } from 'react'
 import { useShell } from '@/components/shell/shell-state'
 import { documentThreadIds } from '@/lib/documents/ask-store'
 import { mutate, mutateProject, mutateThread, theorem } from './client'
-import type { MutationHeaders, Theorem } from './client'
-import { isNotServed, theoremJson } from './passthrough'
+import type { Theorem } from './client'
+import { isNotServed } from './passthrough'
 
 export type Actor = 'user' | 'agent' | 'librarian'
 
@@ -213,9 +213,11 @@ export type OrganizationRead = Organization & {
   complete: boolean
 }
 
-const BASE = '/api/chat/v1'
-const threadPath = (threadId: string) =>
-  `${BASE}/threads/${encodeURIComponent(threadId)}`
+/**
+ * The SDK answers with the server's JSON as sent, and its response types lag
+ * this module's own wire types; these are the casts at that boundary.
+ */
+const wire = <T>(response: unknown) => response as T
 
 export const organizationKey = ['theorem', 'organization'] as const
 const outputsKey = (projectId: string) =>
@@ -311,7 +313,7 @@ export function organizationFromThreads(
 
 export async function readOrganization(): Promise<OrganizationRead> {
   try {
-    const organization = await theoremJson<Organization>(`${BASE}/organization`)
+    const organization = wire<Organization>(await theorem().chat.sidebar.get())
     return { ...organization, served: true, complete: true }
   } catch (error) {
     if (!isNotServed(error)) throw error
@@ -580,20 +582,6 @@ export function attentionLabel(reason: AttentionReason) {
 const invalidate = (client: ReturnType<typeof useQueryClient>) =>
   client.invalidateQueries({ queryKey: organizationKey })
 
-const sendJson = <T>(
-  path: string,
-  method: string,
-  body?: unknown,
-  extra?: (headers: MutationHeaders) => Record<string, string>,
-) =>
-  mutate((headers) =>
-    theoremJson<T>(path, {
-      method,
-      body,
-      headers: { ...headers, ...extra?.(headers) },
-    }),
-  )
-
 export type PlacementChange = {
   add?: string[]
   remove?: string[]
@@ -645,10 +633,14 @@ export function usePlacement({ onError }: Refusal = {}) {
       threadId: string
       change: PlacementChange
     }) =>
-      sendJson<{ thread: ThreadEntry; event: OrganizeEvent }>(
-        `${threadPath(threadId)}/placement`,
-        'POST',
-        change,
+      mutate(async (headers) =>
+        wire<{ thread: ThreadEntry; event: OrganizeEvent }>(
+          await theorem().chat.sidebar.placeThread({
+            ...headers,
+            threadId,
+            ...change,
+          }),
+        ),
       ),
     onMutate: async ({ threadId, change }) => {
       await client.cancelQueries({ queryKey: organizationKey })
@@ -795,9 +787,10 @@ export function useUndoOrganize() {
   const client = useQueryClient()
   return useMutation({
     mutationFn: (eventId: string) =>
-      sendJson<{ event: OrganizeEvent }>(
-        `${BASE}/librarian/events/${encodeURIComponent(eventId)}/undo`,
-        'POST',
+      mutate(async (headers) =>
+        wire<{ event: OrganizeEvent }>(
+          await theorem().chat.librarian.undo({ ...headers, eventId }),
+        ),
       ),
     onSettled: () =>
       Promise.all([
@@ -821,9 +814,16 @@ export function useLater({ onError }: Refusal = {}) {
       condition: LaterCondition | null
       note?: string
     }) =>
-      condition
-        ? sendJson(`${threadPath(threadId)}/later`, 'PUT', { condition, note })
-        : sendJson(`${threadPath(threadId)}/later`, 'DELETE'),
+      mutate((headers) =>
+        condition
+          ? theorem().chat.sidebar.setLater({
+              ...headers,
+              threadId,
+              condition,
+              note,
+            })
+          : theorem().chat.sidebar.wakeThread({ ...headers, threadId }),
+      ),
     onError,
     onSettled: () => invalidate(client),
   })
@@ -834,7 +834,9 @@ export function useMarkSeen() {
   const client = useQueryClient()
   return useMutation({
     mutationFn: (threadId: string) =>
-      sendJson(`${threadPath(threadId)}/seen`, 'POST'),
+      mutate((headers) =>
+        theorem().chat.sidebar.seeThread({ ...headers, threadId }),
+      ),
     onSuccess: () => invalidate(client),
   })
 }
@@ -845,7 +847,12 @@ export function useLibrarianControl() {
     mutationFn: (change: {
       paused?: boolean
       jobs?: Partial<LibrarianStatus['jobs']>
-    }) => sendJson<LibrarianStatus>(`${BASE}/librarian`, 'PATCH', change),
+    }) =>
+      mutate(async (headers) =>
+        wire<LibrarianStatus>(
+          await theorem().chat.librarian.update({ ...headers, ...change }),
+        ),
+      ),
     onSettled: () => invalidate(client),
   })
 }
@@ -857,23 +864,23 @@ export function useLibrarianHistory(
   return useQuery({
     queryKey: historyKey(filter),
     enabled,
-    queryFn: () => {
-      const query = new URLSearchParams({ limit: '50' })
-      if (filter.threadId) query.set('threadId', filter.threadId)
-      if (filter.projectId) query.set('projectId', filter.projectId)
-      return theoremJson<{ items: OrganizeEvent[]; nextCursor?: string }>(
-        `${BASE}/librarian/history?${query}`,
-      )
-    },
+    queryFn: async () =>
+      wire<{ items: OrganizeEvent[]; nextCursor?: string }>(
+        await theorem().chat.librarian.history({
+          limit: 50,
+          threadId: filter.threadId || undefined,
+          projectId: filter.projectId || undefined,
+        }),
+      ),
   })
 }
 
 const projectOutputsQuery = (projectId: string) =>
   queryOptions({
     queryKey: outputsKey(projectId),
-    queryFn: () =>
-      theoremJson<{ items: ProjectOutput[]; total: number }>(
-        `${BASE}/projects/${encodeURIComponent(projectId)}/outputs`,
+    queryFn: async () =>
+      wire<{ items: ProjectOutput[]; total: number }>(
+        await theorem().chat.sidebar.projectOutputs({ projectId }),
       ),
   })
 
@@ -931,13 +938,20 @@ export function useCabinetOutputs(
     enabled: projectId !== undefined,
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (page: ProjectOutputPage) => page.nextCursor,
-    queryFn: ({ pageParam }) => {
-      const query = new URLSearchParams({ limit: String(CABINET_PAGE) })
-      if (pageParam) query.set('cursor', pageParam)
-      if (filter.q) query.set('q', filter.q)
-      if (filter.category) query.set('category', filter.category)
-      return theoremJson<ProjectOutputPage>(
-        `${BASE}/projects/${encodeURIComponent(projectId!)}/outputs?${query}`,
+    queryFn: async ({ pageParam }) => {
+      // The SDK's request names only the project; the page, search and
+      // category are query parameters its request options carry.
+      const queryParams: Record<string, string> = {
+        limit: String(CABINET_PAGE),
+      }
+      if (pageParam) queryParams.cursor = pageParam
+      if (filter.q) queryParams.q = filter.q
+      if (filter.category) queryParams.category = filter.category
+      return wire<ProjectOutputPage>(
+        await theorem().chat.sidebar.projectOutputs(
+          { projectId: projectId! },
+          { queryParams },
+        ),
       )
     },
   })
@@ -954,10 +968,8 @@ export function useProjectState() {
       projectId: string
       text: string | null
     }) =>
-      sendJson(
-        `${BASE}/projects/${encodeURIComponent(projectId)}/state`,
-        'PATCH',
-        { text },
+      mutate((headers) =>
+        theorem().chat.sidebar.setProjectState({ ...headers, projectId, text }),
       ),
     onSettled: () => invalidate(client),
   })

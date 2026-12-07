@@ -12,7 +12,10 @@
     "Theorem-UI",
     "test/fixtures",
     "ide",
-    "mobile"
+    "mobile",
+    // Standalone published package with its own tsconfig and dependency
+    // contract; checked by `tsc --noEmit` in packages/loro-editorjs.
+    "packages/loro-editorjs"
   ],
   "compilerOptions": {
     "target": "ES2022",
@@ -21,6 +24,14 @@
     "paths": {
       "#/*": ["./src/*"],
       "@/*": ["./src/*"],
+      // The two document-engine packages are consumed as source, not as
+      // installed copies: a `file:` dependency is copied into node_modules and
+      // bun then materializes each copy's peers, which puts a second copy of the
+      // binding (and the WASM CRDT's module state) on disk. One resolution, one
+      // instance. Wiring a name-resolved import into the app bundle is the
+      // mounted-slice unit's decision.
+      "@theorem/document-engine": ["./packages/document-engine/src/index.ts"],
+      "@theorem/loro-editorjs": ["./packages/loro-editorjs/src/index.ts"],
       "@theorem/annotate": ["./src/lib/blocks/annotate/index.ts"],
       "@theorem/cables": ["./src/lib/blocks/cables/index.ts"],
       "@theorem/cables-runtime-closure": ["./packages/cables-runtime/dist/cables-core.mjs"],

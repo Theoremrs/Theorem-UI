@@ -23,6 +23,7 @@ import { z } from 'zod'
 import type { WorkspaceClient } from '@/lib/workspace/types'
 import { computeEmbark, recordsUnder } from './embark'
 import type { EmbarkDocument } from './embark'
+import type { NoteTask } from '@/lib/theorem/notes-index/tasks'
 import type { FormulaEngine } from './formulas/engine'
 import type { FileFacts, Filter, RowInput } from './formulas/runner'
 
@@ -125,6 +126,7 @@ export type QuerySource =
   | { kind: 'notes'; glob: string }
   | { kind: 'block'; name: string }
   | { kind: 'mentions'; heading: string | null }
+  | { kind: 'tasks' }
 
 export function sourceOf(spec: QuerySpec): QuerySource {
   const from = spec.from
@@ -132,19 +134,21 @@ export function sourceOf(spec: QuerySpec): QuerySource {
     return { kind: 'mentions', heading: from.mentions }
   const text = from.trim()
   if (text === 'mentions') return { kind: 'mentions', heading: null }
+  if (text === 'tasks') return { kind: 'tasks' }
   if (/^#[\w:.-]+$/.test(text)) return { kind: 'block', name: text.slice(1) }
   const extension = /\.(csv|tsv|json|md)$/i.exec(text)?.[1]?.toLowerCase()
   if (extension === 'md') return { kind: 'notes', glob: text }
   if (extension === 'csv' || extension === 'tsv' || extension === 'json')
     return { kind: 'files', glob: text, format: extension }
   throw new QueryError(
-    `from: "${text}" is not a CSV, TSV, JSON or Markdown file, a #block or mentions`,
+    `from: "${text}" is not a CSV, TSV, JSON or Markdown file, a #block, mentions or tasks`,
   )
 }
 
 /** The workspace paths a query reads, so a change to one recomputes it. */
 export function queryReads(spec: QuerySpec): Array<string> {
   const source = sourceOf(spec)
+  if (source.kind === 'tasks') return ['**/*.md']
   return source.kind === 'files' || source.kind === 'notes' ? [source.glob] : []
 }
 
@@ -164,6 +168,8 @@ export interface QueryContext {
   line: number
   /** The document's mentions. */
   embark: () => EmbarkDocument
+  /** The checkbox items of every note, for `from: tasks`. */
+  tasks?: () => Promise<ReadonlyArray<NoteTask>>
   /** Other blocks' values, by name. */
   inputs: Record<string, unknown>
   /** Today, `YYYY-MM-DD`, in the person's time zone. */
@@ -250,6 +256,39 @@ const tagsOf = (value: unknown): Array<string> =>
     .map((tag) => String(tag).replace(/^#/, ''))
     .filter(Boolean)
 
+const DATE_AFTER = (mark: string) =>
+  new RegExp(`${mark}\\s*(\\d{4}-\\d{2}-\\d{2})`, 'u')
+/** Obsidian Tasks' priority marks, as the Task class's 0 to 3. */
+const PRIORITY_MARKS: ReadonlyArray<[string, number]> = [
+  ['🔺', 3],
+  ['⏫', 3],
+  ['🔼', 2],
+  ['🔽', 1],
+  ['⏬', 1],
+]
+
+/** One checkbox item as a row: the index's fields, and the dates, priority and tags its text carries. */
+function taskRow(task: NoteTask): RowInput {
+  const tags = [...task.text.matchAll(/(?:^|\s)#([\p{L}\p{N}_/-]+)/gu)].map(
+    (m) => m[1]!,
+  )
+  return {
+    values: {
+      text: task.text,
+      status: task.status,
+      done: task.status !== ' ',
+      due: task.due ?? DATE_AFTER('📅').exec(task.text)?.[1] ?? null,
+      scheduled: DATE_AFTER('⏳').exec(task.text)?.[1] ?? null,
+      priority:
+        PRIORITY_MARKS.find(([mark]) => task.text.includes(mark))?.[1] ?? 0,
+      tags,
+      line: task.line,
+      block: task.blockId ?? null,
+    },
+    file: facts(task.path, 0, 0, tags),
+  }
+}
+
 async function matchingFiles(client: WorkspaceClient, glob: string) {
   const matches = picomatch(glob, { dot: false })
   return (await client.tree())
@@ -307,6 +346,10 @@ export async function loadRows(
         ),
       )
       return { rows, errors: [] }
+    }
+    case 'tasks': {
+      if (!context.tasks) throw new QueryError('There is no task index here')
+      return { rows: (await context.tasks()).map(taskRow), errors: [] }
     }
     case 'block': {
       const value = context.inputs[source.name]

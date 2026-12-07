@@ -3,7 +3,7 @@ import { describe, expect, test } from 'bun:test'
 import type { Node } from '@rustyreddb/browser'
 import type { TheoremClient } from '@theoremharness/sdk'
 import { HttpError, stubHost, testEnvironment } from '../environment/test-host'
-import { createCheckpoints } from './checkpoint'
+import { createCheckpoints, createLocalStore } from './checkpoint'
 import type { CheckpointDatabase } from './checkpoint'
 import { createLayout, WORKBENCH_SCHEMA } from './layout'
 import type { LayoutClient, LayoutDocument } from './layout'
@@ -100,9 +100,13 @@ async function setup(
     server.workbench
   const { environment } = testEnvironment(host)
   await environment.settled()
-  const checkpoints = createCheckpoints({
+  const store = createLocalStore({
     directory: 'theorem-workbench.test',
     open: async () => database,
+  })
+  const checkpoints = createCheckpoints({
+    directory: 'theorem-workbench.test',
+    store,
     now: () => 1234,
   })
   const statuses: LayoutStatus[] = []
@@ -111,9 +115,11 @@ async function setup(
       typeof createLayout
     >[0]['environment'],
     checkpoints,
+    store,
+    scope: { account: 'tenant-1:person-1', tenant: 'tenant-1' },
     onStatus: (status) => statuses.push(status),
   })
-  return { layout, server, database, checkpoints, environment, statuses }
+  return { layout, server, database, checkpoints, store, environment, statuses }
 }
 
 const DOC: LayoutDocument = {
@@ -200,7 +206,10 @@ describe('save', () => {
     })
     const sent = server.saves[0]!
     expect(sent.request['If-Match']).toBe('2')
-    expect(sent.request['Idempotency-Key']).toBe('req-1')
+    // The key is the delivery's own, frozen on the device before the request: a retry after a reload
+    // re-sends these bytes under it, and the request id is what the answer is traced back by instead.
+    expect(sent.request['Idempotency-Key']).toBeString()
+    expect(sent.request['Idempotency-Key']).not.toBe('req-1')
     expect(sent.request['X-CSRF-Token']).toBe('token')
     expect(sent.request.body).toEqual({
       workspaceId: 'w1',

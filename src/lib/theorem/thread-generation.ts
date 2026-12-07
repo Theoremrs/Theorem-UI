@@ -1,7 +1,7 @@
-// SOURCING: lib/theorem/client mutateThread (the revisioned thread write) and lib/theorem/passthrough theoremJson, because the vendored SDK's thread patch has no `generation` yet; lib/theorem/generation holds the override
-import { mutateThread } from './client'
+// SOURCING: lib/theorem/client mutateThread (the revisioned thread write) calling the @theoremharness/sdk chat.threads.update; lib/theorem/generation holds the override
+import { mutateThread, theorem } from './client'
+import type { Theorem } from './client'
 import { readGeneration, useGenerationOverrides } from './generation'
-import { theoremJson } from './passthrough'
 
 /**
  * Theorem's copy of a conversation's response override reaches the composer
@@ -24,10 +24,11 @@ export async function saveThreadGeneration(threadId: string) {
   const generation = byThread[threadId] ?? {}
   try {
     await mutateThread(threadId, (headers) =>
-      theoremJson(`/api/chat/v1/threads/${encodeURIComponent(threadId)}`, {
-        method: 'PATCH',
-        headers,
-        body: { generation },
+      theorem().chat.threads.update({
+        ...headers,
+        threadId,
+        // `effort` is kept as any level a model lists; Theorem checks it.
+        generation: generation as Theorem.GenerationSettings,
       }),
     )
     markSaved(threadId, generation)

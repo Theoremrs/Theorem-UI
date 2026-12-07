@@ -130,12 +130,15 @@ function fakeTheorem({
   runs = [],
   held = false,
   documents = [],
+  routes = {},
 }: {
   execute?: ExecuteEnvironment
   runs?: Array<RetainedOutputs>
   held?: boolean
   /** Saved documents parts name, answered as the Documents API does. */
   documents?: Parameters<typeof documentRoutes>[0]
+  /** Further routes, such as the Files ones a note save goes through. */
+  routes?: Parameters<typeof installFakeTheorem>[0]
 } = {}) {
   let release = () => {}
   const gate = held
@@ -144,6 +147,7 @@ function fakeTheorem({
   const reads: Array<string> = []
   const restore = installFakeTheorem({
     ...documentRoutes(documents),
+    ...routes,
     'GET /api/artifacts/v1/host': () => artifactHost(execute),
     'GET /api/artifacts/v1/documents/:documentId/outputs': async (
       _params,
@@ -1135,7 +1139,51 @@ test('a note save that meets a revision saved as an App stops instead of filing 
     position: 2,
     canonical: doc.export({ mode: 'snapshot' }),
   })
-  serve({ documents: [head] })
+  // A note body saves through Files, and Theorem's Files write refuses an
+  // App: the document is listed, but a write to it is a 409.
+  const puts: string[] = []
+  serve({
+    documents: [head],
+    routes: {
+      'GET /api/files/v1/entries': () => ({
+        schema: 'theorem-files/1',
+        entries: [
+          {
+            entryId: 'doc:rents-retagged',
+            path: 'Apps/Rents.md',
+            kind: 'file',
+            size: 5,
+            mtimeMs: 0,
+            backing: 'document',
+            readOnly: false,
+            placed: true,
+            contentHash: 'app',
+            document: {
+              documentId: 'rents-retagged',
+              documentKind: 'theorem.app',
+              origin: head.saved().summary.origin,
+              revision: head.saved().summary.revision,
+              collectionIds: [],
+            },
+          },
+        ],
+      }),
+      'PUT /api/files/v1/content': async (_params, request) => {
+        puts.push(((await request.json()) as { path: string }).path)
+        return new Response(
+          JSON.stringify({
+            type: 'about:blank',
+            title: 'Apps/Rents.md is an App, not a note',
+            status: 409,
+          }),
+          {
+            status: 409,
+            headers: { 'content-type': 'application/problem+json' },
+          },
+        )
+      },
+    },
+  })
   const note: Note = {
     documentId: 'rents-retagged',
     title: 'Rents',
@@ -1156,6 +1204,7 @@ test('a note save that meets a revision saved as an App stops instead of filing 
   queryClient.setQueryData(noteKey(note.documentId), note)
   editNote(queryClient, note.documentId, 'Rents, revised')
   await settleNote(queryClient, note.documentId).catch(() => undefined)
+  expect(puts).toEqual(['Apps/Rents.md'])
   expect(useNoteStatus.getState().status[note.documentId]).toBe('conflict')
   expect(head.writes.length).toBe(0)
   expect(head.saved().summary.documentKind).toBe('theorem.app')

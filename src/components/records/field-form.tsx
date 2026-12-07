@@ -13,6 +13,7 @@ import {
   SegmentedControlItem,
 } from '@/components/coss/segmented-control'
 import { Icon } from '@/components/icons'
+import { Pick } from '@/components/objects/views/controls'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -74,7 +75,7 @@ export function Segmented<T extends string>({
   )
 }
 
-function Labeled({
+export function Labeled({
   label,
   children,
   hint,
@@ -89,6 +90,26 @@ function Labeled({
       {children}
       {hint && <span className="text-xs text-ink-faint">{hint}</span>}
     </label>
+  )
+}
+
+/**
+ * A caption over a group of controls. A <label> around buttons names and
+ * presses only the first of them, so a group names itself (a Segmented's
+ * aria-label) under a caption that is only text.
+ */
+export function LabeledGroup({
+  label,
+  children,
+}: {
+  label: string
+  children: ReactNode
+}) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <span className="text-xs font-medium text-ink-muted">{label}</span>
+      {children}
+    </div>
   )
 }
 
@@ -262,6 +283,16 @@ function hintFor(
 
 export type FieldDraft = { label?: string; type?: SchemaFieldType }
 
+/** Where a field edited in draft mode goes. */
+export type FieldDraftTarget = {
+  save: (
+    field: FieldSpec,
+    hint: DisplayHint | undefined,
+    previousKey?: string,
+  ) => void
+  remove: (key: string) => void
+}
+
 /**
  * Add a field (type first, then its settings) or edit one. A relation's type
  * and target are fixed once declared, as in Twenty.
@@ -273,6 +304,7 @@ export function FieldDialog({
   initial,
   open,
   onOpenChange,
+  draft,
 }: {
   objectType: ObjectType
   model: DataModel
@@ -282,6 +314,11 @@ export function FieldDialog({
   initial?: FieldDraft
   open: boolean
   onOpenChange: (open: boolean) => void
+  /**
+   * Draft mode: the field goes back to a draft the caller declares whole
+   * (a class editor's), instead of being declared here.
+   */
+  draft?: FieldDraftTarget
 }) {
   const declare = useDeclareObjectType()
   const editing = !!field
@@ -303,7 +340,14 @@ export function FieldDialog({
     .map((f) => f.key)
     .filter((k) => k !== field?.key)
   const effectiveKey = keyEdited ? key : fieldKeyFor(label, taken)
-  const targets = activeObjectTypes(model)
+  // A type still being drafted can be its own relation's destination.
+  const targets = model.objectTypes.some(
+    (t) => t.object_type_id === objectType.object_type_id,
+  )
+    ? activeObjectTypes(model)
+    : objectType.tenant_id
+      ? [...activeObjectTypes(model), objectType]
+      : activeObjectTypes(model)
 
   const reset = () => {
     declare.reset()
@@ -326,6 +370,11 @@ export function FieldDialog({
       const base = editing
         ? withFieldChanged(objectType, field.key, spec)
         : withField(objectType, spec)
+      if (draft) {
+        draft.save(spec, hint, field?.key)
+        onOpenChange(false)
+        return
+      }
       const extensions = withDisplayHint(
         field && field.key !== spec.key
           ? { extensions: withDisplayHint(objectType, field.key, undefined) }
@@ -346,6 +395,11 @@ export function FieldDialog({
 
   const remove = () => {
     if (!field) return
+    if (draft) {
+      draft.remove(field.key)
+      onOpenChange(false)
+      return
+    }
     try {
       const input = withoutField(objectType, field.key)
       declare.mutate(
@@ -451,17 +505,17 @@ export function FieldDialog({
             </Labeled>
 
             {(type.kind === 'enum' || type.kind === 'enum_many') && (
-              <Labeled label="Values">
+              <LabeledGroup label="Values">
                 <OptionsEditor
                   variants={type.variants}
                   onChange={(variants) => setType({ ...type, variants })}
                 />
-              </Labeled>
+              </LabeledGroup>
             )}
 
             {type.kind === 'relation' && (
               <div className="grid gap-3 sm:grid-cols-2">
-                <Labeled label="Relation type">
+                <LabeledGroup label="Relation type">
                   <Segmented<Cardinality>
                     label="Relation type"
                     value={type.cardinality}
@@ -473,7 +527,7 @@ export function FieldDialog({
                       { value: 'one', label: 'Belongs to one' },
                     ]}
                   />
-                </Labeled>
+                </LabeledGroup>
                 <Labeled label="Object destination">
                   <Menu>
                     <MenuTrigger
@@ -486,8 +540,10 @@ export function FieldDialog({
                         />
                       }
                     >
-                      {resolveObjectType(model, type.target_object_type_id)
-                        ?.label_plural ?? 'Choose an object'}
+                      {(type.target_object_type_id === objectType.object_type_id
+                        ? objectType
+                        : resolveObjectType(model, type.target_object_type_id)
+                      )?.label_plural ?? 'Choose an object'}
                       <Icon.ChevronDown />
                     </MenuTrigger>
                     <MenuPopup align="start">
@@ -508,6 +564,33 @@ export function FieldDialog({
                       </MenuRadioGroup>
                     </MenuPopup>
                   </Menu>
+                </Labeled>
+                <Labeled label="Inverse">
+                  <Pick
+                    label="Inverse"
+                    value={type.inverse ?? ''}
+                    onChange={(inverse) =>
+                      setType({ ...type, inverse: inverse || undefined })
+                    }
+                  >
+                    <option value="">None</option>
+                    {(
+                      (type.target_object_type_id === objectType.object_type_id
+                        ? objectType
+                        : resolveObjectType(model, type.target_object_type_id)
+                      )?.fields ?? []
+                    )
+                      .filter(
+                        (f) =>
+                          f.field_type.kind === 'relation' &&
+                          f.key !== effectiveKey,
+                      )
+                      .map((f) => (
+                        <option key={f.key} value={f.key}>
+                          {f.label}
+                        </option>
+                      ))}
+                  </Pick>
                 </Labeled>
               </div>
             )}
@@ -531,14 +614,14 @@ export function FieldDialog({
             {(type.kind === 'text' ||
               type.kind === 'number' ||
               type.kind === 'integer') && (
-              <Labeled label="Shown as">
+              <LabeledGroup label="Shown as">
                 <Segmented
                   label="Shown as"
                   value={hint?.display ?? 'plain'}
                   onChange={(name) => setHint(hintFor(name, hint))}
                   options={type.kind === 'text' ? TEXT_HINTS : NUMBER_HINTS}
                 />
-              </Labeled>
+              </LabeledGroup>
             )}
             {hint?.display === 'currency' && (
               <Labeled label="Currency">

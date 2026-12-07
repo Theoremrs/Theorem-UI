@@ -167,7 +167,10 @@ function SpacesPanel() {
  * control reveals the files over the mode's list.
  */
 /** Composition slots share the existing project/thread/runtime context. */
-export function ContextPanel({ sections, footer }: { sections?: ReactNode; footer?: ReactNode } = {}) {
+export function ContextPanel({
+  sections,
+  footer,
+}: { sections?: ReactNode; footer?: ReactNode } = {}) {
   const mode = useShellMode()
   const filesShown = useShell((s) => s.filesShown)
   const threads = !hasOwnView(mode) && mode !== 'ide'
@@ -197,7 +200,7 @@ export function ContextPanel({ sections, footer }: { sections?: ReactNode; foote
         )}
         {mode === 'notes' && (
           <div hidden={filesShown} className="min-h-0 flex-1">
-            <NotesPanel />
+            <NotesPanel switcher={<ProjectSwitcher stay />} />
           </div>
         )}
         {mode === 'pages' && (

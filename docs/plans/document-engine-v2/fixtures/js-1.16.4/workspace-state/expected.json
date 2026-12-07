@@ -1,0 +1,22 @@
+{
+  "habits": {
+    "2026-10-21": {
+      "read": true,
+      "minutes": 12
+    },
+    "2026-10-22": {
+      "read": false,
+      "minutes": 0
+    }
+  },
+  "notes.layout": {
+    "columns": [
+      240,
+      480,
+      320
+    ]
+  },
+  "settings": {
+    "theme": "sunset-dock"
+  }
+}

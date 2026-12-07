@@ -25,7 +25,8 @@ import { Icon } from '@/components/icons'
 import { useNoteTools } from './note-tools'
 import type { NoteBlock, NoteMark } from './note-tools'
 
-const BLOCKS: ReadonlyArray<{
+/** The kinds of text block, in the order the text menu and the shelf show them. */
+export const BLOCKS: ReadonlyArray<{
   block: NoteBlock
   label: string
   Mark: ComponentType<{ 'aria-hidden'?: boolean }>
@@ -41,7 +42,8 @@ const BLOCKS: ReadonlyArray<{
   { block: 'code', label: 'Code block', Mark: Icon.Code },
 ]
 
-const MARKS: ReadonlyArray<{
+/** The marks a selection can take. */
+export const MARKS: ReadonlyArray<{
   mark: NoteMark
   label: string
   Mark: ComponentType<{ 'aria-hidden'?: boolean }>
@@ -52,7 +54,7 @@ const MARKS: ReadonlyArray<{
 ]
 
 const tool =
-  'flex size-6 shrink-0 items-center justify-center rounded-full text-ink-muted outline-none hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus data-popup-open:bg-hover data-popup-open:text-ink [&_svg]:size-4'
+  'flex size-6 shrink-0 items-center justify-center rounded-full text-ink-muted outline-hidden hover:bg-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-focus data-popup-open:bg-hover data-popup-open:text-ink [&_svg]:size-4'
 
 /** A tool that acts at the cursor: pressing it leaves the cursor where it is. */
 function Tool({

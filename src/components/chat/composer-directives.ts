@@ -8,51 +8,14 @@
 import { Plugin, PluginKey, TextSelection } from '@milkdown/kit/prose/state'
 import type { EditorState } from '@milkdown/kit/prose/state'
 import { Decoration, DecorationSet } from '@milkdown/kit/prose/view'
+import { findDirectives } from './composer-directive-text'
+import type { ComposerDirective } from './composer-directive-text'
 
-/** The directives the composer writes: a / tool, a + skill, an @ record or document. */
-export const COMPOSER_DIRECTIVE_TYPES = [
-  'tool',
-  'skill',
-  'record',
-  'document',
-] as const
-
-const QUOTED = String.raw`"(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[\da-fA-F]{4})){1,1024}"`
-
-/** A composer directive in a run of text, as assistant-ui's formatter writes it. */
-const DIRECTIVE = new RegExp(
-  String.raw`:(${COMPOSER_DIRECTIVE_TYPES.join('|')})(?:\[([^\]\n]{1,1024})\](?:\{name=([^}\n]{1,1024})\})?|\{label=(${QUOTED})(?: name=(${QUOTED}))?\})`,
-  'gu',
-)
-
-export type ComposerDirective = {
-  from: number
-  to: number
-  type: string
-  label: string
-}
-
-/** The directives in `text`, by offset into it. */
-export function findDirectives(text: string): ComposerDirective[] {
-  const found: ComposerDirective[] = []
-  for (const match of text.matchAll(DIRECTIVE)) {
-    let label = match[2]
-    if (label === undefined) {
-      try {
-        label = JSON.parse(match[4]!) as string
-      } catch {
-        continue
-      }
-    }
-    found.push({
-      from: match.index,
-      to: match.index + match[0].length,
-      type: match[1]!,
-      label,
-    })
-  }
-  return found
-}
+export {
+  COMPOSER_DIRECTIVE_TYPES,
+  findDirectives,
+} from './composer-directive-text'
+export type { ComposerDirective } from './composer-directive-text'
 
 /** The directives in the document, by document position; code is left as written. */
 export function documentDirectives(state: EditorState): ComposerDirective[] {

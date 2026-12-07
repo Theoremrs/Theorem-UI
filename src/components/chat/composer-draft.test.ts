@@ -1,0 +1,426 @@
+// SOURCING: a real Loro draft over the captured effective registration
+// (`@theorem/document-engine`), edited through the binding's own session
+// operations -- the same path the composer's tools take -- and read back as the
+// provider projection.
+//
+// What these hold: the draft's text is produced from the blocks, an edit
+// re-renders only the block it touched (no whole-draft rendering, no Editor.js
+// save, no snapshot export), a caret's provider offset comes from typed
+// positions, and a capture is the draft at one revision, with later edits in a
+// later one.
+import { beforeEach, describe, expect, test } from 'bun:test'
+import { capturedRegistration } from '@theorem/document-engine'
+import {
+  ComposerDraft,
+  exitCodeOps,
+  importComposerBlocks,
+} from './composer-draft'
+import {
+  modelOffset,
+  projectComposerBlock,
+  projectionOffset,
+} from './composer-projection'
+
+const registration = capturedRegistration()
+
+let draft: ComposerDraft
+
+beforeEach(() => {
+  draft = new ComposerDraft({ registration })
+})
+
+const only = () => draft.blocks()[0]!
+
+const type = (text: string) => {
+  const block = only().id
+  const at = draft.session.blockText(block).length
+  draft.session.insertText({
+    block,
+    at: { index: at, space: 'utf16' },
+    text,
+  })
+}
+
+describe('the provider projection', () => {
+  test('a paragraph is its text, and nothing else', () => {
+    expect(
+      projectComposerBlock({
+        kind: 'paragraph',
+        text: 'Hello there',
+        marks: [],
+        attrs: {},
+      }).text,
+    ).toBe('Hello there')
+  })
+
+  test('a mark is its delimiters around the run it covers', () => {
+    const projected = projectComposerBlock({
+      kind: 'paragraph',
+      text: 'a bold move',
+      marks: [{ start: 2, end: 6, mark: 'bold', value: null }],
+      attrs: {},
+    })
+    expect(projected.text).toBe('a **bold** move')
+  })
+
+  test('a heading, a list, a checklist, a quote, a divider and a fence', () => {
+    const heading = projectComposerBlock({
+      kind: 'heading',
+      text: 'Release notes',
+      marks: [],
+      attrs: { level: 2 },
+    })
+    expect(heading.text).toBe('## Release notes')
+    const list = projectComposerBlock({
+      kind: 'list',
+      text: 'one\ntwo',
+      marks: [],
+      attrs: {},
+    })
+    expect(list.text).toBe('- one\n- two')
+    const ordered = projectComposerBlock({
+      kind: 'list',
+      text: 'one\ntwo',
+      marks: [],
+      attrs: { style: 'ordered' },
+    })
+    expect(ordered.text).toBe('1. one\n2. two')
+    const checklist = projectComposerBlock({
+      kind: 'checklist',
+      text: 'done\ntodo',
+      marks: [],
+      attrs: { checked: JSON.stringify([true, false]) },
+    })
+    expect(checklist.text).toBe('- [x] done\n- [ ] todo')
+    const quote = projectComposerBlock({
+      kind: 'quote',
+      text: 'as said',
+      marks: [],
+      attrs: {},
+    })
+    expect(quote.text).toBe('> as said')
+    expect(
+      projectComposerBlock({ kind: 'divider', text: '', marks: [], attrs: {} })
+        .text,
+    ).toBe('---')
+    const code = projectComposerBlock({
+      kind: 'code',
+      text: 'const a = 1\nconst b = 2',
+      marks: [],
+      attrs: { language: 'ts' },
+    })
+    expect(code.text).toBe('```ts\nconst a = 1\nconst b = 2\n```')
+  })
+
+  test('typed punctuation cannot become Markdown of its own', () => {
+    expect(
+      projectComposerBlock({
+        kind: 'paragraph',
+        text: '2 * 3 is 6, a_b stays a_b',
+        marks: [],
+        attrs: {},
+      }).text,
+    ).toBe('2 \\* 3 is 6, a\\_b stays a\\_b')
+  })
+
+  test('a directive is written as it is, brackets and all', () => {
+    const text = ':record[Release notes]{name=person:1} says hi'
+    expect(
+      projectComposerBlock({ kind: 'paragraph', text, marks: [], attrs: {} })
+        .text,
+    ).toBe(text)
+  })
+
+  test('a link is written around the text it covers, once', () => {
+    const projected = projectComposerBlock({
+      kind: 'paragraph',
+      text: 'see the docs',
+      marks: [
+        {
+          start: 4,
+          end: 12,
+          mark: 'link',
+          value: { href: 'https://example.com' },
+        },
+      ],
+      attrs: {},
+    })
+    expect(projected.text).toBe('see [the docs](https://example.com)')
+  })
+
+  test('a style inside a link stays inside it, and the link is written once', () => {
+    // One link over the whole of "a bold word", split by the bold run: the
+    // mask must not become two links side by side, and must not lose its
+    // address or its title.
+    const projected = projectComposerBlock({
+      kind: 'paragraph',
+      text: 'a bold word',
+      marks: [
+        {
+          start: 0,
+          end: 11,
+          mark: 'link',
+          value: { href: 'https://example.com/docs', title: 'The docs' },
+        },
+        { start: 2, end: 6, mark: 'bold', value: true },
+        { start: 7, end: 9, mark: 'italic', value: true },
+      ],
+      attrs: {},
+    })
+    expect(projected.text).toBe(
+      '[a **bold** *wo*rd](https://example.com/docs "The docs")',
+    )
+  })
+
+  test('neighbouring runs of one address are one link, not two', () => {
+    const projected = projectComposerBlock({
+      kind: 'paragraph',
+      text: 'two words',
+      marks: [
+        { start: 0, end: 3, mark: 'link', value: { href: 'https://x.test' } },
+        { start: 3, end: 9, mark: 'link', value: { href: 'https://x.test' } },
+      ],
+      attrs: {},
+    })
+    expect(projected.text).toBe('[two words](https://x.test)')
+  })
+
+  test('an address a destination cannot carry is escaped', () => {
+    const projected = projectComposerBlock({
+      kind: 'paragraph',
+      text: 'odd',
+      marks: [{ start: 0, end: 3, mark: 'link', value: { href: 'a b(c)' } }],
+      attrs: {},
+    })
+    expect(projected.text).toBe('[odd](a%20b%28c%29)')
+  })
+
+  test('a link with no target keeps its words and no syntax', () => {
+    for (const value of [null, true, {}, { href: '  ' }, '']) {
+      const projected = projectComposerBlock({
+        kind: 'paragraph',
+        text: 'bare',
+        marks: [{ start: 0, end: 4, mark: 'link', value }],
+        attrs: {},
+      })
+      expect(projected.text).toBe('bare')
+    }
+  })
+
+  test('a written link reads back as the same link', () => {
+    const text = 'the [docs **page**](https://example.com/docs "The docs") end'
+    const [spec] = importComposerBlocks(text)
+    expect(spec!.text).toBe('the docs page end')
+    expect(spec!.marks).toEqual([
+      { start: 9, end: 13, mark: 'bold', value: true },
+      {
+        start: 4,
+        end: 13,
+        mark: 'link',
+        value: { href: 'https://example.com/docs', title: 'The docs' },
+      },
+    ])
+    // And nothing about it changes when it is written out again.
+    expect(
+      projectComposerBlock({
+        kind: 'paragraph',
+        text: spec!.text,
+        marks: spec!.marks!,
+        attrs: {},
+      }).text,
+    ).toBe(text)
+  })
+
+  test('a caret is read through the map, not guessed from serialized text', () => {
+    const projected = projectComposerBlock({
+      kind: 'paragraph',
+      text: 'a bold move',
+      marks: [{ start: 2, end: 6, mark: 'bold', value: null }],
+      attrs: {},
+    })
+    expect(projected.text).toBe('a **bold** move')
+    // Before the bold word, inside it, at its end (after the closing `**`), and
+    // at the end of the block.
+    expect(projectionOffset(projected, 0)).toBe(0)
+    expect(projectionOffset(projected, 2)).toBe(4)
+    expect(projectionOffset(projected, 5)).toBe(7)
+    expect(projectionOffset(projected, 6)).toBe(10)
+    expect(projectionOffset(projected, 11)).toBe(15)
+    // And back: an offset in the provider's text names a character in the model.
+    expect(modelOffset(projected, 4)).toBe(2)
+    expect(modelOffset(projected, 7)).toBe(5)
+    expect(modelOffset(projected, 16)).toBe(11)
+  })
+})
+
+describe('the draft', () => {
+  test('starts as one empty paragraph and says so', () => {
+    expect(draft.blocks()).toHaveLength(1)
+    expect(draft.blocks()[0]!.kind).toBe('paragraph')
+    expect(draft.text).toBe('')
+    expect(draft.isEmpty).toBe(true)
+  })
+
+  test('typing is a text operation and the text follows it', () => {
+    type('Hello')
+    expect(draft.text).toBe('Hello')
+    expect(draft.isEmpty).toBe(false)
+    expect(draft.currentRevision).toBeGreaterThan(0)
+  })
+
+  test('an edit renders the block it touched, and no other', () => {
+    draft.reset('First\n\nSecond')
+    expect(draft.text).toBe('First\n\nSecond')
+    const before = draft.projections
+    draft.session.insertText({
+      block: draft.blocks()[1]!.id,
+      at: { index: 6, space: 'utf16' },
+      text: '!',
+    })
+    expect(draft.text).toBe('First\n\nSecond!')
+    // The untouched first block is not rendered into its projection again.
+    expect(draft.projections - before).toBe(1)
+  })
+
+  test('the caret offset is a typed position', () => {
+    draft.reset('**bold** tail')
+    const block = draft.blocks()[0]!.id
+    expect(draft.session.blockText(block)).toBe('bold tail')
+    expect(draft.text).toBe('**bold** tail')
+    // Inside the bold word, the caret sits inside its delimiters.
+    expect(draft.offsetOf(block, 0)).toBe(2)
+    expect(draft.offsetOf(block, 3)).toBe(5)
+    // At the end of it, after the delimiters that close it: the place the next
+    // character is typed.
+    expect(draft.offsetOf(block, 4)).toBe(8)
+  })
+
+  test('a capture is the draft at one revision; later edits are another', () => {
+    draft.reset('One')
+    const first = draft.capture()
+    expect(first.text).toBe('One')
+    type(' more')
+    const second = draft.capture()
+    expect(first.text).toBe('One')
+    expect(second.text).toBe('One more')
+    expect(second.revision).toBeGreaterThan(first.revision)
+  })
+
+  test('a pick’s provider offset becomes a typed position', () => {
+    draft.reset('ask :record[Release]{name=person:1}')
+    const found = draft.positionOf(4)
+    expect(found).not.toBeNull()
+    expect(found!.at).toBe(4)
+    const end = draft.positionOf(draft.text.length)
+    expect(end!.at).toBe(draft.session.blockText(end!.block).length)
+  })
+
+  test('inserting a control’s text keeps the space rule', () => {
+    draft.reset('hello')
+    draft.insert(':skill[Plan]')
+    expect(draft.text).toBe('hello :skill[Plan]')
+    draft.reset('hello ')
+    draft.insert(':skill[Plan]')
+    expect(draft.text).toBe('hello :skill[Plan]')
+  })
+
+  test('the draft imports the shapes a message has', () => {
+    const specs = importComposerBlocks(
+      '## Title\n\nSome **bold** and `code`.\n\n- one\n- two\n\n```ts\nconst a = 1\n```\n\n---',
+    )
+    expect(specs.map((spec) => spec.kind)).toEqual([
+      'heading',
+      'paragraph',
+      'list',
+      'code',
+      'divider',
+    ])
+    expect(specs[1]!.marks?.map((mark) => mark.mark)).toEqual(['bold', 'code'])
+    expect(specs[3]!.attrs).toEqual({ language: 'ts' })
+  })
+
+  test('a reopened draft is the same draft', () => {
+    const text = '## Title\n\nSome **bold** and `code`.\n\n- one\n- two'
+    draft.reset(text)
+    expect(draft.text).toBe(text)
+    const reopened = new ComposerDraft({ registration, text: draft.text })
+    expect(reopened.text).toBe(text)
+    expect(reopened.blocks().map((block) => block.kind)).toEqual([
+      'heading',
+      'paragraph',
+      'list',
+    ])
+  })
+
+  test('an empty draft after a reset is one empty paragraph again', () => {
+    draft.reset('Gone')
+    draft.reset('')
+    expect(draft.blocks()).toHaveLength(1)
+    expect(draft.text).toBe('')
+    expect(draft.isEmpty).toBe(true)
+  })
+
+  test('a pasted code block replaces the empty line it lands on', () => {
+    const block = only().id
+    const created = draft.insertCodeBlock({
+      at: block,
+      language: 'ts',
+      text: '  a / b',
+    })
+    // The line the paste landed on is the code block: no empty paragraph is
+    // left above it, and the fence word arrives with the text.
+    expect(created).toBe(block)
+    expect(draft.blocks()).toHaveLength(1)
+    expect(draft.blocks()[0]!.kind).toBe('code')
+    expect(draft.session.blockAttrs(created).language).toBe('ts')
+    expect(draft.text).toBe('```ts\n  a / b\n```')
+  })
+
+  test('a pasted code block goes after a line that holds something', () => {
+    type('Written')
+    const block = only().id
+    const created = draft.insertCodeBlock({
+      at: block,
+      language: '',
+      text: 'made',
+    })
+    expect(created).not.toBe(block)
+    expect(draft.blocks().map((part) => part.kind)).toEqual([
+      'paragraph',
+      'code',
+    ])
+    expect(draft.text).toBe('Written\n\n```\nmade\n```')
+  })
+
+  test('a subscription hears each authored revision', () => {
+    const seen: number[] = []
+    const stop = draft.subscribe((revision) => seen.push(revision))
+    type('a')
+    type('b')
+    stop()
+    type('c')
+    expect(seen).toHaveLength(2)
+    expect(seen[1]).toBeGreaterThan(seen[0]!)
+  })
+})
+
+// Leaving a code block is the inverse of the fence that made it: the block the
+// caret is in becomes prose where it stands, and the fence word it stated goes
+// with the kind.
+describe('a code block left for prose', () => {
+  test('is the same block, with no fence word of its own', () => {
+    // A reopened draft holding a line and an empty code block with its word.
+    draft.reset('Before\n\n```ts\n```')
+    const [above, block] = draft.blocks().map((part) => part.id)
+    if (above === undefined || block === undefined) throw new Error('no draft')
+    const transactions = draft.session.metrics.transactions
+    draft.session.transact(exitCodeOps(block), { group: 'draft:code-exit' })
+    // One transaction, and the block is where it was: the sibling above it
+    // keeps its text, and the block keeps its place after it.
+    expect(draft.session.metrics.transactions - transactions).toBe(1)
+    expect(draft.blocks()).toEqual([
+      { id: above, kind: 'paragraph', text: 'Before' },
+      { id: block, kind: 'paragraph', text: '' },
+    ])
+  })
+})

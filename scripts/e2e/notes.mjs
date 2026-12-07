@@ -150,11 +150,13 @@ check(
 )
 await notesNav.getByRole('button', { name: TITLE }).waitFor(READ)
 check('the list shows it by its title', true)
-const panelTitle = page.locator('[data-slot="notes-panel-title"]')
+// The workspace switcher heads the panel; the open note is the marked row.
 check(
-  "the panel's heading is the open note's name",
-  (await panelTitle.textContent())?.trim() === TITLE,
-  await panelTitle.textContent(),
+  'the open note is the marked row',
+  (await notesNav
+    .locator('button[aria-current="page"]')
+    .filter({ hasText: TITLE })
+    .count()) > 0,
 )
 
 // The rows sit under section headings a size up and semibold, and the person
@@ -369,9 +371,10 @@ const headingNamed = (name) =>
 await headingNamed(RENAMED).click({ button: 'right' })
 await page.getByRole('menuitem', { name: 'New section', exact: true }).click()
 const nameField = page.getByLabel('Section name')
-const namedInSearch = await nameField
-  .waitFor({ timeout: 10_000 })
-  .then(() => true, () => false)
+const namedInSearch = await nameField.waitFor({ timeout: 10_000 }).then(
+  () => true,
+  () => false,
+)
 check('a section made during a search can be named', namedInSearch)
 if (namedInSearch) {
   await nameField.fill(FOUND)
@@ -441,7 +444,9 @@ await page.getByLabel('Search notes').blur()
 // The section the search made is not part of what follows.
 if (await headingNamed(FOUND).count()) {
   await headingNamed(FOUND).click({ button: 'right' })
-  await page.getByRole('menuitem', { name: 'Delete section', exact: true }).click()
+  await page
+    .getByRole('menuitem', { name: 'Delete section', exact: true })
+    .click()
   const goneBy = Date.now() + SETTLE
   while ((await sections()).includes(FOUND) && Date.now() < goneBy)
     await page.waitForTimeout(250)
@@ -685,8 +690,7 @@ await shot('sections')
 // Every dnd-kit context has its own live region (the rail's too); only the
 // one being dragged in says anything.
 const liveRegions = page.locator('[id^="DndLiveRegion"]')
-const announced = async () =>
-  (await liveRegions.allTextContents()).join(' ')
+const announced = async () => (await liveRegions.allTextContents()).join(' ')
 const keyboardDrag = async (what, overText, key, steps = 12) => {
   await what.focus()
   await page.keyboard.press('Space')

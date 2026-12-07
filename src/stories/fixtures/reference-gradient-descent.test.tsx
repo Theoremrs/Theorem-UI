@@ -13,6 +13,9 @@ import { DESCENT_PLACE, startDescent } from './reference/descent-scene'
 const FRAME = new DOMRect(0, 0, 400, 400)
 
 let measured: ReturnType<typeof spyOn> | undefined
+// Restored after each test: a canvas stub left on the prototype breaks every
+// later file in the same `bun test` process that draws or measures text.
+let drawn: ReturnType<typeof spyOn> | undefined
 
 /** Every element measures as the frame, and the canvas answers a context. */
 function surfaces() {
@@ -43,7 +46,7 @@ function surfaces() {
     strokeStyle: '',
     font: '',
   }
-  spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(
+  drawn ??= spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(
     (() => context) as unknown as HTMLCanvasElement['getContext'],
   )
 }
@@ -52,6 +55,8 @@ afterEach(async () => {
   await cleanup()
   measured?.mockRestore()
   measured = undefined
+  drawn?.mockRestore()
+  drawn = undefined
 })
 
 const pointer = (type: string, at: { x: number; y: number }, pointerId = 1) =>

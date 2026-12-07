@@ -216,9 +216,31 @@ const config = defineConfig({
   assetsInclude: ['**/*.bin'],
   resolve: {
     tsconfigPaths: true,
-    alias: cloudflare
-      ? [{ find: /^\.\/routeTree\.gen$/, replacement: workerRouteTree }]
-      : [],
+    alias: [
+      // The two Document Engine packages are consumed as SOURCE in the app
+      // bundle, by name, exactly as the root tsconfig maps them for tsc and the
+      // tests. `packages/*` is not a bun workspace, and a `file:` dependency
+      // would be copied into node_modules with its own materialized peers -- a
+      // second `loro-crdt`, whose WASM keeps state per module instance, so
+      // `instanceof LoroDoc` fails and every document operation refuses. One
+      // resolution, one instance: packages/document-engine's packaging test is
+      // the gate, and these two entries are half of it.
+      {
+        find: /^@theorem\/document-engine$/,
+        replacement: fileURLToPath(
+          new URL('./packages/document-engine/src/index.ts', import.meta.url),
+        ),
+      },
+      {
+        find: /^@theorem\/loro-editorjs$/,
+        replacement: fileURLToPath(
+          new URL('./packages/loro-editorjs/src/index.ts', import.meta.url),
+        ),
+      },
+      ...(cloudflare
+        ? [{ find: /^\.\/routeTree\.gen$/, replacement: workerRouteTree }]
+        : []),
+    ],
   },
   plugins: [
     cloudflare && loroForWorkers,
@@ -277,7 +299,9 @@ const config = defineConfig({
           workers_dev: true,
           vars: theoremVars,
           ...(q8Bucket && {
-            r2_buckets: [{ binding: 'THEOREM_Q8_MODELS', bucket_name: q8Bucket }],
+            r2_buckets: [
+              { binding: 'THEOREM_Q8_MODELS', bucket_name: q8Bucket },
+            ],
           }),
           // Workers Builds deploys other branches with `wrangler preview`,
           // which takes its vars from here; Previews talk to the same Theorem.
@@ -332,6 +356,7 @@ const config = defineConfig({
           '/api/project-files/v1/**': {
             handler: './src/server/files-proxy.ts',
           },
+          '/api/publish/v1/**': { handler: './src/server/publish-nitro.ts' },
         }),
         // Dictation upgrades to a WebSocket on both hosts: the fetch proxy
         // drops the upgrade header, so this nitro route hands it to crossws
