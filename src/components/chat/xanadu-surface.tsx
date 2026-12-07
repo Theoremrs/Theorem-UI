@@ -89,19 +89,7 @@ export type ExpressiveTerminalView = {
   outputTail: string
 }
 
-export type SideThreadMessage = {
-  id: string
-  role: 'user' | 'assistant'
-  text: string
-}
-
-export type SideThreadView = {
-  threadId: string
-  title: string
-  messages: readonly SideThreadMessage[]
-  isRunning?: boolean
-  sending?: boolean
-}
+export type SideThreadView = { threadId: string; title: string }
 
 export type DraggingBlockState = {
   block: ResponseBlock
@@ -139,6 +127,13 @@ const INERT_CONTEXT: XanaduSurfaceContextValue = {
 
 const XanaduSurfaceContext =
   createContext<XanaduSurfaceContextValue>(INERT_CONTEXT)
+
+/** A nested transcript has its own thread and cannot act on its parent's blocks. */
+export const IndependentTranscript: FC<PropsWithChildren> = ({ children }) => (
+  <XanaduSurfaceContext.Provider value={INERT_CONTEXT}>
+    {children}
+  </XanaduSurfaceContext.Provider>
+)
 
 export function useXanaduSurface(): XanaduSurfaceContextValue {
   return useContext(XanaduSurfaceContext)
@@ -226,7 +221,8 @@ export type XanaduMarginPanelProps = {
   onDropTerminal?: (presenceId: string) => void
   onUndoPlacement?: (placement: MarginPlacement) => void
   onContinuePlacement?: (placement: MarginPlacement) => void
-  onSendSideMessage?: (text: string) => void
+  onOpenSource?: (placement: MarginPlacement) => void
+  discussion?: React.ReactNode
   onPromoteSideThread?: (threadId: string) => void
   onCloseSideThread?: () => void
   onReorderPlacement?: (
@@ -256,7 +252,8 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
   onDropTerminal,
   onUndoPlacement,
   onContinuePlacement,
-  onSendSideMessage,
+  onOpenSource,
+  discussion,
   onPromoteSideThread,
   onCloseSideThread,
   onReorderPlacement,
@@ -268,7 +265,6 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
   destinationBox,
 }) => {
   const [dragOver, setDragOver] = useState(false)
-  const [draft, setDraft] = useState('')
 
   const handleDragOver = (event: DragEvent<HTMLElement>) => {
     event.preventDefault()
@@ -303,13 +299,6 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
     if (termRaw && onDropTerminal) {
       onDropTerminal(termRaw)
     }
-  }
-
-  const submitSideDraft = () => {
-    const trimmed = draft.trim()
-    if (!trimmed || !onSendSideMessage || sideThread?.sending) return
-    setDraft('')
-    onSendSideMessage(trimmed)
   }
 
   const mountedMatch = activeTraceBlockId
@@ -356,10 +345,10 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
           {isDropActive
             ? sideThread
               ? 'Release to add to this thread'
-              : 'Release to start a thread here'
+              : 'Release to place in margin'
             : sideThread
               ? 'Drop here to add to this thread'
-              : 'Drop here to pull into a new thread'}
+              : 'Drop here to place in margin'}
         </p>
       )}
 
@@ -509,6 +498,15 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
                       <span aria-hidden="true">↗</span>
                     </button>
                   )}
+                  {onOpenSource && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenSource(placement)}
+                      className="text-ink-muted hover:text-ink focus-visible:text-ink"
+                    >
+                      View source
+                    </button>
+                  )}
                   {onUndoPlacement && (
                     <button
                       type="button"
@@ -547,78 +545,7 @@ export const XanaduMarginPanel: FC<XanaduMarginPanelProps> = ({
         </ul>
       )}
 
-      {sideThread && sideThread.messages.length > 0 && (
-        <div
-          data-slot="xanadu-side-thread-messages"
-          className="flex flex-col gap-4 border-t border-white/10 pt-4"
-        >
-          {sideThread.messages.map((msg) => (
-            <div
-              key={msg.id}
-              data-role={msg.role}
-              className={
-                msg.role === 'user'
-                  ? 'text-[0.875rem] leading-relaxed text-ink-muted'
-                  : 'text-[0.9375rem] leading-relaxed text-ink/90'
-              }
-            >
-              {msg.role === 'user' ? (
-                <p>{msg.text}</p>
-              ) : (
-                <TextMessagePartProvider text={msg.text}>
-                  <MarkdownText />
-                </TextMessagePartProvider>
-              )}
-            </div>
-          ))}
-        </div>
-      )}
-
-      {sideThread?.isRunning && (
-        <p className="text-xs text-ink-muted">Developing…</p>
-      )}
-
-      {sideThread && onSendSideMessage && (
-        <form
-          data-slot="xanadu-side-thread-composer"
-          onSubmit={(event) => {
-            event.preventDefault()
-            submitSideDraft()
-          }}
-          className="border-t border-white/10 pt-3"
-        >
-          <textarea
-            rows={2}
-            value={draft}
-            aria-label="Continue this thread"
-            placeholder="Continue this thread…"
-            disabled={sideThread.sending}
-            onChange={(event) => setDraft(event.target.value)}
-            onKeyDown={(event) => {
-              if (
-                event.key === 'Enter' &&
-                !event.shiftKey &&
-                !event.nativeEvent.isComposing
-              ) {
-                event.preventDefault()
-                submitSideDraft()
-              }
-            }}
-            className="w-full resize-none bg-transparent text-sm leading-relaxed text-ink placeholder:text-ink-muted/60 focus:outline-none"
-          />
-          {draft.trim().length > 0 && (
-            <div className="mt-1 flex justify-end">
-              <button
-                type="submit"
-                disabled={sideThread.sending}
-                className="text-xs font-medium text-[#d4b67f] transition-opacity hover:opacity-100 disabled:opacity-40"
-              >
-                Send ↵
-              </button>
-            </div>
-          )}
-        </form>
-      )}
+      {discussion}
 
       {(ancestors.length > 0 || descendants.length > 0) && (
         <nav
@@ -737,7 +664,12 @@ export const XanaduParticipantBar: FC<XanaduParticipantBarProps> = ({
               <button
                 type="button"
                 aria-pressed={addressed}
-                disabled={p.state !== 'active'}
+                disabled={p.state !== 'active' || !onAddressParticipant}
+                title={
+                  onAddressParticipant
+                    ? undefined
+                    : 'Direct requests are unavailable for this participant'
+                }
                 onClick={() =>
                   onAddressParticipant?.(addressed ? null : p.participantId)
                 }

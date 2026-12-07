@@ -181,7 +181,7 @@ export const ReplyText: FC<{
                 data-block-drag-handle={block.blockId}
                 aria-label="Drag block to side"
                 aria-pressed={isSelected || undefined}
-                title="Drag to the right to pull into a thread"
+                title="Move to margin with Enter. Select for a discussion with Shift+Enter."
                 onClick={(event) => {
                   event.stopPropagation()
                   if (event.shiftKey) {

@@ -10,7 +10,7 @@ import { useAuiState } from '@assistant-ui/react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { DragEvent, FC, PropsWithChildren } from 'react'
 import { useShell } from '@/components/shell/shell-state'
-import { bootstrap, mutateThread, theorem } from '@/lib/theorem/client'
+import { bootstrap, theorem } from '@/lib/theorem/client'
 import {
   primaryProjectId,
   useOrganization,
@@ -42,6 +42,7 @@ import type {
   ChatBlockPlacementRecord,
   ThreadTerminalItem,
 } from '@/lib/theorem/xanadu'
+import { AdjacentDiscussion } from './adjacent-discussion'
 import { connectorPath } from '@/lib/blocks/annotate/paths'
 import { extractAllBlocks } from './response-blocks'
 import type { ResponseBlock, ResponseBlockKind } from './response-blocks'
@@ -57,8 +58,6 @@ import type {
   DraggingBlockState,
   LineageNavItem,
   MarginPlacement,
-  SideThreadMessage,
-  SideThreadView,
 } from './xanadu-surface'
 
 const DRAG_ACTIVATION_PX = 6
@@ -74,7 +73,14 @@ function dragGhostExcerpt(markdown: string): string {
   return plain.length > 110 ? `${plain.slice(0, 107).trimEnd()}…` : plain
 }
 
-const EMPTY_SEEDS: ReadonlyMap<string, ResponseBlock> = new Map()
+type SelectedSeed = {
+  kind: 'chat_block'
+  threadId: string
+  messageId: string
+  blockId: string
+  revisionId: string
+}
+const EMPTY_SEEDS: ReadonlyMap<string, SelectedSeed> = new Map()
 const EMPTY_PLACEMENTS: readonly ChatBlockPlacementRecord[] = []
 const EMPTY_PARTICIPANTS: readonly ActivityParticipantRecord[] = []
 const EMPTY_TERMINALS: readonly ThreadTerminalItem[] = []
@@ -129,18 +135,20 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
 }) => {
   const queryClient = useQueryClient()
   const reducedMotion = usePrefersReducedMotion()
-  const [seedState, setSeedState] = useState<{
-    threadId?: string
-    seeds: ReadonlyMap<string, ResponseBlock>
-  }>(() => ({ threadId, seeds: EMPTY_SEEDS }))
+  const seedKey = useMemo(
+    () => ['xanadu-selected-seeds', currentPrincipal, projectId],
+    [currentPrincipal, projectId],
+  )
+  const { data: selectedSeeds = EMPTY_SEEDS } = useQuery({
+    queryKey: seedKey,
+    queryFn: () => EMPTY_SEEDS,
+    initialData: EMPTY_SEEDS,
+    staleTime: Infinity,
+  })
   const [traceState, setTraceState] = useState<{
     threadId?: string
     blockId: string | null
   }>({ threadId, blockId: null })
-  const [addressedState, setAddressedState] = useState<{
-    threadId?: string
-    participantId: string | null
-  }>({ threadId, participantId: null })
   const [sideThreadState, setSideThreadState] = useState<{
     parentThreadId?: string
     sideThreadId: string | null
@@ -166,12 +174,8 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
     active: boolean
   } | null>(null)
 
-  const selectedSeeds =
-    seedState.threadId === threadId ? seedState.seeds : EMPTY_SEEDS
   const activeTraceBlockId =
     traceState.threadId === threadId ? traceState.blockId : null
-  const addressedParticipantId =
-    addressedState.threadId === threadId ? addressedState.participantId : null
   const openSideThreadId =
     sideThreadState.parentThreadId === threadId
       ? sideThreadState.sideThreadId
@@ -187,12 +191,6 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
     (blockId: string | null) => setTraceState({ threadId, blockId }),
     [threadId],
   )
-  const setAddressedParticipantId = useCallback(
-    (participantId: string | null) =>
-      setAddressedState({ threadId, participantId }),
-    [threadId],
-  )
-
   const localBlocksById = useMemo(() => {
     const map = new Map<string, ResponseBlock>()
     for (const block of settledBlocks) map.set(block.blockId, block)
@@ -210,18 +208,6 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
     enabled: Boolean(threadId),
     retry: false,
     staleTime: 10_000,
-  })
-
-  const sideThreadSnapshotQuery = useQuery({
-    queryKey: ['xanadu', 'side-thread', openSideThreadId ?? ''] as const,
-    queryFn: () => theorem().chat.threads.get({ threadId: openSideThreadId! }),
-    enabled: Boolean(openSideThreadId),
-    retry: false,
-    staleTime: 2_000,
-    refetchInterval: (query) => {
-      const data = query.state.data
-      return data?.liveRun ? 1_500 : false
-    },
   })
 
   const sideThreadPlacementsQuery = useQuery({
@@ -412,21 +398,6 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
         })
         return { openedThreadId: openSideThreadId }
       }
-      if (projectId) {
-        const envelope = await startDiscussionFromSeeds({
-          projectId,
-          seeds: [
-            {
-              kind: 'chat_block' as const,
-              threadId,
-              messageId: block.messageId,
-              blockId: block.blockId,
-              revisionId: block.revisionId,
-            },
-          ],
-        })
-        return { openedThreadId: envelope.record.thread.threadId }
-      }
       await placeChatBlock({
         targetThreadId: threadId,
         surface: { kind: 'margin', anchorMessageId: block.messageId },
@@ -447,30 +418,6 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
     },
     onError: () => {
       setIsDraggingBlock(false)
-    },
-  })
-
-  const sendSideMessageMutation = useMutation({
-    mutationFn: async (text: string) => {
-      if (!openSideThreadId) throw new Error('No adjacent thread open')
-      const snap =
-        sideThreadSnapshotQuery.data ??
-        (await theorem().chat.threads.get({ threadId: openSideThreadId }))
-      return mutateThread(openSideThreadId, (headers) =>
-        theorem().chat.messages.send({
-          ...headers,
-          threadId: openSideThreadId,
-          branchId: snap.thread.selectedBranchId,
-          text,
-        }),
-      )
-    },
-    onSuccess: () => {
-      if (openSideThreadId) {
-        void queryClient.invalidateQueries({
-          queryKey: ['xanadu', 'side-thread', openSideThreadId],
-        })
-      }
     },
   })
 
@@ -536,13 +483,7 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
       if (!threadId || !projectId || selectedSeeds.size === 0) {
         throw new Error('Select at least one block to start a thread')
       }
-      const seeds = Array.from(selectedSeeds.values()).map((block) => ({
-        kind: 'chat_block' as const,
-        threadId,
-        messageId: block.messageId,
-        blockId: block.blockId,
-        revisionId: block.revisionId,
-      }))
+      const seeds = Array.from(selectedSeeds.values())
       return startDiscussionFromSeeds({
         projectId,
         seeds,
@@ -551,7 +492,7 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
     onSuccess: (envelope) => {
       const createdThreadId = envelope.record.thread.threadId
       void queryClient.invalidateQueries({ queryKey: xanaduKeys.all })
-      setSeedState({ threadId, seeds: EMPTY_SEEDS })
+      queryClient.setQueryData(seedKey, EMPTY_SEEDS)
       setOpenSideThreadId(createdThreadId)
     },
   })
@@ -630,36 +571,6 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
       ),
     [activePlacementRecords, blocksById, threadTitle, titleLookup],
   )
-
-  const sideThreadView = useMemo<SideThreadView | null>(() => {
-    if (!openSideThreadId) return null
-    const snap = sideThreadSnapshotQuery.data
-    const messages: SideThreadMessage[] = []
-    for (const msg of snap?.messages ?? []) {
-      if (msg.role !== 'user' && msg.role !== 'assistant') continue
-      const text = msg.parts
-        .filter((part) => part.type === 'text')
-        .map((part) => (part.payload as { text?: unknown } | undefined)?.text)
-        .filter((t): t is string => typeof t === 'string' && t.length > 0)
-        .join('\n\n')
-      if (text) {
-        messages.push({ id: msg.messageId, role: msg.role, text })
-      }
-    }
-    return {
-      threadId: openSideThreadId,
-      title:
-        snap?.thread.title || titleLookup?.(openSideThreadId) || 'New thread',
-      messages,
-      isRunning: Boolean(snap?.liveRun),
-      sending: sendSideMessageMutation.isPending,
-    }
-  }, [
-    openSideThreadId,
-    sendSideMessageMutation.isPending,
-    sideThreadSnapshotQuery.data,
-    titleLookup,
-  ])
 
   const tracesByBlockId = useMemo(() => {
     const map = new Map<string, BlockTraceLink[]>()
@@ -750,15 +661,25 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
 
   const handleToggleSelectSeed = useCallback(
     (block: ResponseBlock) => {
-      setSeedState((prev) => {
-        const base = prev.threadId === threadId ? prev.seeds : EMPTY_SEEDS
-        const next = new Map(base)
-        if (next.has(block.blockId)) next.delete(block.blockId)
-        else next.set(block.blockId, block)
-        return { threadId, seeds: next }
-      })
+      if (!threadId) return
+      queryClient.setQueryData<ReadonlyMap<string, SelectedSeed>>(
+        seedKey,
+        (previous) => {
+          const next = new Map(previous)
+          if (next.has(block.blockId)) next.delete(block.blockId)
+          else
+            next.set(block.blockId, {
+              kind: 'chat_block',
+              threadId,
+              messageId: block.messageId,
+              blockId: block.blockId,
+              revisionId: block.revisionId,
+            })
+          return next
+        },
+      )
     },
-    [threadId],
+    [threadId, seedKey, queryClient],
   )
 
   const handleReorderPlacement = useCallback(
@@ -786,6 +707,48 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
     },
     [setOpenSideThreadId, threadId],
   )
+
+  const originKey = useMemo(
+    () => ['xanadu-source-focus', currentPrincipal, projectId],
+    [currentPrincipal, projectId],
+  )
+  const { data: origin } = useQuery<SelectedSeed | null>({
+    queryKey: originKey,
+    queryFn: () => null,
+    initialData: null,
+    staleTime: Infinity,
+  })
+  useEffect(() => {
+    if (!origin || origin.threadId !== threadId) return
+    const nodes = workspaceRef.current?.querySelectorAll<HTMLElement>(
+      '[data-block-state="settled"]',
+    )
+    const source =
+      nodes &&
+      Array.from(nodes).find(
+        (node) =>
+          node.dataset.blockId === origin.blockId &&
+          node.dataset.blockRevision === origin.revisionId &&
+          node.dataset.blockMessage === origin.messageId,
+      )
+    if (source) {
+      source.tabIndex = -1
+      source.focus({ preventScroll: true })
+      source.scrollIntoView({ block: 'center', behavior: 'instant' })
+      queryClient.setQueryData(originKey, null)
+    }
+  }, [origin, threadId, settledBlocks, queryClient, originKey])
+  const openSource = (placement: MarginPlacement) => {
+    queryClient.setQueryData(originKey, {
+      kind: 'chat_block',
+      threadId: placement.sourceThreadId,
+      messageId: placement.sourceMessageId,
+      blockId: placement.blockId,
+      revisionId: placement.revisionId,
+    })
+    if (placement.sourceThreadId !== threadId)
+      onNavigateThread?.(placement.sourceThreadId)
+  }
 
   const handleNavigateLineage = useCallback(
     (item: LineageNavItem) => {
@@ -1087,8 +1050,6 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
           <div className="shrink-0 px-4 pt-2 pb-1">
             <XanaduParticipantBar
               participants={participants}
-              addressedParticipantId={addressedParticipantId}
-              onAddressParticipant={setAddressedParticipantId}
               onMuteParticipant={(membershipId) => {
                 const rec = participantRecords.find(
                   (p) => p.membershipId === membershipId,
@@ -1114,17 +1075,34 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
             />
           </div>
         )}
-        <div className="relative flex min-h-0 flex-1 overflow-hidden">
-          <div className="h-full min-w-0 flex-1">{children}</div>
+        <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row">
+          <div className="min-h-0 min-w-0 flex-1">{children}</div>
           {showSideRail && (
             <div
               ref={sideRailRef}
               data-slot="xanadu-side-rail"
-              className="xanadu-scroll-hidden flex w-80 shrink-0 flex-col gap-5 overflow-y-auto px-5 pt-14 pb-8"
+              className="flex max-h-[45%] w-full shrink-0 flex-col gap-5 overflow-y-auto border-t border-edge px-4 py-3 md:max-h-none md:w-80 md:border-0 md:px-5 md:pt-14 md:pb-8"
             >
               <XanaduMarginPanel
                 placements={placements}
-                sideThread={sideThreadView}
+                sideThread={
+                  openSideThreadId
+                    ? {
+                        threadId: openSideThreadId,
+                        title:
+                          titleLookup?.(openSideThreadId) ?? 'Side discussion',
+                      }
+                    : null
+                }
+                discussion={
+                  openSideThreadId && projectId ? (
+                    <AdjacentDiscussion
+                      key={openSideThreadId}
+                      threadId={openSideThreadId}
+                      projectId={projectId}
+                    />
+                  ) : null
+                }
                 isDraggingBlock={isDraggingAny}
                 pointerDragOver={Boolean(draggingBlock?.overDropZone)}
                 activeTraceBlockId={activeTraceBlockId}
@@ -1137,14 +1115,10 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
                 }
                 onDropTerminal={handleDropTerminal}
                 onUndoPlacement={(placement) => undoMutation.mutate(placement)}
+                onOpenSource={openSource}
                 onContinuePlacement={
                   projectId
                     ? (placement) => continuePlacementMutation.mutate(placement)
-                    : undefined
-                }
-                onSendSideMessage={
-                  openSideThreadId
-                    ? (text) => sendSideMessageMutation.mutate(text)
                     : undefined
                 }
                 onPromoteSideThread={
@@ -1230,8 +1204,8 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
                 }
               >
                 {overlayDragOver || draggingBlock?.overDropZone
-                  ? 'Release to start a thread here'
-                  : 'Drop here to pull into a new thread'}
+                  ? 'Release to place in margin here'
+                  : 'Drop here to place in the margin'}
               </p>
             </div>
           )}
@@ -1279,8 +1253,8 @@ export const XanaduThreadWorkspaceView: FC<XanaduThreadWorkspaceViewProps> = ({
               {draggingBlock.overDropZone
                 ? openSideThreadId
                   ? 'Release to add to thread'
-                  : 'Release to start a thread'
-                : 'Drag to right side'}
+                  : 'Release to place in margin'
+                : 'Move to margin'}
             </p>
           </div>
         )}

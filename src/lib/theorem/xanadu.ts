@@ -207,6 +207,7 @@ export type TerminalSessionPresenceRecord = {
 }
 
 export type TerminalSemanticPresentationRecord = {
+  signalId?: string
   runtimeLabel: string
   runtimeIcon: string
   signalLabel?: string | null
@@ -505,7 +506,8 @@ export function toMarginPlacement(
   blocksById: ReadonlyMap<string, ResponseBlock>,
   destinationTitle: string,
 ): MarginPlacement {
-  const block = blocksById.get(record.blockId)
+  const found = blocksById.get(record.blockId)
+  const block = found?.revisionId === record.revisionId && found.messageId === record.sourceMessageId ? found : undefined
   return {
     placementId: record.placementId,
     blockId: record.blockId,
@@ -514,7 +516,7 @@ export function toMarginPlacement(
     sourceMessageId: record.sourceMessageId,
     destinationThreadId: record.threadId,
     destinationTitle,
-    markdown: block?.markdown ?? `Block \`${record.blockId}\``,
+    markdown: block?.markdown ?? 'Pinned passage unavailable',
     kind: block?.kind ?? 'other',
     ordinal: record.ordinal,
     revision: record.revision,
@@ -545,10 +547,11 @@ export function toLineageNavItem(
   const res = step.location.resource
   const threadId = typeof res.threadId === 'string' ? res.threadId : undefined
   if (!threadId) return undefined
-  const firstAssertionId = step.paths[0]?.[0]
+  const firstAssertionId = step.paths[0]?.at(-1)
   const matchingEdge = firstAssertionId
     ? edges.find((edge) => edge.assertion.assertionId === firstAssertionId)
     : undefined
+  if (!matchingEdge) return undefined
   return {
     nodeKey: step.nodeKey,
     threadId,
@@ -557,7 +560,7 @@ export function toLineageNavItem(
       step.location.anchor?.kind === 'block'
         ? step.location.anchor.id
         : undefined,
-    relation: matchingEdge?.assertion.relation ?? 'recorded_derivation',
+    relation: matchingEdge.assertion.relation,
     depth: step.minDepth,
   }
 }
@@ -581,9 +584,6 @@ export function toExpressiveTerminalView(
   currentPrincipal: string,
 ): ExpressiveTerminalView {
   const { presence, presentation } = item
-  const latestOpenSignal = [...presence.signals]
-    .reverse()
-    .find((s) => s.attention.status !== 'resolved')
   return {
     presenceId: presence.presenceId,
     sessionId: presence.sessionId,
@@ -596,7 +596,7 @@ export function toExpressiveTerminalView(
     runtimeIcon: presentation.runtimeIcon,
     signalLabel: presentation.signalLabel ?? undefined,
     signalIcon: presentation.signalIcon ?? undefined,
-    signalId: latestOpenSignal?.signalId,
+    signalId: presentation.signalId,
     tone: presentation.tone,
     persistentAttention: presentation.persistentAttention,
     shouldPulse: presentation.shouldPulse,

@@ -107,7 +107,8 @@ export async function createSideChatModel(
     scope,
     from,
     reopen,
-  }: { scope: SideChatScope; from?: string; reopen?: string } = {
+    turnOptions = TURN_OPTIONS,
+  }: { scope: SideChatScope; from?: string; reopen?: string; turnOptions?: TurnOptions } = {
     scope: 'fresh',
   },
 ): Promise<SideChatModel> {
@@ -142,7 +143,7 @@ export async function createSideChatModel(
         if (!threadId) await create()
         const abortSignal = detached.signal(options.abortSignal)
         yield* detached.read(
-          runTurn(threadId!, { ...options, abortSignal }, TURN_OPTIONS),
+          runTurn(threadId!, { ...options, abortSignal }, turnOptions),
         )
       },
     },
