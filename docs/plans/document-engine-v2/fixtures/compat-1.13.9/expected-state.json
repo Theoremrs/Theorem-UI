@@ -1,0 +1,1410 @@
+{
+  "loroVersion": "1.13.9",
+  "snapshot": {
+    "blocks": [
+      {
+        "id": "0@1",
+        "kind": "heading",
+        "data": {
+          "level": 2,
+          "text": "コンテキスト Notes 🙂"
+        }
+      },
+      {
+        "id": "106@1",
+        "kind": "paragraph",
+        "data": {
+          "text": "One declaration derives every consumer."
+        },
+        "marks": [
+          {
+            "start": 4,
+            "end": 15,
+            "tool": "italic",
+            "value": {
+              "mark": "flag"
+            }
+          }
+        ]
+      },
+      {
+        "id": "218@1",
+        "kind": "paragraph",
+        "data": {
+          "text": "deep child"
+        }
+      },
+      {
+        "id": "17@1",
+        "kind": "paragraph",
+        "data": {
+          "text": "The written surface keeps café, 日本語, 👍🏽 and combining é intact."
+        },
+        "marks": [
+          {
+            "start": 0,
+            "end": 3,
+            "tool": "bold",
+            "value": {
+              "mark": "flag"
+            }
+          },
+          {
+            "start": 4,
+            "end": 9,
+            "tool": "link",
+            "value": {
+              "mark": "text",
+              "value": "https://theoremharness.com/notes"
+            }
+          }
+        ]
+      },
+      {
+        "id": "87@1",
+        "kind": "list",
+        "data": {
+          "items": [
+            "第一",
+            "second item"
+          ],
+          "style": "unordered"
+        },
+        "marks": [
+          {
+            "start": 0,
+            "end": 3,
+            "tool": "bold",
+            "value": {
+              "mark": "flag"
+            }
+          }
+        ]
+      },
+      {
+        "id": "149@1",
+        "kind": "code",
+        "data": {
+          "language": "rust",
+          "text": "fn main() { println!(\"日本語\"); }"
+        }
+      },
+      {
+        "id": "182@1",
+        "kind": "paragraph",
+        "data": {
+          "text": "Moved by identity, not by index."
+        }
+      },
+      {
+        "id": "216@1",
+        "kind": "divider",
+        "data": {}
+      }
+    ],
+    "tree": [
+      {
+        "id": "0@1",
+        "parent": null,
+        "trash": false
+      },
+      {
+        "id": "106@1",
+        "parent": "0@1",
+        "trash": false
+      },
+      {
+        "id": "218@1",
+        "parent": "106@1",
+        "trash": false
+      },
+      {
+        "id": "17@1",
+        "parent": null,
+        "trash": false
+      },
+      {
+        "id": "87@1",
+        "parent": null,
+        "trash": false
+      },
+      {
+        "id": "149@1",
+        "parent": null,
+        "trash": false
+      },
+      {
+        "id": "182@1",
+        "parent": null,
+        "trash": false
+      },
+      {
+        "id": "216@1",
+        "parent": null,
+        "trash": false
+      }
+    ],
+    "frontiers": {
+      "1": 229
+    }
+  },
+  "steps": [
+    {
+      "file": "update-01-text.loro",
+      "state": {
+        "blocks": [
+          {
+            "id": "0@1",
+            "kind": "heading",
+            "data": {
+              "level": 2,
+              "text": "コンテキスト Notes 🙂"
+            }
+          },
+          {
+            "id": "106@1",
+            "kind": "paragraph",
+            "data": {
+              "text": "Edited  declaration derives every consumer."
+            },
+            "marks": [
+              {
+                "start": 8,
+                "end": 19,
+                "tool": "italic",
+                "value": {
+                  "mark": "flag"
+                }
+              }
+            ]
+          },
+          {
+            "id": "218@1",
+            "kind": "paragraph",
+            "data": {
+              "text": "deep child"
+            }
+          },
+          {
+            "id": "17@1",
+            "kind": "paragraph",
+            "data": {
+              "text": "The大切itten surface keeps café, 日本語, 👍🏽 and combining é intact."
+            },
+            "marks": [
+              {
+                "start": 0,
+                "end": 9,
+                "tool": "bold",
+                "value": {
+                  "mark": "flag"
+                }
+              },
+              {
+                "start": 9,
+                "end": 12,
+                "tool": "link",
+                "value": {
+                  "mark": "text",
+                  "value": "https://theoremharness.com/notes"
+                }
+              }
+            ]
+          },
+          {
+            "id": "87@1",
+            "kind": "list",
+            "data": {
+              "items": [
+                "第一",
+                "second item"
+              ],
+              "style": "unordered"
+            },
+            "marks": [
+              {
+                "start": 0,
+                "end": 3,
+                "tool": "bold",
+                "value": {
+                  "mark": "flag"
+                }
+              }
+            ]
+          },
+          {
+            "id": "149@1",
+            "kind": "code",
+            "data": {
+              "language": "rust",
+              "text": "fn main() { println!(\"日本語\"); }"
+            }
+          },
+          {
+            "id": "182@1",
+            "kind": "paragraph",
+            "data": {
+              "text": "Moved by identity, not by index."
+            }
+          },
+          {
+            "id": "216@1",
+            "kind": "divider",
+            "data": {}
+          }
+        ],
+        "tree": [
+          {
+            "id": "0@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "106@1",
+            "parent": "0@1",
+            "trash": false
+          },
+          {
+            "id": "218@1",
+            "parent": "106@1",
+            "trash": false
+          },
+          {
+            "id": "17@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "87@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "149@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "182@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "216@1",
+            "parent": null,
+            "trash": false
+          }
+        ],
+        "frontiers": {
+          "2": 14
+        }
+      }
+    },
+    {
+      "file": "update-02-marks.loro",
+      "state": {
+        "blocks": [
+          {
+            "id": "0@1",
+            "kind": "heading",
+            "data": {
+              "level": 2,
+              "text": "コンテキスト Notes 🙂"
+            }
+          },
+          {
+            "id": "106@1",
+            "kind": "paragraph",
+            "data": {
+              "text": "Edited  declaration derives every consumer."
+            },
+            "marks": [
+              {
+                "start": 0,
+                "end": 4,
+                "tool": "code",
+                "value": {
+                  "mark": "flag"
+                }
+              },
+              {
+                "start": 8,
+                "end": 19,
+                "tool": "italic",
+                "value": {
+                  "mark": "flag"
+                }
+              }
+            ]
+          },
+          {
+            "id": "218@1",
+            "kind": "paragraph",
+            "data": {
+              "text": "deep child"
+            }
+          },
+          {
+            "id": "17@1",
+            "kind": "paragraph",
+            "data": {
+              "text": "The大切itten surface keeps café, 日本語, 👍🏽 and combining é intact."
+            },
+            "marks": [
+              {
+                "start": 0,
+                "end": 9,
+                "tool": "bold",
+                "value": {
+                  "mark": "flag"
+                }
+              },
+              {
+                "start": 2,
+                "end": 12,
+                "tool": "italic",
+                "value": {
+                  "mark": "flag"
+                }
+              },
+              {
+                "start": 9,
+                "end": 12,
+                "tool": "link",
+                "value": {
+                  "mark": "text",
+                  "value": "https://theoremharness.com/notes"
+                }
+              }
+            ]
+          },
+          {
+            "id": "87@1",
+            "kind": "list",
+            "data": {
+              "items": [
+                "第一",
+                "second item"
+              ],
+              "style": "unordered"
+            },
+            "marks": [
+              {
+                "start": 0,
+                "end": 3,
+                "tool": "bold",
+                "value": {
+                  "mark": "flag"
+                }
+              }
+            ]
+          },
+          {
+            "id": "149@1",
+            "kind": "code",
+            "data": {
+              "language": "rust",
+              "text": "fn main() { println!(\"日本語\"); }"
+            }
+          },
+          {
+            "id": "182@1",
+            "kind": "paragraph",
+            "data": {
+              "text": "Moved by identity, not by index."
+            }
+          },
+          {
+            "id": "216@1",
+            "kind": "divider",
+            "data": {}
+          }
+        ],
+        "tree": [
+          {
+            "id": "0@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "106@1",
+            "parent": "0@1",
+            "trash": false
+          },
+          {
+            "id": "218@1",
+            "parent": "106@1",
+            "trash": false
+          },
+          {
+            "id": "17@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "87@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "149@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "182@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "216@1",
+            "parent": null,
+            "trash": false
+          }
+        ],
+        "frontiers": {
+          "2": 18
+        }
+      }
+    },
+    {
+      "file": "update-03-tree-move.loro",
+      "state": {
+        "blocks": [
+          {
+            "id": "0@1",
+            "kind": "heading",
+            "data": {
+              "level": 2,
+              "text": "コンテキスト Notes 🙂"
+            }
+          },
+          {
+            "id": "106@1",
+            "kind": "paragraph",
+            "data": {
+              "text": "Edited  declaration derives every consumer."
+            },
+            "marks": [
+              {
+                "start": 0,
+                "end": 4,
+                "tool": "code",
+                "value": {
+                  "mark": "flag"
+                }
+              },
+              {
+                "start": 8,
+                "end": 19,
+                "tool": "italic",
+                "value": {
+                  "mark": "flag"
+                }
+              }
+            ]
+          },
+          {
+            "id": "218@1",
+            "kind": "paragraph",
+            "data": {
+              "text": "deep child"
+            }
+          },
+          {
+            "id": "182@1",
+            "kind": "paragraph",
+            "data": {
+              "text": "Moved by identity, not by index."
+            }
+          },
+          {
+            "id": "216@1",
+            "kind": "divider",
+            "data": {}
+          },
+          {
+            "id": "17@1",
+            "kind": "paragraph",
+            "data": {
+              "text": "The大切itten surface keeps café, 日本語, 👍🏽 and combining é intact."
+            },
+            "marks": [
+              {
+                "start": 0,
+                "end": 9,
+                "tool": "bold",
+                "value": {
+                  "mark": "flag"
+                }
+              },
+              {
+                "start": 2,
+                "end": 12,
+                "tool": "italic",
+                "value": {
+                  "mark": "flag"
+                }
+              },
+              {
+                "start": 9,
+                "end": 12,
+                "tool": "link",
+                "value": {
+                  "mark": "text",
+                  "value": "https://theoremharness.com/notes"
+                }
+              }
+            ]
+          },
+          {
+            "id": "87@1",
+            "kind": "list",
+            "data": {
+              "items": [
+                "第一",
+                "second item"
+              ],
+              "style": "unordered"
+            },
+            "marks": [
+              {
+                "start": 0,
+                "end": 3,
+                "tool": "bold",
+                "value": {
+                  "mark": "flag"
+                }
+              }
+            ]
+          },
+          {
+            "id": "149@1",
+            "kind": "code",
+            "data": {
+              "language": "rust",
+              "text": "fn main() { println!(\"日本語\"); }"
+            }
+          }
+        ],
+        "tree": [
+          {
+            "id": "0@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "106@1",
+            "parent": "0@1",
+            "trash": false
+          },
+          {
+            "id": "218@1",
+            "parent": "106@1",
+            "trash": false
+          },
+          {
+            "id": "182@1",
+            "parent": "0@1",
+            "trash": false
+          },
+          {
+            "id": "216@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "17@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "87@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "149@1",
+            "parent": null,
+            "trash": false
+          }
+        ],
+        "frontiers": {
+          "2": 20
+        }
+      }
+    },
+    {
+      "file": "update-04-kind-conversion.loro",
+      "state": {
+        "blocks": [
+          {
+            "id": "0@1",
+            "kind": "heading",
+            "data": {
+              "level": 2,
+              "text": "コンテキスト Notes 🙂"
+            }
+          },
+          {
+            "id": "106@1",
+            "kind": "paragraph",
+            "data": {
+              "text": "Edited  declaration derives every consumer."
+            },
+            "marks": [
+              {
+                "start": 0,
+                "end": 4,
+                "tool": "code",
+                "value": {
+                  "mark": "flag"
+                }
+              },
+              {
+                "start": 8,
+                "end": 19,
+                "tool": "italic",
+                "value": {
+                  "mark": "flag"
+                }
+              }
+            ]
+          },
+          {
+            "id": "218@1",
+            "kind": "paragraph",
+            "data": {
+              "text": "deep child"
+            }
+          },
+          {
+            "id": "182@1",
+            "kind": "paragraph",
+            "data": {
+              "text": "Moved by identity, not by index."
+            }
+          },
+          {
+            "id": "216@1",
+            "kind": "divider",
+            "data": {}
+          },
+          {
+            "id": "17@1",
+            "kind": "quote",
+            "data": {
+              "text": "The大切itten surface keeps café, 日本語, 👍🏽 and combining é intact."
+            },
+            "marks": [
+              {
+                "start": 0,
+                "end": 9,
+                "tool": "bold",
+                "value": {
+                  "mark": "flag"
+                }
+              },
+              {
+                "start": 2,
+                "end": 12,
+                "tool": "italic",
+                "value": {
+                  "mark": "flag"
+                }
+              },
+              {
+                "start": 9,
+                "end": 12,
+                "tool": "link",
+                "value": {
+                  "mark": "text",
+                  "value": "https://theoremharness.com/notes"
+                }
+              }
+            ]
+          },
+          {
+            "id": "87@1",
+            "kind": "checklist",
+            "data": {
+              "items": [
+                {
+                  "checked": false,
+                  "text": "第一"
+                },
+                {
+                  "checked": false,
+                  "text": "second item"
+                }
+              ]
+            },
+            "marks": [
+              {
+                "start": 0,
+                "end": 3,
+                "tool": "bold",
+                "value": {
+                  "mark": "flag"
+                }
+              }
+            ]
+          },
+          {
+            "id": "149@1",
+            "kind": "code",
+            "data": {
+              "language": "rust",
+              "text": "fn main() { println!(\"日本語\"); }"
+            }
+          }
+        ],
+        "tree": [
+          {
+            "id": "0@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "106@1",
+            "parent": "0@1",
+            "trash": false
+          },
+          {
+            "id": "218@1",
+            "parent": "106@1",
+            "trash": false
+          },
+          {
+            "id": "182@1",
+            "parent": "0@1",
+            "trash": false
+          },
+          {
+            "id": "216@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "17@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "87@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "149@1",
+            "parent": null,
+            "trash": false
+          }
+        ],
+        "frontiers": {
+          "2": 187
+        }
+      }
+    },
+    {
+      "file": "update-05-attrs.loro",
+      "state": {
+        "blocks": [
+          {
+            "id": "0@1",
+            "kind": "heading",
+            "data": {
+              "level": 3,
+              "text": "コンテキスト Notes 🙂"
+            }
+          },
+          {
+            "id": "106@1",
+            "kind": "paragraph",
+            "data": {
+              "text": "Edited  declaration derives every consumer."
+            },
+            "marks": [
+              {
+                "start": 0,
+                "end": 4,
+                "tool": "code",
+                "value": {
+                  "mark": "flag"
+                }
+              },
+              {
+                "start": 8,
+                "end": 19,
+                "tool": "italic",
+                "value": {
+                  "mark": "flag"
+                }
+              }
+            ]
+          },
+          {
+            "id": "218@1",
+            "kind": "paragraph",
+            "data": {
+              "text": "deep child"
+            }
+          },
+          {
+            "id": "182@1",
+            "kind": "paragraph",
+            "data": {
+              "text": "Moved by identity, not by index."
+            }
+          },
+          {
+            "id": "190@2",
+            "kind": "paragraph",
+            "data": {
+              "text": "Added after the capture began."
+            },
+            "marks": [
+              {
+                "start": 6,
+                "end": 9,
+                "tool": "bold",
+                "value": {
+                  "mark": "flag"
+                }
+              }
+            ]
+          },
+          {
+            "id": "216@1",
+            "kind": "divider",
+            "data": {}
+          },
+          {
+            "id": "17@1",
+            "kind": "quote",
+            "data": {
+              "text": "The大切itten surface keeps café, 日本語, 👍🏽 and combining é intact."
+            },
+            "marks": [
+              {
+                "start": 0,
+                "end": 9,
+                "tool": "bold",
+                "value": {
+                  "mark": "flag"
+                }
+              },
+              {
+                "start": 2,
+                "end": 12,
+                "tool": "italic",
+                "value": {
+                  "mark": "flag"
+                }
+              },
+              {
+                "start": 9,
+                "end": 12,
+                "tool": "link",
+                "value": {
+                  "mark": "text",
+                  "value": "https://theoremharness.com/notes"
+                }
+              }
+            ]
+          },
+          {
+            "id": "87@1",
+            "kind": "checklist",
+            "data": {
+              "items": [
+                {
+                  "checked": false,
+                  "text": "第一"
+                },
+                {
+                  "checked": false,
+                  "text": "second item"
+                }
+              ]
+            },
+            "marks": [
+              {
+                "start": 0,
+                "end": 3,
+                "tool": "bold",
+                "value": {
+                  "mark": "flag"
+                }
+              }
+            ]
+          },
+          {
+            "id": "149@1",
+            "kind": "code",
+            "data": {
+              "language": "typescript",
+              "text": "fn main() { println!(\"日本語\"); }"
+            }
+          }
+        ],
+        "tree": [
+          {
+            "id": "0@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "106@1",
+            "parent": "0@1",
+            "trash": false
+          },
+          {
+            "id": "218@1",
+            "parent": "106@1",
+            "trash": false
+          },
+          {
+            "id": "182@1",
+            "parent": "0@1",
+            "trash": false
+          },
+          {
+            "id": "190@2",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "216@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "17@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "87@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "149@1",
+            "parent": null,
+            "trash": false
+          }
+        ],
+        "frontiers": {
+          "2": 224
+        }
+      }
+    },
+    {
+      "file": "update-06-trash.loro",
+      "state": {
+        "blocks": [
+          {
+            "id": "0@1",
+            "kind": "heading",
+            "data": {
+              "level": 3,
+              "text": "コンテキスト Notes 🙂"
+            }
+          },
+          {
+            "id": "106@1",
+            "kind": "paragraph",
+            "data": {
+              "text": "Edited  declaration derives every consumer."
+            },
+            "marks": [
+              {
+                "start": 0,
+                "end": 4,
+                "tool": "code",
+                "value": {
+                  "mark": "flag"
+                }
+              },
+              {
+                "start": 8,
+                "end": 19,
+                "tool": "italic",
+                "value": {
+                  "mark": "flag"
+                }
+              }
+            ]
+          },
+          {
+            "id": "218@1",
+            "kind": "paragraph",
+            "data": {
+              "text": "deep child"
+            }
+          },
+          {
+            "id": "190@2",
+            "kind": "paragraph",
+            "data": {
+              "text": "Added after the capture began."
+            },
+            "marks": [
+              {
+                "start": 6,
+                "end": 9,
+                "tool": "bold",
+                "value": {
+                  "mark": "flag"
+                }
+              }
+            ]
+          },
+          {
+            "id": "216@1",
+            "kind": "divider",
+            "data": {}
+          },
+          {
+            "id": "17@1",
+            "kind": "quote",
+            "data": {
+              "text": "The大切itten surface keeps café, 日本語, 👍🏽 and combining é intact."
+            },
+            "marks": [
+              {
+                "start": 0,
+                "end": 9,
+                "tool": "bold",
+                "value": {
+                  "mark": "flag"
+                }
+              },
+              {
+                "start": 2,
+                "end": 12,
+                "tool": "italic",
+                "value": {
+                  "mark": "flag"
+                }
+              },
+              {
+                "start": 9,
+                "end": 12,
+                "tool": "link",
+                "value": {
+                  "mark": "text",
+                  "value": "https://theoremharness.com/notes"
+                }
+              }
+            ]
+          },
+          {
+            "id": "87@1",
+            "kind": "checklist",
+            "data": {
+              "items": [
+                {
+                  "checked": false,
+                  "text": "第一"
+                },
+                {
+                  "checked": false,
+                  "text": "second item"
+                }
+              ]
+            },
+            "marks": [
+              {
+                "start": 0,
+                "end": 3,
+                "tool": "bold",
+                "value": {
+                  "mark": "flag"
+                }
+              }
+            ]
+          },
+          {
+            "id": "149@1",
+            "kind": "code",
+            "data": {
+              "language": "typescript",
+              "text": "fn main() { println!(\"日本語\"); }"
+            }
+          }
+        ],
+        "tree": [
+          {
+            "id": "0@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "106@1",
+            "parent": "0@1",
+            "trash": false
+          },
+          {
+            "id": "218@1",
+            "parent": "106@1",
+            "trash": false
+          },
+          {
+            "id": "190@2",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "216@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "17@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "87@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "149@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "225@2",
+            "parent": null,
+            "trash": true
+          },
+          {
+            "id": "182@1",
+            "parent": "225@2",
+            "trash": false
+          }
+        ],
+        "frontiers": {
+          "2": 227
+        }
+      }
+    },
+    {
+      "file": "update-07-unicode.loro",
+      "state": {
+        "blocks": [
+          {
+            "id": "0@1",
+            "kind": "heading",
+            "data": {
+              "level": 3,
+              "text": "コンテキスト Notes 🙂"
+            }
+          },
+          {
+            "id": "106@1",
+            "kind": "paragraph",
+            "data": {
+              "text": "Edited  declaration derives every consumer."
+            },
+            "marks": [
+              {
+                "start": 0,
+                "end": 4,
+                "tool": "code",
+                "value": {
+                  "mark": "flag"
+                }
+              },
+              {
+                "start": 8,
+                "end": 19,
+                "tool": "italic",
+                "value": {
+                  "mark": "flag"
+                }
+              }
+            ]
+          },
+          {
+            "id": "218@1",
+            "kind": "paragraph",
+            "data": {
+              "text": "deep child "
+            }
+          },
+          {
+            "id": "249@2",
+            "kind": "paragraph",
+            "data": {
+              "text": "👩👩👧 日本語 é"
+            },
+            "marks": [
+              {
+                "start": 0,
+                "end": 16,
+                "tool": "bold",
+                "value": {
+                  "mark": "flag"
+                }
+              }
+            ]
+          },
+          {
+            "id": "190@2",
+            "kind": "paragraph",
+            "data": {
+              "text": "Added after the capture began."
+            },
+            "marks": [
+              {
+                "start": 6,
+                "end": 9,
+                "tool": "bold",
+                "value": {
+                  "mark": "flag"
+                }
+              }
+            ]
+          },
+          {
+            "id": "216@1",
+            "kind": "divider",
+            "data": {}
+          },
+          {
+            "id": "17@1",
+            "kind": "quote",
+            "data": {
+              "text": "The大切itten surface keeps café, 日本語, 👍🏽 and combining é intact."
+            },
+            "marks": [
+              {
+                "start": 0,
+                "end": 9,
+                "tool": "bold",
+                "value": {
+                  "mark": "flag"
+                }
+              },
+              {
+                "start": 2,
+                "end": 12,
+                "tool": "italic",
+                "value": {
+                  "mark": "flag"
+                }
+              },
+              {
+                "start": 9,
+                "end": 12,
+                "tool": "link",
+                "value": {
+                  "mark": "text",
+                  "value": "https://theoremharness.com/notes"
+                }
+              }
+            ]
+          },
+          {
+            "id": "87@1",
+            "kind": "checklist",
+            "data": {
+              "items": [
+                {
+                  "checked": false,
+                  "text": "第一"
+                },
+                {
+                  "checked": false,
+                  "text": "second item"
+                }
+              ]
+            },
+            "marks": [
+              {
+                "start": 0,
+                "end": 3,
+                "tool": "bold",
+                "value": {
+                  "mark": "flag"
+                }
+              }
+            ]
+          },
+          {
+            "id": "149@1",
+            "kind": "code",
+            "data": {
+              "language": "typescript",
+              "text": "fn main() { println!(\"日本語\"); }"
+            }
+          }
+        ],
+        "tree": [
+          {
+            "id": "0@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "106@1",
+            "parent": "0@1",
+            "trash": false
+          },
+          {
+            "id": "218@1",
+            "parent": "106@1",
+            "trash": false
+          },
+          {
+            "id": "249@2",
+            "parent": "106@1",
+            "trash": false
+          },
+          {
+            "id": "190@2",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "216@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "17@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "87@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "149@1",
+            "parent": null,
+            "trash": false
+          },
+          {
+            "id": "225@2",
+            "parent": null,
+            "trash": true
+          },
+          {
+            "id": "182@1",
+            "parent": "225@2",
+            "trash": false
+          }
+        ],
+        "frontiers": {
+          "2": 263
+        }
+      }
+    }
+  ]
+}

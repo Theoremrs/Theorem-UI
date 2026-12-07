@@ -1,0 +1,10 @@
+{
+  "kind": "cables-custom-op",
+  "source": "const x=op.inFloat(\"x\",0);\nconst gain=op.inFloat(\"gain\",1);\nconst bias=op.inFloat(\"bias\",0);\nconst result=op.outNumber(\"result\");\nfunction update(){result.set(gain.get()*x.get()+bias.get());}\nx.onChange=update;gain.onChange=update;bias.onChange=update;update();\n",
+  "opName": "Ops.Theorem.Acceptance.Affine_439041101",
+  "ports": {
+    "x": 0,
+    "gain": 1,
+    "bias": 0
+  }
+}

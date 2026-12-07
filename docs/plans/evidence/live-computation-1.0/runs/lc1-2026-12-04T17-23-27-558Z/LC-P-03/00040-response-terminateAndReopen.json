@@ -1,0 +1,19 @@
+{
+  "session": {
+    "sessionId": "sess-LC-P-03-2",
+    "caseId": "LC-P-03"
+  },
+  "termination": {
+    "method": "kill-process",
+    "oldPid": 84173,
+    "newPid": 84252,
+    "reopenSource": "durable-store",
+    "evidenceRefs": [
+      {
+        "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/live-computation-1.0/docs/plans/evidence/live-computation-1.0/runs/lc1-2026-12-04T17-23-27-558Z/LC-P-03/adapter-evidence/006-termination-84173-to-84252.json",
+        "sha256": "86620be0d94869683bd85f6cdc56766eb444ba3fb53e7b26e965e8a09dac1287",
+        "mediaType": "application/json"
+      }
+    ]
+  }
+}

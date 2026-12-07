@@ -83,6 +83,94 @@ export default ''
   },
 }
 
+// App source bundling runs in the browser via esbuild-wasm (export.ts's
+// browserEsbuild); the Cloudflare Worker SSR bundle never compiles Apps and
+// would otherwise embed the 13.6 MiB esbuild.wasm binary in the server script.
+const esbuildServerStub: Plugin = {
+  name: 'theorem:esbuild-server-stub',
+  enforce: 'pre',
+  applyToEnvironment: (environment) => environment.name !== 'client',
+  resolveId(id) {
+    if (id === 'esbuild-wasm') return '\0theorem:esbuild-wasm'
+    if (id.startsWith('esbuild-wasm/')) return '\0theorem:esbuild-wasm-asset'
+  },
+  load(id) {
+    if (id === '\0theorem:esbuild-wasm')
+      return `const unavailable = () =>
+  Promise.reject(new Error('esbuild-wasm runs in the browser, not on the server.'))
+export const initialize = unavailable
+export const build = unavailable
+export const transform = unavailable
+export default { initialize, build, transform }
+`
+    if (id === '\0theorem:esbuild-wasm-asset') return `export default ''\n`
+  },
+}
+
+// Rapier 2D physics (3.3 MiB inlined WASM) only steps browser scenes and Apps;
+// stubbing it out of non-client SSR keeps the Worker well under Cloudflare's
+// uncompressed script limit while the browser keeps the real package.
+const rapierServerStub: Plugin = {
+  name: 'theorem:rapier-server-stub',
+  enforce: 'pre',
+  applyToEnvironment: (environment) => environment.name !== 'client',
+  resolveId(id) {
+    if (id === '@dimforge/rapier2d-compat') return '\0theorem:rapier2d-compat'
+  },
+  load(id) {
+    if (id === '\0theorem:rapier2d-compat')
+      return `const unavailable = () =>
+  Promise.reject(new Error('Rapier 2D runs in the browser, not on the server.'))
+export const init = unavailable
+export default { init }
+`
+  },
+}
+
+// SceneryStack's kite/paper dependency calls canvas.getContext('2d') at import
+// time, which fails in SSR/Worker environments. Client bundles and authored Apps
+// always receive the real pinned scenerystack@3.0.0 package.
+const sceneryServerStub: Plugin = {
+  name: 'theorem:scenery-server-stub',
+  enforce: 'pre',
+  applyToEnvironment: (environment) => environment.name !== 'client',
+  resolveId(id) {
+    if (id === 'scenerystack' || id.startsWith('scenerystack/'))
+      return `\0theorem:scenery-stub:${id}`
+  },
+  load(id) {
+    if (id.startsWith('\0theorem:scenery-stub:')) {
+      return `const noop = class {};
+export const Display = noop;
+export const Node = noop;
+export const Circle = noop;
+export const Rectangle = noop;
+export const Path = noop;
+export const Text = noop;
+export const DragListener = noop;
+export const KeyboardDragListener = noop;
+export const RichDragListener = noop;
+export const KeyboardListener = noop;
+export const FireListener = noop;
+export const Property = noop;
+export const BooleanProperty = noop;
+export const DerivedProperty = noop;
+export const stepTimer = { emit() {}, addListener() {}, removeListener() {} };
+export const Vector2 = noop;
+export const Bounds2 = noop;
+export const Matrix3 = noop;
+export const Transform3 = noop;
+export const Shape = noop;
+export const RectangularPushButton = noop;
+export const FlatAppearanceStrategy = noop;
+export const nullSoundPlayer = { play() {}, stop() {} };
+export const Tandem = { OPT_OUT: {} };
+export default {};
+`
+    }
+  },
+}
+
 // The personal Theorem serves the API and is its OAuth issuer; it grants the
 // theorem-ui client models:invoke.
 const theoremVars = {
@@ -128,14 +216,39 @@ const config = defineConfig({
   assetsInclude: ['**/*.bin'],
   resolve: {
     tsconfigPaths: true,
-    alias: cloudflare
-      ? [{ find: /^\.\/routeTree\.gen$/, replacement: workerRouteTree }]
-      : [],
+    alias: [
+      // The two Document Engine packages are consumed as SOURCE in the app
+      // bundle, by name, exactly as the root tsconfig maps them for tsc and the
+      // tests. `packages/*` is not a bun workspace, and a `file:` dependency
+      // would be copied into node_modules with its own materialized peers -- a
+      // second `loro-crdt`, whose WASM keeps state per module instance, so
+      // `instanceof LoroDoc` fails and every document operation refuses. One
+      // resolution, one instance: packages/document-engine's packaging test is
+      // the gate, and these two entries are half of it.
+      {
+        find: /^@theorem\/document-engine$/,
+        replacement: fileURLToPath(
+          new URL('./packages/document-engine/src/index.ts', import.meta.url),
+        ),
+      },
+      {
+        find: /^@theorem\/loro-editorjs$/,
+        replacement: fileURLToPath(
+          new URL('./packages/loro-editorjs/src/index.ts', import.meta.url),
+        ),
+      },
+      ...(cloudflare
+        ? [{ find: /^\.\/routeTree\.gen$/, replacement: workerRouteTree }]
+        : []),
+    ],
   },
   plugins: [
     cloudflare && loroForWorkers,
     diffsServerStub,
     rustyredServerStub,
+    esbuildServerStub,
+    rapierServerStub,
+    sceneryServerStub,
     tailwindcss(),
     // Noun icons are filled contours on a 100 viewBox with no declared fill.
     svgr({
@@ -186,7 +299,9 @@ const config = defineConfig({
           workers_dev: true,
           vars: theoremVars,
           ...(q8Bucket && {
-            r2_buckets: [{ binding: 'THEOREM_Q8_MODELS', bucket_name: q8Bucket }],
+            r2_buckets: [
+              { binding: 'THEOREM_Q8_MODELS', bucket_name: q8Bucket },
+            ],
           }),
           // Workers Builds deploys other branches with `wrangler preview`,
           // which takes its vars from here; Previews talk to the same Theorem.
@@ -241,6 +356,7 @@ const config = defineConfig({
           '/api/project-files/v1/**': {
             handler: './src/server/files-proxy.ts',
           },
+          '/api/publish/v1/**': { handler: './src/server/publish-nitro.ts' },
         }),
         // Dictation upgrades to a WebSocket on both hosts: the fetch proxy
         // drops the upgrade header, so this nitro route hands it to crossws

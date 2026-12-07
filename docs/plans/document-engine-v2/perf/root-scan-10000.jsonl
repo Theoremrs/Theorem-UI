@@ -1,0 +1,2 @@
+{"metric":"edit_only","blocks":10000,"edits":786,"bytes":0,"median_ms":15.537,"min_ms":15.473,"max_ms":17.112,"runs_ms":[17.112,16.887,15.492,15.537,15.473]}
+{"metric":"edit_only","blocks":10000,"edits":786,"bytes":0,"median_ms":14.789,"min_ms":14.535,"max_ms":17.877,"runs_ms":[17.877,15.627,14.789,14.535,14.596]}

@@ -1,4 +1,4 @@
-// SOURCING: @tanstack/react-query (useQuery, useMutation with a scope so edits save one at a time, useMutationState for the edits still saving) and zod (parsing Theorem's answer once, where it comes in); the layout itself is note-sections.ts
+// SOURCING: the @theoremharness/sdk documents client (notesLayout, saveNotesLayout, through lib/theorem/client), @tanstack/react-query (useQuery, useMutation with a scope so edits save one at a time, useMutationState for the edits still saving) and zod (parsing Theorem's answer once, where it comes in); the layout itself is note-sections.ts
 //
 // The Notes panel's sections, their order and folding, and which row sits in
 // which section, kept in Theorem as one document per account so every device
@@ -19,12 +19,10 @@ import type {
   SectionItem,
   SectionLayout,
 } from '@/components/notes/note-sections'
-import { mutate } from './client'
+import { mutate, theorem } from './client'
 import type { MutationHeaders } from './client'
-import { theoremJson } from './passthrough'
 
 const SCHEMA = 'theorem-document/2'
-const LAYOUT_PATH = '/api/documents/v2/layouts/notes'
 const STALE_TRIES = 3
 
 /** The layout Theorem holds, and the revision a write must name to replace it. */
@@ -73,16 +71,11 @@ export function layoutWrite(
   headers: MutationHeaders,
 ) {
   return {
-    path: LAYOUT_PATH,
-    init: {
-      method: 'PUT',
-      headers: { ...headers, 'If-Match': String(revision) },
-      body: {
-        schema: SCHEMA,
-        idempotencyKey: headers['Idempotency-Key'],
-        layout,
-      },
-    },
+    ...headers,
+    'If-Match': String(revision),
+    schema: SCHEMA,
+    idempotencyKey: headers['Idempotency-Key'],
+    layout,
   }
 }
 
@@ -145,13 +138,16 @@ export const notesLayoutKey = ['theorem', 'notes', 'layout'] as const
 const NEVER_SAVED: StoredLayout = { layout: null, revision: 0 }
 
 const readLayout = async () =>
-  parseStoredLayout(await theoremJson(`${LAYOUT_PATH}?schema=${SCHEMA}`))
+  parseStoredLayout(await theorem().documents.notesLayout({ schema: SCHEMA }))
 
 const putLayout = (layout: SectionLayout, revision: number) =>
-  mutate(async (headers) => {
-    const { path, init } = layoutWrite(layout, revision, headers)
-    return parseStoredLayout(await theoremJson(path, init))
-  })
+  mutate(async (headers) =>
+    parseStoredLayout(
+      await theorem().documents.saveNotesLayout(
+        layoutWrite(layout, revision, headers),
+      ),
+    ),
+  )
 
 /**
  * The layout as the person arranged it, with edits still saving already in

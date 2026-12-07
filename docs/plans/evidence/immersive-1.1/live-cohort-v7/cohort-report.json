@@ -1,0 +1,1499 @@
+{
+  "schema": "theorem.immersive.live-cohort-report/1",
+  "specVersion": "1.1",
+  "startedAt": "2026-12-04T02:09:32.841Z",
+  "provenance": "diagnostic-real-model-turnkey",
+  "officialAcceptance": false,
+  "humanFeatureAcceptance": "not-assessed",
+  "model": "openrouter/deepseek/deepseek-v4-flash-0731",
+  "uiEndpoint": "http://localhost:3109",
+  "capabilitiesPublished": true,
+  "mode": "cohort",
+  "trials": [
+    {
+      "trialId": "GEN-SPATIAL-T1",
+      "kind": "unfamiliar-cohort",
+      "promptId": "GEN-SPATIAL",
+      "family": "spatial-geometric",
+      "trialNumber": 1,
+      "prompt": "Help me investigate how moving a light source changes shadows cast by objects. Make an artifact where I can move the source and objects directly, inspect what changed, keep a comparison, and reopen my experiment.",
+      "requiredTask": "Move source/object, observe geometric consequence, preserve comparison and durable edit.",
+      "status": "passed-diagnostic",
+      "totalDurationMs": 1080157,
+      "attempts": [
+        {
+          "attempt": 0,
+          "label": "GEN-SPATIAL-T1-attempt0",
+          "runId": "harnessrun:chat-561bfba07fc0429921bfc6029f7176d0",
+          "threadUrl": "http://localhost:3109/c/chatthread_sha256%3Addf6d3e315bb88b0e5684a71a",
+          "modelUsed": "openrouter/deepseek/deepseek-v4-flash-0731",
+          "durationMs": 372493,
+          "outcome": "failed",
+          "contractMarkers": {
+            "actualPromptInRequest": true,
+            "sceneryApiReference": true,
+            "executableImportExample": true,
+            "sharedControlPreset": true,
+            "noSliderRule": true,
+            "fullWorkspaceRule": true,
+            "writeAppOffered": true
+          },
+          "modelRequestRef": {
+            "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v7/GEN-SPATIAL-T1/GEN-SPATIAL-T1-attempt0-model-requests.json",
+            "sha256": "7e6fdb3d2cc488933c52f2ebd5b4552fb8559d94667f68c9bc1e99fb7e7906af",
+            "bytes": 7993317
+          },
+          "authoredRef": {
+            "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v7/GEN-SPATIAL-T1/GEN-SPATIAL-T1-attempt0-authored.html",
+            "sha256": "6d1c6f3e78a4b03bfc3044075ffbdaef7ad1fa60af1de02b587c6a6e3950f787",
+            "bytes": 43834,
+            "title": "Shadow Lab"
+          },
+          "detectedSceneryImports": [
+            "scenerystack/dot",
+            "scenerystack/kite",
+            "scenerystack/scenery",
+            "@theorem/scenery",
+            "@theorem/scenery"
+          ],
+          "hasArtifact": true,
+          "zeroSliders": true,
+          "usesScenery": false,
+          "noErrorOverlay": true,
+          "inspection": {
+            "hostInfo": {
+              "hasFocusedWorkspace": true,
+              "hasRuntime": true,
+              "runtimeDataset": {
+                "slot": "artifact-runtime",
+                "runtimeId": "runtime-1",
+                "visible": "true"
+              },
+              "workspaceRect": {
+                "x": 284,
+                "y": 3,
+                "width": 1153,
+                "height": 894,
+                "top": 3,
+                "right": 1437,
+                "bottom": 897,
+                "left": 284
+              },
+              "sceneRect": {
+                "x": 284,
+                "y": 3,
+                "width": 1153,
+                "height": 894,
+                "top": 3,
+                "right": 1437,
+                "bottom": 897,
+                "left": 284
+              },
+              "composerRect": {
+                "x": 1397,
+                "y": 11,
+                "width": 32,
+                "height": 32,
+                "top": 11,
+                "right": 1429,
+                "bottom": 43,
+                "left": 1397
+              },
+              "capabilityDegradations": []
+            },
+            "frameInfo": {
+              "present": true,
+              "url": "blob:http://localhost:3109/b9a9bbde-6671-40eb-ae98-e02aeab1965d",
+              "rangeInputs": 0,
+              "visibleAriaSliders": 0,
+              "ariaSliders": [],
+              "sceneryStages": 0,
+              "canvases": 0,
+              "svgs": 0,
+              "sceneryRegistry": {
+                "liveDisplays": 1,
+                "liveNodes": 1,
+                "liveListeners": 0,
+                "roles": []
+              },
+              "textPreview": "",
+              "hasErrorOverlay": false
+            },
+            "beforeScreenshot": {
+              "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v7/GEN-SPATIAL-T1/GEN-SPATIAL-T1-attempt0-before.png",
+              "sha256": "a950e329bc168c3d31821ae02816df5f51500b826abed1f76bf8c1e8a450aed7",
+              "bytes": 66529
+            },
+            "realInteraction": {
+              "exercised": true,
+              "dragFrom": [
+                861,
+                378
+              ],
+              "dragTo": [
+                921,
+                343
+              ],
+              "pixelsChanged": true,
+              "stageClip": {
+                "x": 304,
+                "y": 47,
+                "width": 1113,
+                "height": 536
+              },
+              "beforeSha256": "a950e329bc168c3d31821ae02816df5f51500b826abed1f76bf8c1e8a450aed7",
+              "afterSha256": "4fa05d34b391d4b83d999120bde587240548346c2f46d1f2197a164d59804ae7"
+            }
+          }
+        },
+        {
+          "attempt": 1,
+          "label": "GEN-SPATIAL-T1-repair1",
+          "runId": "harnessrun:chat-141a328ab820b63df4dbf63c0adb981c",
+          "threadUrl": "http://localhost:3109/c/chatthread_sha256%3Addf6d3e315bb88b0e5684a71a",
+          "modelUsed": "openrouter/deepseek/deepseek-v4-flash-0731",
+          "durationMs": 371186,
+          "outcome": "failed",
+          "contractMarkers": {
+            "actualPromptInRequest": true,
+            "sceneryApiReference": true,
+            "executableImportExample": true,
+            "sharedControlPreset": true,
+            "noSliderRule": true,
+            "fullWorkspaceRule": true,
+            "writeAppOffered": true
+          },
+          "modelRequestRef": {
+            "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v7/GEN-SPATIAL-T1/GEN-SPATIAL-T1-repair1-model-requests.json",
+            "sha256": "e3da080c45ac33cad78e2c2a31e9bd8099bb6088822a0d7623b0ecdb44382ad7",
+            "bytes": 6338886
+          },
+          "authoredRef": null,
+          "detectedSceneryImports": [],
+          "hasArtifact": true,
+          "zeroSliders": true,
+          "usesScenery": false,
+          "noErrorOverlay": true,
+          "inspection": {
+            "hostInfo": {
+              "hasFocusedWorkspace": true,
+              "hasRuntime": true,
+              "runtimeDataset": {
+                "slot": "artifact-runtime",
+                "runtimeId": "runtime-1",
+                "visible": "true"
+              },
+              "workspaceRect": {
+                "x": 284,
+                "y": 3,
+                "width": 1153,
+                "height": 894,
+                "top": 3,
+                "right": 1437,
+                "bottom": 897,
+                "left": 284
+              },
+              "sceneRect": {
+                "x": 284,
+                "y": 3,
+                "width": 1153,
+                "height": 894,
+                "top": 3,
+                "right": 1437,
+                "bottom": 897,
+                "left": 284
+              },
+              "composerRect": {
+                "x": 1397,
+                "y": 11,
+                "width": 32,
+                "height": 32,
+                "top": 11,
+                "right": 1429,
+                "bottom": 43,
+                "left": 1397
+              },
+              "capabilityDegradations": []
+            },
+            "frameInfo": {
+              "present": true,
+              "url": "blob:http://localhost:3109/b9a9bbde-6671-40eb-ae98-e02aeab1965d",
+              "rangeInputs": 0,
+              "visibleAriaSliders": 0,
+              "ariaSliders": [],
+              "sceneryStages": 0,
+              "canvases": 0,
+              "svgs": 0,
+              "sceneryRegistry": {
+                "liveDisplays": 1,
+                "liveNodes": 1,
+                "liveListeners": 0,
+                "roles": []
+              },
+              "textPreview": "",
+              "hasErrorOverlay": false
+            },
+            "beforeScreenshot": {
+              "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v7/GEN-SPATIAL-T1/GEN-SPATIAL-T1-repair1-before.png",
+              "sha256": "2ed37a335c10853399eb6308503ba9d9a1662c01faa1c48e8f1773ef39cacde5",
+              "bytes": 67065
+            },
+            "realInteraction": {
+              "exercised": true,
+              "dragFrom": [
+                861,
+                378
+              ],
+              "dragTo": [
+                921,
+                343
+              ],
+              "pixelsChanged": true,
+              "stageClip": {
+                "x": 304,
+                "y": 47,
+                "width": 1113,
+                "height": 536
+              },
+              "beforeSha256": "2ed37a335c10853399eb6308503ba9d9a1662c01faa1c48e8f1773ef39cacde5",
+              "afterSha256": "5e71aa0e71f098510e11c8cd90757e32177937f7836ee17513dc78b75e952428"
+            }
+          }
+        },
+        {
+          "attempt": 2,
+          "label": "GEN-SPATIAL-T1-repair2",
+          "runId": "harnessrun:chat-4dfbfb610dff1a9afdbc9253b9eef65d",
+          "threadUrl": "http://localhost:3109/c/chatthread_sha256%3Addf6d3e315bb88b0e5684a71a",
+          "modelUsed": "openrouter/deepseek/deepseek-v4-flash-0731",
+          "durationMs": 318597,
+          "outcome": "completed",
+          "contractMarkers": {
+            "actualPromptInRequest": true,
+            "sceneryApiReference": true,
+            "executableImportExample": true,
+            "sharedControlPreset": true,
+            "noSliderRule": true,
+            "fullWorkspaceRule": true,
+            "writeAppOffered": true
+          },
+          "modelRequestRef": {
+            "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v7/GEN-SPATIAL-T1/GEN-SPATIAL-T1-repair2-model-requests.json",
+            "sha256": "2f1be38f14ddbdad4e8ea56e2dd76f6eeb65723dbc104fee2c16cb27624998e7",
+            "bytes": 7401888
+          },
+          "authoredRef": {
+            "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v7/GEN-SPATIAL-T1/GEN-SPATIAL-T1-repair2-authored.html",
+            "sha256": "72c6a9c25b400dfa544dfc5cc5736215944fb223949b6f35bcecebe978a31fde",
+            "bytes": 26782,
+            "title": "Shadow Lab — Interactive Shadow Investigation"
+          },
+          "detectedSceneryImports": [
+            "scenerystack/dot",
+            "scenerystack/scenery",
+            "scenerystack/kite",
+            "@theorem/scenery"
+          ],
+          "hasArtifact": true,
+          "zeroSliders": true,
+          "usesScenery": true,
+          "noErrorOverlay": true,
+          "inspection": {
+            "hostInfo": {
+              "hasFocusedWorkspace": true,
+              "hasRuntime": true,
+              "runtimeDataset": {
+                "slot": "artifact-runtime",
+                "runtimeId": "runtime-2",
+                "visible": "true"
+              },
+              "workspaceRect": {
+                "x": 284,
+                "y": 3,
+                "width": 1153,
+                "height": 894,
+                "top": 3,
+                "right": 1437,
+                "bottom": 897,
+                "left": 284
+              },
+              "sceneRect": {
+                "x": 284,
+                "y": 3,
+                "width": 1153,
+                "height": 894,
+                "top": 3,
+                "right": 1437,
+                "bottom": 897,
+                "left": 284
+              },
+              "composerRect": {
+                "x": 1405,
+                "y": 3,
+                "width": 32,
+                "height": 32,
+                "top": 3,
+                "right": 1437,
+                "bottom": 35,
+                "left": 1405
+              },
+              "capabilityDegradations": []
+            },
+            "frameInfo": {
+              "present": true,
+              "url": "blob:http://localhost:3109/1ca2ea7c-bfb7-4590-90d2-771e95532dce",
+              "rangeInputs": 0,
+              "visibleAriaSliders": 0,
+              "ariaSliders": [],
+              "sceneryStages": 1,
+              "canvases": 0,
+              "svgs": 3,
+              "sceneryRegistry": {
+                "liveDisplays": 1,
+                "liveNodes": 30,
+                "liveListeners": 40,
+                "roles": [
+                  "grab",
+                  "probe",
+                  "compare"
+                ]
+              },
+              "textPreview": "Interactive artifact stage Light source o1 o2 o3 o1 shadow length probe (m) o1 shadow length: 1.38 m (reading). Activate to inspect details. o1 shadow length: 1.38 m (Point light; flat floor at y = −3 m; the block stands on the floor.) [reading] o2 shadow length probe (m) o2 shadow length: 2.07 m (reading). Activate to inspect details. o2 shadow length: 2.07 m (Point light; flat floor at y = −3 m;",
+              "hasErrorOverlay": false
+            },
+            "beforeScreenshot": {
+              "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v7/GEN-SPATIAL-T1/GEN-SPATIAL-T1-repair2-before.png",
+              "sha256": "39de9ee1f46013bf4ca747b44b31114f602d42ab4f3cc4cc419dca7fadd9bf62",
+              "bytes": 129626
+            },
+            "realInteraction": {
+              "exercised": true,
+              "dragFrom": [
+                861,
+                378
+              ],
+              "dragTo": [
+                921,
+                343
+              ],
+              "pixelsChanged": true,
+              "stageClip": {
+                "x": 304,
+                "y": 47,
+                "width": 1113,
+                "height": 536
+              },
+              "beforeSha256": "39de9ee1f46013bf4ca747b44b31114f602d42ab4f3cc4cc419dca7fadd9bf62",
+              "afterSha256": "8297701051f15f6c73995dc79f9124e8fb2bbca722c0efeffc0f3330f68841f9"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "trialId": "GEN-SPATIAL-T2",
+      "kind": "unfamiliar-cohort",
+      "promptId": "GEN-SPATIAL",
+      "family": "spatial-geometric",
+      "trialNumber": 2,
+      "prompt": "Help me investigate how moving a light source changes shadows cast by objects. Make an artifact where I can move the source and objects directly, inspect what changed, keep a comparison, and reopen my experiment.",
+      "requiredTask": "Move source/object, observe geometric consequence, preserve comparison and durable edit.",
+      "status": "passed-diagnostic",
+      "totalDurationMs": 341848,
+      "attempts": [
+        {
+          "attempt": 0,
+          "label": "GEN-SPATIAL-T2-attempt0",
+          "runId": "harnessrun:chat-332f91faa2ce2e50d17858731616ad7e",
+          "threadUrl": "http://localhost:3109/c/chatthread_sha256%3Af058834a6b107c9a68fa0b8bb",
+          "modelUsed": "openrouter/deepseek/deepseek-v4-flash-0731",
+          "durationMs": 333069,
+          "outcome": "completed",
+          "contractMarkers": {
+            "actualPromptInRequest": true,
+            "sceneryApiReference": true,
+            "executableImportExample": true,
+            "sharedControlPreset": true,
+            "noSliderRule": true,
+            "fullWorkspaceRule": true,
+            "writeAppOffered": true
+          },
+          "modelRequestRef": {
+            "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v7/GEN-SPATIAL-T2/GEN-SPATIAL-T2-attempt0-model-requests.json",
+            "sha256": "985a212d9ad4db9536edb96b4236aa400f056d901ef7a485ec1b639f39df1af8",
+            "bytes": 8424842
+          },
+          "authoredRef": {
+            "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v7/GEN-SPATIAL-T2/GEN-SPATIAL-T2-attempt0-authored.html",
+            "sha256": "143b5c40223b701c88234ac532dfbd1a36e0e31f02c084ca957f4aa83847f9e9",
+            "bytes": 27934,
+            "title": "Moving light, changing shadows"
+          },
+          "detectedSceneryImports": [
+            "scenerystack/dot",
+            "scenerystack/axon",
+            "scenerystack/scenery",
+            "scenerystack/kite",
+            "@theorem/scenery",
+            "@theorem/scenery"
+          ],
+          "hasArtifact": true,
+          "zeroSliders": true,
+          "usesScenery": true,
+          "noErrorOverlay": true,
+          "inspection": {
+            "hostInfo": {
+              "hasFocusedWorkspace": true,
+              "hasRuntime": true,
+              "runtimeDataset": {
+                "slot": "artifact-runtime",
+                "runtimeId": "runtime-1",
+                "visible": "true"
+              },
+              "workspaceRect": {
+                "x": 284,
+                "y": 3,
+                "width": 1153,
+                "height": 894,
+                "top": 3,
+                "right": 1437,
+                "bottom": 897,
+                "left": 284
+              },
+              "sceneRect": {
+                "x": 284,
+                "y": 3,
+                "width": 1153,
+                "height": 894,
+                "top": 3,
+                "right": 1437,
+                "bottom": 897,
+                "left": 284
+              },
+              "composerRect": {
+                "x": 1397,
+                "y": 11,
+                "width": 32,
+                "height": 32,
+                "top": 11,
+                "right": 1429,
+                "bottom": 43,
+                "left": 1397
+              },
+              "capabilityDegradations": []
+            },
+            "frameInfo": {
+              "present": true,
+              "url": "blob:http://localhost:3109/f274bbb5-12b4-4710-98d0-7a02e4fa422d",
+              "rangeInputs": 0,
+              "visibleAriaSliders": 0,
+              "ariaSliders": [],
+              "sceneryStages": 1,
+              "canvases": 0,
+              "svgs": 3,
+              "sceneryRegistry": {
+                "liveDisplays": 1,
+                "liveNodes": 28,
+                "liveListeners": 34,
+                "roles": [
+                  "grab",
+                  "probe",
+                  "compare"
+                ]
+              },
+              "textPreview": "Interactive artifact stage Scene actions Reset Undo last change Light source Post A position Post A height Post B position Post B height Light height probe (m) Light height: 3.60 m (reading). Activate to inspect details. Light height: 3.60 m [reading] Shadow length · post A probe (m) Shadow length · post A: 2.51 m (reading). Activate to inspect details. Shadow length · post A: 2.51 m (Ground shado",
+              "hasErrorOverlay": false
+            },
+            "beforeScreenshot": {
+              "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v7/GEN-SPATIAL-T2/GEN-SPATIAL-T2-attempt0-before.png",
+              "sha256": "1340ad059ff66df1791617e111ee4a4f0ddde8b3a3e33124fe40c828786e7fb2",
+              "bytes": 97412
+            },
+            "realInteraction": {
+              "exercised": true,
+              "dragFrom": [
+                861,
+                378
+              ],
+              "dragTo": [
+                921,
+                343
+              ],
+              "pixelsChanged": true,
+              "stageClip": {
+                "x": 304,
+                "y": 47,
+                "width": 1113,
+                "height": 536
+              },
+              "beforeSha256": "1340ad059ff66df1791617e111ee4a4f0ddde8b3a3e33124fe40c828786e7fb2",
+              "afterSha256": "13282b899c3ad4718cf3cedb08b651114eebe10a0fcafb980fa44e67d2891119"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "trialId": "GEN-CONSTRUCTION-T1",
+      "kind": "unfamiliar-cohort",
+      "promptId": "GEN-CONSTRUCTION",
+      "family": "discrete-construction",
+      "trialNumber": 1,
+      "prompt": "Help me understand how paths through a network change when connections break. Make an artifact where I can build and disconnect routes, send something through them, inspect the resulting path, and keep my construction.",
+      "requiredTask": "Create/disconnect a real edge, observe a rule-defined route change, inspect and reopen.",
+      "status": "failed",
+      "totalDurationMs": 1068857,
+      "attempts": [
+        {
+          "attempt": 0,
+          "label": "GEN-CONSTRUCTION-T1-attempt0",
+          "runId": "harnessrun:chat-f9fcc51039ea13ce796c282ef3f67e73",
+          "threadUrl": "http://localhost:3109/c/chatthread_sha256%3Aea2af6bd8c28e06c31c52894d",
+          "modelUsed": "openrouter/deepseek/deepseek-v4-flash-0731",
+          "durationMs": 372821,
+          "outcome": "failed",
+          "contractMarkers": {
+            "actualPromptInRequest": true,
+            "sceneryApiReference": true,
+            "executableImportExample": true,
+            "sharedControlPreset": true,
+            "noSliderRule": true,
+            "fullWorkspaceRule": true,
+            "writeAppOffered": true
+          },
+          "modelRequestRef": {
+            "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v7/GEN-CONSTRUCTION-T1/GEN-CONSTRUCTION-T1-attempt0-model-requests.json",
+            "sha256": "35dcb433448a1f2289abb35631395c08aaa177cf01bad7bb938a4cbe703fbfc3",
+            "bytes": 4474663
+          },
+          "authoredRef": null,
+          "detectedSceneryImports": [],
+          "hasArtifact": false,
+          "zeroSliders": true,
+          "usesScenery": false,
+          "noErrorOverlay": true,
+          "inspection": {
+            "hostInfo": {
+              "hasFocusedWorkspace": false,
+              "hasRuntime": false,
+              "runtimeDataset": null,
+              "workspaceRect": {
+                "x": 284,
+                "y": 3,
+                "width": 1153,
+                "height": 894,
+                "top": 3,
+                "right": 1437,
+                "bottom": 897,
+                "left": 284
+              },
+              "sceneRect": null,
+              "composerRect": {
+                "x": 511.9375,
+                "y": 727.8125,
+                "width": 697.125,
+                "height": 145.15625,
+                "top": 727.8125,
+                "right": 1209.0625,
+                "bottom": 872.96875,
+                "left": 511.9375
+              },
+              "capabilityDegradations": []
+            },
+            "frameInfo": {
+              "present": false
+            },
+            "beforeScreenshot": {
+              "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v7/GEN-CONSTRUCTION-T1/GEN-CONSTRUCTION-T1-attempt0-before.png",
+              "sha256": "fe0b02831a923fe48201c9526ba04ef9446271512de5bb89426193152adbe77e",
+              "bytes": 178775
+            },
+            "realInteraction": {
+              "exercised": false
+            }
+          }
+        },
+        {
+          "attempt": 1,
+          "label": "GEN-CONSTRUCTION-T1-repair1",
+          "runId": "harnessrun:chat-680197aad24cbb6d48ede182ace20ec2",
+          "threadUrl": "http://localhost:3109/c/chatthread_sha256%3Aea2af6bd8c28e06c31c52894d",
+          "modelUsed": "openrouter/deepseek/deepseek-v4-flash-0731",
+          "durationMs": 371509,
+          "outcome": "failed",
+          "contractMarkers": {
+            "actualPromptInRequest": true,
+            "sceneryApiReference": true,
+            "executableImportExample": true,
+            "sharedControlPreset": true,
+            "noSliderRule": true,
+            "fullWorkspaceRule": true,
+            "writeAppOffered": true
+          },
+          "modelRequestRef": {
+            "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v7/GEN-CONSTRUCTION-T1/GEN-CONSTRUCTION-T1-repair1-model-requests.json",
+            "sha256": "916851daed6b548ee48b65d89b2ceda6dda734a414bef8b94dafdc6c8791bc97",
+            "bytes": 5132329
+          },
+          "authoredRef": null,
+          "detectedSceneryImports": [],
+          "hasArtifact": false,
+          "zeroSliders": true,
+          "usesScenery": false,
+          "noErrorOverlay": true,
+          "inspection": {
+            "hostInfo": {
+              "hasFocusedWorkspace": false,
+              "hasRuntime": false,
+              "runtimeDataset": null,
+              "workspaceRect": {
+                "x": 284,
+                "y": 3,
+                "width": 1153,
+                "height": 894,
+                "top": 3,
+                "right": 1437,
+                "bottom": 897,
+                "left": 284
+              },
+              "sceneRect": null,
+              "composerRect": {
+                "x": 511.9375,
+                "y": 727.84375,
+                "width": 697.125,
+                "height": 145.15625,
+                "top": 727.84375,
+                "right": 1209.0625,
+                "bottom": 873,
+                "left": 511.9375
+              },
+              "capabilityDegradations": []
+            },
+            "frameInfo": {
+              "present": false
+            },
+            "beforeScreenshot": {
+              "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v7/GEN-CONSTRUCTION-T1/GEN-CONSTRUCTION-T1-repair1-before.png",
+              "sha256": "5eb807b3a954ed6d2d33bdc0c86118d8954fcc4df9a493ca1925beda21ec6740",
+              "bytes": 257703
+            },
+            "realInteraction": {
+              "exercised": false
+            }
+          }
+        },
+        {
+          "attempt": 2,
+          "label": "GEN-CONSTRUCTION-T1-repair2",
+          "runId": "harnessrun:chat-25e4a474d76f3f6ca466f2e45d092882",
+          "threadUrl": "http://localhost:3109/c/chatthread_sha256%3Aea2af6bd8c28e06c31c52894d",
+          "modelUsed": "openrouter/deepseek/deepseek-v4-flash-0731",
+          "durationMs": 132548,
+          "outcome": "failed",
+          "contractMarkers": {
+            "actualPromptInRequest": true,
+            "sceneryApiReference": true,
+            "executableImportExample": true,
+            "sharedControlPreset": true,
+            "noSliderRule": true,
+            "fullWorkspaceRule": true,
+            "writeAppOffered": true
+          },
+          "modelRequestRef": {
+            "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v7/GEN-CONSTRUCTION-T1/GEN-CONSTRUCTION-T1-repair2-model-requests.json",
+            "sha256": "18233476a9a45006121f52a76a2cebea6f5f2d2275e98466b4d8932e409abb0c",
+            "bytes": 381505
+          },
+          "authoredRef": null,
+          "detectedSceneryImports": [],
+          "hasArtifact": false,
+          "zeroSliders": true,
+          "usesScenery": false,
+          "noErrorOverlay": true,
+          "inspection": {
+            "hostInfo": {
+              "hasFocusedWorkspace": false,
+              "hasRuntime": false,
+              "runtimeDataset": null,
+              "workspaceRect": {
+                "x": 284,
+                "y": 3,
+                "width": 1153,
+                "height": 894,
+                "top": 3,
+                "right": 1437,
+                "bottom": 897,
+                "left": 284
+              },
+              "sceneRect": null,
+              "composerRect": {
+                "x": 511.9375,
+                "y": 727.75,
+                "width": 697.125,
+                "height": 145.15625,
+                "top": 727.75,
+                "right": 1209.0625,
+                "bottom": 872.90625,
+                "left": 511.9375
+              },
+              "capabilityDegradations": []
+            },
+            "frameInfo": {
+              "present": false
+            },
+            "beforeScreenshot": {
+              "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v7/GEN-CONSTRUCTION-T1/GEN-CONSTRUCTION-T1-repair2-before.png",
+              "sha256": "da7b8c1ccc644402d2293b5305b21ba113aba83055988dd960e240b8e10e69c0",
+              "bytes": 111191
+            },
+            "realInteraction": {
+              "exercised": false
+            }
+          }
+        }
+      ]
+    },
+    {
+      "trialId": "GEN-CONSTRUCTION-T2",
+      "kind": "unfamiliar-cohort",
+      "promptId": "GEN-CONSTRUCTION",
+      "family": "discrete-construction",
+      "trialNumber": 2,
+      "prompt": "Help me understand how paths through a network change when connections break. Make an artifact where I can build and disconnect routes, send something through them, inspect the resulting path, and keep my construction.",
+      "requiredTask": "Create/disconnect a real edge, observe a rule-defined route change, inspect and reopen.",
+      "status": "failed",
+      "totalDurationMs": 1197007,
+      "attempts": [
+        {
+          "attempt": 0,
+          "label": "GEN-CONSTRUCTION-T2-attempt0",
+          "runId": "harnessrun:chat-97be73b4da213b0faa68a4ab447d2eb7",
+          "threadUrl": "http://localhost:3109/c/chatthread_sha256%3Af26347a345b6c934dbcf5ced6",
+          "modelUsed": "openrouter/deepseek/deepseek-v4-flash-0731",
+          "durationMs": 373649,
+          "outcome": "failed",
+          "contractMarkers": {
+            "actualPromptInRequest": true,
+            "sceneryApiReference": true,
+            "executableImportExample": true,
+            "sharedControlPreset": true,
+            "noSliderRule": true,
+            "fullWorkspaceRule": true,
+            "writeAppOffered": true
+          },
+          "modelRequestRef": {
+            "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v7/GEN-CONSTRUCTION-T2/GEN-CONSTRUCTION-T2-attempt0-model-requests.json",
+            "sha256": "6bcf1c41b862379fb9ebbdf82e9ccadb02347ec0b6764e380fdd0c7a3f541938",
+            "bytes": 2828150
+          },
+          "authoredRef": null,
+          "detectedSceneryImports": [],
+          "hasArtifact": false,
+          "zeroSliders": true,
+          "usesScenery": false,
+          "noErrorOverlay": true,
+          "inspection": {
+            "hostInfo": {
+              "hasFocusedWorkspace": false,
+              "hasRuntime": false,
+              "runtimeDataset": null,
+              "workspaceRect": {
+                "x": 284,
+                "y": 3,
+                "width": 1153,
+                "height": 894,
+                "top": 3,
+                "right": 1437,
+                "bottom": 897,
+                "left": 284
+              },
+              "sceneRect": null,
+              "composerRect": {
+                "x": 511.9375,
+                "y": 727.84375,
+                "width": 697.125,
+                "height": 145.15625,
+                "top": 727.84375,
+                "right": 1209.0625,
+                "bottom": 873,
+                "left": 511.9375
+              },
+              "capabilityDegradations": []
+            },
+            "frameInfo": {
+              "present": false
+            },
+            "beforeScreenshot": {
+              "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v7/GEN-CONSTRUCTION-T2/GEN-CONSTRUCTION-T2-attempt0-before.png",
+              "sha256": "ba135d793289bf7d8383e0cbcbfa0438e3f68414907f87a6b43c19563d6969d6",
+              "bytes": 180266
+            },
+            "realInteraction": {
+              "exercised": false
+            }
+          }
+        },
+        {
+          "attempt": 1,
+          "label": "GEN-CONSTRUCTION-T2-repair1",
+          "runId": "harnessrun:chat-c638b5869f32392f6a827df01a006f31",
+          "threadUrl": "http://localhost:3109/c/chatthread_sha256%3Af26347a345b6c934dbcf5ced6",
+          "modelUsed": "openrouter/deepseek/deepseek-v4-flash-0731",
+          "durationMs": 342255,
+          "outcome": "failed",
+          "contractMarkers": {
+            "actualPromptInRequest": true,
+            "sceneryApiReference": true,
+            "executableImportExample": true,
+            "sharedControlPreset": true,
+            "noSliderRule": true,
+            "fullWorkspaceRule": true,
+            "writeAppOffered": true
+          },
+          "modelRequestRef": {
+            "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v7/GEN-CONSTRUCTION-T2/GEN-CONSTRUCTION-T2-repair1-model-requests.json",
+            "sha256": "57f2b2b84efc2382153e0a1bf8152e437af63c978472f4a0f89744d0d5e583af",
+            "bytes": 6649069
+          },
+          "authoredRef": null,
+          "detectedSceneryImports": [],
+          "hasArtifact": false,
+          "zeroSliders": true,
+          "usesScenery": false,
+          "noErrorOverlay": true,
+          "inspection": {
+            "hostInfo": {
+              "hasFocusedWorkspace": false,
+              "hasRuntime": false,
+              "runtimeDataset": null,
+              "workspaceRect": {
+                "x": 284,
+                "y": 3,
+                "width": 1153,
+                "height": 894,
+                "top": 3,
+                "right": 1437,
+                "bottom": 897,
+                "left": 284
+              },
+              "sceneRect": null,
+              "composerRect": {
+                "x": 511.9375,
+                "y": 727.84375,
+                "width": 697.125,
+                "height": 145.15625,
+                "top": 727.84375,
+                "right": 1209.0625,
+                "bottom": 873,
+                "left": 511.9375
+              },
+              "capabilityDegradations": []
+            },
+            "frameInfo": {
+              "present": false
+            },
+            "beforeScreenshot": {
+              "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v7/GEN-CONSTRUCTION-T2/GEN-CONSTRUCTION-T2-repair1-before.png",
+              "sha256": "41c699fafca43718e531aa6ad010a0c77d18c7c64b32ccc840ee8478a1f36c84",
+              "bytes": 245625
+            },
+            "realInteraction": {
+              "exercised": false
+            }
+          }
+        },
+        {
+          "attempt": 2,
+          "label": "GEN-CONSTRUCTION-T2-repair2",
+          "runId": "harnessrun:chat-1a866b96bceb85d0535b5649fc50c070",
+          "threadUrl": "http://localhost:3109/c/chatthread_sha256%3Af26347a345b6c934dbcf5ced6",
+          "modelUsed": "openrouter/deepseek/deepseek-v4-flash-0731",
+          "durationMs": 286193,
+          "outcome": "failed",
+          "contractMarkers": {
+            "actualPromptInRequest": true,
+            "sceneryApiReference": true,
+            "executableImportExample": true,
+            "sharedControlPreset": true,
+            "noSliderRule": true,
+            "fullWorkspaceRule": true,
+            "writeAppOffered": true
+          },
+          "modelRequestRef": {
+            "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v7/GEN-CONSTRUCTION-T2/GEN-CONSTRUCTION-T2-repair2-model-requests.json",
+            "sha256": "c7da4245901f1fe888d2acc0e32bc2f9c395d049a675ca6878b9e90593d6ac9e",
+            "bytes": 2763491
+          },
+          "authoredRef": null,
+          "detectedSceneryImports": [],
+          "hasArtifact": false,
+          "zeroSliders": true,
+          "usesScenery": false,
+          "noErrorOverlay": true,
+          "inspection": {
+            "hostInfo": {
+              "hasFocusedWorkspace": false,
+              "hasRuntime": false,
+              "runtimeDataset": null,
+              "workspaceRect": {
+                "x": 284,
+                "y": 3,
+                "width": 1153,
+                "height": 894,
+                "top": 3,
+                "right": 1437,
+                "bottom": 897,
+                "left": 284
+              },
+              "sceneRect": null,
+              "composerRect": {
+                "x": 511.9375,
+                "y": 727.84375,
+                "width": 697.125,
+                "height": 145.15625,
+                "top": 727.84375,
+                "right": 1209.0625,
+                "bottom": 873,
+                "left": 511.9375
+              },
+              "capabilityDegradations": []
+            },
+            "frameInfo": {
+              "present": false
+            },
+            "beforeScreenshot": {
+              "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v7/GEN-CONSTRUCTION-T2/GEN-CONSTRUCTION-T2-repair2-before.png",
+              "sha256": "026ac11e7482e36a7036d91b0e6a9fdec0fbaebc402b70a1c4714a9a6ea37687",
+              "bytes": 190461
+            },
+            "realInteraction": {
+              "exercised": false
+            }
+          }
+        }
+      ]
+    },
+    {
+      "trialId": "GEN-CHOICE-T1",
+      "kind": "unfamiliar-cohort",
+      "promptId": "GEN-CHOICE",
+      "family": "consequential-choice",
+      "trialNumber": 1,
+      "prompt": "Help me explore how repeated choices affect a shared resource. Make an artifact where I can make choices, change a rule or add a participant, see the consequences, compare outcomes, and continue later.",
+      "requiredTask": "Make a consequential choice and structural/rule edit, observe result, compare and reopen.",
+      "status": "failed",
+      "totalDurationMs": 1298096,
+      "attempts": [
+        {
+          "attempt": 0,
+          "label": "GEN-CHOICE-T1-attempt0",
+          "runId": "harnessrun:chat-b2edc3b10ea0a427bc22f5db52da1875",
+          "threadUrl": "http://localhost:3109/c/chatthread_sha256%3A9015f06f4f143ae63d2e8b433",
+          "modelUsed": "openrouter/deepseek/deepseek-v4-flash-0731",
+          "durationMs": 281993,
+          "outcome": "failed",
+          "contractMarkers": {
+            "actualPromptInRequest": true,
+            "sceneryApiReference": true,
+            "executableImportExample": true,
+            "sharedControlPreset": true,
+            "noSliderRule": true,
+            "fullWorkspaceRule": true,
+            "writeAppOffered": true
+          },
+          "modelRequestRef": {
+            "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v7/GEN-CHOICE-T1/GEN-CHOICE-T1-attempt0-model-requests.json",
+            "sha256": "5020e84072c80fc543c9d953cd922b4479861db1da921d52a8354389bce52aad",
+            "bytes": 1193681
+          },
+          "authoredRef": null,
+          "detectedSceneryImports": [],
+          "hasArtifact": false,
+          "zeroSliders": true,
+          "usesScenery": false,
+          "noErrorOverlay": true,
+          "inspection": {
+            "hostInfo": {
+              "hasFocusedWorkspace": false,
+              "hasRuntime": false,
+              "runtimeDataset": null,
+              "workspaceRect": {
+                "x": 284,
+                "y": 3,
+                "width": 1153,
+                "height": 894,
+                "top": 3,
+                "right": 1437,
+                "bottom": 897,
+                "left": 284
+              },
+              "sceneRect": null,
+              "composerRect": {
+                "x": 511.9375,
+                "y": 727.84375,
+                "width": 697.125,
+                "height": 145.15625,
+                "top": 727.84375,
+                "right": 1209.0625,
+                "bottom": 873,
+                "left": 511.9375
+              },
+              "capabilityDegradations": []
+            },
+            "frameInfo": {
+              "present": false
+            },
+            "beforeScreenshot": {
+              "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v7/GEN-CHOICE-T1/GEN-CHOICE-T1-attempt0-before.png",
+              "sha256": "3334e562bb64d3313418d99122a08ee8598f7b08028f3702262fd93873a1b396",
+              "bytes": 135951
+            },
+            "realInteraction": {
+              "exercised": false
+            }
+          }
+        },
+        {
+          "attempt": 1,
+          "label": "GEN-CHOICE-T1-repair1",
+          "runId": "harnessrun:chat-00f4c496ddf56079631989dfb5c68c06",
+          "threadUrl": "http://localhost:3109/c/chatthread_sha256%3A9015f06f4f143ae63d2e8b433",
+          "modelUsed": "openrouter/deepseek/deepseek-v4-flash-0731",
+          "durationMs": 448945,
+          "outcome": "failed",
+          "contractMarkers": {
+            "actualPromptInRequest": true,
+            "sceneryApiReference": true,
+            "executableImportExample": true,
+            "sharedControlPreset": true,
+            "noSliderRule": true,
+            "fullWorkspaceRule": true,
+            "writeAppOffered": true
+          },
+          "modelRequestRef": {
+            "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v7/GEN-CHOICE-T1/GEN-CHOICE-T1-repair1-model-requests.json",
+            "sha256": "c98ed8f2e949388b4f01310f05aff208b302eb7971aa3d39e70f2dd7b35f4a20",
+            "bytes": 7703211
+          },
+          "authoredRef": null,
+          "detectedSceneryImports": [],
+          "hasArtifact": false,
+          "zeroSliders": true,
+          "usesScenery": false,
+          "noErrorOverlay": true,
+          "inspection": {
+            "hostInfo": {
+              "hasFocusedWorkspace": false,
+              "hasRuntime": false,
+              "runtimeDataset": null,
+              "workspaceRect": {
+                "x": 284,
+                "y": 3,
+                "width": 1153,
+                "height": 894,
+                "top": 3,
+                "right": 1437,
+                "bottom": 897,
+                "left": 284
+              },
+              "sceneRect": null,
+              "composerRect": {
+                "x": 511.9375,
+                "y": 727.84375,
+                "width": 697.125,
+                "height": 145.15625,
+                "top": 727.84375,
+                "right": 1209.0625,
+                "bottom": 873,
+                "left": 511.9375
+              },
+              "capabilityDegradations": []
+            },
+            "frameInfo": {
+              "present": false
+            },
+            "beforeScreenshot": {
+              "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v7/GEN-CHOICE-T1/GEN-CHOICE-T1-repair1-before.png",
+              "sha256": "2076e5e66997a35b7cc536cbbfa36151efa98bbae1f0622557cd4965e66e25d3",
+              "bytes": 241126
+            },
+            "realInteraction": {
+              "exercised": false
+            }
+          }
+        },
+        {
+          "attempt": 2,
+          "label": "GEN-CHOICE-T1-repair2",
+          "runId": "harnessrun:chat-1e9f102beffb77f8e4d5e52b69e7b979",
+          "threadUrl": "http://localhost:3109/c/chatthread_sha256%3A9015f06f4f143ae63d2e8b433",
+          "modelUsed": "openrouter/deepseek/deepseek-v4-flash-0731",
+          "durationMs": 372698,
+          "outcome": "failed",
+          "contractMarkers": {
+            "actualPromptInRequest": true,
+            "sceneryApiReference": true,
+            "executableImportExample": true,
+            "sharedControlPreset": true,
+            "noSliderRule": true,
+            "fullWorkspaceRule": true,
+            "writeAppOffered": true
+          },
+          "modelRequestRef": {
+            "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v7/GEN-CHOICE-T1/GEN-CHOICE-T1-repair2-model-requests.json",
+            "sha256": "95c883af956da6f3c82fcc9105b892694a86be712978cc264bf6d9c86ee4d3a3",
+            "bytes": 1601399
+          },
+          "authoredRef": null,
+          "detectedSceneryImports": [],
+          "hasArtifact": false,
+          "zeroSliders": true,
+          "usesScenery": false,
+          "noErrorOverlay": true,
+          "inspection": {
+            "hostInfo": {
+              "hasFocusedWorkspace": false,
+              "hasRuntime": false,
+              "runtimeDataset": null,
+              "workspaceRect": {
+                "x": 284,
+                "y": 3,
+                "width": 1153,
+                "height": 894,
+                "top": 3,
+                "right": 1437,
+                "bottom": 897,
+                "left": 284
+              },
+              "sceneRect": null,
+              "composerRect": {
+                "x": 511.9375,
+                "y": 727.84375,
+                "width": 697.125,
+                "height": 145.15625,
+                "top": 727.84375,
+                "right": 1209.0625,
+                "bottom": 873,
+                "left": 511.9375
+              },
+              "capabilityDegradations": []
+            },
+            "frameInfo": {
+              "present": false
+            },
+            "beforeScreenshot": {
+              "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v7/GEN-CHOICE-T1/GEN-CHOICE-T1-repair2-before.png",
+              "sha256": "c5d86860c2388bffad1b54444f3cde6bcd0e15a37a6eb8dfa9a31f3c46f58478",
+              "bytes": 243967
+            },
+            "realInteraction": {
+              "exercised": false
+            }
+          }
+        }
+      ]
+    },
+    {
+      "trialId": "GEN-CHOICE-T2",
+      "kind": "unfamiliar-cohort",
+      "promptId": "GEN-CHOICE",
+      "family": "consequential-choice",
+      "trialNumber": 2,
+      "prompt": "Help me explore how repeated choices affect a shared resource. Make an artifact where I can make choices, change a rule or add a participant, see the consequences, compare outcomes, and continue later.",
+      "requiredTask": "Make a consequential choice and structural/rule edit, observe result, compare and reopen.",
+      "status": "passed-diagnostic",
+      "totalDurationMs": 1182568,
+      "attempts": [
+        {
+          "attempt": 0,
+          "label": "GEN-CHOICE-T2-attempt0",
+          "runId": "harnessrun:chat-006eb2df40b4120c14afd784afbcd8e9",
+          "threadUrl": "http://localhost:3109/c/chatthread_sha256%3Ae8a54c8eb7f1980933a12ecb6",
+          "modelUsed": "openrouter/deepseek/deepseek-v4-flash-0731",
+          "durationMs": 375089,
+          "outcome": "failed",
+          "contractMarkers": {
+            "actualPromptInRequest": true,
+            "sceneryApiReference": true,
+            "executableImportExample": true,
+            "sharedControlPreset": true,
+            "noSliderRule": true,
+            "fullWorkspaceRule": true,
+            "writeAppOffered": true
+          },
+          "modelRequestRef": {
+            "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v7/GEN-CHOICE-T2/GEN-CHOICE-T2-attempt0-model-requests.json",
+            "sha256": "e0383e5d833563c24e3268e647173e31536125f3226f38c121c5a1645a95aa6b",
+            "bytes": 3835760
+          },
+          "authoredRef": null,
+          "detectedSceneryImports": [],
+          "hasArtifact": false,
+          "zeroSliders": true,
+          "usesScenery": false,
+          "noErrorOverlay": true,
+          "inspection": {
+            "hostInfo": {
+              "hasFocusedWorkspace": false,
+              "hasRuntime": false,
+              "runtimeDataset": null,
+              "workspaceRect": {
+                "x": 284,
+                "y": 3,
+                "width": 1153,
+                "height": 894,
+                "top": 3,
+                "right": 1437,
+                "bottom": 897,
+                "left": 284
+              },
+              "sceneRect": null,
+              "composerRect": {
+                "x": 511.9375,
+                "y": 727.84375,
+                "width": 697.125,
+                "height": 145.15625,
+                "top": 727.84375,
+                "right": 1209.0625,
+                "bottom": 873,
+                "left": 511.9375
+              },
+              "capabilityDegradations": []
+            },
+            "frameInfo": {
+              "present": false
+            },
+            "beforeScreenshot": {
+              "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v7/GEN-CHOICE-T2/GEN-CHOICE-T2-attempt0-before.png",
+              "sha256": "f3dbe43fae5ff4c4b5f9baa97ded12fb2fe775b46b59cdabda583c47421cf469",
+              "bytes": 141416
+            },
+            "realInteraction": {
+              "exercised": false
+            }
+          }
+        },
+        {
+          "attempt": 1,
+          "label": "GEN-CHOICE-T2-repair1",
+          "runId": "harnessrun:chat-42f813267536101adcb583028c19622a",
+          "threadUrl": "http://localhost:3109/c/chatthread_sha256%3Ae8a54c8eb7f1980933a12ecb6",
+          "modelUsed": "openrouter/deepseek/deepseek-v4-flash-0731",
+          "durationMs": 373240,
+          "outcome": "failed",
+          "contractMarkers": {
+            "actualPromptInRequest": true,
+            "sceneryApiReference": true,
+            "executableImportExample": true,
+            "sharedControlPreset": true,
+            "noSliderRule": true,
+            "fullWorkspaceRule": true,
+            "writeAppOffered": true
+          },
+          "modelRequestRef": {
+            "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v7/GEN-CHOICE-T2/GEN-CHOICE-T2-repair1-model-requests.json",
+            "sha256": "6a4bee184e48f01cd6b3329178f0ffbcf958fa75cecce8d24c8635322fce3ed6",
+            "bytes": 6487058
+          },
+          "authoredRef": null,
+          "detectedSceneryImports": [],
+          "hasArtifact": false,
+          "zeroSliders": true,
+          "usesScenery": false,
+          "noErrorOverlay": true,
+          "inspection": {
+            "hostInfo": {
+              "hasFocusedWorkspace": false,
+              "hasRuntime": false,
+              "runtimeDataset": null,
+              "workspaceRect": {
+                "x": 284,
+                "y": 3,
+                "width": 1153,
+                "height": 894,
+                "top": 3,
+                "right": 1437,
+                "bottom": 897,
+                "left": 284
+              },
+              "sceneRect": null,
+              "composerRect": {
+                "x": 511.9375,
+                "y": 727.84375,
+                "width": 697.125,
+                "height": 145.15625,
+                "top": 727.84375,
+                "right": 1209.0625,
+                "bottom": 873,
+                "left": 511.9375
+              },
+              "capabilityDegradations": []
+            },
+            "frameInfo": {
+              "present": false
+            },
+            "beforeScreenshot": {
+              "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v7/GEN-CHOICE-T2/GEN-CHOICE-T2-repair1-before.png",
+              "sha256": "abf9f083d775781717fc95b27d22a00cb04bc618f2c883514cc4d6330de438bd",
+              "bytes": 240748
+            },
+            "realInteraction": {
+              "exercised": false
+            }
+          }
+        },
+        {
+          "attempt": 2,
+          "label": "GEN-CHOICE-T2-repair2",
+          "runId": "harnessrun:chat-e34707a25ab407a63e8d4a023adf5d80",
+          "threadUrl": "http://localhost:3109/c/chatthread_sha256%3Ae8a54c8eb7f1980933a12ecb6",
+          "modelUsed": "openrouter/deepseek/deepseek-v4-flash-0731",
+          "durationMs": 299134,
+          "outcome": "completed",
+          "contractMarkers": {
+            "actualPromptInRequest": true,
+            "sceneryApiReference": true,
+            "executableImportExample": true,
+            "sharedControlPreset": true,
+            "noSliderRule": true,
+            "fullWorkspaceRule": true,
+            "writeAppOffered": true
+          },
+          "modelRequestRef": {
+            "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v7/GEN-CHOICE-T2/GEN-CHOICE-T2-repair2-model-requests.json",
+            "sha256": "a79c6bbd54b6a3d8e2294a112cfd44e00585f57cfb90082f8b8794c800a4e220",
+            "bytes": 5032608
+          },
+          "authoredRef": {
+            "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v7/GEN-CHOICE-T2/GEN-CHOICE-T2-repair2-authored.html",
+            "sha256": "f3253e8c71666f2a42c1a07c9cd6088f3f4ec13a0083bcee354a57c04b8cb6bf",
+            "bytes": 19039,
+            "title": "The Commons: repeated choices on a shared resource"
+          },
+          "detectedSceneryImports": [
+            "scenerystack/dot",
+            "scenerystack/scenery",
+            "scenerystack/kite",
+            "@theorem/scenery",
+            "@theorem/scenery"
+          ],
+          "hasArtifact": true,
+          "zeroSliders": true,
+          "usesScenery": true,
+          "noErrorOverlay": true,
+          "inspection": {
+            "hostInfo": {
+              "hasFocusedWorkspace": true,
+              "hasRuntime": true,
+              "runtimeDataset": {
+                "slot": "artifact-runtime",
+                "runtimeId": "runtime-1",
+                "visible": "true"
+              },
+              "workspaceRect": {
+                "x": 284,
+                "y": 3,
+                "width": 1153,
+                "height": 894,
+                "top": 3,
+                "right": 1437,
+                "bottom": 897,
+                "left": 284
+              },
+              "sceneRect": {
+                "x": 284,
+                "y": 3,
+                "width": 1153,
+                "height": 894,
+                "top": 3,
+                "right": 1437,
+                "bottom": 897,
+                "left": 284
+              },
+              "composerRect": {
+                "x": 1397,
+                "y": 11,
+                "width": 32,
+                "height": 32,
+                "top": 11,
+                "right": 1429,
+                "bottom": 43,
+                "left": 1397
+              },
+              "capabilityDegradations": []
+            },
+            "frameInfo": {
+              "present": true,
+              "url": "blob:http://localhost:3109/0cc5c2ca-f766-4ff4-88ca-99399966ba90",
+              "rangeInputs": 0,
+              "visibleAriaSliders": 0,
+              "ariaSliders": [],
+              "sceneryStages": 1,
+              "canvases": 0,
+              "svgs": 3,
+              "sceneryRegistry": {
+                "liveDisplays": 1,
+                "liveNodes": 12,
+                "liveListeners": 14,
+                "roles": [
+                  "compare"
+                ]
+              },
+              "textPreview": "Interactive artifact stage Scene actions Run round 1 Add participant Remove last Undo last change Rules options Compare rounds Keep current outcome as baseline Compare rounds: No outcome kept yet. Shared pool · 100 units 100 / 100 Pool level across rounds Round 0 · Pool 100/100 · Taken 6 · Renew +20/round Drag each dot to set that participant’s take this round A 2.0 B 2.0 C 2.0 Run round 1 Add par",
+              "hasErrorOverlay": false
+            },
+            "beforeScreenshot": {
+              "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v7/GEN-CHOICE-T2/GEN-CHOICE-T2-repair2-before.png",
+              "sha256": "0193ef48f7424765799f19c9358e9f02ba48eb634db993b1176d745fe0360c2c",
+              "bytes": 92082
+            },
+            "realInteraction": {
+              "exercised": true,
+              "dragFrom": [
+                861,
+                378
+              ],
+              "dragTo": [
+                921,
+                343
+              ],
+              "pixelsChanged": true,
+              "stageClip": {
+                "x": 304,
+                "y": 47,
+                "width": 1113,
+                "height": 536
+              },
+              "beforeSha256": "0193ef48f7424765799f19c9358e9f02ba48eb634db993b1176d745fe0360c2c",
+              "afterSha256": "0100e6744c9ddf2f1e8b1c1331dd82a28b1e11d4879ba3025eff7ecaf6959014"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "finishedAt": "2026-12-04T03:52:21.386Z",
+  "summary": {
+    "all": {
+      "total": 6,
+      "passedDiagnostic": 3,
+      "failed": 3,
+      "firstAttemptPassed": 1,
+      "contractDeliveredInAll": true
+    },
+    "p11Diagnostic": {
+      "total": 0,
+      "passedDiagnostic": 0,
+      "failed": 0,
+      "firstAttemptPassed": 0,
+      "contractDeliveredInAll": true
+    },
+    "unfamiliarCohort": {
+      "total": 6,
+      "passedDiagnostic": 3,
+      "failed": 3,
+      "firstAttemptPassed": 1,
+      "contractDeliveredInAll": true
+    }
+  }
+}

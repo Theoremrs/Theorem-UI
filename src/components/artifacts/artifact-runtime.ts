@@ -77,6 +77,8 @@ type RuntimeState = {
   expanded?: string
   /** Artifacts whose runtime was released while no view showed it. */
   released: Readonly<Record<string, number>>
+  /** Artifacts that already auto-expanded on first arrival (keyed by stable artifactId). */
+  arrivedArtifacts: Readonly<Record<string, true>>
   /** Hosts mounted; a view attaches only when one is. */
   hosts: number
 }
@@ -135,6 +137,7 @@ const EMPTY: RuntimeState = {
   views: {},
   expanded: undefined,
   released: {},
+  arrivedArtifacts: {},
   hosts: 0,
 }
 
@@ -528,10 +531,22 @@ export const useArtifactRuntimes = create<RuntimeState & RuntimeActions>()(
  * the person is doing. Opening does not move their focus; the host does that
  * only when what had focus is covered.
  */
-export function takeWorkspaceOnArrival(viewId: string, following: boolean) {
+export function takeWorkspaceOnArrival(
+  viewId: string,
+  following: boolean,
+  artifactId?: string,
+) {
   const state = useArtifactRuntimes.getState()
   const id = state.views[viewId]
-  if (!following || !id || state.expanded === id) return
+  if (!following || !id) return
+  const stableId = artifactId ?? state.runtimes[id]?.artifactId
+  if (stableId && state.arrivedArtifacts[stableId]) return
+  if (stableId) {
+    useArtifactRuntimes.setState((s) => ({
+      arrivedArtifacts: { ...s.arrivedArtifacts, [stableId]: true },
+    }))
+  }
+  if (state.expanded === id) return
   state.expand(viewId)
 }
 

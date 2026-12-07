@@ -9,11 +9,14 @@ import type { QueryClient } from '@tanstack/react-query'
 import { create } from 'zustand'
 import { hasStatus, mutate, theorem } from './client'
 import type { Theorem } from './client'
+import { fetchBoard, isStale, postMutation } from './canvas-wire'
+import type { CanvasBoard, CanvasMutation, CanvasReceipt } from './canvas-wire'
 
 const SCHEMA = 'theorem.space/1'
 const FORMAT = 1
 const SAVE_DELAY_MS = 400
 const REBASE_ATTEMPTS = 3
+const AGENT_POLL_MS = 4000
 
 export type Placement = Theorem.SpacePlacement
 export type Connection = Theorem.SpaceConnection
@@ -88,73 +91,275 @@ export const useSpaceStatus = create<{
   set: (status, error) => set({ status, error }),
 }))
 
+/** What the canvas authority last told this tab about each object and edge. */
+type Ledger = {
+  objects: Map<string, { placement: number; content: number }>
+  edges: Map<string, number>
+  /** Ids a person's tab chose, and the ones the authority minted for them. */
+  minted: Map<string, string>
+  loaded: boolean
+}
+
+/**
+ * One mutation to send. It is built when it goes out, so ids a create has
+ * since minted and the revisions the authority last reported are current.
+ */
+export type Send = (ledger: LedgerView) => CanvasMutation | undefined
+export type LedgerView = {
+  id: (id: string) => string
+  placement: (id: string) => number
+  content: (id: string) => number
+  edge: (id: string) => number
+}
+/** One user action: what the screen shows now, and what the authority is told. */
+export type Op = {
+  edit: SpaceEdit
+  sends?: Send[]
+  /** A create's own id, mapped to the one the authority mints. */
+  mints?: string
+}
+
 type SpaceSync = {
   seed: SpaceSeed
   /** The last record the server confirmed. */
   confirmed: Theorem.SpaceRecord
-  /** Edits not yet confirmed, oldest first. */
-  pending: SpaceEdit[]
+  /** Actions not yet confirmed, oldest first. */
+  ops: Op[]
+  ledger: Ledger
   timer?: ReturnType<typeof setTimeout>
   saving?: Promise<void>
+  busy: boolean
 }
 
 const syncs = new Map<string, SpaceSync>()
+const MAX_STALE_RETRIES = 3
+
+const newSync = (
+  seed: SpaceSeed,
+  confirmed: Theorem.SpaceRecord,
+): SpaceSync => ({
+  seed,
+  confirmed,
+  ops: [],
+  busy: false,
+  ledger: {
+    objects: new Map(),
+    edges: new Map(),
+    minted: new Map(),
+    loaded: false,
+  },
+})
 
 const replay = (space: Theorem.Space, edits: readonly SpaceEdit[]) =>
   edits.reduce((next, edit) => edit(next), space)
+/**
+ * Puts the ids the authority minted where a tab's own ids still stand: a
+ * replayed action names a card by the id it chose, and the saved Space may
+ * hold it under the minted one already.
+ */
+function withMintedIds(
+  space: Theorem.Space,
+  minted: ReadonlyMap<string, string>,
+) {
+  if (!minted.size) return space
+  const real = (id: string) => minted.get(id) ?? id
+  const unique = <T extends { id: string }>(
+    items: readonly T[] | undefined,
+  ) => {
+    const seen = new Set<string>()
+    return (items ?? []).filter((item) =>
+      seen.has(item.id) ? false : (seen.add(item.id), true),
+    )
+  }
+  return {
+    ...space,
+    placements: unique(
+      (space.placements ?? []).map((p) => ({
+        ...p,
+        id: real(p.id),
+        ...(p.group ? { group: real(p.group) } : {}),
+      })),
+    ),
+    groups: unique((space.groups ?? []).map((g) => ({ ...g, id: real(g.id) }))),
+    connections: unique(
+      (space.connections ?? []).map((c) => ({
+        ...c,
+        id: real(c.id),
+        from: real(c.from),
+        to: real(c.to),
+      })),
+    ),
+  }
+}
+const replayOps = (
+  space: Theorem.Space,
+  ops: readonly Op[],
+  minted: ReadonlyMap<string, string>,
+) =>
+  withMintedIds(
+    replay(
+      space,
+      ops.map((op) => op.edit),
+    ),
+    minted,
+  )
 
-async function flush(queryClient: QueryClient, spaceId: string) {
-  const sync = syncs.get(spaceId)
-  if (!sync || !sync.pending.length) return
-  const edits = sync.pending.splice(0)
-  useSpaceStatus.getState().set('saving')
+/** Ids a tab chose for new cards, frames and edges, as the authority knows them. */
+const idListeners = new Set<(chosen: string, minted: string) => void>()
+export function onMintedId(listener: (chosen: string, minted: string) => void) {
+  idListeners.add(listener)
+  return () => void idListeners.delete(listener)
+}
+
+function absorb(ledger: Ledger, board: CanvasBoard) {
+  ledger.objects = new Map(
+    board.objects.map((o) => [
+      o.id,
+      { placement: o.placement_revision, content: o.content.revision },
+    ]),
+  )
+  ledger.edges = new Map((board.edges ?? []).map((e) => [e.id, e.revision]))
+  ledger.loaded = true
+}
+
+async function loadBoard(sync: SpaceSync) {
+  absorb(sync.ledger, await fetchBoard(sync.seed.spaceId))
+}
+
+function view(ledger: Ledger): LedgerView {
+  const id = (chosen: string) => ledger.minted.get(chosen) ?? chosen
+  return {
+    id,
+    placement: (chosen) => ledger.objects.get(id(chosen))?.placement ?? 0,
+    content: (chosen) => ledger.objects.get(id(chosen))?.content ?? 0,
+    edge: (chosen) => ledger.edges.get(id(chosen)) ?? 0,
+  }
+}
+
+function learn(
+  ledger: Ledger,
+  receipt: CanvasReceipt,
+  mutation: CanvasMutation,
+) {
+  if (receipt.object)
+    ledger.objects.set(receipt.object.id, {
+      placement: receipt.object.placement_revision,
+      content: receipt.object.content.revision,
+    })
+  if (receipt.edge) ledger.edges.set(receipt.edge.id, receipt.edge.revision)
+  if (mutation.op === 'delete') ledger.objects.delete(mutation.id)
+  if (mutation.op === 'disconnect') ledger.edges.delete(mutation.id)
+}
+
+/** Sends one mutation; a stale refusal reads the board again and builds it anew. */
+async function send(sync: SpaceSync, build: Send, mints?: string) {
+  for (let attempt = 0; ; attempt++) {
+    if (!sync.ledger.loaded) await loadBoard(sync)
+    const mutation = build(view(sync.ledger))
+    if (!mutation) return
+    try {
+      const receipt = await postMutation(sync.seed.spaceId, mutation)
+      learn(sync.ledger, receipt, mutation)
+      const minted = receipt.object?.id ?? receipt.edge?.id
+      if (mutation.op === 'create' || mutation.op === 'connect') {
+        if (mints && minted) {
+          sync.ledger.minted.set(mints, minted)
+          for (const listener of idListeners) listener(mints, minted)
+        }
+      }
+      return
+    } catch (error) {
+      if (isStale(error) && attempt + 1 < MAX_STALE_RETRIES) {
+        await loadBoard(sync)
+        continue
+      }
+      throw error
+    }
+  }
+}
+
+/** Saves the whole record, for what the canvas authority has no mutation for. */
+async function saveWhole(sync: SpaceSync, ops: readonly Op[]) {
+  const { spaceId } = sync.seed
   for (let attempt = 0; ; attempt++) {
     const { confirmed } = sync
-    const body: Theorem.SpaceRecord = {
-      ...confirmed,
-      space: replay(confirmed.space, edits),
-    }
     try {
       sync.confirmed = await mutate((headers) =>
         theorem().spaces.save({
           ...headers,
           spaceId,
           'If-Match': String(confirmed.revision),
-          body,
+          body: {
+            ...confirmed,
+            space: replayOps(confirmed.space, ops, sync.ledger.minted),
+          },
         }),
       )
-      break
+      // The authority's revisions moved with the save.
+      sync.ledger.loaded = false
+      return
     } catch (error) {
       if (hasStatus(error, 409, 412) && attempt + 1 < REBASE_ATTEMPTS) {
         sync.confirmed = await fetchSpace(sync.seed)
         continue
       }
-      // Keep the edits so the next change retries them.
-      sync.pending.unshift(...edits)
-      useSpaceStatus.getState().set('error', error)
-      return
+      throw error
     }
   }
-  queryClient.setQueryData<Theorem.SpaceRecord>(spaceKey(spaceId), {
-    ...sync.confirmed,
-    space: replay(sync.confirmed.space, sync.pending),
-  })
-  useSpaceStatus.getState().set(sync.pending.length ? 'pending' : 'saved')
 }
 
-/** Apply an edit to the cached Space now and schedule its save. */
+async function flush(queryClient: QueryClient, spaceId: string) {
+  const sync = syncs.get(spaceId)
+  if (!sync || !sync.ops.length) return
+  sync.busy = true
+  useSpaceStatus.getState().set('saving')
+  try {
+    while (sync.ops.length) {
+      const [first] = sync.ops
+      // A Space nobody has saved has no board yet: its first write is whole.
+      if (sync.confirmed.revision === 0 || !first?.sends) {
+        const next = sync.ops.findIndex((op) => op.sends)
+        const batch =
+          sync.confirmed.revision === 0 || next < 0
+            ? sync.ops.slice()
+            : sync.ops.slice(0, next)
+        await saveWhole(sync, batch)
+        sync.ops.splice(0, batch.length)
+        continue
+      }
+      for (const build of first.sends) await send(sync, build, first.mints)
+      sync.ops.shift()
+    }
+  } catch (error) {
+    // Keep what is left so the next change retries it.
+    sync.busy = false
+    useSpaceStatus.getState().set('error', error)
+    return
+  }
+  sync.busy = false
+  // Settled: the server's record is the truth again, with the agent's edits.
+  sync.confirmed = await fetchSpace(sync.seed).catch(() => sync.confirmed)
+  queryClient.setQueryData<Theorem.SpaceRecord>(spaceKey(spaceId), {
+    ...sync.confirmed,
+    space: replayOps(sync.confirmed.space, sync.ops, sync.ledger.minted),
+  })
+  useSpaceStatus.getState().set(sync.ops.length ? 'pending' : 'saved')
+}
+
+/** Apply a user action to the cached Space now and schedule its save. */
 export function editSpace(
   queryClient: QueryClient,
   spaceId: string,
-  edit: SpaceEdit,
+  action: SpaceEdit | Op,
 ) {
   const sync = syncs.get(spaceId)
   if (!sync) return
+  const op = typeof action === 'function' ? { edit: action } : action
   queryClient.setQueryData<Theorem.SpaceRecord>(
     spaceKey(spaceId),
-    (record) => record && { ...record, space: edit(record.space) },
+    (record) => record && { ...record, space: op.edit(record.space) },
   )
-  sync.pending.push(edit)
+  sync.ops.push(op)
   useSpaceStatus.getState().set('pending')
   clearTimeout(sync.timer)
   sync.timer = setTimeout(() => {
@@ -175,24 +380,36 @@ export async function settleSpace(queryClient: QueryClient, spaceId: string) {
   await sync.saving
 }
 
-export function useSpaceRecord(seed: SpaceSeed) {
+const spaceQuery = (seed: SpaceSeed) => {
   const { spaceId } = seed
-  return useQuery({
+  return {
     queryKey: spaceKey(spaceId),
     queryFn: async () => {
       const confirmed = await fetchSpace(seed)
       const sync = syncs.get(spaceId)
       if (sync) {
         sync.confirmed = confirmed
-        return { ...confirmed, space: replay(confirmed.space, sync.pending) }
+        return {
+          ...confirmed,
+          space: replayOps(confirmed.space, sync.ops, sync.ledger.minted),
+        }
       }
-      syncs.set(spaceId, { seed, confirmed, pending: [] })
+      syncs.set(spaceId, newSync(seed, confirmed))
       return confirmed
     },
     // The canvas edits this entry optimistically; a refetch replays pending edits.
     staleTime: 30_000,
-  })
+    // The agent edits the same board: its changes arrive while nothing is unsaved.
+    refetchInterval: () =>
+      syncs.get(spaceId)?.busy ? (false as const) : AGENT_POLL_MS,
+  }
 }
+
+/** Reads a Space into the cache and starts keeping it in step with the authority. */
+export const loadSpace = (queryClient: QueryClient, seed: SpaceSeed) =>
+  queryClient.fetchQuery(spaceQuery(seed))
+
+export const useSpaceRecord = (seed: SpaceSeed) => useQuery(spaceQuery(seed))
 
 export const useSpace = (projectId: string, title: string) =>
   useSpaceRecord(projectSeed(projectId, title))
@@ -220,7 +437,7 @@ export async function createChildSpace(
       body: emptySpace(seed),
     }),
   )
-  syncs.set(seed.spaceId, { seed, confirmed, pending: [] })
+  syncs.set(seed.spaceId, newSync(seed, confirmed))
   queryClient.setQueryData(spaceKey(seed.spaceId), confirmed)
   return seed.spaceId
 }

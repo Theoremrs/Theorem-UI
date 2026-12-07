@@ -82,12 +82,32 @@ export interface ResultRef {
   reproducibility: Reproducibility | 'unknown'
 }
 
+/**
+ * One object of a construction as a subject names it (SPEC 4.1, TR-03): the
+ * durable identity the SDK gives it, the definition and version that give it
+ * meaning, the construction revision it was read at, and — because the object
+ * may be edited, or taken out of the scene, afterwards — the state it showed,
+ * written by its codec. A subject made this way still resolves to what it was
+ * about, and never to another object that reused a position or an engine index.
+ */
+export interface ObjectSubject {
+  /** Stable for the object's whole life; never a renderer, DOM or engine index. */
+  id: string
+  definition: { id: string; version: string }
+  /** The construction revision the state below is the state of. */
+  revision: IntegerText
+  /** The state it showed, as its codec wrote it, so the subject reads back after later edits. */
+  state?: { codec: { name: string; version: string }; value: unknown }
+}
+
 /** What a question, feedback or evaluation is about. */
 export type SubjectRef =
   | { kind: 'source'; source: ArtifactSourceRef }
   | { kind: 'result'; result: ResultRef }
   /** One moment of a run, for an artifact that executes over time. */
   | { kind: 'moment'; observation: ObservationRef; run?: RunRef }
+  /** One object of a construction, by durable identity and revision. */
+  | { kind: 'object'; object: ObjectSubject }
 
 /**
  * A place inside a subject: a component, a mesh face, a cell, a data row, a
@@ -228,6 +248,27 @@ export function readSubjectRef(value: unknown): SubjectRef | undefined {
       ? { kind: 'moment', observation, run: run as unknown as RunRef }
       : { kind: 'moment', observation }
   }
+  if (ref?.kind === 'object') {
+    const object = record(ref.object)
+    const definition = record(object?.definition)
+    if (!object || !text(object.id, 200)) return undefined
+    if (!definition || !text(definition.id, 200) || !text(definition.version, 100))
+      return undefined
+    if (!isIntegerText(object.revision)) return undefined
+    if (object.state !== undefined) {
+      const state = record(object.state)
+      const codec = record(state?.codec)
+      if (!state || !codec || !text(codec.name, 200) || !text(codec.version, 100))
+        return undefined
+      // The state is JSON the codec wrote, carried unread but checked as JSON.
+      try {
+        canonicalJson(state.value)
+      } catch {
+        return undefined
+      }
+    }
+    return ref as unknown as SubjectRef
+  }
   return undefined
 }
 
@@ -262,6 +303,13 @@ export function sameSubject(
     return a.result.id === b.result.id
   if (a.kind === 'moment' && b.kind === 'moment')
     return sameObservation(a.observation, b.observation)
+  if (a.kind === 'object' && b.kind === 'object')
+    return (
+      a.object.id === b.object.id &&
+      a.object.definition.id === b.object.definition.id &&
+      a.object.definition.version === b.object.definition.version &&
+      a.object.revision === b.object.revision
+    )
   return false
 }
 
@@ -277,6 +325,8 @@ export function subjectLabel(subject: SubjectRef): string {
       ? `${from.from.system}${from.from.version ? ` at ${from.from.version}` : ''}, captured ${from.capturedAt}`
       : `result ${subject.result.content.slice(7, 19)}`
   }
+  if (subject.kind === 'object')
+    return `${subject.object.definition.id} ${subject.object.id} at revision ${subject.object.revision}`
   return `${subject.observation.domain} ${subject.observation.time} of ${subject.observation.runId}`
 }
 

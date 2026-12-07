@@ -1,6 +1,7 @@
 import { afterEach, expect, spyOn, test } from 'bun:test'
 import { act, useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
+import { useAppearance } from '@/lib/appearance'
 import {
   buttonNamed,
   cleanup,
@@ -539,6 +540,37 @@ test('a workspace opening under the person leaves the composer where they type (
   expect(document.activeElement).toBe(input)
 })
 
+test('a workspace closing under the person leaves the composer where they type (D3, AC-05)', async () => {
+  const { container } = await render(
+    <Shell>
+      <Workspace>
+        <View surface="inline" />
+        <button type="button">Article</button>
+        <div data-appearance-part="composer" data-runtime-exclusion="">
+          <textarea aria-label="Message input" />
+        </div>
+      </Workspace>
+    </Shell>,
+  )
+  await waitFor(frame)
+  const article = buttonNamed(container, 'Article')!
+  await act(async () => article.focus())
+  await openWorkspace()
+  const show = await waitFor(() =>
+    buttonNamed(document.body, 'Show conversation'),
+  )
+  expect(document.activeElement).toBe(show)
+  // The person moves to the composer to write about what they are looking at,
+  // and the scene gives the conversation back with them there (Escape, or the
+  // host's own restore): the draft keeps the place, not the answer behind it.
+  const input = container.querySelector('textarea')!
+  await act(async () => input.focus())
+  await act(async () => useArtifactRuntimes.getState().restore())
+  await waitFor(() => focusedView() === null)
+  expect(document.activeElement).toBe(input)
+  expect(buttonNamed(container, 'Article')).toBe(article)
+})
+
 test('the same runtime, frame and state survive inline → panel → focused → inline (AP-03)', async () => {
   const { rerender } = await render(
     <Shell>
@@ -868,6 +900,35 @@ test('the focused workspace says a draft revision is still arriving (D4, S4)', a
   )
   expect(row.textContent).toContain('Writing')
   expect(row.textContent).toContain('revision 5')
+})
+
+test('a construction under the workspace wears the workspace’s glass, and gives it back (AC-05, D3)', async () => {
+  // What the person chose is what the composer wears everywhere else; a scene
+  // under it is the one place the picture is meant to show through.
+  const store = useAppearance.getState()
+  const chose = store.appearance.materials.composer
+  try {
+    await render(
+      <Shell>
+        <Workspace>
+          <View surface="inline" />
+        </Workspace>
+      </Shell>,
+    )
+    await waitFor(frame)
+    expect(useAppearance.getState().appearance.materials.composer).toBe(chose)
+
+    await openWorkspace()
+    expect(useAppearance.getState().appearance.materials.composer).toBe('glass')
+
+    const runtimeId = Object.values(useArtifactRuntimes.getState().runtimes)[0]!
+      .id
+    await act(() => useArtifactRuntimes.getState().restore(runtimeId))
+    await waitFor(() => !focusedView())
+    expect(useAppearance.getState().appearance.materials.composer).toBe(chose)
+  } finally {
+    useAppearance.getState().setOverrides({ materials: { composer: chose } })
+  }
 })
 
 test('the guard around a runtime adds no box, so a filling root resolves its height against the element the host sizes (D2)', async () => {

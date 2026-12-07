@@ -1,0 +1,162 @@
+{
+  "schema": "theorem.live-computation.candidate/1",
+  "spec": {
+    "id": "THEOREM-LIVE-COMPUTATION",
+    "version": "1.0",
+    "sha256": "53076e942d3f521de9be2d37c2e685af44d218f242bdd087b3f9bdc64427a8cf"
+  },
+  "recordedAt": "2026-12-04T22:10:00.000Z",
+  "officialAcceptance": false,
+  "featureConformance": "not-established",
+  "humanAcceptance": "not-assessed",
+  "branches": {
+    "ui": {
+      "repo": "travis-gilbert/theorem-ui",
+      "baseBranch": "feat/immersive-artifact-framework-1.1",
+      "baseCommit": "e779578fd68c0d22888c09226210a5e521747c2a",
+      "branch": "feat/live-computation-1.0",
+      "foundationCommit": "2fc0dc4d450b939ddfa75bf56abfdafd1cc3b56c",
+      "frozenProceduralHostCommit": "a9410eccfb641e5411fd04051312d70f1366f3c4",
+      "frozenInteractionProfileHostCommit": "4ae5254b3015513c34ffafaeafd0a45b47add6fc"
+    },
+    "backend": {
+      "repo": "travis-gilbert/theorem",
+      "baseBranch": "feat/immersive-artifact-framework-1.1",
+      "baseCommit": "c42d9d3b381b0975c0e18d2ffba2b33dcbc0e77d",
+      "branch": "feat/live-computation-1.0",
+      "foundationCommit": "70d457b8fd456e289621f47898a622fc61fbf7f8",
+      "latestCommit": "609d9ef7a79cdd62dbfec58319adb4f3d06de2b7"
+    }
+  },
+  "dependencies": {
+    "hostLumaPreserved": {
+      "packages": [
+        "@luma.gl/core@9.3.6",
+        "@luma.gl/engine@9.3.6",
+        "@luma.gl/shadertools@9.3.6",
+        "@luma.gl/webgl@9.3.6"
+      ],
+      "consumers": ["src/components/face/luma.ts", "@cosmos.gl/graph"],
+      "mixedWithV10": false
+    },
+    "lumaV10Closure": {
+      "version": "10.0.0",
+      "upstreamCommit": "c003f4449f613a24f94b013016811cb5a37c863a",
+      "license": "MIT",
+      "bundle": "packages/luma-v10/dist/luma-v10.mjs",
+      "sha256": "4eab1c6842edcca5f7588a07dae77291c3daf241cfbc5013c9ee78a870bb77c4"
+    },
+    "cablesRuntimeClosure": {
+      "version": "1.0.0+cables.8b26a411.dev.388aec4e",
+      "cablesCommit": "8b26a411f43405e5f7a5b205eee07f599baaaf27",
+      "cablesDevCommit": "388aec4ed2dcda7981282e7b3d79afe691fd6b81",
+      "license": "MIT",
+      "bundle": "packages/cables-runtime/dist/cables-core.mjs",
+      "sha256": "6fa9b949d5f93b8afbfad2745377c0bed4b3a7668896d4aa14c844660bcbf334"
+    },
+    "scenery": {
+      "package": "scenerystack",
+      "version": "3.0.0",
+      "packageJsonSha256": "175da96483a43b9376f336d462dcb12135e2759cdd8633d2c3284dcadf864c3f"
+    }
+  },
+  "recoveryEvidence": {
+    "report": "docs/plans/evidence/live-computation-1.0/RECOVERY-REPORT.md",
+    "proof1": {
+      "appHtml": "docs/plans/evidence/live-computation-1.0/apps/architectural-sequence.app.html",
+      "packageJson": "docs/plans/evidence/live-computation-1.0/apps/architectural-sequence.package.json",
+      "mp4": "docs/plans/evidence/live-computation-1.0/recovery/proof1/proof1-architectural-sequence.mp4",
+      "mp4Sha256": "17f441bed923fa1163a95cfdf201e7de92db95090442fb922774260b45b96013",
+      "filmstrip": "docs/plans/evidence/live-computation-1.0/recovery/proof1/proof1-filmstrip-6up.png",
+      "reportJson": "docs/plans/evidence/live-computation-1.0/recovery/proof1/proof1-report.json"
+    },
+    "proof2": {
+      "authoredExtension": "docs/plans/evidence/live-computation-1.0/apps/agent1-authored-reveal.json",
+      "extractedComponent": "docs/plans/evidence/live-computation-1.0/apps/extracted-proximity-reveal.component.json",
+      "extendedPackage": "docs/plans/evidence/live-computation-1.0/apps/architectural-sequence-with-reveal.package.json",
+      "mp4": "docs/plans/evidence/live-computation-1.0/recovery/proof2/proof2-architectural-reveal.mp4",
+      "mp4Sha256": "c361f2937ba24ff019bd858c19e10eeb6c7280a1796e3818da0da9614f4b7545",
+      "collage": "docs/plans/evidence/live-computation-1.0/recovery/proof2/proof2-reveal-progression-4up.png",
+      "reportJson": "docs/plans/evidence/live-computation-1.0/recovery/proof2/proof2-report.json"
+    },
+    "proof3": {
+      "appHtml": "docs/plans/evidence/live-computation-1.0/apps/helical-field-observatory.app.html",
+      "packageJson": "docs/plans/evidence/live-computation-1.0/apps/helical-field-observatory.package.json",
+      "mp4": "docs/plans/evidence/live-computation-1.0/recovery/proof3/proof3-helical-observatory.mp4",
+      "mp4Sha256": "5d8f1bb7be17c92ff5f2dc7934f896cde06cb7cbbe8545d826bad9761f0f8bba",
+      "collage": "docs/plans/evidence/live-computation-1.0/recovery/proof3/proof3-observatory-4up.png",
+      "reportJson": "docs/plans/evidence/live-computation-1.0/recovery/proof3/proof3-report.json"
+    }
+  },
+  "interactionProfileEvidence": {
+    "profile": "THEOREM-ARTIFACT-INTERACTION-PROFILE-0.1",
+    "frozenHostCommit": "4ae5254b3015513c34ffafaeafd0a45b47add6fc",
+    "hostDiffBytes": 0,
+    "report": "docs/plans/evidence/live-computation-1.0/INTERACTION-PROFILE-0.1-REPORT.md",
+    "aicReportJson": "docs/plans/evidence/live-computation-1.0/interaction-profile/aic-report.json",
+    "verifyScript": "scripts/e2e/live-computation-aic-verify.mjs",
+    "luminousTrailField": {
+      "appHtml": "docs/plans/evidence/live-computation-1.0/apps/luminous-trail-field.app.html",
+      "packageJson": "docs/plans/evidence/live-computation-1.0/apps/luminous-trail-field.package.json",
+      "mp4": "docs/plans/evidence/live-computation-1.0/interaction-profile/luminous-trail-field.mp4",
+      "mp4Sha256": "da63c86f5994832b3e02b0fb73da001a305d1b5778039d415f8623850d303d30",
+      "fourUpCollage": "docs/plans/evidence/live-computation-1.0/interaction-profile/luminous-trail-field-4up.png"
+    },
+    "aic02OpenContribution": {
+      "appHtml": "docs/plans/evidence/live-computation-1.0/apps/luminous-trail-field-contributed.app.html",
+      "manifestJson": "docs/plans/evidence/live-computation-1.0/apps/agent-aic02-contribution.json"
+    },
+    "collages": {
+      "sharedControlsDesktop": "docs/plans/evidence/live-computation-1.0/interaction-profile/shared-controls-3up-desktop.png",
+      "themesComparison": "docs/plans/evidence/live-computation-1.0/interaction-profile/themes-3up-comparison.png",
+      "phoneResponsive": "docs/plans/evidence/live-computation-1.0/interaction-profile/phone-3up-responsive.png"
+    }
+  },
+  "liveGatesEvidence": {
+    "report": "docs/plans/evidence/live-computation-1.0/LIVE-GATES-REPORT.md",
+    "reportJson": "docs/plans/evidence/live-computation-1.0/live-gates/live-gates-report.json",
+    "verifyScript": "scripts/e2e/live-computation-live-gates.mjs",
+    "authorityMode": "local-live-diagnostic",
+    "summary": {
+      "passed": 38,
+      "total": 38,
+      "allPassed": true
+    },
+    "lcAc10": {
+      "environment": "scientific (CPython 3.13.12, lock sha256:1016677e06a19fec389b7bfc7d5d5a7f4fffb1354d484712ac77eb4e54ed3730)",
+      "appHtml": "docs/plans/evidence/live-computation-1.0/apps/scientific-python-procedural.app.html",
+      "storyJobId": "cj_dfcf339963fc42a396426a73ca2e88ef",
+      "appJobId": "cj_238af37fd3e141da8789f3d5874f4c5c",
+      "outputSha256": "sha256:aa36416cdd9c6c9ad674709c90d5a1c015623cbf07559a9a900e087fcc853d8c",
+      "remoteGpuTargets": "runpod/runpod_pod/sprite honestly reported unavailable (THEOREM_OFFLOAD_URL/THEOREM_OFFLOAD_KEY not configured)"
+    },
+    "lcAc11": {
+      "provider": "openai",
+      "model": "gpt-image-2",
+      "requestId": "req_cc9652446a994339a350e981277d20ef",
+      "totalPaidInvocations": 1,
+      "resultId": "sha256:e55593eb250c8eba43c301208cd0c8b0ad9174401844a43888f6f41d07e31588",
+      "contentDigest": "sha256:d60d23299b24b22968825e2a82797dd795ea1135e619ecdbc7c82a78f920219e",
+      "bytes": 116600,
+      "hardRestartByteEqual": true,
+      "nativeImage": "docs/plans/evidence/live-computation-1.0/live-gates/lc-ac-11-generated-native.webp",
+      "studioAppHtml": "docs/plans/evidence/live-computation-1.0/apps/durable-plate-studio.app.html",
+      "inspectorAppHtml": "docs/plans/evidence/live-computation-1.0/apps/durable-plate-inspector.app.html"
+    },
+    "lcAc14": {
+      "principalsTested": 6,
+      "serverBinary": "rustyred-thg-server-1.1",
+      "officialAcceptance": false,
+      "humanAcceptance": "not-assessed"
+    }
+  },
+  "foundationEvidence": {
+    "sealedDiagnosticRunLatest": "docs/plans/evidence/live-computation-1.0/runs/lc1-2026-12-04T19-41-03-950Z/report.json",
+    "sealedDiagnosticRunPrior": "docs/plans/evidence/live-computation-1.0/runs/lc1-2026-12-04T17-23-27-558Z/report.json",
+    "sealedDiagnosticRunInitial": "docs/plans/evidence/live-computation-1.0/runs/lc1-2026-12-04T16-10-51-950Z/report.json",
+    "sliceDAndPerf": "docs/plans/evidence/live-computation-1.0/slice-d-and-perf.json",
+    "mutationReport": "docs/plans/evidence/live-computation-1.0/mutation-report.json",
+    "environmentManifest": "docs/plans/evidence/live-computation-1.0/environment-manifest.json",
+    "visualCollage": "docs/plans/evidence/live-computation-1.0/visual/collage-live-computation-1.0.png"
+  }
+}

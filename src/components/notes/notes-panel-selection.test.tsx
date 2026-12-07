@@ -1,0 +1,322 @@
+// SOURCING: bun:test mounting the Notes sidebar in the CRM's router harness (components/crm/test-harness) over the in-memory register fixture (components/crm/fixture), with installFakeTheorem answering the Documents list; the selection store and SelectionBar are np-views'. NP-TYPE-06, NP-IO-03
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  expect,
+  test,
+} from 'bun:test'
+import { act } from 'react'
+import { cleanup, waitFor } from '../../../test/blocks/render'
+import { createFixtureServer, fixtureFetch } from '@/components/crm/fixture'
+import { mountAt } from '@/components/crm/test-harness'
+import { useSelection } from '@/components/objects/views/selection'
+import { installFakeTheorem } from '@/stories/fake-theorem'
+import { NotesPanel } from './notes-panel'
+
+const page = (
+  window as unknown as { happyDOM: { setURL: (url: string) => void } }
+).happyDOM
+const realFetch = window.fetch
+let restore = () => {}
+/** The export requests' queries, and the files the page handed the browser. */
+const exported: URLSearchParams[] = []
+const downloads: string[] = []
+const anchorClick = HTMLAnchorElement.prototype.click
+const SIZES = {
+  clientWidth: 1024,
+  clientHeight: 900,
+  offsetWidth: 1024,
+  offsetHeight: 900,
+} as const
+class StillObserver {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+beforeAll(() => {
+  page.setURL('http://localhost:3000/')
+  for (const [key, value] of Object.entries(SIZES))
+    Object.defineProperty(HTMLElement.prototype, key, {
+      configurable: true,
+      get: () => value,
+    })
+  window.ResizeObserver = StillObserver
+  HTMLAnchorElement.prototype.click = function (this: HTMLAnchorElement) {
+    downloads.push(this.download)
+  }
+})
+afterAll(() => {
+  page.setURL('about:blank')
+  HTMLAnchorElement.prototype.click = anchorClick
+})
+
+const summary = (n: number) => ({
+  actors: [],
+  collectionIds: [],
+  createdPosition: n,
+  documentId: `doc:${n}`,
+  documentKind: 'authored',
+  origin: { kind: 'user_authored' },
+  projectionDigest: 'sha256:p',
+  readOnly: false,
+  revision: { position: n, contentDigest: 'sha256:c' },
+  schema: 'theorem-document/2',
+  title: `Note ${n}`,
+  updatedPosition: n,
+})
+
+/** Theorem's answers for one test; a second install replaces the first. */
+const serve = (
+  answers: Record<
+    string,
+    (params: Record<string, string>, request: Request) => unknown
+  > = {},
+) => {
+  restore = installFakeTheorem({
+    'GET /api/chat/v1/bootstrap': () => ({ csrfToken: 'csrf', tenantId: 't' }),
+    'GET /api/documents/v2/documents': () => ({
+      documents: [summary(3), summary(2), summary(1)],
+    }),
+    'GET /api/files/v1/exports/markdown': (_, request) => {
+      exported.push(new URL(request.url).searchParams)
+      return new Response(new Blob(['zip']))
+    },
+    ...answers,
+  })
+}
+
+beforeEach(() => {
+  useSelection.getState().clear()
+  window.fetch = fixtureFetch(createFixtureServer())
+  serve()
+  exported.length = 0
+  downloads.length = 0
+})
+afterEach(async () => {
+  restore()
+  window.fetch = realFetch
+  await cleanup()
+})
+
+test('NP-TYPE-06: Shift-click in the sidebar marks a range and the selection bar offers the bulk actions', async () => {
+  await mountAt('/', () => <NotesPanel />)
+  const row = (n: number) =>
+    waitFor(() =>
+      document.querySelector<HTMLElement>(
+        `[data-notes-nav] [data-note-id="doc:${n}"] button`,
+      ),
+    )
+  const first = await row(3)
+  const last = await row(1)
+  // A first Shift-click marks that note; the next marks everything between.
+  await act(async () =>
+    first.dispatchEvent(
+      new MouseEvent('click', { bubbles: true, shiftKey: true }),
+    ),
+  )
+  await act(async () =>
+    last.dispatchEvent(
+      new MouseEvent('click', { bubbles: true, shiftKey: true }),
+    ),
+  )
+  expect([...useSelection.getState().refs].sort()).toEqual([
+    'doc:1',
+    'doc:2',
+    'doc:3',
+  ])
+  expect(document.querySelectorAll('[data-marked]')).toHaveLength(3)
+  await waitFor(() =>
+    document.querySelector('[role="toolbar"][aria-label="Selection"]'),
+  )
+  // With some marked, a plain click unmarks instead of opening.
+  await act(async () => (await row(2)).click())
+  expect(useSelection.getState().refs.has('doc:2')).toBe(false)
+})
+
+test('NP-TYPE-06: a note in two folders is a row in each, and one row in each', async () => {
+  serve({
+    'GET /api/documents/v2/collections': () => ({
+      schema: 'theorem-document/2',
+      collections: [
+        {
+          collectionId: 'coll:garden',
+          name: 'Garden',
+          kind: 'manual',
+          documentIds: ['doc:1'],
+        },
+        {
+          collectionId: 'coll:recipes',
+          name: 'Recipes',
+          kind: 'manual',
+          documentIds: ['doc:1', 'doc:2'],
+        },
+      ],
+      graphVersion: 1,
+    }),
+  })
+  await mountAt('/', () => <NotesPanel />)
+  const folderRow = (name: string) =>
+    waitFor(() =>
+      [...document.querySelectorAll<HTMLElement>('[data-folder-id]')].find(
+        (row) => row.textContent === name,
+      ),
+    )
+  const open = async (name: string) => {
+    const row = await folderRow(name)
+    await act(async () => row.click())
+  }
+  await open('Garden')
+  await open('Recipes')
+  // S4-4: the membership is a set, so the note is a row under each folder it
+  // holds. It is not collapsed into one of them, and the folder it is not in
+  // does not list it twice.
+  const rows = () => [
+    ...document.querySelectorAll<HTMLElement>('[data-note-id="doc:1"]'),
+  ]
+  await waitFor(() => rows().length === 2)
+  expect(rows().map((row) => row.dataset.inFolder)).toEqual([
+    'coll:garden',
+    'coll:recipes',
+  ])
+  const inRecipes = [
+    ...document.querySelectorAll<HTMLElement>(
+      '[data-note-id][data-in-folder="coll:recipes"]',
+    ),
+  ].map((row) => row.dataset.noteId)
+  expect(inRecipes).toEqual(['doc:2', 'doc:1'])
+  // The note is in a folder, so it is not also listed loose beside them.
+  expect(
+    document.querySelectorAll('[data-note-id="doc:1"]:not([data-in-folder])'),
+  ).toHaveLength(0)
+})
+
+test("NP-TYPE-06: the folder list in a note's menu asserts one membership and files nothing", async () => {
+  const writes: { path: string; body: unknown }[] = []
+  serve({
+    'GET /api/documents/v2/collections': () => ({
+      schema: 'theorem-document/2',
+      collections: [
+        {
+          collectionId: 'coll:garden',
+          name: 'Garden',
+          kind: 'manual',
+          documentIds: ['doc:1'],
+        },
+        {
+          collectionId: 'coll:recipes',
+          name: 'Recipes',
+          kind: 'manual',
+          documentIds: [],
+        },
+      ],
+      graphVersion: 1,
+    }),
+    'POST /api/documents/v2/documents/:documentId/memberships': async (
+      _params,
+      request,
+    ) => {
+      writes.push({
+        path: decodeURIComponent(new URL(request.url).pathname),
+        body: await request.json(),
+      })
+      return {
+        asserted: true,
+        collectionId: 'coll:recipes',
+        documentId: 'doc:1',
+        generation: 1,
+        receiptId: 'membership:doc:1:1',
+        reused: false,
+        schema: 'theorem-document/2',
+      }
+    },
+  })
+  await mountAt('/', () => <NotesPanel />)
+  const garden = await waitFor(() =>
+    [...document.querySelectorAll<HTMLElement>('[data-folder-id]')].find(
+      (row) => row.textContent === 'Garden',
+    ),
+  )
+  await act(async () => garden.click())
+  const row = await waitFor(() =>
+    document.querySelector<HTMLElement>('[data-note-id="doc:1"] button'),
+  )
+  await act(async () =>
+    row.dispatchEvent(
+      new MouseEvent('contextmenu', { bubbles: true, cancelable: true }),
+    ),
+  )
+  const trigger = await waitFor(() =>
+    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+      (item) => item.textContent.startsWith('In folders'),
+    ),
+  )
+  await act(async () => trigger.click())
+  const checkbox = (name: string) =>
+    waitFor(() =>
+      [
+        ...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]'),
+      ].find((item) => item.textContent.startsWith(name)),
+    )
+  // The check is the membership: Garden is one, Recipes is not yet.
+  expect((await checkbox('Garden')).getAttribute('aria-checked')).toBe('true')
+  const recipes = await checkbox('Recipes')
+  await act(async () => recipes.click())
+  await waitFor(() => writes.length > 0)
+  expect(writes).toHaveLength(1)
+  expect(writes[0]?.path).toBe('/api/documents/v2/documents/doc:1/memberships')
+  expect(writes[0]?.body).toMatchObject({ collectionId: 'coll:recipes' })
+})
+
+const shiftClick = (element: HTMLElement) =>
+  act(async () =>
+    element.dispatchEvent(
+      new MouseEvent('click', { bubbles: true, shiftKey: true }),
+    ),
+  )
+
+test('NP-IO-03: Export in the selection bar downloads the marked notes as Markdown', async () => {
+  await mountAt('/', () => <NotesPanel />)
+  const row = (n: number) =>
+    waitFor(() =>
+      document.querySelector<HTMLElement>(
+        `[data-notes-nav] [data-note-id="doc:${n}"] button`,
+      ),
+    )
+  await shiftClick(await row(3))
+  await shiftClick(await row(2))
+  const bar = await waitFor(() =>
+    document.querySelector('[role="toolbar"][aria-label="Selection"]'),
+  )
+  const button = await waitFor(() =>
+    [...bar.querySelectorAll('button')].find((b) => b.textContent === 'Export'),
+  )
+  await act(async () => button.click())
+  await waitFor(() => downloads.length > 0)
+  // No vault tree in this fixture, so each note goes under its title.
+  expect(exported[0]!.getAll('paths').sort()).toEqual([
+    'Note 2.md',
+    'Note 3.md',
+  ])
+  expect(exported[0]!.get('scope')).toBeNull()
+  expect(downloads).toEqual(['notes.zip'])
+})
+
+test('NP-IO-03: New, Export as Markdown downloads every note', async () => {
+  await mountAt('/', () => <NotesPanel />)
+  const trigger = await waitFor(() =>
+    document.querySelector<HTMLButtonElement>('[data-new-button]'),
+  )
+  await act(async () => trigger.click())
+  const item = await waitFor(() =>
+    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+      (i) => i.textContent === 'Export as Markdown',
+    ),
+  )
+  await act(async () => item.click())
+  await waitFor(() => downloads.length > 0)
+  expect(exported[0]!.get('scope')).toBe('all')
+  expect(exported[0]!.getAll('paths')).toEqual([])
+  expect(downloads).toEqual(['notes.zip'])
+})

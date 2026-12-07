@@ -1,0 +1,34 @@
+[
+  {
+    "name": "collage-hopfield-before-after.png",
+    "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/collages/collage-hopfield-before-after.png",
+    "width": 1800,
+    "height": 730,
+    "bytes": 343746,
+    "sha256": "f7f2843a4301904e12ee6689ebf2be8b6c3530e361669956a29e76d12d15daef"
+  },
+  {
+    "name": "collage-gradient-descent-before-after.png",
+    "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/collages/collage-gradient-descent-before-after.png",
+    "width": 1800,
+    "height": 730,
+    "bytes": 334520,
+    "sha256": "9022045ca43792449f9007d2e3fe27a7f9746702023d65cd231a3dff7b816c4e"
+  },
+  {
+    "name": "collage-pendulum-before-after.png",
+    "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/collages/collage-pendulum-before-after.png",
+    "width": 1800,
+    "height": 730,
+    "bytes": 112153,
+    "sha256": "1686e5517c224cebb29ce3edfa78db550cbb97ee6671422fd91a6e67ea08be14"
+  },
+  {
+    "name": "collage-primitives-and-responsive.png",
+    "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/collages/collage-primitives-and-responsive.png",
+    "width": 1717,
+    "height": 731,
+    "bytes": 218658,
+    "sha256": "1baa8f3409ae7ad1e20f555828236af4d607d0a212d05c816a4be50188e4f6e4"
+  }
+]

@@ -111,19 +111,15 @@ function measure(
 }
 
 /**
- * Where the host's own overlays are, in CSS px from `element`'s top-left (D3,
- * D5): the elements the page marks as standing over a frame's content, such as
- * the composer that stays usable while a scene is open. A rectangle can lie at
- * or past the frame's own foot — the overlay is where the host put it, and a
- * frame that ends before it has nothing to keep clear — so nothing is dropped
- * for being outside it.
+ * The host's own overlays standing over `element`: the elements the page marks
+ * as over a frame's content (D3, D5), such as the composer that stays usable
+ * while a scene is open. A rectangle can lie at or past the frame's own foot —
+ * the overlay is where the host put it, and a frame that ends before it has
+ * nothing to keep clear — so nothing is dropped for being outside it.
  */
-export function hostExclusions(
-  element: HTMLElement,
-): Array<PresentationExclusion> | undefined {
-  const origin = element.getBoundingClientRect()
+export function hostOverlays(element: HTMLElement): Array<HTMLElement> {
   const own = element.closest(RUNTIME_ELEMENT)
-  const exclusions: Array<PresentationExclusion> = []
+  const overlays: Array<HTMLElement> = []
   for (const overlay of document.querySelectorAll<HTMLElement>(
     `[${PRESENTATION_EXCLUSION}]`,
   )) {
@@ -138,6 +134,21 @@ export function hostExclusions(
     if (owner && owner !== own) continue
     // A hidden or inert overlay is not in the way.
     if (overlay.closest('[inert], [hidden]')) continue
+    overlays.push(overlay)
+  }
+  return overlays
+}
+
+/**
+ * Where the host's own overlays are, in CSS px from `element`'s top-left (D3,
+ * D5): what a Dock, a Stage or a note keeps clear of.
+ */
+export function hostExclusions(
+  element: HTMLElement,
+): Array<PresentationExclusion> | undefined {
+  const origin = element.getBoundingClientRect()
+  const exclusions: Array<PresentationExclusion> = []
+  for (const overlay of hostOverlays(element)) {
     const rect = overlay.getBoundingClientRect()
     if (!rect.width || !rect.height) continue
     exclusions.push({
@@ -177,6 +188,29 @@ export function followPresentation(
     })
   }
   const observer = new ResizeObserver(() => send())
+  // An overlay stands over a frame by the page's mark, not by being inside it,
+  // so it can move or grow without resizing the frame or its room: the composer
+  // takes a wrapped line where it floats, and the scene has to keep clear of
+  // where it is now. Each overlay is watched for its own size; which ones there
+  // are is read again after every measure, so one that arrives is watched from
+  // then on.
+  let overlays: Array<HTMLElement> = []
+  const overlaySizes =
+    typeof ResizeObserver === 'undefined'
+      ? undefined
+      : new ResizeObserver(() => send())
+  const watchOverlays = () => {
+    if (!environment.exclusions) return
+    const next = hostOverlays(element)
+    if (
+      next.length === overlays.length &&
+      next.every((overlay, index) => overlay === overlays[index])
+    )
+      return
+    overlays = next
+    overlaySizes?.disconnect()
+    for (const overlay of overlays) overlaySizes?.observe(overlay)
+  }
   // The host takes a runtime off screen by marking the element it shows it in;
   // that is a change to tell the frame about, though nothing was resized.
   const marked = environment.visible
@@ -186,11 +220,24 @@ export function followPresentation(
     marked && typeof MutationObserver !== 'undefined'
       ? new MutationObserver(() => send())
       : undefined
+  // When the floating composer repositions (mobile keyboard / visualViewport)
+  // or teleports into [data-composer-float], its size may stay the same while
+  // its box moves. Observe style/child changes on [data-composer-float] so the
+  // frame immediately receives updated exclusions.
+  const floatHost =
+    environment.exclusions && typeof document !== 'undefined'
+      ? document.querySelector<HTMLElement>('[data-composer-float]')
+      : null
+  const floatObserver =
+    floatHost && typeof MutationObserver !== 'undefined'
+      ? new MutationObserver(() => scrolled())
+      : undefined
   void connection.connected.then(
     (rpc) => {
       if (!active) return
       send = () => {
         const presentation = measure(element, mode(), environment)
+        watchOverlays()
         const key = JSON.stringify(presentation)
         if (key === sent) return
         sent = key
@@ -209,8 +256,16 @@ export function followPresentation(
         attributes: true,
         attributeFilter: ['data-visible'],
       })
+      floatObserver?.observe(floatHost!, {
+        attributes: true,
+        attributeFilter: ['style', 'class'],
+        childList: true,
+        subtree: true,
+      })
       window.addEventListener('resize', send)
       window.addEventListener('scroll', scrolled, true)
+      window.visualViewport?.addEventListener('resize', scrolled)
+      window.visualViewport?.addEventListener('scroll', scrolled)
     },
     () => {},
   )
@@ -219,10 +274,14 @@ export function followPresentation(
     stop: () => {
       active = false
       observer.disconnect()
+      overlaySizes?.disconnect()
       marking?.disconnect()
+      floatObserver?.disconnect()
       if (waiting) cancelAnimationFrame(waiting)
       window.removeEventListener('resize', send)
       window.removeEventListener('scroll', scrolled, true)
+      window.visualViewport?.removeEventListener('resize', scrolled)
+      window.visualViewport?.removeEventListener('scroll', scrolled)
     },
   }
 }

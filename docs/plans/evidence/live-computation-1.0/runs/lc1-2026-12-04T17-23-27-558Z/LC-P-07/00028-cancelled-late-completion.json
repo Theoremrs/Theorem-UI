@@ -1,0 +1,110 @@
+{
+  "identity": {
+    "artifactId": "art-sess-LC-P-07-1",
+    "constructionId": "const-sess-LC-P-07-1",
+    "runId": "run-sess-LC-P-07-1",
+    "worldId": "world-sess-LC-P-07-1"
+  },
+  "revisions": {
+    "construction": "0",
+    "activeBinding": "binding-1",
+    "state": "state-0-1-2.400000,0.400000"
+  },
+  "state": {
+    "step": 1,
+    "modelTime": 0.016666666666666666,
+    "position": [
+      2.4,
+      0.3999999999999999
+    ],
+    "objective": 6.3999999999999995
+  },
+  "definition": {
+    "coefficients": [
+      1,
+      4
+    ],
+    "center": [
+      0,
+      0
+    ],
+    "alpha": 0.1,
+    "extensions": {
+      "theorem.test.unknown": {
+        "unicode": "節–δ",
+        "values": [
+          0,
+          false,
+          null
+        ]
+      }
+    }
+  },
+  "outputs": {},
+  "assets": [],
+  "effects": [],
+  "parentRunId": null,
+  "computations": [
+    {
+      "jobId": "sci-job-2",
+      "runId": "run-sess-LC-P-07-1",
+      "constructionRevision": "0",
+      "activeBindingRevision": "binding-1",
+      "inputDigest": "fc1306c2b6824cb07070767ccce6cddfb6bdb9b9024e59d179756714fead8936",
+      "environmentDigest": "191be4e97ab51712b998dbc043b2923e04ba9e481835c7c008b901c9a9f7fc3a",
+      "sequence": 1,
+      "status": "completed",
+      "visibility": "historical",
+      "cancelRequested": false,
+      "providerEvidenceRefs": [
+        {
+          "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/live-computation-1.0/docs/plans/evidence/live-computation-1.0/runs/lc1-2026-12-04T17-23-27-558Z/LC-P-07/adapter-evidence/003-sci-job-2-python-receipt.json",
+          "sha256": "b7124e56088709d307e26f3110123634d8566833f9ae8bc7b9b2d4febef46f15",
+          "mediaType": "application/json"
+        }
+      ],
+      "value": 25
+    },
+    {
+      "jobId": "sci-job-3",
+      "runId": "run-sess-LC-P-07-1",
+      "constructionRevision": "0",
+      "activeBindingRevision": "binding-1",
+      "inputDigest": "f09d7b77c898bd6e70efc60e4399c82d50ac014f1a1dddd40ae554803e5d11ce",
+      "environmentDigest": "191be4e97ab51712b998dbc043b2923e04ba9e481835c7c008b901c9a9f7fc3a",
+      "sequence": 2,
+      "status": "completed",
+      "visibility": "active",
+      "cancelRequested": false,
+      "providerEvidenceRefs": [
+        {
+          "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/live-computation-1.0/docs/plans/evidence/live-computation-1.0/runs/lc1-2026-12-04T17-23-27-558Z/LC-P-07/adapter-evidence/002-sci-job-3-python-receipt.json",
+          "sha256": "93cb659a94c7d690e208ad323235fb696358be802f00991e725c95962430b452",
+          "mediaType": "application/json"
+        }
+      ],
+      "value": 6.3999999999999995
+    },
+    {
+      "jobId": "sci-job-4",
+      "runId": "run-sess-LC-P-07-1",
+      "constructionRevision": "0",
+      "activeBindingRevision": "binding-1",
+      "inputDigest": "f09d7b77c898bd6e70efc60e4399c82d50ac014f1a1dddd40ae554803e5d11ce",
+      "environmentDigest": "191be4e97ab51712b998dbc043b2923e04ba9e481835c7c008b901c9a9f7fc3a",
+      "sequence": 3,
+      "status": "cancelled",
+      "visibility": "historical",
+      "cancelRequested": true,
+      "providerEvidenceRefs": [
+        {
+          "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/live-computation-1.0/docs/plans/evidence/live-computation-1.0/runs/lc1-2026-12-04T17-23-27-558Z/LC-P-07/adapter-evidence/004-sci-job-4-python-receipt.json",
+          "sha256": "7e508fea48dc9369bdab456cd15072f3bbfe638cb776de8f85dccbd859d64222",
+          "mediaType": "application/json"
+        }
+      ],
+      "value": 6.3999999999999995
+    }
+  ],
+  "activeComputationId": "sci-job-3"
+}

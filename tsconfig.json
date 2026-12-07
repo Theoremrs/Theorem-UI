@@ -12,7 +12,10 @@
     "Theorem-UI",
     "test/fixtures",
     "ide",
-    "mobile"
+    "mobile",
+    // Standalone published package with its own tsconfig and dependency
+    // contract; checked by `tsc --noEmit` in packages/loro-editorjs.
+    "packages/loro-editorjs"
   ],
   "compilerOptions": {
     "target": "ES2022",
@@ -21,8 +24,26 @@
     "paths": {
       "#/*": ["./src/*"],
       "@/*": ["./src/*"],
+      // The two document-engine packages are consumed as source, not as
+      // installed copies: a `file:` dependency is copied into node_modules and
+      // bun then materializes each copy's peers, which puts a second copy of the
+      // binding (and the WASM CRDT's module state) on disk. One resolution, one
+      // instance. Wiring a name-resolved import into the app bundle is the
+      // mounted-slice unit's decision.
+      "@theorem/document-engine": ["./packages/document-engine/src/index.ts"],
+      "@theorem/loro-editorjs": ["./packages/loro-editorjs/src/index.ts"],
       "@theorem/annotate": ["./src/lib/blocks/annotate/index.ts"],
+      "@theorem/cables": ["./src/lib/blocks/cables/index.ts"],
+      "@theorem/cables-runtime-closure": ["./packages/cables-runtime/dist/cables-core.mjs"],
+      "@theorem/luma": ["./src/lib/blocks/luma/index.ts"],
+      "@theorem/luma-v10-closure": ["./packages/luma-v10/dist/luma-v10.mjs"],
+      "@theorem/phaser": ["./src/lib/blocks/phaser/index.ts"],
+      "@theorem/procedural": ["./src/lib/blocks/procedural/index.ts"],
+      "@theorem/rapier": ["./src/lib/blocks/rapier/index.ts"],
       "@theorem/runtime": ["./src/lib/blocks/artifact-runtime/index.ts"],
+      "@theorem/scenery": ["./src/lib/blocks/scenery/index.ts"],
+      "@theorem/sdk": ["./src/lib/blocks/sdk/index.ts"],
+      "@theorem/three": ["./src/lib/blocks/three/index.ts"],
       "@theorem/ui": ["./src/lib/blocks/ui/index.ts"]
     },
     "lib": ["ES2023", "DOM", "DOM.Iterable"],

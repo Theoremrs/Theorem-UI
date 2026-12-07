@@ -1,0 +1,42 @@
+{
+  "freshArtifactId": "art-fresh-reuse-439041101-3",
+  "componentId": "theorem.authored/grad-norm-sq-439041101-2",
+  "prompt": "Build another ordinary artifact using this saved component with the supplied gradient inputs. Use only the durable package/catalog, without the originating chat or running process.",
+  "catalogSourceSha256": "79e0ddbbdb3d01244a3ea3891a486c344adddd9c44426ca873c44b0210250358",
+  "results": [
+    {
+      "input": [
+        1,
+        2
+      ],
+      "value": 5
+    },
+    {
+      "input": [
+        -3,
+        0.5,
+        2
+      ],
+      "value": 13.25
+    },
+    {
+      "input": [
+        0
+      ],
+      "value": 0
+    },
+    {
+      "input": [
+        1,
+        -2,
+        3,
+        -4,
+        5,
+        -6,
+        7
+      ],
+      "value": 140
+    }
+  ],
+  "publicRoute": "http://127.0.0.1:3491/story/live-computation-workbench"
+}

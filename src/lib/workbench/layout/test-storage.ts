@@ -3,7 +3,7 @@
 // operations throw what the browser or the wasm throws, and a Web Locks manager with the platform's
 // queueing rules, so the package's own shared-database protocol can run in a test.
 
-import type { Node } from '@rustyreddb/browser'
+import type { Batch, Node, NodeFilter } from '@rustyreddb/browser'
 import type { CheckpointDatabase } from './checkpoint'
 
 /** What a thrown browser error looks like: a DOMException's `name` carries the kind, its message may not. */
@@ -19,8 +19,22 @@ export interface MemoryDatabase extends CheckpointDatabase {
   failWrite: unknown
   /** What the next `getNode` throws; kept until cleared. */
   failRead: unknown
+  /** Every batch that committed, in order: what a caller can check was one commit. */
+  batches: Batch[]
+  /**
+   * A shared database answers a commit again when the page holding the file goes: the next `mutate` applies
+   * its batch twice. Both applications see the same records, so a whole-record upsert under a stable id
+   * leaves one record, and a read-then-increment leaves two.
+   */
+  applyTwice: boolean
+  /** The account's records whose id starts with `prefix`, in byte order of id. */
+  queryNodes: (filter?: NodeFilter) => Promise<Node[]>
   closed: number
 }
+
+/** ASCII order, which is byte order for the ids these records use. */
+const byValue = (a: unknown, b: unknown): number =>
+  String(a) < String(b) ? -1 : String(a) > String(b) ? 1 : 0
 
 export function memoryDatabase(
   nodes: Map<string, Node> = new Map(),
@@ -28,17 +42,48 @@ export function memoryDatabase(
   const database: MemoryDatabase = {
     nodes,
     closed: 0,
+    batches: [],
     failWrite: undefined,
     failRead: undefined,
+    applyTwice: false,
     async getNode(id: string) {
       if (database.failRead) throw database.failRead
       return nodes.get(id) ?? null
     },
-    async mutate(batch: { upsertNodes?: Node[]; deleteNodes?: string[] }) {
+    async mutate(batch: Batch) {
       if (database.failWrite) throw database.failWrite
-      for (const id of batch.deleteNodes ?? []) nodes.delete(id)
-      for (const node of batch.upsertNodes ?? []) nodes.set(node.id, node)
+      database.batches.push(batch)
+      const rounds = database.applyTwice ? 2 : 1
+      database.applyTwice = false
+      for (let round = 0; round < rounds; round++) {
+        for (const id of batch.deleteNodes ?? []) nodes.delete(id)
+        for (const node of batch.upsertNodes ?? []) nodes.set(node.id, node)
+      }
       return { txnId: nodes.size, graphVersion: nodes.size }
+    },
+    async queryNodes(filter: NodeFilter = {}) {
+      if (database.failRead) throw database.failRead
+      const prefix = filter.prefix
+      const matched = [...nodes.values()].filter(
+        (node) =>
+          (filter.label === undefined || node.labels.includes(filter.label)) &&
+          Object.entries(filter.properties ?? {}).every(
+            ([key, value]) => node.properties[key] === value,
+          ) &&
+          (prefix === undefined ||
+            (typeof node.properties[prefix.property] === 'string' &&
+              (node.properties[prefix.property] as string).startsWith(
+                prefix.value,
+              ))),
+      )
+      if (prefix) {
+        matched.sort((a, b) =>
+          byValue(a.properties[prefix.property], b.properties[prefix.property]),
+        )
+      }
+      return filter.limit === undefined
+        ? matched
+        : matched.slice(0, filter.limit)
     },
     async close() {
       database.closed += 1
@@ -79,14 +124,14 @@ export function fakeLocks() {
     }
   }
   return {
-    request(
+    request<T>(
       name: string,
       options: { mode?: Waiter['mode']; signal?: AbortSignal },
-      callback: () => unknown,
-    ): Promise<unknown> {
+      callback: () => T | Promise<T>,
+    ): Promise<T> {
       const mode = options.mode ?? 'exclusive'
       const entry = state(name)
-      return new Promise((resolve, reject) => {
+      return new Promise<T>((resolve, reject) => {
         const waiter: Waiter = {
           mode,
           run: () => {

@@ -1,0 +1,64 @@
+TAP version 13
+# Subtest: LC-P-01 Independent generated CPU numerical trajectories
+ok 1 - LC-P-01 Independent generated CPU numerical trajectories
+  ---
+  duration_ms: 30087.39775
+  type: 'test'
+  ...
+# Subtest: LC-P-02 luma WebGPU computation and resident-state observations
+ok 2 - LC-P-02 luma WebGPU computation and resident-state observations
+  ---
+  duration_ms: 15746.827667
+  type: 'test'
+  ...
+# Subtest: LC-P-03 Actual cables custom operator, typed control and native roundtrip
+ok 3 - LC-P-03 Actual cables custom operator, typed control and native roundtrip
+  ---
+  duration_ms: 8295.853334
+  type: 'test'
+  ...
+# Subtest: LC-P-04 Typed connection success, incompatibility and explicit conversion
+ok 4 - LC-P-04 Typed connection success, incompatibility and explicit conversion
+  ---
+  duration_ms: 6862.446875
+  type: 'test'
+  ...
+# Subtest: LC-P-05 One world across views with explicit clocks and disposal
+ok 5 - LC-P-05 One world across views with explicit clocks and disposal
+  ---
+  duration_ms: 6772.169334
+  type: 'test'
+  ...
+# Subtest: LC-P-06 Prepared activation fences revisions and captures current live state
+ok 6 - LC-P-06 Prepared activation fences revisions and captures current live state
+  ---
+  duration_ms: 7435.21925
+  type: 'test'
+  ...
+# Subtest: LC-P-07 Reversed and cancelled scientific completions preserve binding
+ok 7 - LC-P-07 Reversed and cancelled scientific completions preserve binding
+  ---
+  duration_ms: 7121.160208
+  type: 'test'
+  ...
+# Subtest: LC-P-08 Acknowledged durable reopen preserves state without effect replay
+ok 8 - LC-P-08 Acknowledged durable reopen preserves state without effect replay
+  ---
+  duration_ms: 7393.405
+  type: 'test'
+  ...
+# Subtest: LC-P-09 A newly authored instrument becomes reusable through real owners
+ok 9 - LC-P-09 A newly authored instrument becomes reusable through real owners
+  ---
+  duration_ms: 14680.785166
+  type: 'test'
+  ...
+1..9
+# tests 9
+# suites 0
+# pass 9
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 105005.837917

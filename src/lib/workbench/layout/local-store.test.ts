@@ -269,7 +269,14 @@ describe('one owner per account across tabs (R16)', () => {
             ? database.mutate(args)
             : Promise.resolve({})
       owners.push(database)
-      return Object.assign(database, { _call: call, subscribe: () => () => {} })
+      return Object.assign(database, {
+        _call: call,
+        // The exclusive worker has no faults in this fixture. Missing this
+        // lifecycle method throws in the shared owner's acquire callback and
+        // releases its lock as soon as it opens the database.
+        _onFailure: () => undefined,
+        subscribe: () => () => {},
+      })
     }
     return { nodes, owners, openExclusive }
   }

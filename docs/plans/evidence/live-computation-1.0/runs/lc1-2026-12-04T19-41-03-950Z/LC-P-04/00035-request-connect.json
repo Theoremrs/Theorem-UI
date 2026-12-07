@@ -1,0 +1,5 @@
+{
+  "from": "sink",
+  "to": "source",
+  "instantaneous": true
+}

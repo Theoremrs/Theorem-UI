@@ -22,6 +22,7 @@ import type { ThemeState } from '@/lib/blocks/sandbox/theme'
 import type { AppSelection } from '@/lib/blocks/sandbox/protocol'
 import { cellParts, transpileCell } from './cells'
 import type { ObservableCell, ObservableNotebook } from './forms'
+import { stageOutputOf } from './lifecycle'
 import { inlineCode, notebookPage, scriptJson } from './page'
 
 type Bundler = Pick<typeof Esbuild, 'build'>
@@ -119,31 +120,15 @@ export type ObservableRun = Omit<ObservableNotebook, 'form' | 'data'> & {
   data?: unknown
 }
 
-/**
- * The mark a cell's own source carries to nominate its output for the stage
- * (contract §7): a comment naming `theorem.stage`, in either dialect and in a
- * Markdown cell. The cell keeps running as written; the mark is only read.
- */
-const STAGE_MARK = /^[ \t]*(?:\/\/|<!--)[ \t]*theorem\.stage\b/m
-
-/**
- * The cell a notebook nominates for its stage, by the id the page gives it: the
- * first whose source carries the mark. A notebook with none stays a document
- * at every size.
- */
-export function stageCellOf(
-  notebook: Omit<ObservableRun, 'data'>,
-): string | undefined {
-  return notebook.cells.find((cell) => STAGE_MARK.test(cell.source))?.id
-}
-
 /** The notebook's cells compiled, and the import map's modules they import. */
 function compileNotebook(notebook: ObservableRun, saved?: SavedView) {
   const imports = new Set<string>()
   const cells = notebook.cells
     .flatMap((cell, index) => compileCell(cell, index, imports))
     .join(',\n')
-  const stage = stageCellOf(notebook)
+  // The mark is a nomination of an output the stage can hold: a marked cell
+  // whose output is prose, or nothing, stays in the document (lifecycle.ts).
+  const stage = stageOutputOf(notebook).cell
   const options = `{ data: ${scriptJson(notebook.data ?? {})}${saved ? `, saved: ${scriptJson(saved)}` : ''}${stage ? `, stage: ${scriptJson(stage)}` : ''} }`
   return {
     script: inlineCode(`window.__theoremNotebook.start([\n${cells}\n], ${options})`),

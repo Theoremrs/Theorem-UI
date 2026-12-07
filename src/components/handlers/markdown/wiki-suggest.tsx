@@ -14,7 +14,11 @@ import type { Ctx } from '@milkdown/kit/ctx'
 import type { EditorView } from '@milkdown/kit/prose/view'
 import { $prose } from '@milkdown/kit/utils'
 import { ActionKind, autocomplete } from 'prosemirror-autocomplete'
-import type { AutocompleteAction, FromTo } from 'prosemirror-autocomplete'
+import type {
+  AutocompleteAction,
+  FromTo,
+  Trigger,
+} from 'prosemirror-autocomplete'
 import { basename, dirname } from 'pathe'
 import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import type { CSSProperties } from 'react'
@@ -37,11 +41,15 @@ export interface WikiSuggestion {
   detail?: string
   /** The link's target as it is inserted, with any `#heading` or `#^block`. */
   value: string
+  /** What choosing this entry does instead of inserting `value` as a link. */
+  run?: (query: Query) => void
 }
 
-interface Query {
+export interface Query {
   view: EditorView
   embed: boolean
+  /** The text that opened the list: `[[`, `![[`, or another trigger. */
+  trigger: string
   /** What was typed after the trigger. */
   text: string
   /** The trigger and the text, which the link replaces. */
@@ -82,7 +90,7 @@ export function parseQuery(text: string) {
 }
 
 /** Replaces the trigger and what was typed with the link. */
-function insertLink(query: Query, value: string, alias: string | null) {
+export function insertLink(query: Query, value: string, alias: string | null) {
   const { view, range, embed } = query
   const type =
     view.state.schema.nodes[embed ? wikiEmbedNode.id : wikiLinkNode.id]
@@ -102,8 +110,13 @@ function insertLink(query: Query, value: string, alias: string | null) {
 export function chooseSuggestion(store: WikiSuggestStore, index: number) {
   const { query, items } = store.getState()
   if (!query) return false
+  const chosen = items[index]
+  if (chosen?.run) {
+    chosen.run(query)
+    return true
+  }
   const { target, alias } = parseQuery(query.text)
-  const value = items[index]?.value ?? target
+  const value = chosen?.value ?? target
   if (!value) return false
   insertLink(query, value, alias)
   return true
@@ -120,6 +133,7 @@ function reducer(store: WikiSuggestStore) {
           query: {
             view: action.view,
             embed: action.trigger.startsWith('!'),
+            trigger: action.trigger,
             text: action.filter ?? '',
             range: action.range,
           },
@@ -146,16 +160,24 @@ function reducer(store: WikiSuggestStore) {
   }
 }
 
+/** Obsidian opens the list after `[[` anywhere, and after `![[`. */
+export const WIKILINK_TRIGGERS: Array<Trigger> = [
+  { name: 'wikilink', trigger: /(!?\[\[)$/ },
+]
+
 /**
  * The editor's `[[` suggestions: the plugins for `editor.use`, and a config
  * for `editor.config` that hands keys to the open list before any other
  * plugin's keymap (Enter, Tab and the arrows have other meanings there).
+ * `triggers` opens the same list on other text, as Notes does for `@` and `#`.
  */
-export function wikiSuggest(store: WikiSuggestStore) {
+export function wikiSuggest(
+  store: WikiSuggestStore,
+  triggers: Array<Trigger> = WIKILINK_TRIGGERS,
+) {
   // The list's state and keys, then the input rule that opens it.
   const plugins = autocomplete({
-    // Obsidian opens the list after `[[` anywhere, and after `![[`.
-    triggers: [{ name: 'wikilink', trigger: /(!?\[\[)$/ }],
+    triggers,
     reducer: reducer(store),
   })
   const [list] = plugins
@@ -233,7 +255,6 @@ export function WikiSuggest({
   file: FileViewProps
 }) {
   const query = useStore(store, (s) => s.query)
-  const active = useStore(store, (s) => s.active)
   const tree = useWorkspaceTree(file.client)
   const parsed = query && parseQuery(query.text)
   const note = parsed && parsed.mode !== 'file' ? parsed.note : null
@@ -259,6 +280,45 @@ export function WikiSuggest({
         : [],
     [query, paths, outline],
   )
+  if (!query || !parsed) return null
+  const empty =
+    parsed.mode === 'file'
+      ? paths.length
+        ? 'No file matches. Enter links it as typed.'
+        : 'This folder has no files yet.'
+      : resolved.isLoading || text.isLoading
+        ? 'Loading…'
+        : outline === undefined
+          ? 'No such note.'
+          : parsed.mode === 'heading'
+            ? 'No heading matches.'
+            : 'No block matches.'
+
+  return (
+    <SuggestList
+      store={store}
+      items={items}
+      empty={empty}
+      label={query.embed ? 'Embed a file' : 'Link to a file'}
+    />
+  )
+}
+
+/** The open list of one editor's suggestions, at the caret. */
+export function SuggestList({
+  store,
+  items,
+  empty,
+  label,
+}: {
+  store: WikiSuggestStore
+  items: Array<WikiSuggestion>
+  /** What the list says when it has no entries. */
+  empty: string
+  label: string
+}) {
+  const query = useStore(store, (s) => s.query)
+  const active = useStore(store, (s) => s.active)
   useLayoutEffect(() => {
     store.setState((s) => ({
       items,
@@ -274,20 +334,7 @@ export function WikiSuggest({
       ?.scrollIntoView({ block: 'nearest' })
   }, [active])
 
-  if (!query || !parsed) return null
-  const empty =
-    parsed.mode === 'file'
-      ? paths.length
-        ? 'No file matches. Enter links it as typed.'
-        : 'This folder has no files yet.'
-      : resolved.isLoading || text.isLoading
-        ? 'Loading…'
-        : outline === undefined
-          ? 'No such note.'
-          : parsed.mode === 'heading'
-            ? 'No heading matches.'
-            : 'No block matches.'
-
+  if (!query) return null
   return createPortal(
     <div
       ref={(node) => {
@@ -295,7 +342,7 @@ export function WikiSuggest({
         attachGlass(node)
       }}
       role="listbox"
-      aria-label={query.embed ? 'Embed a file' : 'Link to a file'}
+      aria-label={label}
       data-slot="wiki-suggest"
       className={`fixed z-50 max-h-72 w-80 overflow-y-auto ${glassClass}`}
       style={placement(query.view, query.range.from)}
@@ -320,7 +367,7 @@ export function WikiSuggest({
           )}
         </div>
       ))}
-      {!items.length && (
+      {!items.length && empty && (
         <p className="px-2 py-1.5 text-sm text-ink-faint">{empty}</p>
       )}
     </div>,

@@ -104,32 +104,19 @@ describe('nextPageParams', () => {
 describe('lifecycleRequest', () => {
   const headers = { 'X-CSRF-Token': 'csrf', 'Idempotency-Key': 'key-1' }
 
-  test('retires at the revision the person saw', () => {
+  test('moves a note at the revision the person saw', () => {
     expect(
-      lifecycleRequest('retire', summary({ documentId: 'doc:a/b' }), headers),
+      lifecycleRequest(summary({ documentId: 'doc:a/b' }), headers),
     ).toEqual({
-      path: '/api/documents/v2/documents/doc%3Aa%2Fb/retirements',
-      init: {
-        method: 'POST',
-        headers: {
-          'X-CSRF-Token': 'csrf',
-          'Idempotency-Key': 'key-1',
-          'If-Match': '7',
-        },
-        body: {
-          schema: 'theorem-document/2',
-          idempotencyKey: 'key-1',
-          documentId: 'doc:a/b',
-          expectedRevision: { position: 7, contentDigest: 'sha256:c' },
-        },
-      },
+      'X-CSRF-Token': 'csrf',
+      'Idempotency-Key': 'key-1',
+      'If-Match': '7',
+      documentIdPath: 'doc:a/b',
+      schema: 'theorem-document/2',
+      idempotencyKey: 'key-1',
+      documentId: 'doc:a/b',
+      expectedRevision: { position: 7, contentDigest: 'sha256:c' },
     })
-  })
-
-  test('restores through the restorations route', () => {
-    expect(lifecycleRequest('restore', summary(), headers).path).toBe(
-      '/api/documents/v2/documents/doc%3A1/restorations',
-    )
   })
 })
 

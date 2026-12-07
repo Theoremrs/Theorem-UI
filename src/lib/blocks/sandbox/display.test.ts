@@ -273,7 +273,8 @@ test('a copy leaves out what the page does not display, and keeps its styles and
     expect(copy.textContent).not.toContain('Debug')
     expect(copy.textContent).toContain('Feed 0.037')
     expect(copy.querySelector('main > img')).not.toBeNull()
-    expect(copy.querySelector('body style, div > style')?.textContent).toContain('.fallback')
+    // Other test files leave their styles in the shared document, so look for the page's own.
+    expect([...copy.querySelectorAll('style')].some((style) => style.textContent.includes('.fallback'))).toBe(true)
     expect(copy.querySelector('svg linearGradient#sky stop')).not.toBeNull()
   } finally {
     document.body.replaceChildren()

@@ -1,0 +1,8 @@
+{
+  "from": "incompatible-source",
+  "to": "sink",
+  "sourceOverride": {
+    "frame": "camera"
+  },
+  "replace": true
+}

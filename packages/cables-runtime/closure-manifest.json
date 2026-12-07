@@ -1,0 +1,18 @@
+{
+  "schema": "theorem.dependency-closure/1",
+  "id": "cables-runtime",
+  "version": "1.0.0+cables.8b26a411.dev.388aec4e",
+  "upstreamTuple": {
+    "cables-gl/cables": "8b26a411f43405e5f7a5b205eee07f599baaaf27",
+    "cables-gl/cables_dev": "388aec4ed2dcda7981282e7b3d79afe691fd6b81",
+    "cables-shared-client": "shared/client/src/{eventtarget,logger,helper}.js@388aec4ed2dcda7981282e7b3d79afe691fd6b81",
+    "cables_ui_editor": "deferred-separate-pin:ae61b60a705d1274c2e78766259eb955c7b54c9c"
+  },
+  "license": "MIT",
+  "licenseSha256": "d4fe57f8e94a0da125eac4c75e81a9806f7ba02ab0d62df85e3805f24ecf50f2",
+  "bundlePath": "packages/cables-runtime/dist/cables-core.mjs",
+  "bundleBytes": 191744,
+  "bundleSha256": "6fa9b949d5f93b8afbfad2745377c0bed4b3a7668896d4aa14c844660bcbf334",
+  "qualified": true,
+  "closureComplete": true
+}

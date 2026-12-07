@@ -1,0 +1,10 @@
+{
+  "status": "rejected",
+  "operationId": "connect-op-4",
+  "reasons": [
+    {
+      "code": "unit-mismatch",
+      "message": "incompatible-source is in s; sink is in m. A conversion is an explicit component, not an assumption."
+    }
+  ]
+}

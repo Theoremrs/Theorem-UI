@@ -1,0 +1,786 @@
+{
+  "schema": "theorem.immersive.live-cohort-report/1",
+  "specVersion": "1.1",
+  "startedAt": "2026-12-03T21:52:08.561Z",
+  "provenance": "diagnostic-real-model-turnkey",
+  "officialAcceptance": false,
+  "humanFeatureAcceptance": "not-assessed",
+  "model": "openrouter/thinkingmachines/inkling",
+  "uiEndpoint": "http://localhost:3109",
+  "capabilitiesPublished": true,
+  "mode": "p11",
+  "trials": [
+    {
+      "trialId": "AUTH-01",
+      "kind": "p11-diagnostic",
+      "promptId": "AUTH-01",
+      "family": "optimization",
+      "probe": "quadratic-point",
+      "prompt": "Build an explorable flat energy landscape E(x,y)=x²/2+y²/16. Start the current point at (2,4). I should be able to grab that point, place it somewhere else, and take one gradient-descent step with step size 0.35. Make the landscape the workspace, with the explanation attached to the point.",
+      "status": "failed",
+      "totalDurationMs": 758384,
+      "attempts": [
+        {
+          "attempt": 0,
+          "label": "AUTH-01-attempt0",
+          "runId": "harnessrun:chat-08fd1df9f3c141280c042943399bc386",
+          "threadUrl": "http://localhost:3109/c/chatthread_sha256%3A98209c3e46526caedd44e175d",
+          "modelUsed": "openrouter/thinkingmachines/inkling",
+          "durationMs": 200703,
+          "outcome": "completed",
+          "contractMarkers": {
+            "actualPromptInRequest": true,
+            "sceneryApiReference": true,
+            "executableImportExample": true,
+            "sharedControlPreset": true,
+            "noSliderRule": true,
+            "fullWorkspaceRule": true,
+            "writeAppOffered": true
+          },
+          "modelRequestRef": {
+            "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v5/AUTH-01/AUTH-01-attempt0-model-requests.json",
+            "sha256": "4cf3aa8b4af881093ee523351a1810d826f3178e188404f57fcb350fa92c9f5d",
+            "bytes": 9308681
+          },
+          "authoredRef": {
+            "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v5/AUTH-01/AUTH-01-attempt0-authored.html",
+            "sha256": "212f3ab1a0f687542fd71b3ac6e4d36b57d761e290334633be074e4b2ab8fe4a",
+            "bytes": 6756,
+            "title": "Energy Landscape Explorer"
+          },
+          "detectedSceneryImports": [
+            "@theorem/scenery",
+            "scenerystack/dot"
+          ],
+          "hasArtifact": true,
+          "zeroSliders": true,
+          "usesScenery": false,
+          "noErrorOverlay": true,
+          "inspection": {
+            "hostInfo": {
+              "hasFocusedWorkspace": true,
+              "hasRuntime": true,
+              "runtimeDataset": {
+                "slot": "artifact-runtime",
+                "runtimeId": "runtime-1",
+                "visible": "false"
+              },
+              "workspaceRect": {
+                "x": 284,
+                "y": 3,
+                "width": 1153,
+                "height": 894,
+                "top": 3,
+                "right": 1437,
+                "bottom": 897,
+                "left": 284
+              },
+              "sceneRect": {
+                "x": 284,
+                "y": 471,
+                "width": 1153,
+                "height": 630,
+                "top": 471,
+                "right": 1437,
+                "bottom": 1101,
+                "left": 284
+              },
+              "composerRect": {
+                "x": 1405,
+                "y": 3,
+                "width": 32,
+                "height": 32,
+                "top": 3,
+                "right": 1437,
+                "bottom": 35,
+                "left": 1405
+              },
+              "capabilityDegradations": []
+            },
+            "frameInfo": {
+              "present": true,
+              "url": "blob:http://localhost:3109/25035d5f-904e-41f4-bada-a247d104df6b",
+              "rangeInputs": 0,
+              "visibleAriaSliders": 0,
+              "ariaSliders": [],
+              "sceneryStages": 1,
+              "canvases": 0,
+              "svgs": 3,
+              "sceneryRegistry": {
+                "liveDisplays": 1,
+                "liveNodes": 1,
+                "liveListeners": 0,
+                "roles": []
+              },
+              "textPreview": "(2.00, 4.00) E=3.00 | ∇E=(2.00,0.50) Energy Landscape E(x,y) = x²/2 + y²/16 Grab the pink dot to move it. Click Gradient Descent for one step: x←x−0.35·∇Eₓ, y←y−0.35·∇Eᵧ (step size 0.35). The dashed arrow shows the descent direction. Start at (2,4). Steps: 0 | Energy: 3.000 | Gradient: (2.00, 0.50) Gradient Descent (α=0.35) Reset to (2, 4) Interactive artifact stage",
+              "hasErrorOverlay": false
+            },
+            "beforeScreenshot": {
+              "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v5/AUTH-01/AUTH-01-attempt0-before.png",
+              "sha256": "18d3abbae81dce1d0aac122c9f4d459a80e1ed3e8acba4e64319c96105669013",
+              "bytes": 139325
+            },
+            "realInteraction": {
+              "exercised": true,
+              "dragFrom": [
+                861,
+                736
+              ],
+              "dragTo": [
+                921,
+                701
+              ],
+              "pixelsChanged": true,
+              "stageClip": {
+                "x": 304,
+                "y": 515,
+                "width": 1113,
+                "height": 378
+              },
+              "beforeSha256": "18d3abbae81dce1d0aac122c9f4d459a80e1ed3e8acba4e64319c96105669013",
+              "afterSha256": "26b3acdda014c133b7b562e399487d9c1d2eb56e6b2121a500a87f944a259f76"
+            }
+          }
+        },
+        {
+          "attempt": 1,
+          "label": "AUTH-01-repair1",
+          "runId": "harnessrun:chat-c171ad6dad53b698b51b66642829c3d5",
+          "threadUrl": "http://localhost:3109/c/chatthread_sha256%3A98209c3e46526caedd44e175d",
+          "modelUsed": "openrouter/thinkingmachines/inkling",
+          "durationMs": 300123,
+          "outcome": "completed",
+          "contractMarkers": {
+            "actualPromptInRequest": true,
+            "sceneryApiReference": true,
+            "executableImportExample": true,
+            "sharedControlPreset": true,
+            "noSliderRule": true,
+            "fullWorkspaceRule": true,
+            "writeAppOffered": true
+          },
+          "modelRequestRef": {
+            "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v5/AUTH-01/AUTH-01-repair1-model-requests.json",
+            "sha256": "341317931ca1e11514b238ac4737539aca20b140d92341162335a4f92f72b3f3",
+            "bytes": 9443510
+          },
+          "authoredRef": {
+            "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v5/AUTH-01/AUTH-01-repair1-authored.html",
+            "sha256": "5be860f765c7804829ef9fc1d29ca6421a7a929d7074555e296cebf54aef0bcf",
+            "bytes": 8378,
+            "title": "Flat Energy Landscape — Explorable"
+          },
+          "detectedSceneryImports": [
+            "scenerystack/dot",
+            "@theorem/scenery"
+          ],
+          "hasArtifact": true,
+          "zeroSliders": true,
+          "usesScenery": false,
+          "noErrorOverlay": true,
+          "inspection": {
+            "hostInfo": {
+              "hasFocusedWorkspace": true,
+              "hasRuntime": true,
+              "runtimeDataset": {
+                "slot": "artifact-runtime",
+                "runtimeId": "runtime-1",
+                "visible": "false"
+              },
+              "workspaceRect": {
+                "x": 284,
+                "y": 3,
+                "width": 1153,
+                "height": 894,
+                "top": 3,
+                "right": 1437,
+                "bottom": 897,
+                "left": 284
+              },
+              "sceneRect": {
+                "x": 284,
+                "y": 471,
+                "width": 1153,
+                "height": 630,
+                "top": 471,
+                "right": 1437,
+                "bottom": 1101,
+                "left": 284
+              },
+              "composerRect": {
+                "x": 1405,
+                "y": 3,
+                "width": 32,
+                "height": 32,
+                "top": 3,
+                "right": 1437,
+                "bottom": 35,
+                "left": 1405
+              },
+              "capabilityDegradations": []
+            },
+            "frameInfo": {
+              "present": true,
+              "url": "blob:http://localhost:3109/25035d5f-904e-41f4-bada-a247d104df6b",
+              "rangeInputs": 0,
+              "visibleAriaSliders": 0,
+              "ariaSliders": [],
+              "sceneryStages": 1,
+              "canvases": 0,
+              "svgs": 3,
+              "sceneryRegistry": {
+                "liveDisplays": 1,
+                "liveNodes": 1,
+                "liveListeners": 0,
+                "roles": []
+              },
+              "textPreview": "(2.00, 4.00) E=3.00 | ∇E=(2.00,0.50) Energy Landscape E(x,y) = x²/2 + y²/16 Grab the pink dot to move it. Click Gradient Descent for one step: x←x−0.35·∇Eₓ, y←y−0.35·∇Eᵧ (step size 0.35). The dashed arrow shows the descent direction. Start at (2,4). Steps: 0 | Energy: 3.000 | Gradient: (2.00, 0.50) Gradient Descent (α=0.35) Reset to (2, 4) Interactive artifact stage",
+              "hasErrorOverlay": false
+            },
+            "beforeScreenshot": {
+              "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v5/AUTH-01/AUTH-01-repair1-before.png",
+              "sha256": "54639d7633c823c42c3f4c987235c5222d94a36460df40fb620a20ee8cf09e7f",
+              "bytes": 199785
+            },
+            "realInteraction": {
+              "exercised": true,
+              "dragFrom": [
+                861,
+                736
+              ],
+              "dragTo": [
+                921,
+                701
+              ],
+              "pixelsChanged": true,
+              "stageClip": {
+                "x": 304,
+                "y": 515,
+                "width": 1113,
+                "height": 378
+              },
+              "beforeSha256": "54639d7633c823c42c3f4c987235c5222d94a36460df40fb620a20ee8cf09e7f",
+              "afterSha256": "aba126b09db3a34ad0da329be9a93fb20744ed06ebecdc67de227d9236ac4cd3"
+            }
+          }
+        },
+        {
+          "attempt": 2,
+          "label": "AUTH-01-repair2",
+          "runId": "harnessrun:chat-45b697f11e62818da5a656810a38088f",
+          "threadUrl": "http://localhost:3109/c/chatthread_sha256%3A98209c3e46526caedd44e175d",
+          "modelUsed": "openrouter/thinkingmachines/inkling",
+          "durationMs": 234245,
+          "outcome": "completed",
+          "contractMarkers": {
+            "actualPromptInRequest": true,
+            "sceneryApiReference": true,
+            "executableImportExample": true,
+            "sharedControlPreset": true,
+            "noSliderRule": true,
+            "fullWorkspaceRule": true,
+            "writeAppOffered": true
+          },
+          "modelRequestRef": {
+            "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v5/AUTH-01/AUTH-01-repair2-model-requests.json",
+            "sha256": "e6df8ae066c14de5ab527c9cb7004664d9238c3b1b5f2ae719ed161892554548",
+            "bytes": 12590302
+          },
+          "authoredRef": {
+            "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v5/AUTH-01/AUTH-01-repair2-authored.html",
+            "sha256": "4f5195240d5771c5ec9c70b7863ec4baecc09d6081a9be4e7b98a3a622263b3e",
+            "bytes": 5997,
+            "title": "Flat Energy Landscape"
+          },
+          "detectedSceneryImports": [
+            "@theorem/scenery",
+            "scenerystack/dot"
+          ],
+          "hasArtifact": true,
+          "zeroSliders": true,
+          "usesScenery": false,
+          "noErrorOverlay": true,
+          "inspection": {
+            "hostInfo": {
+              "hasFocusedWorkspace": true,
+              "hasRuntime": true,
+              "runtimeDataset": {
+                "slot": "artifact-runtime",
+                "runtimeId": "runtime-1",
+                "visible": "false"
+              },
+              "workspaceRect": {
+                "x": 284,
+                "y": 3,
+                "width": 1153,
+                "height": 894,
+                "top": 3,
+                "right": 1437,
+                "bottom": 897,
+                "left": 284
+              },
+              "sceneRect": {
+                "x": 284,
+                "y": 471,
+                "width": 1153,
+                "height": 630,
+                "top": 471,
+                "right": 1437,
+                "bottom": 1101,
+                "left": 284
+              },
+              "composerRect": {
+                "x": 1405,
+                "y": 3,
+                "width": 32,
+                "height": 32,
+                "top": 3,
+                "right": 1437,
+                "bottom": 35,
+                "left": 1405
+              },
+              "capabilityDegradations": []
+            },
+            "frameInfo": {
+              "present": true,
+              "url": "blob:http://localhost:3109/25035d5f-904e-41f4-bada-a247d104df6b",
+              "rangeInputs": 0,
+              "visibleAriaSliders": 0,
+              "ariaSliders": [],
+              "sceneryStages": 1,
+              "canvases": 0,
+              "svgs": 3,
+              "sceneryRegistry": {
+                "liveDisplays": 1,
+                "liveNodes": 1,
+                "liveListeners": 0,
+                "roles": []
+              },
+              "textPreview": "(2.00, 4.00) E=3.00 | ∇E=(2.00,0.50) Energy Landscape E(x,y) = x²/2 + y²/16 Grab the pink dot to move it. Click Gradient Descent for one step: x←x−0.35·∇Eₓ, y←y−0.35·∇Eᵧ (step size 0.35). The dashed arrow shows the descent direction. Start at (2,4). Steps: 0 | Energy: 3.000 | Gradient: (2.00, 0.50) Gradient Descent (α=0.35) Reset to (2, 4) Interactive artifact stage",
+              "hasErrorOverlay": false
+            },
+            "beforeScreenshot": {
+              "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v5/AUTH-01/AUTH-01-repair2-before.png",
+              "sha256": "2b204ac78be78326da5eadf4485a0deca6a672499c87e20217fd3bc97790ed37",
+              "bytes": 136573
+            },
+            "realInteraction": {
+              "exercised": true,
+              "dragFrom": [
+                861,
+                736
+              ],
+              "dragTo": [
+                921,
+                701
+              ],
+              "pixelsChanged": true,
+              "stageClip": {
+                "x": 304,
+                "y": 515,
+                "width": 1113,
+                "height": 378
+              },
+              "beforeSha256": "2b204ac78be78326da5eadf4485a0deca6a672499c87e20217fd3bc97790ed37",
+              "afterSha256": "27750998fbaee5cae2e5c3852de511a23f32c3e95062fe1ba43a30063ed39e37"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "trialId": "AUTH-02",
+      "kind": "p11-diagnostic",
+      "promptId": "AUTH-02",
+      "family": "painted-field",
+      "probe": "paint-field",
+      "prompt": "Build an explorable 5 by 5 field of unit square cells, initially empty. Let me paint the cells directly with density 2 and see the total material change as I paint. The field should be the workspace; label the total next to the material.",
+      "status": "failed",
+      "totalDurationMs": 484745,
+      "attempts": [
+        {
+          "attempt": 0,
+          "label": "AUTH-02-attempt0",
+          "runId": "harnessrun:chat-f5df420f88d2043364ab23d0ac0b67cf",
+          "threadUrl": "http://localhost:3109/c/chatthread_sha256%3A6da8e820c25f1a95779092230",
+          "modelUsed": "openrouter/thinkingmachines/inkling",
+          "durationMs": 179981,
+          "outcome": "completed",
+          "contractMarkers": {
+            "actualPromptInRequest": true,
+            "sceneryApiReference": true,
+            "executableImportExample": true,
+            "sharedControlPreset": true,
+            "noSliderRule": true,
+            "fullWorkspaceRule": true,
+            "writeAppOffered": true
+          },
+          "modelRequestRef": {
+            "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v5/AUTH-02/AUTH-02-attempt0-model-requests.json",
+            "sha256": "51339b6b904e218ab27fccea89442b4a3621fe979acc649b2c326d24b63a7b43",
+            "bytes": 9343369
+          },
+          "authoredRef": {
+            "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v5/AUTH-02/AUTH-02-attempt0-authored.html",
+            "sha256": "90c73bbd58ddc8c8c00cb49cc855bb248ebe867bc637007eab17807ceceb2fcf",
+            "bytes": 4300,
+            "title": "Density Field - 5x5 Paintable Cells"
+          },
+          "detectedSceneryImports": [],
+          "hasArtifact": true,
+          "zeroSliders": true,
+          "usesScenery": false,
+          "noErrorOverlay": true,
+          "inspection": {
+            "hostInfo": {
+              "hasFocusedWorkspace": true,
+              "hasRuntime": true,
+              "runtimeDataset": {
+                "slot": "artifact-runtime",
+                "runtimeId": "runtime-1",
+                "visible": "true"
+              },
+              "workspaceRect": {
+                "x": 284,
+                "y": 3,
+                "width": 1153,
+                "height": 894,
+                "top": 3,
+                "right": 1437,
+                "bottom": 897,
+                "left": 284
+              },
+              "sceneRect": {
+                "x": 284,
+                "y": 3,
+                "width": 1153,
+                "height": 894,
+                "top": 3,
+                "right": 1437,
+                "bottom": 897,
+                "left": 284
+              },
+              "composerRect": {
+                "x": 1397,
+                "y": 11,
+                "width": 32,
+                "height": 32,
+                "top": 11,
+                "right": 1429,
+                "bottom": 43,
+                "left": 1397
+              },
+              "capabilityDegradations": []
+            },
+            "frameInfo": {
+              "present": true,
+              "url": "blob:http://localhost:3109/69e08339-a7cb-4576-9e77-d6cc4c6ebfe4",
+              "rangeInputs": 0,
+              "visibleAriaSliders": 0,
+              "ariaSliders": [],
+              "sceneryStages": 0,
+              "canvases": 0,
+              "svgs": 0,
+              "sceneryRegistry": null,
+              "textPreview": "Material: 0 density 2 per painted cell × 0 cells Clear all",
+              "hasErrorOverlay": false
+            },
+            "beforeScreenshot": {
+              "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v5/AUTH-02/AUTH-02-attempt0-before.png",
+              "sha256": "ed956583f68e279b0d3e6991e6cf2f28368d896385a66a008c6d89774730b547",
+              "bytes": 78394
+            },
+            "realInteraction": {
+              "exercised": true,
+              "dragFrom": [
+                861,
+                378
+              ],
+              "dragTo": [
+                921,
+                343
+              ],
+              "pixelsChanged": false,
+              "stageClip": {
+                "x": 304,
+                "y": 47,
+                "width": 1113,
+                "height": 536
+              },
+              "beforeSha256": "ed956583f68e279b0d3e6991e6cf2f28368d896385a66a008c6d89774730b547",
+              "afterSha256": "064d335d9aae0829de73afcdc35d1b96cb7533e887d8b7130e5cf93c751003d5"
+            }
+          }
+        },
+        {
+          "attempt": 1,
+          "label": "AUTH-02-repair1",
+          "runId": "harnessrun:chat-d2c20aab92e9aa43397079a4d7c8d6b4",
+          "threadUrl": "http://localhost:3109/c/chatthread_sha256%3A6da8e820c25f1a95779092230",
+          "modelUsed": "openrouter/thinkingmachines/inkling",
+          "durationMs": 146869,
+          "outcome": "completed",
+          "contractMarkers": {
+            "actualPromptInRequest": true,
+            "sceneryApiReference": true,
+            "executableImportExample": true,
+            "sharedControlPreset": true,
+            "noSliderRule": true,
+            "fullWorkspaceRule": true,
+            "writeAppOffered": true
+          },
+          "modelRequestRef": {
+            "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v5/AUTH-02/AUTH-02-repair1-model-requests.json",
+            "sha256": "f9fa44f0e04bc4b68b07a1823c2c53c02e50ffdc58d1b6a217c058ce134dddf4",
+            "bytes": 7817124
+          },
+          "authoredRef": {
+            "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v5/AUTH-02/AUTH-02-repair1-authored.html",
+            "sha256": "7de58e80f767c9537c077fd961065a1f715552cfa44f615c953b5937e8433044",
+            "bytes": 3930,
+            "title": "Cell Painter — 5×5 Density Field"
+          },
+          "detectedSceneryImports": [
+            "@theorem/scenery",
+            "scenerystack/dot"
+          ],
+          "hasArtifact": true,
+          "zeroSliders": true,
+          "usesScenery": false,
+          "noErrorOverlay": true,
+          "inspection": {
+            "hostInfo": {
+              "hasFocusedWorkspace": true,
+              "hasRuntime": true,
+              "runtimeDataset": {
+                "slot": "artifact-runtime",
+                "runtimeId": "runtime-1",
+                "visible": "false"
+              },
+              "workspaceRect": {
+                "x": 284,
+                "y": 3,
+                "width": 1153,
+                "height": 894,
+                "top": 3,
+                "right": 1437,
+                "bottom": 897,
+                "left": 284
+              },
+              "sceneRect": {
+                "x": 284,
+                "y": 75,
+                "width": 1153,
+                "height": 630,
+                "top": 75,
+                "right": 1437,
+                "bottom": 705,
+                "left": 284
+              },
+              "composerRect": {
+                "x": 1405,
+                "y": 3,
+                "width": 32,
+                "height": 32,
+                "top": 3,
+                "right": 1437,
+                "bottom": 35,
+                "left": 1405
+              },
+              "capabilityDegradations": []
+            },
+            "frameInfo": {
+              "present": true,
+              "url": "blob:http://localhost:3109/87b5626d-e28c-46b6-858c-4f085e20fffb",
+              "rangeInputs": 0,
+              "visibleAriaSliders": 0,
+              "ariaSliders": [],
+              "sceneryStages": 1,
+              "canvases": 0,
+              "svgs": 1,
+              "sceneryRegistry": {
+                "liveDisplays": 1,
+                "liveNodes": 1,
+                "liveListeners": 0,
+                "roles": []
+              },
+              "textPreview": "Material: 0 Density = 2 · 0 Clear all Interactive artifact stage",
+              "hasErrorOverlay": false
+            },
+            "beforeScreenshot": {
+              "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v5/AUTH-02/AUTH-02-repair1-before.png",
+              "sha256": "a5b9f4e98508eb606212abe628e0d4906b047cf951935ff2cdeee36a63809e0d",
+              "bytes": 77260
+            },
+            "realInteraction": {
+              "exercised": true,
+              "dragFrom": [
+                861,
+                340
+              ],
+              "dragTo": [
+                921,
+                305
+              ],
+              "pixelsChanged": false,
+              "stageClip": {
+                "x": 304,
+                "y": 119,
+                "width": 1113,
+                "height": 378
+              },
+              "beforeSha256": "a5b9f4e98508eb606212abe628e0d4906b047cf951935ff2cdeee36a63809e0d",
+              "afterSha256": "266476227f3988df41b2c99b45d4d43abd05ec1e8e18492893a28261c285ba76"
+            }
+          }
+        },
+        {
+          "attempt": 2,
+          "label": "AUTH-02-repair2",
+          "runId": "harnessrun:chat-478e23657c0d104a247cecd0cc3c1a76",
+          "threadUrl": "http://localhost:3109/c/chatthread_sha256%3A6da8e820c25f1a95779092230",
+          "modelUsed": "openrouter/thinkingmachines/inkling",
+          "durationMs": 136457,
+          "outcome": "completed",
+          "contractMarkers": {
+            "actualPromptInRequest": true,
+            "sceneryApiReference": true,
+            "executableImportExample": true,
+            "sharedControlPreset": true,
+            "noSliderRule": true,
+            "fullWorkspaceRule": true,
+            "writeAppOffered": true
+          },
+          "modelRequestRef": {
+            "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v5/AUTH-02/AUTH-02-repair2-model-requests.json",
+            "sha256": "c6109f0dfcd822227d30bd0fceeaa6d1ff4fe457f4dc4492febbc1bcb4db85a5",
+            "bytes": 5994254
+          },
+          "authoredRef": {
+            "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v5/AUTH-02/AUTH-02-repair2-authored.html",
+            "sha256": "4a739b975e904f72c214ae24e4fa932f8337d3f4f11c1d42a3ae1f2f1c3ccc2c",
+            "bytes": 3896,
+            "title": "Explorable 5x5 Density Field"
+          },
+          "detectedSceneryImports": [
+            "scenerystack/dot",
+            "@theorem/scenery"
+          ],
+          "hasArtifact": true,
+          "zeroSliders": true,
+          "usesScenery": false,
+          "noErrorOverlay": true,
+          "inspection": {
+            "hostInfo": {
+              "hasFocusedWorkspace": true,
+              "hasRuntime": true,
+              "runtimeDataset": {
+                "slot": "artifact-runtime",
+                "runtimeId": "runtime-1",
+                "visible": "false"
+              },
+              "workspaceRect": {
+                "x": 284,
+                "y": 3,
+                "width": 1153,
+                "height": 894,
+                "top": 3,
+                "right": 1437,
+                "bottom": 897,
+                "left": 284
+              },
+              "sceneRect": {
+                "x": 284,
+                "y": 75,
+                "width": 1153,
+                "height": 630,
+                "top": 75,
+                "right": 1437,
+                "bottom": 705,
+                "left": 284
+              },
+              "composerRect": {
+                "x": 1405,
+                "y": 3,
+                "width": 32,
+                "height": 32,
+                "top": 3,
+                "right": 1437,
+                "bottom": 35,
+                "left": 1405
+              },
+              "capabilityDegradations": []
+            },
+            "frameInfo": {
+              "present": true,
+              "url": "blob:http://localhost:3109/87b5626d-e28c-46b6-858c-4f085e20fffb",
+              "rangeInputs": 0,
+              "visibleAriaSliders": 0,
+              "ariaSliders": [],
+              "sceneryStages": 1,
+              "canvases": 0,
+              "svgs": 1,
+              "sceneryRegistry": {
+                "liveDisplays": 1,
+                "liveNodes": 1,
+                "liveListeners": 0,
+                "roles": []
+              },
+              "textPreview": "Material: 0 Density = 2 · 0 Clear all Interactive artifact stage",
+              "hasErrorOverlay": false
+            },
+            "beforeScreenshot": {
+              "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/immersive-1.1/docs/plans/evidence/immersive-1.1/live-cohort-v5/AUTH-02/AUTH-02-repair2-before.png",
+              "sha256": "dc73e9f2e62f904ed916f6280cf573d16d454975d0b6017050d2e070c40f08e7",
+              "bytes": 73633
+            },
+            "realInteraction": {
+              "exercised": true,
+              "dragFrom": [
+                861,
+                340
+              ],
+              "dragTo": [
+                921,
+                305
+              ],
+              "pixelsChanged": false,
+              "stageClip": {
+                "x": 304,
+                "y": 119,
+                "width": 1113,
+                "height": 378
+              },
+              "beforeSha256": "dc73e9f2e62f904ed916f6280cf573d16d454975d0b6017050d2e070c40f08e7",
+              "afterSha256": "ea7169fd5343120b9f7caa70810ae95c45a1fb9951d91bb06ce6763cfd130d37"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "finishedAt": "2026-12-03T22:12:51.697Z",
+  "summary": {
+    "all": {
+      "total": 2,
+      "passedDiagnostic": 0,
+      "failed": 2,
+      "firstAttemptPassed": 0,
+      "contractDeliveredInAll": true
+    },
+    "p11Diagnostic": {
+      "total": 2,
+      "passedDiagnostic": 0,
+      "failed": 2,
+      "firstAttemptPassed": 0,
+      "contractDeliveredInAll": true
+    },
+    "unfamiliarCohort": {
+      "total": 0,
+      "passedDiagnostic": 0,
+      "failed": 0,
+      "firstAttemptPassed": 0,
+      "contractDeliveredInAll": true
+    }
+  }
+}

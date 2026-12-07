@@ -1,0 +1,82 @@
+{
+  "recordedAt": "2026-12-04T16:01:48.235Z",
+  "deviceInfo": {
+    "type": "webgpu",
+    "vendor": "apple",
+    "architecture": "",
+    "fallback": false
+  },
+  "sliceD": {
+    "tabularCases": [
+      {
+        "n": 7,
+        "unit": "kPa",
+        "sumError": 0.000006453880956769353,
+        "meanError": 9.219829948392544e-7,
+        "relativeSumError": 2.7077348119432923e-8,
+        "elapsedMs": 14.4,
+        "pass": true
+      },
+      {
+        "n": 257,
+        "unit": "kPa",
+        "sumError": 0.000010842926712939516,
+        "meanError": 4.219037563757411e-8,
+        "relativeSumError": 1.958887648702087e-9,
+        "elapsedMs": 16.7,
+        "pass": true
+      },
+      {
+        "n": 4096,
+        "unit": "kPa",
+        "sumError": 0.0000486765056848526,
+        "meanError": 1.1883912520715967e-8,
+        "relativeSumError": 5.525744329226936e-10,
+        "elapsedMs": 7.4,
+        "pass": true
+      }
+    ],
+    "tabularEmptyRefused": true,
+    "pointCloudCases": [
+      {
+        "n": 5,
+        "unit": "mm",
+        "coordinateFrame": "specimen-frame",
+        "maxPointErr": 0.0000015635269299455887,
+        "centroidErr": 5.758398924106471e-7,
+        "elapsedMs": 5.1,
+        "pass": true
+      },
+      {
+        "n": 1000,
+        "unit": "mm",
+        "coordinateFrame": "specimen-frame",
+        "maxPointErr": 0.0000023082852347651808,
+        "centroidErr": 1.101153399518663e-8,
+        "elapsedMs": 2,
+        "pass": true
+      }
+    ],
+    "pointCloudEmptyRefused": true,
+    "allPassed": true
+  },
+  "gpuLifecycle": {
+    "isolatedNoAliasing": true,
+    "migrationPreserved": true,
+    "soakCycles": 10,
+    "soakMaxActiveAfterDispose": 0,
+    "allPassed": true
+  },
+  "workloadProfile": {
+    "viewport": "1280x800",
+    "dpr": 1,
+    "points2d": 10000,
+    "views": 3,
+    "iterations": 20,
+    "gpuComputeAvgMs": 9.27,
+    "p50Ms": 16.6,
+    "p95Ms": 17.4,
+    "maxMs": 17.4,
+    "within100msTarget": true
+  }
+}

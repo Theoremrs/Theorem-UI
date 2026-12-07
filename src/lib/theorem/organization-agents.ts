@@ -1,4 +1,4 @@
-// SOURCING: @tanstack/react-query (reads and writes), zustand with persist (which agent the composer talks to), lib/theorem/client's mutate (CSRF and idempotency headers), lib/theorem/passthrough's theoremJson (the organization routes the vendored SDK does not wrap yet). Theorem's organization record owns the agents, their lineage and knowledge bindings, packages and evaluation reports (Unified Agent Experience Gates 4 and 5); this file only reads and writes them.
+// SOURCING: @tanstack/react-query (reads and writes), zustand with persist (which agent the composer talks to), lib/theorem/client's mutate (CSRF and idempotency headers) over the @theoremharness/sdk organization client. Theorem's organization record owns the agents, their lineage and knowledge bindings, packages and evaluation reports (Unified Agent Experience Gates 4 and 5); this file only reads and writes them.
 import {
   queryOptions,
   useMutation,
@@ -9,11 +9,15 @@ import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { agentIdentityKey } from './agent-profile'
 import type { AgentProfile } from './agent-profile'
-import { mutate } from './client'
-import { isNotServed, theoremJson } from './passthrough'
+import { mutate, theorem } from './client'
+import { isNotServed } from './passthrough'
 
-const ORGANIZATION = '/v1/theorem/organization'
-const AGENTS = `${ORGANIZATION}/agents`
+/**
+ * The SDK answers with the server's JSON as sent, and its types lag the
+ * organization record this module reads; the types here stay the shape
+ * callers read, and this is the one cast.
+ */
+const wire = <T>(response: unknown) => response as T
 
 export type RetrievalFeature =
   'lexical' | 'vector' | 'graph_traversal' | 'recency'
@@ -80,7 +84,7 @@ function agentsOf(record: OrganizationRecord): OrganizationAgents {
 export async function readOrganizationAgents(): Promise<OrganizationAgents> {
   let agents: OrganizationAgents
   try {
-    agents = agentsOf(await theoremJson<OrganizationRecord>(ORGANIZATION))
+    agents = agentsOf(wire<OrganizationRecord>(await theorem().chat.organization.get()))
   } catch (error) {
     if (!isNotServed(error)) throw error
     agents = { served: false }
@@ -209,14 +213,6 @@ export function agentTurnOptions(conversation: string, local = conversation): { 
 
 // ── writes ──────────────────────────────────────────────────────────────────
 
-async function write<T>(
-  path: string,
-  method: string,
-  body?: unknown,
-): Promise<T> {
-  return mutate((headers) => theoremJson<T>(path, { method, body, headers }))
-}
-
 type Write = { expectedRevision: number }
 
 /** A write that returns the organization: refresh both caches from it. */
@@ -244,17 +240,30 @@ export function useSaveOrganizationSettings() {
       multipleAgents,
       expectedRevision,
     }: Write & { multipleAgents: boolean }) =>
-      write(`${ORGANIZATION}/settings`, 'PUT', {
-        settings: { multiple_agents: multipleAgents },
-        expected_revision: expectedRevision,
-      }),
+      mutate(async (headers) =>
+        wire<OrganizationRecord>(
+          await theorem().chat.organization.saveSettings({
+            ...headers,
+            settings: { multiple_agents: multipleAgents },
+            expected_revision: expectedRevision,
+          }),
+        ),
+      ),
   )
 }
 
 export function useCreateAgent() {
   return useOrganizationWrite(
     ({ profile, expectedRevision }: Write & { profile: AgentProfile }) =>
-      write(AGENTS, 'POST', { profile, expected_revision: expectedRevision }),
+      mutate(async (headers) =>
+        wire<OrganizationRecord>(
+          await theorem().chat.organization.createAgent({
+            ...headers,
+            profile,
+            expected_revision: expectedRevision,
+          }),
+        ),
+      ),
   )
 }
 
@@ -265,10 +274,16 @@ export function useSaveAgentProfileOf() {
       profile,
       expectedRevision,
     }: Write & { agentId: string; profile: AgentProfile }) =>
-      write(`${AGENTS}/${encodeURIComponent(agentId)}/profile`, 'PUT', {
-        profile,
-        expected_revision: expectedRevision,
-      }),
+      mutate(async (headers) =>
+        wire<OrganizationRecord>(
+          await theorem().chat.organization.saveAgentProfile({
+            ...headers,
+            agentId,
+            profile,
+            expected_revision: expectedRevision,
+          }),
+        ),
+      ),
   )
 }
 
@@ -279,17 +294,31 @@ export function useSaveAgentKnowledge() {
       knowledge,
       expectedRevision,
     }: Write & { agentId: string; knowledge: KnowledgeBinding }) =>
-      write(`${AGENTS}/${encodeURIComponent(agentId)}/knowledge`, 'PUT', {
-        knowledge,
-        expected_revision: expectedRevision,
-      }),
+      mutate(async (headers) =>
+        wire<OrganizationRecord>(
+          await theorem().chat.organization.saveAgentKnowledge({
+            ...headers,
+            agentId,
+            knowledge,
+            expected_revision: expectedRevision,
+          }),
+        ),
+      ),
   )
 }
 
 export function useRemoveAgent() {
   return useOrganizationWrite(
     ({ agentId, expectedRevision }: Write & { agentId: string }) =>
-      write(`${AGENTS}/${encodeURIComponent(agentId)}?expected_revision=${expectedRevision}`, 'DELETE'),
+      mutate(async (headers) =>
+        wire<OrganizationRecord>(
+          await theorem().chat.organization.removeAgent({
+            ...headers,
+            agentId,
+            expected_revision: expectedRevision,
+          }),
+        ),
+      ),
   )
 }
 
@@ -307,9 +336,11 @@ export function useAgentMemories(agentId: string | null) {
   return useQuery({
     queryKey: [...organizationAgentsKey, 'memories', agentId] as const,
     enabled: Boolean(agentId),
-    queryFn: () =>
-      theoremJson<{ agent_id: string; memories: AgentMemoryEntry[] }>(
-        `${AGENTS}/${encodeURIComponent(agentId ?? '')}/memories`,
+    queryFn: async () =>
+      wire<{ agent_id: string; memories: AgentMemoryEntry[] }>(
+        await theorem().chat.organization.listAgentMemories({
+          agentId: agentId ?? '',
+        }),
       ),
   })
 }
@@ -334,10 +365,16 @@ export function exportAgent(
   agentId: string,
   memoryIds: string[],
 ): Promise<AgentPackage> {
-  return write(`${AGENTS}/${encodeURIComponent(agentId)}/export`, 'POST', {
-    mode: memoryIds.length ? 'selected_memory' : 'template',
-    memory_ids: memoryIds,
-  })
+  return mutate(async (headers) =>
+    wire<AgentPackage>(
+      await theorem().chat.organization.exportAgent({
+        ...headers,
+        agentId,
+        mode: memoryIds.length ? 'selected_memory' : 'template',
+        memory_ids: memoryIds,
+      }),
+    ),
+  )
 }
 
 /** The file name an export downloads as. */
@@ -383,7 +420,14 @@ export function parsePackage(text: string): AgentPackage {
 }
 
 export function checkImport(agentPackage: AgentPackage): Promise<ImportCheck> {
-  return write(`${AGENTS}/import/check`, 'POST', { package: agentPackage })
+  return mutate(async (headers) =>
+    wire<ImportCheck>(
+      await theorem().chat.organization.checkAgentImport({
+        ...headers,
+        package: wire(agentPackage),
+      }),
+    ),
+  )
 }
 
 export function useImportAgent() {
@@ -392,10 +436,15 @@ export function useImportAgent() {
       agentPackage,
       expectedRevision,
     }: Write & { agentPackage: AgentPackage }) =>
-      write(`${AGENTS}/import`, 'POST', {
-        package: agentPackage,
-        expected_revision: expectedRevision,
-      }),
+      mutate(async (headers) =>
+        wire<OrganizationRecord>(
+          await theorem().chat.organization.importAgent({
+            ...headers,
+            package: wire(agentPackage),
+            expected_revision: expectedRevision,
+          }),
+        ),
+      ),
   )
 }
 
@@ -417,11 +466,11 @@ export interface ProviderDescriptor {
 export function useKnowledgeProviders() {
   return useQuery({
     queryKey: [...organizationAgentsKey, 'providers'] as const,
-    queryFn: () =>
-      theoremJson<{
+    queryFn: async () =>
+      wire<{
         providers: ProviderDescriptor[]
         host_supplied: string | null
-      }>(`${ORGANIZATION}/knowledge/providers`),
+      }>(await theorem().chat.organization.listKnowledgeProviders()),
     staleTime: 60_000,
   })
 }
@@ -461,10 +510,16 @@ export function runEvaluation(
   candidates: EvaluationCandidate[],
   queries: string[],
 ): Promise<EvaluationReport> {
-  return write(`${AGENTS}/${encodeURIComponent(agentId)}/evaluations`, 'POST', {
-    candidates,
-    workload: queries.map((query) => ({ query })),
-  })
+  return mutate(async (headers) =>
+    wire<EvaluationReport>(
+      await theorem().chat.organization.evaluateKnowledge({
+        ...headers,
+        agentId,
+        candidates,
+        workload: queries.map((query) => ({ query })),
+      }),
+    ),
+  )
 }
 
 /** Recall as a percentage, or a dash when nothing was expected. */

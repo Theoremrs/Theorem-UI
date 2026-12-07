@@ -1,6 +1,6 @@
 import { afterEach, expect, mock, test } from 'bun:test'
 import { act } from 'react'
-import { FieldEditor, FieldEditorPopover } from './fields'
+import { FieldEditor, FieldEditorPopover, relationIds } from './fields'
 import type { FieldSpec } from './contract'
 import { cleanup, render, waitFor } from '../../../test/blocks/render'
 
@@ -342,4 +342,37 @@ test('a date that cannot be emptied takes its refusal back once a day is typed, 
   expect(onDiscard.mock.calls).toHaveLength(1)
   expect(alert(blank.container)).toBeNull()
   expect(onCommit.mock.calls).toHaveLength(1)
+})
+
+test('a relation names its records by id, as typed or as Theorem reads it back', () => {
+  const field: FieldSpec = {
+    key: 'describedIn',
+    label: 'Described in',
+    field_type: {
+      kind: 'relation',
+      target_object_type_id: 'schema:object-type:t1:page',
+      cardinality: 'one',
+    },
+    required: false,
+    system: false,
+  }
+  const row = (value: unknown, links: string[] = []) => ({
+    id: 'Specimen:1',
+    values: { describedIn: value, tenant_id: 't1' },
+    relations: { describedIn: links },
+  })
+  expect(relationIds(row('note:a'), field)).toEqual(['note:a'])
+  expect(relationIds(row({ id: 'note:a', name: 'A page' }), field)).toEqual([
+    'note:a',
+  ])
+  expect(
+    relationIds(row([{ id: 'note:a' }, 'note:b', { name: 'no id' }]), field),
+  ).toEqual(['note:a', 'note:b'])
+  // Only the graph link: a saved document's node names the document.
+  expect(relationIds(row(undefined, ['doc:t1:note:a']), field)).toEqual([
+    'note:a',
+  ])
+  expect(relationIds(row(null, ['ReadingNote:1']), field)).toEqual([
+    'ReadingNote:1',
+  ])
 })

@@ -1,4 +1,4 @@
-// SOURCING: @tanstack/react-query and lib/theorem/passthrough (the response-styles routes of SPEC-THEOREM-RESPONSE-STYLES-1.0 section 7, which the vendored SDK has no client for yet), zustand (the pick made for a conversation that does not exist yet)
+// SOURCING: @tanstack/react-query over the @theoremharness/sdk response-styles client (the routes of SPEC-THEOREM-RESPONSE-STYLES-1.0 section 7; the passthrough still carries the ones the SDK does not wrap), zustand (the pick made for a conversation that does not exist yet)
 import {
   useMutation,
   useQuery,
@@ -9,7 +9,7 @@ import type { QueryClient } from '@tanstack/react-query'
 import { TheoremError } from '@theoremharness/sdk'
 import { z } from 'zod'
 import { create } from 'zustand'
-import { mutate } from './client'
+import { mutate, theorem } from './client'
 import { isNotServed, theoremJson } from './passthrough'
 
 // ---------------------------------------------------------------------------
@@ -386,6 +386,13 @@ export const isResponseStyleConflict = (error: unknown) =>
 // ---------------------------------------------------------------------------
 
 const ROOT = '/api/chat/v1/response-styles'
+
+/**
+ * The SDK answers with the server's JSON as sent; its response types lag the
+ * wire types declared here, which stay the shape callers read. This is the
+ * one cast.
+ */
+const wire = <T>(response: unknown) => response as T
 const part = encodeURIComponent
 
 /** Every response-styles query starts here, so one call reads them all again. */
@@ -665,12 +672,13 @@ export function useStyleMutations() {
   >('styles')
   const creation = useMutation({
     mutationFn: (input: CreateStyleInput) =>
-      mutate((headers) =>
-        theoremJson<ResponseStyleDetail>(`${ROOT}/styles`, {
-          method: 'POST',
-          body: input,
-          headers,
-        }),
+      mutate(async (headers) =>
+        wire<ResponseStyleDetail>(
+          await theorem().chat.responseStyles.createStyle({
+            ...headers,
+            ...input,
+          }),
+        ),
       ),
     onSuccess: (created) =>
       queryClient.setQueryData(styleQuery(created.id).queryKey, created),
@@ -687,12 +695,13 @@ export function useFrameworkMutations() {
   >('frameworks')
   const creation = useMutation({
     mutationFn: (input: CreateFrameworkInput) =>
-      mutate((headers) =>
-        theoremJson<CreatedFramework>(`${ROOT}/frameworks`, {
-          method: 'POST',
-          body: input,
-          headers,
-        }),
+      mutate(async (headers) =>
+        wire<CreatedFramework>(
+          await theorem().chat.responseStyles.createFramework({
+            ...headers,
+            ...input,
+          }),
+        ),
       ),
     onSuccess: ({ framework, style }) => {
       queryClient.setQueryData(frameworkQuery(framework.id).queryKey, framework)
@@ -772,13 +781,14 @@ export function useSelectionMutation() {
         const held = threadId
           ? usePendingStyle.getState().held[threadId]
           : undefined
-        const selection = await mutate((headers) =>
-          theoremJson<StyleSelection>(`${ROOT}/selection`, {
-            method: 'PUT',
-            body: change,
-            headers,
+        const selection = await mutate(async (headers) =>
+        wire<StyleSelection>(
+          await theorem().chat.responseStyles.setSelection({
+            ...headers,
+            ...change,
           }),
-        )
+        ),
+      )
         // Keep the first-send pick if the server refuses its replacement.
         const picks = usePendingStyle.getState()
         if (threadId && held && picks.held[threadId] === held)
@@ -812,12 +822,13 @@ export function useSuggestionsMutation() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (change: SuggestionsChange) =>
-      mutate((headers) =>
-        theoremJson<StyleSuggestions>(`${ROOT}/suggestions`, {
-          method: 'PUT',
-          body: change,
-          headers,
-        }),
+      mutate(async (headers) =>
+        wire<StyleSuggestions>(
+          await theorem().chat.responseStyles.setSuggestions({
+            ...headers,
+            ...change,
+          }),
+        ),
       ),
     // The setting is the person's, not a conversation's: every catalog shows it.
     onSuccess: (suggestions) =>
@@ -853,12 +864,13 @@ export type PreviewResult = {
 export const usePreviewMutation = () =>
   useMutation({
     mutationFn: (request: PreviewRequest) =>
-      mutate((headers) =>
-        theoremJson<PreviewResult>(`${ROOT}/preview`, {
-          method: 'POST',
-          body: request,
-          headers,
-        }),
+      mutate(async (headers) =>
+        wire<PreviewResult>(
+          await theorem().chat.responseStyles.preview({
+            ...headers,
+            ...request,
+          }),
+        ),
       ),
   })
 
@@ -878,12 +890,13 @@ export type DraftResult = {
 export const useDraftMutation = () =>
   useMutation({
     mutationFn: (request: DraftRequest) =>
-      mutate((headers) =>
-        theoremJson<DraftResult>(`${ROOT}/draft`, {
-          method: 'POST',
-          body: request,
-          headers,
-        }),
+      mutate(async (headers) =>
+        wire<DraftResult>(
+          await theorem().chat.responseStyles.draft({
+            ...headers,
+            ...request,
+          }),
+        ),
       ),
   })
 

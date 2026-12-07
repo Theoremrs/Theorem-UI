@@ -1,7 +1,7 @@
 // SOURCING: bun:test over the tool result the document screen reads, shaped
 // as assistant-ui hands a mark_up_document call over.
 import { expect, test } from 'bun:test'
-import { marksOf, replyOf } from './marks'
+import { linkedRef, marksOf, replyOf } from './marks'
 
 const resource = {
   kind: 'file',
@@ -76,4 +76,26 @@ test('the reply is the message text, its parts apart', () => {
       { type: 'text', text: 'Second.' },
     ]),
   ).toBe('First.\n\nSecond.')
+})
+
+test('a connection names an object, and the library reads it by its reference', () => {
+  const connection = {
+    markId: 'mark_3',
+    kind: 'connection',
+    quote: { exact: 'social infrastructure' },
+    object: { type: 'book', id: 'rec_42' },
+    body: 'The book makes the same argument.',
+  }
+  const { object: _, ...unnamed } = connection
+  expect(
+    marksOf([
+      call({
+        contract: 'theorem-document-markup-v1',
+        resource,
+        marks: [connection, unnamed],
+      }),
+    ]),
+  ).toEqual([connection] as never)
+  expect(linkedRef(connection.object)).toBe('record:book/rec_42')
+  expect(linkedRef({ type: 'document', id: 'doc_7' })).toBe('doc_7')
 })

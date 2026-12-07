@@ -103,9 +103,10 @@ export interface WorkspaceLink {
   resolved: string | null
   /**
    * `related` is an accepted Theorem link suggestion that is not in the text;
-   * it shows from both ends.
+   * it shows from both ends. `property` is a link written in a front matter
+   * value.
    */
-  kind: 'wikilink' | 'markdown' | 'embed' | 'related'
+  kind: Theorem.FilesLinkKind
   heading?: string
   /** A block id from `#^id`. */
   block?: string

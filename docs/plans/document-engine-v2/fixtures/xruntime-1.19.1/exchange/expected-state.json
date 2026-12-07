@@ -1,0 +1,425 @@
+{
+  "schema": "theorem-document-engine/xruntime-corpus-state/v1",
+  "rust": {
+    "schema": "theorem-document-engine/xruntime-state/v1",
+    "tree": [
+      {
+        "id": "0@1",
+        "parent": null,
+        "trash": false
+      },
+      {
+        "id": "145@1",
+        "parent": "0@1",
+        "trash": false
+      },
+      {
+        "id": "23@1",
+        "parent": null,
+        "trash": false
+      },
+      {
+        "id": "66@1",
+        "parent": null,
+        "trash": false
+      },
+      {
+        "id": "111@1",
+        "parent": null,
+        "trash": false
+      },
+      {
+        "id": "10@2",
+        "parent": null,
+        "trash": true
+      },
+      {
+        "id": "173@1",
+        "parent": "10@2",
+        "trash": false
+      }
+    ],
+    "blocks": [
+      {
+        "id": "0@1",
+        "attrs": {
+          "fixture": "b01",
+          "kind": "heading",
+          "level": 2
+        },
+        "text": "Cross-runtime 日本語 🙂",
+        "marks": []
+      },
+      {
+        "id": "145@1",
+        "attrs": {
+          "fixture": "b06",
+          "kind": "paragraph",
+          "role": "rust-side"
+        },
+        "text": "Nested under the heading.",
+        "marks": []
+      },
+      {
+        "id": "23@1",
+        "attrs": {
+          "fixture": "b02",
+          "kind": "paragraph"
+        },
+        "text": "Rust Shared text with café and 👍🏽 inside.",
+        "marks": [
+          {
+            "start": 0,
+            "end": 4,
+            "tool": "bold",
+            "value": null
+          },
+          {
+            "start": 5,
+            "end": 10,
+            "tool": "italic",
+            "value": null
+          },
+          {
+            "start": 5,
+            "end": 11,
+            "tool": "bold",
+            "value": null
+          },
+          {
+            "start": 12,
+            "end": 16,
+            "tool": "link",
+            "value": "https://theoremharness.com/runtime"
+          }
+        ]
+      },
+      {
+        "id": "66@1",
+        "attrs": {
+          "fixture": "b03",
+          "kind": "paragraph"
+        },
+        "text": "Edited on both sides, never overwritten.",
+        "marks": [
+          {
+            "start": 7,
+            "end": 11,
+            "tool": "italic",
+            "value": null
+          }
+        ]
+      },
+      {
+        "id": "111@1",
+        "attrs": {
+          "fixture": "b04",
+          "kind": "code",
+          "language": "rust"
+        },
+        "text": "fn main() { println!(\"日本語\"); }",
+        "marks": []
+      }
+    ],
+    "frontiers": {
+      "2": 12
+    }
+  },
+  "javascript": {
+    "schema": "theorem-document-engine/xruntime-state/v1",
+    "tree": [
+      {
+        "id": "0@1",
+        "parent": null,
+        "trash": false
+      },
+      {
+        "id": "145@1",
+        "parent": "0@1",
+        "trash": false
+      },
+      {
+        "id": "23@1",
+        "parent": null,
+        "trash": false
+      },
+      {
+        "id": "66@1",
+        "parent": null,
+        "trash": false
+      },
+      {
+        "id": "111@1",
+        "parent": null,
+        "trash": false
+      },
+      {
+        "id": "173@1",
+        "parent": null,
+        "trash": false
+      },
+      {
+        "id": "11@3",
+        "parent": null,
+        "trash": false
+      }
+    ],
+    "blocks": [
+      {
+        "id": "0@1",
+        "attrs": {
+          "kind": "heading",
+          "fixture": "b01",
+          "level": 2
+        },
+        "text": "Cross-runtime 日本語 🙂",
+        "marks": []
+      },
+      {
+        "id": "145@1",
+        "attrs": {
+          "kind": "paragraph",
+          "fixture": "b06"
+        },
+        "text": "Nested under the heading.",
+        "marks": []
+      },
+      {
+        "id": "23@1",
+        "attrs": {
+          "kind": "paragraph",
+          "fixture": "b02"
+        },
+        "text": "Sh一ared text with café and 👍🏽 inside.",
+        "marks": [
+          {
+            "tool": "italic",
+            "value": null,
+            "start": 0,
+            "end": 5
+          },
+          {
+            "tool": "bold",
+            "value": null,
+            "start": 4,
+            "end": 7
+          },
+          {
+            "tool": "link",
+            "value": "https://theoremharness.com/runtime",
+            "start": 8,
+            "end": 12
+          }
+        ]
+      },
+      {
+        "id": "66@1",
+        "attrs": {
+          "kind": "paragraph",
+          "fixture": "b03",
+          "role": "js-side"
+        },
+        "text": "JS Edited on both sides, never overwritten.",
+        "marks": [
+          {
+            "tool": "bold",
+            "value": null,
+            "start": 0,
+            "end": 2
+          },
+          {
+            "tool": "italic",
+            "value": null,
+            "start": 10,
+            "end": 14
+          }
+        ]
+      },
+      {
+        "id": "111@1",
+        "attrs": {
+          "kind": "code",
+          "fixture": "b04",
+          "language": "rust"
+        },
+        "text": "fn main() { println!(\"日本語\"); }",
+        "marks": []
+      },
+      {
+        "id": "173@1",
+        "attrs": {
+          "kind": "paragraph",
+          "fixture": "b07"
+        },
+        "text": "Parked later, restored whole.",
+        "marks": [
+          {
+            "tool": "strike",
+            "value": null,
+            "start": 0,
+            "end": 6
+          }
+        ]
+      },
+      {
+        "id": "11@3",
+        "attrs": {
+          "kind": "paragraph",
+          "fixture": "b09"
+        },
+        "text": "Created by the JavaScript peer.",
+        "marks": []
+      }
+    ],
+    "frontiers": {
+      "3": 44
+    }
+  },
+  "merged": {
+    "schema": "theorem-document-engine/xruntime-state/v1",
+    "tree": [
+      {
+        "id": "0@1",
+        "parent": null,
+        "trash": false
+      },
+      {
+        "id": "145@1",
+        "parent": "0@1",
+        "trash": false
+      },
+      {
+        "id": "23@1",
+        "parent": null,
+        "trash": false
+      },
+      {
+        "id": "66@1",
+        "parent": null,
+        "trash": false
+      },
+      {
+        "id": "111@1",
+        "parent": null,
+        "trash": false
+      },
+      {
+        "id": "10@2",
+        "parent": null,
+        "trash": true
+      },
+      {
+        "id": "173@1",
+        "parent": "10@2",
+        "trash": false
+      },
+      {
+        "id": "11@3",
+        "parent": null,
+        "trash": false
+      }
+    ],
+    "blocks": [
+      {
+        "id": "0@1",
+        "attrs": {
+          "kind": "heading",
+          "fixture": "b01",
+          "level": 2
+        },
+        "text": "Cross-runtime 日本語 🙂",
+        "marks": []
+      },
+      {
+        "id": "145@1",
+        "attrs": {
+          "kind": "paragraph",
+          "fixture": "b06",
+          "role": "rust-side"
+        },
+        "text": "Nested under the heading.",
+        "marks": []
+      },
+      {
+        "id": "23@1",
+        "attrs": {
+          "kind": "paragraph",
+          "fixture": "b02"
+        },
+        "text": "Rust Sh一ared text with café and 👍🏽 inside.",
+        "marks": [
+          {
+            "tool": "bold",
+            "value": null,
+            "start": 0,
+            "end": 4
+          },
+          {
+            "tool": "italic",
+            "value": null,
+            "start": 5,
+            "end": 11
+          },
+          {
+            "tool": "bold",
+            "value": null,
+            "start": 9,
+            "end": 12
+          },
+          {
+            "tool": "link",
+            "value": "https://theoremharness.com/runtime",
+            "start": 13,
+            "end": 17
+          }
+        ]
+      },
+      {
+        "id": "66@1",
+        "attrs": {
+          "kind": "paragraph",
+          "fixture": "b03",
+          "role": "js-side"
+        },
+        "text": "JS Edited on both sides, never overwritten.",
+        "marks": [
+          {
+            "tool": "bold",
+            "value": null,
+            "start": 0,
+            "end": 2
+          },
+          {
+            "tool": "italic",
+            "value": null,
+            "start": 10,
+            "end": 14
+          }
+        ]
+      },
+      {
+        "id": "111@1",
+        "attrs": {
+          "kind": "code",
+          "fixture": "b04",
+          "language": "rust"
+        },
+        "text": "fn main() { println!(\"日本語\"); }",
+        "marks": []
+      },
+      {
+        "id": "11@3",
+        "attrs": {
+          "kind": "paragraph",
+          "fixture": "b09"
+        },
+        "text": "Created by the JavaScript peer.",
+        "marks": []
+      }
+    ],
+    "frontiers": {
+      "2": 12,
+      "3": 44
+    }
+  }
+}

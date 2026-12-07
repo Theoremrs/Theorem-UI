@@ -1,0 +1,25 @@
+{
+  "schema": "theorem.live-computation.environment-manifest/1",
+  "id": "macos-arm64-27.0.0-chrome-webgpu-metal3",
+  "recordedAt": "2026-12-04T19:41:03.415Z",
+  "platform": "darwin",
+  "arch": "arm64",
+  "osRelease": "27.0.0",
+  "cpus": 10,
+  "cpuModel": "Apple M1 Max",
+  "nodeVersion": "v24.18.0",
+  "bunVersion": "1.4.3",
+  "python3Version": "Python 3.15.0",
+  "chromeVersion": "Google Chrome 158.0.8127.89",
+  "baseUrl": "http://127.0.0.1:3491",
+  "helpers": {
+    "adapterEntry": {
+      "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/live-computation-1.0/scripts/e2e/live-computation-1.0-adapter.mjs",
+      "sha256": "684b0538215bdb083014e2fe97662734e48c9da9aa87819bf400320f7ed140e2"
+    },
+    "storeDaemon": {
+      "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/live-computation-1.0/scripts/e2e/live-computation-1.0-store-daemon.mjs",
+      "sha256": "bacf408daa5e76331a5f9696bd382155a48888256bdf94cbda0e5d9d590e8d80"
+    }
+  }
+}

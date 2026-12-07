@@ -130,12 +130,15 @@ function fakeTheorem({
   runs = [],
   held = false,
   documents = [],
+  routes = {},
 }: {
   execute?: ExecuteEnvironment
   runs?: Array<RetainedOutputs>
   held?: boolean
   /** Saved documents parts name, answered as the Documents API does. */
   documents?: Parameters<typeof documentRoutes>[0]
+  /** Further routes, such as the Files ones a note save goes through. */
+  routes?: Parameters<typeof installFakeTheorem>[0]
 } = {}) {
   let release = () => {}
   const gate = held
@@ -144,6 +147,7 @@ function fakeTheorem({
   const reads: Array<string> = []
   const restore = installFakeTheorem({
     ...documentRoutes(documents),
+    ...routes,
     'GET /api/artifacts/v1/host': () => artifactHost(execute),
     'GET /api/artifacts/v1/documents/:documentId/outputs': async (
       _params,
@@ -529,6 +533,53 @@ test('an open view of the newest revision reports how its cells settle, under it
   expect(view()).toBeUndefined()
 }, 20_000)
 
+test('a cell that runs again keeps its instance, its runtime and its first observation (TR-14)', async () => {
+  const head = await savedHead('rents-rerun', RENTS_HEAD)
+  serve({ documents: [head] })
+  const key = documentViewKey('rents-rerun')
+  const view = () => useViewInstances.getState().byKey[key]
+  const capture = captureDocuments()
+  let close = () => {}
+  try {
+    const { container } = await render(
+      <ArtifactView artifact={rents('rents-rerun')} distance="thing" latest />,
+    )
+    const frame = await connectAppFrame(container)
+    close = frame.close
+    await waitFor(() => view()?.cells.length === 3)
+    const instance = view()!
+    // The cells settle once.
+    await act(() =>
+      call<PageMethods, 'frame.status'>(frame.rpc, 'frame.status', {
+        cell: 'yearly',
+        stage: 'ready',
+        shows: '14400',
+      }),
+    )
+    // A control moves, and the cells run again: the same view reports, at the
+    // same revision, with the same instance — a re-run is not a second view.
+    await act(() =>
+      call<PageMethods, 'frame.status'>(frame.rpc, 'frame.status', {
+        cell: 'yearly',
+        stage: 'ready',
+        shows: '16000',
+      }),
+    )
+    expect(view()?.revision).toBe(instance.revision)
+    expect(view()?.cells).toEqual(instance.cells)
+    // What it showed the first time is the observation the receipt names: an
+    // old result cannot attach to the view the person is looking at now.
+    expect(view()?.shows).toEqual({ yearly: '14400' })
+    // And one frame ran it: a re-run executes cells in the page it is in, it
+    // does not build a second one.
+    expect(container.querySelectorAll('iframe')).toHaveLength(1)
+  } finally {
+    close()
+    capture.restore()
+  }
+  await cleanup()
+}, 20_000)
+
 test("an older revision reports nothing as its document's open view", async () => {
   const head = await savedHead('rents-old-open', RENTS_HEAD)
   serve({ documents: [head] })
@@ -555,6 +606,33 @@ test("an older revision reports nothing as its document's open view", async () =
     ).toBeUndefined()
   } finally {
     close()
+    capture.restore()
+  }
+}, 20_000)
+
+test('a stage mark the stage cannot honour is said, and the notebook stays a document (TR-14)', async () => {
+  const capture = captureDocuments()
+  try {
+    // The mark is on a prose cell: the stage holds a drawn output, so nothing
+    // takes it — and the person who wrote the mark hears why rather than
+    // finding their notebook silently unchanged.
+    const artifact = part('staged-prose', {
+      form: 'observable',
+      title: 'Fit notes',
+      cells: [
+        { id: 'prose', kind: 'md', source: '<!-- theorem.stage -->\n# Fit' },
+        { id: 'chart', kind: 'js', source: '`the curve`' },
+      ],
+    })
+    const { container } = await render(
+      <ArtifactView artifact={artifact} distance="thing" latest />,
+    )
+    await waitFor(() => container.querySelector('iframe'), 10_000)
+    expect(status(container)).toContain('theorem.stage')
+    expect(status(container)).toContain('Markdown')
+    // The page the frame runs carries no stage: the cell stays in the document.
+    expect(capture.documents[0]).not.toContain('stage: "prose"')
+  } finally {
     capture.restore()
   }
 }, 20_000)
@@ -1061,7 +1139,51 @@ test('a note save that meets a revision saved as an App stops instead of filing 
     position: 2,
     canonical: doc.export({ mode: 'snapshot' }),
   })
-  serve({ documents: [head] })
+  // A note body saves through Files, and Theorem's Files write refuses an
+  // App: the document is listed, but a write to it is a 409.
+  const puts: string[] = []
+  serve({
+    documents: [head],
+    routes: {
+      'GET /api/files/v1/entries': () => ({
+        schema: 'theorem-files/1',
+        entries: [
+          {
+            entryId: 'doc:rents-retagged',
+            path: 'Apps/Rents.md',
+            kind: 'file',
+            size: 5,
+            mtimeMs: 0,
+            backing: 'document',
+            readOnly: false,
+            placed: true,
+            contentHash: 'app',
+            document: {
+              documentId: 'rents-retagged',
+              documentKind: 'theorem.app',
+              origin: head.saved().summary.origin,
+              revision: head.saved().summary.revision,
+              collectionIds: [],
+            },
+          },
+        ],
+      }),
+      'PUT /api/files/v1/content': async (_params, request) => {
+        puts.push(((await request.json()) as { path: string }).path)
+        return new Response(
+          JSON.stringify({
+            type: 'about:blank',
+            title: 'Apps/Rents.md is an App, not a note',
+            status: 409,
+          }),
+          {
+            status: 409,
+            headers: { 'content-type': 'application/problem+json' },
+          },
+        )
+      },
+    },
+  })
   const note: Note = {
     documentId: 'rents-retagged',
     title: 'Rents',
@@ -1082,6 +1204,7 @@ test('a note save that meets a revision saved as an App stops instead of filing 
   queryClient.setQueryData(noteKey(note.documentId), note)
   editNote(queryClient, note.documentId, 'Rents, revised')
   await settleNote(queryClient, note.documentId).catch(() => undefined)
+  expect(puts).toEqual(['Apps/Rents.md'])
   expect(useNoteStatus.getState().status[note.documentId]).toBe('conflict')
   expect(head.writes.length).toBe(0)
   expect(head.saved().summary.documentKind).toBe('theorem.app')

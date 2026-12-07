@@ -1,0 +1,20 @@
+{
+  "jobId": "sci-job-2",
+  "runId": "run-sess-LC-P-07-1",
+  "constructionRevision": "0",
+  "activeBindingRevision": "binding-1",
+  "inputDigest": "fc1306c2b6824cb07070767ccce6cddfb6bdb9b9024e59d179756714fead8936",
+  "environmentDigest": "191be4e97ab51712b998dbc043b2923e04ba9e481835c7c008b901c9a9f7fc3a",
+  "sequence": 1,
+  "status": "completed",
+  "visibility": "historical",
+  "cancelRequested": false,
+  "providerEvidenceRefs": [
+    {
+      "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/live-computation-1.0/docs/plans/evidence/live-computation-1.0/runs/lc1-2026-12-04T17-23-27-558Z/LC-P-07/adapter-evidence/003-sci-job-2-python-receipt.json",
+      "sha256": "b7124e56088709d307e26f3110123634d8566833f9ae8bc7b9b2d4febef46f15",
+      "mediaType": "application/json"
+    }
+  ],
+  "value": 25
+}

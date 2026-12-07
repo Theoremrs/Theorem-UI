@@ -1,0 +1,24 @@
+{
+  "schema": "theorem.dependency-closure/1",
+  "id": "luma.gl-v10",
+  "version": "10.0.0",
+  "upstreamRepository": "https://github.com/visgl/luma.gl",
+  "upstreamTag": "v10.0.0",
+  "upstreamCommit": "c003f4449f613a24f94b013016811cb5a37c863a",
+  "license": "MIT",
+  "licenseSha256": "056a12c1fd3dc5055efce5b1efe3952cac0422d5c57b0c11a8e3735c412879c2",
+  "packages": {
+    "@luma.gl/core": "10.0.0",
+    "@luma.gl/engine": "10.0.0",
+    "@luma.gl/graph": "10.0.0",
+    "@luma.gl/shaders": "10.0.0"
+  },
+  "hostIsolation": "Isolated under packages/luma-v10; host @luma.gl/*@9.3.6 preserved untouched for src/components/face/luma.ts and @cosmos.gl/graph.",
+  "lockPath": "packages/luma-v10/bun.lock",
+  "lockSha256": "a6630018145edf860de69b285079f9a9b7fc414b18ddc0367a624b055dce9ae7",
+  "bundlePath": "packages/luma-v10/dist/luma-v10.mjs",
+  "bundleBytes": 1210535,
+  "bundleSha256": "4eab1c6842edcca5f7588a07dae77291c3daf241cfbc5013c9ee78a870bb77c4",
+  "qualified": true,
+  "closureComplete": true
+}

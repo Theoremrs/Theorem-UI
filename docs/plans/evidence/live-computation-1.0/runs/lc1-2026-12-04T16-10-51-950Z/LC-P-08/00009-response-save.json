@@ -1,0 +1,21 @@
+{
+  "receipt": {
+    "recordId": "sess-LC-P-08-1",
+    "kind": "diagonal-quadratic",
+    "runId": "run-sess-LC-P-08-1",
+    "revisions": {
+      "construction": "0",
+      "activeBinding": "binding-1",
+      "state": "state-0-4-1.228800,0.003200"
+    },
+    "sha256": "df7bf4025d7d6aad10ffe81b531d6122f9df0502bfd3d537fac501eae8b20678",
+    "savedByPid": 95296
+  },
+  "evidenceRefs": [
+    {
+      "path": "/Users/travisgilbert/Theorem ui/.claude/worktrees/live-computation-1.0/docs/plans/evidence/live-computation-1.0/runs/lc1-2026-12-04T16-10-51-950Z/LC-P-08/adapter-evidence/003-sess-LC-P-08-1-save-receipt.json",
+      "sha256": "b1496ccfb7e34deb99d8f8cb5299e10a79fa2d02a325e67eaa9b76042616a407",
+      "mediaType": "application/json"
+    }
+  ]
+}

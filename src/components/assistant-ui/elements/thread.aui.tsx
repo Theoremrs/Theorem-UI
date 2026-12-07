@@ -5,7 +5,7 @@ import { ThreadReviewCards } from '@/components/review/review-card'
 import { UserMessageAttachments } from '@/components/assistant-ui/elements/attachment.aui'
 import { File, getFileHref } from '@/components/assistant-ui/elements/file'
 import { Image } from '@/components/assistant-ui/elements/image'
-import { MarkdownText } from '@/components/assistant-ui/elements/markdown-text'
+import { ReplyText } from '@/components/chat/response-blocks'
 import {
   QuoteBlock,
   SelectionToolbar,
@@ -29,9 +29,9 @@ import { Composer, composerSurface } from '@/components/chat/composer'
 import type { ComposerLayout, ComposerSlots } from '@/components/chat/composer'
 import {
   placeComposer,
+  followComposerBox,
   useComposerFloat,
 } from '@/components/shell/composer-float'
-import { SavedPassageSearch } from '@/components/chat/saved-passage-search'
 import { ReadAloud } from '@/components/chat/read-aloud'
 import {
   ResponseDetailsDialog,
@@ -249,12 +249,16 @@ const ComposerSlot: FC<{
   // ends below the stage, so the element has to leave it to paint over the
   // scene. It is measured where it stood, and the host reproduces the track's
   // box: the composer keeps its width, scale and inset, and its glass sees the
-  // scene through its backdrop.
+  // scene through its backdrop. It is measured again as the track, the
+  // composer and the keyboard change shape, so it never keeps a box that was
+  // right once.
   useLayoutEffect(() => {
     const element = slot.current
     const space = placeholder.current
     if (!element || !space) return
-    placeComposer({ floating, layer, slot: element, space, float })
+    const placement = { floating, layer, slot: element, space, float }
+    placeComposer(placement)
+    return followComposerBox(placement)
   }, [floating, float, layer])
 
   return (
@@ -391,8 +395,6 @@ const ThreadRoot: FC<{
             <ProjectContextChip />
 
             <ThreadLoadEarlier />
-
-            {!isEmpty && <SavedPassageSearch />}
 
             <div
               data-slot="aui_message-group"
@@ -791,7 +793,12 @@ const MessageParts: FC<{ work?: boolean }> = ({ work = false }) => {
             )
           }
           case 'text':
-            return <MarkdownText />
+            return (
+              <ReplyText
+                partId={(part as { id?: string }).id}
+                running={part.status.type === 'running'}
+              />
+            )
           case 'reasoning':
             return <Reasoning {...part} />
           case 'tool-call':

@@ -1,0 +1,89 @@
+[
+  {
+    "id": "82@1",
+    "attrs": {
+      "kind": "code",
+      "language": "rust"
+    },
+    "text": "fn main() {}",
+    "delta": [
+      {
+        "insert": "fn main() {}"
+      }
+    ]
+  },
+  {
+    "id": "1@1",
+    "attrs": {
+      "kind": "paragraph"
+    },
+    "text": "Edit: The registry is the only authy — 東京 café 🙂.",
+    "delta": [
+      {
+        "insert": "Edit",
+        "attributes": {
+          "highlight": true
+        }
+      },
+      {
+        "insert": ": "
+      },
+      {
+        "insert": "The",
+        "attributes": {
+          "link": "https://theoremharness.com"
+        }
+      },
+      {
+        "insert": " regi"
+      },
+      {
+        "insert": "stry",
+        "attributes": {
+          "bold": true
+        }
+      },
+      {
+        "insert": " is the "
+      },
+      {
+        "insert": "only",
+        "attributes": {
+          "italic": true
+        }
+      },
+      {
+        "insert": " authy — 東京 café 🙂."
+      }
+    ]
+  },
+  {
+    "id": "56@1",
+    "attrs": {
+      "kind": "heading",
+      "level": 2
+    },
+    "text": "Block tools",
+    "delta": [
+      {
+        "insert": "Block tools"
+      }
+    ]
+  },
+  {
+    "id": "70@1",
+    "attrs": {
+      "kind": "checklist",
+      "checked": [
+        true,
+        true
+      ]
+    },
+    "text": "done\nopen",
+    "delta": [
+      {
+        "insert": "done\nopen"
+      }
+    ]
+  }
+]

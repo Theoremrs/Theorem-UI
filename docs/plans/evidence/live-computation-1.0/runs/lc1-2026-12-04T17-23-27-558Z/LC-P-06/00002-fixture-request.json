@@ -1,0 +1,31 @@
+{
+  "kind": "diagonal-quadratic",
+  "name": "reference-stable",
+  "coefficients": [
+    1,
+    4
+  ],
+  "center": [
+    0,
+    0
+  ],
+  "initial": [
+    3,
+    2
+  ],
+  "alpha": 0.1,
+  "steps": 8,
+  "backend": "cpu",
+  "paused": true,
+  "extensions": {
+    "theorem.test.unknown": {
+      "unicode": "節–δ",
+      "values": [
+        0,
+        false,
+        null
+      ]
+    }
+  },
+  "observerSlot": "measurement"
+}

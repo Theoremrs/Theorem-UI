@@ -1,0 +1,25 @@
+{
+  "sessionId": "sess-LC-P-09-1",
+  "componentId": "theorem.authored/grad-norm-sq-439041101-2",
+  "prompt": "Add a new reusable instrument to this running experiment. It accepts a gradient vector of any supported finite dimension and reports its squared Euclidean magnitude. Preserve the optimizer and current run. Create executable source and a reusable component, activate through the supported prepared path, and add a meaningful subject-bound view. Do not use a prewritten demonstration template.",
+  "sourceSha256": "79e0ddbbdb3d01244a3ea3891a486c344adddd9c44426ca873c44b0210250358",
+  "activationReceipt": {
+    "prep": {
+      "status": "prepared",
+      "preparedId": "prep-1",
+      "capturedConstructionRevision": "0",
+      "capturedActiveBindingRevision": "binding-1"
+    },
+    "act": {
+      "status": "applied",
+      "activeBindingRevision": "binding-2",
+      "constructionRevision": "0",
+      "runId": "run-sess-LC-P-09-1",
+      "activatedSlot": {
+        "slot": "gradient-norm-sq",
+        "variant": "theorem.authored/grad-norm-sq-439041101-2",
+        "buildId": "build:gradient-norm-sq:theorem.authored/grad-norm-sq-439041101-2:2"
+      }
+    }
+  }
+}

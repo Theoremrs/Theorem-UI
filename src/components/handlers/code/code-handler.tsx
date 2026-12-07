@@ -42,6 +42,17 @@ function ExtensionToolbars(file: FileViewProps) {
   )
 }
 
+/** CodeMirror's controlled value is LF; the file owner's value is not. */
+function sourceLines(source: string) {
+  const first = /\r\n|\r|\n/.exec(source)?.[0] ?? '\n'
+  let mixed = false
+  const value = source.replace(/\r\n|\r|\n/g, (lineBreak) => {
+    if (lineBreak !== first) mixed = true
+    return '\n'
+  })
+  return { value, newline: first, mixed }
+}
+
 export function CodePanel(file: FileViewProps) {
   const { client, path, entry } = file
   const text = useTextFile(file)
@@ -56,6 +67,7 @@ export function CodePanel(file: FileViewProps) {
     ]
   }, [client, path, entry, language.support, codeExtensions])
   const host = hostActions(file)
+  const source = useMemo(() => sourceLines(text.text ?? ''), [text.text])
 
   const message = textFileMessage(text)
   if (message !== null) return <FileMessage>{message}</FileMessage>
@@ -79,10 +91,20 @@ export function CodePanel(file: FileViewProps) {
       </div>
       <FileStatusBar file={text} />
       <TheoremEntryBar file={file} />
+      {source.mixed && (
+        <p
+          role="status"
+          className="border-b border-separator px-2 py-1 text-xs text-ink-muted"
+        >
+          This file has mixed line endings. Editing here would change its bytes.
+        </p>
+      )}
       <CodeMirror
-        value={text.text}
-        onChange={text.setText}
-        readOnly={text.readOnly}
+        value={source.value}
+        onChange={(value) => {
+          if (!source.mixed) text.setText(value.replace(/\n/g, source.newline))
+        }}
+        readOnly={text.readOnly || source.mixed}
         extensions={extensions}
         theme={codeMirrorTheme}
         height="100%"

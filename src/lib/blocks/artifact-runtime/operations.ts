@@ -213,6 +213,24 @@ export class Operations {
   }
 
   /**
+   * Runs an operation's own code on a copy, keeping nothing: what a caller
+   * shows before it commits (a gesture's preview, a field's would-be value). It
+   * reads and writes no kept result, so a preview can never make a later
+   * invocation reuse something no one did.
+   */
+  async evaluate<TOutput = unknown>(
+    name: string,
+    given: unknown,
+  ): Promise<TOutput> {
+    const operation = this.defined.get(name)
+    if (!operation) throw new Error(`No operation is named ${name}`)
+    const input: unknown = structuredClone(given)
+    if (operation.accepts && !operation.accepts(input))
+      throw new Error(`${name} does not accept this input`)
+    return structuredClone(await operation.run(input)) as TOutput
+  }
+
+  /**
    * Runs an operation, or returns the result already made for the same exact
    * key when the operation is deterministic. The output must be JSON.
    */

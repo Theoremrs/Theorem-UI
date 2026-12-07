@@ -16,10 +16,6 @@ import {
   useThreadViewportStore,
 } from '@assistant-ui/react'
 import type { TriggerItem } from '@assistant-ui/react'
-import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
-import { Prec } from '@codemirror/state'
-import { tags } from '@lezer/highlight'
-import { EditorView as CodeMirrorView } from '@codemirror/view'
 import { Crepe } from '@milkdown/crepe'
 import '@milkdown/crepe/theme/common/style.css'
 import {
@@ -39,8 +35,20 @@ import { Milkdown, MilkdownProvider } from '@milkdown/react'
 import type { Link } from 'mdast'
 import { defaultHandlers } from 'mdast-util-to-markdown'
 import type { Handle } from 'mdast-util-to-markdown'
-import { useEffect, useEffectEvent, useLayoutEffect, useRef } from 'react'
-import type { ClipboardEvent, FocusEvent, KeyboardEvent } from 'react'
+import {
+  createElement,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react'
+import type {
+  ClipboardEvent,
+  ComponentType,
+  FocusEvent,
+  KeyboardEvent,
+} from 'react'
 import {
   codeClipboardHtml,
   insertCodeBlock,
@@ -49,57 +57,17 @@ import {
   pasteMarkdownCode,
 } from './composer-code'
 import { codeLanguagePlugin } from './code-language'
+import { COMPOSER_INSERT, COMPOSER_PASTE } from './composer-events'
+import {
+  composerCodeAttributes,
+  composerCodeTheme,
+} from './composer-code-mirror'
 import { composerDirectivesPlugin } from './composer-directives'
+import { loadOnceUntilFailure } from './composer-engine-loader'
 import { serializeComposerText } from './composer-markdown'
 import { isLongPaste, pastedTextFile, takesPastedText } from './pasted-text'
 import { useCrepeMarkdown } from '@/components/notes/crepe-markdown'
 import { cn } from '@/lib/utils'
-
-// Crepe defaults to One Dark even on light paper. Lezer tags keep syntax
-// distinctions while the editor inherits the validated appearance colors.
-// A single extension wrapper keeps Crepe's deep defaults from merging One Dark's array into it.
-const composerCodeTheme = Prec.highest([
-  syntaxHighlighting(
-    HighlightStyle.define([
-      {
-        tag: [tags.keyword, tags.modifier, tags.operatorKeyword],
-        color: 'var(--redwood-ink)',
-        fontWeight: '600',
-      },
-      {
-        tag: [tags.name, tags.propertyName, tags.typeName, tags.number],
-        color: 'var(--ink)',
-      },
-      {
-        tag: [tags.string, tags.regexp, tags.bool, tags.null],
-        color: 'var(--redwood-ink)',
-      },
-      {
-        tag: [tags.comment, tags.meta],
-        color: 'var(--ink-muted)',
-        fontStyle: 'italic',
-      },
-      {
-        tag: tags.invalid,
-        color: 'var(--redwood-ink)',
-        textDecoration: 'underline wavy',
-      },
-    ]),
-  ),
-  CodeMirrorView.theme({
-    '&': { color: 'var(--ink)' },
-    '.cm-content': { caretColor: 'var(--redwood-ink)' },
-    '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--redwood-ink)' },
-    '.cm-activeLine': {
-      boxShadow: 'inset 2px 0 var(--line-control)',
-      backgroundColor: 'transparent',
-    },
-    '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection, .cm-searchMatch, .cm-selectionMatch, &.cm-focused .cm-matchingBracket, &.cm-focused .cm-nonmatchingBracket':
-      {
-        backgroundColor: 'var(--surface-selected)',
-      },
-  }),
-])
 
 type Popover = NonNullable<
   ReturnType<typeof unstable_useTriggerPopoverRootContextOptional>
@@ -233,15 +201,7 @@ function Editor({
           [Crepe.Feature.Placeholder]: { text: placeholder ?? '', mode: 'doc' },
           [Crepe.Feature.CodeMirror]: {
             theme: composerCodeTheme,
-            extensions: [
-              CodeMirrorView.contentAttributes.of({
-                'data-appearance-recipe': 'code',
-                'aria-label': 'Code block',
-                'aria-description':
-                  'Tab indents. Escape then Tab moves focus out. Alt+Down leaves the block. Control or Command+Enter sends.',
-                title: 'Alt+Down to leave code · Cmd/Ctrl+Enter to send',
-              }),
-            ],
+            extensions: [composerCodeAttributes],
           },
         },
       })
@@ -647,39 +607,15 @@ function Editor({
   )
 }
 
-/** The event a control dispatches on the editor to write text at the end of the draft. */
-export const COMPOSER_INSERT = 'theorem:composer-insert'
-
-/** Inserts text at the end of the draft or opens an empty code block at the caret. */
-export function insertInComposer(from: Element | null, text?: string) {
-  editorIn(from)?.dispatchEvent(
-    new CustomEvent(COMPOSER_INSERT, { detail: text }),
-  )
-}
-
-/** The event a control dispatches on the editor to paste text at the caret. */
-export const COMPOSER_PASTE = 'theorem:composer-paste'
-
-/**
- * Pastes text into the draft at the caret, as the editor pastes it from the
- * clipboard. Answers with the editor's text area when it took the text, for
- * the caller to focus once it can: a closing modal dialog still holds the
- * rest of the page inert.
- */
-export function pasteInComposer(from: Element | null, text: string) {
-  const editor = editorIn(from)
-  const took =
-    !!editor &&
-    !editor.dispatchEvent(
-      new CustomEvent(COMPOSER_PASTE, { detail: text, cancelable: true }),
-    )
-  return took ? editor.querySelector<HTMLElement>('.ProseMirror') : null
-}
-
-const editorIn = (from: Element | null) =>
-  from
-    ?.closest('[data-slot="aui_composer-shell"]')
-    ?.querySelector('.theorem-composer')
+// The events and the two writes are the composer protocol, not one editor's:
+// they live in ./composer-events (see there), and are re-exported from this
+// module for the controls that have always imported them here.
+export {
+  COMPOSER_INSERT,
+  COMPOSER_PASTE,
+  insertInComposer,
+  pasteInComposer,
+} from './composer-events'
 
 /** Runs the editor's own paste on a text, as if it came off the clipboard. */
 function pasteAsClipboard(view: EditorView, text: string) {
@@ -705,14 +641,114 @@ type ComposerEditorProps = {
 }
 
 /**
- * The input of an assistant-ui composer as a Markdown editor: what is typed
- * formats as it is typed, and the composer's text is the Markdown. Rendered
- * inside `ComposerPrimitive.Root` in place of `ComposerPrimitive.Input`.
+ * Whether the Document Engine composer profile is the input.
+ *
+ * An explicit URL choice lasts for this browser tab, even when chat navigation
+ * drops the query string. Markdown remains the default. Remove the gate and
+ * the fallback editor together after parity sign-off (SPEC §9.4, TR-U08).
+ */
+const COMPOSER_PROFILE = 'theorem.composer'
+type ComposerProfile = 'engine' | 'markdown'
+
+function requestedComposerProfile(): ComposerProfile | undefined {
+  if (typeof window === 'undefined') return undefined
+  const value = new URLSearchParams(window.location.search).get('composer')
+  return value === 'engine' || value === 'markdown' ? value : undefined
+}
+
+function composerProfile(
+  requested: ComposerProfile | undefined,
+): ComposerProfile {
+  if (requested !== undefined) return requested
+  if (typeof window === 'undefined') return 'markdown'
+  try {
+    const stored = window.sessionStorage.getItem(COMPOSER_PROFILE)
+    if (stored === 'engine' || stored === 'markdown') return stored
+    if (window.localStorage.getItem(COMPOSER_PROFILE) === 'engine')
+      return 'engine'
+  } catch {
+    // Storage can be disabled; the current URL still works on its own.
+  }
+  return 'markdown'
+}
+
+const loadEngine = loadOnceUntilFailure(() =>
+  import('./composer-engine').then(
+    (module) => module.ComposerEngine as ComponentType<ComposerEditorProps>,
+  ),
+)
+
+/**
+ * The profile's component once its bundle is here, or `'failed'` when the
+ * bundle could not load.
+ *
+ * Imported on mount, never at module load: Editor.js's UMD and Loro's WASM reach
+ * for the DOM as they are evaluated, and the shell is also rendered on the
+ * server (the /login route).
+ */
+function useComposerEngine():
+  ComponentType<ComposerEditorProps> | 'failed' | undefined {
+  const [Engine, setEngine] = useState<
+    ComponentType<ComposerEditorProps> | 'failed'
+  >()
+  useEffect(() => {
+    let alive = true
+    loadEngine().then(
+      (component) => {
+        if (alive) setEngine(() => component)
+      },
+      () => {
+        if (alive) setEngine('failed')
+      },
+    )
+    return () => {
+      alive = false
+    }
+  }, [])
+  return Engine
+}
+
+/**
+ * The input of an assistant-ui composer as an editor: what is typed formats as
+ * it is typed, and the composer's text is what is sent. Rendered inside
+ * `ComposerPrimitive.Root` in place of `ComposerPrimitive.Input`.
+ *
+ * The Markdown editor (Milkdown/Crepe) is the default; the Document Engine
+ * profile is the opt-in rollout candidate.
  */
 export function ComposerEditor(props: ComposerEditorProps) {
-  return (
-    <MilkdownProvider>
-      <Editor {...props} />
-    </MilkdownProvider>
-  )
+  const requested = requestedComposerProfile()
+  useEffect(() => {
+    if (requested === undefined) return
+    try {
+      window.sessionStorage.setItem(COMPOSER_PROFILE, requested)
+    } catch {
+      // Storage is optional; the explicit URL choice still applies.
+    }
+  }, [requested])
+  if (composerProfile(requested) !== 'engine')
+    return (
+      <MilkdownProvider>
+        <Editor {...props} />
+      </MilkdownProvider>
+    )
+  return <ProfileInput {...props} />
+}
+
+/**
+ * The rollout candidate, imported only when it is chosen. When its bundle
+ * cannot load, the Markdown editor stands in, so the composer never vanishes.
+ */
+function ProfileInput(props: ComposerEditorProps) {
+  const Engine = useComposerEngine()
+  if (Engine === undefined) return null
+  if (Engine === 'failed')
+    return (
+      <MilkdownProvider>
+        <Editor {...props} />
+      </MilkdownProvider>
+    )
+  // `createElement` rather than JSX: the component arrives from an import the
+  // boundary is chosen at render time, not a component defined here.
+  return createElement(Engine, props)
 }

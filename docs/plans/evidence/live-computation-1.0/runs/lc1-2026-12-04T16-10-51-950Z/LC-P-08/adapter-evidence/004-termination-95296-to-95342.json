@@ -1,0 +1,12 @@
+{
+  "method": "kill-process",
+  "signal": "SIGKILL",
+  "oldPid": 95296,
+  "newPid": 95342,
+  "killResult": {
+    "code": null,
+    "signal": "SIGKILL"
+  },
+  "reopenSource": "durable-store",
+  "recordSha256": "df7bf4025d7d6aad10ffe81b531d6122f9df0502bfd3d537fac501eae8b20678"
+}

@@ -1,8 +1,8 @@
-// SOURCING: zustand + zustand/middleware persist (the person's starred and picked models, as lib/palette keeps the palette; record table arrangements travel in the same preferences object as `recordLayouts` from components/records/view-state), @tanstack/react-query (the model list Theorem serves at /api/chat/v1/models, OpenRouter's fields passed through)
+// SOURCING: zustand + zustand/middleware persist (the person's starred and picked models, as lib/palette keeps the palette; record table arrangements travel in the same preferences object as `recordLayouts` from components/records/view-state), @tanstack/react-query (the model list Theorem serves at /api/chat/v1/models, OpenRouter's fields passed through, over lib/theorem/passthrough because the SDK has no client for it), @theoremharness/sdk chat.preferences
 import type { Theorem } from './client'
 import { create } from 'zustand'
 import { mergeLayouts, trimLayouts, useRecordLayouts } from '@/components/records/view-state'
-import { describeError, hasStatus, mutate } from './client'
+import { describeError, hasStatus, mutate, theorem } from './client'
 import { readGeneration, useGenerationDefaults } from './generation'
 import { isNotServed, theoremJson } from './passthrough'
 import { persist } from 'zustand/middleware'
@@ -302,7 +302,8 @@ const preferencesKey = ['theorem', 'preferences'] as const
 export function usePreferencesSync() {
   const { data, isError } = useQuery({
     queryKey: preferencesKey,
-    queryFn: () => theoremJson<Preferences>('/api/chat/v1/preferences'),
+    queryFn: async () =>
+      (await theorem().chat.preferences.get()) as unknown as Preferences,
     staleTime: Infinity,
     refetchOnWindowFocus: 'always',
     retry: false,
@@ -327,12 +328,13 @@ export function usePreferencesSync() {
           : models
       const base = { ...kept, ...owned }
       const put = (body: object) =>
-        mutate((headers) =>
-          theoremJson<Preferences>('/api/chat/v1/preferences', {
-            method: 'PUT',
-            headers: { ...headers, 'If-Match': String(revision.current) },
-            body,
-          }),
+        mutate(
+          async (headers) =>
+            (await theorem().chat.preferences.replace({
+              ...(body as Theorem.chat.ChatPreferencesUpdate),
+              ...headers,
+              'If-Match': String(revision.current),
+            })) as unknown as Preferences,
         )
       const { defaults, onServer } = useGenerationDefaults.getState()
       // A Theorem that has not held the defaults this session is not asked again.

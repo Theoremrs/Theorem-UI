@@ -1,0 +1,204 @@
+{
+  "ranAt": "2026-12-02T17:04:10.762Z",
+  "server": "default build",
+  "route": "/api/compute/v1/calls",
+  "auth": "deployment token (RUSTY_RED_API_TOKENS), no sign-in",
+  "environment": {
+    "id": "scientific",
+    "python": "/Users/travisgilbert/.theorem/python/envs/scientific/.venv/bin/python",
+    "lock": "sha256:1016677e06a19fec389b7bfc7d5d5a7f4fffb1354d484712ac77eb4e54ed3730",
+    "packages": {
+      "numpy": "2.5.5",
+      "scipy": "1.18.1",
+      "matplotlib": "3.11.2"
+    }
+  },
+  "job": "cj_a105cc58fc9d482bab21956cca53eece",
+  "computeCalls": [
+    {
+      "status": 200,
+      "action": "submit"
+    },
+    {
+      "status": 200,
+      "action": "status"
+    },
+    {
+      "status": 200,
+      "action": "status"
+    },
+    {
+      "status": 200,
+      "action": "status"
+    },
+    {
+      "status": 200,
+      "action": "status"
+    },
+    {
+      "status": 200,
+      "action": "status"
+    },
+    {
+      "status": 200,
+      "action": "status"
+    },
+    {
+      "status": 200,
+      "action": "status"
+    },
+    {
+      "status": 200,
+      "action": "result"
+    },
+    {
+      "status": 200,
+      "action": "receipt"
+    }
+  ],
+  "numbers": {
+    "numpy eigenvalues": "0.125000, 1.00000",
+    "scipy eigenvalues": "0.125000, 1.00000",
+    "multipliers at η 0.35": "0.650000, 0.956250",
+    "multipliers at η 1.6": "-0.600000, 0.800000",
+    "minimum": "1.05879e-22, -3.87121e-22",
+    "steep-error ratio": "0.650000"
+  },
+  "figure": {
+    "bytes": {
+      "width": 1280,
+      "height": 900
+    },
+    "natural": {
+      "width": 1412,
+      "height": 1023
+    },
+    "stage": {
+      "width": 1280,
+      "height": 900
+    },
+    "source": "the job output, by reference"
+  },
+  "binding": {
+    "printed": "descent/point @ revision 0 · run/gradient-descent · inputs 67ae90023d69",
+    "environmentLine": "scientific · 3.13.12 · lock 1016677e06a1"
+  },
+  "afterStep": {
+    "shown": "false",
+    "why": "cj_a105cc58fc9d482bab21956cca53eece was computed about descent/point at revision 0; the model is at revision 1 now, so its numbers are about what the model was."
+  },
+  "screenshots": [
+    "docs/plans/evidence/immersive-1.0/python-artifact.png",
+    "docs/plans/evidence/immersive-1.0/python-artifact-bound-elsewhere.png"
+  ],
+  "checks": [
+    {
+      "name": "the compute interface names a pinned scientific environment",
+      "ok": true,
+      "detail": "scientific · python 3.13.12 · sha256:1016677e06a19fec389b7bfc7d5d5a7f4fffb1354d484712ac77eb4e54ed3730"
+    },
+    {
+      "name": "the pinned environment carries NumPy, SciPy and Matplotlib",
+      "ok": true,
+      "detail": "numpy 2.5.5 · scipy 1.18.1 · matplotlib 3.11.2"
+    },
+    {
+      "name": "the interpreter is the uv-managed one under the Theorem Python home",
+      "ok": true,
+      "detail": "/Users/travisgilbert/.theorem/python/envs/scientific/.venv/bin/python (home /Users/travisgilbert/.theorem/python)"
+    },
+    {
+      "name": "the stage starts with no result, and says how to get one",
+      "ok": true
+    },
+    {
+      "name": "the artifact shows a settled result",
+      "ok": true,
+      "detail": "true"
+    },
+    {
+      "name": "the figure is the Python job output, decoded as an image",
+      "ok": true,
+      "detail": "{\"source\":\"blob:\",\"natural\":{\"width\":1412,\"height\":1023},\"drawn\":{\"width\":1280,\"height\":900},\"stage\":{\"width\":1280,\"height\":900}}"
+    },
+    {
+      "name": "the figure occupies the stage full-bleed",
+      "ok": true,
+      "detail": "1280×900 in 1280×900"
+    },
+    {
+      "name": "NumPy and SciPy answer the declared eigenvalues (1/8 and 1)",
+      "ok": true,
+      "detail": "0.125000, 1.00000 · 0.125000, 1.00000"
+    },
+    {
+      "name": "the multipliers are the declared ones (0.65/0.95625 and −0.6/0.8)",
+      "ok": true,
+      "detail": "0.650000, 0.956250 · -0.600000, 0.800000"
+    },
+    {
+      "name": "the steep-error ratio keeps the smallest multiplier, and SciPy lands on the minimum",
+      "ok": true,
+      "detail": "0.650000 · 1.05879e-22, -3.87121e-22"
+    },
+    {
+      "name": "every number agrees with the value declared for it on the stage",
+      "ok": true,
+      "detail": "6/6 rows marked ✓"
+    },
+    {
+      "name": "the result names the object, its revision, its run and its inputs",
+      "ok": true,
+      "detail": "descent/point @ revision 0 · run/gradient-descent · inputs 67ae90023d69"
+    },
+    {
+      "name": "the result names the environment and the lock it was produced under",
+      "ok": true,
+      "detail": "scientific · 3.13.12 · lock 1016677e06a1"
+    },
+    {
+      "name": "the page submitted, polled and read the job on the real compute route",
+      "ok": true,
+      "detail": "submit:200 status:200 status:200 status:200 status:200 status:200 status:200 status:200 result:200 receipt:200"
+    },
+    {
+      "name": "the lock the page shows is the interface discovery reported",
+      "ok": true,
+      "detail": "sha256:1016677e06a19fec389b7bfc7d5d5a7f4fffb1354d484712ac77eb4e54ed3730"
+    },
+    {
+      "name": "the stage offers the result as a link another page can open",
+      "ok": true,
+      "detail": "?receipt=eyJzY2hlbWEiOiJ0aGVvcmVtLnNjaWVuY2UvMSI"
+    },
+    {
+      "name": "a page that did not run it draws the same figure and numbers from the job",
+      "ok": true,
+      "detail": "\"0.125000, 1.00000\""
+    },
+    {
+      "name": "opening it submitted nothing: the job was read by id, its figure by reference",
+      "ok": true,
+      "detail": "result result receipt receipt"
+    },
+    {
+      "name": "the reopened page reached no uncaught error",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "stepping the model withholds the result instead of drawing numbers about what it was",
+      "ok": true,
+      "detail": "cj_a105cc58fc9d482bab21956cca53eece was computed about descent/point at revision 0; the model is at revision 1 now, so its numbers are about what the model was."
+    },
+    {
+      "name": "the withheld result keeps its own record on the stage",
+      "ok": true
+    },
+    {
+      "name": "no uncaught error reached the page",
+      "ok": true,
+      "detail": ""
+    }
+  ]
+}

@@ -7,9 +7,15 @@ import { READY_MESSAGE, rpcOver, serve } from '@/lib/blocks/sandbox/protocol'
 import type { SandboxMethods } from '@/lib/blocks/sandbox/protocol'
 import { waitFor } from './render'
 
-/** Connects to the first frame in `container`, as the frame's bridge would. */
-export async function connectAppFrame(container: HTMLElement) {
-  const frame = await waitFor(() => container.querySelector('iframe'), 10_000)
+/** Connects to a frame in `container` (default first `iframe`), as the frame's bridge would. */
+export async function connectAppFrame(
+  container: HTMLElement,
+  selector = 'iframe',
+) {
+  const frame = await waitFor(
+    () => container.querySelector<HTMLIFrameElement>(selector),
+    10_000,
+  )
   // Page loading is disabled by the test browser; supply its window only.
   const child = new Window()
   Object.defineProperty(frame, 'contentWindow', { value: child })
@@ -33,5 +39,6 @@ export async function connectAppFrame(container: HTMLElement) {
   const rpc = rpcOver(port!)
   serve<SandboxMethods, 'state.changed'>(rpc, 'state.changed', async () => null)
   serve<SandboxMethods, 'theme.changed'>(rpc, 'theme.changed', async () => null)
+  serve<SandboxMethods, 'frame.export_state'>(rpc, 'frame.export_state', async () => null)
   return { rpc, close: () => port!.close() }
 }

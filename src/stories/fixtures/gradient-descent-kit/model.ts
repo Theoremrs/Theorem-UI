@@ -84,10 +84,18 @@ export const gradAt = ([x, y]: Point, b: Bowl): Point => [
   b.a12 * x + b.a22 * y,
 ]
 
-/** The bowl's own axes as unit vectors: the steep one first, as the matrix has them. */
+/**
+ * The bowl's own axes, as unit vectors: the steep one first, as the matrix has
+ * them. These are the matrix's eigenvectors, not a rotation of the frame: with
+ * `a11 = lFlat c\u00b2 + lSteep s\u00b2`, the steep eigenvector is `(-sin \u03b8,
+ * cos \u03b8)` and the flat one `(cos \u03b8, sin \u03b8)`. The reflections of
+ * these across the x axis are what an earlier version carried, which put the
+ * labels on each other's axes and made `steepFlips` count the flat axis'
+ * alternation; `gradient-descent-kit.test.ts` holds the rule.
+ */
 export const AXES: { steep: Point; flat: Point } = {
-  steep: [Math.cos(THETA), -Math.sin(THETA)],
-  flat: [Math.sin(THETA), Math.cos(THETA)],
+  steep: [-Math.sin(THETA), Math.cos(THETA)],
+  flat: [Math.cos(THETA), Math.sin(THETA)],
 }
 
 /** The error along one eigen-axis. */
